@@ -62,14 +62,16 @@ export function readNetworkJsonNumber(
 export type NetworkFieldSpan = Readonly<{ start: number; end: number; value: string }>;
 
 /**
- * One quoted string token of a JSON span: the token's text as JSON decoding yields it, and for
- * each decoded character where it starts and ends in the span. Only value tokens are returned —
- * a string whose next significant character is `:` names a field, and rules meet values.
+ * One quoted string token of a JSON span: the token's text as JSON decoding yields it, where
+ * each decoded character starts and ends in the span, and the key whose object holds the value —
+ * the scan's last key before the token. Only value tokens are returned; a string whose next
+ * significant character is `:` names a field.
  */
 export type JsonStringToken = Readonly<{
   value: string;
   starts: readonly number[];
   ends: readonly number[];
+  key: string | undefined;
 }>;
 
 /**
@@ -82,6 +84,7 @@ export type JsonStringToken = Readonly<{
 export function scanJsonStringTokens(span: string): readonly JsonStringToken[] {
   const tokens: JsonStringToken[] = [];
   let cursor = 0;
+  let lastKey: string | undefined;
   while (cursor < span.length) {
     const open = span.indexOf('"', cursor);
     if (open < 0) break;
@@ -107,7 +110,11 @@ export function scanJsonStringTokens(span: string): readonly JsonStringToken[] {
     // A string whose next significant character is `:` names a field; everything else is a value.
     let after = cursor + 1;
     while (after < span.length && isJsonSpace(span[after] ?? '')) after += 1;
-    if (span[after] !== ':') tokens.push({ value, starts, ends });
+    if (span[after] === ':') {
+      lastKey = value;
+    } else {
+      tokens.push({ value, starts, ends, key: lastKey });
+    }
     cursor += 1;
   }
   return tokens;

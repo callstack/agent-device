@@ -317,7 +317,22 @@ test('anchored short-value rules spare the fields that merely contain the value'
   assert.equal(statusDump.dump.entries[0]?.status, 200);
 });
 
-// A rule matching every character of large fields: the mask count grows with the fields, and the
+// The projection trims the string fields it reads, so a rule anchored to the trimmed URL must
+// meet the value inside the padding too: the mask lands on the URL's own characters, and the
+// original padded match keeps its coverage. The fields around the url are untouched.
+test('a padded JSON url is masked through the normalization the projection applies', () => {
+  const line = String.raw`2026-02-24T10:00:23Z {"method":"GET","url":" https://private.test/x ","statusCode":200}`;
+  const { dump } = readRecentNetworkTrafficFromText(`${line}\n`, {
+    ...PARSER_OPTIONS,
+    redactPatterns: [/^https:\/\/private\.test\/x$/g],
+  });
+
+  assert.equal(dump.entries[0]?.url, '[REDACTED]');
+  assert.equal(dump.entries[0]?.method, 'GET');
+  assert.doesNotMatch(JSON.stringify(dump), /private\.test/);
+});
+
+// A rule meeting every character of large fields: the mask count grows with the fields, and the
 // render combines source, token, and fallback coverage without a cross-product search or a
 // spread that can overflow the stack.
 test('a per-character rule over large fields renders without overflowing the mask push', () => {
@@ -697,6 +712,34 @@ test('a recycled connection number resolves to the origin most recently opened f
     dump.entries.find((entry) => entry.pathUnavailable)?.url,
     'https://api.example.test',
   );
+});
+
+// The second opening's URL is masked whole: the opening still happened, so it stays in the
+// index as the boundary the reused task resolves against. Falling back across it to the earlier
+// localhost opening would name an origin the task never contacted.
+test('a masked opening ends the connection search a reused task resolves against', () => {
+  const maskedOpening = CONNECTION_START.replace(
+    'url: http://localhost:3040/v4/messages/en_US',
+    'url: https://api.example.test/v1/session',
+  ).replace('18:22:27.805', '18:22:27.810');
+  const { dump } = readRecentNetworkTrafficFromText(
+    `${[CONNECTION_START, maskedOpening, REUSED_SUMMARY].join('\n')}\n`,
+    {
+      path: 'app.log',
+      exists: true,
+      backend: 'ios-simulator',
+      redactPatterns: [/^https:\/\/api\.example\.test\/v1\/session$/g],
+    },
+  );
+
+  assert.equal(
+    dump.entries.find((entry) => entry.pathUnavailable),
+    undefined,
+  );
+  assert.equal(dump.unnamedRequests, 1);
+  // Only the opening line's own entry remains; the reused task surfaces nowhere, so it cannot
+  // carry the earlier opening's origin.
+  assert.equal(dump.entries.length, 1);
 });
 
 test('a reused request that never got a status drops the CFNetwork sentinel', () => {

@@ -4,7 +4,11 @@ import type {
   NetworkDumpParserOptions,
 } from '@agent-device/contracts/network-traffic';
 import type { LogBackend, NetworkEntry } from '@agent-device/contracts/observability';
-import { applyRedactionMasks, collectRedactionMasks } from '@agent-device/kernel/redaction';
+import {
+  applyRedactionMasks,
+  collectRedactionMasks,
+  type RedactionMask,
+} from '@agent-device/kernel/redaction';
 import {
   enrichNetworkEntryFromAndroidLines,
   parseAndroidDurationMs,
@@ -47,7 +51,7 @@ const URL_FIELD = /\burl:\s*(https?:\/\/[^\s,\]]+)/di;
 /** Connection openings in scan order, so a recycled number resolves to its most recent opening. */
 type CfNetworkConnectionIndex = ReadonlyMap<
   string,
-  readonly Readonly<{ lineIndex: number; origin: string }>[]
+  readonly Readonly<{ lineIndex: number; origin: string | undefined }>[]
 >;
 
 /**
@@ -147,6 +151,14 @@ export function mergeNetworkScans(
   for (const entry of entries) {
     keep(entry, identityOf(entry, primary), renderedOf(entry, primary));
   }
+  // Exact source matches are reserved first: a pairing an exact match consumes cannot also meet
+  // through a rendering, whatever order the rows arrive in.
+  for (const entry of secondary.dump.entries) {
+    if (!seen.has(identityOf(entry, secondary))) continue;
+    const renderedId = renderedOf(entry, secondary);
+    const remaining = renderedCounts.get(renderedId) ?? 0;
+    if (remaining > 0) renderedCounts.set(renderedId, remaining - 1);
+  }
   for (const entry of secondary.dump.entries) {
     if (entries.length >= maxEntries) break;
     const identity = identityOf(entry, secondary);
@@ -202,13 +214,17 @@ export function readRecentNetworkTrafficFromText(
   const maxPayloadChars = clampInt(options.maxPayloadChars, 2048, 64, 16_384);
   const maxScanLines = clampInt(options.maxScanLines, 4000, 100, 20_000);
   const allLines = content.split('\n');
-  const startIndex = Math.max(0, allLines.length - maxScanLines);
-  const lines = allLines.slice(startIndex);
+  // A trailing newline's empty final segment is an artifact of the split, not a physical record:
+  // it must not consume the scan budget or displace a real record from the window.
+  const trailingNewline = content.endsWith('\n');
+  const physical = trailingNewline ? allLines.slice(0, -1) : allLines;
+  const startIndex = Math.max(0, physical.length - maxScanLines);
+  const lines = physical.slice(startIndex);
   const redactPatterns = options.redactPatterns;
   // Every window line is rendered once, as its own physical record: the sanitized records feed
   // the entry projection and every metadata index alike, so no consumer reads a line the rules
   // have not met. A blank line keeps an empty slot, and every index stays aligned by line.
-  const records = renderScanRecords(lines, redactPatterns);
+  const records = renderScanRecords(lines, redactPatterns, trailingNewline);
   const cfNetwork = indexCfNetworkScan(records, options.backend, options.joinCfNetworkOutcomes);
   const entries: NetworkEntry[] = [];
   const entryIdentities = new Map<NetworkEntry, string>();
@@ -342,14 +358,20 @@ const RESPONSE_BODY_FALLBACK_KEYS = ['responseBody', 'response'] as const;
  * rules as a physical record with its terminator, or empty for a blank line. The records feed
  * the entry projection and every metadata index alike, so their slots stay aligned by line.
  */
-function renderScanRecords(lines: string[], patterns: readonly RegExp[] | undefined): string[] {
+function renderScanRecords(
+  lines: string[],
+  patterns: readonly RegExp[] | undefined,
+  trailingNewline: boolean,
+): string[] {
   if (patterns === undefined || patterns.length === 0) {
     return lines.map((line) => line.trim());
   }
   return lines.map((line, index) => {
     const original = line.trim();
     if (!original) return '';
-    const terminated = index < lines.length - 1;
+    // A record carries its terminator unless it is the window's final unterminated fragment;
+    // with a trailing newline, every record — the last included — was terminated in the source.
+    const terminated = trailingNewline || index < lines.length - 1;
     const record = terminated ? `${original}\n` : original;
     return renderNetworkLine(original, record, parseEmbeddedNetworkJson(original), patterns);
   });
@@ -374,13 +396,15 @@ function renderNetworkLine(
     const start = line.indexOf('{');
     const span = line.slice(start, line.lastIndexOf('}') + 1);
     for (const token of scanJsonStringTokens(span)) {
-      for (const { start: from, end: to, shown } of collectRedactionMasks(token.value, patterns)) {
-        masks.push({
-          start: start + token.starts[from],
-          hidden: start + token.starts[from],
-          end: start + token.ends[to - 1],
-          shown,
-        });
+      pushValueMasks(masks, start, token.value, token.starts, token.ends, 0, patterns);
+      // The projection trims the string fields it reads, so a rule anchored to the trimmed value
+      // meets it inside the padding too: the mask lands on the value's own characters.
+      if (token.key !== undefined && TRIMMED_JSON_KEYS.includes(token.key)) {
+        const trimmed = token.value.trim();
+        if (trimmed && trimmed !== token.value) {
+          const leading = token.value.length - token.value.trimStart().length;
+          pushValueMasks(masks, start, trimmed, token.starts, token.ends, leading, patterns);
+        }
       }
     }
   }
@@ -398,6 +422,32 @@ function renderNetworkLine(
   // The terminator is structure, not content: a rule that consumed it must not glue this record
   // onto the next, so the record keeps its place only when no mask took it.
   return record.endsWith('\n') && rendered.endsWith('\n') ? rendered.slice(0, -1) : rendered;
+}
+
+/** The string fields the projection reads through a trim; their rules meet the trimmed value. */
+const TRIMMED_JSON_KEYS: readonly string[] = ['url', 'requestUrl', 'method', 'httpMethod'];
+
+/**
+ * Every match of a value text, translated onto the source characters the token's offsets place
+ * it on, shifted past the padding the projection trims away.
+ */
+function pushValueMasks(
+  masks: RedactionMask[],
+  offset: number,
+  value: string,
+  starts: readonly number[],
+  ends: readonly number[],
+  shift: number,
+  patterns: readonly RegExp[],
+): void {
+  for (const { start: from, end: to, shown } of collectRedactionMasks(value, patterns)) {
+    masks.push({
+      start: offset + starts[from + shift],
+      hidden: offset + starts[from + shift],
+      end: offset + ends[to - 1 + shift],
+      shown,
+    });
+  }
 }
 
 /**
@@ -569,13 +619,16 @@ function clampInt(value: number | undefined, fallback: number, min: number, max:
  * recovers the origin; the request path is not in the log at all.
  */
 function indexCfNetworkConnections(lines: readonly string[]): CfNetworkConnectionIndex {
-  const index = new Map<string, { lineIndex: number; origin: string }[]>();
+  const index = new Map<string, { lineIndex: number; origin: string | undefined }[]>();
   for (const [lineIndex, line] of lines.entries()) {
     const match = CFNETWORK_CONNECTION_URL.exec(line);
     if (!match) continue;
     const key = cfNetworkConnectionKey(line, match[1] as string);
-    const origin = key === undefined ? undefined : readCfNetworkOrigin(match[2] as string);
-    if (!origin || key === undefined) continue;
+    if (key === undefined) continue;
+    // An opening whose origin the rules cannot name stays in the index as a boundary: the reused
+    // task resolves against the most recent opening, and never falls back across an origin it
+    // cannot show — that would name an origin the task never contacted.
+    const origin = readCfNetworkOrigin(match[2] as string);
     const openings = index.get(key);
     if (openings) openings.push({ lineIndex, origin });
     else index.set(key, [{ lineIndex, origin }]);

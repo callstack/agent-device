@@ -256,7 +256,7 @@ test('one masked live line merges once while two alike-rendered originals stay d
   const first =
     '01-01 00:00:01.000 D/App (222): GET https://api.example.test/items status=200 body: SYNTHAAA';
   const second =
-    '01-01 00:00:02.000 D/App (222): GET https://api.example.test/items status=200 body: SYNTHBBB';
+    '01-01 00:00:01.000 D/App (222): GET https://api.example.test/items status=200 body: SYNTHBBB';
   const liveText = redactAppLogText(
     first,
     resolveAppLogRedactionPatterns({ AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`SYNTH\w+` }),
@@ -285,6 +285,61 @@ test('one masked live line merges once while two alike-rendered originals stay d
     true,
   );
   expect(JSON.stringify(result)).not.toContain('SYNTH');
+});
+
+// The live window holds both the original line and its masked rendering of the same request,
+// and the recovery holds the original. The exact match reserves the pairing: the masked row
+// cannot also consume it, whatever order the rows arrive in, so both stay entries.
+test('an exact match reserves its rendering so the masked row stays distinct', async () => {
+  const original =
+    '01-01 00:00:01.000 D/App (222): GET https://api.example.test/items status=200 body: SYNTHAAA';
+  const masked =
+    '01-01 00:00:01.000 D/App (222): GET https://api.example.test/items status=200 body: [REDACTED]';
+  for (const liveText of [`${original}\n${masked}`, `${masked}\n${original}`]) {
+    const result = await dumpAndroidNetworkTraffic(
+      host({
+        marker: { status: 'missing' },
+        command: (request) => commandResult(request, '222'),
+        env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`SYNTH\w+` },
+        appLogText: liveText,
+        logcat: [
+          '01-01 00:00:00.000 I/ActivityManager( 100): Start proc 222:com.example.app/u0a1',
+          original,
+        ].join('\n'),
+      }),
+      device,
+      input({ appLogSnapshot: { state: 'ended', startedAt: 1 } }),
+      new AbortController().signal,
+    );
+
+    if (result.source !== 'app-log') throw new Error('expected app-log result');
+    expect(result.dump.entries).toHaveLength(2);
+    expect(JSON.stringify(result)).not.toContain('SYNTHAAA');
+  }
+});
+
+// The scan budget counts physical records: a trailing newline's empty split segment is an
+// artifact of the split, not a line, and it must not push the first record out of the window.
+test('the scan budget keeps the first record when history ends with a newline', async () => {
+  const httpLine = '01-01 00:00:00.000 D/App (222): GET https://api.example.test/first status=200';
+  const fillers = Array.from(
+    { length: 99 },
+    (_, index) => `01-01 00:00:01.${String(index).padStart(3, '0')} D/App (222): filler ${index}`,
+  );
+  const result = await dumpAndroidNetworkTraffic(
+    host({
+      marker: { status: 'missing' },
+      command: (request) => commandResult(request, '222'),
+      logcat: `${[httpLine, ...fillers].join('\n')}\n`,
+    }),
+    device,
+    input({ maxScanLines: 100, appLogSnapshot: { state: 'ended', startedAt: 1 } }),
+    new AbortController().signal,
+  );
+
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  expect(result.dump.scannedLines).toBe(100);
+  expect(result.dump.entries.map((entry) => entry.url)).toEqual(['https://api.example.test/first']);
 });
 
 // The enrichment reads its neighbors through the sanitized lines, so a masked packet id cannot

@@ -12,7 +12,6 @@ import {
   readAdmittedNetworkScan,
   type NetworkScan,
 } from '@agent-device/capture-kit';
-import { redactCompleteAppLogText } from '@agent-device/capture-kit/app-log-files';
 import { isCommandTimeoutError } from '@agent-device/host-kit/command';
 import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, isRequestCanceledError, type ReasonTable } from '@agent-device/kernel/errors';
@@ -186,21 +185,14 @@ async function recoverSimulatorTraffic(
     .filter((line) => line.trim() && !line.trim().startsWith(COMPACT_LOG_HEADER))
     .slice(-input.maxScanLines);
   if (kept.length === 0) return undefined;
-  // History is redacted as the live app log is redacted: each complete line with its newline,
-  // then the final fragment. The caller reaches this only under a configured configuration.
-  const redacted = redactCompleteAppLogText(
-    `${kept.join('\n')}${result.stdout.endsWith('\n') ? '\n' : ''}`,
-    redaction.patterns,
-  );
-  const lines = redacted
-    .split('\n')
-    .map((line) => line.trimEnd())
-    .filter((line) => line.trim());
-  if (lines.length === 0) return undefined;
+  // History keeps its original text, each kept line with its terminator: the scan's renderer
+  // meets the rules on the physical records, and a sequential pre-replacement here would consume
+  // part of a value an anchored or escaped rule must match whole.
+  const text = `${kept.join('\n')}${result.stdout.endsWith('\n') ? '\n' : ''}`;
   return Object.freeze({
     status: 'recovered',
     scan: readAdmittedNetworkScan(
-      `${lines.join('\n')}\n`,
+      text,
       {
         ...input,
         path: `${appLogPath} (simctl log show recovery)`,
@@ -210,7 +202,7 @@ async function recoverSimulatorTraffic(
       },
       redaction,
     ),
-    lineCount: lines.length,
+    lineCount: kept.length,
   });
 }
 

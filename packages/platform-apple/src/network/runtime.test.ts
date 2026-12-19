@@ -391,6 +391,65 @@ test('a final recovery fragment without a newline is redacted without one', asyn
   expect(JSON.stringify(result)).not.toContain('abc123');
 });
 
+// A sequential pre-replacement in the recovery window would consume part of the escaped value
+// before the escape-reading rules met it; the shared renderer meets PREFIX and the anchored
+// whole-value rule on the same original record, so the suffix stays hidden.
+test('simulator recovery covers an escaped overlapping value on its own records', async () => {
+  const result = await dumpAppleNetworkTraffic(
+    host({
+      text: '',
+      env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: 'PREFIX,^PREFIXPRIVATE$' },
+      runSimctl: async () => ({
+        stdout:
+          [
+            LOG_HEADER,
+            String.raw`2026-12-08 18:23:18.949 Df shopapp[54060:289df32] GET https://api.example.test/items status=200 body: PREFIX\u0050RIVATE`,
+          ].join('\n') + '\n',
+        stderr: '',
+        exitCode: 0,
+      }),
+    }),
+    simulator,
+    input({ include: 'all', appLogSnapshot: { state: 'ended', startedAt: 1_000 } }),
+    new AbortController().signal,
+  );
+
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  expect(result.dump.entries[0]?.requestBody).toBe('[REDACTED]');
+  expect(JSON.stringify(result)).not.toContain('RIVATE');
+});
+
+// The rule consumes the first record's terminator; the second record is its own and keeps its
+// body — the rule never reached across the record boundary, and neither record glued to the
+// other.
+test('a newline-consuming rule meets one recovered record without reaching the next', async () => {
+  const result = await dumpAppleNetworkTraffic(
+    host({
+      text: '',
+      env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`SYNTHNL\n` },
+      runSimctl: async () => ({
+        stdout: [
+          LOG_HEADER,
+          '2026-12-08 18:23:18.949 Df shopapp[54060:289df32] GET https://api.example.test/one status=200 body: SYNTHNL',
+          '2026-12-08 18:23:19.000 Df shopapp[54060:289df32] GET https://api.example.test/two status=200 body: SYNTHOTHER',
+        ].join('\n'),
+        stderr: '',
+        exitCode: 0,
+      }),
+    }),
+    simulator,
+    input({ appLogSnapshot: { state: 'ended', startedAt: 1_000 } }),
+    new AbortController().signal,
+  );
+
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  expect(result.dump.entries.map((entry) => entry.url)).toEqual([
+    'https://api.example.test/two',
+    'https://api.example.test/one',
+  ]);
+  expect(JSON.stringify(result)).not.toContain('SYNTHNL');
+});
+
 test('an invalid redaction pattern leaves an empty history window as empty', async () => {
   const result = await dumpAppleNetworkTraffic(
     host({
