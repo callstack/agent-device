@@ -79,7 +79,7 @@ import type {
 type DaemonStartupWaitResult =
   | { kind: 'ready'; daemon: EnsuredDaemon }
   | { kind: 'early_exit'; exit: ExecDetachedExit }
-  | { kind: 'unproven'; error: AppError }
+  | { kind: 'unproven'; error: AppError; reachable?: true }
   | { kind: 'retry' }
   | { kind: 'exit_unobserved' }
   | { kind: 'stalled' }
@@ -578,7 +578,7 @@ async function attemptLocalDaemonStartup(
             reason: DAEMON_UNAVAILABLE_REASONS.startupIdentityUnavailable.reason,
             identityUnavailable,
           }
-        : startupError.details?.live === true
+        : startup.reachable === true
           ? { reason: DAEMON_UNAVAILABLE_REASONS.registrationUnproven.reason }
           : {}),
       daemonProcess: { pid: launch.pid },
@@ -772,10 +772,7 @@ async function observeLiveDaemonStartup(
     const unproven = darwinObservationUnproven(settings.paths, info.pid, info.processStartTime);
     if (!unproven) return { kind: 'ready', daemon: { info, startedByClient: true } };
     launch.releaseRetirementProbe();
-    // A live launch that fails the strict observation returns here; the envelope judges the reason
-    // from the refusal evidence, else from the live mark this client just witnessed.
-    unproven.details = { ...unproven.details, live: true };
-    return { kind: 'unproven', error: unproven };
+    return { kind: 'unproven', error: unproven, reachable: true };
   }
   if (
     isProcessAlive(launch.pid) &&
