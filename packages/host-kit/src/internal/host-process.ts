@@ -612,15 +612,12 @@ const windowsBudgetMs = (timeoutMs?: number): number =>
 async function listWindowsHostProcesses(
   options: ListHostProcessesOptions,
 ): Promise<HostProcessInfo[]> {
-  const result = await (options.runCommand ?? runCmd)(
-    WINDOWS_PROCESS_TOOL,
-    windowsProcessQueryArgs([]),
-    {
-      allowFailure: true,
-      timeoutMs: windowsBudgetMs(options.timeoutMs),
-      signal: options.signal,
-    },
-  );
+  const run = options.runCommand ?? runCmd;
+  const result = await run(WINDOWS_PROCESS_TOOL, windowsProcessQueryArgs([]), {
+    allowFailure: true,
+    timeoutMs: windowsBudgetMs(options.timeoutMs),
+    signal: options.signal,
+  });
   if (result.exitCode !== 0) return [];
   return parseWindowsProcessRows(result.stdout).map((row) => ({
     pid: row.pid,

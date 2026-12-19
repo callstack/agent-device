@@ -185,7 +185,9 @@ async function readDoctorDeviceInventory(
     : LOCAL_DEVICE_INVENTORY_PLATFORM_SELECTORS;
   // Each platform spawns its own tooling, so the reads overlap. Results fold in selector order.
   const settled = await Promise.allSettled(
-    platforms.map((platform) => readInventoryUntil(selector, platform, deadline)),
+    platforms.map(
+      async (platform) => await readInventoryUntil({ ...selector, platform }, deadline),
+    ),
   );
   deadline.throwIfCanceled();
   const discoveries: DeviceInventoryDiscovery[] = [];
@@ -217,29 +219,24 @@ function isFamilyNotInstalledFailure(error: unknown): boolean {
 }
 
 async function readInventoryUntil(
-  selector: DeviceInventoryRequest,
-  platform: PlatformSelector,
+  request: DeviceInventoryRequest,
   deadline: DoctorDeadline,
 ): Promise<DeviceInventoryDiscovery> {
-  let failure: unknown;
-  const outcome = await deadline.within((signal) =>
-    readDeviceInventory({ ...selector, platform }, signal).catch((error: unknown) => {
-      failure = error;
-      throw error;
-    }),
-  );
+  let read: Promise<DeviceInventoryDiscovery> | undefined;
+  const outcome = await deadline.within((signal) => {
+    read = readDeviceInventory(request, signal);
+    return read;
+  });
   if (outcome.kind === 'settled') return outcome.value;
-  if (!selector.platform) {
-    // Drain rejections already unwinding through the inventory gateway without waiting for I/O.
-    await new Promise<void>((resolve) => nextTick(resolve));
-    if (
-      failure !== undefined &&
-      failure !== deadline.signal.reason &&
-      !isRequestCanceledError(failure) &&
-      !(failure instanceof Error && failure.name === 'AbortError')
-    ) {
-      throw failure;
-    }
+  // Let queued rejections unwind through the gateway, but never wait for another I/O turn.
+  try {
+    if (read) await Promise.race([read, new Promise<void>((resolve) => nextTick(resolve))]);
+  } catch (error) {
+    const stopped =
+      error === deadline.signal.reason ||
+      isRequestCanceledError(error) ||
+      (error instanceof Error && error.name === 'AbortError');
+    if (!stopped) throw error;
   }
   throw inventoryDeadlineError(deadline.atMs);
 }

@@ -22,7 +22,10 @@ export async function vegaToolchainCheck(
   const provider: VegaToolProvider = hasScopedVegaToolProvider()
     ? resolveVegaToolProvider()
     : createVegaToolProvider(tools);
-  if (!(await provider.isAvailable())) {
+  context.signal?.throwIfAborted();
+  const available = await provider.isAvailable(context.signal);
+  context.signal?.throwIfAborted();
+  if (!available) {
     return {
       id: 'toolchain',
       status: 'info',
@@ -32,8 +35,8 @@ export async function vegaToolchainCheck(
     };
   }
 
-  context.signal?.throwIfAborted();
   const version = await provider.version({
+    detached: true,
     signal: context.signal,
     allowFailure: true,
     timeoutMs: TOOLCHAIN_TIMEOUT_MS,

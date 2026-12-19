@@ -52,7 +52,7 @@ export type AndroidEmulatorLaunchStopOutcome =
   | Readonly<{ outcome: 'not_confirmed' }>;
 
 export type EnsureReadyInput = Readonly<{
-  /** The caller owns runner warmup separately from readiness. */
+  /** Only Apple ensureReady skips speculative runner warmup. Boot operations ignore this flag. */
   skipRunnerWarmup?: true;
   /**
    * Reports the emulator process THIS boot launched, once the host knows about it: the recorded

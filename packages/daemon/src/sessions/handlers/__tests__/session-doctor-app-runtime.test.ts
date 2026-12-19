@@ -297,17 +297,14 @@ test.each(['stalled', 'late', 'early'] as const)('doctor handles a %s app check'
     expect(response?.ok).toBe(true);
     expect(listApps).toHaveBeenCalledOnce();
     expect(ensureReady).toHaveBeenCalledWith(expect.objectContaining({ skipRunnerWarmup: true }));
-    if (mode === 'early') {
-      expect(bindScope?.signal.aborted).toBe(false);
-      expect(budgets).toEqual([500]);
-      return;
-    }
-    expect(budgets).toEqual([]);
-    expect(bindScope?.signal.aborted).toBe(true);
+    const early = mode === 'early';
+    expect(bindScope?.signal.aborted).toBe(!early);
+    expect(budgets).toEqual(early ? [500] : []);
     if (response?.ok) {
-      expect(response.data).not.toMatchObject({
-        checks: expect.arrayContaining([expect.objectContaining({ id: 'target-app' })]),
-      });
+      const { checks } = response.data as { checks: Array<{ id: string; status: string }> };
+      const app = checks.find((check) => check.id === 'target-app');
+      if (early) expect(app?.status).toBe('pass');
+      else expect(app).toBeUndefined();
     }
   } finally {
     clock.mockRestore();

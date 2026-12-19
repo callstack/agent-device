@@ -296,6 +296,18 @@ test('physical readiness forwards the request signal to the focused host port', 
   expect(ensureConnected).toHaveBeenCalledWith(expect.anything(), controller.signal);
 });
 
+test('cancellation while showing a booted simulator leaves it running', async () => {
+  const controller = new AbortController();
+  const { host, calls, showSimulator } = coldSimulatorHost({});
+  const reason = new Error('cancel reveal');
+  showSimulator.mockImplementationOnce(async () => {
+    controller.abort(reason);
+    return { exitCode: 0, stdout: '', stderr: '' };
+  });
+  await expect(ensureAppleReady(host, simulator(), controller.signal)).rejects.toBe(reason);
+  expect(calls.some(({ args }) => args.includes('shutdown'))).toBe(false);
+});
+
 test('a cold boot reveals Simulator.app without taking focus from the frontmost app', async () => {
   const { host } = coldSimulatorHost({});
   const commandRun = vi.fn(async () => ({ stdout: '', stderr: '', exitCode: 0 }));

@@ -37,6 +37,7 @@ export async function webBrowserLifecycleCheck(
       },
     };
   } catch (error) {
+    signal?.throwIfAborted();
     return {
       id: 'web-agent-browser-processes',
       status: 'info',

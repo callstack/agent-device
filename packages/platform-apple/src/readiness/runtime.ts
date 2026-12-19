@@ -119,7 +119,7 @@ async function bootSimulator(
     await showSimulator(host, signal);
     signal.throwIfAborted();
   } catch (error) {
-    if (started && signal.aborted) await shutdownSimulator(host, device);
+    if (started && !bootComplete && signal.aborted) await shutdownSimulator(host, device);
     signal.throwIfAborted();
     // The wait ended past its deadline: report the budget, not whichever tool call it cut short.
     // The Simulator keeps booting so the next attempt finds it further along or ready.

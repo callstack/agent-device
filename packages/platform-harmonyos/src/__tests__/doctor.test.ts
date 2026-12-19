@@ -76,3 +76,16 @@ test('HarmonyOS doctor says which environment it read when no HDC answers', asyn
   });
   assert.doesNotMatch(JSON.stringify(check), /\/host-state/);
 });
+
+test('canceling an HDC probe preserves the caller reason', async () => {
+  const controller = new AbortController();
+  const { commands } = createHarmonyHostStub().toolbox;
+  const run = async () => {
+    controller.abort();
+    throw new Error('probe stopped');
+  };
+  await assert.rejects(
+    harmonyToolchainCheck({ ...commands, run }, controller.signal),
+    (error) => error === controller.signal.reason,
+  );
+});

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import {
   withTestDeviceInventory,
   withTestDeviceInventoryProvider as withDeviceInventoryProvider,
@@ -404,6 +404,53 @@ test('a host diagnostic local read still running at the deadline gets the platfo
   assert.equal(vega?.status, 'warn');
   assert.equal(vega?.evidence?.reason, DEADLINE_REASON);
 });
+
+test.each(['clock', 'timer', 'scoped'])(
+  'inventory preserves a refusal at the %s cutoff',
+  async (mode) => {
+    vi.useFakeTimers();
+    const id = 'doctor-inventory-refusal';
+    const registration = registerRequestAbort(id, undefined, { resultDeadlineMs: Date.now() + 50 });
+    const deadline = createDoctorDeadline(id);
+    const checks: DoctorCheck[] = [];
+    const release = Promise.withResolvers<void>();
+    try {
+      await withTestDeviceInventory(
+        {
+          local: async ({ platform }) => {
+            if (platform === 'android') return [ANDROID_EMULATOR];
+            await release.promise;
+            if (platform === 'vega') throw new AppError('INVALID_ARGS', 'Invalid Vega selector');
+            if (platform === 'apple') throw createRequestCanceledError();
+            return await new Promise<never>(() => {});
+          },
+        },
+        async () => {
+          const flags = mode === 'scoped' ? { platform: 'vega' as const } : {};
+          const req = { token: 't', session: 'default', command: 'doctor', flags, positionals: [] };
+          const pending = appendDeviceInventoryCheck(checks, req, undefined, {}, deadline);
+          await vi.advanceTimersByTimeAsync(0);
+          if (mode === 'clock') vi.setSystemTime(deadline.atMs!);
+          else vi.advanceTimersByTime(50);
+          release.resolve();
+          await pending;
+        },
+      );
+      const row = mode === 'scoped' ? 'device' : 'device-vega';
+      assert.equal(checks.find((check) => check.id === row)?.evidence?.code, 'INVALID_ARGS');
+      if (mode !== 'scoped') {
+        assert.equal(
+          checks.find((check) => check.id === 'device-apple')?.evidence?.reason,
+          DEADLINE_REASON,
+        );
+      }
+    } finally {
+      deadline.close();
+      clearRequestAbortRegistration(registration);
+      vi.useRealTimers();
+    }
+  },
+);
 
 test('an inventory failure before the deadline keeps its earlier evidence shape', async () => {
   const checks: DoctorCheck[] = [];

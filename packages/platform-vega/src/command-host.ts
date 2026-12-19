@@ -23,7 +23,7 @@ export type {
  */
 export type VegaCommandRunner = Readonly<{
   /** The CLI to run: `vega` when the host's `PATH` resolves it, else the host home's default install. */
-  resolveExecutable(): Promise<string | undefined>;
+  resolveExecutable(signal?: AbortSignal): Promise<string | undefined>;
   /**
    * Runs one CLI call through the host. A CLI the host cannot start arrives as the host's typed
    * `TOOL_MISSING` rejection; {@link VegaCommandRunner.resolveExecutable} is how a caller predicts
@@ -39,10 +39,10 @@ export type VegaCommandRunner = Readonly<{
 export function createVegaCommandRunner(host: PlatformHost): VegaCommandRunner {
   const executableHost = vegaExecutableHost(host);
   let resolved: string | undefined;
-  const resolveExecutable = async () => {
+  const resolveExecutable = async (signal?: AbortSignal) => {
     // Only a found CLI is memoized: a refusal is not, so a CLI installed after a miss still resolves.
     if (resolved) return resolved;
-    resolved = await resolveVegaExecutable(executableHost);
+    resolved = await resolveVegaExecutable(executableHost, signal);
     return resolved;
   };
   return Object.freeze({
@@ -51,7 +51,8 @@ export function createVegaCommandRunner(host: PlatformHost): VegaCommandRunner {
       await host.runCommand((await resolveExecutable()) ?? 'vega', [...args], {
         ...(options?.allowFailure === undefined ? {} : { allowFailure: options.allowFailure }),
         ...(options?.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
-        ...(options?.signal ? { signal: options.signal, detached: true } : {}),
+        ...(options?.signal ? { signal: options.signal } : {}),
+        ...(options?.detached ? { detached: true } : {}),
       }),
   });
 }

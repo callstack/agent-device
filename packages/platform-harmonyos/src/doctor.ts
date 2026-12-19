@@ -18,6 +18,7 @@ export async function harmonyToolchainCheck(
   const result = await commands
     .run(hdc, ['-v'], { signal, allowFailure: true, timeoutMs: HARMONY_TOOLCHAIN_PROBE_TIMEOUT_MS })
     .catch(() => undefined);
+  signal?.throwIfAborted();
   const versionLine = result?.exitCode === 0 ? firstOutputLine(result.stdout) : undefined;
   if (!versionLine) {
     return {

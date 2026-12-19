@@ -700,11 +700,7 @@ test('readiness and boot keep the Apple automation helper warm inside the platfo
   await binding.operations.ensureReady?.({});
   await binding.operations.bootTarget?.({});
 
-  expect(keepHot).toHaveBeenCalledTimes(3);
-  expect(keepHot).toHaveBeenNthCalledWith(1, device);
-  expect(keepHot).toHaveBeenNthCalledWith(2, device);
-  expect(keepHot).toHaveBeenNthCalledWith(3, device);
-
+  expect(keepHot.mock.calls).toEqual([[device], [device], [device]]);
   keepHot.mockClear();
   await binding.operations.ensureReady?.({ skipRunnerWarmup: true });
   expect(keepHot).not.toHaveBeenCalled();

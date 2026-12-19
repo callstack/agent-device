@@ -74,10 +74,17 @@ test('web doctor passes cancellation through to the host process table read', as
   try {
     installFakeManagedAgentBrowser(stateDir);
     const { toolbox } = createWebHostStub({ stateDir });
-    const signal = new AbortController().signal;
-    const list = vi.fn(toolbox.host.processes.list);
+    const controller = new AbortController();
+    const signal = controller.signal;
+    const list = vi.fn(toolbox.host.processes.list).mockImplementationOnce(async () => {
+      controller.abort();
+      throw new Error('scan stopped');
+    });
     const host = { ...toolbox.host, processes: { ...toolbox.host.processes, list } };
-    await webBrowserLifecycleCheck(stateDir, { ...toolbox, host }, signal);
+    await assert.rejects(
+      webBrowserLifecycleCheck(stateDir, { ...toolbox, host }, signal),
+      (error) => error === signal.reason,
+    );
     assert.equal(list.mock.calls[0]?.[0].signal, signal);
   } finally {
     fs.rmSync(stateDir, { recursive: true, force: true });

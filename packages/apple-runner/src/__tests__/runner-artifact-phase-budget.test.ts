@@ -71,12 +71,10 @@ test('the cache decision leaves the build the whole phase budget', async () => {
 });
 
 test.each([4_000, 10_000])('background prewarm spends %i ms before xcodebuild', async (elapsed) => {
-  const signal = new AbortController().signal;
-  const build = prewarmAppleRunnerCache(IOS_SIMULATOR, { signal, buildTimeoutMs: 10_000 });
+  const build = prewarmAppleRunnerCache(IOS_SIMULATOR, { buildTimeoutMs: 10_000 });
   assert.ok(build);
   clock.nowMs += elapsed;
   await build;
-  assert.equal(signal.aborted, false);
   assert.deepEqual(
     runCmdStreaming.mock.calls.map(([cmd, , options]) => [cmd, options.timeoutMs]),
     elapsed === 10_000 ? [] : [['xcodebuild', 6_000]],
