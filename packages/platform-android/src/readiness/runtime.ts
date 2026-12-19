@@ -114,7 +114,7 @@ async function ensureEmulatorReady(
   // coming up; a step that failed on its own does not, even past the deadline.
   const bootWait: BootWaitProgress = { budgetSpentWithBootRunning: false };
   // The device this boot last named: the AVD until the launched emulator answers, then its serial.
-  // Only a boot that got a serial can ask who owns the launch; the earlier window stops as base did.
+  // Only a boot that got a serial can ask who owns the launch; the earlier window keeps its launch.
   let bootDevice: DeviceInfo = selected;
   try {
     const discovered =
@@ -161,13 +161,15 @@ async function ensureEmulatorReady(
  * Ownership is recorded under the emulator's serial, so only a boot that resolved one can ask, and
  * the asking is the composed stop's: it answers ownership and runs the bound host stop under one
  * hold of the device's claim lock, and only its proof that nothing else owns the launch lets the
- * stop happen.
+ * stop happen. The device it settles is the one discovery matched by normalized AVD name: distinct
+ * AVDs can share a normalized display name, and a model-fallback name matches no AVD — a limit of
+ * the address readiness resolves, kept as it is.
  * A boot with no composed stop keeps its launch — stopping requires that proof, and a caller that
- * cannot give it leaves the process alone. A boot that failed before discovery named a serial has no
- * ownership state to ask about and stops its launch through the host: settling that address would
- * take one more inventory pass, and every inventory probe runs under the request's own signal, which
- * a canceled request has already aborted — the pass could only ever fail. That window, where a
- * second client's claim goes unasked, is tracked in #5759.
+ * cannot give it leaves the process alone. A boot that failed before discovery named a serial keeps
+ * its launch too (#5759): its address is the AVD, not the serial ownership is recorded under, and
+ * naming one after the fact would settle the stop on an inventory pass the failed request's own
+ * scope can only fail — and one a hidden claimed launch beside a visible same-exact-name emulator
+ * defeats — so the deferral is recorded instead.
  */
 async function stopFailedLaunch(
   host: AndroidReadinessHost,
@@ -177,7 +179,14 @@ async function stopFailedLaunch(
   bootFailure: unknown,
 ): Promise<void> {
   if (!isRunningEmulator(bootDevice)) {
-    await terminateLaunch(host, launchedPid, bootFailure);
+    // No serial means no ownership to ask about and no address the composed stop could act on.
+    // The launch is kept running, the deferral is recorded, and the boot failure stays the
+    // caller's: a signal without the ownership answer is what #5759 refuses.
+    emitDiagnostic({
+      level: 'warn',
+      phase: 'android_emulator_launch_stop_deferred',
+      data: { pid: launchedPid, device: bootDevice.id, reason: 'serial-unnamed' },
+    });
     return;
   }
   const stopUnownedLaunch = input.stopUnownedAndroidEmulatorLaunch;
@@ -207,31 +216,6 @@ async function stopFailedLaunch(
       data: {
         pid: launchedPid,
         device: bootDevice.id,
-        error: error instanceof Error ? error.message : String(error),
-        bootFailure: bootFailure instanceof Error ? bootFailure.message : String(bootFailure),
-      },
-    });
-  }
-}
-
-/**
- * Stops this request's launch through the host, keeping the failure that caused the stop: a refused
- * stop, such as a denied `device-shutdown` policy, is recorded beside that failure, never in its
- * place.
- */
-async function terminateLaunch(
-  host: AndroidReadinessHost,
-  launchedPid: number,
-  bootFailure: unknown,
-): Promise<void> {
-  try {
-    await host.deviceReadiness.androidEmulator.terminate(launchedPid);
-  } catch (error) {
-    emitDiagnostic({
-      level: 'warn',
-      phase: 'android_emulator_launch_terminate_failed',
-      data: {
-        pid: launchedPid,
         error: error instanceof Error ? error.message : String(error),
         bootFailure: bootFailure instanceof Error ? bootFailure.message : String(bootFailure),
       },

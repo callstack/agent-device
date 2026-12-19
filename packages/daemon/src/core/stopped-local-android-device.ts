@@ -24,8 +24,8 @@ type RequestFlags = NonNullable<DaemonRequest['flags']>;
  * The composed launch stop is required: after serial discovery, a boot that fails stops the
  * emulator it launched only through the stop's proof that no other session or claim owns it
  * (#4993). Before discovery names a serial there is no ownership to ask about, and the readiness
- * runtime stops the launch through the host without asking the stop. A caller with no stop to
- * compose has no boot path here to give one.
+ * runtime keeps the launch running instead of settling it without that proof (#5759). A caller
+ * with no stop to compose has no boot path here to give one.
  */
 export async function bootStoppedLocalAndroidDevice(params: {
   device: DeviceInfo;
