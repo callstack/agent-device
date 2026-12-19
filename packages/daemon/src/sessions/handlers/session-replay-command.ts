@@ -149,6 +149,10 @@ export const handleReplayTestCommand: SessionCommandHandler = async ({
   }
   const coordinator = new SessionCoordinator(sessionStore);
   const attempts = new Map<string, { running: boolean; requestId?: string; ref?: SessionRef }>();
+  // #5129: the parent binding the attempt sessions may borrow, captured against the parent
+  // session's live ref once, here. Nested attempt dispatches carry it on the request's private
+  // half; the claim gates re-verify it is still the live session before borrowing anything.
+  const suiteAttemptParent = sessionStore.lookup(sessionName);
   const isRunning = (name: string) => {
     const attempt = attempts.get(name);
     return attempt?.running === true && !isRequestCanceled(attempt.requestId);
@@ -249,6 +253,9 @@ export const handleReplayTestCommand: SessionCommandHandler = async ({
         ...nested,
         internal: {
           ...nested.internal,
+          ...(attempt !== undefined && suiteAttemptParent !== undefined
+            ? { testAttemptParent: suiteAttemptParent }
+            : {}),
           onLifetimePublished: (address, lifetime) => {
             if (attempt && name === address && isRunning(name)) {
               const ref = coordinator.pin(req, name);

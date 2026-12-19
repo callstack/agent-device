@@ -12,7 +12,7 @@ import {
 import type { SessionSurface } from '@agent-device/contracts/session';
 import type { OpenApplicationTiming } from '@agent-device/contracts/application-lifecycle-runtime';
 import { resolveSessionBootOwnership } from './session-boot-ownership.ts';
-import type { DeviceInfo } from '@agent-device/kernel/device';
+import { canHostScopedDevices, type DeviceInfo } from '@agent-device/kernel/device';
 import type { DaemonPlatformServices } from '../../../core/platform-services.ts';
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
 import { requestCwd } from '../../../core/context.ts';
@@ -84,7 +84,6 @@ import {
 import { appendResponseWarning } from './session-open-warnings.ts';
 import { buildDeviceClaimConflictError } from '../../../resources/device/device-claim-conflict.ts';
 import { deviceClaimRuleForOwner } from '../../../resources/device/device-claim-rule.ts';
-import { replayTestAttemptParentSession } from '../../../resources/device/replay-test-attempt-session.ts';
 import { errorResponse, type DaemonResponse } from '@agent-device/kernel/contracts';
 
 const OPEN_CLAIM_REASONS = {
@@ -613,23 +612,29 @@ async function acquireDeviceClaimForOwner(params: {
 
 /**
  * The claim a replay test attempt session (#5129) borrows: the live `open-session` claim its
- * own parent session holds for this device, recorded by this daemon from this request's
- * workspace root. The attempt's name alone borrows nothing — the record must name the derived
- * parent, belong to this daemon, and come from the borrowing request's workspace.
+ * suite creator's parent session still holds for this device. The binding is the suite
+ * creator's captured parent ref, never a request-supplied name: the ref must still be the live
+ * session, the record must belong to this daemon and this request's workspace root, and a
+ * host-scoped device keeps its full acquisition (a borrow would skip the host claim check).
  */
 function findBorrowedAttemptParentClaim(params: {
   req: DaemonRequest;
   host: HostEnvironment;
   device: DeviceInfo;
-  sessionName: string;
   sessionStore: SessionStore;
 }): DeviceClaim | undefined {
-  const parentSession = replayTestAttemptParentSession(params.sessionName);
-  if (parentSession === undefined) return undefined;
+  const parentRef = params.req.internal?.testAttemptParent;
+  if (
+    parentRef === undefined ||
+    params.sessionStore.resolveCurrent(parentRef) === undefined ||
+    canHostScopedDevices(params.device)
+  ) {
+    return undefined;
+  }
   const requestScopeRoot = resolveCallerScopeRoot(requestCwd(params.req, params.host));
   return findCoveringOpenSessionClaim({
     device: params.device,
-    coveredSessions: [parentSession],
+    coveredSessions: [parentRef.address],
     coveredClaimIsOwnedByRequest: (claim) =>
       resolveCallerScopeRoot(claim.workspace) === requestScopeRoot,
     stateDir: params.sessionStore.resolveDaemonStateDir(),
@@ -669,24 +674,20 @@ export async function openNewSessionWithDeviceClaim(params: {
     platformServices,
   } = params;
   requireOpenSessionAdmission(req, sessionStore, undefined);
-  // #5129: an attempt session opens on the device its own parent session holds. The parent's
-  // verified claim stands in for this open's own: neither the session contention check nor
-  // claim acquisition refuses it, the attempt takes no claim of its own, and its close
-  // releases nothing the parent holds.
+  // #5129: an attempt session opens on the device its suite creator's parent session still
+  // holds. The verified parent claim stands in for this open's own: the contention check is
+  // exempted for that parent alone — any other holder still refuses — claim acquisition is
+  // skipped, the attempt takes no claim of its own, and its close releases nothing.
   const borrowedParentClaim =
     deviceClaimRuleForOwner(lifecycle.owner) === 'ordinary'
-      ? findBorrowedAttemptParentClaim({
-          req,
-          host: params.host,
-          device,
-          sessionName,
-          sessionStore,
-        })
+      ? findBorrowedAttemptParentClaim({ req, host: params.host, device, sessionStore })
       : undefined;
-  const conflict =
-    borrowedParentClaim === undefined
-      ? findSessionDeviceConflict({ req, device, sessionStore })
-      : undefined;
+  const conflict = findSessionDeviceConflict({
+    req,
+    device,
+    sessionStore,
+    ...(borrowedParentClaim === undefined ? {} : { exemptSession: borrowedParentClaim.session }),
+  });
   if (conflict) return { type: 'response', response: conflict };
 
   const ownerClaim =

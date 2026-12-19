@@ -158,11 +158,6 @@ function noReplayTestsMatchedRemedy(platformFilter: PlatformSelector, undeclared
     : `Run a source that declares ${platformFilter}, or drop --platform.`;
 }
 
-/**
- * The attempt session's name. The daemon mirrors this shape to read the parent session back
- * (`replayTestAttemptParentSession` in `packages/daemon/src/resources/device/`), so a test attempt
- * can run under its parent's device claim (#5129); a change here must keep that mirror matching.
- */
 export function buildReplayTestSessionName(
   sessionName: string,
   suiteInvocationId: string,
