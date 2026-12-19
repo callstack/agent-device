@@ -168,7 +168,9 @@ test('a tvOS simulator launch with no prompt leaves the open as it was', async (
   expect(interactor.acceptAlert).not.toHaveBeenCalled();
 });
 
-test.each(['missing', 'empty', 'error', 'expired', 'background', 'stopped', 'starting'] as const)(
+const tvLaunchBudgets: Partial<Record<string, number>> = { expired: 0, short: 5_000, full: 15_000 };
+const tvLaunchStates = ['missing', 'empty', 'error', 'background', 'stopped', 'starting'];
+test.each([...tvLaunchStates, ...Object.keys(tvLaunchBudgets)])(
   'a prompt-free tvOS launch distinguishes %s state from delivery',
   async (scenario) => {
     const { lifecycle, interactor } = launchUrlSimulator(
@@ -199,23 +201,26 @@ test.each(['missing', 'empty', 'error', 'expired', 'background', 'stopped', 'sta
       };
     }
     const input = launchUrlInput();
+    const budget = tvLaunchBudgets[scenario];
     const result = lifecycle.openApplication(
-      scenario === 'expired' ? { ...input, execution: { requestDeadlineAtMs: Date.now() } } : input,
+      budget === undefined
+        ? input
+        : { ...input, execution: { requestDeadlineAtMs: start + budget } },
     );
-    const expected =
-      scenario === 'stopped'
-        ? expect(result).rejects.toMatchObject({
-            details: { reason: 'launch_confirmation_unanswered', appBundleId: 'com.example.app' },
-          })
-        : expect(result).resolves.toMatchObject(
-            scenario === 'starting'
-              ? { timing: { postOpenObservation: 'observable' } }
-              : { launchConfirmationProbeFailure: 'runner' },
-          );
+    const stopped = scenario === 'stopped' || scenario === 'full';
+    const expected = stopped
+      ? expect(result).rejects.toMatchObject({
+          details: { reason: 'launch_confirmation_unanswered', appBundleId: 'com.example.app' },
+        })
+      : expect(result).resolves.toMatchObject(
+          scenario === 'starting'
+            ? { timing: { postOpenObservation: 'observable' } }
+            : { launchConfirmationProbeFailure: 'runner' },
+        );
     await vi.runAllTimersAsync();
     await expected;
     if (scenario === 'expired') expect(reads).toBe(0);
-    if (scenario === 'stopped') expect(reads).toBeGreaterThan(1);
+    if (stopped || scenario === 'short') expect(reads).toBeGreaterThan(1);
     expect(interactor.acceptAlert).not.toHaveBeenCalled();
   },
 );

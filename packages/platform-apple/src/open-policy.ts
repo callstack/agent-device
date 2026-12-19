@@ -246,7 +246,8 @@ async function answerConfirmationOnce(
   if (!acceptAttempted) {
     // A tvOS launch has no bridge verdict. A prompt-free poll reads the target without activation.
     return {
-      observed: attempt.outcome === 'absent' ? (attempt.observed ?? round.observed) : round.observed,
+      observed:
+        attempt.outcome === 'absent' ? (attempt.observed ?? round.observed) : round.observed,
       ...reported,
       acceptAttempted,
       confirmationStillPresent,
