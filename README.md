@@ -44,9 +44,9 @@ agent-device help workflow
 
 Run `doctor` yourself before you hand the CLI to an agent. `help workflow` links to the guides for debugging, replay, and profiling.
 
-### Grok Build and Cursor
+### Cursor plugin manifest
 
-The plugin adds four skills for device automation, iOS simulators, Android emulators, and exploratory testing. Install the CLI separately in the environment where the agent runs. From a checkout of this repository, load the plugin locally with `cursor-agent --plugin-dir .`.
+The [Cursor-format manifest](.cursor-plugin/plugin.json) points to four [skills](skills/): device automation, iOS simulators, Android emulators, and exploratory testing. Install the agent-device CLI separately where the agent runs. Loading the plugin in Cursor and Grok Build is unverified.
 
 With your app installed on a local simulator, try this prompt:
 
