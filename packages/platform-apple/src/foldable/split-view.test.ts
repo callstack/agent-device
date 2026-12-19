@@ -137,13 +137,13 @@ test.each([
 });
 
 test('an unreadable app window refuses the divider drag before any touch', async () => {
-  const error: unknown = await performSplit(
+  const rejection: unknown = await performSplit(
     simulator(),
     IPHONE_DUO_OPEN,
     'split-view-exit',
     {},
-  ).catch((rejected: unknown) => rejected);
-  expect(error).toMatchObject({
+  ).catch((error: unknown) => error);
+  expect(rejection).toMatchObject({
     code: 'UNSUPPORTED_OPERATION',
     details: {
       reason: 'split_view_unavailable',
