@@ -60,17 +60,29 @@ final class TouchPlanInjector {
 
   private static int injectDoubleTap(TouchPlan plan, Platform platform) {
     PointerState pointer = pointerStateAt(plan, 0);
-    long firstUp = injectTap(pointer, platform.now(), plan.durationMs, false, 0, platform);
-    sleepUntil(platform, firstUp + DOUBLE_TAP_GAP_MS);
+    Tap first = injectTap(pointer, platform.now(), plan.durationMs, false, 0, platform);
+    sleepUntil(platform, first.upTimeMs + DOUBLE_TAP_GAP_MS);
     long secondDown = platform.now();
-    if (secondDown - firstUp > platform.doubleTapTimeoutMs()) {
+    if (secondDown - first.upTimeMs > platform.doubleTapTimeoutMs()) {
       throw new IllegalStateException("The Android double tap window elapsed after the first tap");
     }
-    injectTap(pointer, secondDown, plan.durationMs, true, 2, platform);
-    return 4;
+    // The second tap starts from the counts the first tap actually injected.
+    return injectTap(pointer, secondDown, plan.durationMs, true, first.injectedEvents, platform)
+        .injectedEvents;
   }
 
-  private static long injectTap(
+  /** One tap's contact end and the plan count after it. */
+  private static final class Tap {
+    final long upTimeMs;
+    final int injectedEvents;
+
+    Tap(long upTimeMs, int injectedEvents) {
+      this.upTimeMs = upTimeMs;
+      this.injectedEvents = injectedEvents;
+    }
+  }
+
+  private static Tap injectTap(
       PointerState pointer, long downTime, int durationMs, boolean waitForDispatch,
       int injectedEvents, Platform platform) {
     int afterDown = injectEvent(
@@ -86,7 +98,7 @@ final class TouchPlanInjector {
           pointer,
           waitForDispatch,
           afterDown);
-      return upTime;
+      return new Tap(upTime, afterDown + 1);
     } catch (RuntimeException error) {
       injectCancel(platform, downTime, platform.now(), pointer, afterDown);
       throw error;

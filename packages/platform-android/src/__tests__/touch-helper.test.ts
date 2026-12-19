@@ -15,7 +15,7 @@ import {
   readAndroidTouchHelperFinalRecord,
   readAndroidTouchHelperViewportReading,
 } from '../touch-helper.ts';
-import { readAndroidTouchInjectionRefusal } from '../touch-injection-refusal.ts';
+import { readAndroidTouchInjectionRefusal } from '../snapshot-helper-session.ts';
 import { resolveAndroidHelperArtifact } from '../helper-package-install.ts';
 import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from './test-utils/android-snapshot-helper.ts';
 import {

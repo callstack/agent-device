@@ -206,10 +206,10 @@ the XML body after the header block, as described below. The response protocol l
 
 A `gesture` whose injection the framework refused reports
 `errorType=com.callstack.agentdevice.snapshothelper.InputInjectionRefused` with `injectedEvents`,
-the events whose injection returned true before the refusal, and `refusedEvent`, the MotionEvent
-action of the refused event. A false return alone establishes neither why, nor whether an earlier
-contact changed the screen. The plan stops at the refusal and is never replayed. No other gesture
-failure carries these two fields.
+the count of events whose injection returned true before the refusal, and `refusedEvent`, the
+MotionEvent action of the refused event. A false return alone establishes neither why, nor whether
+an earlier contact changed the screen. The plan stops at the refusal and is never replayed. No
+other gesture failure carries these two fields.
 
 When an input method window overlaps the application's vertical swipe path, `viewport` responses
 also include `keyboardX`, `keyboardY`, `keyboardWidth`, and `keyboardHeight`. All four fields are

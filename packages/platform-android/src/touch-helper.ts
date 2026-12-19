@@ -23,7 +23,9 @@ import {
 import type { AndroidLoweredTouchPlan } from './touch-plan-lowering.ts';
 import { retireCanceledAndroidSnapshotHelperCommand } from './snapshot-helper-retirement.ts';
 import {
+  androidTouchInjectionRefusedError,
   discloseHelperTouchDispatch,
+  readAndroidTouchInjectionRefusal,
   runAndroidSnapshotHelperSessionTouchCommand,
   type AndroidTouchHelperAction,
 } from './snapshot-helper-session.ts';
@@ -40,10 +42,7 @@ import {
   type AndroidHelperSessionOptions,
   type AndroidSnapshotHelperManifest,
 } from './snapshot-helper-types.ts';
-import {
-  androidTouchInjectionRefusedError,
-  readAndroidTouchInjectionRefusal,
-} from './touch-injection-refusal.ts';
+
 
 export const ANDROID_TOUCH_PLAN_PROTOCOL = 'android-touch-plan-v1';
 /** The diagnostic phase of one gesture that the snapshot helper injects. */

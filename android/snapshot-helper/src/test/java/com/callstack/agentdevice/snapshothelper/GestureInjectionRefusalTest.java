@@ -17,18 +17,15 @@ public final class GestureInjectionRefusalTest {
 
   static void run() {
     doubleTapStopsAtTheRefusedSecondDownWithoutReplay();
+    doubleTapReportsItsFullSequenceOnSuccess();
     firstEventRefusalCarriesNoInjectedEvents();
     refusedUpAttemptsCleanupAndKeepsItsOwnRefusal();
-    refusalEvidenceFeedsBothTransports();
+    refusalEvidenceFeedsTheSharedFieldsAndSessionFrame();
   }
 
   private static void doubleTapStopsAtTheRefusedSecondDownWithoutReplay() {
     FakePlatform platform = new FakePlatform(2);
-    InputInjectionRefused refusal = refusalOf(platform, doubleTapPlan());
-    assertInt(2, refusal.injectedEvents, "injectedEvents");
-    if (!"DOWN".equals(refusal.refusedEvent)) {
-      throw new AssertionError("Expected DOWN refused, got " + refusal.refusedEvent);
-    }
+    assertRefusal(refusalOf(platform, doubleTapPlan()), 2, "DOWN");
     assertCalls(
         platform,
         new long[][] {
@@ -39,24 +36,30 @@ public final class GestureInjectionRefusalTest {
         "the refused second DOWN is the last dispatch");
   }
 
+  private static void doubleTapReportsItsFullSequenceOnSuccess() {
+    FakePlatform platform = new FakePlatform(Integer.MAX_VALUE);
+    assertInt(4, TouchPlanInjector.inject(doubleTapPlan(), platform), "injected");
+    assertCalls(
+        platform,
+        new long[][] {
+          {MotionEvent.ACTION_DOWN, 0, 0},
+          {MotionEvent.ACTION_UP, 0, CONTACT_MS},
+          {MotionEvent.ACTION_DOWN, CONTACT_MS + GAP_MS, CONTACT_MS + GAP_MS},
+          {MotionEvent.ACTION_UP, CONTACT_MS + GAP_MS, 2 * CONTACT_MS + GAP_MS},
+        },
+        "the full double tap sequence");
+  }
+
   private static void firstEventRefusalCarriesNoInjectedEvents() {
     FakePlatform platform = new FakePlatform(0);
-    InputInjectionRefused refusal = refusalOf(platform, doubleTapPlan());
-    assertInt(0, refusal.injectedEvents, "injectedEvents");
-    if (!"DOWN".equals(refusal.refusedEvent)) {
-      throw new AssertionError("Expected DOWN refused, got " + refusal.refusedEvent);
-    }
+    assertRefusal(refusalOf(platform, doubleTapPlan()), 0, "DOWN");
     assertCalls(
         platform, new long[][] {{MotionEvent.ACTION_DOWN, 0, 0}}, "a refused first event dispatches nothing else");
   }
 
   private static void refusedUpAttemptsCleanupAndKeepsItsOwnRefusal() {
     FakePlatform platform = new FakePlatform(1);
-    InputInjectionRefused refusal = refusalOf(platform, doubleTapPlan());
-    assertInt(1, refusal.injectedEvents, "injectedEvents");
-    if (!"UP".equals(refusal.refusedEvent)) {
-      throw new AssertionError("Expected UP refused, got " + refusal.refusedEvent);
-    }
+    assertRefusal(refusalOf(platform, doubleTapPlan()), 1, "UP");
     assertCalls(
         platform,
         new long[][] {
@@ -67,7 +70,7 @@ public final class GestureInjectionRefusalTest {
         "the refused UP is released by a best-effort cancel, which is itself refused and swallowed");
   }
 
-  private static void refusalEvidenceFeedsBothTransports() {
+  private static void refusalEvidenceFeedsTheSharedFieldsAndSessionFrame() {
     InputInjectionRefused refusal = new InputInjectionRefused(2, "DOWN");
     String[] evidence = TouchCommandHandler.refusalEvidence(refusal);
     List<String> expected = List.of("injectedEvents", "2", "refusedEvent", "DOWN");
@@ -95,6 +98,15 @@ public final class GestureInjectionRefusalTest {
       throw new AssertionError("Expected the refusal to reach the caller");
     } catch (InputInjectionRefused refusal) {
       return refusal;
+    }
+  }
+
+  private static void assertRefusal(
+      InputInjectionRefused refusal, int expectedCount, String expectedEvent) {
+    assertInt(expectedCount, refusal.injectedEvents, "injectedEvents");
+    if (!expectedEvent.equals(refusal.refusedEvent)) {
+      throw new AssertionError(
+          "Expected " + expectedEvent + " refused, got " + refusal.refusedEvent);
     }
   }
 
