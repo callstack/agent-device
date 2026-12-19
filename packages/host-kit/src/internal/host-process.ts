@@ -159,7 +159,7 @@ async function readProcessIdentityRows(
   }
   const psTimeoutMs = budget?.timeoutMs ?? PS_TIMEOUT_MS;
   if (hostPlatform() === 'darwin') {
-    // The boundary answers identity and the zombie question; a refused command read leaves the facts honestly incomplete.
+    // The boundary answers identity; a refused command read leaves the facts honestly incomplete.
     const listed = await runHostPsAsync(
       HOST_PROCESS_COMMAND_PS_ARGS(pids),
       psTimeoutMs,
@@ -170,8 +170,7 @@ async function readProcessIdentityRows(
     for (const pid of pids) {
       const observed = readMacosProcessIdentity(pid);
       const command = commands.get(pid) ?? null;
-      // A zombie row survives without a lifetime or a command: the zombie proof is the answer.
-      if (observed.startTime === null && command === null && observed.zombie === null) continue;
+      if (observed.startTime === null && command === null) continue;
       facts.set(pid, { startTime: observed.startTime, command, zombie: observed.zombie });
     }
     return facts;
@@ -291,7 +290,7 @@ const POSIX_TOKEN_MAX_EPOCH_MS = 253_402_300_799_000;
 
 /** A `macos:` token's boot UUID (or `-` for none), whole-second start, and sub-second remainder. */
 const MACOS_START_TOKEN =
-  /^macos:(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|-):(0|[1-9]\d{0,19}):(0|[1-9]\d{0,5})$/;
+  /^macos:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|-):(0|[1-9]\d{0,19}):(0|[1-9]\d{0,5})$/;
 
 /** The source of a start token. A `posix:` value has one only in the form a read writes. */
 function startTimeTokenSource(value: string): 'linux' | 'macos' | 'posix' | 'windows' | undefined {
@@ -309,17 +308,24 @@ export function processStartTimesDiffer(
 ): boolean {
   if (!left || !right) return false;
   const source = startTimeTokenSource(left);
-  return source !== undefined && source === startTimeTokenSource(right) && left !== right;
+  if (source !== 'macos')
+    return source !== undefined && source === startTimeTokenSource(right) && left !== right;
+  // Boot visibility alone is no different lifetime: identical births across a missing boot UUID prove nothing; different instants prove a difference; two visible boots name two lifetimes.
+  const a = MACOS_START_TOKEN.exec(left);
+  const b = MACOS_START_TOKEN.exec(right);
+  if (!a || !b) return false;
+  if (a[2] !== b[2] || a[3] !== b[3]) return true;
+  return a[1] !== '-' && b[1] !== '-' && a[1] !== b[1];
 }
 
 // #2376: the one typed macOS identity boundary. unique-pid's prebuilt in-process addon (proc_pidinfo)
-// answers the start time and the zombie question, so a sandbox that refuses the `ps` spawn still gets an
-// identity read. The static import is pure JS — the native addon loads on first capture (ADR 0019).
+// answers it without the `ps` spawn; the static import is pure JS, the addon loads on first capture (ADR 0019).
 const MACOS_IDENTITY_TOOL = 'unique-pid';
 
 type MacosProcessIdentity = Readonly<{
-  /** The `macos:` start token, or null when the addon named no lifetime; zombie proof, or null when unanswered. */
+  /** The `macos:` start token, or null when the addon named no lifetime. */
   startTime: string | null;
+  /** False only for a described pid; null whenever the addon answered no lifetime. */
   zombie: boolean | null;
   /** The denial or failure of the read itself; it explains, never causes. */
   failure?: ProcessIdentityReadFailure;
@@ -336,7 +342,9 @@ function readMacosProcessIdentity(pid: number): MacosProcessIdentity {
     return { startTime, zombie: startTime === null ? null : false };
   }
   const { code, message } = captured.error;
-  if (code === 'NOT_FOUND') return { startTime: null, zombie: isProcessAlive(pid) ? true : null };
+  // Gone names no lifetime. Gone-beside-`kill(0)` is no independent zombie state and proves nothing
+  // across pid reuse, so the zombie question stays ambiguous instead of answered by correlation.
+  if (code === 'NOT_FOUND') return { startTime: null, zombie: null };
   const error =
     code === 'ACCESS_DENIED'
       ? Object.assign(new Error(message), { code: 'EPERM' })
@@ -390,7 +398,8 @@ export function readProcessCommand(
 // A terminated Windows process leaves the CIM table, so no live pid there can be a zombie.
 export function isProcessZombie(pid: number): boolean {
   if (isWindowsHostPlatform()) return false;
-  if (hostPlatform() === 'darwin') return readMacosProcessIdentity(pid).zombie === true;
+  // macOS answers no independent process state: the addon names no zombie and gone-beside-alive proves nothing.
+  if (hostPlatform() === 'darwin') return false;
   return readPosixProcessFieldOutcome(pid, 'state=').value?.startsWith('Z') ?? false;
 }
 
@@ -421,15 +430,14 @@ export async function readHostProcessIdentityObservationsAsync(
   return identityObservations([...rows, ...listed]);
 }
 
-/** The boundary's snapshot rows: a described pid is alive and not an unreaped zombie; a zombie's empty start token proves nothing, as an unreadable one must. */
+/** The boundary's snapshot rows: only a described pid gets one — a described pid is alive, and an undescribed one is unknown evidence, never a zombie claim. */
 function macosIdentityObservations(
   pids: readonly number[],
 ): ReadonlyMap<number, HostProcessIdentityObservation> {
   const rows: HostProcessIdentityRow[] = [];
   for (const pid of pids) {
-    const observed = readMacosProcessIdentity(pid);
-    if (observed.startTime !== null) rows.push({ pid, state: 'S', startTime: observed.startTime });
-    else if (observed.zombie === true) rows.push({ pid, state: 'Z', startTime: '' });
+    const startTime = readMacosProcessIdentity(pid).startTime;
+    if (startTime !== null) rows.push({ pid, state: 'S', startTime });
   }
   return identityObservations(rows);
 }
@@ -446,9 +454,7 @@ function splitByLinuxStat(
 }
 
 function identityObservations(rows: readonly HostProcessIdentityRow[]) {
-  return new Map<number, HostProcessIdentityObservation>(
-    rows.map(({ pid, state, startTime }) => [pid, { state, startTime }]),
-  );
+  return new Map(rows.map(({ pid, state, startTime }) => [pid, { state, startTime }]));
 }
 
 type HostProcessIdentityRow = Readonly<{ pid: number; state: string; startTime: string }>;
@@ -743,10 +749,8 @@ export async function waitForProcessExit(pid: number, timeoutMs: number): Promis
 type StopSignal = GracefulStopSignal | 'SIGKILL';
 
 /**
- * The outcome of a stop a caller may act on. `stopped`: the host released the pid, or proved it now
- * names a different process. `retained` + `signal-failed`: the signal was refused by `errno`.
- * `retained` + `exit-timeout`: SIGKILL was accepted and the process outlived its budget.
- * `retained` + `identity-unverified`: nothing proves which process a signal would reach.
+ * The outcome of a stop a caller may act on. `stopped`: the host released the pid, or proved it names a different process now.
+ * `retained`: `signal-failed` (refused by `errno`), `exit-timeout` (budget outlived), `identity-unverified` (no proof which process a signal reaches).
  */
 export type ConfirmedProcessStop =
   | Readonly<{ status: 'stopped'; signal?: StopSignal; reassigned?: true }>
@@ -855,7 +859,6 @@ function stageVerdict(
   if (stage.proof === 'reassigned') return { status: 'stopped', signal, reassigned: true };
   // A refused graceful signal is the whole verdict: the host refuses SIGKILL by the same permission check.
   if (stage.proof === 'refused') return retainedSignalFailure(signal, stage.errno);
-  // The pid outlived the grace period and the host will not say what it is now.
   return { status: 'retained', reason: IDENTITY_UNVERIFIED };
 }
 
@@ -876,9 +879,7 @@ type SignalStageProof =
   | Readonly<{ proof: 'exited' | 'reassigned' | 'unverified' | 'survived' }>
   | Readonly<{ proof: 'refused'; errno: string }>;
 
-/**
- * Sends one signal and waits its budget. A pid that outlives the budget is judged again — also the next signal's identity proof — because `kill(pid, 0)` cannot tell a zombie or an exited Windows process with open handles from a live one.
- */
+/** Sends one signal and waits its budget. A pid that outlives the budget is judged again — also the next signal's identity proof — because `kill(pid, 0)` cannot tell a zombie or an exited Windows process with open handles from a live one. */
 async function proveSignalStage(
   target: ProcessStopTarget,
   signal: StopSignal,

@@ -666,14 +666,6 @@ test('only two start times in the same provenanced format prove different lifeti
   assert.equal(processStartTimesDiffer('posix:1763493000000', 'posix:1763493001000'), true);
   assert.equal(processStartTimesDiffer('linux:boot:1', 'linux:boot:2'), true);
   assert.equal(processStartTimesDiffer('202610081234567890129', '202701010000000000009'), true);
-  // The macOS boundary token proves a difference within one boot, at its own precision.
-  assert.equal(
-    processStartTimesDiffer(
-      'macos:0f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f:1763493000:1',
-      'macos:0f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f:1763493000:2',
-    ),
-    true,
-  );
   // A `posix:` second and a `macos:` instant of the same lifetime are different sources: nothing.
   assert.equal(
     processStartTimesDiffer(
@@ -709,6 +701,26 @@ test.each([
   assert.equal(processStartTimesDiffer(stored, 'posix:1763493000000'), false);
   assert.equal(processStartTimesDiffer('posix:1763493000000', stored), false);
   assert.equal(processStartTimesDiffer(stored, 'posix:corrupt-too'), false);
+});
+
+const MACOS_BOOT = '0f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f';
+const BIRTH = `macos:${MACOS_BOOT}:1763493000:1`;
+const OTHER_BIRTH = 'macos:1f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f:1763493000:1';
+const NO_BOOT = 'macos:-:1763493000:1';
+
+test.each([
+  // The sub-second remainder alone proves a difference within one boot.
+  ['one boot, births a microsecond apart', BIRTH, `macos:${MACOS_BOOT}:1763493000:2`, true],
+  // Boot visibility alone must never masquerade as a different lifetime.
+  ['identical births across a missing boot UUID', BIRTH, NO_BOOT, false],
+  ['the missing UUID in the other direction', NO_BOOT, BIRTH, false],
+  ['two visible boots at one birth instant', BIRTH, OTHER_BIRTH, true],
+  // Different birth instants prove a difference with or without boot visibility.
+  ['two missing boots, births a second apart', NO_BOOT, 'macos:-:1763493001:1', true],
+  ['a missing UUID beside different births', NO_BOOT, `macos:${MACOS_BOOT}:1763493001:1`, true],
+] as const)('macOS start tokens: %s', (_label, left, right, differs) => {
+  assert.equal(processStartTimesDiffer(left, right), differs);
+  assert.equal(processStartTimesDiffer(right, left), differs);
 });
 
 // #2376: the failure of a read that never ran, captured at the read that lost the evidence.
@@ -909,9 +921,8 @@ test('only a host refusal counts as a refusal for the disclosure gates', () => {
   );
 });
 
-// #2376: on macOS the typed boundary answers identity in-process; the process table is never
-// consulted. These run on a real synthetic owned child, and the expected token is built from
-// unique-pid's own typed answer through the same public API the boundary uses.
+// #2376: on macOS the typed boundary answers identity in-process and the process table is never consulted.
+// These run on real synthetic owned children; the expected token comes from unique-pid's own answer.
 
 const macosOnly = process.platform === 'darwin' ? test : test.skip;
 
@@ -940,7 +951,6 @@ macosOnly('the macOS identity read never consults the process table for a live c
     const token = readProcessStartTime(child.pid!);
     assert.match(token ?? '', /^macos:/, 'the boundary answers with a boot token');
     assert.equal(token, addonMacosToken(child.pid!));
-    // The one boundary answers the batch, the facts, and the zombie question alike.
     assert.deepEqual(readHostProcessIdentityObservations([child.pid!]).get(child.pid!), {
       state: 'S',
       startTime: token,
@@ -957,7 +967,7 @@ macosOnly('the macOS identity read never consults the process table for a live c
   }
 });
 
-macosOnly('an unreaped zombie is gone from the table but provably alive to kill(0)', async () => {
+macosOnly('an unreaped zombie stays ambiguous: no lifetime, and no zombie claim', async () => {
   // A perl holder forks a child that exits by itself and sleeps without wait: a true zombie.
   const holder = spawn(
     '/bin/sh',
@@ -971,17 +981,15 @@ macosOnly('an unreaped zombie is gone from the table but provably alive to kill(
     mockRunCmdSync.mockImplementation(() => {
       throw errnoError('EPERM');
     });
-    // The addon can no longer describe it, yet the pid answers kill(0): a zombie naming no lifetime.
+    // The addon names no lifetime for the zombie, and gone-beside-kill(0) is no independent state:
+    // the reads answer nothing and the zombie question stays open rather than guessed.
     assert.equal(readProcessStartTime(zombiePid), null);
-    assert.equal(isProcessZombie(zombiePid), true);
-    assert.deepEqual(readHostProcessIdentityObservations([zombiePid]).get(zombiePid), {
-      state: 'Z',
-      startTime: '',
-    });
+    assert.equal(isProcessZombie(zombiePid), false);
+    assert.equal(readHostProcessIdentityObservations([zombiePid]).has(zombiePid), false);
     assert.deepEqual(await readProcessIdentityFacts(zombiePid), {
       startTime: null,
       command: null,
-      zombie: true,
+      zombie: null,
     });
   } finally {
     holder.kill('SIGKILL');
