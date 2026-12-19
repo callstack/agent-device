@@ -2,19 +2,13 @@ import type {
   AndroidBlockingDialogObservation,
   AndroidObservationAdapter,
 } from '@agent-device/contracts/android-observation';
-import {
-  getRequestSignal,
-  throwIfRequestExecutionDeadlineExceeded,
-} from '@agent-device/host-kit/request';
-import { sleep } from '@agent-device/host-kit/retry';
+import { throwIfRequestExecutionDeadlineExceeded } from '@agent-device/host-kit/request';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   detectAndroidEscapeSurface,
   looksLikeAndroidEscapeSurface,
 } from '../../android-foreground-surface.ts';
 import type { SessionState } from '../../../core/session-state.ts';
-
-const ANDROID_FOCUS_SETTLE_MS = 200;
 
 /**
  * Post-touch escape guard. Throws when a touch left the session app for an escape surface
@@ -44,18 +38,8 @@ export async function assertAndroidPressStayedInApp(
   ) {
     return undefined;
   }
-  const startedAt = performance.now();
   const observed = await touch.readAfterAction?.();
-  if (
-    observed?.status === 'clear' &&
-    observed.focusedPackage !== undefined &&
-    observed.focusedPackage === session.appBundleId
-  ) {
-    // The helper can sample the old window while Android is switching activities.
-    const remaining = ANDROID_FOCUS_SETTLE_MS - (performance.now() - startedAt);
-    if (remaining > 0) await sleep(remaining, getRequestSignal(touch.requestId));
-    throwIfRequestExecutionDeadlineExceeded(touch.requestId);
-  }
+  if (observed !== undefined) throwIfRequestExecutionDeadlineExceeded(touch.requestId);
   const surface = await detectAndroidEscapeSurface(session, observation, {
     skipAppFocusRead: observed !== undefined,
   });

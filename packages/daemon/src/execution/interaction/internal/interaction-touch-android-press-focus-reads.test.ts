@@ -155,61 +155,68 @@ test('a press that keeps the app focused makes one shared helper read and one fo
   expect(focusReads).toEqual({ pre: 1, post: 1 });
 });
 
-test('a late switch to Settings refuses the press without replaying it', async () => {
-  vi.useFakeTimers();
-  try {
-    const settings = 'com.android.settings';
-    const { observation, focusReads } = focusAnswerObservation(APP);
-    let owner = APP;
-    mockTapPoint.mockImplementation(async () => {
-      dispatched = true;
-      setTimeout(() => {
-        owner = settings;
-      }, 150);
-      return { pressed: true };
-    });
-    const readBlockingDialog: AndroidObservationAdapter['readBlockingDialog'] = async (device) => {
-      const sample = await observation.readBlockingDialog(device);
-      if (dispatched) await new Promise((resolve) => setTimeout(resolve, 70));
-      return sample;
-    };
-    const readAppState = vi.fn(async () => ({ package: owner }));
-    const press = pressInApp({ ...observation, readBlockingDialog, readAppState });
-    const verdict = expect(press).rejects.toMatchObject({
-      code: 'COMMAND_FAILED',
-      details: { expectedPackage: APP, foregroundPackage: settings },
-    });
-    await vi.advanceTimersByTimeAsync(201);
-    expect(readAppState).toHaveBeenCalledTimes(1);
-    await verdict;
-    expect(focusReads).toEqual({ pre: 1, post: 1 });
-    expect(mockTapPoint).toHaveBeenCalledTimes(1);
-  } finally {
-    vi.useRealTimers();
-  }
+test('a switch to Settings after the shared sample refuses the press without replaying it', async () => {
+  const settings = 'com.android.settings';
+  const { observation, focusReads } = focusAnswerObservation(APP);
+  let owner = APP;
+  const readBlockingDialog: AndroidObservationAdapter['readBlockingDialog'] = async (device) => {
+    const sample = await observation.readBlockingDialog(device);
+    if (dispatched) owner = settings;
+    return sample;
+  };
+  const readAppState = vi.fn(async () => ({ package: owner }));
+
+  await expect(
+    pressInApp({ ...observation, readBlockingDialog, readAppState }),
+  ).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    details: { expectedPackage: APP, foregroundPackage: settings },
+  });
+  expect(readAppState).toHaveBeenCalledTimes(1);
+  expect(focusReads).toEqual({ pre: 1, post: 1 });
+  expect(mockTapPoint).toHaveBeenCalledTimes(1);
 });
 
-test('the request deadline interrupts the wait before a second foreground read', async () => {
-  vi.useFakeTimers();
-  try {
-    const requestId = 'android-press-deadline';
-    const { observation, dumps } = dumpsOnlyObservation(focusDump(APP));
-    const task = withRequestDeadline(requestId, 50, async () => {
-      const response = await pressInApp(observation, requestId);
-      if (!response) throw new Error('Expected a press response');
-      return response;
-    });
-    await vi.advanceTimersByTimeAsync(50);
-    expect(await task).toMatchObject({
-      ok: false,
-      error: { details: { reason: 'daemon_request_timeout', timeoutMs: 50 } },
-    });
-    expect(dumps).toEqual({ pre: 1, post: 1 });
-    expect(mockTapPoint).toHaveBeenCalledTimes(1);
-  } finally {
-    vi.useRealTimers();
-  }
-});
+test.each([0, 50])(
+  'a shared read taking %i ms adds no wait to a 50 ms press budget',
+  async (elapsed) => {
+    vi.useFakeTimers();
+    try {
+      const requestId = 'android-press-deadline';
+      const { observation } = focusAnswerObservation(APP);
+      const readAppState = vi.fn(observation.readAppState);
+      const readBlockingDialog: AndroidObservationAdapter['readBlockingDialog'] = async (
+        device,
+      ) => {
+        const sample = await observation.readBlockingDialog(device);
+        if (dispatched) vi.setSystemTime(Date.now() + elapsed);
+        return sample;
+      };
+      const task = withRequestDeadline(requestId, 50, async () => {
+        const response = await pressInApp(
+          { ...observation, readBlockingDialog, readAppState },
+          requestId,
+        );
+        if (!response) throw new Error('Expected a press response');
+        return response;
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      if (elapsed === 0) {
+        expect(readAppState).toHaveBeenCalledTimes(1);
+        expect(await task).toMatchObject({ ok: true });
+      } else {
+        expect(await task).toMatchObject({
+          ok: false,
+          error: { details: { reason: 'daemon_request_timeout', timeoutMs: 50 } },
+        });
+        expect(readAppState).not.toHaveBeenCalled();
+      }
+      expect(mockTapPoint).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 
 test('an unknown focus after the press reads the blocking dialog again after the escape guard', async () => {
   const { observation, dumps } = dumpsOnlyObservation('');

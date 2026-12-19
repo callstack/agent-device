@@ -14,7 +14,7 @@ export type AndroidEscapeSurface = {
 export async function detectAndroidEscapeSurface(
   session: SessionState,
   observation?: AndroidObservationAdapter,
-  /** `skipAppFocusRead`: a blocking-dialog read taken after the action did not show the app focused. */
+  /** `skipAppFocusRead`: read foreground state directly when the shared focus sample may be stale. */
   options: { skipAppFocusRead?: boolean } = {},
 ): Promise<AndroidEscapeSurface | null> {
   if (
