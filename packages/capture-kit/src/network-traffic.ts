@@ -165,27 +165,14 @@ export function readRecentNetworkTrafficFromText(
   const allLines = content.split('\n');
   const startIndex = Math.max(0, allLines.length - maxScanLines);
   const lines = allLines.slice(startIndex);
-  // The configured rules run over each source line before anything reads it, so the raw line, the
-  // fields decoded from it, and the raw-line fallbacks all carry one redaction. Escaped spellings
-  // a pattern cannot match directly are read through their escapes. No rules read nothing.
   const redactPatterns = options.redactPatterns;
-  const scanLines =
-    redactPatterns === undefined || redactPatterns.length === 0
-      ? lines
-      : lines.map((line) => redactEscapedText(line, redactPatterns));
-  const hasRules = redactPatterns !== undefined && redactPatterns.length > 0;
+  const scanLines = redactScanLines(lines, redactPatterns);
+  const cfNetwork = indexCfNetworkScan(scanLines, options.backend, options.joinCfNetworkOutcomes);
   const entries: NetworkEntry[] = [];
   const entryIdentities = new Map<NetworkEntry, string>();
-  const cfNetworkConnections = isAppleBackend(options.backend)
-    ? indexCfNetworkConnections(scanLines)
-    : undefined;
-  const openingOutcomes =
-    cfNetworkConnections && options.joinCfNetworkOutcomes
-      ? indexCfNetworkOpeningOutcomes(scanLines)
-      : undefined;
-  const unnamedRequestIds = cfNetworkConnections
-    ? collectUnnamedCfNetworkTasks(scanLines, cfNetworkConnections)
-    : [];
+  // Only a redacted scan needs the digest: without rules the merge key stays the public entry
+  // key, exactly as before.
+  const hasRules = redactPatterns !== undefined && redactPatterns.length > 0;
   for (let i = scanLines.length - 1; i >= 0 && entries.length < maxEntries; i -= 1) {
     if (!scanLines[i]?.trim()) continue;
     const parsed = parseNetworkLine(
@@ -195,14 +182,12 @@ export function readRecentNetworkTrafficFromText(
       options.backend,
       include,
       maxPayloadChars,
-      cfNetworkConnections,
-      openingOutcomes,
+      cfNetwork.connections,
+      cfNetwork.openingOutcomes,
       redactPatterns,
     );
     if (parsed) {
       entries.push(parsed);
-      // Only a redacted scan needs the digest: without rules the merge key stays the public entry
-      // key, exactly as before.
       if (hasRules) entryIdentities.set(parsed, scanIdentity(lines[i] ?? ''));
     }
   }
@@ -213,13 +198,43 @@ export function readRecentNetworkTrafficFromText(
       scannedLines: lines.length,
       matchedLines: entries.length,
       entries: Object.freeze(entries),
-      unnamedRequests: unnamedRequestIds.length,
+      unnamedRequests: cfNetwork.unnamedRequestIds.length,
       include,
       limits: Object.freeze({ maxEntries, maxPayloadChars, maxScanLines }),
     }),
     entryIdentities,
-    unnamedRequestIds: Object.freeze(unnamedRequestIds),
+    unnamedRequestIds: Object.freeze(cfNetwork.unnamedRequestIds),
   });
+}
+
+/**
+ * The configured rules run over each source line before anything reads it, so the raw line, the
+ * fields decoded from it, and the raw-line fallbacks all carry one redaction. Escaped spellings
+ * a pattern cannot match directly are read through their escapes. No rules read nothing.
+ */
+function redactScanLines(lines: string[], patterns: readonly RegExp[] | undefined): string[] {
+  if (patterns === undefined || patterns.length === 0) return lines;
+  return lines.map((line) => redactEscapedText(line, patterns));
+}
+
+/** The Apple connection index a scan window carries, when its backend logs connections. */
+function indexCfNetworkScan(
+  scanLines: string[],
+  backend: LogBackend | undefined,
+  joinOutcomes: boolean | undefined,
+): Readonly<{
+  connections: CfNetworkConnectionIndex | undefined;
+  openingOutcomes: ReadonlyMap<number, CfNetworkOutcome> | undefined;
+  unnamedRequestIds: string[];
+}> {
+  const connections = isAppleBackend(backend) ? indexCfNetworkConnections(scanLines) : undefined;
+  const openingOutcomes =
+    connections && joinOutcomes ? indexCfNetworkOpeningOutcomes(scanLines) : undefined;
+  return {
+    connections,
+    openingOutcomes,
+    unnamedRequestIds: connections ? collectUnnamedCfNetworkTasks(scanLines, connections) : [],
+  };
 }
 
 /**
@@ -307,47 +322,40 @@ function sanitizeEmbeddedNetworkJson(
 
 /**
  * Redacts every string value of the parsed record in place, walking with an explicit stack so a
- * hostile nesting cannot exhaust the call stack and no depth blanket hides a value. Every
- * string is tested; only the matching ones are replaced. Returns whether any string changed.
+ * hostile nesting cannot exhaust the call stack and no depth blanket hides a value. Every string
+ * is tested; only the matching ones are replaced. Returns whether any string changed.
  */
 function sanitizeDecodedNetworkValue(
   root: Record<string, unknown>,
   patterns: readonly RegExp[],
 ): boolean {
   let changed = false;
-  const containers: (Record<string, unknown> | unknown[])[] = [root];
-  while (containers.length > 0) {
-    const container = containers.pop();
+  const stack: (Record<string, unknown> | unknown[])[] = [root];
+  while (stack.length > 0) {
+    const container = stack.pop();
     if (!container) continue;
-    if (Array.isArray(container)) {
-      for (let index = 0; index < container.length; index += 1) {
-        const entry = container[index];
-        if (typeof entry === 'string') {
-          const redacted = redactEscapedText(entry, patterns);
-          if (redacted !== entry) {
-            container[index] = redacted;
-            changed = true;
-          }
-        } else if (entry !== null && typeof entry === 'object') {
-          containers.push(entry);
-        }
-      }
-      continue;
-    }
-    for (const key of Object.keys(container)) {
-      const entry = container[key];
-      if (typeof entry === 'string') {
-        const redacted = redactEscapedText(entry, patterns);
-        if (redacted !== entry) {
-          container[key] = redacted;
+    const children: [string | number, unknown][] = Array.isArray(container)
+      ? container.map((value, index): [string | number, unknown] => [index, value])
+      : Object.entries(container);
+    for (const [key, value] of children) {
+      if (typeof value === 'string') {
+        const redacted = redactEscapedText(value, patterns);
+        if (redacted !== value) {
+          // JSON.parse yields plain records and arrays; the slot write reaches either by key.
+          (container as Record<string | number, unknown>)[key] = redacted;
           changed = true;
         }
-      } else if (entry !== null && typeof entry === 'object') {
-        containers.push(entry);
+      } else if (isJsonContainer(value)) {
+        stack.push(value);
       }
     }
   }
   return changed;
+}
+
+/** The structured values of a parsed record: plain containers only, never primitives or null. */
+function isJsonContainer(value: unknown): value is Record<string, unknown> | unknown[] {
+  return value !== null && typeof value === 'object';
 }
 
 type NetworkIdentity = Readonly<{

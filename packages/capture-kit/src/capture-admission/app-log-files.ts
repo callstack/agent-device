@@ -78,7 +78,7 @@ function positiveIntEnv(raw: string | undefined, fallback: number): number {
 }
 
 // Why app-log text cannot be redacted.
-export const APP_LOG_REDACTION_REASONS = {
+const APP_LOG_REDACTION_REASONS = {
   // A redaction pattern in `AGENT_DEVICE_APP_LOG_REDACT_PATTERNS` does not compile; `details.patternIndex` names the field and the pattern text is not echoed.
   redactPatternInvalid: { reason: 'app_log_redact_pattern_invalid' },
 } as const satisfies ReasonTable<'logs'>;
