@@ -183,3 +183,116 @@ function replaceCodes(
 export function escapeTerminalText(text: string): string {
   return replaceCodes(text, isEscapedControl, (code) => `\\u${code.toString(16).padStart(4, '0')}`);
 }
+
+// --- Escaped-text reading -----------------------------------------------------------------------
+//
+// Log and diagnostic text can spell a secret with escapes a pattern cannot match directly, as in
+// `token\u003dSECRET`. Reading the text with each layer of escaping undone lets a pattern match
+// the value it spells, while every mask still covers a stretch of the text as it arrived.
+
+/** An escape of JSON, JavaScript, a URL or HTML that can spell a quote, a separator or a letter. */
+const ESCAPE =
+  /\\u([0-9a-f]{4})|\\x([0-9a-f]{2})|%([0-9a-f]{2})|&#x([0-9a-f]{1,4});|&#(\d{1,4});|&(quot|apos|amp|lt|gt);|\\([\s\S])/gi;
+const NAMED_ESCAPES: Readonly<Record<string, string>> = {
+  b: '\b',
+  f: '\f',
+  n: '\n',
+  r: '\r',
+  t: '\t',
+  quot: '"',
+  apos: "'",
+  amp: '&',
+  lt: '<',
+  gt: '>',
+};
+/** More layers of escaping than a capped head can hold, since each one doubles the backslashes before a quote. */
+const MAX_ESCAPE_LAYERS = 16;
+
+/** A credential and the words that introduce it: `start` is where those words start, and `hidden` to `end` is
+ * the stretch that is not shown, with `shown` in its place. */
+export type RedactionMask = Readonly<{ start: number; hidden: number; end: number; shown: string }>;
+
+/** The text with some layers of escaping undone, and where in the original each of its characters starts. */
+export type EscapedReading = Readonly<{ text: string; originalAt: (index: number) => number }>;
+
+/** The text as it arrived, then with one more layer of escaping undone each time, until none is left. */
+export function* escapedReadings(text: string): Generator<EscapedReading> {
+  let reading: EscapedReading = { text, originalAt: (index) => index };
+  yield reading;
+  for (let layer = 0; layer < MAX_ESCAPE_LAYERS; layer += 1) {
+    const next = unescaped(reading);
+    if (next.text === reading.text) return;
+    reading = next;
+    yield reading;
+  }
+}
+
+function unescaped({ text, originalAt }: EscapedReading): EscapedReading {
+  let plain = '';
+  let cursor = 0;
+  const starts: number[] = [];
+  const keepTo = (end: number) => {
+    plain += text.slice(cursor, end);
+    for (let index = cursor; index < end; index += 1) starts.push(originalAt(index));
+  };
+  for (const match of text.matchAll(ESCAPE)) {
+    keepTo(match.index);
+    plain += escapedChar(match);
+    starts.push(originalAt(match.index));
+    cursor = match.index + match[0].length;
+  }
+  keepTo(text.length);
+  const end = originalAt(text.length);
+  return { text: plain, originalAt: (index) => starts[index] ?? end };
+}
+
+/** The one character an escape spells. A backslash before any other character spells that character. */
+function escapedChar(match: RegExpExecArray): string {
+  const [, unicode, hex, percent, entityHex, entityDecimal, entity, char = ''] = match;
+  const digits = unicode ?? hex ?? percent ?? entityHex;
+  if (digits !== undefined) return String.fromCharCode(Number.parseInt(digits, 16));
+  if (entityDecimal !== undefined) return String.fromCharCode(Number(entityDecimal));
+  const name = entity?.toLowerCase() ?? char;
+  return NAMED_ESCAPES[name] ?? name;
+}
+
+/**
+ * The text with every masked stretch replaced. Masks that overlap hide all they cover, shown as the one that
+ * starts first; of two that start together, the one listed first.
+ */
+export function applyRedactionMasks(text: string, masks: readonly RedactionMask[]): string {
+  let output = '';
+  let cursor = 0;
+  for (const { start, hidden, end, shown } of [...masks].sort(
+    (left, right) => left.start - right.start,
+  )) {
+    if (start >= cursor) output += `${text.slice(cursor, hidden)}${shown}`;
+    cursor = Math.max(cursor, end);
+  }
+  return `${output}${text.slice(cursor)}`;
+}
+
+const ESCAPED_TEXT_REDACTED = '[REDACTED]';
+
+/**
+ * The text with every match of the configured `patterns` replaced, reading each layer of escaping the
+ * text may hold, so a pattern matches a value it spells with an escape too. Each pattern must be global.
+ * A mask covers the stretch of the original text the match spells.
+ */
+export function redactEscapedText(text: string, patterns: readonly RegExp[]): string {
+  const masks: RedactionMask[] = [];
+  for (const reading of escapedReadings(text)) {
+    for (const pattern of patterns) {
+      for (const match of reading.text.matchAll(pattern)) {
+        const start = reading.originalAt(match.index);
+        masks.push({
+          start,
+          hidden: start,
+          end: reading.originalAt(match.index + match[0].length),
+          shown: ESCAPED_TEXT_REDACTED,
+        });
+      }
+    }
+  }
+  return applyRedactionMasks(text, masks);
+}
