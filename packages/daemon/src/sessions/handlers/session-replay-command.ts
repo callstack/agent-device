@@ -298,6 +298,7 @@ export const handleReplayTestCommand: SessionCommandHandler = async ({
               platformServices,
               platformResourceCleanup,
               deviceShutdownDenied,
+              testAttemptParent: suiteAttemptParent,
             });
           },
           signal,
@@ -540,6 +541,12 @@ type ReplayTestSessionCleanupParams = Readonly<{
   bindDevice?: BindDeviceRuntime;
   platformResourceCleanup: PlatformResourceCleanup;
   deviceShutdownDenied?: boolean;
+  /**
+   * #5129: the parent ref the suite captured at start. The close re-resolves it and, only when the
+   * current parent still holds the same admitted lease the attempt inherited, withholds the
+   * attempt's release of that lease.
+   */
+  testAttemptParent?: SessionRef;
 }>;
 
 async function closeReplayTestSession(
@@ -559,6 +566,9 @@ async function closeReplayTestSession(
         meta: req.meta,
         internal: {
           cleanupIntent: 'suite-owned-test-session',
+          ...(params.testAttemptParent === undefined
+            ? {}
+            : { testAttemptParent: params.testAttemptParent }),
         },
       },
       req,

@@ -145,6 +145,34 @@ function providerShutdownRequested(req: DaemonRequest, lifecycle: CloseRuntime):
   );
 }
 
+/**
+ * #5129: whether a suite attempt's close must withhold release of the device lease it inherited.
+ * The `test` suite hands the parent's lease scope down to every attempt, so the attempt re-admits
+ * and persists the parent's lease even though it only borrowed the parent's claim. The lease is the
+ * parent's: the attempt has no independent release authority over it. Withhold only when the suite
+ * minted this cleanup and the exact current parent ref still holds the same admitted lease; the
+ * parent ends it on its own close. A stale or absent parent resolves to nothing and releases
+ * normally, so this never strands a lease.
+ */
+function verifiedParentHoldsSessionLease(params: {
+  req: DaemonRequest;
+  session: SessionState;
+  sessionStore: SessionStore;
+}): boolean {
+  if (params.req.internal?.cleanupIntent !== 'suite-owned-test-session') return false;
+  const parentRef = params.req.internal?.testAttemptParent;
+  const lease = params.session.lease;
+  if (!parentRef || !lease) return false;
+  const parentLease = params.sessionStore.resolveCurrent(parentRef)?.lease;
+  return Boolean(
+    parentLease &&
+    parentLease.leaseId === lease.leaseId &&
+    parentLease.tenantId === lease.tenantId &&
+    parentLease.runId === lease.runId &&
+    parentLease.clientId === lease.clientId,
+  );
+}
+
 async function releaseProviderLeaseForClose(params: {
   shutdownPrepared: boolean;
   cleanupFailures: SessionCleanupFailure[];
@@ -154,6 +182,8 @@ async function releaseProviderLeaseForClose(params: {
   leaseRegistry: LeaseRegistry;
   leaseLifecycleProvider: LeaseLifecycleProvider | undefined;
   lifecycle: CloseRuntime;
+  /** #5129: the verified current parent still holds this lease, so the attempt does not release it. */
+  withholdLeaseRelease: boolean;
 }): Promise<{
   endedLeaseId?: string;
   providerData?: Record<string, unknown>;
@@ -161,6 +191,7 @@ async function releaseProviderLeaseForClose(params: {
   response?: DaemonResponse;
 }> {
   try {
+    if (params.withholdLeaseRelease) return {};
     let providerRelease:
       | { endedLeaseId: string; providerData?: Record<string, unknown> }
       | undefined;
@@ -523,6 +554,7 @@ async function runCloseTeardownAndRelease(params: {
     shutdownPrepared,
     cleanupFailures,
     sessionName,
+    withholdLeaseRelease: verifiedParentHoldsSessionLease({ req, session, sessionStore }),
   });
   if (leaseRelease.response) return { kind: 'response', response: leaseRelease.response };
   session = sessionStore.resolveCurrent(ref) ?? session;

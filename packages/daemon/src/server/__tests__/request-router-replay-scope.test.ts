@@ -361,6 +361,238 @@ test('test runs a one-case suite whose script leaves a session open, passes, and
   expect(sessionStore.listRefs()).toHaveLength(0);
 });
 
+// #5129: a leased parent runs a suite whose attempt borrows the parent claim and inherits the
+// parent lease through the real router. The attempt's suite-owned cleanup must not end the lease the
+// parent still holds; the parent keeps it until its own close.
+test('a leased parent keeps its lease when a test attempt that borrowed it is cleaned up (#5129)', async () => {
+  const root = mkdtempForTestSync('agent-device-replay-leased-parent-');
+  const scriptPath = path.join(root, 'first-launch.ad');
+  fs.writeFileSync(scriptPath, 'context platform=ios\nopen "com.example.app"\n');
+  const sessionStore = makeSessionStore('agent-device-replay-leased-parent-');
+  const leaseRegistry = new LeaseRegistry();
+  const host = createTestHostEnvironment({
+    env: { ...process.env, AGENT_DEVICE_CLAIMS_DIR: path.join(root, 'claims') },
+  });
+  const lease = leaseRegistry.allocateLease({
+    tenantId: 'tenant-a',
+    runId: 'run-1',
+    clientId: 'client-a',
+  });
+  const handler = createRequestHandler({
+    host,
+    createCommandSurface: testCreateCommandSurface,
+    logPath: path.join(root, 'daemon.log'),
+    token: 'test-token',
+    sessionStore,
+    leaseRegistry,
+    deviceRuntimeGateway: lifecycleDeviceRuntimeGateway,
+    deviceInventoryGateways: createTestDeviceInventoryGateways(),
+    platformResourceCleanup: platformResourceCleanupFixture(),
+    trackDownloadableArtifact: () => 'artifact-id',
+  });
+  const leaseScope = {
+    tenantId: 'tenant-a',
+    runId: 'run-1',
+    clientId: 'client-a',
+    leaseId: lease.leaseId,
+  };
+
+  // Open the leased parent through the real router: it admits the lease, acquires the device
+  // claim, and persists both onto the parent session at the router-resolved address.
+  const open = await handler({
+    token: 'test-token',
+    session: 'default',
+    command: 'open',
+    positionals: ['com.example.app'],
+    flags: { platform: 'ios' },
+    meta: { cwd: root, requestId: 'parent-open', ...leaseScope },
+  });
+  expect(open.ok).toBe(true);
+  const parentRef = sessionStore.listRefs()[0];
+  expect(parentRef).toBeDefined();
+  expect(sessionStore.resolveCurrent(parentRef!)?.lease?.leaseId).toBe(lease.leaseId);
+  expect(sessionStore.resolveCurrent(parentRef!)?.deviceClaim).toBeDefined();
+  expect(leaseRegistry.listActiveLeases()).toHaveLength(1);
+
+  const response = await handler({
+    token: 'test-token',
+    session: 'default',
+    command: 'test',
+    positionals: [scriptPath],
+    flags: { platform: 'ios' },
+    meta: { cwd: root, requestId: 'suite-leased-parent', ...leaseScope },
+  });
+
+  expect(response).toMatchObject({
+    ok: true,
+    data: expect.objectContaining({ passed: 1, failed: 0 }),
+  });
+  // The attempt ran and was cleaned up, but the parent and its lease survive.
+  expect(sessionStore.listRefs().map((ref) => ref.address)).toEqual([parentRef!.address]);
+  expect(leaseRegistry.listActiveLeases()).toHaveLength(1);
+  // The parent still admits a command and its own close ends the lease exactly once.
+  const snapshot = await handler({
+    token: 'test-token',
+    session: 'default',
+    command: 'snapshot',
+    positionals: [],
+    flags: {},
+    meta: { cwd: root, requestId: 'parent-snapshot-after-suite', ...leaseScope },
+  });
+  expect(snapshot.ok).toBe(true);
+  const close = await handler({
+    token: 'test-token',
+    session: 'default',
+    command: 'close',
+    positionals: [],
+    flags: {},
+    meta: { cwd: root, requestId: 'parent-close-after-suite', ...leaseScope },
+  });
+  expect(close.ok).toBe(true);
+  expect(sessionStore.listRefs()).toHaveLength(0);
+  expect(leaseRegistry.listActiveLeases()).toHaveLength(0);
+});
+
+// #5129 regression guard: the withhold is minted only by the suite cleanup. An ordinary leased
+// close — no suite, no `cleanupIntent` — still ends its own lease exactly once.
+test('an ordinary leased close still ends its lease (the withhold does not leak)', async () => {
+  const root = mkdtempForTestSync('agent-device-replay-ordinary-lease-');
+  const sessionStore = makeSessionStore('agent-device-replay-ordinary-lease-');
+  const leaseRegistry = new LeaseRegistry();
+  const host = createTestHostEnvironment({
+    env: { ...process.env, AGENT_DEVICE_CLAIMS_DIR: path.join(root, 'claims') },
+  });
+  const lease = leaseRegistry.allocateLease({
+    tenantId: 'tenant-a',
+    runId: 'run-1',
+    clientId: 'client-a',
+  });
+  const handler = createRequestHandler({
+    host,
+    createCommandSurface: testCreateCommandSurface,
+    logPath: path.join(root, 'daemon.log'),
+    token: 'test-token',
+    sessionStore,
+    leaseRegistry,
+    deviceRuntimeGateway: lifecycleDeviceRuntimeGateway,
+    deviceInventoryGateways: createTestDeviceInventoryGateways(),
+    platformResourceCleanup: platformResourceCleanupFixture(),
+    trackDownloadableArtifact: () => 'artifact-id',
+  });
+  const open = await handler({
+    token: 'test-token',
+    session: 'default',
+    command: 'open',
+    positionals: ['com.example.app'],
+    flags: { platform: 'ios' },
+    meta: {
+      cwd: root,
+      requestId: 'ordinary-lease-open',
+      tenantId: 'tenant-a',
+      runId: 'run-1',
+      clientId: 'client-a',
+      leaseId: lease.leaseId,
+    },
+  });
+  expect(open.ok).toBe(true);
+  expect(leaseRegistry.listActiveLeases()).toHaveLength(1);
+  const close = await handler({
+    token: 'test-token',
+    session: 'default',
+    command: 'close',
+    positionals: [],
+    flags: {},
+    meta: {
+      cwd: root,
+      requestId: 'ordinary-lease-close',
+      tenantId: 'tenant-a',
+      runId: 'run-1',
+      clientId: 'client-a',
+      leaseId: lease.leaseId,
+    },
+  });
+  expect(close.ok).toBe(true);
+  expect(sessionStore.listRefs()).toHaveLength(0);
+  expect(leaseRegistry.listActiveLeases()).toHaveLength(0);
+});
+
+// #5129: the same leased-parent guarantee holds when the attempt is a Maestro flow, dispatched
+// through the same production router path.
+test('a leased parent keeps its lease when a Maestro attempt that borrowed it is cleaned up (#5129)', async () => {
+  const root = mkdtempForTestSync('agent-device-replay-leased-parent-maestro-');
+  const scriptPath = path.join(root, 'first-launch.yaml');
+  fs.writeFileSync(
+    scriptPath,
+    ['appId: com.example.app', '---', '- launchApp', ''].join('\n'),
+  );
+  const sessionStore = makeSessionStore('agent-device-replay-leased-parent-maestro-');
+  const leaseRegistry = new LeaseRegistry();
+  const host = createTestHostEnvironment({
+    env: { ...process.env, AGENT_DEVICE_CLAIMS_DIR: path.join(root, 'claims') },
+  });
+  const lease = leaseRegistry.allocateLease({
+    tenantId: 'tenant-a',
+    runId: 'run-1',
+    clientId: 'client-a',
+  });
+  const handler = createRequestHandler({
+    host,
+    createCommandSurface: testCreateCommandSurface,
+    logPath: path.join(root, 'daemon.log'),
+    token: 'test-token',
+    sessionStore,
+    leaseRegistry,
+    deviceRuntimeGateway: lifecycleDeviceRuntimeGateway,
+    deviceInventoryGateways: createTestDeviceInventoryGateways(),
+    platformResourceCleanup: platformResourceCleanupFixture(),
+    trackDownloadableArtifact: () => 'artifact-id',
+  });
+  const leaseScope = {
+    tenantId: 'tenant-a',
+    runId: 'run-1',
+    clientId: 'client-a',
+    leaseId: lease.leaseId,
+  };
+  const open = await handler({
+    token: 'test-token',
+    session: 'default',
+    command: 'open',
+    positionals: ['com.example.app'],
+    flags: { platform: 'ios' },
+    meta: { cwd: root, requestId: 'parent-open', ...leaseScope },
+  });
+  expect(open.ok).toBe(true);
+  const parentRef = sessionStore.listRefs()[0];
+  expect(sessionStore.resolveCurrent(parentRef!)?.lease?.leaseId).toBe(lease.leaseId);
+
+  const response = await handler({
+    token: 'test-token',
+    session: 'default',
+    command: 'test',
+    positionals: [scriptPath],
+    flags: { platform: 'ios', replayBackend: 'maestro' },
+    meta: { cwd: root, requestId: 'suite-leased-parent-maestro', ...leaseScope },
+  });
+
+  expect(response).toMatchObject({
+    ok: true,
+    data: expect.objectContaining({ passed: 1, failed: 0 }),
+  });
+  expect(sessionStore.listRefs().map((ref) => ref.address)).toEqual([parentRef!.address]);
+  expect(leaseRegistry.listActiveLeases()).toHaveLength(1);
+  const close = await handler({
+    token: 'test-token',
+    session: 'default',
+    command: 'close',
+    positionals: [],
+    flags: {},
+    meta: { cwd: root, requestId: 'parent-close-maestro', ...leaseScope },
+  });
+  expect(close.ok).toBe(true);
+  expect(sessionStore.listRefs()).toHaveLength(0);
+  expect(leaseRegistry.listActiveLeases()).toHaveLength(0);
+});
+
 function requestPlatformProvidersFake(): {
   providers: RequestPlatformProviders;
   contexts: PlatformProviderRequestContext[];
