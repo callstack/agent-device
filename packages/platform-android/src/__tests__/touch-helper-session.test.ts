@@ -18,7 +18,10 @@ import {
 } from '@agent-device/test-kit';
 import { withAndroidAdbProvider, type AndroidAdbProvider } from '../adb-executor.ts';
 import { captureAndroidSnapshotWithHelperSession } from '../snapshot-helper-session.ts';
-import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
+import {
+  getLiveAndroidSnapshotHelperSession,
+  resetAndroidSnapshotHelperSessions,
+} from '../snapshot-helper-session-lifecycle.ts';
 import {
   isAndroidSnapshotHelperRuntimeOccupiedError,
   getAndroidSnapshotHelperSessionDeviceKey,
@@ -629,8 +632,9 @@ test('a structured ok=false viewport response stops the session before the one-s
       route: session.route,
       exec: currentVersionAdb(async (args) => {
         // One instrumentation may own UiAutomation: the one-shot retry must only run once the
-        // structurally-failed session has been stopped.
-        assert.equal(await session.isSessionAlive(), false);
+        // structurally-failed session has been stopped. It runs in the device's turn, so the probe
+        // reads the registry instead of capturing.
+        assert.equal(await getLiveAndroidSnapshotHelperSession(session.deviceKey), undefined);
         oneShotArgs = args;
         return {
           exitCode: 0,

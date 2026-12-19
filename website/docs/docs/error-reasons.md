@@ -690,7 +690,8 @@ These reasons can come from more than one command.
 | Reason | Meaning |
 | --- | --- |
 | `android-snapshot-helper-ownership-mismatch` | The helper changed or ended before a non-owning read could use its admitted identity. |
-| `android-snapshot-helper-session-unpublished` | A start finished after its route closed or its process exited, so the session was never published. |
+| `android-snapshot-helper-session-unpublished` | A start finished after its route closed, its process exited or a reset began, so it was never published. |
+| `android-snapshot-helper-route-closed` | The route closed while a one-shot launch waited for its turn, so nothing was launched on it. |
 
 ### Android snapshot helper read
 

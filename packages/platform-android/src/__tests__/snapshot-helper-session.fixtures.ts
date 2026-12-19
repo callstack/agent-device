@@ -64,6 +64,10 @@ export type PersistentSnapshotHelperProviderOptions = {
   processes: FakeAndroidProcess[];
   /** Each session's listener, so a test can take it away without the process reporting an exit. */
   servers?: net.Server[];
+  /** Each connection a session accepted, so a test can drop one mid-exchange. */
+  sockets?: net.Socket[];
+  /** Commands the session reads but never answers. */
+  stalledCommands?: string[];
   sessionResponseMode?: 'ok' | 'malformed';
   sessionXml?: (sessionIndex: number, snapshotCount: number) => string;
   sessionRequests?: string[];
@@ -99,8 +103,10 @@ export function createPersistentSnapshotHelperProvider(
       const port = launch.port;
       let snapshotCount = 0;
       const server = net.createServer((socket) => {
+        options.sockets?.push(socket);
         onSessionCommand(socket, (command) => {
           options.sessionRequests?.push(command);
+          if (options.stalledCommands?.some((prefix) => command.startsWith(prefix))) return;
           const [, requestId = ''] = command.split(/\s+/, 2);
           if (command.startsWith('quit')) {
             socket.end(sessionResponse({ requestId, body: '' }));

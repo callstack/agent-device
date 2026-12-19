@@ -324,10 +324,7 @@ export {
 } from './snapshot-helper.ts';
 export { resetAndroidSnapshotHelperInstallCache } from './snapshot-helper-install.ts';
 export { runAndroidSnapshotHelperSessionTouchCommand } from './snapshot-helper-session.ts';
-export {
-  resetAndroidSnapshotHelperRuntime,
-  retireAndroidSnapshotHelperAfterContentFailure,
-} from './snapshot-helper-runtime.ts';
+export { resetAndroidSnapshotHelperRuntime } from './snapshot-helper-runtime.ts';
 export {
   ANDROID_SNAPSHOT_HELPER_CAPTURE_PHASE,
   ANDROID_SNAPSHOT_HELPER_SESSION_CAPTURE_PHASE,

@@ -151,8 +151,7 @@ export function createAndroidHelperInstallStep(
 ): AndroidSnapshotHelperInstallCheck {
   const { artifact, installPolicy, command, deviceKey, signal } = options;
   return createAndroidSnapshotHelperInstallCheck(async () => {
-    // The install ends the helper process that runs now, so that generation is the one it retires;
-    // a session started after this check is not this install's to stop.
+    // Only the generation found before the install is this install's to stop.
     const found = await getLiveAndroidSnapshotHelperSession(deviceKey);
     const install = await withDiagnosticTimer(
       `android_${command}_helper_install`,
@@ -175,9 +174,7 @@ export function createAndroidHelperInstallStep(
         reason: install.reason,
       },
     });
-    if (install.installed && found) {
-      await stopAndroidSnapshotHelperSession(deviceKey, { generation: found, signal });
-    }
+    if (install.installed && found) await stopAndroidSnapshotHelperSession(found, { signal });
     return install;
   });
 }

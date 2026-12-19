@@ -24,9 +24,13 @@ vi.mock('../snapshot-helper-session-lifecycle.ts', () => ({
   isCurrentAndroidSnapshotHelperSession: vi.fn(() => true),
   getLiveAndroidSnapshotHelperSession: vi.fn(),
   retireFailedAndroidSnapshotHelperSession: vi.fn(),
-  stopAndroidSnapshotHelperSession: vi.fn(),
+  stopAndroidSnapshotHelperSession: vi.fn(async () => true),
   trackAndroidHelperRouteOperation: async <T>(_key: string, run: () => Promise<T>) => await run(),
 }));
+
+/** The session the mocked lookup answers, held by the command as a caller would. */
+const heldSession = async () =>
+  (await getLiveAndroidSnapshotHelperSession('android:emulator-touch-peer'))!;
 
 const HELPER = { packageName: 'snapshot-helper', runner: 'runner' };
 
@@ -54,6 +58,7 @@ test('an input sent to a listener that cannot prove the secret falls back before
   try {
     const headers = await runAndroidSnapshotHelperSessionTouchCommand({
       deviceKey: 'android:emulator-touch-peer',
+      session: await heldSession(),
       action: 'input',
       helper: HELPER,
       payloadBase64: typed,
@@ -131,6 +136,7 @@ test.each([
     try {
       const outcome = await runAndroidSnapshotHelperSessionTouchCommand({
         deviceKey: 'android:emulator-touch-transport',
+        session: await heldSession(),
         action: 'input',
         helper: HELPER,
         timeoutMs: 2_000,
@@ -187,6 +193,7 @@ test.each([
   try {
     const headers = await runAndroidSnapshotHelperSessionTouchCommand({
       deviceKey: 'android:emulator-touch-hello',
+      session: await heldSession(),
       action: 'input',
       helper: HELPER,
       payloadBase64: Buffer.from('{"kind":"key","keyCode":4}').toString('base64'),
@@ -212,6 +219,7 @@ test.each([
   try {
     const outcome = await runAndroidSnapshotHelperSessionTouchCommand({
       deviceKey: 'android:emulator-touch-timeout',
+      session: await heldSession(),
       action: 'input',
       helper: HELPER,
       payloadBase64: Buffer.from('{"kind":"key","keyCode":4}').toString('base64'),
@@ -299,6 +307,7 @@ test('an input cancelled after it was written is disclosed as possibly dispatche
   try {
     const outcome = await runAndroidSnapshotHelperSessionTouchCommand({
       deviceKey: 'android:emulator-touch-cancelled',
+      session: await heldSession(),
       action: 'input',
       helper: HELPER,
       payloadBase64: Buffer.from('{"kind":"key","keyCode":4}').toString('base64'),

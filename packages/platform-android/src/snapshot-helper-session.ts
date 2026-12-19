@@ -25,9 +25,9 @@ import {
 } from './snapshot-helper-session-protocol.ts';
 import {
   acquireAndroidSnapshotHelperSession,
-  getLiveAndroidSnapshotHelperSession,
   isCurrentAndroidSnapshotHelperSession,
   markAndroidSnapshotHelperSessionDead,
+  recordAndroidHelperProducer,
   recordAndroidSnapshotHelperReusedCapture,
   retireFailedAndroidSnapshotHelperSession,
   stopAndroidSnapshotHelperSession,
@@ -45,11 +45,7 @@ export async function captureAndroidSnapshotWithHelperSession(
   return acquired ? await captureFromAndroidSnapshotHelperSession(acquired, options) : undefined;
 }
 
-/**
- * Captures over a session that is ready; `undefined` means the session failed and was retired. A
- * generation another command replaced throws its typed reason instead: the caller must not launch
- * one-shot instrumentation over the replacement.
- */
+/** Captures over a ready session; `undefined` means this command retired its failed session. */
 export async function captureFromAndroidSnapshotHelperSession(
   acquired: AndroidSnapshotHelperSessionAcquisition,
   options: AndroidSnapshotHelperCaptureOptions,
@@ -78,6 +74,7 @@ async function captureFromHeldSession(
       onWireFailure: () => markAndroidSnapshotHelperSessionDead(session),
     });
     session.capturedCount += 1;
+    recordAndroidHelperProducer(session);
     if (reused) recordAndroidSnapshotHelperReusedCapture(session.identity);
     return {
       xml: output.xml,
@@ -89,14 +86,13 @@ async function captureFromHeldSession(
     };
   } catch (error) {
     if (options.ownsHelperSession === false) throw error;
-    // Another command replaced this generation; its failure is not this helper build's, so it earns
-    // no backoff, and it is the caller's to answer without disturbing the replacement.
     if (isAndroidSnapshotHelperSessionGenerationChanged(error)) throw error;
     // Read before the retirement below, which ends the process: a process that is still running
     // has no cause of its own to report, and the retirement never waits for one.
     const instrumentation = session.processRecord.current();
     await retireFailedAndroidSnapshotHelperSession({
       session,
+      command: 'snapshot',
       failedAfterMs: Date.now() - requestedAtMs,
       fallbackBudgetMs: resolveAndroidSnapshotHelperCaptureOptions(options).commandTimeoutMs,
       reusedSessionTimedOut: reused && isAndroidSnapshotHelperSessionRequestTimeout(error),
@@ -148,15 +144,18 @@ export function discloseHelperTouchDispatch(
   return discloseDispatch(error, neverSent ? 'no' : 'unknown');
 }
 
+const MUTATING_TOUCH_ACTIONS: ReadonlySet<AndroidTouchHelperAction> = new Set([
+  'gesture',
+  'input',
+  'app',
+]);
+
 const SESSION_COMMAND_TOO_LARGE_REASON = 'android_snapshot_helper_session_command_too_large';
 
 type AndroidSnapshotHelperSessionTouchCommand = {
   deviceKey: string;
-  /**
-   * The generation the caller already chose. A command that was replaced since then is not sent
-   * to the replacement; the caller falls back as for any command that was never sent.
-   */
-  session?: AndroidSnapshotHelperSession;
+  /** The generation the caller chose; a replaced one throws `generation_changed` unsent. */
+  session: AndroidSnapshotHelperSession;
   action: AndroidTouchHelperAction;
   helper: AndroidSnapshotHelperSessionHelperIdentity;
   payloadBase64?: string;
@@ -184,7 +183,6 @@ async function runSessionTouchCommand(
   const sentAtMs = Date.now();
   const outcome = await sendSessionTouchCommand(session, frame.command, params);
   if (outcome.kind === 'notSent') {
-    // A replaced generation is not this command's to retire, nor a reason to run one-shot over it.
     if (isAndroidSnapshotHelperSessionGenerationChanged(outcome.error)) throw outcome.error;
     await retireUnreachedSession(session, outcome.error, Date.now() - sentAtMs, params);
     return undefined;
@@ -198,12 +196,11 @@ async function runSessionTouchCommand(
 async function resolveSessionForTouchCommand(
   params: AndroidSnapshotHelperSessionTouchCommand,
 ): Promise<AndroidSnapshotHelperSession | undefined> {
-  // A held generation that was replaced is refused, never run one-shot over its replacement.
-  if (params.session && !isCurrentAndroidSnapshotHelperSession(params.session)) {
-    throw androidSnapshotHelperSessionGenerationChanged(params.action, params.session.port);
+  const { session } = params;
+  if (!isCurrentAndroidSnapshotHelperSession(session)) {
+    throw androidSnapshotHelperSessionGenerationChanged(params.action, session.port);
   }
-  const session = params.session ?? (await getLiveAndroidSnapshotHelperSession(params.deviceKey));
-  if (!session || matchesSessionHelperIdentity(session.helper, params.helper)) return session;
+  if (matchesSessionHelperIdentity(session.helper, params.helper)) return session;
   // A different helper binary was selected for this device (e.g. a provider-supplied artifact).
   // The live session belongs to the previous helper, so stop it and let the touch command run
   // one-shot against the selected artifact; the next snapshot restarts the session with it.
@@ -216,7 +213,7 @@ async function resolveSessionForTouchCommand(
       requestedHelper: params.helper,
     },
   });
-  await stopAndroidSnapshotHelperSession(params.deviceKey, { generation: session });
+  await stopAndroidSnapshotHelperSession(session);
   return undefined;
 }
 
@@ -231,8 +228,8 @@ function frameSessionTouchCommand(
   const commandBytes = Buffer.byteLength(command);
   if (commandBytes <= ANDROID_SNAPSHOT_HELPER_SESSION_MAX_COMMAND_BYTES)
     return { requestId, command };
-  // The caller's one-shot path is correct for this frame alone: the session stays live for the
-  // commands that fit. Record the decline so the fallback is visible in the request diagnostics.
+  // The caller runs this frame one-shot in place of the session it holds. Record the decline so the
+  // fallback is visible in the request diagnostics.
   emitDiagnostic({
     level: 'warn',
     phase: 'android_snapshot_helper_session_command_declined',
@@ -262,11 +259,7 @@ async function sendSessionTouchCommand(
     );
   } catch (error) {
     // Cancelled mid-exchange: the helper may still be running the command, so it is not reused.
-    await stopAndroidSnapshotHelperSession(params.deviceKey, {
-      generation: session,
-      signal: params.signal,
-      cause: error,
-    });
+    await stopAndroidSnapshotHelperSession(session, { signal: params.signal, cause: error });
     throw error;
   }
 }
@@ -286,6 +279,7 @@ async function retireUnreachedSession(
   if (isAndroidSnapshotHelperSessionPeerUnverified(error)) {
     await retireFailedAndroidSnapshotHelperSession({
       session,
+      command: params.action,
       failedAfterMs,
       fallbackBudgetMs: params.timeoutMs,
       reusedSessionTimedOut: false,
@@ -294,11 +288,14 @@ async function retireUnreachedSession(
     });
     return;
   }
-  await stopAndroidSnapshotHelperSession(params.deviceKey, {
-    generation: session,
+  const stopped = await stopAndroidSnapshotHelperSession(session, {
     signal: params.signal,
     cause: error,
   });
+  if (!stopped) {
+    params.signal?.throwIfAborted();
+    throw androidSnapshotHelperSessionGenerationChanged(params.action, session.port);
+  }
 }
 
 /**
@@ -316,11 +313,14 @@ async function readSessionTouchAnswer(
     if (outcome.kind === 'sentUnknown') throw outcome.error;
     return parseAndroidSnapshotHelperSessionTouchResponse(outcome.response, requestId);
   } catch (error) {
-    await stopAndroidSnapshotHelperSession(params.deviceKey, {
-      generation: session,
+    const stopped = await stopAndroidSnapshotHelperSession(session, {
       signal: params.signal,
       cause: error,
     });
+    // A replaced read must not fall back; a mutation reports what it may have done.
+    if (!stopped && !MUTATING_TOUCH_ACTIONS.has(params.action)) {
+      throw androidSnapshotHelperSessionGenerationChanged(params.action, session.port);
+    }
     throw discloseHelperTouchDispatch(params.action, error);
   }
 }

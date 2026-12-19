@@ -119,7 +119,7 @@ export async function runAndroidAutomationHelper(
     }
   } catch (error) {
     if (shouldRethrowHelperError(request, error)) throw error;
-    await stopAndroidSnapshotHelperSession(deviceKey, { generation: session });
+    await stopAndroidSnapshotHelperSession(session);
     emitDiagnostic({
       level: 'warn',
       phase: `android_helper_${action}_fallback`,

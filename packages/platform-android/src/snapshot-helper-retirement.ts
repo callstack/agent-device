@@ -112,6 +112,11 @@ export function androidHelperRouteKeys(route: AndroidAdbRoute): readonly string[
   return [...(routeKeys.get(route) ?? [])];
 }
 
+/** Whether this key belongs to a route its owner closed. */
+export function isAndroidHelperRouteClosed(deviceKey: string): boolean {
+  return closedKeys.has(deviceKey);
+}
+
 /** Whether a release under this key is still unproven, for the next acquire to recover. */
 export function hasPendingAndroidSnapshotHelperRetirement(deviceKey: string): boolean {
   return pendingRetirements().has(deviceKey);
@@ -161,25 +166,6 @@ export async function retireCanceledAndroidSnapshotHelperCommand(params: {
  * transport is exactly what such a call measures badly.
  */
 export async function recoverAndroidSnapshotHelperRetirement(params: {
-  deviceKey: string;
-  adb: AndroidAdbExecutor;
-  signal?: AbortSignal;
-}): Promise<void> {
-  // Concurrent entries share one recovery, so no second force-stop lands on the start that follows.
-  const running = recoveries().get(params.deviceKey);
-  if (running) return await running;
-  const recovery = recoverPendingRetirement(params).finally(() => {
-    if (recoveries().get(params.deviceKey) === recovery) recoveries().delete(params.deviceKey);
-  });
-  recoveries().set(params.deviceKey, recovery);
-  return await recovery;
-}
-
-const recoveriesSlot = Symbol('androidSnapshotHelperRecoveries');
-const recoveries = (): Map<string, Promise<void>> =>
-  runtimeSlot(recoveriesSlot, () => new Map<string, Promise<void>>());
-
-async function recoverPendingRetirement(params: {
   deviceKey: string;
   adb: AndroidAdbExecutor;
   signal?: AbortSignal;
@@ -424,7 +410,7 @@ export async function waitForAndroidSnapshotHelperProcessExit(
   return exited;
 }
 
-export async function stopAndroidSnapshotHelperHostProcess(params: {
+async function stopAndroidSnapshotHelperHostProcess(params: {
   process: AndroidAdbProcess;
   processExit: AndroidSnapshotHelperProcessExit;
   timeoutMs: number;
@@ -519,8 +505,6 @@ export type AndroidSnapshotHelperSessionStopOptions = {
    * quit politely" as a reason to leave a suspect process owning the runtime.
    */
   resetRuntime?: boolean;
-  /** Stop only this generation; a newer session on the device is left alone. */
-  generation?: AndroidSnapshotHelperSession;
   signal?: AbortSignal;
   cause?: unknown;
   /** The route's teardown transport, when its owner closes it; else the one the session launched on. */
