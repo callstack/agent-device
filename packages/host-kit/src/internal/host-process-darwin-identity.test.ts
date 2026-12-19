@@ -138,7 +138,6 @@ macosOnly(
         command: null,
         zombie: true,
       });
-      // The zombie's refused command read is observed at its matching birth.
       const disclosed: unknown[] = [];
       const refusedCommand = readProcessCommand(zombiePid, `macos:${observed.birth}`, (f) =>
         disclosed.push(f),

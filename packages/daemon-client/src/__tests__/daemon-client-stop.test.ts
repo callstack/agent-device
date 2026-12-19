@@ -13,6 +13,7 @@ import {
 import { readDaemonStopIdentity } from '@agent-device/daemon-contracts/daemon-registration';
 import { stopRecordedDaemon } from '../daemon-client-stop.ts';
 import * as transport from '../daemon-client-transport.ts';
+import { failureOf } from './explicit-lifecycle-fixture.ts';
 
 // The exit wait's polling sleep, answered by the test's own clock.
 vi.mock('@agent-device/host-kit/retry', async (importOriginal) => ({
@@ -149,18 +150,6 @@ function errnoError(code: string): Error {
   return Object.assign(new Error(`spawn refused with ${code}`), { code });
 }
 
-async function rejectionOf(run: Promise<unknown>): Promise<{
-  message: string;
-  details?: Record<string, unknown>;
-}> {
-  const thrown = await run.then(
-    () => undefined,
-    (error: unknown) => error,
-  );
-  expect(thrown).toBeInstanceOf(Error);
-  return thrown as { message: string; details?: Record<string, unknown> };
-}
-
 type SeamAnswer = { command: string | null; refusal?: string };
 
 // Each platform's own identity seams answer one scripted sequence of verification answers.
@@ -243,7 +232,7 @@ test.each([
       ]);
       const send = vi.spyOn(transport, 'sendRequest');
       const signals = vi.spyOn(process, 'kill').mockImplementation(() => true);
-      const error = await rejectionOf(stopOf(paths));
+      const error = await failureOf(stopOf(paths));
       expect(error.message).toMatch(refusal);
       expect(error.details).toMatchObject({
         reason: 'daemon-identity-read-refused',
@@ -277,7 +266,7 @@ test('stop keeps the failed stage after a signal was already sent, and claims no
       { command: 'node /repo/dist/src/daemon.js' },
       { command: null, refusal: 'EPERM' },
     ]);
-    const error = await rejectionOf(stopOf(paths));
+    const error = await failureOf(stopOf(paths));
     expect(error.message).toMatch(/process-identity-read-denied \(EPERM from \/bin\/ps\)/);
     expect(error.details).toMatchObject({
       reason: 'daemon-identity-read-refused',

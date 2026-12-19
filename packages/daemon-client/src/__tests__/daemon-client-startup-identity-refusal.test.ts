@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { AppError } from '@agent-device/kernel/errors';
 import fs from 'node:fs';
 import { afterEach, test, vi, type Mock } from 'vitest';
 import {
@@ -18,25 +19,16 @@ vi.mock('@agent-device/host-kit/retry', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@agent-device/host-kit/retry')>()),
   sleep: vi.fn(),
 }));
-// A pinned fabricated pid answers the signal-0 probe from this map; afterEach drops the map.
-let livenessOverrides: Map<number, boolean> | undefined;
-vi.mock('@agent-device/host-kit/process', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@agent-device/host-kit/process')>();
-  return {
-    ...actual,
-    isProcessAlive: (pid: number) => livenessOverrides?.get(pid) ?? actual.isProcessAlive(pid),
-  };
-});
 import { runCmdDetachedMonitored } from '@agent-device/host-kit/command';
 import { sleep } from '@agent-device/host-kit/retry';
 import { ensureStartedDaemon, resolveClientSettings } from '../daemon-client-lifecycle.ts';
+import { failureOf } from './explicit-lifecycle-fixture.ts';
 
 const LAUNCHED_PID = 4_242_424;
 const spawn = vi.mocked(runCmdDetachedMonitored);
 const pause = vi.mocked(sleep);
 
 afterEach(() => {
-  livenessOverrides = undefined;
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   spawn.mockReset();
@@ -57,7 +49,6 @@ function launchedWithBirthRead(birth: BirthRead): void {
       onUnavailable?.({ error: errnoError(birth.errno), tool: '/bin/ps' });
     return birth.startTime;
   });
-  livenessOverrides = new Map([[LAUNCHED_PID, true]]);
   spawn.mockImplementation(() => ({
     pid: LAUNCHED_PID,
     exited: new Promise<never>(() => {}),
@@ -91,25 +82,17 @@ function request(paths: DaemonPaths) {
   };
 }
 
-/** The startup rejection, judged by its shape: no error-class import joins this file's graph. */
-async function expectStartupFailure(
-  paths: DaemonPaths,
-): Promise<{ message: string; details?: Record<string, unknown> }> {
-  let thrown: unknown;
-  try {
-    const host = captureHostEnvironment(process);
-    await ensureStartedDaemon({
-      ...resolveClientSettings(request(paths), undefined, host),
+/** The startup rejection, captured at the typed AppError seam and judged by its shape. */
+async function expectStartupFailure(paths: DaemonPaths): Promise<AppError> {
+  const error = await failureOf(
+    ensureStartedDaemon({
+      ...resolveClientSettings(request(paths), undefined, captureHostEnvironment(process)),
       retireIncompatibleContender: true,
-    });
-  } catch (error) {
-    thrown = error;
-  }
-  assert.ok(thrown instanceof Error, 'expected the startup to reject');
-  assert.equal(thrown.message, 'Failed to start daemon');
-  const details = (thrown as { details?: Record<string, unknown> }).details;
-  assert.equal(details?.kind, 'daemon_startup_failed');
-  return thrown as { message: string; details?: Record<string, unknown> };
+    }),
+  );
+  assert.equal(error.message, 'Failed to start daemon');
+  assert.equal(error.details?.kind, 'daemon_startup_failed');
+  return error;
 }
 
 test.each([
@@ -140,7 +123,6 @@ test.each([
     assert.match(hint, action);
     // The hint names what happened and the action; it infers no cause and prescribes no bypass.
     assert.doesNotMatch(hint, /overloaded|sandbox|escalat|outside the|bypass|privile/i);
-    // One read produced the evidence: nothing launched the process table again to explain it.
     assert.deepEqual(
       vi.mocked(hostProcess.readProcessStartTime).mock.calls.map(([pid]) => pid),
       [LAUNCHED_PID],

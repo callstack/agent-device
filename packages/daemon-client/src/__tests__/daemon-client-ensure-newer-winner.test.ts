@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, test, vi } from 'vitest';
+import { afterEach, test, vi, type TestContext } from 'vitest';
 import { closeLoopbackServer, skipWhenLoopbackUnavailable } from '@agent-device/test-kit';
 import { isProcessAlive } from '@agent-device/host-kit/process';
 import { readVersion } from '@agent-device/host-kit/version';
@@ -58,7 +58,7 @@ afterEach(async () => {
   await finishRegisteredDaemonFixtures();
 });
 
-test('ensureDaemon reports a newer daemon that wins a startup race as incompatible', async (t) => {
+async function checkWinner(t: TestContext, scenario: 'newer' | 'denied') {
   if (await skipWhenLoopbackUnavailable(t)) return;
   const { stateDir, paths } = stateDirAndPaths();
   const newer = await startScriptedDaemon(okResult({ via: 'newer-daemon' }));
@@ -94,7 +94,7 @@ test('ensureDaemon reports a newer daemon that wins a startup race as incompatib
             fields: {
               httpPort: newer.port,
               token: 'local-secret',
-              version: '999.0.0',
+              version: scenario === 'denied' ? readVersion() : '999.0.0',
               codeOrigin: 'checkout',
               codeSignature: currentDaemonCodeSignature(),
               capabilities: ['quiesce'],
@@ -116,6 +116,32 @@ test('ensureDaemon reports a newer daemon that wins a startup race as incompatib
   );
 
   try {
+    if (scenario === 'denied') {
+      vi.spyOn(daemonProcess, 'isAgentDeviceDaemonProcess').mockImplementation(
+        (_pid, _startTime, onUnavailable) => {
+          onUnavailable?.({
+            error: Object.assign(new Error('refused'), { code: 'EPERM' }),
+            tool: 'darwin-process-identity',
+          });
+          return false;
+        },
+      );
+      const error = await failureOf(
+        ensureProxyUpstreamDaemon({ stateDir, host: captureHostEnvironment(process) }),
+      );
+      assert.equal(error.details?.reason, 'startup-identity-unavailable');
+      assert.deepEqual(error.details?.identityUnavailable, {
+        reason: 'process-identity-read-denied',
+        tool: 'darwin-process-identity',
+        errno: 'EPERM',
+      });
+      assert.doesNotMatch(String(error.details?.hint), /reachable owner|overloaded|sandbox/);
+      assert.ok(winner);
+      assert.equal(isProcessAlive(winner.pid), true, 'the denied winner keeps running');
+      assert.equal(loserExit?.exitCode, DAEMON_STARTUP_EXIT_CODES.busy, 'the launch lost the race');
+      assert.equal(spawn.mock.calls.length, 1, 'no replacement daemon is launched');
+      return;
+    }
     const error = await failureOf(ensureDaemon({ stateDir, daemonTransport: 'http' }));
 
     assert.equal(error.details?.reason, 'daemon-incompatible');
@@ -132,70 +158,11 @@ test('ensureDaemon reports a newer daemon that wins a startup race as incompatib
     await closeLoopbackServer(newer.server);
     await closeLoopbackServer(fresh.server);
   }
-});
+}
 
+test('ensureDaemon reports a newer daemon that wins a startup race as incompatible', async (t) =>
+  checkWinner(t, 'newer'));
 test.skipIf(process.platform !== 'darwin')(
   'a proxy startup that loses to a denied winner reports the refusal, not an exit',
-  async (t) => {
-    if (await skipWhenLoopbackUnavailable(t)) return;
-    const { stateDir, paths } = stateDirAndPaths();
-    const stand = await startScriptedDaemon(okResult({}));
-    const barrier = path.join(paths.baseDir, 'contender-barrier');
-    fs.mkdirSync(paths.baseDir, { recursive: true });
-    vi.mocked(sleep).mockImplementation(actualRetry.sleep);
-    const registration = {
-      token: 'local-secret',
-      codeOrigin: 'checkout',
-      codeSignature: currentDaemonCodeSignature(),
-    };
-    const plant = (httpPort: number) => ({
-      kind: 'registered' as const,
-      paths,
-      fields: { httpPort, version: readVersion(), ...registration },
-    });
-    let winnerPid = 0;
-    spawn.mockImplementation(
-      planRegisteredDaemonLaunches([
-        {
-          ...plant(stand.port),
-          acquisitionBarrier: barrier,
-          companions: [
-            {
-              ...plant(stand.port),
-              observe(child) {
-                winnerPid = child.pid;
-                const release = () => fs.writeFileSync(barrier, 'go');
-                void waitForRegisteredDaemonFixture(paths, child).then(release, release);
-              },
-            },
-          ],
-        },
-        { kind: 'refuse', error: new Error('the winner is never replaced by another launch') },
-      ]),
-    );
-    const verifier = vi
-      .spyOn(daemonProcess, 'isAgentDeviceDaemonProcess')
-      .mockImplementation((_pid, _startTime, onUnavailable) => {
-        onUnavailable?.({
-          error: Object.assign(new Error('refused'), { code: 'EPERM' }),
-          tool: 'darwin-process-identity',
-        });
-        return false;
-      });
-    try {
-      const error = await failureOf(
-        ensureProxyUpstreamDaemon({ stateDir, host: captureHostEnvironment(process) }),
-      );
-      assert.equal(error.details?.reason, 'startup-identity-unavailable');
-      assert.deepEqual(error.details?.identityUnavailable, {
-        reason: 'process-identity-read-denied',
-        tool: 'darwin-process-identity',
-        errno: 'EPERM',
-      });
-      assert.doesNotMatch(String(error.details?.hint), /reachable owner|overloaded|sandbox/);
-      assert.ok(isProcessAlive(winnerPid), 'the denied winner keeps running');
-    } finally {
-      await closeLoopbackServer(stand.server);
-    }
-  },
+  async (t) => checkWinner(t, 'denied'),
 );
