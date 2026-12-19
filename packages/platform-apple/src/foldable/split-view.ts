@@ -35,6 +35,12 @@ export async function appleSplitViewRunnerPlan(
 // coordinate-space tolerance does.
 const PANEL_SURFACE_TOLERANCE = 1;
 
+// The pane refusals happen on a correct Duo, so the inner-panel hint would misdirect: the
+// recovery is entering Split View, not lighting a panel.
+const DIVIDER_REFUSAL_HINT =
+  'Enter Split View first: run gesture swipe split-view-left or split-view-right, then open the second app.';
+const WINDOW_READ_REFUSAL_HINT = 'Take a snapshot to see the screen, then retry.';
+
 /**
  * The divider drag needs positive evidence that the bound app shares the lit panel: its window
  * frame, from the one window read, must be a side-by-side pane of the plan's viewport, the lit
@@ -51,11 +57,12 @@ async function requireAppleSplitViewDivider(
   let appWindow: Rect;
   try {
     appWindow = await readAppWindowFrame();
-  } catch {
+  } catch (error) {
     signal?.throwIfAborted();
     throw splitViewUnavailableError(
       'The app window frame did not answer, so the divider is unproven and nothing was sent',
       { deviceId: device.id, appWindowFrame: 'unreadable' },
+      { hint: WINDOW_READ_REFUSAL_HINT, cause: error },
     );
   }
   signal?.throwIfAborted();
@@ -65,6 +72,7 @@ async function requireAppleSplitViewDivider(
         ? 'Cannot exit Split View because the app already fills the lit panel'
         : 'Cannot exit Split View because the app window is not a side-by-side pane of the lit panel',
       { deviceId: device.id, appWindow, litPanel: panelSurface },
+      { hint: DIVIDER_REFUSAL_HINT },
     );
   }
 }

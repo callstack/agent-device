@@ -55,17 +55,27 @@ const SPLIT_VIEW_GESTURE_REASONS = {
   // sent.
   unavailable: { reason: 'split_view_unavailable' },
 } as const satisfies ReasonTable<'gesture'>;
-/** The refusal for a Split View preset on a device or backend without Split View. */
+/**
+ * The refusal for a Split View preset on a device or backend without Split View. `disclosure`
+ * overrides the default hint when the refusal is not about the panel, and carries the read's own
+ * error as `cause` so a converted failure stays visible.
+ */
 export function splitViewUnavailableError(
   message: string,
   details?: Record<string, unknown>,
+  disclosure?: { hint?: string; cause?: unknown },
 ): AppError {
-  return new AppError('UNSUPPORTED_OPERATION', message, {
-    ...details,
-    reason: SPLIT_VIEW_GESTURE_REASONS.unavailable.reason,
-    dispatched: 'no',
-    hint: 'Use an iPhone Duo simulator with its inner panel lit.',
-  });
+  return new AppError(
+    'UNSUPPORTED_OPERATION',
+    message,
+    {
+      ...details,
+      reason: SPLIT_VIEW_GESTURE_REASONS.unavailable.reason,
+      dispatched: 'no',
+      hint: disclosure?.hint ?? 'Use an iPhone Duo simulator with its inner panel lit.',
+    },
+    disclosure?.cause,
+  );
 }
 const SCREEN_EDGE_SWIPE_PRESETS: ReadonlySet<SwipePreset> = new Set(['left-edge', 'right-edge']);
 /** Edge presets drive screen-edge gestures, such as a back swipe. */

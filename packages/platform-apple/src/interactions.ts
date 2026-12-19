@@ -1,6 +1,6 @@
 import type { AppStateRuntimeResult } from '@agent-device/contracts/app-state-runtime';
 import { singlePointerPlanEndpoints } from '@agent-device/gestures/gesture-plan';
-import type { GesturePlan } from '@agent-device/contracts/gesture-plan-types';
+import type { GesturePlan, GestureViewportScope } from '@agent-device/contracts/gesture-plan-types';
 import {
   type CoordinateTapTextInputEvidence,
   type Interactor,
@@ -189,12 +189,7 @@ export function iosRunnerOverrides(
         if (scope === 'display') await requireAppleSplitViewPanel(device, runnerOpts.signal);
         const result = await runAppleRunnerCommand(
           device,
-          {
-            command: 'gestureViewport',
-            appBundleId: ctx.appBundleId,
-            ...(scope === 'including-keyboard' ? { includesKeyboard: true } : {}),
-            ...(scope === 'display' ? { displayViewport: true } : {}),
-          },
+          appleGestureViewportCommand(ctx.appBundleId, scope),
           runnerOpts,
         );
         return readGestureViewport(result);
@@ -384,10 +379,26 @@ async function readAppGestureWindowFrame(
 ) {
   const result = await runAppleRunnerCommand(
     device,
-    { command: 'gestureViewport', appBundleId: ctx.appBundleId, includesKeyboard: true },
+    appleGestureViewportCommand(ctx.appBundleId, 'including-keyboard'),
     runnerOpts,
   );
   return readGestureViewport(result);
+}
+
+/**
+ * The one `gestureViewport` wire shape: the app window for `including-keyboard` and no scope, the
+ * lit panel's surface for `display`.
+ */
+function appleGestureViewportCommand(
+  appBundleId: string | undefined,
+  scope: GestureViewportScope | undefined,
+): RunnerCommand {
+  return {
+    command: 'gestureViewport',
+    appBundleId,
+    ...(scope === 'including-keyboard' ? { includesKeyboard: true } : {}),
+    ...(scope === 'display' ? { displayViewport: true } : {}),
+  };
 }
 
 /** Executes the portable pointer plan without regenerating platform geometry. */

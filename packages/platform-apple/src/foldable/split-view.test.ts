@@ -125,18 +125,34 @@ test.each([
     performSplit(simulator(), IPHONE_DUO_OPEN, 'split-view-exit', appWindow),
   ).rejects.toMatchObject({
     code: 'UNSUPPORTED_OPERATION',
-    details: { reason: 'split_view_unavailable', dispatched: 'no' },
+    details: {
+      reason: 'split_view_unavailable',
+      dispatched: 'no',
+      // The refusal happens on a correct Duo, so the hint routes into Split View, not at the panel.
+      hint: 'Enter Split View first: run gesture swipe split-view-left or split-view-right, then open the second app.',
+    },
   });
   // The refusal reads the window once and dispatches no gesture: zero touches.
   expect(mockRunner.mock.calls.map(([, command]) => command.command)).toEqual(['gestureViewport']);
 });
 
 test('an unreadable app window refuses the divider drag before any touch', async () => {
-  await expect(
-    performSplit(simulator(), IPHONE_DUO_OPEN, 'split-view-exit', {}),
-  ).rejects.toMatchObject({
+  const error: unknown = await performSplit(
+    simulator(),
+    IPHONE_DUO_OPEN,
+    'split-view-exit',
+    {},
+  ).catch((rejected: unknown) => rejected);
+  expect(error).toMatchObject({
     code: 'UNSUPPORTED_OPERATION',
-    details: { reason: 'split_view_unavailable', dispatched: 'no' },
+    details: {
+      reason: 'split_view_unavailable',
+      dispatched: 'no',
+      appWindowFrame: 'unreadable',
+      hint: 'Take a snapshot to see the screen, then retry.',
+    },
+    // The read's own failure stays visible as the cause instead of being dropped.
+    cause: { code: 'COMMAND_FAILED' },
   });
   expect(mockRunner.mock.calls.map(([, command]) => command.command)).toEqual(['gestureViewport']);
 });
