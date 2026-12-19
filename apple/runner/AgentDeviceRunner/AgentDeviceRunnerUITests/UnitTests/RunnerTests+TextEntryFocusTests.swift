@@ -582,7 +582,7 @@ extension RunnerTests {
   }
 
   @MainActor
-  private func launchTextEntryWitness(prefilled: Bool = false, extra: [String] = []) throws -> XCUIElement {
+  func launchTextEntryWitness(prefilled: Bool = false, extra: [String] = []) throws -> XCUIElement {
     app.launchArguments = ["--agent-device-text-entry-regression", "--agent-device-text-entry-witness"]
       + (prefilled ? ["--agent-device-text-entry-witness-prefill"] : []) + extra
     app.launch()
@@ -594,7 +594,7 @@ extension RunnerTests {
   }
 
   @MainActor
-  private func executeWitnessEntry(
+  func executeWitnessEntry(
     _ field: XCUIElement,
     text: String,
     mode: String = "replace",
@@ -621,7 +621,7 @@ extension RunnerTests {
   }
 
   @MainActor
-  private func textEntryWitnessCounts() throws -> (taps: Int, selections: Int, rejected: Int) {
+  func textEntryWitnessCounts() throws -> (taps: Int, selections: Int, rejected: Int) {
     let hint = app.staticTexts["agent-device-text-entry-value-reads"].label
     let counts = try hint.split(separator: " ").map { field in
       try XCTUnwrap(Int(try XCTUnwrap(field.split(separator: "=").last).description))
