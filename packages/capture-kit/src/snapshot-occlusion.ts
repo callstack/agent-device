@@ -595,16 +595,17 @@ function isInToolbarHostOwnPresentation(
 
 /**
  * The captured iOS 27 nested-stack shape (#5240): a sheet's floating-bar host is confused by a
- * childless nested floating-bar container listed inside its frame, so the sheet's own form reads
- * as covered. Exempt only the one branch this shape identifies — the scroll branch that holds a
- * focused, editable field, starts aligned with that nested container, and sits inside this host's
- * frame. No sibling range is exempt and every other cover is still evaluated against the target.
+ * childless nested floating-bar container listed inside its frame, so the sheet's own focused form
+ * field reads as covered. Exempt only that focused, editable field when its scroll branch starts
+ * aligned with the nested container and sits inside this host's frame. A real toolbar over the
+ * field's fill point declines the exemption, and no sibling range is exempt.
  */
 function isFocusedFormBranchOfNestedStack(
   host: RawSnapshotNode,
   target: RawSnapshotNode,
   scan: OcclusionScan,
 ): boolean {
+  if (target.focused !== true || target.editable !== true) return false;
   if (host.role !== FLOATING_BAR_CONTAINER_ROLE) return false;
   if (typeof host.parentIndex !== 'number') return false;
   const hostRect = positiveRect(host.rect);
@@ -616,10 +617,14 @@ function isFocusedFormBranchOfNestedStack(
   const branchRect = positiveRect(branch.rect);
   if (!branchRect || !rectContains(hostRect, branchRect)) return false;
   if (!isTopAlignedTo(branchRect, nestedRect)) return false;
-  return hasFocusedEditableField(branch.index, scan.neighbourhood);
+  return !independentToolbarObstructsTarget(scan, target);
 }
 
-/** The rect of a childless floating-bar container nested strictly inside this host's earlier siblings. */
+/**
+ * The rect of the childless floating-bar container nested strictly inside this host. The nested
+ * container is the previous toolbar host — the only candidate — so a later host cannot skip an
+ * intervening presentation to borrow an earlier nested container (#5240).
+ */
 function findNestedEmptyFloatingHostRect(
   host: RawSnapshotNode,
   hostRect: Rect,
@@ -628,13 +633,12 @@ function findNestedEmptyFloatingHostRect(
   if (typeof host.parentIndex !== 'number') return null;
   const siblings = neighbourhood.childrenByParent.get(host.parentIndex) ?? [];
   const position = siblings.findIndex((sibling) => sibling.index === host.index);
-  for (let previous = 0; previous < position; previous++) {
-    const candidate = siblings[previous]!;
-    if (isNestedEmptyFloatingBarContainer(candidate, host, hostRect, neighbourhood)) {
-      return positiveRect(candidate.rect);
-    }
-  }
-  return null;
+  const previousHostPosition = ownPresentationStart(siblings, position) - 1;
+  if (previousHostPosition < 0) return null;
+  const candidate = siblings[previousHostPosition]!;
+  return isNestedEmptyFloatingBarContainer(candidate, host, hostRect, neighbourhood)
+    ? positiveRect(candidate.rect)
+    : null;
 }
 
 /** Whether a branch begins at the same top-left corner and width as the nested container's rect. */
@@ -646,20 +650,21 @@ function isTopAlignedTo(branchRect: Rect, nestedRect: Rect): boolean {
   );
 }
 
-/** Whether the branch's subtree holds a focused, editable field — the captured form's target. */
-function hasFocusedEditableField(rootIndex: number, neighbourhood: NeighbourhoodIndex): boolean {
-  const { byIndex, childrenByParent } = neighbourhood;
-  const stack = [rootIndex];
-  const visited = new Set<number>();
-  while (stack.length > 0) {
-    const index = stack.pop()!;
-    if (visited.has(index)) continue;
-    visited.add(index);
-    const node = byIndex.get(index);
-    if (node?.focused === true && node.editable === true) return true;
-    for (const child of childrenByParent.get(index) ?? []) stack.push(child.index);
-  }
-  return false;
+/**
+ * Whether a real toolbar — not a floating-bar host — covers the target's fill point. The
+ * recursive scan can discount such a toolbar through the host doing the exemption, so the
+ * exemption declines conservatively instead of exposing a field the toolbar blocks (#5240).
+ */
+function independentToolbarObstructsTarget(scan: OcclusionScan, target: RawSnapshotNode): boolean {
+  const targetRect = positiveRect(target.rect);
+  if (!targetRect) return false;
+  const center = centerOfRect(targetRect);
+  return scan.nodes.some((node) => {
+    if (node.role === FLOATING_BAR_CONTAINER_ROLE) return false;
+    if (!nodeKindIncludesAny(node, TOOLBAR_HOST_KIND_FRAGMENTS)) return false;
+    const rect = positiveRect(node.rect);
+    return Boolean(rect && containsPoint(rect, center.x, center.y));
+  });
 }
 
 /**
