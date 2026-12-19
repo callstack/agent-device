@@ -185,6 +185,13 @@ export type SessionState = {
     ownerPid: number;
     ownerStartTime: string | null;
   };
+  /**
+   * #5129: this session's `open` borrowed its suite creator's parent claim instead of taking
+   * one of its own. Set only by that borrowed-open decision at publish time and scoped to this
+   * session's lifetime: a repeat open verifies the borrowed claim only when this is set, so a
+   * claimless flow never infers a borrow.
+   */
+  borrowedAttemptParent?: true;
   device: DeviceInfo;
   /**
    * #4162: this session's `open` booted the local simulator or emulator it now holds, so a plain

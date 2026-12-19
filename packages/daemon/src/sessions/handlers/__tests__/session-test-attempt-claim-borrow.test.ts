@@ -575,6 +575,52 @@ test('a claim replaced during preparation stops the borrowed open and leaves the
   assert.deepEqual(claimOwnerTokens(), ['replacement-token']);
 });
 
+test('a borrowed attempt reopened after the parent released is refused before preparation (#5129)', async () => {
+  const { sessionStore } = setup();
+  const root = mkdtempForTestSync('agent-device-attempt-reopen-lost-');
+  const { run } = harness(sessionStore);
+  await openParent(run, root);
+  const captured = sessionStore.lookup(PARENT) as SessionRef;
+
+  // The attempt borrows the parent's claim at open and stays open.
+  const first = await run({
+    command: 'open',
+    session: ATTEMPT,
+    positionals: ['Demo'],
+    flags: { platform: 'android' },
+    meta: { cwd: root, requestId: 'attempt-reopen-lost-first' },
+    internal: { testAttemptParent: captured },
+  });
+  assert.equal(first?.ok, true, JSON.stringify(first));
+
+  // The parent ends its claim before the repeat open.
+  const parentClose = await run({
+    command: 'close',
+    session: PARENT,
+    positionals: [],
+    flags: {},
+    meta: { cwd: root, requestId: 'parent-close-before-repeat' },
+  });
+  assert.equal(parentClose?.ok, true, JSON.stringify(parentClose));
+  assert.deepEqual(claimSessions(), []);
+
+  // The repeat open of the borrowed attempt is refused with the typed reason: it borrowed a
+  // claim that no longer exists, and the refusal precedes any preparation or app effect.
+  const repeat = await run({
+    command: 'open',
+    session: ATTEMPT,
+    positionals: ['Demo'],
+    flags: { platform: 'android' },
+    meta: { cwd: root, requestId: 'attempt-reopen-lost-repeat' },
+    internal: { testAttemptParent: captured },
+  });
+  assert.equal(repeat?.ok, false);
+  if (repeat?.ok) throw new Error('Expected the lost borrow to refuse the repeat open.');
+  assert.equal(repeat.error.code, 'DEVICE_IN_USE');
+  assert.equal(repeat.error.details?.reason, 'borrowed-claim-lost-during-open');
+  assert.deepEqual(claimSessions(), []);
+});
+
 test('a claim replaced during the second prepare stops a reopened borrowed attempt (#5129)', async () => {
   const { sessionStore } = setup();
   const root = mkdtempForTestSync('agent-device-attempt-reopen-replace-');

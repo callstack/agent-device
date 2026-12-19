@@ -216,6 +216,8 @@ type CompleteOpenInput = OpenCommandDetails & {
   lifecycle: OpenApplicationRuntime;
   existingRef?: SessionRef;
   deviceClaim?: DeviceClaimSessionOwnership;
+  /** #5129: this open borrowed the suite creator's parent claim; the record carries the fact. */
+  borrowedAttemptParent?: true;
   /** The stale claim this open released before taking the device, when there was one. */
   tookOverDeviceClaim?: TakenOverDeviceClaim;
   selection?: DeviceSelectionResult;
@@ -274,6 +276,7 @@ async function dispatchAndPublishOpen(
     lifecycle,
     existingRef,
     deviceClaim,
+    borrowedAttemptParent,
     tookOverDeviceClaim,
     selection,
   } = params;
@@ -409,6 +412,7 @@ async function dispatchAndPublishOpen(
     appName,
     appFromUrlLookup,
     deviceClaim,
+    ...(borrowedAttemptParent === undefined ? {} : { borrowedAttemptParent }),
     bootOwnership,
     androidLaunchIdentity: params.androidLaunchIdentity,
   });
@@ -710,17 +714,19 @@ export type BorrowedAttemptClaimResolution =
  * #5129: resolves a replay test attempt's borrowed parent claim: `held` when the captured
  * parent is live and this device's record is exactly the ownership the attempt borrowed,
  * `lost` when the attempt carries a parent binding but no such record, `not-borrowed`
- * otherwise. Read-only; it never hands over release authority.
+ * otherwise. Only the borrowed-open decision makes an attempt a borrower — `borrowedAtOpen`
+ * is the fact the session record carries — so a claimless flow never infers a borrow.
+ * Read-only; it never hands over release authority.
  */
 export function resolveBorrowedAttemptClaim(params: {
   req: DaemonRequest;
   host: HostEnvironment;
   device: DeviceInfo;
   sessionStore: SessionStore;
-  /** False when the existing session holds a claim of its own or its owner takes no claim. */
-  borrowable: boolean;
+  /** The session record's borrow fact, stamped by the borrowed-open decision at publish. */
+  borrowedAtOpen: boolean;
 }): BorrowedAttemptClaimResolution {
-  if (!params.borrowable || params.req.internal?.testAttemptParent === undefined)
+  if (!params.borrowedAtOpen || params.req.internal?.testAttemptParent === undefined)
     return { kind: 'not-borrowed' };
   const claim = findBorrowedAttemptParentClaim(params);
   return claim === undefined
@@ -905,6 +911,7 @@ export async function openNewSessionWithDeviceClaim(params: {
       lifecycle,
       surface,
       deviceClaim,
+      ...(borrowedParentClaim === undefined ? {} : { borrowedAttemptParent: true as const }),
       tookOverDeviceClaim,
       selection,
       androidLaunchIdentity: params.androidLaunchIdentity,

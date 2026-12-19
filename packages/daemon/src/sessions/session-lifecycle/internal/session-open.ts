@@ -64,7 +64,6 @@ import {
   settleOpenOwnershipAfterPreparation,
   type SessionOpenResult,
 } from './session-open-execution.ts';
-import { deviceClaimRuleForOwner } from '../../../resources/device/device-claim-rule.ts';
 import { withFailedOpenLaunchCleanup } from './session-open-launch-cleanup.ts';
 import { composeAndroidEmulatorLaunchStop } from '../../android-emulator-launch-stop.ts';
 import { resolveOpenRuntimeHintPlan } from '../../session-runtime.ts';
@@ -236,16 +235,14 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
     const admitted = await admitOpenRuntime(params, req, device, session);
     if (admitted.type === 'response') return admitted;
     const { lifecycle, runtimeHintPlan } = admitted;
-    // #5129: a reopened attempt re-proves the parent claim it borrowed before preparation,
-    // and re-verifies the same ownership after preparation, before any app effect.
+    // #5129: a reopened attempt re-proves the parent claim it borrowed at open — the fact the
+    // record carries, never an inference — and re-verifies it after preparation, before effects.
     const borrowed = resolveBorrowedAttemptClaim({
       req,
       host: params.host,
       device,
       sessionStore,
-      borrowable:
-        deviceClaimRuleForOwner(lifecycle.owner) === 'ordinary' &&
-        session.deviceClaim === undefined,
+      borrowedAtOpen: session.borrowedAttemptParent === true,
     });
     if (borrowed.kind === 'lost') return { type: 'response', response: borrowed.response };
     const borrowedParentClaim = borrowed.kind === 'held' ? borrowed.claim : undefined;

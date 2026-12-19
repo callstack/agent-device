@@ -623,6 +623,33 @@ test('a test attempt under a live parent reaches the bounded install handler (#5
   expect(world.leaseRegistry.listActiveLeases()).toHaveLength(1);
 });
 
+// #5129: a claimless flow never infers a borrow. A snapshot-published parent and attempt hold no
+// claim; the attempt's open is an ordinary claimless reopen, not a lost borrow, because only the
+// borrowed-open decision makes an attempt a borrower. The records stand in for what the snapshot
+// publishes: sessions without claims or opens.
+test('a claimless attempt session opens without inferring a lost borrow (#5129)', async () => {
+  const world = leasedParentRouter('agent-device-replay-claimless-attempt-');
+  world.sessionStore.publish('claimless-parent', makeIosSession('claimless-parent'));
+  const parentRef = world.sessionStore.lookup('claimless-parent')!;
+  expect(parentRef).toBeDefined();
+  world.sessionStore.publish('claimless-attempt', makeIosSession('claimless-attempt'));
+
+  const response = await world.handler({
+    token: 'test-token',
+    session: 'claimless-attempt',
+    command: 'open',
+    positionals: ['com.example.app'],
+    flags: { platform: 'ios' },
+    meta: { cwd: world.root, requestId: 'claimless-attempt-open' },
+    internal: { testAttemptParent: parentRef },
+  });
+  expect(response.ok, JSON.stringify(response)).toBe(true);
+  // The claimless open stays claimless: neither session recorded a claim.
+  const attemptRef = world.sessionStore.lookup('claimless-attempt')!;
+  expect(world.sessionStore.resolveCurrent(attemptRef)?.deviceClaim).toBeUndefined();
+  expect(world.sessionStore.resolveCurrent(parentRef)?.deviceClaim).toBeUndefined();
+});
+
 function requestPlatformProvidersFake(): {
   providers: RequestPlatformProviders;
   contexts: PlatformProviderRequestContext[];
