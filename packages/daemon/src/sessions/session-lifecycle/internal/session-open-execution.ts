@@ -91,7 +91,9 @@ import { errorResponse, type DaemonResponse } from '@agent-device/kernel/contrac
 const OPEN_CLAIM_REASONS = {
   // The device lost the claim this open was made with; close the session and open the device again.
   claimLost: { reason: 'claim-lost-during-open' },
-  // A test attempt's borrowed parent claim stopped matching before preparation finished.
+  // A test attempt can no longer prove the parent claim it borrowed: the parent's claim ended or
+  // was replaced, or the request carries no suite parent binding. Re-run the attempt from its
+  // suite so it borrows a fresh claim.
   borrowedClaimLost: { reason: 'borrowed-claim-lost-during-open' },
 } as const satisfies ReasonTable<'open'>;
 
@@ -653,11 +655,11 @@ function findBorrowedAttemptParentClaim(params: {
 function borrowedAttemptClaimLostResponse(device: DeviceInfo, deviceKey: string): DaemonResponse {
   return errorResponse(
     'DEVICE_IN_USE',
-    `${device.name} no longer holds the claim this attempt borrowed from its parent session.`,
+    `This attempt can no longer prove the parent claim it borrowed for ${device.name}.`,
     {
       reason: OPEN_CLAIM_REASONS.borrowedClaimLost.reason,
       deviceKey,
-      hint: 'The parent session released or lost the device before this attempt finished preparing.',
+      hint: 'Re-run the attempt from its test suite so it opens with the suite creator binding while the parent session holds the device.',
     },
   );
 }
