@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import type { NetworkScanRedaction } from '@agent-device/contracts/network-runtime';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { lstatIfPresent, NOT_REGULAR_FILE_HINT } from '@agent-device/host-kit/file';
 
@@ -103,6 +104,25 @@ export function resolveAppLogRedactionPatterns(env: NodeJS.ProcessEnv): RegExp[]
         );
       }
     });
+}
+
+/**
+ * Resolves the configured patterns for an output that shows nothing it cannot redact.
+ * `unredactable` means a configured pattern does not compile, so the rules exist but cannot be
+ * applied; the pattern text is not echoed, matching `APP_LOG_REDACTION_REASONS.redactPatternInvalid`.
+ */
+export function resolveAppLogRedactionConfig(env: NodeJS.ProcessEnv): NetworkScanRedaction {
+  try {
+    return { status: 'configured', patterns: resolveAppLogRedactionPatterns(env) };
+  } catch (error) {
+    if (
+      error instanceof AppError &&
+      error.details?.reason === APP_LOG_REDACTION_REASONS.redactPatternInvalid.reason
+    ) {
+      return { status: 'unredactable' };
+    }
+    throw error;
+  }
 }
 
 /**

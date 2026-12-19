@@ -78,6 +78,7 @@ export function createPlatformRuntimeHost(options: {
   const network = createNetworkRuntimeHost({
     resolveSessionArtifacts: options.resolveSessionArtifacts,
     processes,
+    env,
     resolveTransport: async (device) => {
       if (device.platform !== 'web') return Object.freeze({ mode: 'local' as const });
       const { resolveWebNetworkTransport } =

@@ -59,6 +59,8 @@ export function unusedLimrunHost(): PlatformRuntimeHost {
         await sleep(milliseconds, undefined, { signal });
       },
     },
+    // No rules configured: an app-log dump parses without decoded-field redaction.
+    networkScanRedaction: { status: 'configured', patterns: [] },
     artifacts: {
       resolveSession: (sessionId: string) => ({
         outputPath: `/sessions/${sessionId}/app.log`,

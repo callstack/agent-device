@@ -264,6 +264,73 @@ test('refuses to persist an Apple device without its appleOs identity', () => {
   ).toThrow('Example Apple app-log persistence requires an explicit appleOs identity');
 });
 
+// A synthetic harmless marker, spelled with a JSON escape: the configured rule cannot match the
+// log spelling, but the value JSON decoding yields matches it.
+const PROVIDER_DECODED_LINE =
+  '2026-02-24T10:00:00Z {"method":"GET","url":"https://provider.example.test/v1/items?token\\u003dSYNTHPROVIDERMARKER","statusCode":200}';
+
+function providerDumpInput() {
+  return {
+    sessionId: 'one',
+    lifetimeId: 'lifetime-1',
+    maxEntries: 25,
+    include: 'all' as const,
+    maxPayloadChars: 2048,
+    maxScanLines: 4000,
+  };
+}
+
+test('the provider app-log dump redacts a secret that only matches after JSON decoding', async () => {
+  const operations = createProviderAppLogOperations(
+    exampleOptions({
+      host: exampleHost({
+        appLogText: `${PROVIDER_DECODED_LINE}\n`,
+        redaction: { status: 'configured', patterns: [/token=\w+/gi] },
+      }),
+    }),
+  );
+
+  const result = await operations.networkDump(providerDumpInput());
+  expect(result.source).toBe('app-log');
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  // The rule replaces its whole match in the decoded URL; `raw` keeps the writer's raw-line form.
+  expect(result.dump.entries[0]?.url).toBe('https://provider.example.test/v1/items?[REDACTED]');
+});
+
+test('the provider app-log dump refuses an unredactable window instead of parsing it', async () => {
+  const operations = createProviderAppLogOperations(
+    exampleOptions({
+      host: exampleHost({
+        appLogText: `${PROVIDER_DECODED_LINE}\n`,
+        redaction: { status: 'unredactable' },
+      }),
+    }),
+  );
+
+  const result = await operations.networkDump(providerDumpInput());
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  expect(result.dump.entries).toEqual([]);
+  // The window was refused before any line was parsed, so no scan counts moved.
+  expect(result.dump.scannedLines).toBe(0);
+  expect(result.dump.matchedLines).toBe(0);
+  expect(JSON.stringify(result)).not.toContain('SYNTHPROVIDERMARKER');
+  expect(result.notes).toContainEqual(expect.stringContaining('invalid pattern'));
+});
+
+test('the provider app-log dump leaves decoded fields unchanged when no rules are configured', async () => {
+  const operations = createProviderAppLogOperations(
+    exampleOptions({
+      host: exampleHost({ appLogText: `${PROVIDER_DECODED_LINE}\n` }),
+    }),
+  );
+
+  const result = await operations.networkDump(providerDumpInput());
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  expect(result.dump.entries[0]?.url).toBe(
+    'https://provider.example.test/v1/items?token=SYNTHPROVIDERMARKER',
+  );
+});
+
 function exampleOptions(
   overrides: Partial<ProviderAppLogOptions<ExampleDescriptor, ExampleReader>> = {},
 ): ProviderAppLogOptions<ExampleDescriptor, ExampleReader> {
@@ -319,8 +386,15 @@ function exampleEnvelope(outputPath: string) {
   });
 }
 
-function exampleHost(): ProviderAppLogOptions<ExampleDescriptor, ExampleReader>['host'] {
+function exampleHost(
+  options: {
+    appLogText?: string;
+    redaction?: ProviderAppLogOptions<ExampleDescriptor, ExampleReader>['host']['networkScanRedaction'];
+  } = {},
+): ProviderAppLogOptions<ExampleDescriptor, ExampleReader>['host'] {
   return {
+    // No rules configured unless a scenario says otherwise: the dump parses without redaction.
+    networkScanRedaction: options.redaction ?? { status: 'configured', patterns: [] },
     artifacts: {
       resolveSession: (sessionId: string) => ({
         outputPath: `/sessions/${sessionId}/app.log`,
@@ -338,8 +412,8 @@ function exampleHost(): ProviderAppLogOptions<ExampleDescriptor, ExampleReader>[
     appLogs: {
       readRecent: async () => ({
         path: '/sessions/one/app.log',
-        exists: false,
-        text: '',
+        exists: options.appLogText !== undefined,
+        text: options.appLogText ?? '',
         skippedLines: 0,
       }),
       readProcessMarker: async () => ({ status: 'missing' }),

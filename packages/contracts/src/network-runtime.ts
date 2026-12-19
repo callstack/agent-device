@@ -79,9 +79,20 @@ export type NetworkAppLogRead = Readonly<{
   skippedLines: number;
 }>;
 
+/**
+ * The redaction a network scan runs with, resolved once by the host that owns the environment:
+ * `configured` carries the rules, `unredactable` means a configured rule does not compile and no
+ * window may be shown unredacted. Scans and providers receive this resolved capability from the
+ * host; the host environment itself never crosses the wire.
+ */
+export type NetworkScanRedaction =
+  | Readonly<{ status: 'configured'; patterns: readonly RegExp[] }>
+  | Readonly<{ status: 'unredactable' }>;
+
 export type NetworkRuntimeHost = Readonly<{
   commands: HostCommandRunner;
   appleTools: AppleToolHost;
+  networkScanRedaction: NetworkScanRedaction;
   appLogs: Readonly<{
     readRecent(session: NetworkAppLogSession, maxScanLines: number): Promise<NetworkAppLogRead>;
     readProcessMarker(session: NetworkAppLogSession): Promise<AppLogProcessMarkerReadOutcome>;

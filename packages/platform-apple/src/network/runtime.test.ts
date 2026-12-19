@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import type { NetworkDumpInput } from '@agent-device/contracts/network-runtime';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
+import { resolveAppLogRedactionConfig } from '@agent-device/capture-kit/app-log-files';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import { dumpAppleNetworkTraffic } from './runtime.ts';
@@ -428,6 +429,73 @@ test('an invalid redaction pattern skips history instead of failing the dump', a
   expect(result.notes).toContainEqual(expect.stringContaining('Skipped iOS simulator log history'));
 });
 
+// A synthetic harmless marker, spelled with a JSON escape: the raw-line rule cannot match the log
+// spelling, but the value JSON decoding yields matches it.
+const DECODED_JSON_LINE =
+  '2026-12-08 18:23:18.949 Df shopapp[54060:289df32] {"method":"GET","url":"https://api.example.test/v1/items?token\\u003dSYNTHAPPMARKER","statusCode":200}';
+
+test('the live window redacts a secret that only matches after JSON decoding', async () => {
+  const result = await dumpAppleNetworkTraffic(
+    host({
+      text: `${DECODED_JSON_LINE}\n`,
+      env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`token=\w+` },
+      runSimctl: vi.fn(),
+    }),
+    simulator,
+    input({ appLogSnapshot: { state: 'active', startedAt: 1_000 } }),
+    new AbortController().signal,
+  );
+
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  expect(result.dump.entries).toHaveLength(1);
+  // The rule replaces its whole match in the decoded URL; `raw` keeps the writer's raw-line form.
+  expect(result.dump.entries[0]?.url).toBe('https://api.example.test/v1/items?[REDACTED]');
+});
+
+test('simulator recovery redacts a secret that only matches after JSON decoding', async () => {
+  const result = await dumpAppleNetworkTraffic(
+    host({
+      text: '',
+      env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`token=\w+` },
+      runSimctl: async () => ({
+        stdout: `${LOG_HEADER}\n${DECODED_JSON_LINE}\n`,
+        stderr: '',
+        exitCode: 0,
+      }),
+    }),
+    simulator,
+    input({ appLogSnapshot: { state: 'ended', startedAt: 1_000 } }),
+    new AbortController().signal,
+  );
+
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  expect(result.dump.entries).toHaveLength(1);
+  expect(result.dump.entries[0]?.url).toBe('https://api.example.test/v1/items?[REDACTED]');
+});
+
+test('an invalid redaction pattern drops a live window instead of showing its decoded fields', async () => {
+  const result = await dumpAppleNetworkTraffic(
+    host({
+      text: `${DECODED_JSON_LINE}\n`,
+      env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: '(' },
+      runSimctl: async () => ({ stdout: `${LOG_HEADER}\n`, stderr: '', exitCode: 0 }),
+    }),
+    simulator,
+    input({ appLogSnapshot: { state: 'ended', startedAt: 1_000 } }),
+    new AbortController().signal,
+  );
+
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  expect(result.dump.entries).toEqual([]);
+  // The window was refused before any line was parsed, so no scan counts moved.
+  expect(result.dump.scannedLines).toBe(0);
+  expect(result.dump.matchedLines).toBe(0);
+  expect(JSON.stringify(result)).not.toContain('SYNTHAPPMARKER');
+  expect(result.notes).toContainEqual(
+    expect.stringContaining('Skipped the live session app-log window'),
+  );
+});
+
 function input(overrides: Partial<NetworkDumpInput> = {}): NetworkDumpInput {
   return {
     sessionId: 'one',
@@ -473,6 +541,7 @@ function host(options: {
   return {
     ...unusedAppLogHost(),
     hostEnvironment: { env: options.env ?? {}, cwd: '/tmp' },
+    networkScanRedaction: resolveAppLogRedactionConfig(options.env ?? {}),
     commands: {
       which: async () => undefined,
       run: async () => {

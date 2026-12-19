@@ -2,6 +2,7 @@ import { expect, test, vi } from 'vitest';
 import type { HostCommandRequest } from '@agent-device/contracts/platform-runtime-host';
 import type { NetworkDumpInput } from '@agent-device/contracts/network-runtime';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
+import { resolveAppLogRedactionConfig } from '@agent-device/capture-kit/app-log-files';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { dumpAndroidNetworkTraffic } from './runtime.ts';
 
@@ -86,6 +87,77 @@ test('keeps canonical traffic when optional logcat recovery fails', async () => 
   });
 });
 
+// A synthetic harmless marker, spelled with a JSON escape: the configured rule cannot match the
+// log spelling, but the value JSON decoding yields matches it.
+const DECODED_ANDROID_LINE =
+  '01-01 00:00:00.000 D/App (222): {"method":"GET","url":"https://api.example.test/v1/items?token\\u003dSYNTHANDROIDMARKER","statusCode":200}';
+
+test('the live window redacts a secret that only matches after JSON decoding', async () => {
+  const result = await dumpAndroidNetworkTraffic(
+    host({
+      marker: { status: 'missing' },
+      command: (request) => commandResult(request, '222'),
+      env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`token=\w+` },
+      appLogText: DECODED_ANDROID_LINE,
+      logcat: '',
+    }),
+    device,
+    input({ appLogSnapshot: { state: 'ended', startedAt: 1 } }),
+    new AbortController().signal,
+  );
+
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  expect(result.dump.entries).toHaveLength(1);
+  // The rule replaces its whole match in the decoded URL; `raw` keeps the writer's raw-line form.
+  expect(result.dump.entries[0]?.url).toBe('https://api.example.test/v1/items?[REDACTED]');
+});
+
+test('an invalid redaction pattern drops the live window instead of showing its decoded fields', async () => {
+  const result = await dumpAndroidNetworkTraffic(
+    host({
+      marker: { status: 'missing' },
+      command: (request) => commandResult(request, '222'),
+      env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: '(' },
+      appLogText: DECODED_ANDROID_LINE,
+      logcat: '',
+    }),
+    device,
+    input({ appLogSnapshot: { state: 'ended', startedAt: 1 } }),
+    new AbortController().signal,
+  );
+
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  expect(result.dump.entries).toEqual([]);
+  // The window was refused before any line was parsed, so no scan counts moved.
+  expect(result.dump.scannedLines).toBe(0);
+  expect(result.dump.matchedLines).toBe(0);
+  expect(JSON.stringify(result)).not.toContain('SYNTHANDROIDMARKER');
+  expect(result.notes).toContainEqual(expect.stringContaining('invalid pattern'));
+});
+
+test('an invalid redaction pattern refuses the recovery window too', async () => {
+  const result = await dumpAndroidNetworkTraffic(
+    host({
+      marker: { status: 'missing' },
+      command: (request) => commandResult(request, '222'),
+      env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: '(' },
+      logcat: [
+        '01-01 00:00:00.000 I/ActivityManager( 100): Start proc 222:com.example.app/u0a1',
+        '01-01 00:00:01.000 D/App (222): GET https://api.example.test/v1/items status=200',
+      ].join('\n'),
+    }),
+    device,
+    input({ appLogSnapshot: { state: 'ended', startedAt: 1 } }),
+    new AbortController().signal,
+  );
+
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  // The live window is empty, so only the refused recovery window explains the empty dump.
+  expect(result.dump.entries).toEqual([]);
+  expect(result.notes).toContainEqual(expect.stringContaining('invalid pattern'));
+  expect(result.notes.join(' ')).not.toContain('Recovered');
+});
+
 test('preserves the exact request cancellation reason during optional recovery', async () => {
   const controller = new AbortController();
   const reason = new Error('request cancelled');
@@ -123,9 +195,12 @@ function host(options: {
   command(request: HostCommandRequest): { stdout: string; stderr: string; exitCode: number };
   appLogText?: string;
   logcat: string | Error;
+  env?: NodeJS.ProcessEnv;
 }): PlatformRuntimeHost {
   return {
     ...unusedAppLogHost(),
+    hostEnvironment: { env: options.env ?? {}, cwd: '/tmp' },
+    networkScanRedaction: resolveAppLogRedactionConfig(options.env ?? {}),
     commands: {
       which: async () => undefined,
       run: async (request) => {

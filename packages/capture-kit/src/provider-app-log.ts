@@ -24,7 +24,7 @@ import {
   createDurableResourceEnvelope,
   encodeDurableDescriptor,
 } from './durable-resource-envelope.ts';
-import { readRecentNetworkTrafficFromText } from './network-traffic.ts';
+import { readAdmittedNetworkScan } from './network-traffic.ts';
 import { startProviderAppLogPoller, type ProviderAppLogReader } from './provider-app-log-poller.ts';
 
 export type { ProviderAppLogReader } from './provider-app-log-poller.ts';
@@ -47,7 +47,7 @@ export type ProviderAppLogOptions<
   Reader extends ProviderAppLogReader,
 > = Readonly<{
   host: Pick<AppLogRuntimeHost, 'artifacts' | 'outputs' | 'clock'> &
-    Pick<NetworkRuntimeHost, 'appLogs'>;
+    Pick<NetworkRuntimeHost, 'appLogs' | 'networkScanRedaction'>;
   device: DeviceInfo;
   owner: RuntimeOwnerRef;
   signal: AbortSignal;
@@ -68,6 +68,9 @@ export type ProviderAppLogOptions<
     signal: AbortSignal,
   ): Promise<ProviderAppLogReconnectOutcome<Reader>>;
 }>;
+
+const UNREDACTABLE_WINDOW_NOTE =
+  'Skipped the session app-log window because AGENT_DEVICE_APP_LOG_REDACT_PATTERNS holds an invalid pattern, so its decoded fields could not be redacted. Fix the pattern to scan logs.';
 
 /**
  * App-log and app-log-backed network operations for a provider that reads its log tail remotely.
@@ -156,17 +159,24 @@ export function createProviderAppLogOperations<
     ...recovery,
     networkDump: async (input) => {
       const recent = await host.appLogs.readRecent(input, input.maxScanLines);
-      const { dump } = readRecentNetworkTrafficFromText(recent.text, {
-        ...input,
-        path: recent.path,
-        exists: recent.exists,
-        lineNumberOffset: recent.skippedLines,
-        backend: options.backend,
-      });
-      const notes =
-        dump.entries.length === 0
-          ? ['No HTTP(s) entries were found in recent session app logs.']
-          : [];
+      const { dump } = readAdmittedNetworkScan(
+        recent.text,
+        {
+          ...input,
+          path: recent.path,
+          exists: recent.exists,
+          lineNumberOffset: recent.skippedLines,
+          backend: options.backend,
+        },
+        host.networkScanRedaction,
+      );
+      const notes: string[] = [];
+      if (host.networkScanRedaction.status === 'unredactable' && recent.text.trim()) {
+        notes.push(UNREDACTABLE_WINDOW_NOTE);
+      }
+      if (dump.entries.length === 0) {
+        notes.push('No HTTP(s) entries were found in recent session app logs.');
+      }
       return Object.freeze({ source: 'app-log' as const, backend: options.backend, dump, notes });
     },
   });

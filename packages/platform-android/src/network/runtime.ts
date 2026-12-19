@@ -4,7 +4,7 @@ import type {
 } from '@agent-device/contracts/platform-runtime-host';
 import type { NetworkDumpInput, NetworkDumpResult } from '@agent-device/contracts/network-runtime';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
-import { mergeNetworkScans, readRecentNetworkTrafficFromText } from '@agent-device/capture-kit';
+import { mergeNetworkScans, readAdmittedNetworkScan } from '@agent-device/capture-kit';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { deviceShellArgv } from '@agent-device/kernel/device-shell';
 import { assertAndroidLogPackageSafe } from '../logs/package-name.ts';
@@ -21,25 +21,38 @@ export async function dumpAndroidNetworkTraffic(
   signal: AbortSignal,
 ): Promise<NetworkDumpResult> {
   const recent = await host.appLogs.readRecent(input, input.maxScanLines);
-  let scan = readRecentNetworkTrafficFromText(recent.text, {
-    ...input,
-    path: recent.path,
-    exists: recent.exists,
-    lineNumberOffset: recent.skippedLines,
-    backend: 'android',
-  });
+  const redaction = host.networkScanRedaction;
+  let scan = readAdmittedNetworkScan(
+    recent.text,
+    {
+      ...input,
+      path: recent.path,
+      exists: recent.exists,
+      lineNumberOffset: recent.skippedLines,
+      backend: 'android',
+    },
+    redaction,
+  );
   const notes: string[] = [];
+  // An unredactable configuration refuses each window before any line is parsed.
+  let refusedWindow = redaction.status === 'unredactable' && Boolean(recent.text.trim());
   const context = await recoveryContext(host, device, input, signal);
   if (context && input.appBundleId) {
     assertAndroidLogPackageSafe(input.appBundleId);
     const recovered = await recoverPackageTraffic(host, device, input.appBundleId, signal);
     if (recovered) {
-      const recoveryScan = readRecentNetworkTrafficFromText(recovered.text, {
-        ...input,
-        path: `${recent.path} (adb logcat recovery)`,
-        exists: true,
-        backend: 'android',
-      });
+      // A non-empty recovery window was refused too, so the note covers it as well.
+      if (redaction.status === 'unredactable') refusedWindow = true;
+      const recoveryScan = readAdmittedNetworkScan(
+        recovered.text,
+        {
+          ...input,
+          path: `${recent.path} (adb logcat recovery)`,
+          exists: true,
+          backend: 'android',
+        },
+        redaction,
+      );
       if (recoveryScan.dump.entries.length > 0) {
         scan = mergeNetworkScans(recoveryScan, scan, input.maxEntries);
         notes.push(
@@ -50,6 +63,7 @@ export async function dumpAndroidNetworkTraffic(
       }
     }
   }
+  if (refusedWindow) notes.push(UNREDACTABLE_WINDOW_NOTE);
   if (!input.appLogSnapshot) {
     notes.push(
       'Capture uses the session app log file. For fresh traffic, run logs clear --restart before reproducing requests.',
@@ -69,6 +83,9 @@ export async function dumpAndroidNetworkTraffic(
     notes: Object.freeze(notes),
   });
 }
+
+const UNREDACTABLE_WINDOW_NOTE =
+  'Skipped recent Android app-log traffic because AGENT_DEVICE_APP_LOG_REDACT_PATTERNS holds an invalid pattern, so decoded fields could not be redacted. Fix the pattern to scan logs.';
 
 async function runOptionalRecoveryCommand(
   host: PlatformRuntimeHost,

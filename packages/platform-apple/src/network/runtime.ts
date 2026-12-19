@@ -1,18 +1,18 @@
 import path from 'node:path';
 import type { NetworkDump } from '@agent-device/contracts/network-traffic';
-import type { NetworkDumpInput, NetworkDumpResult } from '@agent-device/contracts/network-runtime';
+import type {
+  NetworkDumpInput,
+  NetworkDumpResult,
+  NetworkScanRedaction,
+} from '@agent-device/contracts/network-runtime';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import type { HostCommandResult } from '@agent-device/contracts/platform-runtime-host';
 import {
   mergeNetworkScans,
-  readRecentNetworkTrafficFromText,
+  readAdmittedNetworkScan,
   type NetworkScan,
 } from '@agent-device/capture-kit';
-import {
-  APP_LOG_REDACTION_REASONS,
-  redactCompleteAppLogText,
-  resolveAppLogRedactionPatterns,
-} from '@agent-device/capture-kit/app-log-files';
+import { redactCompleteAppLogText } from '@agent-device/capture-kit/app-log-files';
 import { isCommandTimeoutError } from '@agent-device/host-kit/command';
 import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, isRequestCanceledError, type ReasonTable } from '@agent-device/kernel/errors';
@@ -28,16 +28,32 @@ export async function dumpAppleNetworkTraffic(
 ): Promise<NetworkDumpResult> {
   const backend = backendForAppleDevice(device);
   const recent = await host.appLogs.readRecent(input, input.maxScanLines);
-  let scan = readRecentNetworkTrafficFromText(recent.text, {
-    ...input,
-    path: recent.path,
-    exists: recent.exists,
-    lineNumberOffset: recent.skippedLines,
-    backend,
-  });
+  const redaction = host.networkScanRedaction;
+  let scan = readAdmittedNetworkScan(
+    recent.text,
+    {
+      ...input,
+      path: recent.path,
+      exists: recent.exists,
+      lineNumberOffset: recent.skippedLines,
+      backend,
+    },
+    redaction,
+  );
   const notes: string[] = [];
+  // An unredactable configuration refuses the live window before any line is parsed.
+  if (redaction.status === 'unredactable' && recent.text.trim()) {
+    notes.push(UNREDACTABLE_LIVE_NOTE);
+  }
   if (canRecoverSimulator(device, input, scan.dump)) {
-    const recovery = await recoverSimulatorTraffic(host, device, input, recent.path, signal);
+    const recovery = await recoverSimulatorTraffic(
+      host,
+      device,
+      input,
+      recent.path,
+      signal,
+      redaction,
+    );
     if (recovery?.status === 'recovered') {
       scan = mergeRecoveredTraffic(notes, scan, recovery, input.maxEntries);
     } else if (recovery?.status === 'timed-out') {
@@ -90,6 +106,9 @@ function mergeRecoveredTraffic(
 const UNREDACTABLE_RECOVERY_NOTE =
   'Skipped iOS simulator log history because AGENT_DEVICE_APP_LOG_REDACT_PATTERNS holds an invalid pattern, so recovered lines could not be redacted. Fix the pattern to scan history.';
 
+const UNREDACTABLE_LIVE_NOTE =
+  'Skipped the live session app-log window because AGENT_DEVICE_APP_LOG_REDACT_PATTERNS holds an invalid pattern, so its decoded fields could not be redacted. Fix the pattern to scan the live log.';
+
 const APP_PATH_UNAVAILABLE_NOTE =
   'Skipped iOS simulator log history because the install path of the app could not be read, so history could not be limited to this app. The dump covers only the live session app log.';
 
@@ -128,6 +147,7 @@ async function recoverSimulatorTraffic(
   input: NetworkDumpInput,
   appLogPath: string,
   signal: AbortSignal,
+  redaction: NetworkScanRedaction,
 ): Promise<SimulatorRecovery | undefined> {
   const appPath = await resolveSimulatorAppPath(host, device, input.appBundleId as string, signal);
   if (appPath === undefined) return Object.freeze({ status: 'app-path-unavailable' });
@@ -163,7 +183,7 @@ async function recoverSimulatorTraffic(
     .filter((line) => line.trim() && !line.trim().startsWith(COMPACT_LOG_HEADER))
     .slice(-input.maxScanLines);
   if (kept.length === 0) return undefined;
-  const redacted = redactHistory(host, kept, result.stdout.endsWith('\n'));
+  const redacted = redactHistory(redaction, kept, result.stdout.endsWith('\n'));
   if (redacted === undefined) return Object.freeze({ status: 'unredactable' });
   const lines = redacted
     .split('\n')
@@ -172,13 +192,17 @@ async function recoverSimulatorTraffic(
   if (lines.length === 0) return undefined;
   return Object.freeze({
     status: 'recovered',
-    scan: readRecentNetworkTrafficFromText(`${lines.join('\n')}\n`, {
-      ...input,
-      path: `${appLogPath} (simctl log show recovery)`,
-      exists: true,
-      backend: 'ios-simulator',
-      joinCfNetworkOutcomes: true,
-    }),
+    scan: readAdmittedNetworkScan(
+      `${lines.join('\n')}\n`,
+      {
+        ...input,
+        path: `${appLogPath} (simctl log show recovery)`,
+        exists: true,
+        backend: 'ios-simulator',
+        joinCfNetworkOutcomes: true,
+      },
+      redaction,
+    ),
     lineCount: lines.length,
   });
 }
@@ -247,22 +271,15 @@ async function resolveSimulatorAppPath(
  * returned without risking what the pattern protects.
  */
 function redactHistory(
-  host: PlatformRuntimeHost,
+  redaction: NetworkScanRedaction,
   lines: readonly string[],
   endsWithNewline: boolean,
 ): string | undefined {
-  try {
-    const patterns = resolveAppLogRedactionPatterns(host.hostEnvironment.env);
-    return redactCompleteAppLogText(`${lines.join('\n')}${endsWithNewline ? '\n' : ''}`, patterns);
-  } catch (error) {
-    if (
-      error instanceof AppError &&
-      error.details?.reason === APP_LOG_REDACTION_REASONS.redactPatternInvalid.reason
-    ) {
-      return undefined;
-    }
-    throw error;
-  }
+  if (redaction.status === 'unredactable') return undefined;
+  return redactCompleteAppLogText(
+    `${lines.join('\n')}${endsWithNewline ? '\n' : ''}`,
+    redaction.patterns,
+  );
 }
 
 /**

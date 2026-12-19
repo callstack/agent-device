@@ -31,6 +31,7 @@ export {
 } from './app-log-session-artifacts.ts';
 export {
   mergeNetworkScans,
+  readAdmittedNetworkScan,
   readRecentNetworkTrafficFromText,
   type NetworkScan,
 } from './network-traffic.ts';

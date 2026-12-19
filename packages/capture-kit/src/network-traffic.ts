@@ -1,8 +1,10 @@
+import type { NetworkScanRedaction } from '@agent-device/contracts/network-runtime';
 import type {
   NetworkDump,
   NetworkDumpParserOptions,
 } from '@agent-device/contracts/network-traffic';
 import type { LogBackend, NetworkEntry } from '@agent-device/contracts/observability';
+import { redactAppLogText } from './capture-admission/app-log-files.ts';
 import {
   enrichNetworkEntryFromAndroidLines,
   parseAndroidDurationMs,
@@ -56,6 +58,47 @@ export type NetworkScan = Readonly<{
   unnamedRequestIds: readonly string[];
 }>;
 
+/**
+ * The scan a window is admitted to: the configured rules run over its decoded fields when they
+ * can be applied, and an unredactable configuration refuses the window before any line is
+ * parsed, so no unredacted text is read only to be dropped.
+ */
+export function readAdmittedNetworkScan(
+  content: string,
+  options: NetworkDumpParserOptions,
+  redaction: NetworkScanRedaction,
+): NetworkScan {
+  if (redaction.status === 'unredactable') return unscannedNetworkScan(options);
+  return readRecentNetworkTrafficFromText(content, {
+    ...options,
+    redactPatterns: redaction.patterns,
+  });
+}
+
+/**
+ * The shape of a window that was not scanned: the caller's path, existence, and limit resolution,
+ * with every count at zero. A missing app log and a refused scan share it.
+ */
+function unscannedNetworkScan(options: NetworkDumpParserOptions): NetworkScan {
+  return Object.freeze({
+    dump: Object.freeze({
+      path: options.path,
+      exists: options.exists,
+      scannedLines: 0,
+      matchedLines: 0,
+      entries: Object.freeze([]),
+      unnamedRequests: 0,
+      include: options.include ?? 'summary',
+      limits: Object.freeze({
+        maxEntries: clampInt(options.maxEntries, 25, 1, 200),
+        maxPayloadChars: clampInt(options.maxPayloadChars, 2048, 64, 16_384),
+        maxScanLines: clampInt(options.maxScanLines, 4000, 100, 20_000),
+      }),
+    }),
+    unnamedRequestIds: Object.freeze([]),
+  });
+}
+
 export function mergeNetworkScans(
   primary: NetworkScan,
   secondary: NetworkScan,
@@ -96,26 +139,12 @@ export function readRecentNetworkTrafficFromText(
   content: string,
   options: NetworkDumpParserOptions,
 ): NetworkScan {
+  const lineNumberOffset = requireLineNumberOffset(options.lineNumberOffset);
+  if (!options.exists) return unscannedNetworkScan(options);
   const maxEntries = clampInt(options.maxEntries, 25, 1, 200);
   const include = options.include ?? 'summary';
   const maxPayloadChars = clampInt(options.maxPayloadChars, 2048, 64, 16_384);
   const maxScanLines = clampInt(options.maxScanLines, 4000, 100, 20_000);
-  const lineNumberOffset = requireLineNumberOffset(options.lineNumberOffset);
-  if (!options.exists) {
-    return Object.freeze({
-      dump: Object.freeze({
-        path: options.path,
-        exists: false,
-        scannedLines: 0,
-        matchedLines: 0,
-        entries: Object.freeze([]),
-        unnamedRequests: 0,
-        include,
-        limits: Object.freeze({ maxEntries, maxPayloadChars, maxScanLines }),
-      }),
-      unnamedRequestIds: Object.freeze([]),
-    });
-  }
   const allLines = content.split('\n');
   const startIndex = Math.max(0, allLines.length - maxScanLines);
   const lines = allLines.slice(startIndex);
@@ -141,6 +170,7 @@ export function readRecentNetworkTrafficFromText(
       maxPayloadChars,
       cfNetworkConnections,
       openingOutcomes,
+      options.redactPatterns,
     );
     if (parsed) entries.push(parsed);
   }
@@ -180,10 +210,11 @@ function parseNetworkLine(
   maxPayloadChars: number,
   cfNetworkConnections: CfNetworkConnectionIndex | undefined,
   openingOutcomes: ReadonlyMap<number, CfNetworkOutcome> | undefined,
+  redactPatterns: readonly RegExp[] | undefined,
 ): NetworkEntry | null {
   const line = lines[lineIndex]?.trim();
   if (!line) return null;
-  const maybeJson = parseEmbeddedNetworkJson(line);
+  const maybeJson = redactDecodedNetworkJson(parseEmbeddedNetworkJson(line), redactPatterns);
   const opened = parseNetworkIdentity(line, maybeJson);
   const outcome = opened ? openingOutcomes?.get(lineIndex) : undefined;
   const identity =
@@ -196,6 +227,48 @@ function parseNetworkLine(
   if (backend === 'android') enrichNetworkEntryFromAndroidLines(result, lines, lineIndex);
   applyNetworkProjection(result, line, maybeJson, include, maxPayloadChars);
   return result;
+}
+
+/** The same marker `redactAppLogText` substitutes, for a value hidden whole rather than matched. */
+const HIDDEN_VALUE = '[REDACTED]';
+
+/**
+ * How deep the decoded walk redacts. A log line nested deeper than this is not a network record
+ * any reader can use, and its deeper values are hidden rather than shown unredacted.
+ */
+const MAX_DECODED_REDACTION_DEPTH = 64;
+
+/**
+ * The decoded JSON with every string value run through the configured app-log rules, so a secret
+ * whose escaped spelling in the log did not match them cannot reach the dump through a decoded
+ * URL, header, or body. No rules skip the walk entirely, deep values included: the decode is
+ * then exactly what the parser saw before. Only decoded values are read here, because the raw
+ * line already carries the redaction its writer applied.
+ */
+function redactDecodedNetworkJson(
+  json: Record<string, unknown> | null,
+  patterns: readonly RegExp[] | undefined,
+): Record<string, unknown> | null {
+  if (json === null || patterns === undefined || patterns.length === 0) return json;
+  return redactDecodedNetworkValue(json, patterns, 0) as Record<string, unknown>;
+}
+
+function redactDecodedNetworkValue(
+  value: unknown,
+  patterns: readonly RegExp[],
+  depth: number,
+): unknown {
+  if (typeof value === 'string') return redactAppLogText(value, patterns);
+  if (value === null || typeof value !== 'object') return value;
+  if (depth >= MAX_DECODED_REDACTION_DEPTH) return HIDDEN_VALUE;
+  if (Array.isArray(value))
+    return value.map((entry) => redactDecodedNetworkValue(entry, patterns, depth + 1));
+  return Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [
+      key,
+      redactDecodedNetworkValue(entry, patterns, depth + 1),
+    ]),
+  );
 }
 
 type NetworkIdentity = Readonly<{

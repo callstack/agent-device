@@ -17,6 +17,13 @@ export type NetworkDumpParserOptions = Readonly<{
    * follows it. History recovery sets it; a live log window keeps the opening line alone.
    */
   joinCfNetworkOutcomes?: boolean;
+  /**
+   * The configured `AGENT_DEVICE_APP_LOG_REDACT_PATTERNS` rules, applied to the string values
+   * embedded-JSON decoding produced, before truncation, so a secret whose escaped spelling in the
+   * log did not match them cannot reach the dump through a decoded field. Absent means no rules
+   * are configured; the raw line keeps the redaction its writer already applied.
+   */
+  redactPatterns?: readonly RegExp[];
 }>;
 
 export type NetworkDump = Readonly<{
