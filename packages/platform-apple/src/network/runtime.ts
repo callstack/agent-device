@@ -158,17 +158,19 @@ async function recoverSimulatorTraffic(
     throw error;
   }
   if (result.exitCode !== 0) return undefined;
-  const kept = result.stdout
-    .split('\n')
-    .filter((line) => line.trim() && !line.trim().startsWith(COMPACT_LOG_HEADER))
+  // Each record keeps its real terminator, tracked by its original split index: filtering and
+  // slicing must not infer one from the whole stdout, or a terminated record loses its newline
+  // and a rule anchored to the line's end no longer matches it.
+  const parts = result.stdout.split('\n');
+  const kept = parts
+    .map((line, index) => ({ line, terminated: index < parts.length - 1 }))
+    .filter(({ line }) => line.trim() && !line.trim().startsWith(COMPACT_LOG_HEADER))
     .slice(-input.maxScanLines);
   if (kept.length === 0) return undefined;
   return Object.freeze({
     status: 'recovered',
     scan: await readNetworkScan(
-      // The final record keeps stdout's real newline state, so a rule anchored to the line's
-      // end meets it exactly as the live writer would.
-      `${kept.join('\n')}${result.stdout.endsWith('\n') ? '\n' : ''}`,
+      kept.map(({ line, terminated }) => (terminated ? `${line}\n` : line)).join(''),
       {
         ...input,
         path: `${appLogPath} (simctl log show recovery)`,

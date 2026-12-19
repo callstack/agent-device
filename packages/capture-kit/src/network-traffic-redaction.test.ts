@@ -152,6 +152,103 @@ test('a suppressed borrowed origin does not use up the entry limit', async () =>
   assert.equal(dump.entries[0]?.url, 'https://public.test/x');
 });
 
+// The serialization shows a value at any depth, so a leaf past the walk's bound is not skipped:
+// the containing field and the raw fail closed.
+test('a header leaf past the depth cap fails the field closed', async () => {
+  const line =
+    'GET https://x/y {"headers":{"a":{"b":{"c":{"d":{"e":{"f":{"g":{"h":"Bearer ABC"}}}}}}}}}';
+  const { dump } = await readNetworkScan(`${line}\n`, { ...OPTIONS, include: 'all' }, [
+    /^Bearer ABC$/g,
+  ]);
+
+  assert.equal(dump.entries.length, 1);
+  assert.equal(dump.entries[0]?.headers, '[REDACTED]');
+  assert.equal(dump.entries[0]?.raw, '[REDACTED]');
+});
+
+test('an array body leaf past the depth cap fails the field closed', async () => {
+  const line = 'POST https://x/ {"requestBody":[[[[[[[["Bearer ABC"]]]]]]]]}';
+  const { dump } = await readNetworkScan(`${line}\n`, { ...OPTIONS, include: 'all' }, [
+    /^Bearer ABC$/g,
+  ]);
+
+  assert.equal(dump.entries.length, 1);
+  assert.equal(dump.entries[0]?.requestBody, '[REDACTED]');
+  assert.equal(dump.entries[0]?.raw, '[REDACTED]');
+});
+
+// An empty spelling is no string rule meets reliably, so the field fails closed instead of
+// standing in for a check that cannot run.
+test('an empty string leaf fails its field closed', async () => {
+  const line = 'GET https://x/ {"headers":{"X-Empty":""}}';
+  const { dump } = await readNetworkScan(`${line}\n`, { ...OPTIONS, include: 'headers' }, [/^$/g]);
+
+  assert.equal(dump.entries.length, 1);
+  assert.equal(dump.entries[0]?.headers, '[REDACTED]');
+  assert.equal(dump.entries[0]?.raw, '[REDACTED]');
+});
+
+// A leaf match belongs to the value the reader selected: the unshown alias holds no shown
+// string, and its match must not erase the field the dump actually carries.
+test('a leaf match belongs to the reader-selected value only', async () => {
+  const line = 'POST https://x/ {"requestBody":"public","body":{"note":"PRIVATE"}}';
+  const { dump } = await readNetworkScan(`${line}\n`, { ...OPTIONS, include: 'all' }, [
+    /^PRIVATE$/g,
+  ]);
+
+  assert.equal(dump.entries.length, 1);
+  assert.equal(dump.entries[0]?.requestBody, 'public');
+});
+
+// Real iOS simulator lines: the reused summary names the task the opening line's connection
+// serves. A rule matching the synthesized task ID masks the shown packetId, while the merge's
+// named/unnamed reconciliation stays on the original ID.
+const CONNECTION_START =
+  '2026-09-09 18:22:27.805 Df app[1:2] [com.apple.network:connection] [C9 EA66F890 Hostname#c6f77afc:3040 tcp, url: http://localhost:3040/v4/messages/en_US, definite] start';
+const REUSED_SUMMARY =
+  '2026-09-09 18:22:28.167 Df app[1:2] [com.apple.CFNetwork:Summary] Task <2FAEF670>.<2> summary for task success {transaction_duration_ms=1, response_status=200, connection=9, reused=1, request_bytes=236, response_bytes=624}';
+
+test('a masked CFNetwork task ID keeps the merge reconciliation on the original', async () => {
+  const patterns = [/^app\[1\]#2FAEF670\.2$/g];
+  const history = await readNetworkScan(
+    `${[CONNECTION_START, REUSED_SUMMARY].join('\n')}\n`,
+    { ...OPTIONS, backend: 'ios-simulator' },
+    patterns,
+  );
+  const live = await readNetworkScan(
+    `${REUSED_SUMMARY}\n`,
+    {
+      ...OPTIONS,
+      backend: 'ios-simulator',
+    },
+    patterns,
+  );
+
+  const merged = mergeNetworkScans(history, live);
+  assert.equal(merged.dump.entries.length, 2);
+  assert.equal(merged.dump.entries[0]?.packetId, '[REDACTED]');
+  assert.equal(merged.dump.unnamedRequests, 0);
+});
+
+// A full window of LF-terminated records ends its text with a newline: the synthetic trailing
+// split element must not consume the line budget or displace the window's first record.
+test('the line budget keeps the first record of a full terminated window', async () => {
+  const lines = Array.from({ length: 4000 }, (_, index) =>
+    index === 0 ? 'GET https://first.example.test status=200' : `filler ${index}`,
+  );
+  const { dump } = await readNetworkScan(
+    `${lines.join('\n')}\n`,
+    {
+      ...OPTIONS,
+      maxScanLines: 4000,
+    },
+    [],
+  );
+
+  assert.equal(dump.entries.length, 1);
+  assert.equal(dump.entries[0]?.url, 'https://first.example.test');
+});
+
 // A pathological pattern overruns the deadline at the scan boundary too: the window is refused
 // with the typed error, never shown as a dump the rules did not finish protecting.
 test('a window whose redaction cannot finish is refused', async () => {

@@ -61,6 +61,11 @@ export type NetworkScan = Readonly<{
    * shown shape; the digest keeps them distinct for the merge without retaining the record.
    */
   identities: ReadonlyMap<NetworkEntry, string>;
+  /**
+   * Each entry's original task ID, kept scan-side: a rule may mask the packetId the dump shows,
+   * but suppression and the named/unnamed reconciliation work on the original.
+   */
+  taskIds: ReadonlyMap<NetworkEntry, string>;
 }>;
 
 export function mergeNetworkScans(
@@ -72,6 +77,7 @@ export function mergeNetworkScans(
     scan.identities.get(entry) ?? networkEntryKey(entry);
   const entries = primary.dump.entries.slice(0, maxEntries);
   const identities = new Map(primary.identities);
+  const taskIds = new Map(primary.taskIds);
   const seen = new Set(entries.map((entry) => keyOf(entry, primary)));
   for (const entry of secondary.dump.entries) {
     if (entries.length >= maxEntries) break;
@@ -79,15 +85,19 @@ export function mergeNetworkScans(
     if (seen.has(key)) continue;
     seen.add(key);
     identities.set(entry, key);
+    const taskId = secondary.taskIds.get(entry);
+    if (taskId !== undefined) taskIds.set(entry, taskId);
     entries.push(entry);
   }
   // The two windows can cover different, overlapping, or disjoint traffic. A
   // request either window named is named, and the rest union by identity, so
-  // neither window's blind spot inflates or masks the other's.
+  // neither window's blind spot inflates or masks the other's. The named set reads the
+  // original task IDs, so a masked packetId cannot leave one task both listed and unnamed.
   const named = new Set(
-    [...primary.dump.entries, ...secondary.dump.entries]
-      .map((entry) => entry.packetId)
-      .filter((id): id is string => id !== undefined),
+    [
+      ...primary.dump.entries.map((entry) => primary.taskIds.get(entry) ?? entry.packetId),
+      ...secondary.dump.entries.map((entry) => secondary.taskIds.get(entry) ?? entry.packetId),
+    ].filter((id): id is string => id !== undefined),
   );
   const unnamedRequestIds = [
     ...new Set([...primary.unnamedRequestIds, ...secondary.unnamedRequestIds]),
@@ -101,6 +111,7 @@ export function mergeNetworkScans(
     }),
     unnamedRequestIds: Object.freeze(unnamedRequestIds),
     identities: Object.freeze(identities),
+    taskIds: Object.freeze(taskIds),
   });
 }
 
@@ -143,6 +154,7 @@ function missingScan(options: NetworkDumpParserOptions, limits: ScanLimits): Net
     }),
     unnamedRequestIds: Object.freeze([]),
     identities: new Map(),
+    taskIds: new Map(),
   });
 }
 
@@ -150,8 +162,11 @@ type ScannedWindow = Readonly<{ lines: readonly string[]; startIndex: number }>;
 
 function scanWindowLines(content: string, maxScanLines: number): ScannedWindow {
   const allLines = content.split('\n');
-  const startIndex = Math.max(0, allLines.length - maxScanLines);
-  return { lines: allLines.slice(startIndex), startIndex };
+  // A trailing newline terminates the final record: its empty split element is not a line of
+  // the window, so it neither consumes the scan budget nor displaces a real record from it.
+  const physical = content.endsWith('\n') ? allLines.slice(0, -1) : allLines;
+  const startIndex = Math.max(0, physical.length - maxScanLines);
+  return { lines: physical.slice(startIndex), startIndex };
 }
 
 export function readRecentNetworkTrafficFromText(
@@ -204,7 +219,9 @@ export async function readNetworkScan(
     shown,
   );
   const checked = await redactAppLogTextsBounded(
-    shown.map((value) => ({ text: value.text, complete: false })),
+    shown
+      .filter((value): value is Exclude<ShownValue, { kind: 'opaque' }> => value.kind !== 'opaque')
+      .map((value) => ({ text: value.text, complete: false })),
     patterns,
   );
   if (checked === undefined) throw appLogRedactionIncompleteError();
@@ -238,6 +255,7 @@ function finalizeNetworkScan(
     }),
     unnamedRequestIds: Object.freeze(scanned.unnamedRequestIds),
     identities: scanned.identities,
+    taskIds: scanned.taskIds,
   });
 }
 
@@ -247,6 +265,7 @@ type ScannedNetworkWindow = Readonly<{
   /** The opening line each origin-derived entry resolved its URL from. */
   originLines: Map<NetworkEntry, number>;
   identities: Map<NetworkEntry, string>;
+  taskIds: Map<NetworkEntry, string>;
 }>;
 
 function scanNetworkWindow(
@@ -267,6 +286,7 @@ function scanNetworkWindow(
     : [];
   const originLines = new Map<NetworkEntry, number>();
   const identities = new Map<NetworkEntry, string>();
+  const taskIds = new Map<NetworkEntry, string>();
   const entries: NetworkEntry[] = [];
   const paired = new Map<number, NetworkEntry>();
   for (let i = lines.length - 1; i >= 0; i -= 1) {
@@ -288,9 +308,11 @@ function scanNetworkWindow(
     entries.push(parsed);
     paired.set(i, parsed);
     identities.set(parsed, windowRecordIdentity(lines[i] ?? '', parsed));
+    // The original task ID, held before any display masking reaches the entry's packetId.
+    if (parsed.packetId !== undefined) taskIds.set(parsed, parsed.packetId);
   }
   if (shown) pushOpeningShownValues(lines, paired, shown);
-  return { entries, unnamedRequestIds, originLines, identities };
+  return { entries, unnamedRequestIds, originLines, identities, taskIds };
 }
 
 function addWindowEntry(
@@ -515,6 +537,8 @@ type ShownField = ShownStringField | (typeof SHOWN_NUMBER_FIELDS)[number];
  * - `field` — an entry field's shown text; a match replaces it, or withholds a number.
  * - `leaf` — a decoded string inside shown structured headers or bodies; a match masks the
  *   containing field whole, since the serialization shows the leaf only inside it.
+ * - `opaque` — a leaf the walk cannot check: past the depth the serialization still shows, or
+ *   an empty spelling no string rule meets reliably. The field fails closed.
  * - `raw` — the record's own trimmed view; a match masks the raw whole.
  * - `opening` — the URL a CFNetwork connection opening names; a match masks the opening's raw
  *   and suppresses the origins its tasks borrow.
@@ -522,6 +546,7 @@ type ShownField = ShownStringField | (typeof SHOWN_NUMBER_FIELDS)[number];
 type ShownValue =
   | Readonly<{ kind: 'field'; entry: NetworkEntry; field: ShownField; text: string }>
   | Readonly<{ kind: 'leaf'; entry: NetworkEntry; field: ShownStringField; text: string }>
+  | Readonly<{ kind: 'opaque'; entry: NetworkEntry; field: ShownStringField }>
   | Readonly<{ kind: 'raw'; entry: NetworkEntry; text: string }>
   | Readonly<{ kind: 'opening'; text: string; lineIndex: number; entry?: NetworkEntry }>;
 
@@ -529,7 +554,10 @@ type ShownValue =
 const HEADER_JSON_KEYS = ['headers', 'requestHeaders', 'responseHeaders'] as const;
 const REQUEST_BODY_JSON_KEYS = ['requestBody', 'body', 'payload', 'request'] as const;
 const RESPONSE_BODY_JSON_KEYS = ['responseBody', 'response'] as const;
-/** How deep a structured value's string leaves are collected; anything deeper never shows. */
+/**
+ * How deep a structured value's string leaves are collected. The serialization shows a value at
+ * any depth, so a leaf past this bound is not skipped: the containing field fails closed.
+ */
 const SHOWN_LEAF_DEPTH = 8;
 
 function collectShownValues(
@@ -551,30 +579,59 @@ function collectShownValues(
   }
   if (maybeJson === null) return;
   // The whole-field check cannot meet a rule anchored to one decoded string inside the
-  // serialization, so the structured value's leaves meet it in their own right.
+  // serialization, so the structured value's leaves meet it in their own right. The walk covers
+  // only the value the reader selected: an unshown alias holds no shown string.
   if (typeof entry.headers === 'string') {
-    collectStructuredLeaves(maybeJson, HEADER_JSON_KEYS, entry, 'headers', shown);
+    collectSelectedLeaves(
+      maybeJson,
+      HEADER_JSON_KEYS,
+      (value) => value !== undefined && value !== null,
+      entry,
+      'headers',
+      shown,
+    );
   }
   if (typeof entry.requestBody === 'string') {
-    collectStructuredLeaves(maybeJson, REQUEST_BODY_JSON_KEYS, entry, 'requestBody', shown);
+    collectSelectedLeaves(
+      maybeJson,
+      REQUEST_BODY_JSON_KEYS,
+      (value) => value !== undefined,
+      entry,
+      'requestBody',
+      shown,
+    );
   }
   if (typeof entry.responseBody === 'string') {
-    collectStructuredLeaves(maybeJson, RESPONSE_BODY_JSON_KEYS, entry, 'responseBody', shown);
+    collectSelectedLeaves(
+      maybeJson,
+      RESPONSE_BODY_JSON_KEYS,
+      (value) => value !== undefined,
+      entry,
+      'responseBody',
+      shown,
+    );
   }
 }
 
-function collectStructuredLeaves(
+/**
+ * The leaves of the one structured value the reader selects — the first held key, on the
+ * reader's own nullish precedence — so a leaf match belongs to the shown field and no other.
+ */
+function collectSelectedLeaves(
   json: Record<string, unknown>,
   keys: readonly string[],
+  held: (value: unknown) => boolean,
   entry: NetworkEntry,
   field: ShownStringField,
   shown: ShownValue[],
 ): void {
   for (const key of keys) {
     const value = json[key];
+    if (!held(value)) continue;
     if (value !== null && typeof value === 'object') {
       collectObjectLeaves(value, field, entry, shown, 0);
     }
+    return;
   }
 }
 
@@ -585,9 +642,16 @@ function collectObjectLeaves(
   shown: ShownValue[],
   depth: number,
 ): void {
-  if (depth >= SHOWN_LEAF_DEPTH) return;
+  // The serialization shows the whole value at any depth, so a leaf the walk cannot reach, or
+  // one whose empty spelling no string rule can meet reliably, fails the field closed rather
+  // than standing in for a check it never ran.
+  if (depth >= SHOWN_LEAF_DEPTH) {
+    shown.push({ kind: 'opaque', entry, field });
+    return;
+  }
   if (typeof value === 'string') {
-    if (value.length > 0) shown.push({ kind: 'leaf', entry, field, text: value });
+    if (value.length === 0) shown.push({ kind: 'opaque', entry, field });
+    else shown.push({ kind: 'leaf', entry, field, text: value });
     return;
   }
   if (Array.isArray(value)) {
@@ -613,10 +677,11 @@ function indexOpeningUrls(lines: readonly string[]): Map<number, string> {
 
 /**
  * The rules' results over the shown values: a matched field takes the redacted text or, a
- * number, is withheld; a matched leaf masks its containing field whole; any matched value masks
- * the record's raw whole — including a match whose replacement equals the text it covers. A
- * matched opening URL suppresses the origins its tasks borrow; a suppressed task counts as
- * unnamed, as one that resolved no origin does.
+ * number, is withheld; a matched leaf masks its containing field whole; a value the walk cannot
+ * check — an opaque leaf — fails its field closed without a check to run; any matched value
+ * masks the record's raw whole — including a match whose replacement equals the text it covers.
+ * A matched opening URL suppresses the origins its tasks borrow; a suppressed task counts as
+ * unnamed under its original ID, as one that resolved no origin does.
  */
 function applyShownValueChecks(
   scanned: ScannedNetworkWindow,
@@ -625,32 +690,38 @@ function applyShownValueChecks(
 ): void {
   const matchedOpenings = new Set<number>();
   const maskRaw = new Set<NetworkEntry>();
-  shown.forEach((value, index) => {
-    const result = checked[index];
-    if (!result?.matched) return;
+  let checkIndex = 0;
+  for (const value of shown) {
+    if (value.kind === 'opaque') {
+      (value.entry as unknown as Record<string, unknown>)[value.field] = REDACTED;
+      maskRaw.add(value.entry);
+      continue;
+    }
+    const result = checked[checkIndex++];
+    if (!result?.matched) continue;
     switch (value.kind) {
       case 'opening': {
         matchedOpenings.add(value.lineIndex);
         if (value.entry !== undefined) maskRaw.add(value.entry);
-        return;
+        continue;
       }
       case 'leaf': {
         (value.entry as unknown as Record<string, unknown>)[value.field] = REDACTED;
         maskRaw.add(value.entry);
-        return;
+        continue;
       }
       case 'raw': {
         maskRaw.add(value.entry);
-        return;
+        continue;
       }
       case 'field': {
         maskRaw.add(value.entry);
         const slot = value.entry as unknown as Record<string, unknown>;
         slot[value.field] = isShownNumberField(value.field) ? undefined : result.text;
-        return;
+        continue;
       }
     }
-  });
+  }
   if (matchedOpenings.size > 0) suppressBorrowedOrigins(scanned, matchedOpenings);
   for (const entry of maskRaw) entry.raw = REDACTED;
 }
@@ -670,8 +741,10 @@ function suppressBorrowedOrigins(
       kept.push(entry);
       continue;
     }
-    if (entry.packetId !== undefined && !scanned.unnamedRequestIds.includes(entry.packetId)) {
-      scanned.unnamedRequestIds.push(entry.packetId);
+    // The original task ID, not the display mask: unnamed bookkeeping reconciles on originals.
+    const taskId = scanned.taskIds.get(entry) ?? entry.packetId;
+    if (taskId !== undefined && !scanned.unnamedRequestIds.includes(taskId)) {
+      scanned.unnamedRequestIds.push(taskId);
     }
   }
   scanned.entries.length = 0;

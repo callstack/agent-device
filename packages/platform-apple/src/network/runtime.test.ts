@@ -412,6 +412,28 @@ test('an unterminated history fragment keeps a trailing-space anchor', async () 
   expect(JSON.stringify(result)).not.toContain('ABC');
 });
 
+// A filtered whitespace fragment after a terminated record must not strip that record's
+// newline: each retained record keeps the terminator its original split index carried.
+test('a terminated history record keeps its newline past a filtered fragment', async () => {
+  const result = await dumpAppleNetworkTraffic(
+    host({
+      text: '',
+      env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`token=\w+\n` },
+      runSimctl: async () => ({
+        stdout: `${LOG_HEADER}\nGET https://x/?token=ABC\n   `,
+        stderr: '',
+        exitCode: 0,
+      }),
+    }),
+    simulator,
+    input({ appLogSnapshot: { state: 'ended', startedAt: 1_000 } }),
+    new AbortController().signal,
+  );
+
+  if (result.source !== 'app-log') throw new Error('expected app-log result');
+  expect(JSON.stringify(result)).not.toContain('ABC');
+});
+
 // An invalid rule refuses the dump before any device query: neither the container lookup nor
 // the history search runs for a configuration that cannot protect what it reads.
 test('an invalid redaction pattern refuses the dump before any device query', async () => {
