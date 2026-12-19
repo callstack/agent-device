@@ -1168,8 +1168,8 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
 
   // `--agent-device-cover-lab` builds the #5533 descendant shape twice: an 18x18 container whose
   // accessibility-hidden decoration overflows it by a 23.6x23.6 glyph, once alone, where the
-  // glyph is the target's own child, and once under an independent overlay control, where the
-  // overlay is a real cover above the same point.
+  // glyph is the target's own child, and once under an independent overlay control, whose name
+  // ends the search before any parent run is read.
   if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-cover-lab"]) {
     self.label.accessibilityIdentifier = @"cover-lab-status";
     self.label.text = @"cover lab";

@@ -859,8 +859,9 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
       // is not necessarily above the target: the target's own child can overflow it (#5533), and
       // then the target sits among the child's parents. An element carrying a name of its own ends
       // the search, as a cover with another identity does in the classifier; an unnamed one lets
-      // the walk read a bounded parent run past it, reported apart from the chain, so the chain
-      // never grows past the cover. Whether an element in that run is the target stays the
+      // the walk read a bounded parent run past it — at most
+      // RunnerAXTouchReceiverPastCoverReads (8) reads — reported apart from the chain, so the
+      // chain never grows past the cover. Whether an element in that run is the target stays the
       // classifier's call, made from identity, never from this geometry.
       if ([self frame:frame holdsLargerThanTargetFrame:targetFrame]) {
         if ([self hasNormalizedText:identifier] || [self hasNormalizedText:label]) {
