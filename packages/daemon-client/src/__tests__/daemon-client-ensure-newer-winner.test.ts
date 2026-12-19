@@ -14,6 +14,8 @@ import {
 } from './registered-daemon-fixture.ts';
 import { currentDaemonCodeSignature } from './code-signature-fixture.ts';
 import {
+  darwinRefusal,
+  darwinRefusalEvidence,
   failureOf,
   identityIn,
   okResult,
@@ -35,7 +37,7 @@ import type { EnsureDaemonOptions } from '@agent-device/contracts/client';
 import { captureHostEnvironment } from '@agent-device/host-kit/environment';
 import * as daemonEnsure from '../daemon-client-ensure.ts';
 import { ensureProxyUpstreamDaemon } from '../daemon-client-proxy-upstream.ts';
-import * as daemonProcess from '@agent-device/daemon-contracts/daemon-process';
+import * as hostProcess from '@agent-device/host-kit/process';
 
 const ensureDaemon = (options: EnsureDaemonOptions) =>
   daemonEnsure.ensureDaemon(options, captureHostEnvironment(process));
@@ -58,7 +60,7 @@ afterEach(async () => {
   await finishRegisteredDaemonFixtures();
 });
 
-async function checkWinner(t: TestContext, scenario: 'newer' | 'denied') {
+async function checkWinner(t: TestContext, scenario: 'newer' | 'denied-birth' | 'denied-command') {
   if (await skipWhenLoopbackUnavailable(t)) return;
   const { stateDir, paths } = stateDirAndPaths();
   const newer = await startScriptedDaemon(okResult({ via: 'newer-daemon' }));
@@ -94,7 +96,7 @@ async function checkWinner(t: TestContext, scenario: 'newer' | 'denied') {
             fields: {
               httpPort: newer.port,
               token: 'local-secret',
-              version: scenario === 'denied' ? readVersion() : '999.0.0',
+              version: scenario === 'newer' ? '999.0.0' : readVersion(),
               codeOrigin: 'checkout',
               codeSignature: currentDaemonCodeSignature(),
               capabilities: ['quiesce'],
@@ -116,25 +118,31 @@ async function checkWinner(t: TestContext, scenario: 'newer' | 'denied') {
   );
 
   try {
-    if (scenario === 'denied') {
-      vi.spyOn(daemonProcess, 'isAgentDeviceDaemonProcess').mockImplementation(
-        (_pid, _startTime, onUnavailable) => {
-          onUnavailable?.({
-            error: Object.assign(new Error('refused'), { code: 'EPERM' }),
-            tool: 'darwin-process-identity',
-          });
-          return false;
-        },
+    if (scenario !== 'newer') {
+      // denied-birth: the facts reader sees the denial readDarwinFacts discards.
+      if (scenario === 'denied-birth')
+        vi.spyOn(hostProcess, 'readProcessIdentityFacts').mockResolvedValue({
+          startTime: null,
+          command: null,
+          zombie: null,
+        });
+      vi.spyOn(hostProcess, 'readDarwinIdentity').mockImplementation((pid) =>
+        scenario === 'denied-command'
+          ? {
+              outcome: 'observed',
+              state: 'S',
+              startTime: hostProcess.readProcessStartTime(pid),
+              command: null,
+              commandFailure: darwinRefusal,
+            }
+          : { outcome: 'unanswered', failure: darwinRefusal },
       );
       const error = await failureOf(
         ensureProxyUpstreamDaemon({ stateDir, host: captureHostEnvironment(process) }),
       );
       assert.equal(error.details?.reason, 'startup-identity-unavailable');
-      assert.deepEqual(error.details?.identityUnavailable, {
-        reason: 'process-identity-read-denied',
-        tool: 'darwin-process-identity',
-        errno: 'EPERM',
-      });
+      assert.deepEqual(error.details?.identityUnavailable, darwinRefusalEvidence);
+      assert.match(String(error.details?.hint), /process-identity-read-denied/);
       assert.doesNotMatch(String(error.details?.hint), /reachable owner|overloaded|sandbox/);
       assert.ok(winner);
       assert.equal(isProcessAlive(winner.pid), true, 'the denied winner keeps running');
@@ -163,6 +171,10 @@ async function checkWinner(t: TestContext, scenario: 'newer' | 'denied') {
 test('ensureDaemon reports a newer daemon that wins a startup race as incompatible', async (t) =>
   checkWinner(t, 'newer'));
 test.skipIf(process.platform !== 'darwin')(
-  'a proxy startup that loses to a denied winner reports the refusal, not an exit',
-  async (t) => checkWinner(t, 'denied'),
+  'a proxy startup that loses to a denied-birth winner reports the refusal, not an exit',
+  async (t) => checkWinner(t, 'denied-birth'),
+);
+test.skipIf(process.platform !== 'darwin')(
+  'a proxy startup that loses to a denied-command winner reports the refusal, not an exit',
+  async (t) => checkWinner(t, 'denied-command'),
 );

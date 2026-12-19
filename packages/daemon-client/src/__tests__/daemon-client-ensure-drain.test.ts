@@ -9,6 +9,8 @@ import {
 } from '@agent-device/host-kit/process';
 import { finishRegisteredDaemonFixtures } from './registered-daemon-fixture.ts';
 import {
+  darwinRefusal,
+  darwinRefusalEvidence,
   draining,
   launchesFreshDaemonAt,
   okResult,
@@ -374,13 +376,9 @@ test('an embedded host that outlives the deadline and answers no probe is never 
   drain.end();
 });
 
-const addonTool = 'darwin-process-identity';
-const epermEvidence = { reason: 'process-identity-read-denied', tool: addonTool, errno: 'EPERM' };
-const epermError = Object.assign(new Error('refused'), { code: 'EPERM' });
-const epermRefusal = { error: epermError, tool: addonTool };
 const refuseReads = (denied: boolean) =>
   vi.spyOn(daemonProcess, 'isAgentDeviceDaemonProcess').mockImplementation((_pid, _st, on) => {
-    if (denied) on?.(epermRefusal);
+    if (denied) on?.(darwinRefusal);
     return false;
   });
 const startupDetailsOf = (error: unknown) =>
@@ -399,7 +397,7 @@ test.skipIf(process.platform !== 'darwin')(
       assert.ok(await upstream(), 'the real observation grants the reuse');
       const verifier = refuseReads(true);
       await assert.rejects(upstream(), (error: unknown) => {
-        assert.deepEqual(startupDetailsOf(error)?.identityUnavailable, epermEvidence);
+        assert.deepEqual(startupDetailsOf(error)?.identityUnavailable, darwinRefusalEvidence);
         return true;
       });
       assert.ok(fs.existsSync(paths.infoPath), 'the registration is kept');
@@ -422,7 +420,7 @@ test.skipIf(process.platform !== 'darwin')(
             const details = startupDetailsOf(error);
             if (denied) {
               assert.equal(details?.reason, 'startup-identity-unavailable');
-              assert.deepEqual(details?.identityUnavailable, epermEvidence);
+              assert.deepEqual(details?.identityUnavailable, darwinRefusalEvidence);
               const hint = String(details?.hint);
               assert.doesNotMatch(hint, /overloaded|sandbox|escalat|bypass|privile/i);
             } else {
