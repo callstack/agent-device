@@ -9,7 +9,7 @@ import { isDeepLinkTarget, localhostUrlPort } from '@agent-device/contracts/comm
 
 import { waitForAndroidBoot } from './emulator-lifecycle.ts';
 import { ANDROID_LOCALHOST_URL_REVERSE_OWNER } from './adb-port-reverse.ts';
-import { runAndroidShell } from './adb.ts';
+import { runAndroidShell, runAndroidShellOnRequiredDevice } from './adb.ts';
 import type { AndroidAdbExecutorResult } from './adb-transport.ts';
 import {
   androidAdbResultError,
@@ -450,6 +450,7 @@ async function openAndroidPackageActivity(
     return result;
   } catch (error) {
     options.signal.throwIfAborted();
+    if (error instanceof AppError && error.code === 'DEVICE_NOT_FOUND') throw error;
     await maybeRethrowAndroidMissingPackageError(device, packageName, error, options.signal);
     throw error;
   }
@@ -503,10 +504,14 @@ function launchAndroidActivity(
   args: string[],
   policy?: { allowFailure: true },
 ): Promise<AndroidAdbExecutorResult> {
-  return runAndroidShell(device, ['am', 'start', '-W', ...args, ...androidLaunchArgs(options)], {
-    ...policy,
-    signal: options.signal,
-  });
+  return runAndroidShellOnRequiredDevice(
+    device,
+    ['am', 'start', '-W', ...args, ...androidLaunchArgs(options)],
+    {
+      ...policy,
+      signal: options.signal,
+    },
+  );
 }
 
 async function requireAndroidPackageForOpen(
@@ -546,7 +551,7 @@ async function isAndroidPackageInstalled(
   packageName: string,
   signal: AbortSignal,
 ): Promise<boolean> {
-  const result = await runAndroidShell(device, ['pm', 'path', packageName], {
+  const result = await runAndroidShellOnRequiredDevice(device, ['pm', 'path', packageName], {
     signal,
     allowFailure: true,
   });
@@ -589,7 +594,7 @@ async function resolveAndroidLaunchComponent(
     includeFallbackCategories: true,
   });
   for (const category of categories) {
-    const result = await runAndroidShell(
+    const result = await runAndroidShellOnRequiredDevice(
       device,
       [
         'cmd',
