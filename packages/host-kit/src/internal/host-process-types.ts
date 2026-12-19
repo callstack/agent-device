@@ -134,7 +134,6 @@ export type WindowsProcessRow = Readonly<{
   command: string | null;
 }>;
 
-/** One validated KERN_PROC_PID + KERN_PROCARGS2 observation from the darwin-process-identity addon. */
 export type DarwinIdentityObservation = Readonly<{
   status: string;
   errno: string;
@@ -150,7 +149,6 @@ export type DarwinIdentityObserver = Readonly<{
   list(): ReadonlyArray<{ pid: number; ppid: number }>;
 }>;
 
-/** The load's answer: the observer, or the failure of the load that never produced one. */
 export type DarwinIdentityObserverLoad = Readonly<
   { observer: DarwinIdentityObserver } | { failure: ProcessIdentityReadFailure }
 >;

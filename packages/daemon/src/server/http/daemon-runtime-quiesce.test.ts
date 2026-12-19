@@ -540,12 +540,11 @@ const timeout = {
   tool: '/bin/ps',
 } as ProcessIdentityReadUnavailable;
 const toolMissing = { reason: 'process-identity-tool-missing', tool: '/bin/ps', errno: 'ENOENT' };
-const otherFence = { pid: process.pid + 1 };
 
 test.each([
   ['an answered read that named nothing', undefined, undefined, 0],
   ['a timeout', timeout, undefined, 1],
-  ['a refused read behind another instance fence', toolMissing, otherFence, 1],
+  ['a refused read behind another instance fence', toolMissing, { pid: process.pid + 1 }, 1],
 ] as const)(
   'a daemon with %s keeps the instance mismatch at the lifecycle gate',
   async (_label, unavailable, fence, diagnostics) => {

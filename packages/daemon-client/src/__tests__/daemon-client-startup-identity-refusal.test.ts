@@ -147,10 +147,8 @@ test.each([
       [LAUNCHED_PID],
     );
     // Fail-closed stays: the unprovable child was never signaled.
-    assert.deepEqual(
-      signals.mock.calls.filter(([, signal]) => signal !== 0),
-      [],
-    );
+    const signaled = signals.mock.calls.filter(([, signal]) => signal !== 0);
+    assert.deepEqual(signaled, []);
   },
 );
 

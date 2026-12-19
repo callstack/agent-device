@@ -4,24 +4,32 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const root = path.resolve(import.meta.dirname, '..');
 const source = path.join(root, 'packages', 'host-kit', 'native', 'darwin-process-identity.c');
 const outputDir = path.join(root, 'native');
 const output = path.join(outputDir, 'darwin-process-identity.node');
 
+const COMPILER_OPTIONS = [
+  '-dynamiclib',
+  '-O2',
+  '-fPIC',
+  '-Wall',
+  '-Werror',
+  '-undefined',
+  'dynamic_lookup',
+  '-mmacosx-version-min=10.15',
+];
+const UNIVERSAL_ARCH_FLAGS = ['-arch', 'arm64', '-arch', 'x86_64'];
+
 function nodeIncludeDir() {
   // Headers live beside the real executable; the configuration prefix is the fallback.
+  const prefix = process.config?.variables?.node_prefix;
   const candidates = [
     path.resolve(path.dirname(process.execPath), '..', 'include', 'node'),
-    path.join(
-      execFileSync(process.execPath, ['-p', 'process.config.variables.node_prefix'], {
-        encoding: 'utf8',
-      }).trim(),
-      'include',
-      'node',
-    ),
+    ...(typeof prefix === 'string' && prefix.length > 0
+      ? [path.join(prefix, 'include', 'node')]
+      : []),
   ];
   for (const candidate of candidates) {
     if (fs.existsSync(path.join(candidate, 'node_api.h'))) return candidate;
@@ -36,31 +44,11 @@ function main() {
     console.log('darwin-process-identity: skipped (not macOS)');
     return;
   }
-  if (!fs.existsSync(source)) throw new Error(`missing source: ${source}`);
   const include = nodeIncludeDir();
   fs.mkdirSync(outputDir, { recursive: true });
-  // One clang invocation produces the universal binary: both architectures from the same source.
   execFileSync(
     'clang',
-    [
-      '-dynamiclib',
-      '-O2',
-      '-fPIC',
-      '-Wall',
-      '-Werror',
-      '-undefined',
-      'dynamic_lookup',
-      '-arch',
-      'arm64',
-      '-arch',
-      'x86_64',
-      '-mmacosx-version-min=10.15',
-      '-I',
-      include,
-      '-o',
-      output,
-      source,
-    ],
+    [...COMPILER_OPTIONS, ...UNIVERSAL_ARCH_FLAGS, '-I', include, '-o', output, source],
     { stdio: 'inherit' },
   );
   console.log(`darwin-process-identity: built ${path.relative(root, output)} (universal)`);

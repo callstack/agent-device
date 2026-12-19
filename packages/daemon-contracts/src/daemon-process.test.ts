@@ -151,12 +151,12 @@ test('stop verification requires one validated observation before any signal', (
         tool: 'darwin-process-identity',
       },
     });
-    const observed: unknown[] = [];
+    const seen: unknown[] = [];
     assert.equal(
-      isAgentDeviceDaemonProcess(pid, startTime, (failure) => observed.push(failure)),
+      isAgentDeviceDaemonProcess(pid, startTime, (f) => seen.push(f)),
       false,
     );
-    assert.equal(observed.length, 1);
+    assert.equal(seen.length, 1);
     // Off Darwin the command stays the only proof, exactly as before: an unreadable or
     // mismatched command refuses; the daemon's own command verifies.
     vi.mocked(hostProcess.hostPlatform).mockReturnValue('linux');

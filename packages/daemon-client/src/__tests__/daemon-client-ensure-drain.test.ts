@@ -374,17 +374,23 @@ test('an embedded host that outlives the deadline and answers no probe is never 
   drain.end();
 });
 
-const epermEvidence = { reason: 'process-identity-read-denied', tool: '/bin/ps', errno: 'EPERM' };
+// The Darwin owner's refusals name the addon, not a process-table tool.
+const epermEvidence = {
+  reason: 'process-identity-read-denied',
+  tool: 'darwin-process-identity',
+  errno: 'EPERM',
+};
 const epermRefusal = {
   error: Object.assign(new Error('refused with EPERM'), { code: 'EPERM' }),
-  tool: '/bin/ps',
+  tool: 'darwin-process-identity',
 };
 const refuseReads = () =>
   vi.spyOn(daemonProcess, 'isAgentDeviceDaemonProcess').mockImplementation((_pid, _st, on) => {
     on?.(epermRefusal);
     return false;
   });
-const startupDetailsOf = (error: unknown) => (error as { details?: any }).details;
+const startupDetailsOf = (error: unknown) =>
+  (error as { details?: Record<string, unknown> }).details;
 
 test('readiness and proxy reuse are granted only by the strict observation', async (t) => {
   if (!(await withLoopback(t))) return;

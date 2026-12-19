@@ -695,10 +695,8 @@ test('the observer meets the read that never ran, in exactly one launch', () => 
   });
   // The POSIX command read discloses its refused spawn exactly once; Darwin answers from the typed owner.
   const seen: Array<{ error: unknown; tool: string }> = [];
-  assert.equal(
-    readProcessCommand(4242, undefined, (f) => seen.push(f)),
-    null,
-  );
+  const refused = readProcessCommand(4242, undefined, (f) => seen.push(f));
+  assert.equal(refused, null);
   assert.equal(seen.length, 1);
   assert.equal((seen[0]!.error as NodeJS.ErrnoException).code, 'EPERM');
   assert.ok(PINNED_PS_COMMANDS.includes(seen[0]!.tool));
@@ -709,10 +707,8 @@ test('a table without the pid observes nothing', () => {
   psInstalledAt(PINNED_PS_COMMANDS);
   mockRunCmdSync.mockReturnValue({ stdout: '', stderr: '', exitCode: 1 });
   const seen: unknown[] = [];
-  assert.equal(
-    readProcessStartTime(4242, (f) => seen.push(f)),
-    null,
-  );
+  const unlisted = readProcessStartTime(4242, (f) => seen.push(f));
+  assert.equal(unlisted, null);
   assert.deepEqual(seen, []);
 });
 

@@ -5,6 +5,7 @@ import { inspectProcessLock, type ProcessLockInspection } from '@agent-device/ho
 import {
   classifyOwnerLiveness,
   classifyProcessIdentityReadFailure,
+  hostPlatform,
   isProcessAlive,
   isProcessIdentityReadRefusal,
   readProcessIdentityFacts,
@@ -239,22 +240,21 @@ export async function readReusableLocalDaemon(
   return null;
 }
 
-/** The one validated observation: a live non-zombie state, the matching birth, the daemon's own command. */
-function strictObservationConfirms(
-  pid: number,
-  startTime: string,
-  onRefusal: (refusal: ProcessIdentityReadUnavailable) => void,
-): boolean {
-  return isAgentDeviceDaemonProcess(pid, startTime, (failure) =>
-    onRefusal(classifyProcessIdentityReadFailure(failure)),
-  );
-}
-
-/** Ownership could not be proven; a refused read rides along as typed evidence. */
-function unprovenRegistrationError(
+/**
+ * The Darwin grant's gate: the one validated observation — a live non-zombie state, the matching
+ * birth, the daemon's own command. Undefined confirms it; otherwise the registration's unproven
+ * error, and any refusal the observation met rides along as typed evidence.
+ */
+function darwinObservationUnproven(
   paths: DaemonPaths,
-  refusal: ProcessIdentityReadUnavailable | undefined,
-): AppError {
+  pid: number,
+  startTime: string | undefined,
+): AppError | undefined {
+  let refusal: ProcessIdentityReadUnavailable | undefined;
+  const confirmed = isAgentDeviceDaemonProcess(pid, startTime, (failure) => {
+    refusal = classifyProcessIdentityReadFailure(failure);
+  });
+  if (confirmed) return undefined;
   const error = daemonRegistrationUnprovenError(paths);
   if (refusal !== undefined) error.details = { ...error.details, identityUnavailable: refusal };
   return error;
@@ -276,11 +276,11 @@ async function verifyProxyDaemonLifetime(
       )
     : 'exited';
   if (verdict === 'ours') {
-    // The judge proved birth and liveness; only the strict observation proves ownership.
-    let refusal: ProcessIdentityReadUnavailable | undefined;
-    if (strictObservationConfirms(owner.pid, owner.startTime, (r) => (refusal = r)))
-      return existing;
-    throw unprovenRegistrationError(settings.paths, refusal);
+    // On Darwin only the strict observation proves ownership; every other platform keeps its base grant.
+    if (hostPlatform() !== 'darwin') return existing;
+    const unproven = darwinObservationUnproven(settings.paths, owner.pid, owner.startTime);
+    if (!unproven) return existing;
+    throw unproven;
   }
   if (verdict === 'unverified') throw daemonRegistrationUnprovenError(settings.paths);
   // A different listener can answer the old port. Retire only the proven abandoned lifetime.
@@ -526,23 +526,18 @@ function resolveStartupFailureHint(
     case DAEMON_UNAVAILABLE_REASONS.startupCeiling.reason:
       return resolveStartupProgressHint(reason, ceilingMs);
     case DAEMON_UNAVAILABLE_REASONS.startupIdentityUnavailable.reason:
-      return resolveStartupIdentityRefusalHint(identityUnavailable);
+      return resolveStartupIdentityRefusalHint(identityUnavailable!);
     case DAEMON_UNAVAILABLE_REASONS.startupExited.reason:
       return exitedHint();
   }
 }
 
-function resolveStartupIdentityRefusalHint(
-  identityUnavailable: ProcessIdentityReadUnavailable | undefined,
-): string {
-  const refusal =
-    identityUnavailable === undefined
-      ? 'an unreadable result'
-      : describeProcessIdentityReadUnavailable(identityUnavailable);
+function resolveStartupIdentityRefusalHint(unavailable: ProcessIdentityReadUnavailable): string {
+  const refusal = describeProcessIdentityReadUnavailable(unavailable);
   return (
     'The daemon may have started, but the process-table read that proves it did not answer: ' +
     `${refusal}. This client cannot verify the launch, and waiting cannot make readiness ` +
-    `observable. ${resolveProcessIdentityReadAction(identityUnavailable)}`
+    `observable. ${resolveProcessIdentityReadAction(unavailable)}`
   );
 }
 
@@ -776,13 +771,15 @@ async function observeLiveDaemonStartup(
 ): Promise<DaemonStartupWaitResult | null> {
   const info = await readReadyLaunchedDaemon(settings, launch, deadline);
   if (info) {
-    // Readiness is proof, not reachability: birth and a reachable port are not ownership.
-    let refusal: ProcessIdentityReadUnavailable | undefined;
-    if (strictObservationConfirms(info.pid, info.processStartTime, (r) => (refusal = r)))
+    // On Darwin readiness is proof, not reachability: the strict observation decides, and a
+    // non-answer is unproven — never a repeated null that would bypass the stall's own judgment.
+    // Every other platform keeps its birth-and-reachability grant untouched.
+    if (hostPlatform() !== 'darwin')
       return { kind: 'ready', daemon: { info, startedByClient: true } };
-    return refusal === undefined
-      ? null
-      : { kind: 'unproven', error: unprovenRegistrationError(settings.paths, refusal) };
+    const unproven = darwinObservationUnproven(settings.paths, info.pid, info.processStartTime);
+    if (!unproven) return { kind: 'ready', daemon: { info, startedByClient: true } };
+    launch.releaseRetirementProbe();
+    return { kind: 'unproven', error: unproven };
   }
   if (
     isProcessAlive(launch.pid) &&

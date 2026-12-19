@@ -6,9 +6,8 @@
  * [int32 argc][path padded to the pointer width][argv×argc][environment…], the argv offset computed
  * from the path's own length, exactly argc strings read, so the environment is never reachable.
  * The command is read twice around the identity bracket: exec preserves the birth but replaces the
- * argv, and a collection that moved answers `changed`. Nothing fabricates evidence.
- *
- * Built universal by scripts/build-darwin-process-identity.mjs. Darwin-only.
+ * argv, and a collection that moved answers `changed`. Nothing fabricates evidence. Built
+ * universal by scripts/build-darwin-process-identity.mjs. Darwin-only.
  */
 #include <errno.h>
 #include <stddef.h>
@@ -55,7 +54,6 @@ typedef struct {
   char state;              /* 'R' | 'S' | 'T' | 'Z' when found; '\0' otherwise */
   long long birth_sec;
   long long birth_usec;
-  int ppid;
   char *command; /* argc-bounded argv joined with spaces; NULL when unread */
   /* 'read' | 'denied' | 'failed' | 'gone' | 'malformed' | '' (no argv read attempted) */
   const char *command_outcome;
@@ -63,12 +61,9 @@ typedef struct {
 } dpi_observation;
 
 typedef struct {
-  int ok;
-  int errno_code;
   char state;
   long long birth_sec;
   long long birth_usec;
-  int ppid;
 } dpi_identity;
 
 static int read_identity(pid_t pid, dpi_identity *out) {
@@ -89,10 +84,8 @@ static int read_identity(pid_t pid, dpi_identity *out) {
   else if (stat == DPI_STATE_LIVE_STOP) out->state = 'T';
   else if (stat == DPI_STATE_ZOMBIE) out->state = 'Z';
   else return -3;
-  out->ok = 1;
   out->birth_sec = (long long)info.kp_proc.p_starttime.tv_sec;
   out->birth_usec = (long long)info.kp_proc.p_starttime.tv_usec;
-  out->ppid = info.kp_eproc.e_ppid;
   return 0;
 }
 
@@ -119,41 +112,34 @@ static char *parse_args_buffer(const char *buffer, size_t length, const char **o
   const char *cursor = buffer + sizeof(int);
   const char *end = buffer + length;
   const char *path_stop = memchr(cursor, '\0', (size_t)(end - cursor));
-  if (path_stop == NULL) return NULL;
+  if (path_stop == NULL || path_stop == cursor) return NULL;
   size_t path_span = (size_t)(path_stop - cursor) + 1;
   size_t padded = (path_span + DPI_PATH_ALIGN - 1) / DPI_PATH_ALIGN * DPI_PATH_ALIGN;
-  if ((size_t)(cursor + padded - buffer) > length) return NULL;
+  if (padded > (size_t)(end - cursor)) return NULL;
   /* The alignment bytes after the path must all be NUL — inconsistent padding is malformed. */
   for (size_t i = path_span; i < padded; i++) {
     if (cursor[i] != '\0') return NULL;
   }
   cursor += padded;
-  /* Locate every string before joining: each needs its NUL inside the buffer. */
-  const char *stops[4096];
-  size_t joined_length = 1;
+  /* Walk argv exactly argc times, validating each NUL; the strings are one contiguous span. */
+  const char *argv_start = cursor;
   for (int i = 0; i < argc; i++) {
     const char *stop = memchr(cursor, '\0', (size_t)(end - cursor));
     if (stop == NULL) return NULL;
-    stops[i] = cursor;
-    joined_length += (size_t)(stop - cursor) + 1;
     cursor = stop + 1;
   }
+  /* Copy the validated span once, final NUL included; the interior NULs become the spaces. */
+  size_t joined_length = (size_t)(cursor - argv_start);
   char *joined = malloc(joined_length);
   if (joined == NULL) {
     *outcome = "failed";
     *errno_code = ENOMEM;
     return NULL;
   }
-  joined[0] = '\0';
-  size_t offset = 0;
-  for (int i = 0; i < argc; i++) {
-    const char *stop = memchr(stops[i], '\0', (size_t)(end - stops[i]));
-    size_t span = (size_t)(stop - stops[i]);
-    if (i > 0) joined[offset++] = ' ';
-    memcpy(joined + offset, stops[i], span);
-    offset += span;
+  memcpy(joined, argv_start, joined_length);
+  for (size_t i = 0; i + 1 < joined_length; i++) {
+    if (joined[i] == '\0') joined[i] = ' ';
   }
-  joined[offset] = '\0';
   *outcome = "read";
   return joined;
 }
@@ -195,18 +181,13 @@ static char *read_argv(pid_t pid, const char **outcome, int *errno_code) {
  * refusal, or a failure. Returns 1 when the observation is settled. */
 static int settle_identity_failure(int rc, dpi_observation *out) {
   if (rc == 0) return 0;
-  if (rc == -2) {
-    out->status = "released";
-    return 1;
+  if (rc == -2) out->status = "released";
+  else if (rc == -3) out->status = "malformed";
+  else {
+    out->errno_code = errno;
+    int kind = classify_errno(errno);
+    out->status = kind == 1 ? "denied" : kind == 0 ? "released" : "failed";
   }
-  if (rc == -3) {
-    out->status = "malformed";
-    return 1;
-  }
-  int code = errno;
-  int kind = classify_errno(code);
-  out->errno_code = code;
-  out->status = kind == 1 ? "denied" : kind == 0 ? "released" : "failed";
   return 1;
 }
 
@@ -216,8 +197,7 @@ static void observe(pid_t pid, dpi_observation *out) {
     out->status = "malformed";
     return;
   }
-  dpi_identity first;
-  memset(&first, 0, sizeof(first));
+  dpi_identity first = { 0 };
   int rc = read_identity(pid, &first);
   if (settle_identity_failure(rc, out)) return;
   /* The command is read twice: exec preserves the birth but replaces the argv (XNU's pid version,
@@ -235,8 +215,7 @@ static void observe(pid_t pid, dpi_observation *out) {
   free(second_command);
   /* The final identity read follows both command samples: the state and the lifetime it
    * reports are the ones the collection bracketed. */
-  dpi_identity second;
-  memset(&second, 0, sizeof(second));
+  dpi_identity second = { 0 };
   rc = read_identity(pid, &second);
   if (settle_identity_failure(rc, out)) {
     free(command);
@@ -255,20 +234,11 @@ static void observe(pid_t pid, dpi_observation *out) {
   out->state = second.state;
   out->birth_sec = second.birth_sec;
   out->birth_usec = second.birth_usec;
-  out->ppid = second.ppid;
 }
 
-static napi_value string_property(napi_env env, napi_value target, const char *name,
-                                  const char *value) {
-  napi_value result;
-  napi_create_string_utf8(env, value == NULL ? "" : value, NAPI_AUTO_LENGTH, &result);
-  napi_set_named_property(env, target, name, result);
-  return result;
-}
-
-/* A string property whose absence stays null rather than an empty string. */
-static void nullable_string_property(napi_env env, napi_value target, const char *name,
-                                     const char *value) {
+/* A string property; NULL stays null rather than becoming an empty string. */
+static void string_property(napi_env env, napi_value target, const char *name,
+                            const char *value) {
   napi_value result;
   if (value == NULL) napi_get_null(env, &result);
   else napi_create_string_utf8(env, value, NAPI_AUTO_LENGTH, &result);
@@ -301,11 +271,13 @@ static napi_value observe_js(napi_env env, napi_callback_info info) {
   if (strcmp(observed.status, "found") == 0)
     snprintf(birth, sizeof(birth), "%lld:%lld", observed.birth_sec, observed.birth_usec);
   string_property(env, result, "birth", birth);
-  string_property(env, result, "commandOutcome", observed.command_outcome);
+  string_property(
+      env, result, "commandOutcome",
+      observed.command_outcome != NULL ? observed.command_outcome : "");
   string_property(
       env, result, "commandErrno",
       observed.command_errno != 0 ? napi_errno_name(observed.command_errno) : "");
-  nullable_string_property(env, result, "command", observed.command);
+  string_property(env, result, "command", observed.command);
   free(observed.command);
   return result;
 }
@@ -381,7 +353,7 @@ static napi_value parse_buffer_js(napi_env env, napi_callback_info info) {
   napi_create_object(env, &result);
   string_property(env, result, "outcome", outcome);
   string_property(env, result, "errno", errno_code != 0 ? napi_errno_name(errno_code) : "");
-  nullable_string_property(env, result, "command", joined);
+  string_property(env, result, "command", joined);
   free(joined);
   return result;
 }

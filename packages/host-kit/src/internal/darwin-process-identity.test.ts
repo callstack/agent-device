@@ -56,10 +56,8 @@ macosOnly(
           assert.equal(observed.command, `${name} -c read x`);
           assert.ok(!JSON.stringify(observed).includes(sentinel), 'no environment value leaks');
           const disclosed: unknown[] = [];
-          assert.equal(
-            readProcessCommand(child.pid!, undefined, (failure) => disclosed.push(failure)),
-            `${name} -c read x`,
-          );
+          const answered = readProcessCommand(child.pid!, undefined, (f) => disclosed.push(f));
+          assert.equal(answered, `${name} -c read x`);
           assert.deepEqual(disclosed, [], 'a successful verification emits no refusal observation');
           assert.equal(readProcessStartTime(child.pid!), `macos:${observed.birth}`);
         } finally {
@@ -142,12 +140,10 @@ macosOnly(
       });
       // The zombie's refused command read is observed at its matching birth.
       const disclosed: unknown[] = [];
-      assert.equal(
-        readProcessCommand(zombiePid, `macos:${observed.birth}`, (failure) =>
-          disclosed.push(failure),
-        ),
-        null,
+      const refusedCommand = readProcessCommand(zombiePid, `macos:${observed.birth}`, (f) =>
+        disclosed.push(f),
       );
+      assert.equal(refusedCommand, null);
       assert.equal(disclosed.length, 1);
     } finally {
       holder.kill('SIGKILL');
@@ -178,6 +174,7 @@ test.describe.skipIf(process.platform !== 'darwin')('parseBuffer fixtures', () =
     assert.equal(inner.command, 'a  b');
     // Every malformed buffer is rejected before any pointer advances, naming no command.
     const malformed = [
+      ['an empty executable path', bufferOf(2, ['\0', '\0\0\0\0\0\0\0', 'a\0'])],
       ['an argc reaching past the buffer', bufferOf(5, ['/x\0', '\0\0\0\0\0', 'a\0'])],
       ['a missing path terminator', bufferOf(2, ['aaaaaaaaaaaaaaaa'])],
       ['inconsistent padding', bufferOf(2, ['./x\0', '\0A\0\0\0', '\0', 'a\0'])],
