@@ -556,9 +556,9 @@ test('a daemon with an unreadable identity but an answered read keeps the instan
   }
 });
 
-test('a timeout in the identity read stays a timeout, not a refusal, at the lifecycle gate', async () => {
-  // daemon.log records the timeout, but the refusal keeps its reason: only a host refusal
-  // rewrites the instance mismatch.
+test('a timeout in the identity read keeps the instance mismatch at the lifecycle gate', async () => {
+  // daemon.log records the timeout, and the runtime withholds it: only a host refusal rewrites
+  // the instance mismatch.
   mockUnreadableDaemonIdentity({
     reason: 'process-identity-read-timeout',
     tool: '/bin/ps',

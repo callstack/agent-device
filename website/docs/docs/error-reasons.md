@@ -869,7 +869,7 @@ These reasons can come from more than one command.
 | --- | --- |
 | `daemon-clean-not-detached` | The record does not prove the process is a daemon of its own, so its process tree may be someone else's work. |
 | `daemon-identity-unproven` | The registered daemon has the connection's pid, but no readable start time proves it is the same lifetime or a successor, so nothing was signaled. |
-| `daemon-identity-read-refused` | This stop's own identity read was refused by the host, so verification never named the process; `details.identityUnavailable` names the refused read. |
+| `daemon-identity-read-refused` | This stop could not complete process-identity verification because a process-identity read was unavailable — an earlier signal may already have been sent; `details.identityUnavailable` names the unavailable read. |
 | `daemon-not-running` | An attaching client found no daemon to connect to. |
 | `daemon-incompatible` | The running daemon does not match the client; `details.daemon` and `details.client` hold both identities. |
 | `daemon-drain-timeout` | A daemon accepted the request to leave but was still running 60 s later and could not be retired. |
@@ -886,7 +886,7 @@ These reasons can come from more than one command.
 | `daemon-connect-denied` | The host refused this client's loopback connect to the registered daemon with `EPERM` or `EACCES`, as a sandbox around it does; `details.daemon` names the daemon left alone. A refusal found after a request was written also records `details.daemonRequestSent`, because that request may have run. A connect that failed with another errno is ordinary unreachability. |
 | `startup-stalled` | The daemon stayed registered and reachable but never reported the startup phase that follows. |
 | `startup-ceiling` | Startup passed the ceiling its own startup budget allows, so this client stopped waiting. |
-| `startup-identity-unavailable` | The host refused the process-identity reads that would prove this client's launched daemon, so readiness stays unproven and waiting cannot change that; `details.identityUnavailable` names the refused read. |
+| `startup-identity-unavailable` | The process-identity read that would prove this client's launched daemon did not answer — refused, or the tool missing, which `details.identityUnavailable.reason` tells apart — so readiness stays unproven and waiting cannot change that. |
 | `daemon_binding_with_remote_base_url` | The client named both a pinned daemon instance and a daemon base URL, which answer "which daemon" two different ways. |
 | `daemon_server_mode_serves_no_client_transport` | The daemon server mode this client would start opens no listener its own transport preference will call, so the client starts, retires and quiesces nothing; `details.daemonServerMode` and `details.daemonTransport` are the two settings that cannot be satisfied together. |
 | `daemon_startup_admission_closed` | Replay's admission gate is closed, so no new daemon startup is allowed. |
@@ -902,10 +902,10 @@ These reasons can come from more than one command.
 | `daemon-owner-embedded` | A live host process owns this daemon and ends it through its own `close()`. |
 | `daemon_shutting_down` | The daemon has begun to leave, so it refuses every new request; retry against a new daemon. |
 | `daemon-startup-failed` | Startup failed while this request waited for recovery. |
-| `daemon-identity-unavailable` | The host refused this daemon's own process-identity reads, so no lifecycle fence can be verified; `details.identityUnavailable` names the refused read. |
+| `daemon-identity-unavailable` | This daemon's own process-identity read did not answer — refused, or the tool missing, which `details.identityUnavailable.reason` tells apart — so no lifecycle fence can be verified. |
 | `daemon-owner-unrecognized` | The daemon record states an owner this build cannot prove, so `daemon stop` signaled nothing and a client did not replace that daemon. Stop the process by its own means and remove its daemon.json, or update agent-device if a newer build wrote the record. |
 | `daemon_retirement_unconfirmed` | A daemon was asked to retire, by `daemon stop`, by a client replacing it, or by cleanup after a replay, and the retirement could not be confirmed: its ownership, lock, record or cleanup stayed unresolved. `details.retirement` says which; state and diagnostics stay in the state directory. |
-| `daemon_exit_unconfirmed` | The stop could not confirm the daemon exited: the process stayed alive after the signal, the signal failed, or its start time or identity could not be verified. |
+| `daemon_exit_unconfirmed` | The stop could not confirm the daemon exited: the process stayed alive after the signal, the signal failed, or its start time or identity could not be verified. `details.identityUnavailable` names the unavailable identity read when verification never completed. |
 | `repair_evidence_invalid` | The repair tombstone file exists but does not parse into a valid marker. |
 | `daemon_registration_refused` | Another daemon holds this state directory, or its registration could not be proven free, so this daemon did not start; `details.status` says which. |
 | `daemon_listen_denied` | The host refused the daemon's loopback listen with EPERM or EACCES, as a sandbox around the launching command does; `details.code` holds the errno code. |
@@ -1195,15 +1195,6 @@ These reasons can come from more than one command.
 | `runtime-contract-invalid` | A platform runtime broke its own contract: an owner advertised an operation it cannot perform, runtime registrations conflict, are missing or do not match the selected device, or a capture runtime returned a durable record for another session or device. Report the device and command. |
 | `runtime-gateway-shut-down` | The gateway is closed, so the command reached no runtime owner. |
 | `platform-owner-shutdown-failed` | One or more runtime owners failed to shut down; `details.failures` keeps each owner's error and cleanup stays unconfirmed. |
-
-### Process identity
-
-| Reason | Meaning |
-| --- | --- |
-| `process-identity-read-denied` | The host refused to run the process-table tool; a sandbox around this process is the usual cause. |
-| `process-identity-tool-missing` | The pinned process-table tool is not installed on this host. |
-| `process-identity-read-timeout` | The read exceeded its budget before the host answered. |
-| `process-identity-read-failed` | The read failed for any other reason; `errno` names it when the host gave one. |
 
 ### Process lock
 
