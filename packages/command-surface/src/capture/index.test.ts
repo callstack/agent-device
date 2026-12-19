@@ -146,6 +146,36 @@ describe('capture command interface', () => {
     expectInvalidArgs(() => waitDaemonWriter({ text: 'Ready', ref: '@e1' }), 'exactly one');
   });
 
+  test.each([
+    { args: ['0', 'label="Ready"'] },
+    { args: ['1', '200'] },
+    { args: ['-1'] },
+    { args: ['   '] },
+  ])('refuses invalid fixed waits $args', ({ args }) => {
+    expectInvalidArgs(() => waitCliReader(args, flags()), 'wait <ms>');
+  });
+
+  test.each([
+    { args: ['@e12', '2s'] },
+    { args: ['@e12', '-1'] },
+    { args: ['@e12', '   '] },
+    { args: ['@e12', 'extra', '2000'] },
+    { args: ['@e12', '1000', '2000'] },
+  ])('refuses invalid ref waits $args', ({ args }) => {
+    expectInvalidArgs(() => waitCliReader(args, flags()), 'wait @ref [timeoutMs]');
+  });
+
+  test.each([
+    { args: ['0'] },
+    { args: ['1500'] },
+    { args: ['@e12'] },
+    { args: ['@e12-s3', '0'] },
+    { args: ['@e12', '2000'] },
+    { args: ['text', '0042', '2000'] },
+  ])('preserves wait arguments $args through the CLI', ({ args }) => {
+    expect(waitDaemonWriter(waitCliReader(args, flags())).positionals).toEqual(args);
+  });
+
   test('reads and writes strict wait absent targets', () => {
     expect(waitCliReader(['absent', 'label="Removed"', '5000'], flags())).toMatchObject({
       absent: 'label="Removed"',
