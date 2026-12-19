@@ -91,3 +91,11 @@ test('common and connect flags preserve provider profile order and request value
   assert.deepEqual(Object.keys(flags), keys);
   assert.deepEqual(buildRequestFlags({}, undefined), {});
 });
+
+test('a sparse provider profile keeps explicit false and omits unset fields', () => {
+  const flags = buildRequestFlags(
+    { providerApp: 'app', providerNetworkLogs: false, awsRegion: undefined },
+    undefined,
+  );
+  assert.deepEqual(flags, { providerApp: 'app', providerNetworkLogs: false });
+});

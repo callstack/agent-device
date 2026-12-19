@@ -1,15 +1,37 @@
 import type { LEASE_DEVICE_SPEC_KEYS } from '@agent-device/contracts/lease-scope';
 import type { ProviderProfileField } from '@agent-device/contracts/provider-profile-fields';
-import { PROVIDER_PROFILE_FIELD_FLAGS } from '@agent-device/contracts/remote';
 import type { FlagKey } from './flag-types.ts';
 
 function flagKeys<const TKeys extends readonly FlagKey[]>(...keys: TKeys): TKeys {
   return keys;
 }
 
-export const PROVIDER_PROFILE_FLAG_KEYS = Object.freeze(
-  Object.keys(PROVIDER_PROFILE_FIELD_FLAGS) as ProviderProfileField[],
-);
+// Keep this module free of runtime imports. The registry test checks the contract order.
+export const PROVIDER_PROFILE_FLAG_KEYS = flagKeys(
+  'providerApp',
+  'providerOsVersion',
+  'providerDeviceType',
+  'providerProject',
+  'providerBuild',
+  'providerSessionName',
+  'providerDeviceOrientation',
+  'providerGeoLocation',
+  'providerTimezone',
+  'providerAppiumVersion',
+  'providerLanguage',
+  'providerLocale',
+  'providerNetworkProfile',
+  'providerCustomNetwork',
+  'providerNoResignApp',
+  'providerNetworkLogs',
+  'providerNetworkHosts',
+  'providerEgressHosts',
+  'awsProjectArn',
+  'awsDeviceArn',
+  'awsAppArn',
+  'awsRegion',
+  'awsInteractionMode',
+) satisfies readonly ProviderProfileField[];
 
 export const FOLD_FLAGS = flagKeys('keyframes');
 

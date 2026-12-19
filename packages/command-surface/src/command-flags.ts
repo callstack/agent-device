@@ -11,8 +11,10 @@ import {
   SNAPSHOT_COMMAND_OPTION_KEYS,
   snapshotFlagsFromOptions,
 } from '@agent-device/kernel/snapshot';
-import { PROVIDER_PROFILE_FLAG_KEYS } from '@agent-device/command-registry/flag-groups';
-import { getFlagDefinitions } from '@agent-device/command-registry/flag-registry';
+import {
+  getFlagDefinitions,
+  PROVIDER_PROFILE_FIELDS,
+} from '@agent-device/command-registry/flag-registry';
 import type { CommandMetadata } from './command-contract.ts';
 
 const CLI_FLAG_KEYS: ReadonlySet<string> = new Set(
@@ -21,7 +23,7 @@ const CLI_FLAG_KEYS: ReadonlySet<string> = new Set(
 
 function providerProfileFlags(options: CloudProviderProfileFields): CloudProviderProfileFields {
   const flags: CloudProviderProfileFields = {};
-  PROVIDER_PROFILE_FLAG_KEYS.forEach(<Key extends ProviderProfileField>(key: Key) => {
+  PROVIDER_PROFILE_FIELDS.forEach(<Key extends ProviderProfileField>(key: Key) => {
     const value = options[key];
     if (value !== undefined) flags[key] = value;
   });

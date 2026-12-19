@@ -6,8 +6,11 @@ import {
   PROVIDER_PROFILE_FIELD_FLAGS,
 } from '@agent-device/contracts/remote';
 import type { ProviderProfileField } from '@agent-device/contracts/provider-profile-fields';
-import { PROVIDER_PROFILE_FLAG_KEYS } from './flag-groups.ts';
 import type { FlagDefinition } from './flag-types.ts';
+
+export const PROVIDER_PROFILE_FIELDS = Object.freeze(
+  Object.keys(PROVIDER_PROFILE_FIELD_FLAGS) as ProviderProfileField[],
+);
 
 type ProviderFlagSpec = { usageDescription: string } & (
   | { type: 'string'; argument: string }
@@ -352,7 +355,7 @@ export const CONNECTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     projectConfig: false,
     recorded: false,
   },
-  ...PROVIDER_PROFILE_FLAG_KEYS.map(providerProfileFlag),
+  ...PROVIDER_PROFILE_FIELDS.map(providerProfileFlag),
   {
     key: 'force',
     names: ['--force', '--overwrite'],

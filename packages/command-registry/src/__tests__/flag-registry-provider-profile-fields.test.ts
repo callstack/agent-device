@@ -4,7 +4,19 @@ import {
   PROVIDER_PROFILE_FIELD_FLAG_ALIASES,
   PROVIDER_PROFILE_FIELD_FLAGS,
 } from '@agent-device/contracts/remote';
-import { getFlagDefinition, getFlagDefinitionsForKey } from '../flag-registry.ts';
+import { PROVIDER_PROFILE_FLAG_KEYS } from '../flag-groups.ts';
+import {
+  getFlagDefinition,
+  getFlagDefinitions,
+  getFlagDefinitionsForKey,
+} from '../flag-registry.ts';
+
+test('the standalone CLI group and registry preserve provider profile contract order', () => {
+  const keys = Object.keys(PROVIDER_PROFILE_FIELD_FLAGS);
+  expect(PROVIDER_PROFILE_FLAG_KEYS).toEqual(keys);
+  const registered = getFlagDefinitions().filter(({ key }) => keys.includes(key));
+  expect(registered.map(({ key }) => key)).toEqual(keys);
+});
 
 // Refusals and BrowserStack feature errors name flags from this map, so each must be the CLI's
 // canonical spelling of that field.
