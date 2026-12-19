@@ -120,6 +120,8 @@ A Revyl session runs the commands that reach a device through Revyl's device act
 The plugin refuses every other command with a reason that names the substitute. It does not
 report a refused command as a success:
 
+- Revyl refuses `open --launch-args` with `unsupported-provider-mode` before it clears app data,
+  stops the app or opens a URL. To open a deep link, use `open <url>` without launch arguments.
 - `type` refuses and points at `fill`, because Revyl enters text at a point rather than into the
   field the platform happens to focus.
 - `gesture pinch`, `rotate`, `transform`, `tap`, and `drag`, two-finger `gesture pan`, and
