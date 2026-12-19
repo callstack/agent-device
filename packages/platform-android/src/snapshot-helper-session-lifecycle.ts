@@ -851,6 +851,7 @@ export async function runAndroidHelperOneShot<T>(
               throw androidSnapshotHelperSessionGenerationChanged(params.command, current.port);
             const force = current.state.kind === 'dead';
             await stopRegisteredSession(deviceKey, current, { force, signal });
+            checkAdmission();
           }
           await recoverAndroidSnapshotHelperRetirement({ deviceKey, adb: params.adb, signal });
           checkAdmission();

@@ -243,40 +243,49 @@ export async function recoverAndroidSnapshotHelperRetirement(params: {
   adb: AndroidAdbExecutor;
   signal?: AbortSignal;
 }): Promise<void> {
-  const retirement = pendingRetirements().get(params.deviceKey);
+  const { deviceKey, adb, signal } = params;
+  const retirement = pendingRetirements().get(deviceKey);
   if (!retirement) return;
-  await stopAndroidSnapshotHelperRuntime({
-    adb: params.adb,
-    packageName: retirement.packageName,
-    timeoutMs: RETIREMENT_RECOVERY_TIMEOUT_MS,
-    ...(params.signal ? { signal: params.signal } : {}),
-  });
-  params.signal?.throwIfAborted();
-  let release = await readAndroidSnapshotHelperRuntimeRelease({
-    adb: params.adb,
-    packageName: retirement.packageName,
-  });
-  if (release === 'occupied') {
-    // A helper that was force-stopped a moment ago can still be inside Android's exit path while
-    // `pidof` answers. Refusing a command is the strongest claim this function makes, so it is the
-    // one that asks the device twice.
-    await sleep(RUNTIME_OCCUPANCY_RECHECK_MS);
-    release = await readAndroidSnapshotHelperRuntimeRelease({
-      adb: params.adb,
-      packageName: retirement.packageName,
+  const epoch = androidHelperEpoch();
+  const probe = { adb, packageName: retirement.packageName };
+  let release: AndroidSnapshotHelperRuntimeRelease = 'unknown';
+  try {
+    await stopAndroidSnapshotHelperRuntime({
+      ...probe,
+      timeoutMs: RETIREMENT_RECOVERY_TIMEOUT_MS,
+      signal,
     });
+    signal?.throwIfAborted();
+    release = await readAndroidSnapshotHelperRuntimeRelease(probe);
+    if (release === 'occupied') {
+      // Android may still be tearing down the process. Refuse only after a second positive read.
+      await sleep(RUNTIME_OCCUPANCY_RECHECK_MS);
+      release = await readAndroidSnapshotHelperRuntimeRelease(probe);
+    }
+  } finally {
+    const stale = collectResetRelease(deviceKey, epoch, release);
+    if (!stale && release === 'released' && pendingRetirements().get(deviceKey) === retirement)
+      pendingRetirements().delete(deviceKey);
   }
   if (release === 'occupied') {
-    throw createAndroidSnapshotHelperRuntimeOccupiedError({
-      deviceKey: params.deviceKey,
-      packageName: retirement.packageName,
-      cause: retirement.cause,
-    });
+    throw createAndroidSnapshotHelperRuntimeOccupiedError({ deviceKey, ...retirement });
   }
-  // A device that could not be read leaves the retirement pending: the next acquire asks again, and
-  // this command answers for its own transport instead of for ownership.
-  if (release === 'unknown') return;
-  pendingRetirements().delete(params.deviceKey);
+}
+
+/** A reset owns old release evidence only while draining. Never publish it to the next epoch. */
+function collectResetRelease(
+  deviceKey: string,
+  epoch: number,
+  release: AndroidSnapshotHelperRuntimeRelease,
+): boolean {
+  const { reset, draining } = androidHelperAdmissions();
+  if (epoch >= reset) return false;
+  if (release !== 'released') {
+    for (const [cutoff, uncertain] of draining) {
+      if (epoch < cutoff) uncertain.add(deviceKey);
+    }
+  }
+  return true;
 }
 
 /**
@@ -302,16 +311,7 @@ export async function recordAndroidSnapshotHelperRelease(params: {
       packageName: params.packageName,
       signal: params.deadline,
     }));
-  const { reset, draining } = androidHelperAdmissions();
-  if (epoch < reset) {
-    // A one-shot or independent stop may own the turn without a registered generation.
-    if (release !== 'released') {
-      for (const [cutoff, uncertain] of draining) {
-        if (epoch < cutoff) uncertain.add(params.deviceKey);
-      }
-    }
-    return release;
-  }
+  if (collectResetRelease(params.deviceKey, epoch, release)) return release;
   if (release === 'released') {
     pendingRetirements().delete(params.deviceKey);
     return release;

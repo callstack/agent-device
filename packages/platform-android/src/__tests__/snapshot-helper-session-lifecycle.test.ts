@@ -6,11 +6,18 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 import { captureAndroidSnapshotWithHelperSession } from '../snapshot-helper-session.ts';
 import {
+  acquireAndroidSnapshotHelperSession,
+  runAndroidHelperOneShot,
   resetAndroidSnapshotHelperSessions,
   getLiveAndroidSnapshotHelperSession,
   stopAndroidSnapshotHelperSession,
 } from '../snapshot-helper-session-lifecycle.ts';
-import { recoverAndroidSnapshotHelperRetirement } from '../snapshot-helper-retirement.ts';
+import {
+  isAndroidHelperAdmissionRevoked,
+  isAndroidSnapshotHelperRuntimeOccupiedError,
+  recordAndroidSnapshotHelperRelease,
+  recoverAndroidSnapshotHelperRetirement,
+} from '../snapshot-helper-retirement.ts';
 import {
   createSessionProvider,
   FakeAndroidProcess,
@@ -819,6 +826,89 @@ test.each(retirementCases)('whole-module reset handles %s retirement', async (ph
 
   assert.ok(forceStopsAfterReset > 0, 'the teardown stopped the runtime');
   assert.equal(countForceStops(options), forceStopsAfterReset);
+});
+
+const recoveryCases = [
+  ['released', 'released'],
+  ['occupied', 'occupied'],
+  ['unknown', 'unreadable'],
+  ['canceled', 'released'],
+  ['late unknown', 'unreadable'],
+  ['late release', 'released'],
+  ['one-shot', 'released'],
+] as const;
+test.each(recoveryCases)('reset during helper recovery: %s', async (phase, runtimeRelease) => {
+  const deviceKey = 'android:emulator-5554';
+  const controller = new AbortController();
+  const options: SessionProviderOptions = {
+    calls: [],
+    quitResponseMode: 'malformed',
+    runtimeRelease,
+  };
+  const provider = createSessionProvider(options);
+  const successor = runtimeRelease === 'released' && phase !== 'canceled';
+  const late = phase === 'late unknown' || phase === 'late release';
+  const warnings = () =>
+    countDiagnosticEventsByPhase(['android_snapshot_helper_release_uncertain']);
+  let atDeadline: number | undefined;
+  const pending = () =>
+    recordAndroidSnapshotHelperRelease({
+      deviceKey,
+      adb: provider.exec,
+      packageName: 'com.callstack.agentdevice.snapshothelper',
+      cause: 'offline',
+      release: 'unknown',
+    });
+  const exec = provider.exec;
+  let reset: Promise<void> | undefined;
+  provider.exec = async (args, opts) => {
+    if (!reset && isAndroidHelperRuntimeForceStop(args)) {
+      if (late) vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      reset = resetAndroidSnapshotHelperSessions();
+      if (successor) await pending();
+      if (phase === 'canceled') controller.abort(new Error('canceled'));
+      if (late) {
+        await vi.advanceTimersByTimeAsync(10_000);
+        await reset;
+        atDeadline = warnings();
+      }
+    }
+    return await exec(args, opts);
+  };
+  const params = {
+    deviceKey,
+    adb: provider.exec,
+    adbProvider: provider,
+    signal: controller.signal,
+  };
+  const acquire = () => acquireAndroidSnapshotHelperSession(params, currentInstallCheck());
+  const replacing = phase === 'one-shot' ? (await acquire())!.session : undefined;
+  if (!replacing) await pending();
+  try {
+    await withDiagnosticsScope({}, async () => {
+      const run = replacing
+        ? runAndroidHelperOneShot({ ...params, replacing, command: 'snapshot' }, async () =>
+            assert.fail('stale launch'),
+          )
+        : acquire();
+      await assert.rejects(run, (error) => {
+        if (phase === 'canceled') return error === controller.signal.reason;
+        return phase === 'occupied'
+          ? isAndroidSnapshotHelperRuntimeOccupiedError(error)
+          : isAndroidHelperAdmissionRevoked(error);
+      });
+      assert.ok(reset);
+      await reset;
+      if (late) assert.equal(atDeadline, 1);
+      assert.equal(warnings(), late || !successor ? 1 : 0);
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+  assert.equal(countForceStops(options), 1);
+  options.runtimeRelease = 'released';
+  await recoverAndroidSnapshotHelperRetirement({ deviceKey, adb: provider.exec });
+  assert.equal(countForceStops(options), successor ? 2 : 1);
 });
 
 function countForceStops(options: SessionProviderOptions): number {
