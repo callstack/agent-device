@@ -68,16 +68,23 @@ export function readNetworkHeaders(
     : stringifyNetworkValue(value);
 }
 
+/**
+ * The body the reader shows, beside the structured value it selected: the first held JSON key,
+ * or the inline raw-field match. The selection drives the leaf walk — an inline match holds no
+ * structured value, so there is nothing to walk.
+ */
 export function readNetworkBody(
   line: string,
   json: Record<string, unknown> | null,
   keys: readonly string[],
-): string | undefined {
+): Readonly<{ text: string; selected: unknown }> | undefined {
   for (const key of keys) {
-    if (json?.[key] !== undefined) return stringifyNetworkValue(json[key]);
+    if (json?.[key] !== undefined) {
+      return { text: stringifyNetworkValue(json[key]), selected: json[key] };
+    }
     const escaped = key.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
     const match = new RegExp(`\\b${escaped}["'=: ]+(.+)$`, 'i').exec(line);
-    if (match?.[1]) return match[1].trim();
+    if (match?.[1]) return { text: match[1].trim(), selected: undefined };
   }
   return undefined;
 }

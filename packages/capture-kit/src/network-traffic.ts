@@ -404,7 +404,7 @@ function parseNetworkLine(
     line: lineNumber,
   };
   if (backend === 'android') enrichNetworkEntryFromAndroidLines(result, lines, lineIndex);
-  applyNetworkProjection(result, line, maybeJson, include);
+  applyNetworkProjection(result, line, maybeJson, include, shown);
   if (shown) {
     collectShownValues(result, line, maybeJson, shown);
     if (originLine !== undefined) originLines.set(result, originLine);
@@ -487,21 +487,42 @@ function applyNetworkProjection(
   line: string,
   maybeJson: Record<string, unknown> | null,
   include: NetworkDump['include'],
+  shown?: ShownValue[],
 ): void {
   if (includesHeaders(include)) {
     const headers = readNetworkHeaders(line, maybeJson);
     if (headers) result.headers = headers;
   }
   if (includesBody(include)) {
-    const requestBody = readNetworkBody(line, maybeJson, [
-      'requestBody',
-      'body',
-      'payload',
-      'request',
-    ]);
-    const responseBody = readNetworkBody(line, maybeJson, ['responseBody', 'response']);
-    if (requestBody) result.requestBody = requestBody;
-    if (responseBody) result.responseBody = responseBody;
+    const requestBody = readNetworkBody(line, maybeJson, REQUEST_BODY_JSON_KEYS);
+    if (requestBody) {
+      result.requestBody = requestBody.text;
+      if (shown) {
+        collectStructuredValueLeaves(requestBody.selected, 'requestBody', result, shown);
+      }
+    }
+    const responseBody = readNetworkBody(line, maybeJson, RESPONSE_BODY_JSON_KEYS);
+    if (responseBody) {
+      result.responseBody = responseBody.text;
+      if (shown) {
+        collectStructuredValueLeaves(responseBody.selected, 'responseBody', result, shown);
+      }
+    }
+  }
+}
+
+/**
+ * The leaves of the structured value the body reader selected. An inline raw-field match holds
+ * no structured value: there is nothing to walk.
+ */
+function collectStructuredValueLeaves(
+  selected: unknown,
+  field: ShownStringField,
+  entry: NetworkEntry,
+  shown: ShownValue[],
+): void {
+  if (selected !== null && typeof selected === 'object') {
+    collectObjectLeaves(selected, field, entry, shown, 0);
   }
 }
 
@@ -537,8 +558,8 @@ type ShownField = ShownStringField | (typeof SHOWN_NUMBER_FIELDS)[number];
  * - `field` — an entry field's shown text; a match replaces it, or withholds a number.
  * - `leaf` — a decoded string inside shown structured headers or bodies; a match masks the
  *   containing field whole, since the serialization shows the leaf only inside it.
- * - `opaque` — a leaf the walk cannot check: past the depth the serialization still shows, or
- *   an empty spelling no string rule meets reliably. The field fails closed.
+ * - `opaque` — a leaf past the depth the serialization still shows; the check cannot reach it,
+ *   so the field fails closed.
  * - `raw` — the record's own trimmed view; a match masks the raw whole.
  * - `opening` — the URL a CFNetwork connection opening names; a match masks the opening's raw
  *   and suppresses the origins its tasks borrow.
@@ -579,8 +600,8 @@ function collectShownValues(
   }
   if (maybeJson === null) return;
   // The whole-field check cannot meet a rule anchored to one decoded string inside the
-  // serialization, so the structured value's leaves meet it in their own right. The walk covers
-  // only the value the reader selected: an unshown alias holds no shown string.
+  // serialization, so the selected header value's leaves meet it in their own right. The body
+  // leaves travel with the reader's own selection, collected where the projection reads them.
   if (typeof entry.headers === 'string') {
     collectSelectedLeaves(
       maybeJson,
@@ -591,31 +612,11 @@ function collectShownValues(
       shown,
     );
   }
-  if (typeof entry.requestBody === 'string') {
-    collectSelectedLeaves(
-      maybeJson,
-      REQUEST_BODY_JSON_KEYS,
-      (value) => value !== undefined,
-      entry,
-      'requestBody',
-      shown,
-    );
-  }
-  if (typeof entry.responseBody === 'string') {
-    collectSelectedLeaves(
-      maybeJson,
-      RESPONSE_BODY_JSON_KEYS,
-      (value) => value !== undefined,
-      entry,
-      'responseBody',
-      shown,
-    );
-  }
 }
 
 /**
- * The leaves of the one structured value the reader selects — the first held key, on the
- * reader's own nullish precedence — so a leaf match belongs to the shown field and no other.
+ * The leaves of the one header value the reader selects — the first non-nullish key, on the
+ * reader's own precedence — so a leaf match belongs to the shown field and no other.
  */
 function collectSelectedLeaves(
   json: Record<string, unknown>,
@@ -642,16 +643,15 @@ function collectObjectLeaves(
   shown: ShownValue[],
   depth: number,
 ): void {
-  // The serialization shows the whole value at any depth, so a leaf the walk cannot reach, or
-  // one whose empty spelling no string rule can meet reliably, fails the field closed rather
-  // than standing in for a check it never ran.
+  // The serialization shows the whole value at any depth, so a leaf past the walk's bound is
+  // not skipped: the containing field fails closed. Every leaf the walk reaches — the empty
+  // spelling included — meets the rules like any other shown string.
   if (depth >= SHOWN_LEAF_DEPTH) {
     shown.push({ kind: 'opaque', entry, field });
     return;
   }
   if (typeof value === 'string') {
-    if (value.length === 0) shown.push({ kind: 'opaque', entry, field });
-    else shown.push({ kind: 'leaf', entry, field, text: value });
+    shown.push({ kind: 'leaf', entry, field, text: value });
     return;
   }
   if (Array.isArray(value)) {

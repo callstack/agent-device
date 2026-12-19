@@ -177,15 +177,20 @@ test('an array body leaf past the depth cap fails the field closed', async () =>
   assert.equal(dump.entries[0]?.raw, '[REDACTED]');
 });
 
-// An empty spelling is no string rule meets reliably, so the field fails closed instead of
-// standing in for a check that cannot run.
-test('an empty string leaf fails its field closed', async () => {
+// An empty leaf meets the rules like any other shown string: the empty-matching rule masks the
+// field, and a rule that matches nothing leaves the shown headers standing.
+test('an empty string leaf meets the rules like any other', async () => {
   const line = 'GET https://x/ {"headers":{"X-Empty":""}}';
-  const { dump } = await readNetworkScan(`${line}\n`, { ...OPTIONS, include: 'headers' }, [/^$/g]);
+  const matched = await readNetworkScan(`${line}\n`, { ...OPTIONS, include: 'headers' }, [/^$/g]);
 
-  assert.equal(dump.entries.length, 1);
-  assert.equal(dump.entries[0]?.headers, '[REDACTED]');
-  assert.equal(dump.entries[0]?.raw, '[REDACTED]');
+  assert.equal(matched.dump.entries.length, 1);
+  assert.equal(matched.dump.entries[0]?.headers, '[REDACTED]');
+  assert.equal(matched.dump.entries[0]?.raw, '[REDACTED]');
+
+  const plain = await readNetworkScan(`${line}\n`, { ...OPTIONS, include: 'headers' }, [
+    /token=\w+/g,
+  ]);
+  assert.equal(plain.dump.entries[0]?.headers, '{"X-Empty":""}');
 });
 
 // A leaf match belongs to the value the reader selected: the unshown alias holds no shown
