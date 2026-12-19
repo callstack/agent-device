@@ -130,14 +130,18 @@ describe('resolveRunnerSessionLiveness', () => {
     }
   });
 
-  test('reports a proved listener loss as gone while the process still runs (#5276)', () => {
-    // The runner app can die while its xcodebuild outlives it: a session whose watcher proved the
-    // listener died must not read as serving, or the next command reuses a generation that
-    // cannot answer.
-    for (const state of ALL_STATES) {
+  test('reports a proved listener loss as gone only while the session is ready (#5276)', () => {
+    // The runner app can die while its xcodebuild outlives it: a ready session whose watcher
+    // proved the listener died must not read as serving.
+    expect(
+      resolveRunnerSessionLiveness({ state: 'ready', processRunning: true, listenerLost: true }),
+    ).toBe('gone');
+    // Teardown closes the watch itself, so a teardown state stays visible instead of reading as
+    // listener loss and charging a recycle (#5743).
+    for (const state of ['starting', 'draining', 'stopped'] as const) {
       expect(
         resolveRunnerSessionLiveness({ state, processRunning: true, listenerLost: true }),
-      ).toBe('gone');
+      ).toBe(state);
     }
   });
 });

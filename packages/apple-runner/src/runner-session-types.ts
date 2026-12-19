@@ -398,9 +398,10 @@ export function resolveRunnerSessionLiveness(
   // A session that died before its runner answered, or whose runner died while it stayed
   // registered, is over either way: the next command finds that by liveness and starts a runner.
   if (!session.processRunning) return 'gone';
-  // The watcher proved the listener alive, then saw it close: the app is gone even while its
-  // xcodebuild outlives it (#5276).
-  if (session.listenerLost) return 'gone';
+  // A ready session whose connected watch closed lost its listener while the app may have died
+  // beneath a living xcodebuild (#5276). Teardown closes the watch itself before the state
+  // leaves ready, so a teardown state stays visible instead of reading as listener loss.
+  if (session.listenerLost && session.state === 'ready') return 'gone';
   return session.state;
 }
 

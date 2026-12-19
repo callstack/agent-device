@@ -98,7 +98,12 @@ vi.mock('../runner-xctestrun.ts', async () => {
   };
 });
 
-import { abortAllIosRunnerSessions, readRunnerSessionLiveness } from '../runner-session.ts';
+import {
+  abortAllIosRunnerSessions,
+  ensureRunnerSession,
+  readRunnerSessionLiveness,
+  stopIosRunnerSession,
+} from '../runner-session.ts';
 import { executeRunnerCommand } from '../runner-lifecycle.ts';
 import { disposeRunnerSession } from '../runner-disposal.ts';
 import { resetRunnerRecycleLedgerForTests } from '../runner-recycle-ledger.ts';
@@ -396,4 +401,43 @@ test('the listener-loss replacement is charged to the request ledger and a secon
     replacement.sessionId,
     'a spent budget keeps the current session instead of tearing it down',
   );
+});
+
+test('an owner-closed watch during pending disposal keeps draining visible while an unexpected loss still reads gone', async () => {
+  const deviceId = 'runner-listener-loss-owner-close';
+  await startFakeRunnerListener();
+
+  await serveFirstCommandAndAttachWatch(deviceId);
+  const session = await ensureRunnerSession({ ...IOS_SIMULATOR, id: deviceId }, {});
+  assert.equal(session.sessionId, readRunnerSessionLiveness(deviceId)?.sessionId);
+
+  // A graceful stop hangs on its shutdown probe: the owner has closed the watch, but the session
+  // is being taken down, not lost (#5743).
+  let resolveShutdown!: (response: Response) => void;
+  mockWaitForRunner.mockImplementationOnce(
+    () =>
+      new Promise<Response>((resolve) => {
+        resolveShutdown = resolve;
+      }),
+  );
+  const stopping = stopIosRunnerSession(deviceId);
+  await vi.waitFor(() => assert.equal(session.state, 'draining'));
+  assert.equal(session.listenerWatch?.connected, true);
+  assert.equal(session.listenerWatch?.lost, true);
+  assert.equal(
+    readRunnerSessionLiveness(deviceId)?.liveness,
+    'draining',
+    'an owner-closed watch during teardown is not proved listener loss',
+  );
+
+  resolveShutdown(runnerResponse({ uptimeMs: 1 }));
+  await stopping;
+  assert.equal(session.state, 'stopped');
+  assert.equal(readRunnerSessionLiveness(deviceId), null);
+
+  // Control: the same watch shape lost by its peer on a ready session is unexpected listener loss.
+  connections.splice(0);
+  await serveFirstCommandAndAttachWatch(deviceId, `${deviceId}-second`);
+  await killRunnerApp();
+  await waitForLivenessGone(deviceId);
 });
