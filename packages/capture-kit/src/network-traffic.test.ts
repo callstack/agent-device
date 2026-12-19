@@ -273,12 +273,73 @@ test('an anchored prefix rule masks a fallback field prefix and keeps the suffix
   );
 });
 
-// A nested field value too deep for the serializer fails its field closed: rendering no longer
-// serializes the record, so the depth cannot drop the entry, and no serialized fallback stands in
-// for the value the rules already sanitized.
+// A value can need two different decodes to meet one rule: JSON's own \u escape for one half and
+// the rule's own literal spelling for the other. A whole-line search cannot find both, because no
+// single escape layer holds both; the token scan maps each JSON string token's decode onto the
+// token's own source characters instead.
+test('a rule meeting a JSON-escaped value finds both the escaped and literal spellings', () => {
+  const line = String.raw`2026-02-24T10:00:18Z {"method":"POST","url":"https://example.test","requestBody":"\u0050RIVATE%20X","other":"PRIVATE%20X"}`;
+  const { dump } = readRecentNetworkTrafficFromText(`${line}\n`, {
+    ...PARSER_OPTIONS,
+    redactPatterns: [/^PRIVATE%20X$/g],
+  });
+
+  // The escaped body and the literal `other` both meet the anchored rule; the url beside them is
+  // an unrelated field and stays.
+  assert.equal(dump.entries[0]?.requestBody, '[REDACTED]');
+  assert.equal(dump.entries[0]?.url, 'https://example.test');
+  assert.doesNotMatch(JSON.stringify(dump), /PRIVATE|RIVATE|%20X/);
+});
+
+// A short value's matches must land on the value's own token, not on any text that happens to
+// contain it: a whole-line search would corrupt the url spelling `id` inside `identity`, and the
+// status number spelling `200` beside the body.
+test('anchored short-value rules spare the fields that merely contain the value', () => {
+  const idLine =
+    '2026-02-24T10:00:20Z {"method":"POST","url":"https://example.test/identity","requestBody":"id","statusCode":200}';
+  const idDump = readRecentNetworkTrafficFromText(`${idLine}\n`, {
+    ...PARSER_OPTIONS,
+    redactPatterns: [/^id$/g],
+  });
+
+  assert.equal(idDump.dump.entries[0]?.requestBody, '[REDACTED]');
+  assert.equal(idDump.dump.entries[0]?.url, 'https://example.test/identity');
+  assert.equal(idDump.dump.entries[0]?.status, 200);
+
+  const statusLine =
+    '2026-02-24T10:00:21Z {"method":"POST","url":"https://example.test/codes","requestBody":"200","statusCode":200}';
+  const statusDump = readRecentNetworkTrafficFromText(`${statusLine}\n`, {
+    ...PARSER_OPTIONS,
+    redactPatterns: [/^200$/g],
+  });
+
+  assert.equal(statusDump.dump.entries[0]?.requestBody, '[REDACTED]');
+  assert.equal(statusDump.dump.entries[0]?.status, 200);
+});
+
+// A rule matching every character of large fields: the mask count grows with the fields, and the
+// render combines source, token, and fallback coverage without a cross-product search or a
+// spread that can overflow the stack.
+test('a per-character rule over large fields renders without overflowing the mask push', () => {
+  const line =
+    '2026-02-24T10:00:19Z {"method":"POST","url":"https://example.test/x","requestBody":"' +
+    'x'.repeat(512) +
+    '","responseBody":"' +
+    'x'.repeat(1024) +
+    '","statusCode":200}';
+  const { dump } = readRecentNetworkTrafficFromText(`${line}\n`, {
+    ...PARSER_OPTIONS,
+    maxPayloadChars: 16_384,
+    redactPatterns: [/x/g],
+  });
+
+  assert.equal(dump.entries.length, 1);
+  assert.equal(dump.entries[0]?.requestBody, '[REDACTED]'.repeat(512));
+  assert.equal(dump.entries[0]?.responseBody, '[REDACTED]'.repeat(1024));
+});
 test('a field value too deep to serialize drops the field, never a fallback string', () => {
   const deep =
-    '2026-02-24T10:00:17Z {"method":"POST","url":"https://api.example.test/deepbody?token\\u003dSECRETVALUE","requestBody":{"nest":' +
+    String.raw`2026-02-24T10:00:17Z {"method":"POST","url":"https://api.example.test/deepbody?token\u003dSECRETVALUE","requestBody":{"nest":` +
     '['.repeat(10_000) +
     ']'.repeat(10_000) +
     '}}';
@@ -538,6 +599,29 @@ test('a request that reused a keep-alive connection is reported against its orig
   assert.equal(reused?.status, 200);
   assert.equal(reused?.durationMs, 1);
   assert.equal(reused?.timestamp, '2026-09-09 18:22:28.167');
+});
+
+// The reused task takes its origin from the connection index, and the index reads the scan's
+// sanitized records: an anchored rule on the whole origin URL masks it there too. A masked origin
+// is not a URL the index can resolve, so the reused task stays unnamed rather than borrowing the
+// raw origin — the leak the index used to carry.
+test('an anchored origin rule redacts the origin the connection index carries to a reused task', () => {
+  const { dump } = readRecentNetworkTrafficFromText(
+    `${[CONNECTION_START, REUSED_SUMMARY].join('\n')}\n`,
+    {
+      path: 'app.log',
+      exists: true,
+      backend: 'ios-simulator',
+      redactPatterns: [/^http:\/\/localhost:3040\/v4\/messages\/en_US$/g],
+    },
+  );
+
+  assert.equal(
+    dump.entries.find((entry) => entry.pathUnavailable),
+    undefined,
+  );
+  assert.equal(dump.unnamedRequests, 1);
+  assert.doesNotMatch(JSON.stringify(dump), /localhost:3040/);
 });
 
 function iosRecoveryDump(lines: readonly string[]) {

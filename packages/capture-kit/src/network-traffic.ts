@@ -4,13 +4,7 @@ import type {
   NetworkDumpParserOptions,
 } from '@agent-device/contracts/network-traffic';
 import type { LogBackend, NetworkEntry } from '@agent-device/contracts/observability';
-import {
-  applyRedactionMasks,
-  collectRedactionMasks,
-  escapedReadings,
-  redactEscapedText,
-  type RedactionMask,
-} from '@agent-device/kernel/redaction';
+import { applyRedactionMasks, collectRedactionMasks } from '@agent-device/kernel/redaction';
 import {
   enrichNetworkEntryFromAndroidLines,
   parseAndroidDurationMs,
@@ -27,6 +21,7 @@ import {
   readNetworkHeaders,
   readNetworkJsonNumber,
   readNetworkJsonString,
+  scanJsonStringTokens,
   type NetworkFieldSpan,
 } from './network-traffic-value.ts';
 
@@ -73,6 +68,13 @@ export type NetworkScan = Readonly<{
    * duplicates collapse; a digest retains no secret of its own.
    */
   entryIdentities: ReadonlyMap<NetworkEntry, string>;
+  /**
+   * A digest of each entry's rendered line, beside the source identities. The live window's text
+   * was already redacted by the writer while a recovered history keeps its original text, so the
+   * same request can carry different source lines in the two windows; the renderings meet where
+   * the secrets hide alike. A digest retains no secret of its own.
+   */
+  renderedIdentities: ReadonlyMap<NetworkEntry, string>;
   unnamedRequestIds: readonly string[];
 }>;
 
@@ -114,6 +116,7 @@ function unscannedNetworkScan(options: NetworkDumpParserOptions): NetworkScan {
       }),
     }),
     entryIdentities: new Map(),
+    renderedIdentities: new Map(),
     unnamedRequestIds: Object.freeze([]),
   });
 }
@@ -125,20 +128,43 @@ export function mergeNetworkScans(
 ): NetworkScan {
   const entries = primary.dump.entries.slice(0, maxEntries);
   const identities = new Map<NetworkEntry, string>();
+  const rendered = new Map<NetworkEntry, string>();
   const seen = new Set<string>();
+  // Rendered identities count per kept entry: an already-masked line from the other window meets
+  // the same request through its rendering, and each meeting consumes one count, so alike
+  // renderings of distinct source requests each keep their own entry.
+  const renderedCounts = new Map<string, number>();
   const identityOf = (entry: NetworkEntry, scan: NetworkScan) =>
     scan.entryIdentities.get(entry) ?? networkEntryKey(entry);
-  for (const entry of entries) {
-    const identity = identityOf(entry, primary);
+  const renderedOf = (entry: NetworkEntry, scan: NetworkScan) =>
+    scan.renderedIdentities.get(entry) ?? networkEntryKey(entry);
+  const keep = (entry: NetworkEntry, identity: string, renderedId: string) => {
     identities.set(entry, identity);
+    rendered.set(entry, renderedId);
     seen.add(identity);
+    renderedCounts.set(renderedId, (renderedCounts.get(renderedId) ?? 0) + 1);
+  };
+  for (const entry of entries) {
+    keep(entry, identityOf(entry, primary), renderedOf(entry, primary));
   }
   for (const entry of secondary.dump.entries) {
     if (entries.length >= maxEntries) break;
     const identity = identityOf(entry, secondary);
+    // Exact source matches come first: both windows read the same original line.
     if (seen.has(identity)) continue;
-    seen.add(identity);
-    identities.set(entry, identity);
+    // Only an already-masked row can meet the history behind its rendering: its source line is
+    // already in rendered form, so the scan changed nothing — the row came pre-masked, as the
+    // live writer leaves it. An entry the scan masked itself carries an original source, and
+    // distinct originals whose renderings collide each stay their own entry.
+    const renderedId = renderedOf(entry, secondary);
+    if (identity === renderedId) {
+      const remaining = renderedCounts.get(renderedId) ?? 0;
+      if (remaining > 0) {
+        renderedCounts.set(renderedId, remaining - 1);
+        continue;
+      }
+    }
+    keep(entry, identity, renderedId);
     entries.push(entry);
   }
   // The two windows can cover different, overlapping, or disjoint traffic. A
@@ -160,6 +186,7 @@ export function mergeNetworkScans(
       unnamedRequests: unnamedRequestIds.length,
     }),
     entryIdentities: identities,
+    renderedIdentities: rendered,
     unnamedRequestIds: Object.freeze(unnamedRequestIds),
   });
 }
@@ -178,44 +205,40 @@ export function readRecentNetworkTrafficFromText(
   const startIndex = Math.max(0, allLines.length - maxScanLines);
   const lines = allLines.slice(startIndex);
   const redactPatterns = options.redactPatterns;
-  const cfNetwork = indexCfNetworkScan(
-    lines,
-    options.backend,
-    options.joinCfNetworkOutcomes,
-    redactPatterns,
-  );
-  // Android packet metadata is read from nearby lines through the same line redaction the scan
-  // shows, so a masked packet id cannot return through a nearby original line.
-  const enrichmentLines =
-    options.backend === 'android' ? redactScanLines(lines, redactPatterns) : lines;
+  // Every window line is rendered once, as its own physical record: the sanitized records feed
+  // the entry projection and every metadata index alike, so no consumer reads a line the rules
+  // have not met. A blank line keeps an empty slot, and every index stays aligned by line.
+  const records = renderScanRecords(lines, redactPatterns);
+  const cfNetwork = indexCfNetworkScan(records, options.backend, options.joinCfNetworkOutcomes);
   const entries: NetworkEntry[] = [];
   const entryIdentities = new Map<NetworkEntry, string>();
-  // Only a redacted scan needs the digest: without rules the merge key stays the public entry
-  // key, exactly as before.
+  const renderedIdentities = new Map<NetworkEntry, string>();
+  // Only a redacted scan needs the digests: without rules the merge keys stay the public entry
+  // keys, exactly as before.
   const hasRules = redactPatterns !== undefined && redactPatterns.length > 0;
   for (let i = lines.length - 1; i >= 0 && entries.length < maxEntries; i -= 1) {
-    const original = lines[i];
-    const line = original?.trim();
-    if (!line) continue;
-    // The entry is parsed from the original line: masking a line first can consume a value an
-    // anchored rule would match whole, so the rules meet the original decoded values, not these.
+    const record = records[i];
+    if (!record) continue;
     const parsed = parseNetworkLine(
-      line,
+      record,
       i,
       lineNumberOffset + startIndex + i + 1,
       include,
       maxPayloadChars,
       cfNetwork.connections,
       cfNetwork.openingOutcomes,
-      redactPatterns,
-      i < lines.length - 1,
     );
     if (parsed) {
       if (options.backend === 'android') {
-        enrichNetworkEntryFromAndroidLines(parsed, enrichmentLines, i);
+        enrichNetworkEntryFromAndroidLines(parsed, records, i);
       }
       entries.push(parsed);
-      if (hasRules) entryIdentities.set(parsed, scanIdentity(original ?? ''));
+      if (hasRules) {
+        // The source digest keeps distinct originals distinct; the rendered digest is what an
+        // already-masked line from the other window can meet.
+        entryIdentities.set(parsed, scanIdentity(lines[i] ?? ''));
+        renderedIdentities.set(parsed, scanIdentity(record));
+      }
     }
   }
   return Object.freeze({
@@ -230,27 +253,16 @@ export function readRecentNetworkTrafficFromText(
       limits: Object.freeze({ maxEntries, maxPayloadChars, maxScanLines }),
     }),
     entryIdentities,
+    renderedIdentities,
     unnamedRequestIds: Object.freeze(cfNetwork.unnamedRequestIds),
   });
 }
 
-/**
- * The window's lines with the configured rules applied, for readers whose output the scan shows:
- * the Apple connection index, so a reused task's origin is redacted, and the Android packet
- * metadata, so a masked value cannot return through a nearby original line. Escaped spellings a
- * pattern cannot match directly are read through their escapes. No rules read nothing.
- */
-function redactScanLines(lines: string[], patterns: readonly RegExp[] | undefined): string[] {
-  if (patterns === undefined || patterns.length === 0) return lines;
-  return lines.map((line) => redactEscapedText(line, patterns));
-}
-
 /** The Apple connection index a scan window carries, when its backend logs connections. */
 function indexCfNetworkScan(
-  lines: string[],
+  records: string[],
   backend: LogBackend | undefined,
   joinOutcomes: boolean | undefined,
-  patterns: readonly RegExp[] | undefined,
 ): Readonly<{
   connections: CfNetworkConnectionIndex | undefined;
   openingOutcomes: ReadonlyMap<number, CfNetworkOutcome> | undefined;
@@ -259,14 +271,13 @@ function indexCfNetworkScan(
   if (!isAppleBackend(backend)) {
     return { connections: undefined, openingOutcomes: undefined, unnamedRequestIds: [] };
   }
-  const scanLines = redactScanLines(lines, patterns);
-  const connections = indexCfNetworkConnections(scanLines);
+  const connections = indexCfNetworkConnections(records);
   const openingOutcomes =
-    connections && joinOutcomes ? indexCfNetworkOpeningOutcomes(scanLines) : undefined;
+    connections && joinOutcomes ? indexCfNetworkOpeningOutcomes(records) : undefined;
   return {
     connections,
     openingOutcomes,
-    unnamedRequestIds: connections ? collectUnnamedCfNetworkTasks(scanLines, connections) : [],
+    unnamedRequestIds: connections ? collectUnnamedCfNetworkTasks(records, connections) : [],
   };
 }
 
@@ -300,34 +311,25 @@ function requireLineNumberOffset(value: number | undefined): number {
 }
 
 function parseNetworkLine(
-  line: string,
+  record: string,
   lineIndex: number,
   lineNumber: number,
   include: NetworkDump['include'],
   maxPayloadChars: number,
   cfNetworkConnections: CfNetworkConnectionIndex | undefined,
   openingOutcomes: ReadonlyMap<number, CfNetworkOutcome> | undefined,
-  redactPatterns: readonly RegExp[] | undefined,
-  terminated: boolean,
 ): NetworkEntry | null {
-  const json = parseEmbeddedNetworkJson(line);
-  const rendered = renderNetworkLine(line, terminated, json, redactPatterns);
-  // A decoded value the rules match but the line's escapes do not spell is ambiguous to mask;
-  // the entry fails closed, so neither it nor its original line reaches the dump.
-  if (rendered === null) return null;
-  // Every consumer reads the one sanitized representation: the record is reparsed from the
-  // rendered line, never handed over from the original parse.
-  const displayed = parseEmbeddedNetworkJson(rendered);
-  const opened = parseNetworkIdentity(rendered, displayed);
+  const json = parseEmbeddedNetworkJson(record);
+  const opened = parseNetworkIdentity(record, json);
   const outcome = opened ? openingOutcomes?.get(lineIndex) : undefined;
   const identity =
     (opened && outcome ? { ...opened, ...outcome } : opened) ??
     (cfNetworkConnections
-      ? parseCfNetworkReusedTaskIdentity(rendered, cfNetworkConnections, lineIndex)
+      ? parseCfNetworkReusedTaskIdentity(record, cfNetworkConnections, lineIndex)
       : null);
   if (!identity) return null;
-  const result = createNetworkEntry(rendered, lineNumber, identity, maxPayloadChars);
-  applyNetworkProjection(result, rendered, displayed, include, maxPayloadChars);
+  const result = createNetworkEntry(record, lineNumber, identity, maxPayloadChars);
+  applyNetworkProjection(result, record, json, include, maxPayloadChars);
   return result;
 }
 
@@ -336,110 +338,66 @@ const REQUEST_BODY_FALLBACK_KEYS = ['requestBody', 'body', 'payload', 'request']
 const RESPONSE_BODY_FALLBACK_KEYS = ['responseBody', 'response'] as const;
 
 /**
- * The one sanitized representation of a source line. Every mask is collected from the originals
- * before anything renders: the line as it arrived — with its terminator, so a rule consuming a
- * newline meets the physical record — the record's decoded values, and the fallback fields' spans
- * through the readers' own extractors. The combined set is applied once; no serialization stands
- * over the source coverage. With no rules the line renders exactly as it arrived.
- *
- * Null when a matched decoded value is not locatable in the line: the record is ambiguous to
- * mask, and the caller fails the entry closed rather than show either coverage or the original.
+ * Every window line as the scan's one sanitized record: the trimmed line rendered under the
+ * rules as a physical record with its terminator, or empty for a blank line. The records feed
+ * the entry projection and every metadata index alike, so their slots stay aligned by line.
  */
-function renderNetworkLine(
-  line: string,
-  terminated: boolean,
-  json: Record<string, unknown> | null,
-  patterns: readonly RegExp[] | undefined,
-): string | null {
-  if (patterns === undefined || patterns.length === 0) return line;
-  const record = terminated ? `${line}\n` : line;
-  const masks = collectRedactionMasks(record, patterns);
-  if (json !== null) {
-    for (const value of matchedDecodedValues(json, patterns)) {
-      const valueMasks = masksForMatchedValue(line, value, patterns);
-      if (valueMasks === null) return null;
-      masks.push(...valueMasks);
-    }
+function renderScanRecords(lines: string[], patterns: readonly RegExp[] | undefined): string[] {
+  if (patterns === undefined || patterns.length === 0) {
+    return lines.map((line) => line.trim());
   }
-  for (const span of fallbackValueSpans(line, json)) {
-    masks.push(...masksForFallbackSpan(span, patterns));
-  }
-  const rendered = applyRedactionMasks(record, masks);
-  // The terminator is structure, not content: a rule that consumed it must not glue this line
-  // onto the next, so the record keeps its place.
-  return terminated && rendered.endsWith('\n') ? rendered.slice(0, -1) : rendered;
-}
-
-/** The distinct decoded string values the rules match, collected from the original record. */
-function matchedDecodedValues(
-  root: Record<string, unknown>,
-  patterns: readonly RegExp[],
-): string[] {
-  const matched = new Set<string>();
-  const stack: (Record<string, unknown> | unknown[])[] = [root];
-  while (stack.length > 0) {
-    const container = stack.pop();
-    if (!container) continue;
-    const children: [string | number, unknown][] = Array.isArray(container)
-      ? container.map((value, index): [string | number, unknown] => [index, value])
-      : Object.entries(container);
-    for (const [, value] of children) {
-      if (typeof value === 'string') {
-        if (collectRedactionMasks(value, patterns).length > 0) matched.add(value);
-      } else if (value !== null && typeof value === 'object') {
-        stack.push(value);
-      }
-    }
-  }
-  return [...matched];
+  return lines.map((line, index) => {
+    const original = line.trim();
+    if (!original) return '';
+    const terminated = index < lines.length - 1;
+    const record = terminated ? `${original}\n` : original;
+    return renderNetworkLine(original, record, parseEmbeddedNetworkJson(original), patterns);
+  });
 }
 
 /**
- * The masks a matched decoded value contributes to the line: every value match translated onto
- * each original span where the value appears, read through the line's escape layers — anchored
- * rules meet the value JSON decoding yields, at the place the line spells it. Null when the line
- * does not spell the value at all; the record is then ambiguous to mask.
+ * The one sanitized record of a source line. Every mask is collected from the originals before
+ * anything renders: the record as it arrived — with its terminator, so a rule consuming a newline
+ * meets the physical record — the quoted value tokens of the JSON span, where each match lands on
+ * the token's own source characters through JSON's escape offsets, and the fallback fields' spans
+ * through the readers' own extractors. The combined set is applied once; no serialization stands
+ * over the source coverage, and a match lands only on the characters that spell it.
  */
-function masksForMatchedValue(
+function renderNetworkLine(
   line: string,
-  value: string,
+  record: string,
+  json: Record<string, unknown> | null,
   patterns: readonly RegExp[],
-): RedactionMask[] | null {
-  const valueMasks = collectRedactionMasks(value, patterns);
-  if (valueMasks.length === 0) return [];
-  const masks: RedactionMask[] = [];
-  let located = false;
-  for (const reading of escapedReadings(line)) {
-    let from = 0;
-    for (;;) {
-      const at = reading.text.indexOf(value, from);
-      if (at < 0) break;
-      located = true;
-      for (const { start, end, shown } of valueMasks) {
+): string {
+  const masks = collectRedactionMasks(record, patterns);
+  if (json !== null) {
+    const start = line.indexOf('{');
+    const span = line.slice(start, line.lastIndexOf('}') + 1);
+    for (const token of scanJsonStringTokens(span)) {
+      for (const { start: from, end: to, shown } of collectRedactionMasks(token.value, patterns)) {
         masks.push({
-          start: reading.originalAt(at + start),
-          hidden: reading.originalAt(at + start),
-          end: reading.originalAt(at + end),
+          start: start + token.starts[from],
+          hidden: start + token.starts[from],
+          end: start + token.ends[to - 1],
           shown,
         });
       }
-      from = at + 1;
     }
   }
-  return located ? masks : null;
-}
-
-/** The masks a fallback field's value contributes: every value match, onto the field's own span. */
-function masksForFallbackSpan(
-  span: NetworkFieldSpan,
-  patterns: readonly RegExp[],
-): RedactionMask[] {
-  return collectRedactionMasks(span.value, patterns).map(({ start, end, shown }) => ({
-    start: span.start + start,
-    hidden: span.start + start,
-    end: span.start + end,
-    shown,
-  }));
+  for (const field of fallbackValueSpans(line, json)) {
+    for (const { start: from, end: to, shown } of collectRedactionMasks(field.value, patterns)) {
+      masks.push({
+        start: field.start + from,
+        hidden: field.start + from,
+        end: field.start + to,
+        shown,
+      });
+    }
+  }
+  const rendered = applyRedactionMasks(record, masks);
+  // The terminator is structure, not content: a rule that consumed it must not glue this record
+  // onto the next, so the record keeps its place only when no mask took it.
+  return record.endsWith('\n') && rendered.endsWith('\n') ? rendered.slice(0, -1) : rendered;
 }
 
 /**

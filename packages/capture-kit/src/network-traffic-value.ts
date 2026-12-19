@@ -62,10 +62,96 @@ export function readNetworkJsonNumber(
 export type NetworkFieldSpan = Readonly<{ start: number; end: number; value: string }>;
 
 /**
- * The raw-line header reader's pattern, shared with the source-span masking so the span a rule
- * must cover is exactly the span this reader extracts. The `d` flag carries the group's indices.
+ * One quoted string token of a JSON span: the token's text as JSON decoding yields it, and for
+ * each decoded character where it starts and ends in the span. Only value tokens are returned —
+ * a string whose next significant character is `:` names a field, and rules meet values.
  */
-export const NETWORK_HEADERS_FIELD_PATTERN = /\bheaders?["'=: ]+(\{.*\})/di;
+export type JsonStringToken = Readonly<{
+  value: string;
+  starts: readonly number[];
+  ends: readonly number[];
+}>;
+
+/**
+ * Every value string token in a JSON span, scanned in one pass. The span must already be
+ * validated by JSON.parse, so its escapes are well-formed: each escape decodes to one character
+ * over its source width, and `\uXXXX` yields the character JSON decoding yields. Keys are
+ * scanned but not returned; the offsets place every decoded character on the token's own source
+ * characters, so a rule that matches the decoded value masks exactly the characters that spell it.
+ */
+export function scanJsonStringTokens(span: string): readonly JsonStringToken[] {
+  const tokens: JsonStringToken[] = [];
+  let cursor = 0;
+  while (cursor < span.length) {
+    const open = span.indexOf('"', cursor);
+    if (open < 0) break;
+    cursor = open + 1;
+    let value = '';
+    const starts: number[] = [];
+    const ends: number[] = [];
+    while (cursor < span.length && span[cursor] !== '"') {
+      const char = span[cursor] ?? '';
+      if (char !== '\\') {
+        value += char;
+        starts.push(cursor);
+        ends.push(cursor + 1);
+        cursor += 1;
+        continue;
+      }
+      const escape = jsonEscape(span, cursor);
+      value += escape.value;
+      starts.push(cursor);
+      ends.push(cursor + escape.width);
+      cursor += escape.width;
+    }
+    // A string whose next significant character is `:` names a field; everything else is a value.
+    let after = cursor + 1;
+    while (after < span.length && isJsonSpace(span[after] ?? '')) after += 1;
+    if (span[after] !== ':') tokens.push({ value, starts, ends });
+    cursor += 1;
+  }
+  return tokens;
+}
+
+function isJsonSpace(char: string): boolean {
+  return char === ' ' || char === '\t' || char === '\n' || char === '\r';
+}
+
+/** The character one JSON escape spells and the source width it covers. */
+function jsonEscape(span: string, at: number): Readonly<{ value: string; width: number }> {
+  const marker = span[at + 1] ?? '';
+  switch (marker) {
+    case '"':
+    case '\\':
+    case '/':
+      return { value: marker, width: 2 };
+    case 'b':
+      return { value: '\b', width: 2 };
+    case 'f':
+      return { value: '\f', width: 2 };
+    case 'n':
+      return { value: '\n', width: 2 };
+    case 'r':
+      return { value: '\r', width: 2 };
+    case 't':
+      return { value: '\t', width: 2 };
+    case 'u': {
+      const hex = span.slice(at + 2, at + 6);
+      const code = Number.parseInt(hex, 16);
+      if (/^[0-9a-f]{4}$/i.test(hex) && Number.isInteger(code)) {
+        return { value: String.fromCharCode(code), width: 6 };
+      }
+      break;
+    }
+    default:
+      break;
+  }
+  // A validated span holds no other escape; spell the marker literally rather than lose the width.
+  return { value: marker, width: 2 };
+}
+
+/** The raw-line header reader's pattern. The `d` flag carries the group's indices. */
+const NETWORK_HEADERS_FIELD_PATTERN = /\bheaders?["'=: ]+(\{.*\})/di;
 
 /** The group's span in the line, as the readers would trim it; undefined when it holds no text. */
 export function groupSpan(
