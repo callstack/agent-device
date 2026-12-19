@@ -24,7 +24,10 @@ import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { mkdtempForTest } from './test-utils/tmp-dir.ts';
 import { currentInstallCheck } from './test-utils/android-snapshot-helper.ts';
-import { withDiagnosticsScope } from '@agent-device/host-kit/diagnostics';
+import {
+  countDiagnosticEventsByPhase,
+  withDiagnosticsScope,
+} from '@agent-device/host-kit/diagnostics';
 
 beforeEach(async () => {
   delete process.env.AGENT_DEVICE_ANDROID_SNAPSHOT_HELPER_SESSION;
@@ -770,7 +773,11 @@ test('whole-module reset clears a release the last teardown left pending', async
     },
     currentInstallCheck(),
   );
-  await resetAndroidSnapshotHelperSessions();
+  await withDiagnosticsScope({}, async () => {
+    await resetAndroidSnapshotHelperSessions();
+    assert.equal(countDiagnosticEventsByPhase(['android_snapshot_helper_release_uncertain']), 1);
+    assert.equal(countDiagnosticEventsByPhase(['android_snapshot_helper_retirement_pending']), 0);
+  });
   const forceStopsAfterReset = countForceStops(options);
   assert.equal(await getLiveAndroidSnapshotHelperSession(deviceKey), undefined);
 

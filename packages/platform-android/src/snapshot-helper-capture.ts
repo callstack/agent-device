@@ -38,7 +38,10 @@ import type {
 } from './snapshot-helper-types.ts';
 import { admittedAdbCommand, type AndroidAdbProvider } from './adb-executor.ts';
 import type { AndroidSnapshotHelperInstallCheck } from './snapshot-helper-install.ts';
-import { retireCanceledAndroidSnapshotHelperCommand } from './snapshot-helper-retirement.ts';
+import {
+  androidHelperEpoch,
+  retireCanceledAndroidSnapshotHelperCommand,
+} from './snapshot-helper-retirement.ts';
 import type { AndroidSnapshotHelperSessionHelperIdentity } from './snapshot-helper-session-lifecycle.ts';
 
 type AndroidSnapshotHelperChunk = {
@@ -85,10 +88,18 @@ export async function captureAndroidSnapshotWithHelper(
   installCheck: AndroidSnapshotHelperInstallCheck,
   checkAdmission?: () => void,
 ): Promise<AndroidSnapshotHelperOutput> {
+  const epoch = androidHelperEpoch();
   await installCheck.ensure();
   const adb = admittedAdbCommand(checkAdmission, options.adb);
   const resolved = resolveAndroidSnapshotHelperCaptureOptions(options);
-  const { deviceKey } = options;
+  const retireCanceled = (cause: unknown) =>
+    retireCanceledAndroidSnapshotHelperCommand({
+      deviceKey: options.deviceKey,
+      packageName: resolved.packageName,
+      adb: options.adb,
+      epoch,
+      cause,
+    });
   let result: Awaited<ReturnType<AndroidSnapshotHelperCaptureOptions['adb']>>;
   try {
     result = await adb(
@@ -113,22 +124,12 @@ export async function captureAndroidSnapshotWithHelper(
     );
   } catch (error) {
     if (!options.signal?.aborted) throw withoutRawStreams(error);
-    await retireCanceledAndroidSnapshotHelperCommand({
-      deviceKey,
-      packageName: resolved.packageName,
-      adb: options.adb,
-      cause: error,
-    });
+    await retireCanceled(error);
     options.signal.throwIfAborted();
     throw withoutRawStreams(error);
   }
   if (options.signal?.aborted) {
-    await retireCanceledAndroidSnapshotHelperCommand({
-      deviceKey,
-      packageName: resolved.packageName,
-      adb: options.adb,
-      cause: options.signal.reason,
-    });
+    await retireCanceled(options.signal.reason);
     options.signal.throwIfAborted();
   }
   const output = readAndroidSnapshotHelperOutput(result);

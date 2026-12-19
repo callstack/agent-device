@@ -780,10 +780,9 @@ export async function stopAndroidSnapshotHelperSession(
   generation: AndroidSnapshotHelperSession,
   options: AndroidSnapshotHelperSessionStopOptions = {},
 ): Promise<boolean> {
-  return await inGenerationTurn(
-    generation,
-    async () => await stopRegisteredSession(generation.deviceKey, generation, options),
-  );
+  return await inGenerationTurn(generation, async () => {
+    await stopRegisteredSession(generation.deviceKey, generation, options);
+  });
 }
 
 /** Initial preparation takes a turn. Launches already in a turn call the same check directly. */
@@ -811,12 +810,12 @@ async function stopRegisteredSession(
   deviceKey: string,
   session: AndroidSnapshotHelperSession,
   options: AndroidSnapshotHelperSessionStopOptions,
-): Promise<void> {
+): Promise<boolean> {
   sessions().delete(deviceKey);
   const exitedOnItsOwn = session.state.kind === 'dead';
   session.state = { kind: 'stopping' };
   if (exitedOnItsOwn) await reportSessionExitedOnItsOwn(deviceKey, session);
-  await retireStoppingSession(deviceKey, session, options);
+  return await retireStoppingSession(deviceKey, session, options);
 }
 
 /**
@@ -953,16 +952,15 @@ async function closeAndroidHelperRouteKey(
     });
   }
   // Recovery can enter the queue during the drain, even if it already removed the generation.
-  await inSessionTransition(
+  const released = await inSessionTransition(
     deviceKey,
     async () => {
-      if (session && sessions().get(deviceKey) === session) {
-        await stopRegisteredSession(deviceKey, session, options);
-      }
+      if (!session || sessions().get(deviceKey) !== session) return true;
+      return await stopRegisteredSession(deviceKey, session, options);
     },
     options.deadline,
   );
-  return ready;
+  return ready && released;
 }
 
 export async function resetAndroidSnapshotHelperSessions(): Promise<void> {

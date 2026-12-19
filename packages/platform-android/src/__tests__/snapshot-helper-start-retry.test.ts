@@ -364,6 +364,56 @@ for (const action of ['snapshot', 'touch', 'install', 'uninstall', 'allowed'] as
   });
 }
 
+for (const action of ['snapshot', 'gesture'] as const) {
+  test.each(['launch', 'force-stop'])(
+    `reset during canceled one-shot ${action} %s leaves the successor eligible`,
+    async (phase) => {
+      bindAndroidAdbTestHost();
+      const controller = new AbortController();
+      const canceled = new Error('canceled');
+      let reset: Promise<void> | undefined;
+      let stops = 0;
+      let launches = 0;
+      const provider: AndroidAdbProvider = {
+        route: createAndroidAdbRoute(),
+        snapshotHelperArtifact: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
+        exec: async (args) => {
+          if (isOneShotRun(args)) {
+            if (++launches === 1) {
+              controller.abort(canceled);
+              if (phase === 'launch') {
+                reset = resetAndroidSnapshotHelperSessions();
+                throw canceled;
+              }
+            }
+            return CAPTURED_RUN;
+          }
+          if (isAndroidHelperRuntimeForceStop(args) && ++stops === 1) {
+            reset ??= resetAndroidSnapshotHelperSessions();
+            await new Promise<void>((resolve) => setImmediate(resolve));
+          }
+          if (isAndroidHelperRuntimeProbe(args)) return androidHelperRuntimeProbeResult('occupied');
+          return (
+            trustedInstalledSnapshotHelperResult(args) ?? { exitCode: 0, stdout: '', stderr: '' }
+          );
+        },
+      };
+      const run =
+        action === 'snapshot'
+          ? snapshotAndroid(device, { helperAdb: provider, signal: controller.signal })
+          : withAndroidAdbProvider(provider, { serial: device.id }, () =>
+              executeAndroidTouchHelperDoubleTap(device, 1, 2, controller.signal),
+            );
+      await assert.rejects(run, canceled);
+      assert.ok(reset);
+      await reset;
+      await snapshotAndroid(device, { helperAdb: provider });
+      assert.equal(stops, 1);
+      assert.equal(launches, 2);
+    },
+  );
+}
+
 // The reset before the second start is a force-stop and then a settle delay; a cancellation in either
 // ends the capture there.
 for (const cancelPoint of ['force-stop', 'settle delay'] as const) {

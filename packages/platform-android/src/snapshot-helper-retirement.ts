@@ -222,14 +222,11 @@ export async function retireCanceledAndroidSnapshotHelperCommand(params: {
   packageName: string;
   adb: AndroidAdbExecutor;
   cause: unknown;
+  epoch?: number;
 }): Promise<void> {
+  const epoch = params.epoch ?? androidHelperEpoch();
   await stopAndroidSnapshotHelperRuntime({ adb: params.adb, packageName: params.packageName });
-  await recordAndroidSnapshotHelperRelease({
-    deviceKey: params.deviceKey,
-    packageName: params.packageName,
-    adb: params.adb,
-    cause: params.cause,
-  });
+  await recordAndroidSnapshotHelperRelease({ ...params, epoch });
 }
 
 /**
@@ -310,6 +307,8 @@ export async function recordAndroidSnapshotHelperRelease(params: {
   // Operation-local state is never published: no later command could recover the release, so the
   // uncertainty is reported and dropped with the operation.
   const shared = isAndroidHelperStateShared(params.deviceKey);
+  // A bounded close reports uncertainty once for the key, including a missed deadline.
+  if (!shared && params.deadline) return release;
   const causeMessage = params.cause instanceof Error ? params.cause.message : String(params.cause);
   if (shared) {
     pendingRetirements().set(params.deviceKey, {
@@ -632,7 +631,7 @@ export async function retireStoppingSession(
   deviceKey: string,
   session: AndroidSnapshotHelperSession,
   options: AndroidSnapshotHelperSessionStopOptions,
-): Promise<void> {
+): Promise<boolean> {
   const adb = options.adb ?? session.adb;
   const processExit = observeAndroidSnapshotHelperProcessExit(session.process);
   const force = options.force === true || options.signal?.aborted === true;
@@ -703,6 +702,7 @@ export async function retireStoppingSession(
       externalCleanupTimedOut: cleanup.timedOut,
     },
   });
+  return release === 'released';
 }
 
 /** A graceful stop waits for the helper; a forced one waits only the grace, less when cancelled. */

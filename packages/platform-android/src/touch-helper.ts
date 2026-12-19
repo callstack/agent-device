@@ -22,6 +22,7 @@ import {
 } from './gesture-viewport.ts';
 import type { AndroidLoweredTouchPlan } from './touch-plan-lowering.ts';
 import {
+  androidHelperEpoch,
   bindAndroidHelperRoute,
   retireCanceledAndroidSnapshotHelperCommand,
 } from './snapshot-helper-retirement.ts';
@@ -140,6 +141,7 @@ async function sendTouchRequest(
   request: AndroidTouchHelperGestureRequest | AndroidTouchHelperDoubleTapRequest,
   signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
+  const epoch = androidHelperEpoch();
   const prepared = await prepareTouchHelper(device, signal);
   if (request.kind === 'doubleTap' && !androidHelperPlansDoubleTap(prepared.artifact.manifest)) {
     throw androidDoubleTapUnsupported(device, prepared.artifact.manifest);
@@ -188,6 +190,7 @@ async function sendTouchRequest(
               deviceKey: prepared.deviceKey,
               packageName: prepared.artifact.manifest.packageName,
               adb: prepared.adb,
+              epoch,
               cause,
             }),
           readResult: readGestureResult,
