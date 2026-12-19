@@ -187,13 +187,9 @@ export function readRecentNetworkTrafficFromText(
 
 /**
  * The one app-log scan entry every dump producer calls. The window takes the writer's own
- * redaction first; the scan then reads the redacted records and meets the same rules, through
- * the bounded worker, on every value the projection shows — the identity fields, headers,
- * bodies and their decoded string leaves, enrichment, the raw view, and each CFNetwork opening
- * URL — before truncation. A matched value shows masked or, a number, is withheld; a matched
- * value masks the record's raw whole; a matched opening URL suppresses the origins its tasks
- * borrow. A batch the rules cannot finish refuses the window rather than showing text they did
- * not protect.
+ * redaction first; the scan then meets the same rules, through the bounded worker, on every
+ * value the projection shows before truncation. A batch the rules cannot finish refuses the
+ * window rather than showing text they did not protect.
  */
 export async function readNetworkScan(
   content: string,
@@ -290,8 +286,7 @@ function scanNetworkWindow(
   const entries: NetworkEntry[] = [];
   const paired = new Map<number, NetworkEntry>();
   for (let i = lines.length - 1; i >= 0; i -= 1) {
-    // The unredacted scan stops at the entry limit; the boundary scan collects the whole
-    // window, because suppression drops borrowed-origin entries only after the rules answer.
+    // The unredacted scan stops at the limit; the boundary scan collects the whole window.
     if (!shown && entries.length >= limits.maxEntries) break;
     const parsed = addWindowEntry(
       lines,
@@ -308,7 +303,6 @@ function scanNetworkWindow(
     entries.push(parsed);
     paired.set(i, parsed);
     identities.set(parsed, windowRecordIdentity(lines[i] ?? '', parsed));
-    // The original task ID, held before any display masking reaches the entry's packetId.
     if (parsed.packetId !== undefined) taskIds.set(parsed, parsed.packetId);
   }
   if (shown) pushOpeningShownValues(lines, paired, shown);
@@ -495,7 +489,6 @@ function applyNetworkProjection(
   }
   if (includesBody(include)) {
     const requestBody = readNetworkBody(line, maybeJson, REQUEST_BODY_JSON_KEYS);
-    // An empty shown body is no body: the field stays absent, as it is for no selection.
     if (requestBody?.text) {
       result.requestBody = requestBody.text;
       if (shown) {
@@ -531,12 +524,10 @@ function collectStructuredValueLeaves(
 function truncateNetworkEntry(entry: NetworkEntry, maxPayloadChars: number): void {
   entry.raw = truncate(entry.raw, maxPayloadChars);
   if (entry.headers !== undefined) entry.headers = truncate(entry.headers, maxPayloadChars);
-  if (entry.requestBody !== undefined) {
+  if (entry.requestBody !== undefined)
     entry.requestBody = truncate(entry.requestBody, maxPayloadChars);
-  }
-  if (entry.responseBody !== undefined) {
+  if (entry.responseBody !== undefined)
     entry.responseBody = truncate(entry.responseBody, maxPayloadChars);
-  }
 }
 
 /** The entry fields a rule can meet as shown text; numbers are met as their decimal spelling. */
@@ -558,12 +549,11 @@ type ShownField = ShownStringField | (typeof SHOWN_NUMBER_FIELDS)[number];
  * One value the projection shows, meeting the rules before truncation:
  * - `field` — an entry field's shown text; a match replaces it, or withholds a number.
  * - `leaf` — a decoded string inside shown structured headers or bodies; a match masks the
- *   containing field whole, since the serialization shows the leaf only inside it.
- * - `opaque` — a leaf past the depth the serialization still shows; the check cannot reach it,
- *   so the field fails closed.
+ *   containing field whole.
+ * - `opaque` — a leaf past the depth the serialization still shows; the field fails closed.
  * - `raw` — the record's own trimmed view; a match masks the raw whole.
- * - `opening` — the URL a CFNetwork connection opening names; a match masks the opening's raw
- *   and suppresses the origins its tasks borrow.
+ * - `opening` — a CFNetwork opening URL; a match masks the opening's raw and suppresses the
+ *   origins its tasks borrow.
  */
 type ShownValue =
   | Readonly<{ kind: 'field'; entry: NetworkEntry; field: ShownField; text: string }>
@@ -576,10 +566,7 @@ type ShownValue =
 const HEADER_JSON_KEYS = ['headers', 'requestHeaders', 'responseHeaders'] as const;
 const REQUEST_BODY_JSON_KEYS = ['requestBody', 'body', 'payload', 'request'] as const;
 const RESPONSE_BODY_JSON_KEYS = ['responseBody', 'response'] as const;
-/**
- * How deep a structured value's string leaves are collected. The serialization shows a value at
- * any depth, so a leaf past this bound is not skipped: the containing field fails closed.
- */
+/** How deep leaves are collected; a leaf past the bound fails its field closed. */
 const SHOWN_LEAF_DEPTH = 8;
 
 function collectShownValues(
@@ -600,9 +587,8 @@ function collectShownValues(
     if (typeof value === 'number') shown.push({ kind: 'field', entry, field, text: String(value) });
   }
   if (maybeJson === null) return;
-  // The whole-field check cannot meet a rule anchored to one decoded string inside the
-  // serialization, so the selected header value's leaves meet it in their own right. The body
-  // leaves travel with the reader's own selection, collected where the projection reads them.
+  // The whole-field check cannot meet a rule anchored inside the serialization; the body leaves
+  // travel with the reader's own selection, collected where the projection reads them.
   if (typeof entry.headers === 'string') {
     collectSelectedLeaves(
       maybeJson,
@@ -615,10 +601,7 @@ function collectShownValues(
   }
 }
 
-/**
- * The leaves of the one header value the reader selects — the first non-nullish key, on the
- * reader's own precedence — so a leaf match belongs to the shown field and no other.
- */
+/** The leaves of the one header value the reader selects, so a match belongs to the shown field. */
 function collectSelectedLeaves(
   json: Record<string, unknown>,
   keys: readonly string[],
@@ -644,9 +627,8 @@ function collectObjectLeaves(
   shown: ShownValue[],
   depth: number,
 ): void {
-  // The serialization shows the whole value at any depth, so a leaf past the walk's bound is
-  // not skipped: the containing field fails closed. Every leaf the walk reaches — the empty
-  // spelling included — meets the rules like any other shown string.
+  // The serialization shows the whole value at any depth: a leaf past the walk's bound fails
+  // its field closed; every leaf the walk reaches — the empty spelling included — meets the rules.
   if (depth >= SHOWN_LEAF_DEPTH) {
     shown.push({ kind: 'opaque', entry, field });
     return;
@@ -676,14 +658,7 @@ function indexOpeningUrls(lines: readonly string[]): Map<number, string> {
   return urls;
 }
 
-/**
- * The rules' results over the shown values: a matched field takes the redacted text or, a
- * number, is withheld; a matched leaf masks its containing field whole; a value the walk cannot
- * check — an opaque leaf — fails its field closed without a check to run; any matched value
- * masks the record's raw whole — including a match whose replacement equals the text it covers.
- * A matched opening URL suppresses the origins its tasks borrow; a suppressed task counts as
- * unnamed under its original ID, as one that resolved no origin does.
- */
+/** The matches the rules left on the shown values, before anything is applied. */
 type ShownMatches = {
   matchedOpenings: Set<number>;
   maskRaw: Set<NetworkEntry>;
@@ -745,11 +720,7 @@ function collectShownValueMatches(
   }
 }
 
-/**
- * The whole-field masks apply after the field results, whatever the collection order was: a
- * matched leaf, or a leaf the walk cannot reach, fails the field closed, and the field's own
- * serialization — even partly redacted — must not overwrite that mask and re-expose the leaf.
- */
+/** The whole-field masks apply after the field results, whatever the collection order was. */
 function applyMatchedShownValues(scanned: ScannedNetworkWindow, matches: ShownMatches): void {
   for (const { entry, field, text } of matches.fieldResults) {
     if (matches.maskedFields.get(entry)?.has(field)) continue;
