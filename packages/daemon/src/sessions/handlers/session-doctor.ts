@@ -43,6 +43,9 @@ import type {
   HostDiagnosticsContext,
 } from '@agent-device/contracts/host-diagnostics';
 import { resolveDeviceReadinessInput } from '../../core/device-readiness-input.ts';
+import { composeAndroidEmulatorLaunchStop } from '../android-emulator-launch-stop.ts';
+import { requestCwd } from '../../core/context.ts';
+import type { DaemonPlatformServices } from '../../core/platform-services.ts';
 import type { InstalledAppInfo } from '@agent-device/contracts/app-inventory-runtime';
 import type { BoundDeviceRuntime } from '@agent-device/contracts/platform-runtime';
 import { appsRuntimeUse } from '@agent-device/contracts/platform-runtime-operations';
@@ -63,6 +66,9 @@ type DoctorParams = {
   doctorSession?: AuthorizedSession;
   inspectFacts?: InspectDeviceRuntimeFacts;
   bindDevice?: BindDeviceRuntime;
+  platformServices: DaemonPlatformServices;
+  /** This daemon's policy denies `device-shutdown`, so a failed boot's launch stop may not signal. */
+  deviceShutdownDenied?: boolean;
 };
 
 export async function handleDoctorCommand(params: DoctorParams): Promise<DaemonResponse | null> {
@@ -155,8 +161,12 @@ async function runDoctor(params: DoctorParams, deadline: DoctorDeadline): Promis
     device: appCheckDevice,
     options,
     session,
+    sessionName,
+    sessionStore,
     inspectFacts,
     bindDevice,
+    platformServices: params.platformServices,
+    deviceShutdownDenied: params.deviceShutdownDenied === true,
     req,
     env: params.host.env,
   });
@@ -236,8 +246,12 @@ async function appendLocalDoctorChecks(params: {
   device: DeviceInfo | undefined;
   options: DoctorOptions;
   session: SessionState | undefined;
+  sessionName: string;
+  sessionStore: SessionStore;
   inspectFacts?: InspectDeviceRuntimeFacts;
   bindDevice?: BindDeviceRuntime;
+  platformServices: DaemonPlatformServices;
+  deviceShutdownDenied: boolean;
   req: DaemonRequest;
   env: HostEnvironment['env'];
 }): Promise<void> {
@@ -249,8 +263,12 @@ async function appendLocalDoctorChecks(params: {
     device,
     options,
     session,
+    sessionName,
+    sessionStore,
     inspectFacts,
     bindDevice,
+    platformServices,
+    deviceShutdownDenied,
     req,
     env,
   } = params;
@@ -266,7 +284,18 @@ async function appendLocalDoctorChecks(params: {
         session,
         targetApp,
         listInstalledApps: () =>
-          readDoctorApps({ signal, device, req, inspectFacts, bindDevice, env }),
+          readDoctorApps({
+            signal,
+            device,
+            req,
+            sessionName,
+            sessionStore,
+            inspectFacts,
+            bindDevice,
+            platformServices,
+            deviceShutdownDenied,
+            env,
+          }),
       }),
     ]);
   }
@@ -285,8 +314,12 @@ async function readDoctorApps(params: {
   signal: AbortSignal;
   device: DeviceInfo;
   req: DaemonRequest;
+  sessionName: string;
+  sessionStore: SessionStore;
   inspectFacts?: InspectDeviceRuntimeFacts;
   bindDevice?: BindDeviceRuntime;
+  platformServices: DaemonPlatformServices;
+  deviceShutdownDenied: boolean;
   env: HostEnvironment['env'];
 }): Promise<readonly InstalledAppInfo[] | undefined> {
   const { signal, device, req, inspectFacts, bindDevice, env } = params;
@@ -306,7 +339,18 @@ async function readDoctorApps(params: {
   signal.throwIfAborted();
   const readyDevice = await ensureAppsRuntimeReady(
     runtime,
-    resolveDeviceReadinessInput({ flags: req.flags ?? {}, env }),
+    resolveDeviceReadinessInput({
+      flags: req.flags ?? {},
+      env,
+      stopUnownedAndroidEmulatorLaunch: composeAndroidEmulatorLaunchStop({
+        sessionStore: params.sessionStore,
+        sessionName: params.sessionName,
+        workspace: requestCwd(req, params.sessionStore.host),
+        command: req.command,
+        callerCwd: req.meta?.cwd,
+        deviceShutdownDenied: params.deviceShutdownDenied,
+      }),
+    }),
   );
   signal.throwIfAborted();
   return listAppsFromRuntime(runtime, readyDevice, 'all');

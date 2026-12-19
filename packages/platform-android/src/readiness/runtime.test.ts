@@ -17,21 +17,21 @@ vi.mock('@agent-device/host-kit/diagnostics', async (importOriginal) => {
   return { ...actual, emitDiagnostic: vi.fn(actual.emitDiagnostic) };
 });
 
-function ownershipUnansweredPayload(): Record<string, unknown> {
-  const events = vi
+function launchStopFailedPayloads(): Array<Record<string, unknown>> {
+  return vi
     .mocked(emitDiagnostic)
     .mock.calls.map(([diagnostic]) => diagnostic)
     .filter(
       (diagnostic) =>
-        (diagnostic as { phase?: string }).phase === 'android_emulator_launch_ownership_unanswered',
-    );
-  expect(events).toHaveLength(1);
-  return (events[0] as { data: Record<string, unknown> }).data;
+        (diagnostic as { phase?: string }).phase === 'android_emulator_launch_stop_failed',
+    )
+    .map((diagnostic) => (diagnostic as { data: Record<string, unknown> }).data);
 }
 
-test('cancellation interrupts Android boot polling and terminates the emulator launched by the request', async () => {
+test('cancellation interrupts Android boot polling and hands the launched emulator to the composed stop', async () => {
   const controller = new AbortController();
   const terminate = vi.fn(async () => {});
+  const stopUnownedAndroidEmulatorLaunch = vi.fn(async () => ({ outcome: 'stopped' }) as const);
   let rejectBootProbe: ((error: unknown) => void) | undefined;
   let discoveries = 0;
   const host = {
@@ -65,18 +65,35 @@ test('cancellation interrupts Android boot polling and terminates the emulator l
     },
   } as unknown as PlatformRuntimeHost;
 
-  const pending = ensureAndroidReady(host, stoppedAvd(), { headless: true }, controller.signal);
+  const pending = ensureAndroidReady(
+    host,
+    stoppedAvd(),
+    { headless: true, stopUnownedAndroidEmulatorLaunch },
+    controller.signal,
+  );
   await vi.waitFor(() => expect(rejectBootProbe).toBeTypeOf('function'));
   const reason = new Error('cancel boot');
   controller.abort(reason);
 
   await expect(pending).rejects.toBe(reason);
-  expect(terminate).toHaveBeenCalledWith(4242);
+  // The boot resolved the serial, so the cancelled launch is the composed stop's to settle, and
+  // only after it has proved no other session or claim owns the emulator (#4993).
+  expect(stopUnownedAndroidEmulatorLaunch).toHaveBeenCalledWith(
+    expect.objectContaining({
+      pid: 4242,
+      device: expect.objectContaining({ id: 'emulator-5554' }),
+    }),
+  );
+  expect(terminate).not.toHaveBeenCalled();
 });
 
 function timedHost(overrides: { bootCompleted: string; discover: () => DeviceInfo[] }) {
   let now = 1_000;
-  const run = vi.fn(async () => ({ stdout: overrides.bootCompleted, stderr: '', exitCode: 0 }));
+  const run = vi.fn(async (_request?: { executable?: string; args?: readonly string[] }) => ({
+    stdout: overrides.bootCompleted,
+    stderr: '',
+    exitCode: 0,
+  }));
   const terminate = vi.fn(async () => {});
   const launch = vi.fn(async () => 4242);
   const host = {
@@ -248,7 +265,7 @@ test('only a launch this host made reports, including one it could not name', as
   expect(observer).toHaveBeenCalledExactlyOnceWith(undefined);
 });
 
-test('abort during binding suppresses the observation and terminates the launched emulator', async () => {
+test('abort during binding suppresses the observation and hands the launch to the composed stop', async () => {
   let discoveries = 0;
   const { host, terminate } = timedHost({
     bootCompleted: '1',
@@ -263,6 +280,7 @@ test('abort during binding suppresses the observation and terminates the launche
     },
   });
   const observer = vi.fn();
+  const stopUnownedAndroidEmulatorLaunch = vi.fn(async () => ({ outcome: 'stopped' }) as const);
   await expect(
     ensureAndroidReady(
       host,
@@ -270,12 +288,19 @@ test('abort during binding suppresses the observation and terminates the launche
       {
         headless: true,
         onAndroidEmulatorLaunch: observer,
+        stopUnownedAndroidEmulatorLaunch,
       },
       controller.signal,
     ),
   ).rejects.toBe(reason);
   expect(observer).not.toHaveBeenCalled();
-  expect(terminate).toHaveBeenCalledWith(4242);
+  // The composed stop is asked for the launch, carrying the host's own bound stop.
+  expect(stopUnownedAndroidEmulatorLaunch).toHaveBeenCalledExactlyOnceWith({
+    pid: 4242,
+    device: expect.objectContaining({ id: 'emulator-5554' }),
+    stop: expect.any(Function),
+  });
+  expect(terminate).not.toHaveBeenCalled();
 });
 
 test('without a deadline the default 120s boot wait applies', async () => {
@@ -580,9 +605,10 @@ test('a thrown offline wording without typed details does not retry, proving tex
 });
 
 // Each case below decides what happens to an emulator this request launched (pid 4242) when its
-// boot fails: a failure with the startup budget still unspent stops it, a spent budget does not,
-// and an emulator that was already running is never this request's to stop.
-test('a launch the host could not record stops the emulator and keeps the recording failure', async () => {
+// boot fails: a failure with the startup budget still unspent settles the launch through the
+// composed stop, a spent budget leaves it booting, and an emulator that was already running is
+// never this request's to stop.
+test('a launch whose recording failed still reaches the composed stop', async () => {
   let discoveries = 0;
   const { host, terminate } = timedHost({
     bootCompleted: '1',
@@ -594,37 +620,57 @@ test('a launch the host could not record stops the emulator and keeps the record
       throw bindFailure;
     },
   });
+  const stopUnownedAndroidEmulatorLaunch = vi.fn(async () => ({ outcome: 'stopped' }) as const);
 
   await expect(
     ensureAndroidReady(
       host,
       stoppedAvd(),
-      { headless: true, deadlineAtMs: 30_000, onAndroidEmulatorLaunch: vi.fn() },
+      {
+        headless: true,
+        deadlineAtMs: 30_000,
+        onAndroidEmulatorLaunch: vi.fn(),
+        stopUnownedAndroidEmulatorLaunch,
+      },
       new AbortController().signal,
     ),
   ).rejects.toBe(bindFailure);
-  expect(terminate).toHaveBeenCalledWith(4242);
+  // The recording failure stays the reported failure, and the composed stop is still the one that
+  // decides for the launch; what the host recorded about it is the host's own to answer inside
+  // its bound stop.
+  expect(stopUnownedAndroidEmulatorLaunch).toHaveBeenCalledWith(
+    expect.objectContaining({ pid: 4242, stop: expect.any(Function) }),
+  );
+  expect(terminate).not.toHaveBeenCalled();
 });
 
-test('a boot probe that fails inside the budget stops the launched emulator', async () => {
+test('a boot probe that fails inside the budget hands the launched emulator to the composed stop', async () => {
   const { host, terminate, run } = probeHost(
     [{ stdout: '', stderr: 'error: closed', exitCode: 1 }],
     { launched: true },
   );
+  const stopUnownedAndroidEmulatorLaunch = vi.fn(async () => ({ outcome: 'stopped' }) as const);
 
   await expect(
     ensureAndroidReady(
       host,
       stoppedAvd(),
-      { headless: true, deadlineAtMs: 30_000 },
+      { headless: true, deadlineAtMs: 30_000, stopUnownedAndroidEmulatorLaunch },
       new AbortController().signal,
     ),
   ).rejects.toMatchObject({ details: { reason: 'BOOT_COMMAND_FAILED' } });
   expect(run).toHaveBeenCalledTimes(1);
-  expect(terminate).toHaveBeenCalledWith(4242);
+  // The boot resolved the serial, so the settled launch is the composed stop's (#4993).
+  expect(stopUnownedAndroidEmulatorLaunch).toHaveBeenCalledWith(
+    expect.objectContaining({
+      pid: 4242,
+      device: expect.objectContaining({ id: 'emulator-5554' }),
+    }),
+  );
+  expect(terminate).not.toHaveBeenCalled();
 });
 
-test('discovery that goes wrong after the launch stops the launched emulator', async () => {
+test('discovery that goes wrong after the launch hands the emulator to the composed stop', async () => {
   let discoveries = 0;
   const discoveryFailure = new AppError('COMMAND_FAILED', 'adb devices failed');
   const { host, terminate } = timedHost({
@@ -636,16 +682,20 @@ test('discovery that goes wrong after the launch stops the launched emulator', a
       throw discoveryFailure;
     },
   });
+  const stopUnownedAndroidEmulatorLaunch = vi.fn(async () => ({ outcome: 'stopped' }) as const);
 
   await expect(
     ensureAndroidReady(
       host,
       stoppedAvd(),
-      { headless: true, deadlineAtMs: 30_000 },
+      { headless: true, deadlineAtMs: 30_000, stopUnownedAndroidEmulatorLaunch },
       new AbortController().signal,
     ),
   ).rejects.toBe(discoveryFailure);
-  expect(terminate).toHaveBeenCalledWith(4242);
+  expect(stopUnownedAndroidEmulatorLaunch).toHaveBeenCalledWith(
+    expect.objectContaining({ pid: 4242 }),
+  );
+  expect(terminate).not.toHaveBeenCalled();
 });
 
 test('a boot probe that spends the startup budget leaves the launched emulator booting', async () => {
@@ -716,47 +766,113 @@ test('an emulator that was already running is not stopped when its boot probe fa
   expect(terminate).not.toHaveBeenCalled();
 });
 
-// #4867: a second `open` can bind to the emulator this one is still booting. Whoever owns it then,
-// that open's failed boot must not stop it.
-test('a boot that fails while another owner holds the launched emulator stops nothing', async () => {
-  const { host, terminate } = probeHost([{ stdout: '', stderr: 'error: closed', exitCode: 1 }], {
-    launched: true,
+// #5745: a route that resolved a running-but-booting emulator at its own serial — the close path's
+// `ensureReady` is one — must keep readiness on that serial. If the emulator leaves inventory
+// between reads, inventory can now list the same AVD stopped, and discovering by name would cold
+// launch a replacement for it. Readiness waits on the serial instead, and a replacement is never
+// launched for a device the request named by serial.
+test('a running emulator that leaves inventory between reads is waited on by its serial, never replaced', async () => {
+  const { host, run, launch } = timedHost({
+    bootCompleted: '0',
+    discover: () => [stoppedAvd()],
   });
-  const heldByOther = vi.fn(async () => true);
 
   await expect(
     ensureAndroidReady(
       host,
-      stoppedAvd(),
-      { headless: true, deadlineAtMs: 30_000, isAndroidEmulatorHeldByOther: heldByOther },
+      runningEmulator(),
+      { headless: false, deadlineAtMs: 5_000 },
       new AbortController().signal,
     ),
-  ).rejects.toMatchObject({ details: { reason: 'BOOT_COMMAND_FAILED' } });
-  // The ownership question is asked for the emulator this boot discovered, not the AVD it started from.
-  expect(heldByOther).toHaveBeenCalledWith(expect.objectContaining({ id: 'emulator-5554' }));
-  expect(terminate).not.toHaveBeenCalled();
+  ).rejects.toMatchObject({ details: { reason: 'boot_timeout' } });
+
+  // The wait ran on the serial the request named, and nothing was launched for the stopped AVD
+  // that inventory now lists instead.
+  expect(launch).not.toHaveBeenCalled();
+  expect(run.mock.calls[0]?.[0]?.args).toContain('emulator-5554');
 });
 
-test('a boot that fails while no owner holds the launched emulator still stops it', async () => {
-  const { host, terminate } = probeHost([{ stdout: '', stderr: 'error: closed', exitCode: 1 }], {
-    launched: true,
+test('a running emulator that finishes booting is reported booted on its own serial', async () => {
+  const { host, run, launch } = timedHost({
+    bootCompleted: '1',
+    discover: () => [stoppedAvd()],
   });
-  const heldByOther = vi.fn(async () => false);
 
   await expect(
     ensureAndroidReady(
       host,
-      stoppedAvd(),
-      { headless: true, deadlineAtMs: 30_000, isAndroidEmulatorHeldByOther: heldByOther },
+      runningEmulator(),
+      { headless: false, deadlineAtMs: 30_000 },
       new AbortController().signal,
     ),
-  ).rejects.toMatchObject({ details: { reason: 'BOOT_COMMAND_FAILED' } });
-  expect(terminate).toHaveBeenCalledWith(4242);
+  ).resolves.toMatchObject({ id: 'emulator-5554', booted: true });
+
+  // The boot completed on the serial the request named; no replacement was launched for it.
+  expect(launch).not.toHaveBeenCalled();
+  expect(run.mock.calls[0]?.[0]?.args).toContain('emulator-5554');
+});
+
+// #4993: a second client can bind to the emulator this one is still booting. Whoever owns it then,
+// this boot's failed launch is settled only by the composed stop, which proves no other session or
+// claim owns the emulator before it signals. Readiness delegates; the daemon lane owns the proof.
+test('a failed boot with no composed stop keeps its launch and records why', async () => {
+  await withDiagnosticsScope({ command: 'boot' }, async () => {
+    const { host, terminate } = probeHost([{ stdout: '', stderr: 'error: closed', exitCode: 1 }], {
+      launched: true,
+    });
+
+    await expect(
+      ensureAndroidReady(
+        host,
+        stoppedAvd(),
+        { headless: true, deadlineAtMs: 30_000 },
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({ details: { reason: 'BOOT_COMMAND_FAILED' } });
+    // Stopping requires the composed stop's proof of no other owner; without one the launch is
+    // kept rather than risked on a device another client may have taken.
+    expect(terminate).not.toHaveBeenCalled();
+    expect(countDiagnosticEventsByPhase(['android_emulator_launch_stop_uncomposed'])).toBe(1);
+  });
+});
+
+test('a composed stop that cannot answer keeps the launch and the boot failure', async () => {
+  await withDiagnosticsScope({ command: 'boot' }, async () => {
+    const { host, terminate } = probeHost([{ stdout: '', stderr: 'error: closed', exitCode: 1 }], {
+      launched: true,
+    });
+    const stopUnownedAndroidEmulatorLaunch = vi.fn(async (): Promise<never> => {
+      throw new Error('claim state unreadable');
+    });
+
+    await expect(
+      ensureAndroidReady(
+        host,
+        stoppedAvd(),
+        { headless: true, deadlineAtMs: 30_000, stopUnownedAndroidEmulatorLaunch },
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({ details: { reason: 'BOOT_COMMAND_FAILED' } });
+    // A stop that throws instead of answering keeps the launch (#4764 rule) and never replaces
+    // the boot failure the caller is owed.
+    expect(terminate).not.toHaveBeenCalled();
+    expect(countDiagnosticEventsByPhase(['android_emulator_launch_stop_failed'])).toBe(1);
+    // The diagnostic carries both failure texts: the stop's own error and the boot failure it
+    // kept, so neither is lost behind the verdict.
+    expect(launchStopFailedPayloads()).toEqual([
+      expect.objectContaining({
+        pid: 4242,
+        device: 'emulator-5554',
+        error: 'claim state unreadable',
+        bootFailure: 'Android boot probe failed',
+      }),
+    ]);
+  });
 });
 
 // #4867: ownership is recorded under the emulator's serial, so a boot that failed before discovery
 // named one has nothing to ask about. It stops its launch the way base did: no emulator is left
-// running with no session to own it. Issue #4993 tracks giving that window an ownership answer.
+// running with no session to own it. The composed stop is not part of that window.
 test('a failure before a serial is resolved stops the launch without asking', async () => {
   let discoveries = 0;
   const discoveryFailure = new AppError('COMMAND_FAILED', 'adb devices failed');
@@ -768,17 +884,17 @@ test('a failure before a serial is resolved stops the launch without asking', as
       throw discoveryFailure;
     },
   });
-  const heldByOther = vi.fn(async () => true);
+  const stopUnownedAndroidEmulatorLaunch = vi.fn(async () => ({ outcome: 'stopped' }) as const);
 
   await expect(
     ensureAndroidReady(
       host,
       stoppedAvd(),
-      { headless: true, deadlineAtMs: 30_000, isAndroidEmulatorHeldByOther: heldByOther },
+      { headless: true, deadlineAtMs: 30_000, stopUnownedAndroidEmulatorLaunch },
       new AbortController().signal,
     ),
   ).rejects.toBe(discoveryFailure);
-  expect(heldByOther).not.toHaveBeenCalled();
+  expect(stopUnownedAndroidEmulatorLaunch).not.toHaveBeenCalled();
   expect(terminate).toHaveBeenCalledWith(4242);
 });
 
@@ -794,53 +910,32 @@ test('a cancel that arrives before discovery names a serial stops the launch', a
       throw new Error('cancel during discovery');
     },
   });
-  const heldByOther = vi.fn(async () => true);
+  const stopUnownedAndroidEmulatorLaunch = vi.fn(async () => ({ outcome: 'stopped' }) as const);
 
   await expect(
     ensureAndroidReady(
       host,
       stoppedAvd(),
-      { headless: true, deadlineAtMs: 30_000, isAndroidEmulatorHeldByOther: heldByOther },
+      { headless: true, deadlineAtMs: 30_000, stopUnownedAndroidEmulatorLaunch },
       controller.signal,
     ),
   ).rejects.toThrow('cancel during discovery');
-  expect(heldByOther).not.toHaveBeenCalled();
+  expect(stopUnownedAndroidEmulatorLaunch).not.toHaveBeenCalled();
   expect(terminate).toHaveBeenCalledWith(4242);
 });
 
-test('a boot whose owner question cannot be answered keeps the launched emulator running', async () => {
-  await withDiagnosticsScope({ command: 'open' }, async () => {
-    const { host, terminate } = probeHost([{ stdout: '', stderr: 'error: closed', exitCode: 1 }], {
-      launched: true,
-    });
-    const heldByOther = vi.fn(async () => {
-      throw new Error('claim state unreadable');
-    });
-
-    await expect(
-      ensureAndroidReady(
-        host,
-        stoppedAvd(),
-        { headless: true, deadlineAtMs: 30_000, isAndroidEmulatorHeldByOther: heldByOther },
-        new AbortController().signal,
-      ),
-    ).rejects.toMatchObject({ details: { reason: 'BOOT_COMMAND_FAILED' } });
-    // Nobody could say who owns the emulator, so nothing is signaled to it (#4764 rule).
-    expect(terminate).not.toHaveBeenCalled();
-    expect(countDiagnosticEventsByPhase(['android_emulator_launch_ownership_unanswered'])).toBe(1);
-    // `reason` is the code; the caller's own failure text rides beside it, never inside it.
-    expect(ownershipUnansweredPayload()).toEqual({
-      device: 'emulator-5554',
-      reason: 'ownership-query-failed',
-      error: 'claim state unreadable',
-    });
-  });
-});
-
 test('a host that refuses the stop still reports the boot failure and records the refusal', async () => {
-  await withDiagnosticsScope({ command: 'open' }, async () => {
-    const { host, terminate } = probeHost([{ stdout: '', stderr: 'error: closed', exitCode: 1 }], {
-      launched: true,
+  await withDiagnosticsScope({ command: 'boot' }, async () => {
+    // The pre-serial window is the one stop that still rides the host's own terminate.
+    let discoveries = 0;
+    const discoveryFailure = new AppError('COMMAND_FAILED', 'adb devices failed');
+    const { host, terminate } = timedHost({
+      bootCompleted: '1',
+      discover: () => {
+        discoveries += 1;
+        if (discoveries === 1) return [stoppedAvd()];
+        throw discoveryFailure;
+      },
     });
     terminate.mockRejectedValue(new Error('pid 4242 is not this host'));
 
@@ -851,7 +946,8 @@ test('a host that refuses the stop still reports the boot failure and records th
         { headless: true, deadlineAtMs: 30_000 },
         new AbortController().signal,
       ),
-    ).rejects.toMatchObject({ details: { reason: 'BOOT_COMMAND_FAILED' } });
+    ).rejects.toBe(discoveryFailure);
+    expect(terminate).toHaveBeenCalledWith(4242);
     expect(countDiagnosticEventsByPhase(['android_emulator_launch_terminate_failed'])).toBe(1);
   });
 });

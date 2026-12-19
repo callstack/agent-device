@@ -25,6 +25,7 @@ import {
 } from '@agent-device/host-kit/request';
 import type { PlatformRequestScope } from '@agent-device/contracts/platform-runtime-host';
 import { hostDiagnosticsFixture } from '../../../__tests__/support/host-diagnostics-fixture.ts';
+import { daemonPlatformServicesFixture } from '../../../__tests__/support/platform-services-fixture.ts';
 
 vi.mock('../session-doctor-device.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../session-doctor-device.ts')>();
@@ -101,6 +102,7 @@ test('doctor app checks retain runtime admission failures as a failed target-app
   const response = await handleDoctorCommand({
     host: createTestHostEnvironment(),
     hostDiagnostics: hostDiagnosticsFixture(),
+    platformServices: daemonPlatformServicesFixture(),
     req,
     doctorSession: new SessionCoordinator(sessionStore).authorize(req, ref, () => true),
     sessionName,
@@ -176,6 +178,7 @@ test('doctor preserves the legacy unsupported HarmonyOS target-app check', async
   const response = await handleDoctorCommand({
     host: createTestHostEnvironment(),
     hostDiagnostics: hostDiagnosticsFixture(),
+    platformServices: daemonPlatformServicesFixture(),
     req,
     doctorSession: new SessionCoordinator(sessionStore).authorize(req, ref, () => true),
     sessionName,
@@ -270,6 +273,7 @@ test.each(['stalled', 'late'] as const)('doctor drops a %s app check', async (mo
       // No PATH, so the agent-device PATH probe spends none of the budget.
       host: createTestHostEnvironment({ env: {} }),
       hostDiagnostics: hostDiagnosticsFixture(),
+      platformServices: daemonPlatformServicesFixture(),
       req,
       doctorSession: new SessionCoordinator(sessionStore).authorize(req, ref, () => true),
       sessionName,

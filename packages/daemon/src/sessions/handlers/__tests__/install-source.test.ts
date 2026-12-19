@@ -21,6 +21,7 @@ import { keyboardRuntimeOperationFacts } from '@agent-device/contracts/keyboard-
 import { voiceOverRuntimeOperationFacts } from '@agent-device/contracts/voiceover-runtime';
 import { systemButtonRuntimeOperationFacts } from '@agent-device/contracts/system-button-runtime';
 import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
+import type { EnsureReadyInput } from '@agent-device/contracts/device-readiness-runtime';
 import { screenshotRuntimeOperationFacts } from '@agent-device/contracts/screenshot-runtime';
 import { scrollRuntimeOperationFacts } from '@agent-device/contracts/scroll-runtime';
 import { snapshotRuntimeOperationFacts } from '@agent-device/contracts/snapshot-runtime';
@@ -117,9 +118,54 @@ test('install_source materializes and deploys through the admitted ready runtime
   expect(runtime.bindCalls.mock.calls[0]?.[1]).toMatchObject({
     required: ['ensureReady', 'materializeAppSource', 'deployMaterializedApp'],
   });
-  expect(runtime.ensureReady).toHaveBeenCalledOnce();
+  // #4993: the route's exact readiness input — the composed launch stop, and nothing else.
+  expect(runtime.ensureReady).toHaveBeenCalledWith({
+    stopUnownedAndroidEmulatorLaunch: expect.any(Function),
+  });
   expect(materialize).toHaveBeenCalledOnce();
   expect(deploy).toHaveBeenCalledOnce();
+});
+
+test('install_source hands readiness a launch stop that obeys a denied device-shutdown policy', async () => {
+  const store = makeStore();
+  const session = makeSession({
+    platform: 'android',
+    id: 'emulator-5554',
+    name: 'Pixel',
+    kind: 'emulator',
+    booted: true,
+  });
+  store.publish(session.name, session);
+  const materialize = vi.fn(async (): Promise<MaterializedAppSource> => ({
+    installablePath: '/tmp/materialized/app.apk',
+    cleanup: async () => {},
+  }));
+  const deploy = vi.fn(async (): Promise<AppDeploymentResult> => ({
+    packageName: 'com.example.app',
+  }));
+  const runtime = createSourceRuntime(session.device, materialize, deploy);
+
+  const response = await handleInstallFromSourceDeploymentCommand({
+    platformServices: daemonPlatformServicesFixture(),
+    req: makeRequest({ kind: 'url', url: 'https://example.com/app.zip', headers: {} }),
+    sessionName: session.name,
+    sessionStore: store,
+    inspectFacts: runtime.inspectFacts,
+    bindDevice: runtime.bindDevice,
+    deviceShutdownDenied: true,
+  });
+
+  expect(response?.ok).toBe(true);
+  // The route's denied-shutdown answer reaches the composed stop: it keeps the launch without
+  // running the bound host stop, whatever the ownership answer would be.
+  const stopLaunch = runtime.ensureReady.mock.calls[0]?.[0]?.stopUnownedAndroidEmulatorLaunch;
+  expect(stopLaunch).toBeTypeOf('function');
+  const stop = vi.fn(async () => 'stopped' as const);
+  await expect(stopLaunch?.({ pid: 4112, device: session.device, stop })).resolves.toEqual({
+    outcome: 'kept_running',
+    reason: 'daemon-policy-denied',
+  });
+  expect(stop).not.toHaveBeenCalled();
 });
 
 test.each(['emulator-5554', 'emulator-5556'])(
@@ -445,7 +491,9 @@ function createSourceRuntime(
   options: SourceRuntimeOptions = {},
 ) {
   const facts = sourceRuntimeFacts(device, options);
-  const ensureReady = vi.fn(async () => options.readyDevice ?? { ...device, booted: true });
+  const ensureReady = vi.fn(
+    async (_input?: EnsureReadyInput) => options.readyDevice ?? { ...device, booted: true },
+  );
   const binding = sourceRuntimeBinding({
     device,
     facts,
