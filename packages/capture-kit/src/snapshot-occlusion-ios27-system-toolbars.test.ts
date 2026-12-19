@@ -221,7 +221,8 @@ function nestedSheetNodes(nestedHostBeforeNavigationBar: boolean): RawSnapshotNo
     type: 'NavigationBar',
     role: 'UINavigationBar',
     label: 'Sheet',
-    rect: { x: 0, y: 62, width: 402, height: 54 },
+    // The captured sheet's bar sits below the host's top edge, inside the sheet's header strip.
+    rect: { x: 0, y: 78, width: 402, height: 54 },
   };
   const sheetScroll: RawSnapshotNode = {
     index: 3,
@@ -399,6 +400,142 @@ test('an ambiguous nested floating-bar container without a navigation bar keeps 
     },
     {
       index: 5,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Toolbar',
+      role: '_UIFloatingBarContainerView',
+      label: 'Toolbar',
+      rect: { x: 0, y: 62, width: 402, height: 812 },
+      hittable: true,
+    },
+  ];
+
+  const covered = coveredLabels(nodes);
+  assert.ok(covered.includes('Underlay button'), 'sits beneath the undimmed sheet');
+  assert.ok(covered.includes('Sheet field'), 'keeps the legacy verdict without evidence');
+});
+
+test('an enclosed navigation bar of the screen beneath does not anchor the sheet boundary (#5240)', () => {
+  // The screen beneath keeps its navigation bar, flush with the sheet host's top edge, and the
+  // sheet has none of its own. The bar sits at the same top edge the sheet's host starts at, so
+  // it belongs to the screen beneath: the legacy boundary stands and the screen stays covered.
+  const nodes: RawSnapshotNode[] = [
+    { index: 0, depth: 0, type: 'Application', label: 'App', rect: NESTED_SHEET_SCREEN },
+    {
+      index: 1,
+      parentIndex: 0,
+      depth: 1,
+      type: 'NavigationBar',
+      role: 'UINavigationBar',
+      label: 'Screen bar',
+      rect: { x: 0, y: 62, width: 402, height: 54 },
+    },
+    {
+      index: 2,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Button',
+      label: 'Underlay button',
+      rect: { x: 16, y: 300, width: 370, height: 44 },
+      hittable: true,
+    },
+    {
+      index: 3,
+      parentIndex: 0,
+      depth: 1,
+      type: 'ScrollView',
+      rect: { x: 0, y: 202, width: 402, height: 344 },
+    },
+    {
+      index: 4,
+      parentIndex: 3,
+      depth: 2,
+      type: 'TextField',
+      label: 'Sheet field',
+      rect: { x: 16, y: 250, width: 370, height: 44 },
+      hittable: true,
+    },
+    {
+      index: 5,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Toolbar',
+      role: '_UIFloatingBarContainerView',
+      label: 'Toolbar',
+      rect: { x: 0, y: 202, width: 402, height: 672 },
+      hittable: true,
+    },
+    {
+      index: 6,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Toolbar',
+      role: '_UIFloatingBarContainerView',
+      label: 'Toolbar',
+      rect: { x: 0, y: 62, width: 402, height: 812 },
+      hittable: true,
+    },
+  ];
+
+  const covered = coveredLabels(nodes);
+  assert.ok(covered.includes('Underlay button'), 'sits beneath the undimmed sheet');
+  assert.ok(covered.includes('Sheet field'), 'keeps the legacy verdict without a sheet bar');
+});
+
+test('a real toolbar host framed outside the sheet host does not become the boundary after the nested skip (#5240)', () => {
+  // The screen beneath keeps its own full-viewport floating-bar host, framed outside the sheet
+  // host. After the nested skip it cannot evidence where the sheet starts: the screen's content
+  // between it and the sheet would be exempted. The legacy boundary at the nested container
+  // stands, so the screen stays covered.
+  const nodes: RawSnapshotNode[] = [
+    { index: 0, depth: 0, type: 'Application', label: 'App', rect: NESTED_SHEET_SCREEN },
+    {
+      index: 1,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Toolbar',
+      role: '_UIFloatingBarContainerView',
+      label: 'Toolbar',
+      rect: { x: 0, y: 0, width: 402, height: 874 },
+      hittable: true,
+    },
+    {
+      index: 2,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Button',
+      label: 'Underlay button',
+      rect: { x: 16, y: 300, width: 370, height: 44 },
+      hittable: true,
+    },
+    {
+      index: 3,
+      parentIndex: 0,
+      depth: 1,
+      type: 'ScrollView',
+      rect: { x: 0, y: 202, width: 402, height: 344 },
+    },
+    {
+      index: 4,
+      parentIndex: 3,
+      depth: 2,
+      type: 'TextField',
+      label: 'Sheet field',
+      rect: { x: 16, y: 250, width: 370, height: 44 },
+      hittable: true,
+    },
+    {
+      index: 5,
+      parentIndex: 0,
+      depth: 1,
+      type: 'Toolbar',
+      role: '_UIFloatingBarContainerView',
+      label: 'Toolbar',
+      rect: { x: 0, y: 202, width: 402, height: 672 },
+      hittable: true,
+    },
+    {
+      index: 6,
       parentIndex: 0,
       depth: 1,
       type: 'Toolbar',

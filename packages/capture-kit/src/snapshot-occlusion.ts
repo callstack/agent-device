@@ -556,9 +556,8 @@ function classifyToolbarHostReach(
   const ownEnclosed = enclosedPositions.filter(
     (siblingPosition) => siblingPosition >= boundary.start,
   );
-  // A navigation-bar boundary proves where this host's own presentation starts even when every
-  // enclosed region sits inside it: siblings before the bar belong to the presentation beneath an
-  // undimmed sheet, so the host still covers them (#5240).
+  // A navigation-bar boundary proves where the host's presentation starts even when every
+  // enclosed region sits inside it: siblings before the bar stay covered (#5240).
   if (ownEnclosed.length === enclosedPositions.length && !boundary.anchoredAtNavigationBar)
     return { kind: 'own-presentation' };
   const beneathTabBars = new Set<number>();
@@ -643,21 +642,20 @@ type ToolbarHostPresentationBoundary = {
   /** First sibling position that belongs to the host's own presentation. */
   start: number;
   /**
-   * True when skipped nested empty floating-bar containers hid every earlier host from the scan
-   * and the host's own enclosed navigation bar anchored the start instead (#5240).
+   * True when the start anchors at the host's own enclosed navigation bar rather than at an
+   * earlier host or the legacy nested-container boundary (#5240).
    */
   anchoredAtNavigationBar: boolean;
 };
 
 /**
- * After the previous toolbar host; a toolbar drawn inside a sibling navigation bar is not one. An
- * empty nested floating-bar container inside this host's frame is not one either: it is the chrome
- * of a navigation controller nested inside this presentation, which the interactive projection
- * lists as a sibling (#5240). When skipping those hides every earlier host, the start derives from
- * the host's own enclosed navigation bar — independent of the ignored containers — so the host
- * still covers the presentation beneath an undimmed sheet in either sibling order. Without that
- * independent evidence the legacy boundary at the nearest skipped container stands: an ambiguous
- * sheet keeps the conservative verdict instead of a new exemption built on a guess.
+ * After the previous toolbar host; a toolbar drawn inside a sibling navigation bar is not one. A
+ * childless nested floating-bar container framed inside this host is not one either (#5240). When
+ * that skip hides every earlier host, the start anchors at this host's enclosed navigation bar —
+ * which must sit strictly below the host's top edge, where the sheet's header strip places it,
+ * unlike the screen's bar flush at that edge — or, without that evidence, falls back to the
+ * legacy boundary at the skipped container. A real host framed outside this host's frame is not
+ * a boundary after the skip: the screen's content between it and the sheet would be exempted.
  */
 function ownPresentationStart(
   siblings: readonly RawSnapshotNode[],
@@ -666,26 +664,32 @@ function ownPresentationStart(
   hostRect: Rect,
   neighbourhood: NeighbourhoodIndex,
 ): ToolbarHostPresentationBoundary {
-  let nestedHostEnd: number | null = null;
+  let nestedHostStart: number | null = null;
   for (let previous = position - 1; previous >= 0; previous--) {
-    if (isNestedEmptyFloatingBarContainer(siblings[previous]!, host, hostRect, neighbourhood)) {
-      nestedHostEnd ??= previous + 1;
+    const candidate = siblings[previous]!;
+    if (isNestedEmptyFloatingBarContainer(candidate, host, hostRect, neighbourhood)) {
+      nestedHostStart ??= previous + 1;
       continue;
     }
-    if (isToolbarHostSibling(siblings, previous))
+    if (isToolbarHostSibling(siblings, previous)) {
+      if (nestedHostStart !== null && !isEnclosedHostedRegion(hostRect, candidate)) continue;
       return { start: previous + 1, anchoredAtNavigationBar: false };
+    }
   }
-  if (nestedHostEnd !== null) {
+  if (nestedHostStart !== null) {
     for (let previous = position - 1; previous >= 0; previous--) {
       const sibling = siblings[previous]!;
+      const siblingRect = positiveRect(sibling.rect);
       if (
         nodeKindIncludesAny(sibling, NAVIGATION_BAR_KIND_FRAGMENTS) &&
+        siblingRect &&
+        siblingRect.y > hostRect.y &&
         isEnclosedHostedRegion(hostRect, sibling)
       ) {
         return { start: previous, anchoredAtNavigationBar: true };
       }
     }
-    return { start: nestedHostEnd, anchoredAtNavigationBar: false };
+    return { start: nestedHostStart, anchoredAtNavigationBar: false };
   }
   return { start: 0, anchoredAtNavigationBar: false };
 }
@@ -699,12 +703,9 @@ function isToolbarHostSibling(siblings: readonly RawSnapshotNode[], position: nu
 
 /**
  * A childless `_UIFloatingBarContainerView` framed strictly inside an enclosing floating-bar
- * host's frame: the chrome of a navigation controller nested within that host's own presentation.
- * iOS 27 gives every navigation controller one of these containers, so a sheet hosting a nested
- * native stack projects two of them as siblings, the nested one between the sheet content and the
- * sheet's own container (#5240). Hosts with one frame are not a nested pair — rect containment
- * alone must not read them as nested; they are the sibling-sized exemption's shape. A container
- * that still publishes children draws through them and stays a boundary candidate.
+ * host's frame: the chrome of a navigation controller nested within that host's presentation
+ * (#5240). Hosts with one frame are the sibling-sized exemption's shape, not a nested pair, and
+ * a container that publishes children draws through them and stays a boundary candidate.
  */
 function isNestedEmptyFloatingBarContainer(
   candidate: RawSnapshotNode,
