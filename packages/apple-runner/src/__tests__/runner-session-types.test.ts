@@ -3,6 +3,7 @@ import {
   advanceRunnerSessionState,
   canWorkWithRunnerSession,
   resolveRunnerSessionLiveness,
+  runnerListenerWatchProvedLost,
   RunnerCommandAccounting,
   type RunnerSessionState,
 } from '../runner-session-types.ts';
@@ -99,24 +100,68 @@ describe('canWorkWithRunnerSession', () => {
 
 describe('resolveRunnerSessionLiveness', () => {
   test('answers ready only when an answered session still has its process', () => {
-    expect(resolveRunnerSessionLiveness({ state: 'ready', processRunning: true })).toBe('ready');
-    expect(resolveRunnerSessionLiveness({ state: 'starting', processRunning: true })).toBe(
-      'starting',
-    );
+    expect(
+      resolveRunnerSessionLiveness({ state: 'ready', processRunning: true, listenerLost: false }),
+    ).toBe('ready');
+    expect(
+      resolveRunnerSessionLiveness({
+        state: 'starting',
+        processRunning: true,
+        listenerLost: false,
+      }),
+    ).toBe('starting');
   });
 
   test('reports a dead process as gone whatever the session state was', () => {
     // A runner that dies while its session is still registered must not look reusable: the next
     // command reads `gone` here and starts a fresh process (ADR 0005).
     for (const state of ALL_STATES) {
-      expect(resolveRunnerSessionLiveness({ state, processRunning: false })).toBe('gone');
+      expect(
+        resolveRunnerSessionLiveness({ state, processRunning: false, listenerLost: false }),
+      ).toBe('gone');
     }
   });
 
   test('passes the state through while the process is running', () => {
     for (const state of ALL_STATES) {
-      expect(resolveRunnerSessionLiveness({ state, processRunning: true })).toBe(state);
+      expect(
+        resolveRunnerSessionLiveness({ state, processRunning: true, listenerLost: false }),
+      ).toBe(state);
     }
+  });
+
+  test('reports a proved listener loss as gone only while the session is ready (#5276)', () => {
+    // The runner app can die while its xcodebuild outlives it: a ready session whose watcher
+    // proved the listener died must not read as serving.
+    expect(
+      resolveRunnerSessionLiveness({ state: 'ready', processRunning: true, listenerLost: true }),
+    ).toBe('gone');
+    // Teardown closes the watch itself, so a teardown state stays visible instead of reading as
+    // listener loss and charging a recycle (#5743).
+    for (const state of ['starting', 'draining', 'stopped'] as const) {
+      expect(
+        resolveRunnerSessionLiveness({ state, processRunning: true, listenerLost: true }),
+      ).toBe(state);
+    }
+  });
+});
+
+describe('runnerListenerWatchProvedLost', () => {
+  test('is true only when a watch that connected then saw its connection close', () => {
+    expect(runnerListenerWatchProvedLost({})).toBe(false);
+    expect(
+      runnerListenerWatchProvedLost({ listenerWatch: { connected: false, lost: false } }),
+    ).toBe(false);
+    // A watch that never connected proves it could not attach, not that a serving listener died.
+    expect(runnerListenerWatchProvedLost({ listenerWatch: { connected: false, lost: true } })).toBe(
+      false,
+    );
+    expect(runnerListenerWatchProvedLost({ listenerWatch: { connected: true, lost: false } })).toBe(
+      false,
+    );
+    expect(runnerListenerWatchProvedLost({ listenerWatch: { connected: true, lost: true } })).toBe(
+      true,
+    );
   });
 });
 
