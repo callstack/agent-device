@@ -92,7 +92,7 @@ export type PluginConnectionResolution = {
   extraFlags?: Partial<CliFlags>;
 };
 
-export type PluginProfileInput =
+type PluginProfileInput =
   | { kind: 'settings'; value: SettingsMutation }
   | { kind: 'gesture'; value: GestureCommandInput }
   | { kind: 'screenshot'; value: ScreenshotRuntimeOptions };

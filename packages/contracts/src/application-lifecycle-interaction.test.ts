@@ -322,7 +322,15 @@ test('direct URL opens skip the foreground read and identify only an explicit ap
   expect(pair.appBundleId).toBe('com.example.app');
   expect(pair.urlHandlerUnknown).toBeUndefined();
   const url = 'example://home';
-  const bare = await lifecycle.openApplication(openInput({ target: url, positionals: [url] }));
+  const resolved = await lifecycle.resolveOpenTarget({
+    target: url,
+    surface: 'app',
+    currentAppBundleId: 'com.example.app',
+  });
+  expect(resolved.appBundleId).toBe('com.example.app');
+  const bare = await lifecycle.openApplication(
+    openInput({ ...resolved, target: url, positionals: [url] }),
+  );
   expect(bare.appBundleId).toBeUndefined();
   expect(bare.urlHandlerUnknown).toBe(true);
   expect(reads).toBe(0);

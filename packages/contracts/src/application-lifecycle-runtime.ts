@@ -76,6 +76,8 @@ export type OpenTargetResolutionInput = Readonly<{
 export type OpenTargetResolution = Readonly<{
   appBundleId?: string;
   appName?: string;
+  /** Any bundle id retained for this URL belongs to the session, not a resolved handler. */
+  urlHandlerUnknown?: true;
 }>;
 
 /** Start a route on the bound device and return its session-owned cleanup. */
@@ -127,6 +129,7 @@ export type OpenApplicationInput = Readonly<{
   outPath?: string;
   runtimeLaunchUrl?: string;
   appBundleId?: string;
+  urlHandlerUnknown?: true;
   /**
    * The app the session was bound to before this open, never resolved from this open's target. A
    * bare deep link may be confirmed for this app only; an app resolved from the URL proves no intent.

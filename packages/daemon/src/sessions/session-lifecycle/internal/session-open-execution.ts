@@ -321,6 +321,7 @@ async function dispatchAndPublishOpen(
       outPath: req.flags?.out,
       runtimeLaunchUrl: runtimeHints?.launchUrl,
       appBundleId: sessionAppBundleId,
+      urlHandlerUnknown: params.urlHandlerUnknown,
       boundAppBundleId: namedSessionApp(existingSession),
       surface,
       hasExistingSession: existingSession !== undefined,

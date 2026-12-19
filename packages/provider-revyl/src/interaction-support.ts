@@ -1,4 +1,4 @@
-import type { PluginProfileInput } from 'agent-device/plugins';
+import type { PluginConnection } from 'agent-device/plugins';
 import {
   assertScreenshotCaptureSupport,
   defaultCaptureOnly,
@@ -41,10 +41,9 @@ export const revylCaptureCapabilities = defaultCaptureOnly(
   'Revyl captures through its provider endpoint',
 );
 
-export async function requireRevylInput(
-  platform: RevylPlatform,
-  { kind, value }: PluginProfileInput,
-) {
+type ProfileInput = NonNullable<Parameters<NonNullable<PluginConnection['profileFacts']>>[1]>;
+
+export async function requireRevylInput(platform: RevylPlatform, { kind, value }: ProfileInput) {
   if (kind === 'screenshot') {
     return assertScreenshotCaptureSupport(value, revylCaptureCapabilities(value));
   }

@@ -12,7 +12,6 @@ export type {
   PlatformSetup,
   PluginConnection,
   PluginConnectionContext,
-  PluginProfileInput,
   PluginRuntimeSetup,
   ProviderOnlyPlugin as ProviderAgentDevicePlugin,
 } from '@agent-device/plugins/contract';
