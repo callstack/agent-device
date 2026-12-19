@@ -184,12 +184,24 @@ function installStep(
   });
 }
 
-function recordingProvider() {
+const startsOrStopsHelper = (args: readonly string[]) =>
+  args.includes('instrument') || isAndroidHelperRuntimeForceStop(args);
+
+function recordingProvider(outcome?: string) {
   const calls: (readonly string[])[] = [];
   const spawnArgs: (readonly string[])[] = [];
   const processes: FakeAndroidProcess[] = [];
   const provider = createPersistentSnapshotHelperProvider({ calls, spawnArgs, processes });
-  return { calls, spawnArgs, processes, provider };
+  if (outcome === 'one-shot') provider.spawn = undefined;
+  if (outcome === 'route-less') provider.route = undefined;
+  const capture = (helperArtifact = artifact) =>
+    snapshotAndroid(ANDROID_EMULATOR, {
+      helperAdb: provider,
+      helperArtifact,
+      helperSessionScope: 'daemon-session',
+      transient: outcome === 'current-only' ? { settleBy: Date.now() + 60_000 } : undefined,
+    });
+  return { calls, spawnArgs, processes, provider, capture };
 }
 
 for (const outcome of [
@@ -201,9 +213,7 @@ for (const outcome of [
   'route-less',
 ]) {
   test(`build changes between verification and launch: ${outcome}`, async () => {
-    const { calls, spawnArgs, provider } = recordingProvider();
-    if (outcome === 'one-shot') provider.spawn = undefined;
-    if (outcome === 'route-less') provider.route = undefined;
+    const { calls, spawnArgs, provider, capture } = recordingProvider(outcome);
     const inspectionFailure = androidAdbResultError('inspection failed', {
       exitCode: 1,
       stdout: '',
@@ -228,22 +238,17 @@ for (const outcome of [
       }
       return result;
     };
-    const capture = snapshotAndroid(ANDROID_EMULATOR, {
-      helperAdb: provider,
-      helperArtifact: artifact,
-      helperSessionScope: 'daemon-session',
-      transient: outcome === 'current-only' ? { settleBy: Date.now() + 60_000 } : undefined,
-    });
+    const run = capture();
     if (outcome === 'success') {
-      await capture;
+      await run;
       assert.equal(builds.installed(), artifact);
       assert.equal(spawnArgs.length, 1);
     } else {
       if (outcome === 'current-only')
-        await assert.rejects(capture, isAndroidSnapshotHelperNotCurrentError);
+        await assert.rejects(run, isAndroidSnapshotHelperNotCurrentError);
       else if (outcome === 'inspection')
-        await assert.rejects(capture, { code: 'COMMAND_FAILED', cause: inspectionFailure });
-      else await assert.rejects(capture, isInstallFailure);
+        await assert.rejects(run, { code: 'COMMAND_FAILED', cause: inspectionFailure });
+      else await assert.rejects(run, isInstallFailure);
       assert.deepEqual(
         builds.mutations,
         outcome === 'inspection' || outcome === 'current-only'
@@ -251,10 +256,7 @@ for (const outcome of [
           : ['install', 'uninstall', 'install'],
       );
       assert.equal(spawnArgs.length, 0);
-      assert.equal(
-        calls.some((args) => args.includes('instrument') || isAndroidHelperRuntimeForceStop(args)),
-        false,
-      );
+      assert.equal(calls.some(startsOrStopsHelper), false);
     }
     assert.ok((await replacement)?.installed);
     if (outcome === 'route-less')
@@ -295,23 +297,23 @@ test.each([
     let installed: typeof artifact | undefined = artifact;
     const unexpected: (readonly string[])[] = [];
     let replacement: Promise<unknown> | undefined;
+    const ok = { exitCode: 0, stdout: '', stderr: '' };
+    const mutate = async (action: 'install' | 'uninstall') => {
+      mutations.push(action);
+      if (mutations.length === 1 && phase !== 'install')
+        return { ...ok, exitCode: 1, stderr: 'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]' };
+      installed = action === 'install' ? newerHelper : undefined;
+      if (mutations.length === pendingCall) {
+        changed.resolve();
+        await reply.promise;
+      }
+      return ok;
+    };
     const adb: AndroidAdbExecutor = async (args) => {
-      const ok = { exitCode: 0, stdout: '', stderr: '' };
       if (args.includes('gesture'))
         return { ...ok, stdout: androidTouchHelperResultRecord({ ok: 'true' }) };
-      if (args.includes('instrument') || isAndroidHelperRuntimeForceStop(args))
-        unexpected.push(args);
-      if (args[0] === 'install' || args[0] === 'uninstall') {
-        mutations.push(args[0]);
-        if (mutations.length === 1 && phase !== 'install')
-          return { ...ok, exitCode: 1, stderr: 'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]' };
-        installed = args[0] === 'install' ? newerHelper : undefined;
-        if (mutations.length === pendingCall) {
-          changed.resolve();
-          await reply.promise;
-        }
-        return ok;
-      }
+      if (startsOrStopsHelper(args)) unexpected.push(args);
+      if (args[0] === 'install' || args[0] === 'uninstall') return mutate(args[0]);
       const result = installed && trustedInstalledSnapshotHelperResult(args, installed);
       if (args[0] === 'pull' && !replacement) {
         replacement = executeAndroidTouchHelperDoubleTap(ANDROID_EMULATOR, 1, 2);
@@ -366,20 +368,23 @@ test.each([
   },
 );
 
-test.each(['checked', 'warm', 'path', 'forward', 'ready', 'published', 'pending'])(
+// Expected launches and package stops before the successor acquires the route.
+test.each([
+  ['checked', 0, 0],
+  ['warm', 0, 0],
+  ['path', 0, 0],
+  ['forward', 0, 0],
+  ['ready', 1, 0],
+  ['published', 1, 0],
+  ['pending', 1, 1],
+] as const)(
   'a bare replacement invalidates routed verification (%s)',
-  async (phase) => {
-    const { calls, spawnArgs, processes, provider } = recordingProvider();
+  async (phase, launches, expectedStops) => {
+    const { calls, spawnArgs, processes, provider, capture } = recordingProvider();
     const builds = helperBuilds();
     const exec = builds.wrapExec(provider.exec);
     const spawn = provider.spawn;
     const key = getAndroidSnapshotHelperSessionDeviceKey(ANDROID_EMULATOR, provider);
-    const capture = (helperArtifact = artifact) =>
-      snapshotAndroid(ANDROID_EMULATOR, {
-        helperAdb: provider,
-        helperArtifact,
-        helperSessionScope: 'daemon-session',
-      });
     const replace = () =>
       withAndroidAdbProvider(
         { exec: provider.exec, snapshotHelperArtifact: newerHelper },
@@ -402,18 +407,16 @@ test.each(['checked', 'warm', 'path', 'forward', 'ready', 'published', 'pending'
     const prepared = step();
     await prepared.prepare();
     const published = phase === 'published' || phase === 'pending';
-    if (published) {
-      await capture();
-      if (phase === 'pending')
-        await stopAndroidSnapshotHelperSession((await getLiveAndroidSnapshotHelperSession(key))!, {
-          force: true,
-        });
+    if (published) await capture();
+    if (phase === 'pending') {
+      const session = await getLiveAndroidSnapshotHelperSession(key);
+      assert.ok(session);
+      await stopAndroidSnapshotHelperSession(session, { force: true });
     }
     const stops = () => calls.filter(isAndroidHelperRuntimeForceStop).length;
-    assert.equal(stops(), phase === 'pending' ? 1 : 0);
-    if (published || phase === 'checked' || phase === 'warm') await replace();
-    else armed = phase !== 'ready';
-    if (phase === 'ready')
+    assert.equal(stops(), expectedStops);
+    armed = phase === 'path' || phase === 'forward';
+    if (phase === 'ready') {
       provider.spawn = (args) => {
         spawnArgs.push(args);
         const child = new FakeAndroidProcess();
@@ -426,6 +429,7 @@ test.each(['checked', 'warm', 'path', 'forward', 'ready', 'published', 'pending'
         );
         return child;
       };
+    } else if (!armed) await replace();
     if (published) assert.equal(await getLiveAndroidSnapshotHelperSession(key), undefined);
     const launch =
       phase === 'forward' || phase === 'ready'
@@ -434,18 +438,17 @@ test.each(['checked', 'warm', 'path', 'forward', 'ready', 'published', 'pending'
           ? prepared.ensure()
           : step().prepare();
     await assert.rejects(launch, isAndroidSnapshotHelperNotCurrentError);
-    const started = published || phase === 'ready';
-    assert.equal(spawnArgs.length, started ? 1 : 0);
+    assert.equal(spawnArgs.length, launches);
     assert.deepEqual(builds.mutations, ['install']);
     await assert.rejects(step().prepare(), isAndroidSnapshotHelperNotCurrentError);
-    if (started) {
+    if (launches) {
       assert.equal(processes[0]?.killed, true);
       assert.equal(calls.filter(isAndroidHelperForwardRemoval).length, 1);
       provider.spawn = spawn;
       await capture(newerHelper);
       assert.equal(spawnArgs.length, 2);
     }
-    assert.equal(stops(), phase === 'pending' ? 1 : 0);
+    assert.equal(stops(), expectedStops);
   },
 );
 

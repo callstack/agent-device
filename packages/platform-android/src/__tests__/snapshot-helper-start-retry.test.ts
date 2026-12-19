@@ -314,23 +314,22 @@ test('a reset during refused-start recovery revokes the second instrumentation c
   assert.equal(calls.filter(isOneShotRun).length, 1);
 });
 
-for (const action of [
-  'snapshot',
-  'touch',
-  'install',
-  'uninstall',
-  'allowed',
-  'replaced',
-  'gesture replaced',
-  'stop replaced',
-  'routed replaced',
-  'routed gesture replaced',
+for (const [action, target = 'instrument'] of [
+  ['snapshot'],
+  ['touch'],
+  ['install', 'install'],
+  ['uninstall', 'uninstall'],
+  ['allowed'],
+  ['replaced'],
+  ['gesture replaced'],
+  ['stop replaced', 'force-stop'],
+  ['routed replaced'],
+  ['routed gesture replaced'],
 ] as const) {
   test(`offline local adb retries only an admitted helper command (${action})`, async () => {
     const artifact = ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT;
-    const mutation = action === 'install' || action === 'uninstall';
-    const target = mutation ? action : action === 'stop replaced' ? 'force-stop' : 'instrument';
     const installed = action === 'uninstall' ? newerHelper : artifact;
+    const ok = { exitCode: 0, stdout: '', stderr: '' };
     const replaced = action.endsWith('replaced');
     let installs = 0;
     let stops = 0;
@@ -356,13 +355,7 @@ for (const action of [
         }
         if (isOneShotRun(args))
           return action === 'stop replaced' ? INSTRUMENTATION_FAILED_RUN : CAPTURED_RUN;
-        return (
-          trustedInstalledSnapshotHelperResult(args, installed) ?? {
-            exitCode: 0,
-            stdout: '',
-            stderr: '',
-          }
-        );
+        return trustedInstalledSnapshotHelperResult(args, installed) ?? ok;
       },
     });
     const provider = {
