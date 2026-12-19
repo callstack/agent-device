@@ -90,12 +90,6 @@ function createDaemonMaestroRuntimeParts(options: CreateDaemonMaestroRuntimeOper
     context: MaestroRuntimeOperationContext,
     stability: 'none' | 'deferred' = 'none',
   ) => await withMutation(() => invoke(operation), context, stability);
-  // launchApp.permissions applies after state clearing but before launch, so
-  // startup code observes the requested state, and the map is validated before
-  // any mutation — a rejected map launches nothing. The split mirrors open
-  // --clearAppState (clear-app-state, then open without it); one nuance does
-  // not carry over: that flag also folds a runtime launch URL into the open on
-  // iOS, which Maestro flows never set, so the split is equivalent here.
   const applyPermissionMutations = async (
     appId: string | undefined,
     mutations: ReadonlyArray<MaestroPermissionMutation>,
@@ -174,8 +168,37 @@ function createDaemonMaestroRuntimeParts(options: CreateDaemonMaestroRuntimeOper
       ];
       const clearState = input.clearState === true;
       const relaunch = !clearState && input.stopApp !== false;
-      if (input.permissions) {
-        const mutations = mapMaestroSetPermissions(input.permissions);
+      // The permission map is validated before any request, so a rejected map
+      // launches nothing whatever the capability read below answers.
+      const mutations = input.permissions ? mapMaestroSetPermissions(input.permissions) : undefined;
+      // Only a launch carrying arguments reaches the owner's launch-argument
+      // capability. The read is side-effect free and precedes every mutation,
+      // so a refused launch clears no state, grants no permission, and opens
+      // nothing; an accepted launch keeps the order clearing, permissions,
+      // launch, so startup code observes the requested state (#5733). The
+      // launch's own target and flags name the device the reader resolves.
+      if (launchArgs.length > 0 && options.readLaunchArgumentRefusal) {
+        const refusal = await options.readLaunchArgumentRefusal({
+          target: appId,
+          flags: options.flags,
+        });
+        if (refusal) {
+          throw new AppError(
+            'UNSUPPORTED_OPERATION',
+            'Maestro launch arguments are not supported on this device.',
+            {
+              reason: refusal.reason,
+              ...(refusal.hint === undefined ? {} : { hint: refusal.hint }),
+            },
+          );
+        }
+      }
+      // launchApp.permissions applies after state clearing but before launch,
+      // so startup code observes the requested state. The split mirrors open
+      // --clearAppState (clear-app-state, then open without it); one nuance does
+      // not carry over: that flag also folds a runtime launch URL into the open on
+      // iOS, which Maestro flows never set, so the split is equivalent here.
+      if (mutations) {
         if (clearState) {
           await invokeMutation({ kind: 'clearState', ...(appId ? { appId } : {}) }, context);
         }
@@ -186,7 +209,7 @@ function createDaemonMaestroRuntimeParts(options: CreateDaemonMaestroRuntimeOper
           kind: 'launchApp',
           ...(appId ? { appId } : {}),
           relaunch,
-          clearState: clearState && !input.permissions,
+          clearState: clearState && !mutations,
           launchArgs,
         },
         context,

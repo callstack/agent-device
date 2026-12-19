@@ -18,6 +18,7 @@ import type {
   ReplayObservationAuthorityBinder,
   ReplayScriptSourceBundle,
 } from './replay.ts';
+import type { RuntimeOperationUnavailability } from './platform-runtime.ts';
 import type { SessionAction } from './session-action.ts';
 import type {
   SnapshotDiagnosticsState,
@@ -126,6 +127,17 @@ export type ReplayBackendCommand = Readonly<{
   dispatch?: ReplayDispatchOptions;
   session: ReplayBackendSession;
   invoke: ReplayInvoke;
+  /**
+   * The read-only launch-argument capability of a device's owner, when the host composes one: the
+   * unavailability a launch with arguments would meet, or `undefined` when nothing refuses them.
+   * The input names the launch the backend is about to dispatch — its target and the flags that
+   * launch carries — so the host resolves the same device the launch would reach, with or without
+   * a prior session. A backend reads it before any mutating dispatch, so a refusal lands with
+   * zero mutations; it is never part of the public wire.
+   */
+  readLaunchArgumentRefusal?: (
+    launch: Readonly<{ target: string | undefined; flags: CommandFlags | undefined }>,
+  ) => Promise<RuntimeOperationUnavailability | undefined>;
   tracePath?: string;
   appendTraceEvent?: ReplayBackendHost['appendTraceEvent'];
   onStep?: (step: ReplayBackendStep) => void;

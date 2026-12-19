@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
+import { OPEN_LAUNCH_ARGUMENTS_SUBJECT } from '@agent-device/contracts/application-lifecycle-runtime';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { revylFacts, revylLifecycleFacts } from './facts-runtime.ts';
 import { liveSessionUnavailable } from './interaction-operations.ts';
@@ -37,7 +38,7 @@ const EXPECTED_CELLS = {
   focusPoint: 'available',
   home: 'available',
   longPressPoint: 'available',
-  openApplication: 'available',
+  openApplication: 'subjects',
   prepareApplicationOpen: 'available',
   resolveOpenTarget: 'available',
   scrollDirection: 'available',
@@ -208,6 +209,18 @@ test('settings admit what the worker has actions for, and the keychain only on i
   const setSetting = revylFacts(android).operations.setSetting;
   assert.ok(setSetting.available);
   assert.equal(setSetting.unlisted?.reason, 'unsupported-provider-mode');
+});
+
+test('a live open serves launches but its launch-arguments subject refuses arguments', () => {
+  const fact = revylFacts(IOS_DEVICE).operations.openApplication;
+  assert.ok(fact.available && fact.subjects !== undefined);
+  const launchArguments = fact.subjects[OPEN_LAUNCH_ARGUMENTS_SUBJECT];
+  assert.ok(launchArguments);
+  assert.equal(launchArguments.available, false);
+  assert.equal(launchArguments.reason, 'unsupported-provider-mode');
+  assert.match(launchArguments.available ? '' : (launchArguments.hint ?? ''), /without arguments/);
+  // The base fact still serves ordinary launches: only the arguments are refused.
+  assert.equal(fact.available, true);
 });
 
 test('the facts report the canonical device shape beside the provider mode', () => {

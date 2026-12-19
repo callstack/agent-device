@@ -516,9 +516,22 @@ function nestedReplayCommand(
   },
 ): Pick<
   ReplayCommand,
-  'request' | 'host' | 'publicNetworkOnly' | 'resolvedSessionScope' | 'dispatch' | 'dependencies'
+  | 'request'
+  | 'host'
+  | 'publicNetworkOnly'
+  | 'resolvedSessionScope'
+  | 'dispatch'
+  | 'dependencies'
+  | 'readLaunchArgumentRefusal'
 > {
-  const { host, publicNetworkOnly, resolvedSessionScope, dispatch, dependencies } = command;
+  const {
+    host,
+    publicNetworkOnly,
+    resolvedSessionScope,
+    dispatch,
+    dependencies,
+    readLaunchArgumentRefusal,
+  } = command;
   const nestedDispatch =
     dispatch || attempt.openLifecycle
       ? { ...dispatch, ...(attempt.openLifecycle ? { openLifecycle: attempt.openLifecycle } : {}) }
@@ -529,6 +542,7 @@ function nestedReplayCommand(
     ...(publicNetworkOnly ? { publicNetworkOnly } : {}),
     ...(resolvedSessionScope ? { resolvedSessionScope } : {}),
     ...(nestedDispatch ? { dispatch: nestedDispatch } : {}),
+    ...(readLaunchArgumentRefusal ? { readLaunchArgumentRefusal } : {}),
     dependencies,
   };
 }

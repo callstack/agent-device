@@ -38,6 +38,7 @@ import type {
   ReplaySession,
 } from '@agent-device/replay-port/command-types';
 import { createReplayCoordinator } from '../session-replay-coordinator.ts';
+import { createLaunchArgumentRefusalProbe } from '../replay-launch-argument-capability.ts';
 import { assertSessionSelectorMatches } from '../../core/session-selector.ts';
 import { resolveSessionScope } from '../session-routing.ts';
 import { resolveEffectiveOpenRuntimeHints } from '../session-runtime.ts';
@@ -103,6 +104,16 @@ export const handleReplayCommand: SessionCommandHandler = async ({
     }),
     invoke: replayInvokeOverDispatch(invokeReplayAction ?? invoke, req),
     dependencies: replayDaemonDependencies,
+    ...(inspectFacts
+      ? {
+          readLaunchArgumentRefusal: createLaunchArgumentRefusalProbe({
+            inspectFacts,
+            req,
+            env: host.env,
+            sessionDevice: () => sessionStore.lookup(sessionName)?.session?.device,
+          }),
+        }
+      : {}),
   });
 
 export const handleReplayTestCommand: SessionCommandHandler = async ({
@@ -189,6 +200,16 @@ export const handleReplayTestCommand: SessionCommandHandler = async ({
     ...splitReplayCommandRequest(suiteRequest),
     host,
     session: createReplaySession(sessionName, logPath, sessionStore, capture),
+    ...(inspectFacts
+      ? {
+          readLaunchArgumentRefusal: createLaunchArgumentRefusalProbe({
+            inspectFacts,
+            req,
+            env: host.env,
+            sessionDevice: () => sessionStore.lookup(sessionName)?.session?.device,
+          }),
+        }
+      : {}),
     runAttempt: async (name, requestId, task) =>
       await withSessionExecutionLock(
         name,
