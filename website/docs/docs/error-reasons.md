@@ -689,7 +689,7 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
-| `android-snapshot-helper-not-current` | The check could not establish a current build. No instrumentation ran. |
+| `android-snapshot-helper-not-current` | The check could not establish a current build. |
 | `android_snapshot_helper_runtime_occupied` | Another helper process still holds UiAutomation, so nothing can take the runtime. |
 | `android_snapshot_helper_session_not_sent` | The connection failed or closed before the helper proved the session secret. |
 | `android_snapshot_helper_session_exchange_failed` | The command was sent, then the connection failed or closed before the helper answered. |

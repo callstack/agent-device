@@ -3,7 +3,6 @@
 // its state for one operation, and a close reaches only the route its owner holds.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { normalizeError } from '@agent-device/kernel/errors';
 import { afterEach, beforeEach, test } from 'vitest';
 import './test-utils/android-host-test-setup.ts';
 import { ANDROID_EMULATOR as device } from './test-utils/device-fixtures.ts';
@@ -29,10 +28,7 @@ import {
 import { createAndroidAdbRoute, serializeAndroidAdbInvocation } from '../adb-transport.ts';
 import { pressAndroid } from '../input-actions.ts';
 import { captureAndroidUiHierarchy } from '../snapshot.ts';
-import {
-  ensureAndroidSnapshotHelper,
-  resetAndroidSnapshotHelperInstallCache,
-} from '../snapshot-helper-install.ts';
+import { resetAndroidSnapshotHelperInstallCache } from '../snapshot-helper-install.ts';
 import {
   recordAndroidSnapshotHelperRelease,
   recoverAndroidSnapshotHelperRetirement,
@@ -166,13 +162,10 @@ test('a host press leaves a lease route session alone and taps through the host 
 test('resolving the host provider again preserves a warm route verification', async () => {
   const calls = bindRecordingHost();
   for (let i = 0; i < 2; i++) {
-    const provider = resolveAndroidAdbProvider(device);
-    await ensureAndroidSnapshotHelper({
-      adb: provider.exec,
-      adbProvider: provider,
-      artifact,
-      deviceKey: getAndroidSnapshotHelperSessionDeviceKey(device, provider),
-    });
+    const provider = { ...resolveAndroidAdbProvider(device), snapshotHelperArtifact: artifact };
+    await withAndroidAdbProvider(provider, { serial: device.id }, () =>
+      prepareAndroidAutomationHelper(device),
+    );
   }
   assert.equal(calls.filter((call) => call.includes(' pull ')).length, 1);
 });
@@ -228,7 +221,8 @@ test.each([false, true])('install stops only its route session, canceled %s', as
   if (cancel)
     await assert.rejects(
       recoverAndroidSnapshotHelperRetirement({ deviceKey: a.key(), adb: a.provider.exec }),
-      (error) => normalizeError(error).details?.cause === 'The helper package was replaced.',
+      (error: { details?: { cause?: string } }) =>
+        error.details?.cause === 'The helper package was replaced.',
     );
 });
 

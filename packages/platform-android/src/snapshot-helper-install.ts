@@ -46,11 +46,11 @@ export function forgetAndroidSnapshotHelperInstall(options: {
 
 /** Why a snapshot capture refuses before it installs anything. */
 const SNAPSHOT_HELPER_INSTALL_REASONS = {
-  // The check could not establish a current build. No instrumentation ran.
+  // The check could not establish a current build.
   notCurrent: { reason: 'android-snapshot-helper-not-current' },
 } as const satisfies ReasonTable<'android snapshot helper'>;
 
-/** No current helper was established, so no instrumentation ran. */
+/** The requested command could not use a verified helper build. */
 export function isAndroidSnapshotHelperNotCurrentError(error: unknown): boolean {
   return asAppError(error).details?.reason === SNAPSHOT_HELPER_INSTALL_REASONS.notCurrent.reason;
 }
