@@ -39,6 +39,7 @@ export {
   readProcessIdentityFacts,
   readProcessStartTime,
   readDarwinIdentity,
+  registerDarwinIdentityObserver,
   type DarwinIdentity,
   processStartTimesDiffer,
   signalPidsBestEffort,

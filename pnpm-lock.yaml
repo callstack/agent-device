@@ -639,6 +639,8 @@ importers:
         specifier: workspace:*
         version: link:../test-kit
 
+  packages/darwin-identity: {}
+
   packages/device-selection:
     dependencies:
       '@agent-device/contracts':

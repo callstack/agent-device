@@ -1,13 +1,13 @@
-// #2376: builds the Darwin process-identity addon as one universal (arm64 + x86_64) N-API bundle.
-// `pnpm build` runs it, so the published package ships the prebuilt binary and a consumer install
-// compiles nothing; non-macOS builds skip — the addon loads only on darwin.
+// Builds the plugin's Darwin process-identity addon as one universal (arm64 + x86_64) N-API
+// bundle. The published package ships the prebuilt binary, so an installed plugin compiles
+// nothing; non-macOS builds skip — the addon loads only on darwin.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const root = path.resolve(import.meta.dirname, '..');
-const source = path.join(root, 'packages', 'host-kit', 'native', 'darwin-process-identity.c');
-const outputDir = path.join(root, 'native');
+const pkgRoot = path.resolve(import.meta.dirname, '..');
+const source = path.join(pkgRoot, 'native', 'darwin-process-identity.c');
+const outputDir = path.join(pkgRoot, 'native');
 const output = path.join(outputDir, 'darwin-process-identity.node');
 
 const COMPILER_OPTIONS = [
@@ -51,7 +51,7 @@ function main() {
     [...COMPILER_OPTIONS, ...UNIVERSAL_ARCH_FLAGS, '-I', include, '-o', output, source],
     { stdio: 'inherit' },
   );
-  console.log(`darwin-process-identity: built ${path.relative(root, output)} (universal)`);
+  console.log(`darwin-process-identity: built ${output} (universal)`);
 }
 
 main();

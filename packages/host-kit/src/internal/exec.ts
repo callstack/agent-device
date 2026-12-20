@@ -1,13 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createRequire } from 'node:module';
-import { constants, statSync } from 'node:fs';
+import { constants } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { spawn, spawnSync, type ChildProcess, type StdioOptions } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { StringDecoder } from 'node:string_decoder';
-import type { DarwinIdentityObserver, DarwinIdentityObserverLoad } from './host-process-types.ts';
 import {
   AppError,
   createRequestCanceledError,
@@ -936,47 +934,4 @@ function isEpipeError(error: unknown): boolean {
   return (
     error instanceof Error && 'code' in error && (error as NodeJS.ErrnoException).code === 'EPIPE'
   );
-}
-
-// #2376: the addon's loader — the package's native/ artifact, through the one layout this module runs from; nothing searches elsewhere.
-function darwinIdentityArtifact(): string | null {
-  const dir = import.meta.dirname;
-  const source = path.basename(dir) === 'internal' && path.basename(path.dirname(dir)) === 'src';
-  const bundled = path.basename(dir) === 'src' && path.basename(path.dirname(dir)) === 'dist';
-  if (!source && !bundled) return null;
-  return path.resolve(
-    dir,
-    source ? '../../../..' : '../..',
-    'native',
-    'darwin-process-identity.node',
-  );
-}
-
-const darwinFailure = (error: unknown): DarwinIdentityObserverLoad => ({
-  failure: { error, tool: 'darwin-process-identity' },
-});
-
-// One artifact, loaded purely; the stat's own errno survives — ENOENT is the tool never built,
-// EACCES a host refusal, and a present artifact that will not load keeps its true error.
-export function loadDarwinIdentityObserverFrom(artifact: string): DarwinIdentityObserverLoad {
-  try {
-    statSync(artifact);
-    return { observer: createRequire(import.meta.url)(artifact) as DarwinIdentityObserver };
-  } catch (error) {
-    return darwinFailure(error instanceof Error ? error : new Error(String(error)));
-  }
-}
-
-let darwinIdentityObserverLoad: DarwinIdentityObserverLoad | undefined;
-
-export function loadDarwinIdentityObserver(): DarwinIdentityObserverLoad {
-  if (darwinIdentityObserverLoad !== undefined) return darwinIdentityObserverLoad;
-  const artifact = darwinIdentityArtifact();
-  darwinIdentityObserverLoad =
-    artifact === null
-      ? darwinFailure(
-          new Error('the darwin-process-identity addon has no artifact for this layout'),
-        )
-      : loadDarwinIdentityObserverFrom(artifact);
-  return darwinIdentityObserverLoad;
 }

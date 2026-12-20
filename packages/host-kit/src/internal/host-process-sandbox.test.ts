@@ -1,20 +1,26 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { test } from 'vitest';
-import { mkdtempForTestSync } from './tmp-dir.fixtures.ts';
 
 const darwinOnly = process.platform === 'darwin' ? test : test.skip;
 
-darwinOnly('the sandbox that refuses /bin/ps still answers the identity read', () => {
-  const dir = mkdtempForTestSync('agent-device-sandbox-identity-');
-  const scriptPath = path.join(dir, 'identity-probe.ts');
-  fs.writeFileSync(
-    scriptPath,
-    `import { spawn } from 'node:child_process';
+darwinOnly(
+  'the sandbox that refuses /bin/ps fails the identity read with its typed refusal',
+  () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-device-sandbox-refusal-'));
+    const scriptPath = path.join(dir, 'refusal-probe.ts');
+    fs.writeFileSync(
+      scriptPath,
+      `import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { readProcessCommand, readProcessStartTime } from ${JSON.stringify(path.resolve(import.meta.dirname, '../process.ts'))};
+import {
+  classifyProcessIdentityReadFailure,
+  readProcessCommand,
+  readProcessStartTime,
+} from ${JSON.stringify(path.resolve(import.meta.dirname, '../process.ts'))};
 
 const child = spawn(process.execPath, ['-e', 'process.stdin.resume()'], {
   stdio: ['pipe', 'ignore', 'ignore'],
@@ -39,36 +45,49 @@ try {
   psDenied = true;
 }
 
-const token = readProcessStartTime(child.pid!);
-const command = readProcessCommand(child.pid!);
-console.log(JSON.stringify({ psDenied, token, command }));
+let refusal;
+const token = readProcessStartTime(child.pid, (failure) => {
+  refusal ??= failure;
+});
+const command = readProcessCommand(child.pid, undefined, (failure) => {
+  refusal ??= failure;
+});
+console.log(JSON.stringify({
+  psDenied,
+  token,
+  command,
+  refusal: refusal === undefined ? null : classifyProcessIdentityReadFailure(refusal),
+}));
 child.stdin?.end();
 await once(child, 'exit');
 `,
-  );
-
-  let output: string;
-  try {
-    output = execFileSync(
-      'sandbox-exec',
-      ['-p', '(version 1)(allow default)', 'node', '--experimental-strip-types', scriptPath],
-      { encoding: 'utf8', timeout: 30_000 },
     );
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-  const result = JSON.parse(output.trim().split('\n').at(-1) ?? '') as {
-    psDenied: boolean;
-    token: string | null;
-    command: string | null;
-  };
-  assert.equal(result.psDenied, true, 'the sandbox must refuse the /bin/ps spawn');
-  assert.ok(
-    result.token?.startsWith('macos:') && /^macos:\d+:\d{1,6}$/.test(result.token),
-    `expected the owner to answer with a birth token, got ${result.token}`,
-  );
-  assert.ok(
-    result.command && result.command.length > 0,
-    `expected the owner to answer the command from KERN_PROCARGS2, got ${result.command}`,
-  );
-});
+
+    let output: string;
+    try {
+      output = execFileSync(
+        'sandbox-exec',
+        ['-p', '(version 1)(allow default)', 'node', '--experimental-strip-types', scriptPath],
+        { encoding: 'utf8', timeout: 30_000 },
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+    const result = JSON.parse(output.trim().split('\n').at(-1) ?? '') as {
+      psDenied: boolean;
+      token: string | null;
+      command: string | null;
+      refusal: { reason: string; tool: string; errno?: string } | null;
+    };
+    assert.equal(result.psDenied, true, 'the sandbox must refuse the /bin/ps spawn');
+    assert.equal(result.token, null, 'a refused read answers nothing');
+    assert.equal(result.command, null);
+    assert.equal(
+      result.refusal?.reason,
+      'process-identity-read-denied',
+      'the refusal classifies the host denial with its evidence',
+    );
+    assert.equal(result.refusal?.tool, '/bin/ps');
+    assert.match(result.refusal?.errno ?? '', /^E(PERM|NOENT)$/);
+  },
+);

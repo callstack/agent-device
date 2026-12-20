@@ -173,6 +173,9 @@ export function getReplayPluginInstallation(id: ReplayFormat) {
  */
 export const DEVICE_ROUTER_PLUGIN_PACKAGE = '@agent-device/router';
 
+/** The in-process macOS identity plugin: installed explicitly, its observer fills core's hook. */
+export const DARWIN_IDENTITY_PLUGIN_PACKAGE = '@agent-device/darwin-identity';
+
 /** The providers of the hosted vendor plugins that the DeviceRouter package depends on. */
 const DEVICE_ROUTER_VENDOR_PROVIDERS = ['adc', 'limrun', 'revyl', 'runcloud'];
 
@@ -205,6 +208,7 @@ export function firstPartyPluginPackages(): string[] {
       .filter(({ release }) => release === undefined)
       .map(({ package: name }) => name),
     DEVICE_ROUTER_PLUGIN_PACKAGE,
+    DARWIN_IDENTITY_PLUGIN_PACKAGE,
     ...Object.values(OPTIONAL_PLATFORM_PLUGIN_CATALOG).map(({ package: name }) => name),
     MACOS_PLATFORM_PLUGIN_DECLARATION.package,
     ...Object.values(REPLAY_PLUGIN_INSTALLATIONS).map(({ package: name }) => name),

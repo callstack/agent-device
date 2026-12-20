@@ -61,5 +61,5 @@ docs/evidence/ios-simulator-ax-bridge-*.json.gz
 CHANGELOG.md
 .changeset/
 
-# The #2376 addon: built universal by `pnpm build`, packed from native/ into the tarball.
-/native/*.node
+# The darwin-identity plugin's addon: built universal by the plugin's own build, never by core.
+/packages/darwin-identity/native/*.node

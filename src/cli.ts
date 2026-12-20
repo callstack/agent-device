@@ -100,7 +100,9 @@ export async function runCli(
   host: HostEnvironment = captureHostEnvironment(process),
 ): Promise<void> {
   // One invocation prepares each plugin home once, whichever route or transport asks first.
-  const { withPluginPreparation } = await import('@agent-device/plugins/plugin-sync');
+  const { prepareDarwinIdentityReader, withPluginPreparation } =
+    await import('@agent-device/plugins/plugin-sync');
+  await prepareDarwinIdentityReader(host.env);
   await withCommandHost(
     { host, requestEnv: undefined },
     async () => await withPluginPreparation(() => runCliOnHost(argv, deps, host)),

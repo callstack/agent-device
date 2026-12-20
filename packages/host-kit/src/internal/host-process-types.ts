@@ -149,10 +149,6 @@ export type DarwinIdentityObserver = Readonly<{
   list(): ReadonlyArray<{ pid: number; ppid: number }>;
 }>;
 
-export type DarwinIdentityObserverLoad = Readonly<
-  { observer: DarwinIdentityObserver } | { failure: ProcessIdentityReadFailure }
->;
-
 export type DarwinIdentity =
   | Readonly<{
       outcome: 'observed';

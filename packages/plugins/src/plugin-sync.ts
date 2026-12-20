@@ -1,6 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import {
+  registerDarwinIdentityObserver,
+  type DarwinIdentityObserver,
+} from '@agent-device/host-kit/process';
 import { resolveUserConfigPath } from '@agent-device/host-kit/path-resolution';
 import { writeStderrBestEffort } from '@agent-device/host-kit/stderr';
 import { isRecord } from '@agent-device/kernel/record';
@@ -106,6 +111,38 @@ export async function startStandaloneDaemon<T>(
   await prepareInstalledPlugins(host, { signal });
   if (signal.aborted) return undefined;
   return await withPluginLaunchLock(host.env, start);
+}
+
+const DARWIN_IDENTITY_PLUGIN = '@agent-device/darwin-identity';
+
+let darwinIdentityReader: Promise<void> | undefined;
+
+/**
+ * Fills host-kit's identity hook from the installed darwin-identity plugin, once per process.
+ * Advisory, like the sync: a missing selection, an unreadable home, or a plugin whose addon was
+ * never built leaves the hook empty, and every Darwin identity read then answers from the process
+ * table and discloses its refusal. The observer is injected here so the plugin never bundles a
+ * second copy of core.
+ */
+export function prepareDarwinIdentityReader(env: NodeJS.ProcessEnv): Promise<void> {
+  darwinIdentityReader ??= loadDarwinIdentityReader(env).catch(() => undefined);
+  return darwinIdentityReader;
+}
+
+async function loadDarwinIdentityReader(env: NodeJS.ProcessEnv): Promise<void> {
+  const { installationDirectory, readPluginConfig, resolveStoreHome } = await import('./store.ts');
+  const { discoverPluginEntry } = await import('./discovery.ts');
+  const selection = readPluginConfig(env).plugins?.[DARWIN_IDENTITY_PLUGIN];
+  if (!selection) return;
+  const directory = installationDirectory(
+    resolveStoreHome(env).home,
+    DARWIN_IDENTITY_PLUGIN,
+    selection.installation,
+  );
+  const plugin: { createDarwinIdentityObserver(): DarwinIdentityObserver } = await import(
+    pathToFileURL(discoverPluginEntry(directory)).href
+  );
+  registerDarwinIdentityObserver(plugin.createDarwinIdentityObserver());
 }
 
 type SyncCheck = 'hit' | { core: string };

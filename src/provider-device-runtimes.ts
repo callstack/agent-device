@@ -41,6 +41,10 @@ export async function createDaemonProviderRuntimeComposition(
 ): Promise<ProviderRuntimeComposition> {
   const { storePluginCandidates, createPluginSelectionGuard } =
     await import('@agent-device/plugins/store');
+  // The daemon's own identity reads answer from the installed darwin-identity plugin, if one is
+  // installed; a standalone daemon reaches this through its composition like a launched child does.
+  const { prepareDarwinIdentityReader } = await import('@agent-device/plugins/plugin-sync');
+  await prepareDarwinIdentityReader(host.env);
   const stored = await storePluginCandidates(host.env);
   // An attachment daemon loads exactly the package the session names, and no other store plugin.
   const candidates = hostedAttachment

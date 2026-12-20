@@ -1,0 +1,42 @@
+{
+  "name": "@agent-device/darwin-identity",
+  "version": "0.22.8-dev",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "agent-device": {
+    "apiVersion": 3
+  },
+  "type": "module",
+  "description": "In-process macOS process-identity plugin for agent-device: the KERN_PROCARGS2 command, and the KERN_PROC_PID birth and zombie state.",
+  "files": [
+    "dist",
+    "native"
+  ],
+  "scripts": {
+    "build": "tsdown --config tsdown.config.ts && node scripts/build-addon.mjs",
+    "prepack": "pnpm build"
+  },
+  "exports": {
+    "./agent-device": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      "./agent-device": {
+        "import": "./dist/agent-device.mjs"
+      },
+      "./package.json": "./package.json"
+    },
+    "access": "public"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/callstack/agent-device.git",
+    "directory": "packages/darwin-identity"
+  }
+}
