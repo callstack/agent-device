@@ -1,4 +1,5 @@
 import {
+  appLogRedactionIncompleteReason,
   ensureAppLogPath,
   resolveAppLogRedactionPatterns,
   resolveAppLogRotationConfig,
@@ -9,6 +10,7 @@ import type { AppLogOutputSink } from '@agent-device/contracts/app-log-runtime';
 import fs from 'node:fs';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { openVerifiedFileForAppend, openVerifiedFileForRead } from '@agent-device/host-kit/file';
+import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { requireManagedSessionArtifactPath } from '@agent-device/daemon-contracts/session-artifact-paths';
 
 export async function openAppLogOutput(
@@ -24,6 +26,18 @@ export async function openAppLogOutput(
   let pending = '';
   let writes = Promise.resolve();
   let disposal: Promise<void> | undefined;
+  // A refused batch drops its lines silently to the app; the host hears once per sink, with
+  // the owner's reason and never the text or the patterns that would quote what they protect.
+  let refusalReported = false;
+  const reportDroppedLines = () => {
+    if (refusalReported) return;
+    refusalReported = true;
+    emitDiagnostic({
+      level: 'warn',
+      phase: 'app_log_output_lines_dropped',
+      data: { reason: appLogRedactionIncompleteReason() },
+    });
+  };
   const enqueue = (work: () => Promise<void>) => {
     const next = writes.then(work);
     writes = next.catch(() => undefined);
@@ -45,9 +59,10 @@ export async function openAppLogOutput(
     const lines = combined.split('\n');
     pending = lines.pop() ?? '';
     const redacted = await redactLines(lines);
-    // A batch past its deadline is dropped, not written: those lines never reach disk, and the
-    // stream keeps serving the app rather than stalling the daemon on a slow rule.
-    if (redacted !== undefined) await writeOutput(output, redacted);
+    // A batch past its deadline is dropped, not written: those lines never reach disk, the host
+    // hears once per sink, and the stream keeps serving the app rather than stalling on a slow rule.
+    if (redacted === undefined) reportDroppedLines();
+    else await writeOutput(output, redacted);
     await rotateIfNeeded();
   };
   const redactLines = async (lines: readonly string[]) =>
@@ -64,7 +79,8 @@ export async function openAppLogOutput(
         if (pending) {
           // Ended with its newline, so the next writer starts a line and a reader sees this one.
           const redacted = await redactLines([pending]);
-          if (redacted !== undefined) await writeOutput(output, redacted);
+          if (redacted === undefined) reportDroppedLines();
+          else await writeOutput(output, redacted);
           pending = '';
         }
         await closeOutput(output);

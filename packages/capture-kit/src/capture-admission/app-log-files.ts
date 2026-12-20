@@ -93,6 +93,11 @@ export function appLogRedactionIncompleteError(): AppError {
   );
 }
 
+/** The refused-window reason for callers that report one without carrying the error. */
+export function appLogRedactionIncompleteReason(): string {
+  return APP_LOG_REDACTION_REASONS.redactionIncomplete.reason;
+}
+
 /**
  * The host's configured rules, resolved once. An invalid entry is a typed refusal carrying the
  * field's position, never the pattern text, which can quote the secret the rule protects.
