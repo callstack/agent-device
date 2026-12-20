@@ -11,10 +11,9 @@ import type {
 } from './host-process-types.ts';
 
 /**
- * The Darwin identity reader hook: the token grammar of the plugin's birth, the scope entries
- * bind into, and the translation of one native observation into the read layer's answers. Every
- * function that answers from a reader answers `undefined` or `null` until one is bound, and the
- * process-table reads answer instead.
+ * The Darwin identity reader hook: the plugin's birth token grammar, the scopes entries bind
+ * into, and one native observation's translation into the read layer's answers. Unbound reads
+ * answer from the process table.
  */
 
 /** A `macos:` token's whole-second start and microsecond remainder — the sysctl birth, verbatim; the addon writes seconds as a signed int64 and never zero. */

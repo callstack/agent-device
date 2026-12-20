@@ -56,9 +56,10 @@ type ObservationOverrides = Partial<{
 }>;
 
 /** A stub reader that records every pid it was asked and answers one observation shape. */
-function stubObserver(overrides: ObservationOverrides = {}): DarwinIdentityObserver & {
-  asked: number[];
-} {
+function stubObserver(
+  overrides: ObservationOverrides = {},
+  list: () => ReadonlyArray<{ pid: number; ppid: number }> = () => [],
+): DarwinIdentityObserver & { asked: number[] } {
   const asked: number[] = [];
   return {
     asked,
@@ -75,7 +76,7 @@ function stubObserver(overrides: ObservationOverrides = {}): DarwinIdentityObser
         ...overrides,
       };
     },
-    list: () => [],
+    list,
   };
 }
 
@@ -209,39 +210,21 @@ test('an observation outside the exact sets answers nothing', () => {
 test('the listing answers the bounded table only for a bound reader', () => {
   pinDarwin();
   assert.equal(listHostProcessIdentities(), null, 'no reader, no listing');
-  bindDaemonIdentityObserver({
-    observe: () => ({
-      status: 'released',
-      errno: '',
-      state: '',
-      birth: '',
-      command: null,
-      commandOutcome: '',
-      commandErrno: '',
-    }),
-    list: () => [
+  bindDaemonIdentityObserver(
+    stubObserver({}, () => [
       { pid: 1, ppid: 0 },
-      { pid: 4242424, ppid: 1 },
-    ],
-  });
+      { pid: 4_242_424, ppid: 1 },
+    ]),
+  );
   assert.deepEqual(listHostProcessIdentities(), [
     { pid: 1, ppid: 0, command: '' },
-    { pid: 4242424, ppid: 1, command: '' },
+    { pid: 4_242_424, ppid: 1, command: '' },
   ]);
-  bindDaemonIdentityObserver({
-    observe: () => ({
-      status: 'released',
-      errno: '',
-      state: '',
-      birth: '',
-      command: null,
-      commandOutcome: '',
-      commandErrno: '',
-    }),
-    list: () => {
+  bindDaemonIdentityObserver(
+    stubObserver({}, () => {
       throw new Error('listing fault');
-    },
-  });
+    }),
+  );
   assert.equal(listHostProcessIdentities(), null, 'a listing that throws answers nothing');
 });
 
