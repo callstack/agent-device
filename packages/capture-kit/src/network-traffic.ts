@@ -238,17 +238,35 @@ function finalizeNetworkScan(
   window: ScannedWindow,
   scanned: ScannedNetworkWindow,
 ): NetworkScan {
-  // The newest entries that fit the limit win, after suppression has dropped what it dropped.
-  const entries = scanned.entries.slice(0, limits.maxEntries);
-  for (const entry of entries) truncateNetworkEntry(entry, limits.maxPayloadChars);
+  // Suppression drops the entries whose masked opening they borrowed before the limit counts
+  // the newest survivors.
+  let entries = scanned.entries;
+  if (scanned.matchedOpenings.size > 0) {
+    entries = entries.filter((entry) => {
+      const originLine = scanned.originLines.get(entry);
+      return originLine === undefined || !scanned.matchedOpenings.has(originLine);
+    });
+  }
+  const kept = entries.slice(0, limits.maxEntries);
+  for (const entry of kept) truncateNetworkEntry(entry, limits.maxPayloadChars);
+  // One pass over the window counts every unnamed task: it resolves to no opening, or to a
+  // masked one, past the parse bound or within it.
+  const unnamedRequestIds =
+    scanned.cfNetworkConnections === undefined
+      ? []
+      : collectUnnamedCfNetworkTasks(
+          window.lines,
+          scanned.cfNetworkConnections,
+          scanned.matchedOpenings,
+        );
   return Object.freeze({
     dump: Object.freeze({
       path: options.path,
       exists: true,
       scannedLines: window.lines.length,
-      matchedLines: entries.length,
-      entries: Object.freeze(entries),
-      unnamedRequests: scanned.unnamedRequestIds.length,
+      matchedLines: kept.length,
+      entries: Object.freeze(kept),
+      unnamedRequests: unnamedRequestIds.length,
       include: limits.include,
       limits: Object.freeze({
         maxEntries: limits.maxEntries,
@@ -256,9 +274,9 @@ function finalizeNetworkScan(
         maxScanLines: limits.maxScanLines,
       }),
     }),
-    unnamedRequestIds: Object.freeze(scanned.unnamedRequestIds),
-    identities: retainedKeys(scanned.identities, entries),
-    taskIds: retainedKeys(scanned.taskIds, entries),
+    unnamedRequestIds: Object.freeze(unnamedRequestIds),
+    identities: retainedKeys(scanned.identities, kept),
+    taskIds: retainedKeys(scanned.taskIds, kept),
   });
 }
 
@@ -278,14 +296,16 @@ function retainedKeys<K>(
   return retained;
 }
 
-type ScannedNetworkWindow = Readonly<{
-  entries: NetworkEntry[];
-  unnamedRequestIds: string[];
+type ScannedNetworkWindow = {
+  readonly entries: NetworkEntry[];
   /** The opening line each origin-derived entry resolved its URL from. */
-  originLines: Map<NetworkEntry, number>;
-  identities: Map<NetworkEntry, string>;
-  taskIds: Map<NetworkEntry, string>;
-}>;
+  readonly originLines: Map<NetworkEntry, number>;
+  readonly identities: Map<NetworkEntry, string>;
+  readonly taskIds: Map<NetworkEntry, string>;
+  readonly cfNetworkConnections: CfNetworkConnectionIndex | undefined;
+  /** The masked opening lines the applied decisions recorded; the unnamed accounting reads them. */
+  matchedOpenings: Set<number>;
+};
 
 function scanNetworkWindow(
   lines: readonly string[],
@@ -300,18 +320,17 @@ function scanNetworkWindow(
     cfNetworkConnections && options.joinCfNetworkOutcomes
       ? indexCfNetworkOpeningOutcomes(lines)
       : undefined;
-  const unnamedRequestIds = cfNetworkConnections
-    ? collectUnnamedCfNetworkTasks(lines, cfNetworkConnections)
-    : [];
   const originLines = new Map<NetworkEntry, number>();
   const identities = new Map<NetworkEntry, string>();
   const taskIds = new Map<NetworkEntry, string>();
   const entries: NetworkEntry[] = [];
+  // Without indexed connections nothing borrows an origin, so the scan stops at the limit.
+  const openingsIndexed = cfNetworkConnections !== undefined && cfNetworkConnections.size > 0;
   for (let i = lines.length - 1; i >= 0; i -= 1) {
-    // The unredacted scan stops at the limit. The boundary scan stops parsing once the
-    // entries suppression cannot remove alone fill it — older entries can never render —
-    // but keeps meeting older opening URLs, which can suppress a kept borrower.
-    if (shown && cfNetworkConnections !== undefined) {
+    // The boundary scan stops parsing once the entries suppression cannot remove alone fill
+    // the limit — older entries can never render — but keeps meeting older opening URLs,
+    // which mask the origins kept entries borrow.
+    if (shown && openingsIndexed) {
       if (entries.length - originLines.size >= limits.maxEntries) {
         collectOpeningShownValue(lines[i], i, null, shown);
         continue;
@@ -336,7 +355,14 @@ function scanNetworkWindow(
     identities.set(parsed, windowRecordIdentity(parsed));
     if (parsed.packetId !== undefined) taskIds.set(parsed, parsed.packetId);
   }
-  return { entries, unnamedRequestIds, originLines, identities, taskIds };
+  return {
+    entries,
+    originLines,
+    identities,
+    taskIds,
+    cfNetworkConnections,
+    matchedOpenings: new Set(),
+  };
 }
 
 /**
@@ -704,41 +730,18 @@ function decideShownField(
   fields.set(field, decision);
 }
 
-/** Writes the decisions: each field's final decision, and the openings' suppression. */
+/** Writes the decisions: each field's final decision, and the masked openings the accounting reads. */
 function applyShownDecisions(scanned: ScannedNetworkWindow, decisions: ShownDecisions): void {
   for (const [entry, fields] of decisions.fields) {
     for (const [field, decision] of fields) {
       entry[field] = decision.kind === 'mask' ? REDACTED : decision.value;
     }
   }
-  if (decisions.matchedOpenings.size > 0) {
-    suppressBorrowedOrigins(scanned, decisions.matchedOpenings);
-  }
+  scanned.matchedOpenings = decisions.matchedOpenings;
 }
 
 function isShownNumberField(field: ShownField): field is (typeof SHOWN_NUMBER_FIELDS)[number] {
   return (SHOWN_NUMBER_FIELDS as readonly string[]).includes(field);
-}
-
-function suppressBorrowedOrigins(
-  scanned: ScannedNetworkWindow,
-  matchedOpenings: ReadonlySet<number>,
-): void {
-  const kept: NetworkEntry[] = [];
-  for (const entry of scanned.entries) {
-    const originLine = scanned.originLines.get(entry);
-    if (originLine === undefined || !matchedOpenings.has(originLine)) {
-      kept.push(entry);
-      continue;
-    }
-    // The original task ID, not the display mask: unnamed bookkeeping reconciles on originals.
-    const taskId = scanned.taskIds.get(entry) ?? entry.packetId;
-    if (taskId !== undefined && !scanned.unnamedRequestIds.includes(taskId)) {
-      scanned.unnamedRequestIds.push(taskId);
-    }
-  }
-  scanned.entries.length = 0;
-  scanned.entries.push(...kept);
 }
 
 function includesHeaders(include: NetworkDump['include']): boolean {
@@ -883,20 +886,22 @@ function parseCfNetworkReusedTaskIdentity(
 function collectUnnamedCfNetworkTasks(
   lines: readonly string[],
   index: CfNetworkConnectionIndex,
+  matchedOpenings: ReadonlySet<number>,
 ): string[] {
   const unnamed = new Set<string>();
   for (const [lineIndex, line] of lines.entries()) {
-    const task = unnamedCfNetworkTaskOn(line, index, lineIndex);
+    const task = unnamedCfNetworkTaskOn(line, index, lineIndex, matchedOpenings);
     if (task !== undefined) unnamed.add(task);
   }
   return [...unnamed];
 }
 
-/** The identity of a reused task on this line that resolves to no origin. */
+/** The identity of a reused task on this line whose origin it cannot show: it resolves to no opening, or to a masked one. */
 function unnamedCfNetworkTaskOn(
   line: string,
   index: CfNetworkConnectionIndex,
   lineIndex: number,
+  matchedOpenings: ReadonlySet<number>,
 ): string | undefined {
   if (!line.includes('summary for task')) return undefined;
   const summary = CFNETWORK_TASK_SUMMARY.exec(line);
@@ -905,7 +910,8 @@ function unnamedCfNetworkTaskOn(
   if (fields.get('reused') !== '1') return undefined;
   const connection = fields.get('connection');
   const key = connection === undefined ? undefined : cfNetworkConnectionKey(line, connection);
-  if (key !== undefined && resolveCfNetworkOrigin(index, key, lineIndex)) return undefined;
+  const resolved = key === undefined ? undefined : resolveCfNetworkOrigin(index, key, lineIndex);
+  if (resolved !== undefined && !matchedOpenings.has(resolved.lineIndex)) return undefined;
   return cfNetworkTaskId(line);
 }
 

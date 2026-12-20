@@ -347,10 +347,12 @@ test('a large ordinary window checks only the kept entries shown values', async 
 });
 
 // The parse bound stops rebuilding entries once the kept ones can no longer be pushed out, but
-// an older opening still meets the rules and suppresses the entries that borrowed it.
+// an older opening still meets the rules: it suppresses the borrowers it named, past the bound
+// or within it, and every such borrower stays counted as unnamed.
 test('an older opening past the parse bound still suppresses its borrowers', async () => {
   const lines = [
     'App[42:a] [C9 url: wss://private.test/socket, tcp]',
+    'App[42:a] [com.apple.CFNetwork:Summary] Task <9C1D77B4-0E52-4A18-9D31-7F0A2B4C6E88>.<3> summary for task success {transaction_duration_ms=1, response_status=200, connection=9, reused=1}',
     'GET https://filler1.example.test status=200',
     'GET https://filler2.example.test status=200',
     'GET https://filler3.example.test status=200',
@@ -371,7 +373,8 @@ test('an older opening past the parse bound still suppresses its borrowers', asy
     dump.entries.map((entry) => entry.url),
     ['https://filler3.example.test', 'https://filler2.example.test'],
   );
-  // The suppressed borrower's task stays accounted for as unnamed.
-  assert.equal(dump.unnamedRequests, 1);
+  // The newest borrower sits within the bound; the older one sits past it — both masked origins
+  // keep their tasks counted as unnamed.
+  assert.equal(dump.unnamedRequests, 2);
   assert.doesNotMatch(JSON.stringify(dump), /private\.test/);
 });

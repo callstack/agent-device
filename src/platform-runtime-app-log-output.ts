@@ -1,5 +1,5 @@
 import {
-  appLogRedactionIncompleteReason,
+  APP_LOG_REDACTION_INCOMPLETE_REASON,
   ensureAppLogPath,
   resolveAppLogRedactionPatterns,
   resolveAppLogRotationConfig,
@@ -26,18 +26,6 @@ export async function openAppLogOutput(
   let pending = '';
   let writes = Promise.resolve();
   let disposal: Promise<void> | undefined;
-  // A refused batch drops its lines silently to the app; the host hears once per sink, with
-  // the owner's reason and never the text or the patterns that would quote what they protect.
-  let refusalReported = false;
-  const reportDroppedLines = () => {
-    if (refusalReported) return;
-    refusalReported = true;
-    emitDiagnostic({
-      level: 'warn',
-      phase: 'app_log_output_lines_dropped',
-      data: { reason: appLogRedactionIncompleteReason() },
-    });
-  };
   const enqueue = (work: () => Promise<void>) => {
     const next = writes.then(work);
     writes = next.catch(() => undefined);
@@ -54,33 +42,41 @@ export async function openAppLogOutput(
       output = openAppendOutput(pathname);
     }
   };
+  // A refused batch drops its lines silently to the app; the host hears once per sink, with the
+  // owner's reason and never the text or the patterns. The stream keeps serving rather than
+  // stalling the daemon on a slow rule.
+  let refusalReported = false;
+  const reportDroppedLines = () => {
+    if (refusalReported) return;
+    refusalReported = true;
+    emitDiagnostic({
+      level: 'warn',
+      phase: 'app_log_output_lines_dropped',
+      data: { reason: APP_LOG_REDACTION_INCOMPLETE_REASON },
+    });
+  };
+  const writeRedactedLines = async (lines: readonly string[]) => {
+    const results = await redactAppLogTextsBounded(
+      lines.map((line) => ({ text: `${line}\n`, complete: false })),
+      patterns,
+    );
+    if (results === undefined) reportDroppedLines();
+    else await writeOutput(output, results.map((result) => result.text).join(''));
+  };
   const writeText = async (text: string) => {
     const combined = `${pending}${text}`;
     const lines = combined.split('\n');
     pending = lines.pop() ?? '';
-    const redacted = await redactLines(lines);
-    // A batch past its deadline is dropped, not written: those lines never reach disk, the host
-    // hears once per sink, and the stream keeps serving the app rather than stalling on a slow rule.
-    if (redacted === undefined) reportDroppedLines();
-    else await writeOutput(output, redacted);
+    await writeRedactedLines(lines);
     await rotateIfNeeded();
   };
-  const redactLines = async (lines: readonly string[]) =>
-    await redactAppLogTextsBounded(
-      lines.map((line) => ({ text: `${line}\n`, complete: false })),
-      patterns,
-    ).then((results) =>
-      results === undefined ? undefined : results.map((result) => result.text).join(''),
-    );
   return {
     write: async (chunk) => await enqueue(async () => await writeText(decodeAppLogChunk(chunk))),
     [Symbol.asyncDispose]: async () => {
       disposal ??= enqueue(async () => {
         if (pending) {
           // Ended with its newline, so the next writer starts a line and a reader sees this one.
-          const redacted = await redactLines([pending]);
-          if (redacted === undefined) reportDroppedLines();
-          else await writeOutput(output, redacted);
+          await writeRedactedLines([pending]);
           pending = '';
         }
         await closeOutput(output);
