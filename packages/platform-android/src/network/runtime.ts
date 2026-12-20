@@ -144,18 +144,15 @@ async function recoverPackageTraffic(
   const pids = collectPackagePids(result.stdout, appBundleId, currentPid);
   if (pids.length === 0) return undefined;
   const pidSet = new Set(pids);
-  // Each selected line keeps its original terminator, so a rule anchored to one matches the
-  // record the live writer saw; a genuinely unterminated final line stays unterminated.
-  const parts = result.stdout.split('\n');
-  const text = parts
-    .map((line, index) => ({ line, terminated: index < parts.length - 1 }))
-    .filter(({ line }) => {
+  // Splitting after each newline keeps the original terminator for line-end-anchored rules.
+  const text = result.stdout
+    .split(/(?<=\n)/)
+    .filter((line) => {
       if (!line.trim()) return false;
       if (line.includes(appBundleId)) return true;
       const pid = /\(\s*(\d+)\)\s*:/.exec(line)?.[1];
       return Boolean(pid && pidSet.has(pid));
     })
-    .map(({ line, terminated }) => (terminated ? `${line}\n` : line))
     .join('');
   return text.trim() ? { text, pids } : undefined;
 }
