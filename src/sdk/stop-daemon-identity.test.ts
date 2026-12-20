@@ -115,15 +115,15 @@ test('a pre-aborted stop resolves no reader and dispatches no stop', async () =>
   const controller = new AbortController();
   controller.abort();
 
-  const error = (await stopDaemon(connection(), {
+  const rejection = (await stopDaemon(connection(), {
     host: hostFor('/home-a'),
     signal: controller.signal,
-  }).catch((caught: unknown) => caught)) as {
+  }).catch((error: unknown) => error)) as {
     details?: { reason?: string; outcome?: string };
   };
 
-  assert.equal(error?.details?.reason, 'request_canceled');
-  assert.equal(error?.details?.outcome, 'unconfirmed');
+  assert.equal(rejection?.details?.reason, 'request_canceled');
+  assert.equal(rejection?.details?.outcome, 'unconfirmed');
   assert.equal(mocks.resolveReader.mock.calls.length, 0, 'the plugin reader was never resolved');
   assert.equal(mocks.stopLocalDaemon.mock.calls.length, 0, 'the stop was never dispatched');
 });

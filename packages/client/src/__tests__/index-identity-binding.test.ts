@@ -16,14 +16,11 @@ vi.mock('@agent-device/daemon-client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@agent-device/daemon-client')>();
   return {
     ...actual,
-    createDaemonTransport: vi.fn(
-      () =>
-        async (req: { flags?: { daemonBaseUrl?: string } }) => {
-          order.push('send');
-          sentUrls.push(req.flags?.daemonBaseUrl ?? null);
-          return { ok: true, data: {} };
-        },
-    ),
+    createDaemonTransport: vi.fn(() => async (req: { flags?: { daemonBaseUrl?: string } }) => {
+      order.push('send');
+      sentUrls.push(req.flags?.daemonBaseUrl ?? null);
+      return { ok: true, data: {} };
+    }),
     createIdentityReaderResolver: vi.fn((host: { env: NodeJS.ProcessEnv }) => {
       order.push(`resolver:${host.env.AGENT_DEVICE_HOME ?? ''}`);
       let resolving: Promise<unknown> | undefined;
