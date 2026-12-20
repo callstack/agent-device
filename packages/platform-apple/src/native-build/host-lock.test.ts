@@ -42,7 +42,12 @@ function refuseProcRead(file: unknown): void {
   if (String(file).startsWith('/proc/')) throw new Error('proc is hidden from this test');
 }
 
+const HOST_PLATFORM = Object.getOwnPropertyDescriptor(process, 'platform')!;
+
 beforeEach(() => {
+  // The read counting below observes `ps` spawns: macOS identity answers from the addon boundary,
+  // which spawns nothing, so the counting model pins the POSIX process table.
+  Object.defineProperty(process, 'platform', { ...HOST_PLATFORM, value: 'linux' });
   // Linux answers from `/proc` first; hiding it from blocking and async reads makes every host
   // read the process table.
   const { readFileSync } = fs;
@@ -66,6 +71,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  Object.defineProperty(process, 'platform', HOST_PLATFORM);
 });
 
 async function lockRecorder() {

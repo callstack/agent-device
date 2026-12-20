@@ -101,9 +101,14 @@ export async function runCli(
 ): Promise<void> {
   // One invocation prepares each plugin home once, whichever route or transport asks first.
   const { withPluginPreparation } = await import('@agent-device/plugins/plugin-sync');
-  await withCommandHost(
-    { host, requestEnv: undefined },
-    async () => await withPluginPreparation(() => runCliOnHost(argv, deps, host)),
+  // The invocation's identity scope: preparation binds the resolved observer after the plugin
+  // sync, and every identity read in this invocation answers from it.
+  const { runWithDarwinIdentityScope } = await import('@agent-device/host-kit/process');
+  await runWithDarwinIdentityScope(async () =>
+    withCommandHost(
+      { host, requestEnv: undefined },
+      async () => await withPluginPreparation(() => runCliOnHost(argv, deps, host)),
+    ),
   );
 }
 
@@ -139,10 +144,12 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
       updateDiagnosticsScope({ command });
       // Before provider admission, router installation, booking or any daemon launch.
       const { commandSyncsPlugins } = await import('@agent-device/command-registry/registry');
-      if (commandSyncsPlugins(command))
-        await (
-          await import('@agent-device/plugins/plugin-sync')
-        ).prepareInstalledPlugins(host, { core: version });
+      const { bindDarwinIdentityReader, prepareInstalledPlugins } =
+        await import('@agent-device/plugins/plugin-sync');
+      if (commandSyncsPlugins(command)) await prepareInstalledPlugins(host, { core: version });
+      // After the conditional sync, so a command that installs or replaces the identity plugin is
+      // seen here; the resolved observer binds into this invocation's scope for every later read.
+      await bindDarwinIdentityReader(host.env);
       if (parsed.flags.appUrl) registerDiagnosticSensitiveValue(parsed.flags.appUrl);
       const debugOutputEnabled = isParsedDebugRequested(command, parsed.providedFlags);
       const ctx = await resolveRunContextOrExit(parsed, {

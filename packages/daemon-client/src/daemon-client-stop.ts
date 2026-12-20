@@ -38,7 +38,7 @@ const DAEMON_STOP_REFUSAL_REASONS = {
   // The registered daemon has the connection's pid, but no readable start time proves it is the same
   // lifetime or a successor, so nothing was signaled.
   identityUnproven: { reason: 'daemon-identity-unproven' },
-  // A process-identity read was unavailable, so verification could not complete — an earlier signal may already have been sent; `details.identityUnavailable` names the read.
+  // A process-identity read was unavailable, so verification could not complete — an earlier signal may already have been sent; `details.identityUnavailable` names the read. On macOS the hint names the `@agent-device/darwin-identity` plugin, which reads identity in-process without the process table.
   identityReadRefused: { reason: 'daemon-identity-read-refused' },
 } as const satisfies ReasonTable<'daemon lifecycle'>;
 

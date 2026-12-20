@@ -15,6 +15,7 @@ import {
   createTestHostEnvironment,
   closeLoopbackServer,
   mkdtempForTestSync,
+  staleBirthTokenLike,
   startHttpDaemonFixture,
   skipWhenLoopbackUnavailable,
 } from '@agent-device/test-kit';
@@ -871,12 +872,7 @@ test.for(['dead', 'recycled'])(
         JSON.stringify({
           ...fields(previous.port),
           pid: kind === 'dead' ? 999_999_999 : process.pid,
-          processStartTime:
-            process.platform === 'win32'
-              ? '000000000000000000001'
-              : observationIdentity.startTime?.startsWith('linux:')
-                ? 'linux:1'
-                : 'posix:1000',
+          processStartTime: staleBirthTokenLike(observationIdentity.startTime),
         }),
       );
       spawn.mockImplementation(

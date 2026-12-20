@@ -55,6 +55,18 @@ Install only packages you trust: plugin factories run with the daemon's host per
 
 A failed install keeps the previous selection. A running daemon keeps the plugin set and files it started with, including removed installations. To apply changes, close sessions and run `agent-device daemon stop` with the matching `--state-dir`; the next device command uses the new set. Use separate state directories for different plugin homes.
 
+## Install the macOS identity plugin
+
+On macOS, agent-device reads process identity with `/bin/ps`. The `@agent-device/darwin-identity` plugin answers those reads in-process from the kernel instead — the command from `KERN_PROCARGS2`, the start time and zombie state from `KERN_PROC_PID` — which is what a sandbox that refuses `/bin/ps` needs:
+
+```bash
+agent-device plugins add @agent-device/darwin-identity
+```
+
+Without the plugin, a refused read fails with a typed reason and this install hint. With it installed, recording ownership and daemon start and stop use its reader. The published package ships a prebuilt universal addon, so installation compiles nothing. A source checkout builds it with `pnpm --filter @agent-device/darwin-identity build`.
+
+Stop before you change this plugin in either direction. Finish your sessions and run `agent-device daemon stop`, add or remove the plugin, then restart the daemon: a running daemon must not meet a reader that changed under its registration, and verification never authorizes a signal across token sources. If the plugin was already changed before the daemon stopped, restore the plugin the daemon registered with, stop it, then apply the change. A daemon that registered with the plugin records its birth in the plugin's token form; after the plugin is removed, verification refuses rather than guesses until the daemon restarts and the next registration records a birth the process table can read.
+
 ## Install replay and test support
 
 Install the native replay plugin on the daemon host.

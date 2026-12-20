@@ -6,6 +6,7 @@ import { spawn, spawnSync, type ChildProcess, type StdioOptions } from 'node:chi
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { StringDecoder } from 'node:string_decoder';
+import type { DarwinIdentityObserver } from './host-process-types.ts';
 import {
   AppError,
   createRequestCanceledError,
@@ -939,9 +940,18 @@ function isEpipeError(error: unknown): boolean {
 /** The last instant the four-digit-year `lstart` rendering can name: 9999-12-31T23:59:59Z. */
 const POSIX_TOKEN_MAX_EPOCH_MS = 253_402_300_799_000;
 
+/** A `macos:` token's whole-second start and microsecond remainder — the sysctl birth, verbatim; the addon writes seconds as a signed int64 and never zero. */
+const MACOS_START_TOKEN = /^macos:([1-9]\d{0,18}):(0|[1-9]\d{0,5})$/;
+
 /** The source of a start token. A `posix:` value has one only in the form a read writes. */
-export function startTimeTokenSource(value: string): 'linux' | 'posix' | 'windows' | undefined {
+export function startTimeTokenSource(
+  value: string,
+): 'linux' | 'macos' | 'posix' | 'windows' | undefined {
   if (value.startsWith('linux:')) return 'linux';
+  if (value.startsWith('macos:')) {
+    const seconds = MACOS_START_TOKEN.exec(value)?.[1];
+    return seconds && BigInt(seconds) <= 9223372036854775807n ? 'macos' : undefined;
+  }
   const epochMs = /^posix:(0|[1-9]\d*000)$/.exec(value)?.[1];
   if (epochMs !== undefined && Number(epochMs) <= POSIX_TOKEN_MAX_EPOCH_MS) return 'posix';
   return /^\d{21}$/.test(value) ? 'windows' : undefined;
@@ -955,4 +965,35 @@ export function processStartTimesDiffer(
   if (!left || !right) return false;
   const source = startTimeTokenSource(left);
   return source !== undefined && source === startTimeTokenSource(right) && left !== right;
+}
+
+type DarwinIdentityScope = { observer: DarwinIdentityObserver | undefined };
+
+const darwinIdentityContext = new AsyncLocalStorage<DarwinIdentityScope>();
+let processDarwinIdentityObserver: DarwinIdentityObserver | undefined;
+
+/** Establishes the invocation's identity scope: preparation binds the resolved observer after the
+ *  plugin sync, and every identity read in the invocation answers from it. */
+export function runWithDarwinIdentityScope<T>(task: () => Promise<T>): Promise<T> {
+  const scope: DarwinIdentityScope = { observer: undefined };
+  return darwinIdentityContext.run(scope, task);
+}
+
+/** Binds the resolved observer into the current invocation scope; outside one, nothing binds. */
+export function bindDarwinIdentityObserver(observer: DarwinIdentityObserver | undefined): void {
+  const scope = darwinIdentityContext.getStore();
+  if (scope !== undefined) scope.observer = observer;
+}
+
+/** Binds the observer for the lifetime of the daemon that owns this process. Explicit because the
+ *  daemon outlives any single invocation; CLI processes never bind this way. */
+export function bindDaemonIdentityObserver(observer: DarwinIdentityObserver | undefined): void {
+  processDarwinIdentityObserver = observer;
+}
+
+export function currentDarwinIdentityObserver(): DarwinIdentityObserver | undefined {
+  // An existing scope is the answer even when its observer is explicitly empty: the daemon
+  // binding never leaks into an invocation that chose to answer nothing.
+  const scope = darwinIdentityContext.getStore();
+  return scope === undefined ? processDarwinIdentityObserver : scope.observer;
 }

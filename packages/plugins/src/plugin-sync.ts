@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { resolveUserConfigPath } from '@agent-device/host-kit/path-resolution';
 import { writeStderrBestEffort } from '@agent-device/host-kit/stderr';
 import { isRecord } from '@agent-device/kernel/record';
@@ -106,6 +107,57 @@ export async function startStandaloneDaemon<T>(
   await prepareInstalledPlugins(host, { signal });
   if (signal.aborted) return undefined;
   return await withPluginLaunchLock(host.env, start);
+}
+
+/** The observer the identity hook accepts, derived from the hook so no type import joins this closure. */
+type RegisteredDarwinIdentityObserver = Parameters<
+  typeof import('@agent-device/host-kit/process').bindDarwinIdentityObserver
+>[0];
+
+/**
+ * Resolves the installed darwin-identity plugin's observer, or nothing: no selection, a malformed
+ * config, an unreadable home, or a broken installation answers nothing, and every Darwin identity
+ * read then answers from the process table and discloses its refusal. Resolution is pure — it
+ * carries no registration side effect, so contexts never inherit each other's observers.
+ */
+export async function resolveDarwinIdentityReader(
+  env: NodeJS.ProcessEnv,
+): Promise<RegisteredDarwinIdentityObserver | undefined> {
+  if (process.platform !== 'darwin') return undefined;
+  try {
+    const { installationDirectory, readPluginConfig, resolveStoreHome } =
+      await import('./store.ts');
+    const { discoverPluginEntry } = await import('./discovery.ts');
+    // The name stays authoritative in contracts; reading it lazily keeps it out of this module's
+    // eager closure, which dozens of entry points load.
+    const { DARWIN_IDENTITY_PLUGIN_PACKAGE } =
+      await import('@agent-device/contracts/plugin-installation');
+    const home = resolveStoreHome(env).home;
+    const installation =
+      readPluginConfig(env).plugins?.[DARWIN_IDENTITY_PLUGIN_PACKAGE]?.installation;
+    if (installation === undefined) return undefined;
+    const directory = installationDirectory(home, DARWIN_IDENTITY_PLUGIN_PACKAGE, installation);
+    const plugin: {
+      default(options?: unknown): {
+        contributes: readonly [{ createObserver(): RegisteredDarwinIdentityObserver }];
+      };
+    } = await import(pathToFileURL(discoverPluginEntry(directory)).href);
+    return plugin.default(undefined).contributes[0].createObserver();
+  } catch {
+    return undefined;
+  }
+}
+
+/** Binds the resolved observer into the current CLI invocation's scope; outside one, nothing binds. */
+export async function bindDarwinIdentityReader(env: NodeJS.ProcessEnv): Promise<void> {
+  const { bindDarwinIdentityObserver } = await import('@agent-device/host-kit/process');
+  bindDarwinIdentityObserver(await resolveDarwinIdentityReader(env));
+}
+
+/** Binds the resolved observer for the lifetime of the daemon that owns this process. */
+export async function bindDaemonIdentityReader(env: NodeJS.ProcessEnv): Promise<void> {
+  const { bindDaemonIdentityObserver } = await import('@agent-device/host-kit/process');
+  bindDaemonIdentityObserver(await resolveDarwinIdentityReader(env));
 }
 
 type SyncCheck = 'hit' | { core: string };

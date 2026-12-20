@@ -353,6 +353,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `reserved_replay_backend` | A replay backend claims an id reserved for native execution. |
 | `duplicate_platform` | Two plugins claim the same platform family. |
 | `duplicate_replay_execution` | Two plugins claim the same replay execution id. |
+| `duplicate_darwin_identity` | Two plugins claim the in-process macOS identity reader. |
 | `plugin_already_installed` | An install selects a plugin already installed. |
 | `artifact_integrity_mismatch` | The plugin archive changed during installation. |
 | `artifact_update_requires_remove` | Updating a local artifact requires removing the existing installation first. |
@@ -888,7 +889,7 @@ These reasons can come from more than one command.
 | --- | --- |
 | `daemon-clean-not-detached` | The record does not prove the process is a daemon of its own, so its process tree may be someone else's work. |
 | `daemon-identity-unproven` | The registered daemon has the connection's pid, but no readable start time proves it is the same lifetime or a successor, so nothing was signaled. |
-| `daemon-identity-read-refused` | A process-identity read was unavailable, so verification could not complete — an earlier signal may already have been sent; `details.identityUnavailable` names the read. |
+| `daemon-identity-read-refused` | A process-identity read was unavailable, so verification could not complete — an earlier signal may already have been sent; `details.identityUnavailable` names the read. On macOS the hint names the `@agent-device/darwin-identity` plugin, which reads identity in-process without the process table. |
 | `daemon-not-running` | An attaching client found no daemon to connect to. |
 | `daemon-incompatible` | The running daemon does not match the client; `details.daemon` and `details.client` hold both identities. |
 | `daemon-drain-timeout` | A daemon accepted the request to leave but was still running 60 s later and could not be retired. |
@@ -905,7 +906,7 @@ These reasons can come from more than one command.
 | `daemon-connect-denied` | The host refused this client's loopback connect to the registered daemon with `EPERM` or `EACCES`, as a sandbox around it does; `details.daemon` names the daemon left alone. A refusal found after a request was written also records `details.daemonRequestSent`, because that request may have run. A connect that failed with another errno is ordinary unreachability. |
 | `startup-stalled` | The daemon stayed registered and reachable but never reported the startup phase that follows. |
 | `startup-ceiling` | Startup passed the ceiling its own startup budget allows, so this client stopped waiting. |
-| `startup-identity-unavailable` | The read that would prove this client's launched daemon did not answer, so readiness stays unproven and waiting cannot change that. |
+| `startup-identity-unavailable` | The read that would prove this client's launched daemon did not answer, so readiness stays unproven and waiting cannot change that. On macOS the hint names the `@agent-device/darwin-identity` plugin, which reads identity in-process without the process table. |
 | `daemon_binding_with_remote_base_url` | The client named both a pinned daemon instance and a daemon base URL, which answer "which daemon" two different ways. |
 | `daemon_server_mode_serves_no_client_transport` | The daemon server mode this client would start opens no listener its own transport preference will call, so the client starts, retires and quiesces nothing; `details.daemonServerMode` and `details.daemonTransport` are the two settings that cannot be satisfied together. |
 | `daemon_startup_admission_closed` | Replay's admission gate is closed, so no new daemon startup is allowed. |

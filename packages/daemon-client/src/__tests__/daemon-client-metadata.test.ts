@@ -7,6 +7,7 @@ import type { DaemonCodeOrigin } from '@agent-device/host-kit/code-identity';
 import { mkdtempForTestSync, withMockedPlatform } from '@agent-device/test-kit';
 import { tryAcquireDaemonRegistration } from '@agent-device/daemon-contracts/daemon-registration-owner';
 import { inspectProcessLock } from '@agent-device/host-kit/file';
+import { listHostProcesses } from '@agent-device/host-kit/process';
 import {
   readDaemonInfo,
   readRegisteredDaemon,
@@ -189,8 +190,7 @@ test('present invalid or unreadable metadata never admits a new daemon', async (
 
 test('reading the registered daemon runs no process tool', async () => {
   // Every client request reads the registration, and its lock owner is compared with the record
-  // only, so a process-table read here would cost each request a blocking `ps` run for nothing.
-  // Linux answers an identity from `/proc`, so claim a host where each identity read runs a tool.
+  // only, so an identity read here would cost every request for nothing.
   await withMockedPlatform('darwin', async () => {
     const [stateDir] = scratchStateDir();
     const paths = resolveDaemonPaths(stateDir);
@@ -206,8 +206,10 @@ test('reading the registered daemon runs no process tool', async () => {
       processTools.length = 0;
       assert.equal((await readRegisteredDaemon(paths, { required: true })).token, 'local-secret');
       assert.deepEqual(processTools, []);
-      // The control: judging the same lock owner's liveness does reach the process table here.
+      // The lock owner is live, and the counter sees real process-table reads: macOS identity now
+      // answers in-process, so the control reads the process list — a tool read on every platform.
       assert.equal(inspectProcessLock(paths.lockPath).state, 'held');
+      await listHostProcesses({ timeoutMs: 1_000 });
       assert.notDeepEqual(processTools, []);
     } finally {
       await registration.owner.finish();

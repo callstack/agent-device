@@ -134,6 +134,21 @@ export type WindowsProcessRow = Readonly<{
   command: string | null;
 }>;
 
+export type DarwinIdentityObservation = Readonly<{
+  status: string;
+  errno: string;
+  state: string;
+  birth: string;
+  command: string | null;
+  commandOutcome: string;
+  commandErrno: string;
+}>;
+
+export type DarwinIdentityObserver = Readonly<{
+  observe(pid: number): DarwinIdentityObservation;
+  list(): ReadonlyArray<{ pid: number; ppid: number }>;
+}>;
+
 export type DarwinIdentity =
   | Readonly<{
       outcome: 'observed';

@@ -41,6 +41,10 @@ export async function createDaemonProviderRuntimeComposition(
 ): Promise<ProviderRuntimeComposition> {
   const { storePluginCandidates, createPluginSelectionGuard } =
     await import('@agent-device/plugins/store');
+  // The daemon's identity reads answer from its observer for the daemon's lifetime; the binding is
+  // explicit because the daemon outlives any single invocation.
+  const { bindDaemonIdentityReader } = await import('@agent-device/plugins/plugin-sync');
+  await bindDaemonIdentityReader(host.env);
   const stored = await storePluginCandidates(host.env);
   // An attachment daemon loads exactly the package the session names, and no other store plugin.
   const candidates = hostedAttachment

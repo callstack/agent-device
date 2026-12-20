@@ -4,6 +4,10 @@ import { once } from 'node:events';
 import { test, vi } from 'vitest';
 import { runCmd, runCmdSync } from './exec.ts';
 import {
+  bindDaemonIdentityObserver,
+  bindDarwinIdentityObserver,
+  isProcessZombie,
+  listHostProcessIdentities,
   readDarwinIdentity,
   readHostProcessIdentityObservations,
   readHostProcessIdentityObservationsAsync,
@@ -11,9 +15,11 @@ import {
   readProcessIdentityFacts,
   readProcessIdentities,
   readProcessStartTime,
+  runWithDarwinIdentityScope,
 } from './host-process.ts';
+import type { DarwinIdentityObservation } from './host-process-types.ts';
 
-// The fallback runs real `ps` calls; these tests answer them from a script.
+// The no-plugin fallback runs real `ps` calls; these tests answer them from a script.
 vi.mock('./exec.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./exec.ts')>();
   return {
@@ -25,9 +31,10 @@ vi.mock('./exec.ts', async (importOriginal) => {
 
 const macosOnly = process.platform === 'darwin' ? test : test.skip;
 
+const BIRTH = '1797717675:293870';
 const LSTART = 'Sat Dec 20 08:24:36 2026';
 
-macosOnly('the process-table fallback answers one validated row and fails closed', () => {
+macosOnly('the no-plugin fallback answers one validated row and fails closed', () => {
   const ps = vi.mocked(runCmdSync);
   try {
     ps.mockImplementation(() => ({
@@ -127,7 +134,7 @@ macosOnly('the process-table fallback answers one validated row and fails closed
   }
 });
 
-macosOnly('the async snapshots stay on the budgeted batch paths', async () => {
+macosOnly('the async snapshots without an observer stay on the budgeted batch paths', async () => {
   const ps = vi.mocked(runCmdSync);
   ps.mockClear();
   const observations = await readHostProcessIdentityObservationsAsync([process.pid]);
@@ -137,7 +144,7 @@ macosOnly('the async snapshots stay on the budgeted batch paths', async () => {
   assert.equal(ps.mock.calls.length, 0, 'the facts read stays off the synchronous path');
 });
 
-macosOnly('the sync snapshot keeps one batched ps call for N pids', () => {
+macosOnly('the sync snapshot without an observer keeps one batched ps call for N pids', () => {
   const ps = vi.mocked(runCmdSync);
   try {
     ps.mockImplementation(() => ({ stdout: `11 S ${LSTART}\n`, stderr: '', exitCode: 0 }));
@@ -176,28 +183,145 @@ macosOnly('the async identity read batches its pids and honours the supplied bud
   }
 });
 
-macosOnly('the process table answers the typed identity shape', async () => {
-  const child = spawn('/bin/sh', ['-c', 'read x'], { stdio: ['pipe', 'pipe', 'ignore'] });
-  try {
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    const identity = readDarwinIdentity(child.pid!);
-    assert.equal(identity.outcome, 'observed');
-    if (identity.outcome !== 'observed') return;
-    assert.match(identity.startTime, /^posix:\d+$/, 'the ps lstart token');
-    assert.equal(identity.command, '/bin/sh -c read x');
-    assert.equal(identity.state.length > 0, true);
-    assert.equal(readProcessStartTime(child.pid!), identity.startTime);
-    assert.equal(readProcessCommand(child.pid!), '/bin/sh -c read x');
-    assert.deepEqual(readHostProcessIdentityObservations([child.pid!]).get(child.pid!), {
-      state: identity.state,
-      startTime: identity.startTime,
+function found(over: Partial<DarwinIdentityObservation> = {}): DarwinIdentityObservation {
+  return {
+    status: 'found',
+    errno: '',
+    state: 'S',
+    birth: BIRTH,
+    command: '/repo/dist/src/daemon.js',
+    commandOutcome: 'read',
+    commandErrno: '',
+    ...over,
+  };
+}
+
+macosOnly(
+  'without a registered observer the process table answers the same typed shape',
+  async () => {
+    assert.equal(listHostProcessIdentities(), null, 'no plugin, no native listing');
+    const child = spawn('/bin/sh', ['-c', 'read x'], { stdio: ['pipe', 'pipe', 'ignore'] });
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const identity = readDarwinIdentity(child.pid!);
+      assert.equal(identity.outcome, 'observed');
+      if (identity.outcome !== 'observed') return;
+      assert.match(identity.startTime, /^posix:\d+$/, 'the ps lstart token');
+      assert.equal(identity.command, '/bin/sh -c read x');
+      assert.equal(identity.state.length > 0, true);
+      assert.equal(readProcessStartTime(child.pid!), identity.startTime);
+      assert.equal(readProcessCommand(child.pid!), '/bin/sh -c read x');
+      assert.deepEqual(readHostProcessIdentityObservations([child.pid!]).get(child.pid!), {
+        state: identity.state,
+        startTime: identity.startTime,
+      });
+      const facts = await readProcessIdentityFacts(child.pid!);
+      assert.equal(facts.startTime, identity.startTime);
+      assert.equal(facts.command, '/bin/sh -c read x');
+    } finally {
+      child.kill();
+      await once(child, 'exit');
+    }
+    assert.equal(readDarwinIdentity(-1).outcome, 'released');
+  },
+);
+
+macosOnly(
+  'the invocation scope binds the observer for its reads and discloses its refusals',
+  async () => {
+    await runWithDarwinIdentityScope(async () => {
+      bindDarwinIdentityObserver({
+        observe: (pid) =>
+          pid === 7
+            ? found({
+                state: 'Z',
+                command: null,
+                commandOutcome: 'denied',
+                commandErrno: 'EPERM',
+              })
+            : found({ command: `argv of ${pid}` }),
+        list: () => [
+          { pid: 7, ppid: 1 },
+          { pid: 8, ppid: 1 },
+        ],
+      });
+      const identity = readDarwinIdentity(8);
+      assert.deepEqual(identity, {
+        outcome: 'observed',
+        state: 'S',
+        startTime: `macos:${BIRTH}`,
+        command: 'argv of 8',
+      });
+      assert.equal(readProcessStartTime(8), `macos:${BIRTH}`);
+      assert.equal(readProcessCommand(8), 'argv of 8');
+      assert.equal(readProcessCommand(8, 'macos:other'), null);
+      assert.equal(isProcessZombie(7), true);
+      assert.deepEqual(await readProcessIdentityFacts(7), {
+        startTime: `macos:${BIRTH}`,
+        command: null,
+        zombie: true,
+      });
+      assert.deepEqual(readHostProcessIdentityObservations([7]).get(7), {
+        state: 'Z',
+        startTime: `macos:${BIRTH}`,
+      });
+      const disclosed: unknown[] = [];
+      assert.equal(
+        readProcessCommand(7, `macos:${BIRTH}`, (failure) => disclosed.push(failure)),
+        null,
+      );
+      assert.equal(disclosed.length, 1, 'the refusal discloses once');
+      const failure = disclosed[0] as { error: Error & { code?: string }; tool: string };
+      assert.equal(failure.tool, 'darwin-process-identity');
+      assert.equal(failure.error.message, 'the command read answered denied');
+      assert.equal(failure.error.code, 'EPERM');
+      assert.deepEqual(listHostProcessIdentities(), [
+        { pid: 7, ppid: 1, command: '' },
+        { pid: 8, ppid: 1, command: '' },
+      ]);
     });
-    const facts = await readProcessIdentityFacts(child.pid!);
-    assert.equal(facts.startTime, identity.startTime);
-    assert.equal(facts.command, '/bin/sh -c read x');
-  } finally {
-    child.kill();
-    await once(child, 'exit');
+    assert.equal(
+      readProcessStartTime(4_242_424),
+      null,
+      'outside the scope the process table answers again',
+    );
+  },
+);
+
+macosOnly(
+  'a binding outside any scope binds nothing, and the daemon binding is explicit',
+  async () => {
+    const stub = { observe: () => found(), list: () => [] };
+    bindDarwinIdentityObserver(stub);
+    assert.equal(readProcessStartTime(4_242_424), null, 'outside a scope, nothing binds');
+    bindDaemonIdentityObserver(stub);
+    assert.equal(
+      readProcessStartTime(4_242_424),
+      `macos:${BIRTH}`,
+      'the daemon binding answers for its lifetime',
+    );
+    bindDaemonIdentityObserver(undefined);
+    assert.equal(readProcessStartTime(4_242_424), null, 'clearing the daemon binding falls back');
+  },
+);
+
+macosOnly('the strict observation refuses every state outside the exact native set', async () => {
+  for (const state of ['?', 'U', 'S?', 'Ss', 'RS']) {
+    await runWithDarwinIdentityScope(async () => {
+      bindDarwinIdentityObserver({
+        observe: () => found({ state, command: '/repo/dist/src/daemon.js' }),
+        list: () => [],
+      });
+      assert.deepEqual(
+        readDarwinIdentity(8),
+        { outcome: 'unanswered' },
+        `state ${JSON.stringify(state)} is not a documented native state`,
+      );
+      assert.equal(
+        readProcessCommand(8, `macos:${BIRTH}`),
+        null,
+        'an unproven state is never granted, never signaled',
+      );
+    });
   }
-  assert.equal(readDarwinIdentity(-1).outcome, 'released');
 });

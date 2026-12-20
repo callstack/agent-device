@@ -145,6 +145,8 @@ export const UNRANKED_ZONES: ReadonlySet<string> = new Set([
   'provider-tizen',
   // The DeviceRouter package: it only collects the vendor plugin packages above.
   'router',
+  // The in-process macOS identity plugin: installed explicitly, its reader answers core's hook.
+  'darwin-identity',
   'tv-cdp',
   'proxy',
   'react-native',

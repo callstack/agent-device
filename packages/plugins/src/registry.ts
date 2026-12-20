@@ -471,6 +471,9 @@ async function setUpClaim(
     if (scope === 'all') await setUpProviderClaim(claim, contribution, host, policy);
     return;
   }
+  // The darwin-identity claim activates nothing here: this process's loader injected its observer
+  // into host-kit's hook before the registry ran, and there is no setup result to validate.
+  if (contribution.kind === 'darwin-identity') return;
   if (contribution.kind === 'platform') {
     if (scope === 'replay-backends') return;
     if (!policy.platformHost)
