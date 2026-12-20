@@ -18,8 +18,13 @@ async function runDaemon(): Promise<void> {
   const host = captureHostEnvironment(process);
   const startupProgress = openDaemonStartupProgress(host.env, process);
   startupProgress.report('modules-loaded');
-  const start = () =>
-    startDaemonRuntime({
+  const start = async () => {
+    // Every daemon entry path passes through here after its plugin sync, and the binding precedes
+    // the runtime: the daemon's identity reads — the store sync's own owner checks, the
+    // registration, the recorded identity — never answer from a reader that binds later.
+    const { bindDaemonIdentityReader } = await import('@agent-device/plugins/plugin-sync');
+    await bindDaemonIdentityReader(host.env);
+    return await startDaemonRuntime({
       host,
       startupProgress,
       bindAttachment:
@@ -36,6 +41,7 @@ async function runDaemon(): Promise<void> {
         return deps;
       },
     });
+  };
   // A standalone daemon prepares its own host's plugins before its composition reads the store. A
   // launched or hosted-attachment child uses the committed selections its launcher prepared.
   const runtime = isStandaloneDaemon(host.env)

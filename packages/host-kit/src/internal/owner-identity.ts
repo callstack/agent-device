@@ -11,7 +11,8 @@ import {
   readProcessStartTime,
   type HostProcessIdentityObservation,
 } from './host-process.ts';
-import type { ProcessIdentityReadFailure } from './host-process-types.ts';
+import { currentDarwinIdentityObserver } from './exec.ts';
+import type { DarwinIdentityObserver, ProcessIdentityReadFailure } from './host-process-types.ts';
 
 export type OwnerIdentity = {
   pid: number;
@@ -89,15 +90,27 @@ export type OwnerLiveness =
   | 'owner-state-dir-gone'
   | 'unknown';
 
-let currentOwnerIdentity: Readonly<OwnerIdentity> | undefined;
+/** The remembered answer keeps the reader that produced it: an answer proves only the reader that wrote it. */
+type RememberedOwnerIdentity = Readonly<OwnerIdentity> & {
+  reader: DarwinIdentityObserver | undefined;
+};
+
+let currentOwnerIdentity: RememberedOwnerIdentity | undefined;
 
 /**
  * This process's identity. A process's own start time never changes, so the first readable answer
- * is kept for the life of the process and every later call is free. An unreadable start time is
- * not kept: the next call asks the host again rather than recording an owner without one.
+ * is kept for the life of the process and every later call is free — but only under the reader
+ * that produced it. A remembered answer never crosses a reader change: an identity read before
+ * the plugin bound must not serve the reader the plugin binds, and a scope switch swaps readers
+ * even inside one process. An unreadable start time is not kept: the next call asks the host
+ * again rather than recording an owner without one.
  */
 export function readCurrentOwnerIdentity(): OwnerIdentity {
-  return rememberedOwnerIdentity() ?? rememberOwnerIdentity(readProcessStartTime(process.pid));
+  const reader = currentDarwinIdentityObserver();
+  return (
+    rememberedOwnerIdentity(reader) ??
+    rememberOwnerIdentity(readProcessStartTime(process.pid), reader)
+  );
 }
 
 /**
@@ -105,31 +118,46 @@ export function readCurrentOwnerIdentity(): OwnerIdentity {
  * is unchanged. Windows keeps its answer without this channel.
  */
 export function readCurrentOwnerIdentityEvidence(): OwnerIdentityEvidence {
-  const remembered = rememberedOwnerIdentity();
+  const reader = currentDarwinIdentityObserver();
+  const remembered = rememberedOwnerIdentity(reader);
   if (remembered) return remembered;
   let unavailable: ProcessIdentityReadUnavailable | undefined;
   const startTime = readProcessStartTime(process.pid, (failure) => {
     unavailable = classifyProcessIdentityReadFailure(failure);
   });
-  const identity = rememberOwnerIdentity(startTime);
+  const identity = rememberOwnerIdentity(startTime, reader);
   return unavailable ? { ...identity, unavailable } : identity;
 }
 
 /** {@link readCurrentOwnerIdentity} for a caller that is already waiting: no blocking `ps`. */
 export async function readCurrentOwnerIdentityAsync(): Promise<OwnerIdentity> {
+  const reader = currentDarwinIdentityObserver();
   return (
-    rememberedOwnerIdentity() ??
-    rememberOwnerIdentity((await readProcessIdentityFacts(process.pid)).startTime)
+    rememberedOwnerIdentity(reader) ??
+    rememberOwnerIdentity((await readProcessIdentityFacts(process.pid)).startTime, reader)
   );
 }
 
-function rememberedOwnerIdentity(): OwnerIdentity | undefined {
-  return currentOwnerIdentity?.pid === process.pid ? { ...currentOwnerIdentity } : undefined;
+/** The remembered answer serves only the pid it was read for and the reader that produced it. */
+function rememberedOwnerIdentity(
+  reader: DarwinIdentityObserver | undefined,
+): OwnerIdentity | undefined {
+  if (
+    currentOwnerIdentity === undefined ||
+    currentOwnerIdentity.pid !== process.pid ||
+    currentOwnerIdentity.reader !== reader
+  ) {
+    return undefined;
+  }
+  return { pid: currentOwnerIdentity.pid, startTime: currentOwnerIdentity.startTime };
 }
 
-function rememberOwnerIdentity(startTime: string | null): OwnerIdentity {
+function rememberOwnerIdentity(
+  startTime: string | null,
+  reader: DarwinIdentityObserver | undefined,
+): OwnerIdentity {
   const identity = { pid: process.pid, startTime };
-  if (startTime !== null) currentOwnerIdentity = Object.freeze({ ...identity });
+  if (startTime !== null) currentOwnerIdentity = Object.freeze({ ...identity, reader });
   return identity;
 }
 
