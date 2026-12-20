@@ -150,11 +150,19 @@ function readTouchReceiver(data: Record<string, unknown>) {
 }
 
 test('the touch receiver probe forwards the point and target, and projects a measured chain', async () => {
+  const virtualContainer = {
+    identifier: 'photos_layout',
+    rect: { x: 0, y: 154, width: 440, height: 621 },
+  };
   const result = await readTouchReceiver({
     receiverRead: 'measured',
     receiverChain: [
       { identifier: 'increment', label: 'Increment', rect: TARGET_RECT },
-      { rect: { x: 0, y: 0, width: 402, height: 874 }, label: 7 },
+      { rect: { x: 0, y: 0, width: 402, height: 874 }, label: 7, virtualContainer },
+      {
+        rect: { x: 0, y: 72, width: 440, height: 884 },
+        virtualContainer: { identifier: '   ', rect: virtualContainer.rect },
+      },
     ],
   });
 
@@ -172,7 +180,8 @@ test('the touch receiver probe forwards the point and target, and projects a mea
       kind: 'measured',
       chain: [
         { identifier: 'increment', label: 'Increment', rect: TARGET_RECT },
-        { rect: { x: 0, y: 0, width: 402, height: 874 } },
+        { rect: { x: 0, y: 0, width: 402, height: 874 }, virtualContainer },
+        { rect: { x: 0, y: 72, width: 440, height: 884 } },
       ],
     },
   });

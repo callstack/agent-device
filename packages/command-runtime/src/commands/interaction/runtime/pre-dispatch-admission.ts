@@ -12,7 +12,6 @@
  * point (`refuseUnreachedTarget` below). Another receiver refuses here, since the tap would land on
  * it, and so does a read that cannot tell.
  */
-import type { TouchReceiverTarget } from '@agent-device/contracts/backend';
 import type {
   InteractionRequestTarget,
   ResolvedInteractionTarget,
@@ -23,7 +22,6 @@ import {
   buildSnapshotNodeMap,
   findNearestScrollableAncestor,
   findSnapshotAncestor,
-  isViewportRootNode,
 } from '@agent-device/contracts/snapshot';
 import { intersectRects, isPositiveFiniteRect } from '@agent-device/kernel/rect';
 import {
@@ -45,7 +43,6 @@ import { observeUntil, type ObservationClock } from '@agent-device/capture-kit/o
 import { now, sleep, toBackendContext } from '../../runtime-common.ts';
 import { INTERACTION_ERROR_REASONS } from '@agent-device/selectors/interaction-error';
 import { isNestedTouchControl } from '@agent-device/selectors/interaction-targeting';
-import { isSemanticTouchTarget } from '@agent-device/selectors/touch-semantics';
 import {
   judgeMotionLook,
   motionRefusal,
@@ -267,14 +264,12 @@ async function refuseUnreachedTarget(
     node.type === 'Button' && node.parentIndex !== undefined
       ? resolved.preAction?.nodes.find((candidate) => candidate.index === node.parentIndex)
       : undefined;
-  const ancestors = touchReceiverHostAncestors(resolved.preAction?.nodes, node);
   const verdict = await read(
     (signal) =>
       probe.call(runtime.backend, toBackendContext(runtime, { ...options, signal }), {
         node: { ...node, rect },
         ...(parent?.type === 'PopUpButton' ? { parent } : {}),
         point,
-        ...(ancestors.length > 0 ? { ancestors } : {}),
       }),
     'deadline',
   );
@@ -284,6 +279,9 @@ async function refuseUnreachedTarget(
       return;
     case 'other': {
       const nodes = resolved.preAction?.nodes;
+      if (nodes && isVirtualContainerHost(nodes, node, verdict.receiver)) {
+        return;
+      }
       if (!nodes || !isNestedTouchControl(nodes, node)) {
         throw coveredRefusal(resolved, node, action, verdict.receiver);
       }
@@ -310,49 +308,34 @@ async function refuseUnreachedTarget(
   }
 }
 
-function touchReceiverHostAncestors(
-  nodes: SnapshotNode[] | undefined,
+function isVirtualContainerHost(
+  nodes: SnapshotNode[],
   node: SnapshotNode,
-): NonNullable<TouchReceiverTarget['ancestors']> {
-  if (!nodes || isNestedTouchControl(nodes, node)) return [];
-  const ancestorChain: SnapshotNode[] = [];
-  const ancestorIndexes = new Set<number>([node.index]);
-  const viewportRects: NonNullable<SnapshotNode['rect']>[] = [];
-  findSnapshotAncestor(nodes, node, buildSnapshotNodeMap(nodes), (parent) => {
-    ancestorIndexes.add(parent.index);
-    ancestorChain.push(parent);
-    if (isViewportRootNode(parent) && isPositiveFiniteRect(parent.rect)) {
-      viewportRects.push(parent.rect);
-    }
-    return null;
-  });
-  return ancestorChain.flatMap((parent) => {
-    const parentRect = parent.rect;
-    if (
-      !isPositiveFiniteRect(parentRect) ||
-      isViewportRootNode(parent) ||
-      isSemanticTouchTarget(parent) ||
-      parent.label?.trim() ||
-      parent.identifier?.trim() ||
-      viewportRects.some((viewport) => isCapturedRectWithin(viewport, parentRect)) ||
-      nodes.some(
-        (candidate) =>
-          !ancestorIndexes.has(candidate.index) &&
-          isPositiveFiniteRect(candidate.rect) &&
-          areCapturedRectsAtSamePosition(candidate.rect, parentRect),
-      )
-    ) {
-      return [];
-    }
-    return [
-      {
-        ...(parent.type !== undefined ? { type: parent.type } : {}),
-        ...(parent.role !== undefined ? { role: parent.role } : {}),
-        ...(parent.subrole !== undefined ? { subrole: parent.subrole } : {}),
-        rect: parentRect,
-      },
-    ];
-  });
+  receiver: TouchReceiverElement,
+): boolean {
+  if (isNestedTouchControl(nodes, node)) return false;
+  if (!isPositiveFiniteRect(node.rect)) return false;
+  if (!node.identifier?.trim() && !node.label?.trim()) return false;
+  if (receiver.identifier?.trim() || receiver.label?.trim()) return false;
+  const container = receiver.virtualContainer;
+  if (!container) return false;
+  const containerId = container.identifier.trim();
+  if (!containerId || !isPositiveFiniteRect(container.rect)) return false;
+  if (
+    !isCapturedRectWithin(node.rect, receiver.rect) ||
+    !isCapturedRectWithin(node.rect, container.rect) ||
+    areCapturedRectsAtSamePosition(receiver.rect, node.rect)
+  ) {
+    return false;
+  }
+  const matched = findSnapshotAncestor(nodes, node, buildSnapshotNodeMap(nodes), (ancestor) =>
+    ancestor.identifier?.trim() === containerId &&
+    isPositiveFiniteRect(ancestor.rect) &&
+    areCapturedRectsAtSamePosition(ancestor.rect, container.rect)
+      ? ancestor
+      : null,
+  );
+  return matched !== null && matched !== undefined;
 }
 
 function unnamedTargetAtScrollEdge(resolved: ResolvedElementTarget): boolean {
