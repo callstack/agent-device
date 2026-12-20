@@ -114,17 +114,17 @@ type RegisteredDarwinIdentityObserver = Parameters<
   typeof import('@agent-device/host-kit/process').registerDarwinIdentityObserver
 >[0];
 
-/** One memo per plugin home: a second home's selection never inherits the first home's observer. */
-const darwinIdentityReaders = new Map<string, { installation: string; promise: Promise<void> }>();
+/** In-flight preparations per home: overlapping calls share one load; a later call re-reconciles. */
+const darwinIdentityInFlight = new Map<string, Promise<void>>();
 
 /**
  * Fills host-kit's identity hook from the installed darwin-identity plugin. Advisory, like the
  * sync: a missing selection, an unreadable home, or a plugin whose addon was never built leaves
  * the hook empty, and every Darwin identity read then answers from the process table and
- * discloses its refusal. The memo is keyed by plugin home and installation, so a replaced
- * installation re-registers this process's observer and a missing or broken load retries on the
- * next call; a removal applies at the next process start. The observer is injected here so the
- * plugin never bundles a second copy of core.
+ * discloses its refusal. A home without a selection, or with a broken plugin, clears the hook, so
+ * the last home this process prepared is the one that answers. Overlapping calls share a single
+ * load; a later call re-reconciles. The observer is injected here so the plugin never bundles a
+ * second copy of core.
  */
 export function prepareDarwinIdentityReader(env: NodeJS.ProcessEnv): Promise<void> {
   if (process.platform !== 'darwin') return Promise.resolve();
@@ -145,28 +145,41 @@ async function reconcileDarwinIdentityReader(env: NodeJS.ProcessEnv): Promise<vo
   } catch {
     return;
   }
-  if (installation === undefined) return;
-  const memoized = darwinIdentityReaders.get(home);
-  if (memoized?.installation === installation) return memoized.promise;
-  await loadDarwinIdentityInstallation(home, DARWIN_IDENTITY_PLUGIN_PACKAGE, installation);
-  darwinIdentityReaders.set(home, { installation, promise: Promise.resolve() });
+  const inFlight = darwinIdentityInFlight.get(home);
+  if (inFlight !== undefined) return inFlight;
+  const preparation = reconcileIdentityHome(
+    DARWIN_IDENTITY_PLUGIN_PACKAGE,
+    home,
+    installation,
+  ).finally(() => darwinIdentityInFlight.delete(home));
+  darwinIdentityInFlight.set(home, preparation);
+  return preparation;
 }
 
-async function loadDarwinIdentityInstallation(
-  home: string,
+async function reconcileIdentityHome(
   name: string,
-  installation: string,
+  home: string,
+  installation: string | undefined,
 ): Promise<void> {
-  const { installationDirectory } = await import('./store.ts');
-  const { discoverPluginEntry } = await import('./discovery.ts');
-  const directory = installationDirectory(home, name, installation);
-  const plugin: {
-    default(options?: unknown): {
-      contributes: readonly [{ createObserver(): RegisteredDarwinIdentityObserver }];
-    };
-  } = await import(pathToFileURL(discoverPluginEntry(directory)).href);
   const { registerDarwinIdentityObserver } = await import('@agent-device/host-kit/process');
-  registerDarwinIdentityObserver(plugin.default(undefined).contributes[0].createObserver());
+  if (installation === undefined) {
+    registerDarwinIdentityObserver(undefined);
+    return;
+  }
+  try {
+    const { installationDirectory } = await import('./store.ts');
+    const { discoverPluginEntry } = await import('./discovery.ts');
+    const directory = installationDirectory(home, name, installation);
+    const plugin: {
+      default(options?: unknown): {
+        contributes: readonly [{ createObserver(): RegisteredDarwinIdentityObserver }];
+      };
+    } = await import(pathToFileURL(discoverPluginEntry(directory)).href);
+    registerDarwinIdentityObserver(plugin.default(undefined).contributes[0].createObserver());
+  } catch {
+    // A broken installation leaves the hook empty: the process table answers and discloses why.
+    registerDarwinIdentityObserver(undefined);
+  }
 }
 
 type SyncCheck = 'hit' | { core: string };

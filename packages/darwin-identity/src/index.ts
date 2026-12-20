@@ -24,7 +24,7 @@ export type DarwinIdentityObserver = Readonly<{
  * process loader calls the factory and registers what it answers; enumerating plugins never loads
  * the addon.
  */
-export default function darwinIdentityPlugin(): {
+function darwinIdentityPlugin(): {
   apiVersion: 3;
   contributes: readonly [
     {
@@ -55,3 +55,5 @@ export default function darwinIdentityPlugin(): {
     ],
   };
 }
+
+export { darwinIdentityPlugin as default };

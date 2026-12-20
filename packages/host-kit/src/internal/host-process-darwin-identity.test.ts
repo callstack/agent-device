@@ -34,7 +34,6 @@ const LSTART = 'Sat Dec 20 08:24:36 2026';
 
 macosOnly('the no-plugin fallback answers one validated row and fails closed', () => {
   const ps = vi.mocked(runCmdSync);
-  const real = ps.getMockImplementation();
   try {
     ps.mockImplementation(() => ({
       stdout: `Z  ${LSTART}  /bin/sh -c read x`,
@@ -49,6 +48,26 @@ macosOnly('the no-plugin fallback answers one validated row and fails closed', (
       startTime: `posix:${Date.UTC(2026, 11, 20, 8, 24, 36)}`,
       command: '/bin/sh -c read x',
     });
+    ps.mockImplementation(() => ({
+      stdout: `Ss  ${LSTART}  /bin/sh -c read x`,
+      stderr: '',
+      exitCode: 0,
+    }));
+    assert.equal(
+      (readDarwinIdentity(4_242_429) as { state?: string }).state,
+      'Ss',
+      'a legitimate state modifier is answered',
+    );
+    ps.mockImplementation(() => ({
+      stdout: `?  ${LSTART}  /repo/dist/src/daemon.js`,
+      stderr: '',
+      exitCode: 0,
+    }));
+    assert.deepEqual(
+      readDarwinIdentity(4_242_428),
+      { outcome: 'unanswered' },
+      'an unknown state proves nothing, even with a matching daemon command',
+    );
     ps.mockImplementation(() => ({ stdout: 'garbage', stderr: '', exitCode: 0 }));
     assert.deepEqual(
       readDarwinIdentity(4_242_425),
@@ -65,8 +84,20 @@ macosOnly('the no-plugin fallback answers one validated row and fails closed', (
     assert.equal((denied.failure?.error as NodeJS.ErrnoException).code, 'EPERM');
     ps.mockImplementation(() => ({ stdout: '', stderr: '', exitCode: 1 }));
     assert.deepEqual(readDarwinIdentity(4_242_427), { outcome: 'released' });
+    ps.mockImplementation(() => ({ stdout: '', stderr: 'ps: diagnostic', exitCode: 1 }));
+    assert.equal(
+      readDarwinIdentity(4_242_430).outcome,
+      'unanswered',
+      'a nonzero exit with diagnostics is not proof of release',
+    );
+    ps.mockImplementation(() => ({ stdout: '', stderr: '', exitCode: 1, signal: 'SIGTERM' }));
+    assert.equal(
+      readDarwinIdentity(4_242_431).outcome,
+      'unanswered',
+      'a signaled ps run is not proof of release',
+    );
   } finally {
-    ps.mockImplementation(real);
+    ps.mockReset();
     ps.mockClear();
   }
 });
@@ -83,7 +114,6 @@ macosOnly('the async snapshots without an observer stay on the budgeted batch pa
 
 macosOnly('the sync snapshot without an observer keeps one batched ps call for N pids', () => {
   const ps = vi.mocked(runCmdSync);
-  const real = ps.getMockImplementation();
   try {
     ps.mockImplementation(() => ({ stdout: `11 S ${LSTART}\n`, stderr: '', exitCode: 0 }));
     const observations = readHostProcessIdentityObservations([11, 22, 33]);
@@ -95,14 +125,13 @@ macosOnly('the sync snapshot without an observer keeps one batched ps call for N
     });
     assert.equal(observations.has(22), false, 'only the pid with a row is answered');
   } finally {
-    ps.mockImplementation(real);
+    ps.mockReset();
     ps.mockClear();
   }
 });
 
 macosOnly('the async identity read batches its pids and honours the supplied budget', async () => {
   const cmd = vi.mocked(runCmd);
-  const real = cmd.getMockImplementation();
   try {
     cmd.mockImplementation(async () => ({ stdout: '', stderr: '', exitCode: 1 }));
     await readProcessIdentities([11, 22], { timeoutMs: 4321 });
@@ -117,7 +146,7 @@ macosOnly('the async identity read batches its pids and honours the supplied bud
       );
     }
   } finally {
-    cmd.mockImplementation(real);
+    cmd.mockReset();
     cmd.mockClear();
   }
 });
@@ -214,3 +243,16 @@ macosOnly(
     ]);
   },
 );
+
+macosOnly('the strict observation refuses an invalid observer state', () => {
+  registerDarwinIdentityObserver({
+    observe: () => found({ state: '?' }),
+    list: () => [],
+  });
+  assert.deepEqual(
+    readDarwinIdentity(8),
+    { outcome: 'unanswered' },
+    'the verifier cannot grant on a state the kernel does not document',
+  );
+  assert.equal(readProcessCommand(8), null);
+});
