@@ -3,6 +3,7 @@ import { PROCESS_IDENTITY_READ_REASONS } from './exec.ts';
 import { macosStartTimeTokenSource, setDarwinIdentityReader } from './host-process.ts';
 import type {
   DarwinIdentity,
+  DarwinIdentityObservation,
   DarwinIdentityObserver,
   HostProcessIdentityFacts,
   HostProcessIdentityObservation,
@@ -53,26 +54,7 @@ function observedIdentityFrom(observer: DarwinIdentityObserver, pid: number): Da
   if (!Number.isInteger(pid) || pid <= 0) return { outcome: 'unanswered' };
   try {
     const observed = observer.observe(pid);
-    if (observed.status === 'found') {
-      // The token grammar and the state set read strings: a non-string birth or state proves nothing.
-      if (typeof observed.birth !== 'string') return { outcome: 'unanswered' };
-      const startTime = `macos:${observed.birth}`;
-      if (macosStartTimeTokenSource(startTime) === undefined) return { outcome: 'unanswered' };
-      if (typeof observed.state !== 'string' || !DARWIN_PROCESS_STATE.test(observed.state))
-        return { outcome: 'unanswered' };
-      // The command travels only when the reader answered it; every other outcome leaves it unknown.
-      const commandRead =
-        observed.commandOutcome === 'read' && typeof observed.command === 'string';
-      const commandRefusal =
-        observed.commandOutcome === 'denied' ? darwinRefusal(observed.commandErrno) : undefined;
-      return {
-        outcome: 'observed',
-        state: observed.state,
-        startTime,
-        command: commandRead ? observed.command : null,
-        ...(commandRefusal ? { commandRefusal } : {}),
-      };
-    }
+    if (observed.status === 'found') return observedFoundIdentity(observed);
     if (observed.status === 'released') return { outcome: 'released' };
     // A refused read keeps its exact errno; failed, malformed and changed stay unknown evidence.
     if (observed.status === 'denied')
@@ -82,6 +64,31 @@ function observedIdentityFrom(observer: DarwinIdentityObserver, pid: number): Da
     // A reader that throws answers nothing: the read stays unknown evidence, never absence.
     return { outcome: 'unanswered' };
   }
+}
+
+/**
+ * The found observation's validation and projection: the strict birth and state checks, then the
+ * command the reader answered. Every refused check answers unknown evidence, never a widened
+ * proof.
+ */
+function observedFoundIdentity(observed: DarwinIdentityObservation): DarwinIdentity {
+  // The token grammar and the state set read strings: a non-string birth or state proves nothing.
+  if (typeof observed.birth !== 'string') return { outcome: 'unanswered' };
+  const startTime = `macos:${observed.birth}`;
+  if (macosStartTimeTokenSource(startTime) === undefined) return { outcome: 'unanswered' };
+  if (typeof observed.state !== 'string' || !DARWIN_PROCESS_STATE.test(observed.state))
+    return { outcome: 'unanswered' };
+  // The command travels only when the reader answered it; every other outcome leaves it unknown.
+  const commandRead = observed.commandOutcome === 'read' && typeof observed.command === 'string';
+  const commandRefusal =
+    observed.commandOutcome === 'denied' ? darwinRefusal(observed.commandErrno) : undefined;
+  return {
+    outcome: 'observed',
+    state: observed.state,
+    startTime,
+    command: commandRead ? observed.command : null,
+    ...(commandRefusal ? { commandRefusal } : {}),
+  };
 }
 
 const DARWIN_PROCESS_STATE = /^[RSTZ]$/;

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, test, vi } from 'vitest';
 import { createTestHostEnvironment } from '@agent-device/test-kit';
-import { AppError } from '@agent-device/kernel/errors';
 import { bindDaemonIdentityObserver, readProcessStartTime } from '@agent-device/host-kit/process';
 
 const BIRTH_A = '1797717675:293870';
@@ -9,6 +8,10 @@ const BIRTH_B = '1797717676:293871';
 const PROBE_PID = 4_242_424;
 const HOST_PLATFORM = Object.getOwnPropertyDescriptor(process, 'platform')!;
 const { seam } = vi.hoisted(() => ({ seam: { abort: undefined as (() => void) | undefined } }));
+
+// Typed cancellation evidence: the reason the request guard names, never its text.
+const canceled = (error: unknown): boolean =>
+  (error as { details?: { reason?: string } }).details?.reason === 'request_canceled';
 
 vi.mock('@agent-device/plugins/plugin-sync', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@agent-device/plugins/plugin-sync')>();
@@ -115,11 +118,11 @@ test('a cancelled resolution releases the caller and never dispatches a late fac
     },
     controller.signal,
   );
+  // The expectation attaches before the abort, so the settling is never unhandled.
+  const rejection = assert.rejects(pending, canceled);
   await vi.waitFor(() => assert.ok(release, 'the resolution reached the factory'));
   controller.abort();
-  const error = await pending.catch((caught: unknown) => caught);
-  assert.ok(error instanceof AppError, `expected the typed cancellation, got ${String(error)}`);
-  assert.equal(error.details?.reason, 'request_canceled');
+  await rejection;
   release?.();
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(dispatched, false);
@@ -142,8 +145,8 @@ test('a cancellation at the bind seam never dispatches', async () => {
     },
     controller.signal,
   );
-  const error = await pending.catch((caught: unknown) => caught);
-  assert.ok(error instanceof AppError, `expected the typed cancellation, got ${String(error)}`);
-  assert.equal(error.details?.reason, 'request_canceled');
+  // The expectation attaches before the bind aborts, so the settling is never unhandled.
+  const rejection = assert.rejects(pending, canceled);
+  await rejection;
   assert.equal(dispatched, false);
 });

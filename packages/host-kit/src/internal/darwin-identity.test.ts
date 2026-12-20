@@ -109,20 +109,18 @@ test('a refused read reports its typed refusal at the read that lost the evidenc
     readProcessStartTime(4_242_424, (refusal) => refusals.push(refusal)),
     null,
   );
-  assert.deepEqual(refusals, [
+  assert.deepEqual(refusals.splice(0), [
     { reason: 'process-identity-read-denied', tool: 'darwin-process-identity', errno: 'EPERM' },
   ]);
 
   // A failed read ran and failed: unknown evidence, never a refusal.
-  refusals.length = 0;
   bindDaemonIdentityObserver(stubObserver({ status: 'failed', errno: 'EIO' }));
   assert.equal(
     readProcessStartTime(4_242_424, (refusal) => refusals.push(refusal)),
     null,
   );
-  assert.deepEqual(refusals, []);
+  assert.deepEqual(refusals.splice(0), []);
 
-  refusals.length = 0;
   bindDaemonIdentityObserver(
     stubObserver({ command: null, commandOutcome: 'denied', commandErrno: 'EACCES' }),
   );
@@ -130,7 +128,7 @@ test('a refused read reports its typed refusal at the read that lost the evidenc
     readProcessCommand(4_242_424, TOKEN, (refusal) => refusals.push(refusal)),
     null,
   );
-  assert.deepEqual(refusals, [
+  assert.deepEqual(refusals.splice(0), [
     { reason: 'process-identity-read-denied', tool: 'darwin-process-identity', errno: 'EACCES' },
   ]);
 });
