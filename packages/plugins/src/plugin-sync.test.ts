@@ -494,25 +494,42 @@ test('a launch on a home already synced for this core skips the lock', async () 
   }
 });
 
-/** A fake darwin-identity contribution whose observer answers `birth`. */
-function observerContribution(birth: string): string {
-  return `{ kind: 'darwin-identity', createObserver: () => ({ observe: () => ({ status: 'found', errno: '', state: 'S', birth: ${JSON.stringify(birth)}, command: null, commandOutcome: 'read', commandErrno: '' }), list: () => [] }) }`;
-}
-
-function identityPluginSource(birth: string): string {
-  return `export default () => ({ apiVersion: 3, contributes: [${observerContribution(birth)}] });`;
-}
+/**
+ * The one fixed plugin module every positive selection installs: the factory reads the birth from
+ * the selection's options, so no test builds source from a value.
+ */
+const IDENTITY_PLUGIN_SOURCE = `export default ({ birth }) => ({
+  apiVersion: 3,
+  contributes: [
+    {
+      kind: 'darwin-identity',
+      createObserver: () => ({
+        observe: () => ({
+          status: 'found',
+          errno: '',
+          state: 'S',
+          birth,
+          command: null,
+          commandOutcome: 'read',
+          commandErrno: '',
+        }),
+        list: () => [],
+      }),
+    },
+  ],
+});`;
 
 const IDENTITY_CLAIMS = { apiVersion: 3, darwinIdentity: true };
 const BIRTH_A = '1797717675:293870';
 const BIRTH_B = '1797717676:293871';
 const PROBE_PID = 4_242_424;
 
-/** A plugin home whose selection is the darwin-identity plugin answering `birth`. */
+/** A plugin home whose selection is the fixed plugin answering `birth` from its options. */
 function selectedIdentityHome(birth: string): ReturnType<typeof pluginHome> {
   const selected = pluginHome();
-  selectPlugin(selected.home, '@agent-device/darwin-identity', identityPluginSource(birth), {
+  selectPlugin(selected.home, '@agent-device/darwin-identity', IDENTITY_PLUGIN_SOURCE, {
     claims: IDENTITY_CLAIMS,
+    selectionOptions: { birth },
   });
   return selected;
 }
@@ -530,8 +547,9 @@ test.skipIf(process.platform !== 'darwin')(
   async () => {
     const { home, env } = pluginHome();
     assert.equal(await resolveDarwinIdentityReader(env), undefined, 'no selection, no observer');
-    selectPlugin(home, '@agent-device/darwin-identity', identityPluginSource(BIRTH_A), {
+    selectPlugin(home, '@agent-device/darwin-identity', IDENTITY_PLUGIN_SOURCE, {
       claims: IDENTITY_CLAIMS,
+      selectionOptions: { birth: BIRTH_A },
     });
     assert.equal(
       await scopedStartToken(await resolveDarwinIdentityReader(env)),
@@ -620,8 +638,12 @@ test.skipIf(process.platform !== 'darwin')(
     const cases = [
       {
         label: 'a package whose metadata is not the selected package',
-        source: identityPluginSource(BIRTH_A),
-        options: { claims: IDENTITY_CLAIMS, manifest: { name: 'some-other-plugin' } },
+        source: IDENTITY_PLUGIN_SOURCE,
+        options: {
+          claims: IDENTITY_CLAIMS,
+          manifest: { name: 'some-other-plugin' },
+          selectionOptions: { birth: BIRTH_A },
+        },
       },
       {
         label: 'a factory answering a contract version this host does not speak',
@@ -630,19 +652,19 @@ test.skipIf(process.platform !== 'darwin')(
       },
       {
         label: 'a package declaring no darwin-identity claim',
-        source: identityPluginSource(BIRTH_A),
-        options: { claims: { apiVersion: 3 } },
+        source: IDENTITY_PLUGIN_SOURCE,
+        options: { claims: { apiVersion: 3 }, selectionOptions: { birth: BIRTH_A } },
       },
       {
         label: 'a factory declaring the same claim twice',
-        source: `export default () => ({ apiVersion: 3, contributes: [${observerContribution(BIRTH_A)}, ${observerContribution(BIRTH_A)}] });`,
+        source: `export default () => ({ apiVersion: 3, contributes: [{ kind: 'darwin-identity', createObserver: () => ({}) }, { kind: 'darwin-identity', createObserver: () => ({}) }] });`,
         options: { claims: IDENTITY_CLAIMS },
       },
       {
         // The provider contribution is valid on its own, so the refusal is the declaration
         // mismatch — not the provider's shape.
         label: 'a factory answering a claim its metadata never declared',
-        source: `export default () => ({ apiVersion: 3, contributes: [${observerContribution(BIRTH_A)}, { kind: 'provider', provider: 'example', credentials: { variables: [] }, setup: () => ({}) }] });`,
+        source: `export default () => ({ apiVersion: 3, contributes: [{ kind: 'darwin-identity', createObserver: () => ({}) }, { kind: 'provider', provider: 'example', credentials: { variables: [] }, setup: () => ({}) }] });`,
         options: { claims: IDENTITY_CLAIMS },
       },
       {
