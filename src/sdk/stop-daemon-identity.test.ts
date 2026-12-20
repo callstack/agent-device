@@ -22,7 +22,9 @@ const REPORT: DaemonStopResult = {
 };
 
 const mocks = vi.hoisted(() => ({
-  resolveReader: vi.fn(async (_env: NodeJS.ProcessEnv) => undefined),
+  resolveReader: vi.fn<
+    typeof import('@agent-device/plugins/plugin-sync').resolveDarwinIdentityReader
+  >(async () => undefined),
   stopLocalDaemon: vi.fn(),
   recorded: [] as Array<string | null>,
 }));
@@ -105,16 +107,37 @@ test('stops keep their own host reader', async () => {
   assert.deepEqual(mocks.recorded, ['macos:1797717675:293870', 'macos:1797717676:293871']);
 });
 
-// A cancellation while the reader resolves rejects with the documented unconfirmed error and never
-// dispatches the stop: no late stop after the caller stopped waiting.
+// An abort before the stop begins answers the unconfirmed error without resolving the reader: the
+// plugin is never loaded and no stop is dispatched.
+test('a pre-aborted stop resolves no reader and dispatches no stop', async () => {
+  Object.defineProperty(process, 'platform', { ...HOST_PLATFORM, value: 'darwin' });
+  mocks.resolveReader.mockImplementation(async () => stubObserver('1797717675:293870'));
+  const controller = new AbortController();
+  controller.abort();
+
+  const error = (await stopDaemon(connection(), {
+    host: hostFor('/home-a'),
+    signal: controller.signal,
+  }).catch((caught: unknown) => caught)) as {
+    details?: { reason?: string; outcome?: string };
+  };
+
+  assert.equal(error?.details?.reason, 'request_canceled');
+  assert.equal(error?.details?.outcome, 'unconfirmed');
+  assert.equal(mocks.resolveReader.mock.calls.length, 0, 'the plugin reader was never resolved');
+  assert.equal(mocks.stopLocalDaemon.mock.calls.length, 0, 'the stop was never dispatched');
+});
+
+// A cancellation while the reader resolves rejects with the documented unconfirmed error. Even when
+// the stalled reader answers only after the abort, the stop must not dispatch late.
 test('a cancel during reader resolution is unconfirmed and dispatches no stop', async () => {
   Object.defineProperty(process, 'platform', { ...HOST_PLATFORM, value: 'darwin' });
-  mocks.resolveReader.mockImplementation(
-    () =>
-      new Promise(() => {
-        /* never settles: the stop must not wait on it once cancelled */
-      }),
-  );
+  let releaseReader!: () => void;
+  const stalled = new Promise<void>((resolve) => (releaseReader = resolve));
+  mocks.resolveReader.mockImplementation(async () => {
+    await stalled;
+    return stubObserver('1797717675:293870');
+  });
   const controller = new AbortController();
   const pending = stopDaemon(connection(), {
     host: hostFor('/home-a'),
@@ -128,6 +151,10 @@ test('a cancel during reader resolution is unconfirmed and dispatches no stop', 
   const error = (await rejection) as { details?: { reason?: string; outcome?: string } };
   assert.equal(error?.details?.reason, 'request_canceled');
   assert.equal(error?.details?.outcome, 'unconfirmed');
+  // The reader answers only after the abort; let that resolution run, then confirm no late stop.
+  releaseReader();
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(mocks.stopLocalDaemon.mock.calls.length, 0, 'the stop was never dispatched');
   assert.deepEqual(mocks.recorded, [], 'the stop body never ran');
 });

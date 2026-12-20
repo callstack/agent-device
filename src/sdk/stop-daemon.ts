@@ -4,7 +4,6 @@ import {
   createIdentityReaderResolver,
   lifecycleHostOf,
   withScopedIdentityReader,
-  type IdentityReaderResolver,
 } from '@agent-device/daemon-client';
 import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
 import { createRequestCanceledError } from '@agent-device/kernel/errors';
@@ -45,31 +44,22 @@ export async function stopDaemon(
       signal?.reason,
     );
   const host = lifecycleHostOf(options.host);
-  // The installed reader answers the stop's identity reads. Resolving it is a pre-dispatch wait: a
-  // cancellation there yields the unconfirmed error and never dispatches the stop, so the resolver
-  // cancels with that error. The scope wrapper binds the reader for the stop's reads and carries no
-  // guard of its own — cancellation belongs to this call's unconfirmed contract, not a generic
-  // startup guard — and the exact-lifetime check stays on the stop it dispatches.
-  const identity = createIdentityReaderResolver(host);
-  const reader: IdentityReaderResolver = {
-    resolve: () => awaitWithSignal(identity.resolve(), signal, unconfirmed),
-  };
-  return await withScopedIdentityReader(reader, async () => {
-    const { stopLocalDaemon } = await awaitWithSignal(
-      import('../client/daemon-stop.ts'),
-      signal,
-      unconfirmed,
-    );
-    if (signal?.aborted) throw unconfirmed();
-    return await awaitWithSignal(
-      stopLocalDaemon({
+  // An abort before the reader resolves stops nothing, so answer it here rather than resolve the
+  // plugin. One guard then covers the reader resolution, the scope bind, the stop import and the
+  // dispatch; the in-task check keeps an aborted call from dispatching a late stop.
+  if (signal?.aborted) throw unconfirmed();
+  return await awaitWithSignal(
+    withScopedIdentityReader(createIdentityReaderResolver(host), async () => {
+      const { stopLocalDaemon } = await import('../client/daemon-stop.ts');
+      if (signal?.aborted) throw unconfirmed();
+      return await stopLocalDaemon({
         paths: resolveDaemonPaths(connection.stateDir, host),
         host,
         clean: options.clean === true,
         expected: connection.daemon,
-      }),
-      signal,
-      unconfirmed,
-    );
-  });
+      });
+    }),
+    signal,
+    unconfirmed,
+  );
 }

@@ -8,8 +8,12 @@ vi.mock('@agent-device/plugins/plugin-sync', () => ({
     order.push('sync');
     return { kind: 'current' };
   }),
-  // The requestless ensure now binds the installed reader; no selection here, so it answers none.
-  resolveDarwinIdentityReader: vi.fn(async () => undefined),
+  // The requestless ensure binds the installed reader; no selection here, so it answers none, but
+  // the order records that the reader is resolved between the sync and the launch.
+  resolveDarwinIdentityReader: vi.fn(async () => {
+    order.push('reader');
+    return undefined;
+  }),
 }));
 
 vi.mock('../daemon-client-startup.ts', async (importOriginal) => ({
@@ -100,7 +104,7 @@ test('cancelling during the sync settles the caller and starts no daemon', async
 test('a requestless SDK ensure prepares plugins before it starts a daemon', async () => {
   const stateDir = mkdtempForTestSync('plugin-sync-sdk-');
   await assert.rejects(ensureDaemon({ stateDir }), /launch stopped by the test/);
-  assert.deepEqual(order, ['sync', 'start']);
+  assert.deepEqual(order, ['sync', 'reader', 'start']);
 });
 
 test("a requestless SDK ensure prepares plugins and launches on the caller's host", async () => {
