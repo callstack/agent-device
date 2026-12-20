@@ -57,7 +57,8 @@ extension RunnerTests {
     label: String,
     rect: CGRect,
     focused: Bool? = nil,
-    hittable: Bool = true
+    hittable: Bool = true,
+    parent: Int = 0
   ) -> RawAXNode {
     RawAXNode(
       index: index,
@@ -70,8 +71,8 @@ extension RunnerTests {
       focused: focused,
       selected: nil,
       hittable: hittable,
-      depth: index == 0 ? 0 : 1,
-      parentIndex: index == 0 ? nil : 0,
+      depth: index == 0 ? 0 : (parent == 0 ? 1 : 2),
+      parentIndex: index == 0 ? nil : parent,
       hiddenContentAbove: nil,
       hiddenContentBelow: nil
     )
@@ -164,6 +165,23 @@ extension RunnerTests {
       RunnerTests.blockingSystemModalViewport(nodes: []),
       .missing(reason: .notProvided)
     )
+  }
+
+  func testPineBoardMirrorTransfersFocusOnlyToItsHint() {
+    var tree = RegularSnapshotTree(policy: .tvOS)
+    var nodes: [RawAXNode] = []
+    let hint = CGRect(x: 856, y: 608, width: 208, height: 52)
+    for node in [
+      fixtureNode(0, type: "Alert", label: "Track?", rect: CGRect(x: 709, y: 198.5, width: 502, height: 683.5)),
+      fixtureNode(1, type: "Button", label: "Autoriser", rect: CGRect(x: 740, y: 785, width: 440, height: 66), focused: false),
+      fixtureNode(2, type: "Other", label: "Sélectionner :", rect: hint, focused: false),
+      fixtureNode(3, type: "Other", label: "Sélectionner :", rect: hint, focused: true, parent: 2),
+    ] {
+      _ = tree.append(node, elementType: node.type, to: &nodes)
+    }
+    XCTAssertEqual(nodes.count, 3)
+    XCTAssertEqual(nodes.filter { $0.focused == true }.compactMap(\.label), ["Sélectionner :"])
+    XCTAssertEqual(nodes[1].focused, false)
   }
 
   /// The focused fact follows the host: a focus-driven host (tvOS) reports the focus its tree

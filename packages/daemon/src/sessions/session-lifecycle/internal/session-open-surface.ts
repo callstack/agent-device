@@ -9,6 +9,7 @@ import {
   isIosFamily,
   isSerialAddressablePlatform,
   publicPlatformString,
+  resolveApplePlatformName,
   type DeviceInfo,
 } from '@agent-device/kernel/device';
 import type { SessionRuntimeHints } from '../../../core/session-state.ts';
@@ -74,7 +75,7 @@ export function buildOpenResult(params: {
   if (appBundleId) result.appBundleId = appBundleId;
   if (startup) result.startup = startup;
   if (timing) result.timing = timing;
-  const confirmationWarning = outcome && projectLaunchConfirmation(result, outcome);
+  const confirmationWarning = outcome && projectLaunchConfirmation(result, outcome, device);
   if (runtime && runtimeHintCount(runtime) > 0) result.runtime = runtime;
   if (device) Object.assign(result, deviceResponseData(device));
   const opened = params.openedUrl ?? appName ?? appBundleId;
@@ -146,7 +147,9 @@ function deviceClaimTakeoverWarning(
 function projectLaunchConfirmation(
   result: Record<string, unknown>,
   outcome: OpenApplicationOutcome,
+  device: DeviceInfo | undefined,
 ): string | undefined {
+  const platform = resolveApplePlatformName(device?.target, device?.appleOs);
   switch (outcome.launchConfirmation) {
     case 'accepted':
       result.launchConfirmation = 'accepted';
@@ -154,27 +157,30 @@ function projectLaunchConfirmation(
     case 'unanswered':
       result.launchConfirmation = 'unanswered';
       result.launchConfirmationReason = outcome.launchConfirmationReason;
-      return launchConfirmationUnansweredWarning(outcome.launchConfirmationReason);
+      return launchConfirmationUnansweredWarning(outcome.launchConfirmationReason, platform);
     case undefined:
       if (!outcome.launchConfirmationProbeFailure) return undefined;
       result.launchConfirmationProbeFailure = outcome.launchConfirmationProbeFailure;
       return (
-        'agent-device could not read whether iOS is asking to confirm the launch URL, so the launch ' +
+        `agent-device could not read whether ${platform} is asking to confirm the launch URL, so the launch ` +
         'URL may still be held by a prompt. Check with `alert get` before retrying.'
       );
   }
 }
 
-function launchConfirmationUnansweredWarning(reason: LaunchConfirmationUnansweredReason): string {
+function launchConfirmationUnansweredWarning(
+  reason: LaunchConfirmationUnansweredReason,
+  platform: string,
+): string {
   if (reason === 'url-owner-unresolved') {
     return (
-      'iOS is still holding the launch confirmation and the installed app that owns the launch ' +
+      `${platform} is still holding the launch confirmation and the installed app that owns the launch ` +
       "URL's scheme could not be resolved, so this launch URL has not reached the app. Read its " +
       'buttons with `alert get`, then answer it with `alert accept --label "<open button>"`.'
     );
   }
   return (
-    'iOS shows an alert this open did not recognize (alert-unrecognized), so it left the launch ' +
+    `${platform} shows an alert this open did not recognize (alert-unrecognized), so it left the launch ` +
     'URL unconfirmed. The alert can be the launch confirmation in another language, or an alert ' +
     "of the app's own, such as a permission prompt. Read it with `alert get`. Answer with " +
     '`alert accept --label "<open button>"` only when it is the launch confirmation; answer any ' +

@@ -198,12 +198,13 @@ extension RunnerTests {
     element.exists && AlertSurface.isPlaced(element.frame, in: window.frame)
   }
 
-  func readModalActions(in element: XCUIElement, deadline: Date) throws -> [XCUIElement] {
+  func readModalActions(in element: XCUIElement, deadline: Date, host: SystemModalHost? = nil) throws -> [XCUIElement] {
     var seen = Set<String>()
     var actions: [XCUIElement] = []
     for type in actionableTypes {
+      let scope = try type == .button ? modalButtonScope(in: element, host: host, deadline: deadline) : element
       let descendants = try readModalElements(deadline: deadline) {
-        element.descendants(matching: type).allElementsBoundByIndex
+        scope.descendants(matching: type).allElementsBoundByIndex
       }
       for candidate in descendants {
         let actionable = try readModalValue(deadline: deadline) {
@@ -219,6 +220,24 @@ extension RunnerTests {
       }
     }
     return actions
+  }
+
+  // PineBoard puts the focus hint with the prompt text in a separate scroll view.
+  // Scope the live button query to its sibling so no label or frame has to identify the hint.
+  func modalButtonScope(in root: XCUIElement, host: SystemModalHost?, deadline: Date) throws -> XCUIElement {
+    guard host == .pineboard else { return root }
+    let panes = try readModalElements(deadline: deadline) {
+      root.scrollViews.containing(.button, identifier: nil).allElementsBoundByIndex
+    }
+    guard panes.count == 2 else { return root }
+    for (content, answers) in [(panes[0], panes[1]), (panes[1], panes[0])] {
+      let hasHint = try readModalValue(deadline: deadline) {
+        content.buttons.count == 1 && content.staticTexts.count > 1
+          && content.buttons.containing(.staticText, identifier: nil).firstMatch.exists
+      }
+      if hasHint { return answers }
+    }
+    return root
   }
 
   /// The identity a modal action candidate deduplicates on: its element type, its frame, and its

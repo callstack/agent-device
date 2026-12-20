@@ -1,3 +1,4 @@
+import { TVOS_SIMULATOR } from '@agent-device/test-kit';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import { daemonPlatformServicesFixture } from '../../../../__tests__/support/platform-services-fixture.ts';
 import { beforeEach, expect, test, vi } from 'vitest';
@@ -81,6 +82,24 @@ test('passes a failed open response through untouched', async () => {
   });
 
   expect(result).toBe(failedOpenResponse);
+  expect(dispatchSnapshotViaRuntime).not.toHaveBeenCalled();
+});
+
+test('skips target activation after an unreadable tvOS launch probe', async () => {
+  const openResponse = { ok: true as const, data: { launchConfirmationProbeFailure: 'runner' } };
+  const result = await composeOpenWithInitialSnapshot({
+    createCommandSurface: fakeCreateCommandSurface,
+    platformServices: daemonPlatformServicesFixture(),
+    req: baseRequest({ positionals: ['Demo'] }),
+    ref: sessionStore.publish('tv', makeSession('tv', TVOS_SIMULATOR)),
+    logPath: '/tmp/daemon.log',
+    sessionStore,
+    openResponse,
+    inspectFacts,
+    bindDevice,
+  });
+
+  expect(result).toBe(openResponse);
   expect(dispatchSnapshotViaRuntime).not.toHaveBeenCalled();
 });
 

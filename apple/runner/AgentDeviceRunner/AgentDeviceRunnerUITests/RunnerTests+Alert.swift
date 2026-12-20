@@ -480,7 +480,7 @@ extension RunnerTests {
     if label == nil {
       buttons = try readModalValue(deadline: deadline) { alert.actions.filter { $0.exists && $0.isEnabled } }
     } else {
-      buttons = try enabledAlertButtons(in: alert.root, deadline: deadline)
+      buttons = try enabledAlertButtons(in: alert, deadline: deadline)
     }
     let labels = try readModalValue(deadline: deadline) {
       buttons.map { $0.label.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -494,10 +494,12 @@ extension RunnerTests {
     }
   }
 
-  /// Every enabled button of the alert, hittable or not, so a label shared with a button that is not
+  /// Every enabled answer, excluding the PineBoard focus hint. A label shared with a button that is not
   /// hittable yet still reads as a duplicate. The same control can surface twice in one query, so
   /// entries with the same frame and label count once. Hittability is the chosen button's own gate.
-  private func enabledAlertButtons(in root: XCUIElement, deadline: Date) throws -> [XCUIElement] {
+  private func enabledAlertButtons(in alert: RunnerAlert, deadline: Date) throws -> [XCUIElement] {
+    let host = alert.source == .blockingSystemModal ? systemModalHost : nil
+    let root = try modalButtonScope(in: alert.root, host: host, deadline: deadline)
     let candidates = try readModalElements(deadline: deadline) {
       root.descendants(matching: .button).allElementsBoundByIndex
     }
@@ -523,7 +525,7 @@ extension RunnerTests {
       guard captureAlertPresentation(alert.root) == original else { return false }
     }
     if requiresUniqueLabel {
-      guard let enabled = try? enabledAlertButtons(in: alert.root, deadline: deadline),
+      guard let enabled = try? enabledAlertButtons(in: alert, deadline: deadline),
         let frames = try? readModalValue(deadline: deadline, {
           enabled.filter { $0.label.trimmingCharacters(in: .whitespacesAndNewlines) == label }.map(\.frame)
         }),
