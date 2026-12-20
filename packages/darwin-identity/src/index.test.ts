@@ -322,17 +322,21 @@ test('the plugin declares its lazy claim and createObserver reads the artifact',
   assert.equal(claim.kind, 'darwin-identity');
   assert.equal(typeof claim.createObserver, 'function');
 
-  // createObserver resolves the artifact path and reads it. A host with the built addon loads the
-  // observer on Darwin and fails the load elsewhere; a host without it reports ENOENT. None of
-  // these answers a malformed observer, and the read runs on every host.
-  try {
+  if (process.platform === 'darwin') {
+    // The beforeAll above builds the addon, so the load succeeds and the observer is callable.
     const observer = claim.createObserver();
-    if (process.platform === 'darwin') {
-      assert.equal(typeof observer.observe, 'function', 'Darwin loads the built addon');
-      assert.equal(typeof observer.list, 'function');
-    }
-  } catch (error) {
-    assert.ok(error instanceof Error, 'a refused read is a typed failure, never silent');
+    assert.equal(typeof observer.observe, 'function', 'Darwin loads the built addon');
+    assert.equal(typeof observer.list, 'function');
+  } else {
+    // A non-Darwin host never loads the Darwin bundle: the artifact is absent (ENOENT) or
+    // incompatible (ERR_DLOPEN_FAILED), never a silent wrong answer.
+    assert.throws(
+      () => claim.createObserver(),
+      (error: unknown) => {
+        const code = (error as { code?: unknown }).code;
+        return code === 'ENOENT' || code === 'ERR_DLOPEN_FAILED';
+      },
+    );
   }
 });
 
