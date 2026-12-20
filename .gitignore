@@ -60,3 +60,6 @@ docs/evidence/ios-simulator-ax-bridge-*.json.gz
 # Release notes are generated from PR titles; a shared changelog conflicts on every PR.
 CHANGELOG.md
 .changeset/
+
+# The darwin-identity plugin's addon: built universal by the plugin's own build, never by core.
+/packages/darwin-identity/native/*.node
