@@ -26,6 +26,22 @@ private final class RunnerSynthesizedSwipeFailureStub: NSObject {
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS
 extension RunnerTests {
 #if os(iOS)
+#if targetEnvironment(simulator)
+  func testSimulatorScrollPreservesEndpointsAndControlledRelease() {
+    let samples = Self.simulatorScrollSamples(
+      from: CGPoint(x: 100, y: 680), to: CGPoint(x: 100, y: 200), durationMs: 400
+    )
+    XCTAssertEqual(samples.count, 25)
+    XCTAssertEqual(samples.first?["y"]?.doubleValue, 680)
+    XCTAssertEqual(samples.first?["offsetMs"]?.doubleValue, 0)
+    XCTAssertEqual(samples[12]["y"]?.doubleValue, 260)
+    XCTAssertEqual(samples[12]["offsetMs"]?.doubleValue, 200)
+    XCTAssertEqual(samples.last?["y"]?.doubleValue, 200)
+    XCTAssertEqual(samples.last?["offsetMs"]?.doubleValue, 400)
+    XCTAssertTrue(samples.allSatisfy { $0["x"]?.doubleValue == 100 })
+  }
+#endif
+
   @MainActor
   func testCoordinateDragPreservesFrame() throws {
     app.launch()

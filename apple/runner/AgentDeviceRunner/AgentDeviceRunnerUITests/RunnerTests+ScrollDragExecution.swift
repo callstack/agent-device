@@ -44,7 +44,9 @@ extension RunnerTests {
       plan: SynthesizedDragPlan(points: points, context: context),
       durationMs: durationMs,
       message: message,
-      profile: scrollDragProfile(releaseBehavior: releaseBehavior)
+      profile: scrollDragProfile(releaseBehavior: releaseBehavior),
+      // A downward finger path also represents pull-to-refresh on the wire.
+      allowSimulatorScroll: releaseBehavior == .controlled && points.y2 < points.y
     )
 #else
     return try executeDragGesture(
@@ -190,7 +192,8 @@ extension RunnerTests {
     plan: SynthesizedDragPlan,
     durationMs: Double,
     message: String,
-    profile: SynthesizedDragProfile
+    profile: SynthesizedDragProfile,
+    allowSimulatorScroll: Bool = false
   ) throws -> Response {
     let durationMs = min(max(durationMs, 16), 10000)
     let dragFrame = DragVisualizationFrame(
@@ -202,7 +205,13 @@ extension RunnerTests {
       referenceHeight: Double(plan.context.geometry.windowOnScreen.rect.height)
     )
     switch try performSynthesizedGesture({
-      try synthesizedDragAt(
+#if targetEnvironment(simulator)
+      if allowSimulatorScroll,
+        try simulatorScroll(app: activeApp, plan: plan, durationMs: durationMs) {
+        return .performed
+      }
+#endif
+      return try synthesizedDragAt(
         app: activeApp,
         x: plan.points.x,
         y: plan.points.y,
@@ -219,6 +228,48 @@ extension RunnerTests {
       return refusalResponse(refusal)
     }
   }
+
+#if targetEnvironment(simulator)
+  static func simulatorScrollSamples(from start: CGPoint, to end: CGPoint, durationMs: Double) -> [[String: NSNumber]] {
+    let count = RunnerControlledScrollFrameCount(durationMs)
+    return (0...count).map { index in
+      let t = Double(index) / Double(count)
+      let progress = RunnerControlledScrollProgress(t)
+      return [
+        "x": NSNumber(value: Double(start.x) + Double(end.x - start.x) * progress),
+        "y": NSNumber(value: Double(start.y) + Double(end.y - start.y) * progress),
+        "offsetMs": NSNumber(value: durationMs * t),
+      ]
+    }
+  }
+
+  /// False permits XCTest synthesis only before contact. A failed contact may have moved the list.
+  @MainActor
+  private func simulatorScroll(app: XCUIApplication, plan: SynthesizedDragPlan, durationMs: Double) throws -> Bool {
+    var failure: NSString?
+    var routedScreen: AnyObject?
+    guard let geometry = digitizerGeometry(app: app, surface: plan.context.geometry),
+      let touch = RunnerSimulatorTouch.prepare(
+        application: app, resolvedWindow: plan.context.dispatchWindow, screen: &routedScreen, failure: &failure
+      ),
+      let size = simulatorTouchDisplayPortraitSize(routedScreen: routedScreen, interfaceOrientation: geometry.orientation)
+    else { return false }
+    let points = plan.points
+    let start = geometry.digitizerPoint(from: SurfacePoint(CGPoint(x: points.x, y: points.y))).point
+    let end = geometry.digitizerPoint(from: SurfacePoint(CGPoint(x: points.x2, y: points.y2))).point
+    let samples = Self.simulatorScrollSamples(from: start, to: end, durationMs: durationMs)
+    var down: ObjCBool = false
+    if let error = touch.dispatchScroll(samples: samples, screenSize: size, touchDown: &down) {
+      guard down.boolValue else { return false }
+      throw RunnerGestureOutcomeUnknown(message: error, hint: "Check the screen before retrying the scroll.")
+    }
+    logSynthesizedDispatch(
+      kind: "simulator-scroll", start: start, end: end,
+      referenceFrame: plan.context.geometry.windowOnScreen.rect, orientation: geometry.orientation
+    )
+    return true
+  }
+#endif
 #endif
 
   /// Adds the #2500 avoidance evidence to a scroll response. Only the frame resolver knows whether

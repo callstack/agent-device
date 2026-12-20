@@ -35,6 +35,12 @@ NS_ASSUME_NONNULL_BEGIN
                               touchDown:(BOOL *)touchDown
   NS_SWIFT_NAME(dispatch(samples:screenSize:touchDown:));
 
+// Follows the controlled scroll's already-eased samples without an edge mask.
+- (NSString * _Nullable)dispatchScrollSamples:(NSArray<NSDictionary<NSString *, NSNumber *> *> *)samples
+                                  screenSize:(CGSize)screenSize
+                                   touchDown:(BOOL *)touchDown
+  NS_SWIFT_NAME(dispatchScroll(samples:screenSize:touchDown:));
+
 // Runs one stationary contact at `point`, in portrait screen points, held for 50 ms before it
 // lifts. `screenSize` is that screen's portrait size in points. The call returns after the lift.
 // A contact that `continuesSeries` follows the previous tap of one press series and goes down no
