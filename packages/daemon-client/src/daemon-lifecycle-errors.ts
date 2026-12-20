@@ -2,6 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import { readProcessLock, type ProcessLockReading } from '@agent-device/host-kit/file';
+import {
+  PROCESS_IDENTITY_READ_REASONS,
+  type ProcessIdentityReadUnavailable,
+} from '@agent-device/host-kit/process';
 import type { DaemonIdentity } from '@agent-device/contracts/client';
 import {
   DAEMON_LIFECYCLE_REASONS,
@@ -66,6 +70,9 @@ export const DAEMON_UNAVAILABLE_REASONS = {
   startupStalled: { reason: 'startup-stalled' },
   // Startup passed the ceiling its own startup budget allows, so this client stopped waiting.
   startupCeiling: { reason: 'startup-ceiling' },
+  // The read that would prove this client's launched daemon did not answer, so readiness stays
+  // unproven and waiting cannot change that.
+  startupIdentityUnavailable: { reason: 'startup-identity-unavailable' },
 } as const satisfies ReasonTable<'daemon lifecycle'>;
 
 // What a client configuration can refuse before it ever reaches a daemon.
@@ -291,6 +298,24 @@ export function daemonBusyError(
       ? `The daemon is still starting up. Retry in a moment; if it never finishes starting, stop it with ${daemonStopCommand(stateDir)}.`
       : `Wait for its requests, sessions and leases to end and retry, or stop it deliberately with ${daemonStopCommand(stateDir)}.`,
   });
+}
+
+// The reason names what happened; no cause is inferred, and nothing advises escalation.
+export function resolveProcessIdentityReadAction(
+  unavailable: ProcessIdentityReadUnavailable | undefined,
+): string {
+  if (!unavailable) return 'Retry once the process-identity reads answer again.';
+  return unavailable.reason === PROCESS_IDENTITY_READ_REASONS.toolMissing
+    ? 'Install or restore the process-table tool, then retry.'
+    : `Check that ${unavailable.tool} can execute for this process, then retry.`;
+}
+
+/** One-line rendering of the unavailable read for hints and messages. */
+export function describeProcessIdentityReadUnavailable(
+  unavailable: ProcessIdentityReadUnavailable,
+): string {
+  const errno = unavailable.errno ? `${unavailable.errno} from ` : '';
+  return `${unavailable.reason} (${errno}${unavailable.tool})`;
 }
 
 const DAEMON_LOOPBACK_DENIED_HINT =

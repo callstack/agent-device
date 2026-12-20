@@ -8,7 +8,11 @@ import {
   resolveDaemonPaths,
   type DaemonRuntimeOwnership,
 } from '@agent-device/daemon-contracts/daemon-resolution';
-import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
+import {
+  readCurrentOwnerIdentity,
+  type ProcessIdentityReadUnavailable,
+} from '@agent-device/host-kit/process';
+import * as hostProcess from '@agent-device/host-kit/process';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import * as shutdown from './server-shutdown.ts';
 
@@ -28,6 +32,7 @@ const probe = vi.hoisted(() => ({
   hostBodyRead: undefined as (() => void) | undefined,
   handleRequest: undefined as import('../../core/daemon-request.ts').DaemonInvokeFn | undefined,
   idleReaps: 0,
+  identityUnavailableDiagnostics: 0,
 }));
 vi.mock('@agent-device/host-kit/diagnostics', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@agent-device/host-kit/diagnostics')>();
@@ -35,6 +40,8 @@ vi.mock('@agent-device/host-kit/diagnostics', async (importOriginal) => {
     ...actual,
     emitDiagnostic: (...args: Parameters<typeof actual.emitDiagnostic>) => {
       if (args[0].phase === 'daemon_idle_reap') probe.idleReaps += 1;
+      if (args[0].phase === 'daemon_process_identity_unavailable')
+        probe.identityUnavailableDiagnostics += 1;
       if (probe.diagnosticFailure) {
         if (args[0].phase === 'daemon_fatal') throw probe.diagnosticFailure;
         throw new Error('secondary diagnostic failure');
@@ -155,6 +162,7 @@ afterEach(() => {
   probe.hostBodyRead = undefined;
   probe.handleRequest = undefined;
   probe.idleReaps = 0;
+  probe.identityUnavailableDiagnostics = 0;
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -504,6 +512,72 @@ test('a quiesce with the wrong token or for another daemon instance leaves the d
     await daemon.runtime.close();
   }
 });
+
+const deniedRead = {
+  reason: 'process-identity-read-denied',
+  tool: '/bin/ps',
+  errno: 'EPERM',
+} satisfies ProcessIdentityReadUnavailable;
+
+test('a daemon the host will not let prove its lifetime refuses a matching fence with the identity refusal', async () => {
+  mockUnreadableDaemonIdentity(deniedRead);
+  const daemon = await bootDaemon();
+  try {
+    // The published record names no start time, so the fence below matches the record exactly.
+    const refusal = await daemon.quiesce();
+    expect(refusal.ok).toBe(false);
+    expect(!refusal.ok && refusal.error.details).toMatchObject({
+      reason: 'daemon-identity-unavailable',
+      identityUnavailable: deniedRead,
+    });
+    expect(probe.identityUnavailableDiagnostics).toBe(1);
+    expect((await daemon.sessionList()).ok).toBe(true);
+  } finally {
+    await daemon.runtime.close();
+  }
+});
+
+const timeout = {
+  reason: 'process-identity-read-timeout',
+  tool: '/bin/ps',
+} satisfies ProcessIdentityReadUnavailable;
+const toolMissing = {
+  reason: 'process-identity-tool-missing',
+  tool: '/bin/ps',
+  errno: 'ENOENT',
+} satisfies ProcessIdentityReadUnavailable;
+
+test.each([
+  ['an answered read that named nothing', undefined, undefined, 0],
+  ['a timeout', timeout, undefined, 1],
+  ['a refused read behind another instance fence', toolMissing, { pid: process.pid + 1 }, 1],
+] as const)(
+  'a daemon with %s keeps the instance mismatch at the lifecycle gate',
+  async (_label, unavailable, fence, diagnostics) => {
+    // daemon.log records every unreadable identity; the runtime withholds non-refusals, so only a host refusal rewrites the instance mismatch.
+    mockUnreadableDaemonIdentity(unavailable);
+    const daemon = await bootDaemon();
+    try {
+      const refusal = await daemon.quiesce(fence);
+      expect(reasonOf(refusal)).toBe('daemon-instance-mismatch');
+      expect(probe.identityUnavailableDiagnostics).toBe(diagnostics);
+    } finally {
+      await daemon.runtime.close();
+    }
+  },
+);
+
+function mockUnreadableDaemonIdentity(
+  unavailable: ProcessIdentityReadUnavailable | undefined,
+): void {
+  const identity = { pid: process.pid, startTime: null };
+  // The registration reads the plain identity; the runtime reads the evidence variant. Both
+  // answers stay the same null birth, so only one read's shape differs between them.
+  vi.spyOn(hostProcess, 'readCurrentOwnerIdentity').mockReturnValue(identity);
+  vi.spyOn(hostProcess, 'readCurrentOwnerIdentityEvidence').mockReturnValue(
+    unavailable ? { ...identity, unavailable } : identity,
+  );
+}
 
 async function quiesceOverHttp(
   daemon: Booted,

@@ -1,10 +1,15 @@
 import {
+  classifyProcessIdentityReadFailure,
+  hostPlatform,
   isProcessAlive,
+  readDarwinIdentity,
   processStartTimesDiffer,
   isProcessPid,
   readHostProcessIdentityObservations,
   readProcessCommand,
   type OwnerIdentity,
+  type ProcessIdentityReadFailureObserver,
+  type ProcessIdentityReadUnavailable,
 } from '@agent-device/host-kit/process';
 import { sleep } from '@agent-device/host-kit/retry';
 
@@ -27,15 +32,40 @@ export function isAgentDeviceDaemonCommand(command: string): boolean {
   return DAEMON_COMMAND_PATTERNS.some((pattern) => pattern.test(normalized));
 }
 
+/**
+ * The one production verifier. On Darwin, one validated observation answers the live pid, the
+ * explicit non-zombie state, and the matching command before any signal. Every other platform
+ * keeps its existing command-only proof. An unreadable, mismatched, or empty command refuses.
+ */
 export function isAgentDeviceDaemonProcess(
   pid: number,
   expectedStartTime: string | undefined,
+  onUnavailable?: ProcessIdentityReadFailureObserver,
 ): boolean {
   if (!expectedStartTime) return false;
+  if (hostPlatform() === 'darwin')
+    return isDarwinDaemonProcess(pid, expectedStartTime, onUnavailable);
   if (!isProcessAlive(pid)) return false;
-  const command = readProcessCommand(pid, expectedStartTime);
+  const command = readProcessCommand(pid, expectedStartTime, onUnavailable);
   if (!command) return false;
   return isAgentDeviceDaemonCommand(command);
+}
+
+function isDarwinDaemonProcess(
+  pid: number,
+  expectedStartTime: string,
+  onUnavailable?: ProcessIdentityReadFailureObserver,
+): boolean {
+  const observed = readDarwinIdentity(pid);
+  if (observed.outcome !== 'observed') {
+    if (observed.outcome === 'unanswered' && observed.failure) onUnavailable?.(observed.failure);
+    return false;
+  }
+  if (observed.state.startsWith('Z')) return false;
+  if (observed.startTime !== expectedStartTime) return false;
+  if (observed.commandFailure) onUnavailable?.(observed.commandFailure);
+  if (!observed.command) return false;
+  return isAgentDeviceDaemonCommand(observed.command);
 }
 
 function trySignalProcess(pid: number, signal: NodeJS.Signals): boolean {
@@ -129,6 +159,8 @@ export type DaemonTerminationResult =
         | 'signal-failed'
         | 'exit-timeout';
       signal?: NodeJS.Signals;
+      /** The failure of this stop's own identity read; it explains, never causes, the refusal. */
+      identityUnavailable?: ProcessIdentityReadUnavailable;
     }>;
 
 /** Owns every signal and exit wait for one observed daemon lifetime. */
@@ -179,7 +211,10 @@ async function signalAndWaitForDaemonExit(
     previousExitMode?: 'graceful' | 'forced';
   },
 ): Promise<DaemonTerminationResult | Readonly<{ status: 'survived' }>> {
-  const verified = isAgentDeviceDaemonProcess(identity.pid, identity.startTime);
+  let unavailable: ProcessIdentityReadUnavailable | undefined;
+  const verified = isAgentDeviceDaemonProcess(identity.pid, identity.startTime, (failure) => {
+    unavailable = classifyProcessIdentityReadFailure(failure);
+  });
   const signaled = verified && trySignalProcess(identity.pid, options.signal);
   const mode = signaled
     ? signalExitMode(options.signal)
@@ -193,5 +228,6 @@ async function signalAndWaitForDaemonExit(
     status: 'retained',
     signal: options.signal,
     reason: verified ? 'signal-failed' : 'identity-unverified',
+    ...(unavailable ? { identityUnavailable: unavailable } : {}),
   };
 }

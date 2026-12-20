@@ -209,3 +209,13 @@ export async function failureOf(run: Promise<unknown>): Promise<AppError> {
   }
   return assert.fail('expected the call to reject');
 }
+
+export const darwinRefusal = {
+  error: Object.assign(new Error('refused'), { code: 'EPERM' }),
+  tool: 'darwin-process-identity',
+};
+export const darwinRefusalEvidence = {
+  reason: 'process-identity-read-denied',
+  tool: 'darwin-process-identity',
+  errno: 'EPERM',
+};

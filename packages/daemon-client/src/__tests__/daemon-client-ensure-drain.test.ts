@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { afterEach, test, vi } from 'vitest';
 import { closeLoopbackServer, skipWhenLoopbackUnavailable } from '@agent-device/test-kit';
 import { AppError } from '@agent-device/kernel/errors';
@@ -8,6 +9,8 @@ import {
 } from '@agent-device/host-kit/process';
 import { finishRegisteredDaemonFixtures } from './registered-daemon-fixture.ts';
 import {
+  darwinRefusal,
+  darwinRefusalEvidence,
   draining,
   launchesFreshDaemonAt,
   okResult,
@@ -29,6 +32,13 @@ vi.mock('@agent-device/host-kit/process', async (importOriginal) => {
     readHostProcessIdentityObservations: vi.fn(actual.readHostProcessIdentityObservations),
     readProcessCommand: (pid: number) =>
       hostedByAnotherProcess ? 'node /opt/app/server.js' : actual.readProcessCommand(pid),
+    // Darwin's verifier reads the command from the typed observation: replace only the command.
+    readDarwinIdentity: (pid: number) => {
+      const observed = actual.readDarwinIdentity(pid);
+      return hostedByAnotherProcess && observed.outcome === 'observed'
+        ? { ...observed, command: 'node /opt/app/server.js' }
+        : observed;
+    },
   };
 });
 vi.mock('@agent-device/host-kit/retry', async (importOriginal) => ({
@@ -40,6 +50,8 @@ import { sleep } from '@agent-device/host-kit/retry';
 import type { EnsureDaemonOptions } from '@agent-device/contracts/client';
 import { captureHostEnvironment } from '@agent-device/host-kit/environment';
 import * as daemonEnsure from '../daemon-client-ensure.ts';
+import * as daemonProcess from '@agent-device/daemon-contracts/daemon-process';
+import { ensureProxyUpstreamDaemon } from '../daemon-client-proxy-upstream.ts';
 
 const ensureDaemon = (options: EnsureDaemonOptions) =>
   daemonEnsure.ensureDaemon(options, captureHostEnvironment(process));
@@ -363,3 +375,69 @@ test('an embedded host that outlives the deadline and answers no probe is never 
   assert.equal(spawn.mock.calls.length, 0);
   drain.end();
 });
+
+const refuseReads = (denied: boolean) =>
+  vi.spyOn(daemonProcess, 'isAgentDeviceDaemonProcess').mockImplementation((_pid, _st, on) => {
+    if (denied) on?.(darwinRefusal);
+    return false;
+  });
+const startupDetailsOf = (error: unknown) =>
+  (error as { details?: Record<string, unknown> }).details;
+
+test.skipIf(process.platform !== 'darwin')(
+  'the strict observation gates both Darwin grants',
+  async (t) => {
+    if (!(await withLoopback(t))) return;
+    const { stateDir, paths } = stateDirAndPaths();
+    const stand = await startScriptedDaemon(okResult({}));
+    const { child } = await registerDaemon(paths, { httpPort: stand.port });
+    const upstream = () =>
+      ensureProxyUpstreamDaemon({ stateDir, host: captureHostEnvironment(process) });
+    try {
+      assert.ok(await upstream(), 'the real observation grants the reuse');
+      const verifier = refuseReads(true);
+      await assert.rejects(upstream(), (error: unknown) => {
+        assert.deepEqual(startupDetailsOf(error)?.identityUnavailable, darwinRefusalEvidence);
+        return true;
+      });
+      assert.ok(fs.existsSync(paths.infoPath), 'the registration is kept');
+      assert.ok(isProcessAlive(child.pid), 'and is not signaled');
+      verifier.mockImplementation(() => false);
+      await assert.rejects(upstream(), (e: unknown) => !startupDetailsOf(e)?.identityUnavailable);
+    } finally {
+      await closeLoopbackServer(stand.server);
+    }
+
+    for (const denied of [true, false]) {
+      const { stateDir, paths } = stateDirAndPaths();
+      const stand = await startScriptedDaemon(okResult({}));
+      launchesFreshDaemonAt(spawn, paths, stand.port);
+      refuseReads(denied);
+      try {
+        await assert.rejects(
+          ensureDaemon({ stateDir, daemonTransport: 'http' }),
+          (error: unknown) => {
+            const details = startupDetailsOf(error);
+            assert.equal(details?.kind, 'daemon_startup_failed');
+            assert.equal(details?.infoPath, paths.infoPath);
+            assert.deepEqual(details?.cleanupResults, []);
+            assert.ok(details?.phases && details?.metadataState);
+            if (denied) {
+              assert.equal(details?.reason, 'startup-identity-unavailable');
+              assert.deepEqual(details?.identityUnavailable, darwinRefusalEvidence);
+              const hint = String(details?.hint);
+              assert.doesNotMatch(hint, /overloaded|sandbox|escalat|bypass|privile/i);
+            } else {
+              assert.equal(details?.reason, 'daemon_registration_unproven');
+            }
+            return true;
+          },
+        );
+        const launchedPid = spawn.mock.results.at(-1)?.value?.pid as number;
+        assert.ok(isProcessAlive(launchedPid), 'the uncertain launch is not retired');
+      } finally {
+        await closeLoopbackServer(stand.server);
+      }
+    }
+  },
+);

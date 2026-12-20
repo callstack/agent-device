@@ -2,12 +2,23 @@ import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { readProcessStartTime } from '@agent-device/host-kit/process';
+import * as hostProcess from '@agent-device/host-kit/process';
+import { sleep } from '@agent-device/host-kit/retry';
 import { afterEach, expect, test, vi } from 'vitest';
 import { mkdtempForTestSync, createTestHostEnvironment } from '@agent-device/test-kit';
-import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
+import {
+  resolveDaemonPaths,
+  type DaemonPaths,
+} from '@agent-device/daemon-contracts/daemon-resolution';
 import { readDaemonStopIdentity } from '@agent-device/daemon-contracts/daemon-registration';
 import { stopRecordedDaemon } from '../daemon-client-stop.ts';
 import * as transport from '../daemon-client-transport.ts';
+import { rejectionOf } from './rejection-capture.ts';
+
+vi.mock('@agent-device/host-kit/retry', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@agent-device/host-kit/retry')>()),
+  sleep: vi.fn(),
+}));
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -131,3 +142,180 @@ test.each([
     }
   },
 );
+
+function errnoError(code: string): Error {
+  return Object.assign(new Error(`spawn refused with ${code}`), { code });
+}
+
+type SeamAnswer = { command: string | null; refusal?: string };
+
+function pinIdentitySeams(processStartTime: string, answers: readonly SeamAnswer[]) {
+  let calls = 0;
+  const next = (): SeamAnswer => answers[Math.min(calls++, answers.length - 1)]!;
+  const command = vi
+    .spyOn(hostProcess, 'readProcessCommand')
+    .mockImplementation((_pid, _expected, onUnavailable) => {
+      const { command, refusal } = next();
+      if (command !== null) return command;
+      if (refusal !== undefined) onUnavailable?.({ error: errnoError(refusal), tool: '/bin/ps' });
+      return null;
+    });
+  const identity = vi.spyOn(hostProcess, 'readDarwinIdentity').mockImplementation(() => {
+    const { command, refusal } = next();
+    return {
+      outcome: 'observed',
+      state: 'S',
+      startTime: processStartTime,
+      command,
+      ...(refusal === undefined || command !== null
+        ? {}
+        : { commandFailure: { error: errnoError(refusal), tool: '/bin/ps' } }),
+    };
+  });
+  return { command, identity };
+}
+
+function stopOf(paths: DaemonPaths): Promise<unknown> {
+  return stopRecordedDaemon(readDaemonStopIdentity(paths.infoPath), {
+    paths,
+    host: createTestHostEnvironment(),
+  });
+}
+
+async function withRecordedLiveDaemon(
+  stop: (paths: DaemonPaths, pid: number, startTime: string) => Promise<void>,
+): Promise<void> {
+  const paths = resolveDaemonPaths(mkdtempForTestSync('agent-device-stop-identity-'));
+  const host = spawn(process.execPath, ['-e', 'process.stdin.resume()'], {
+    stdio: ['pipe', 'ignore', 'ignore'],
+  });
+  try {
+    const processStartTime = readProcessStartTime(host.pid!);
+    expect(processStartTime).toBeTruthy();
+    fs.writeFileSync(
+      paths.infoPath,
+      JSON.stringify({ pid: host.pid, processStartTime, ownership: 'detached' }),
+    );
+    await stop(paths, host.pid!, processStartTime!);
+  } finally {
+    host.stdin?.end();
+    await once(host, 'exit');
+  }
+}
+
+test.each([
+  [
+    'denied',
+    'EPERM',
+    { reason: 'process-identity-read-denied', tool: '/bin/ps', errno: 'EPERM' },
+    /process-identity-read-denied \(EPERM from \/bin\/ps\)/,
+    /Check that \/bin\/ps can execute for this process, then retry\./,
+  ],
+  [
+    'missing tool',
+    'ENOENT',
+    { reason: 'process-identity-tool-missing', tool: '/bin/ps', errno: 'ENOENT' },
+    /process-identity-tool-missing \(ENOENT from \/bin\/ps\)/,
+    /Install or restore the process-table tool, then retry\./,
+  ],
+] as const)(
+  'stop discloses a %s identity read, pinned, without changing the verdict',
+  async (_label, errno, unavailable, refusal, action) => {
+    await withRecordedLiveDaemon(async (paths, pid, processStartTime) => {
+      const { command, identity } = pinIdentitySeams(processStartTime, [
+        { command: null, refusal: errno },
+      ]);
+      const send = vi.spyOn(transport, 'sendRequest');
+      const signals = vi.spyOn(process, 'kill').mockImplementation(() => true);
+      const error = await rejectionOf(stopOf(paths));
+      expect(error.message).toMatch(refusal);
+      expect(error.details).toMatchObject({
+        reason: 'daemon-identity-read-refused',
+        pid,
+        terminationReason: 'identity-unverified',
+        identityUnavailable: unavailable,
+        retirement: { status: 'retained', reason: 'exit-unconfirmed' },
+      });
+      const hint = String(error.details?.hint);
+      expect(hint).toMatch(action);
+      expect(hint).not.toMatch(/sandbox|escalat|outside the|bypass|privile|own means/i);
+      expect(command.mock.calls.length + identity.mock.calls.length).toBe(1);
+      expect(send).not.toHaveBeenCalled();
+      expect(signals.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
+    });
+  },
+);
+
+test('stop keeps the failed stage after a signal was already sent, and claims no silence', async () => {
+  await withRecordedLiveDaemon(async (paths, pid, processStartTime) => {
+    const now = { value: Date.now() };
+    vi.spyOn(Date, 'now').mockImplementation(() => now.value);
+    vi.mocked(sleep).mockImplementation(async () => {
+      now.value += 80_000;
+    });
+    const signals = vi.spyOn(process, 'kill').mockImplementation(() => true);
+    const { command, identity } = pinIdentitySeams(processStartTime, [
+      { command: 'node /repo/dist/src/daemon.js' },
+      { command: null, refusal: 'EPERM' },
+    ]);
+    const error = await rejectionOf(stopOf(paths));
+    expect(error.message).toMatch(/process-identity-read-denied \(EPERM from \/bin\/ps\)/);
+    expect(error.details).toMatchObject({
+      reason: 'daemon-identity-read-refused',
+      pid,
+      processStartTime,
+      terminationReason: 'identity-unverified',
+      signal: 'SIGKILL',
+      identityUnavailable: {
+        reason: 'process-identity-read-denied',
+        tool: '/bin/ps',
+        errno: 'EPERM',
+      },
+      retirement: { status: 'retained', reason: 'exit-unconfirmed' },
+    });
+    const hint = String(error.details?.hint);
+    expect(hint).toMatch(/Exit could not be confirmed\./);
+    expect(hint).toMatch(/Check that \/bin\/ps can execute for this process, then retry\./);
+    expect(hint).not.toMatch(/nothing was signaled|sandbox|escalat|bypass|privile/i);
+    const sent = signals.mock.calls.filter(([, signal]) => signal !== 0);
+    expect(sent.map(([, signal]) => signal)).toEqual(['SIGTERM']);
+    expect(command.mock.calls.length + identity.mock.calls.length).toBe(2);
+  });
+});
+
+test('stop keeps the unconfirmed retirement when its verification read answered', async () => {
+  await withRecordedLiveDaemon(async (paths, _pid, processStartTime) => {
+    pinIdentitySeams(processStartTime, [{ command: 'node /tmp/not-a-daemon.js' }]);
+    const send = vi.spyOn(transport, 'sendRequest');
+    const signals = vi.spyOn(process, 'kill').mockImplementation(() => true);
+    await expect(stopOf(paths)).rejects.toMatchObject({
+      code: 'COMMAND_FAILED',
+      details: {
+        reason: 'daemon_exit_unconfirmed',
+        terminationReason: 'identity-unverified',
+      },
+    });
+    expect(send).not.toHaveBeenCalled();
+    expect(signals.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
+  });
+});
+
+test('stop with no recorded lifetime keeps the unconfirmed retirement without a diagnosis', async () => {
+  const paths = resolveDaemonPaths(mkdtempForTestSync('agent-device-stop-no-lifetime-'));
+  const record = JSON.stringify({ pid: process.pid, ownership: 'detached' });
+  fs.writeFileSync(paths.infoPath, record);
+  const command = vi.spyOn(hostProcess, 'readProcessCommand');
+  const send = vi.spyOn(transport, 'sendRequest');
+  const signals = vi.spyOn(process, 'kill').mockImplementation(() => true);
+  await expect(stopOf(paths)).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    details: {
+      reason: 'daemon_exit_unconfirmed',
+      terminationReason: 'missing-start-time',
+    },
+  });
+  expect(command).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+  expect(signals.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
+  expect(fs.readFileSync(paths.infoPath, 'utf8')).toBe(record);
+});

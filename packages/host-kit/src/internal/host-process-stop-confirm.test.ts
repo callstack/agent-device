@@ -345,7 +345,12 @@ function targetOf(model: HostCase): ProcessStopTarget {
   };
 }
 
+const HOST_PLATFORM = Object.getOwnPropertyDescriptor(process, 'platform')!;
+
 beforeEach(() => {
+  // The stop choreography is pinned to the POSIX process table: macOS identity answers from the
+  // addon boundary (host-process-liveness.test.ts), Windows from its own suite.
+  Object.defineProperty(process, 'platform', { ...HOST_PLATFORM, value: 'linux' });
   // The identity reader reads `/proc/<pid>/stat` before the `ps` row, so an unmocked host can answer
   // for the fixture pid. See host-proc.fixtures.ts.
   mockLinuxProcessStatAbsent();
@@ -355,6 +360,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   mockRunCmd.mockReset();
+  Object.defineProperty(process, 'platform', HOST_PLATFORM);
 });
 
 // The host model above answers with POSIX `ps` fields; a Windows host answers the same questions from

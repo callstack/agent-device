@@ -17,10 +17,18 @@ import {
   ownerRefusal,
   type DaemonStopResult,
 } from '@agent-device/daemon-contracts/daemon-stop';
-import type { OwnerIdentity } from '@agent-device/host-kit/process';
+import {
+  isProcessIdentityReadRefusal,
+  type OwnerIdentity,
+  type ProcessIdentityReadUnavailable,
+} from '@agent-device/host-kit/process';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
-import { daemonRecordUnreadableError } from './daemon-lifecycle-errors.ts';
+import {
+  daemonRecordUnreadableError,
+  describeProcessIdentityReadUnavailable,
+  resolveProcessIdentityReadAction,
+} from './daemon-lifecycle-errors.ts';
 import type { DaemonLifecycleTarget } from './daemon-client-lifecycle-request.ts';
 
 // Why a stop refuses before it signals anything.
@@ -30,6 +38,8 @@ const DAEMON_STOP_REFUSAL_REASONS = {
   // The registered daemon has the connection's pid, but no readable start time proves it is the same
   // lifetime or a successor, so nothing was signaled.
   identityUnproven: { reason: 'daemon-identity-unproven' },
+  // A process-identity read was unavailable, so verification could not complete — an earlier signal may already have been sent; `details.identityUnavailable` names the read.
+  identityReadRefused: { reason: 'daemon-identity-read-refused' },
 } as const satisfies ReasonTable<'daemon lifecycle'>;
 
 export type RecordedDaemonStopOptions = Readonly<{
@@ -66,7 +76,7 @@ export async function stopRecordedDaemon(
     });
   } catch (error) {
     const successor = expected && confirmedSuccessor(error, expected, target.paths);
-    if (!successor) throw error;
+    if (!successor) throw discloseIdentityReadRefusal(error, target.paths);
     return successor;
   }
   return mergeDaemonShutdownReport(
@@ -125,6 +135,37 @@ function exitedButRetirementContended(error: unknown): boolean {
     (retirement.reason === 'lock-busy' || retirement.reason === 'registration-replaced') &&
     retirement.termination?.status === 'exited'
   );
+}
+
+// A stop may have signaled before the read was refused, so the hint says the exit could not be
+// confirmed, never silence; evidence absent keeps the original error.
+function discloseIdentityReadRefusal(error: unknown, paths: DaemonPaths): unknown {
+  if (!(error instanceof AppError)) return error;
+  const unavailable = readIdentityReadRefusal(error.details?.identityUnavailable);
+  if (!unavailable || error.details?.terminationReason !== 'identity-unverified') return error;
+  return new AppError(
+    error.code,
+    `The daemon was not stopped, and the process-table read that proves its lifetime did not answer: ${describeProcessIdentityReadUnavailable(unavailable)}`,
+    {
+      ...error.details,
+      reason: DAEMON_STOP_REFUSAL_REASONS.identityReadRefused.reason,
+      stateDir: paths.baseDir,
+      hint: `Exit could not be confirmed. ${resolveProcessIdentityReadAction(unavailable)}`,
+    },
+    error.cause,
+  );
+}
+
+/** The evidence as a typed refusal, or nothing: untyped details never become a diagnosis. */
+function readIdentityReadRefusal(value: unknown): ProcessIdentityReadUnavailable | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const candidate = value as ProcessIdentityReadUnavailable;
+  const { reason, tool } = candidate;
+  return typeof reason === 'string' &&
+    typeof tool === 'string' &&
+    isProcessIdentityReadRefusal(candidate)
+    ? candidate
+    : undefined;
 }
 
 /**

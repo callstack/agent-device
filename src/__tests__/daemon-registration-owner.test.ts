@@ -597,8 +597,11 @@ for (const [failure, reason, expectedSignals] of privateStartupFailures) {
       const signal = process.kill.bind(process);
       const signals = vi.spyOn(process, 'kill');
       const primary = Object.assign(new Error('Cannot signal fixture'), { code: 'EIO' });
-      if (failure === 'unverified-birth')
+      if (failure === 'unverified-birth') {
+        // The command never answers on either platform family: the stop has no ownership proof.
         vi.spyOn(hostProcess, 'readProcessCommand').mockReturnValue(null);
+        vi.spyOn(hostProcess, 'readDarwinIdentity').mockReturnValue({ outcome: 'unanswered' });
+      }
       if (failure === 'signal-error')
         signals.mockImplementation((pid, requested) => {
           if (requested === 'SIGTERM') throw primary;
