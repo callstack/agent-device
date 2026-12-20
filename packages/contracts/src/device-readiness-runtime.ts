@@ -64,7 +64,8 @@ export type EnsureReadyInput = Readonly<{
    * owns it: the caller composes this per request, answers ownership and runs the bound host stop
    * under one hold of the device's claim lock, so a launch another client took between the launch
    * and the failure is never stopped (#4993). A boot that failed before discovery named a serial
-   * is not asked here — ownership is recorded under the serial, so there is nothing to ask yet.
+   * is not asked here — ownership is recorded under the serial, so there is nothing to ask yet,
+   * and readiness keeps that launch running rather than signal it (#5759).
    *
    * Only a caller that can read session and claim state — the daemon — composes one, and every
    * daemon route that can fail a boot composes it. A boot with no composed stop keeps its launch:
