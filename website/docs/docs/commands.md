@@ -36,6 +36,8 @@ Exact behavior for one command: `agent-device help <command>`.
 
 ## Output and warnings
 
+Put `--json` and `--debug` before the `--` separator. For example, `agent-device type -- --json` types the literal text `--json`. If argument validation fails, that text does not switch the error to JSON.
+
 In text mode, every command prints each response warning as a `Warning:` line after its own output.
 `get`, `find`, `clipboard`, and `record` print those lines on **stderr** instead, so
 `value=$(agent-device get text …)` captures only the value. With `--json`, warnings stay in
