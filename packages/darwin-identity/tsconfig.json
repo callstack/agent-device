@@ -10,5 +10,5 @@
     "tsBuildInfoFile": "./dist-types/index.tsbuildinfo"
   },
   "include": ["src"],
-  "references": [{ "path": "../test-kit" }]
+  "references": [{ "path": "../host-kit" }, { "path": "../test-kit" }]
 }
