@@ -17,7 +17,9 @@ test('decodes embedded network fields without widening parsed JSON', () => {
 
   assert.equal(readNetworkJsonString(decoded, ['method']), 'POST');
   assert.equal(readNetworkJsonNumber(decoded, ['statusCode']), 201);
-  assert.equal(readNetworkHeaders(line, decoded), '{"x-id":"abc"}');
+  const headers = readNetworkHeaders(line, decoded);
+  assert.equal(headers?.text, '{"x-id":"abc"}');
+  assert.deepEqual(headers?.selected, { 'x-id': 'abc' });
   const body = readNetworkBody(line, decoded, ['requestBody']);
   assert.equal(body?.text, '{"ok":true}');
   assert.deepEqual(body?.selected, { ok: true });

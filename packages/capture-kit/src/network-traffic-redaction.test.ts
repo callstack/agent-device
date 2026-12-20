@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import {
   mergeNetworkScans,
   readNetworkScan,
@@ -8,6 +8,28 @@ import {
 import { appLogRedactionIncompleteError } from './capture-admission/app-log-files.ts';
 
 const OPTIONS = { path: 'app.log', exists: true } as const;
+
+// The scan's redaction boundary: every call redacts for real unless the test queues an answer,
+// so the refusal case can simulate a batch the rules cannot finish — at either check — with no
+// real stall and no unbounded pattern anywhere.
+const boundary = vi.hoisted(() => ({
+  queued: [] as Array<ReadonlyArray<{ text: string; matched: boolean }> | undefined>,
+  checked: [] as number[],
+}));
+
+vi.mock('./bounded-redaction.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./bounded-redaction.ts')>();
+  return {
+    ...actual,
+    redactAppLogTextsBounded: async (
+      ...args: Parameters<typeof actual.redactAppLogTextsBounded>
+    ) => {
+      boundary.checked.push(args[0].length);
+      if (boundary.queued.length > 0) return boundary.queued.shift();
+      return await actual.redactAppLogTextsBounded(...args);
+    },
+  };
+});
 
 // The writer's record redaction sees the escaped spelling and matches nothing, while the decoded
 // url meets the rule: the shown field carries the mask and the record's raw is masked whole.
@@ -221,8 +243,10 @@ test('a matched body leaf masks the field past its own serialization result', as
 
 test('a depth-capped body leaf masks the field past its own serialization result', async () => {
   const line = String.raw`POST https://x/ {"requestBody":{"next":"https://x/?token\u003dABC","a":{"b":{"c":{"d":{"e":{"f":{"g":{"h":"deep"}}}}}}}}}`;
+  // The rule meets the field's serialization only: the decoded leaf lacks the key and the raw
+  // carries the escaped equals, so the whole-field mask can only come from the depth cap.
   const { dump } = await readNetworkScan(`${line}\n`, { ...OPTIONS, include: 'body' }, [
-    /token=\w+/g,
+    /"next":"https:\/\/x\/\?token=ABC"/g,
   ]);
 
   assert.equal(dump.entries.length, 1);
@@ -279,18 +303,30 @@ test('the line budget keeps the first record of a full terminated window', async
   assert.equal(dump.entries[0]?.url, 'https://first.example.test');
 });
 
-// A pathological pattern overruns the deadline at the scan boundary too: the window is refused
-// with the typed error, never shown as a dump the rules did not finish protecting.
-test('a window whose redaction cannot finish is refused', async () => {
-  await assert.rejects(
-    readNetworkScan(`${'a'.repeat(40)}?\nGET https://example.test/x\n`, OPTIONS, [/(a+)+?!/g]),
-    (error: unknown) => {
-      assert.ok(error instanceof Error);
-      assert.equal(
-        (error as { details?: { reason?: string } }).details?.reason,
-        appLogRedactionIncompleteError().details?.reason,
-      );
-      return true;
-    },
+// A window whose redaction cannot finish is refused with the typed error at either check: the
+// window batch itself, or the shown values meeting the rules — never shown as a dump the rules
+// did not finish protecting. The queued answers simulate the unfinished batch; nothing stalls.
+test('a window whose redaction cannot finish is refused at either check', async () => {
+  const content = 'GET https://example.test/x status=200\n';
+  const refusedAsIncomplete = (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.equal(
+      (error as { details?: { reason?: string } }).details?.reason,
+      appLogRedactionIncompleteError().details?.reason,
+    );
+    return true;
+  };
+  // The window batch itself fails: the scan refuses before a single line is read.
+  boundary.queued.push(undefined);
+  await assert.rejects(readNetworkScan(content, OPTIONS, [/status=\d+/g]), refusedAsIncomplete);
+  assert.equal(boundary.queued.length, 0, 'the window batch consumed the queued failure');
+  // The window passes; the shown-value check fails. The job counts pin the refusal to the
+  // second check: the window as one job, then the record's raw, method, url, and status.
+  boundary.queued.push([{ text: content, matched: false }], undefined);
+  await assert.rejects(readNetworkScan(content, OPTIONS, [/status=\d+/g]), refusedAsIncomplete);
+  assert.deepEqual(
+    boundary.checked.slice(-2),
+    [1, 4],
+    'the window and its shown values each met the rules',
   );
 });

@@ -58,14 +58,23 @@ export function readNetworkJsonNumber(
   return null;
 }
 
+/**
+ * The headers the reader shows, beside the structured value it selected: the first key holding
+ * a value, or the inline raw-field match. The selection drives the leaf walk — an inline match
+ * holds no structured value, so there is nothing to walk.
+ */
 export function readNetworkHeaders(
   line: string,
   json: Record<string, unknown> | null,
-): string | undefined {
-  const value = json?.headers ?? json?.requestHeaders ?? json?.responseHeaders;
-  return value === undefined
-    ? /\bheaders?["'=: ]+(\{.*\})/i.exec(line)?.[1]?.trim()
-    : stringifyNetworkValue(value);
+): Readonly<{ text: string; selected: unknown }> | undefined {
+  for (const key of ['headers', 'requestHeaders', 'responseHeaders']) {
+    const value = json?.[key];
+    if (value !== undefined && value !== null) {
+      return { text: stringifyNetworkValue(value), selected: value };
+    }
+  }
+  const inline = /\bheaders?["'=: ]+(\{.*\})/i.exec(line)?.[1]?.trim();
+  return inline === undefined ? undefined : { text: inline, selected: undefined };
 }
 
 /**
