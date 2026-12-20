@@ -237,29 +237,35 @@ extension RunnerTests {
     }
   }
 
-  /// False permits XCTest synthesis only before contact. A failed contact may have moved the list.
   @MainActor
   func simulatorScroll(
     app: XCUIApplication, context: SynthesizedCoordinateContext, start: CGPoint, end: CGPoint,
     orientation: Int, durationMs: Double
-  ) throws -> Bool {
+  ) throws -> RunnerInteractionOutcome {
     var failure: NSString?
     var routedScreen: AnyObject?
     guard let touch = RunnerSimulatorTouch.prepare(
       application: app, resolvedWindow: context.dispatchWindow, screen: &routedScreen, failure: &failure
     ), let size = simulatorTouchDisplayPortraitSize(routedScreen: routedScreen, interfaceOrientation: orientation)
-    else { return false }
+    else {
+      let reason = (failure as String?) ?? "the display size could not be read"
+      NSLog("AGENT_DEVICE_RUNNER_SIMULATOR_HID_SCROLL outcome=unavailable reason=%@", reason)
+      return .notDispatched(message: reason, hint: Self.simulatorHIDRefusalHint)
+    }
     let samples = Self.simulatorScrollSamples(from: start, to: end, durationMs: durationMs)
     var down: ObjCBool = false
-    if let error = touch.dispatchScroll(samples: samples, screenSize: size, touchDown: &down) {
-      guard down.boolValue else { return false }
-      throw RunnerGestureOutcomeUnknown(message: error, hint: "Check the screen before retrying the scroll.")
+    let error = touch.dispatchScroll(samples: samples, screenSize: size, touchDown: &down)
+    if let error {
+      NSLog("AGENT_DEVICE_RUNNER_SIMULATOR_HID_SCROLL touchDown=%d reason=%@", down.boolValue, error)
+      return try Self.synthesizedGestureOutcome(
+        failure: error, dispatched: down.boolValue, refusalHint: Self.simulatorHIDRefusalHint
+      )
     }
     logSynthesizedDispatch(
       kind: "simulator-scroll", start: start, end: end,
       referenceFrame: context.geometry.windowOnScreen.rect, orientation: orientation
     )
-    return true
+    return .performed
   }
 #endif
 #endif

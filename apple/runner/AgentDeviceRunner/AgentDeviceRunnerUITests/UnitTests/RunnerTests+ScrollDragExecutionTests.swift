@@ -42,7 +42,7 @@ extension RunnerTests {
 #if os(iOS)
 #if targetEnvironment(simulator)
   @MainActor
-  func testSimulatorScrollRetriesOnlyBeforeContact() throws {
+  func testSimulatorScrollReportsContactBoundaryWithoutRetry() throws {
     let touch = ScrollContactStub()
     let restore = try replaceSimulatorTouchPreparation { _, _, _, _, _ in touch }
     defer { restore() }
@@ -50,7 +50,8 @@ extension RunnerTests {
 
     let refused = try flingWithFailingSynthesis(dispatchedBeforeFailing: false, command: command)
     XCTAssertEqual(touch.attempts, 1)
-    XCTAssertNotNil(RunnerSynthesizedSwipeFailureStub.lastDrag)
+    XCTAssertNil(RunnerSynthesizedSwipeFailureStub.lastDrag)
+    XCTAssertEqual(refused.error?.message, "forced contact failure")
     XCTAssertEqual(refused.error?.code, RunnerWireErrorCode.synthesizedGestureNotDispatched)
 
     touch.sent = true
@@ -60,7 +61,7 @@ extension RunnerTests {
     XCTAssertEqual(interrupted.error?.code, RunnerWireErrorCode.synthesizedGestureOutcomeUnknown)
   }
 
-  func testSimulatorScrollPreservesEndpointsAndControlledRelease() {
+  func testSimulatorScrollSamplesPreserveEndpointsAndCubicTiming() {
     let samples = Self.simulatorScrollSamples(
       from: CGPoint(x: 100, y: 680), to: CGPoint(x: 100, y: 200), durationMs: 400
     )

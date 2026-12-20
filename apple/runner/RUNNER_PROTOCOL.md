@@ -403,6 +403,10 @@ Its shape is `{kind: "reported" | "derived", rect: {x, y, width, height}}` or
 `derived` and `missing` establish no screen origin.
 A root box used to validate presented nodes does not upgrade this evidence.
 
+For simulator HID scrolls, a failure before touch-down reports `SYNTHESIZED_GESTURE_NOT_DISPATCHED`.
+A failure after touch-down reports `SYNTHESIZED_GESTURE_OUTCOME_UNKNOWN`.
+The runner never repeats a failed contact.
+
 A synthesized tap, long press, scroll, or planned gesture reports how far it got; on iOS the CLI `swipe` is
 a planned fling `gesture` that runs as a synthesized drag, so it reports the same way.
 `SYNTHESIZED_GESTURE_NOT_DISPATCHED` means the iOS event synthesis refused before its event record was
