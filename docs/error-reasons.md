@@ -269,8 +269,10 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | Reason | Meaning |
 | --- | --- |
 | `app_log_redact_pattern_invalid` | A redaction pattern in `AGENT_DEVICE_APP_LOG_REDACT_PATTERNS` does not compile; `details.patternIndex` names the field and the pattern text is not echoed. |
+| `app_log_redaction_incomplete` | The configured patterns did not finish redacting a window within their deadline, so the window was refused rather than shown. |
 | `APP_LOG_CURSOR_EXPIRED` | The cursor names a position that `logs clear` or rotation removed. `details.earliestCursor` is the oldest position still readable. |
 | `simulator-log-stream-launch-timeout` | The simulator log stream did not start in time. |
+| `simulator-log-scope-unavailable` | The install path of the app could not be read, so the stream cannot be scoped to it. |
 
 ### `longpress`
 
