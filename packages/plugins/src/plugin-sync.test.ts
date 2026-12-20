@@ -650,24 +650,33 @@ test.skipIf(process.platform !== 'darwin')(
     assert.ok(daemonObserver, 'the daemon binding has an observer to hold');
     try {
       bindDaemonIdentityObserver(daemonObserver);
-      // Two invocation scopes bind through the real reader; a barrier holds both reads until
-      // both bindings have landed.
+      // Two invocation scopes bind through the real reader; a shared counter releases both
+      // only after both bindings have landed, and neither reads before the other has bound.
+      let arrivals = 0;
       let releaseBarrier: () => void = () => {};
       const barrier = new Promise<void>((resolve) => {
         releaseBarrier = resolve;
       });
-      const readA = runWithDarwinIdentityScope(async () => {
-        await bindDarwinIdentityReader(a.env);
-        await barrier;
-        return readProcessStartTime(PROBE_PID);
-      });
-      const readB = runWithDarwinIdentityScope(async () => {
-        await bindDarwinIdentityReader(b.env);
-        releaseBarrier();
-        return readProcessStartTime(PROBE_PID);
-      });
-      assert.equal(await readA, `macos:${BIRTH_A}`);
-      assert.equal(await readB, `macos:${BIRTH_B}`);
+      const arrive = (): void => {
+        arrivals += 1;
+        if (arrivals === 2) releaseBarrier();
+      };
+      const [readA, readB] = await Promise.all([
+        runWithDarwinIdentityScope(async () => {
+          await bindDarwinIdentityReader(a.env);
+          arrive();
+          await barrier;
+          return readProcessStartTime(PROBE_PID);
+        }),
+        runWithDarwinIdentityScope(async () => {
+          await bindDarwinIdentityReader(b.env);
+          arrive();
+          await barrier;
+          return readProcessStartTime(PROBE_PID);
+        }),
+      ]);
+      assert.equal(readA, `macos:${BIRTH_A}`);
+      assert.equal(readB, `macos:${BIRTH_B}`);
       assert.equal(
         await runWithDarwinIdentityScope(async () => {
           await bindDarwinIdentityReader(empty.env);
