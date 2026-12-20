@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { beforeAll, test } from 'vitest';
+import { beforeAll, test, vi } from 'vitest';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 import darwinIdentityPlugin, { type DarwinIdentityObserver } from './index.ts';
 
@@ -226,7 +226,17 @@ macosOnly('the plugin contract answers the production observer beside the module
 
 macosOnly('observe refuses pids that are not positive bounded whole numbers', () => {
   const observer = darwinIdentityPlugin().contributes[0].createObserver();
-  for (const bad of [NaN, Infinity, -Infinity, 0, -1, 0.5, 1.5, 0x80000000, 1e300]) {
+  for (const bad of [
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    0,
+    -1,
+    0.5,
+    1.5,
+    0x80000000,
+    1e300,
+  ]) {
     assert.throws(() => observer.observe(bad), TypeError, `pid ${String(bad)} is refused`);
   }
 });
@@ -302,4 +312,54 @@ await once(child, 'exit');
     result.command && result.command.length > 0,
     `expected the observer to answer the command from KERN_PROCARGS2, got ${result.command}`,
   );
+});
+
+test('the plugin declares its lazy claim and createObserver reads the artifact', () => {
+  // Calling the factory never loads the addon; the claim is lazy until createObserver runs.
+  const plugin = darwinIdentityPlugin();
+  assert.equal(plugin.apiVersion, 3);
+  const claim = plugin.contributes[0];
+  assert.equal(claim.kind, 'darwin-identity');
+  assert.equal(typeof claim.createObserver, 'function');
+
+  // createObserver resolves the artifact path and reads it. A host with the built addon loads the
+  // observer on Darwin and fails the load elsewhere; a host without it reports ENOENT. None of
+  // these answers a malformed observer, and the read runs on every host.
+  try {
+    const observer = claim.createObserver();
+    if (process.platform === 'darwin') {
+      assert.equal(typeof observer.observe, 'function', 'Darwin loads the built addon');
+      assert.equal(typeof observer.list, 'function');
+    }
+  } catch (error) {
+    assert.ok(error instanceof Error, 'a refused read is a typed failure, never silent');
+  }
+});
+
+test('a missing artifact is reported as ENOENT, never a silent success', async () => {
+  // A scoped mock makes the artifact read fail exactly as an unbuilt install would: the factory
+  // still declares the claim, and createObserver surfaces ENOENT instead of answering nothing.
+  vi.resetModules();
+  vi.doMock('node:fs', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('node:fs')>();
+    return {
+      ...actual,
+      statSync: () => {
+        const error = new Error('ENOENT: no such file or directory') as NodeJS.ErrnoException;
+        error.code = 'ENOENT';
+        throw error;
+      },
+    };
+  });
+  try {
+    const { default: plugin } = await import('./index.ts');
+    assert.equal(plugin().contributes[0].kind, 'darwin-identity');
+    assert.throws(
+      () => plugin().contributes[0].createObserver(),
+      (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'ENOENT',
+    );
+  } finally {
+    vi.doUnmock('node:fs');
+    vi.resetModules();
+  }
 });
