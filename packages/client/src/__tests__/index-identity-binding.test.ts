@@ -3,9 +3,10 @@ import { afterEach, test, vi } from 'vitest';
 import { createTestHostEnvironment } from '@agent-device/test-kit';
 import { createAgentDeviceClient } from '../index.ts';
 
-const { order, gate } = vi.hoisted(() => ({
+const { order, gate, sentUrls } = vi.hoisted(() => ({
   order: [] as string[],
   gate: { stall: false, release: undefined as (() => void) | undefined },
+  sentUrls: [] as Array<string | null>,
 }));
 
 // The client package does not depend on the plugin store, so this suite mocks the resolver seam:
@@ -15,10 +16,14 @@ vi.mock('@agent-device/daemon-client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@agent-device/daemon-client')>();
   return {
     ...actual,
-    createDaemonTransport: vi.fn(() => async () => {
-      order.push('send');
-      return { ok: true, data: {} };
-    }),
+    createDaemonTransport: vi.fn(
+      () =>
+        async (req: { flags?: { daemonBaseUrl?: string } }) => {
+          order.push('send');
+          sentUrls.push(req.flags?.daemonBaseUrl ?? null);
+          return { ok: true, data: {} };
+        },
+    ),
     createIdentityReaderResolver: vi.fn((host: { env: NodeJS.ProcessEnv }) => {
       order.push(`resolver:${host.env.AGENT_DEVICE_HOME ?? ''}`);
       let resolving: Promise<unknown> | undefined;
@@ -41,6 +46,7 @@ vi.mock('@agent-device/daemon-client', async (importOriginal) => {
 afterEach(() => {
   vi.restoreAllMocks();
   order.length = 0;
+  sentUrls.length = 0;
   gate.stall = false;
   gate.release = undefined;
 });
@@ -71,6 +77,19 @@ test('a remote request never resolves the reader', async () => {
   await client.sessions.list();
 
   assert.deepEqual(order, ['resolver:/sdk-home', 'send']);
+});
+
+// A remote named only by the client config still skips resolution, and the transport receives it.
+test('a config-only remote request skips resolution and the transport receives the URL', async () => {
+  const client = createAgentDeviceClient(
+    { daemonBaseUrl: 'http://127.0.0.1:9' },
+    { host: createTestHostEnvironment({ env: { AGENT_DEVICE_HOME: '/sdk-home' } }) },
+  );
+
+  await client.sessions.list();
+
+  assert.deepEqual(order, ['resolver:/sdk-home', 'send']);
+  assert.deepEqual(sentUrls, ['http://127.0.0.1:9'], 'the transport received the config URL');
 });
 
 test("an embedder transport is the embedder's: no resolution rides it", async () => {
