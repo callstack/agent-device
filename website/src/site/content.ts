@@ -480,7 +480,8 @@ export const cloud = {
   headline: ['Cloud simulators', 'for agents and CI.'],
   lede: 'DeviceRouter lets your coding agent or CI job control a cloud iOS simulator or Android emulator from Linux. The iOS simulator runs on a remote Mac.',
   routerIntro: `Use one account to run iOS simulators and Android emulators across ${new Intl.ListFormat('en').format(hostedProviders.map((provider) => provider.name))}. Your agent or CI job can drive them from Linux. iOS simulators run on remote Macs.`,
-  status: 'Compare prices and connect times without signing in. Paid Early Access is for businesses only.',
+  status:
+    'Compare prices and connect times without signing in. Paid Early Access is for businesses only.',
   poster: {
     src: '/device-router-poster.webp',
     width: 1440,
