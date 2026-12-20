@@ -321,3 +321,57 @@ test('a window whose redaction cannot finish is refused at either check', async 
     redact.mockRestore();
   }
 });
+
+// A large ordinary window bounds the shown-value work at the entry limit: the newest records
+// meet the rules, not every line of the window.
+test('a large ordinary window checks only the kept entries shown values', async () => {
+  const content = Array.from(
+    { length: 400 },
+    (_, index) => `GET https://example.test/${index} status=200\n`,
+  ).join('');
+  const bounded = await import('./bounded-redaction.ts');
+  const redact = vi.spyOn(bounded, 'redactAppLogTextsBounded');
+  try {
+    const { dump } = await readNetworkScan(content, { ...OPTIONS, maxEntries: 25 }, [/token=\w+/g]);
+    assert.equal(dump.entries.length, 25);
+    const [windowCall, shownCall] = redact.mock.calls;
+    assert.equal(windowCall?.[0].length, 1, 'the window meets the rules as one job');
+    assert.equal(
+      shownCall?.[0].length,
+      100,
+      'the 25 kept records meet the rules: raw, method, url, and status',
+    );
+  } finally {
+    redact.mockRestore();
+  }
+});
+
+// The parse bound stops rebuilding entries once the kept ones can no longer be pushed out, but
+// an older opening still meets the rules and suppresses the entries that borrowed it.
+test('an older opening past the parse bound still suppresses its borrowers', async () => {
+  const lines = [
+    'App[42:a] [C9 url: wss://private.test/socket, tcp]',
+    'GET https://filler1.example.test status=200',
+    'GET https://filler2.example.test status=200',
+    'GET https://filler3.example.test status=200',
+    'App[42:a] [com.apple.CFNetwork:Summary] Task <2FAEF670-BB27-42A4-ACDD-6B6DF7D11510>.<2> summary for task success {transaction_duration_ms=1, response_status=200, connection=9, reused=1}',
+  ].join('\n');
+  const { dump } = await readNetworkScan(
+    `${lines}\n`,
+    {
+      ...OPTIONS,
+      backend: 'ios-simulator',
+      maxEntries: 2,
+    },
+    [/^wss:\/\/private\.test\/socket$/g],
+  );
+
+  assert.equal(dump.entries.length, 2);
+  assert.deepEqual(
+    dump.entries.map((entry) => entry.url),
+    ['https://filler3.example.test', 'https://filler2.example.test'],
+  );
+  // The suppressed borrower's task stays accounted for as unnamed.
+  assert.equal(dump.unnamedRequests, 1);
+  assert.doesNotMatch(JSON.stringify(dump), /private\.test/);
+});

@@ -308,8 +308,17 @@ function scanNetworkWindow(
   const taskIds = new Map<NetworkEntry, string>();
   const entries: NetworkEntry[] = [];
   for (let i = lines.length - 1; i >= 0; i -= 1) {
-    // The unredacted scan stops at the limit; the boundary scan collects the whole window.
-    if (!shown && entries.length >= limits.maxEntries) break;
+    // The unredacted scan stops at the limit. The boundary scan stops parsing once the
+    // entries suppression cannot remove alone fill it — older entries can never render —
+    // but keeps meeting older opening URLs, which can suppress a kept borrower.
+    if (shown && cfNetworkConnections !== undefined) {
+      if (entries.length - originLines.size >= limits.maxEntries) {
+        collectOpeningShownValue(lines[i], i, null, shown);
+        continue;
+      }
+    } else if (entries.length >= limits.maxEntries) {
+      break;
+    }
     const parsed = parseNetworkLine(
       lines,
       i,
