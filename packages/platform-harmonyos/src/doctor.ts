@@ -8,12 +8,17 @@ const HARMONY_TOOLCHAIN_PROBE_TIMEOUT_MS = 3_000;
  * Probe the HDC executable the plugin would launch from the daemon's startup environment.
  * A configured toolchain root can supply that executable even when it is outside PATH.
  */
-export async function harmonyToolchainCheck(commands: HarmonyCommandRunner): Promise<DoctorCheck> {
+export async function harmonyToolchainCheck(
+  commands: HarmonyCommandRunner,
+  signal?: AbortSignal,
+): Promise<DoctorCheck> {
   const configuredRootEnvNames = [...commands.configuredToolchainRootEnvNames()];
   const hdc = await commands.resolveHdc();
+  signal?.throwIfAborted();
   const result = await commands
-    .run(hdc, ['-v'], { allowFailure: true, timeoutMs: HARMONY_TOOLCHAIN_PROBE_TIMEOUT_MS })
+    .run(hdc, ['-v'], { signal, allowFailure: true, timeoutMs: HARMONY_TOOLCHAIN_PROBE_TIMEOUT_MS })
     .catch(() => undefined);
+  signal?.throwIfAborted();
   const versionLine = result?.exitCode === 0 ? firstOutputLine(result.stdout) : undefined;
   if (!versionLine) {
     return {
