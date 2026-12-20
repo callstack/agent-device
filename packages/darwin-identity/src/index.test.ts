@@ -4,11 +4,24 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { test } from 'vitest';
+import { beforeAll, test } from 'vitest';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 import darwinIdentityPlugin, { type DarwinIdentityObserver } from './index.ts';
 
 const macosOnly = process.platform === 'darwin' ? test : test.skip;
+
+const NATIVE_ARTIFACT = path.resolve(import.meta.dirname, '../native/darwin-process-identity.node');
+
+// The root build does not compile the addon; the macOS tests build it once when it is missing,
+// so a fresh checkout runs them without a separate package build.
+beforeAll(() => {
+  if (process.platform !== 'darwin' || fs.existsSync(NATIVE_ARTIFACT)) return;
+  execFileSync(
+    process.execPath,
+    [path.resolve(import.meta.dirname, '../scripts/build-addon.mjs')],
+    { stdio: 'inherit', timeout: 120_000 },
+  );
+});
 
 // The parser fixtures read the artifact directly; every other consumer goes through the contract.
 type AddonObserver = DarwinIdentityObserver & {
@@ -196,9 +209,17 @@ await once(child, 'exit');
 
   let output: string;
   try {
+    // The profile mirrors the core sandbox probe: it allows the world but refuses the one tool
+    // this scenario must prove around, so the denial never depends on the host's defaults.
     output = execFileSync(
       'sandbox-exec',
-      ['-p', '(version 1)(allow default)', 'node', '--experimental-strip-types', scriptPath],
+      [
+        '-p',
+        '(version 1)(allow default)(deny process-exec (literal "/bin/ps"))',
+        'node',
+        '--experimental-strip-types',
+        scriptPath,
+      ],
       { encoding: 'utf8', timeout: 30_000 },
     );
   } finally {

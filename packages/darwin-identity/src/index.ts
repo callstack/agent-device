@@ -7,12 +7,9 @@ import path from 'node:path';
  * standalone — a type import is erased at build, and the published artifact carries no dependency
  * on the process that loads it.
  */
-import type {
-  DarwinIdentityObservation,
-  DarwinIdentityObserver,
-} from '@agent-device/host-kit/process';
+import type { DarwinIdentityObserver } from '@agent-device/host-kit/process';
 
-export type { DarwinIdentityObservation, DarwinIdentityObserver };
+export type { DarwinIdentityObserver };
 
 /**
  * The store's plugin contract: one darwin-identity claim carrying the lazy observer factory. The
