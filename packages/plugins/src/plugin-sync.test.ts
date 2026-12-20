@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, test, vi } from 'vitest';
 import { runCmd } from '@agent-device/host-kit/command';
 import { tryAcquireProcessLock } from '@agent-device/host-kit/file';
 import {
@@ -542,9 +542,19 @@ async function scopedStartToken(observer: IdentityObserver | undefined): Promise
   });
 }
 
-test.skipIf(process.platform !== 'darwin')(
-  'the reader resolves a selection installed after its first call missed it',
-  async () => {
+describe('the darwin identity reader', () => {
+  // The reader answers only on a Darwin host, and the store/reader logic is pure JavaScript, so
+  // pinning the platform in-process exercises the real store and stub selection on every host.
+  // The pin never crosses a real process call: a process-table fallback runs the host's own ps.
+  const hostPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  beforeEach(() => {
+    Object.defineProperty(process, 'platform', { ...hostPlatform, value: 'darwin' });
+  });
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', hostPlatform);
+  });
+
+  test('the reader resolves a selection installed after its first call missed it', async () => {
     const { home, env } = pluginHome();
     assert.equal(await resolveDarwinIdentityReader(env), undefined, 'no selection, no observer');
     selectPlugin(home, '@agent-device/darwin-identity', IDENTITY_PLUGIN_SOURCE, {
@@ -555,12 +565,9 @@ test.skipIf(process.platform !== 'darwin')(
       await scopedStartToken(await resolveDarwinIdentityReader(env)),
       `macos:${BIRTH_A}`,
     );
-  },
-);
+  });
 
-test.skipIf(process.platform !== 'darwin')(
-  'reads follow the resolved observer, and returning to a home restores its observer',
-  async () => {
+  test('reads follow the resolved observer, and returning to a home restores its observer', async () => {
     const a = selectedIdentityHome(BIRTH_A);
     const b = selectedIdentityHome(BIRTH_B);
     assert.equal(
@@ -576,12 +583,9 @@ test.skipIf(process.platform !== 'darwin')(
       `macos:${BIRTH_A}`,
       'the unchanged home is restored',
     );
-  },
-);
+  });
 
-test.skipIf(process.platform !== 'darwin')(
-  'a home with no selection, a broken plugin, or a malformed config answers nothing',
-  async () => {
+  test('a home with no selection, a broken plugin, or a malformed config answers nothing', async () => {
     const a = selectedIdentityHome(BIRTH_A);
     assert.equal(
       await scopedStartToken(await resolveDarwinIdentityReader(a.env)),
@@ -623,15 +627,12 @@ test.skipIf(process.platform !== 'darwin')(
       'a malformed config answers no observer',
     );
     assert.equal(await scopedStartToken(undefined), null, 'nothing inherits the earlier observer');
-  },
-);
+  });
 
-const FIXED_IDENTITY_WARNING =
-  'The @agent-device/darwin-identity plugin could not load its identity reader; identity reads answer from the process table.\n';
+  const FIXED_IDENTITY_WARNING =
+    'The @agent-device/darwin-identity plugin could not load its identity reader; identity reads answer from the process table.\n';
 
-test.skipIf(process.platform !== 'darwin')(
-  'an invalid package or contract answers nothing and warns one fixed line, naming no plugin text',
-  async () => {
+  test('an invalid package or contract answers nothing and warns one fixed line, naming no plugin text', async () => {
     const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
     // Each case is a selected package the shared rules refuse. The warning is the one fixed line —
     // it names the plugin and carries none of the text the plugin threw or never threw.
@@ -692,41 +693,38 @@ export default () => ({ apiVersion: 3, contributes: [identity, { kind: 'provider
       assert.equal(stderr.mock.calls.length, index + 1, item.label);
       assert.equal(String(stderr.mock.calls[index]?.[0]), FIXED_IDENTITY_WARNING, item.label);
     }
-  },
-);
-
-test('the extra provider claim is valid on its own: only the declaration mismatch refuses it', async () => {
-  const { validateAgentDevicePlugin } = await import('./validate.ts');
-  const { assertClaimsMatchDeclaration } = await import('./registry.ts');
-  const claims = validateAgentDevicePlugin({
-    apiVersion: 3,
-    contributes: [
-      { kind: 'darwin-identity', createObserver: () => ({}) },
-      {
-        kind: 'provider',
-        provider: 'example',
-        credentials: { variables: [] },
-        setup: () => ({}),
-      },
-    ],
   });
-  assertClaimsMatchDeclaration(claims, '@agent-device/darwin-identity', claims);
-  assert.throws(
-    () =>
-      assertClaimsMatchDeclaration(
-        [{ kind: 'darwin-identity', id: 'process' }],
-        '@agent-device/darwin-identity',
-        claims,
-      ),
-    (error: unknown) =>
-      (error as { details?: { reason?: string } }).details?.reason ===
-      PLUGIN_REASONS.invalidPlugin.reason,
-  );
-});
 
-test.skipIf(process.platform !== 'darwin')(
-  'bound invocation scopes answer their own selection, and the daemon binding survives them',
-  async () => {
+  test('the extra provider claim is valid on its own: only the declaration mismatch refuses it', async () => {
+    const { validateAgentDevicePlugin } = await import('./validate.ts');
+    const { assertClaimsMatchDeclaration } = await import('./registry.ts');
+    const claims = validateAgentDevicePlugin({
+      apiVersion: 3,
+      contributes: [
+        { kind: 'darwin-identity', createObserver: () => ({}) },
+        {
+          kind: 'provider',
+          provider: 'example',
+          credentials: { variables: [] },
+          setup: () => ({}),
+        },
+      ],
+    });
+    assertClaimsMatchDeclaration(claims, '@agent-device/darwin-identity', claims);
+    assert.throws(
+      () =>
+        assertClaimsMatchDeclaration(
+          [{ kind: 'darwin-identity', id: 'process' }],
+          '@agent-device/darwin-identity',
+          claims,
+        ),
+      (error: unknown) =>
+        (error as { details?: { reason?: string } }).details?.reason ===
+        PLUGIN_REASONS.invalidPlugin.reason,
+    );
+  });
+
+  test('bound invocation scopes answer their own selection, and the daemon binding survives them', async () => {
     const a = selectedIdentityHome(BIRTH_A);
     const b = selectedIdentityHome(BIRTH_B);
     const empty = pluginHome();
@@ -768,5 +766,5 @@ test.skipIf(process.platform !== 'darwin')(
     } finally {
       await bindDaemonIdentityObserver(undefined);
     }
-  },
-);
+  });
+});
