@@ -70,20 +70,12 @@ static NSString * _Nullable RunnerResolveTouchscreenSender(
 - (NSString * _Nullable)dispatchSamples:(NSArray<NSDictionary<NSString *, NSNumber *> *> *)samples
                              screenSize:(CGSize)screenSize
                               touchDown:(BOOL *)touchDown {
-  *touchDown = NO;
-  if (samples.count < 2 || screenSize.width <= 0 || screenSize.height <= 0) {
-    return @"an edge touch needs at least two samples and a measured screen";
-  }
   return RunnerDispatchEdgeContact(self.functions, self.client, self.sender, samples, screenSize, touchDown);
 }
 
 - (NSString * _Nullable)dispatchScrollSamples:(NSArray<NSDictionary<NSString *, NSNumber *> *> *)samples
                                   screenSize:(CGSize)screenSize
                                    touchDown:(BOOL *)touchDown {
-  *touchDown = NO;
-  if (samples.count < 2 || screenSize.width <= 0 || screenSize.height <= 0) {
-    return @"a scroll needs at least two samples and a measured screen";
-  }
   return RunnerDispatchMovingContact(self.functions, self.client, self.sender, samples, screenSize, NO, touchDown);
 }
 

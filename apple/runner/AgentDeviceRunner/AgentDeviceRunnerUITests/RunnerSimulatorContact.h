@@ -212,6 +212,11 @@ static inline NSString * _Nullable RunnerDispatchMovingContact(
   BOOL edge,
   BOOL *touchDown
 ) {
+  *touchDown = NO;
+  if (samples.count < 2 || screenSize.width <= 0 || screenSize.height <= 0) {
+    return edge ? @"an edge touch needs at least two samples and a measured screen"
+                : @"a scroll needs at least two samples and a measured screen";
+  }
   double durationMs = samples.lastObject[@"offsetMs"].doubleValue;
   CGPoint start = RunnerPointAtOffset(samples, 0, screenSize);
   uint32_t swipe = edge ? RunnerDigitizerSwipeLocked |
