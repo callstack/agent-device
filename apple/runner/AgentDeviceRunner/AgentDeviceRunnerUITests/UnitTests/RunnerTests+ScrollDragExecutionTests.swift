@@ -104,10 +104,9 @@ extension RunnerTests {
       dispatchedBeforeFailing: false,
       command: #"{"command":"scroll","direction":"down","durationMs":400,"scrollReleaseBehavior":"controlled"}"#
     )
-    let expected = Self.unmeasuredRoutedDisplayOutcome(gesture: "scroll").refusalText
     XCTAssertEqual(response.error?.code, RunnerWireErrorCode.synthesizedGestureNotDispatched)
-    XCTAssertEqual(response.error?.message, expected?.message)
-    XCTAssertEqual(response.error?.hint, expected?.hint)
+    XCTAssertEqual(response.error?.message, "Scroll could not measure the screen hosting the app's window before touch-down.")
+    XCTAssertTrue(response.error?.hint?.contains("Retry after the app is foregrounded") == true)
     XCTAssertEqual(touch.attempts, 0)
     XCTAssertNil(RunnerSynthesizedSwipeFailureStub.lastDrag)
   }

@@ -260,12 +260,10 @@ extension RunnerTests {
     guard let size = simulatorTouchDisplayPortraitSize(
       routedScreen: routedScreen, interfaceOrientation: orientation
     ) else {
-      let refusal = routedScreen == nil
-        ? Self.unmeasuredSoleDisplayOutcome(gesture: "scroll")
-        : Self.unmeasuredRoutedDisplayOutcome(gesture: "scroll")
+      let display = routedScreen == nil ? "the device's only screen" : "the screen hosting the app's window"
       return .notDispatched(
-        message: refusal.refusalText?.message ?? "The scroll display could not be measured.",
-        hint: refusal.refusalText?.hint
+        message: "Scroll could not measure \(display) before touch-down.",
+        hint: "Retry after the app is foregrounded. The runner log records the screen measurement failure."
       )
     }
     let samples = Self.simulatorScrollSamples(from: start, to: end, durationMs: durationMs)
