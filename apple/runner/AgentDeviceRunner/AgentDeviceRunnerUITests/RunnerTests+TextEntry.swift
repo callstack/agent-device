@@ -327,17 +327,18 @@ extension RunnerTests {
     }
 
     mutating func inputForClear(using runner: RunnerTests) throws -> (ResolvedTextEntryInput, String?)? {
-      // Keyboard presentation can transfer focus between the tap and the first key.
-      if target.recheckFocusBeforeClear {
-        lastRead = nil
-        guard let fresh = try input(), let snapshot = fresh.snapshot,
-              runner.snapshotHasKeyboardFocus(snapshot), let value = runner.textValueForClear(snapshot) else {
-          throw ClearFocusLost()
-        }
-        return (fresh, value)
-      }
       guard let current = try input() else { return nil }
-      return (current, runner.textValueForClear(current.attributes))
+      let existing = runner.textValueForClear(current.attributes)
+      guard target.recheckFocusBeforeClear, existing?.isEmpty != true else {
+        return (current, existing)
+      }
+      // Keyboard presentation can transfer focus between the tap and the first key.
+      lastRead = nil
+      guard let fresh = try input(), let snapshot = fresh.snapshot,
+            runner.snapshotHasKeyboardFocus(snapshot), let value = runner.textValueForClear(snapshot) else {
+        throw ClearFocusLost()
+      }
+      return (fresh, value)
     }
 
     mutating func input() throws -> ResolvedTextEntryInput? {

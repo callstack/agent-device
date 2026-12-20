@@ -98,6 +98,23 @@ extension RunnerTests {
 
 #if targetEnvironment(simulator)
   @MainActor
+  func testConfirmedEmptyClearNeedsNoFocusRecheck() throws {
+    let field = try launchTextEntryWitness()
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    field.tap()
+    let initial = try XCTUnwrap(ResolvedTextEntryInput(reading: field, contentTranslation: .none))
+    let target = TextEntryTarget(
+      element: field, refreshPoint: nil, prefersFocusedElement: false, contentTranslation: .none,
+      defersCaretTap: true, recheckFocusBeforeClear: true, postFocusRead: initial
+    )
+    var reader = TextEntryReader(target: target) { _ in
+      XCTFail("An empty field needs no clear keys or focus recheck")
+      return nil
+    }
+    XCTAssertNil(try clearTextInput(app: app, reader: &reader))
+  }
+
+  @MainActor
   func testClearUsesTheRefreshedFieldAndValueTogether() throws {
     let field = try launchTextEntryWitness(prefilled: true)
     defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
