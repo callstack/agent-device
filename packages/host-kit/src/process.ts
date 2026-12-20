@@ -23,8 +23,6 @@ export {
   type ProcessStopIdentity,
   type ProcessStopTarget,
   readConfirmedProcessStopDetails,
-  readHostCpuArch,
-  readHostCpuArchSync,
   readHostProcessIdentityObservations,
   readHostProcessIdentityObservationsAsync,
   readProcessCommand,
@@ -37,7 +35,17 @@ export {
   uniquePositivePids,
   waitForProcessExit,
 } from './internal/host-process.ts';
+export { readHostCpuArch, readHostCpuArchSync } from './internal/host-process-cpu-arch.ts';
+export {
+  bindDaemonIdentityObserver,
+  bindDarwinIdentityObserver,
+  listHostProcessIdentities,
+  runWithDarwinIdentityScope,
+} from './internal/darwin-identity.ts';
 export type {
+  DarwinIdentity,
+  DarwinIdentityObservation,
+  DarwinIdentityObserver,
   ProcessIdentityReadRefusalObserver,
   ProcessIdentityReadUnavailable,
 } from './internal/host-process-types.ts';

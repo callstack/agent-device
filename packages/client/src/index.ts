@@ -83,7 +83,11 @@ import {
   type DaemonCommandName,
 } from '@agent-device/command-surface';
 import type { CommandResult } from '@agent-device/command-registry/command-result';
-import { createDaemonTransport, createRequestGuard } from '@agent-device/daemon-client';
+import {
+  bindProcessIdentityReader,
+  createDaemonTransport,
+  createRequestGuard,
+} from '@agent-device/daemon-client';
 import {
   daemonBaseUrlIsLocal,
   resolveDaemonPaths,
@@ -125,7 +129,14 @@ export function createAgentDeviceClient(
   } = {},
 ): AgentDeviceClient {
   const host = deps.host ?? captureHostEnvironment(process);
-  const transport = deps.transport ?? createDaemonTransport(host);
+  const configuredTransport = deps.transport ?? createDaemonTransport(host);
+  // The SDK process's identity entry: the installed reader binds before the first request reaches
+  // the daemon transport, so the daemon's birth token is verified from the reader the daemon
+  // registered with. The bind resolves once per process.
+  const transport: AgentDeviceDaemonTransport = async (request, context) => {
+    await bindProcessIdentityReader(host);
+    return await configuredTransport(request, context);
+  };
   // A typo in a JSON or JS config must not fall through to the default and manage a daemon.
   readDaemonLifecycle(config.daemonLifecycle);
   // A pin on one daemon instance is read once, here: every request of this client authenticates with

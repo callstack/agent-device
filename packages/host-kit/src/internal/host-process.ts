@@ -8,6 +8,12 @@ import {
   runCmdSync,
   withoutCommandExecutorOverride,
 } from './exec.ts';
+import {
+  macosStartTimeTokenSource,
+  observedDarwinField,
+  observedDarwinIdentityObservations,
+  observedDarwinIdentityRows,
+} from './darwin-identity.ts';
 import type {
   GracefulStopSignal,
   HostProcessIdentityFacts,
@@ -147,16 +153,27 @@ async function readProcessIdentityRows(
   pids: readonly number[],
   budget?: ReadProcessIdentityOptions,
 ): Promise<ReadonlyMap<number, HostProcessIdentityFacts>> {
-  if (isWindowsHostPlatform()) {
-    const rows = await readWindowsProcessRowsAsync(pids, budget);
-    // A terminated Windows process leaves the CIM table rather than lingering unreaped.
-    return new Map(
-      rows.map((row) => [
-        row.pid,
-        { startTime: row.startTime, command: row.command, zombie: false },
-      ]),
-    );
-  }
+  if (isWindowsHostPlatform()) return readWindowsIdentityRows(pids, budget);
+  const observed = observedDarwinIdentityRows(pids);
+  if (observed !== undefined) return observed;
+  return readProcessTableIdentityRows(pids, budget);
+}
+
+async function readWindowsIdentityRows(
+  pids: readonly number[],
+  budget?: ReadProcessIdentityOptions,
+): Promise<ReadonlyMap<number, HostProcessIdentityFacts>> {
+  const rows = await readWindowsProcessRowsAsync(pids, budget);
+  // A terminated Windows process leaves the CIM table rather than lingering unreaped.
+  return new Map(
+    rows.map((row) => [row.pid, { startTime: row.startTime, command: row.command, zombie: false }]),
+  );
+}
+
+async function readProcessTableIdentityRows(
+  pids: readonly number[],
+  budget?: ReadProcessIdentityOptions,
+): Promise<ReadonlyMap<number, HostProcessIdentityFacts>> {
   const psTimeoutMs = budget?.timeoutMs ?? PS_TIMEOUT_MS;
   const [identityRows, commandRows] = await Promise.all([
     readPosixIdentityRowsAsync(pids, psTimeoutMs),
@@ -281,9 +298,10 @@ function posixStartTimeToken(lstart: string): string | null {
 const POSIX_TOKEN_MAX_EPOCH_MS = 253_402_300_799_000;
 
 /** The source of a start token. A value has one only in the form a read writes it. */
-function startTimeTokenSource(value: string): 'linux' | 'posix' | 'windows' | undefined {
+function startTimeTokenSource(value: string): 'linux' | 'macos' | 'posix' | 'windows' | undefined {
   // A linux token is its boot id and clock ticks; a malformed value proves nothing, like a raw rendering.
   if (/^linux:[^:]+:\d+$/.test(value)) return 'linux';
+  if (value.startsWith('macos:')) return macosStartTimeTokenSource(value);
   const epochMs = /^posix:(0|[1-9]\d*000)$/.exec(value)?.[1];
   if (epochMs !== undefined && Number(epochMs) <= POSIX_TOKEN_MAX_EPOCH_MS) return 'posix';
   return /^\d{21}$/.test(value) ? 'windows' : undefined;
@@ -343,6 +361,8 @@ export function readHostProcessIdentityObservations(
   pids: Iterable<number>,
 ): ReadonlyMap<number, HostProcessIdentityObservation> {
   const selected = uniquePositivePids(pids);
+  const observed = observedDarwinIdentityObservations(selected);
+  if (observed !== undefined) return observed;
   const stats = selected.map((pid) => readLinuxProcessStat(pid));
   const { rows, unread } = splitByLinuxStat(selected, stats);
   if (unread.length > 0) rows.push(...readHostProcessIdentityRowsSync(unread));
@@ -354,6 +374,8 @@ export async function readHostProcessIdentityObservationsAsync(
   pids: Iterable<number>,
 ): Promise<ReadonlyMap<number, HostProcessIdentityObservation>> {
   const selected = uniquePositivePids(pids);
+  const observed = observedDarwinIdentityObservations(selected);
+  if (observed !== undefined) return observed;
   const stats = await Promise.all(selected.map((pid) => readLinuxProcessStatAsync(pid)));
   const { rows, unread } = splitByLinuxStat(selected, stats);
   if (unread.length === 0) return identityObservations(rows);
@@ -476,6 +498,10 @@ function readPosixProcessField(
     const token = readLinuxProcessStat(pid)?.startTime;
     if (token !== undefined) return token;
   }
+  // The bound reader answers the field from the kernel when one is registered; otherwise the
+  // process table does, and a refusal it reports travels the same typed channel.
+  const observed = observedDarwinField(pid, field, onRefusal);
+  if (observed !== undefined) return observed;
   const tool = hostPsCommand();
   try {
     const args = ['-p', String(pid), '-o', field];
@@ -927,72 +953,5 @@ function signalProcessForStop(pid: number, signal: StopSignal): string | undefin
     const code = (error as NodeJS.ErrnoException).code;
     if (typeof code === 'string' && ERRNO_CODE.test(code)) return code;
     throw error;
-  }
-}
-
-const SYSCTL_OPTIONS: ExecOptions = { allowFailure: true, timeoutMs: 1_000 };
-const APPLE_SILICON_SYSCTL = ['-n', 'hw.optional.arm64'] as const;
-
-let pendingHostCpuArch: Promise<string> | undefined;
-let settledHostCpuArch: string | undefined;
-
-/**
- * The machine's native CPU architecture in Apple naming (`arm64`, `x86_64`), which is what
- * simulators on a Mac run by default. Other CPUs keep Node's `process.arch` name. Resolved once
- * per process.
- */
-export function readHostCpuArch(): Promise<string> {
-  if (settledHostCpuArch !== undefined) return Promise.resolve(settledHostCpuArch);
-  pendingHostCpuArch ??= resolveHostCpuArch(process.platform, process.arch).then(settleHostCpuArch);
-  return pendingHostCpuArch;
-}
-
-/**
- * {@link readHostCpuArch} for a caller that cannot await. It shares the same per-process value,
- * resolving it with a blocking `sysctl` only when nothing has resolved it yet.
- */
-export function readHostCpuArchSync(): string {
-  return (
-    settledHostCpuArch ??
-    settleHostCpuArch(
-      hostCpuArchName(process.platform === 'darwin' && isAppleSiliconMacSync(), process.arch),
-    )
-  );
-}
-
-function settleHostCpuArch(arch: string): string {
-  settledHostCpuArch ??= arch;
-  return settledHostCpuArch;
-}
-
-export async function resolveHostCpuArch(
-  platform: NodeJS.Platform,
-  nodeArch: string,
-): Promise<string> {
-  return hostCpuArchName(platform === 'darwin' && (await isAppleSiliconMac()), nodeArch);
-}
-
-function hostCpuArchName(appleSilicon: boolean, nodeArch: string): string {
-  if (appleSilicon) return 'arm64';
-  return nodeArch === 'x64' ? 'x86_64' : nodeArch;
-}
-
-// macOS: `hw.optional.arm64` is 1 on Apple silicon even inside a Rosetta-translated process,
-// where `process.arch` reports x64; Intel Macs do not define the key.
-async function isAppleSiliconMac(): Promise<boolean> {
-  try {
-    const result = await runCmd('/usr/sbin/sysctl', APPLE_SILICON_SYSCTL, SYSCTL_OPTIONS);
-    return result.exitCode === 0 && result.stdout.trim() === '1';
-  } catch {
-    return false;
-  }
-}
-
-function isAppleSiliconMacSync(): boolean {
-  try {
-    const result = runCmdSync('/usr/sbin/sysctl', APPLE_SILICON_SYSCTL, SYSCTL_OPTIONS);
-    return result.exitCode === 0 && result.stdout.trim() === '1';
-  } catch {
-    return false;
   }
 }

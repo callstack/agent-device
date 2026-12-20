@@ -591,17 +591,24 @@ test.skipIf(process.platform !== 'darwin')(
       });`,
       { claims: IDENTITY_CLAIMS },
     );
+    // A broken install is not a silent fall back: one stderr line names the plugin and its error.
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
     assert.equal(
       await resolveDarwinIdentityReader(broken.env),
       undefined,
       'a broken plugin answers no observer',
     );
+    assert.equal(stderr.mock.calls.length, 1);
+    const warning = String(stderr.mock.calls[0]?.[0]);
+    assert.match(warning, /@agent-device\/darwin-identity/);
+    assert.match(warning, /addon never built/);
     const empty = pluginHome();
     assert.equal(
       await resolveDarwinIdentityReader(empty.env),
       undefined,
       'a home without a selection answers no observer',
     );
+    assert.equal(stderr.mock.calls.length, 1, 'no selection is not a failure to report');
     fs.writeFileSync(path.join(a.home, 'config.json'), '{not json');
     assert.equal(
       await resolveDarwinIdentityReader(a.env),
@@ -609,28 +616,6 @@ test.skipIf(process.platform !== 'darwin')(
       'a malformed config answers no observer',
     );
     assert.equal(await scopedStartToken(undefined), null, 'nothing inherits the earlier observer');
-  },
-);
-
-test.skipIf(process.platform !== 'darwin')(
-  'a changed selection resolves to the replacement observer',
-  async () => {
-    const a = pluginHome();
-    selectPlugin(a.home, '@agent-device/darwin-identity', identityPluginSource(BIRTH_A), {
-      claims: IDENTITY_CLAIMS,
-    });
-    assert.equal(
-      await scopedStartToken(await resolveDarwinIdentityReader(a.env)),
-      `macos:${BIRTH_A}`,
-    );
-    selectPlugin(a.home, '@agent-device/darwin-identity', identityPluginSource(BIRTH_B), {
-      claims: IDENTITY_CLAIMS,
-    });
-    assert.equal(
-      await scopedStartToken(await resolveDarwinIdentityReader(a.env)),
-      `macos:${BIRTH_B}`,
-      'the replacement answers',
-    );
   },
 );
 

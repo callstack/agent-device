@@ -131,3 +131,32 @@ export type WindowsProcessRow = Readonly<{
   startTime: string | null;
   command: string | null;
 }>;
+
+/** What the installed plugin's one native read answers for one pid: the exact errno of a refusal, the documented state, the sysctl birth as `sec:usec`, and the argv read's own outcome. */
+export type DarwinIdentityObservation = Readonly<{
+  status: string;
+  errno: string;
+  state: string;
+  birth: string;
+  command: string | null;
+  commandOutcome: string;
+  commandErrno: string;
+}>;
+
+/** The reader the darwin-identity plugin registers: one kernel observation per pid, and the bounded listing. */
+export type DarwinIdentityObserver = Readonly<{
+  observe(pid: number): DarwinIdentityObservation;
+  list(): ReadonlyArray<{ pid: number; ppid: number }>;
+}>;
+
+/** One identity observation as the read layer answers it: the bound reader's translation, carrying the typed refusal a refused read names. */
+export type DarwinIdentity =
+  | Readonly<{
+      outcome: 'observed';
+      state: string;
+      startTime: string;
+      command: string | null;
+      commandRefusal?: ProcessIdentityReadUnavailable;
+    }>
+  | Readonly<{ outcome: 'released' }>
+  | Readonly<{ outcome: 'unanswered'; refusal?: ProcessIdentityReadUnavailable }>;

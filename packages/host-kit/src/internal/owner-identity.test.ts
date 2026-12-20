@@ -13,14 +13,16 @@ import {
   type OwnerIdentity,
 } from './owner-identity.ts';
 import {
-  bindDaemonIdentityObserver,
-  bindDarwinIdentityObserver,
   readProcessStartTime,
   readHostProcessIdentityObservations,
   readHostProcessIdentityObservationsAsync,
   readProcessIdentityFacts,
-  runWithDarwinIdentityScope,
 } from './host-process.ts';
+import {
+  bindDaemonIdentityObserver,
+  bindDarwinIdentityObserver,
+  runWithDarwinIdentityScope,
+} from './darwin-identity.ts';
 import { runCmdSync } from './exec.ts';
 import type { DarwinIdentityObserver } from './host-process-types.ts';
 import { mkdtempForTestSync } from './tmp-dir.fixtures.ts';
@@ -158,8 +160,9 @@ test.skipIf(process.platform !== 'linux')(
 );
 
 const HOST_PLATFORM = Object.getOwnPropertyDescriptor(process, 'platform')!;
+// The unbound macOS field read asks `ps -o lstart=`; this rendering is its pinned-locale answer.
 const PS_ROW = {
-  stdout: 'Ss  Sat Dec 20 08:24:36 2026  /bin/sh -c watch',
+  stdout: 'Sat Dec 20 08:24:36 2026',
   stderr: '',
   exitCode: 0,
 };

@@ -117,8 +117,10 @@ type RegisteredDarwinIdentityObserver = Parameters<
 /**
  * Resolves the installed darwin-identity plugin's observer, or nothing: no selection, a malformed
  * config, an unreadable home, or a broken installation answers nothing, and every Darwin identity
- * read then answers from the process table and discloses its refusal. Resolution is pure — it
- * carries no registration side effect, so contexts never inherit each other's observers.
+ * read then answers from the process table and discloses its refusal. A selected plugin that fails
+ * to load names itself and its error on one stderr line, so a broken install is never a silent
+ * fall back. Resolution is pure — it carries no registration side effect, so contexts never
+ * inherit each other's observers.
  */
 export async function resolveDarwinIdentityReader(
   env: NodeJS.ProcessEnv,
@@ -127,7 +129,6 @@ export async function resolveDarwinIdentityReader(
   try {
     const { installationDirectory, readPluginConfig, resolveStoreHome } =
       await import('./store.ts');
-    const { discoverPluginEntry } = await import('./discovery.ts');
     // The name stays authoritative in contracts; reading it lazily keeps it out of this module's
     // eager closure, which dozens of entry points load.
     const { DARWIN_IDENTITY_PLUGIN_PACKAGE } =
@@ -137,13 +138,35 @@ export async function resolveDarwinIdentityReader(
       readPluginConfig(env).plugins?.[DARWIN_IDENTITY_PLUGIN_PACKAGE]?.installation;
     if (installation === undefined) return undefined;
     const directory = installationDirectory(home, DARWIN_IDENTITY_PLUGIN_PACKAGE, installation);
+    return await loadSelectedIdentityObserver(directory, DARWIN_IDENTITY_PLUGIN_PACKAGE);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Loads the selected plugin's observer; a failure names the plugin and its error, then answers nothing. */
+async function loadSelectedIdentityObserver(
+  directory: string,
+  packageName: string,
+): Promise<RegisteredDarwinIdentityObserver | undefined> {
+  try {
+    const { discoverPluginEntry } = await import('./discovery.ts');
     const plugin: {
       default(options?: unknown): {
-        contributes: readonly [{ createObserver(): RegisteredDarwinIdentityObserver }];
+        contributes: readonly [
+          { kind: string; createObserver(): RegisteredDarwinIdentityObserver },
+        ];
       };
     } = await import(pathToFileURL(discoverPluginEntry(directory)).href);
-    return plugin.default(undefined).contributes[0].createObserver();
-  } catch {
+    const contribution = plugin
+      .default(undefined)
+      .contributes.find((entry) => entry.kind === 'darwin-identity');
+    return contribution?.createObserver();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    writeStderrBestEffort(
+      `The ${packageName} plugin could not load its identity reader (${message}); identity reads answer from the process table.\n`,
+    );
     return undefined;
   }
 }
@@ -154,7 +177,7 @@ export async function bindDarwinIdentityReader(env: NodeJS.ProcessEnv): Promise<
   bindDarwinIdentityObserver(await resolveDarwinIdentityReader(env));
 }
 
-/** Binds the resolved observer for the lifetime of the daemon that owns this process. */
+/** Binds the resolved observer for the lifetime of the process that owns it: the daemon, the MCP server or the SDK client. */
 export async function bindDaemonIdentityReader(env: NodeJS.ProcessEnv): Promise<void> {
   const { bindDaemonIdentityObserver } = await import('@agent-device/host-kit/process');
   bindDaemonIdentityObserver(await resolveDarwinIdentityReader(env));

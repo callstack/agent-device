@@ -130,10 +130,17 @@ export function createMcpStdioSession(options: {
 /** One server's JSON-RPC payload boundary: single messages and legacy batches. */
 export function createMcpPayloadHandler(options: { structured: boolean }) {
   const handleMessage = createMcpMessageHandler(options);
-  return async (payload: unknown, context: PayloadContext = {}): Promise<unknown | null> =>
-    Array.isArray(payload)
+  return async (payload: unknown, context: PayloadContext = {}): Promise<unknown | null> => {
+    // The MCP server's identity entry: the process binds the installed reader before its first
+    // message is served, so every tool call's daemon reads — launch, attach, stop — answer from
+    // the reader the daemon registered with. The bind resolves once per process.
+    const { captureHostEnvironment } = await import('@agent-device/host-kit/environment');
+    const { bindProcessIdentityReader } = await import('@agent-device/daemon-client');
+    await bindProcessIdentityReader(captureHostEnvironment(process));
+    return Array.isArray(payload)
       ? await handleMcpBatch(handleMessage, payload)
       : await handleInboundMessage(handleMessage, payload, context);
+  };
 }
 
 /**

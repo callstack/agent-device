@@ -125,8 +125,8 @@ test.each([
     const hint = String(failure.details?.hint);
     assert.match(hint, refusal);
     assert.match(hint, action);
-    if (process.platform === 'darwin') assert.match(hint, /@agent-device\/darwin-identity plugin/);
-    else assert.doesNotMatch(hint, /darwin-identity/);
+    // The package is private until its npm placeholder exists: the hint names no install claim.
+    assert.doesNotMatch(hint, /darwin-identity/);
     assert.doesNotMatch(hint, /overloaded|sandbox|escalat|outside the|bypass|privile/i);
     // At once: the startup wait loop never runs, so the stall clock is never armed.
     assert.deepEqual(pause.mock.calls, []);

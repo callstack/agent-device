@@ -3,7 +3,6 @@ import path from 'node:path';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import { readProcessLock, type ProcessLockReading } from '@agent-device/host-kit/file';
 import {
-  hostPlatform,
   PROCESS_IDENTITY_READ_REASONS,
   type ProcessIdentityReadUnavailable,
 } from '@agent-device/host-kit/process';
@@ -73,8 +72,7 @@ export const DAEMON_UNAVAILABLE_REASONS = {
   startupCeiling: { reason: 'startup-ceiling' },
   // The read that would prove this client's launched daemon did not answer, so readiness stays
   // unproven and waiting cannot change that. `details.identityUnavailable.reason` tells a refused
-  // read from a missing tool, with the `tool` and `errno` beside it. On macOS the hint names the
-  // `@agent-device/darwin-identity` plugin, which reads identity in-process without the process table.
+  // read from a missing tool, with the `tool` and `errno` beside it.
   startupIdentityUnavailable: { reason: 'startup-identity-unavailable' },
 } as const satisfies ReasonTable<'daemon lifecycle'>;
 
@@ -308,15 +306,9 @@ export function resolveProcessIdentityReadAction(
   unavailable: ProcessIdentityReadUnavailable | undefined,
 ): string {
   if (!unavailable) return 'Retry once the process-identity reads answer again.';
-  // The darwin-identity plugin reads identity in-process, so it answers where the process table
-  // itself is refused; naming it is the actionable half of every refused read on macOS.
-  const plugin =
-    hostPlatform() === 'darwin'
-      ? ' Or install the @agent-device/darwin-identity plugin, which reads process identity in-process without the process table.'
-      : '';
   return unavailable.reason === PROCESS_IDENTITY_READ_REASONS.toolMissing
-    ? `Install or restore the process-table tool, then retry.${plugin}`
-    : `Check that ${unavailable.tool} can execute for this process, then retry.${plugin}`;
+    ? 'Install or restore the process-table tool, then retry.'
+    : `Check that ${unavailable.tool} can execute for this process, then retry.`;
 }
 
 /** One-line rendering of the unavailable read for hints and messages. */
