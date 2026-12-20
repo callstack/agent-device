@@ -1,22 +1,126 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
+import { runCmd, runCmdSync } from './exec.ts';
 import {
   isProcessZombie,
   listHostProcessIdentities,
   readDarwinIdentity,
   readHostProcessIdentityObservations,
+  readHostProcessIdentityObservationsAsync,
   readProcessCommand,
   readProcessIdentityFacts,
+  readProcessIdentities,
   readProcessStartTime,
   registerDarwinIdentityObserver,
 } from './host-process.ts';
 import type { DarwinIdentityObservation } from './host-process-types.ts';
 
+// The no-plugin fallback runs real `ps` calls; these tests answer them from a script.
+vi.mock('./exec.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./exec.ts')>();
+  return {
+    ...actual,
+    runCmdSync: vi.fn(actual.runCmdSync),
+    runCmd: vi.fn(actual.runCmd),
+  };
+});
+
 const macosOnly = process.platform === 'darwin' ? test : test.skip;
 
 const BIRTH = '1797717675:293870';
+const LSTART = 'Sat Dec 20 08:24:36 2026';
+
+macosOnly('the no-plugin fallback answers one validated row and fails closed', () => {
+  const ps = vi.mocked(runCmdSync);
+  const real = ps.getMockImplementation();
+  try {
+    ps.mockImplementation(() => ({
+      stdout: `Z  ${LSTART}  /bin/sh -c read x`,
+      stderr: '',
+      exitCode: 0,
+    }));
+    const identity = readDarwinIdentity(4_242_424);
+    assert.equal(ps.mock.calls.length, 1, 'one spawn answers birth, state and command');
+    assert.deepEqual(identity, {
+      outcome: 'observed',
+      state: 'Z',
+      startTime: `posix:${Date.UTC(2026, 11, 20, 8, 24, 36)}`,
+      command: '/bin/sh -c read x',
+    });
+    ps.mockImplementation(() => ({ stdout: 'garbage', stderr: '', exitCode: 0 }));
+    assert.deepEqual(
+      readDarwinIdentity(4_242_425),
+      { outcome: 'unanswered' },
+      'an unparseable row is unknown evidence, never absence',
+    );
+    ps.mockImplementation(() => {
+      throw Object.assign(new Error('refused'), { code: 'EPERM' });
+    });
+    const denied = readDarwinIdentity(4_242_426);
+    assert.equal(denied.outcome, 'unanswered');
+    if (denied.outcome !== 'unanswered') return;
+    assert.equal(denied.failure?.tool, '/bin/ps');
+    assert.equal((denied.failure?.error as NodeJS.ErrnoException).code, 'EPERM');
+    ps.mockImplementation(() => ({ stdout: '', stderr: '', exitCode: 1 }));
+    assert.deepEqual(readDarwinIdentity(4_242_427), { outcome: 'released' });
+  } finally {
+    ps.mockImplementation(real);
+    ps.mockClear();
+  }
+});
+
+macosOnly('the async snapshots without an observer stay on the budgeted batch paths', async () => {
+  const ps = vi.mocked(runCmdSync);
+  ps.mockClear();
+  const observations = await readHostProcessIdentityObservationsAsync([process.pid]);
+  assert.equal(ps.mock.calls.length, 0, 'the async snapshot spawns no synchronous per-pid read');
+  assert.ok(observations.get(process.pid)?.startTime, 'the batch path answered the pid');
+  await readProcessIdentityFacts(process.pid);
+  assert.equal(ps.mock.calls.length, 0, 'the facts read stays off the synchronous path');
+});
+
+macosOnly('the sync snapshot without an observer keeps one batched ps call for N pids', () => {
+  const ps = vi.mocked(runCmdSync);
+  const real = ps.getMockImplementation();
+  try {
+    ps.mockImplementation(() => ({ stdout: `11 S ${LSTART}\n`, stderr: '', exitCode: 0 }));
+    const observations = readHostProcessIdentityObservations([11, 22, 33]);
+    assert.equal(ps.mock.calls.length, 1, 'one batched snapshot answers every pid');
+    assert.deepEqual(ps.mock.calls[0]?.[1], ['-p', '11,22,33', '-o', 'pid=,state=,lstart=']);
+    assert.deepEqual(observations.get(11), {
+      state: 'S',
+      startTime: `posix:${Date.UTC(2026, 11, 20, 8, 24, 36)}`,
+    });
+    assert.equal(observations.has(22), false, 'only the pid with a row is answered');
+  } finally {
+    ps.mockImplementation(real);
+    ps.mockClear();
+  }
+});
+
+macosOnly('the async identity read batches its pids and honours the supplied budget', async () => {
+  const cmd = vi.mocked(runCmd);
+  const real = cmd.getMockImplementation();
+  try {
+    cmd.mockImplementation(async () => ({ stdout: '', stderr: '', exitCode: 1 }));
+    await readProcessIdentities([11, 22], { timeoutMs: 4321 });
+    assert.equal(cmd.mock.calls.length, 2, 'the identity and command batches, both batched');
+    for (const [command, args, options] of cmd.mock.calls) {
+      assert.equal(command, '/bin/ps');
+      assert.deepEqual([args[0], args[1]], ['-p', '11,22'], 'one call names every pid');
+      assert.equal(
+        (options as { timeoutMs?: number }).timeoutMs,
+        4321,
+        'the supplied budget reaches the ps read',
+      );
+    }
+  } finally {
+    cmd.mockImplementation(real);
+    cmd.mockClear();
+  }
+});
 
 function found(over: Partial<DarwinIdentityObservation> = {}): DarwinIdentityObservation {
   return {

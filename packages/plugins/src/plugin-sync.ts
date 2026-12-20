@@ -2,7 +2,6 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { DARWIN_IDENTITY_PLUGIN_PACKAGE } from '@agent-device/contracts/plugin-installation';
 import { resolveUserConfigPath } from '@agent-device/host-kit/path-resolution';
 import { writeStderrBestEffort } from '@agent-device/host-kit/stderr';
 import { isRecord } from '@agent-device/kernel/record';
@@ -110,48 +109,64 @@ export async function startStandaloneDaemon<T>(
   return await withPluginLaunchLock(host.env, start);
 }
 
-let darwinIdentityReader: Promise<void> | undefined;
-
 /** The observer the registration hook accepts, derived from the hook so no type import joins this closure. */
 type RegisteredDarwinIdentityObserver = Parameters<
   typeof import('@agent-device/host-kit/process').registerDarwinIdentityObserver
 >[0];
 
+/** One memo per plugin home: a second home's selection never inherits the first home's observer. */
+const darwinIdentityReaders = new Map<string, { installation: string; promise: Promise<void> }>();
+
 /**
  * Fills host-kit's identity hook from the installed darwin-identity plugin. Advisory, like the
  * sync: a missing selection, an unreadable home, or a plugin whose addon was never built leaves
  * the hook empty, and every Darwin identity read then answers from the process table and
- * discloses its refusal. Only a completed registration is memoized, so a command whose sync
- * installs or replaces the selection is seen by the next call in this process. The observer is
- * injected here so the plugin never bundles a second copy of core.
+ * discloses its refusal. The memo is keyed by plugin home and installation, so a replaced
+ * installation re-registers this process's observer and a missing or broken load retries on the
+ * next call; a removal applies at the next process start. The observer is injected here so the
+ * plugin never bundles a second copy of core.
  */
 export function prepareDarwinIdentityReader(env: NodeJS.ProcessEnv): Promise<void> {
   if (process.platform !== 'darwin') return Promise.resolve();
-  if (darwinIdentityReader !== undefined) return darwinIdentityReader;
-  return loadDarwinIdentityReader(env).then(
-    (registered) => {
-      if (registered) darwinIdentityReader ??= Promise.resolve();
-    },
-    () => undefined,
-  );
+  return reconcileDarwinIdentityReader(env).catch(() => undefined);
 }
 
-async function loadDarwinIdentityReader(env: NodeJS.ProcessEnv): Promise<boolean> {
-  const { installationDirectory, readPluginConfig, resolveStoreHome } = await import('./store.ts');
+async function reconcileDarwinIdentityReader(env: NodeJS.ProcessEnv): Promise<void> {
+  const { readPluginConfig, resolveStoreHome } = await import('./store.ts');
+  // The name stays authoritative in contracts; reading it lazily keeps it out of this module's
+  // eager closure, which dozens of entry points load.
+  const { DARWIN_IDENTITY_PLUGIN_PACKAGE } =
+    await import('@agent-device/contracts/plugin-installation');
+  let home: string;
+  let installation: string | undefined;
+  try {
+    home = resolveStoreHome(env).home;
+    installation = readPluginConfig(env).plugins?.[DARWIN_IDENTITY_PLUGIN_PACKAGE]?.installation;
+  } catch {
+    return;
+  }
+  if (installation === undefined) return;
+  const memoized = darwinIdentityReaders.get(home);
+  if (memoized?.installation === installation) return memoized.promise;
+  await loadDarwinIdentityInstallation(home, DARWIN_IDENTITY_PLUGIN_PACKAGE, installation);
+  darwinIdentityReaders.set(home, { installation, promise: Promise.resolve() });
+}
+
+async function loadDarwinIdentityInstallation(
+  home: string,
+  name: string,
+  installation: string,
+): Promise<void> {
+  const { installationDirectory } = await import('./store.ts');
   const { discoverPluginEntry } = await import('./discovery.ts');
-  const selection = readPluginConfig(env).plugins?.[DARWIN_IDENTITY_PLUGIN_PACKAGE];
-  if (!selection) return false;
-  const directory = installationDirectory(
-    resolveStoreHome(env).home,
-    DARWIN_IDENTITY_PLUGIN_PACKAGE,
-    selection.installation,
-  );
-  const plugin: { createDarwinIdentityObserver(): RegisteredDarwinIdentityObserver } = await import(
-    pathToFileURL(discoverPluginEntry(directory)).href
-  );
+  const directory = installationDirectory(home, name, installation);
+  const plugin: {
+    default(options?: unknown): {
+      contributes: readonly [{ createObserver(): RegisteredDarwinIdentityObserver }];
+    };
+  } = await import(pathToFileURL(discoverPluginEntry(directory)).href);
   const { registerDarwinIdentityObserver } = await import('@agent-device/host-kit/process');
-  registerDarwinIdentityObserver(plugin.createDarwinIdentityObserver());
-  return true;
+  registerDarwinIdentityObserver(plugin.default(undefined).contributes[0].createObserver());
 }
 
 type SyncCheck = 'hit' | { core: string };

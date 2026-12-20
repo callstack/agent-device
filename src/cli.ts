@@ -141,8 +141,7 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
       const { commandSyncsPlugins } = await import('@agent-device/command-registry/registry');
       const { prepareDarwinIdentityReader, prepareInstalledPlugins } =
         await import('@agent-device/plugins/plugin-sync');
-      if (commandSyncsPlugins(command))
-        await prepareInstalledPlugins(host, { core: version });
+      if (commandSyncsPlugins(command)) await prepareInstalledPlugins(host, { core: version });
       // After the conditional sync, so a command that installs or replaces the identity plugin is
       // seen here; every command reaches it, `daemon stop` included, before any identity read.
       await prepareDarwinIdentityReader(host.env);

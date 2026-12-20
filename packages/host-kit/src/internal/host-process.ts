@@ -1,6 +1,12 @@
 import fs from 'node:fs';
 import type { ExecOptions } from './exec.ts';
-import { runCmd, runCmdSync, withoutCommandExecutorOverride } from './exec.ts';
+import {
+  processStartTimesDiffer,
+  runCmd,
+  runCmdSync,
+  startTimeTokenSource,
+  withoutCommandExecutorOverride,
+} from './exec.ts';
 import type {
   DarwinIdentity,
   DarwinIdentityObserver,
@@ -21,8 +27,7 @@ import type {
   WindowsProcessRow,
 } from './host-process-types.ts';
 
-export { processStartTimesDiffer } from './start-time-tokens.ts';
-import { processStartTimesDiffer, startTimeTokenSource } from './start-time-tokens.ts';
+export { processStartTimesDiffer } from './exec.ts';
 import type { ReasonTable } from '@agent-device/kernel/errors';
 
 export type {
@@ -162,7 +167,7 @@ async function readProcessIdentityRows(
       ]),
     );
   }
-  if (hostPlatform() === 'darwin') return readDarwinFacts(pids);
+  if (darwinIdentityObserver()) return readDarwinFacts(pids);
   const psTimeoutMs = budget?.timeoutMs ?? PS_TIMEOUT_MS;
   const [identityRows, commandRows] = await Promise.all([
     readPosixIdentityRowsAsync(pids, psTimeoutMs),
@@ -269,13 +274,13 @@ let registeredDarwinIdentityObserver: DarwinIdentityObserver | undefined;
 export function registerDarwinIdentityObserver(observer: DarwinIdentityObserver): void {
   registeredDarwinIdentityObserver = observer;
 }
-
+const darwinIdentityObserver = (): DarwinIdentityObserver | undefined =>
+  hostPlatform() === 'darwin' ? registeredDarwinIdentityObserver : undefined;
 export function readDarwinIdentity(pid: number): DarwinIdentity {
   if (!Number.isInteger(pid) || pid <= 0) return { outcome: 'released' };
-  const observer = hostPlatform() === 'darwin' ? registeredDarwinIdentityObserver : undefined;
+  const observer = darwinIdentityObserver();
   return observer ? observedIdentityFrom(observer, pid) : processTableIdentity(pid);
 }
-
 function observedIdentityFrom(observer: DarwinIdentityObserver, pid: number): DarwinIdentity {
   const observed = observer.observe(pid);
   if (observed.status === 'found') {
@@ -301,28 +306,24 @@ function observedIdentityFrom(observer: DarwinIdentityObserver, pid: number): Da
   }
   return { outcome: 'unanswered' };
 }
-
 function processTableIdentity(pid: number): DarwinIdentity {
-  const start = readPosixProcessFieldOutcome(pid, 'lstart=');
-  if (start.value === null) {
-    if (start.failure === undefined) return { outcome: 'released' };
-    return { outcome: 'unanswered', failure: { error: start.failure, tool: hostPsCommand() } };
+  let result;
+  try {
+    result = runCmdSync(
+      hostPsCommand(),
+      ['-p', String(pid), '-o', 'state=,lstart=,command='],
+      hostPsOptions(PS_TIMEOUT_MS),
+    );
+  } catch (error) {
+    return { outcome: 'unanswered', failure: { error, tool: hostPsCommand() } };
   }
-  // A row that answered the birth but not the state left the table between the two reads.
-  const state = readPosixProcessFieldOutcome(pid, 'state=');
-  if (state.value === null) return { outcome: 'released' };
-  const command = readPosixProcessFieldOutcome(pid, 'command=');
-  return {
-    outcome: 'observed',
-    state: state.value,
-    startTime: start.value,
-    command: command.value,
-    ...(command.failure === undefined
-      ? {}
-      : { commandFailure: { error: command.failure, tool: hostPsCommand() } }),
-  };
+  if (result.exitCode !== 0) return { outcome: 'released' };
+  // One row answers birth, state and command for one lifetime; an unparseable row stays unknown.
+  const row = /^(\S+)\s+(\S+\s+\S+\s+\d+\s+\d+:\d+:\d+\s+\d{4})\s+(.*)$/.exec(result.stdout.trim());
+  const startTime = row === null ? null : posixStartTimeToken(row[2]!);
+  if (row === null || startTime === null) return { outcome: 'unanswered' };
+  return { outcome: 'observed', state: row[1]!, startTime, command: row[3] === '' ? null : row[3] };
 }
-
 function darwinOutcomeFailure(op: string, out: string, errno: string): ProcessIdentityReadFailure {
   const error = new Error(`the ${op} read answered ${out}`);
   if (errno) Object.assign(error, { code: errno });
@@ -331,7 +332,7 @@ function darwinOutcomeFailure(op: string, out: string, errno: string): ProcessId
 
 /** The bounded pid/ppid listing for recording descendant discovery, from the installed plugin's one native read; `null` until one is registered. */
 export function listHostProcessIdentities(): readonly HostProcessInfo[] | null {
-  const observer = hostPlatform() === 'darwin' ? registeredDarwinIdentityObserver : undefined;
+  const observer = darwinIdentityObserver();
   if (!observer) return null;
   return observer.list().map(({ pid, ppid }) => ({ pid, ppid, command: '' }));
 }
@@ -413,7 +414,7 @@ export function readHostProcessIdentityObservations(
   pids: Iterable<number>,
 ): ReadonlyMap<number, HostProcessIdentityObservation> {
   const selected = uniquePositivePids(pids);
-  if (hostPlatform() === 'darwin') return macosIdentityObservations(selected);
+  if (darwinIdentityObserver()) return macosIdentityObservations(selected);
   const stats = selected.map((pid) => readLinuxProcessStat(pid));
   const { rows, unread } = splitByLinuxStat(selected, stats);
   if (unread.length > 0) rows.push(...readHostProcessIdentityRowsSync(unread));
@@ -425,7 +426,7 @@ export async function readHostProcessIdentityObservationsAsync(
   pids: Iterable<number>,
 ): Promise<ReadonlyMap<number, HostProcessIdentityObservation>> {
   const selected = uniquePositivePids(pids);
-  if (hostPlatform() === 'darwin') return macosIdentityObservations(selected);
+  if (darwinIdentityObserver()) return macosIdentityObservations(selected);
   const stats = await Promise.all(selected.map((pid) => readLinuxProcessStatAsync(pid)));
   const { rows, unread } = splitByLinuxStat(selected, stats);
   if (unread.length === 0) return identityObservations(rows);

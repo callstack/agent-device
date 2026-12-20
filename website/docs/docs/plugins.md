@@ -63,9 +63,9 @@ On macOS, agent-device reads process identity with `/bin/ps`. The `@agent-device
 agent-device plugins add @agent-device/darwin-identity
 ```
 
-Without the plugin, a refused read fails with a typed reason and this install hint. With it installed, recording ownership and daemon start and stop use its reader. The published package ships a prebuilt universal addon, so installation compiles nothing. A source checkout builds it with `pnpm --filter @agent-device/darwin-identity build`. Finish your sessions and restart the daemon, then retry the original command.
+Without the plugin, a refused read fails with a typed reason and this install hint. With it installed, recording ownership and daemon start and stop use its reader. The published package ships a prebuilt universal addon, so installation compiles nothing. A source checkout builds it with `pnpm --filter @agent-device/darwin-identity build`.
 
-A daemon that registered while the plugin was installed records its birth in the plugin's token form. After you remove the plugin, a running daemon's recorded birth can no longer be verified, so verification refuses rather than guesses: finish your sessions, then `agent-device daemon stop` and start the daemon again so the next registration records a birth the process table can read.
+Stop before you change this plugin in either direction. Finish your sessions and run `agent-device daemon stop`, add or remove the plugin, then restart the daemon: a running daemon must not meet a reader that changed under its registration, and verification never authorizes a signal across token sources. If the plugin was already changed before the daemon stopped, restore the plugin the daemon registered with, stop it, then apply the change. A daemon that registered with the plugin records its birth in the plugin's token form; after the plugin is removed, verification refuses rather than guesses until the daemon restarts and the next registration records a birth the process table can read.
 
 ## Install replay and test support
 

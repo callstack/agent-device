@@ -2,23 +2,21 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { test } from 'vitest';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
-import {
-  createDarwinIdentityObserver,
-  createDarwinIdentityObserverFrom,
-  type DarwinIdentityObserver,
-} from './index.ts';
+import darwinIdentityPlugin, { type DarwinIdentityObserver } from './index.ts';
 
 const macosOnly = process.platform === 'darwin' ? test : test.skip;
 
+// The parser fixtures read the artifact directly; every other consumer goes through the contract.
 type AddonObserver = DarwinIdentityObserver & {
   parseBuffer(buffer: Uint8Array): { outcome: string; errno: string; command: string | null };
 };
 
 function addon(): AddonObserver {
-  return createDarwinIdentityObserverFrom(
+  return createRequire(import.meta.url)(
     path.resolve(import.meta.dirname, '../native/darwin-process-identity.node'),
   ) as AddonObserver;
 }
@@ -150,22 +148,8 @@ macosOnly('the parser reads exactly argc strings and rejects what it cannot prov
   }
 });
 
-test('the loader names a missing build and a broken binary distinctly', () => {
-  const dir = mkdtempForTestSync('agent-device-2376-loader-');
-  try {
-    assert.throws(() => createDarwinIdentityObserverFrom(path.join(dir, 'absent.node')), {
-      code: 'ENOENT',
-    });
-    const broken = path.join(dir, 'darwin-process-identity.node');
-    fs.writeFileSync(broken, 'not a mach-o bundle');
-    assert.throws(() => createDarwinIdentityObserverFrom(broken));
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-macosOnly('the production observer loads the addon beside the module', () => {
-  const observer = createDarwinIdentityObserver();
+macosOnly('the plugin contract answers the production observer beside the module', () => {
+  const observer = darwinIdentityPlugin().contributes[0].createObserver();
   assert.equal(typeof observer.observe, 'function');
   assert.equal(typeof observer.list, 'function');
 });
@@ -177,9 +161,9 @@ macosOnly('the sandbox that refuses /bin/ps still answers the identity read', ()
     scriptPath,
     `import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { createDarwinIdentityObserver } from ${JSON.stringify(path.resolve(import.meta.dirname, './index.ts'))};
+import darwinIdentityPlugin from ${JSON.stringify(path.resolve(import.meta.dirname, './index.ts'))};
 
-const observer = createDarwinIdentityObserver();
+const observer = darwinIdentityPlugin().contributes[0].createObserver();
 const child = spawn(process.execPath, ['-e', 'process.stdin.resume()'], {
   stdio: ['pipe', 'ignore', 'ignore'],
 });

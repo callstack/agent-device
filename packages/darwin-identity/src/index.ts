@@ -19,32 +19,39 @@ export type DarwinIdentityObserver = Readonly<{
   list(): ReadonlyArray<{ pid: number; ppid: number }>;
 }>;
 
-type AddonModule = DarwinIdentityObserver & {
-  parseBuffer(buffer: Uint8Array): { outcome: string; errno: string; command: string | null };
-};
-
-// The source layout (src/) and the bundled layout (dist/) both sit one level under the package
-// root, so one relative artifact path serves both.
-function addonArtifact(): string {
-  return path.resolve(import.meta.dirname, '..', 'native', 'darwin-process-identity.node');
-}
-
-export function createDarwinIdentityObserverFrom(artifact: string): DarwinIdentityObserver {
-  // A missing artifact is ENOENT: the plugin was installed without its build, and the errno names it.
-  statSync(artifact);
-  return createRequire(import.meta.url)(artifact) as AddonModule;
-}
-
-export function createDarwinIdentityObserver(): DarwinIdentityObserver {
-  return createDarwinIdentityObserverFrom(addonArtifact());
-}
-
-/** The store's plugin contract: one darwin-identity claim; the loader injects its observer. */
-function darwinIdentityPlugin(): {
+/**
+ * The store's plugin contract: one darwin-identity claim carrying the lazy observer factory. The
+ * process loader calls the factory and registers what it answers; enumerating plugins never loads
+ * the addon.
+ */
+export default function darwinIdentityPlugin(): {
   apiVersion: 3;
-  contributes: readonly [{ kind: 'darwin-identity' }];
+  contributes: readonly [
+    {
+      kind: 'darwin-identity';
+      createObserver(): DarwinIdentityObserver;
+    },
+  ];
 } {
-  return { apiVersion: 3, contributes: [{ kind: 'darwin-identity' }] };
+  return {
+    apiVersion: 3,
+    contributes: [
+      {
+        kind: 'darwin-identity',
+        createObserver: () => {
+          // The source layout (src/) and the bundled layout (dist/) both sit one level under the
+          // package root, so one relative artifact path serves both. A missing artifact is ENOENT:
+          // the plugin was installed without its build, and the errno names it.
+          const artifact = path.resolve(
+            import.meta.dirname,
+            '..',
+            'native',
+            'darwin-process-identity.node',
+          );
+          statSync(artifact);
+          return createRequire(import.meta.url)(artifact) as DarwinIdentityObserver;
+        },
+      },
+    ],
+  };
 }
-
-export { darwinIdentityPlugin as default };

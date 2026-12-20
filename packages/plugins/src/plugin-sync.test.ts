@@ -491,23 +491,73 @@ test('a launch on a home already synced for this core skips the lock', async () 
   }
 });
 
+/** A fake darwin-identity plugin whose observer factory answers a tag the test can name. */
+function identityPluginSource(tag: string, factory: 'ok' | 'throw' = 'ok'): string {
+  return `export default () => ({
+    apiVersion: 3,
+    contributes: [{ kind: 'darwin-identity', createObserver: () => { ${
+      factory === 'throw' ? 'throw new Error("addon never built");' : ''
+    } return { tag: ${JSON.stringify(tag)} }; } }],
+  });`;
+}
+
+const IDENTITY_CLAIMS = { apiVersion: 3, darwinIdentity: true };
+
 test.skipIf(process.platform !== 'darwin')(
   'the darwin identity reader sees a selection installed after its first call missed it',
   async () => {
     const { home, env } = pluginHome();
     await prepareDarwinIdentityReader(env);
     assert.deepEqual(vi.mocked(registerDarwinIdentityObserver).mock.calls, []);
-    selectPlugin(
-      home,
-      '@agent-device/darwin-identity',
-      'export const createDarwinIdentityObserver = () => ({ tag: "darwin-identity-sentinel" });',
-      {
-        claims: { apiVersion: 3, darwinIdentity: true },
-      },
-    );
+    selectPlugin(home, '@agent-device/darwin-identity', identityPluginSource('first'), {
+      claims: IDENTITY_CLAIMS,
+    });
     await prepareDarwinIdentityReader(env);
-    assert.deepEqual(vi.mocked(registerDarwinIdentityObserver).mock.calls, [
-      [{ tag: 'darwin-identity-sentinel' }],
+    assert.deepEqual(vi.mocked(registerDarwinIdentityObserver).mock.calls, [[{ tag: 'first' }]]);
+  },
+);
+
+test.skipIf(process.platform !== 'darwin')(
+  'one plugin home never inherits another home observer, and a replacement re-registers',
+  async () => {
+    const a = pluginHome();
+    const b = pluginHome();
+    selectPlugin(a.home, '@agent-device/darwin-identity', identityPluginSource('home-a'), {
+      claims: IDENTITY_CLAIMS,
+    });
+    await prepareDarwinIdentityReader(a.env);
+    selectPlugin(b.home, '@agent-device/darwin-identity', identityPluginSource('home-b'), {
+      claims: IDENTITY_CLAIMS,
+    });
+    await prepareDarwinIdentityReader(b.env);
+    assert.deepEqual(vi.mocked(registerDarwinIdentityObserver).mock.calls.at(-1), [
+      { tag: 'home-b' },
     ]);
+    const before = vi.mocked(registerDarwinIdentityObserver).mock.calls.length;
+    selectPlugin(a.home, '@agent-device/darwin-identity', identityPluginSource('home-a-v2'), {
+      claims: IDENTITY_CLAIMS,
+    });
+    await prepareDarwinIdentityReader(a.env);
+    assert.equal(
+      vi.mocked(registerDarwinIdentityObserver).mock.calls.length,
+      before + 1,
+      'a replaced installation re-registers this process observer',
+    );
+    assert.deepEqual(vi.mocked(registerDarwinIdentityObserver).mock.calls.at(-1), [
+      { tag: 'home-a-v2' },
+    ]);
+  },
+);
+
+test.skipIf(process.platform !== 'darwin')(
+  'a plugin whose observer factory throws leaves the hook empty without failing the command',
+  async () => {
+    const { home, env } = pluginHome();
+    selectPlugin(home, '@agent-device/darwin-identity', identityPluginSource('broken', 'throw'), {
+      claims: IDENTITY_CLAIMS,
+    });
+    const before = vi.mocked(registerDarwinIdentityObserver).mock.calls.length;
+    await prepareDarwinIdentityReader(env);
+    assert.equal(vi.mocked(registerDarwinIdentityObserver).mock.calls.length, before);
   },
 );
