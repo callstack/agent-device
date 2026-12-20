@@ -40,13 +40,14 @@ async function discoverVegaDevices(
   commands: VegaCommandRunner,
   scope: PlatformRequestScope,
 ): Promise<readonly DeviceInfo[]> {
-  const executable = await commands.resolveExecutable();
+  const executable = await commands.resolveExecutable(scope.signal);
   if (!executable) {
     throw new AppError('TOOL_MISSING', 'Vega CLI not found in PATH', {
       hint: 'Install Vega Developer Tools, source ~/vega/env, and retry devices.',
     });
   }
   const result = await commands.run(['device', 'list'], {
+    detached: true,
     allowFailure: true,
     timeoutMs: DISCOVERY_TIMEOUT_MS,
     signal: scope.signal,

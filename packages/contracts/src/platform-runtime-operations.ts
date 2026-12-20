@@ -1,3 +1,4 @@
+import type { RuntimeUseStep } from './command-platform-execution.ts';
 import type { AccessibilityAuditRuntimeOperations } from './audit.ts';
 import type { AppLogRuntimeHost, AppLogRuntimeOperations } from './app-log-runtime.ts';
 import type { AppInventoryRuntimeOperations } from './app-inventory-runtime.ts';
@@ -131,6 +132,11 @@ export const focusRuntimeUse = defineUse({ required: ['focusPoint'] });
 export const typeTextRuntimeUse = defineUse({ required: ['typeText'] });
 export const backRuntimeUse = defineUse({ required: ['back'] });
 export const homeRuntimeUse = defineUse({ required: ['home'] });
+export function orientationPositionals(step: RuntimeUseStep): readonly string[] {
+  const value = step.positionals?.[0] ?? step.input?.['orientation'];
+  return typeof value === 'string' ? [value] : [];
+}
+
 export const orientationRuntimeUse = defineUse({ required: ['setOrientation'] });
 export const orientationUnlockRuntimeUse = defineUse({ required: ['unlockOrientation'] });
 export const orientationRuntimePlanUses = Object.freeze([

@@ -1,3 +1,4 @@
+import type { SnapshotCaptureAnnotations } from './snapshot-capture-annotations.ts';
 import type { ScreenshotScreenMask } from './screenshot.ts';
 import type { AppStateRuntimeResult } from './app-state-runtime.ts';
 import type { KeyboardPress, KeyboardReturnKey } from './keyboard.ts';
@@ -330,9 +331,8 @@ export type SnapshotResult = Omit<InteractorSnapshotCapture, 'backend' | 'nodes'
    * something else held it and an earlier observation described that instead (#2682).
    */
   targetActivation?: IosTargetActivation;
-  /** The app an `attachForegroundOwner` capture proved owned the screen for the whole read. */
-  foregroundOwnerApp?: Readonly<{ bundleId: string }>;
-} & SnapshotProvenance;
+} & SnapshotProvenance &
+  Pick<SnapshotCaptureAnnotations, 'foregroundOwnerApp'>;
 
 export type SnapshotRuntimeAcquiredResult = Readonly<{
   stage: 'acquired';

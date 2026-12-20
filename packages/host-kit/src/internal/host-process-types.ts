@@ -58,6 +58,7 @@ export type HostEnvironmentSource = Readonly<{
 }>;
 
 export type ListHostProcessesOptions = {
+  signal?: AbortSignal;
   timeoutMs: number;
   runCommand?: HostProcessRunCommand;
 };

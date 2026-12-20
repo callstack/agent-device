@@ -125,7 +125,7 @@ async function runDoctor(params: DoctorParams, deadline: DoctorDeadline): Promis
     stateDir,
     androidAdbExecutor,
     localInventory,
-    deadline.signal,
+    deadline,
   );
   const inventory = await appendDeviceInventoryCheck(
     checks,
@@ -195,11 +195,13 @@ function hostDiagnosticsContext(
   stateDir: string,
   androidAdbExecutor: unknown,
   localInventory: ReturnType<typeof createDoctorLocalInventory>,
-  signal: AbortSignal,
+  deadline: DoctorDeadline,
 ): HostDiagnosticsContext {
+  const { signal, remainingMs } = deadline;
   return Object.freeze({
     stateDir,
     signal,
+    remainingMs,
     metroPort: options.metroPort,
     shouldProbeMetro: options.shouldProbeMetro,
     isProviderDevice: (device: DeviceInfo) => isActiveProviderDevice(device),
@@ -337,9 +339,8 @@ async function readDoctorApps(params: {
     { ...createPlatformRequestScope(req), signal },
   );
   signal.throwIfAborted();
-  const readyDevice = await ensureAppsRuntimeReady(
-    runtime,
-    resolveDeviceReadinessInput({
+  const readyDevice = await ensureAppsRuntimeReady(runtime, {
+    ...resolveDeviceReadinessInput({
       flags: req.flags ?? {},
       env,
       stopUnownedAndroidEmulatorLaunch: composeAndroidEmulatorLaunchStop({
@@ -351,7 +352,8 @@ async function readDoctorApps(params: {
         deviceShutdownDenied: params.deviceShutdownDenied,
       }),
     }),
-  );
+    skipRunnerWarmup: true,
+  });
   signal.throwIfAborted();
   return listAppsFromRuntime(runtime, readyDevice, 'all');
 }

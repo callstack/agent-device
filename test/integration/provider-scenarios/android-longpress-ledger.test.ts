@@ -148,20 +148,29 @@ function assertLongPressLedgerPhaseCoverage(ledger: readonly LongPressLedgerCall
   const isGesture = (call: LongPressLedgerCall) =>
     call.tool === 'exec' && call.args.includes('instrument') && call.args.includes('gesture');
 
-  assert.ok(ledger.some(isVersionRead), `ledger is missing the helper version read${printed}`);
-  assert.ok(ledger.some(isApkPathRead), `ledger is missing the helper APK path read${printed}`);
-  assert.ok(
-    ledger.some((call) => call.tool === 'pull'),
-    `ledger is missing the helper APK pull${printed}`,
+  assert.equal(
+    ledger.filter(isVersionRead).length,
+    1,
+    `one helper version read expected${printed}`,
   );
   assert.equal(
-    ledger.filter((call) => call.tool === 'install').length,
-    2,
-    `ledger must record the rejected helper install and its retry${printed}`,
+    ledger.filter(isApkPathRead).length,
+    1,
+    `one helper APK path read expected${printed}`,
   );
-  assert.ok(
-    ledger.some((call) => call.args[0] === 'uninstall'),
-    `ledger is missing the incompatible-helper uninstall${printed}`,
+  assert.equal(
+    ledger.filter((call) => call.tool === 'pull').length,
+    1,
+    `one helper APK pull expected${printed}`,
+  );
+  assert.deepEqual(
+    ledger.flatMap((call) => {
+      if (call.tool === 'install') return ['install'];
+      if (call.args[0] === 'uninstall') return ['uninstall'];
+      return isGesture(call) ? ['gesture'] : [];
+    }),
+    ['install', 'uninstall', 'install', 'gesture'],
+    `the gesture must follow the incompatible-helper uninstall and retry${printed}`,
   );
   assert.ok(
     ledger.some((call) => call.tool === 'exec' && isObservationDump(call.args)),

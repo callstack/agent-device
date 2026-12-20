@@ -23,7 +23,9 @@ export type RuntimeHintValues = Readonly<Record<string, string>>;
 const RUNTIME_TRANSPORT_HINT_KEYS = ['metroHost', 'metroPort', 'bundleUrl'] as const;
 
 /** True when applying these hints has a native effect a platform must later undo. */
-export function hasRuntimeTransportHintValues(values: RuntimeHintValues): boolean {
+export function hasRuntimeTransportHintValues(
+  values: Partial<Record<(typeof RUNTIME_TRANSPORT_HINT_KEYS)[number], string | number>>,
+): boolean {
   return RUNTIME_TRANSPORT_HINT_KEYS.some((key) => values[key] !== undefined);
 }
 
@@ -74,6 +76,8 @@ export type OpenTargetResolutionInput = Readonly<{
 export type OpenTargetResolution = Readonly<{
   appBundleId?: string;
   appName?: string;
+  /** Any bundle id retained for this URL belongs to the session, not a resolved handler. */
+  urlHandlerUnknown?: true;
 }>;
 
 /** Start a route on the bound device and return its session-owned cleanup. */
@@ -125,6 +129,7 @@ export type OpenApplicationInput = Readonly<{
   outPath?: string;
   runtimeLaunchUrl?: string;
   appBundleId?: string;
+  urlHandlerUnknown?: true;
   /**
    * The app the session was bound to before this open, never resolved from this open's target. A
    * bare deep link may be confirmed for this app only; an app resolved from the URL proves no intent.
@@ -273,6 +278,10 @@ export type LaunchConfirmationAbsent = Readonly<{
 type OpenApplicationOutcomeBase = Readonly<{
   /** The app the open reached. The daemon reads it only when the input carried no `appBundleId`. */
   appBundleId?: string;
+  /** The owner dispatched a URL without identifying its handler. */
+  urlHandlerUnknown?: true;
+  /** Launching the app before sending a URL can restart a running instance. */
+  mayRestartRunningApp?: true;
   /**
    * The app target already held the foreground when the open dispatched, so the platform's launch
    * is a re-activation of the running app, not a restart. The open keeps its idempotent semantics;

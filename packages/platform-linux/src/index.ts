@@ -76,12 +76,12 @@ function linuxPlatformPlugin() {
               return createLinuxInteractor(toolbox, provider);
             },
             operations: {
-              toolchainCheck: async () => {
+              toolchainCheck: async (signal) => {
                 const [{ linuxToolchainCheck }, { provider }] = await Promise.all([
                   import('./doctor.ts'),
                   bind(),
                 ]);
-                return await linuxToolchainCheck(provider);
+                return await linuxToolchainCheck(provider, signal);
               },
             } satisfies LinuxPlatformOperations,
           };

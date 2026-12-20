@@ -190,6 +190,8 @@ test('work queued before the deadline does not start at the cutoff', async () =>
   const waiting = deadline.within(work);
   const clock = vi.spyOn(Date, 'now').mockReturnValue(deadline.atMs!);
   try {
+    assert.equal(deadline.remainingMs(), 0);
+    assert.equal(deadline.signal.aborted, false);
     assert.deepEqual(await waiting, { kind: 'deadline' });
     assert.equal(work.mock.calls.length, 0);
   } finally {

@@ -128,6 +128,7 @@ function buildTargetedRuntimeOptions(
         session,
         {
           command,
+          requestId: req.meta?.requestId,
           targetLabel: formatTouchTargetLabel(target, result),
           focusedPackageBefore: readiness.status === 'clear' ? readiness.focusedPackage : undefined,
           readAfterAction: afterAction.read,

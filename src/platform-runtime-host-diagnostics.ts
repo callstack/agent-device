@@ -43,12 +43,12 @@ export function createHostDiagnostics(
       }
       if (platform === 'harmonyos') {
         const { active } = harmony ?? {};
-        if (active) return await active.operations.toolchainCheck();
+        if (active) return await active.operations.toolchainCheck(context.signal);
         return await pluginAbsenceCheck('HarmonyOS', harmony);
       }
       if (platform === 'linux') {
         const { active } = linux ?? {};
-        if (active) return await active.operations.toolchainCheck();
+        if (active) return await active.operations.toolchainCheck(context.signal);
         return await pluginAbsenceCheck('Linux', linux);
       }
       if (platform === 'ios' || platform === 'macos' || platform === 'apple') {
@@ -67,7 +67,7 @@ export function createHostDiagnostics(
     },
     ambientChecks: async (context: HostDiagnosticsContext): Promise<readonly DoctorCheck[]> => {
       if (!web?.active) return [];
-      return [await web.active.operations.browserLifecycleCheck(context.stateDir)];
+      return [await web.active.operations.browserLifecycleCheck(context.stateDir, context.signal)];
     },
     warmupCheck: async (
       device: DeviceInfo,

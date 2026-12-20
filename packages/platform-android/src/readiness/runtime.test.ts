@@ -17,14 +17,13 @@ vi.mock('@agent-device/host-kit/diagnostics', async (importOriginal) => {
   return { ...actual, emitDiagnostic: vi.fn(actual.emitDiagnostic) };
 });
 
-function launchStopFailedPayloads(): Array<Record<string, unknown>> {
+function launchStopPayloads(
+  phase = 'android_emulator_launch_stop_failed',
+): Array<Record<string, unknown>> {
   return vi
     .mocked(emitDiagnostic)
     .mock.calls.map(([diagnostic]) => diagnostic)
-    .filter(
-      (diagnostic) =>
-        (diagnostic as { phase?: string }).phase === 'android_emulator_launch_stop_failed',
-    )
+    .filter((diagnostic) => (diagnostic as { phase?: string }).phase === phase)
     .map((diagnostic) => (diagnostic as { data: Record<string, unknown> }).data);
 }
 
@@ -730,25 +729,33 @@ test('a step that fails after the boot is done stops the launched emulator past 
     discover: () => {
       discoveries += 1;
       if (discoveries === 1) return [stoppedAvd()];
-      // The boot is over; this refresh is the step after it, and it fails once the clock is past
-      // the startup deadline. A spent budget keeps an emulator that is still coming up, and this one
-      // is already up, so the launch is this request's to stop.
-      if (discoveries === 2) {
-        host.clock.sleep(60_000);
-        throw lateFailure;
-      }
-      return [runningEmulator()];
+      // Discovery names the running emulator and the boot completes on its own serial.
+      if (discoveries === 2) return [runningEmulator()];
+      // This third read is the refresh after the boot is done, and it fails once the clock is
+      // past the startup deadline. A spent budget keeps an emulator that is still coming up, and
+      // this one is already up, so the launch is this request's to stop.
+      host.clock.sleep(60_000);
+      throw lateFailure;
     },
+  });
+  // Discovery named the serial, so the failed launch is settled through the one composed stop:
+  // its bound host stop is the request's terminate.
+  const stopUnownedAndroidEmulatorLaunch = vi.fn(async ({ stop }) => {
+    await stop();
+    return { outcome: 'stopped' } as const;
   });
 
   await expect(
     ensureAndroidReady(
       host,
       stoppedAvd(),
-      { headless: true, deadlineAtMs: 30_000 },
+      { headless: true, deadlineAtMs: 30_000, stopUnownedAndroidEmulatorLaunch },
       new AbortController().signal,
     ),
   ).rejects.toBe(lateFailure);
+  expect(stopUnownedAndroidEmulatorLaunch).toHaveBeenCalledWith(
+    expect.objectContaining({ pid: 4242, device: runningEmulator() }),
+  );
   expect(terminate).toHaveBeenCalledWith(4242);
 });
 
@@ -859,7 +866,7 @@ test('a composed stop that cannot answer keeps the launch and the boot failure',
     expect(countDiagnosticEventsByPhase(['android_emulator_launch_stop_failed'])).toBe(1);
     // The diagnostic carries both failure texts: the stop's own error and the boot failure it
     // kept, so neither is lost behind the verdict.
-    expect(launchStopFailedPayloads()).toEqual([
+    expect(launchStopPayloads()).toEqual([
       expect.objectContaining({
         pid: 4242,
         device: 'emulator-5554',
@@ -870,66 +877,15 @@ test('a composed stop that cannot answer keeps the launch and the boot failure',
   });
 });
 
-// #4867: ownership is recorded under the emulator's serial, so a boot that failed before discovery
-// named one has nothing to ask about. It stops its launch the way base did: no emulator is left
-// running with no session to own it. The composed stop is not part of that window.
-test('a failure before a serial is resolved stops the launch without asking', async () => {
-  let discoveries = 0;
-  const discoveryFailure = new AppError('COMMAND_FAILED', 'adb devices failed');
-  const { host, terminate } = timedHost({
-    bootCompleted: '1',
-    discover: () => {
-      discoveries += 1;
-      if (discoveries === 1) return [stoppedAvd()];
-      throw discoveryFailure;
-    },
-  });
-  const stopUnownedAndroidEmulatorLaunch = vi.fn(async () => ({ outcome: 'stopped' }) as const);
-
-  await expect(
-    ensureAndroidReady(
-      host,
-      stoppedAvd(),
-      { headless: true, deadlineAtMs: 30_000, stopUnownedAndroidEmulatorLaunch },
-      new AbortController().signal,
-    ),
-  ).rejects.toBe(discoveryFailure);
-  expect(stopUnownedAndroidEmulatorLaunch).not.toHaveBeenCalled();
-  expect(terminate).toHaveBeenCalledWith(4242);
-});
-
-test('a cancel that arrives before discovery names a serial stops the launch', async () => {
-  const controller = new AbortController();
-  let discoveries = 0;
-  const { host, terminate } = timedHost({
-    bootCompleted: '1',
-    discover: () => {
-      discoveries += 1;
-      if (discoveries === 1) return [stoppedAvd()];
-      controller.abort(new Error('cancel during discovery'));
-      throw new Error('cancel during discovery');
-    },
-  });
-  const stopUnownedAndroidEmulatorLaunch = vi.fn(async () => ({ outcome: 'stopped' }) as const);
-
-  await expect(
-    ensureAndroidReady(
-      host,
-      stoppedAvd(),
-      { headless: true, deadlineAtMs: 30_000, stopUnownedAndroidEmulatorLaunch },
-      controller.signal,
-    ),
-  ).rejects.toThrow('cancel during discovery');
-  expect(stopUnownedAndroidEmulatorLaunch).not.toHaveBeenCalled();
-  expect(terminate).toHaveBeenCalledWith(4242);
-});
-
-test('a host that refuses the stop still reports the boot failure and records the refusal', async () => {
+// #5759: ownership is recorded under the emulator's serial, so a boot that failed before discovery
+// named one keeps its launch: naming a serial after the fact would settle the stop on an inventory
+// pass the failed request's own scope can only fail, and a hidden claimed launch beside a visible
+// same-exact-name emulator defeats the uniqueness any such pass could see. The deferral is recorded.
+test('a failure before a serial is resolved keeps the launch and records the deferral', async () => {
   await withDiagnosticsScope({ command: 'boot' }, async () => {
-    // The pre-serial window is the one stop that still rides the host's own terminate.
     let discoveries = 0;
     const discoveryFailure = new AppError('COMMAND_FAILED', 'adb devices failed');
-    const { host, terminate } = timedHost({
+    const { host, terminate, run } = timedHost({
       bootCompleted: '1',
       discover: () => {
         discoveries += 1;
@@ -937,18 +893,79 @@ test('a host that refuses the stop still reports the boot failure and records th
         throw discoveryFailure;
       },
     });
-    terminate.mockRejectedValue(new Error('pid 4242 is not this host'));
+    const stopUnownedAndroidEmulatorLaunch = vi.fn(async () => ({ outcome: 'stopped' }) as const);
 
     await expect(
       ensureAndroidReady(
         host,
         stoppedAvd(),
-        { headless: true, deadlineAtMs: 30_000 },
+        { headless: true, deadlineAtMs: 30_000, stopUnownedAndroidEmulatorLaunch },
         new AbortController().signal,
       ),
     ).rejects.toBe(discoveryFailure);
-    expect(terminate).toHaveBeenCalledWith(4242);
-    expect(countDiagnosticEventsByPhase(['android_emulator_launch_terminate_failed'])).toBe(1);
+    // The launch is kept: no host terminate, no composed stop, and no read after the failure —
+    // the available answer and the failed discovery are the only ones this request made.
+    expect(terminate).not.toHaveBeenCalled();
+    expect(stopUnownedAndroidEmulatorLaunch).not.toHaveBeenCalled();
+    expect(discoveries).toBe(2);
+    expect(run).not.toHaveBeenCalled();
+    expect(countDiagnosticEventsByPhase(['android_emulator_launch_stop_deferred'])).toBe(1);
+    // The deferral record is exact and typed: the discovery read is the only failure that can
+    // reach this event before a serial, so it carries that specific cause and never the
+    // failure's raw text.
+    expect(launchStopPayloads('android_emulator_launch_stop_deferred')).toEqual([
+      {
+        pid: 4242,
+        device: 'Pixel_9',
+        reason: 'serial-unnamed',
+        bootFailureReason: 'discovery-failed',
+      },
+    ]);
+  });
+});
+
+test('a cancel that arrives before discovery names a serial keeps the launch and records the deferral', async () => {
+  await withDiagnosticsScope({ command: 'boot' }, async () => {
+    const controller = new AbortController();
+    // The abort carries its own typed reason, and the discovery read fails with a different
+    // error: the request must surface the original abort reason, not the failure it broke on.
+    const cancel = new Error('cancel during discovery');
+    const discoveryFailure = new Error('discovery read failed under the canceled signal');
+    let discoveries = 0;
+    const { host, terminate } = timedHost({
+      bootCompleted: '1',
+      discover: () => {
+        discoveries += 1;
+        if (discoveries === 1) return [stoppedAvd()];
+        controller.abort(cancel);
+        throw discoveryFailure;
+      },
+    });
+    const stopUnownedAndroidEmulatorLaunch = vi.fn(async () => ({ outcome: 'stopped' }) as const);
+
+    await expect(
+      ensureAndroidReady(
+        host,
+        stoppedAvd(),
+        { headless: true, deadlineAtMs: 30_000, stopUnownedAndroidEmulatorLaunch },
+        controller.signal,
+      ),
+    ).rejects.toBe(cancel);
+    // The canceled request keeps its launch too: the abort owner owns the cancellation, the
+    // deferral is recorded with the typed cancellation reason the caller's signal proves — not
+    // the failure's text — and no read runs under the signal the cancellation just ended.
+    expect(terminate).not.toHaveBeenCalled();
+    expect(stopUnownedAndroidEmulatorLaunch).not.toHaveBeenCalled();
+    expect(discoveries).toBe(2);
+    expect(countDiagnosticEventsByPhase(['android_emulator_launch_stop_deferred'])).toBe(1);
+    expect(launchStopPayloads('android_emulator_launch_stop_deferred')).toEqual([
+      {
+        pid: 4242,
+        device: 'Pixel_9',
+        reason: 'serial-unnamed',
+        bootFailureReason: 'request_canceled',
+      },
+    ]);
   });
 });
 

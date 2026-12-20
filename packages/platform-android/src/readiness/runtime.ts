@@ -12,7 +12,12 @@ export type AndroidReadinessHost = Pick<
 >;
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { deviceShellArgv } from '@agent-device/kernel/device-shell';
-import { AppError, asAppError, discloseDispatch } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  asAppError,
+  discloseDispatch,
+  REQUEST_CANCELED_REASONS,
+} from '@agent-device/kernel/errors';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { bootFailureHint } from '@agent-device/provision-kit/boot-diagnostics';
 import {
@@ -114,7 +119,7 @@ async function ensureEmulatorReady(
   // coming up; a step that failed on its own does not, even past the deadline.
   const bootWait: BootWaitProgress = { budgetSpentWithBootRunning: false };
   // The device this boot last named: the AVD until the launched emulator answers, then its serial.
-  // Only a boot that got a serial can ask who owns the launch; the earlier window stops as base did.
+  // Only a boot that got a serial can ask who owns the launch; the earlier window keeps its launch.
   let bootDevice: DeviceInfo = selected;
   try {
     const discovered =
@@ -144,10 +149,10 @@ async function ensureEmulatorReady(
     }
     return ready;
   } catch (error) {
-    // A canceled request keeps nothing: the abort owner owns that decision.
+    // An aborted request is the abort owner's decision, never the boot wait's spent budget.
     const keepsBootRunning = !signal.aborted && bootWait.budgetSpentWithBootRunning;
     if (launchedPid !== undefined && !keepsBootRunning) {
-      await stopFailedLaunch(host, input, launchedPid, bootDevice, error);
+      await stopFailedLaunch(host, input, launchedPid, bootDevice, signal, error);
     }
     signal.throwIfAborted();
     throw error;
@@ -155,29 +160,38 @@ async function ensureEmulatorReady(
 }
 
 /**
- * Settles this request's launch after its boot failed, so no emulator is left running with no
- * session to own it (#4847) and no emulator another client owns is ever signalled (#4993).
- *
- * Ownership is recorded under the emulator's serial, so only a boot that resolved one can ask, and
- * the asking is the composed stop's: it answers ownership and runs the bound host stop under one
- * hold of the device's claim lock, and only its proof that nothing else owns the launch lets the
- * stop happen.
- * A boot with no composed stop keeps its launch — stopping requires that proof, and a caller that
- * cannot give it leaves the process alone. A boot that failed before discovery named a serial has no
- * ownership state to ask about and stops its launch through the host: settling that address would
- * take one more inventory pass, and every inventory probe runs under the request's own signal, which
- * a canceled request has already aborted — the pass could only ever fail. That window, where a
- * second client's claim goes unasked, is tracked in #5759.
+ * Settles this request's launch after its boot failed. A signal happens only under the composed
+ * stop's claim-lock proof that no other session or claim owns the device (#4993); a boot with no
+ * composed stop, and a boot that failed before discovery named a serial (#5759), keep their
+ * launches. The device the stop settles is the one discovery matched by normalized AVD name —
+ * distinct AVDs can share a normalized display name, and a model-fallback name can coincidentally
+ * match an AVD — a limit of the address readiness resolves.
  */
 async function stopFailedLaunch(
   host: AndroidReadinessHost,
   input: EnsureReadyInput,
   launchedPid: number,
   bootDevice: DeviceInfo,
+  signal: AbortSignal,
   bootFailure: unknown,
 ): Promise<void> {
   if (!isRunningEmulator(bootDevice)) {
-    await terminateLaunch(host, launchedPid, bootFailure);
+    emitDiagnostic({
+      level: 'warn',
+      phase: 'android_emulator_launch_stop_deferred',
+      data: {
+        pid: launchedPid,
+        device: bootDevice.id,
+        reason: 'serial-unnamed',
+        // A deferred event can only arise before discovery named a serial, so the noncancelled
+        // failure here is always the discovery read itself: a specific stable cause. An aborted
+        // request keeps the typed cancellation reason. A deferred record never carries the
+        // failure's raw text, which can embed adb output and paths.
+        bootFailureReason: signal.aborted
+          ? REQUEST_CANCELED_REASONS.canceled.reason
+          : 'discovery-failed',
+      },
+    });
     return;
   }
   const stopUnownedLaunch = input.stopUnownedAndroidEmulatorLaunch;
@@ -207,31 +221,6 @@ async function stopFailedLaunch(
       data: {
         pid: launchedPid,
         device: bootDevice.id,
-        error: error instanceof Error ? error.message : String(error),
-        bootFailure: bootFailure instanceof Error ? bootFailure.message : String(bootFailure),
-      },
-    });
-  }
-}
-
-/**
- * Stops this request's launch through the host, keeping the failure that caused the stop: a refused
- * stop, such as a denied `device-shutdown` policy, is recorded beside that failure, never in its
- * place.
- */
-async function terminateLaunch(
-  host: AndroidReadinessHost,
-  launchedPid: number,
-  bootFailure: unknown,
-): Promise<void> {
-  try {
-    await host.deviceReadiness.androidEmulator.terminate(launchedPid);
-  } catch (error) {
-    emitDiagnostic({
-      level: 'warn',
-      phase: 'android_emulator_launch_terminate_failed',
-      data: {
-        pid: launchedPid,
         error: error instanceof Error ? error.message : String(error),
         bootFailure: bootFailure instanceof Error ? bootFailure.message : String(bootFailure),
       },

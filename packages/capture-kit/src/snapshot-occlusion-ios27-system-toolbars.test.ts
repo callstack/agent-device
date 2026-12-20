@@ -190,6 +190,19 @@ test('the captured iOS 27 nested-navigation sheet keeps the focused form field f
   assert.ok(!covered.includes('Title field'), 'the focused form field is fillable');
 });
 
+test.for(['NavigationBar', 'Cancel', 'Paste', 'TextField'])('popover over %s', (name) => {
+  const nodes = captures().nestedNavigationSheetInteractive;
+  const target = nodes.find((node) => (node.label ?? node.type) === name)!;
+  const { x, y, width, height } = target.rect!;
+  const rect = { x, y, width, height: height + 1 };
+  nodes.splice(17, 0, { index: 30, parentIndex: 0, depth: 1, type: 'Popover', rect });
+  const annotated = annotateCoveredSnapshotNodes(nodes);
+  assert.equal(annotated.find((node) => node.ref === target.ref)?.interactionBlocked, 'covered');
+  if (name !== 'NavigationBar')
+    assert.equal(nodeWithLabel(annotated, 'Save').interactionBlocked, undefined);
+  assert.equal(nodeWithLabel(annotated, 'Title field').interactionBlocked, undefined);
+});
+
 const NESTED_SHEET_SCREEN = { x: 0, y: 0, width: 402, height: 874 };
 
 /**
@@ -346,9 +359,7 @@ test('a later floating-bar host does not inherit the exemption across the sheet 
   assert.ok(covered.includes('Sheet field'), 'the later host covers the sheet field');
 });
 
-test('unfocused fields and buttons in the aligned form scroll keep the covered verdict (#5240)', () => {
-  // The exemption is the focused, editable field itself, not the whole branch: an unfocused field
-  // and a button added to the same aligned scroll keep the covered verdict.
+test('unfocused fields and buttons in the aligned form scroll stay reachable (#5761)', () => {
   const nodes = nestedSheetNodes(false);
   nodes.splice(5, 0, {
     index: 7,
@@ -371,8 +382,8 @@ test('unfocused fields and buttons in the aligned form scroll keep the covered v
   });
   const covered = coveredLabels(nodes);
   assert.ok(!covered.includes('Sheet field'), 'the focused form field is exempt');
-  assert.ok(covered.includes('Unfocused field'), 'keeps the covered verdict');
-  assert.ok(covered.includes('Scroll button'), 'keeps the covered verdict');
+  assert.ok(!covered.includes('Unfocused field'));
+  assert.ok(!covered.includes('Scroll button'));
 });
 
 test("an underlay control between the screen's bottom toolbar and the sheet stays covered beside the nested container (#5240)", () => {
@@ -591,6 +602,7 @@ test('an enclosed underlay navigation bar below the sheet host top edge keeps th
 
   const covered = coveredLabels(nodes);
   assert.ok(covered.includes('Underlay button'), 'sits beneath the undimmed sheet');
+  assert.ok(covered.includes('Screen bar'));
   assert.ok(covered.includes('Sheet field'), 'keeps the legacy verdict without a focused form');
 });
 
@@ -837,10 +849,7 @@ test('a real toolbar over a sheet field still marks that field covered beside ne
   assert.ok(coveredLabels(nodes).includes('Sheet field'));
 });
 
-test('an unfocused field in the aligned form scroll stays covered (#5240)', () => {
-  // The exemption keys on the focused, editable field. The same aligned scroll branch with the
-  // field unfocused is not exempt: the sheet keeps the covered verdict and the screen beneath
-  // stays covered.
+test('the aligned form and navigation bar stay reachable without focus (#5761)', () => {
   const nodes: RawSnapshotNode[] = [
     { index: 0, depth: 0, type: 'Application', label: 'App', rect: NESTED_SHEET_SCREEN },
     {
@@ -901,7 +910,8 @@ test('an unfocused field in the aligned form scroll stays covered (#5240)', () =
   ];
 
   const covered = coveredLabels(nodes);
-  assert.ok(covered.includes('Sheet field'), 'unfocused field is not exempt');
+  assert.ok(!covered.includes('Sheet field'));
+  assert.ok(!covered.includes('Sheet'));
   assert.ok(covered.includes('Underlay button'), 'sits beneath the undimmed sheet');
 });
 
@@ -970,5 +980,6 @@ test('a focused field in a scroll branch unrelated to the nested container stays
 
   const covered = coveredLabels(nodes);
   assert.ok(covered.includes('Sheet field'), 'unrelated branch is not exempt');
+  assert.ok(covered.includes('Sheet'), 'a bar alone cannot prove the nested presentation');
   assert.ok(covered.includes('Underlay button'), 'sits beneath the undimmed sheet');
 });
