@@ -517,10 +517,24 @@ export function createIdentityReaderResolver(
   let resolving: Promise<DarwinIdentityObserver | undefined> | undefined;
   return {
     resolve: () => {
-      resolving ??= (async () => {
+      if (resolving !== undefined) return resolving;
+      // The in-flight attempt is cached so concurrent resolvers share one read. A resolved
+      // observer stays cached; a missing or rejected answer clears the cache, so the next resolve
+      // retries and picks up an explicit selection made after a miss.
+      const attempt = (async () => {
         const { resolveDarwinIdentityReader } = await loadIdentityPluginSync();
         return await resolveDarwinIdentityReader(host.env);
       })();
+      resolving = attempt.then(
+        (observer) => {
+          if (observer === undefined) resolving = undefined;
+          return observer;
+        },
+        (error: unknown) => {
+          resolving = undefined;
+          throw error;
+        },
+      );
       return resolving;
     },
   };

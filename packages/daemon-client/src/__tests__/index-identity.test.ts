@@ -150,3 +150,36 @@ test('a cancellation at the bind seam never dispatches', async () => {
   await rejection;
   assert.equal(dispatched, false);
 });
+
+// A missing or rejected answer is not memoised: the same owner retries, and only a resolved
+// observer is cached, so an explicit selection after a miss is picked up.
+test('a miss and a rejection retry, while a resolved observer is cached', async () => {
+  Object.defineProperty(process, 'platform', { ...HOST_PLATFORM, value: 'darwin' });
+  const { createIdentityReaderResolver } = await import('../index.ts');
+  const { resolveDarwinIdentityReader } = await import('@agent-device/plugins/plugin-sync');
+  const mocked = vi.mocked(resolveDarwinIdentityReader);
+  const resolver = createIdentityReaderResolver(
+    createTestHostEnvironment({ env: { AGENT_DEVICE_HOME: '/home-late' } }),
+  );
+
+  // A miss (no selection) is not a permanent answer: it retries.
+  mocked.mockImplementation(async () => undefined);
+  assert.equal(await resolver.resolve(), undefined);
+  assert.equal(await resolver.resolve(), undefined);
+  assert.equal(mocked.mock.calls.length, 2, 'a miss retries rather than serving a cached absence');
+
+  // A rejection is not memoised either: it retries.
+  mocked.mockImplementation(async () => {
+    throw new Error('store unavailable');
+  });
+  await assert.rejects(resolver.resolve());
+  await assert.rejects(resolver.resolve());
+  assert.equal(mocked.mock.calls.length, 4, 'a rejection retries rather than serving a cached failure');
+
+  // An explicit selection lands: the owner picks it up, and the observer is then cached.
+  const observer = observerFor(BIRTH_A);
+  mocked.mockImplementation(async () => observer);
+  assert.equal(await resolver.resolve(), observer);
+  assert.equal(await resolver.resolve(), observer);
+  assert.equal(mocked.mock.calls.length, 5, 'the resolved observer is cached, not re-read');
+});
