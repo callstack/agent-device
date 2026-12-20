@@ -151,6 +151,49 @@ test('cli parse failures include diagnostic references in JSON mode', async () =
   }
 });
 
+test.each([
+  { argv: ['snapshot', '--', '--json'] },
+  { argv: ['type', '--unknown-flag', '--', '--json'] },
+  { argv: ['type', '--unknown-flag', '--', '--debug'] },
+  { argv: ['type', '--unknown-flag', '--session', '--', '--', '--json'] },
+  { argv: ['react-devtools', 'tree', '--platform', 'cdp', '--depth', '--', '--json'] },
+])('output flags after -- stay positional on argument errors: $argv', async ({ argv }) => {
+  const result = await captureCli(argv);
+  assert.equal(result.code, 1);
+  assert.equal(result.calls.length, 0);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /^Error \(INVALID_ARGS\):/);
+  assert.doesNotMatch(result.stderr, /cli_parse_failed/);
+});
+
+test.each([
+  { argv: ['type', '--unknown-flag', '--json', '--', '--debug'] },
+  { argv: ['snapshot', '--unknown-flag', '--json --session demo', '--', 'text'] },
+])('a JSON request before -- still applies after an unknown flag: $argv', async ({ argv }) => {
+  const result = await captureCli(argv);
+  assert.equal(result.code, 1);
+  assert.equal(result.calls.length, 0);
+  assert.equal(JSON.parse(result.stdout).error.code, 'INVALID_ARGS');
+  assert.equal(result.stderr, '');
+});
+
+test('--session consumes -- as its value, so the following --json is a flag', async () => {
+  const result = await captureCli(['type', '--session', '--', '--json', '--unknown-flag']);
+  assert.equal(result.code, 1);
+  assert.equal(result.calls.length, 0);
+  assert.equal(JSON.parse(result.stdout).error.code, 'INVALID_ARGS');
+});
+
+test.each([
+  { argv: ['--platform', 'cdp', 'snapshot', '--json', '--', 'text'] },
+  { argv: ['--platform', '--json', 'snapshot'] },
+])('flag values do not hide a JSON request on a parse failure: $argv', async ({ argv }) => {
+  const result = await captureCli(argv);
+  assert.equal(result.code, 1);
+  assert.equal(result.calls.length, 0);
+  assert.equal(JSON.parse(result.stdout).error.code, 'INVALID_ARGS');
+});
+
 const possiblyDispatchedFailure = async (): Promise<DaemonResponse> => ({
   ok: false,
   error: {
