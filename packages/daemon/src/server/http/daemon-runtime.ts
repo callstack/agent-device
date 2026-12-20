@@ -282,17 +282,16 @@ async function startDaemonRuntimeOnHost(
   const screenRecordingAdmissionLedger = createScreenRecordingAdmissionLedger();
   const version = readVersion();
   const token = crypto.randomBytes(24).toString('hex');
-  // The identity read's own failure travels with its null (#2376), recorded after publication.
+  // The daemon's own birth read travels as evidence (#2376): whether it answered, and the typed
+  // refusal when the host refused it. An unanswered read's null start time is unknown evidence,
+  // never a daemon judged gone.
   const daemonIdentityRead = readCurrentOwnerIdentityEvidence();
   const daemonIdentity: OwnerIdentity = {
     pid: daemonIdentityRead.pid,
     startTime: daemonIdentityRead.startTime,
   };
   const unavailable = daemonIdentityRead.unavailable;
-  // Every cause travels with its null: the lifecycle gate reports what the read answered — a
-  // refusal, a missing tool, a timeout or a failed run — so a live daemon is never judged gone.
-  // Only a read that named nothing at all stays an instance mismatch.
-  const processIdentityUnavailable = unavailable;
+  const birthUnanswered = daemonIdentityRead.birthUnanswered === true;
   const { codeIdentity } = options;
   const requestDrainTimeoutMs =
     options.shutdownBudgets?.requestDrainMs ?? DAEMON_REQUEST_DRAIN_TIMEOUT_MS;
@@ -605,7 +604,7 @@ async function startDaemonRuntimeOnHost(
       void close();
     },
     ownership: () => ownership,
-    processIdentityUnavailable,
+    unansweredBirthRead: birthUnanswered ? { unavailable } : undefined,
   });
 
   const handleRequest: DaemonInvokeFn = lifecycleAdmission.admit(async (req) => {
@@ -746,7 +745,7 @@ async function startDaemonRuntimeOnHost(
   await flushDaemonStartupDiagnostics(logPath, startupDiagnostics);
   await reportPluginStartupFailures(logPath, deps.pluginInventory);
   // Publication truncates the log, so the unreadable-birth record (#2376) lands here, with the other startup diagnostics.
-  if (unavailable)
+  if (birthUnanswered)
     await emitDaemonDiagnostic(logPath, 'daemon_process_identity_unavailable', {
       pid: daemonIdentity.pid,
       ...unavailable,

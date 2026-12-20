@@ -639,6 +639,7 @@ function assertConnection(connection: unknown): void {
   if (
     !isRecord(connection) ||
     connection.capabilities === undefined ||
+    (connection.profileFacts !== undefined && typeof connection.profileFacts !== 'function') ||
     typeof connection.resolve !== 'function' ||
     typeof connection.verify !== 'function'
   ) {

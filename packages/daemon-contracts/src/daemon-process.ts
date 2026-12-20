@@ -1,14 +1,11 @@
 import {
-  classifyProcessIdentityReadFailure,
-  hostPlatform,
   isProcessAlive,
-  readDarwinIdentity,
   processStartTimesDiffer,
   isProcessPid,
   readHostProcessIdentityObservations,
   readProcessCommand,
   type OwnerIdentity,
-  type ProcessIdentityReadFailureObserver,
+  type ProcessIdentityReadRefusalObserver,
   type ProcessIdentityReadUnavailable,
 } from '@agent-device/host-kit/process';
 import { sleep } from '@agent-device/host-kit/retry';
@@ -33,42 +30,20 @@ export function isAgentDeviceDaemonCommand(command: string): boolean {
 }
 
 /**
- * The one production verifier. On Darwin, one validated observation answers the live pid, the
- * explicit non-zombie state, and the matching command before any signal. Every other platform
- * keeps its existing command-only proof. An unreadable, mismatched, or empty command refuses.
- * A caller with a deadline passes its remaining budget: it only shortens the process-table read.
+ * The one production verifier: the live pid and the matching command, proved independently of any
+ * process-table read the stop choreography later judges. An unreadable, mismatched, or empty
+ * command refuses; a refused read answers nothing and reports its refusal.
  */
 export function isAgentDeviceDaemonProcess(
   pid: number,
   expectedStartTime: string | undefined,
-  onUnavailable?: ProcessIdentityReadFailureObserver,
-  readBudgetMs?: number,
+  onRefusal?: ProcessIdentityReadRefusalObserver,
 ): boolean {
   if (!expectedStartTime) return false;
-  if (hostPlatform() === 'darwin')
-    return isDarwinDaemonProcess(pid, expectedStartTime, onUnavailable, readBudgetMs);
   if (!isProcessAlive(pid)) return false;
-  const command = readProcessCommand(pid, expectedStartTime, onUnavailable);
+  const command = readProcessCommand(pid, expectedStartTime, onRefusal);
   if (!command) return false;
   return isAgentDeviceDaemonCommand(command);
-}
-
-function isDarwinDaemonProcess(
-  pid: number,
-  expectedStartTime: string,
-  onUnavailable?: ProcessIdentityReadFailureObserver,
-  readBudgetMs?: number,
-): boolean {
-  const observed = readDarwinIdentity(pid, readBudgetMs);
-  if (observed.outcome !== 'observed') {
-    if (observed.outcome === 'unanswered' && observed.failure) onUnavailable?.(observed.failure);
-    return false;
-  }
-  if (observed.state.startsWith('Z')) return false;
-  if (observed.startTime !== expectedStartTime) return false;
-  if (observed.commandFailure) onUnavailable?.(observed.commandFailure);
-  if (!observed.command) return false;
-  return isAgentDeviceDaemonCommand(observed.command);
 }
 
 function trySignalProcess(pid: number, signal: NodeJS.Signals): boolean {
@@ -215,8 +190,8 @@ async function signalAndWaitForDaemonExit(
   },
 ): Promise<DaemonTerminationResult | Readonly<{ status: 'survived' }>> {
   let unavailable: ProcessIdentityReadUnavailable | undefined;
-  const verified = isAgentDeviceDaemonProcess(identity.pid, identity.startTime, (failure) => {
-    unavailable = classifyProcessIdentityReadFailure(failure);
+  const verified = isAgentDeviceDaemonProcess(identity.pid, identity.startTime, (refusal) => {
+    unavailable = refusal;
   });
   const signaled = verified && trySignalProcess(identity.pid, options.signal);
   const mode = signaled

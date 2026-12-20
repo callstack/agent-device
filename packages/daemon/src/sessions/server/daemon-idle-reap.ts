@@ -223,8 +223,8 @@ export function createDaemonLifecycleAdmission(params: {
   drain: () => void;
   /** Who owns this process and may close it. */
   ownership: () => DaemonRuntimeOwnership;
-  /** The unavailable read behind an unproven start time; the runtime forwards it whenever the read named a cause. */
-  processIdentityUnavailable?: ProcessIdentityReadUnavailable;
+  /** The evidence that the daemon's own birth read did not answer: present whenever that read named no lifetime, so a null start time stays unknown evidence and never collapses into a mismatch a client reads as a daemon judged gone. `unavailable` names the cause when the read was refused. */
+  unansweredBirthRead?: { unavailable?: ProcessIdentityReadUnavailable };
 }): DaemonLifecycleAdmission {
   let admitting = true;
   const refuse = (error: AppError): DaemonResponse => ({
@@ -246,8 +246,8 @@ export function createDaemonLifecycleAdmission(params: {
     if (!fence || fence.pid !== params.identity.pid) return refuse(instanceMismatch());
     if (params.identity.processStartTime === null)
       return refuse(
-        params.processIdentityUnavailable
-          ? identityUnavailableRefusal(params.processIdentityUnavailable)
+        params.unansweredBirthRead
+          ? identityUnavailableRefusal(params.unansweredBirthRead.unavailable)
           : instanceMismatch(),
       );
     if (fence.processStartTime !== params.identity.processStartTime) {
@@ -323,17 +323,23 @@ function instanceMismatch(): AppError {
 }
 
 /** The refusal a null start time earns when the read that should have answered named no lifetime. */
-function identityUnavailableRefusal(unavailable: ProcessIdentityReadUnavailable): AppError {
+function identityUnavailableRefusal(
+  unavailable: ProcessIdentityReadUnavailable | undefined,
+): AppError {
   return new AppError(
     'COMMAND_FAILED',
     'This daemon cannot prove its own process lifetime: its process-identity read did not answer. The lifecycle request was refused.',
     {
       reason: DAEMON_LIFECYCLE_REASONS.identityUnavailable.reason,
-      identityUnavailable: {
-        reason: unavailable.reason,
-        tool: unavailable.tool,
-        ...(unavailable.errno !== undefined ? { errno: unavailable.errno } : {}),
-      },
+      ...(unavailable
+        ? {
+            identityUnavailable: {
+              reason: unavailable.reason,
+              tool: unavailable.tool,
+              ...(unavailable.errno !== undefined ? { errno: unavailable.errno } : {}),
+            },
+          }
+        : {}),
     },
   );
 }

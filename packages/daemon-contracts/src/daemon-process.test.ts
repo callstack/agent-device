@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
 import { test, vi } from 'vitest';
-import * as hostProcess from '@agent-device/host-kit/process';
-import type { DarwinIdentity } from '@agent-device/host-kit/process';
 import {
   isAgentDeviceDaemonCommand,
   isAgentDeviceDaemonProcess,
@@ -111,84 +109,5 @@ test('Windows stop must verify both identity fields in one CIM row', async () =>
     Object.defineProperty(process, 'platform', platform);
     kill.mockRestore();
     spawnSync.mockReset();
-  }
-});
-
-test('stop verification requires one validated observation before any signal', async () => {
-  const pid = 4242;
-  const startTime = 'macos:1760000000:123456';
-  const daemonCommand = 'node /tmp/agent-device/dist/src/daemon.js';
-  const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
-  vi.spyOn(hostProcess, 'hostPlatform').mockReturnValue('darwin');
-  const identity = vi
-    .spyOn(hostProcess, 'readDarwinIdentity')
-    .mockReturnValue({ outcome: 'observed', state: 'S', startTime, command: null });
-  try {
-    const observation = (
-      state: string,
-      command: string | null,
-      birth: string = startTime,
-    ): DarwinIdentity => ({ outcome: 'observed', state, startTime: birth, command });
-    const answers: ReadonlyArray<[string, DarwinIdentity, boolean]> = [
-      ['no command answered', observation('S', null), false],
-      ['a zombie refuses any command', observation('Z', daemonCommand), false],
-      ['a different birth refuses', observation('S', daemonCommand, 'macos:1:1'), false],
-      ["the daemon's own command verifies", observation('S', daemonCommand), true],
-      ['a foreign command refuses', observation('S', 'vim src/daemon.ts'), false],
-    ];
-    for (const [label, answer, verdict] of answers) {
-      identity.mockReturnValue(answer);
-      assert.equal(isAgentDeviceDaemonProcess(pid, startTime), verdict, label);
-    }
-    identity.mockReturnValue({
-      outcome: 'unanswered',
-      failure: {
-        error: Object.assign(new Error('the identity read answered denied'), { code: 'EPERM' }),
-        tool: '/bin/ps',
-      },
-    });
-    const seen: unknown[] = [];
-    assert.equal(
-      isAgentDeviceDaemonProcess(pid, startTime, (f) => seen.push(f)),
-      false,
-    );
-    assert.equal(seen.length, 1);
-    // The stop itself gates on the same observation: an unanswered identity is never signalled,
-    // and the refusal it reports carries the read's own cause.
-    vi.spyOn(hostProcess, 'readHostProcessIdentityObservations').mockReturnValue(
-      new Map([[pid, { state: 'S', startTime }]]),
-    );
-    const stopped = await stopDaemonProcess(
-      { pid, startTime },
-      { mode: 'graceful', termTimeoutMs: 0, killTimeoutMs: 0 },
-    );
-    assert.equal(stopped.status, 'retained');
-    if (stopped.status === 'retained') {
-      assert.equal(stopped.reason, 'identity-unverified');
-      assert.deepEqual(stopped.identityUnavailable, {
-        reason: 'process-identity-read-denied',
-        tool: '/bin/ps',
-        errno: 'EPERM',
-      });
-    }
-    assert.deepEqual(
-      kill.mock.calls.filter(([, signal]) => signal !== 0),
-      [],
-      'an unanswered identity is never signalled',
-    );
-    vi.mocked(hostProcess.hostPlatform).mockReturnValue('linux');
-    const command = vi.spyOn(hostProcess, 'readProcessCommand').mockReturnValue(null);
-    assert.equal(isAgentDeviceDaemonProcess(pid, startTime), false);
-    command.mockReturnValue('vim src/daemon.ts');
-    assert.equal(isAgentDeviceDaemonProcess(pid, startTime), false);
-    command.mockReturnValue(daemonCommand);
-    assert.equal(isAgentDeviceDaemonProcess(pid, startTime), true);
-    assert.deepEqual(
-      kill.mock.calls.filter(([, signal]) => signal !== 0),
-      [],
-      'verification alone never signals',
-    );
-  } finally {
-    vi.restoreAllMocks();
   }
 });

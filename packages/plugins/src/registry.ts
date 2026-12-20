@@ -675,6 +675,7 @@ function withConnectionHost(
 ): RegisteredConnection {
   return {
     capabilities: connection.capabilities,
+    profileFacts: connection.profileFacts,
     resolve: async (context) =>
       await connection.resolve({
         ...context,

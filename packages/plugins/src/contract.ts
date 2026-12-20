@@ -1,3 +1,8 @@
+import type { ScreenshotRuntimeOptions } from '@agent-device/contracts/capture';
+import type { GestureCommandInput } from '@agent-device/contracts/gesture-plan-types';
+import type { SettingsMutation } from '@agent-device/contracts/settings';
+import type { RuntimeOperationFact } from '@agent-device/contracts/platform-runtime';
+import type { RuntimeOperationName } from '@agent-device/contracts/runtime-operation-names';
 import type { ReasonTable } from '@agent-device/kernel/errors';
 import type { CliFlags } from '@agent-device/contracts/command';
 import type { ProviderRuntimeFacets } from '@agent-device/contracts/device';
@@ -89,10 +94,20 @@ export type PluginConnectionResolution = {
   extraFlags?: Partial<CliFlags>;
 };
 
+type PluginProfileInput =
+  | { kind: 'settings'; value: SettingsMutation }
+  | { kind: 'gesture'; value: GestureCommandInput }
+  | { kind: 'screenshot'; value: ScreenshotRuntimeOptions };
+
 /** What `agent-device connect <provider>` asks the plugin; the host owns the connection state. */
 export type PluginConnection = Readonly<{
   /** Local provider capabilities; `requiresRemoteDaemon` must be false. */
   capabilities: ConnectionProviderCapabilities;
+  /** May refuse a known unsupported input. Unspecified operations require device admission. */
+  profileFacts?(
+    platform: NonNullable<CliFlags['platform']>,
+    input?: PluginProfileInput,
+  ): Promise<Partial<Record<RuntimeOperationName, RuntimeOperationFact>>>;
   resolve(
     context: PluginConnectionContext,
   ): Promise<PluginConnectionResolution> | PluginConnectionResolution;

@@ -351,10 +351,7 @@ function createDaemonSnapshotBackend(params: {
         snapshot: capture.snapshot,
         ...annotations,
         ...(snapshotDiagnostics ? { snapshotDiagnostics } : {}),
-        appName:
-          attach?.state.provenApp ??
-          (session?.appBundleId ? (session.appName ?? session.appBundleId) : undefined),
-        appBundleId: attach?.state.provenApp ?? session?.appBundleId,
+        ...(attach ? { appName: attach.state.provenApp, appBundleId: attach.state.provenApp } : {}),
       };
     },
   };

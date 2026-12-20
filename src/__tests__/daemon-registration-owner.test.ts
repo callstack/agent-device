@@ -32,8 +32,13 @@ import {
   staleBirthTokenLike,
 } from '@agent-device/test-kit';
 import {
+  fields,
+  finishPrivateTestDaemons,
   launchDaemonProcess,
+  observedOf,
+  replaceInfo,
   spawnLegacyDaemonFixture,
+  waitForFixtureFile,
 } from './daemon-registration-owner.fixtures.ts';
 import {
   registeredDaemonFixtureArgs,
@@ -44,27 +49,9 @@ import { createDaemonTransport } from '@agent-device/daemon-client';
 import { inspectProcessLock } from '@agent-device/host-kit/file';
 import { AppError } from '@agent-device/kernel/errors';
 import { sleep } from '@agent-device/host-kit/retry';
-import { stopDaemonProcess } from '@agent-device/daemon-contracts/daemon-process';
 import { stopDaemon } from '@agent-device/daemon-contracts/daemon-stop';
 
-const fields = {
-  socketPort: 4210,
-  token: 'token',
-  version: '0.0.0-test',
-  codeOrigin: 'checkout' as const,
-  codeSignature: 'signature',
-};
 const ownIdentity = observedOf(readCurrentOwnerIdentity());
-
-/**
- * Every record this file publishes describes a detached daemon: these rows write the file directly and
- * state no owner, which is exactly what a record predating the ownership field states.
- */
-function observedOf<T extends { pid: number; startTime: string | null }>(
-  identity: T,
-): ObservedDaemonIdentity {
-  return { ...identity, ownership: 'detached' as const };
-}
 
 /** The same observation a stop routes on: the record this file published, read once. */
 function readStopObserved(infoPath: string): ObservedDaemonIdentity {
@@ -88,13 +75,6 @@ async function acquire(
   assert.equal(attempt.status, 'acquired');
   if (attempt.status !== 'acquired') throw new Error('registration refused');
   return { paths, owner: attempt.owner };
-}
-
-function replaceInfo(paths: DaemonPaths, pid: unknown, startTime?: string | null) {
-  fs.writeFileSync(
-    paths.infoPath,
-    JSON.stringify({ pid, processStartTime: startTime, token: 'token', port: 4210 }),
-  );
 }
 
 test('publication is atomic, binds identity and paths, and excludes a second acquisition', async () => {
@@ -597,11 +577,8 @@ for (const [failure, reason, expectedSignals] of privateStartupFailures) {
       const signal = process.kill.bind(process);
       const signals = vi.spyOn(process, 'kill');
       const primary = Object.assign(new Error('Cannot signal fixture'), { code: 'EIO' });
-      if (failure === 'unverified-birth') {
-        // The command never answers on either platform family: the stop has no ownership proof.
+      if (failure === 'unverified-birth')
         vi.spyOn(hostProcess, 'readProcessCommand').mockReturnValue(null);
-        vi.spyOn(hostProcess, 'readDarwinIdentity').mockReturnValue({ outcome: 'unanswered' });
-      }
       if (failure === 'signal-error')
         signals.mockImplementation((pid, requested) => {
           if (requested === 'SIGTERM') throw primary;
@@ -717,60 +694,6 @@ test('private startup completion stays bounded without published birth proof and
   }
 });
 
-test('an owned startup whose birth read was refused reports the refusal when stop cannot prove it', async () => {
-  const ownedStateDir = createOwnedReplayStateDir();
-  const paths = ownedStateDir.paths;
-  // The birth read answers denied with its errno: the stop that cannot prove the lifetime names
-  // that refusal instead of only reporting that the ownership is unproven.
-  const birthProbe = vi
-    .spyOn(hostProcess, 'readProcessStartTime')
-    .mockImplementationOnce((_pid, onUnavailable) => {
-      onUnavailable?.({
-        error: Object.assign(new Error('refused'), { code: 'EPERM' }),
-        tool: '/bin/ps',
-      });
-      return null;
-    });
-  const launch = launchDaemonProcess({
-    paths,
-    args: registeredDaemonFixtureArgs(paths, fields),
-    serverMode: 'socket',
-    ownedStateDir,
-  });
-  birthProbe.mockRestore();
-  let actualStartTime: string | null = null;
-  try {
-    await waitForFixtureFile(paths.infoPath);
-    actualStartTime = hostProcess.readProcessStartTime(launch.pid);
-    assert.ok(actualStartTime);
-    assert.equal(launch.startTime, undefined);
-    replaceInfo(paths, launch.pid);
-    const result = await stopAndRetireDaemon({
-      paths,
-      observed: observedOf({ pid: launch.pid, startTime: null }),
-      mode: 'force',
-      ownedStateDir,
-      startupJoinTimeoutMs: 0,
-    });
-    assert.equal(result.status, 'retained', JSON.stringify(result));
-    if (result.status !== 'retained') assert.fail('unproven live startup unexpectedly retired');
-    assert.equal(result.reason, 'ownership-unproven');
-    assert.equal(result.error?.details?.reason, 'daemon_private_startup_unowned');
-    assert.deepEqual(result.error?.details?.identityUnavailable, {
-      reason: 'process-identity-read-denied',
-      tool: '/bin/ps',
-      errno: 'EPERM',
-    });
-    assert.equal(isProcessAlive(launch.pid), true);
-  } finally {
-    vi.restoreAllMocks();
-    await finishPrivateTestDaemons(paths, {
-      ...launch,
-      startTime: actualStartTime ?? hostProcess.readProcessStartTime(launch.pid) ?? undefined,
-    });
-  }
-});
-
 for (const contents of [
   '{broken',
   '{"owner":"default","reapedAt":1,"expiresAt":1e400}',
@@ -815,28 +738,6 @@ for (const contents of [
       await finishPrivateTestDaemons(paths, launch);
     }
   });
-}
-
-async function waitForFixtureFile(filePath: string): Promise<void> {
-  const deadline = Date.now() + 2_000;
-  while (!fs.existsSync(filePath) && Date.now() < deadline) await sleep(20);
-  assert.equal(fs.existsSync(filePath), true);
-}
-
-async function finishPrivateTestDaemons(
-  paths: DaemonPaths,
-  ...launches: (ReturnType<typeof launchDaemonProcess> | undefined)[]
-): Promise<void> {
-  for (const launch of launches) {
-    if (!launch) continue;
-    const termination = await stopDaemonProcess(
-      { pid: launch.pid, startTime: launch.startTime ?? null },
-      { mode: 'force', termTimeoutMs: 0, killTimeoutMs: 2_000 },
-    );
-    assert.notEqual(termination.status, 'retained', JSON.stringify(termination));
-    await launch.exited;
-  }
-  fs.rmSync(paths.baseDir, { recursive: true, force: true });
 }
 
 async function waitForCutoverFixture(ready: () => boolean): Promise<void> {

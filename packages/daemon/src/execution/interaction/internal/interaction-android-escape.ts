@@ -2,6 +2,10 @@ import type {
   AndroidBlockingDialogObservation,
   AndroidObservationAdapter,
 } from '@agent-device/contracts/android-observation';
+import {
+  getRequestSignal,
+  throwIfRequestExecutionDeadlineExceeded,
+} from '@agent-device/host-kit/request';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   detectAndroidEscapeSurface,
@@ -19,10 +23,14 @@ export async function assertAndroidPressStayedInApp(
   session: SessionState,
   touch: {
     command: string;
+    requestId?: string;
     targetLabel: string;
     focusedPackageBefore?: string;
-    /** The shared post-dispatch blocking-dialog read. */
-    readAfterAction?: () => Promise<AndroidBlockingDialogObservation | undefined>;
+    /**
+     * The shared post-dispatch blocking-dialog read. It answers `undefined` when the session
+     * takes no such read.
+     */
+    readAfterAction: () => Promise<AndroidBlockingDialogObservation | undefined>;
   },
   observation?: AndroidObservationAdapter,
 ): Promise<string | undefined> {
@@ -36,14 +44,11 @@ export async function assertAndroidPressStayedInApp(
   ) {
     return undefined;
   }
-  const observed = await touch.readAfterAction?.();
-  // A clear read that names the focused package answers the app-focus question.
-  const focusedPackage = observed?.status === 'clear' ? observed.focusedPackage : undefined;
-  if (focusedPackage !== undefined && focusedPackage === session.appBundleId) return undefined;
-  // The shared read already asked the helper for focus. The foreground read repeats the app-focus
-  // read's dump fallback.
+  const observed = await touch.readAfterAction();
+  if (observed !== undefined) throwIfRequestExecutionDeadlineExceeded(touch.requestId);
   const surface = await detectAndroidEscapeSurface(session, observation, {
     skipAppFocusRead: observed !== undefined,
+    signal: getRequestSignal(touch.requestId),
   });
   if (!surface) return undefined;
 

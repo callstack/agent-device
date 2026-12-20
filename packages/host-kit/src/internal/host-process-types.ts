@@ -1,35 +1,22 @@
-import type { ExecOptions, ExecResult } from './exec.ts';
+import type {
+  ExecOptions,
+  ExecResult,
+  ProcessIdentityReadUnavailable,
+  ProcessIdentityReadUnavailableReason,
+} from './exec.ts';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 
 /**
  * What the host says about a process, what one process-table read needs, and what a stop is told
- * and concludes. Types only:
- * `host-process.ts` imports them and re-exports all but `WindowsProcessRow`. Nothing imports this
- * module at runtime, so it adds no module to any import closure.
+ * and concludes. Types only: `host-process.ts` imports them, and the package facade re-exports
+ * the read vocabulary from here. Nothing imports this module at runtime, so it adds no module to
+ * any import closure.
  */
 export type HostProcessInfo = {
   pid: number;
   ppid?: number;
   command: string;
 };
-
-/**
- * One process-field read's answer and the error that kept it from answering. A rejected pid and a
- * table without the pid carry no error: only a read the host never answered carries one.
- */
-export type PosixProcessFieldRead = Readonly<{
-  value: string | null;
-  failure?: unknown;
-}>;
-
-/** A process-table read that did not answer: the error it met, and the pinned tool it ran. A read that timed out ran and still lands here. */
-export type ProcessIdentityReadFailure = Readonly<{
-  error: unknown;
-  tool: string;
-}>;
-
-/** Captures the failure of a read that did not answer, at the read that lost the evidence. */
-export type ProcessIdentityReadFailureObserver = (failure: ProcessIdentityReadFailure) => void;
 
 export type HostProcessIdentityObservation = Readonly<{
   state: string;
@@ -63,6 +50,11 @@ export type ReadProcessIdentityOptions = Readonly<{
 /** Either shape the identity reads accept. */
 export type IdentityReadRequest = number | ReadProcessIdentityOptions | undefined;
 
+export type { ProcessIdentityReadUnavailable, ProcessIdentityReadUnavailableReason };
+
+/** Captures the refusal of a read the host refused, at the read that lost the evidence. */
+export type ProcessIdentityReadRefusalObserver = (refusal: ProcessIdentityReadUnavailable) => void;
+
 export type HostProcessRunCommand = (
   cmd: string,
   args: string[],
@@ -76,6 +68,7 @@ export type HostEnvironmentSource = Readonly<{
 }>;
 
 export type ListHostProcessesOptions = {
+  signal?: AbortSignal;
   timeoutMs: number;
   runCommand?: HostProcessRunCommand;
 };
@@ -111,6 +104,11 @@ export type ProcessStopBudget = Readonly<{
   gracefulSignal?: GracefulStopSignal;
 }>;
 
+/** What one signal stage proved, within the budget that stage was given. */
+export type SignalStageProof =
+  | Readonly<{ proof: 'exited' | 'reassigned' | 'unverified' | 'survived' }>
+  | Readonly<{ proof: 'refused'; errno: string }>;
+
 /**
  * What the host's facts say about the process a caller recorded. One rule answers every identity
  * question before a signal:
@@ -133,29 +131,3 @@ export type WindowsProcessRow = Readonly<{
   startTime: string | null;
   command: string | null;
 }>;
-
-export type DarwinIdentityObservation = Readonly<{
-  status: string;
-  errno: string;
-  state: string;
-  birth: string;
-  command: string | null;
-  commandOutcome: string;
-  commandErrno: string;
-}>;
-
-export type DarwinIdentityObserver = Readonly<{
-  observe(pid: number): DarwinIdentityObservation;
-  list(): ReadonlyArray<{ pid: number; ppid: number }>;
-}>;
-
-export type DarwinIdentity =
-  | Readonly<{
-      outcome: 'observed';
-      state: string;
-      startTime: string;
-      command: string | null;
-      commandFailure?: ProcessIdentityReadFailure;
-    }>
-  | Readonly<{ outcome: 'released' }>
-  | Readonly<{ outcome: 'unanswered'; failure?: ProcessIdentityReadFailure }>;

@@ -34,7 +34,10 @@ import {
   withAdbFailureHints,
 } from './adb-failure.ts';
 import { createExecAndroidPortReverseProvider } from './adb-port-reverse.ts';
-import { normalizeAndroidAdbProvider } from './adb-provider-normalization.ts';
+import {
+  normalizeAndroidAdbProvider,
+  wrapAndroidAdbExecutor,
+} from './adb-provider-normalization.ts';
 
 // The request-scoped provider seam: withAndroidAdbProvider installs a provider for one device
 // serial, and every resolver below answers from that scope — falling back to host adb through
@@ -47,8 +50,22 @@ type AndroidAdbProviderScope = {
 
 const androidAdbProviderScope = new AsyncLocalStorage<AndroidAdbProviderScope>();
 
+const retryAdmission = new AsyncLocalStorage<() => void>();
+
+/** Keep admission local to this dispatch and its offline retry, outside provider wire options. */
+export function admittedAdbCommand<Args extends unknown[], Result>(
+  check: (() => void) | undefined,
+  command: (...args: Args) => Promise<Result>,
+): (...args: Args) => Promise<Result> {
+  if (!check) return command;
+  return (...args) => {
+    check();
+    return retryAdmission.run(check, command, ...args);
+  };
+}
+
 export function createDeviceAdbExecutor(device: DeviceInfo): AndroidAdbExecutor {
-  return guardDeviceShell(createSerialAdbExecutor(device.id));
+  return hostAndroidAdbTransport(device.id).exec;
 }
 
 function createSerialAdbExecutor(serial: string): AndroidAdbExecutor {
@@ -147,6 +164,7 @@ async function retryOnceAfterDeviceOffline(
   options?.signal?.throwIfAborted();
   const retryMs = remainingMs();
   if (retryMs < 1) return first.outcome();
+  retryAdmission.getStore()?.();
   const retry = await attemptAdb(
     device,
     async () => await run(budgetMs === undefined ? options : { ...options, timeoutMs: retryMs }),
@@ -259,24 +277,27 @@ function androidDeviceAdbInvocation(
   );
 }
 
-const hostRoutes = new Map<string, AndroidAdbRoute>();
+const hostRoutes = new Map<string, { route: AndroidAdbRoute; exec: AndroidAdbExecutor }>();
 
 /**
  * The host adb server's route to one serial. It lasts until the host owner closes it, so helper
  * state from before a close never meets the next owner's.
  */
-function hostAndroidAdbRoute(serial: string): AndroidAdbRoute {
-  let route = hostRoutes.get(serial);
-  if (!route) {
-    route = createAndroidAdbRoute();
-    hostRoutes.set(serial, route);
+function hostAndroidAdbTransport(serial: string) {
+  let transport = hostRoutes.get(serial);
+  if (!transport) {
+    transport = {
+      route: createAndroidAdbRoute(),
+      exec: guardDeviceShell(createSerialAdbExecutor(serial)),
+    };
+    hostRoutes.set(serial, transport);
   }
-  return route;
+  return transport;
 }
 
 /** The host route to a serial, or `undefined` when no command took one. */
 export function currentAndroidHostAdbRoute(serial: string): AndroidAdbRoute | undefined {
-  return hostRoutes.get(serial);
+  return hostRoutes.get(serial)?.route;
 }
 
 /** Ends the host route to a serial, so the next host command takes a new one. */
@@ -285,10 +306,10 @@ export function endAndroidHostAdbRoute(serial: string): void {
 }
 
 export function createLocalAndroidAdbProvider(device: DeviceInfo): AndroidAdbProvider {
-  const exec = createDeviceAdbExecutor(device);
+  const { exec, route } = hostAndroidAdbTransport(device.id);
   return {
     exec,
-    route: hostAndroidAdbRoute(device.id),
+    route,
     spawn: createSerialAdbSpawner(device.id),
     reverse: createExecAndroidPortReverseProvider(exec),
     pull: async (remotePath, localPath, options) =>
@@ -333,7 +354,7 @@ export function resolveAndroidAdbRoute(
   if (provider) return typeof provider === 'function' ? undefined : provider.route;
   const scoped = androidAdbProviderScope.getStore();
   if (scoped?.serial === device.id) return scoped.provider.route;
-  return hostAndroidAdbRoute(device.id);
+  return hostAndroidAdbTransport(device.id).route;
 }
 
 export function resolveAndroidAdbProvider(
@@ -442,10 +463,10 @@ export async function runAdbExecOut(
 
 /** Every adb entry point the cluster hands out refuses a device-shell command the funnel skipped. */
 function guardDeviceShell(executor: AndroidAdbExecutor): AndroidAdbExecutor {
-  return async (args, options) => {
+  return wrapAndroidAdbExecutor(executor, async (args, options) => {
     assertDeviceShellArgv(args, 'adb');
     return await executor(args, options);
-  };
+  });
 }
 
 function guardDeviceShellSpawn(spawn: AndroidAdbSpawner): AndroidAdbSpawner {

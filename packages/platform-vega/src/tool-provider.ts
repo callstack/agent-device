@@ -48,7 +48,7 @@ export function createVegaToolProvider({
     }
   };
   return {
-    isAvailable: async () => Boolean(await commands.resolveExecutable()),
+    isAvailable: async (signal) => Boolean(await commands.resolveExecutable(signal)),
     version: async (options) => await run(['--version'], options),
     listDevices: async (options) => await run(['device', 'list'], options),
     checkConnected: async (deviceId, options) =>

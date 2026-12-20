@@ -20,7 +20,6 @@ import {
   DAEMON_TEARDOWN_GRACE_MS,
 } from './daemon-process.ts';
 import {
-  classifyProcessIdentityReadFailure,
   hostPlatform,
   readCurrentOwnerIdentity,
   readProcessIdentityFacts,
@@ -300,10 +299,10 @@ export type DaemonStartupLaunch = Readonly<{
   /** Resolves the startup birth before retirement; this is not authorization to signal. */
   readRetirementIdentity(): Promise<OwnerIdentity>;
   /**
-   * The failure of this launch's POSIX birth read, when the read did not answer — a refusal, a
-   * missing tool, a timeout or a failed run; Windows has no such channel, so `undefined` there is
-   * not a successful read. It describes the read, never the pid's ownership; callers that need
-   * only refusals filter by reason.
+   * The refusal of this launch's POSIX birth read when the host refused it — a refused read or a
+   * missing tool, with `tool` and `errno` beside them; a read that ran and failed or timed out
+   * names no refusal. Windows has no such channel, so `undefined` there is not a successful read.
+   * It describes the read, never the pid's ownership.
    */
   readBirthUnavailable(): ProcessIdentityReadUnavailable | undefined;
   /**
@@ -321,7 +320,7 @@ type OwnedStartup = {
   pendingBirth?: Promise<void>;
   /** Cancels the in-flight Windows birth probe; safe once it has settled or never ran. */
   cancelBirthProbe?: () => void;
-  /** The failure captured by the POSIX birth read itself, when that read never ran. */
+  /** The refusal captured by the POSIX birth read itself, when the host refused that read. */
   birthUnavailable?: ProcessIdentityReadUnavailable;
 };
 type PrivateReplayState = {
@@ -443,10 +442,10 @@ export function launchDaemonProcess(
         () => {},
       );
     } else {
-      // The birth read's own failure travels with its null, without launching the tool again.
+      // The birth read's own refusal travels with its null, without launching the tool again.
       let birthUnavailable: ProcessIdentityReadUnavailable | undefined;
-      const birth = readProcessStartTime(monitored.pid, (failure) => {
-        birthUnavailable = classifyProcessIdentityReadFailure(failure);
+      const birth = readProcessStartTime(monitored.pid, (refusal) => {
+        birthUnavailable = refusal;
       });
       startup.startTime = birth ?? undefined;
       startup.birthUnavailable = birthUnavailable;

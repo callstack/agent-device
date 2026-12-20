@@ -14,7 +14,7 @@ export type PluginConnectionCallbacks = Readonly<{
 }>;
 
 export type RegisteredConnection = PluginConnectionCallbacks &
-  Readonly<{ capabilities: PluginConnection['capabilities'] }>;
+  Pick<PluginConnection, 'capabilities' | 'profileFacts'>;
 
 // A plugin declares its connection capabilities in code, so a store plugin answers only once its
 // package has loaded. A client loads the store once per process through primePluginConnections;

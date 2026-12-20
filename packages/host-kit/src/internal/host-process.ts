@@ -1,60 +1,48 @@
 import fs from 'node:fs';
-import type { ExecOptions } from './exec.ts';
+import type { ExecOptions, ExecResult } from './exec.ts';
 import {
-  currentDarwinIdentityObserver,
-  processStartTimesDiffer,
+  classifyProcessIdentityReadFailure,
+  ERRNO_CODE,
+  hostPlatform,
   runCmd,
   runCmdSync,
-  startTimeTokenSource,
   withoutCommandExecutorOverride,
 } from './exec.ts';
-export {
-  bindDarwinIdentityObserver,
-  bindDaemonIdentityObserver,
-  runWithDarwinIdentityScope,
-} from './exec.ts';
 import type {
-  DarwinIdentity,
-  DarwinIdentityObserver,
   GracefulStopSignal,
   HostProcessIdentityFacts,
   HostProcessIdentityObservation,
   HostProcessInfo,
   IdentityReadRequest,
   ListHostProcessesOptions,
-  PosixProcessFieldRead,
-  ProcessIdentityReadFailure,
-  ProcessIdentityReadFailureObserver,
+  ProcessIdentityReadRefusalObserver,
   ProcessIdentityVerdict,
   ProcessStopBudget,
   ProcessStopIdentity,
   ProcessStopTarget,
   ReadProcessIdentityOptions,
+  SignalStageProof,
   WindowsProcessRow,
 } from './host-process-types.ts';
-
-export { processStartTimesDiffer } from './exec.ts';
 import type { ReasonTable } from '@agent-device/kernel/errors';
 
 export type {
-  DarwinIdentity,
-  DarwinIdentityObservation,
-  DarwinIdentityObserver,
   GracefulStopSignal,
   HostEnvironmentSource,
   HostProcessIdentityFacts,
   HostProcessIdentityObservation,
   HostProcessInfo,
   ListHostProcessesOptions,
-  ProcessIdentityReadFailure,
-  ProcessIdentityReadFailureObserver,
   ProcessIdentityVerdict,
   ProcessStopBudget,
   ProcessStopIdentity,
   ProcessStopTarget,
 } from './host-process-types.ts';
 
-/** Why a confirmed stop left the process alone; the verdict travels to `error.details.reason`. */
+/**
+ * Why a confirmed stop left the process alone. The verdict travels to the caller and, through
+ * {@link confirmedProcessStopDetails}, into `error.details.reason`.
+ */
 export const PROCESS_STOP_REASONS = {
   // The host refused the signal, usually because another user owns the process.
   signalFailed: { reason: 'signal-failed' },
@@ -68,37 +56,24 @@ export const PROCESS_STOP_REASONS = {
 export type ProcessStopReason =
   (typeof PROCESS_STOP_REASONS)[keyof typeof PROCESS_STOP_REASONS]['reason'];
 
+// The three verdict spellings, bound so a rule reads one name per verdict.
 const SIGNAL_FAILED = PROCESS_STOP_REASONS.signalFailed.reason;
 const EXIT_TIMEOUT = PROCESS_STOP_REASONS.exitTimeout.reason;
 const IDENTITY_UNVERIFIED = PROCESS_STOP_REASONS.identityUnverified.reason;
 
 const PS_TIMEOUT_MS = 1_000;
-// Every POSIX probe runs the first pinned path that exists, never a PATH lookup: a hostile PATH cannot substitute another `ps`.
+// Every POSIX probe runs the first of these that exists, never a PATH lookup, so a hostile PATH
+// cannot substitute another `ps`. NixOS keeps procps only in its root-owned system profile. With
+// neither present, `/bin/ps` runs and fails closed. Windows hosts take the CIM query instead.
 const HOST_PS_COMMANDS = ['/bin/ps', '/run/current-system/sw/bin/ps'] as const;
-// PowerShell pays a fixed startup cost before the CIM query, so Windows reads get this budget (#5608).
+// PowerShell pays a fixed startup cost before the CIM query runs, so every Windows
+// process-table read gets at least this budget instead of the `ps` one. A filtered CIM
+// query took up to 5.83 s on Windows 11 (#5608); Node arms no timer past its maximum.
 const WINDOWS_PS_TIMEOUT_MS = 2_000;
 const WINDOWS_IDENTITY_TIMEOUT_MS = 8_000;
 const NODE_TIMER_MAX_DELAY_MS = 2_147_483_647;
 const WINDOWS_PROCESS_TOOL = 'powershell.exe';
 const LINUX_BOOT_ID_PATH = '/proc/sys/kernel/random/boot_id';
-
-export function writeHostStderr(value: string): void {
-  process.stderr.write(value);
-}
-
-export function hostNodeExecutablePath(): string {
-  return process.execPath;
-}
-
-export function hostNodeVersion(): string {
-  return process.version;
-}
-
-export const hostPlatform = (): NodeJS.Platform => process.platform;
-
-export function hostProcessId(): number {
-  return process.pid;
-}
 
 function hostPsCommand(): string {
   for (const candidate of HOST_PS_COMMANDS) {
@@ -111,17 +86,19 @@ function hostPsCommand(): string {
 }
 
 export function isProcessAlive(pid: number): boolean {
-  return Number.isInteger(pid) && pid > 0 && probePidSignal(pid, 0);
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
 }
 
 export function isProcessGroupAlive(pid: number): boolean {
-  return Number.isInteger(pid) && pid > 0 && probePidSignal(-pid, 0);
-}
-
-/** `kill`'s liveness answer: only `EPERM` — a process this user may not signal — counts as alive. */
-function probePidSignal(pid: number, signal: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
-    process.kill(pid, signal);
+    process.kill(-pid, 0);
     return true;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'EPERM';
@@ -142,7 +119,12 @@ const UNANSWERED_IDENTITY: HostProcessIdentityFacts = Object.freeze({
   zombie: null,
 });
 
-/** What the host says about each pid named, off the event loop. Unanswered pids map to all-`null` facts: unknown evidence, never absence. */
+/**
+ * What the host says about each pid named, off the event loop: POSIX runs one `ps` for state and
+ * start time and one for the command, Windows one CIM query. Unanswered pids map to all-`null`
+ * facts: unknown evidence, never absence. Nothing is cached across reads except this process's
+ * own identity in `readCurrentOwnerIdentity`; a pid can change hands between two reads.
+ */
 export async function readProcessIdentities(
   pids: Iterable<number>,
   request?: IdentityReadRequest,
@@ -165,49 +147,20 @@ async function readProcessIdentityRows(
   pids: readonly number[],
   budget?: ReadProcessIdentityOptions,
 ): Promise<ReadonlyMap<number, HostProcessIdentityFacts>> {
-  if (isWindowsHostPlatform()) return readWindowsIdentityRows(pids, budget);
-  if (darwinIdentityObserver()) return readObservedIdentityRows(pids);
-  return readProcessTableIdentityRows(pids, budget);
-}
-
-async function readWindowsIdentityRows(
-  pids: readonly number[],
-  budget?: ReadProcessIdentityOptions,
-): Promise<ReadonlyMap<number, HostProcessIdentityFacts>> {
-  const rows = await readWindowsProcessRowsAsync(pids, budget);
-  // A terminated Windows process leaves the CIM table rather than lingering unreaped.
-  return new Map(
-    rows.map((row) => [row.pid, { startTime: row.startTime, command: row.command, zombie: false }]),
-  );
-}
-
-/** The bound reader answers each pid from the kernel; an unanswered pid stays unknown, never absent. */
-function readObservedIdentityRows(
-  pids: readonly number[],
-): ReadonlyMap<number, HostProcessIdentityFacts> {
-  const facts = new Map<number, HostProcessIdentityFacts>();
-  for (const pid of pids) {
-    const observed = readDarwinIdentity(pid);
-    if (observed.outcome !== 'observed') continue;
-    const { startTime, command } = observed;
-    facts.set(pid, { startTime, command, zombie: observed.state.startsWith('Z') });
+  if (isWindowsHostPlatform()) {
+    const rows = await readWindowsProcessRowsAsync(pids, budget);
+    // A terminated Windows process leaves the CIM table rather than lingering unreaped.
+    return new Map(
+      rows.map((row) => [
+        row.pid,
+        { startTime: row.startTime, command: row.command, zombie: false },
+      ]),
+    );
   }
-  return facts;
-}
-
-async function readProcessTableIdentityRows(
-  pids: readonly number[],
-  budget?: ReadProcessIdentityOptions,
-): Promise<ReadonlyMap<number, HostProcessIdentityFacts>> {
   const psTimeoutMs = budget?.timeoutMs ?? PS_TIMEOUT_MS;
   const [identityRows, commandRows] = await Promise.all([
     readPosixIdentityRowsAsync(pids, psTimeoutMs),
-    runHostPsAsync(['-p', pids.join(','), '-o', 'pid=,command='], psTimeoutMs, (stdout) =>
-      parseProcessTableRows(stdout, /^\s*(\d+)()\s+(.+?)\s*$/, (match, pid) => ({
-        pid,
-        command: match[3]!,
-      })),
-    ),
+    runHostPsAsync(HOST_PROCESS_COMMAND_PS_ARGS(pids), psTimeoutMs, parseHostProcessCommandRows),
   ]);
   const identities = new Map(identityRows.map((row) => [row.pid, row]));
   const commands = new Map(commandRows.map((row) => [row.pid, row.command]));
@@ -234,8 +187,23 @@ async function runHostPsAsync<Row>(
     const result = await runCmd(hostPsCommand(), args, hostPsOptions(timeoutMs));
     return result.exitCode !== 0 ? [] : parse(result.stdout);
   } catch {
+    // A failed ps read is unknown evidence; callers remain fail-closed.
     return [];
   }
+}
+
+const HOST_PROCESS_COMMAND_PS_ARGS = (pids: readonly number[]): string[] => [
+  '-p',
+  pids.join(','),
+  '-o',
+  'pid=,command=',
+];
+
+function parseHostProcessCommandRows(stdout: string): Array<{ pid: number; command: string }> {
+  return parseProcessTableRows(stdout, /^\s*(\d+)()\s+(.+?)\s*$/, (match, pid) => ({
+    pid,
+    command: match[3]!,
+  }));
 }
 
 /** State and start token from one `/proc/<pid>/stat` read, so a reused pid cannot mix lifetimes. */
@@ -280,7 +248,13 @@ function parseLinuxProcessStat(
   return { state, startTime: `linux:${bootId}:${startTime}` };
 }
 
-/** `ps` renders `lstart` and argv in the caller's locale and zone, so every host `ps` read pins `C.UTF-8` and UTC; a host without that locale renders in `C`. */
+/**
+ * `ps` renders `lstart` and non-ASCII argv bytes in the caller's locale and `lstart` in its time
+ * zone, and a daemon inherits the locale of the client that started it. Every host `ps` read pins
+ * both, as the final word over the child environment, so a process identity one daemon recorded
+ * reads the same in the next. `C.UTF-8` keeps the POSIX `lstart` form and argv as UTF-8 text; a
+ * host without that locale renders every read in `C`.
+ */
 const PS_ENV: NodeJS.ProcessEnv = { LC_ALL: 'C.UTF-8', TZ: 'UTC' };
 
 function hostPsOptions(timeoutMs: number): ExecOptions {
@@ -290,7 +264,10 @@ function hostPsOptions(timeoutMs: number): ExecOptions {
 const PS_LSTART = /^[A-Za-z]{3} ([A-Za-z]{3}) +(\d{1,2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/;
 const PS_MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
 
-/** The start token of a pinned `lstart` read: `posix:<epochMs>`, parsed as UTC, never in the reader's zone. */
+/**
+ * The start token of a pinned `lstart` read: `posix:<epochMs>`. The fields are UTC wall-clock time,
+ * so they are never parsed in the reader's zone. An unreadable rendering is unknown evidence.
+ */
 function posixStartTimeToken(lstart: string): string | null {
   const match = PS_LSTART.exec(lstart.trim());
   const month = match ? PS_MONTHS.indexOf(match[1]!) : -1;
@@ -300,163 +277,65 @@ function posixStartTimeToken(lstart: string): string | null {
   return startTimeTokenSource(token) === 'posix' ? token : null;
 }
 
-const darwinIdentityObserver = (): DarwinIdentityObserver | undefined =>
-  hostPlatform() === 'darwin' ? currentDarwinIdentityObserver() : undefined;
-/** One identity observation: the bound reader when one is installed, else the process table. An
- *  explicit budget only shortens the table read, never extends it. */
-export function readDarwinIdentity(pid: number, timeoutMs?: number): DarwinIdentity {
-  if (!Number.isInteger(pid) || pid <= 0) return { outcome: 'released' };
-  const observer = darwinIdentityObserver();
-  return observer ? observedIdentityFrom(observer, pid) : processTableIdentity(pid, timeoutMs);
-}
-function observedIdentityFrom(observer: DarwinIdentityObserver, pid: number): DarwinIdentity {
-  const observed = observer.observe(pid);
-  if (observed.status === 'found') {
-    const startTime = `macos:${observed.birth}`;
-    if (startTimeTokenSource(startTime) !== 'macos') return { outcome: 'unanswered' };
-    if (!DARWIN_PROCESS_STATE.test(observed.state)) return { outcome: 'unanswered' };
-    const refused = observed.commandOutcome === 'denied' || observed.commandOutcome === 'failed';
-    const commandFailure = refused
-      ? darwinOutcomeFailure('command', observed.commandOutcome, observed.commandErrno)
-      : undefined;
-    return {
-      outcome: 'observed',
-      state: observed.state,
-      startTime,
-      command: observed.command,
-      ...(commandFailure ? { commandFailure } : {}),
-    };
-  }
-  if (observed.status === 'released') return { outcome: 'released' };
-  // A refusal keeps its exact errno; malformed, changed and gone stay unknown evidence.
-  if (observed.status === 'denied' || observed.status === 'failed') {
-    const failure = darwinOutcomeFailure('identity', observed.status, observed.errno);
-    return { outcome: 'unanswered', failure };
-  }
-  return { outcome: 'unanswered' };
-}
-const DARWIN_PROCESS_STATE = /^[RSTZ]$/;
-const PROCESS_TABLE_ROW =
-  /^([IRSTUZ][sN<+XEVL]*)\s+(\S+\s+\S+\s+\d+\s+\d+:\d+:\d+\s+\d{4})\s+(.*)$/;
-function processTableIdentity(pid: number, timeoutMs?: number): DarwinIdentity {
-  const args = ['-p', String(pid), '-o', 'state=,lstart=,command='];
-  let result;
-  try {
-    result = runCmdSync(hostPsCommand(), args, hostPsOptions(readBudget(timeoutMs)));
-  } catch (error) {
-    return { outcome: 'unanswered', failure: { error, tool: hostPsCommand() } };
-  }
-  const noRow = result.stdout === '' && result.stderr === '' && result.signal === undefined;
-  if (result.exitCode !== 0) {
-    // A run that answered nothing at all proves release; one that answered diagnostics or died on
-    // a signal stays unknown and carries its evidence, so the reader that asked learns why.
-    if (noRow) return { outcome: 'released' };
-    return {
-      outcome: 'unanswered',
-      failure: { error: processTableExitFailure(result), tool: hostPsCommand() },
-    };
-  }
-  // Documented states with modifiers: one row answers one lifetime; unknown stays unknown.
-  const row = PROCESS_TABLE_ROW.exec(result.stdout.trim());
-  const startTime = row === null ? null : posixStartTimeToken(row[2]!);
-  if (row === null || startTime === null) return { outcome: 'unanswered' };
-  return { outcome: 'observed', state: row[1]!, startTime, command: row[3] || null };
-}
-function darwinOutcomeFailure(op: string, out: string, errno: string): ProcessIdentityReadFailure {
-  const error = new Error(`the ${op} read answered ${out}`);
-  if (errno) Object.assign(error, { code: errno });
-  return { error, tool: 'darwin-process-identity' };
-}
-/** The bounded pid/ppid listing for recording descendant discovery, from the installed plugin's one native read; `null` until one is registered. */
-export const listHostProcessIdentities = (): readonly HostProcessInfo[] | null => {
-  const observer = darwinIdentityObserver();
-  if (!observer) return null;
-  return observer.list().map(({ pid, ppid }) => ({ pid, ppid, command: '' }));
-};
+/** The last instant the four-digit-year `lstart` rendering can name: 9999-12-31T23:59:59Z. */
+const POSIX_TOKEN_MAX_EPOCH_MS = 253_402_300_799_000;
 
-/** An explicit budget only shortens this read's own ceiling; it never extends it. */
-function readBudget(timeoutMs: number | undefined): number {
-  return timeoutMs === undefined ? PS_TIMEOUT_MS : Math.min(timeoutMs, PS_TIMEOUT_MS);
+/** The source of a start token. A value has one only in the form a read writes it. */
+function startTimeTokenSource(value: string): 'linux' | 'posix' | 'windows' | undefined {
+  // A linux token is its boot id and clock ticks; a malformed value proves nothing, like a raw rendering.
+  if (/^linux:[^:]+:\d+$/.test(value)) return 'linux';
+  const epochMs = /^posix:(0|[1-9]\d*000)$/.exec(value)?.[1];
+  if (epochMs !== undefined && Number(epochMs) <= POSIX_TOKEN_MAX_EPOCH_MS) return 'posix';
+  return /^\d{21}$/.test(value) ? 'windows' : undefined;
 }
 
 /**
- * The evidence of a ps run that exited without answering: its exit status or ending signal in the
- * message, and its diagnostics kept off the message, so no reader of the failure can surface raw
- * host output while the run still keeps what happened.
+ * Positive proof of different lifetimes: two tokens from one source that differ. An unreadable
+ * token, tokens from two sources, a malformed token, and a raw `ps` string prove nothing.
  */
-function processTableExitFailure(result: {
-  exitCode: number;
-  signal?: string;
-  stderr: string;
-}): Error {
-  const error = new Error(
-    result.signal === undefined
-      ? `the process-table read exited ${result.exitCode} without answering`
-      : `the process-table read ended on signal ${result.signal}`,
-  );
-  Object.defineProperty(error, 'diagnostics', { value: result.stderr, enumerable: false });
-  return error;
+export function processStartTimesDiffer(
+  left: string | null | undefined,
+  right: string | null | undefined,
+): boolean {
+  if (!left || !right) return false;
+  const source = startTimeTokenSource(left);
+  return source !== undefined && source === startTimeTokenSource(right) && left !== right;
 }
 
-function readDarwinCommand(
-  pid: number,
-  expectedStartTime: string | undefined,
-  onUnavailable?: ProcessIdentityReadFailureObserver,
-): string | null {
-  const observed = readDarwinIdentity(pid);
-  if (observed.outcome === 'unanswered' && observed.failure) onUnavailable?.(observed.failure);
-  if (observed.outcome !== 'observed') return null;
-  if (expectedStartTime !== undefined && observed.startTime !== expectedStartTime) return null;
-  if (observed.commandFailure) onUnavailable?.(observed.commandFailure);
-  return observed.command;
-}
-
-/** The start time, and with `onUnavailable` the failure of a read that did not answer. Darwin answers from the registered observer when one is installed, else the process table. */
 export function readProcessStartTime(
   pid: number,
-  onUnavailable?: ProcessIdentityReadFailureObserver,
+  onRefusal?: ProcessIdentityReadRefusalObserver,
 ): string | null {
   if (isWindowsHostPlatform()) return readWindowsProcessRow(pid)?.startTime ?? null;
-  if (hostPlatform() === 'darwin') {
-    const observed = readDarwinIdentity(pid);
-    if (observed.outcome === 'unanswered' && observed.failure) onUnavailable?.(observed.failure);
-    return observed.outcome === 'observed' ? observed.startTime : null;
-  }
-  const { value, failure } = readPosixProcessFieldOutcome(pid, 'lstart=');
-  if (value !== null) return value;
-  if (failure !== undefined) onUnavailable?.({ error: failure, tool: hostPsCommand() });
-  return null;
+  return readPosixProcessField(pid, 'lstart=', onRefusal);
 }
 
-/** Check the supplied start time before returning a command. Windows supplies both in one CIM row; Darwin answers both from the one identity observation. */
+/** Check the supplied start time before returning a command. Windows supplies both in one row; a refused read answers nothing and reports its refusal. */
 export function readProcessCommand(
   pid: number,
   expectedStartTime?: string,
-  onUnavailable?: ProcessIdentityReadFailureObserver,
+  onRefusal?: ProcessIdentityReadRefusalObserver,
 ): string | null {
   if (isWindowsHostPlatform()) {
     const row = readWindowsProcessRow(pid);
     if (expectedStartTime !== undefined && row?.startTime !== expectedStartTime) return null;
     return row?.command ?? null;
   }
-  if (hostPlatform() === 'darwin') return readDarwinCommand(pid, expectedStartTime, onUnavailable);
-  if (expectedStartTime !== undefined) {
-    if (readProcessStartTime(pid, onUnavailable) !== expectedStartTime) return null;
+  if (
+    expectedStartTime !== undefined &&
+    readProcessStartTime(pid, onRefusal) !== expectedStartTime
+  ) {
+    return null;
   }
-  const command = readPosixProcessFieldOutcome(pid, 'command=');
-  if (command.failure !== undefined)
-    onUnavailable?.({ error: command.failure, tool: hostPsCommand() });
-  return command.value;
+  return readPosixProcessField(pid, 'command=', onRefusal);
 }
 
-// A terminated Windows process leaves the CIM table, so no live pid there can be a zombie.
+// A terminated Windows process leaves the CIM table rather than lingering in it
+// unreaped, so no live pid on that host can be a zombie: the question is answered
+// without a process-table probe, and exit proof stays liveness-and-lifetime.
 export function isProcessZombie(pid: number): boolean {
   if (isWindowsHostPlatform()) return false;
-  if (hostPlatform() === 'darwin') {
-    const observed = readDarwinIdentity(pid);
-    return observed.outcome === 'observed' && observed.state.startsWith('Z');
-  }
-  return readPosixProcessFieldOutcome(pid, 'state=').value?.startsWith('Z') ?? false;
+  return readPosixProcessField(pid, 'state=')?.startsWith('Z') ?? false;
 }
 
 /** One blocking snapshot; unanswered pids are unknown, never absence. Use the async variant from waiting paths. */
@@ -464,7 +343,6 @@ export function readHostProcessIdentityObservations(
   pids: Iterable<number>,
 ): ReadonlyMap<number, HostProcessIdentityObservation> {
   const selected = uniquePositivePids(pids);
-  if (darwinIdentityObserver()) return macosIdentityObservations(selected);
   const stats = selected.map((pid) => readLinuxProcessStat(pid));
   const { rows, unread } = splitByLinuxStat(selected, stats);
   if (unread.length > 0) rows.push(...readHostProcessIdentityRowsSync(unread));
@@ -476,24 +354,15 @@ export async function readHostProcessIdentityObservationsAsync(
   pids: Iterable<number>,
 ): Promise<ReadonlyMap<number, HostProcessIdentityObservation>> {
   const selected = uniquePositivePids(pids);
-  if (darwinIdentityObserver()) return macosIdentityObservations(selected);
   const stats = await Promise.all(selected.map((pid) => readLinuxProcessStatAsync(pid)));
   const { rows, unread } = splitByLinuxStat(selected, stats);
   if (unread.length === 0) return identityObservations(rows);
+  // What a host says about a pid is never a toolchain command to route elsewhere, so the
+  // query leaves the executor scope the way the synchronous probe already ignores it.
   const listed = await withoutCommandExecutorOverride(() =>
     readHostProcessIdentityRowsAsync(unread),
   );
   return identityObservations([...rows, ...listed]);
-}
-
-function macosIdentityObservations(pids: readonly number[]) {
-  const rows: HostProcessIdentityRow[] = [];
-  for (const pid of pids) {
-    const observed = readDarwinIdentity(pid);
-    if (observed.outcome === 'observed')
-      rows.push({ pid, state: observed.state, startTime: observed.startTime });
-  }
-  return identityObservations(rows);
 }
 
 /** Linux answers from `/proc`; only the pids left `unread` need the process tool. */
@@ -508,7 +377,9 @@ function splitByLinuxStat(
 }
 
 function identityObservations(rows: readonly HostProcessIdentityRow[]) {
-  return new Map(rows.map(({ pid, state, startTime }) => [pid, { state, startTime }]));
+  return new Map<number, HostProcessIdentityObservation>(
+    rows.map(({ pid, state, startTime }) => [pid, { state, startTime }]),
+  );
 }
 
 type HostProcessIdentityRow = Readonly<{ pid: number; state: string; startTime: string }>;
@@ -534,6 +405,7 @@ function readHostProcessIdentityRowsSync(
       identityRows(row, readLinuxProcessStat(row.pid)),
     );
   } catch {
+    // A failed ps snapshot is unknown evidence; callers remain fail-closed.
     return [];
   }
 }
@@ -569,6 +441,10 @@ function parsePsIdentityRows(stdout: string): PsIdentityRow[] {
   }));
 }
 
+/**
+ * One `/proc` read gives both facts, else the `ps` row does. An ownership read reads `/proc` first
+ * here; a snapshot retries here, so a brief failure still ends in the recorded `linux:` token form.
+ */
 function identityRows(
   { pid, state, lstart }: PsIdentityRow,
   linux: HostProcessIdentityObservation | null,
@@ -582,26 +458,40 @@ function windowsProcessIdentityRows(
   rows: readonly WindowsProcessRow[],
 ): readonly HostProcessIdentityRow[] {
   return rows.flatMap((row) =>
+    // A terminated Windows process leaves the CIM table rather than lingering in it unreaped,
+    // so no live row can be a zombie: exit proof stays liveness-and-lifetime.
     row.startTime === null ? [] : [{ pid: row.pid, state: 'R', startTime: row.startTime }],
   );
 }
 
 type HostProcessField = 'lstart=' | 'command=' | 'state=';
 
-function readPosixProcessFieldOutcome(pid: number, field: HostProcessField): PosixProcessFieldRead {
-  if (!Number.isInteger(pid) || pid <= 0) return { value: null };
+function readPosixProcessField(
+  pid: number,
+  field: HostProcessField,
+  onRefusal?: ProcessIdentityReadRefusalObserver,
+): string | null {
+  if (!Number.isInteger(pid) || pid <= 0) return null;
   if (field === 'lstart=') {
     const token = readLinuxProcessStat(pid)?.startTime;
-    if (token !== undefined) return { value: token };
+    if (token !== undefined) return token;
   }
+  const tool = hostPsCommand();
   try {
     const args = ['-p', String(pid), '-o', field];
-    const result = runCmdSync(hostPsCommand(), args, hostPsOptions(PS_TIMEOUT_MS));
-    const value = result.exitCode !== 0 ? null : result.stdout.trim() || null;
-    return { value: field === 'lstart=' && value !== null ? posixStartTimeToken(value) : value };
+    const value = processFieldValue(runCmdSync(tool, args, hostPsOptions(PS_TIMEOUT_MS)));
+    return field === 'lstart=' && value !== null ? posixStartTimeToken(value) : value;
   } catch (error) {
-    return { value: null, failure: error };
+    const refusal = classifyProcessIdentityReadFailure(error, tool);
+    if (refusal !== undefined) onRefusal?.(refusal);
+    return null;
   }
+}
+
+function processFieldValue(result: ExecResult): string | null {
+  if (result.exitCode !== 0) return null;
+  const value = result.stdout.trim();
+  return value.length > 0 ? value : null;
 }
 
 /** Walks process-table stdout, keeping rows whose first groups are a positive pid (and optional ppid). */
@@ -630,11 +520,21 @@ export function parseHostProcessList(stdout: string): HostProcessInfo[] {
   }));
 }
 
-/* Windows branch (#3291): no `ps`; one CIM query gives CreationDate (PID-reuse proof) and CommandLine (daemon-identity match); a terminated process leaves the table. */
+/* Windows branch (#3291): no `ps`; one CIM query gives CreationDate (PID-reuse proof) and
+   CommandLine (daemon-identity match), and a terminated process leaves the table, so no live
+   row is a zombie. A failed query is unknown evidence, exactly like a failed `ps`. */
 
 const isWindowsHostPlatform = (): boolean => hostPlatform() === 'win32';
 
-// Rows are `pid|ppid|creation|command`: the invariant-culture creation stamp compares equal on every read of one lifetime; a null field prints empty, and a `|` in the flattened command line only lands in the final group.
+// Rows are `pid|ppid|creation|command`. The creation stamp is formatted with
+// the invariant culture, so the value recorded in daemon.json compares equal
+// on every read of the same process lifetime regardless of host locale. The
+// row rule is that a null field prints empty and never raises: the CIM table
+// carries rows without a CreationDate (the System Idle Process), and a
+// terminating error mid-pipeline would exit 1 and blank the whole snapshot
+// instead of that one row. Newlines inside a command line are flattened so
+// one process is one row; the command may still contain `|`, which only ever
+// lands in the final capture group.
 const WINDOWS_PROCESS_ROW_BODY =
   ' | ForEach-Object {' +
   ' $birth = if ($_.CreationDate) {' +
@@ -645,11 +545,16 @@ const WINDOWS_PROCESS_ROW_BODY =
   String.raw` ($_.CommandLine -replace '[\r\n]+', ' ') }`;
 
 function windowsProcessQueryArgs(pids: readonly number[]): string[] {
-  const filter = pids.map((pid) => `ProcessId=${pid}`).join(' OR ');
-  const source = filter
-    ? `Get-CimInstance -ClassName Win32_Process -Filter '${filter}'`
-    : 'Get-CimInstance -ClassName Win32_Process';
-  // The console is pinned to UTF-8: the OEM code page would mojibake a non-ASCII command line the identity check compares byte-for-byte.
+  const source =
+    pids.length > 0
+      ? `Get-CimInstance -ClassName Win32_Process -Filter '${pids
+          .map((pid) => `ProcessId=${pid}`)
+          .join(' OR ')}'`
+      : 'Get-CimInstance -ClassName Win32_Process';
+  // PowerShell writes redirected stdout in the OEM console code page, which would
+  // mojibake any non-ASCII command line the identity check later compares
+  // byte-for-byte; the console is pinned to UTF-8 so the pipe matches the
+  // UTF-8 decode Node applies.
   const command = `[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; ${source}${WINDOWS_PROCESS_ROW_BODY}`;
   return ['-NoProfile', '-NonInteractive', '-Command', command];
 }
@@ -704,6 +609,7 @@ function readWindowsProcessRow(pid: number): WindowsProcessRow | undefined {
   return readWindowsProcessRows([pid]).find((candidate) => candidate.pid === pid);
 }
 
+// A budget past Node's timer maximum arms no timer; the representable delay bounds a query.
 const windowsBudgetMs = (timeoutMs?: number): number =>
   Math.min(
     Math.max(timeoutMs ?? WINDOWS_IDENTITY_TIMEOUT_MS, WINDOWS_PS_TIMEOUT_MS),
@@ -713,14 +619,12 @@ const windowsBudgetMs = (timeoutMs?: number): number =>
 async function listWindowsHostProcesses(
   options: ListHostProcessesOptions,
 ): Promise<HostProcessInfo[]> {
-  const result = await (options.runCommand ?? runCmd)(
-    WINDOWS_PROCESS_TOOL,
-    windowsProcessQueryArgs([]),
-    {
-      allowFailure: true,
-      timeoutMs: windowsBudgetMs(options.timeoutMs),
-    },
-  );
+  const run = options.runCommand ?? runCmd;
+  const result = await run(WINDOWS_PROCESS_TOOL, windowsProcessQueryArgs([]), {
+    allowFailure: true,
+    timeoutMs: windowsBudgetMs(options.timeoutMs),
+    signal: options.signal,
+  });
   if (result.exitCode !== 0) return [];
   return parseWindowsProcessRows(result.stdout).map((row) => ({
     pid: row.pid,
@@ -736,7 +640,7 @@ export async function listHostProcesses(
   const result = await (options.runCommand ?? runCmd)(
     options.runCommand ? 'ps' : hostPsCommand(),
     ['-ax', '-o', 'pid=,ppid=,command='],
-    hostPsOptions(options.timeoutMs),
+    { ...hostPsOptions(options.timeoutMs), signal: options.signal },
   );
   if (result.exitCode !== 0) return [];
   return parseHostProcessList(result.stdout);
@@ -779,7 +683,9 @@ export function signalPidsBestEffort(
     try {
       process.kill(pid, signal);
       signaled += 1;
-    } catch {}
+    } catch {
+      // Process already exited or cannot be signaled; cleanup remains best-effort.
+    }
   }
   return signaled;
 }
@@ -796,7 +702,20 @@ export async function waitForProcessExit(pid: number, timeoutMs: number): Promis
 
 type StopSignal = GracefulStopSignal | 'SIGKILL';
 
-/** `stopped`: the host released the pid or proved it names a different process; `retained`: `signal-failed` (refused by errno), `exit-timeout` (budget outlived), `identity-unverified` (no proof which process a signal reaches). */
+/**
+ * The outcome of a stop that a caller may act on. A process tracked elsewhere (a state file, a
+ * registration) may be forgotten only on `stopped`.
+ *
+ * - `stopped`: the host released the pid, or proved the pid now names a different process.
+ *   `signal` is the last signal this stop sent before that proof, and is absent when the recorded
+ *   process was already gone before anything was signaled. `reassigned` says the proof was a pid
+ *   that now names a different process: the recorded process is gone, but nobody watched it leave.
+ * - `retained` + `signal-failed`: `signal` was refused by `errno` while the process was there.
+ *   `EPERM` usually means another owner holds it, and later signals are refused by the same check.
+ * - `retained` + `exit-timeout`: SIGKILL was accepted and the process outlived its budget.
+ * - `retained` + `identity-unverified`: no recorded claim could be confirmed against a readable fact,
+ *   so nothing proves which process a signal would reach.
+ */
 export type ConfirmedProcessStop =
   | Readonly<{ status: 'stopped'; signal?: StopSignal; reassigned?: true }>
   | Readonly<{
@@ -816,7 +735,11 @@ export type ConfirmedProcessStopDetails = Readonly<{
   pid: number;
 }>;
 
-/** Projects a retained verdict onto the publishable keys: a forwarding layer forwards only these. */
+/**
+ * Projects a retained verdict onto the keys a caller may publish. A caller adds its own artifact
+ * paths beside these; a layer that forwards the verdict forwards only these, so an inner surface's
+ * file paths and advice cannot ride along under an outer surface's message.
+ */
 export function confirmedProcessStopDetails(
   retained: Extract<ConfirmedProcessStop, { status: 'retained' }>,
   pid: number,
@@ -829,7 +752,10 @@ export function confirmedProcessStopDetails(
   };
 }
 
-/** Names a pid the stop left alone — never "still running": the host refused to describe it, so nothing was signaled. */
+/**
+ * Names a pid the stop left alone. This is the one verdict that must not say the process is still
+ * running: the host refused to describe it, so nothing was ever signaled to it.
+ */
 export function describeUnconfirmedProcessStop(pid: number, claimedAs: string): string {
   return `pid ${pid} could not be confirmed as ${claimedAs}, so no signal was sent to it`;
 }
@@ -837,12 +763,19 @@ export function describeUnconfirmedProcessStop(pid: number, claimedAs: string): 
 /** Which verdict a retained stop recorded, as it travels through untyped error `details`. */
 type ConfirmedProcessStopReason = Extract<ConfirmedProcessStop, { status: 'retained' }>['reason'];
 
-/** Whether `reason` names a retained stop verdict; forwarding gates on this rather than on error text. */
+/**
+ * Whether `reason` names a retained stop verdict. Forwarding gates on this rather than on error text,
+ * so an unrelated failure's details cannot be forwarded as one.
+ */
 function isConfirmedProcessStopReason(value: unknown): value is ConfirmedProcessStopReason {
   return value === SIGNAL_FAILED || value === EXIT_TIMEOUT || value === IDENTITY_UNVERIFIED;
 }
 
-/** The verdict a nested layer published, or nothing when the error carries no stop verdict. */
+/**
+ * The verdict a nested layer published, or nothing when the error carries no stop verdict. A wrapper
+ * that flattens the inner message keeps the verdict in `details` and drops the inner surface's file
+ * paths and advice, which describe a file the caller of the wrapper was not asked about.
+ */
 export function readConfirmedProcessStopDetails(
   details: Record<string, unknown> | undefined,
 ): ConfirmedProcessStopDetails | undefined {
@@ -875,7 +808,13 @@ export function judgeProcessIdentity(
   return startTimeConfirmed && commandConfirmed ? 'ours' : 'unverified';
 }
 
-/** The one TERM-then-KILL escalation in host-kit. Every signal needs a host-confirmed identity ({@link judgeProcessIdentity}); an unreadable identity retains, and a refusal is not absence. */
+/**
+ * The one TERM-then-KILL escalation in host-kit. Signals one process gracefully, waits the grace
+ * period, re-proves identity, then sends SIGKILL, and proves which way the recorded process ended
+ * so a caller only forgets one it watched leave. Every signal needs a host-confirmed identity
+ * ({@link judgeProcessIdentity}): an unreadable identity before either signal retains rather than
+ * signaling a process this caller cannot name. A refusal is not absence, so each stage waits.
+ */
 export async function stopProcessAndConfirmExit(
   target: ProcessStopTarget,
   budget: ProcessStopBudget,
@@ -902,9 +841,10 @@ function stageVerdict(
 ): ConfirmedProcessStop {
   if (stage.proof === 'exited') return { status: 'stopped', signal };
   if (stage.proof === 'reassigned') return { status: 'stopped', signal, reassigned: true };
-  // A refused graceful signal is the whole verdict: the host refuses SIGKILL by the same permission check.
-  if (stage.proof === 'refused')
-    return { status: 'retained', reason: SIGNAL_FAILED, signal, errno: stage.errno };
+  // A refused graceful signal is the whole verdict: the host refuses SIGKILL by the same
+  // permission check, so escalating would spend a second budget repeating it.
+  if (stage.proof === 'refused') return retainedSignalFailure(signal, stage.errno);
+  // The pid outlived the grace period and the host will not say what it is now.
   return { status: 'retained', reason: IDENTITY_UNVERIFIED };
 }
 
@@ -916,19 +856,24 @@ async function proveStopTargetIdentity(
   return judgeProcessIdentity(target.identity, await readProcessIdentityFacts(target.pid));
 }
 
-/** What one signal stage proved, within the budget that stage was given. */
-type SignalStageProof =
-  | Readonly<{ proof: 'exited' | 'reassigned' | 'unverified' | 'survived' }>
-  | Readonly<{ proof: 'refused'; errno: string }>;
+function retainedSignalFailure(signal: StopSignal, errno: string): ConfirmedProcessStop {
+  return { status: 'retained', reason: SIGNAL_FAILED, signal, errno };
+}
 
-/** Sends one signal and waits its budget. A pid that outlives the budget is judged again — also the next signal's identity proof — because `kill(pid, 0)` cannot tell a zombie or an exited Windows process with open handles from a live one. */
+/**
+ * Sends one signal and waits its budget. A pid that outlives the budget is judged again, which is
+ * also the identity proof the next signal needs: `kill(pid, 0)` cannot tell, because `EPERM` also
+ * comes back for a zombie awaiting its parent, and on Windows for a process that exited while its
+ * object still had handles.
+ */
 async function proveSignalStage(
   target: ProcessStopTarget,
   signal: StopSignal,
   timeoutMs: number,
 ): Promise<SignalStageProof> {
   const errno = signalProcessForStop(target.pid, signal);
-  // `ESRCH` is absence; any other refusal still leaves a live pid worth waiting on.
+  // `ESRCH` is absence; any other refusal still leaves a live pid worth waiting on, because the
+  // owner may release it inside this budget, and a released pid is what the caller may forget.
   if (errno === 'ESRCH') return { proof: 'exited' };
   if (await waitForStopPidRelease(target.pid, timeoutMs)) return { proof: 'exited' };
   const verdict = await proveStopTargetIdentity(target);
@@ -940,7 +885,11 @@ async function proveSignalStage(
 
 const STOP_LIVENESS_POLL_MS = 50;
 
-/** Whether `kill(pid, 0)` finds the process. Unlike `isProcessAlive`, only `ESRCH` releases a pid: an answer that is not about the process must not become permission to forget it. */
+/**
+ * Whether `kill(pid, 0)` finds the process. `isProcessAlive` reads every answer but `EPERM` as
+ * absence, which suits a best-effort sweep and not a stop: here only `ESRCH` releases a pid, and an
+ * answer that is not about the process at all must not become permission to forget it.
+ */
 function isStopPidLive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
@@ -973,14 +922,13 @@ function signalProcessForStop(pid: number, signal: StopSignal): string | undefin
     process.kill(pid, signal);
     return undefined;
   } catch (error) {
-    // Only an errno classifies a stop outcome; a Node argument fault reported as a refusal would invent a process.
+    // Only an errno classifies a stop outcome: Node's argument faults carry a `code` too, and one
+    // reported as a refusal would invent a process for the caller to go and stop.
     const code = (error as NodeJS.ErrnoException).code;
     if (typeof code === 'string' && ERRNO_CODE.test(code)) return code;
     throw error;
   }
 }
-
-export const ERRNO_CODE = /^E[A-Z0-9]+$/;
 
 const SYSCTL_OPTIONS: ExecOptions = { allowFailure: true, timeoutMs: 1_000 };
 const APPLE_SILICON_SYSCTL = ['-n', 'hw.optional.arm64'] as const;

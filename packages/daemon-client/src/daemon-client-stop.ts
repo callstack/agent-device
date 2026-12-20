@@ -18,9 +18,8 @@ import {
   type DaemonStopResult,
 } from '@agent-device/daemon-contracts/daemon-stop';
 import {
-  isProcessIdentityReadRefusal,
   type OwnerIdentity,
-  type ProcessIdentityReadUnavailable,
+  readProcessIdentityUnavailable,
 } from '@agent-device/host-kit/process';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
@@ -143,7 +142,7 @@ function exitedButRetirementContended(error: unknown): boolean {
 // confirmed, never silence; evidence absent keeps the original error.
 function discloseIdentityReadRefusal(error: unknown, paths: DaemonPaths): unknown {
   if (!(error instanceof AppError)) return error;
-  const unavailable = readIdentityReadRefusal(error.details?.identityUnavailable);
+  const unavailable = readProcessIdentityUnavailable(error.details?.identityUnavailable);
   if (!unavailable || error.details?.terminationReason !== 'identity-unverified') return error;
   return new AppError(
     error.code,
@@ -156,18 +155,6 @@ function discloseIdentityReadRefusal(error: unknown, paths: DaemonPaths): unknow
     },
     error.cause,
   );
-}
-
-/** The evidence as a typed refusal, or nothing: untyped details never become a diagnosis. */
-function readIdentityReadRefusal(value: unknown): ProcessIdentityReadUnavailable | undefined {
-  if (typeof value !== 'object' || value === null) return undefined;
-  const candidate = value as ProcessIdentityReadUnavailable;
-  const { reason, tool } = candidate;
-  return typeof reason === 'string' &&
-    typeof tool === 'string' &&
-    isProcessIdentityReadRefusal(candidate)
-    ? candidate
-    : undefined;
 }
 
 /**

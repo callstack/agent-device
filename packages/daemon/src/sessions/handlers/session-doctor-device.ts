@@ -1,3 +1,4 @@
+import { nextTick } from 'node:process';
 import { buildDeviceInventoryRequestFromFlags } from '@agent-device/device-selection/dispatch-resolve';
 import {
   listLocalDeviceInventory,
@@ -20,6 +21,7 @@ import {
 } from '@agent-device/kernel/device';
 import {
   AppError,
+  isRequestCanceledError,
   normalizeError,
   PLUGIN_INSTALLATION_REASONS,
   type ReasonTable,
@@ -220,8 +222,25 @@ async function readInventoryUntil(
   request: DeviceInventoryRequest,
   deadline: DoctorDeadline,
 ): Promise<DeviceInventoryDiscovery> {
-  const outcome = await deadline.within((signal) => readDeviceInventory(request, signal));
+  let failure: { error: unknown } | undefined;
+  const outcome = await deadline.within((signal) => {
+    const read = readDeviceInventory(request, signal);
+    void read.catch((error: unknown) => {
+      failure = { error };
+    });
+    return read;
+  });
   if (outcome.kind === 'settled') return outcome.value;
+  // Let queued rejections unwind through the gateway, but never wait for another I/O turn.
+  await new Promise<void>((resolve) => nextTick(resolve));
+  if (failure) {
+    const { error } = failure;
+    const stopped =
+      error === deadline.signal.reason ||
+      isRequestCanceledError(error) ||
+      (error instanceof Error && error.cause === deadline.signal.reason);
+    if (!stopped) throw error;
+  }
   throw inventoryDeadlineError(deadline.atMs);
 }
 

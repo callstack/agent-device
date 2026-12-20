@@ -93,6 +93,7 @@ export type PlatformHost = HostEnvironment &
         allowFailure?: boolean;
         timeoutMs?: number;
         signal?: AbortSignal;
+        detached?: boolean;
         stdin?: string;
       },
     ): Promise<{ stdout: string; stderr: string; exitCode: number }>;
@@ -199,7 +200,7 @@ export type PlatformHost = HostEnvironment &
  */
 export type PlatformHostProcesses = Readonly<{
   /** The host's process table. A plugin accounts for a fleet it started from this one read. */
-  list(options: { timeoutMs: number }): Promise<readonly HostProcessInfo[]>;
+  list(options: { timeoutMs: number; signal?: AbortSignal }): Promise<readonly HostProcessInfo[]>;
   /**
    * What the host says about each pid named, as the facts a caller acts on before it signals:
    * start time, command, and whether the pid is a zombie. A pid the host did not answer for maps to

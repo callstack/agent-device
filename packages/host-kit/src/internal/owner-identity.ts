@@ -1,7 +1,5 @@
 import fs from 'node:fs';
-import { currentDarwinIdentityObserver, isCommandTimeoutError } from './exec.ts';
 import {
-  ERRNO_CODE,
   isProcessAlive,
   processStartTimesDiffer,
   isProcessZombie,
@@ -11,71 +9,25 @@ import {
   readProcessStartTime,
   type HostProcessIdentityObservation,
 } from './host-process.ts';
-import type { DarwinIdentityObserver, ProcessIdentityReadFailure } from './host-process-types.ts';
+import { PROCESS_IDENTITY_READ_REASONS } from './exec.ts';
+import type {
+  ProcessIdentityReadUnavailable,
+  ProcessIdentityReadUnavailableReason,
+} from './host-process-types.ts';
 
 export type OwnerIdentity = {
   pid: number;
   startTime: string | null;
 };
 
-/** Why an identity read produced no evidence: nested diagnostics, not thrown reasons; denied and toolMissing stay distinct, and neither proves a sandbox. */
-export const PROCESS_IDENTITY_READ_REASONS = {
-  denied: 'process-identity-read-denied',
-  toolMissing: 'process-identity-tool-missing',
-  timeout: 'process-identity-read-timeout',
-  failed: 'process-identity-read-failed',
-} as const;
-
-/** One {@link PROCESS_IDENTITY_READ_REASONS} spelling: the nested evidence discriminator. */
-export type ProcessIdentityReadUnavailableReason =
-  (typeof PROCESS_IDENTITY_READ_REASONS)[keyof typeof PROCESS_IDENTITY_READ_REASONS];
-
-/** Why an identity read produced no evidence: the refusal, the tool it ran, and the errno when one came. */
-export type ProcessIdentityReadUnavailable = Readonly<{
-  reason: ProcessIdentityReadUnavailableReason;
-  tool: string;
-  errno?: string;
-}>;
-
-/** Whether the read never ran — refused, or the tool not installed — rather than ran and failed or timed out. */
-export function isProcessIdentityReadRefusal(unavailable: ProcessIdentityReadUnavailable): boolean {
-  return (
-    unavailable.reason === PROCESS_IDENTITY_READ_REASONS.denied ||
-    unavailable.reason === PROCESS_IDENTITY_READ_REASONS.toolMissing
-  );
-}
-
-/** The typed reason a failed read names, classified from the errno exec reported, never its message. */
-export function classifyProcessIdentityReadFailure(
-  failure: ProcessIdentityReadFailure,
-): ProcessIdentityReadUnavailable {
-  const { error, tool } = failure;
-  if (isCommandTimeoutError(error)) return { reason: PROCESS_IDENTITY_READ_REASONS.timeout, tool };
-  const errno = readExecErrnoCode(error);
-  if (errno === 'EPERM' || errno === 'EACCES')
-    return { reason: PROCESS_IDENTITY_READ_REASONS.denied, tool, errno };
-  if (errno === 'ENOENT') return { reason: PROCESS_IDENTITY_READ_REASONS.toolMissing, tool, errno };
-  return {
-    reason: PROCESS_IDENTITY_READ_REASONS.failed,
-    tool,
-    ...(errno !== undefined ? { errno } : {}),
-  };
-}
-
-/** Walks the cause chain exec leaves under its own error for the errno it reported, if any. */
-function readExecErrnoCode(error: unknown): string | undefined {
-  let current: unknown = error;
-  for (let depth = 0; depth < 5 && current instanceof Error; depth += 1) {
-    const code = (current as NodeJS.ErrnoException).code;
-    if (typeof code === 'string' && ERRNO_CODE.test(code)) return code;
-    current = current.cause;
-  }
-  return undefined;
-}
-
-/** This process's identity, with the failure of the read that answered nothing, when it failed. */
+/** This process's identity, with the evidence of the read that should have named its birth. */
 export type OwnerIdentityEvidence = OwnerIdentity &
-  Readonly<{ unavailable?: ProcessIdentityReadUnavailable }>;
+  Readonly<{
+    /** True when the read that should have named this process's birth did not answer: the null start time is then unknown evidence, never absence, and no caller may judge the process gone from it. */
+    birthUnanswered?: true;
+    /** The typed refusal behind an unanswered birth when the classifier named one: a refused read or a missing tool, with `tool` and `errno` beside them. A read that ran and failed or timed out names no refusal. */
+    unavailable?: ProcessIdentityReadUnavailable;
+  }>;
 
 /** A process id accepted by Node's native signal API. */
 export function isProcessPid(value: unknown): value is number {
@@ -89,74 +41,78 @@ export type OwnerLiveness =
   | 'owner-state-dir-gone'
   | 'unknown';
 
-/** The remembered answer keeps the reader that produced it: an answer proves only the reader that wrote it. */
-type RememberedOwnerIdentity = Readonly<OwnerIdentity> & {
-  reader: DarwinIdentityObserver | undefined;
-};
-
-let currentOwnerIdentity: RememberedOwnerIdentity | undefined;
+let currentOwnerIdentity: Readonly<OwnerIdentity> | undefined;
 
 /**
  * This process's identity. A process's own start time never changes, so the first readable answer
- * is kept for the life of the process and every later call is free — but only under the reader
- * that produced it. A remembered answer never crosses a reader change: an identity read before
- * the plugin bound must not serve the reader the plugin binds, and a scope switch swaps readers
- * even inside one process. An unreadable start time is not kept: the next call asks the host
- * again rather than recording an owner without one.
+ * is kept for the life of the process and every later call is free. An unreadable start time is
+ * not kept: the next call asks the host again rather than recording an owner without one.
  */
 export function readCurrentOwnerIdentity(): OwnerIdentity {
-  const reader = currentDarwinIdentityObserver();
-  return (
-    rememberedOwnerIdentity(reader) ??
-    rememberOwnerIdentity(readProcessStartTime(process.pid), reader)
-  );
+  return rememberedOwnerIdentity() ?? rememberOwnerIdentity(readProcessStartTime(process.pid));
 }
 
 /**
- * {@link readCurrentOwnerIdentity} with the failure of that same POSIX read; the remembering rule
- * is unchanged. Windows keeps its answer without this channel.
+ * {@link readCurrentOwnerIdentity} with the evidence of that same POSIX read: whether it answered
+ * at all, and the typed refusal when it was refused. The remembering rule is unchanged. Windows
+ * keeps its answer without the refusal channel.
  */
 export function readCurrentOwnerIdentityEvidence(): OwnerIdentityEvidence {
-  const reader = currentDarwinIdentityObserver();
-  const remembered = rememberedOwnerIdentity(reader);
+  const remembered = rememberedOwnerIdentity();
   if (remembered) return remembered;
   let unavailable: ProcessIdentityReadUnavailable | undefined;
-  const startTime = readProcessStartTime(process.pid, (failure) => {
-    unavailable = classifyProcessIdentityReadFailure(failure);
+  const startTime = readProcessStartTime(process.pid, (refusal) => {
+    unavailable = refusal;
   });
-  const identity = rememberOwnerIdentity(startTime, reader);
-  return unavailable ? { ...identity, unavailable } : identity;
+  const identity = rememberOwnerIdentity(startTime);
+  // A field read that named no birth did not answer: the null is unknown evidence, never
+  // absence. Only a refused read or a missing tool names a cause.
+  if (startTime !== null) return identity;
+  return unavailable === undefined
+    ? { ...identity, birthUnanswered: true }
+    : { ...identity, birthUnanswered: true, unavailable };
+}
+
+/**
+ * The typed refusal an untrusted value names, or nothing: untyped details never become a
+ * diagnosis. The projection is checked field by field, so a malformed value stays absent.
+ */
+export function readProcessIdentityUnavailable(
+  value: unknown,
+): ProcessIdentityReadUnavailable | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const candidate = value as Record<string, unknown>;
+  const { reason, tool, errno } = candidate;
+  if (!isProcessIdentityReadUnavailableReason(reason)) return undefined;
+  if (typeof tool !== 'string') return undefined;
+  if (errno !== undefined && typeof errno !== 'string') return undefined;
+  return errno === undefined ? { reason, tool } : { reason, tool, errno };
+}
+
+function isProcessIdentityReadUnavailableReason(
+  value: unknown,
+): value is ProcessIdentityReadUnavailableReason {
+  return (
+    value === PROCESS_IDENTITY_READ_REASONS.denied ||
+    value === PROCESS_IDENTITY_READ_REASONS.toolMissing
+  );
 }
 
 /** {@link readCurrentOwnerIdentity} for a caller that is already waiting: no blocking `ps`. */
 export async function readCurrentOwnerIdentityAsync(): Promise<OwnerIdentity> {
-  const reader = currentDarwinIdentityObserver();
   return (
-    rememberedOwnerIdentity(reader) ??
-    rememberOwnerIdentity((await readProcessIdentityFacts(process.pid)).startTime, reader)
+    rememberedOwnerIdentity() ??
+    rememberOwnerIdentity((await readProcessIdentityFacts(process.pid)).startTime)
   );
 }
 
-/** The remembered answer serves only the pid it was read for and the reader that produced it. */
-function rememberedOwnerIdentity(
-  reader: DarwinIdentityObserver | undefined,
-): OwnerIdentity | undefined {
-  if (
-    currentOwnerIdentity === undefined ||
-    currentOwnerIdentity.pid !== process.pid ||
-    currentOwnerIdentity.reader !== reader
-  ) {
-    return undefined;
-  }
-  return { pid: currentOwnerIdentity.pid, startTime: currentOwnerIdentity.startTime };
+function rememberedOwnerIdentity(): OwnerIdentity | undefined {
+  return currentOwnerIdentity?.pid === process.pid ? { ...currentOwnerIdentity } : undefined;
 }
 
-function rememberOwnerIdentity(
-  startTime: string | null,
-  reader: DarwinIdentityObserver | undefined,
-): OwnerIdentity {
+function rememberOwnerIdentity(startTime: string | null): OwnerIdentity {
   const identity = { pid: process.pid, startTime };
-  if (startTime !== null) currentOwnerIdentity = Object.freeze({ ...identity, reader });
+  if (startTime !== null) currentOwnerIdentity = Object.freeze({ ...identity });
   return identity;
 }
 

@@ -21,7 +21,10 @@ import {
   type AndroidGestureViewportReading,
 } from './gesture-viewport.ts';
 import type { AndroidLoweredTouchPlan } from './touch-plan-lowering.ts';
-import { retireCanceledAndroidSnapshotHelperCommand } from './snapshot-helper-retirement.ts';
+import {
+  bindAndroidHelperRoute,
+  retireCanceledAndroidSnapshotHelperCommand,
+} from './snapshot-helper-retirement.ts';
 import {
   androidTouchInjectionRefusedError,
   discloseHelperTouchDispatch,
@@ -33,6 +36,8 @@ import {
   acquireAndroidSnapshotHelperSession,
   getLiveAndroidSnapshotHelperSession,
   runAndroidHelperOneShot,
+  runAndroidHelperOperation,
+  requireHelperAdmission,
   type AndroidSnapshotHelperSession,
 } from './snapshot-helper-session-lifecycle.ts';
 import { buildAndroidSnapshotHelperCaptureOptions } from './snapshot-helper-capture.ts';
@@ -113,14 +118,31 @@ function androidDoubleTapUnsupported(
   );
 }
 
+async function prepareTouchHelper(device: DeviceInfo, signal?: AbortSignal) {
+  const route = bindAndroidHelperRoute(device, signal);
+  const { planAndroidAutomationHelper, androidAutomationHelperIdentity } =
+    await import('./automation-helper-artifact.ts');
+  requireHelperAdmission(route.deviceKey);
+  const prepared = await planAndroidAutomationHelper(route, signal);
+  await prepared.installCheck.prepareForLaunch();
+  signal?.throwIfAborted();
+  return { ...prepared, identity: androidAutomationHelperIdentity(prepared.artifact) };
+}
+
 async function executeAndroidTouchHelperRequest(
   device: DeviceInfo,
   request: AndroidTouchHelperGestureRequest | AndroidTouchHelperDoubleTapRequest,
   signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
-  const { prepareAndroidAutomationHelper, androidAutomationHelperIdentity } =
-    await import('./automation-helper-artifact.ts');
-  const prepared = await prepareAndroidAutomationHelper(device, signal);
+  return await runAndroidHelperOperation(() => sendTouchRequest(device, request, signal));
+}
+
+async function sendTouchRequest(
+  device: DeviceInfo,
+  request: AndroidTouchHelperGestureRequest | AndroidTouchHelperDoubleTapRequest,
+  signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
+  const prepared = await prepareTouchHelper(device, signal);
   if (request.kind === 'doubleTap' && !androidHelperPlansDoubleTap(prepared.artifact.manifest)) {
     throw androidDoubleTapUnsupported(device, prepared.artifact.manifest);
   }
@@ -144,7 +166,7 @@ async function executeAndroidTouchHelperRequest(
           deviceKey: prepared.deviceKey,
           session,
           action: 'gesture',
-          helper: androidAutomationHelperIdentity(prepared.artifact),
+          helper: prepared.identity,
           payloadBase64,
           timeoutMs,
           signal,
@@ -165,9 +187,11 @@ async function executeAndroidTouchHelperRequest(
           signal,
           retireCanceled: async (cause) =>
             await retireCanceledAndroidSnapshotHelperCommand({
+              revision: prepared.installCheck.revision(),
               deviceKey: prepared.deviceKey,
               packageName: prepared.artifact.manifest.packageName,
               adb: prepared.adb,
+              epoch: prepared.installCheck.epoch,
               cause,
             }),
           readResult: readGestureResult,
@@ -183,7 +207,7 @@ async function executeAndroidTouchHelperRequest(
   return {
     backend: 'android-helper',
     helperVersion: prepared.artifact.manifest.version,
-    installReason: prepared.install.reason,
+    installReason: prepared.installCheck.firstReason(),
     ...output,
   };
 }
@@ -192,9 +216,14 @@ export async function readAndroidTouchHelperViewportReading(
   device: DeviceInfo,
   helper: AndroidHelperSessionOptions = {},
 ): Promise<AndroidGestureViewportReading> {
-  const { prepareAndroidAutomationHelper, androidAutomationHelperIdentity } =
-    await import('./automation-helper-artifact.ts');
-  const prepared = await prepareAndroidAutomationHelper(device);
+  return await runAndroidHelperOperation(() => readViewport(device, helper));
+}
+
+async function readViewport(
+  device: DeviceInfo,
+  helper: AndroidHelperSessionOptions,
+): Promise<AndroidGestureViewportReading> {
+  const prepared = await prepareTouchHelper(device);
   // Without a live session both this read and the gesture that follows would each start their own
   // `am instrument`. The session outlives the command under this scope, so warming it here makes the
   // pair share one instrumentation; session teardown still owns the release.
@@ -219,7 +248,7 @@ export async function readAndroidTouchHelperViewportReading(
         deviceKey: prepared.deviceKey,
         session,
         action: 'viewport',
-        helper: androidAutomationHelperIdentity(prepared.artifact),
+        helper: prepared.identity,
         timeoutMs: HELPER_VIEWPORT_TIMEOUT_MS,
       }));
     if (sessionHeaders) return readViewportResult(sessionHeaders);
@@ -268,7 +297,6 @@ function toAndroidPlannedPointerTrajectory(
   };
 }
 
-/** Prepare already ran the check; this await re-checks only after a failed session start forgot it. */
 type OneShotTouchHelperOptions<Result> = {
   deviceKey: string;
   replacing: AndroidSnapshotHelperSession | undefined;
@@ -294,16 +322,17 @@ async function runOneShotTouchHelper<Result>(
       ...(options.replacing ? { replacing: options.replacing } : {}),
       ...(options.signal ? { signal: options.signal } : {}),
     },
-    async () => await runOneShotTouchHelperOnRoute(options),
+    async (checkAdmission) => await runOneShotTouchHelperOnRoute(options, checkAdmission),
   );
 }
 
 async function runOneShotTouchHelperOnRoute<Result>(
   options: OneShotTouchHelperOptions<Result>,
+  checkAdmission: () => void,
 ): Promise<Result> {
-  await options.installCheck.ensure();
+  const adb = await options.installCheck.forLaunch(options.adb, checkAdmission);
   const result = await runAdbShell(
-    options.adb,
+    adb,
     ['am', 'instrument', '-w', '-e', 'mode', options.action, ...options.extraArgs, options.runner],
     { allowFailure: true, timeoutMs: options.timeoutMs, signal: options.signal },
   ).catch(async (error) => {

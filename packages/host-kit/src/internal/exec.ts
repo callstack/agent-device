@@ -6,7 +6,6 @@ import { spawn, spawnSync, type ChildProcess, type StdioOptions } from 'node:chi
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { StringDecoder } from 'node:string_decoder';
-import type { DarwinIdentityObserver } from './host-process-types.ts';
 import {
   AppError,
   createRequestCanceledError,
@@ -937,65 +936,65 @@ function isEpipeError(error: unknown): boolean {
   );
 }
 
-/** The last instant the four-digit-year `lstart` rendering can name: 9999-12-31T23:59:59Z. */
-const POSIX_TOKEN_MAX_EPOCH_MS = 253_402_300_799_000;
+export const ERRNO_CODE = /^E[A-Z0-9]+$/;
 
-/** A `macos:` token's whole-second start and microsecond remainder — the sysctl birth, verbatim; the addon writes seconds as a signed int64 and never zero. */
-const MACOS_START_TOKEN = /^macos:([1-9]\d{0,18}):(0|[1-9]\d{0,5})$/;
+export function writeHostStderr(value: string): void {
+  process.stderr.write(value);
+}
 
-/** The source of a start token. A value has one only in the form a read writes it. */
-export function startTimeTokenSource(
-  value: string,
-): 'linux' | 'macos' | 'posix' | 'windows' | undefined {
-  // A linux token is its boot id and clock ticks; a malformed value proves nothing, like a raw
-  // rendering, so the shape is required here rather than assumed from the prefix.
-  if (/^linux:[^:]+:\d+$/.test(value)) return 'linux';
-  if (value.startsWith('macos:')) {
-    const seconds = MACOS_START_TOKEN.exec(value)?.[1];
-    return seconds && BigInt(seconds) <= 9223372036854775807n ? 'macos' : undefined;
+export function hostNodeExecutablePath(): string {
+  return process.execPath;
+}
+
+export function hostNodeVersion(): string {
+  return process.version;
+}
+
+export const hostPlatform = (): NodeJS.Platform => process.platform;
+
+export function hostProcessId(): number {
+  return process.pid;
+}
+
+/**
+ * Why a process-identity read produced no evidence: only the two host refusals a gate can act on
+ * are classified. A read that ran and failed or timed out names no refusal; it stays unknown.
+ */
+export const PROCESS_IDENTITY_READ_REASONS = {
+  // The host refused the read itself, usually because a sandbox around this process denies it.
+  denied: 'process-identity-read-denied',
+  // The pinned process-table tool is not installed.
+  toolMissing: 'process-identity-tool-missing',
+} as const;
+
+export type ProcessIdentityReadUnavailableReason =
+  (typeof PROCESS_IDENTITY_READ_REASONS)[keyof typeof PROCESS_IDENTITY_READ_REASONS];
+
+/** A process-identity read that produced no evidence: the refusal, the pinned tool it ran, and the errno when one came. */
+export type ProcessIdentityReadUnavailable = Readonly<{
+  reason: ProcessIdentityReadUnavailableReason;
+  tool: string;
+  errno?: string;
+}>;
+
+/** The typed refusal a failed read names, classified from the errno exec reported, never its message: nothing when the failure proves no refusal. */
+export function classifyProcessIdentityReadFailure(
+  error: unknown,
+  tool: string,
+): ProcessIdentityReadUnavailable | undefined {
+  const errno = readExecErrnoCode(error);
+  if (errno === 'EPERM' || errno === 'EACCES')
+    return { reason: PROCESS_IDENTITY_READ_REASONS.denied, tool, errno };
+  if (errno === 'ENOENT') return { reason: PROCESS_IDENTITY_READ_REASONS.toolMissing, tool, errno };
+  return undefined;
+}
+
+function readExecErrnoCode(error: unknown): string | undefined {
+  let current: unknown = error;
+  for (let depth = 0; depth < 5 && current instanceof Error; depth += 1) {
+    const code = (current as NodeJS.ErrnoException).code;
+    if (typeof code === 'string' && ERRNO_CODE.test(code)) return code;
+    current = current.cause;
   }
-  const epochMs = /^posix:(0|[1-9]\d*000)$/.exec(value)?.[1];
-  if (epochMs !== undefined && Number(epochMs) <= POSIX_TOKEN_MAX_EPOCH_MS) return 'posix';
-  return /^\d{21}$/.test(value) ? 'windows' : undefined;
-}
-
-/** Positive proof of different lifetimes: two tokens from one source that differ. Unreadable, cross-source, malformed and raw `ps` strings prove nothing. */
-export function processStartTimesDiffer(
-  left: string | null | undefined,
-  right: string | null | undefined,
-): boolean {
-  if (!left || !right) return false;
-  const source = startTimeTokenSource(left);
-  return source !== undefined && source === startTimeTokenSource(right) && left !== right;
-}
-
-type DarwinIdentityScope = { observer: DarwinIdentityObserver | undefined };
-
-const darwinIdentityContext = new AsyncLocalStorage<DarwinIdentityScope>();
-let processDarwinIdentityObserver: DarwinIdentityObserver | undefined;
-
-/** Establishes the invocation's identity scope: preparation binds the resolved observer after the
- *  plugin sync, and every identity read in the invocation answers from it. */
-export function runWithDarwinIdentityScope<T>(task: () => Promise<T>): Promise<T> {
-  const scope: DarwinIdentityScope = { observer: undefined };
-  return darwinIdentityContext.run(scope, task);
-}
-
-/** Binds the resolved observer into the current invocation scope; outside one, nothing binds. */
-export function bindDarwinIdentityObserver(observer: DarwinIdentityObserver | undefined): void {
-  const scope = darwinIdentityContext.getStore();
-  if (scope !== undefined) scope.observer = observer;
-}
-
-/** Binds the observer for the lifetime of the daemon that owns this process. Explicit because the
- *  daemon outlives any single invocation; CLI processes never bind this way. */
-export function bindDaemonIdentityObserver(observer: DarwinIdentityObserver | undefined): void {
-  processDarwinIdentityObserver = observer;
-}
-
-export function currentDarwinIdentityObserver(): DarwinIdentityObserver | undefined {
-  // An existing scope is the answer even when its observer is explicitly empty: the daemon
-  // binding never leaks into an invocation that chose to answer nothing.
-  const scope = darwinIdentityContext.getStore();
-  return scope === undefined ? processDarwinIdentityObserver : scope.observer;
+  return undefined;
 }

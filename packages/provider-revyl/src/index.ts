@@ -58,6 +58,14 @@ function revyl(options: RevylPluginOptions = {}): ProviderAgentDevicePlugin {
             usesCloudWebDriverLease: false,
             holdsCloudDevice: true,
           },
+          profileFacts: async (platform, input) => {
+            if (platform !== 'ios' && platform !== 'android') return {};
+            if (input) {
+              const { requireRevylInput } = await import('./interaction-support.ts');
+              await requireRevylInput(platform, input);
+            }
+            return (await import('./facts-runtime.ts')).revylProfileFacts(platform);
+          },
           resolve: (context) =>
             import('./connection.ts').then(({ createRevylConnection }) =>
               createRevylConnection(withCredentials(context.host)).resolve(context),

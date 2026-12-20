@@ -690,7 +690,7 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
-| `android-snapshot-helper-not-current` | A current-only check found no current helper: nothing ran, so there is nothing to recover. |
+| `android-snapshot-helper-not-current` | The check could not establish a current build. |
 | `android_snapshot_helper_runtime_occupied` | Another helper process still holds UiAutomation, so nothing can take the runtime. |
 | `android_snapshot_helper_session_not_sent` | The connection failed or closed before the helper proved the session secret. |
 | `android_snapshot_helper_session_exchange_failed` | The command was sent, then the connection failed or closed before the helper answered. |
@@ -702,13 +702,19 @@ These reasons can come from more than one command.
 | `android_snapshot_helper_session_ready_malformed` | The readiness record the helper sent does not prove this session's protocol, socket, or secret. |
 | `android_snapshot_helper_session_exited_before_ready` | The helper process ended before it reported readiness. |
 
+### Android snapshot helper admission
+
+| Reason | Meaning |
+| --- | --- |
+| `android-snapshot-helper-admission-revoked` | A reset revoked the operation before it could use the helper. |
+| `android-snapshot-helper-route-closed` | The route closed before the operation could use the helper. |
+
 ### Android snapshot helper ownership
 
 | Reason | Meaning |
 | --- | --- |
 | `android-snapshot-helper-ownership-mismatch` | The helper changed or ended before a non-owning read could use its admitted identity. |
-| `android-snapshot-helper-session-unpublished` | A start finished after its route closed, its process exited or a reset began, so it was never published. |
-| `android-snapshot-helper-route-closed` | The route closed while a one-shot launch waited for its turn, so nothing was launched on it. |
+| `android-snapshot-helper-session-unpublished` | The helper process exited before its session could be published. |
 
 ### Android snapshot helper read
 
@@ -922,7 +928,7 @@ These reasons can come from more than one command.
 | `daemon-owner-embedded` | A live host process owns this daemon and ends it through its own `close()`. |
 | `daemon_shutting_down` | The daemon has begun to leave, so it refuses every new request; retry against a new daemon. |
 | `daemon-startup-failed` | Startup failed while this request waited for recovery. |
-| `daemon-identity-unavailable` | This daemon's own process-identity read did not answer — refused, or the tool missing, which `details.identityUnavailable.reason` tells apart — so no lifecycle fence can be verified. |
+| `daemon-identity-unavailable` | This daemon's own process-identity read did not answer — refused, missing, timed out, or failed — so no lifecycle fence can be verified. `details.identityUnavailable` is present only when the read was refused or the tool missing, and its `reason` tells the two apart. |
 | `daemon-owner-unrecognized` | The daemon record states an owner this build cannot prove, so `daemon stop` signaled nothing and a client did not replace that daemon. Stop the process by its own means and remove its daemon.json, or update agent-device if a newer build wrote the record. |
 | `daemon_retirement_unconfirmed` | A daemon was asked to retire, by `daemon stop`, by a client replacing it, or by cleanup after a replay, and the retirement could not be confirmed: its ownership, lock, record or cleanup stayed unresolved. `details.retirement` says which; state and diagnostics stay in the state directory. |
 | `daemon_exit_unconfirmed` | The stop could not confirm the daemon exited: the process stayed alive after the signal, the signal failed, or its start time or identity could not be verified. When the identity read is the read that did not answer, `details.identityUnavailable.reason` tells a refusal from a missing tool. |

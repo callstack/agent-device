@@ -4,8 +4,62 @@ import path from 'node:path';
 import { runCmdDetachedMonitored } from '@agent-device/host-kit/command';
 import { readProcessStartTime } from '@agent-device/host-kit/process';
 import { stopDaemonProcess } from '@agent-device/daemon-contracts/daemon-process';
-import type { DaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
+import type {
+  DaemonPaths,
+  ObservedDaemonIdentity,
+} from '@agent-device/daemon-contracts/daemon-resolution';
 import { launchDaemonProcess as launchOnHost } from '@agent-device/daemon-contracts/daemon-registration-owner';
+import { sleep } from '@agent-device/host-kit/retry';
+
+/** The registration fields every fixture in this family publishes. */
+export const fields = {
+  socketPort: 4210,
+  token: 'token',
+  version: '0.0.0-test',
+  codeOrigin: 'checkout' as const,
+  codeSignature: 'signature',
+};
+
+/**
+ * Every record these fixtures publish describes a detached daemon: they write the file directly and
+ * state no owner, which is exactly what a record predating the ownership field states.
+ */
+export function observedOf<T extends { pid: number; startTime: string | null }>(
+  identity: T,
+): ObservedDaemonIdentity {
+  return { ...identity, ownership: 'detached' as const };
+}
+
+/** Rewrites the registration beside a launched pid, as a record without a start time would. */
+export function replaceInfo(paths: DaemonPaths, pid: unknown, startTime?: string | null) {
+  fs.writeFileSync(
+    paths.infoPath,
+    JSON.stringify({ pid, processStartTime: startTime, token: 'token', port: 4210 }),
+  );
+}
+
+export async function waitForFixtureFile(filePath: string): Promise<void> {
+  const deadline = Date.now() + 2_000;
+  while (!fs.existsSync(filePath) && Date.now() < deadline) await sleep(20);
+  assert.equal(fs.existsSync(filePath), true);
+}
+
+/** Stops every launched fixture daemon, then removes the state directory. */
+export async function finishPrivateTestDaemons(
+  paths: DaemonPaths,
+  ...launches: (ReturnType<typeof launchDaemonProcess> | undefined)[]
+): Promise<void> {
+  for (const launch of launches) {
+    if (!launch) continue;
+    const termination = await stopDaemonProcess(
+      { pid: launch.pid, startTime: launch.startTime ?? null },
+      { mode: 'force', termTimeoutMs: 0, killTimeoutMs: 2_000 },
+    );
+    assert.notEqual(termination.status, 'retained', JSON.stringify(termination));
+    await launch.exited;
+  }
+  fs.rmSync(paths.baseDir, { recursive: true, force: true });
+}
 
 // c237027737: server-lifecycle.ts readLockInfo/acquireDaemonLock/releaseDaemonLock.
 const legacyLockProtocol = `

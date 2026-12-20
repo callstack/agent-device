@@ -1,18 +1,13 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import { afterEach, test, vi } from 'vitest';
 import { closeLoopbackServer, skipWhenLoopbackUnavailable } from '@agent-device/test-kit';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   isProcessAlive,
   readHostProcessIdentityObservations,
-  type DarwinIdentity,
 } from '@agent-device/host-kit/process';
-import * as hostProcess from '@agent-device/host-kit/process';
 import { finishRegisteredDaemonFixtures } from './registered-daemon-fixture.ts';
 import {
-  darwinRefusal,
-  darwinRefusalEvidence,
   draining,
   launchesFreshDaemonAt,
   okResult,
@@ -34,13 +29,6 @@ vi.mock('@agent-device/host-kit/process', async (importOriginal) => {
     readHostProcessIdentityObservations: vi.fn(actual.readHostProcessIdentityObservations),
     readProcessCommand: (pid: number) =>
       hostedByAnotherProcess ? 'node /opt/app/server.js' : actual.readProcessCommand(pid),
-    // Darwin's verifier reads the command from the typed observation: replace only the command.
-    readDarwinIdentity: (pid: number) => {
-      const observed = actual.readDarwinIdentity(pid);
-      return hostedByAnotherProcess && observed.outcome === 'observed'
-        ? { ...observed, command: 'node /opt/app/server.js' }
-        : observed;
-    },
   };
 });
 vi.mock('@agent-device/host-kit/retry', async (importOriginal) => ({
@@ -52,7 +40,6 @@ import { sleep } from '@agent-device/host-kit/retry';
 import type { EnsureDaemonOptions } from '@agent-device/contracts/client';
 import { captureHostEnvironment } from '@agent-device/host-kit/environment';
 import * as daemonEnsure from '../daemon-client-ensure.ts';
-import { ensureProxyUpstreamDaemon } from '../daemon-client-proxy-upstream.ts';
 
 const ensureDaemon = (options: EnsureDaemonOptions) =>
   daemonEnsure.ensureDaemon(options, captureHostEnvironment(process));
@@ -376,81 +363,3 @@ test('an embedded host that outlives the deadline and answers no probe is never 
   assert.equal(spawn.mock.calls.length, 0);
   drain.end();
 });
-
-const startupDetailsOf = (error: unknown) =>
-  (error as { details?: Record<string, unknown> }).details;
-// The strict observation under test answers one typed read; the real verifier consumes it.
-// Stubbing the read keeps the verifier's own gates in the test; stubbing the verifier would
-// stub away the very checks this test is named for.
-const answerObservation = (answer: DarwinIdentity) =>
-  vi.spyOn(hostProcess, 'readDarwinIdentity').mockReturnValue(answer);
-const refusedObservation: DarwinIdentity = { outcome: 'unanswered', failure: darwinRefusal };
-const mismatchedObservation: DarwinIdentity = {
-  outcome: 'observed',
-  state: 'S',
-  startTime: 'macos:1760000000:1',
-  command: 'vim src/daemon.ts',
-};
-
-test.skipIf(process.platform !== 'darwin')(
-  'the strict observation gates both Darwin grants',
-  async (t) => {
-    if (!(await withLoopback(t))) return;
-    const { stateDir, paths } = stateDirAndPaths();
-    const stand = await startScriptedDaemon(okResult({}));
-    const { child } = await registerDaemon(paths, { httpPort: stand.port });
-    const upstream = () =>
-      ensureProxyUpstreamDaemon({ stateDir, host: captureHostEnvironment(process) });
-    try {
-      assert.ok(await upstream(), 'the real observation grants the reuse');
-      const observation = answerObservation(refusedObservation);
-      await assert.rejects(upstream(), (error: unknown) => {
-        assert.deepEqual(startupDetailsOf(error)?.identityUnavailable, darwinRefusalEvidence);
-        return true;
-      });
-      assert.ok(fs.existsSync(paths.infoPath), 'the registration is kept');
-      assert.ok(isProcessAlive(child.pid), 'and is not signaled');
-      observation.mockReturnValue(mismatchedObservation);
-      await assert.rejects(upstream(), (error: unknown) => {
-        // An observed lifetime that answers something else is unproven, not unavailable.
-        assert.equal(startupDetailsOf(error)?.reason, 'daemon_registration_unproven');
-        assert.equal(startupDetailsOf(error)?.identityUnavailable, undefined);
-        return true;
-      });
-    } finally {
-      await closeLoopbackServer(stand.server);
-    }
-
-    for (const denied of [true, false]) {
-      const { stateDir, paths } = stateDirAndPaths();
-      const stand = await startScriptedDaemon(okResult({}));
-      launchesFreshDaemonAt(spawn, paths, stand.port);
-      answerObservation(denied ? refusedObservation : mismatchedObservation);
-      try {
-        await assert.rejects(
-          ensureDaemon({ stateDir, daemonTransport: 'http' }),
-          (error: unknown) => {
-            const details = startupDetailsOf(error);
-            assert.equal(details?.kind, 'daemon_startup_failed');
-            assert.equal(details?.infoPath, paths.infoPath);
-            assert.deepEqual(details?.cleanupResults, []);
-            assert.ok(details?.phases && details?.metadataState);
-            if (denied) {
-              assert.equal(details?.reason, 'startup-identity-unavailable');
-              assert.deepEqual(details?.identityUnavailable, darwinRefusalEvidence);
-              const hint = String(details?.hint);
-              assert.doesNotMatch(hint, /overloaded|sandbox|escalat|bypass|privile/i);
-            } else {
-              assert.equal(details?.reason, 'daemon_registration_unproven');
-            }
-            return true;
-          },
-        );
-        const launchedPid = spawn.mock.results.at(-1)?.value?.pid as number;
-        assert.ok(isProcessAlive(launchedPid), 'the uncertain launch is not retired');
-      } finally {
-        await closeLoopbackServer(stand.server);
-      }
-    }
-  },
-);

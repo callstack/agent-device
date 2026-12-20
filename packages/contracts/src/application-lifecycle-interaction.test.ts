@@ -302,7 +302,7 @@ test('a clear-app-state or --activity open does not consult the foreground read'
   ]);
 });
 
-test('a URL pair open does not consult the foreground read', async () => {
+test('direct URL opens skip the foreground read and identify only an explicit app', async () => {
   let reads = 0;
   const lifecycle = bindLocalDirectApplicationLifecycle({
     owner: 'Linux',
@@ -316,10 +316,23 @@ test('a URL pair open does not consult the foreground read', async () => {
     },
   });
 
-  await lifecycle.openApplication(
+  const pair = await lifecycle.openApplication(
     openInput({ positionals: ['com.example.app', 'example://home'] }),
   );
-
+  expect(pair.appBundleId).toBe('com.example.app');
+  expect(pair.urlHandlerUnknown).toBeUndefined();
+  const url = 'example://home';
+  const resolved = await lifecycle.resolveOpenTarget({
+    target: url,
+    surface: 'app',
+    currentAppBundleId: 'com.example.app',
+  });
+  expect(resolved.appBundleId).toBe('com.example.app');
+  const bare = await lifecycle.openApplication(
+    openInput({ ...resolved, target: url, positionals: [url] }),
+  );
+  expect(bare.appBundleId).toBeUndefined();
+  expect(bare.urlHandlerUnknown).toBe(true);
   expect(reads).toBe(0);
 });
 

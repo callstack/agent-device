@@ -11,11 +11,13 @@ const HELPER_RUNTIME_RESET_DELAY_MS = 150;
 
 /** A cancelled `signal` ends the reset early; the caller decides what a cancellation answers. */
 export async function resetAndroidSnapshotHelperRuntime(params: {
+  revision?: AbortSignal;
   adb: AndroidAdbExecutor;
   packageName: string;
   signal?: AbortSignal;
 }): Promise<void> {
   await stopAndroidSnapshotHelperRuntime(params);
+  if (params.revision?.aborted) return;
   await sleep(HELPER_RUNTIME_RESET_DELAY_MS, params.signal);
   // A cancelled reset may have cut the force-stop or the settle short, so it does not report one.
   if (params.signal?.aborted) return;
@@ -45,14 +47,21 @@ export async function captureRetryingRefusedAndroidSnapshotHelperStart(params: {
     return await params.capture();
   } catch (error) {
     params.signal?.throwIfAborted();
-    if (params.sessionReady || !isAndroidSnapshotHelperStartFailure(error)) throw error;
+    if (
+      params.sessionReady ||
+      params.installCheck.failed() ||
+      !isAndroidSnapshotHelperStartFailure(error)
+    )
+      throw error;
     emitDiagnostic({
       level: 'warn',
       phase: 'android_snapshot_helper_start_retry',
       data: { instrumentation: normalizeError(error).details?.instrumentation },
     });
-    await resetAndroidSnapshotHelperRuntime(params);
+    const revision = params.installCheck.revision();
+    await resetAndroidSnapshotHelperRuntime({ ...params, revision });
     params.signal?.throwIfAborted();
+    revision?.throwIfAborted();
     params.installCheck.forget();
     return await params.capture();
   }

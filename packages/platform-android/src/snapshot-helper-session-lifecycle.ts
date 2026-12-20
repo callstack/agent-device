@@ -21,17 +21,19 @@ import {
   forgetAndroidAdbShellProtocolProbe,
   resetAndroidAdbShellProtocolProbes,
 } from './adb-shell-protocol.ts';
-import { currentAndroidHostAdbRoute, endAndroidHostAdbRoute } from './adb-provider-scope.ts';
 import { androidAdbRouteTeardownTransport, type AndroidAdbRoute } from './adb-transport.ts';
 import {
-  androidHelperRouteKeys,
+  androidHelperEpoch,
+  androidHelperAdmissionError,
+  revokeAndroidHelperAdmissions,
+  retireAndroidHostRoute,
+  retireAndroidHelperKeys,
+  ROUTE_DRAIN_TIMEOUT_MS,
   closeAndroidHelperRouteKeys,
-  isAndroidHelperRouteClosed,
   isAndroidHelperStateShared,
   ANDROID_SNAPSHOT_HELPER_DEVICE_RETIREMENT_TIMEOUT_MS,
   ANDROID_SNAPSHOT_HELPER_HOST_PROCESS_EXIT_GRACE_MS,
   forgetAndroidSnapshotHelperRetirement,
-  hasPendingAndroidSnapshotHelperRetirement,
   observeAndroidSnapshotHelperProcessExit,
   recoverAndroidSnapshotHelperRetirement,
   recordAndroidSnapshotHelperRelease,
@@ -78,10 +80,8 @@ const SESSION_RETRY_CEILING_MS = 60_000;
 const SNAPSHOT_HELPER_OWNERSHIP_REASONS = {
   // The helper changed or ended before a non-owning read could use its admitted identity.
   identityMismatch: { reason: 'android-snapshot-helper-ownership-mismatch' },
-  // A start finished after its route closed, its process exited or a reset began, so it was never published.
+  // The helper process exited before its session could be published.
   unpublished: { reason: 'android-snapshot-helper-session-unpublished' },
-  // The route closed while a one-shot launch waited for its turn, so nothing was launched on it.
-  routeClosed: { reason: 'android-snapshot-helper-route-closed' },
 } as const satisfies ReasonTable<'android snapshot helper ownership'>;
 
 export type AndroidSnapshotHelperSessionHelperIdentity = {
@@ -94,6 +94,8 @@ export type AndroidSnapshotHelperSessionHelperIdentity = {
 
 export type AndroidSnapshotHelperSession = {
   identity: string;
+  epoch: number;
+  revision?: AbortSignal;
   deviceKey: string;
   helper: AndroidSnapshotHelperSessionHelperIdentity;
   port: number;
@@ -134,16 +136,21 @@ export function markAndroidSnapshotHelperSessionDead(session: AndroidSnapshotHel
 /** The generation a caller holds is still the device's ready session. */
 export function isCurrentAndroidSnapshotHelperSession(
   session: AndroidSnapshotHelperSession,
+  identity?: string,
 ): boolean {
-  return sessions().get(session.deviceKey) === session && session.state.kind === 'ready';
+  return (
+    (identity === undefined || session.identity === identity) &&
+    sessions().get(session.deviceKey) === session &&
+    session.state.kind === 'ready' &&
+    !session.revision?.aborted &&
+    !androidHelperAdmissionError(session.deviceKey, Math.min(session.epoch, operationEpoch()))
+  );
 }
 
 type RouteOperations = { running: number; drained: (() => void)[] };
 const routeOperationsSlot = Symbol('androidHelperRouteOperations');
 const routeOperations = (): Map<string, RouteOperations> =>
   runtimeSlot(routeOperationsSlot, () => new Map<string, RouteOperations>());
-const ROUTE_DRAIN_TIMEOUT_MS = 10_000;
-const ROUTE_STOP_TURN_TIMEOUT_MS = 2_000;
 
 /** Runs one helper send, one-shot run or hold on a route, so the route's close can drain it. */
 export async function trackAndroidHelperRouteOperation<T>(
@@ -186,30 +193,24 @@ async function inSessionTransition<T>(
   const tail = previous.then(() => done);
   transitions().set(deviceKey, tail);
   try {
-    await waitForTransitionTurn(previous, signal);
+    if (signal) {
+      const { awaitWithSignal } = await import('@agent-device/kernel/await-with-signal');
+      await awaitWithSignal(previous, signal, () => signal.reason);
+    } else await previous;
   } catch (error) {
     release();
     throw error;
   }
   try {
+    // A replacement may have taken the device while a content retry waited for this turn.
+    const scope = helperOperationScope.getStore();
+    if (scope?.producer && scope.producer !== producers().get(deviceKey))
+      scope.producer = 'borrowed';
     return await run();
   } finally {
     release();
     if (transitions().get(deviceKey) === tail) transitions().delete(deviceKey);
   }
-}
-async function waitForTransitionTurn(previous: Promise<void>, signal?: AbortSignal): Promise<void> {
-  if (!signal) return await previous;
-  signal.throwIfAborted();
-  await new Promise<void>((resolve, reject) => {
-    const onAbort = () => reject(signal.reason);
-    signal.addEventListener('abort', onAbort, { once: true });
-    // `previous` never rejects: each transition releases its turn in a `finally`.
-    void previous.then(() => {
-      signal.removeEventListener('abort', onAbort);
-      resolve();
-    });
-  });
 }
 
 /**
@@ -273,14 +274,14 @@ type HelperOperationScope = {
   readonly parent: HelperOperationScope | undefined;
   readonly epoch: number;
   readonly started: Set<AndroidSnapshotHelperSession>;
-  producer?: object;
+  producer?: object | 'borrowed';
   releaseOnExit?: boolean;
 };
 const helperOperationScope = new AsyncLocalStorage<HelperOperationScope>();
 
 function openHelperOperationScope(): HelperOperationScope {
   const parent = helperOperationScope.getStore();
-  return { parent, epoch: parent?.epoch ?? resetEpoch().value, started: new Set() };
+  return { parent, epoch: parent?.epoch ?? androidHelperEpoch(), started: new Set() };
 }
 
 /** Admits one capture; a reset after admission keeps its starts unpublished. */
@@ -302,9 +303,13 @@ async function stopAndroidHelperGenerations(
 }
 
 /** The session or one-shot run whose output the current operation reads. */
-export function recordAndroidHelperProducer(producer: object): void {
+export function recordAndroidHelperProducer(producer: object | 'borrowed'): void {
   const scope = helperOperationScope.getStore();
-  if (scope) scope.producer = producer;
+  if (scope && scope.producer !== 'borrowed') scope.producer = producer;
+}
+
+export function isAndroidHelperBorrowed(ownsHelperSession = true): boolean {
+  return !ownsHelperSession || helperOperationScope.getStore()?.producer === 'borrowed';
 }
 
 const producersSlot = Symbol('androidHelperProducers');
@@ -335,7 +340,8 @@ export async function acquireAndroidSnapshotHelperSession(
   installCheck: AndroidSnapshotHelperInstallCheck,
 ): Promise<AndroidSnapshotHelperSessionAcquisition | undefined> {
   const { deviceKey } = options;
-  const admittedEpoch = helperOperationScope.getStore()?.epoch ?? resetEpoch().value;
+  const checkAdmission = bindAndroidHelperAdmission(deviceKey);
+  checkAdmission();
   if (!isAndroidHelperStateShared(deviceKey)) {
     // A route-less provider's helper state lives for one operation, and a session outlives it.
     emitDiagnostic({
@@ -375,7 +381,7 @@ export async function acquireAndroidSnapshotHelperSession(
     installCheck,
     resolved,
     startBudgetMs: resolveAndroidSnapshotHelperSessionBudgetMs(callerResolved.commandTimeoutMs),
-    admittedEpoch,
+    checkAdmission,
   });
   return session ? { session, resolved, deviceKey } : undefined;
 }
@@ -387,8 +393,9 @@ export async function acquireAndroidSnapshotHelperSession(
 export async function getLiveAndroidSnapshotHelperSession(
   deviceKey: string,
 ): Promise<AndroidSnapshotHelperSession | undefined> {
+  if (helperOperationScope.getStore()) requireHelperAdmission(deviceKey);
   const session = sessions().get(deviceKey);
-  if (session && session.state.kind !== 'ready') {
+  if (session && !isCurrentAndroidSnapshotHelperSession(session)) {
     await stopAndroidSnapshotHelperSession(session, { force: true });
     return undefined;
   }
@@ -402,13 +409,36 @@ type AndroidSnapshotHelperSessionStart = {
   installCheck: AndroidSnapshotHelperInstallCheck;
   resolved: AndroidSnapshotHelperResolvedCaptureOptions;
   startBudgetMs: number;
-  admittedEpoch: number;
+  checkAdmission: () => void;
 };
 
-function isAndroidHelperStartAdmitted(params: AndroidSnapshotHelperSessionStart): boolean {
-  return (
-    isAndroidHelperStateShared(params.deviceKey) && resetEpoch().value === params.admittedEpoch
+export function operationEpoch(): number {
+  return helperOperationScope.getStore()?.epoch ?? androidHelperEpoch();
+}
+
+export function bindAndroidHelperAdmission(deviceKey: string): () => void {
+  return requireHelperAdmission.bind(null, deviceKey, operationEpoch());
+}
+
+export function requireHelperAdmission(deviceKey: string, epoch = operationEpoch()): void {
+  const error = androidHelperAdmissionError(deviceKey, epoch);
+  if (error) throw error;
+}
+
+function helperOwnershipMismatch() {
+  const message = 'The active Android helper belongs to another capture identity.';
+  return new AppError(
+    'COMMAND_FAILED',
+    message,
+    SNAPSHOT_HELPER_OWNERSHIP_REASONS.identityMismatch,
   );
+}
+
+async function borrowSession(params: AndroidSnapshotHelperSessionStart) {
+  if (params.options.ownsHelperSession) await params.installCheck.ensure();
+  const live = sessions().get(params.deviceKey);
+  if (live && isCurrentAndroidSnapshotHelperSession(live, params.identity)) return live;
+  throw helperOwnershipMismatch();
 }
 
 async function resolveAndroidSnapshotHelperSession(
@@ -421,26 +451,18 @@ async function resolveAndroidSnapshotHelperSession(
     });
     return undefined;
   }
-  if (params.options.ownsHelperSession === false) {
-    const live = sessions().get(params.deviceKey);
-    if (live && isReusableAndroidSnapshotHelperSession(live, params.identity)) return live;
-    throw new AppError(
-      'COMMAND_FAILED',
-      'The active Android helper belongs to another capture identity.',
-      {
-        reason: SNAPSHOT_HELPER_OWNERSHIP_REASONS.identityMismatch.reason,
-      },
-    );
-  }
   return await inSessionTransition(
     params.deviceKey,
     async () => {
-      if (!isAndroidHelperStartAdmitted(params)) return undefined;
+      params.checkAdmission();
+      if (isAndroidHelperBorrowed(params.options.ownsHelperSession))
+        return await borrowSession(params);
       await recoverAndroidSnapshotHelperRetirement({
         deviceKey: params.deviceKey,
         adb: params.options.adb,
         signal: params.options.signal,
       });
+      params.checkAdmission();
       await retireUnusableAndroidSnapshotHelperSession(params.deviceKey, params.identity);
       const existing = sessions().get(params.deviceKey);
       // A start queued behind one that failed meets that failure's backoff here.
@@ -454,6 +476,7 @@ async function resolveAndroidSnapshotHelperSession(
       // Checked inside the transition but outside the start's own failure handling, so an install
       // failure stays the command's answer instead of becoming a start backoff.
       if (!existing) await params.installCheck.ensure();
+      params.checkAdmission();
       const session = existing ?? (await tryStartAndroidSnapshotHelperSession(params));
       for (let scope = helperOperationScope.getStore(); scope; scope = scope.parent) {
         if (session && !existing) scope.started.add(session);
@@ -477,19 +500,13 @@ async function retireUnusableAndroidSnapshotHelperSession(
   identity: string,
 ): Promise<void> {
   const cached = sessions().get(deviceKey);
-  if (!cached || isReusableAndroidSnapshotHelperSession(cached, identity)) return;
+  if (!cached || isCurrentAndroidSnapshotHelperSession(cached, identity)) return;
   // A process that already exited cannot answer the forwarded port, so there is nothing left to ask
   // it to quit gracefully.
   await stopRegisteredSession(deviceKey, cached, { force: cached.state.kind === 'dead' });
 }
 
-/**
- * Starts the helper, or answers `undefined` for a start that failed. A start that failed is not a
- * command that failed — the caller answers with the one-shot transport. Any failure earns the same
- * timed backoff under the capture identity, so a burst of commands does not re-pay a slow failure.
- * An older helper refuses the versioned session mode at launch, so its start fails here like any
- * other and later commands stay one-shot until the backoff expires. No answer marks a build for good.
- */
+/** Failed launches fall back to one-shot and temporarily back off this capture identity. */
 async function tryStartAndroidSnapshotHelperSession(
   params: AndroidSnapshotHelperSessionStart,
 ): Promise<AndroidSnapshotHelperSession | undefined> {
@@ -498,6 +515,8 @@ async function tryStartAndroidSnapshotHelperSession(
     return await startAndroidSnapshotHelperSession(params);
   } catch (error) {
     // The launch failed, so the one-shot run that answers instead checks the install again.
+    params.checkAdmission();
+    params.installCheck.revision()?.throwIfAborted();
     params.installCheck.forget();
     params.options.signal?.throwIfAborted();
     const reason = error instanceof AppError ? error.details?.reason : undefined;
@@ -565,7 +584,9 @@ export async function retireFailedAndroidSnapshotHelperSession(params: {
       signal: params.signal,
       cause: params.cause,
     });
-    if (!params.signal?.aborted) recordFailedSessionBackoff(params);
+    if (!params.signal?.aborted && !androidHelperAdmissionError(session.deviceKey, session.epoch)) {
+      recordFailedSessionBackoff(params);
+    }
   });
   if (retired) return;
   params.signal?.throwIfAborted();
@@ -619,19 +640,6 @@ export function recordAndroidSnapshotHelperReusedCapture(identity: string): void
   silentReusedSessions().delete(identity);
 }
 
-/**
- * A cached session is worth writing to only while it belongs to this helper build and its
- * instrumentation process is still running. The helper binds its session socket inside that
- * process, so a process that has exited has nobody left to accept on the forwarded port: the
- * command would die on a dead socket and fall back, instead of starting a helper that can answer.
- */
-function isReusableAndroidSnapshotHelperSession(
-  session: AndroidSnapshotHelperSession,
-  identity: string,
-): boolean {
-  return session.identity === identity && session.state.kind === 'ready';
-}
-
 async function startAndroidSnapshotHelperSession(
   params: AndroidSnapshotHelperSessionStart,
 ): Promise<AndroidSnapshotHelperSession> {
@@ -644,12 +652,16 @@ async function startAndroidSnapshotHelperSession(
     timeoutMs: FORWARD_TIMEOUT_MS,
     signal: params.options.signal,
   });
-  if (!isAndroidHelperStartAdmitted(params)) {
+  const revision = params.installCheck.revision();
+  try {
+    params.checkAdmission();
+    revision?.throwIfAborted();
+  } catch (error) {
     await params.options.adb(['forward', '--remove', `tcp:${port}`], {
       allowFailure: true,
       timeoutMs: FORWARD_TIMEOUT_MS,
     });
-    throw unpublishedSessionError();
+    throw error;
   }
   const sessionArgs = buildAndroidSnapshotHelperArgs(
     { ...params.resolved, emitChunks: false },
@@ -661,6 +673,8 @@ async function startAndroidSnapshotHelperSession(
   });
   const processRecord = recordInstrumentationProcess(childProcess);
   const session: AndroidSnapshotHelperSession = {
+    epoch: operationEpoch(),
+    revision,
     identity: params.identity,
     deviceKey: params.deviceKey,
     helper: {
@@ -703,7 +717,9 @@ async function startAndroidSnapshotHelperSession(
     );
     session.commands = ready.commands;
     session.secret = ready.secret;
-    if (!isAndroidHelperStartAdmitted(params) || session.state.kind !== 'starting') {
+    params.checkAdmission();
+    revision?.throwIfAborted();
+    if (session.state.kind !== 'starting') {
       throw unpublishedSessionError();
     }
     session.state = { kind: 'ready' };
@@ -743,8 +759,7 @@ async function startAndroidSnapshotHelperSession(
         port: session.port,
         packageName: session.helper.packageName,
         timeoutMs: ANDROID_SNAPSHOT_HELPER_DEVICE_RETIREMENT_TIMEOUT_MS,
-        // Startup failed before the helper could acknowledge anything, so nothing proves it
-        // released UiAutomation.
+        revision,
         forceStopRuntime: true,
       }),
     ]);
@@ -754,6 +769,8 @@ async function startAndroidSnapshotHelperSession(
       deviceKey: params.deviceKey,
       packageName: session.helper.packageName,
       adb: session.adb,
+      epoch: session.epoch,
+      revision,
       cause: error,
     });
     throw error;
@@ -776,9 +793,30 @@ export async function stopAndroidSnapshotHelperSession(
   generation: AndroidSnapshotHelperSession,
   options: AndroidSnapshotHelperSessionStopOptions = {},
 ): Promise<boolean> {
-  return await inGenerationTurn(
-    generation,
-    async () => await stopRegisteredSession(generation.deviceKey, generation, options),
+  return await inGenerationTurn(generation, async () => {
+    await stopRegisteredSession(generation.deviceKey, generation, options);
+  });
+}
+
+/** Initial preparation takes a turn. Launches already in a turn call the same check directly. */
+export async function prepareAndroidHelperInstall(
+  deviceKey: string,
+  check: AndroidSnapshotHelperInstallCheck,
+  signal?: AbortSignal,
+) {
+  const checkAdmission = bindAndroidHelperAdmission(deviceKey);
+  return await inSessionTransition(
+    deviceKey,
+    async () => {
+      checkAdmission();
+      const session = sessions().get(deviceKey);
+      const install = await check.ensure();
+      const cause = 'The helper package was replaced.';
+      if (session && install.installed) await stopRegisteredSession(deviceKey, session, { cause });
+      checkAdmission();
+      return install;
+    },
+    signal,
   );
 }
 
@@ -786,12 +824,12 @@ async function stopRegisteredSession(
   deviceKey: string,
   session: AndroidSnapshotHelperSession,
   options: AndroidSnapshotHelperSessionStopOptions,
-): Promise<void> {
+): Promise<boolean> {
   sessions().delete(deviceKey);
   const exitedOnItsOwn = session.state.kind === 'dead';
   session.state = { kind: 'stopping' };
   if (exitedOnItsOwn) await reportSessionExitedOnItsOwn(deviceKey, session);
-  await retireStoppingSession(deviceKey, session, options);
+  return await retireStoppingSession(deviceKey, session, options);
 }
 
 /**
@@ -809,34 +847,33 @@ export async function runAndroidHelperOneShot<T>(
     replacing?: AndroidSnapshotHelperSession;
     signal?: AbortSignal;
   },
-  launch: () => Promise<T>,
+  launch: (checkAdmission: () => void) => Promise<T>,
 ): Promise<T> {
   const { deviceKey, signal } = params;
+  const checkAdmission = bindAndroidHelperAdmission(deviceKey);
   return await trackAndroidHelperRouteOperation(
     deviceKey,
     async () =>
       await inSessionTransition(
         deviceKey,
         async () => {
-          if (isAndroidHelperRouteClosed(deviceKey)) {
-            throw new AppError('COMMAND_FAILED', 'The helper route closed before the launch.', {
-              reason: SNAPSHOT_HELPER_OWNERSHIP_REASONS.routeClosed.reason,
-              dispatched: 'no',
-            });
-          }
+          checkAdmission();
+          if (isAndroidHelperBorrowed()) throw helperOwnershipMismatch();
           const current = sessions().get(deviceKey);
-          if (current?.state.kind === 'ready' && current !== params.replacing) {
-            throw androidSnapshotHelperSessionGenerationChanged(params.command, current.port);
-          }
           if (current) {
+            if (isCurrentAndroidSnapshotHelperSession(current) && current !== params.replacing)
+              throw androidSnapshotHelperSessionGenerationChanged(params.command, current.port);
             const force = current.state.kind === 'dead';
             await stopRegisteredSession(deviceKey, current, { force, signal });
+            checkAdmission();
           }
           await recoverAndroidSnapshotHelperRetirement({ deviceKey, adb: params.adb, signal });
+          checkAdmission();
           const producer = {};
           producers().set(deviceKey, producer);
+          const result = await launch(checkAdmission);
           recordAndroidHelperProducer(producer);
-          return await launch();
+          return result;
         },
         signal,
       ),
@@ -845,6 +882,7 @@ export async function runAndroidHelperOneShot<T>(
 
 /** Retires the producer of unusable content, unless a later launch replaced it. */
 export async function rejectAndroidHelperContent(params: {
+  revision?: AbortSignal;
   deviceKey: string;
   adb: AndroidAdbExecutor;
   packageName: string;
@@ -853,7 +891,7 @@ export async function rejectAndroidHelperContent(params: {
 }): Promise<void> {
   const { deviceKey } = params;
   const producer = helperOperationScope.getStore()?.producer;
-  if (!producer || producers().get(deviceKey) !== producer) return;
+  if (!producer || producer === 'borrowed' || producers().get(deviceKey) !== producer) return;
   await inSessionTransition(
     deviceKey,
     async () => {
@@ -882,16 +920,7 @@ export async function rejectAndroidHelperContent(params: {
 export async function stopAndroidHostSnapshotHelperSession(
   device: Pick<DeviceInfo, 'id'>,
 ): Promise<void> {
-  const route = currentAndroidHostAdbRoute(device.id);
-  if (!route) return;
-  const keys = androidHelperRouteKeys(route);
-  const deadline = AbortSignal.timeout(ROUTE_DRAIN_TIMEOUT_MS);
-  for (const deviceKey of keys) {
-    await closeAndroidHelperRouteKey(deviceKey, deadline, 'The local owner closed it.');
-  }
-  if (keys.some(hasPendingAndroidSnapshotHelperRetirement)) return;
-  endAndroidHostAdbRoute(device.id);
-  await closeAndroidAdbRoute(route);
+  forgetClosedKeys(await retireAndroidHostRoute(device.id, closeAndroidHelperRouteKey));
 }
 
 /**
@@ -902,91 +931,67 @@ export async function stopAndroidHostSnapshotHelperSession(
  * serial.
  */
 export async function closeAndroidAdbRoute(route: AndroidAdbRoute): Promise<void> {
-  const teardown = androidAdbRouteTeardownTransport(route);
-  const deadline = AbortSignal.timeout(ROUTE_DRAIN_TIMEOUT_MS);
-  for (const deviceKey of closeAndroidHelperRouteKeys(route)) {
-    try {
-      await closeAndroidHelperRouteKey(deviceKey, deadline, 'The route owner closed it.', teardown);
-    } finally {
-      operationHolds().delete(deviceKey);
-      producers().delete(deviceKey);
-      if (forgetAndroidSnapshotHelperRetirement(deviceKey)) {
-        emitDiagnostic({
-          level: 'warn',
-          phase: 'android_snapshot_helper_release_uncertain',
-          data: { deviceKey },
-        });
-      }
-      forgetAndroidAdbShellProtocolProbe(deviceKey);
-    }
+  const keys = closeAndroidHelperRouteKeys(route);
+  await retireAndroidHelperKeys(keys, closeAndroidHelperRouteKey, {
+    cause: 'The route owner closed it.',
+    adb: androidAdbRouteTeardownTransport(route),
+  });
+  forgetClosedKeys(keys);
+}
+
+function forgetClosedKeys(keys: readonly string[]): void {
+  for (const deviceKey of keys) {
+    operationHolds().delete(deviceKey);
+    producers().delete(deviceKey);
+    forgetAndroidSnapshotHelperRetirement(deviceKey);
+    forgetAndroidAdbShellProtocolProbe(deviceKey);
   }
 }
 
 async function closeAndroidHelperRouteKey(
   deviceKey: string,
-  deadline: AbortSignal,
-  cause: string,
-  adb?: AndroidAdbExecutor,
-): Promise<void> {
+  options: AndroidSnapshotHelperSessionStopOptions,
+): Promise<boolean> {
+  const session = sessions().get(deviceKey);
   const entry = routeOperations().get(deviceKey);
   const operations = entry && new Promise<void>((resolve) => entry.drained.push(resolve));
   const drained = Promise.all([operations, transitions().get(deviceKey)]).then(() => {});
-  if (!(await waitForAndroidSnapshotHelperProcessExit(drained, ROUTE_DRAIN_TIMEOUT_MS, deadline))) {
+  const ready = await waitForAndroidSnapshotHelperProcessExit(
+    drained,
+    ROUTE_DRAIN_TIMEOUT_MS,
+    options.deadline,
+  );
+  if (!ready) {
     emitDiagnostic({
       level: 'warn',
       phase: 'android_snapshot_helper_route_drain_timeout',
       data: { deviceKey },
     });
   }
-  // The drain bounds the wait for running work, not whether the registered session stops.
-  const turn = new AbortController();
-  const turnTimer = setTimeout(() => turn.abort(), ROUTE_STOP_TURN_TIMEOUT_MS);
-  let turnTaken = false;
-  await inSessionTransition(
+  // Recovery can enter the queue during the drain, even if it already removed the generation.
+  const released = await inSessionTransition(
     deviceKey,
     async () => {
-      turnTaken = true;
-      const session = sessions().get(deviceKey);
-      if (session) {
-        await stopRegisteredSession(deviceKey, session, { cause, ...(adb ? { adb } : {}) });
-      }
+      if (!session || sessions().get(deviceKey) !== session) return true;
+      return await stopRegisteredSession(deviceKey, session, options);
     },
-    turn.signal,
-  ).catch(() => {});
-  clearTimeout(turnTimer);
-  // A stop that ran and failed leaves its pending release for the caller to report.
-  if (!turnTaken) {
-    emitDiagnostic({
-      level: 'warn',
-      phase: 'android_snapshot_helper_release_uncertain',
-      data: { deviceKey },
-    });
-  }
+    options.deadline,
+  );
+  return ready && released;
 }
 
-/** Bumped by each reset, so a command admitted before it starts and publishes nothing. */
-const resetEpochSlot = Symbol('androidSnapshotHelperResetEpoch');
-const resetEpoch = (): { value: number } => runtimeSlot(resetEpochSlot, () => ({ value: 0 }));
-
 export async function resetAndroidSnapshotHelperSessions(): Promise<void> {
-  resetEpoch().value += 1;
-  try {
-    await Promise.allSettled(transitions().values());
-    for (const [deviceKey, session] of sessions()) {
-      await inSessionTransition(deviceKey, async () => {
-        if (sessions().get(deviceKey) === session) {
-          await stopRegisteredSession(deviceKey, session, {});
-        }
-      });
-    }
-  } finally {
-    // One teardown that throws must not leave the next caller believing a pending
-    // retirement, or a failed start is still standing.
-    failedSessions().clear();
-    silentReusedSessions().clear();
-    operationHolds().clear();
-    producers().clear();
-    resetAndroidSnapshotHelperRetirements();
-    resetAndroidAdbShellProtocolProbes();
-  }
+  const resetEpoch = revokeAndroidHelperAdmissions();
+  // Clear the old epoch before yielding. A successor can publish while another key drains.
+  failedSessions().clear();
+  silentReusedSessions().clear();
+  operationHolds().clear();
+  producers().clear();
+  resetAndroidSnapshotHelperRetirements();
+  resetAndroidAdbShellProtocolProbes();
+  const keys = [sessions(), transitions(), routeOperations()].flatMap((map) => [...map.keys()]);
+  await retireAndroidHelperKeys([...new Set(keys)], closeAndroidHelperRouteKey, {
+    cause: 'The helper sessions were reset.',
+    resetEpoch,
+  });
 }
