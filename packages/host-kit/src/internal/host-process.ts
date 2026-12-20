@@ -303,7 +303,7 @@ function readDarwinCommand(
   return observed.command;
 }
 
-/** The start time, and with `onUnavailable` the failure of the read that never ran. Darwin answers from the registered observer when one is installed, else the process table. */
+/** The start time, and with `onUnavailable` the failure of the read that never ran. Darwin answers from the process table. */
 export function readProcessStartTime(
   pid: number,
   onUnavailable?: ProcessIdentityReadFailureObserver,

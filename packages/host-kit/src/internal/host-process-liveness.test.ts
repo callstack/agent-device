@@ -84,7 +84,7 @@ function mockProcReads(read: (path: string) => string): void {
 }
 
 beforeEach(() => {
-  // macOS identity answers from the addon boundary, so every ps-parse case pins the platform.
+  // Every ps-parse case pins the platform so the identity answer stays deterministic.
   Object.defineProperty(process, 'platform', { ...HOST_PLATFORM, value: 'linux' });
   mockLinuxProcessStatAbsent();
   mockRunCmdSync.mockReset();
