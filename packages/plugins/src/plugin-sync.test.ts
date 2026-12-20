@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, test, vi } from 'vitest';
 import { runCmd } from '@agent-device/host-kit/command';
 import { tryAcquireProcessLock } from '@agent-device/host-kit/file';
+import { AppError } from '@agent-device/kernel/errors';
 import {
   bindDaemonIdentityObserver,
   bindDarwinIdentityObserver,
@@ -16,6 +17,7 @@ import {
 /** The observer shape the identity hook accepts, derived from the bind function. */
 type IdentityObserver = Parameters<typeof bindDarwinIdentityObserver>[0];
 import { getProviderPluginDeclaration } from '@agent-device/contracts/provider-plugin-catalog';
+import { PLUGIN_REASONS } from './contract.ts';
 import { markPluginsSynced, pluginHome, pluginSource, selectPlugin } from '@agent-device/test-kit';
 import {
   bindDarwinIdentityReader,
@@ -691,7 +693,8 @@ test('the extra provider claim is valid on its own: only the declaration mismatc
         '@agent-device/darwin-identity',
         claims,
       ),
-    /do not match/,
+    (error: unknown) =>
+      error instanceof AppError && error.details?.reason === PLUGIN_REASONS.invalidPlugin.reason,
   );
 });
 

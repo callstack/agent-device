@@ -201,14 +201,17 @@ export const DEVICE_ROUTER_VENDOR_PACKAGES: readonly string[] = Object.freeze(
   Object.keys(deviceRouterVendorVersions('')),
 );
 
-/** Lists the same first-party packages named by command guidance and checked by releases. */
+/**
+ * Lists the same first-party packages named by command guidance and checked by releases. The
+ * private darwin-identity package is absent while `"private": true`: a hint would name an install
+ * command that cannot resolve.
+ */
 export function firstPartyPluginPackages(): string[] {
   return [
     ...providerPluginDeclarations()
       .filter(({ release }) => release === undefined)
       .map(({ package: name }) => name),
     DEVICE_ROUTER_PLUGIN_PACKAGE,
-    DARWIN_IDENTITY_PLUGIN_PACKAGE,
     ...Object.values(OPTIONAL_PLATFORM_PLUGIN_CATALOG).map(({ package: name }) => name),
     MACOS_PLATFORM_PLUGIN_DECLARATION.package,
     ...Object.values(REPLAY_PLUGIN_INSTALLATIONS).map(({ package: name }) => name),
