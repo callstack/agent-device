@@ -49,6 +49,8 @@ export const PLUGIN_REASONS = {
   duplicatePlatform: { reason: 'duplicate_platform' },
   // Two plugins claim the same replay execution id.
   duplicateReplayExecution: { reason: 'duplicate_replay_execution' },
+  // Two plugins claim the in-process macOS identity reader.
+  duplicateDarwinIdentity: { reason: 'duplicate_darwin_identity' },
 } as const satisfies ReasonTable<'plugins'>;
 
 /** One {@link PLUGIN_REASONS} spelling a plugin refusal may carry. */
@@ -176,7 +178,17 @@ export type Contribution =
   | ProviderContribution
   | PlatformContribution
   | ReplayBackendContribution
-  | ReplayExecutionContribution;
+  | ReplayExecutionContribution
+  | DarwinIdentityContribution;
+
+/**
+ * The in-process macOS identity claim (#2376 scope decision): the installed reader fills
+ * host-kit's identity hook through the process loader, so the claim activates nothing here and
+ * carries no setup.
+ */
+export type DarwinIdentityContribution = Readonly<{
+  kind: 'darwin-identity';
+}>;
 
 /**
  * The object a plugin factory returns: the contract version plus every contribution the package

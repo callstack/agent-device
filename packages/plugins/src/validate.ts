@@ -29,7 +29,12 @@ const ENVIRONMENT_VARIABLE = /^[A-Z_][A-Z0-9_]*$/;
 const CLAIM_ID = /^[a-z][a-z0-9-]*$/;
 
 /** The claim space one contribution kind owns. */
-export type ClaimKind = 'provider' | 'platform' | 'replay-backend' | 'replay-execution';
+export type ClaimKind =
+  | 'provider'
+  | 'platform'
+  | 'replay-backend'
+  | 'replay-execution'
+  | 'darwin-identity';
 
 /**
  * One claim: its kind's space, the id this plugin holds in it, and the leaf part where the space has
@@ -43,6 +48,7 @@ export type PluggedClaim = Readonly<{ kind: ClaimKind; id: string; appleOs?: Pla
 export type ClaimIdentity = Readonly<
   | { provider: string; appleOs?: never }
   | { backend: string; appleOs?: never }
+  | { identity: string; appleOs?: never }
   | { platform: string; appleOs?: PlatformClaimLeaf }
 >;
 
@@ -191,6 +197,19 @@ const CLAIM_KINDS: { readonly [Kind in ClaimKind]: ClaimKindSpec<Kind> } = {
     },
     validateSetup: validateReplayExecutionSetup,
   },
+  'darwin-identity': {
+    metadataField: 'darwinIdentity',
+    contributionIdField: 'id',
+    duplicateReason: PLUGIN_REASONS.duplicateDarwinIdentity.reason,
+    identityFor: (id) => ({ identity: id }),
+    readMetadata: (value) => {
+      // One spelling for this claim: the id belongs to the kind, not to the package.
+      if (value !== true) throw invalidPlugin('Plugin metadata darwinIdentity must be true');
+      return 'process';
+    },
+    readContribution: () => ({ kind: 'darwin-identity', id: 'process' }),
+    validateSetup: () => undefined,
+  },
 };
 
 /**
@@ -203,6 +222,7 @@ type ClaimSetup = {
   platform: RegisteredPlatformSetup | MacOsPlatformLeafRegistration;
   'replay-backend': ReplayBackendSetup;
   'replay-execution': ReplayExecutionSetup;
+  'darwin-identity': undefined;
 };
 
 type ClaimKindSpec<Kind extends ClaimKind = ClaimKind> = Readonly<{

@@ -39,10 +39,10 @@ export function createDarwinIdentityObserver(): DarwinIdentityObserver {
   return createDarwinIdentityObserverFrom(addonArtifact());
 }
 
-/** The store's plugin contract: this plugin claims no registry kind; its observer is injected. */
+/** The store's plugin contract: one darwin-identity claim; the loader injects its observer. */
 export default function darwinIdentityPlugin(): {
   apiVersion: 3;
-  contributes: readonly never[];
+  contributes: readonly [{ kind: 'darwin-identity' }];
 } {
-  return { apiVersion: 3, contributes: [] };
+  return { apiVersion: 3, contributes: [{ kind: 'darwin-identity' }] };
 }

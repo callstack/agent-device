@@ -5,7 +5,8 @@
     "node": ">=22.12"
   },
   "agent-device": {
-    "apiVersion": 3
+    "apiVersion": 3,
+    "darwinIdentity": true
   },
   "type": "module",
   "description": "In-process macOS process-identity plugin for agent-device: the KERN_PROCARGS2 command, and the KERN_PROC_PID birth and zombie state.",

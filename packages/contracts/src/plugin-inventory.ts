@@ -25,6 +25,8 @@ type PluginInventoryIdentity = Readonly<{
   provider?: string;
   backend?: string;
   platform?: string;
+  /** The reserved id of an in-process macOS identity claim. */
+  identity?: string;
   /** The leaf an `apple` platform claim narrows to: the macOS desktop mechanics. */
   appleOs?: 'macos';
   source: PluginSource;
