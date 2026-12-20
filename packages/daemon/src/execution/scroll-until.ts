@@ -16,6 +16,7 @@ import { evaluateIsPredicate } from '@agent-device/selectors';
 import { resolveSelectorPipeline } from '@agent-device/selectors/selector-pipeline';
 import { SELECTOR_PIPELINE_POLICIES } from '@agent-device/selectors/selector-pipeline-policy';
 import {
+  SCROLL_GESTURE_HINT,
   readScrollEdgeState,
   runScrollPasses,
   verticalEdgeFor,
@@ -228,7 +229,7 @@ function scrollUntilNoProgressError(
       selector,
       direction,
       passes,
-      hint: 'The content may have ended, or the scroll may not be reaching this container. Check the selector and run snapshot -i to inspect the screen. If a field is focused, dismiss the keyboard; if the container is nested, target it directly. Some lists respond to a raw drag: swipe x1 y1 x2 y2 started inside the list.',
+      hint: `The content may have ended, or the scroll may not be reaching this container. Check the selector and run snapshot -i to inspect the screen. If a field is focused, dismiss the keyboard; if the container is nested, target it directly. ${SCROLL_GESTURE_HINT}`,
     },
   );
 }
