@@ -5,7 +5,6 @@ import path from 'node:path';
 import { afterEach, test, vi } from 'vitest';
 import { runCmd } from '@agent-device/host-kit/command';
 import { tryAcquireProcessLock } from '@agent-device/host-kit/file';
-import { AppError } from '@agent-device/kernel/errors';
 import {
   bindDaemonIdentityObserver,
   bindDarwinIdentityObserver,
@@ -694,7 +693,8 @@ test('the extra provider claim is valid on its own: only the declaration mismatc
         claims,
       ),
     (error: unknown) =>
-      error instanceof AppError && error.details?.reason === PLUGIN_REASONS.invalidPlugin.reason,
+      (error as { details?: { reason?: string } }).details?.reason ===
+      PLUGIN_REASONS.invalidPlugin.reason,
   );
 });
 

@@ -130,22 +130,10 @@ export function createAgentDeviceClient(
   } = {},
 ): AgentDeviceClient {
   const host = deps.host ?? captureHostEnvironment(process);
-  const defaultTransport = createDaemonTransport(host);
-  // The SDK client resolves its own home for its local default-transport requests; a custom
+  const transport = deps.transport ?? createDaemonTransport(host);
+  // The SDK client resolves its own home for its local built-transport requests; a custom
   // transport belongs to the embedder, and a remote request never reads local identity.
   const identityResolver = createIdentityReaderResolver(host);
-  const transport: AgentDeviceDaemonTransport = deps.transport
-    ? deps.transport
-    : async (request, context) => {
-        if (request.flags?.daemonBaseUrl ?? host.env.AGENT_DEVICE_DAEMON_BASE_URL) {
-          return await defaultTransport(request, context);
-        }
-        return await withScopedIdentityReader(
-          identityResolver,
-          () => defaultTransport(request, context),
-          context?.signal,
-        );
-      };
   // A typo in a JSON or JS config must not fall through to the default and manage a daemon.
   readDaemonLifecycle(config.daemonLifecycle);
   // A pin on one daemon instance is read once, here: every request of this client authenticates with
@@ -194,15 +182,27 @@ export function createAgentDeviceClient(
     // `signal` rides the transport context (it is a live object, never wire data), and the guard
     // answers for a custom transport that ignores it: the caller's promise settles on abort either
     // way. The built-in transport closes the request's connection, which is what makes the daemon
-    // mark the request canceled.
-    const response = await cancellation.guard(
-      async () =>
-        await transport(request, {
-          authToken: merged.daemonAuthToken,
-          signal: merged.signal,
-          ...(daemonBinding ? { daemonBinding } : {}),
-        }),
-    );
+    // mark the request canceled. Only the local built-in transport resolves the client's home in
+    // its request scope; the embedder's transport and remote requests send as they are.
+    const send = async () => {
+      const context = {
+        authToken: merged.daemonAuthToken,
+        signal: merged.signal,
+        ...(daemonBinding ? { daemonBinding } : {}),
+      };
+      if (
+        deps.transport ||
+        (request.flags.daemonBaseUrl ?? host.env.AGENT_DEVICE_DAEMON_BASE_URL)
+      ) {
+        return await transport(request, context);
+      }
+      return await withScopedIdentityReader(
+        identityResolver,
+        () => transport(request, context),
+        merged.signal,
+      );
+    };
+    const response = await cancellation.guard(send);
     if (!response.ok) {
       throwDaemonError(response.error);
     }

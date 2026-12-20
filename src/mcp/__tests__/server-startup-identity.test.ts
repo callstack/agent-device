@@ -194,10 +194,7 @@ test.skipIf(process.platform !== 'darwin')(
     const info = await readRegisteredDaemon(paths);
     assert.ok(info, 'the daemon registered');
     assert.equal(info.processStartTime, TOKEN, 'the registration carries the plugin token form');
-    const asked = fs
-      .readFileSync(recordPath, 'utf8')
-      .split('\n')
-      .map((line) => Number(line));
+    const asked = fs.readFileSync(recordPath, 'utf8').split('\n').map(Number);
     assert.ok(asked.includes(info.pid), `the reader answered the daemon's pid: ${asked}`);
   },
 );

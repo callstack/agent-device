@@ -31,7 +31,6 @@ export {
   waitForProcessExit,
 } from './internal/host-process.ts';
 export type {
-  DarwinIdentityObservation,
   DarwinIdentityObserver,
   GracefulStopSignal,
   HostEnvironmentSource,
