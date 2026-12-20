@@ -7,15 +7,34 @@ import {
   classifyOwnerLiveness,
   ownerIdentityDiffers,
   ownerIdentityMatches,
+  readCurrentOwnerIdentity,
+  readCurrentOwnerIdentityAsync,
+  readCurrentOwnerIdentityEvidence,
   type OwnerIdentity,
 } from './owner-identity.ts';
 import {
+  bindDaemonIdentityObserver,
+  bindDarwinIdentityObserver,
   readProcessStartTime,
   readHostProcessIdentityObservations,
   readHostProcessIdentityObservationsAsync,
   readProcessIdentityFacts,
+  runWithDarwinIdentityScope,
 } from './host-process.ts';
+import { runCmdSync } from './exec.ts';
+import type { DarwinIdentityObserver } from './host-process-types.ts';
 import { mkdtempForTestSync } from './tmp-dir.fixtures.ts';
+
+// The unbound macOS read runs a real `ps`; these tests answer it from a script so the unbound
+// answer stays deterministic on every host.
+vi.mock('./exec.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./exec.ts')>();
+  return {
+    ...actual,
+    runCmdSync: vi.fn(actual.runCmdSync),
+    runCmd: vi.fn(actual.runCmd),
+  };
+});
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -137,3 +156,111 @@ test.skipIf(process.platform !== 'linux')(
     assert.equal((await readProcessIdentityFacts(process.pid)).startTime, token);
   },
 );
+
+const HOST_PLATFORM = Object.getOwnPropertyDescriptor(process, 'platform')!;
+const PS_ROW = {
+  stdout: 'Ss  Sat Dec 20 08:24:36 2026  /bin/sh -c watch',
+  stderr: '',
+  exitCode: 0,
+};
+
+function observerAnswering(birth: string): DarwinIdentityObserver {
+  return {
+    observe: (pid) => ({
+      status: 'found',
+      errno: '',
+      state: 'S',
+      birth,
+      command: `/observed/${pid}`,
+      commandOutcome: 'read',
+      commandErrno: '',
+    }),
+    list: () => [],
+  };
+}
+
+function pinDarwin(): void {
+  Object.defineProperty(process, 'platform', { ...HOST_PLATFORM, value: 'darwin' });
+}
+
+test('a remembered answer never crosses a reader change', async () => {
+  const ps = vi.mocked(runCmdSync);
+  pinDarwin();
+  try {
+    // The wrong-cache ordering: an identity read before the plugin binds — the store sync's own
+    // owner check — remembers the process-table answer under the unbound reader.
+    ps.mockImplementation(() => PS_ROW);
+    assert.match(readCurrentOwnerIdentity().startTime ?? '', /^posix:/);
+    assert.match(readCurrentOwnerIdentityEvidence().startTime ?? '', /^posix:/);
+
+    // Binding must not be defeated by the remembered answer: the same pid re-reads under the
+    // bound reader, in the sync, evidence and async shapes alike.
+    bindDaemonIdentityObserver(observerAnswering('1797717675:293870'));
+    try {
+      assert.equal(readCurrentOwnerIdentity().startTime, 'macos:1797717675:293870');
+      assert.equal(readCurrentOwnerIdentityEvidence().startTime, 'macos:1797717675:293870');
+      assert.equal((await readCurrentOwnerIdentityAsync()).startTime, 'macos:1797717675:293870');
+      assert.equal(
+        ps.mock.calls.length,
+        1,
+        'the bound reads answer from the observer, not the table',
+      );
+    } finally {
+      bindDaemonIdentityObserver(undefined);
+    }
+
+    // And the bound answer must not leak back: the unbound reader asks the table again.
+    assert.match(readCurrentOwnerIdentity().startTime ?? '', /^posix:/);
+  } finally {
+    bindDaemonIdentityObserver(undefined);
+    Object.defineProperty(process, 'platform', HOST_PLATFORM);
+  }
+});
+
+test('overlapping identity scopes keep their own answers', async () => {
+  const ps = vi.mocked(runCmdSync);
+  pinDarwin();
+  try {
+    await runWithDarwinIdentityScope(async () => {
+      bindDarwinIdentityObserver(observerAnswering('1797717675:293870'));
+      assert.equal(readCurrentOwnerIdentity().startTime, 'macos:1797717675:293870');
+      await runWithDarwinIdentityScope(async () => {
+        bindDarwinIdentityObserver(observerAnswering('1797717675:293871'));
+        assert.equal(readCurrentOwnerIdentity().startTime, 'macos:1797717675:293871');
+        assert.equal((await readCurrentOwnerIdentityAsync()).startTime, 'macos:1797717675:293871');
+      });
+      // The inner reader's answer died with its scope: the outer scope answers its own reader.
+      assert.equal(readCurrentOwnerIdentity().startTime, 'macos:1797717675:293870');
+      // A daemon binding must not leak into any invocation scope, even a nested one.
+      bindDaemonIdentityObserver(observerAnswering('1797717675:293872'));
+      await runWithDarwinIdentityScope(async () => {
+        ps.mockImplementation(() => PS_ROW);
+        assert.match(readCurrentOwnerIdentity().startTime ?? '', /^posix:/);
+      });
+      bindDaemonIdentityObserver(undefined);
+    });
+  } finally {
+    bindDaemonIdentityObserver(undefined);
+    Object.defineProperty(process, 'platform', HOST_PLATFORM);
+  }
+});
+
+test('a reader bound before the first read serves that first read', () => {
+  const ps = vi.mocked(runCmdSync);
+  pinDarwin();
+  try {
+    // The daemon binds before its composition and its own identity record: the first read in the
+    // process already answers from the bound reader.
+    bindDaemonIdentityObserver(observerAnswering('1797717675:293873'));
+    assert.equal(readCurrentOwnerIdentity().startTime, 'macos:1797717675:293873');
+    assert.equal(readCurrentOwnerIdentityEvidence().startTime, 'macos:1797717675:293873');
+    assert.equal(ps.mock.calls.length, 0, 'the first read never touched the process table');
+    // Nothing serves a reader that is gone: the unbind sends the next read to the table.
+    bindDaemonIdentityObserver(undefined);
+    ps.mockImplementation(() => PS_ROW);
+    assert.match(readCurrentOwnerIdentity().startTime ?? '', /^posix:/);
+  } finally {
+    bindDaemonIdentityObserver(undefined);
+    Object.defineProperty(process, 'platform', HOST_PLATFORM);
+  }
+});

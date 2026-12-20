@@ -144,7 +144,7 @@ test('stop verification requires one validated observation before any signal', (
       outcome: 'unanswered',
       failure: {
         error: Object.assign(new Error('the identity read answered denied'), { code: 'EPERM' }),
-        tool: 'darwin-process-identity',
+        tool: '/bin/ps',
       },
     });
     const seen: unknown[] = [];
