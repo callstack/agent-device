@@ -177,7 +177,10 @@ Platform adapters consume the canonical plan:
     The contact has no edge mask and lifts at the final sample.
     Shorter contacts can coast after lift, so they stay on XCTest.
     Other durations and directions stay on XCTest because the simulator evidence covers only this range and direction.
-    After touch-down, a failed contact is cancelled and never replayed.
+    Landing distance and the number of passes to a target can change with the delivery route.
+    If HID is unavailable before touch-down, the runner reports `SYNTHESIZED_GESTURE_NOT_DISPATCHED` with the cause.
+    It does not retry through XCTest because that would hide the failure and change the delivery route.
+    After touch-down, the runner cancels a failed contact and reports `SYNTHESIZED_GESTURE_OUTCOME_UNKNOWN` without replay.
   - `edge-ease-in` runs only on an iOS simulator, for a plan whose `contactOrigin` is `screen-edge` (the `left-edge` and `right-edge` presets).
     XCTest touches carry no edge information, even at x = 0, so UIKit edge recognizers never begin.
     The runner therefore sends one HID digitizer contact through the touchscreen service of the app's display, as a hand swipe arrives:

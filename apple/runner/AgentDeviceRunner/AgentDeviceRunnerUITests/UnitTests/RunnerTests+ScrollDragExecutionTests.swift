@@ -61,6 +61,52 @@ extension RunnerTests {
     XCTAssertEqual(interrupted.error?.code, RunnerWireErrorCode.synthesizedGestureOutcomeUnknown)
   }
 
+  func testSimulatorScrollRequiresMeasuredDurationAndDisplay() {
+    func usesHID(
+      _ duration: Double, orientation: Int = RunnerInterfaceOrientation.portrait,
+      screens: Int = 1, panel: Bool = false
+    ) -> Bool {
+      Self.usesSimulatorScroll(
+        durationMs: duration, orientation: orientation, screenCount: screens, hasLitPanel: panel
+      )
+    }
+    XCTAssertTrue(usesHID(240))
+    XCTAssertTrue(usesHID(400))
+    XCTAssertFalse(usesHID(239))
+    XCTAssertFalse(usesHID(401))
+    XCTAssertFalse(usesHID(400, orientation: RunnerInterfaceOrientation.landscapeLeft))
+    XCTAssertFalse(usesHID(400, screens: 2))
+    XCTAssertFalse(usesHID(400, panel: true))
+  }
+
+  @MainActor
+  func testSimulatorScrollPreparationFailurePreservesCauseAndNeverSynthesizes() throws {
+    let restore = try makeSimulatorHIDTapUnavailable()
+    defer { restore() }
+    let response = try flingWithFailingSynthesis(
+      dispatchedBeforeFailing: false,
+      command: #"{"command":"scroll","direction":"down","durationMs":400,"scrollReleaseBehavior":"controlled"}"#
+    )
+    XCTAssertNil(RunnerSynthesizedSwipeFailureStub.lastDrag)
+    XCTAssertEqual(response.error?.code, RunnerWireErrorCode.synthesizedGestureNotDispatched)
+    XCTAssertEqual(response.error?.message, Self.stubbedSimulatorHIDTapFailure)
+  }
+
+  @MainActor
+  func testShortControlledScrollUsesXCTestWithoutPreparingHID() throws {
+    let restore = try replaceSimulatorTouchPreparation { _, _, _, _, _ in
+      XCTFail("Short scrolls must use XCTest directly")
+      return nil
+    }
+    defer { restore() }
+    let response = try flingWithFailingSynthesis(
+      dispatchedBeforeFailing: false,
+      command: #"{"command":"scroll","direction":"down","durationMs":180,"scrollReleaseBehavior":"controlled"}"#
+    )
+    XCTAssertNotNil(RunnerSynthesizedSwipeFailureStub.lastDrag)
+    XCTAssertEqual(response.error?.message, "forced private synthesis failure")
+  }
+
   func testSimulatorScrollSamplesPreserveEndpointsAndCubicTiming() {
     let samples = Self.simulatorScrollSamples(
       from: CGPoint(x: 100, y: 680), to: CGPoint(x: 100, y: 200), durationMs: 400

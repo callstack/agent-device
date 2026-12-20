@@ -5,7 +5,7 @@
 #import <dlfcn.h>
 #import "RunnerSimulatorHIDSender.h"
 
-// Simulator HID dispatch from inside the simulator: one touchscreen contact (a tap or an edge swipe),
+// Simulator HID dispatch from inside the simulator: a tap, controlled scroll or edge swipe,
 // from its reserved terminal event to touch-up, and keyboard key presses. Every declaration here has
 // internal linkage, so the runner exports none of it; RunnerSimulatorHIDSender.m,
 // RunnerSimulatorTouch.m, RunnerSimulatorKeyboard.m, and their unit tests each compile their own copy.

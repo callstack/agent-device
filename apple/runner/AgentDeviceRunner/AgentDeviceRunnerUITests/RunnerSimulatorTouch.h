@@ -7,8 +7,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 #if TARGET_OS_IOS && TARGET_OS_SIMULATOR
 
-// Dispatches one simulator touchscreen HID contact from inside the simulator: a plain tap, or a
-// touch that UIKit marks as a screen-edge touch, so UIScreenEdgePanGestureRecognizer and the
+// Dispatches one simulator touchscreen HID contact from inside the simulator: a tap, a controlled
+// scroll without an edge mask, or an edge swipe so UIScreenEdgePanGestureRecognizer and the
 // navigation back gesture can begin. XCTest synthesized touches never carry the digitizer edge mask
 // that UIKit reads, and each one costs an XCTest round trip of about 280 ms; a HID tap does not.
 @interface RunnerSimulatorTouch : RunnerSimulatorHIDSender
@@ -36,6 +36,8 @@ NS_ASSUME_NONNULL_BEGIN
   NS_SWIFT_NAME(dispatch(samples:screenSize:touchDown:));
 
 // Follows the controlled scroll's already-eased samples without an edge mask.
+// Returns nil after lift on success, or a failure reason. Once the contact goes down,
+// `touchDown` stays YES even if the contact is cancelled.
 - (NSString * _Nullable)dispatchScrollSamples:(NSArray<NSDictionary<NSString *, NSNumber *> *> *)samples
                                   screenSize:(CGSize)screenSize
                                    touchDown:(BOOL *)touchDown

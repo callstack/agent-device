@@ -224,6 +224,12 @@ extension RunnerTests {
   }
 
 #if targetEnvironment(simulator)
+  // Shorter HID contacts can coast after lift. Keep unmeasured display configurations on XCTest.
+  static func usesSimulatorScroll(durationMs: Double, orientation: Int, screenCount: Int, hasLitPanel: Bool) -> Bool {
+    (240...400).contains(durationMs) && orientation == RunnerInterfaceOrientation.portrait
+      && screenCount == 1 && !hasLitPanel
+  }
+
   static func simulatorScrollSamples(from start: CGPoint, to end: CGPoint, durationMs: Double) -> [[String: NSNumber]] {
     let count = RunnerControlledScrollFrameCount(durationMs)
     return (0...count).map { index in
