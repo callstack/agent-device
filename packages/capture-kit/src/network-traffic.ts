@@ -18,6 +18,7 @@ import {
   readNetworkHeaders,
   readNetworkJsonNumber,
   readNetworkJsonString,
+  type NetworkFieldRead,
 } from './network-traffic-value.ts';
 
 const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'] as const;
@@ -306,7 +307,6 @@ function scanNetworkWindow(
   const identities = new Map<NetworkEntry, string>();
   const taskIds = new Map<NetworkEntry, string>();
   const entries: NetworkEntry[] = [];
-  const paired = new Map<number, NetworkEntry>();
   for (let i = lines.length - 1; i >= 0; i -= 1) {
     // The unredacted scan stops at the limit; the boundary scan collects the whole window.
     if (!shown && entries.length >= limits.maxEntries) break;
@@ -321,25 +321,29 @@ function scanNetworkWindow(
       shown,
       originLines,
     );
+    if (shown) collectOpeningShownValue(lines[i], i, parsed, shown);
     if (!parsed) continue;
     entries.push(parsed);
-    paired.set(i, parsed);
     identities.set(parsed, windowRecordIdentity(parsed));
     if (parsed.packetId !== undefined) taskIds.set(parsed, parsed.packetId);
   }
-  if (shown) pushOpeningShownValues(lines, paired, shown);
   return { entries, unnamedRequestIds, originLines, identities, taskIds };
 }
 
-/** An opening whose line kept no entry still meets the rules: a matched URL suppresses the origins tasks borrow. */
-function pushOpeningShownValues(
-  lines: readonly string[],
-  paired: ReadonlyMap<number, NetworkEntry>,
+/**
+ * The line's CFNetwork opening URL meets the rules exactly as the connection index reads it;
+ * the line's own entry, when it kept one, rides along to mask with the opening. An opening
+ * whose line kept no entry still meets the rules: a matched URL suppresses the origins tasks
+ * borrow.
+ */
+function collectOpeningShownValue(
+  line: string | undefined,
+  lineIndex: number,
+  entry: NetworkEntry | null,
   shown: ShownValue[],
 ): void {
-  for (const [lineIndex, url] of indexOpeningUrls(lines)) {
-    shown.push({ kind: 'opening', text: url, lineIndex, entry: paired.get(lineIndex) });
-  }
+  const url = line === undefined ? undefined : CFNETWORK_CONNECTION_URL.exec(line)?.[2];
+  if (url) shown.push({ kind: 'opening', text: url, lineIndex, entry: entry ?? undefined });
 }
 
 /** The scan-private merge key: a digest of one writer-redacted record and its metadata. */
@@ -481,45 +485,39 @@ function applyNetworkProjection(
   shown?: ShownValue[],
 ): void {
   if (includesHeaders(include)) {
-    const headers = readNetworkHeaders(line, maybeJson);
-    if (headers?.text) {
-      result.headers = headers.text;
-      if (shown) {
-        collectStructuredValueLeaves(headers.selected, 'headers', result, shown);
-      }
-    }
+    assignProjectedField(result, 'headers', readNetworkHeaders(line, maybeJson), shown);
   }
   if (includesBody(include)) {
-    const requestBody = readNetworkBody(line, maybeJson, REQUEST_BODY_JSON_KEYS);
-    if (requestBody?.text) {
-      result.requestBody = requestBody.text;
-      if (shown) {
-        collectStructuredValueLeaves(requestBody.selected, 'requestBody', result, shown);
-      }
-    }
-    const responseBody = readNetworkBody(line, maybeJson, RESPONSE_BODY_JSON_KEYS);
-    if (responseBody?.text) {
-      result.responseBody = responseBody.text;
-      if (shown) {
-        collectStructuredValueLeaves(responseBody.selected, 'responseBody', result, shown);
-      }
-    }
+    assignProjectedField(
+      result,
+      'requestBody',
+      readNetworkBody(line, maybeJson, REQUEST_BODY_JSON_KEYS),
+      shown,
+    );
+    assignProjectedField(
+      result,
+      'responseBody',
+      readNetworkBody(line, maybeJson, RESPONSE_BODY_JSON_KEYS),
+      shown,
+    );
   }
 }
 
 /**
- * The leaves of the structured value the body reader selected. An inline raw-field match holds
- * no structured value: there is nothing to walk.
+ * The one write the projection makes: the reader's text stands as the shown field, and the
+ * structured value it selected meets the rules leaf by leaf.
  */
-function collectStructuredValueLeaves(
-  selected: unknown,
-  field: ShownStringField,
-  entry: NetworkEntry,
-  shown: ShownValue[],
+function assignProjectedField(
+  result: NetworkEntry,
+  field: 'headers' | 'requestBody' | 'responseBody',
+  read: NetworkFieldRead | undefined,
+  shown: ShownValue[] | undefined,
 ): void {
-  if (selected !== null && typeof selected === 'object') {
-    collectObjectLeaves(selected, field, entry, shown, 0);
-  }
+  if (!read?.text) return;
+  result[field] = read.text;
+  const { selected } = read;
+  if (shown === undefined || selected === null || typeof selected !== 'object') return;
+  collectObjectLeaves(selected, field, result, shown, 0);
 }
 
 /** The shown texts cut to the payload cap, after the rules have met them whole. */
@@ -617,36 +615,25 @@ function collectObjectLeaves(
   }
 }
 
-/** The URL each line's CFNetwork connection opening names, exactly what the connection index reads. */
-function indexOpeningUrls(lines: readonly string[]): Map<number, string> {
-  const urls = new Map<number, string>();
-  for (const [lineIndex, line] of lines.entries()) {
-    const match = CFNETWORK_CONNECTION_URL.exec(line);
-    if (match?.[2]) urls.set(lineIndex, match[2]);
-  }
-  return urls;
-}
-
 /** The shown values that meet the rules as text: every kind but the opaque marker. */
 type CheckableShownValue = Exclude<ShownValue, { kind: 'opaque' }>;
 
 /**
- * One shown field's decision: the field's own result replaces its shown text or withholds a
- * matched number, and the whole-field mask a matched leaf or an unreachable depth won is
- * terminal — no later result rewrites it, whatever order the answers arrive in.
+ * One shown string field's decision: the field's own result replaces its shown text, or the
+ * whole-field mask a matched leaf or an unreachable depth won — terminal in either collection
+ * order, whatever order the answers arrive in.
  */
 type ShownFieldDecision =
-  | Readonly<{ kind: 'set'; value: string | undefined }>
+  | Readonly<{ kind: 'set'; value: string }>
   | Readonly<{ kind: 'mask' }>;
 
 /**
  * What the rules decided about the shown surface, collected before anything is applied: one
- * monotonic decision per shown field, the records whose raw withholds whole, and the openings
- * whose matched URLs suppress the origins their tasks borrow.
+ * monotonic decision per shown string field, and the openings whose matched URLs suppress the
+ * origins their tasks borrow.
  */
 type ShownDecisions = {
-  fields: Map<NetworkEntry, Map<ShownField, ShownFieldDecision>>;
-  maskedRaw: Set<NetworkEntry>;
+  fields: Map<NetworkEntry, Map<ShownStringField, ShownFieldDecision>>;
   matchedOpenings: Set<number>;
 };
 
@@ -661,16 +648,11 @@ function applyShownValueChecks(
   checkable: readonly CheckableShownValue[],
   checked: readonly BoundedRedactionResult[],
 ): void {
-  const decisions: ShownDecisions = {
-    fields: new Map(),
-    maskedRaw: new Set(),
-    matchedOpenings: new Set(),
-  };
+  const decisions: ShownDecisions = { fields: new Map(), matchedOpenings: new Set() };
   for (const value of shown) {
-    if (value.kind === 'opaque') {
-      decideShownField(decisions, value.entry, value.field, { kind: 'mask' });
-      decisions.maskedRaw.add(value.entry);
-    }
+    if (value.kind !== 'opaque') continue;
+    decideShownField(decisions, value.entry, value.field, { kind: 'mask' });
+    value.entry.raw = REDACTED;
   }
   checkable.forEach((value, index) => {
     const result = checked[index];
@@ -686,54 +668,48 @@ function recordShownMatch(
   result: BoundedRedactionResult,
 ): void {
   if (value.kind === 'field') {
-    decideShownField(decisions, value.entry, value.field, {
-      kind: 'set',
-      value: isShownNumberField(value.field) ? undefined : result.text,
-    });
+    if (isShownNumberField(value.field)) {
+      // A matched number is withheld: the absence its decimal spelling stood for.
+      if (value.field === 'status') value.entry.status = undefined;
+      else value.entry.durationMs = undefined;
+    } else {
+      decideShownField(decisions, value.entry, value.field, { kind: 'set', value: result.text });
+    }
   } else if (value.kind === 'leaf') {
     decideShownField(decisions, value.entry, value.field, { kind: 'mask' });
   } else if (value.kind === 'opening') {
     decisions.matchedOpenings.add(value.lineIndex);
   }
   // Any match withholds the record's raw whole; an opening that kept no entry withholds nothing.
-  if (value.entry !== undefined) decisions.maskedRaw.add(value.entry);
+  if (value.entry !== undefined) value.entry.raw = REDACTED;
 }
 
 /** Records one field decision; the whole-field mask, once won, is never rewritten. */
 function decideShownField(
   decisions: ShownDecisions,
   entry: NetworkEntry,
-  field: ShownField,
+  field: ShownStringField,
   decision: ShownFieldDecision,
 ): void {
-  const fields = decisions.fields.get(entry) ?? new Map<ShownField, ShownFieldDecision>();
+  const fields = decisions.fields.get(entry) ?? new Map<ShownStringField, ShownFieldDecision>();
   decisions.fields.set(entry, fields);
   if (fields.get(field)?.kind === 'mask') return;
   fields.set(field, decision);
 }
 
-/** Writes the decisions: each field's final decision, the openings' suppression, and the raws. */
+/** Writes the decisions: each field's final decision, and the openings' suppression. */
 function applyShownDecisions(scanned: ScannedNetworkWindow, decisions: ShownDecisions): void {
   for (const [entry, fields] of decisions.fields) {
     for (const [field, decision] of fields) {
-      writeShownField(entry, field, decision.kind === 'mask' ? REDACTED : decision.value);
+      entry[field] = decision.kind === 'mask' ? REDACTED : decision.value;
     }
   }
   if (decisions.matchedOpenings.size > 0) {
     suppressBorrowedOrigins(scanned, decisions.matchedOpenings);
   }
-  for (const entry of decisions.maskedRaw) entry.raw = REDACTED;
 }
 
-/**
- * The one write a field decision makes: the field names the slot it decided, and a withheld
- * number is the absence its decimal spelling stood for.
- */
-function writeShownField(entry: NetworkEntry, field: ShownField, value: string | undefined): void {
-  (entry as Record<string, unknown>)[field] = value;
-}
-
-function isShownNumberField(field: ShownField): boolean {
+function isShownNumberField(field: ShownField): field is (typeof SHOWN_NUMBER_FIELDS)[number] {
   return (SHOWN_NUMBER_FIELDS as readonly string[]).includes(field);
 }
 

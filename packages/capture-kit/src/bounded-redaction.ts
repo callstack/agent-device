@@ -39,15 +39,12 @@ export type BoundedRedactionResponse =
   | Readonly<{ id: number; status: 'failed' }>;
 
 type PendingBatch = {
+  jobCount: number;
   resolve: (results: readonly BoundedRedactionResult[] | undefined) => void;
   timer: ReturnType<typeof setTimeout>;
 };
 
-/**
- * One worker generation: the thread and the batches awaiting it. A generation runs from spawn
- * until a failure retires it — absent to active on the first call, active back to absent on
- * failure — so an event arriving after the next generation took over changes nothing.
- */
+/** One worker generation: the thread and the batches awaiting it. */
 type WorkerSession = {
   readonly worker: Worker;
   readonly pending: Map<number, PendingBatch>;
@@ -71,36 +68,39 @@ export async function redactAppLogTextsBounded(
   // No configured rules redact nothing; the text stands as it arrived without spawning.
   if (patterns.length === 0) return jobs.map((job) => ({ text: job.text, matched: false }));
   const active = startSession();
-  // No worker can start: the batch fails closed rather than run unbounded, with nothing to retire.
+  // No worker can start: the batch fails closed, with nothing to retire.
   if (!active) return undefined;
   active.nextJobId += 1;
   const id = active.nextJobId;
   return new Promise<readonly BoundedRedactionResult[] | undefined>((resolve) => {
     const timer = setTimeout(() => retireSession(active), timeoutMs);
-    active.pending.set(id, { resolve, timer });
-    updateWorkerRef();
+    // The worker holds the loop open only while batches await it; idle, it never does.
+    if (active.pending.size === 0) active.worker.ref();
+    active.pending.set(id, { jobCount: jobs.length, resolve, timer });
     try {
       const request: BoundedRedactionRequest = { id, jobs, patterns };
       active.worker.postMessage(request);
     } catch {
-      // A batch the worker cannot hold (an unclonable job) fails closed like an overrun: the
-      // retirement resolves the batch it had just queued.
+      // A batch the worker cannot hold (an unclonable job) fails closed like an overrun.
       retireSession(active);
     }
   });
 }
 
-/** The active generation, spawning one when none runs. */
+/** The active generation, spawning one when none runs; `null` when none can start. */
 function startSession(): WorkerSession | null {
   if (session) return session;
   const modulePath = resolveInternalEntryModulePath(import.meta.url, REDACTION_WORKER_ENTRYPOINT);
-  // The entry ships beside the bundle in `dist` and beside the module in source; neither
-  // missing means no bounded redaction, and every batch fails closed rather than run unbounded.
   if (!modulePath) return null;
-  const worker = new Worker(modulePath, {
-    env: {},
-    execArgv: modulePath.endsWith('.ts') ? ['--experimental-strip-types'] : [],
-  });
+  let worker: Worker;
+  try {
+    worker = new Worker(modulePath, {
+      env: {},
+      execArgv: modulePath.endsWith('.ts') ? ['--experimental-strip-types'] : [],
+    });
+  } catch {
+    return null;
+  }
   const created: WorkerSession = { worker, pending: new Map(), nextJobId: 0 };
   worker.on('message', (message: BoundedRedactionResponse) => handleWorkerResponse(created, message));
   worker.on('error', () => retireSession(created));
@@ -111,9 +111,9 @@ function startSession(): WorkerSession | null {
 }
 
 /**
- * One answer from one generation: the batch it awaits leaves the pending map with the batch's
- * results, or fails closed. A message from a generation the active one already replaced is
- * late: the generation comparison guards it out before the batch map is read.
+ * One answer from the active generation: its batch leaves the pending map with the batch's
+ * results, or fails closed. A late answer from a replaced generation changes nothing, and a
+ * complete answer whose results miss the batch's jobs fails like a failed answer.
  */
 function handleWorkerResponse(answered: WorkerSession, message: BoundedRedactionResponse): void {
   if (session !== answered) return;
@@ -121,31 +121,26 @@ function handleWorkerResponse(answered: WorkerSession, message: BoundedRedaction
   if (!batch) return;
   clearTimeout(batch.timer);
   answered.pending.delete(message.id);
-  updateWorkerRef();
-  batch.resolve(message.status === 'complete' ? message.results : undefined);
+  if (answered.pending.size === 0) answered.worker.unref();
+  batch.resolve(
+    message.status === 'complete' && message.results.length === batch.jobCount
+      ? message.results
+      : undefined,
+  );
 }
 
 /**
- * Retires a failed generation — the overrun, the worker's own failure, or a batch it cannot
- * hold — back to absent: every batch awaiting it fails closed, the thread is torn down, and
- * the next call spawns a fresh generation. An event from a generation that already retired
- * changes nothing.
+ * Retires a failed generation: every batch awaiting it fails closed, the thread is torn down,
+ * and the next call spawns a fresh one. An event from a generation that already retired changes
+ * nothing.
  */
 function retireSession(retired: WorkerSession): void {
   if (session !== retired) return;
   session = null;
-  const batches = [...retired.pending.values()];
-  retired.pending.clear();
-  for (const batch of batches) {
+  for (const batch of retired.pending.values()) {
     clearTimeout(batch.timer);
     batch.resolve(undefined);
   }
+  retired.pending.clear();
   void retired.worker.terminate().catch(() => {});
-}
-
-/** The worker holds the loop open only while batches await it; idle, it never does. */
-function updateWorkerRef(): void {
-  if (!session) return;
-  if (session.pending.size > 0) session.worker.ref();
-  else session.worker.unref();
 }

@@ -59,34 +59,30 @@ export function readNetworkJsonNumber(
 }
 
 /**
- * The headers the reader shows, beside the structured value it selected: the first key holding
- * a value, or the inline raw-field match. The selection drives the leaf walk — an inline match
- * holds no structured value, so there is nothing to walk.
+ * One field the reader shows, beside the structured value it selected: the selection drives the
+ * leaf walk — an inline raw-field match holds no structured value, so there is nothing to walk.
  */
+export type NetworkFieldRead = Readonly<{ text: string; selected: unknown }>;
+
+/** The headers the reader shows: the first key holding a value, or the inline raw-field match. */
 export function readNetworkHeaders(
   line: string,
   json: Record<string, unknown> | null,
-): Readonly<{ text: string; selected: unknown }> | undefined {
-  for (const key of ['headers', 'requestHeaders', 'responseHeaders']) {
-    const value = json?.[key];
-    if (value !== undefined && value !== null) {
-      return { text: stringifyNetworkValue(value), selected: value };
-    }
+): NetworkFieldRead | undefined {
+  const selected = json?.headers ?? json?.requestHeaders ?? json?.responseHeaders;
+  if (selected !== undefined) {
+    return { text: stringifyNetworkValue(selected), selected };
   }
   const inline = /\bheaders?["'=: ]+(\{.*\})/i.exec(line)?.[1]?.trim();
   return inline === undefined ? undefined : { text: inline, selected: undefined };
 }
 
-/**
- * The body the reader shows, beside the structured value it selected: the first held JSON key,
- * or the inline raw-field match. The selection drives the leaf walk — an inline match holds no
- * structured value, so there is nothing to walk.
- */
+/** The body the reader shows: the first held JSON key, or the inline raw-field match. */
 export function readNetworkBody(
   line: string,
   json: Record<string, unknown> | null,
   keys: readonly string[],
-): Readonly<{ text: string; selected: unknown }> | undefined {
+): NetworkFieldRead | undefined {
   for (const key of keys) {
     if (json?.[key] !== undefined) {
       return { text: stringifyNetworkValue(json[key]), selected: json[key] };

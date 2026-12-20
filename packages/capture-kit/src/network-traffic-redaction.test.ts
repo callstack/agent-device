@@ -9,28 +9,6 @@ import { appLogRedactionIncompleteError } from './capture-admission/app-log-file
 
 const OPTIONS = { path: 'app.log', exists: true } as const;
 
-// The scan's redaction boundary: every call redacts for real unless the test queues an answer,
-// so the refusal case can simulate a batch the rules cannot finish — at either check — with no
-// real stall and no unbounded pattern anywhere.
-const boundary = vi.hoisted(() => ({
-  queued: [] as Array<ReadonlyArray<{ text: string; matched: boolean }> | undefined>,
-  checked: [] as number[],
-}));
-
-vi.mock('./bounded-redaction.ts', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./bounded-redaction.ts')>();
-  return {
-    ...actual,
-    redactAppLogTextsBounded: async (
-      ...args: Parameters<typeof actual.redactAppLogTextsBounded>
-    ) => {
-      boundary.checked.push(args[0].length);
-      if (boundary.queued.length > 0) return boundary.queued.shift();
-      return await actual.redactAppLogTextsBounded(...args);
-    },
-  };
-});
-
 // The writer's record redaction sees the escaped spelling and matches nothing, while the decoded
 // url meets the rule: the shown field carries the mask and the record's raw is masked whole.
 test('a secret that matches only after decoding is masked before truncation', async () => {
@@ -304,8 +282,9 @@ test('the line budget keeps the first record of a full terminated window', async
 });
 
 // A window whose redaction cannot finish is refused with the typed error at either check: the
-// window batch itself, or the shown values meeting the rules — never shown as a dump the rules
-// did not finish protecting. The queued answers simulate the unfinished batch; nothing stalls.
+// window batch itself, or the shown values meeting the rules — and a short answer is refused
+// like a failed batch: never shown as a dump the rules did not finish protecting. The queued
+// answers simulate the unfinished batch; nothing stalls.
 test('a window whose redaction cannot finish is refused at either check', async () => {
   const content = 'GET https://example.test/x status=200\n';
   const refusedAsIncomplete = (error: unknown) => {
@@ -316,17 +295,29 @@ test('a window whose redaction cannot finish is refused at either check', async 
     );
     return true;
   };
-  // The window batch itself fails: the scan refuses before a single line is read.
-  boundary.queued.push(undefined);
-  await assert.rejects(readNetworkScan(content, OPTIONS, [/status=\d+/g]), refusedAsIncomplete);
-  assert.equal(boundary.queued.length, 0, 'the window batch consumed the queued failure');
-  // The window passes; the shown-value check fails. The job counts pin the refusal to the
-  // second check: the window as one job, then the record's raw, method, url, and status.
-  boundary.queued.push([{ text: content, matched: false }], undefined);
-  await assert.rejects(readNetworkScan(content, OPTIONS, [/status=\d+/g]), refusedAsIncomplete);
-  assert.deepEqual(
-    boundary.checked.slice(-2),
-    [1, 4],
-    'the window and its shown values each met the rules',
-  );
+  const bounded = await import('./bounded-redaction.ts');
+  const redact = vi.spyOn(bounded, 'redactAppLogTextsBounded');
+  try {
+    // The window batch itself fails: the scan refuses before a single line is read.
+    redact.mockResolvedValueOnce(undefined);
+    await assert.rejects(readNetworkScan(content, OPTIONS, [/status=\d+/g]), refusedAsIncomplete);
+    // The window passes; the shown-value check fails.
+    redact.mockResolvedValueOnce([{ text: content, matched: false }]);
+    redact.mockResolvedValueOnce(undefined);
+    await assert.rejects(readNetworkScan(content, OPTIONS, [/status=\d+/g]), refusedAsIncomplete);
+    // A short answer — fewer results than jobs — is refused like a failed batch.
+    redact.mockResolvedValueOnce([{ text: content, matched: false }]);
+    redact.mockResolvedValueOnce([
+      { text: 'GET https://example.test/x status=200', matched: false },
+    ]);
+    await assert.rejects(readNetworkScan(content, OPTIONS, [/status=\d+/g]), refusedAsIncomplete);
+    // The job counts pin each refusal to its check: the window as one job, then the record's
+    // raw, method, url, and status.
+    assert.deepEqual(
+      redact.mock.calls.map(([jobs]) => jobs.length),
+      [1, 1, 4, 1, 4],
+    );
+  } finally {
+    redact.mockRestore();
+  }
 });
