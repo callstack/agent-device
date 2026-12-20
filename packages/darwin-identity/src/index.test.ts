@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { test } from 'vitest';
+import { mkdtempForTestSync } from '@agent-device/test-kit';
 import {
   createDarwinIdentityObserver,
   createDarwinIdentityObserverFrom,
@@ -35,7 +34,7 @@ macosOnly(
   async () => {
     // './xxxx' (span 7) and './xxxxx' (span 8) sit below and on XNU's eight-byte path region.
     const sentinel = `agent-device-sentinel-${process.pid}`;
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-device-2376-bounds-'));
+    const dir = mkdtempForTestSync('agent-device-2376-bounds-');
     try {
       for (const name of ['/bin/sh', './xxxx', './xxxxx']) {
         if (name.startsWith('./')) fs.symlinkSync('/bin/sh', path.join(dir, name.slice(2)));
@@ -152,7 +151,7 @@ macosOnly('the parser reads exactly argc strings and rejects what it cannot prov
 });
 
 test('the loader names a missing build and a broken binary distinctly', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-device-2376-loader-'));
+  const dir = mkdtempForTestSync('agent-device-2376-loader-');
   try {
     assert.throws(() => createDarwinIdentityObserverFrom(path.join(dir, 'absent.node')), {
       code: 'ENOENT',
@@ -172,7 +171,7 @@ macosOnly('the production observer loads the addon beside the module', () => {
 });
 
 macosOnly('the sandbox that refuses /bin/ps still answers the identity read', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-device-sandbox-identity-'));
+  const dir = mkdtempForTestSync('agent-device-sandbox-identity-');
   const scriptPath = path.join(dir, 'identity-probe.mjs');
   fs.writeFileSync(
     scriptPath,

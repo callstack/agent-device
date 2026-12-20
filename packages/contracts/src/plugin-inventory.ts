@@ -53,9 +53,10 @@ export type PluginCleanupStep =
  */
 export type PluginCleanupOutcome = Readonly<
   (
-    | { provider: string; backend?: never; platform?: never }
-    | { backend: string; provider?: never; platform?: never }
-    | { platform: string; provider?: never; backend?: never }
+    | { provider: string; backend?: never; platform?: never; identity?: never }
+    | { backend: string; provider?: never; platform?: never; identity?: never }
+    | { platform: string; provider?: never; backend?: never; identity?: never }
+    | { identity: string; provider?: never; backend?: never; platform?: never }
   ) & {
     source: PluginSource;
     shutdown: PluginCleanupStep;

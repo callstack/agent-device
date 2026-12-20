@@ -172,7 +172,7 @@
     },
     {
       // A published plugin's default export is its contract; the plugin loader imports the installed package's resolved entry at runtime and reads `default`.
-      "file": "packages/{provider-*/src/index,maestro/src/plugin,replay/src/plugin}.ts",
+      "file": "packages/{provider-*/src/index,maestro/src/plugin,replay/src/plugin,darwin-identity/src/index}.ts",
       "exports": ["default"]
     },
     {
@@ -231,7 +231,7 @@
     },
     {
       // Tool config default exports, loaded by the tool rather than imported.
-      "file": "{oxlint.config.ts,tsdown.config.ts,packages/provider-*/tsdown.config.ts,build/maestro/tsdown.config.ts,packages/replay/tsdown.config.ts,packages/proxy/tsdown.config.ts,vitest.mutation.config.ts}",
+      "file": "{oxlint.config.ts,tsdown.config.ts,packages/provider-*/tsdown.config.ts,build/maestro/tsdown.config.ts,packages/replay/tsdown.config.ts,packages/proxy/tsdown.config.ts,packages/darwin-identity/tsdown.config.ts,vitest.mutation.config.ts}",
       "exports": ["default"]
     },
     {

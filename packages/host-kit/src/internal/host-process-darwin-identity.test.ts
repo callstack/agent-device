@@ -12,7 +12,7 @@ import {
   readProcessStartTime,
   registerDarwinIdentityObserver,
 } from './host-process.ts';
-import type { DarwinIdentityObservation, DarwinIdentityObserver } from './host-process-types.ts';
+import type { DarwinIdentityObservation } from './host-process-types.ts';
 
 const macosOnly = process.platform === 'darwin' ? test : test.skip;
 

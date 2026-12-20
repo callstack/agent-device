@@ -65,6 +65,8 @@ agent-device plugins add @agent-device/darwin-identity
 
 Without the plugin, a refused read fails with a typed reason and this install hint. With it installed, recording ownership and daemon start and stop use its reader. The published package ships a prebuilt universal addon, so installation compiles nothing. A source checkout builds it with `pnpm --filter @agent-device/darwin-identity build`. Finish your sessions and restart the daemon, then retry the original command.
 
+A daemon that registered while the plugin was installed records its birth in the plugin's token form. After you remove the plugin, a running daemon's recorded birth can no longer be verified, so verification refuses rather than guesses: finish your sessions, then `agent-device daemon stop` and start the daemon again so the next registration records a birth the process table can read.
+
 ## Install replay and test support
 
 Install the native replay plugin on the daemon host.

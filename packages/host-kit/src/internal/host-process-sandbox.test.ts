@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { test } from 'vitest';
+import { mkdtempForTestSync } from './tmp-dir.fixtures.ts';
 
 const darwinOnly = process.platform === 'darwin' ? test : test.skip;
 
 darwinOnly(
   'the sandbox that refuses /bin/ps fails the identity read with its typed refusal',
   () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-device-sandbox-refusal-'));
+    const dir = mkdtempForTestSync('agent-device-sandbox-refusal-');
     const scriptPath = path.join(dir, 'refusal-probe.ts');
     fs.writeFileSync(
       scriptPath,

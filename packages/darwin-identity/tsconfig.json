@@ -9,5 +9,6 @@
     "rootDir": ".",
     "tsBuildInfoFile": "./dist-types/index.tsbuildinfo"
   },
-  "include": ["src"]
+  "include": ["src"],
+  "references": [{ "path": "../test-kit" }]
 }

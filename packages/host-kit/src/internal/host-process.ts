@@ -20,6 +20,9 @@ import type {
   ReadProcessIdentityOptions,
   WindowsProcessRow,
 } from './host-process-types.ts';
+
+export { processStartTimesDiffer } from './start-time-tokens.ts';
+import { processStartTimesDiffer, startTimeTokenSource } from './start-time-tokens.ts';
 import type { ReasonTable } from '@agent-device/kernel/errors';
 
 export type {
@@ -261,57 +264,19 @@ function posixStartTimeToken(lstart: string): string | null {
   return startTimeTokenSource(token) === 'posix' ? token : null;
 }
 
-/** The last instant the four-digit-year `lstart` rendering can name: 9999-12-31T23:59:59Z. */
-const POSIX_TOKEN_MAX_EPOCH_MS = 253_402_300_799_000;
-
-/** A `macos:` token's whole-second start and microsecond remainder — the sysctl birth, verbatim; the addon writes seconds as a signed int64 and never zero. */
-const MACOS_START_TOKEN = /^macos:([1-9]\d{0,18}):(0|[1-9]\d{0,5})$/;
-
-/** The source of a start token. A `posix:` value has one only in the form a read writes. */
-function startTimeTokenSource(value: string): 'linux' | 'macos' | 'posix' | 'windows' | undefined {
-  if (value.startsWith('linux:')) return 'linux';
-  if (value.startsWith('macos:')) {
-    const seconds = MACOS_START_TOKEN.exec(value)?.[1];
-    return seconds && BigInt(seconds) <= 9223372036854775807n ? 'macos' : undefined;
-  }
-  const epochMs = /^posix:(0|[1-9]\d*000)$/.exec(value)?.[1];
-  if (epochMs !== undefined && Number(epochMs) <= POSIX_TOKEN_MAX_EPOCH_MS) return 'posix';
-  return /^\d{21}$/.test(value) ? 'windows' : undefined;
-}
-
-/** Positive proof of different lifetimes: two tokens from one source that differ. Unreadable, cross-source, malformed and raw `ps` strings prove nothing. */
-export function processStartTimesDiffer(
-  left: string | null | undefined,
-  right: string | null | undefined,
-): boolean {
-  if (!left || !right) return false;
-  const source = startTimeTokenSource(left);
-  return source !== undefined && source === startTimeTokenSource(right) && left !== right;
-}
-
-/**
- * The identity hook: the one seam an installed plugin fills. The darwin-identity plugin registers
- * its in-process observer while the process prepares; every Darwin identity read answers from the
- * registered observer, or from the process table when no plugin is installed.
- */
+/** The identity hook: the one seam an installed darwin-identity plugin fills; without it, Darwin reads answer from the process table. */
 let registeredDarwinIdentityObserver: DarwinIdentityObserver | undefined;
-
 export function registerDarwinIdentityObserver(observer: DarwinIdentityObserver): void {
   registeredDarwinIdentityObserver = observer;
 }
 
-function darwinIdentityObserver(): DarwinIdentityObserver | undefined {
-  return hostPlatform() === 'darwin' ? registeredDarwinIdentityObserver : undefined;
-}
-
 export function readDarwinIdentity(pid: number): DarwinIdentity {
-  const observer = darwinIdentityObserver();
-  if (observer) return observedIdentityFrom(observer, pid);
-  return processTableIdentity(pid);
+  if (!Number.isInteger(pid) || pid <= 0) return { outcome: 'released' };
+  const observer = hostPlatform() === 'darwin' ? registeredDarwinIdentityObserver : undefined;
+  return observer ? observedIdentityFrom(observer, pid) : processTableIdentity(pid);
 }
 
 function observedIdentityFrom(observer: DarwinIdentityObserver, pid: number): DarwinIdentity {
-  if (!Number.isInteger(pid) || pid <= 0) return { outcome: 'released' };
   const observed = observer.observe(pid);
   if (observed.status === 'found') {
     const startTime = `macos:${observed.birth}`;
@@ -330,22 +295,19 @@ function observedIdentityFrom(observer: DarwinIdentityObserver, pid: number): Da
   }
   if (observed.status === 'released') return { outcome: 'released' };
   // A refusal keeps its exact errno; malformed, changed and gone stay unknown evidence.
-  if (observed.status === 'denied' || observed.status === 'failed')
-    return {
-      outcome: 'unanswered',
-      failure: darwinOutcomeFailure('identity', observed.status, observed.errno),
-    };
+  if (observed.status === 'denied' || observed.status === 'failed') {
+    const failure = darwinOutcomeFailure('identity', observed.status, observed.errno);
+    return { outcome: 'unanswered', failure };
+  }
   return { outcome: 'unanswered' };
 }
 
-/** Without a registered observer the process table is the only reader; it answers the same shape. */
 function processTableIdentity(pid: number): DarwinIdentity {
-  if (!Number.isInteger(pid) || pid <= 0) return { outcome: 'released' };
   const start = readPosixProcessFieldOutcome(pid, 'lstart=');
-  if (start.value === null)
-    return start.failure === undefined
-      ? { outcome: 'released' }
-      : { outcome: 'unanswered', failure: { error: start.failure, tool: hostPsCommand() } };
+  if (start.value === null) {
+    if (start.failure === undefined) return { outcome: 'released' };
+    return { outcome: 'unanswered', failure: { error: start.failure, tool: hostPsCommand() } };
+  }
   // A row that answered the birth but not the state left the table between the two reads.
   const state = readPosixProcessFieldOutcome(pid, 'state=');
   if (state.value === null) return { outcome: 'released' };
@@ -369,9 +331,20 @@ function darwinOutcomeFailure(op: string, out: string, errno: string): ProcessId
 
 /** The bounded pid/ppid listing for recording descendant discovery, from the installed plugin's one native read; `null` until one is registered. */
 export function listHostProcessIdentities(): readonly HostProcessInfo[] | null {
-  const observer = darwinIdentityObserver();
+  const observer = hostPlatform() === 'darwin' ? registeredDarwinIdentityObserver : undefined;
   if (!observer) return null;
   return observer.list().map(({ pid, ppid }) => ({ pid, ppid, command: '' }));
+}
+
+function readDarwinFacts(pids: readonly number[]): ReadonlyMap<number, HostProcessIdentityFacts> {
+  const facts = new Map<number, HostProcessIdentityFacts>();
+  for (const pid of pids) {
+    const observed = readDarwinIdentity(pid);
+    if (observed.outcome !== 'observed') continue;
+    const { startTime, command } = observed;
+    facts.set(pid, { startTime, command, zombie: observed.state.startsWith('Z') });
+  }
+  return facts;
 }
 
 function readDarwinCommand(
@@ -385,17 +358,6 @@ function readDarwinCommand(
   if (expectedStartTime !== undefined && observed.startTime !== expectedStartTime) return null;
   if (observed.commandFailure) onUnavailable?.(observed.commandFailure);
   return observed.command;
-}
-
-function readDarwinFacts(pids: readonly number[]): ReadonlyMap<number, HostProcessIdentityFacts> {
-  const facts = new Map<number, HostProcessIdentityFacts>();
-  for (const pid of pids) {
-    const observed = readDarwinIdentity(pid);
-    if (observed.outcome !== 'observed') continue;
-    const { startTime, command } = observed;
-    facts.set(pid, { startTime, command, zombie: observed.state.startsWith('Z') });
-  }
-  return facts;
 }
 
 /** The start time, and with `onUnavailable` the failure of the read that never ran. Darwin answers from the registered observer when one is installed, else the process table. */

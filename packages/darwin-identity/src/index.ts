@@ -40,9 +40,11 @@ export function createDarwinIdentityObserver(): DarwinIdentityObserver {
 }
 
 /** The store's plugin contract: one darwin-identity claim; the loader injects its observer. */
-export default function darwinIdentityPlugin(): {
+function darwinIdentityPlugin(): {
   apiVersion: 3;
   contributes: readonly [{ kind: 'darwin-identity' }];
 } {
   return { apiVersion: 3, contributes: [{ kind: 'darwin-identity' }] };
 }
+
+export { darwinIdentityPlugin as default };

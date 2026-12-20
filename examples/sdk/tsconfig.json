@@ -41,6 +41,7 @@
     { "path": "../../packages/daemon" },
     { "path": "../../packages/daemon-client" },
     { "path": "../../packages/daemon-contracts" },
+    { "path": "../../packages/darwin-identity" },
     { "path": "../../packages/device-selection" },
     { "path": "../../packages/gestures" },
     { "path": "../../packages/host-kit" },

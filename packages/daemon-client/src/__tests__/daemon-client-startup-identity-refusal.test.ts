@@ -116,7 +116,8 @@ test.each([
     const hint = String(failure.details?.hint);
     assert.match(hint, refusal);
     assert.match(hint, action);
-    assert.match(hint, /@agent-device\/darwin-identity plugin/);
+    if (process.platform === 'darwin') assert.match(hint, /@agent-device\/darwin-identity plugin/);
+    else assert.doesNotMatch(hint, /darwin-identity/);
     assert.doesNotMatch(hint, /overloaded|sandbox|escalat|outside the|bypass|privile/i);
     assert.deepEqual(
       vi.mocked(hostProcess.readProcessStartTime).mock.calls.map(([pid]) => pid),

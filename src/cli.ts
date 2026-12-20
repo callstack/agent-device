@@ -100,9 +100,7 @@ export async function runCli(
   host: HostEnvironment = captureHostEnvironment(process),
 ): Promise<void> {
   // One invocation prepares each plugin home once, whichever route or transport asks first.
-  const { prepareDarwinIdentityReader, withPluginPreparation } =
-    await import('@agent-device/plugins/plugin-sync');
-  await prepareDarwinIdentityReader(host.env);
+  const { withPluginPreparation } = await import('@agent-device/plugins/plugin-sync');
   await withCommandHost(
     { host, requestEnv: undefined },
     async () => await withPluginPreparation(() => runCliOnHost(argv, deps, host)),
@@ -141,10 +139,13 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
       updateDiagnosticsScope({ command });
       // Before provider admission, router installation, booking or any daemon launch.
       const { commandSyncsPlugins } = await import('@agent-device/command-registry/registry');
+      const { prepareDarwinIdentityReader, prepareInstalledPlugins } =
+        await import('@agent-device/plugins/plugin-sync');
       if (commandSyncsPlugins(command))
-        await (
-          await import('@agent-device/plugins/plugin-sync')
-        ).prepareInstalledPlugins(host, { core: version });
+        await prepareInstalledPlugins(host, { core: version });
+      // After the conditional sync, so a command that installs or replaces the identity plugin is
+      // seen here; every command reaches it, `daemon stop` included, before any identity read.
+      await prepareDarwinIdentityReader(host.env);
       if (parsed.flags.appUrl) registerDiagnosticSensitiveValue(parsed.flags.appUrl);
       const debugOutputEnabled = isParsedDebugRequested(command, parsed.providedFlags);
       const ctx = await resolveRunContextOrExit(parsed, {

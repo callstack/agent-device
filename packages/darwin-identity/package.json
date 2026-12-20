@@ -1,6 +1,7 @@
 {
   "name": "@agent-device/darwin-identity",
   "version": "0.22.8-dev",
+  "private": true,
   "engines": {
     "node": ">=22.12"
   },
@@ -24,6 +25,9 @@
       "default": "./src/index.ts"
     },
     "./package.json": "./package.json"
+  },
+  "devDependencies": {
+    "@agent-device/test-kit": "workspace:*"
   },
   "publishConfig": {
     "exports": {

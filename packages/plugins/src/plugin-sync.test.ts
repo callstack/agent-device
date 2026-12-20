@@ -5,11 +5,15 @@ import path from 'node:path';
 import { afterEach, test, vi } from 'vitest';
 import { runCmd } from '@agent-device/host-kit/command';
 import { tryAcquireProcessLock } from '@agent-device/host-kit/file';
-import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
+import {
+  readCurrentOwnerIdentity,
+  registerDarwinIdentityObserver,
+} from '@agent-device/host-kit/process';
 import { getProviderPluginDeclaration } from '@agent-device/contracts/provider-plugin-catalog';
-import { markPluginsSynced, pluginHome, pluginSource } from '@agent-device/test-kit';
+import { markPluginsSynced, pluginHome, pluginSource, selectPlugin } from '@agent-device/test-kit';
 import {
   decide,
+  prepareDarwinIdentityReader,
   prepareInstalledPlugins,
   withPluginPreparation,
   withPluginLaunchLock,
@@ -20,6 +24,11 @@ import { changePlugin, createPluginSelectionGuard, storePluginCandidates } from 
 vi.mock('@agent-device/host-kit/command', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@agent-device/host-kit/command')>();
   return { ...actual, runCmd: vi.fn() };
+});
+// The identity reader registers through this hook; the test observes the registration, not the hook.
+vi.mock('@agent-device/host-kit/process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@agent-device/host-kit/process')>();
+  return { ...actual, registerDarwinIdentityObserver: vi.fn() };
 });
 // A cold launch coordinates only on a published core.
 vi.mock('@agent-device/host-kit/version', async (importOriginal) => ({
@@ -481,3 +490,24 @@ test('a launch on a home already synced for this core skips the lock', async () 
     if (lock.status === 'acquired') await lock.acquisition.release();
   }
 });
+
+test.skipIf(process.platform !== 'darwin')(
+  'the darwin identity reader sees a selection installed after its first call missed it',
+  async () => {
+    const { home, env } = pluginHome();
+    await prepareDarwinIdentityReader(env);
+    assert.deepEqual(vi.mocked(registerDarwinIdentityObserver).mock.calls, []);
+    selectPlugin(
+      home,
+      '@agent-device/darwin-identity',
+      'export const createDarwinIdentityObserver = () => ({ tag: "darwin-identity-sentinel" });',
+      {
+        claims: { apiVersion: 3, darwinIdentity: true },
+      },
+    );
+    await prepareDarwinIdentityReader(env);
+    assert.deepEqual(vi.mocked(registerDarwinIdentityObserver).mock.calls, [
+      [{ tag: 'darwin-identity-sentinel' }],
+    ]);
+  },
+);
