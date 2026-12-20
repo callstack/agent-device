@@ -8,6 +8,7 @@ import {
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 import { captureHostEnvironment } from '@agent-device/host-kit/environment';
 import * as hostProcess from '@agent-device/host-kit/process';
+import type { ProcessIdentityReadUnavailable } from '@agent-device/host-kit/process';
 
 vi.mock('@agent-device/host-kit/command', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@agent-device/host-kit/command')>()),
@@ -33,16 +34,19 @@ afterEach(() => {
   pause.mockReset();
 });
 
-function errnoError(code: string): Error {
-  return Object.assign(new Error(`spawn refused with ${code}`), { code });
-}
-
 type BirthRead = { startTime: null; errno?: string } | { startTime: string };
 
+/** The typed refusal a mocked birth read reports for the errno the host answered with. */
+function typedRefusal(errno: string): ProcessIdentityReadUnavailable {
+  return errno === 'ENOENT'
+    ? { reason: 'process-identity-tool-missing', tool: '/bin/ps', errno }
+    : { reason: 'process-identity-read-denied', tool: '/bin/ps', errno };
+}
+
 function launchedWithBirthRead(birth: BirthRead): void {
-  vi.spyOn(hostProcess, 'readProcessStartTime').mockImplementation((_pid, onUnavailable) => {
+  vi.spyOn(hostProcess, 'readProcessStartTime').mockImplementation((_pid, onRefusal) => {
     if (birth.startTime === null && birth.errno !== undefined)
-      onUnavailable?.({ error: errnoError(birth.errno), tool: '/bin/ps' });
+      onRefusal?.(typedRefusal(birth.errno));
     return birth.startTime;
   });
   spawn.mockImplementation(() => ({
@@ -60,7 +64,7 @@ function stallOnFirstWakeUp(): void {
   });
 }
 
-function stalledStartup(birth: BirthRead): { paths: DaemonPaths; signals: Mock } {
+function startupWith(birth: BirthRead): { paths: DaemonPaths; signals: Mock } {
   vi.stubEnv('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS', '120000');
   const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-identity-'));
   fs.mkdirSync(paths.baseDir, { recursive: true });
@@ -107,9 +111,9 @@ test.each([
     /Install or restore the process-table tool, then retry\./,
   ],
 ] as const)(
-  'a %s birth read fails readiness with the refusal and its action, pinned',
+  'a %s birth read fails readiness at once with the refusal and its action, pinned',
   async (_label, birth, unavailable, refusal, action) => {
-    const { paths, signals } = stalledStartup(birth);
+    const { paths, signals } = startupWith(birth);
     const failure = await expectStartupFailure(paths);
     assert.equal(failure.details?.reason, 'startup-identity-unavailable');
     assert.deepEqual(failure.details?.identityUnavailable, unavailable);
@@ -117,10 +121,14 @@ test.each([
     assert.match(hint, refusal);
     assert.match(hint, action);
     assert.doesNotMatch(hint, /overloaded|sandbox|escalat|outside the|bypass|privile/i);
+    // At once: the startup wait loop never runs, so the stall clock is never armed.
+    assert.deepEqual(pause.mock.calls, []);
     assert.deepEqual(
       vi.mocked(hostProcess.readProcessStartTime).mock.calls.map(([pid]) => pid),
       [LAUNCHED_PID],
     );
+    // No unsafe retirement: the launch is left alive and unsignaled — its identity is exactly
+    // what the host refuses to reveal.
     const signaled = signals.mock.calls.filter(([, signal]) => signal !== 0);
     assert.deepEqual(signaled, []);
   },
@@ -130,7 +138,7 @@ test.each([
   ['the read ran and named nothing', { startTime: null }],
   ['a readable birth never registered', { startTime: `posix:${Date.UTC(2026, 11, 19, 10, 0, 0)}` }],
 ] as const)('a stall where %s keeps the host-load hint', async (_label, birth) => {
-  const { paths } = stalledStartup(birth);
+  const { paths } = startupWith(birth);
   const failure = await expectStartupFailure(paths);
   assert.equal(failure.details?.reason, 'startup-stalled');
   assert.equal(failure.details?.identityUnavailable, undefined);

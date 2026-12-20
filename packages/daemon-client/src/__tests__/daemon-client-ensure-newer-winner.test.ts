@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, test, vi, type TestContext } from 'vitest';
+import { afterEach, test, vi } from 'vitest';
 import { closeLoopbackServer, skipWhenLoopbackUnavailable } from '@agent-device/test-kit';
 import { isProcessAlive } from '@agent-device/host-kit/process';
 import { readVersion } from '@agent-device/host-kit/version';
@@ -14,8 +14,6 @@ import {
 } from './registered-daemon-fixture.ts';
 import { currentDaemonCodeSignature } from './code-signature-fixture.ts';
 import {
-  darwinRefusal,
-  darwinRefusalEvidence,
   failureOf,
   identityIn,
   okResult,
@@ -36,8 +34,6 @@ import { sleep } from '@agent-device/host-kit/retry';
 import type { EnsureDaemonOptions } from '@agent-device/contracts/client';
 import { captureHostEnvironment } from '@agent-device/host-kit/environment';
 import * as daemonEnsure from '../daemon-client-ensure.ts';
-import { ensureProxyUpstreamDaemon } from '../daemon-client-proxy-upstream.ts';
-import * as hostProcess from '@agent-device/host-kit/process';
 
 const ensureDaemon = (options: EnsureDaemonOptions) =>
   daemonEnsure.ensureDaemon(options, captureHostEnvironment(process));
@@ -60,7 +56,7 @@ afterEach(async () => {
   await finishRegisteredDaemonFixtures();
 });
 
-async function checkWinner(t: TestContext, scenario: 'newer' | 'denied-birth' | 'denied-command') {
+test('ensureDaemon reports a newer daemon that wins a startup race as incompatible', async (t) => {
   if (await skipWhenLoopbackUnavailable(t)) return;
   const { stateDir, paths } = stateDirAndPaths();
   const newer = await startScriptedDaemon(okResult({ via: 'newer-daemon' }));
@@ -96,7 +92,7 @@ async function checkWinner(t: TestContext, scenario: 'newer' | 'denied-birth' | 
             fields: {
               httpPort: newer.port,
               token: 'local-secret',
-              version: scenario === 'newer' ? '999.0.0' : readVersion(),
+              version: '999.0.0',
               codeOrigin: 'checkout',
               codeSignature: currentDaemonCodeSignature(),
               capabilities: ['quiesce'],
@@ -118,34 +114,6 @@ async function checkWinner(t: TestContext, scenario: 'newer' | 'denied-birth' | 
   );
 
   try {
-    if (scenario !== 'newer') {
-      // denied-birth: the facts reader sees the denial readDarwinFacts discards.
-      if (scenario === 'denied-birth')
-        vi.spyOn(hostProcess, 'readProcessIdentityFacts').mockResolvedValue({
-          startTime: null,
-          command: null,
-          zombie: null,
-        });
-      const readIdentity = hostProcess.readDarwinIdentity;
-      vi.spyOn(hostProcess, 'readDarwinIdentity').mockImplementation((pid) => {
-        if (scenario !== 'denied-command') return { outcome: 'unanswered', failure: darwinRefusal };
-        const observed = readIdentity(pid);
-        assert.ok(observed.outcome === 'observed');
-        return { ...observed, command: null, commandFailure: darwinRefusal };
-      });
-      const error = await failureOf(
-        ensureProxyUpstreamDaemon({ stateDir, host: captureHostEnvironment(process) }),
-      );
-      assert.equal(error.details?.reason, 'startup-identity-unavailable');
-      assert.deepEqual(error.details?.identityUnavailable, darwinRefusalEvidence);
-      assert.match(String(error.details?.hint), /process-identity-read-denied/);
-      assert.doesNotMatch(String(error.details?.hint), /reachable owner|overloaded|sandbox/);
-      assert.ok(winner);
-      assert.equal(isProcessAlive(winner.pid), true, 'the denied winner keeps running');
-      assert.equal(loserExit?.exitCode, DAEMON_STARTUP_EXIT_CODES.busy, 'the launch lost the race');
-      assert.equal(spawn.mock.calls.length, 1, 'no replacement daemon is launched');
-      return;
-    }
     const error = await failureOf(ensureDaemon({ stateDir, daemonTransport: 'http' }));
 
     assert.equal(error.details?.reason, 'daemon-incompatible');
@@ -162,15 +130,4 @@ async function checkWinner(t: TestContext, scenario: 'newer' | 'denied-birth' | 
     await closeLoopbackServer(newer.server);
     await closeLoopbackServer(fresh.server);
   }
-}
-
-test('ensureDaemon reports a newer daemon that wins a startup race as incompatible', async (t) =>
-  checkWinner(t, 'newer'));
-test.skipIf(process.platform !== 'darwin')(
-  'a proxy startup that loses to a denied-birth winner reports the refusal, not an exit',
-  async (t) => checkWinner(t, 'denied-birth'),
-);
-test.skipIf(process.platform !== 'darwin')(
-  'a proxy startup that loses to a denied-command winner reports the refusal, not an exit',
-  async (t) => checkWinner(t, 'denied-command'),
-);
+});

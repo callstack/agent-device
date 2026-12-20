@@ -520,7 +520,7 @@ const deniedRead = {
 } satisfies ProcessIdentityReadUnavailable;
 
 test('a daemon the host will not let prove its lifetime refuses a matching fence with the identity refusal', async () => {
-  mockUnreadableDaemonIdentity(deniedRead);
+  mockUnreadableDaemonIdentity({ birthUnanswered: true, unavailable: deniedRead });
   const daemon = await bootDaemon();
   try {
     // The published record names no start time, so the fence below matches the record exactly.
@@ -537,27 +537,24 @@ test('a daemon the host will not let prove its lifetime refuses a matching fence
   }
 });
 
-const timeout = {
-  reason: 'process-identity-read-timeout',
-  tool: '/bin/ps',
-} satisfies ProcessIdentityReadUnavailable;
 const toolMissing = {
   reason: 'process-identity-tool-missing',
   tool: '/bin/ps',
   errno: 'ENOENT',
 } satisfies ProcessIdentityReadUnavailable;
 
-test('a daemon whose identity read timed out refuses a matching fence with the identity refusal', async () => {
-  mockUnreadableDaemonIdentity(timeout);
+test('a daemon whose identity read ran out of time is never judged gone at the lifecycle gate', async () => {
+  // A read that ran and timed out names no cause, but it did not answer: the fence still refuses
+  // with the identity refusal, never a mismatch a client reads as a daemon judged gone.
+  mockUnreadableDaemonIdentity({ birthUnanswered: true });
   const daemon = await bootDaemon();
   try {
-    // A read that ran and timed out still names its cause: a live daemon is never judged gone.
     const refusal = await daemon.quiesce();
     expect(refusal.ok).toBe(false);
     expect(!refusal.ok && refusal.error.details).toMatchObject({
       reason: 'daemon-identity-unavailable',
-      identityUnavailable: timeout,
     });
+    expect(!refusal.ok && refusal.error.details?.identityUnavailable).toBe(undefined);
     expect(probe.identityUnavailableDiagnostics).toBe(1);
     expect((await daemon.sessionList()).ok).toBe(true);
   } finally {
@@ -566,14 +563,19 @@ test('a daemon whose identity read timed out refuses a matching fence with the i
 });
 
 test.each([
-  ['an answered read that named nothing', undefined, undefined, 0],
-  ['a tool-missing read behind another instance fence', toolMissing, { pid: process.pid + 1 }, 1],
+  ['an answered read that named nothing', {}, undefined, 0],
+  [
+    'a tool-missing read behind another instance fence',
+    { birthUnanswered: true, unavailable: toolMissing },
+    { pid: process.pid + 1 },
+    1,
+  ],
 ] as const)(
   'a daemon with %s keeps the instance mismatch at the lifecycle gate',
-  async (_label, unavailable, fence, diagnostics) => {
-    // daemon.log records every unreadable identity; only a read that named a cause rewrites the
+  async (_label, evidence, fence, diagnostics) => {
+    // daemon.log records every unreadable identity; only an unanswered read rewrites the
     // instance mismatch, and a fence naming another instance is a mismatch before any read counts.
-    mockUnreadableDaemonIdentity(unavailable);
+    mockUnreadableDaemonIdentity(evidence);
     const daemon = await bootDaemon();
     try {
       const refusal = await daemon.quiesce(fence);
@@ -586,14 +588,14 @@ test.each([
 );
 
 function mockUnreadableDaemonIdentity(
-  unavailable: ProcessIdentityReadUnavailable | undefined,
+  evidence: { birthUnanswered?: true; unavailable?: ProcessIdentityReadUnavailable } = {},
 ): void {
   const identity = { pid: process.pid, startTime: null };
   // The registration reads the plain identity; the runtime reads the evidence variant. Both
   // answers stay the same null birth, so only one read's shape differs between them.
   vi.spyOn(hostProcess, 'readCurrentOwnerIdentity').mockReturnValue(identity);
   vi.spyOn(hostProcess, 'readCurrentOwnerIdentityEvidence').mockReturnValue(
-    unavailable ? { ...identity, unavailable } : identity,
+    evidence.birthUnanswered === true ? { ...identity, ...evidence } : identity,
   );
 }
 

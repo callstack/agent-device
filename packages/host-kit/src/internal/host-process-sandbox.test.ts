@@ -17,7 +17,6 @@ darwinOnly(
       `import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import {
-  classifyProcessIdentityReadFailure,
   readProcessCommand,
   readProcessStartTime,
 } from ${JSON.stringify(path.resolve(import.meta.dirname, '../process.ts'))};
@@ -46,18 +45,13 @@ try {
 }
 
 let refusal;
-const token = readProcessStartTime(child.pid, (failure) => {
-  refusal ??= failure;
+const token = readProcessStartTime(child.pid, (typed) => {
+  refusal ??= typed;
 });
-const command = readProcessCommand(child.pid, undefined, (failure) => {
-  refusal ??= failure;
+const command = readProcessCommand(child.pid, undefined, (typed) => {
+  refusal ??= typed;
 });
-console.log(JSON.stringify({
-  psDenied,
-  token,
-  command,
-  refusal: refusal === undefined ? null : classifyProcessIdentityReadFailure(refusal),
-}));
+console.log(JSON.stringify({ psDenied, token, command, refusal: refusal ?? null }));
 child.stdin?.end();
 await once(child, 'exit');
 `,

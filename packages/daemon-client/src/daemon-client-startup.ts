@@ -4,10 +4,7 @@ import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value'
 import { inspectProcessLock, type ProcessLockInspection } from '@agent-device/host-kit/file';
 import {
   classifyOwnerLiveness,
-  classifyProcessIdentityReadFailure,
-  hostPlatform,
   isProcessAlive,
-  isProcessIdentityReadRefusal,
   readProcessIdentityFacts,
   judgeProcessIdentity,
   type ProcessIdentityReadUnavailable,
@@ -15,10 +12,7 @@ import {
 import { sleep } from '@agent-device/host-kit/retry';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
-import {
-  DAEMON_TEARDOWN_GRACE_MS,
-  isAgentDeviceDaemonProcess,
-} from '@agent-device/daemon-contracts/daemon-process';
+import { DAEMON_TEARDOWN_GRACE_MS } from '@agent-device/daemon-contracts/daemon-process';
 import { escapeTerminalText } from '@agent-device/kernel/redaction';
 import { type ExecDetachedExit } from '@agent-device/host-kit/command';
 import {
@@ -79,7 +73,7 @@ import type {
 type DaemonStartupWaitResult =
   | { kind: 'ready'; daemon: EnsuredDaemon }
   | { kind: 'early_exit'; exit: ExecDetachedExit }
-  | { kind: 'unproven'; error: AppError; reachable?: true }
+  | { kind: 'unproven'; error: AppError }
   | { kind: 'retry' }
   | { kind: 'exit_unobserved' }
   | { kind: 'stalled' }
@@ -104,8 +98,7 @@ type DaemonStartupFailureReason =
   | typeof DAEMON_UNAVAILABLE_REASONS.startupListenDenied.reason
   | typeof DAEMON_UNAVAILABLE_REASONS.startupStalled.reason
   | typeof DAEMON_UNAVAILABLE_REASONS.startupCeiling.reason
-  | typeof DAEMON_UNAVAILABLE_REASONS.startupIdentityUnavailable.reason
-  | typeof DAEMON_UNAVAILABLE_REASONS.registrationUnproven.reason;
+  | typeof DAEMON_UNAVAILABLE_REASONS.startupIdentityUnavailable.reason;
 
 export function resolveDaemonStartupTimeoutMs(env: Readonly<EnvMap>): number {
   const raw = env[DAEMON_STARTUP_TIMEOUT_ENV]?.trim();
@@ -241,28 +234,6 @@ export async function readReusableLocalDaemon(
   return null;
 }
 
-/** The Darwin grant's gate: the one validated observation; undefined confirms it, else the unproven error. */
-function darwinObservationUnproven(
-  paths: DaemonPaths,
-  pid: number,
-  startTime: string | undefined,
-  readBudgetMs: number,
-): AppError | undefined {
-  let refusal: ProcessIdentityReadUnavailable | undefined;
-  const confirmed = isAgentDeviceDaemonProcess(
-    pid,
-    startTime,
-    (failure) => {
-      refusal = classifyProcessIdentityReadFailure(failure);
-    },
-    readBudgetMs,
-  );
-  if (confirmed) return undefined;
-  const error = daemonRegistrationUnprovenError(paths);
-  if (refusal !== undefined) error.details = { ...error.details, identityUnavailable: refusal };
-  return error;
-}
-
 async function verifyProxyDaemonLifetime(
   existing: DaemonInfo,
   settings: DaemonClientSettings,
@@ -270,20 +241,7 @@ async function verifyProxyDaemonLifetime(
 ): Promise<DaemonInfo | null> {
   const owner = observedDaemonIdentityOf(existing);
   if (!owner.startTime?.trim()) throw daemonRegistrationUnprovenError(settings.paths);
-  const alive = isProcessAlive(owner.pid);
-  // The one Darwin observation decides lifetime and command before any weaker read, bounded by
-  // the same remaining budget the weaker read below receives: the check never outlives the deadline.
-  if (alive && hostPlatform() === 'darwin') {
-    const unproven = darwinObservationUnproven(
-      settings.paths,
-      owner.pid,
-      owner.startTime,
-      remainingStartupBudget(deadline),
-    );
-    if (!unproven) return existing;
-    if (unproven.details?.identityUnavailable !== undefined) throw unproven;
-  }
-  const verdict = alive
+  const verdict = isProcessAlive(owner.pid)
     ? judgeProcessIdentity(
         { startTime: owner.startTime },
         await readProcessIdentityFacts(owner.pid, {
@@ -291,11 +249,7 @@ async function verifyProxyDaemonLifetime(
         }),
       )
     : 'exited';
-  if (verdict === 'ours') {
-    // On Darwin only the strict observation proves ownership; other platforms keep the base grant.
-    if (hostPlatform() !== 'darwin') return existing;
-    throw daemonRegistrationUnprovenError(settings.paths);
-  }
+  if (verdict === 'ours') return existing;
   if (verdict === 'unverified') throw daemonRegistrationUnprovenError(settings.paths);
   // A different listener can answer the old port. Retire only the proven abandoned lifetime.
   const retired = await recoverAbandonedDaemonRegistration({
@@ -448,10 +402,20 @@ type FailedDaemonStartup = {
   startupError?: NormalizedError;
   daemonProcess?: ExecDetachedExit | { pid: number };
   retry: boolean;
-  reason?: DaemonStartupFailureReason;
   phases?: StartupPhaseObservation;
-  identityUnavailable?: ProcessIdentityReadUnavailable;
-};
+} & (
+  | {
+      reason?: Exclude<
+        DaemonStartupFailureReason,
+        typeof DAEMON_UNAVAILABLE_REASONS.startupIdentityUnavailable.reason
+      >;
+      identityUnavailable?: undefined;
+    }
+  | {
+      reason: typeof DAEMON_UNAVAILABLE_REASONS.startupIdentityUnavailable.reason;
+      identityUnavailable: ProcessIdentityReadUnavailable;
+    }
+);
 
 /**
  * Starts a local daemon. A cold launch holds this host's plugin-sync lock through readiness, so it
@@ -539,9 +503,10 @@ function resolveStartupFailureHint(
     case DAEMON_UNAVAILABLE_REASONS.startupCeiling.reason:
       return resolveStartupProgressHint(reason, ceilingMs);
     case DAEMON_UNAVAILABLE_REASONS.startupIdentityUnavailable.reason:
-      return resolveStartupIdentityRefusalHint(identityUnavailable!);
+      return identityUnavailable === undefined
+        ? exitedHint()
+        : resolveStartupIdentityRefusalHint(identityUnavailable);
     case DAEMON_UNAVAILABLE_REASONS.startupExited.reason:
-    case DAEMON_UNAVAILABLE_REASONS.registrationUnproven.reason:
       return exitedHint();
   }
 }
@@ -558,12 +523,30 @@ async function attemptLocalDaemonStartup(
   let launch: DaemonStartupLaunch;
   const spawnedAtMs = Date.now();
   try {
-    // The startup's one absolute deadline, shared by every retry; the launch's Windows birth probe clamps its own read.
+    // The startup's one absolute deadline, shared by every retry: a retry inherits the
+    // remaining window instead of re-reading the ceiling, and the launch's Windows birth
+    // probe clamps it to 2–8 s and may outlast readiness.
     launch = startDaemon(settings, deadline);
   } catch (error) {
     return await recoverFailedDaemonLaunch(settings, error);
   }
   const observation: StartupPhaseObservation = { spawnedAtMs, receipts: {} };
+  // A refused birth read can never answer: waiting cannot make this launch provable, so the
+  // startup fails at once instead of after the stall window, and the launch is left alive and
+  // unsignaled — its identity is exactly what the host refuses to reveal.
+  const birthRefusal = birthReadRefusal(launch);
+  if (birthRefusal !== undefined) {
+    launch.releaseRetirementProbe();
+    return {
+      retry: false,
+      reason: DAEMON_UNAVAILABLE_REASONS.startupIdentityUnavailable.reason,
+      identityUnavailable: birthRefusal,
+      daemonProcess: { pid: launch.pid },
+      phases: observation,
+    };
+  }
+  // Only this launch's own child can reach its channel. Each phase's first receipt on this
+  // launcher's clock resets the stall window.
   launch.channel?.onMessage((message) => {
     const phase = parseDaemonStartupProgressMessage(message);
     if (phase && observation.receipts[phase] === undefined)
@@ -575,24 +558,15 @@ async function attemptLocalDaemonStartup(
     launch.releaseRetirementProbe();
     return { daemon: startup.daemon };
   }
-  if (startup.kind === 'retry') return { retry: true, phases: observation };
+  if (startup.kind === 'retry') {
+    return { retry: true, phases: observation };
+  }
   if (startup.kind === 'unproven') {
     const startupError = normalizeError(startup.error);
-    const identityUnavailable = startupError.details?.identityUnavailable as
-      | ProcessIdentityReadUnavailable
-      | undefined;
     return {
       retry: false,
       startError: startupError.message,
       startupError,
-      ...(identityUnavailable && isProcessIdentityReadRefusal(identityUnavailable)
-        ? {
-            reason: DAEMON_UNAVAILABLE_REASONS.startupIdentityUnavailable.reason,
-            identityUnavailable,
-          }
-        : startup.reachable === true
-          ? { reason: DAEMON_UNAVAILABLE_REASONS.registrationUnproven.reason }
-          : {}),
       daemonProcess: { pid: launch.pid },
       phases: observation,
     };
@@ -611,7 +585,7 @@ async function settledStartupFailure(
   const listenDenied =
     startup.kind === 'early_exit' &&
     startup.exit.exitCode === DAEMON_STARTUP_EXIT_CODES.listenDenied;
-  const progressReason: DaemonStartupFailureReason =
+  const reason: DaemonStartupFailureReason =
     startup.kind === 'stalled'
       ? DAEMON_UNAVAILABLE_REASONS.startupStalled.reason
       : startup.kind === 'ceiling'
@@ -619,31 +593,22 @@ async function settledStartupFailure(
         : listenDenied
           ? DAEMON_UNAVAILABLE_REASONS.startupListenDenied.reason
           : DAEMON_UNAVAILABLE_REASONS.startupExited.reason;
-  const stalledOrCeiling =
-    progressReason === DAEMON_UNAVAILABLE_REASONS.startupStalled.reason ||
-    progressReason === DAEMON_UNAVAILABLE_REASONS.startupCeiling.reason;
-  const identityUnavailable = stalledOrCeiling ? birthReadRefusal(launch) : undefined;
-  const reason: DaemonStartupFailureReason =
-    identityUnavailable === undefined
-      ? progressReason
-      : DAEMON_UNAVAILABLE_REASONS.startupIdentityUnavailable.reason;
   const available = isRegistrationAvailable(inspectProcessLock(settings.paths.lockPath));
   return {
     cleanup,
     retry: joined && startup.kind === 'early_exit' && !listenDenied && available,
     reason,
-    identityUnavailable,
     startError: startup.kind === 'early_exit' ? describeDaemonEarlyExit(startup.exit) : undefined,
     daemonProcess: startup.kind === 'early_exit' ? startup.exit : { pid: launch.pid },
     phases: observation,
   };
 }
 
+/** The typed refusal of this launch's birth read, when the host refused it and the launch is still alive. */
 function birthReadRefusal(launch: DaemonStartupLaunch): ProcessIdentityReadUnavailable | undefined {
-  if (launch.readIdentity().startTime !== null) return undefined;
+  if (launch.startTime) return undefined;
   if (!isProcessAlive(launch.pid)) return undefined;
-  const unavailable = launch.readBirthUnavailable();
-  return unavailable && isProcessIdentityReadRefusal(unavailable) ? unavailable : undefined;
+  return launch.readBirthUnavailable();
 }
 
 async function recoverFailedDaemonLaunch(
@@ -778,14 +743,7 @@ async function observeLiveDaemonStartup(
   observation: StartupPhaseObservation,
 ): Promise<DaemonStartupWaitResult | null> {
   const info = await readReadyLaunchedDaemon(settings, launch, deadline);
-  if (info) {
-    if (hostPlatform() !== 'darwin')
-      return { kind: 'ready', daemon: { info, startedByClient: true } };
-    const unproven = darwinObservationUnproven(settings.paths, info.pid, info.processStartTime);
-    if (!unproven) return { kind: 'ready', daemon: { info, startedByClient: true } };
-    launch.releaseRetirementProbe();
-    return { kind: 'unproven', error: unproven, reachable: true };
-  }
+  if (info) return { kind: 'ready', daemon: { info, startedByClient: true } };
   if (
     isProcessAlive(launch.pid) &&
     Date.now() - lastStartupProgressMs(observation) >= DAEMON_STARTUP_STALL_WINDOW_MS

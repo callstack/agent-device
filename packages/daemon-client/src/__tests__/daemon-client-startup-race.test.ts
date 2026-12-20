@@ -875,7 +875,7 @@ test.for(['dead', 'recycled'])(
             process.platform === 'win32'
               ? '000000000000000000001'
               : observationIdentity.startTime?.startsWith('linux:')
-                ? 'linux:1'
+                ? 'linux:00000000-0000-4000-8000-000000000000:999999999'
                 : 'posix:1000',
         }),
       );

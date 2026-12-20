@@ -13,24 +13,6 @@ export type HostProcessInfo = {
   command: string;
 };
 
-/**
- * One process-field read's answer and the error that kept it from answering. A rejected pid and a
- * table without the pid carry no error: only a read the host never answered carries one.
- */
-export type PosixProcessFieldRead = Readonly<{
-  value: string | null;
-  failure?: unknown;
-}>;
-
-/** A process-table read that did not answer: the error it met, and the pinned tool it ran. A read that timed out ran and still lands here. */
-export type ProcessIdentityReadFailure = Readonly<{
-  error: unknown;
-  tool: string;
-}>;
-
-/** Captures the failure of a read that did not answer, at the read that lost the evidence. */
-export type ProcessIdentityReadFailureObserver = (failure: ProcessIdentityReadFailure) => void;
-
 export type HostProcessIdentityObservation = Readonly<{
   state: string;
   startTime: string;
@@ -133,14 +115,3 @@ export type WindowsProcessRow = Readonly<{
   startTime: string | null;
   command: string | null;
 }>;
-
-export type DarwinIdentity =
-  | Readonly<{
-      outcome: 'observed';
-      state: string;
-      startTime: string;
-      command: string | null;
-      commandFailure?: ProcessIdentityReadFailure;
-    }>
-  | Readonly<{ outcome: 'released' }>
-  | Readonly<{ outcome: 'unanswered'; failure?: ProcessIdentityReadFailure }>;
