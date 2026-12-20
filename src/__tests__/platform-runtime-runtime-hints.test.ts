@@ -2,7 +2,12 @@ import { bindTestCommandHost } from '@agent-device/test-kit';
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
-import { AppError } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  createRequestCanceledError,
+  createRequestDeadlineError,
+} from '@agent-device/kernel/errors';
+import { withAndroidAdbProvider } from '@agent-device/platform-android/mechanics';
 import {
   applyRuntimeHintValues,
   clearRuntimeHintValues,
@@ -263,6 +268,8 @@ test('applyRuntimeHintValues distinguishes run-as denial from general write fail
             error.details?.hint,
             'React Native runtime hints require adb run-as access to the app sandbox. Verify the app is debuggable and the selected package/device are correct.',
           );
+          assert.equal(error.details?.reason, 'android-run-as-denied');
+          assert.equal(error.details?.phase, 'probe-runtime-hints');
           assert.equal(error.details?.exitCode, 1);
           assert.match(String(error.details?.stderr), /not debuggable/);
           return true;
@@ -296,6 +303,9 @@ test('applyRuntimeHintValues uses generic probe hint when probe fails without ru
             error.details?.hint,
             'adb shell run-as probe failed. Check adb connectivity and that the device is reachable. Inspect stderr/details for more information.',
           );
+          assert.equal(error.details?.reason, 'android-runtime-hints-probe-failed');
+          assert.equal(error.details?.phase, 'probe-runtime-hints');
+          assert.equal(error.details?.adbFailure, 'device_not_found');
           assert.equal(error.details?.exitCode, 1);
           assert.match(String(error.details?.stderr), /device not found/);
           return true;
@@ -307,6 +317,106 @@ test('applyRuntimeHintValues uses generic probe hint when probe fails without ru
     }
   });
 });
+
+for (const [name, createError] of [
+  ['cancellation', createRequestCanceledError],
+  ['deadline', createRequestDeadlineError],
+] as const) {
+  test(`applyRuntimeHintValues passes a probe ${name} through unchanged`, async () => {
+    const thrown = createError();
+    const device: DeviceInfo = {
+      platform: 'android',
+      id: 'emulator-5554',
+      name: 'Pixel',
+      kind: 'emulator',
+      target: 'mobile',
+      booted: true,
+    };
+    await withAndroidAdbProvider(
+      {
+        exec: async (args: readonly string[]) => {
+          // Reading the current prefs succeeds; only the `run-as <pkg> id` probe throws.
+          if (!/run-as com\.example\.demo id\b/.test(args.join(' '))) {
+            return { stdout: '', stderr: '', exitCode: 1 };
+          }
+          throw thrown;
+        },
+      },
+      { serial: device.id },
+      async () => {
+        await assert.rejects(
+          applyRuntimeHintValues({
+            device,
+            appId: 'com.example.demo',
+            values: { metroHost: '10.0.0.10', metroPort: '8081' },
+          }),
+          (error: unknown) => {
+            assert.ok(error instanceof AppError);
+            assert.equal(error.message, thrown.message);
+            assert.equal(error.details?.reason, thrown.details?.reason);
+            assert.equal(error.details?.hint, thrown.details?.hint);
+            assert.equal(error.details?.phase, undefined);
+            return true;
+          },
+        );
+      },
+    );
+  });
+}
+
+for (const [name, partialStdout] of [
+  ['without output', ''],
+  ['with partial run-as denial output', 'run-as: package not debuggable: com.example.demo'],
+] as const) {
+  test(`applyRuntimeHintValues keeps a probe command timeout ${name}`, async () => {
+    const device: DeviceInfo = {
+      platform: 'android',
+      id: 'emulator-5554',
+      name: 'Pixel',
+      kind: 'emulator',
+      target: 'mobile',
+      booted: true,
+    };
+    await withAndroidAdbProvider(
+      {
+        exec: async (args: readonly string[]) => {
+          if (!/run-as com\.example\.demo id\b/.test(args.join(' '))) {
+            return { stdout: '', stderr: '', exitCode: 1 };
+          }
+          // The exec layer's timeout error: the killed process's output is partial.
+          throw new AppError('COMMAND_FAILED', 'adb timed out after 30000ms', {
+            cmd: 'adb',
+            args: [...args],
+            stdout: partialStdout,
+            stderr: '',
+            exitCode: -1,
+            timeoutMs: 30000,
+          });
+        },
+      },
+      { serial: device.id },
+      async () => {
+        await assert.rejects(
+          applyRuntimeHintValues({
+            device,
+            appId: 'com.example.demo',
+            values: { metroHost: '10.0.0.10', metroPort: '8081' },
+          }),
+          (error: unknown) => {
+            assert.ok(error instanceof AppError);
+            assert.equal(error.message, 'adb timed out after 30000ms');
+            assert.match(String(error.details?.hint), /adb timed out/);
+            assert.equal(error.details?.reason, 'android-runtime-hints-probe-failed');
+            assert.equal(error.details?.phase, 'probe-runtime-hints');
+            assert.equal(error.details?.adbFailure, 'timeout');
+            assert.equal(error.details?.timeoutMs, 30000);
+            return true;
+          },
+        );
+      },
+    );
+  });
+}
 
 test('applyRuntimeHintValues preserves write failures after a successful run-as probe', async () => {
   await withMockedAdb(async ({ device }) => {
@@ -330,6 +440,7 @@ test('applyRuntimeHintValues preserves write failures after a successful run-as 
             error.details?.hint,
             'adb run-as succeeded, but writing React Native dev-server preferences failed. Inspect stderr/details for the failing shell command.',
           );
+          assert.equal(error.details?.reason, 'android-runtime-hints-write-failed');
           assert.equal(error.details?.phase, 'write-runtime-hints');
           assert.equal(error.details?.exitCode, 1);
           assert.match(String(error.details?.stderr), /permission denied/i);

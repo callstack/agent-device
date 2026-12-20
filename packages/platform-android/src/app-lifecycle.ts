@@ -38,7 +38,12 @@ const ANDROID_APP_OPEN_REASONS = {
   invalidActivityComponent: { reason: 'invalid-android-activity-component' },
   // The app the helper launched never reached the foreground before the launch budget ran out.
   launchNotForeground: { reason: 'android-launch-not-foreground' },
+  // The helper reported no started or dispatched launch for the application.
+  helperLaunchFailed: { reason: 'android-helper-launch-failed' },
+  // `adb reverse` for the port of a localhost URL failed before the URL was opened.
+  localhostReverseFailed: { reason: 'android-localhost-reverse-failed' },
 } as const satisfies ReasonTable<'open'>;
+const ANDROID_HELPER_LAUNCH_PHASE = 'helper-launch';
 
 /**
  * The `close` refusals this module states in `error.details.reason`. `open --relaunch` stops the app
@@ -159,10 +164,14 @@ async function ensureAndroidLocalhostReverse(
     const details = {
       localPort: endpoint.replace('tcp:', ''),
       operation: `adb reverse ${endpoint} ${endpoint}`,
+      reason: ANDROID_APP_OPEN_REASONS.localhostReverseFailed.reason,
+      phase: 'localhost-reverse',
     };
     if (error instanceof AppError) {
       Object.assign(details, {
-        reason: error.details?.reason,
+        reason: error.details?.reason ?? details.reason,
+        adbFailure: error.details?.adbFailure,
+        exitCode: error.details?.exitCode,
         hint: error.details?.hint,
         diagnosticId: error.details?.diagnosticId,
         logPath: error.details?.logPath,
@@ -305,6 +314,8 @@ async function tryAndroidHelperLaunch(
   if (/^Status: ok\r?$/m.test(stdout)) return launch;
   if (!isDispatchedAndroidLaunchTimeout(launch, packageName)) {
     throw new AppError('COMMAND_FAILED', 'Android helper could not launch the application', {
+      reason: ANDROID_APP_OPEN_REASONS.helperLaunchFailed.reason,
+      phase: ANDROID_HELPER_LAUNCH_PHASE,
       packageName,
       stdout,
     });
@@ -315,6 +326,7 @@ async function tryAndroidHelperLaunch(
       'Android helper launch timed out before the application reached the foreground',
       {
         reason: ANDROID_APP_OPEN_REASONS.launchNotForeground.reason,
+        phase: ANDROID_HELPER_LAUNCH_PHASE,
         packageName,
         stdout,
         timeoutMs: ANDROID_HELPER_OPEN_TIMEOUT_MS,

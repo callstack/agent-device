@@ -96,6 +96,9 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `android-process-probe-unavailable` | `adb pidof` or the resumed-activity read did not answer, so process state is unknown. |
 | `MACOS_APP_TERMINATION_TIMEOUT` | The macOS app was still running after every termination attempt. |
 | `android_test_ime_restore_incomplete` | The IME could not be restored, so the device may still send test-helper text. |
+| `android-run-as-denied` | `adb shell run-as` refused the app sandbox, usually because the app is not debuggable. |
+| `android-runtime-hints-probe-failed` | The `run-as` probe of the app sandbox failed for another reason, such as an adb failure. |
+| `android-runtime-hints-write-failed` | The app sandbox answered the probe, but writing the dev-server preferences failed. |
 
 ### `connect`
 
@@ -308,6 +311,8 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `android_apksim_link_not_opened` | APKSim did not open the link in the app. The app may declare no activity for that link. |
 | `invalid-android-activity-component` | The `--activity` value is not an Android component name. |
 | `android-launch-not-foreground` | The app the helper launched never reached the foreground before the launch budget ran out. |
+| `android-helper-launch-failed` | The helper reported no started or dispatched launch for the application. |
+| `android-localhost-reverse-failed` | `adb reverse` for the port of a localhost URL failed before the URL was opened. |
 | `android-app-close-timeout` | A stop fence ended before the app left the foreground or its killed processes exited. |
 | `android-process-probe-unavailable` | `adb pidof` or the resumed-activity read did not answer, so process state is unknown. |
 | `ios-simulator-openurl-timeout` | CoreSimulator did not answer `simctl openurl` in time, so the URL open failed. |
@@ -320,6 +325,9 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `metro_unreachable` | A local port was requested but no dev server answered. |
 | `metro_project_unverified` | A service answered without proving it serves the requested project. |
 | `android_test_ime_recovery_fence_failed` | The recovery records that keep the IME switch safe could not be persisted, so the switch stays unsafe. |
+| `android-run-as-denied` | `adb shell run-as` refused the app sandbox, usually because the app is not debuggable. |
+| `android-runtime-hints-probe-failed` | The `run-as` probe of the app sandbox failed for another reason, such as an adb failure. |
+| `android-runtime-hints-write-failed` | The app sandbox answered the probe, but writing the dev-server preferences failed. |
 
 ### `orientation`
 
