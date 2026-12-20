@@ -93,6 +93,24 @@ extension RunnerTests {
   }
 
   @MainActor
+  func testSimulatorScrollDoesNotTouchTheDisplayAfterTargetExit() throws {
+    let touch = ScrollContactStub()
+    let restore = try replaceSimulatorTouchPreparation { _, _, _, _, _ in
+      MainActor.assumeIsolated { self.app.terminate() }
+      return touch
+    }
+    defer { restore() }
+    let response = try flingWithFailingSynthesis(
+      dispatchedBeforeFailing: false,
+      command: #"{"command":"scroll","direction":"down","durationMs":400,"scrollReleaseBehavior":"controlled"}"#
+    )
+    XCTAssertEqual(touch.attempts, 0)
+    XCTAssertNil(RunnerSynthesizedSwipeFailureStub.lastDrag)
+    XCTAssertEqual(response.error?.code, RunnerWireErrorCode.synthesizedGestureNotDispatched)
+    XCTAssertEqual(response.error?.message, "The scroll target left the foreground before touch-down.")
+  }
+
+  @MainActor
   func testShortControlledScrollUsesXCTestWithoutPreparingHID() throws {
     let restore = try replaceSimulatorTouchPreparation { _, _, _, _, _ in
       XCTFail("Short scrolls must use XCTest directly")

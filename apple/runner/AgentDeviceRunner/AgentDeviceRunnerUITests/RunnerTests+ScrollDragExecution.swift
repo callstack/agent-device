@@ -259,6 +259,13 @@ extension RunnerTests {
       return .notDispatched(message: reason, hint: Self.simulatorHIDRefusalHint)
     }
     let samples = Self.simulatorScrollSamples(from: start, to: end, durationMs: durationMs)
+    // HID targets the display. The app can leave the foreground during viewport resolution.
+    guard app.state == .runningForeground else {
+      return .notDispatched(
+        message: "The scroll target left the foreground before touch-down.",
+        hint: "Bring the target app to the foreground before scrolling."
+      )
+    }
     var down: ObjCBool = false
     let error = touch.dispatchScroll(samples: samples, screenSize: size, touchDown: &down)
     if let error {
