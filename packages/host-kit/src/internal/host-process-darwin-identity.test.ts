@@ -112,8 +112,9 @@ macosOnly('the no-plugin fallback answers one validated row and fails closed', (
     const denied = readDarwinIdentity(4_242_426);
     assert.equal(denied.outcome, 'unanswered');
     if (denied.outcome !== 'unanswered') return;
-    assert.equal(denied.failure?.tool, '/bin/ps');
-    assert.equal((denied.failure?.error as NodeJS.ErrnoException).code, 'EPERM');
+    assert.ok(denied.failure);
+    assert.equal(denied.failure.tool, '/bin/ps');
+    assert.equal((denied.failure.error as NodeJS.ErrnoException).code, 'EPERM');
     ps.mockImplementation(() => ({ stdout: '', stderr: '', exitCode: 1 }));
     assert.deepEqual(readDarwinIdentity(4_242_427), { outcome: 'released' });
     ps.mockImplementation(() => ({ stdout: '', stderr: 'ps: diagnostic', exitCode: 1 }));
