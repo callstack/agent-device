@@ -172,7 +172,7 @@ Platform adapters consume the canonical plan:
   - The runner's fused `scroll` reuses `endpoint-hold` for inertial release.
     For controlled release, the fused `scroll` instead expands the movement to evenly spaced samples, one per approximately 16 ms, capped at 30.
     Controlled release uses cubic ease-out `s(t) = 1 - (1 - t)³`.
-    On iOS simulators, controlled downward scrolls from 240 through 400 ms can send those samples through the display’s touchscreen HID service.
+    On single-screen iOS simulators in portrait without an explicit panel, controlled downward scrolls from 240 through 400 ms can send those samples through the display’s touchscreen HID service.
     This avoids XCTest synthesis overhead while preserving the planned duration.
     The contact has no edge mask and lifts at the final sample.
     Shorter contacts can coast after lift, so they stay on XCTest.

@@ -40,7 +40,9 @@ extension RunnerTests {
     let end = geometry.digitizerPoint(from: SurfacePoint(CGPoint(x: x2, y: y2))).point
 #if targetEnvironment(simulator)
     // Shorter HID contacts can coast after lift. Keep longer custom gestures on XCTest.
-    if allowSimulatorScroll, (240...400).contains(durationMs) {
+    if allowSimulatorScroll, (240...400).contains(durationMs),
+      geometry.orientation == RunnerInterfaceOrientation.portrait, XCUIScreen.screens.count == 1,
+      requestLitPanel == nil {
       return try simulatorScroll(
         app: app, context: context, start: start, end: end,
         orientation: geometry.orientation, durationMs: durationMs
