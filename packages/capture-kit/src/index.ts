@@ -34,5 +34,4 @@ export {
   readNetworkScan,
   readRecentNetworkScan,
   type NetworkScan,
-  type RecentNetworkScanHost,
 } from './network-traffic.ts';

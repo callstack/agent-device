@@ -3,11 +3,7 @@ import type {
   NetworkDump,
   NetworkDumpParserOptions,
 } from '@agent-device/contracts/network-traffic';
-import type {
-  NetworkAppLogRead,
-  NetworkAppLogSession,
-  NetworkDumpInput,
-} from '@agent-device/contracts/network-runtime';
+import type { NetworkDumpInput, NetworkRuntimeHost } from '@agent-device/contracts/network-runtime';
 import type { LogBackend, NetworkEntry } from '@agent-device/contracts/observability';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import {
@@ -237,11 +233,9 @@ export async function readNetworkScan(
  * The host surface a recent-window scan reads: the environment's redaction rules and the recent
  * app-log window.
  */
-export type RecentNetworkScanHost = Readonly<{
+type RecentNetworkScanHost = Readonly<{
   hostEnvironment: HostEnvironment;
-  appLogs: Readonly<{
-    readRecent(session: NetworkAppLogSession, maxScanLines: number): Promise<NetworkAppLogRead>;
-  }>;
+  appLogs: Pick<NetworkRuntimeHost['appLogs'], 'readRecent'>;
 }>;
 
 /**
@@ -362,14 +356,10 @@ function scanNetworkWindow(
   const identities = new Map<NetworkEntry, string>();
   const taskIds = new Map<NetworkEntry, string>();
   const entries: NetworkEntry[] = [];
-  // originLines fills only with shown, so the bound doubles as the unredacted limit: once the
-  // entries suppression cannot remove alone fill it, older entries can never render.
-  let openingFrom = -1;
-  for (let i = lines.length - 1; i >= 0; i -= 1) {
-    if (entries.length - originLines.size >= limits.maxEntries) {
-      openingFrom = i;
-      break;
-    }
+  // originLines fills only with shown, so the parse bound doubles as the unredacted limit: once
+  // the entries suppression cannot remove alone fill it, older entries can never render.
+  let i = lines.length - 1;
+  for (; i >= 0 && entries.length - originLines.size < limits.maxEntries; i -= 1) {
     const parsed = parseNetworkLine(
       lines,
       i,
@@ -389,10 +379,8 @@ function scanNetworkWindow(
   }
   // A scan that can suppress keeps meeting the lines the bound skipped: their opening URLs
   // mask the origins kept entries borrow.
-  if (shown && cfNetworkConnections !== undefined && cfNetworkConnections.size > 0) {
-    for (let i = openingFrom; i >= 0; i -= 1) {
-      collectOpeningShownValue(lines[i], i, null, shown);
-    }
+  if (shown && cfNetworkConnections?.size) {
+    for (; i >= 0; i -= 1) collectOpeningShownValue(lines[i], i, null, shown);
   }
   return {
     entries,
