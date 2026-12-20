@@ -328,7 +328,11 @@ async function createClient(
 ): Promise<AgentDeviceClient> {
   if (deps.createClient) return await deps.createClient(config, devicePin);
   const { createAgentDeviceClient } = await import('@agent-device/client');
-  const { createEnsuredDaemonTransport } = await import('@agent-device/daemon-client');
+  const {
+    createEnsuredDaemonTransport,
+    createIdentityReaderResolver,
+    withScopedIdentityReader,
+  } = await import('@agent-device/daemon-client');
   const { resolveDaemonPaths } = await import('@agent-device/daemon-contracts/daemon-resolution');
   const { readCloudConnection, withCloudConnectionOwner } =
     await import('../cli/connection/cloud-connection-record.ts');
@@ -346,17 +350,22 @@ async function createClient(
         : start();
     },
   });
+  // The installed reader answers this client's local process-identity reads — the daemon launch's
+  // birth probe included. A remote request never reads local identity, and the embedder's client
+  // above already returned before any of this.
+  const identityResolver = createIdentityReaderResolver(host);
   return createAgentDeviceClient(config, {
     host,
     devicePin,
     // The client builds the same request the daemon transport takes; its type only differs in the
     // session being optional, which `sendToDaemon` defaults. The call's signal rides every request
     // the command makes, so a cancelled call closes whichever request is in flight.
-    transport: async (req, context) =>
-      await ensuring(
-        req as Parameters<typeof ensuring>[0],
-        signal ? { ...context, signal } : context,
-      ),
+    transport: async (req, context) => {
+      const send = () =>
+        ensuring(req as Parameters<typeof ensuring>[0], signal ? { ...context, signal } : context);
+      if (req.flags?.daemonBaseUrl ?? host.env.AGENT_DEVICE_DAEMON_BASE_URL) return await send();
+      return await withScopedIdentityReader(identityResolver, send, signal);
+    },
   });
 }
 
