@@ -328,11 +328,8 @@ async function createClient(
 ): Promise<AgentDeviceClient> {
   if (deps.createClient) return await deps.createClient(config, devicePin);
   const { createAgentDeviceClient } = await import('@agent-device/client');
-  const {
-    createEnsuredDaemonTransport,
-    createIdentityReaderResolver,
-    withScopedIdentityReader,
-  } = await import('@agent-device/daemon-client');
+  const { createEnsuredDaemonTransport, createIdentityReaderResolver, withScopedIdentityReader } =
+    await import('@agent-device/daemon-client');
   const { resolveDaemonPaths } = await import('@agent-device/daemon-contracts/daemon-resolution');
   const { readCloudConnection, withCloudConnectionOwner } =
     await import('../cli/connection/cloud-connection-record.ts');
