@@ -5,14 +5,25 @@ import { createAgentDeviceClient } from '../index.ts';
 
 const { order } = vi.hoisted(() => ({ order: [] as string[] }));
 
-// The real resolver is platform-gated and home-bound; this suite pins the SDK entry's bind shape,
-// and the resolution rules live in the plugin-sync suite.
+// The store's real resolver is platform-gated and home-bound; this suite pins when the client's
+// own resolver reaches it, and the scope's read answers live in the daemon-client suite.
+vi.mock('@agent-device/daemon-client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@agent-device/daemon-client')>();
+  return {
+    ...actual,
+    createDaemonTransport: vi.fn(() => async () => {
+      order.push('send');
+      return { ok: true, data: {} };
+    }),
+  };
+});
 vi.mock('@agent-device/plugins/plugin-sync', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@agent-device/plugins/plugin-sync')>();
   return {
     ...actual,
-    bindDaemonIdentityReader: vi.fn(async () => {
-      order.push('bind');
+    resolveDarwinIdentityReader: vi.fn(async () => {
+      order.push('resolve');
+      return undefined;
     }),
   };
 });
@@ -22,26 +33,43 @@ afterEach(() => {
   order.length = 0;
 });
 
-// The review's rule on the SDK route: the client's first daemon request binds the installed
-// reader before it reaches the transport, and the process binds once.
-test('the SDK client binds the identity reader before its first daemon request, once', async () => {
+// The review's rule on the SDK route: the client resolves its own home before its first local
+// request — once — and never loads the plugin for a remote request or an embedder's transport.
+test('the SDK client resolves its own home before its first local request, once', async () => {
+  const host = createTestHostEnvironment({ env: { AGENT_DEVICE_HOME: '/sdk-home' } });
+  const client = createAgentDeviceClient({}, { host });
+
+  await client.sessions.list();
+  await client.sessions.list();
+
+  assert.deepEqual(order, ['resolve', 'send', 'send']);
+});
+
+test('a remote request never loads the plugin', async () => {
+  const host = createTestHostEnvironment({
+    env: { AGENT_DEVICE_HOME: '/sdk-home', AGENT_DEVICE_DAEMON_BASE_URL: 'http://127.0.0.1:9' },
+  });
+  const client = createAgentDeviceClient({}, { host });
+
+  await client.sessions.list();
+
+  assert.deepEqual(order, ['send']);
+});
+
+test("an embedder transport is the embedder's: no resolution rides it", async () => {
   const host = createTestHostEnvironment({ env: { AGENT_DEVICE_HOME: '/sdk-home' } });
   const client = createAgentDeviceClient(
     {},
     {
       host,
       transport: async () => {
-        order.push('send');
+        order.push('custom-send');
         return { ok: true, data: {} };
       },
     },
   );
 
   await client.sessions.list();
-  await client.sessions.list();
 
-  const { bindDaemonIdentityReader } = await import('@agent-device/plugins/plugin-sync');
-  assert.deepEqual(order, ['bind', 'send', 'send']);
-  assert.equal(vi.mocked(bindDaemonIdentityReader).mock.calls.length, 1);
-  assert.equal(vi.mocked(bindDaemonIdentityReader).mock.calls[0]?.[0], host.env);
+  assert.deepEqual(order, ['custom-send']);
 });

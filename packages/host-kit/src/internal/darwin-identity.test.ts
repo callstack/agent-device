@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, test, vi } from 'vitest';
-import {
-  bindDaemonIdentityObserver,
-  listHostProcessIdentities,
-} from './darwin-identity.ts';
+import { bindDaemonIdentityObserver, listHostProcessIdentities } from './darwin-identity.ts';
 import {
   isProcessZombie,
   readHostProcessIdentityObservations,
@@ -87,17 +84,62 @@ test('the bound reader answers the start time, the command and the zombie state'
   assert.equal(readProcessStartTime(4_242_424), TOKEN);
   assert.equal(readProcessCommand(4_242_424, TOKEN), '/observed/4242424');
   assert.equal(isProcessZombie(4_242_424), false);
-  // The command read re-reads the birth for its expected-start-time check before the command.
-  assert.deepEqual(observer.asked, [4_242_424, 4_242_424, 4_242_424, 4_242_424]);
+  // Each read is one observation: the command read validates its expected birth in the same answer.
+  assert.deepEqual(observer.asked, [4_242_424, 4_242_424, 4_242_424]);
 
   bindDaemonIdentityObserver(stubObserver({ state: 'Z' }));
   assert.equal(isProcessZombie(4_242_424), true);
 });
 
+test('one observation answers the recorded birth and the command it carried', () => {
+  pinDarwin();
+  // A changing reader: the first answer names the recorded lifetime, later answers a replacement.
+  const answers = [
+    { birth: '1797717675:293870', command: '/observed/original' },
+    { birth: '1797717676:293871', command: '/observed/replacement' },
+  ];
+  let observations = 0;
+  bindDaemonIdentityObserver({
+    observe: () => {
+      const answer = answers[Math.min(observations, answers.length - 1)]!;
+      observations += 1;
+      return {
+        status: 'found',
+        errno: '',
+        state: 'S',
+        birth: answer.birth,
+        command: answer.command,
+        commandOutcome: 'read',
+        commandErrno: '',
+      };
+    },
+    list: () => [],
+  });
+  // One answer validates the recorded birth and its command together; a second read never happens.
+  assert.equal(readProcessCommand(4_242_424, TOKEN), '/observed/original');
+  assert.equal(observations, 1);
+  // A recorded birth no answer carries returns nothing, from the one observation it took.
+  assert.equal(readProcessCommand(4_242_424, 'macos:1797717677:293872'), null);
+  assert.equal(observations, 2);
+});
+
+test('a command the reader did not read never travels with a birth', () => {
+  pinDarwin();
+  // Every outcome but a successful argv read leaves the command unknown, even beside a stale string.
+  for (const commandOutcome of ['denied', 'failed', 'gone', 'malformed', '']) {
+    bindDaemonIdentityObserver(
+      stubObserver({ command: '/observed/stale', commandOutcome, commandErrno: 'EACCES' }),
+    );
+    assert.equal(readProcessCommand(4_242_424, TOKEN), null, commandOutcome);
+  }
+  bindDaemonIdentityObserver(stubObserver({ commandOutcome: 'read' }));
+  assert.equal(readProcessCommand(4_242_424, TOKEN), '/observed/4242424');
+});
+
 test('a command the reader cannot match stays unreadable, never a different process command', () => {
   pinDarwin();
   bindDaemonIdentityObserver(stubObserver());
-  // An independent command match: a recorded birth from another reader proves nothing here.
+  // A recorded birth from another lifetime or another reader answers nothing.
   assert.equal(readProcessCommand(4_242_424, 'posix:1797717675000'), null);
   assert.equal(readProcessCommand(4_242_424, 'macos:1797717676:293871'), null);
 });
@@ -106,7 +148,10 @@ test('a refused read reports its typed refusal at the read that lost the evidenc
   pinDarwin();
   const refusals: Array<{ reason: string; tool: string; errno?: string }> = [];
   bindDaemonIdentityObserver(stubObserver({ status: 'denied', errno: 'EPERM' }));
-  assert.equal(readProcessStartTime(4_242_424, (refusal) => refusals.push(refusal)), null);
+  assert.equal(
+    readProcessStartTime(4_242_424, (refusal) => refusals.push(refusal)),
+    null,
+  );
   assert.deepEqual(refusals, [
     { reason: 'process-identity-read-denied', tool: 'darwin-process-identity', errno: 'EPERM' },
   ]);
@@ -114,7 +159,10 @@ test('a refused read reports its typed refusal at the read that lost the evidenc
   // A failed read ran and failed: unknown evidence, never a refusal.
   refusals.length = 0;
   bindDaemonIdentityObserver(stubObserver({ status: 'failed', errno: 'EIO' }));
-  assert.equal(readProcessStartTime(4_242_424, (refusal) => refusals.push(refusal)), null);
+  assert.equal(
+    readProcessStartTime(4_242_424, (refusal) => refusals.push(refusal)),
+    null,
+  );
   assert.deepEqual(refusals, []);
 
   // The command read refuses on its own outcome, beside the identity it answers.
@@ -122,7 +170,10 @@ test('a refused read reports its typed refusal at the read that lost the evidenc
   bindDaemonIdentityObserver(
     stubObserver({ command: null, commandOutcome: 'denied', commandErrno: 'EACCES' }),
   );
-  assert.equal(readProcessCommand(4_242_424, TOKEN, (refusal) => refusals.push(refusal)), null);
+  assert.equal(
+    readProcessCommand(4_242_424, TOKEN, (refusal) => refusals.push(refusal)),
+    null,
+  );
   assert.deepEqual(refusals, [
     { reason: 'process-identity-read-denied', tool: 'darwin-process-identity', errno: 'EACCES' },
   ]);

@@ -1,12 +1,12 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { resolveUserConfigPath } from '@agent-device/host-kit/path-resolution';
 import { writeStderrBestEffort } from '@agent-device/host-kit/stderr';
 import { isRecord } from '@agent-device/kernel/record';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { SyncFailure, SyncResult } from './store-sync.ts';
+import type { PluginSelection, StoreInstallation } from './store.ts';
 
 const RETRY_AFTER_MS = 5 * 60_000;
 const FAILURES: readonly unknown[] = [
@@ -117,58 +117,80 @@ type RegisteredDarwinIdentityObserver = Parameters<
 /**
  * Resolves the installed darwin-identity plugin's observer, or nothing: no selection, a malformed
  * config, an unreadable home, or a broken installation answers nothing, and every Darwin identity
- * read then answers from the process table and discloses its refusal. A selected plugin that fails
- * to load names itself and its error on one stderr line, so a broken install is never a silent
- * fall back. Resolution is pure — it carries no registration side effect, so contexts never
+ * read then answers from the process table. The selected package loads through the store's
+ * validated path — metadata, declared claims, the Node floor and the factory's own options — and
+ * no other package is read or loaded. A selected plugin that fails to load is never a silent fall
+ * back: one fixed stderr line names the plugin, and the thrown plugin text never reaches the
+ * caller's stderr. Resolution is pure — it carries no registration side effect, so contexts never
  * inherit each other's observers.
  */
 export async function resolveDarwinIdentityReader(
   env: NodeJS.ProcessEnv,
 ): Promise<RegisteredDarwinIdentityObserver | undefined> {
   if (process.platform !== 'darwin') return undefined;
+  const { DARWIN_IDENTITY_PLUGIN_PACKAGE } =
+    await import('@agent-device/contracts/plugin-installation');
+  const { readPluginConfig, resolveStoreHome } = await import('./store.ts');
+  let selection: PluginSelection | undefined;
+  let home: string;
   try {
-    const { installationDirectory, readPluginConfig, resolveStoreHome } =
-      await import('./store.ts');
-    // The name stays authoritative in contracts; reading it lazily keeps it out of this module's
-    // eager closure, which dozens of entry points load.
-    const { DARWIN_IDENTITY_PLUGIN_PACKAGE } =
-      await import('@agent-device/contracts/plugin-installation');
-    const home = resolveStoreHome(env).home;
-    const installation =
-      readPluginConfig(env).plugins?.[DARWIN_IDENTITY_PLUGIN_PACKAGE]?.installation;
-    if (installation === undefined) return undefined;
-    const directory = installationDirectory(home, DARWIN_IDENTITY_PLUGIN_PACKAGE, installation);
-    return await loadSelectedIdentityObserver(directory, DARWIN_IDENTITY_PLUGIN_PACKAGE);
+    selection = readPluginConfig(env).plugins?.[DARWIN_IDENTITY_PLUGIN_PACKAGE];
+    if (selection === undefined) return undefined;
+    home = resolveStoreHome(env).home;
   } catch {
+    // An unresolvable home or an unreadable config answers nothing; the process table reads.
+    return undefined;
+  }
+  try {
+    const { readInstallation } = await import('./store.ts');
+    const installation = await readInstallation(home, DARWIN_IDENTITY_PLUGIN_PACKAGE, selection);
+    return await loadIdentityObserver(installation);
+  } catch {
+    // A selected package that cannot be read or loaded is never a silent fall back: one fixed
+    // line names the plugin, and the thrown plugin text never reaches the caller's stderr.
+    writeStderrBestEffort(
+      `The ${DARWIN_IDENTITY_PLUGIN_PACKAGE} plugin could not load its identity reader; identity reads answer from the process table.\n`,
+    );
     return undefined;
   }
 }
 
-/** Loads the selected plugin's observer; a failure names the plugin and its error, then answers nothing. */
-async function loadSelectedIdentityObserver(
-  directory: string,
-  packageName: string,
-): Promise<RegisteredDarwinIdentityObserver | undefined> {
-  try {
-    const { discoverPluginEntry } = await import('./discovery.ts');
-    const plugin: {
-      default(options?: unknown): {
-        contributes: readonly [
-          { kind: string; createObserver(): RegisteredDarwinIdentityObserver },
-        ];
-      };
-    } = await import(pathToFileURL(discoverPluginEntry(directory)).href);
-    const contribution = plugin
-      .default(undefined)
-      .contributes.find((entry) => entry.kind === 'darwin-identity');
-    return contribution?.createObserver();
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    writeStderrBestEffort(
-      `The ${packageName} plugin could not load its identity reader (${message}); identity reads answer from the process table.\n`,
-    );
-    return undefined;
+/**
+ * Validates the loaded package as the identity plugin and answers its observer, or throws: the
+ * declared darwin-identity claim, the supported contract version, the factory's contribution, and
+ * an observer whose `observe` and `list` are functions.
+ */
+async function loadIdentityObserver(
+  installation: StoreInstallation,
+): Promise<RegisteredDarwinIdentityObserver> {
+  if (!installation.declaredClaims.some((claim) => claim.kind === 'darwin-identity')) {
+    throw new Error('the selected package declares no darwin-identity claim');
   }
+  const { PLUGIN_API_VERSION } = await import('./contract.ts');
+  const { loadInstallation } = await import('./store.ts');
+  const plugin: unknown = await loadInstallation(installation);
+  const { apiVersion, contributes } = (plugin ?? {}) as {
+    apiVersion?: unknown;
+    contributes?: unknown;
+  };
+  const contribution = Array.isArray(contributes)
+    ? contributes.find(
+        (entry): entry is { kind: string; createObserver?: unknown } =>
+          isRecord(entry) && (entry as { kind?: unknown }).kind === 'darwin-identity',
+      )
+    : undefined;
+  const observer: unknown =
+    apiVersion === PLUGIN_API_VERSION && typeof contribution?.createObserver === 'function'
+      ? contribution.createObserver()
+      : undefined;
+  if (
+    !isRecord(observer) ||
+    typeof (observer as { observe?: unknown }).observe !== 'function' ||
+    typeof (observer as { list?: unknown }).list !== 'function'
+  ) {
+    throw new Error('the plugin answers no identity observer');
+  }
+  return observer as RegisteredDarwinIdentityObserver;
 }
 
 /** Binds the resolved observer into the current CLI invocation's scope; outside one, nothing binds. */

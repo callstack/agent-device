@@ -84,9 +84,10 @@ import {
 } from '@agent-device/command-surface';
 import type { CommandResult } from '@agent-device/command-registry/command-result';
 import {
-  bindProcessIdentityReader,
   createDaemonTransport,
+  createIdentityReaderResolver,
   createRequestGuard,
+  withScopedIdentityReader,
 } from '@agent-device/daemon-client';
 import {
   daemonBaseUrlIsLocal,
@@ -129,14 +130,21 @@ export function createAgentDeviceClient(
   } = {},
 ): AgentDeviceClient {
   const host = deps.host ?? captureHostEnvironment(process);
-  const configuredTransport = deps.transport ?? createDaemonTransport(host);
-  // The SDK process's identity entry: the installed reader binds before the first request reaches
-  // the daemon transport, so the daemon's birth token is verified from the reader the daemon
-  // registered with. The bind resolves once per process.
-  const transport: AgentDeviceDaemonTransport = async (request, context) => {
-    await bindProcessIdentityReader(host);
-    return await configuredTransport(request, context);
-  };
+  const defaultTransport = createDaemonTransport(host);
+  // The SDK client's identity entry: its own resolver caches the installed reader for this
+  // client's host, and every local default-transport request runs inside a scope bound to it. A
+  // custom transport belongs to the embedder, and a remote request never reads local identity.
+  const identityResolver = createIdentityReaderResolver(host);
+  const transport: AgentDeviceDaemonTransport = deps.transport
+    ? deps.transport
+    : async (request, context) => {
+        if (request.flags?.daemonBaseUrl ?? host.env.AGENT_DEVICE_DAEMON_BASE_URL) {
+          return await defaultTransport(request, context);
+        }
+        return await withScopedIdentityReader(identityResolver, () =>
+          defaultTransport(request, context),
+        );
+      };
   // A typo in a JSON or JS config must not fall through to the default and manage a daemon.
   readDaemonLifecycle(config.daemonLifecycle);
   // A pin on one daemon instance is read once, here: every request of this client authenticates with

@@ -65,14 +65,18 @@ function observedIdentityFrom(observer: DarwinIdentityObserver, pid: number): Da
       const startTime = `macos:${observed.birth}`;
       if (macosStartTimeTokenSource(startTime) === undefined) return { outcome: 'unanswered' };
       if (!DARWIN_PROCESS_STATE.test(observed.state)) return { outcome: 'unanswered' };
-      // A refused command read keeps its exact errno; a failed one is unknown evidence.
+      // The command travels only when the reader answered it: one argv read, and a refused one
+      // keeps its exact errno. Any other outcome — failed, gone, malformed, or a shape mismatch —
+      // leaves the command unknown, never a stale string paired with this birth.
+      const commandRead =
+        observed.commandOutcome === 'read' && typeof observed.command === 'string';
       const commandRefusal =
         observed.commandOutcome === 'denied' ? darwinRefusal(observed.commandErrno) : undefined;
       return {
         outcome: 'observed',
         state: observed.state,
         startTime,
-        command: observed.command,
+        command: commandRead ? observed.command : null,
         ...(commandRefusal ? { commandRefusal } : {}),
       };
     }
@@ -115,6 +119,32 @@ export function observedDarwinField(
       onRefusal?.(observed.commandRefusal);
     if (field === 'lstart=') return observed.startTime;
     if (field === 'state=') return observed.state;
+    return observed.command;
+  }
+  if (observed.outcome === 'released') return null;
+  if (observed.refusal !== undefined) onRefusal?.(observed.refusal);
+  return null;
+}
+
+/**
+ * The bound reader's answer to a command read with an expected birth: ONE observation validates
+ * the recorded birth and answers the command it carried, so an old birth can never pair with a
+ * replacement process's command. `undefined` means no reader is bound and the process table
+ * answers. A birth that does not match answers nothing, and a refused read reports its typed
+ * refusal at the read that lost the evidence.
+ */
+export function observedDarwinCommand(
+  pid: number,
+  expectedStartTime: string | undefined,
+  onRefusal?: ProcessIdentityReadRefusalObserver,
+): string | null | undefined {
+  const observer = boundObserver();
+  if (observer === undefined) return undefined;
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  const observed = observedIdentityFrom(observer, pid);
+  if (observed.outcome === 'observed') {
+    if (expectedStartTime !== undefined && observed.startTime !== expectedStartTime) return null;
+    if (observed.commandRefusal !== undefined) onRefusal?.(observed.commandRefusal);
     return observed.command;
   }
   if (observed.outcome === 'released') return null;

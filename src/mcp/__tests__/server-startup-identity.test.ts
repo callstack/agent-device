@@ -12,7 +12,14 @@ import {
   type HttpDaemonFixture,
 } from '@agent-device/test-kit';
 import { runCmdDetachedMonitored } from '@agent-device/host-kit/command';
-import { readRegisteredDaemon, resolveLocalDaemonCodeIdentity } from '@agent-device/daemon-client';
+import { captureHostEnvironment } from '@agent-device/host-kit/environment';
+import {
+  createIdentityReaderResolver,
+  readRegisteredDaemon,
+  resolveLocalDaemonCodeIdentity,
+  withScopedIdentityReader,
+  type IdentityReaderResolver,
+} from '@agent-device/daemon-client';
 import { stopDaemonProcess } from '@agent-device/daemon-contracts/daemon-process';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import { readVersion } from '@agent-device/host-kit/version';
@@ -38,18 +45,25 @@ const DAEMON_COMMAND = 'node /opt/agent-device/dist/src/internal/daemon.js';
 const spawn = vi.mocked(runCmdDetachedMonitored);
 let child: ReturnType<typeof runCmdDetachedMonitored> | undefined;
 let http: HttpDaemonFixture | undefined;
+let teardownResolver: IdentityReaderResolver | undefined;
 
 afterEach(async () => {
-  // The stop verifies the daemon's identity through the same reader that bound it: the recorded
-  // birth is the plugin's token form, and the still-bound reader answers it verbatim.
+  // The stop verifies the daemon's identity through the same reader that bound it, inside an
+  // identity scope — as every real daemon operation runs. Outside one, the recorded plugin birth
+  // would meet the process table and the stop would correctly refuse.
   if (child) {
-    const termination = await stopDaemonProcess(
-      { pid: child.pid, startTime: TOKEN },
-      { mode: 'graceful', termTimeoutMs: 2_000, killTimeoutMs: 2_000 },
-    );
+    const stop = () =>
+      stopDaemonProcess(
+        { pid: child!.pid, startTime: TOKEN },
+        { mode: 'graceful', termTimeoutMs: 2_000, killTimeoutMs: 2_000 },
+      );
+    const termination = teardownResolver
+      ? await withScopedIdentityReader(teardownResolver, stop)
+      : await stop();
     assert.notEqual(termination.status, 'retained', JSON.stringify(termination));
     child = undefined;
   }
+  teardownResolver = undefined;
   if (http) {
     await closeLoopbackServer(http.server);
     http = undefined;
@@ -90,10 +104,7 @@ export default () => ({
  * plugin's token form: the production rule is that a daemon registers the birth its own reader
  * answers, and the client verifies it from that same reader.
  */
-function pluginBoundDaemonEntry(
-  baseDir: string,
-  fields: Record<string, unknown>,
-): string {
+function pluginBoundDaemonEntry(baseDir: string, fields: Record<string, unknown>): string {
   const registrationOwner = JSON.stringify(
     import.meta.resolve('@agent-device/daemon-contracts/daemon-registration-owner'),
   );
@@ -140,6 +151,9 @@ test.skipIf(process.platform !== 'darwin')(
     });
     vi.stubEnv('AGENT_DEVICE_HOME', home.home);
     vi.stubEnv('AGENT_DEVICE_STATE_DIR', stateDir);
+    // The teardown stop runs in its own identity scope over this same stub home: the resolver
+    // captures the stubbed environment now, before the afterEach un-stubs it.
+    teardownResolver = createIdentityReaderResolver(captureHostEnvironment(process));
 
     // The launch seam answers with the fixture child: a real registration owner under the
     // plugin's token form, advertising the loopback stand-in for the request.
@@ -166,9 +180,12 @@ test.skipIf(process.platform !== 'darwin')(
       return child;
     });
 
-    const result = await createMcpPayloadHandler({ structured: false })(
-      { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'devices', arguments: {} } },
-    ) as { result?: { isError?: boolean; structuredContent?: unknown } } | null;
+    const result = (await createMcpPayloadHandler({ structured: false })({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'devices', arguments: {} },
+    })) as { result?: { isError?: boolean; structuredContent?: unknown } } | null;
 
     assert.equal(result?.result?.isError, false, JSON.stringify(result));
     assert.deepEqual(

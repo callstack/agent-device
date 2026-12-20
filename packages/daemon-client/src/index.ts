@@ -49,7 +49,11 @@ const REMOTE_PROXY_LEASE_ALLOCATE_TIMEOUT_MS = 405_000;
 
 export type { DaemonRequest, DaemonResponse, DaemonTransport };
 export { readRegisteredDaemon };
-export { bindProcessIdentityReader } from './daemon-client-identity.ts';
+export {
+  createIdentityReaderResolver,
+  withScopedIdentityReader,
+  type IdentityReaderResolver,
+} from './daemon-client-identity.ts';
 export { formatDaemonTakeoverNotice } from './daemon-client-metadata.ts';
 
 /** The released default: a process-level client, which reads the process's own host. */

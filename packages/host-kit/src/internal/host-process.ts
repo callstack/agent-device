@@ -10,6 +10,7 @@ import {
 } from './exec.ts';
 import {
   macosStartTimeTokenSource,
+  observedDarwinCommand,
   observedDarwinField,
   observedDarwinIdentityObservations,
   observedDarwinIdentityRows,
@@ -339,6 +340,10 @@ export function readProcessCommand(
     if (expectedStartTime !== undefined && row?.startTime !== expectedStartTime) return null;
     return row?.command ?? null;
   }
+  // The bound reader answers the birth and the command from ONE observation, so an old birth can
+  // never pair with a replacement process's command. The unbound reads stay the table's two.
+  const observed = observedDarwinCommand(pid, expectedStartTime, onRefusal);
+  if (observed !== undefined) return observed;
   if (
     expectedStartTime !== undefined &&
     readProcessStartTime(pid, onRefusal) !== expectedStartTime

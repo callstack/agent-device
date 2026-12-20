@@ -1,5 +1,10 @@
 import { createMcpMessageHandler, type JsonRpcMessage, type McpMessageHandler } from './router.ts';
 import { jsonRpcRequestSchema, type JsonRpcId } from '@agent-device/kernel/contracts';
+import { captureHostEnvironment } from '@agent-device/host-kit/environment';
+import {
+  createIdentityReaderResolver,
+  withScopedIdentityReader,
+} from '@agent-device/daemon-client';
 
 type JsonRpcResponse = NonNullable<Awaited<ReturnType<McpMessageHandler>>>;
 type PayloadContext = { signal?: AbortSignal };
@@ -130,17 +135,30 @@ export function createMcpStdioSession(options: {
 /** One server's JSON-RPC payload boundary: single messages and legacy batches. */
 export function createMcpPayloadHandler(options: { structured: boolean }) {
   const handleMessage = createMcpMessageHandler(options);
+  // The MCP server's identity entry: one resolver per server — the first tool call resolves the
+  // installed reader once and caches it, and every later call binds the cached observer into its
+  // own scope. Messages that drive no daemon (initialize, ping, tools/list, notifications) never
+  // reach the resolver, so serving them never preloads the plugin.
+  const identityResolver = createIdentityReaderResolver(captureHostEnvironment(process));
   return async (payload: unknown, context: PayloadContext = {}): Promise<unknown | null> => {
-    // The MCP server's identity entry: the process binds the installed reader before its first
-    // message is served, so every tool call's daemon reads — launch, attach, stop — answer from
-    // the reader the daemon registered with. The bind resolves once per process.
-    const { captureHostEnvironment } = await import('@agent-device/host-kit/environment');
-    const { bindProcessIdentityReader } = await import('@agent-device/daemon-client');
-    await bindProcessIdentityReader(captureHostEnvironment(process));
-    return Array.isArray(payload)
-      ? await handleMcpBatch(handleMessage, payload)
-      : await handleInboundMessage(handleMessage, payload, context);
+    const serve = async (): Promise<unknown | null> =>
+      Array.isArray(payload)
+        ? await handleMcpBatch(handleMessage, payload)
+        : await handleInboundMessage(handleMessage, payload, context);
+    return isToolCall(payload)
+      ? await withScopedIdentityReader(identityResolver, serve)
+      : await serve();
   };
+}
+
+/** The raw shape check before validation: only a `tools/call` drives a daemon, so only it carries the identity scope. */
+function isToolCall(payload: unknown): boolean {
+  return (
+    typeof payload === 'object' &&
+    payload !== null &&
+    !Array.isArray(payload) &&
+    (payload as { method?: unknown }).method === 'tools/call'
+  );
 }
 
 /**

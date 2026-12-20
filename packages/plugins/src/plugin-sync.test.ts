@@ -591,7 +591,8 @@ test.skipIf(process.platform !== 'darwin')(
       });`,
       { claims: IDENTITY_CLAIMS },
     );
-    // A broken install is not a silent fall back: one stderr line names the plugin and its error.
+    // A broken install is not a silent fall back: one stderr line names the plugin, and the
+    // thrown plugin text never reaches it.
     const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
     assert.equal(
       await resolveDarwinIdentityReader(broken.env),
@@ -601,7 +602,7 @@ test.skipIf(process.platform !== 'darwin')(
     assert.equal(stderr.mock.calls.length, 1);
     const warning = String(stderr.mock.calls[0]?.[0]);
     assert.match(warning, /@agent-device\/darwin-identity/);
-    assert.match(warning, /addon never built/);
+    assert.doesNotMatch(warning, /addon never built/);
     const empty = pluginHome();
     assert.equal(
       await resolveDarwinIdentityReader(empty.env),
@@ -616,6 +617,49 @@ test.skipIf(process.platform !== 'darwin')(
       'a malformed config answers no observer',
     );
     assert.equal(await scopedStartToken(undefined), null, 'nothing inherits the earlier observer');
+  },
+);
+
+test.skipIf(process.platform !== 'darwin')(
+  'an invalid package or contract answers nothing and warns once, naming no plugin text',
+  async () => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+
+    // An invalid package: the selection names a directory whose package.json is not the package.
+    const wrongPackage = pluginHome();
+    selectPlugin(
+      wrongPackage.home,
+      '@agent-device/darwin-identity',
+      identityPluginSource(BIRTH_A),
+      { claims: IDENTITY_CLAIMS, manifest: { name: 'some-other-plugin' } },
+    );
+    assert.equal(await resolveDarwinIdentityReader(wrongPackage.env), undefined);
+    assert.equal(stderr.mock.calls.length, 1);
+    assert.doesNotMatch(String(stderr.mock.calls[0]?.[0]), /some-other-plugin/);
+
+    // An invalid API: the factory answers a contract version this host does not speak, and its
+    // observer is never asked for — the warning carries no text the plugin threw or never threw.
+    const wrongApi = pluginHome();
+    selectPlugin(
+      wrongApi.home,
+      '@agent-device/darwin-identity',
+      `export default () => ({
+        apiVersion: 2,
+        contributes: [{ kind: 'darwin-identity', createObserver: () => ({ observe: () => { throw new Error('secret internal detail'); }, list: () => [] }) }],
+      });`,
+      { claims: IDENTITY_CLAIMS },
+    );
+    assert.equal(await resolveDarwinIdentityReader(wrongApi.env), undefined);
+    assert.equal(stderr.mock.calls.length, 2);
+    assert.doesNotMatch(String(stderr.mock.calls[1]?.[0]), /secret internal detail/);
+
+    // No claim: the selected package declares no darwin-identity claim to honour.
+    const noClaim = pluginHome();
+    selectPlugin(noClaim.home, '@agent-device/darwin-identity', identityPluginSource(BIRTH_A), {
+      claims: { apiVersion: 3 },
+    });
+    assert.equal(await resolveDarwinIdentityReader(noClaim.env), undefined);
+    assert.equal(stderr.mock.calls.length, 3);
   },
 );
 

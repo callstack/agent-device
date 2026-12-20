@@ -184,6 +184,8 @@ type StoreInstallation = {
   declaredClaims: readonly PluggedClaim[];
 };
 
+export type { StoreInstallation };
+
 async function describeInstallation(
   name: string,
   directory: string,
@@ -223,7 +225,8 @@ async function describeInstallation(
   };
 }
 
-async function readInstallation(home: string, name: string, selection: PluginSelection) {
+/** The store's validated read of one selection: metadata, declared claims and the Node floor's guard. */
+export async function readInstallation(home: string, name: string, selection: PluginSelection) {
   validatePluginSelection(name, selection);
   return describeInstallation(
     name,
@@ -232,7 +235,8 @@ async function readInstallation(home: string, name: string, selection: PluginSel
   );
 }
 
-async function loadInstallation({
+/** Runs the Node floor, imports the entry and answers the factory's result with the selection's options. */
+export async function loadInstallation({
   name,
   entry,
   assertCompatibleHost,
