@@ -114,42 +114,41 @@ static char *parse_args_buffer(const char *buffer, size_t length, const char **o
     if (stop == NULL) return NULL;
     cursor = stop + 1;
   }
-  /* The join keeps argv boundaries reversible: every argument escapes whitespace, quotes,
-   * backslash, '%' and non-ASCII bytes as %HH, so a single space is always an argument
-   * separator, empties stay empty segments, and no argument can fake another's shape. The
-   * expansion is bounded: every byte can at most triple, plus one separator per gap. */
+  /* The join keeps argv boundaries reversible: across the validated span, every internal NUL
+   * becomes a single-space separator and every byte outside 0x21..0x7e — plus both quotes,
+   * backslash and '%' — escapes as %HH. A space is therefore always an argument boundary,
+   * empties stay empty segments, and no argument can fake another's shape. The span's final
+   * byte is the last argument's NUL, which ends the join, so the output never exceeds three
+   * characters per span byte plus the terminating NUL. */
   size_t span = (size_t)(cursor - argv_start);
-  if (span > SIZE_MAX / 3 - (size_t)argc) {
+  if (span > SIZE_MAX / 3) {
     *outcome = "failed";
     *errno_code = EOVERFLOW;
     return NULL;
   }
   static const char HEX[] = "0123456789ABCDEF";
-  char *joined = malloc(span * 3 + (size_t)argc);
+  char *joined = malloc(span * 3);
   if (joined == NULL) {
     *outcome = "failed";
     *errno_code = ENOMEM;
     return NULL;
   }
   size_t out = 0;
-  size_t pos = 0;
-  for (int i = 0; i < argc; i++) {
-    const char *arg = argv_start + pos;
-    const char *stop = (const char *)memchr(arg, '\0', span - pos);
-    size_t arg_length = (size_t)(stop - arg);
-    if (i > 0) joined[out++] = ' ';
-    for (size_t j = 0; j < arg_length; j++) {
-      unsigned char byte = (unsigned char)arg[j];
-      if (byte > 0x20 && byte != '"' && byte != '\\' && byte != '%') {
-        joined[out++] = (char)byte;
-      } else {
-        joined[out++] = '%';
-        joined[out++] = HEX[byte >> 4];
-        joined[out++] = HEX[byte & 0x0f];
-      }
+  const char *span_end = argv_start + span - 1;
+  for (const char *byte = argv_start; byte < span_end; byte++) {
+    unsigned char value = (unsigned char)*byte;
+    if (value == '\0') {
+      joined[out++] = ' ';
+    } else if (value >= 0x21 && value <= 0x7e && value != '"' && value != '\'' &&
+               value != '\\' && value != '%') {
+      joined[out++] = (char)value;
+    } else {
+      joined[out++] = '%';
+      joined[out++] = HEX[value >> 4];
+      joined[out++] = HEX[value & 0x0f];
     }
-    pos += arg_length + 1;
   }
+  joined[out] = '\0';
   *outcome = "read";
   return joined;
 }

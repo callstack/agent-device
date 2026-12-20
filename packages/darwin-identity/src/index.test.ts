@@ -128,7 +128,7 @@ macosOnly(
   },
 );
 
-function bufferOf(head: number, segments: string[]): Uint8Array {
+function bufferOf(head: number, segments: Array<string | Uint8Array>): Uint8Array {
   const argc = Buffer.alloc(4);
   argc.writeInt32LE(head);
   return new Uint8Array(Buffer.concat([argc, ...segments.map((segment) => Buffer.from(segment))]));
@@ -182,6 +182,40 @@ macosOnly('the joined command keeps argv boundaries reversible', () => {
   const fake = parsedOf(bufferOf(1, ['/x\0', '\0\0\0\0\0', '/dist/src/daemon.js extra\0']));
   assert.equal(fake.outcome, 'read');
   assert.equal(fake.command, '/dist/src/daemon.js%20extra');
+  // An apostrophe after the suffix cannot satisfy the boundary class either.
+  const quote = parsedOf(bufferOf(1, ['/x\0', '\0\0\0\0\0', "/dist/src/daemon.js'extra\0"]));
+  assert.equal(quote.outcome, 'read');
+  assert.equal(quote.command, '/dist/src/daemon.js%27extra');
+  // Non-ASCII UTF-8 escapes byte by byte, and invalid high bytes escape like any other.
+  const utf8 = parsedOf(bufferOf(1, ['/x\0', '\0\0\0\0\0', 'caf\u00e9\0']));
+  assert.equal(utf8.outcome, 'read');
+  assert.equal(utf8.command, 'caf%C3%A9');
+  const invalid = parsedOf(
+    bufferOf(1, ['/x\0', '\0\0\0\0\0', new Uint8Array([0x80, 0xff, 0x7f, 0x41, 0x00])]),
+  );
+  assert.equal(invalid.outcome, 'read');
+  assert.equal(invalid.command, '%80%FF%7FA');
+  // DEL is a control byte like any other.
+  const del = parsedOf(bufferOf(1, ['/x\0', '\0\0\0\0\0', 'a\u007fb\0']));
+  assert.equal(del.outcome, 'read');
+  assert.equal(del.command, 'a%7Fb');
+  // An empty-only argv joins to the empty command; a trailing empty stays a trailing space.
+  const emptyOnly = parsedOf(bufferOf(1, ['/x\0', '\0\0\0\0\0', '\0']));
+  assert.equal(emptyOnly.outcome, 'read');
+  assert.equal(emptyOnly.command, '');
+  const trailing = parsedOf(bufferOf(2, ['/x\0', '\0\0\0\0\0', 'a\0', '\0']));
+  assert.equal(trailing.outcome, 'read');
+  assert.equal(trailing.command, 'a ');
+  // Repeated calls with varying lengths never carry state between buffers.
+  for (const [head, args, expected] of [
+    [1, ['one\0'], 'one'],
+    [2, ['one\0', 'two\0'], 'one two'],
+    [3, ['one\0', 'two\0', 'three\0'], 'one two three'],
+  ] as const) {
+    const repeated = parsedOf(bufferOf(head, ['/x\0', '\0\0\0\0\0', ...args]));
+    assert.equal(repeated.outcome, 'read');
+    assert.equal(repeated.command, expected);
+  }
 });
 
 macosOnly('the plugin contract answers the production observer beside the module', () => {
