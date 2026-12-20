@@ -384,6 +384,7 @@ async function openDirectApplication(
       },
     });
   }
+  if (input.urlHandlerUnknown) return { timing: {}, urlHandlerUnknown: true };
   return {
     appBundleId: input.appBundleId,
     timing: {},
@@ -442,11 +443,10 @@ function resolveDirectOpenTarget(
     return Object.freeze(requested === undefined ? {} : { appName: requested });
   }
   const candidate = requested?.trim();
-  const appBundleId =
-    candidate && candidate.includes('.') && !isDeepLinkTarget(candidate)
-      ? candidate
-      : input.currentAppBundleId;
+  const url = isDeepLinkTarget(candidate ?? '');
+  const appBundleId = candidate?.includes('.') && !url ? candidate : input.currentAppBundleId;
   return Object.freeze({
+    ...(url ? { urlHandlerUnknown: true as const } : {}),
     ...(appBundleId === undefined ? {} : { appBundleId }),
     ...(requested === undefined ? {} : { appName: requested }),
   });
