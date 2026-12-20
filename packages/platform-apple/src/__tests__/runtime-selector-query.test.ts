@@ -178,6 +178,49 @@ test('the touch receiver probe forwards the point and target, and projects a mea
   });
 });
 
+test('the touch receiver probe projects the parent run past an unnamed cover apart from the chain', async () => {
+  const result = await readTouchReceiver({
+    receiverRead: 'measured',
+    receiverChain: [{ rect: TARGET_RECT }],
+    receiverPastCover: [{ identifier: 'terms', rect: TARGET_RECT }],
+  });
+
+  expect(result).toEqual({
+    found: false,
+    touchReceiver: {
+      kind: 'measured',
+      chain: [{ rect: TARGET_RECT }],
+      pastCover: [{ identifier: 'terms', rect: TARGET_RECT }],
+    },
+  });
+  // An empty run carries no evidence: the reading stays the chain alone.
+  await expect(
+    readTouchReceiver({
+      receiverRead: 'measured',
+      receiverChain: [{ rect: TARGET_RECT }],
+      receiverPastCover: [],
+    }),
+  ).resolves.toEqual({
+    found: false,
+    touchReceiver: { kind: 'measured', chain: [{ rect: TARGET_RECT }] },
+  });
+});
+
+test('an unreadable parent run answers failed', async () => {
+  for (const receiverPastCover of [
+    'not-an-array',
+    [{ rect: TARGET_RECT }, { label: 'No frame' }],
+  ]) {
+    await expect(
+      readTouchReceiver({
+        receiverRead: 'measured',
+        receiverChain: [{ rect: TARGET_RECT }],
+        receiverPastCover,
+      }),
+    ).resolves.toEqual({ found: false, touchReceiver: { kind: 'failed' } });
+  }
+});
+
 test('the touch receiver probe keeps a windowed answer apart from a failed one', async () => {
   await expect(readTouchReceiver({ receiverRead: 'windowed' })).resolves.toEqual({
     found: false,
