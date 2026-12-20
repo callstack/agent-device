@@ -27,6 +27,7 @@
     "./package.json": "./package.json"
   },
   "devDependencies": {
+    "@agent-device/host-kit": "workspace:*",
     "@agent-device/test-kit": "workspace:*"
   },
   "publishConfig": {

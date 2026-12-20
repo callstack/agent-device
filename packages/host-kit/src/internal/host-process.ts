@@ -38,6 +38,8 @@ import type { ReasonTable } from '@agent-device/kernel/errors';
 
 export type {
   DarwinIdentity,
+  DarwinIdentityObservation,
+  DarwinIdentityObserver,
   GracefulStopSignal,
   HostEnvironmentSource,
   HostProcessIdentityFacts,
@@ -163,26 +165,40 @@ async function readProcessIdentityRows(
   pids: readonly number[],
   budget?: ReadProcessIdentityOptions,
 ): Promise<ReadonlyMap<number, HostProcessIdentityFacts>> {
-  if (isWindowsHostPlatform()) {
-    const rows = await readWindowsProcessRowsAsync(pids, budget);
-    // A terminated Windows process leaves the CIM table rather than lingering unreaped.
-    return new Map(
-      rows.map((row) => [
-        row.pid,
-        { startTime: row.startTime, command: row.command, zombie: false },
-      ]),
-    );
+  if (isWindowsHostPlatform()) return readWindowsIdentityRows(pids, budget);
+  if (darwinIdentityObserver()) return readObservedIdentityRows(pids);
+  return readProcessTableIdentityRows(pids, budget);
+}
+
+async function readWindowsIdentityRows(
+  pids: readonly number[],
+  budget?: ReadProcessIdentityOptions,
+): Promise<ReadonlyMap<number, HostProcessIdentityFacts>> {
+  const rows = await readWindowsProcessRowsAsync(pids, budget);
+  // A terminated Windows process leaves the CIM table rather than lingering unreaped.
+  return new Map(
+    rows.map((row) => [row.pid, { startTime: row.startTime, command: row.command, zombie: false }]),
+  );
+}
+
+/** The bound reader answers each pid from the kernel; an unanswered pid stays unknown, never absent. */
+function readObservedIdentityRows(
+  pids: readonly number[],
+): ReadonlyMap<number, HostProcessIdentityFacts> {
+  const facts = new Map<number, HostProcessIdentityFacts>();
+  for (const pid of pids) {
+    const observed = readDarwinIdentity(pid);
+    if (observed.outcome !== 'observed') continue;
+    const { startTime, command } = observed;
+    facts.set(pid, { startTime, command, zombie: observed.state.startsWith('Z') });
   }
-  if (darwinIdentityObserver()) {
-    const facts = new Map<number, HostProcessIdentityFacts>();
-    for (const pid of pids) {
-      const observed = readDarwinIdentity(pid);
-      if (observed.outcome !== 'observed') continue;
-      const { startTime, command } = observed;
-      facts.set(pid, { startTime, command, zombie: observed.state.startsWith('Z') });
-    }
-    return facts;
-  }
+  return facts;
+}
+
+async function readProcessTableIdentityRows(
+  pids: readonly number[],
+  budget?: ReadProcessIdentityOptions,
+): Promise<ReadonlyMap<number, HostProcessIdentityFacts>> {
   const psTimeoutMs = budget?.timeoutMs ?? PS_TIMEOUT_MS;
   const [identityRows, commandRows] = await Promise.all([
     readPosixIdentityRowsAsync(pids, psTimeoutMs),

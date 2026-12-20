@@ -43,6 +43,8 @@ export {
   bindDaemonIdentityObserver,
   runWithDarwinIdentityScope,
   type DarwinIdentity,
+  type DarwinIdentityObservation,
+  type DarwinIdentityObserver,
   processStartTimesDiffer,
   signalPidsBestEffort,
   stopProcessAndConfirmExit,

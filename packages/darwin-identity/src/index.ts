@@ -2,22 +2,17 @@ import { statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
-/** One raw kernel identity answer, the shape agent-device's identity hook consumes. */
-export type DarwinIdentityObservation = Readonly<{
-  status: string;
-  errno: string;
-  state: string;
-  birth: string;
-  command: string | null;
-  commandOutcome: string;
-  commandErrno: string;
-}>;
+/**
+ * The identity contract is core's: the plugin imports it as types only, so the declaration stays
+ * standalone — a type import is erased at build, and the published artifact carries no dependency
+ * on the process that loads it.
+ */
+import type {
+  DarwinIdentityObservation,
+  DarwinIdentityObserver,
+} from '@agent-device/host-kit/process';
 
-/** The bounded process reader: one pid's identity, and the pid/ppid listing for tree walks. */
-export type DarwinIdentityObserver = Readonly<{
-  observe(pid: number): DarwinIdentityObservation;
-  list(): ReadonlyArray<{ pid: number; ppid: number }>;
-}>;
+export type { DarwinIdentityObservation, DarwinIdentityObserver };
 
 /**
  * The store's plugin contract: one darwin-identity claim carrying the lazy observer factory. The
