@@ -478,9 +478,10 @@ extension RunnerTests {
     // Keyboard presentation can transfer focus between the tap and the first key.
     if reader.target.caretPreparation == .justFocused {
       guard let fresh = try reader.refresh(), let snapshot = fresh.snapshot,
-            snapshotHasKeyboardFocus(snapshot), textValueForClear(snapshot) != nil else {
+            snapshotHasKeyboardFocus(snapshot), let freshValue = textValueForClear(snapshot) else {
         return .clearNotObserved
       }
+      if freshValue.isEmpty { return nil }
     }
 #endif
     var valueLength = normalizedElementText(input.attributes.value).count
