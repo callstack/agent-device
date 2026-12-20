@@ -353,6 +353,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `reserved_replay_backend` | A replay backend claims an id reserved for native execution. |
 | `duplicate_platform` | Two plugins claim the same platform family. |
 | `duplicate_replay_execution` | Two plugins claim the same replay execution id. |
+| `duplicate_darwin_identity` | Two plugins claim the in-process macOS identity reader. |
 | `plugin_already_installed` | An install selects a plugin already installed. |
 | `artifact_integrity_mismatch` | The plugin archive changed during installation. |
 | `artifact_update_requires_remove` | Updating a local artifact requires removing the existing installation first. |
