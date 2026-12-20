@@ -17,10 +17,7 @@ import {
   ownerRefusal,
   type DaemonStopResult,
 } from '@agent-device/daemon-contracts/daemon-stop';
-import {
-  type OwnerIdentity,
-  readProcessIdentityUnavailable,
-} from '@agent-device/host-kit/process';
+import { type OwnerIdentity, readProcessIdentityUnavailable } from '@agent-device/host-kit/process';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import {
