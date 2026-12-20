@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { isCommandTimeoutError } from './exec.ts';
+import { currentDarwinIdentityObserver, isCommandTimeoutError } from './exec.ts';
 import {
   ERRNO_CODE,
   isProcessAlive,
@@ -11,7 +11,6 @@ import {
   readProcessStartTime,
   type HostProcessIdentityObservation,
 } from './host-process.ts';
-import { currentDarwinIdentityObserver } from './exec.ts';
 import type { DarwinIdentityObserver, ProcessIdentityReadFailure } from './host-process-types.ts';
 
 export type OwnerIdentity = {
