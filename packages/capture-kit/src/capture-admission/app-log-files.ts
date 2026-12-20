@@ -77,14 +77,29 @@ function positiveIntEnv(raw: string | undefined, fallback: number): number {
 }
 
 // Why app-log text cannot be redacted.
-export const APP_LOG_REDACTION_REASONS = {
+const APP_LOG_REDACTION_REASONS = {
   // A redaction pattern in `AGENT_DEVICE_APP_LOG_REDACT_PATTERNS` does not compile; `details.patternIndex` names the field and the pattern text is not echoed.
   redactPatternInvalid: { reason: 'app_log_redact_pattern_invalid' },
+  // The configured patterns did not finish redacting a window within their deadline, so the window was refused rather than shown.
+  redactionIncomplete: { reason: 'app_log_redaction_incomplete' },
 } as const satisfies ReasonTable<'logs'>;
 
+/** The window a redaction batch could not finish: shown text would carry what the rules did not reach. */
+export function appLogRedactionIncompleteError(): AppError {
+  return new AppError(
+    'COMMAND_FAILED',
+    'AGENT_DEVICE_APP_LOG_REDACT_PATTERNS did not finish redacting the app log within its deadline, so the window was refused rather than shown.',
+    { reason: APP_LOG_REDACTION_REASONS.redactionIncomplete.reason },
+  );
+}
+
+/** The refused-window reason for callers that report one without carrying the error. */
+export const APP_LOG_REDACTION_INCOMPLETE_REASON =
+  APP_LOG_REDACTION_REASONS.redactionIncomplete.reason;
+
 /**
- * Splits `AGENT_DEVICE_APP_LOG_REDACT_PATTERNS` on commas outside groups, character classes, and
- * `{m,n}` quantifiers. Write `\,` for any other literal comma.
+ * The host's configured rules, resolved once. An invalid entry is a typed refusal carrying the
+ * field's position, never the pattern text, which can quote the secret the rule protects.
  */
 export function resolveAppLogRedactionPatterns(env: NodeJS.ProcessEnv): RegExp[] {
   // `patternIndex` is the field's position in the variable, empty fields included.
@@ -126,9 +141,24 @@ function splitTopLevelPatternList(value: string): string[] {
   return parts;
 }
 
-/** Redacts one line segment as the app-log sink does: a complete line includes its newline. */
-export function redactAppLogText(chunk: string, patterns: readonly RegExp[]): string {
-  return patterns.reduce((output, pattern) => output.replace(pattern, '[REDACTED]'), chunk);
+/**
+ * Redacts one line segment as the app-log sink does: a complete line includes its newline.
+ * `onMatch`, when given, hears every match — including one whose replacement equals the text it
+ * covers, which comparing the outputs cannot see.
+ */
+export function redactAppLogText(
+  chunk: string,
+  patterns: readonly RegExp[],
+  onMatch?: () => void,
+): string {
+  return patterns.reduce(
+    (output, pattern) =>
+      output.replace(pattern, () => {
+        onMatch?.();
+        return '[REDACTED]';
+      }),
+    chunk,
+  );
 }
 
 /**
@@ -136,12 +166,16 @@ export function redactAppLogText(chunk: string, patterns: readonly RegExp[]): st
  * line with its newline, then the final fragment. A pattern that consumes a line terminator matches
  * here as it matches in the live log.
  */
-export function redactCompleteAppLogText(text: string, patterns: readonly RegExp[]): string {
+export function redactCompleteAppLogText(
+  text: string,
+  patterns: readonly RegExp[],
+  onMatch?: () => void,
+): string {
   const lines = text.split('\n');
   const fragment = lines.pop() ?? '';
   return [
-    ...lines.map((line) => redactAppLogText(`${line}\n`, patterns)),
-    redactAppLogText(fragment, patterns),
+    ...lines.map((line) => redactAppLogText(`${line}\n`, patterns, onMatch)),
+    redactAppLogText(fragment, patterns, onMatch),
   ].join('');
 }
 

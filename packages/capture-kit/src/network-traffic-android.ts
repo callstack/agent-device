@@ -6,7 +6,7 @@ const PACKET_SCAN_RADIUS = 12;
 
 export function enrichNetworkEntryFromAndroidLines(
   result: NetworkEntry,
-  lines: string[],
+  lines: readonly string[],
   lineIndex: number,
 ): void {
   const nearby = collectNearbyLines(lines, lineIndex, NEARBY_LINE_RADIUS);
@@ -44,7 +44,7 @@ export function parseAndroidDurationMs(line: string): number | null {
   return match ? Number.parseInt(match[1] ?? '', 10) : null;
 }
 
-function collectNearbyLines(lines: string[], index: number, radius: number): string[] {
+function collectNearbyLines(lines: readonly string[], index: number, radius: number): string[] {
   return lines
     .slice(Math.max(0, index - radius), Math.min(lines.length, index + radius + 1))
     .map((line) => line.trim())
