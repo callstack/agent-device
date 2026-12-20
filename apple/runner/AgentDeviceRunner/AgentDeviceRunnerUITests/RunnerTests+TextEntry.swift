@@ -177,13 +177,20 @@ extension RunnerTests {
     case unknown
   }
 
+  enum CaretPreparation {
+    case beforeClear
+    case alreadyFocused
+    case justFocused
+  }
+
   struct TextEntryTarget {
     let element: XCUIElement?
     let refreshPoint: CGPoint?
     let prefersFocusedElement: Bool
     let contentTranslation: TextEntryContentTranslation
     let fromTapWitness: Bool
-    let reusesCurrentFocus: Bool
+    /// Select All needs no caret positioning once a single bound field has confirmed focus.
+    let caretPreparation: CaretPreparation
     /// The input the first resolved element was. Once bound, resolution refuses any other input.
     let boundIdentity: TextEntryInputIdentity?
     /// The text input that sat under `refreshPoint` before the focus tap, which binds the target to
@@ -202,7 +209,7 @@ extension RunnerTests {
       prefersFocusedElement: Bool,
       contentTranslation: TextEntryContentTranslation,
       fromTapWitness: Bool = false,
-      reusesCurrentFocus: Bool = false,
+      caretPreparation: CaretPreparation = .beforeClear,
       boundIdentity: TextEntryInputIdentity? = nil,
       inputAtRefreshPoint: TextInputAtPoint? = nil,
       postFocusRead: ResolvedTextEntryInput? = nil
@@ -212,7 +219,7 @@ extension RunnerTests {
       self.prefersFocusedElement = prefersFocusedElement
       self.contentTranslation = contentTranslation
       self.fromTapWitness = fromTapWitness
-      self.reusesCurrentFocus = reusesCurrentFocus
+      self.caretPreparation = caretPreparation
       self.boundIdentity = boundIdentity ?? inputAtRefreshPoint?.identity
       self.inputAtRefreshPoint = inputAtRefreshPoint
       self.postFocusRead = postFocusRead
@@ -231,7 +238,7 @@ extension RunnerTests {
         prefersFocusedElement: prefersFocusedElement,
         contentTranslation: contentTranslation,
         fromTapWitness: fromTapWitness,
-        reusesCurrentFocus: reusesCurrentFocus,
+        caretPreparation: caretPreparation,
         boundIdentity: boundIdentity ?? input.identity,
         inputAtRefreshPoint: inputAtRefreshPoint
       )
@@ -319,6 +326,11 @@ extension RunnerTests {
       self.target = target.withResolvedInput(target.postFocusRead)
       lastRead = target.postFocusRead
       self.resolve = resolve
+    }
+
+    mutating func refresh() throws -> ResolvedTextEntryInput? {
+      lastRead = nil
+      return try input()
     }
 
     mutating func input() throws -> ResolvedTextEntryInput? {
@@ -461,7 +473,17 @@ extension RunnerTests {
     if existing?.isEmpty == true {
       return nil
     }
-    let defersCaretTap = reader.target.reusesCurrentFocus
+    let defersCaretTap = reader.target.caretPreparation != .beforeClear
+#if os(iOS) && targetEnvironment(simulator)
+    // Keyboard presentation can transfer focus between the tap and the first key.
+    if reader.target.caretPreparation == .justFocused {
+      guard let fresh = try reader.refresh(), let snapshot = fresh.snapshot,
+            snapshotHasKeyboardFocus(snapshot), let freshValue = textValueForClear(snapshot) else {
+        return .clearNotObserved
+      }
+      if freshValue.isEmpty { return nil }
+    }
+#endif
     var valueLength = normalizedElementText(input.attributes.value).count
 #if os(iOS)
     // A masked value cannot aim the caret tap, which lands at the field's right edge, where an app
