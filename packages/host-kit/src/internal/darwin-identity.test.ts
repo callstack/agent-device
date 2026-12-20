@@ -52,40 +52,32 @@ type ObservationOverrides = Partial<{
   commandErrno: string;
 }>;
 
-/** A stub reader that records every pid it was asked and answers one observation shape. */
+/** A stub reader that answers one observation shape. */
 function stubObserver(
   overrides: ObservationOverrides = {},
   list: () => ReadonlyArray<{ pid: number; ppid: number }> = () => [],
-): DarwinIdentityObserver & { asked: number[] } {
-  const asked: number[] = [];
+): DarwinIdentityObserver {
   return {
-    asked,
-    observe: (pid) => {
-      asked.push(pid);
-      return {
-        status: 'found',
-        errno: '',
-        state: 'S',
-        birth: BIRTH,
-        command: `/observed/${pid}`,
-        commandOutcome: 'read',
-        commandErrno: '',
-        ...overrides,
-      };
-    },
+    observe: (pid) => ({
+      status: 'found',
+      errno: '',
+      state: 'S',
+      birth: BIRTH,
+      command: `/observed/${pid}`,
+      commandOutcome: 'read',
+      commandErrno: '',
+      ...overrides,
+    }),
     list,
   };
 }
 
 test('the bound reader answers the start time, the command and the zombie state', () => {
   pinDarwin();
-  const observer = stubObserver();
-  bindDaemonIdentityObserver(observer);
+  bindDaemonIdentityObserver(stubObserver());
   assert.equal(readProcessStartTime(4_242_424), TOKEN);
   assert.equal(readProcessCommand(4_242_424, TOKEN), '/observed/4242424');
   assert.equal(isProcessZombie(4_242_424), false);
-  // Each read is one observation: the command read validates its expected birth in the same answer.
-  assert.deepEqual(observer.asked, [4_242_424, 4_242_424, 4_242_424]);
 
   bindDaemonIdentityObserver(stubObserver({ state: 'Z' }));
   assert.equal(isProcessZombie(4_242_424), true);

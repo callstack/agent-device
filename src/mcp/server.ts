@@ -135,10 +135,8 @@ export function createMcpStdioSession(options: {
 /** One server's JSON-RPC payload boundary: single messages and legacy batches. */
 export function createMcpPayloadHandler(options: { structured: boolean }) {
   const handleMessage = createMcpMessageHandler(options);
-  // The MCP server's identity entry: one resolver per server — the first tool call resolves the
-  // installed reader once and caches it, and every later call binds the cached observer into its
-  // own scope. Messages that drive no daemon (initialize, ping, tools/list, notifications) never
-  // reach the resolver, so serving them never preloads the plugin.
+  // The MCP server's identity entry: one resolver per server. Only a tool call reaches it, and
+  // every call binds the cached observer into its own scope.
   const identityResolver = createIdentityReaderResolver(captureHostEnvironment(process));
   return async (payload: unknown, context: PayloadContext = {}): Promise<unknown | null> => {
     const serve = async (): Promise<unknown | null> =>

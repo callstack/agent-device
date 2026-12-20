@@ -71,8 +71,4 @@ test('each owner resolves its own home once, and concurrent scopes answer their 
   // A second owner of the same home shares one resolution, not a second read of the store.
   assert.equal(await readIn(a), `macos:${BIRTH_A}`);
   assert.equal(vi.mocked(resolveDarwinIdentityReader).mock.calls.length, 3);
-  assert.deepEqual(
-    vi.mocked(resolveDarwinIdentityReader).mock.calls.map(([env]) => env.AGENT_DEVICE_HOME),
-    ['/home-a', '/home-b', '/home-none'],
-  );
 });

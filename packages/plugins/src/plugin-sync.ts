@@ -116,13 +116,10 @@ type RegisteredDarwinIdentityObserver = Parameters<
 
 /**
  * Resolves the installed darwin-identity plugin's observer, or nothing: no selection, a malformed
- * config, an unreadable home, or a broken installation answers nothing, and every Darwin identity
- * read then answers from the process table. The selected package loads through the store's
- * validated path — metadata, declared claims, the Node floor and the factory's own options — and
- * no other package is read or loaded. A selected plugin that fails to load is never a silent fall
- * back: one fixed stderr line names the plugin, and the thrown plugin text never reaches the
- * caller's stderr. Resolution is pure — it carries no registration side effect, so contexts never
- * inherit each other's observers.
+ * config, an unreadable home, or a broken installation answers nothing, and the Darwin identity
+ * reads answer from the process table. The selected package loads through the store's validated
+ * path, and no other package is read. A load failure writes one fixed stderr line; the thrown
+ * plugin text never reaches it.
  */
 export async function resolveDarwinIdentityReader(
   env: NodeJS.ProcessEnv,

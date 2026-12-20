@@ -65,9 +65,8 @@ function observedIdentityFrom(observer: DarwinIdentityObserver, pid: number): Da
       const startTime = `macos:${observed.birth}`;
       if (macosStartTimeTokenSource(startTime) === undefined) return { outcome: 'unanswered' };
       if (!DARWIN_PROCESS_STATE.test(observed.state)) return { outcome: 'unanswered' };
-      // The command travels only when the reader answered it: one argv read, and a refused one
-      // keeps its exact errno. Any other outcome — failed, gone, malformed, or a shape mismatch —
-      // leaves the command unknown, never a stale string paired with this birth.
+      // The command travels only when the reader answered it: a refused read keeps its exact
+      // errno, and every other outcome leaves the command unknown beside this birth.
       const commandRead =
         observed.commandOutcome === 'read' && typeof observed.command === 'string';
       const commandRefusal =
@@ -103,8 +102,7 @@ function darwinRefusal(errno: string): ProcessIdentityReadUnavailable {
 
 /**
  * The bound reader's answer for one process-table field, or `undefined` when the process table
- * must answer: no reader bound, or the host is not Darwin. A refused read reports its typed
- * refusal at the read that lost the evidence, as the table read does.
+ * must answer: no reader bound, or the host is not Darwin.
  */
 export function observedDarwinField(
   pid: number,
@@ -128,10 +126,8 @@ export function observedDarwinField(
 
 /**
  * The bound reader's answer to a command read with an expected birth: ONE observation validates
- * the recorded birth and answers the command it carried, so an old birth can never pair with a
- * replacement process's command. `undefined` means no reader is bound and the process table
- * answers. A birth that does not match answers nothing, and a refused read reports its typed
- * refusal at the read that lost the evidence.
+ * the recorded birth and answers the command it carried. `undefined` means no reader is bound and
+ * the process table answers.
  */
 export function observedDarwinCommand(
   pid: number,

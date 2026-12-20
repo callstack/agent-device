@@ -36,10 +36,9 @@ export function createIdentityReaderResolver(
 }
 
 /**
- * Runs `task` inside an identity scope bound to the resolver's cached observer: every read in the
- * task answers from that observer. An empty observer binds too — the scope then shadows any
- * process-wide binding and the reads answer from the process table, exactly as before the plugin
- * existed. No global binding happens here; the daemon keeps its own.
+ * Runs `task` inside an identity scope bound to the resolver's cached observer. An empty observer
+ * binds too: the scope shadows any process-wide binding and the reads answer from the process
+ * table. No global binding happens here; the daemon keeps its own.
  */
 export async function withScopedIdentityReader<T>(
   resolver: IdentityReaderResolver,

@@ -49,8 +49,7 @@ let teardownResolver: IdentityReaderResolver | undefined;
 
 afterEach(async () => {
   // The stop verifies the daemon's identity through the same reader that bound it, inside an
-  // identity scope — as every real daemon operation runs. Outside one, the recorded plugin birth
-  // would meet the process table and the stop would correctly refuse.
+  // identity scope — as every real daemon operation runs.
   if (child) {
     const stop = () =>
       stopDaemonProcess(
@@ -101,8 +100,7 @@ export default () => ({
 
 /**
  * A fixture daemon that binds the same reader the client binds, so its registration records the
- * plugin's token form: the production rule is that a daemon registers the birth its own reader
- * answers, and the client verifies it from that same reader.
+ * plugin's token form and the client verifies it from that same reader.
  */
 function pluginBoundDaemonEntry(baseDir: string, fields: Record<string, unknown>): string {
   const registrationOwner = JSON.stringify(
@@ -151,12 +149,11 @@ test.skipIf(process.platform !== 'darwin')(
     });
     vi.stubEnv('AGENT_DEVICE_HOME', home.home);
     vi.stubEnv('AGENT_DEVICE_STATE_DIR', stateDir);
-    // The teardown stop runs in its own identity scope over this same stub home: the resolver
-    // captures the stubbed environment now, before the afterEach un-stubs it.
+    // The teardown resolver captures the stubbed environment before the afterEach un-stubs it.
     teardownResolver = createIdentityReaderResolver(captureHostEnvironment(process));
 
     // The launch seam answers with the fixture child: a real registration owner under the
-    // plugin's token form, advertising the loopback stand-in for the request.
+    // plugin's token form, advertising the loopback stand-in.
     const identity = await resolveLocalDaemonCodeIdentity();
     const entry = path.join(stateDir, 'plugin-bound-daemon.mjs');
     fs.writeFileSync(
