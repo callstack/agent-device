@@ -622,20 +622,21 @@ extension RunnerTests {
   /// `notRunningRefusal` because it is only meaningful once nothing is presented (#2890).
   @MainActor
   private func prepareActivatedTarget(command: Command) -> ActiveCommandPreparation {
-#if os(tvOS)
-    if command.command == .snapshot || command.command == .remotePress {
+    if systemModalHost == .pineboard, command.command == .snapshot || command.command == .remotePress {
       let target = resolveAppWithoutActivation(command: command)
       if target.state != .runningForeground, let host = systemModalHostApp {
-        do {
-          if try firstBlockingSystemModal(in: host, deadline: Date().addingTimeInterval(systemModalProbeBudget)) != nil {
-            return .context(ActiveCommandContext(app: target))
-          }
-        } catch {
-          return .response(alertUnresolvedResponse())
+        let deadline = Date().addingTimeInterval(systemModalProbeBudget)
+        let blocked = try? (firstBlockingSystemModal(in: host, deadline: deadline) != nil)
+        // Capture has its own bounded modal probe. A remote press goes straight to current focus.
+        if blocked == nil, command.command == .remotePress {
+          return .response(Response(ok: false, error: ErrorPayload(
+            code: RunnerWireErrorCode.observationUnavailable,
+            message: "Remote press not sent because the runner could not read the PineBoard prompt state."
+          )))
         }
+        if blocked != false { return .context(ActiveCommandContext(app: target)) }
       }
     }
-#endif
     if let presented = presentedSystemSurfaceHost() {
       // Serve and drive the presented surface IN PLACE: never activate it (that cancels what it
       // presents) and never adopt it as the cached session target, so once it is gone the next
