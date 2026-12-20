@@ -218,3 +218,138 @@ test('the Maestro replay fallback keeps the touch receiver read out of a press',
   assert.deepEqual(probes, []);
   assert.deepEqual(taps, [{ x: 201, y: 636 }]);
 });
+
+const PICKER_CANVAS_RECT = { x: 0, y: 72, width: 440, height: 884 };
+const PICKER_LAYOUT_RECT = { x: 0, y: 154, width: 440, height: 621 };
+const PHOTO_CELL_RECT = { x: 0, y: 335, width: 146, height: 146 };
+
+const PICKER_TREE = makeSnapshotState([
+  {
+    index: 0,
+    depth: 0,
+    type: 'Application',
+    label: 'App',
+    rect: { x: 0, y: 0, width: 440, height: 956 },
+  },
+  {
+    index: 1,
+    depth: 1,
+    parentIndex: 0,
+    type: 'Other',
+    identifier: 'photos_layout',
+    rect: PICKER_LAYOUT_RECT,
+    hittable: true,
+  },
+  {
+    index: 2,
+    depth: 2,
+    parentIndex: 1,
+    type: 'Image',
+    identifier: 'PXGGridLayout-Info',
+    label: 'Photo, 20 December, 11:00',
+    rect: PHOTO_CELL_RECT,
+    hittable: true,
+  },
+]);
+
+test('admits a named target when the hit canvas backs its virtualContainer ancestor', async () => {
+  const { device, taps } = createPressDevice(
+    {
+      kind: 'other',
+      receiver: {
+        rect: PICKER_CANVAS_RECT,
+        virtualContainer: { identifier: 'photos_layout', rect: PICKER_LAYOUT_RECT },
+      },
+    },
+    PICKER_TREE,
+  );
+
+  await device.interactions.press(ref(`@${PICKER_TREE.nodes[2]!.ref}`));
+
+  assert.deepEqual(taps, [{ x: 73, y: 408 }]);
+});
+
+test('refuses unnamed full-width covers, mismatched virtual containers, named receivers, and nested controls', async () => {
+  const cases = [
+    {
+      name: 'no virtualContainer (unnamed UIView cover)',
+      snapshot: PICKER_TREE,
+      targetIndex: 2,
+      receiver: { rect: PICKER_CANVAS_RECT },
+    },
+    {
+      name: 'unrelated virtualContainer identifier',
+      snapshot: PICKER_TREE,
+      targetIndex: 2,
+      receiver: {
+        rect: PICKER_CANVAS_RECT,
+        virtualContainer: { identifier: 'other_layout', rect: PICKER_LAYOUT_RECT },
+      },
+    },
+    {
+      name: 'mismatched virtualContainer rect',
+      snapshot: PICKER_TREE,
+      targetIndex: 2,
+      receiver: {
+        rect: PICKER_CANVAS_RECT,
+        virtualContainer: {
+          identifier: 'photos_layout',
+          rect: { x: 0, y: 200, width: 440, height: 500 },
+        },
+      },
+    },
+    {
+      name: 'named receiver canvas',
+      snapshot: PICKER_TREE,
+      targetIndex: 2,
+      receiver: {
+        identifier: 'overlay_canvas',
+        rect: PICKER_CANVAS_RECT,
+        virtualContainer: { identifier: 'photos_layout', rect: PICKER_LAYOUT_RECT },
+      },
+    },
+    {
+      name: 'nested touch control',
+      snapshot: makeSnapshotState([
+        { index: 0, depth: 0, type: 'Application', rect: { x: 0, y: 0, width: 440, height: 956 } },
+        {
+          index: 1,
+          depth: 1,
+          parentIndex: 0,
+          type: 'Cell',
+          identifier: 'photos_layout',
+          rect: PICKER_LAYOUT_RECT,
+          hittable: true,
+        },
+        {
+          index: 2,
+          depth: 2,
+          parentIndex: 1,
+          type: 'Button',
+          label: 'Delete',
+          rect: PHOTO_CELL_RECT,
+          hittable: true,
+        },
+      ]),
+      targetIndex: 2,
+      receiver: {
+        rect: PICKER_CANVAS_RECT,
+        virtualContainer: { identifier: 'photos_layout', rect: PICKER_LAYOUT_RECT },
+      },
+    },
+  ];
+
+  for (const c of cases) {
+    const { device, taps } = createPressDevice({ kind: 'other', receiver: c.receiver }, c.snapshot);
+    await assert.rejects(
+      device.interactions.press(ref(`@${c.snapshot.nodes[c.targetIndex]!.ref}`)),
+      (error: unknown) => {
+        const details = detailsOf(error);
+        assert.equal(details?.dispatched, 'no', c.name);
+        return true;
+      },
+      c.name,
+    );
+    assert.deepEqual(taps, [], c.name);
+  }
+});

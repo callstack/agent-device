@@ -798,7 +798,9 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
   NSString *labelKey = @"XC_kAXXCAttributeLabel";
   NSString *frameKey = @"XC_kAXXCAttributeFrame";
   NSString *parentKey = @"XC_kAXXCAttributeParent";
-  NSArray *attributes = @[ identifierKey, labelKey, frameKey, parentKey ];
+  NSString *elementTypeKey = @"XC_kAXXCAttributeElementType";
+  NSString *elementBaseTypeKey = @"XC_kAXXCAttributeElementBaseType";
+  NSArray *attributes = @[ identifierKey, labelKey, frameKey, parentKey, elementTypeKey ];
   // One deadline bounds the hit test and every read of the walk.
   NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:RunnerAXTouchReceiverTimeout];
   NSMutableArray<NSDictionary<NSString *, id> *> *chain = [NSMutableArray array];
@@ -829,8 +831,43 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     if ([label isKindOfClass:NSString.class] && [label length] > 0) {
       entry[@"label"] = label;
     }
-    [chain addObject:entry];
     id parent = values[parentKey];
+    id elementType = values[elementTypeKey];
+    // Metal-backed virtual accessibility trees (such as PHPickerViewController's grid canvas)
+    // hit-test to an unnamed MTKView whose AX parent is the identified UIAccessibilityElement
+    // container holding the virtual targets. Record that container so admission can confirm
+    // the hit canvas backs the target without admitting unnamed UIView covers (#5715).
+    if (chain.count == 0 && nil == entry[@"identifier"] && nil == entry[@"label"] &&
+        [elementType isKindOfClass:NSString.class] &&
+        [(NSString *)elementType isEqualToString:@"MTKView"] &&
+        nil != parent && ![parent isKindOfClass:NSNull.class]) {
+      NSDictionary *parentValues = [self attributes:@[ identifierKey, frameKey, elementBaseTypeKey ]
+                                          ofElement:parent
+                                             before:deadline];
+      id parentBaseType = parentValues[elementBaseTypeKey];
+      id parentIdentifier = parentValues[identifierKey];
+      CGRect parentFrame = CGRectNull;
+      if ([parentBaseType isKindOfClass:NSString.class] &&
+          [(NSString *)parentBaseType isEqualToString:@"UIAccessibilityElement"] &&
+          [parentIdentifier isKindOfClass:NSString.class] &&
+          [parentIdentifier length] > 0 &&
+          [self readFrame:parentValues[frameKey] into:&parentFrame] &&
+          CGRectContainsRect(
+            CGRectInset(parentFrame, -RunnerAXTouchReceiverFrameTolerance,
+                        -RunnerAXTouchReceiverFrameTolerance),
+            targetFrame)) {
+        entry[@"virtualContainer"] = @{
+          @"identifier": parentIdentifier,
+          @"rect": @{
+            @"x": @(CGRectGetMinX(parentFrame)),
+            @"y": @(CGRectGetMinY(parentFrame)),
+            @"width": @(CGRectGetWidth(parentFrame)),
+            @"height": @(CGRectGetHeight(parentFrame)),
+          },
+        };
+      }
+    }
+    [chain addObject:entry];
     // The walk stops at the first element larger than the target that holds it: no ancestor
     // past it can be the target.
     if ([self frame:frame holdsLargerThanTargetFrame:targetFrame] || nil == parent ||

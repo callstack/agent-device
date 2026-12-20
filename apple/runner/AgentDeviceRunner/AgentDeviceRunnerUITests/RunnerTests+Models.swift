@@ -637,22 +637,47 @@ struct DataPayload: Codable {
   var receiverChain: [TouchReceiverElementPayload]?
 }
 
+private func decodeTouchReceiverRect(_ raw: Any?) -> SnapshotRect? {
+  guard let rect = raw as? [String: Any],
+    let x = (rect["x"] as? NSNumber)?.doubleValue,
+    let y = (rect["y"] as? NSNumber)?.doubleValue,
+    let width = (rect["width"] as? NSNumber)?.doubleValue,
+    let height = (rect["height"] as? NSNumber)?.doubleValue
+  else { return nil }
+  return SnapshotRect(x: x, y: y, width: width, height: height)
+}
+
+/// The identified virtual accessibility container backed by a Metal canvas (e.g. PHPicker's
+/// `photos_layout` `UIAccessibilityElement` over its `MTKView` surface).
+struct TouchReceiverVirtualContainerPayload: Codable, Equatable {
+  let identifier: String
+  let rect: SnapshotRect
+
+  init?(_ entry: [String: Any]) {
+    guard let identifier = entry["identifier"] as? String,
+      !identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      let rect = decodeTouchReceiverRect(entry["rect"])
+    else { return nil }
+    self.identifier = identifier
+    self.rect = rect
+  }
+}
+
 /// One element of a `touchReceiver` chain, in screen points.
 struct TouchReceiverElementPayload: Codable, Equatable {
   let identifier: String?
   let label: String?
   let rect: SnapshotRect
+  let virtualContainer: TouchReceiverVirtualContainerPayload?
 
   init?(_ entry: [String: Any]) {
-    guard let rect = entry["rect"] as? [String: Any],
-      let x = (rect["x"] as? NSNumber)?.doubleValue,
-      let y = (rect["y"] as? NSNumber)?.doubleValue,
-      let width = (rect["width"] as? NSNumber)?.doubleValue,
-      let height = (rect["height"] as? NSNumber)?.doubleValue
-    else { return nil }
+    guard let rect = decodeTouchReceiverRect(entry["rect"]) else { return nil }
     self.identifier = entry["identifier"] as? String
     self.label = entry["label"] as? String
-    self.rect = SnapshotRect(x: x, y: y, width: width, height: height)
+    self.rect = rect
+    self.virtualContainer = (entry["virtualContainer"] as? [String: Any]).flatMap(
+      TouchReceiverVirtualContainerPayload.init
+    )
   }
 }
 
