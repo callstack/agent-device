@@ -3,7 +3,13 @@ import type {
   NetworkDump,
   NetworkDumpParserOptions,
 } from '@agent-device/contracts/network-traffic';
+import type {
+  NetworkAppLogRead,
+  NetworkAppLogSession,
+  NetworkDumpInput,
+} from '@agent-device/contracts/network-runtime';
 import type { LogBackend, NetworkEntry } from '@agent-device/contracts/observability';
+import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import {
   enrichNetworkEntryFromAndroidLines,
   parseAndroidDurationMs,
@@ -45,13 +51,9 @@ type CfNetworkConnectionIndex = ReadonlyMap<
 >;
 
 /**
- * A scan's public dump, and the identities behind its `unnamedRequests` and `identities`: the
- * identities exist to reconcile two scan windows and have no place in a
- * response, where their number tracks the log rather than the caller's entry
- * limit. They sit beside the dump rather than on it so that a route returning
- * `scan.dump` cannot carry them out by accident: every producer of a dump is a
- * response boundary, and this is the one shape that does not rely on each of
- * them remembering.
+ * A scan's public dump beside the identities behind `unnamedRequests` and `identities`: they
+ * reconcile two scan windows, track the log rather than the caller's entry limit, and sit beside
+ * the dump so a route returning `scan.dump` cannot carry them out by accident.
  */
 export type NetworkScan = Readonly<{
   dump: NetworkDump;
@@ -187,10 +189,9 @@ export function readRecentNetworkTrafficFromText(
 }
 
 /**
- * The one app-log scan entry every dump producer calls. The window takes the writer's own
- * redaction first; the scan then meets the same rules, through the bounded worker, on every
- * value the projection shows before truncation. A batch the rules cannot finish refuses the
- * window rather than showing text they did not protect.
+ * The redacted scan: the window takes the writer's own redaction first, then the same rules,
+ * through the bounded worker, on every value the projection shows before truncation. A batch the
+ * rules cannot finish refuses the window rather than showing text they did not protect.
  */
 export async function readNetworkScan(
   content: string,
@@ -232,14 +233,52 @@ export async function readNetworkScan(
   return finalizeNetworkScan(options, limits, window, scanned);
 }
 
+/**
+ * The host surface a recent-window scan reads: the environment's redaction rules and the recent
+ * app-log window.
+ */
+export type RecentNetworkScanHost = Readonly<{
+  hostEnvironment: HostEnvironment;
+  appLogs: Readonly<{
+    readRecent(session: NetworkAppLogSession, maxScanLines: number): Promise<NetworkAppLogRead>;
+  }>;
+}>;
+
+/**
+ * The one recent-window read every dump producer calls: the environment's rules resolve before
+ * the window is read — an invalid rule refuses before any query — and the window takes the
+ * render boundary. The patterns return for the caller's recovery scans.
+ */
+export async function readRecentNetworkScan(
+  input: NetworkDumpInput,
+  host: RecentNetworkScanHost,
+  backend: LogBackend,
+): Promise<Readonly<{ scan: NetworkScan; patterns: readonly RegExp[] }>> {
+  // The rules module stays a lazy edge, like the scan's own imports.
+  const { resolveAppLogRedactionPatterns } = await import('./capture-admission/app-log-files.ts');
+  const patterns = resolveAppLogRedactionPatterns(host.hostEnvironment.env);
+  const recent = await host.appLogs.readRecent(input, input.maxScanLines);
+  const scan = await readNetworkScan(
+    recent.text,
+    {
+      ...input,
+      path: recent.path,
+      exists: recent.exists,
+      lineNumberOffset: recent.skippedLines,
+      backend,
+    },
+    patterns,
+  );
+  return { scan, patterns };
+}
+
 function finalizeNetworkScan(
   options: NetworkDumpParserOptions,
   limits: ScanLimits,
   window: ScannedWindow,
   scanned: ScannedNetworkWindow,
 ): NetworkScan {
-  // Suppression drops the entries whose masked opening they borrowed before the limit counts
-  // the newest survivors.
+  // Suppression drops masked-opening borrowers before the limit counts the newest survivors.
   let entries = scanned.entries;
   if (scanned.matchedOpenings.size > 0) {
     entries = entries.filter((entry) => {
@@ -249,8 +288,7 @@ function finalizeNetworkScan(
   }
   const kept = entries.slice(0, limits.maxEntries);
   for (const entry of kept) truncateNetworkEntry(entry, limits.maxPayloadChars);
-  // One pass over the window counts every unnamed task: it resolves to no opening, or to a
-  // masked one, past the parse bound or within it.
+  // One pass counts unnamed tasks past the bound too: no opening resolved, or a masked one.
   const unnamedRequestIds =
     scanned.cfNetworkConnections === undefined
       ? []
@@ -324,18 +362,12 @@ function scanNetworkWindow(
   const identities = new Map<NetworkEntry, string>();
   const taskIds = new Map<NetworkEntry, string>();
   const entries: NetworkEntry[] = [];
-  // Without indexed connections nothing borrows an origin, so the scan stops at the limit.
-  const openingsIndexed = cfNetworkConnections !== undefined && cfNetworkConnections.size > 0;
+  // originLines fills only with shown, so the bound doubles as the unredacted limit: once the
+  // entries suppression cannot remove alone fill it, older entries can never render.
+  let openingFrom = -1;
   for (let i = lines.length - 1; i >= 0; i -= 1) {
-    // The boundary scan stops parsing once the entries suppression cannot remove alone fill
-    // the limit — older entries can never render — but keeps meeting older opening URLs,
-    // which mask the origins kept entries borrow.
-    if (shown && openingsIndexed) {
-      if (entries.length - originLines.size >= limits.maxEntries) {
-        collectOpeningShownValue(lines[i], i, null, shown);
-        continue;
-      }
-    } else if (entries.length >= limits.maxEntries) {
+    if (entries.length - originLines.size >= limits.maxEntries) {
+      openingFrom = i;
       break;
     }
     const parsed = parseNetworkLine(
@@ -355,6 +387,13 @@ function scanNetworkWindow(
     identities.set(parsed, windowRecordIdentity(parsed));
     if (parsed.packetId !== undefined) taskIds.set(parsed, parsed.packetId);
   }
+  // A scan that can suppress keeps meeting the lines the bound skipped: their opening URLs
+  // mask the origins kept entries borrow.
+  if (shown && cfNetworkConnections !== undefined && cfNetworkConnections.size > 0) {
+    for (let i = openingFrom; i >= 0; i -= 1) {
+      collectOpeningShownValue(lines[i], i, null, shown);
+    }
+  }
   return {
     entries,
     originLines,
@@ -367,9 +406,7 @@ function scanNetworkWindow(
 
 /**
  * The line's CFNetwork opening URL meets the rules exactly as the connection index reads it;
- * the line's own entry, when it kept one, rides along to mask with the opening. An opening
- * whose line kept no entry still meets the rules: a matched URL suppresses the origins tasks
- * borrow.
+ * the line's own entry, when it kept one, rides along to mask with the opening.
  */
 function collectOpeningShownValue(
   line: string | undefined,
@@ -603,11 +640,7 @@ const RESPONSE_BODY_JSON_KEYS = ['responseBody', 'response'] as const;
 /** How deep leaves are collected; a leaf past the bound fails its field closed. */
 const SHOWN_LEAF_DEPTH = 8;
 
-/**
- * The shown texts of one scanned record, before truncation: the record's own view and each
- * string field it carries. Structured leaves travel with the reader's own selection, collected
- * where the projection reads them.
- */
+/** The shown texts of a record before truncation; structured leaves ride the reader's selection. */
 function collectShownValues(entry: NetworkEntry, shown: ShownValue[]): void {
   shown.push({ kind: 'raw', entry, text: entry.raw });
   for (const field of SHOWN_STRING_FIELDS) {
@@ -661,9 +694,8 @@ type CheckableShownValue = Exclude<ShownValue, { kind: 'opaque' }>;
 type ShownFieldDecision = Readonly<{ kind: 'set'; value: string }> | Readonly<{ kind: 'mask' }>;
 
 /**
- * What the rules decided about the shown surface, collected before anything is applied: one
- * monotonic decision per shown string field, and the openings whose matched URLs suppress the
- * origins their tasks borrow.
+ * What the rules decided about the shown surface: one monotonic decision per shown string field,
+ * and the openings whose matched URLs suppress the origins their tasks borrow.
  */
 type ShownDecisions = {
   fields: Map<NetworkEntry, Map<ShownStringField, ShownFieldDecision>>;
@@ -772,12 +804,9 @@ function clampInt(value: number | undefined, fallback: number, min: number, max:
 }
 
 /**
- * CFNetwork logs a request URL only on the `com.apple.network:connection` line
- * that opens a connection. A request that reuses a keep-alive connection emits
- * a task summary with status, timing, and byte counts but no URL anywhere, so
- * a URL-keyed reader drops it and an "endpoint was never called" check reads as
- * a definite negative. Resolving the summary against the connection it reused
- * recovers the origin; the request path is not in the log at all.
+ * CFNetwork logs a request URL only on the connection-opening line; a reused task's summary
+ * carries status, timing, and byte counts but no URL, so resolving it against the connection it
+ * reused recovers the origin. The request path is not in the log at all.
  */
 function indexCfNetworkConnections(lines: readonly string[]): CfNetworkConnectionIndex {
   const index = new Map<string, { lineIndex: number; origin: string }[]>();

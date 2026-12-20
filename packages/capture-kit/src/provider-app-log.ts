@@ -25,7 +25,7 @@ import {
   createDurableResourceEnvelope,
   encodeDurableDescriptor,
 } from './durable-resource-envelope.ts';
-import { readNetworkScan } from './network-traffic.ts';
+import { readRecentNetworkScan } from './network-traffic.ts';
 import { startProviderAppLogPoller, type ProviderAppLogReader } from './provider-app-log-poller.ts';
 
 export type { ProviderAppLogReader } from './provider-app-log-poller.ts';
@@ -157,28 +157,18 @@ export function createProviderAppLogOperations<
     ...recovery,
     networkDump: async (input) => {
       // Read lazily so the provider's import closure stays what the merge-base measured; the
-      // window takes the same render boundary as the platform runtimes, and an invalid
-      // configuration refuses before the window is read.
-      const { resolveAppLogRedactionPatterns } =
-        await import('./capture-admission/app-log-files.ts');
-      const patterns = resolveAppLogRedactionPatterns(host.hostEnvironment.env);
-      const recent = await host.appLogs.readRecent(input, input.maxScanLines);
-      const { dump } = await readNetworkScan(
-        recent.text,
-        {
-          ...input,
-          path: recent.path,
-          exists: recent.exists,
-          lineNumberOffset: recent.skippedLines,
-          backend: options.backend,
-        },
-        patterns,
-      );
+      // helper owns the same render boundary the platform runtimes use.
+      const { scan } = await readRecentNetworkScan(input, host, options.backend);
       const notes =
-        dump.entries.length === 0
+        scan.dump.entries.length === 0
           ? ['No HTTP(s) entries were found in recent session app logs.']
           : [];
-      return Object.freeze({ source: 'app-log' as const, backend: options.backend, dump, notes });
+      return Object.freeze({
+        source: 'app-log' as const,
+        backend: options.backend,
+        dump: scan.dump,
+        notes,
+      });
     },
   });
 }

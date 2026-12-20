@@ -2,8 +2,12 @@ import type { NetworkDump } from '@agent-device/contracts/network-traffic';
 import type { NetworkDumpInput, NetworkDumpResult } from '@agent-device/contracts/network-runtime';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import type { HostCommandResult } from '@agent-device/contracts/platform-runtime-host';
-import { mergeNetworkScans, readNetworkScan, type NetworkScan } from '@agent-device/capture-kit';
-import { resolveAppLogRedactionPatterns } from '@agent-device/capture-kit/app-log-files';
+import {
+  mergeNetworkScans,
+  readNetworkScan,
+  readRecentNetworkScan,
+  type NetworkScan,
+} from '@agent-device/capture-kit';
 import { isCommandTimeoutError } from '@agent-device/host-kit/command';
 import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, isRequestCanceledError, type ReasonTable } from '@agent-device/kernel/errors';
@@ -18,29 +22,16 @@ export async function dumpAppleNetworkTraffic(
   signal: AbortSignal,
 ): Promise<NetworkDumpResult> {
   const backend = backendForAppleDevice(device);
-  // An invalid rule refuses the dump before any device lookup: no query runs for a configuration
-  // that cannot protect what it reads.
-  const patterns = resolveAppLogRedactionPatterns(host.hostEnvironment.env);
-  const recent = await host.appLogs.readRecent(input, input.maxScanLines);
-  let scan = await readNetworkScan(
-    recent.text,
-    {
-      ...input,
-      path: recent.path,
-      exists: recent.exists,
-      lineNumberOffset: recent.skippedLines,
-      backend,
-    },
-    patterns,
-  );
+  const recent = await readRecentNetworkScan(input, host, backend);
+  let scan = recent.scan;
   const notes: string[] = [];
   if (canRecoverSimulator(device, input, scan.dump)) {
     const recovery = await recoverSimulatorTraffic(
       host,
       device,
       input,
-      recent.path,
-      patterns,
+      scan.dump.path,
+      recent.patterns,
       signal,
     );
     if (recovery?.status === 'recovered') {

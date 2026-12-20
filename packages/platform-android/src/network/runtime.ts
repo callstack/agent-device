@@ -4,8 +4,11 @@ import type {
 } from '@agent-device/contracts/platform-runtime-host';
 import type { NetworkDumpInput, NetworkDumpResult } from '@agent-device/contracts/network-runtime';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
-import { mergeNetworkScans, readNetworkScan } from '@agent-device/capture-kit';
-import { resolveAppLogRedactionPatterns } from '@agent-device/capture-kit/app-log-files';
+import {
+  mergeNetworkScans,
+  readNetworkScan,
+  readRecentNetworkScan,
+} from '@agent-device/capture-kit';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { deviceShellArgv } from '@agent-device/kernel/device-shell';
 import { assertAndroidLogPackageSafe } from '../logs/package-name.ts';
@@ -21,21 +24,8 @@ export async function dumpAndroidNetworkTraffic(
   input: NetworkDumpInput,
   signal: AbortSignal,
 ): Promise<NetworkDumpResult> {
-  // An invalid rule refuses the dump before any device query: no lookup runs for a configuration
-  // that cannot protect what it reads.
-  const patterns = resolveAppLogRedactionPatterns(host.hostEnvironment.env);
-  const recent = await host.appLogs.readRecent(input, input.maxScanLines);
-  let scan = await readNetworkScan(
-    recent.text,
-    {
-      ...input,
-      path: recent.path,
-      exists: recent.exists,
-      lineNumberOffset: recent.skippedLines,
-      backend: 'android',
-    },
-    patterns,
-  );
+  const recent = await readRecentNetworkScan(input, host, 'android');
+  let scan = recent.scan;
   const notes: string[] = [];
   const context = await recoveryContext(host, device, input, signal);
   if (context && input.appBundleId) {
@@ -46,11 +36,11 @@ export async function dumpAndroidNetworkTraffic(
         recovered.text,
         {
           ...input,
-          path: `${recent.path} (adb logcat recovery)`,
+          path: `${scan.dump.path} (adb logcat recovery)`,
           exists: true,
           backend: 'android',
         },
-        patterns,
+        recent.patterns,
       );
       if (recoveryScan.dump.entries.length > 0) {
         scan = mergeNetworkScans(recoveryScan, scan, input.maxEntries);
