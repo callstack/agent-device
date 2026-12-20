@@ -6,16 +6,18 @@ import { afterEach, test, vi } from 'vitest';
 import { runCmd } from '@agent-device/host-kit/command';
 import { tryAcquireProcessLock } from '@agent-device/host-kit/file';
 import {
+  bindDarwinIdentityObserver,
   readCurrentOwnerIdentity,
   readProcessStartTime,
-  registerDarwinIdentityObserver,
+  runWithDarwinIdentityScope,
+  type DarwinIdentityObserver,
 } from '@agent-device/host-kit/process';
 import { getProviderPluginDeclaration } from '@agent-device/contracts/provider-plugin-catalog';
 import { markPluginsSynced, pluginHome, pluginSource, selectPlugin } from '@agent-device/test-kit';
 import {
   decide,
-  prepareDarwinIdentityReader,
   prepareInstalledPlugins,
+  resolveDarwinIdentityReader,
   withPluginPreparation,
   withPluginLaunchLock,
   type SyncStamp,
@@ -36,7 +38,6 @@ afterEach(() => {
   vi.mocked(runCmd).mockReset();
   vi.useRealTimers();
   vi.restoreAllMocks();
-  registerDarwinIdentityObserver(undefined);
 });
 
 const CORE = '0.22.2';
@@ -489,36 +490,25 @@ test('a launch on a home already synced for this core skips the lock', async () 
 });
 
 /** A fake darwin-identity plugin whose observer answers a birth the reads can name. */
-function identityPluginSource(options: {
-  birth: string;
-  broken?: boolean;
-  loads?: string;
-}): string {
-  return `import { appendFileSync } from 'node:fs';
-export default () => {
-  ${options.loads ? `appendFileSync(${JSON.stringify(options.loads)}, 'x');` : ''}
-  return {
+function identityPluginSource(birth: string): string {
+  return `export default () => ({
     apiVersion: 3,
     contributes: [{
       kind: 'darwin-identity',
-      createObserver: () => {
-        ${options.broken ? 'throw new Error("addon never built");' : ''}
-        return {
-          observe: () => ({
-            status: 'found',
-            errno: '',
-            state: 'S',
-            birth: ${JSON.stringify(options.birth)},
-            command: null,
-            commandOutcome: 'read',
-            commandErrno: '',
-          }),
-          list: () => [],
-        };
-      },
+      createObserver: () => ({
+        observe: () => ({
+          status: 'found',
+          errno: '',
+          state: 'S',
+          birth: ${JSON.stringify(birth)},
+          command: null,
+          commandOutcome: 'read',
+          commandErrno: '',
+        }),
+        list: () => [],
+      }),
     }],
-  };
-};`;
+  });`;
 }
 
 const IDENTITY_CLAIMS = { apiVersion: 3, darwinIdentity: true };
@@ -526,48 +516,52 @@ const BIRTH_A = '1797717675:293870';
 const BIRTH_B = '1797717676:293871';
 const PROBE_PID = 4_242_424;
 
+/** Reads the start token inside an invocation scope bound to the resolved observer. */
+async function scopedStartToken(
+  observer: DarwinIdentityObserver | undefined,
+): Promise<string | null> {
+  return await runWithDarwinIdentityScope(async () => {
+    bindDarwinIdentityObserver(observer);
+    return readProcessStartTime(PROBE_PID);
+  });
+}
+
 test.skipIf(process.platform !== 'darwin')(
-  'the reader sees a selection installed after its first call missed it',
+  'the reader resolves a selection installed after its first call missed it',
   async () => {
     const { home, env } = pluginHome();
-    await prepareDarwinIdentityReader(env);
-    assert.equal(readProcessStartTime(PROBE_PID), null, 'no selection, the process table answers');
-    selectPlugin(home, '@agent-device/darwin-identity', identityPluginSource({ birth: BIRTH_A }), {
+    assert.equal(await resolveDarwinIdentityReader(env), undefined, 'no selection, no observer');
+    selectPlugin(home, '@agent-device/darwin-identity', identityPluginSource(BIRTH_A), {
       claims: IDENTITY_CLAIMS,
     });
-    await prepareDarwinIdentityReader(env);
-    assert.equal(readProcessStartTime(PROBE_PID), `macos:${BIRTH_A}`);
+    assert.equal(
+      await scopedStartToken(await resolveDarwinIdentityReader(env)),
+      `macos:${BIRTH_A}`,
+    );
   },
 );
 
 test.skipIf(process.platform !== 'darwin')(
-  'reads follow the last prepared home, and returning to a home restores its observer',
+  'reads follow the resolved observer, and returning to a home restores its observer',
   async () => {
     const a = pluginHome();
     const b = pluginHome();
-    selectPlugin(
-      a.home,
-      '@agent-device/darwin-identity',
-      identityPluginSource({ birth: BIRTH_A }),
-      {
-        claims: IDENTITY_CLAIMS,
-      },
-    );
-    await prepareDarwinIdentityReader(a.env);
-    assert.equal(readProcessStartTime(PROBE_PID), `macos:${BIRTH_A}`);
-    selectPlugin(
-      b.home,
-      '@agent-device/darwin-identity',
-      identityPluginSource({ birth: BIRTH_B }),
-      {
-        claims: IDENTITY_CLAIMS,
-      },
-    );
-    await prepareDarwinIdentityReader(b.env);
-    assert.equal(readProcessStartTime(PROBE_PID), `macos:${BIRTH_B}`);
-    await prepareDarwinIdentityReader(a.env);
+    selectPlugin(a.home, '@agent-device/darwin-identity', identityPluginSource(BIRTH_A), {
+      claims: IDENTITY_CLAIMS,
+    });
+    selectPlugin(b.home, '@agent-device/darwin-identity', identityPluginSource(BIRTH_B), {
+      claims: IDENTITY_CLAIMS,
+    });
     assert.equal(
-      readProcessStartTime(PROBE_PID),
+      await scopedStartToken(await resolveDarwinIdentityReader(a.env)),
+      `macos:${BIRTH_A}`,
+    );
+    assert.equal(
+      await scopedStartToken(await resolveDarwinIdentityReader(b.env)),
+      `macos:${BIRTH_B}`,
+    );
+    assert.equal(
+      await scopedStartToken(await resolveDarwinIdentityReader(a.env)),
       `macos:${BIRTH_A}`,
       'the unchanged home is restored',
     );
@@ -575,83 +569,91 @@ test.skipIf(process.platform !== 'darwin')(
 );
 
 test.skipIf(process.platform !== 'darwin')(
-  'a home with no selection or a broken observer leaves the process table answering',
+  'a home with no selection, a broken plugin, or a malformed config answers nothing',
   async () => {
     const a = pluginHome();
-    selectPlugin(
-      a.home,
-      '@agent-device/darwin-identity',
-      identityPluginSource({ birth: BIRTH_A }),
-      {
-        claims: IDENTITY_CLAIMS,
-      },
+    selectPlugin(a.home, '@agent-device/darwin-identity', identityPluginSource(BIRTH_A), {
+      claims: IDENTITY_CLAIMS,
+    });
+    assert.equal(
+      await scopedStartToken(await resolveDarwinIdentityReader(a.env)),
+      `macos:${BIRTH_A}`,
     );
-    await prepareDarwinIdentityReader(a.env);
-    assert.equal(readProcessStartTime(PROBE_PID), `macos:${BIRTH_A}`);
     const broken = pluginHome();
     selectPlugin(
       broken.home,
       '@agent-device/darwin-identity',
-      identityPluginSource({ birth: BIRTH_B, broken: true }),
+      `export default () => ({
+        apiVersion: 3,
+        contributes: [{ kind: 'darwin-identity', createObserver: () => { throw new Error('addon never built'); } }],
+      });`,
       { claims: IDENTITY_CLAIMS },
     );
-    await prepareDarwinIdentityReader(broken.env);
     assert.equal(
-      readProcessStartTime(PROBE_PID),
-      null,
-      'the broken plugin leaves the process table answering',
+      await resolveDarwinIdentityReader(broken.env),
+      undefined,
+      'a broken plugin answers no observer',
     );
     const empty = pluginHome();
-    await prepareDarwinIdentityReader(empty.env);
     assert.equal(
-      readProcessStartTime(PROBE_PID),
-      null,
-      'a home with no selection answers nothing native',
+      await resolveDarwinIdentityReader(empty.env),
+      undefined,
+      'a home without a selection answers no observer',
+    );
+    fs.writeFileSync(path.join(a.home, 'config.json'), '{not json');
+    assert.equal(
+      await resolveDarwinIdentityReader(a.env),
+      undefined,
+      'a malformed config answers no observer',
+    );
+    assert.equal(await scopedStartToken(undefined), null, 'nothing inherits the earlier observer');
+  },
+);
+
+test.skipIf(process.platform !== 'darwin')(
+  'a changed selection resolves to the replacement observer',
+  async () => {
+    const a = pluginHome();
+    selectPlugin(a.home, '@agent-device/darwin-identity', identityPluginSource(BIRTH_A), {
+      claims: IDENTITY_CLAIMS,
+    });
+    assert.equal(
+      await scopedStartToken(await resolveDarwinIdentityReader(a.env)),
+      `macos:${BIRTH_A}`,
+    );
+    selectPlugin(a.home, '@agent-device/darwin-identity', identityPluginSource(BIRTH_B), {
+      claims: IDENTITY_CLAIMS,
+    });
+    assert.equal(
+      await scopedStartToken(await resolveDarwinIdentityReader(a.env)),
+      `macos:${BIRTH_B}`,
+      'the replacement answers',
     );
   },
 );
 
 test.skipIf(process.platform !== 'darwin')(
-  'a changed selection re-registers this process observer',
+  'overlapping resolutions of different selections keep their own observers',
   async () => {
     const a = pluginHome();
-    selectPlugin(
-      a.home,
-      '@agent-device/darwin-identity',
-      identityPluginSource({ birth: BIRTH_A }),
-      {
-        claims: IDENTITY_CLAIMS,
-      },
-    );
-    await prepareDarwinIdentityReader(a.env);
-    assert.equal(readProcessStartTime(PROBE_PID), `macos:${BIRTH_A}`);
-    selectPlugin(
-      a.home,
-      '@agent-device/darwin-identity',
-      identityPluginSource({ birth: BIRTH_B }),
-      {
-        claims: IDENTITY_CLAIMS,
-      },
-    );
-    await prepareDarwinIdentityReader(a.env);
-    assert.equal(readProcessStartTime(PROBE_PID), `macos:${BIRTH_B}`, 'the replacement answers');
-  },
-);
-
-test.skipIf(process.platform !== 'darwin')(
-  'overlapping preparations for one home join a single load, and a later call re-reconciles',
-  async () => {
-    const a = pluginHome();
-    const loads = path.join(a.home, 'loads.txt');
-    selectPlugin(
-      a.home,
-      '@agent-device/darwin-identity',
-      identityPluginSource({ birth: BIRTH_A, loads }),
-      { claims: IDENTITY_CLAIMS },
-    );
-    await Promise.all([prepareDarwinIdentityReader(a.env), prepareDarwinIdentityReader(a.env)]);
-    assert.equal(fs.readFileSync(loads, 'utf8'), 'x', 'one load answers overlapping calls');
-    await prepareDarwinIdentityReader(a.env);
-    assert.equal(fs.readFileSync(loads, 'utf8'), 'xx', 'a later call re-reconciles');
+    const b = pluginHome();
+    selectPlugin(a.home, '@agent-device/darwin-identity', identityPluginSource(BIRTH_A), {
+      claims: IDENTITY_CLAIMS,
+    });
+    selectPlugin(b.home, '@agent-device/darwin-identity', identityPluginSource(BIRTH_B), {
+      claims: IDENTITY_CLAIMS,
+    });
+    const [observerA, observerB] = await Promise.all([
+      resolveDarwinIdentityReader(a.env),
+      resolveDarwinIdentityReader(b.env),
+    ]);
+    assert.equal(await scopedStartToken(observerA), `macos:${BIRTH_A}`);
+    assert.equal(await scopedStartToken(observerB), `macos:${BIRTH_B}`);
+    const [first, second] = await Promise.all([
+      resolveDarwinIdentityReader(a.env),
+      resolveDarwinIdentityReader(a.env),
+    ]);
+    assert.equal(await scopedStartToken(first), `macos:${BIRTH_A}`);
+    assert.equal(await scopedStartToken(second), `macos:${BIRTH_A}`);
   },
 );

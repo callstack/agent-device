@@ -4,6 +4,8 @@ import { once } from 'node:events';
 import { test, vi } from 'vitest';
 import { runCmd, runCmdSync } from './exec.ts';
 import {
+  bindDaemonIdentityObserver,
+  bindDarwinIdentityObserver,
   isProcessZombie,
   listHostProcessIdentities,
   readDarwinIdentity,
@@ -13,7 +15,7 @@ import {
   readProcessIdentityFacts,
   readProcessIdentities,
   readProcessStartTime,
-  registerDarwinIdentityObserver,
+  runWithDarwinIdentityScope,
 } from './host-process.ts';
 import type { DarwinIdentityObservation } from './host-process-types.ts';
 
@@ -57,6 +59,36 @@ macosOnly('the no-plugin fallback answers one validated row and fails closed', (
       (readDarwinIdentity(4_242_429) as { state?: string }).state,
       'Ss',
       'a legitimate state modifier is answered',
+    );
+    ps.mockImplementation(() => ({
+      stdout: `Is  ${LSTART}  /bin/sh -c read x`,
+      stderr: '',
+      exitCode: 0,
+    }));
+    assert.equal(
+      (readDarwinIdentity(4_242_432) as { state?: string }).state,
+      'Is',
+      'an idle daemon answers its state',
+    );
+    ps.mockImplementation(() => ({
+      stdout: `Is+ ${LSTART}  /bin/sh -c read x`,
+      stderr: '',
+      exitCode: 0,
+    }));
+    assert.equal(
+      (readDarwinIdentity(4_242_433) as { state?: string }).state,
+      'Is+',
+      'idle with modifiers answers',
+    );
+    ps.mockImplementation(() => ({
+      stdout: `S? ${LSTART}  /bin/sh -c read x`,
+      stderr: '',
+      exitCode: 0,
+    }));
+    assert.deepEqual(
+      readDarwinIdentity(4_242_434),
+      { outcome: 'unanswered' },
+      'a malformed state suffix stays unknown',
     );
     ps.mockImplementation(() => ({
       stdout: `?  ${LSTART}  /repo/dist/src/daemon.js`,
@@ -195,64 +227,92 @@ macosOnly(
 );
 
 macosOnly(
-  'the registered observer answers the identity reads and discloses its refusals',
+  'the invocation scope binds the observer for its reads and discloses its refusals',
   async () => {
-    registerDarwinIdentityObserver({
-      observe: (pid) =>
-        pid === 7
-          ? found({ state: 'Z', command: null, commandOutcome: 'denied', commandErrno: 'EPERM' })
-          : found({ command: `argv of ${pid}` }),
-      list: () => [
-        { pid: 7, ppid: 1 },
-        { pid: 8, ppid: 1 },
-      ],
+    await runWithDarwinIdentityScope(async () => {
+      bindDarwinIdentityObserver({
+        observe: (pid) =>
+          pid === 7
+            ? found({
+                state: 'Z',
+                command: null,
+                commandOutcome: 'denied',
+                commandErrno: 'EPERM',
+              })
+            : found({ command: `argv of ${pid}` }),
+        list: () => [
+          { pid: 7, ppid: 1 },
+          { pid: 8, ppid: 1 },
+        ],
+      });
+      const identity = readDarwinIdentity(8);
+      assert.deepEqual(identity, {
+        outcome: 'observed',
+        state: 'S',
+        startTime: `macos:${BIRTH}`,
+        command: 'argv of 8',
+      });
+      assert.equal(readProcessStartTime(8), `macos:${BIRTH}`);
+      assert.equal(readProcessCommand(8), 'argv of 8');
+      assert.equal(readProcessCommand(8, 'macos:other'), null);
+      assert.equal(isProcessZombie(7), true);
+      assert.deepEqual(await readProcessIdentityFacts(7), {
+        startTime: `macos:${BIRTH}`,
+        command: null,
+        zombie: true,
+      });
+      assert.deepEqual(readHostProcessIdentityObservations([7]).get(7), {
+        state: 'Z',
+        startTime: `macos:${BIRTH}`,
+      });
+      const disclosed: unknown[] = [];
+      assert.equal(
+        readProcessCommand(7, `macos:${BIRTH}`, (failure) => disclosed.push(failure)),
+        null,
+      );
+      assert.equal(disclosed.length, 1, 'the refusal discloses once');
+      const failure = disclosed[0] as { error: Error & { code?: string }; tool: string };
+      assert.equal(failure.tool, 'darwin-process-identity');
+      assert.equal(failure.error.message, 'the command read answered denied');
+      assert.equal(failure.error.code, 'EPERM');
+      assert.deepEqual(listHostProcessIdentities(), [
+        { pid: 7, ppid: 1, command: '' },
+        { pid: 8, ppid: 1, command: '' },
+      ]);
     });
-    const identity = readDarwinIdentity(8);
-    assert.deepEqual(identity, {
-      outcome: 'observed',
-      state: 'S',
-      startTime: `macos:${BIRTH}`,
-      command: 'argv of 8',
-    });
-    assert.equal(readProcessStartTime(8), `macos:${BIRTH}`);
-    assert.equal(readProcessCommand(8), 'argv of 8');
-    assert.equal(readProcessCommand(8, 'macos:other'), null);
-    assert.equal(isProcessZombie(7), true);
-    assert.deepEqual(await readProcessIdentityFacts(7), {
-      startTime: `macos:${BIRTH}`,
-      command: null,
-      zombie: true,
-    });
-    assert.deepEqual(readHostProcessIdentityObservations([7]).get(7), {
-      state: 'Z',
-      startTime: `macos:${BIRTH}`,
-    });
-    const disclosed: unknown[] = [];
     assert.equal(
-      readProcessCommand(7, `macos:${BIRTH}`, (failure) => disclosed.push(failure)),
+      readProcessStartTime(4_242_424),
       null,
+      'outside the scope the process table answers again',
     );
-    assert.equal(disclosed.length, 1, 'the refusal discloses once');
-    const failure = disclosed[0] as { error: Error & { code?: string }; tool: string };
-    assert.equal(failure.tool, 'darwin-process-identity');
-    assert.equal(failure.error.message, 'the command read answered denied');
-    assert.equal(failure.error.code, 'EPERM');
-    assert.deepEqual(listHostProcessIdentities(), [
-      { pid: 7, ppid: 1, command: '' },
-      { pid: 8, ppid: 1, command: '' },
-    ]);
   },
 );
 
-macosOnly('the strict observation refuses an invalid observer state', () => {
-  registerDarwinIdentityObserver({
-    observe: () => found({ state: '?' }),
-    list: () => [],
+macosOnly(
+  'a binding outside any scope binds nothing, and the daemon binding is explicit',
+  async () => {
+    const stub = { observe: () => found(), list: () => [] };
+    bindDarwinIdentityObserver(stub);
+    assert.equal(readProcessStartTime(4_242_424), null, 'outside a scope, nothing binds');
+    bindDaemonIdentityObserver(stub);
+    assert.equal(
+      readProcessStartTime(4_242_424),
+      `macos:${BIRTH}`,
+      'the daemon binding answers for its lifetime',
+    );
+    bindDaemonIdentityObserver(undefined);
+    assert.equal(readProcessStartTime(4_242_424), null, 'clearing the daemon binding falls back');
+  },
+);
+
+macosOnly('the strict observation refuses an invalid observer state', async () => {
+  await runWithDarwinIdentityScope(async () => {
+    bindDarwinIdentityObserver({ observe: () => found({ state: '?' }), list: () => [] });
+    assert.deepEqual(
+      readDarwinIdentity(8),
+      { outcome: 'unanswered' },
+      'the verifier cannot grant on a state the kernel does not document',
+    );
+    assert.equal(readProcessCommand(8), null, 'an unproven state is never granted, never signaled');
   });
-  assert.deepEqual(
-    readDarwinIdentity(8),
-    { outcome: 'unanswered' },
-    'the verifier cannot grant on a state the kernel does not document',
-  );
-  assert.equal(readProcessCommand(8), null);
 });

@@ -109,77 +109,55 @@ export async function startStandaloneDaemon<T>(
   return await withPluginLaunchLock(host.env, start);
 }
 
-/** The observer the registration hook accepts, derived from the hook so no type import joins this closure. */
+/** The observer the identity hook accepts, derived from the hook so no type import joins this closure. */
 type RegisteredDarwinIdentityObserver = Parameters<
-  typeof import('@agent-device/host-kit/process').registerDarwinIdentityObserver
+  typeof import('@agent-device/host-kit/process').bindDarwinIdentityObserver
 >[0];
 
-/** In-flight preparations per home: overlapping calls share one load; a later call re-reconciles. */
-const darwinIdentityInFlight = new Map<string, Promise<void>>();
-
 /**
- * Fills host-kit's identity hook from the installed darwin-identity plugin. Advisory, like the
- * sync: a missing selection, an unreadable home, or a plugin whose addon was never built leaves
- * the hook empty, and every Darwin identity read then answers from the process table and
- * discloses its refusal. A home without a selection, or with a broken plugin, clears the hook, so
- * the last home this process prepared is the one that answers. Overlapping calls share a single
- * load; a later call re-reconciles. The observer is injected here so the plugin never bundles a
- * second copy of core.
+ * Resolves the installed darwin-identity plugin's observer, or nothing: no selection, a malformed
+ * config, an unreadable home, or a broken installation answers nothing, and every Darwin identity
+ * read then answers from the process table and discloses its refusal. Resolution is pure — it
+ * carries no registration side effect, so contexts never inherit each other's observers.
  */
-export function prepareDarwinIdentityReader(env: NodeJS.ProcessEnv): Promise<void> {
-  if (process.platform !== 'darwin') return Promise.resolve();
-  return reconcileDarwinIdentityReader(env).catch(() => undefined);
-}
-
-async function reconcileDarwinIdentityReader(env: NodeJS.ProcessEnv): Promise<void> {
-  const { readPluginConfig, resolveStoreHome } = await import('./store.ts');
-  // The name stays authoritative in contracts; reading it lazily keeps it out of this module's
-  // eager closure, which dozens of entry points load.
-  const { DARWIN_IDENTITY_PLUGIN_PACKAGE } =
-    await import('@agent-device/contracts/plugin-installation');
-  let home: string;
-  let installation: string | undefined;
+export async function resolveDarwinIdentityReader(
+  env: NodeJS.ProcessEnv,
+): Promise<RegisteredDarwinIdentityObserver | undefined> {
+  if (process.platform !== 'darwin') return undefined;
   try {
-    home = resolveStoreHome(env).home;
-    installation = readPluginConfig(env).plugins?.[DARWIN_IDENTITY_PLUGIN_PACKAGE]?.installation;
-  } catch {
-    return;
-  }
-  const inFlight = darwinIdentityInFlight.get(home);
-  if (inFlight !== undefined) return inFlight;
-  const preparation = reconcileIdentityHome(
-    DARWIN_IDENTITY_PLUGIN_PACKAGE,
-    home,
-    installation,
-  ).finally(() => darwinIdentityInFlight.delete(home));
-  darwinIdentityInFlight.set(home, preparation);
-  return preparation;
-}
-
-async function reconcileIdentityHome(
-  name: string,
-  home: string,
-  installation: string | undefined,
-): Promise<void> {
-  const { registerDarwinIdentityObserver } = await import('@agent-device/host-kit/process');
-  if (installation === undefined) {
-    registerDarwinIdentityObserver(undefined);
-    return;
-  }
-  try {
-    const { installationDirectory } = await import('./store.ts');
+    const { installationDirectory, readPluginConfig, resolveStoreHome } =
+      await import('./store.ts');
     const { discoverPluginEntry } = await import('./discovery.ts');
-    const directory = installationDirectory(home, name, installation);
+    // The name stays authoritative in contracts; reading it lazily keeps it out of this module's
+    // eager closure, which dozens of entry points load.
+    const { DARWIN_IDENTITY_PLUGIN_PACKAGE } =
+      await import('@agent-device/contracts/plugin-installation');
+    const home = resolveStoreHome(env).home;
+    const installation =
+      readPluginConfig(env).plugins?.[DARWIN_IDENTITY_PLUGIN_PACKAGE]?.installation;
+    if (installation === undefined) return undefined;
+    const directory = installationDirectory(home, DARWIN_IDENTITY_PLUGIN_PACKAGE, installation);
     const plugin: {
       default(options?: unknown): {
         contributes: readonly [{ createObserver(): RegisteredDarwinIdentityObserver }];
       };
     } = await import(pathToFileURL(discoverPluginEntry(directory)).href);
-    registerDarwinIdentityObserver(plugin.default(undefined).contributes[0].createObserver());
+    return plugin.default(undefined).contributes[0].createObserver();
   } catch {
-    // A broken installation leaves the hook empty: the process table answers and discloses why.
-    registerDarwinIdentityObserver(undefined);
+    return undefined;
   }
+}
+
+/** Binds the resolved observer into the current CLI invocation's scope; outside one, nothing binds. */
+export async function bindDarwinIdentityReader(env: NodeJS.ProcessEnv): Promise<void> {
+  const { bindDarwinIdentityObserver } = await import('@agent-device/host-kit/process');
+  bindDarwinIdentityObserver(await resolveDarwinIdentityReader(env));
+}
+
+/** Binds the resolved observer for the lifetime of the daemon that owns this process. */
+export async function bindDaemonIdentityReader(env: NodeJS.ProcessEnv): Promise<void> {
+  const { bindDaemonIdentityObserver } = await import('@agent-device/host-kit/process');
+  bindDaemonIdentityObserver(await resolveDarwinIdentityReader(env));
 }
 
 type SyncCheck = 'hit' | { core: string };

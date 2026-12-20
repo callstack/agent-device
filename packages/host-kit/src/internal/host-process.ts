@@ -1,11 +1,17 @@
 import fs from 'node:fs';
 import type { ExecOptions } from './exec.ts';
 import {
+  currentDarwinIdentityObserver,
   processStartTimesDiffer,
   runCmd,
   runCmdSync,
   startTimeTokenSource,
   withoutCommandExecutorOverride,
+} from './exec.ts';
+export {
+  bindDarwinIdentityObserver,
+  bindDaemonIdentityObserver,
+  runWithDarwinIdentityScope,
 } from './exec.ts';
 import type {
   DarwinIdentity,
@@ -278,13 +284,8 @@ function posixStartTimeToken(lstart: string): string | null {
   return startTimeTokenSource(token) === 'posix' ? token : null;
 }
 
-/** The identity hook: the one seam an installed darwin-identity plugin fills; without it, Darwin reads answer from the process table. */
-let registeredDarwinIdentityObserver: DarwinIdentityObserver | undefined;
-export function registerDarwinIdentityObserver(observer: DarwinIdentityObserver | undefined): void {
-  registeredDarwinIdentityObserver = observer;
-}
 const darwinIdentityObserver = (): DarwinIdentityObserver | undefined =>
-  hostPlatform() === 'darwin' ? registeredDarwinIdentityObserver : undefined;
+  hostPlatform() === 'darwin' ? currentDarwinIdentityObserver() : undefined;
 export function readDarwinIdentity(pid: number): DarwinIdentity {
   if (!Number.isInteger(pid) || pid <= 0) return { outcome: 'released' };
   const observer = darwinIdentityObserver();
@@ -316,8 +317,9 @@ function observedIdentityFrom(observer: DarwinIdentityObserver, pid: number): Da
   }
   return { outcome: 'unanswered' };
 }
-const DARWIN_PROCESS_STATE = /^[RSTUZ][sN<+]*/;
-const PROCESS_TABLE_ROW = /^([RSTUZ][sN<+]*)\s+(\S+\s+\S+\s+\d+\s+\d+:\d+:\d+\s+\d{4})\s+(.*)$/;
+const DARWIN_PROCESS_STATE = /^[RSTUZ]$/;
+const PROCESS_TABLE_ROW =
+  /^([IRSTUZ][sN<+XEVL]*)\s+(\S+\s+\S+\s+\d+\s+\d+:\d+:\d+\s+\d{4})\s+(.*)$/;
 function processTableIdentity(pid: number): DarwinIdentity {
   const args = ['-p', String(pid), '-o', 'state=,lstart=,command='];
   let result;

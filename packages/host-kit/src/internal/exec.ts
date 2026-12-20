@@ -6,6 +6,7 @@ import { spawn, spawnSync, type ChildProcess, type StdioOptions } from 'node:chi
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { StringDecoder } from 'node:string_decoder';
+import type { DarwinIdentityObserver } from './host-process-types.ts';
 import {
   AppError,
   createRequestCanceledError,
@@ -964,4 +965,32 @@ export function processStartTimesDiffer(
   if (!left || !right) return false;
   const source = startTimeTokenSource(left);
   return source !== undefined && source === startTimeTokenSource(right) && left !== right;
+}
+
+type DarwinIdentityScope = { observer: DarwinIdentityObserver | undefined };
+
+const darwinIdentityContext = new AsyncLocalStorage<DarwinIdentityScope>();
+let processDarwinIdentityObserver: DarwinIdentityObserver | undefined;
+
+/** Establishes the invocation's identity scope: preparation binds the resolved observer after the
+ *  plugin sync, and every identity read in the invocation answers from it. */
+export function runWithDarwinIdentityScope<T>(task: () => Promise<T>): Promise<T> {
+  const scope: DarwinIdentityScope = { observer: undefined };
+  return darwinIdentityContext.run(scope, task);
+}
+
+/** Binds the resolved observer into the current invocation scope; outside one, nothing binds. */
+export function bindDarwinIdentityObserver(observer: DarwinIdentityObserver | undefined): void {
+  const scope = darwinIdentityContext.getStore();
+  if (scope !== undefined) scope.observer = observer;
+}
+
+/** Binds the observer for the lifetime of the daemon that owns this process. Explicit because the
+ *  daemon outlives any single invocation; CLI processes never bind this way. */
+export function bindDaemonIdentityObserver(observer: DarwinIdentityObserver | undefined): void {
+  processDarwinIdentityObserver = observer;
+}
+
+export function currentDarwinIdentityObserver(): DarwinIdentityObserver | undefined {
+  return darwinIdentityContext.getStore()?.observer ?? processDarwinIdentityObserver;
 }
