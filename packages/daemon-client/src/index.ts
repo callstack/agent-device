@@ -32,6 +32,7 @@ import {
 } from './daemon-client-transport.ts';
 import { isRemoteDaemon, readRegisteredDaemon, type DaemonInfo } from './daemon-client-metadata.ts';
 import type { DaemonCodeIdentity } from '@agent-device/host-kit/code-identity';
+import type { DarwinIdentityObserver } from '@agent-device/host-kit/process';
 import type {
   ProxyUpstreamDaemon,
   ProxyUpstreamDaemonOptions,
@@ -49,11 +50,6 @@ const REMOTE_PROXY_LEASE_ALLOCATE_TIMEOUT_MS = 405_000;
 
 export type { DaemonRequest, DaemonResponse, DaemonTransport };
 export { readRegisteredDaemon };
-export {
-  createIdentityReaderResolver,
-  withScopedIdentityReader,
-  type IdentityReaderResolver,
-} from './daemon-client-identity.ts';
 export { formatDaemonTakeoverNotice } from './daemon-client-metadata.ts';
 
 /** The released default: a process-level client, which reads the process's own host. */
@@ -496,6 +492,66 @@ async function protectArtifactUploadWithLeaseBeats(
 
 /** Guards a client call against cancellation before dispatch and during connection-free phases. */
 export { createRequestGuard };
+
+/**
+ * One owner's answer to "which reader do my local identity reads use": a lazy resolver caches the
+ * resolved observer for the client or server that owns it, so two SDK clients with distinct hosts
+ * in one process never share a first-home-wins answer, and the resolution happens at the first
+ * read that needs it — never at process start or per request.
+ */
+export type IdentityReaderResolver = Readonly<{
+  resolve(): Promise<DarwinIdentityObserver | undefined>;
+}>;
+
+// One import promise for every resolver: concurrent resolvers share the load instead of racing
+// it, and the module loads at the first resolution, never at import time.
+let identityPluginSync: Promise<typeof import('@agent-device/plugins/plugin-sync')> | undefined;
+
+function loadIdentityPluginSync(): Promise<typeof import('@agent-device/plugins/plugin-sync')> {
+  identityPluginSync ??= import('@agent-device/plugins/plugin-sync');
+  return identityPluginSync;
+}
+
+export function createIdentityReaderResolver(
+  host: Pick<HostEnvironment, 'env'>,
+): IdentityReaderResolver {
+  let resolving: Promise<DarwinIdentityObserver | undefined> | undefined;
+  return {
+    resolve: () => {
+      resolving ??= (async () => {
+        const { resolveDarwinIdentityReader } = await loadIdentityPluginSync();
+        return await resolveDarwinIdentityReader(host.env);
+      })();
+      return resolving;
+    },
+  };
+}
+
+/**
+ * Runs `task` inside an identity scope bound to the resolver's cached observer. An empty observer
+ * binds too: the scope shadows any process-wide binding and the reads answer from the process
+ * table. No global binding happens here; the daemon keeps its own.
+ *
+ * The request guard wraps the resolution: a cancelled wait releases at once instead of holding a
+ * queue behind a stalled factory, and a resolution that finishes after cancellation never
+ * dispatches `task`.
+ */
+export async function withScopedIdentityReader<T>(
+  resolver: IdentityReaderResolver,
+  task: () => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  const guard = createRequestGuard({ signal });
+  guard.refuseIfAborted();
+  const observer = await guard.guard(() => resolver.resolve());
+  guard.refuseIfAborted();
+  const { bindDarwinIdentityObserver, runWithDarwinIdentityScope } =
+    await import('@agent-device/host-kit/process');
+  return await runWithDarwinIdentityScope(async () => {
+    await bindDarwinIdentityObserver(observer);
+    return await task();
+  });
+}
 
 /**
  * The one transport primitive every request goes through: it sends a request to the daemon `info`

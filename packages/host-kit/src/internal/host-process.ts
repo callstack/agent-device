@@ -8,14 +8,9 @@ import {
   runCmdSync,
   withoutCommandExecutorOverride,
 } from './exec.ts';
-import {
-  macosStartTimeTokenSource,
-  observedDarwinCommand,
-  observedDarwinField,
-  observedDarwinIdentityObservations,
-  observedDarwinIdentityRows,
-} from './darwin-identity.ts';
 import type {
+  DarwinIdentityObserver,
+  DarwinIdentityReader,
   GracefulStopSignal,
   HostProcessIdentityFacts,
   HostProcessIdentityObservation,
@@ -33,18 +28,17 @@ import type {
 } from './host-process-types.ts';
 import type { ReasonTable } from '@agent-device/kernel/errors';
 
-export type {
-  GracefulStopSignal,
-  HostEnvironmentSource,
-  HostProcessIdentityFacts,
-  HostProcessIdentityObservation,
-  HostProcessInfo,
-  ListHostProcessesOptions,
-  ProcessIdentityVerdict,
-  ProcessStopBudget,
-  ProcessStopIdentity,
-  ProcessStopTarget,
-} from './host-process-types.ts';
+// The lazily loaded darwin reader registers itself here; while the slot is empty the process table answers every read.
+let darwinReader: DarwinIdentityReader | undefined;
+export function setDarwinIdentityReader(reader: DarwinIdentityReader | undefined) {
+  darwinReader = reader;
+}
+export function currentDarwinIdentityObserver(): DarwinIdentityObserver | undefined {
+  return darwinReader?.currentDarwinIdentityObserver();
+}
+export function listHostProcessIdentities(): readonly HostProcessInfo[] | null {
+  return darwinReader?.listHostProcessIdentities() ?? null;
+}
 
 /**
  * Why a confirmed stop left the process alone. The verdict travels to the caller and, through
@@ -126,12 +120,7 @@ const UNANSWERED_IDENTITY: HostProcessIdentityFacts = Object.freeze({
   zombie: null,
 });
 
-/**
- * What the host says about each pid named, off the event loop: POSIX runs one `ps` for state and
- * start time and one for the command, Windows one CIM query. Unanswered pids map to all-`null`
- * facts: unknown evidence, never absence. Nothing is cached across reads except this process's
- * own identity in `readCurrentOwnerIdentity`; a pid can change hands between two reads.
- */
+/** What the host says about each pid named, off the event loop. Unanswered pids map to all-`null` facts: unknown evidence, never absence. Nothing is cached across reads but this process's own identity; a pid can change hands between two reads. */
 export async function readProcessIdentities(
   pids: Iterable<number>,
   request?: IdentityReadRequest,
@@ -154,27 +143,18 @@ async function readProcessIdentityRows(
   pids: readonly number[],
   budget?: ReadProcessIdentityOptions,
 ): Promise<ReadonlyMap<number, HostProcessIdentityFacts>> {
-  if (isWindowsHostPlatform()) return readWindowsIdentityRows(pids, budget);
-  const observed = observedDarwinIdentityRows(pids);
+  if (isWindowsHostPlatform()) {
+    const rows = await readWindowsProcessRowsAsync(pids, budget);
+    // A terminated Windows process leaves the CIM table rather than lingering unreaped.
+    return new Map(
+      rows.map((row) => [
+        row.pid,
+        { startTime: row.startTime, command: row.command, zombie: false },
+      ]),
+    );
+  }
+  const observed = darwinReader?.observedDarwinIdentityRows(pids);
   if (observed !== undefined) return observed;
-  return readProcessTableIdentityRows(pids, budget);
-}
-
-async function readWindowsIdentityRows(
-  pids: readonly number[],
-  budget?: ReadProcessIdentityOptions,
-): Promise<ReadonlyMap<number, HostProcessIdentityFacts>> {
-  const rows = await readWindowsProcessRowsAsync(pids, budget);
-  // A terminated Windows process leaves the CIM table rather than lingering unreaped.
-  return new Map(
-    rows.map((row) => [row.pid, { startTime: row.startTime, command: row.command, zombie: false }]),
-  );
-}
-
-async function readProcessTableIdentityRows(
-  pids: readonly number[],
-  budget?: ReadProcessIdentityOptions,
-): Promise<ReadonlyMap<number, HostProcessIdentityFacts>> {
   const psTimeoutMs = budget?.timeoutMs ?? PS_TIMEOUT_MS;
   const [identityRows, commandRows] = await Promise.all([
     readPosixIdentityRowsAsync(pids, psTimeoutMs),
@@ -266,13 +246,7 @@ function parseLinuxProcessStat(
   return { state, startTime: `linux:${bootId}:${startTime}` };
 }
 
-/**
- * `ps` renders `lstart` and non-ASCII argv bytes in the caller's locale and `lstart` in its time
- * zone, and a daemon inherits the locale of the client that started it. Every host `ps` read pins
- * both, as the final word over the child environment, so a process identity one daemon recorded
- * reads the same in the next. `C.UTF-8` keeps the POSIX `lstart` form and argv as UTF-8 text; a
- * host without that locale renders every read in `C`.
- */
+/** `ps` renders `lstart` and argv in the caller's locale and zone, and a daemon inherits its client's. Every host `ps` read pins both, so an identity one daemon recorded reads the same in the next. */
 const PS_ENV: NodeJS.ProcessEnv = { LC_ALL: 'C.UTF-8', TZ: 'UTC' };
 
 function hostPsOptions(timeoutMs: number): ExecOptions {
@@ -282,10 +256,7 @@ function hostPsOptions(timeoutMs: number): ExecOptions {
 const PS_LSTART = /^[A-Za-z]{3} ([A-Za-z]{3}) +(\d{1,2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/;
 const PS_MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
 
-/**
- * The start token of a pinned `lstart` read: `posix:<epochMs>`. The fields are UTC wall-clock time,
- * so they are never parsed in the reader's zone. An unreadable rendering is unknown evidence.
- */
+/** The start token of a pinned `lstart` read: `posix:<epochMs>`, parsed as UTC. An unreadable rendering is unknown evidence. */
 function posixStartTimeToken(lstart: string): string | null {
   const match = PS_LSTART.exec(lstart.trim());
   const month = match ? PS_MONTHS.indexOf(match[1]!) : -1;
@@ -298,6 +269,12 @@ function posixStartTimeToken(lstart: string): string | null {
 /** The last instant the four-digit-year `lstart` rendering can name: 9999-12-31T23:59:59Z. */
 const POSIX_TOKEN_MAX_EPOCH_MS = 253_402_300_799_000;
 
+/** The source of a `macos:` start token: whole-second start and microsecond remainder; the addon writes seconds as a signed int64 and never zero. */
+export function macosStartTimeTokenSource(value: string): 'macos' | undefined {
+  const seconds = /^macos:([1-9]\d{0,18}):(0|[1-9]\d{0,5})$/.exec(value)?.[1];
+  return seconds !== undefined && BigInt(seconds) <= 9223372036854775807n ? 'macos' : undefined;
+}
+
 /** The source of a start token. A value has one only in the form a read writes it. */
 function startTimeTokenSource(value: string): 'linux' | 'macos' | 'posix' | 'windows' | undefined {
   // A linux token is its boot id and clock ticks; a malformed value proves nothing, like a raw rendering.
@@ -308,10 +285,7 @@ function startTimeTokenSource(value: string): 'linux' | 'macos' | 'posix' | 'win
   return /^\d{21}$/.test(value) ? 'windows' : undefined;
 }
 
-/**
- * Positive proof of different lifetimes: two tokens from one source that differ. An unreadable
- * token, tokens from two sources, a malformed token, and a raw `ps` string prove nothing.
- */
+/** Positive proof of different lifetimes: two tokens from one source that differ. Unreadable, cross-source, malformed and raw `ps` strings prove nothing. */
 export function processStartTimesDiffer(
   left: string | null | undefined,
   right: string | null | undefined,
@@ -340,9 +314,8 @@ export function readProcessCommand(
     if (expectedStartTime !== undefined && row?.startTime !== expectedStartTime) return null;
     return row?.command ?? null;
   }
-  // The bound reader answers the birth and the command from ONE observation, so an old birth can
-  // never pair with a replacement process's command. The unbound reads stay the table's two.
-  const observed = observedDarwinCommand(pid, expectedStartTime, onRefusal);
+  // ONE observation validates the recorded birth and answers the command it carried; unbound, the table's two.
+  const observed = darwinReader?.observedDarwinField(pid, 'command=', onRefusal, expectedStartTime);
   if (observed !== undefined) return observed;
   if (
     expectedStartTime !== undefined &&
@@ -353,9 +326,7 @@ export function readProcessCommand(
   return readPosixProcessField(pid, 'command=', onRefusal);
 }
 
-// A terminated Windows process leaves the CIM table rather than lingering in it
-// unreaped, so no live pid on that host can be a zombie: the question is answered
-// without a process-table probe, and exit proof stays liveness-and-lifetime.
+// A terminated Windows process leaves the CIM table, so no live pid there is a zombie: exit proof stays liveness-and-lifetime.
 export function isProcessZombie(pid: number): boolean {
   if (isWindowsHostPlatform()) return false;
   return readPosixProcessField(pid, 'state=')?.startsWith('Z') ?? false;
@@ -366,7 +337,7 @@ export function readHostProcessIdentityObservations(
   pids: Iterable<number>,
 ): ReadonlyMap<number, HostProcessIdentityObservation> {
   const selected = uniquePositivePids(pids);
-  const observed = observedDarwinIdentityObservations(selected);
+  const observed = darwinReader?.observedDarwinIdentityObservations(selected);
   if (observed !== undefined) return observed;
   const stats = selected.map((pid) => readLinuxProcessStat(pid));
   const { rows, unread } = splitByLinuxStat(selected, stats);
@@ -379,13 +350,12 @@ export async function readHostProcessIdentityObservationsAsync(
   pids: Iterable<number>,
 ): Promise<ReadonlyMap<number, HostProcessIdentityObservation>> {
   const selected = uniquePositivePids(pids);
-  const observed = observedDarwinIdentityObservations(selected);
+  const observed = darwinReader?.observedDarwinIdentityObservations(selected);
   if (observed !== undefined) return observed;
   const stats = await Promise.all(selected.map((pid) => readLinuxProcessStatAsync(pid)));
   const { rows, unread } = splitByLinuxStat(selected, stats);
   if (unread.length === 0) return identityObservations(rows);
-  // What a host says about a pid is never a toolchain command to route elsewhere, so the
-  // query leaves the executor scope the way the synchronous probe already ignores it.
+  // A host's answer about a pid is never a toolchain command, so this query leaves the executor scope.
   const listed = await withoutCommandExecutorOverride(() =>
     readHostProcessIdentityRowsAsync(unread),
   );
@@ -503,9 +473,7 @@ function readPosixProcessField(
     const token = readLinuxProcessStat(pid)?.startTime;
     if (token !== undefined) return token;
   }
-  // The bound reader answers the field from the kernel when one is registered; otherwise the
-  // process table does, and a refusal it reports travels the same typed channel.
-  const observed = observedDarwinField(pid, field, onRefusal);
+  const observed = darwinReader?.observedDarwinField(pid, field, onRefusal);
   if (observed !== undefined) return observed;
   const tool = hostPsCommand();
   try {
@@ -958,5 +926,72 @@ function signalProcessForStop(pid: number, signal: StopSignal): string | undefin
     const code = (error as NodeJS.ErrnoException).code;
     if (typeof code === 'string' && ERRNO_CODE.test(code)) return code;
     throw error;
+  }
+}
+
+const SYSCTL_OPTIONS: ExecOptions = { allowFailure: true, timeoutMs: 1_000 };
+const APPLE_SILICON_SYSCTL = ['-n', 'hw.optional.arm64'] as const;
+
+let pendingHostCpuArch: Promise<string> | undefined;
+let settledHostCpuArch: string | undefined;
+
+/**
+ * The machine's native CPU architecture in Apple naming (`arm64`, `x86_64`), which is what
+ * simulators on a Mac run by default. Other CPUs keep Node's `process.arch` name. Resolved once
+ * per process.
+ */
+export function readHostCpuArch(): Promise<string> {
+  if (settledHostCpuArch !== undefined) return Promise.resolve(settledHostCpuArch);
+  pendingHostCpuArch ??= resolveHostCpuArch(process.platform, process.arch).then(settleHostCpuArch);
+  return pendingHostCpuArch;
+}
+
+/**
+ * {@link readHostCpuArch} for a caller that cannot await. It shares the same per-process value,
+ * resolving it with a blocking `sysctl` only when nothing has resolved it yet.
+ */
+export function readHostCpuArchSync(): string {
+  return (
+    settledHostCpuArch ??
+    settleHostCpuArch(
+      hostCpuArchName(process.platform === 'darwin' && isAppleSiliconMacSync(), process.arch),
+    )
+  );
+}
+
+function settleHostCpuArch(arch: string): string {
+  settledHostCpuArch ??= arch;
+  return settledHostCpuArch;
+}
+
+export async function resolveHostCpuArch(
+  platform: NodeJS.Platform,
+  nodeArch: string,
+): Promise<string> {
+  return hostCpuArchName(platform === 'darwin' && (await isAppleSiliconMac()), nodeArch);
+}
+
+function hostCpuArchName(appleSilicon: boolean, nodeArch: string): string {
+  if (appleSilicon) return 'arm64';
+  return nodeArch === 'x64' ? 'x86_64' : nodeArch;
+}
+
+// macOS: `hw.optional.arm64` is 1 on Apple silicon even inside a Rosetta-translated process,
+// where `process.arch` reports x64; Intel Macs do not define the key.
+async function isAppleSiliconMac(): Promise<boolean> {
+  try {
+    const result = await runCmd('/usr/sbin/sysctl', APPLE_SILICON_SYSCTL, SYSCTL_OPTIONS);
+    return result.exitCode === 0 && result.stdout.trim() === '1';
+  } catch {
+    return false;
+  }
+}
+
+function isAppleSiliconMacSync(): boolean {
+  try {
+    const result = runCmdSync('/usr/sbin/sysctl', APPLE_SILICON_SYSCTL, SYSCTL_OPTIONS);
+    return result.exitCode === 0 && result.stdout.trim() === '1';
+  } catch {
+    return false;
   }
 }

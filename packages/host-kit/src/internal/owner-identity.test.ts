@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
 import path from 'node:path';
-import { afterEach, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, test, vi } from 'vitest';
 import {
   classifyOwnerLiveness,
   ownerIdentityDiffers,
@@ -182,14 +182,18 @@ function observerAnswering(birth: string): DarwinIdentityObserver {
   };
 }
 
-function pinDarwin(): void {
-  Object.defineProperty(process, 'platform', { ...HOST_PLATFORM, value: 'darwin' });
-}
+describe('the darwin reader answers and leaves no trace', () => {
+  beforeEach(() => {
+    Object.defineProperty(process, 'platform', { ...HOST_PLATFORM, value: 'darwin' });
+  });
 
-test('a remembered answer never crosses a reader change', async () => {
-  const ps = vi.mocked(runCmdSync);
-  pinDarwin();
-  try {
+  afterEach(() => {
+    bindDaemonIdentityObserver(undefined);
+    Object.defineProperty(process, 'platform', HOST_PLATFORM);
+  });
+
+  test('a remembered answer never crosses a reader change', async () => {
+    const ps = vi.mocked(runCmdSync);
     // The wrong-cache ordering: an identity read before the plugin binds — the store sync's own
     // owner check — remembers the process-table answer under the unbound reader.
     ps.mockImplementation(() => PS_ROW);
@@ -199,31 +203,22 @@ test('a remembered answer never crosses a reader change', async () => {
     // Binding must not be defeated by the remembered answer: the same pid re-reads under the
     // bound reader, in the sync, evidence and async shapes alike.
     bindDaemonIdentityObserver(observerAnswering('1797717675:293870'));
-    try {
-      assert.equal(readCurrentOwnerIdentity().startTime, 'macos:1797717675:293870');
-      assert.equal(readCurrentOwnerIdentityEvidence().startTime, 'macos:1797717675:293870');
-      assert.equal((await readCurrentOwnerIdentityAsync()).startTime, 'macos:1797717675:293870');
-      assert.equal(
-        ps.mock.calls.length,
-        1,
-        'the bound reads answer from the observer, not the table',
-      );
-    } finally {
-      bindDaemonIdentityObserver(undefined);
-    }
+    assert.equal(readCurrentOwnerIdentity().startTime, 'macos:1797717675:293870');
+    assert.equal(readCurrentOwnerIdentityEvidence().startTime, 'macos:1797717675:293870');
+    assert.equal((await readCurrentOwnerIdentityAsync()).startTime, 'macos:1797717675:293870');
+    assert.equal(
+      ps.mock.calls.length,
+      1,
+      'the bound reads answer from the observer, not the table',
+    );
 
     // And the bound answer must not leak back: the unbound reader asks the table again.
-    assert.match(readCurrentOwnerIdentity().startTime ?? '', /^posix:/);
-  } finally {
     bindDaemonIdentityObserver(undefined);
-    Object.defineProperty(process, 'platform', HOST_PLATFORM);
-  }
-});
+    assert.match(readCurrentOwnerIdentity().startTime ?? '', /^posix:/);
+  });
 
-test('overlapping identity scopes keep their own answers', async () => {
-  const ps = vi.mocked(runCmdSync);
-  pinDarwin();
-  try {
+  test('overlapping identity scopes keep their own answers', async () => {
+    const ps = vi.mocked(runCmdSync);
     await runWithDarwinIdentityScope(async () => {
       bindDarwinIdentityObserver(observerAnswering('1797717675:293870'));
       assert.equal(readCurrentOwnerIdentity().startTime, 'macos:1797717675:293870');
@@ -240,18 +235,11 @@ test('overlapping identity scopes keep their own answers', async () => {
         ps.mockImplementation(() => PS_ROW);
         assert.match(readCurrentOwnerIdentity().startTime ?? '', /^posix:/);
       });
-      bindDaemonIdentityObserver(undefined);
     });
-  } finally {
-    bindDaemonIdentityObserver(undefined);
-    Object.defineProperty(process, 'platform', HOST_PLATFORM);
-  }
-});
+  });
 
-test('a reader bound before the first read serves that first read', () => {
-  const ps = vi.mocked(runCmdSync);
-  pinDarwin();
-  try {
+  test('a reader bound before the first read serves that first read', () => {
+    const ps = vi.mocked(runCmdSync);
     // The daemon binds before its composition and its own identity record: the first read in the
     // process already answers from the bound reader.
     bindDaemonIdentityObserver(observerAnswering('1797717675:293873'));
@@ -262,8 +250,5 @@ test('a reader bound before the first read serves that first read', () => {
     bindDaemonIdentityObserver(undefined);
     ps.mockImplementation(() => PS_ROW);
     assert.match(readCurrentOwnerIdentity().startTime ?? '', /^posix:/);
-  } finally {
-    bindDaemonIdentityObserver(undefined);
-    Object.defineProperty(process, 'platform', HOST_PLATFORM);
-  }
+  });
 });

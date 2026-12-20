@@ -141,8 +141,10 @@ export function createAgentDeviceClient(
         if (request.flags?.daemonBaseUrl ?? host.env.AGENT_DEVICE_DAEMON_BASE_URL) {
           return await defaultTransport(request, context);
         }
-        return await withScopedIdentityReader(identityResolver, () =>
-          defaultTransport(request, context),
+        return await withScopedIdentityReader(
+          identityResolver,
+          () => defaultTransport(request, context),
+          context.signal,
         );
       };
   // A typo in a JSON or JS config must not fall through to the default and manage a daemon.

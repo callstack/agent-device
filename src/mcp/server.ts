@@ -143,20 +143,10 @@ export function createMcpPayloadHandler(options: { structured: boolean }) {
       Array.isArray(payload)
         ? await handleMcpBatch(handleMessage, payload)
         : await handleInboundMessage(handleMessage, payload, context);
-    return isToolCall(payload)
-      ? await withScopedIdentityReader(identityResolver, serve)
+    return singleMessage(payload)?.method === 'tools/call'
+      ? await withScopedIdentityReader(identityResolver, serve, context.signal)
       : await serve();
   };
-}
-
-/** The raw shape check before validation: only a `tools/call` drives a daemon, so only it carries the identity scope. */
-function isToolCall(payload: unknown): boolean {
-  return (
-    typeof payload === 'object' &&
-    payload !== null &&
-    !Array.isArray(payload) &&
-    (payload as { method?: unknown }).method === 'tools/call'
-  );
 }
 
 /**

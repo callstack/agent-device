@@ -207,10 +207,21 @@ const CLAIM_KINDS: { readonly [Kind in ClaimKind]: ClaimKindSpec<Kind> } = {
       if (value !== true) throw invalidPlugin('Plugin metadata darwinIdentity must be true');
       return 'process';
     },
-    readContribution: () => ({ kind: 'darwin-identity', id: 'process' }),
+    readContribution: (value) => ({
+      kind: 'darwin-identity',
+      id: readDarwinIdentityContribution(value),
+    }),
     validateSetup: () => undefined,
   },
 };
+
+/** The contribution must carry the one kernel reader, or the claim is unsupported. */
+function readDarwinIdentityContribution(value: unknown): 'process' {
+  if (!isRecord(value) || typeof value.createObserver !== 'function') {
+    throw invalidPlugin('Plugin darwin-identity contribution must carry a createObserver function');
+  }
+  return 'process';
+}
 
 /**
  * One claim kind's whole contract: the metadata field that spells its id, how each source reads that

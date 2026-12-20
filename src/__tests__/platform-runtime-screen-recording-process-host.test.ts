@@ -10,14 +10,14 @@ const HOST_PLATFORM = Object.getOwnPropertyDescriptor(process, 'platform')!;
 const ROOT = 4_242_424;
 const CHILD = 4_242_425;
 
-afterEach(() => {
-  bindDaemonIdentityObserver(undefined);
+afterEach(async () => {
+  await bindDaemonIdentityObserver(undefined);
   Object.defineProperty(process, 'platform', HOST_PLATFORM);
 });
 
 test('recording descendants answer from the installed identity plugin', async () => {
   Object.defineProperty(process, 'platform', { ...HOST_PLATFORM, value: 'darwin' });
-  bindDaemonIdentityObserver({
+  await bindDaemonIdentityObserver({
     observe: (pid) => ({
       status: 'found',
       errno: '',

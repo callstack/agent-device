@@ -110,7 +110,7 @@ function pluginBoundDaemonEntry(baseDir: string, fields: Record<string, unknown>
   return `import { bindDaemonIdentityObserver } from ${processModule};
 import { tryAcquireDaemonRegistration, DAEMON_STARTUP_EXIT_CODES } from ${registrationOwner};
 
-bindDaemonIdentityObserver({
+await bindDaemonIdentityObserver({
   observe: () => ({
     status: 'found',
     errno: '',

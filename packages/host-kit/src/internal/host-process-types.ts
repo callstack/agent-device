@@ -149,6 +149,28 @@ export type DarwinIdentityObserver = Readonly<{
   list(): ReadonlyArray<{ pid: number; ppid: number }>;
 }>;
 
+/**
+ * The answer bundle the lazily loaded darwin reader registers into the read layer when it loads.
+ * While the slot is empty the process table answers every read; the bundle is what a bound reader
+ * answers through.
+ */
+export type DarwinIdentityReader = Readonly<{
+  observedDarwinField: (
+    pid: number,
+    field: 'lstart=' | 'command=' | 'state=',
+    onRefusal?: ProcessIdentityReadRefusalObserver,
+    expectedStartTime?: string,
+  ) => string | null | undefined;
+  observedDarwinIdentityRows: (
+    pids: readonly number[],
+  ) => ReadonlyMap<number, HostProcessIdentityFacts> | undefined;
+  observedDarwinIdentityObservations: (
+    pids: readonly number[],
+  ) => ReadonlyMap<number, HostProcessIdentityObservation> | undefined;
+  listHostProcessIdentities: () => readonly HostProcessInfo[] | null;
+  currentDarwinIdentityObserver: () => DarwinIdentityObserver | undefined;
+}>;
+
 /** One identity observation as the read layer answers it: the bound reader's translation, carrying the typed refusal a refused read names. */
 export type DarwinIdentity =
   | Readonly<{

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import {
+  currentDarwinIdentityObserver,
   isProcessAlive,
   processStartTimesDiffer,
   isProcessZombie,
@@ -10,7 +11,6 @@ import {
   type HostProcessIdentityObservation,
 } from './host-process.ts';
 import { PROCESS_IDENTITY_READ_REASONS } from './exec.ts';
-import { currentDarwinIdentityObserver } from './darwin-identity.ts';
 import type {
   DarwinIdentityObserver,
   ProcessIdentityReadUnavailable,

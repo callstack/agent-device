@@ -523,7 +523,7 @@ const PROBE_PID = 4_242_424;
 /** Reads the start token inside an invocation scope bound to the resolved observer. */
 async function scopedStartToken(observer: IdentityObserver | undefined): Promise<string | null> {
   return await runWithDarwinIdentityScope(async () => {
-    bindDarwinIdentityObserver(observer);
+    await bindDarwinIdentityObserver(observer);
     return readProcessStartTime(PROBE_PID);
   });
 }
@@ -620,48 +620,61 @@ test.skipIf(process.platform !== 'darwin')(
   },
 );
 
+const FIXED_IDENTITY_WARNING =
+  'The @agent-device/darwin-identity plugin could not load its identity reader; identity reads answer from the process table.\n';
+
 test.skipIf(process.platform !== 'darwin')(
-  'an invalid package or contract answers nothing and warns once, naming no plugin text',
+  'an invalid package or contract answers nothing and warns one fixed line, naming no plugin text',
   async () => {
     const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    // Each case is a selected package the shared rules refuse. The warning is the one fixed line —
+    // it names the plugin and carries none of the text the plugin threw or never threw.
+    const cases = [
+      {
+        label: 'a package whose metadata is not the selected package',
+        source: identityPluginSource(BIRTH_A),
+        options: { claims: IDENTITY_CLAIMS, manifest: { name: 'some-other-plugin' } },
+      },
+      {
+        label: 'a factory answering a contract version this host does not speak',
+        source: `export default () => ({ apiVersion: 2, contributes: [{ kind: 'darwin-identity', createObserver: () => ({ observe: () => { throw new Error('secret internal detail'); }, list: () => [] }) }] });`,
+        options: { claims: IDENTITY_CLAIMS },
+      },
+      {
+        label: 'a package declaring no darwin-identity claim',
+        source: identityPluginSource(BIRTH_A),
+        options: { claims: { apiVersion: 3 } },
+      },
+      {
+        label: 'a factory declaring the same claim twice',
+        source: `export default () => ({ apiVersion: 3, contributes: [${observerContribution()}, ${observerContribution()}] });`,
+        options: { claims: IDENTITY_CLAIMS },
+      },
+      {
+        label: 'a factory answering a claim its metadata never declared',
+        source: `export default () => ({ apiVersion: 3, contributes: [${observerContribution()}, { kind: 'provider', provider: 'example', credentials: { variables: [] } }] });`,
+        options: { claims: IDENTITY_CLAIMS },
+      },
+      {
+        label: 'a darwin-identity contribution carrying no createObserver',
+        source: `export default () => ({ apiVersion: 3, contributes: [{ kind: 'darwin-identity' }] });`,
+        options: { claims: IDENTITY_CLAIMS },
+      },
+    ] as const;
 
-    // An invalid package: the selection names a directory whose package.json is not the package.
-    const wrongPackage = pluginHome();
-    selectPlugin(
-      wrongPackage.home,
-      '@agent-device/darwin-identity',
-      identityPluginSource(BIRTH_A),
-      { claims: IDENTITY_CLAIMS, manifest: { name: 'some-other-plugin' } },
-    );
-    assert.equal(await resolveDarwinIdentityReader(wrongPackage.env), undefined);
-    assert.equal(stderr.mock.calls.length, 1);
-    assert.doesNotMatch(String(stderr.mock.calls[0]?.[0]), /some-other-plugin/);
-
-    // An invalid API: the factory answers a contract version this host does not speak, and its
-    // observer is never asked for — the warning carries no text the plugin threw or never threw.
-    const wrongApi = pluginHome();
-    selectPlugin(
-      wrongApi.home,
-      '@agent-device/darwin-identity',
-      `export default () => ({
-        apiVersion: 2,
-        contributes: [{ kind: 'darwin-identity', createObserver: () => ({ observe: () => { throw new Error('secret internal detail'); }, list: () => [] }) }],
-      });`,
-      { claims: IDENTITY_CLAIMS },
-    );
-    assert.equal(await resolveDarwinIdentityReader(wrongApi.env), undefined);
-    assert.equal(stderr.mock.calls.length, 2);
-    assert.doesNotMatch(String(stderr.mock.calls[1]?.[0]), /secret internal detail/);
-
-    // No claim: the selected package declares no darwin-identity claim to honour.
-    const noClaim = pluginHome();
-    selectPlugin(noClaim.home, '@agent-device/darwin-identity', identityPluginSource(BIRTH_A), {
-      claims: { apiVersion: 3 },
-    });
-    assert.equal(await resolveDarwinIdentityReader(noClaim.env), undefined);
-    assert.equal(stderr.mock.calls.length, 3);
+    for (const [index, item] of cases.entries()) {
+      const home = pluginHome();
+      selectPlugin(home.home, '@agent-device/darwin-identity', item.source, item.options);
+      assert.equal(await resolveDarwinIdentityReader(home.env), undefined, item.label);
+      assert.equal(stderr.mock.calls.length, index + 1, item.label);
+      assert.equal(String(stderr.mock.calls[index]?.[0]), FIXED_IDENTITY_WARNING, item.label);
+    }
   },
 );
+
+function observerContribution(): string {
+  return `{ kind: 'darwin-identity', createObserver: () => ({ observe: () => ({ status: 'released', errno: '', state: '', birth: '', command: null, commandOutcome: '', commandErrno: '' }), list: () => [] }) }`;
+}
 
 test.skipIf(process.platform !== 'darwin')(
   'bound invocation scopes answer their own selection, and the daemon binding survives them',

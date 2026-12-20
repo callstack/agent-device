@@ -184,8 +184,6 @@ type StoreInstallation = {
   declaredClaims: readonly PluggedClaim[];
 };
 
-export type { StoreInstallation };
-
 async function describeInstallation(
   name: string,
   directory: string,
@@ -225,8 +223,7 @@ async function describeInstallation(
   };
 }
 
-/** The store's validated read of one selection: metadata, declared claims and the Node floor's guard. */
-export async function readInstallation(home: string, name: string, selection: PluginSelection) {
+async function readInstallation(home: string, name: string, selection: PluginSelection) {
   validatePluginSelection(name, selection);
   return describeInstallation(
     name,
@@ -235,8 +232,7 @@ export async function readInstallation(home: string, name: string, selection: Pl
   );
 }
 
-/** Runs the Node floor, imports the entry and answers the factory's result with the selection's options. */
-export async function loadInstallation({
+async function loadInstallation({
   name,
   entry,
   assertCompatibleHost,
@@ -249,6 +245,31 @@ export async function loadInstallation({
       reason: PLUGIN_REASONS.invalidPlugin.reason,
     });
   return await module.default(selection.options);
+}
+
+/** One selected package read through the store's validation: selection, metadata, declared claims, the Node floor and the factory's options. */
+export type SelectedPluginLoad = Readonly<{
+  packageName: string;
+  declaredClaims: readonly PluggedClaim[];
+  /** The factory's answer, not yet validated against any contract. */
+  result: unknown;
+}>;
+
+/**
+ * The store's one selected-package loader: reads the selection for `name`, validates the package
+ * through the store's own rules, runs the Node floor and calls the factory with the selection's
+ * options. Nothing is selected, or the package cannot be read, answers `undefined`; no other
+ * package is read or loaded.
+ */
+export async function loadSelectedPlugin(
+  env: NodeJS.ProcessEnv,
+  name: string,
+): Promise<SelectedPluginLoad | undefined> {
+  const selection = readPluginConfig(env).plugins?.[name];
+  if (selection === undefined) return undefined;
+  const installation = await readInstallation(storeHome(env), name, selection);
+  const result = await loadInstallation(installation);
+  return { packageName: name, declaredClaims: installation.declaredClaims, result };
 }
 
 /**

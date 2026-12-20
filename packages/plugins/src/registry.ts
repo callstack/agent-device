@@ -347,9 +347,16 @@ function failedLoadClaims(
   });
 }
 
-/** After the factory runs, declared and returned claims must be exactly equal, unordered. */
-function assertDeclaredClaims(candidate: PluginCandidate, returned: readonly PluggedClaim[]): void {
-  const declared = candidate.declaredClaims;
+/**
+ * After the factory runs, declared and returned claims must be exactly equal, unordered. One rule,
+ * shared by the registry's slot load and the identity loader: the package's static claims and its
+ * factory's answers name the same claim space.
+ */
+export function assertClaimsMatchDeclaration(
+  declared: readonly PluggedClaim[] | undefined,
+  packageName: string | undefined,
+  returned: readonly PluggedClaim[],
+): void {
   if (declared === undefined) return;
   const sortedDeclared = declared.map(claimKeyOf).sort();
   const sortedReturned = returned.map(claimKeyOf).sort();
@@ -359,7 +366,7 @@ function assertDeclaredClaims(candidate: PluginCandidate, returned: readonly Plu
   ) {
     throw new AppError(
       'INVALID_ARGS',
-      `Plugin factory claims do not match its package metadata: ${candidate.package ?? 'candidate'}`,
+      `Plugin factory claims do not match its package metadata: ${packageName ?? 'candidate'}`,
       {
         reason: PLUGIN_REASONS.invalidPlugin.reason,
         declared: sortedDeclared,
@@ -367,6 +374,10 @@ function assertDeclaredClaims(candidate: PluginCandidate, returned: readonly Plu
       },
     );
   }
+}
+
+function assertDeclaredClaims(candidate: PluginCandidate, returned: readonly PluggedClaim[]): void {
+  assertClaimsMatchDeclaration(candidate.declaredClaims, candidate.package, returned);
 }
 
 type RegistryScope = 'all' | 'replay-backends' | 'platforms';

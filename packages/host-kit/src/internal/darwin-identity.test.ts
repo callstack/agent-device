@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { afterEach, test, vi } from 'vitest';
+import { afterEach, beforeEach, test, vi } from 'vitest';
 import { bindDaemonIdentityObserver, listHostProcessIdentities } from './darwin-identity.ts';
 import {
   isProcessZombie,
@@ -10,7 +10,7 @@ import {
   readProcessStartTime,
 } from './host-process.ts';
 import { runCmd, runCmdSync } from './exec.ts';
-import type { DarwinIdentityObserver } from './host-process-types.ts';
+import type { DarwinIdentityObservation, DarwinIdentityObserver } from './host-process-types.ts';
 
 vi.mock('./exec.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./exec.ts')>();
@@ -21,59 +21,43 @@ vi.mock('./exec.ts', async (importOriginal) => {
   };
 });
 
-// The reader answers only on a Darwin host, and the tests run on every platform: the pin makes
-// the host question one the stub controls, and the unbound rows keep the table answers honest.
+// The reader answers only on a Darwin host: the pin makes the host question one the stub controls.
 const HOST_PLATFORM = Object.getOwnPropertyDescriptor(process, 'platform')!;
 
-function pinDarwin(): void {
+beforeEach(() => {
   Object.defineProperty(process, 'platform', { ...HOST_PLATFORM, value: 'darwin' });
-}
-
-function restorePlatform(): void {
-  Object.defineProperty(process, 'platform', HOST_PLATFORM);
-}
+});
 
 afterEach(() => {
   bindDaemonIdentityObserver(undefined);
-  restorePlatform();
+  Object.defineProperty(process, 'platform', HOST_PLATFORM);
   vi.restoreAllMocks();
 });
 
 const BIRTH = '1797717675:293870';
 const TOKEN = `macos:${BIRTH}`;
 
-type ObservationOverrides = Partial<{
-  status: string;
-  errno: string;
-  state: string;
-  birth: string;
-  command: string | null;
-  commandOutcome: string;
-  commandErrno: string;
-}>;
-
-/** A stub reader that answers one observation shape. */
-function stubObserver(
-  overrides: ObservationOverrides = {},
-  list: () => ReadonlyArray<{ pid: number; ppid: number }> = () => [],
-): DarwinIdentityObserver {
+function observation(pid: number, overrides: Partial<DarwinIdentityObservation> = {}) {
   return {
-    observe: (pid) => ({
-      status: 'found',
-      errno: '',
-      state: 'S',
-      birth: BIRTH,
-      command: `/observed/${pid}`,
-      commandOutcome: 'read',
-      commandErrno: '',
-      ...overrides,
-    }),
-    list,
+    status: 'found',
+    errno: '',
+    state: 'S',
+    birth: BIRTH,
+    command: `/observed/${pid}`,
+    commandOutcome: 'read',
+    commandErrno: '',
+    ...overrides,
   };
 }
 
+function stubObserver(
+  overrides: Partial<DarwinIdentityObservation> = {},
+  list: () => ReadonlyArray<{ pid: number; ppid: number }> = () => [],
+): DarwinIdentityObserver {
+  return { observe: (pid) => observation(pid, overrides), list };
+}
+
 test('the bound reader answers the start time, the command and the zombie state', () => {
-  pinDarwin();
   bindDaemonIdentityObserver(stubObserver());
   assert.equal(readProcessStartTime(4_242_424), TOKEN);
   assert.equal(readProcessCommand(4_242_424, TOKEN), '/observed/4242424');
@@ -84,7 +68,6 @@ test('the bound reader answers the start time, the command and the zombie state'
 });
 
 test('one observation answers the recorded birth and the command it carried', () => {
-  pinDarwin();
   // A changing reader: the first answer names the recorded lifetime, later answers a replacement.
   const answers = [
     { birth: '1797717675:293870', command: '/observed/original' },
@@ -92,19 +75,7 @@ test('one observation answers the recorded birth and the command it carried', ()
   ];
   let observations = 0;
   bindDaemonIdentityObserver({
-    observe: () => {
-      const answer = answers[Math.min(observations, answers.length - 1)]!;
-      observations += 1;
-      return {
-        status: 'found',
-        errno: '',
-        state: 'S',
-        birth: answer.birth,
-        command: answer.command,
-        commandOutcome: 'read',
-        commandErrno: '',
-      };
-    },
+    observe: (pid) => observation(pid, answers[Math.min(observations++, answers.length - 1)]!),
     list: () => [],
   });
   // One answer validates the recorded birth and its command together; a second read never happens.
@@ -116,7 +87,6 @@ test('one observation answers the recorded birth and the command it carried', ()
 });
 
 test('a command the reader did not read never travels with a birth', () => {
-  pinDarwin();
   // Every outcome but a successful argv read leaves the command unknown, even beside a stale string.
   for (const commandOutcome of ['denied', 'failed', 'gone', 'malformed', '']) {
     bindDaemonIdentityObserver(
@@ -129,7 +99,6 @@ test('a command the reader did not read never travels with a birth', () => {
 });
 
 test('a command the reader cannot match stays unreadable, never a different process command', () => {
-  pinDarwin();
   bindDaemonIdentityObserver(stubObserver());
   // A recorded birth from another lifetime or another reader answers nothing.
   assert.equal(readProcessCommand(4_242_424, 'posix:1797717675000'), null);
@@ -137,7 +106,6 @@ test('a command the reader cannot match stays unreadable, never a different proc
 });
 
 test('a refused read reports its typed refusal at the read that lost the evidence', () => {
-  pinDarwin();
   const refusals: Array<{ reason: string; tool: string; errno?: string }> = [];
   bindDaemonIdentityObserver(stubObserver({ status: 'denied', errno: 'EPERM' }));
   assert.equal(
@@ -172,30 +140,19 @@ test('a refused read reports its typed refusal at the read that lost the evidenc
 });
 
 test('the batch answers every pid from the reader and keeps an unanswered pid unknown', async () => {
-  pinDarwin();
   const asked: number[] = [];
   bindDaemonIdentityObserver({
     observe: (pid) => {
       asked.push(pid);
       return pid === 2
-        ? {
+        ? observation(pid, {
             status: 'failed',
-            errno: '',
             state: '',
             birth: '',
             command: null,
             commandOutcome: '',
-            commandErrno: '',
-          }
-        : {
-            status: 'found',
-            errno: '',
-            state: 'S',
-            birth: BIRTH,
-            command: '/observed/daemon',
-            commandOutcome: 'read',
-            commandErrno: '',
-          };
+          })
+        : observation(pid, { command: '/observed/daemon' });
     },
     list: () => [],
   });
@@ -213,7 +170,6 @@ test('the batch answers every pid from the reader and keeps an unanswered pid un
 });
 
 test('the snapshots answer state and birth from the reader, sync and async', async () => {
-  pinDarwin();
   bindDaemonIdentityObserver(stubObserver());
   const sync = readHostProcessIdentityObservations([4_242_424]);
   assert.deepEqual(sync.get(4_242_424), { state: 'S', startTime: TOKEN });
@@ -223,7 +179,6 @@ test('the snapshots answer state and birth from the reader, sync and async', asy
 });
 
 test('an observation outside the exact sets answers nothing', () => {
-  pinDarwin();
   // A malformed birth, an unknown state, an unknown status and a reader that throws all stay
   // unknown evidence: the strict sets refuse to widen into a proof.
   for (const overrides of [
@@ -251,7 +206,6 @@ test('an observation outside the exact sets answers nothing', () => {
 });
 
 test('the listing answers the bounded table only for a bound reader', () => {
-  pinDarwin();
   assert.equal(listHostProcessIdentities(), null, 'no reader, no listing');
   bindDaemonIdentityObserver(
     stubObserver({}, () => [
@@ -274,7 +228,6 @@ test('the listing answers the bounded table only for a bound reader', () => {
 const LSTART_ROW = { stdout: 'Sat Dec 20 08:24:36 2026', stderr: '', exitCode: 0 };
 
 test('without a bound reader the process table answers, on Darwin like everywhere else', async () => {
-  pinDarwin();
   const ps = vi.mocked(runCmdSync);
   const exec = vi.mocked(runCmd);
   ps.mockImplementation(() => LSTART_ROW);

@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { PROCESS_IDENTITY_READ_REASONS } from './exec.ts';
+import { macosStartTimeTokenSource, setDarwinIdentityReader } from './host-process.ts';
 import type {
   DarwinIdentity,
   DarwinIdentityObserver,
@@ -11,19 +12,9 @@ import type {
 } from './host-process-types.ts';
 
 /**
- * The Darwin identity reader hook: the plugin's birth token grammar, the scopes entries bind
- * into, and one native observation's translation into the read layer's answers. Unbound reads
- * answer from the process table.
+ * The Darwin identity reader hook: the scopes entries bind into, and one native observation's
+ * translation into the read layer's answers. Unbound reads answer from the process table.
  */
-
-/** A `macos:` token's whole-second start and microsecond remainder — the sysctl birth, verbatim; the addon writes seconds as a signed int64 and never zero. */
-const MACOS_START_TOKEN = /^macos:([1-9]\d{0,18}):(0|[1-9]\d{0,5})$/;
-
-/** The source of a `macos:` start token, or nothing when the shape or the int64 bound refuses it. */
-export function macosStartTimeTokenSource(value: string): 'macos' | undefined {
-  const seconds = MACOS_START_TOKEN.exec(value)?.[1];
-  return seconds !== undefined && BigInt(seconds) <= 9223372036854775807n ? 'macos' : undefined;
-}
 
 type DarwinIdentityScope = { observer: DarwinIdentityObserver | undefined };
 
@@ -102,45 +93,25 @@ function darwinRefusal(errno: string): ProcessIdentityReadUnavailable {
 
 /**
  * The bound reader's answer for one process-table field, or `undefined` when the process table
- * must answer: no reader bound, or the host is not Darwin.
+ * must answer: no reader bound, or the host is not Darwin. With an `expectedStartTime`, ONE
+ * observation validates the recorded birth and answers the command it carried, so an old birth can
+ * never pair with a replacement process's command.
  */
 export function observedDarwinField(
   pid: number,
   field: 'lstart=' | 'command=' | 'state=',
   onRefusal?: ProcessIdentityReadRefusalObserver,
+  expectedStartTime?: string,
 ): string | null | undefined {
   const observer = boundObserver();
   if (observer === undefined) return undefined;
   const observed = observedIdentityFrom(observer, pid);
   if (observed.outcome === 'observed') {
+    if (expectedStartTime !== undefined && observed.startTime !== expectedStartTime) return null;
     if (field === 'command=' && observed.commandRefusal !== undefined)
       onRefusal?.(observed.commandRefusal);
     if (field === 'lstart=') return observed.startTime;
     if (field === 'state=') return observed.state;
-    return observed.command;
-  }
-  if (observed.outcome === 'released') return null;
-  if (observed.refusal !== undefined) onRefusal?.(observed.refusal);
-  return null;
-}
-
-/**
- * The bound reader's answer to a command read with an expected birth: ONE observation validates
- * the recorded birth and answers the command it carried. `undefined` means no reader is bound and
- * the process table answers.
- */
-export function observedDarwinCommand(
-  pid: number,
-  expectedStartTime: string | undefined,
-  onRefusal?: ProcessIdentityReadRefusalObserver,
-): string | null | undefined {
-  const observer = boundObserver();
-  if (observer === undefined) return undefined;
-  if (!Number.isInteger(pid) || pid <= 0) return null;
-  const observed = observedIdentityFrom(observer, pid);
-  if (observed.outcome === 'observed') {
-    if (expectedStartTime !== undefined && observed.startTime !== expectedStartTime) return null;
-    if (observed.commandRefusal !== undefined) onRefusal?.(observed.commandRefusal);
     return observed.command;
   }
   if (observed.outcome === 'released') return null;
@@ -195,3 +166,13 @@ export const listHostProcessIdentities = (): readonly HostProcessInfo[] | null =
     return null;
   }
 };
+
+// Registering on load hands the read layer these answers whoever loads this module — the process
+// facade or a test. Before any load, the slot is empty and the process table answers.
+setDarwinIdentityReader({
+  observedDarwinField,
+  observedDarwinIdentityRows,
+  observedDarwinIdentityObservations,
+  listHostProcessIdentities,
+  currentDarwinIdentityObserver,
+});

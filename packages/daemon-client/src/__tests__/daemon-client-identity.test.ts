@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test, vi } from 'vitest';
 import { createTestHostEnvironment } from '@agent-device/test-kit';
+import { AppError } from '@agent-device/kernel/errors';
 import { bindDaemonIdentityObserver, readProcessStartTime } from '@agent-device/host-kit/process';
 
 const BIRTH_A = '1797717675:293870';
@@ -35,8 +36,8 @@ function observerFor(birth: string) {
   };
 }
 
-afterEach(() => {
-  bindDaemonIdentityObserver(undefined);
+afterEach(async () => {
+  await bindDaemonIdentityObserver(undefined);
   Object.defineProperty(process, 'platform', HOST_PLATFORM);
   vi.restoreAllMocks();
   // The resolvers memoise per instance: every test gets fresh ones.
@@ -47,8 +48,7 @@ afterEach(() => {
 // selected, concurrently and cached — and an empty answer shadows any process-wide binding.
 test('each owner resolves its own home once, and concurrent scopes answer their own readers', async () => {
   Object.defineProperty(process, 'platform', { ...HOST_PLATFORM, value: 'darwin' });
-  const { createIdentityReaderResolver, withScopedIdentityReader } =
-    await import('../daemon-client-identity.ts');
+  const { createIdentityReaderResolver, withScopedIdentityReader } = await import('../index.ts');
   const { resolveDarwinIdentityReader } = await import('@agent-device/plugins/plugin-sync');
   const home = (name: string) =>
     createIdentityReaderResolver(createTestHostEnvironment({ env: { AGENT_DEVICE_HOME: name } }));
@@ -56,11 +56,11 @@ test('each owner resolves its own home once, and concurrent scopes answer their 
   const b = home('/home-b');
   const empty = home('/home-none');
   const readIn = (resolver: ReturnType<typeof home>) =>
-    withScopedIdentityReader(resolver, () => readProcessStartTime(PROBE_PID));
+    withScopedIdentityReader(resolver, async () => readProcessStartTime(PROBE_PID));
 
   // A process-wide binding exists, the daemon's shape: no scope may leak into it, and it may not
   // leak out — the empty scope's read answers from the process table, not from this binding.
-  bindDaemonIdentityObserver(observerFor('1797717674:293869'));
+  await bindDaemonIdentityObserver(observerFor('1797717674:293869'));
   const [fromA, fromB, fromEmpty] = await Promise.all([readIn(a), readIn(b), readIn(empty)]);
   assert.equal(fromA, `macos:${BIRTH_A}`);
   assert.equal(fromB, `macos:${BIRTH_B}`);
@@ -71,4 +71,40 @@ test('each owner resolves its own home once, and concurrent scopes answer their 
   // A second owner of the same home shares one resolution, not a second read of the store.
   assert.equal(await readIn(a), `macos:${BIRTH_A}`);
   assert.equal(vi.mocked(resolveDarwinIdentityReader).mock.calls.length, 3);
+});
+
+// The review's rule on cancellation: a cancelled wait releases at once, so no queue waits on a
+// stalled factory, and a factory that answers after the cancellation dispatches nothing.
+test('a cancelled resolution releases the caller and never dispatches a late factory answer', async () => {
+  Object.defineProperty(process, 'platform', { ...HOST_PLATFORM, value: 'darwin' });
+  const { createIdentityReaderResolver, withScopedIdentityReader } = await import('../index.ts');
+  const { resolveDarwinIdentityReader } = await import('@agent-device/plugins/plugin-sync');
+  let release: (() => void) | undefined;
+  vi.mocked(resolveDarwinIdentityReader).mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return observerFor(BIRTH_A);
+  });
+  const resolver = createIdentityReaderResolver(
+    createTestHostEnvironment({ env: { AGENT_DEVICE_HOME: '/home-a' } }),
+  );
+  const controller = new AbortController();
+  let dispatched = false;
+  const pending = withScopedIdentityReader(
+    resolver,
+    async () => {
+      dispatched = true;
+      return 'ran';
+    },
+    controller.signal,
+  );
+  await vi.waitFor(() => assert.ok(release, 'the resolution reached the factory'));
+  controller.abort();
+  const error = await pending.catch((caught: unknown) => caught);
+  assert.ok(error instanceof AppError, `expected the typed cancellation, got ${String(error)}`);
+  assert.equal(error.details?.reason, 'request_canceled');
+  release?.();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(dispatched, false);
 });
