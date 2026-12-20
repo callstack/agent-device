@@ -28,10 +28,12 @@ import { inlineCode } from '../site/markup';
           <h1 class="h2" id="cloud-title">{cloud.headline[0]} <em>{cloud.headline[1]}</em></h1>
           <p class="lede">{cloud.lede}</p>
           <div class="actions">
-            <a class="btn" href={router.href}>Join the waitlist <span aria-hidden="true">→</span></a>
+            <a class="btn" href={router.providers}>Compare providers <span aria-hidden="true">↗</span></a>
             <a class="btn btn--dark" href="#quickstart-title">See the quickstart</a>
           </div>
-          <p class="label status">{cloud.status}</p>
+          <p class="label status">
+            {cloud.status} <a href={router.href}>Join the waitlist</a>
+          </p>
         </div>
         <img
           class="poster"
@@ -94,7 +96,6 @@ import { inlineCode } from '../site/markup';
           ))
         }
       </ul>
-      <a class="label more pad" href={router.providers}>Compare hosted providers <span aria-hidden="true">↗</span></a>
     </section>
 
     <section aria-labelledby="providers-title">
@@ -171,6 +172,10 @@ import { inlineCode } from '../site/markup';
     color: var(--faint);
     text-transform: none;
     letter-spacing: 0.02em;
+  }
+  .status a {
+    color: var(--accent);
+    text-decoration: underline;
   }
   .poster {
     width: 100%;

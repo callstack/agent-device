@@ -471,7 +471,7 @@ export const ribbon = {
 export const cloud = {
   headline: ['Cloud simulators', 'for agents and CI.'],
   lede: 'DeviceRouter lets your coding agent or CI job control a cloud iOS simulator or Android emulator from Linux. The iOS simulator runs on a remote Mac.',
-  status: 'Paid Early Access: join the waitlist and wait for approval. Business use only.',
+  status: 'Compare prices and connect times without signing in. Paid Early Access is for businesses only.',
   poster: {
     src: '/device-router-poster.webp',
     width: 1440,
