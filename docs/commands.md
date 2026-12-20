@@ -1432,7 +1432,7 @@ Exact behavior: `agent-device help gesture`.
 
 - Touch platforms refuse `hover`; use `longpress` for a hold. For `hover` on the web, see [Web Automation](#web-automation).
 - Add `--settle` to a supported `swipe` or `gesture` to wait for the UI to go quiet after the final repetition. The diff compares with the last observed tree. Copy returned refs with their generation suffix. When the observation is inconclusive or the diff lacks your target, run `snapshot -i`.
-- `swipe` is a quick throw. `gesture pan` is a deliberate timed drag with one pointer, or two with `--pointer-count 2`. `gesture fling` is a fast directional throw. To update old scripts, see [Rewrite old gesture commands](/docs/migrating-gestures).
+- `swipe` is a fling. Content can coast past the swipe distance. For a small, controlled scroll, use `gesture pan` with a longer duration. It uses one pointer by default or two with `--pointer-count 2`. The app determines the final offset. To reach a target, use `scroll <direction> --until <selector>`. `gesture fling` is a fast directional throw. To update old scripts, see [Rewrite old gesture commands](/docs/migrating-gestures).
 - `gesture pan --hold-ms <ms>` holds one pointer before it moves, for drag handles that expose no element and so no ref, such as reorder grips.
 - `gesture drag source destination` holds one pointer from a selector or ref to another. It refuses coordinates; for a coordinate drag, use `gesture pan <x> <y> <dx> <dy> [ms] --hold-ms <ms>`. It and `--hold-ms` work on Android touch devices and iOS/iPadOS only.
 - `gesture path '<json>'` moves one contact through 2 to 256 timed samples, so it can reverse, pause, or curve. The JSON object has `durationMs` and `samples`, each `{ "offsetMs": <ms>, "point": { "x": <x>, "y": <y> } }`. Offsets start at 0, strictly increase, and end at `durationMs`; a repeated point at a later offset holds the contact. It works where `gesture drag` works, and a recording replays every sample.
@@ -1589,7 +1589,7 @@ agent-device is text 'id="greeting"' "Welcome back"
 - A predicate about one element fails with `AMBIGUOUS_MATCH` when the selector matches several nodes; that is not a missing element. The error lists up to five candidate refs, so you can act on one directly. See [Selectors](/docs/selectors#find-an-element).
 - On iOS, React Native text appears as two nodes with the same label. `is`, `get attrs`, and replay treat the pair as one; `find ... list` and `snapshot --json` show both.
 - On the web, static page text is readable by `wait text`, `find text`, `get text`, and `text=`, but it has no ref and is never a tap target. Use `text=` for page text, or add `editable=true` to name a field.
-- The first read after a scroll or swipe can report `postGestureOutcome`. With `kind: "unsettled"` or `"loading"`, a miss does not prove absence, so read again. With `kind: "no-effect"`, nothing changed: the list may be at its edge or ignore synthesized scrolls, and a raw `swipe x1 y1 x2 y2` inside it can move it.
+- The first read after a scroll or swipe can report `postGestureOutcome`. With `kind: "unsettled"` or `"loading"`, a miss does not prove absence, so read again. With `kind: "no-effect"`, nothing changed: the list may be at its edge or ignore synthesized scrolls, and a `swipe x1 y1 x2 y2` inside it can move it.
 
 ## Replay
 
