@@ -36,15 +36,17 @@ export function isAgentDeviceDaemonCommand(command: string): boolean {
  * The one production verifier. On Darwin, one validated observation answers the live pid, the
  * explicit non-zombie state, and the matching command before any signal. Every other platform
  * keeps its existing command-only proof. An unreadable, mismatched, or empty command refuses.
+ * A caller with a deadline passes its remaining budget: it only shortens the process-table read.
  */
 export function isAgentDeviceDaemonProcess(
   pid: number,
   expectedStartTime: string | undefined,
   onUnavailable?: ProcessIdentityReadFailureObserver,
+  readBudgetMs?: number,
 ): boolean {
   if (!expectedStartTime) return false;
   if (hostPlatform() === 'darwin')
-    return isDarwinDaemonProcess(pid, expectedStartTime, onUnavailable);
+    return isDarwinDaemonProcess(pid, expectedStartTime, onUnavailable, readBudgetMs);
   if (!isProcessAlive(pid)) return false;
   const command = readProcessCommand(pid, expectedStartTime, onUnavailable);
   if (!command) return false;
@@ -55,8 +57,9 @@ function isDarwinDaemonProcess(
   pid: number,
   expectedStartTime: string,
   onUnavailable?: ProcessIdentityReadFailureObserver,
+  readBudgetMs?: number,
 ): boolean {
-  const observed = readDarwinIdentity(pid);
+  const observed = readDarwinIdentity(pid, readBudgetMs);
   if (observed.outcome !== 'observed') {
     if (observed.outcome === 'unanswered' && observed.failure) onUnavailable?.(observed.failure);
     return false;

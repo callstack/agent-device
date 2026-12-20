@@ -246,11 +246,17 @@ function darwinObservationUnproven(
   paths: DaemonPaths,
   pid: number,
   startTime: string | undefined,
+  readBudgetMs: number,
 ): AppError | undefined {
   let refusal: ProcessIdentityReadUnavailable | undefined;
-  const confirmed = isAgentDeviceDaemonProcess(pid, startTime, (failure) => {
-    refusal = classifyProcessIdentityReadFailure(failure);
-  });
+  const confirmed = isAgentDeviceDaemonProcess(
+    pid,
+    startTime,
+    (failure) => {
+      refusal = classifyProcessIdentityReadFailure(failure);
+    },
+    readBudgetMs,
+  );
   if (confirmed) return undefined;
   const error = daemonRegistrationUnprovenError(paths);
   if (refusal !== undefined) error.details = { ...error.details, identityUnavailable: refusal };
@@ -265,9 +271,15 @@ async function verifyProxyDaemonLifetime(
   const owner = observedDaemonIdentityOf(existing);
   if (!owner.startTime?.trim()) throw daemonRegistrationUnprovenError(settings.paths);
   const alive = isProcessAlive(owner.pid);
-  // The one Darwin observation decides lifetime and command before any weaker read.
+  // The one Darwin observation decides lifetime and command before any weaker read, bounded by
+  // the same remaining budget the weaker read below receives: the check never outlives the deadline.
   if (alive && hostPlatform() === 'darwin') {
-    const unproven = darwinObservationUnproven(settings.paths, owner.pid, owner.startTime);
+    const unproven = darwinObservationUnproven(
+      settings.paths,
+      owner.pid,
+      owner.startTime,
+      remainingStartupBudget(deadline),
+    );
     if (!unproven) return existing;
     if (unproven.details?.identityUnavailable !== undefined) throw unproven;
   }

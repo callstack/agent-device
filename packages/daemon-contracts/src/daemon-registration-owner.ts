@@ -300,8 +300,10 @@ export type DaemonStartupLaunch = Readonly<{
   /** Resolves the startup birth before retirement; this is not authorization to signal. */
   readRetirementIdentity(): Promise<OwnerIdentity>;
   /**
-   * The failure of this launch's POSIX birth read, when it never ran; Windows has no such channel,
-   * so `undefined` there is not a successful read. It describes the read, never the pid's ownership.
+   * The failure of this launch's POSIX birth read, when the read did not answer — a refusal, a
+   * missing tool, a timeout or a failed run; Windows has no such channel, so `undefined` there is
+   * not a successful read. It describes the read, never the pid's ownership; callers that need
+   * only refusals filter by reason.
    */
   readBirthUnavailable(): ProcessIdentityReadUnavailable | undefined;
   /**
@@ -623,7 +625,21 @@ async function confirmOwnedStartupIdentity(
   startup.launch.releaseRetirementProbe();
   const identity = observed.startTime ? observed : { ...observed, ...launched };
   if (launched.startTime && launched.startTime === identity.startTime) return identity;
-  throw unownedStartupError();
+  // An unproven birth carries the read's own cause when it named one, so the stop reports why the
+  // lifetime could not be proven instead of only that it could not.
+  const unproven = unownedStartupError();
+  const unavailable = startup.launch.readBirthUnavailable();
+  if (unavailable !== undefined) {
+    unproven.details = {
+      ...unproven.details,
+      identityUnavailable: {
+        reason: unavailable.reason,
+        tool: unavailable.tool,
+        ...(unavailable.errno !== undefined ? { errno: unavailable.errno } : {}),
+      },
+    };
+  }
+  throw unproven;
 }
 
 function unownedStartupError(): AppError {

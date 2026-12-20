@@ -943,11 +943,13 @@ const POSIX_TOKEN_MAX_EPOCH_MS = 253_402_300_799_000;
 /** A `macos:` token's whole-second start and microsecond remainder — the sysctl birth, verbatim; the addon writes seconds as a signed int64 and never zero. */
 const MACOS_START_TOKEN = /^macos:([1-9]\d{0,18}):(0|[1-9]\d{0,5})$/;
 
-/** The source of a start token. A `posix:` value has one only in the form a read writes. */
+/** The source of a start token. A value has one only in the form a read writes it. */
 export function startTimeTokenSource(
   value: string,
 ): 'linux' | 'macos' | 'posix' | 'windows' | undefined {
-  if (value.startsWith('linux:')) return 'linux';
+  // A linux token is its boot id and clock ticks; a malformed value proves nothing, like a raw
+  // rendering, so the shape is required here rather than assumed from the prefix.
+  if (/^linux:[^:]+:\d+$/.test(value)) return 'linux';
   if (value.startsWith('macos:')) {
     const seconds = MACOS_START_TOKEN.exec(value)?.[1];
     return seconds && BigInt(seconds) <= 9223372036854775807n ? 'macos' : undefined;

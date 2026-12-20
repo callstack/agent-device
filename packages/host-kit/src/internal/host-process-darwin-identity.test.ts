@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { test, vi } from 'vitest';
 import { runCmd, runCmdSync } from './exec.ts';
+import { classifyProcessIdentityReadFailure } from './owner-identity.ts';
 import {
   bindDaemonIdentityObserver,
   bindDarwinIdentityObserver,
@@ -118,16 +119,61 @@ macosOnly('the no-plugin fallback answers one validated row and fails closed', (
     ps.mockImplementation(() => ({ stdout: '', stderr: '', exitCode: 1 }));
     assert.deepEqual(readDarwinIdentity(4_242_427), { outcome: 'released' });
     ps.mockImplementation(() => ({ stdout: '', stderr: 'ps: diagnostic', exitCode: 1 }));
+    const withDiagnostics = readDarwinIdentity(4_242_430);
     assert.equal(
-      readDarwinIdentity(4_242_430).outcome,
+      withDiagnostics.outcome,
       'unanswered',
       'a nonzero exit with diagnostics is not proof of release',
     );
-    ps.mockImplementation(() => ({ stdout: '', stderr: '', exitCode: 1, signal: 'SIGTERM' }));
+    if (withDiagnostics.outcome !== 'unanswered') return;
+    assert.ok(withDiagnostics.failure, 'the run that answered diagnostics keeps its evidence');
+    assert.equal(withDiagnostics.failure.tool, '/bin/ps');
     assert.equal(
-      readDarwinIdentity(4_242_431).outcome,
-      'unanswered',
-      'a signaled ps run is not proof of release',
+      classifyProcessIdentityReadFailure(withDiagnostics.failure).reason,
+      'process-identity-read-failed',
+    );
+    assert.doesNotMatch(
+      (withDiagnostics.failure.error as Error).message,
+      /ps: diagnostic/,
+      'the message never carries the raw diagnostics',
+    );
+    ps.mockImplementation(() => ({ stdout: '', stderr: '', exitCode: 1, signal: 'SIGTERM' }));
+    const signaled = readDarwinIdentity(4_242_431);
+    assert.equal(signaled.outcome, 'unanswered', 'a signaled ps run is not proof of release');
+    if (signaled.outcome !== 'unanswered') return;
+    assert.ok(signaled.failure, 'the run that died on a signal keeps its evidence');
+    assert.match((signaled.failure.error as Error).message, /signal SIGTERM/);
+  } finally {
+    ps.mockReset();
+    ps.mockClear();
+  }
+});
+
+macosOnly('an explicit read budget shortens the process-table read and never extends it', () => {
+  const ps = vi.mocked(runCmdSync);
+  ps.mockImplementation(() => ({
+    stdout: `Ss  ${LSTART}  /bin/sh -c watch`,
+    stderr: '',
+    exitCode: 0,
+  }));
+  try {
+    readDarwinIdentity(4_242_432, 250);
+    assert.equal(
+      (ps.mock.calls[0]![2] as { timeoutMs?: number }).timeoutMs,
+      250,
+      'the read carries the smaller budget',
+    );
+    readDarwinIdentity(4_242_433, 5_000);
+    assert.equal(
+      (ps.mock.calls[1]![2] as { timeoutMs?: number }).timeoutMs,
+      1_000,
+      'the read keeps its own ceiling',
+    );
+    readDarwinIdentity(4_242_434);
+    assert.equal(
+      (ps.mock.calls[2]![2] as { timeoutMs?: number }).timeoutMs,
+      1_000,
+      'an unbounded caller keeps the ceiling',
     );
   } finally {
     ps.mockReset();

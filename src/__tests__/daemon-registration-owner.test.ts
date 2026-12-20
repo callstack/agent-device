@@ -717,6 +717,60 @@ test('private startup completion stays bounded without published birth proof and
   }
 });
 
+test('an owned startup whose birth read was refused reports the refusal when stop cannot prove it', async () => {
+  const ownedStateDir = createOwnedReplayStateDir();
+  const paths = ownedStateDir.paths;
+  // The birth read answers denied with its errno: the stop that cannot prove the lifetime names
+  // that refusal instead of only reporting that the ownership is unproven.
+  const birthProbe = vi
+    .spyOn(hostProcess, 'readProcessStartTime')
+    .mockImplementationOnce((_pid, onUnavailable) => {
+      onUnavailable?.({
+        error: Object.assign(new Error('refused'), { code: 'EPERM' }),
+        tool: '/bin/ps',
+      });
+      return null;
+    });
+  const launch = launchDaemonProcess({
+    paths,
+    args: registeredDaemonFixtureArgs(paths, fields),
+    serverMode: 'socket',
+    ownedStateDir,
+  });
+  birthProbe.mockRestore();
+  let actualStartTime: string | null = null;
+  try {
+    await waitForFixtureFile(paths.infoPath);
+    actualStartTime = hostProcess.readProcessStartTime(launch.pid);
+    assert.ok(actualStartTime);
+    assert.equal(launch.startTime, undefined);
+    replaceInfo(paths, launch.pid);
+    const result = await stopAndRetireDaemon({
+      paths,
+      observed: observedOf({ pid: launch.pid, startTime: null }),
+      mode: 'force',
+      ownedStateDir,
+      startupJoinTimeoutMs: 0,
+    });
+    assert.equal(result.status, 'retained', JSON.stringify(result));
+    if (result.status !== 'retained') assert.fail('unproven live startup unexpectedly retired');
+    assert.equal(result.reason, 'ownership-unproven');
+    assert.equal(result.error?.details?.reason, 'daemon_private_startup_unowned');
+    assert.deepEqual(result.error?.details?.identityUnavailable, {
+      reason: 'process-identity-read-denied',
+      tool: '/bin/ps',
+      errno: 'EPERM',
+    });
+    assert.equal(isProcessAlive(launch.pid), true);
+  } finally {
+    vi.restoreAllMocks();
+    await finishPrivateTestDaemons(paths, {
+      ...launch,
+      startTime: actualStartTime ?? hostProcess.readProcessStartTime(launch.pid) ?? undefined,
+    });
+  }
+});
+
 for (const contents of [
   '{broken',
   '{"owner":"default","reapedAt":1,"expiresAt":1e400}',

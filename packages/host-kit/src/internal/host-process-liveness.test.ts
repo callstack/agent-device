@@ -643,6 +643,11 @@ test('only two start times in the same provenanced format prove different lifeti
   assert.equal(processStartTimesDiffer('posix:1763493000000', 'posix:1763493001000'), true);
   assert.equal(processStartTimesDiffer('linux:boot:1', 'linux:boot:2'), true);
   assert.equal(processStartTimesDiffer('202610081234567890129', '202701010000000000009'), true);
+  // A malformed `linux:` value has no provenance either: it proves nothing, like a raw rendering.
+  assert.equal(processStartTimesDiffer('linux:', 'linux:boot:2'), false);
+  assert.equal(processStartTimesDiffer('linux:garbage', 'linux:other:1'), false);
+  assert.equal(processStartTimesDiffer('linux:boot:', 'linux:boot:2'), false);
+  assert.equal(processStartTimesDiffer('linux:boot:1:x', 'linux:boot:2'), false);
   // Mixed formats and unreadable values prove nothing.
   assert.equal(processStartTimesDiffer(cForm, 'posix:1763493000000'), false);
   assert.equal(processStartTimesDiffer('posix:1763493000000', cForm), false);

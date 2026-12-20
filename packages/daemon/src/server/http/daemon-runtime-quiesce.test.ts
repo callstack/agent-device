@@ -547,14 +547,32 @@ const toolMissing = {
   errno: 'ENOENT',
 } satisfies ProcessIdentityReadUnavailable;
 
+test('a daemon whose identity read timed out refuses a matching fence with the identity refusal', async () => {
+  mockUnreadableDaemonIdentity(timeout);
+  const daemon = await bootDaemon();
+  try {
+    // A read that ran and timed out still names its cause: a live daemon is never judged gone.
+    const refusal = await daemon.quiesce();
+    expect(refusal.ok).toBe(false);
+    expect(!refusal.ok && refusal.error.details).toMatchObject({
+      reason: 'daemon-identity-unavailable',
+      identityUnavailable: timeout,
+    });
+    expect(probe.identityUnavailableDiagnostics).toBe(1);
+    expect((await daemon.sessionList()).ok).toBe(true);
+  } finally {
+    await daemon.runtime.close();
+  }
+});
+
 test.each([
   ['an answered read that named nothing', undefined, undefined, 0],
-  ['a timeout', timeout, undefined, 1],
-  ['a refused read behind another instance fence', toolMissing, { pid: process.pid + 1 }, 1],
+  ['a tool-missing read behind another instance fence', toolMissing, { pid: process.pid + 1 }, 1],
 ] as const)(
   'a daemon with %s keeps the instance mismatch at the lifecycle gate',
   async (_label, unavailable, fence, diagnostics) => {
-    // daemon.log records every unreadable identity; the runtime withholds non-refusals, so only a host refusal rewrites the instance mismatch.
+    // daemon.log records every unreadable identity; only a read that named a cause rewrites the
+    // instance mismatch, and a fence naming another instance is a mismatch before any read counts.
     mockUnreadableDaemonIdentity(unavailable);
     const daemon = await bootDaemon();
     try {

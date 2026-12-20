@@ -22,13 +22,13 @@ export type PosixProcessFieldRead = Readonly<{
   failure?: unknown;
 }>;
 
-/** A process-table read that never ran: the error it met, and the pinned tool it ran. */
+/** A process-table read that did not answer: the error it met, and the pinned tool it ran. A read that timed out ran and still lands here. */
 export type ProcessIdentityReadFailure = Readonly<{
   error: unknown;
   tool: string;
 }>;
 
-/** Captures the failure of a read that never ran, at the read that lost the evidence. */
+/** Captures the failure of a read that did not answer, at the read that lost the evidence. */
 export type ProcessIdentityReadFailureObserver = (failure: ProcessIdentityReadFailure) => void;
 
 export type HostProcessIdentityObservation = Readonly<{

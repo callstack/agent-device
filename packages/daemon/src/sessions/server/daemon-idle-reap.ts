@@ -223,7 +223,7 @@ export function createDaemonLifecycleAdmission(params: {
   drain: () => void;
   /** Who owns this process and may close it. */
   ownership: () => DaemonRuntimeOwnership;
-  /** The unavailable read behind an unproven start time; the runtime passes it only for a refusal. */
+  /** The unavailable read behind an unproven start time; the runtime forwards it whenever the read named a cause. */
   processIdentityUnavailable?: ProcessIdentityReadUnavailable;
 }): DaemonLifecycleAdmission {
   let admitting = true;
@@ -322,7 +322,7 @@ function instanceMismatch(): AppError {
   });
 }
 
-/** The refusal a null start time earns when the read that should have answered never ran. */
+/** The refusal a null start time earns when the read that should have answered named no lifetime. */
 function identityUnavailableRefusal(unavailable: ProcessIdentityReadUnavailable): AppError {
   return new AppError(
     'COMMAND_FAILED',
