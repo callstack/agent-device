@@ -9,7 +9,11 @@ import {
   readProcessStartTime,
   type HostProcessIdentityObservation,
 } from './host-process.ts';
-import type { ProcessIdentityReadUnavailable } from './process-identity-read.ts';
+import { PROCESS_IDENTITY_READ_REASONS } from './exec.ts';
+import type {
+  ProcessIdentityReadUnavailable,
+  ProcessIdentityReadUnavailableReason,
+} from './host-process-types.ts';
 
 export type OwnerIdentity = {
   pid: number;
@@ -67,6 +71,31 @@ export function readCurrentOwnerIdentityEvidence(): OwnerIdentityEvidence {
   return unavailable === undefined
     ? { ...identity, birthUnanswered: true }
     : { ...identity, birthUnanswered: true, unavailable };
+}
+
+/**
+ * The typed refusal an untrusted value names, or nothing: untyped details never become a
+ * diagnosis. The projection is checked field by field, so a malformed value stays absent.
+ */
+export function readProcessIdentityUnavailable(
+  value: unknown,
+): ProcessIdentityReadUnavailable | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const candidate = value as Record<string, unknown>;
+  const { reason, tool, errno } = candidate;
+  if (!isProcessIdentityReadUnavailableReason(reason)) return undefined;
+  if (typeof tool !== 'string') return undefined;
+  if (errno !== undefined && typeof errno !== 'string') return undefined;
+  return errno === undefined ? { reason, tool } : { reason, tool, errno };
+}
+
+function isProcessIdentityReadUnavailableReason(
+  value: unknown,
+): value is ProcessIdentityReadUnavailableReason {
+  return (
+    value === PROCESS_IDENTITY_READ_REASONS.denied ||
+    value === PROCESS_IDENTITY_READ_REASONS.toolMissing
+  );
 }
 
 /** {@link readCurrentOwnerIdentity} for a caller that is already waiting: no blocking `ps`. */

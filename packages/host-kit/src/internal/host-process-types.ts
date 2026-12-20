@@ -1,11 +1,16 @@
-import type { ExecOptions, ExecResult } from './exec.ts';
+import type {
+  ExecOptions,
+  ExecResult,
+  ProcessIdentityReadUnavailable,
+  ProcessIdentityReadUnavailableReason,
+} from './exec.ts';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 
 /**
  * What the host says about a process, what one process-table read needs, and what a stop is told
- * and concludes. Types only:
- * `host-process.ts` imports them and re-exports all but `WindowsProcessRow`. Nothing imports this
- * module at runtime, so it adds no module to any import closure.
+ * and concludes. Types only: `host-process.ts` imports them, and the package facade re-exports
+ * the read vocabulary from here. Nothing imports this module at runtime, so it adds no module to
+ * any import closure.
  */
 export type HostProcessInfo = {
   pid: number;
@@ -44,6 +49,11 @@ export type ReadProcessIdentityOptions = Readonly<{
 
 /** Either shape the identity reads accept. */
 export type IdentityReadRequest = number | ReadProcessIdentityOptions | undefined;
+
+export type { ProcessIdentityReadUnavailable, ProcessIdentityReadUnavailableReason };
+
+/** Captures the refusal of a read the host refused, at the read that lost the evidence. */
+export type ProcessIdentityReadRefusalObserver = (refusal: ProcessIdentityReadUnavailable) => void;
 
 export type HostProcessRunCommand = (
   cmd: string,
@@ -92,6 +102,11 @@ export type ProcessStopBudget = Readonly<{
   killTimeoutMs: number;
   gracefulSignal?: GracefulStopSignal;
 }>;
+
+/** What one signal stage proved, within the budget that stage was given. */
+export type SignalStageProof =
+  | Readonly<{ proof: 'exited' | 'reassigned' | 'unverified' | 'survived' }>
+  | Readonly<{ proof: 'refused'; errno: string }>;
 
 /**
  * What the host's facts say about the process a caller recorded. One rule answers every identity

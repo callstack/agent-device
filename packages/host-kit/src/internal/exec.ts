@@ -935,3 +935,66 @@ function isEpipeError(error: unknown): boolean {
     error instanceof Error && 'code' in error && (error as NodeJS.ErrnoException).code === 'EPIPE'
   );
 }
+
+export const ERRNO_CODE = /^E[A-Z0-9]+$/;
+
+export function writeHostStderr(value: string): void {
+  process.stderr.write(value);
+}
+
+export function hostNodeExecutablePath(): string {
+  return process.execPath;
+}
+
+export function hostNodeVersion(): string {
+  return process.version;
+}
+
+export const hostPlatform = (): NodeJS.Platform => process.platform;
+
+export function hostProcessId(): number {
+  return process.pid;
+}
+
+/**
+ * Why a process-identity read produced no evidence: only the two host refusals a gate can act on
+ * are classified. A read that ran and failed or timed out names no refusal; it stays unknown.
+ */
+export const PROCESS_IDENTITY_READ_REASONS = {
+  // The host refused the read itself, usually because a sandbox around this process denies it.
+  denied: 'process-identity-read-denied',
+  // The pinned process-table tool is not installed.
+  toolMissing: 'process-identity-tool-missing',
+} as const;
+
+export type ProcessIdentityReadUnavailableReason =
+  (typeof PROCESS_IDENTITY_READ_REASONS)[keyof typeof PROCESS_IDENTITY_READ_REASONS];
+
+/** A process-identity read that produced no evidence: the refusal, the pinned tool it ran, and the errno when one came. */
+export type ProcessIdentityReadUnavailable = Readonly<{
+  reason: ProcessIdentityReadUnavailableReason;
+  tool: string;
+  errno?: string;
+}>;
+
+/** The typed refusal a failed read names, classified from the errno exec reported, never its message: nothing when the failure proves no refusal. */
+export function classifyProcessIdentityReadFailure(
+  error: unknown,
+  tool: string,
+): ProcessIdentityReadUnavailable | undefined {
+  const errno = readExecErrnoCode(error);
+  if (errno === 'EPERM' || errno === 'EACCES')
+    return { reason: PROCESS_IDENTITY_READ_REASONS.denied, tool, errno };
+  if (errno === 'ENOENT') return { reason: PROCESS_IDENTITY_READ_REASONS.toolMissing, tool, errno };
+  return undefined;
+}
+
+function readExecErrnoCode(error: unknown): string | undefined {
+  let current: unknown = error;
+  for (let depth = 0; depth < 5 && current instanceof Error; depth += 1) {
+    const code = (current as NodeJS.ErrnoException).code;
+    if (typeof code === 'string' && ERRNO_CODE.test(code)) return code;
+    current = current.cause;
+  }
+  return undefined;
+}

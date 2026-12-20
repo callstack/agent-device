@@ -26,12 +26,14 @@ import { rejectionOf } from './rejection-capture.ts';
 const LAUNCHED_PID = 4_242_424;
 const spawn = vi.mocked(runCmdDetachedMonitored);
 const pause = vi.mocked(sleep);
+const HOST_PLATFORM = Object.getOwnPropertyDescriptor(process, 'platform')!;
 
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   spawn.mockReset();
   pause.mockReset();
+  Object.defineProperty(process, 'platform', HOST_PLATFORM);
 });
 
 type BirthRead = { startTime: null; errno?: string } | { startTime: string };
@@ -65,6 +67,9 @@ function stallOnFirstWakeUp(): void {
 }
 
 function startupWith(birth: BirthRead): { paths: DaemonPaths; signals: Mock } {
+  // The simulated failure is the POSIX synchronous birth read: Windows resolves its birth
+  // through the async facts probe, which this mock does not feed.
+  Object.defineProperty(process, 'platform', { ...HOST_PLATFORM, value: 'linux' });
   vi.stubEnv('AGENT_DEVICE_DAEMON_STARTUP_TIMEOUT_MS', '120000');
   const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-identity-'));
   fs.mkdirSync(paths.baseDir, { recursive: true });

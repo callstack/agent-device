@@ -24,10 +24,8 @@ import {
   readProcessIdentityFacts,
   processStartTimesDiffer,
 } from './host-process.ts';
-import {
-  classifyProcessIdentityReadFailure,
-  readProcessIdentityUnavailable,
-} from './process-identity-read.ts';
+import { classifyProcessIdentityReadFailure } from './exec.ts';
+import { readProcessIdentityUnavailable } from './owner-identity.ts';
 import { mockLinuxProcessStatAbsent } from './host-proc.fixtures.ts';
 import { mkdtempForTestSync } from './tmp-dir.fixtures.ts';
 
@@ -59,6 +57,9 @@ function psInstalledAt(installed: readonly string[]): void {
 }
 
 const HOST_PLATFORM = Object.getOwnPropertyDescriptor(process, 'platform')!;
+
+/** The runner's real platform, read at collection time before any per-test pin: the real spawn probe answers with the host's own errno shape, which is POSIX-only. */
+const RUNNER_PLATFORM = process.platform;
 
 /** A Linux host, on any runner, whose `/proc` answers exactly these pids, with these states. */
 function linuxHostWithProc(states: Readonly<Record<number, string>>): void {
@@ -756,46 +757,43 @@ test('the classifier names the two refusals, and nothing else', () => {
   }
 });
 
-test('the classifier names the real exec failures of a refused spawn and a missing tool', async () => {
-  // The real exec layer, not a hand-built shape: a non-executable file and a missing path.
-  const { runCmdSync: realRunCmdSync } =
-    await vi.importActual<typeof import('./exec.ts')>('./exec.ts');
-  const dir = mkdtempForTestSync('agent-device-identity-errno-');
-  try {
-    const notExecutable = path.join(dir, 'ps');
-    fs.writeFileSync(notExecutable, '#!/bin/sh\n');
-    fs.chmodSync(notExecutable, 0o644);
-    const spawnErrorOf = (target: string): Error => {
-      try {
-        realRunCmdSync(target, [], { allowFailure: true });
-      } catch (error) {
-        assert.ok(error instanceof Error, `the spawn of ${target} throws`);
-        return error;
-      }
-      return assert.fail(`${target} was expected to fail`);
-    };
-    const refused = spawnErrorOf(notExecutable);
-    assert.deepEqual(
-      classifyProcessIdentityReadFailure(refused, notExecutable),
-      {
+test.skipIf(RUNNER_PLATFORM === 'win32')(
+  'the classifier names the real exec failures of a refused spawn and a missing tool',
+  async () => {
+    // The real exec layer, not a hand-built shape: a non-executable file and a missing path.
+    const { runCmdSync: realRunCmdSync } =
+      await vi.importActual<typeof import('./exec.ts')>('./exec.ts');
+    const dir = mkdtempForTestSync('agent-device-identity-errno-');
+    try {
+      const notExecutable = path.join(dir, 'ps');
+      fs.writeFileSync(notExecutable, '#!/bin/sh\n');
+      fs.chmodSync(notExecutable, 0o644);
+      const spawnErrorOf = (target: string): Error => {
+        try {
+          realRunCmdSync(target, [], { allowFailure: true });
+        } catch (error) {
+          assert.ok(error instanceof Error, `the spawn of ${target} throws`);
+          return error;
+        }
+        return assert.fail(`${target} was expected to fail`);
+      };
+      const refused = spawnErrorOf(notExecutable);
+      assert.deepEqual(classifyProcessIdentityReadFailure(refused, notExecutable), {
         reason: 'process-identity-read-denied',
         tool: notExecutable,
         errno: 'EACCES',
-      },
-    );
-    const missing = spawnErrorOf(path.join(dir, 'no-such-tool'));
-    assert.deepEqual(
-      classifyProcessIdentityReadFailure(missing, 'no-such-tool'),
-      {
+      });
+      const missing = spawnErrorOf(path.join(dir, 'no-such-tool'));
+      assert.deepEqual(classifyProcessIdentityReadFailure(missing, 'no-such-tool'), {
         reason: 'process-identity-tool-missing',
         tool: 'no-such-tool',
         errno: 'ENOENT',
-      },
-    );
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
+      });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
 
 test('the disclosure parser accepts only the typed refusals it owns', () => {
   const tool = '/bin/ps';

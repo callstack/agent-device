@@ -3,7 +3,8 @@ import { readlink } from 'node:fs/promises';
 import path from 'node:path';
 import { runCmd, withoutCommandExecutorOverride } from './exec.ts';
 import { settleWithin } from '../settle-within.ts';
-import { hostPlatform, uniquePositivePids } from './host-process.ts';
+import { hostPlatform } from './exec.ts';
+import { uniquePositivePids } from './host-process.ts';
 
 const DEFAULT_TIMEOUT_MS = 1_000;
 const WINDOWS_TIMEOUT_FLOOR_MS = 2_000;

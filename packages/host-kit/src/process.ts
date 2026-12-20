@@ -8,10 +8,6 @@ export {
   describeUnconfirmedProcessStop,
   expandProcessTree,
   type GracefulStopSignal,
-  hostNodeExecutablePath,
-  hostNodeVersion,
-  hostPlatform,
-  hostProcessId,
   type HostProcessIdentityFacts,
   type HostProcessIdentityObservation,
   type HostProcessInfo,
@@ -40,18 +36,20 @@ export {
   stopProcessAndConfirmExit,
   uniquePositivePids,
   waitForProcessExit,
-  writeHostStderr,
 } from './internal/host-process.ts';
+export type {
+  ProcessIdentityReadRefusalObserver,
+  ProcessIdentityReadUnavailable,
+} from './internal/host-process-types.ts';
 export {
+  hostNodeExecutablePath,
+  hostNodeVersion,
+  hostPlatform,
+  hostProcessId,
   PROCESS_IDENTITY_READ_REASONS,
-  type ProcessIdentityReadUnavailable,
-  type ProcessIdentityReadUnavailableReason,
-  type ProcessIdentityReadRefusalObserver,
-  type ProcessIdentityReader,
-  type ProcessIdentityReading,
-  readProcessIdentityUnavailable,
-} from './internal/process-identity-read.ts';
-export { signalProcessGroupBestEffort } from './internal/exec.ts';
+  signalProcessGroupBestEffort,
+  writeHostStderr,
+} from './internal/exec.ts';
 export {
   reapOwnedProcessRecordsAtStartup,
   type OwnedProcessReapSummary,
@@ -73,6 +71,7 @@ export {
   readCurrentOwnerIdentity,
   readCurrentOwnerIdentityAsync,
   readCurrentOwnerIdentityEvidence,
+  readProcessIdentityUnavailable,
 } from './internal/owner-identity.ts';
 
 /** Observes actual executable paths. Missing entries are unknown, not proof of exit. */
