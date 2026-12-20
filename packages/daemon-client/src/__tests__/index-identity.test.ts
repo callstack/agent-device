@@ -158,6 +158,9 @@ test('a miss and a rejection retry, while a resolved observer is cached', async 
   const { createIdentityReaderResolver } = await import('../index.ts');
   const { resolveDarwinIdentityReader } = await import('@agent-device/plugins/plugin-sync');
   const mocked = vi.mocked(resolveDarwinIdentityReader);
+  // The store mock is shared across the suite, so clear it here: the absolute retry counts below
+  // then measure this owner alone, not any earlier test's calls.
+  mocked.mockClear();
   const resolver = createIdentityReaderResolver(
     createTestHostEnvironment({ env: { AGENT_DEVICE_HOME: '/home-late' } }),
   );
@@ -174,7 +177,11 @@ test('a miss and a rejection retry, while a resolved observer is cached', async 
   });
   await assert.rejects(resolver.resolve());
   await assert.rejects(resolver.resolve());
-  assert.equal(mocked.mock.calls.length, 4, 'a rejection retries rather than serving a cached failure');
+  assert.equal(
+    mocked.mock.calls.length,
+    4,
+    'a rejection retries rather than serving a cached failure',
+  );
 
   // An explicit selection lands: the owner picks it up, and the observer is then cached.
   const observer = observerFor(BIRTH_A);
