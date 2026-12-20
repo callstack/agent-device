@@ -162,7 +162,7 @@ export function readReplayScriptMetadata(script: string): ReplayScriptMetadata {
       ingestEnvLine(metadata, trimmed, index + 1);
       continue;
     }
-    if (!trimmed.startsWith('context ')) break;
+    if (!/^context\s/.test(trimmed)) break;
     for (const field of trimmed.matchAll(CONTEXT_FIELD_RE)) {
       ingestContextField(metadata, field[1]!, field[2]!);
     }
