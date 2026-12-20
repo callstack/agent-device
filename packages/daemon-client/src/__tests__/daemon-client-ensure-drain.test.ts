@@ -6,7 +6,9 @@ import { AppError } from '@agent-device/kernel/errors';
 import {
   isProcessAlive,
   readHostProcessIdentityObservations,
+  type DarwinIdentity,
 } from '@agent-device/host-kit/process';
+import * as hostProcess from '@agent-device/host-kit/process';
 import { finishRegisteredDaemonFixtures } from './registered-daemon-fixture.ts';
 import {
   darwinRefusal,
@@ -50,7 +52,6 @@ import { sleep } from '@agent-device/host-kit/retry';
 import type { EnsureDaemonOptions } from '@agent-device/contracts/client';
 import { captureHostEnvironment } from '@agent-device/host-kit/environment';
 import * as daemonEnsure from '../daemon-client-ensure.ts';
-import * as daemonProcess from '@agent-device/daemon-contracts/daemon-process';
 import { ensureProxyUpstreamDaemon } from '../daemon-client-proxy-upstream.ts';
 
 const ensureDaemon = (options: EnsureDaemonOptions) =>
@@ -376,13 +377,20 @@ test('an embedded host that outlives the deadline and answers no probe is never 
   drain.end();
 });
 
-const refuseReads = (denied: boolean) =>
-  vi.spyOn(daemonProcess, 'isAgentDeviceDaemonProcess').mockImplementation((_pid, _st, on) => {
-    if (denied) on?.(darwinRefusal);
-    return false;
-  });
 const startupDetailsOf = (error: unknown) =>
   (error as { details?: Record<string, unknown> }).details;
+// The strict observation under test answers one typed read; the real verifier consumes it.
+// Stubbing the read keeps the verifier's own gates in the test; stubbing the verifier would
+// stub away the very checks this test is named for.
+const answerObservation = (answer: DarwinIdentity) =>
+  vi.spyOn(hostProcess, 'readDarwinIdentity').mockReturnValue(answer);
+const refusedObservation: DarwinIdentity = { outcome: 'unanswered', failure: darwinRefusal };
+const mismatchedObservation: DarwinIdentity = {
+  outcome: 'observed',
+  state: 'S',
+  startTime: 'macos:1760000000:1',
+  command: 'vim src/daemon.ts',
+};
 
 test.skipIf(process.platform !== 'darwin')(
   'the strict observation gates both Darwin grants',
@@ -395,15 +403,20 @@ test.skipIf(process.platform !== 'darwin')(
       ensureProxyUpstreamDaemon({ stateDir, host: captureHostEnvironment(process) });
     try {
       assert.ok(await upstream(), 'the real observation grants the reuse');
-      const verifier = refuseReads(true);
+      const observation = answerObservation(refusedObservation);
       await assert.rejects(upstream(), (error: unknown) => {
         assert.deepEqual(startupDetailsOf(error)?.identityUnavailable, darwinRefusalEvidence);
         return true;
       });
       assert.ok(fs.existsSync(paths.infoPath), 'the registration is kept');
       assert.ok(isProcessAlive(child.pid), 'and is not signaled');
-      verifier.mockImplementation(() => false);
-      await assert.rejects(upstream(), (e: unknown) => !startupDetailsOf(e)?.identityUnavailable);
+      observation.mockReturnValue(mismatchedObservation);
+      await assert.rejects(upstream(), (error: unknown) => {
+        // An observed lifetime that answers something else is unproven, not unavailable.
+        assert.equal(startupDetailsOf(error)?.reason, 'daemon_registration_unproven');
+        assert.equal(startupDetailsOf(error)?.identityUnavailable, undefined);
+        return true;
+      });
     } finally {
       await closeLoopbackServer(stand.server);
     }
@@ -412,7 +425,7 @@ test.skipIf(process.platform !== 'darwin')(
       const { stateDir, paths } = stateDirAndPaths();
       const stand = await startScriptedDaemon(okResult({}));
       launchesFreshDaemonAt(spawn, paths, stand.port);
-      refuseReads(denied);
+      answerObservation(denied ? refusedObservation : mismatchedObservation);
       try {
         await assert.rejects(
           ensureDaemon({ stateDir, daemonTransport: 'http' }),

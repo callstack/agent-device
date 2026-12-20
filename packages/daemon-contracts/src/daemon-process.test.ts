@@ -114,7 +114,7 @@ test('Windows stop must verify both identity fields in one CIM row', async () =>
   }
 });
 
-test('stop verification requires one validated observation before any signal', () => {
+test('stop verification requires one validated observation before any signal', async () => {
   const pid = 4242;
   const startTime = 'macos:1760000000:123456';
   const daemonCommand = 'node /tmp/agent-device/dist/src/daemon.js';
@@ -153,6 +153,29 @@ test('stop verification requires one validated observation before any signal', (
       false,
     );
     assert.equal(seen.length, 1);
+    // The stop itself gates on the same observation: an unanswered identity is never signalled,
+    // and the refusal it reports carries the read's own cause.
+    vi.spyOn(hostProcess, 'readHostProcessIdentityObservations').mockReturnValue(
+      new Map([[pid, { state: 'S', startTime }]]),
+    );
+    const stopped = await stopDaemonProcess(
+      { pid, startTime },
+      { mode: 'graceful', termTimeoutMs: 0, killTimeoutMs: 0 },
+    );
+    assert.equal(stopped.status, 'retained');
+    if (stopped.status === 'retained') {
+      assert.equal(stopped.reason, 'identity-unverified');
+      assert.deepEqual(stopped.identityUnavailable, {
+        reason: 'process-identity-read-denied',
+        tool: '/bin/ps',
+        errno: 'EPERM',
+      });
+    }
+    assert.deepEqual(
+      kill.mock.calls.filter(([, signal]) => signal !== 0),
+      [],
+      'an unanswered identity is never signalled',
+    );
     vi.mocked(hostProcess.hostPlatform).mockReturnValue('linux');
     const command = vi.spyOn(hostProcess, 'readProcessCommand').mockReturnValue(null);
     assert.equal(isAgentDeviceDaemonProcess(pid, startTime), false);

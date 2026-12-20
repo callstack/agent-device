@@ -266,27 +266,60 @@ function posixStartTimeToken(lstart: string): string | null {
   return startTimeTokenSource(token) === 'posix' ? token : null;
 }
 
-export function readDarwinIdentity(pid: number): DarwinIdentity {
+/** One process-table observation. An explicit budget only shortens the read, never extends it. */
+export function readDarwinIdentity(pid: number, timeoutMs?: number): DarwinIdentity {
   if (!Number.isInteger(pid) || pid <= 0) return { outcome: 'released' };
-  return processTableIdentity(pid);
+  return processTableIdentity(pid, timeoutMs);
 }
 const PROCESS_TABLE_ROW =
   /^([IRSTUZ][sN<+XEVL]*)\s+(\S+\s+\S+\s+\d+\s+\d+:\d+:\d+\s+\d{4})\s+(.*)$/;
-function processTableIdentity(pid: number): DarwinIdentity {
+function processTableIdentity(pid: number, timeoutMs?: number): DarwinIdentity {
   const args = ['-p', String(pid), '-o', 'state=,lstart=,command='];
   let result;
   try {
-    result = runCmdSync(hostPsCommand(), args, hostPsOptions(PS_TIMEOUT_MS));
+    result = runCmdSync(hostPsCommand(), args, hostPsOptions(readBudget(timeoutMs)));
   } catch (error) {
     return { outcome: 'unanswered', failure: { error, tool: hostPsCommand() } };
   }
   const noRow = result.stdout === '' && result.stderr === '' && result.signal === undefined;
-  if (result.exitCode !== 0) return noRow ? { outcome: 'released' } : { outcome: 'unanswered' };
+  if (result.exitCode !== 0) {
+    // A run that answered nothing at all proves release; one that answered diagnostics or died on
+    // a signal stays unknown and carries its evidence, so the reader that asked learns why.
+    if (noRow) return { outcome: 'released' };
+    return {
+      outcome: 'unanswered',
+      failure: { error: processTableExitFailure(result), tool: hostPsCommand() },
+    };
+  }
   // Documented states with modifiers: one row answers one lifetime; unknown stays unknown.
   const row = PROCESS_TABLE_ROW.exec(result.stdout.trim());
   const startTime = row === null ? null : posixStartTimeToken(row[2]!);
   if (row === null || startTime === null) return { outcome: 'unanswered' };
   return { outcome: 'observed', state: row[1]!, startTime, command: row[3] || null };
+}
+
+/** An explicit budget only shortens this read's own ceiling; it never extends it. */
+function readBudget(timeoutMs: number | undefined): number {
+  return timeoutMs === undefined ? PS_TIMEOUT_MS : Math.min(timeoutMs, PS_TIMEOUT_MS);
+}
+
+/**
+ * The evidence of a ps run that exited without answering: its exit status or ending signal in the
+ * message, and its diagnostics kept off the message, so no reader of the failure can surface raw
+ * host output while the run still keeps what happened.
+ */
+function processTableExitFailure(result: {
+  exitCode: number;
+  signal?: string;
+  stderr: string;
+}): Error {
+  const error = new Error(
+    result.signal === undefined
+      ? `the process-table read exited ${result.exitCode} without answering`
+      : `the process-table read ended on signal ${result.signal}`,
+  );
+  Object.defineProperty(error, 'diagnostics', { value: result.stderr, enumerable: false });
+  return error;
 }
 
 function readDarwinCommand(
@@ -302,7 +335,7 @@ function readDarwinCommand(
   return observed.command;
 }
 
-/** The start time, and with `onUnavailable` the failure of the read that never ran. Darwin answers from the process table. */
+/** The start time, and with `onUnavailable` the failure of a read that did not answer. Darwin answers from the process table. */
 export function readProcessStartTime(
   pid: number,
   onUnavailable?: ProcessIdentityReadFailureObserver,

@@ -65,9 +65,17 @@ await once(child, 'exit');
 
     let output: string;
     try {
+      // The profile allows the world but refuses the one tool this scenario needs, so the denial is
+      // produced by the test itself on every host, whatever earlier reads answered.
       output = execFileSync(
         'sandbox-exec',
-        ['-p', '(version 1)(allow default)', 'node', '--experimental-strip-types', scriptPath],
+        [
+          '-p',
+          '(version 1)(allow default)(deny process-exec (literal "/bin/ps"))',
+          'node',
+          '--experimental-strip-types',
+          scriptPath,
+        ],
         { encoding: 'utf8', timeout: 30_000 },
       );
     } finally {

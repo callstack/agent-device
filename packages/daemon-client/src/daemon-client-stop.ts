@@ -31,14 +31,16 @@ import {
 } from './daemon-lifecycle-errors.ts';
 import type { DaemonLifecycleTarget } from './daemon-client-lifecycle-request.ts';
 
-// Why a stop refuses before it signals anything.
+// Why a stop refuses: before it signals anything, or after a signal whose verification the host
+// then denied. The refusal names the stage in its own row.
 const DAEMON_STOP_REFUSAL_REASONS = {
   // The record does not prove the process is a daemon of its own, so its process tree may be someone else's work.
   cleanNotDetached: { reason: 'daemon-clean-not-detached' },
   // The registered daemon has the connection's pid, but no readable start time proves it is the same
   // lifetime or a successor, so nothing was signaled.
   identityUnproven: { reason: 'daemon-identity-unproven' },
-  // A process-identity read was unavailable, so verification could not complete — an earlier signal may already have been sent; `details.identityUnavailable` names the read.
+  // A process-identity read did not answer, so verification could not complete — an earlier signal may already have been sent;
+  // `details.identityUnavailable.reason` tells a refused read from a missing tool, with the `tool` and `errno` beside it.
   identityReadRefused: { reason: 'daemon-identity-read-refused' },
 } as const satisfies ReasonTable<'daemon lifecycle'>;
 
@@ -145,7 +147,7 @@ function discloseIdentityReadRefusal(error: unknown, paths: DaemonPaths): unknow
   if (!unavailable || error.details?.terminationReason !== 'identity-unverified') return error;
   return new AppError(
     error.code,
-    `The daemon was not stopped, and the process-table read that proves its lifetime did not answer: ${describeProcessIdentityReadUnavailable(unavailable)}`,
+    `The daemon's exit could not be confirmed, and the process-table read that would prove its lifetime did not answer: ${describeProcessIdentityReadUnavailable(unavailable)}`,
     {
       ...error.details,
       reason: DAEMON_STOP_REFUSAL_REASONS.identityReadRefused.reason,

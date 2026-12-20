@@ -76,7 +76,6 @@ import { emitDiagnostic, type ResourceDiagnostic } from '@agent-device/host-kit/
 import type { DaemonCodeIdentity } from '@agent-device/host-kit/code-identity';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import {
-  isProcessIdentityReadRefusal,
   readCurrentOwnerIdentityEvidence,
   reapOwnedProcessRecordsAtStartup,
   type OwnerIdentity,
@@ -290,8 +289,10 @@ async function startDaemonRuntimeOnHost(
     startTime: daemonIdentityRead.startTime,
   };
   const unavailable = daemonIdentityRead.unavailable;
-  const processIdentityUnavailable =
-    unavailable && isProcessIdentityReadRefusal(unavailable) ? unavailable : undefined;
+  // Every cause travels with its null: the lifecycle gate reports what the read answered — a
+  // refusal, a missing tool, a timeout or a failed run — so a live daemon is never judged gone.
+  // Only a read that named nothing at all stays an instance mismatch.
+  const processIdentityUnavailable = unavailable;
   const { codeIdentity } = options;
   const requestDrainTimeoutMs =
     options.shutdownBudgets?.requestDrainMs ?? DAEMON_REQUEST_DRAIN_TIMEOUT_MS;

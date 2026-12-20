@@ -71,7 +71,8 @@ export const DAEMON_UNAVAILABLE_REASONS = {
   // Startup passed the ceiling its own startup budget allows, so this client stopped waiting.
   startupCeiling: { reason: 'startup-ceiling' },
   // The read that would prove this client's launched daemon did not answer, so readiness stays
-  // unproven and waiting cannot change that.
+  // unproven and waiting cannot change that. `details.identityUnavailable.reason` tells a refused
+  // read from a missing tool, with the `tool` and `errno` beside it.
   startupIdentityUnavailable: { reason: 'startup-identity-unavailable' },
 } as const satisfies ReasonTable<'daemon lifecycle'>;
 
