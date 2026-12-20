@@ -188,7 +188,7 @@ agent-device test ./workflows --record-video --hide-touches
 
 - `test` discovers `.ad` files from files, directories, or globs and runs them serially.
 - Quote globs so `agent-device test` expands them on the machine running the CLI. For example, `agent-device test '@(login|logout).ad'` selects `login.ad` and `logout.ad` in the working directory. Use `agent-device test '~/flows/*.ad'` to select scripts under your home directory. Both directory names are treated literally, even when they contain glob characters such as `[` or `{`. A missing file input without glob characters reports an error.
-- The `context platform=...` header inside each `.ad` file decides which platform that file runs on.
+- The `context platform=...` header inside each `.ad` file decides which platform that file runs on. You can use spaces or tabs after `context` and between fields.
 - `--platform` filters which files run; with a filter, files without a `context platform=` header are skipped. When filtering leaves no runnable sources, the no-match error reports how many sources were skipped for having no `context platform=` header versus how many declared another platform. Add the header to run a file under a filter, or omit `--platform` and let the selected device decide.
 - Set `context timeout=...` and `context retries=...` per script. CLI flags override them. Retries are capped at `3`.
 - Declare each of `platform`, `target`, `timeout` and `retries` at most once in the header. Repeating a key on one `context` line or across lines raises `INVALID_ARGS`. Quoted device names stay literal, so `context device="Pixel timeout=1 Lab" timeout=30000` sets a 30-second timeout.

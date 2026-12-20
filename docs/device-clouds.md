@@ -1,6 +1,8 @@
 # Device clouds
 
-Use a device cloud or farm when an agent needs to drive a hosted mobile device without an interactive login. Book one through [DeviceRouter](#devicerouter), or bring your own account with a provider below.
+[Compare iOS simulator and Android emulator providers](https://router.agent-device.dev/providers) by price per minute, median time to connect, isolation and capabilities. You can compare offers without signing in.
+
+Book a hosted device through [DeviceRouter](#devicerouter) or use your own provider account.
 
 ## Cloud simulators or a physical device farm?
 
@@ -26,8 +28,6 @@ Today the router picks from these providers:
 | ADC | Android, including Android TV | `@agent-device/router` |
 | run.cloud | iOS and Android | `@agent-device/router` |
 | Your own device pool, through Simlock | The devices in your pool | An explicit `--vendor` |
-
-DeviceRouter offers iOS simulators and Android emulators. [Compare providers](https://router.agent-device.dev/providers) by price per minute, median time to connect, isolation and capabilities before you sign in.
 
 Expo Simulators and Simlock pools need no plugin. The table shows which capabilities you can request with `--needs` on each platform.
 

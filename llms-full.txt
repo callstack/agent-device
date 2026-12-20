@@ -5063,7 +5063,9 @@ Keep the saved Simpleperf profile at its stop output path until you generate the
 
 > Compare cloud simulators and physical device farms for agent testing. Run a capped iOS session from CI and capture a screenshot with agent-device.
 
-Use a device cloud or farm when an agent needs to drive a hosted mobile device without an interactive login. Book one through [DeviceRouter](#devicerouter), or bring your own account with a provider below.
+[Compare iOS simulator and Android emulator providers](https://router.agent-device.dev/providers) by price per minute, median time to connect, isolation and capabilities. You can compare offers without signing in.
+
+Book a hosted device through [DeviceRouter](#devicerouter) or use your own provider account.
 
 ## Cloud simulators or a physical device farm?
 
@@ -5089,8 +5091,6 @@ Today the router picks from these providers:
 | ADC                                   | Android, including Android TV | `@agent-device/router` |
 | run.cloud                             | iOS and Android               | `@agent-device/router` |
 | Your own device pool, through Simlock | The devices in your pool      | An explicit `--vendor` |
-
-DeviceRouter offers iOS simulators and Android emulators. [Compare providers](https://router.agent-device.dev/providers) by price per minute, median time to connect, isolation and capabilities before you sign in.
 
 Expo Simulators and Simlock pools need no plugin. The table shows which capabilities you can request with `--needs` on each platform.
 
@@ -8788,7 +8788,7 @@ agent-device test ./workflows --record-video --hide-touches
 
 * `test` discovers `.ad` files from files, directories, or globs and runs them serially.
 * Quote globs so `agent-device test` expands them on the machine running the CLI. For example, `agent-device test '@(login|logout).ad'` selects `login.ad` and `logout.ad` in the working directory. Use `agent-device test '~/flows/*.ad'` to select scripts under your home directory. Both directory names are treated literally, even when they contain glob characters such as `[` or `{`. A missing file input without glob characters reports an error.
-* The `context platform=...` header inside each `.ad` file decides which platform that file runs on.
+* The `context platform=...` header inside each `.ad` file decides which platform that file runs on. You can use spaces or tabs after `context` and between fields.
 * `--platform` filters which files run; with a filter, files without a `context platform=` header are skipped. When filtering leaves no runnable sources, the no-match error reports how many sources were skipped for having no `context platform=` header versus how many declared another platform. Add the header to run a file under a filter, or omit `--platform` and let the selected device decide.
 * Set `context timeout=...` and `context retries=...` per script. CLI flags override them. Retries are capped at `3`.
 * Declare each of `platform`, `target`, `timeout` and `retries` at most once in the header. Repeating a key on one `context` line or across lines raises `INVALID_ARGS`. Quoted device names stay literal, so `context device="Pixel timeout=1 Lab" timeout=30000` sets a 30-second timeout.
