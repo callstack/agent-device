@@ -656,15 +656,19 @@ test.skipIf(process.platform !== 'darwin')(
         options: { claims: { apiVersion: 3 }, selectionOptions: { birth: BIRTH_A } },
       },
       {
+        // The observer is valid, so the refusal can only be the duplicate-claim rule — never
+        // the observer's shape standing in for it.
         label: 'a factory declaring the same claim twice',
-        source: `export default () => ({ apiVersion: 3, contributes: [{ kind: 'darwin-identity', createObserver: () => ({}) }, { kind: 'darwin-identity', createObserver: () => ({}) }] });`,
+        source: `const identity = { kind: 'darwin-identity', createObserver: () => ({ observe: () => ({ status: 'released' }), list: () => [] }) };
+export default () => ({ apiVersion: 3, contributes: [identity, identity] });`,
         options: { claims: IDENTITY_CLAIMS },
       },
       {
-        // The provider contribution is valid on its own, so the refusal is the declaration
-        // mismatch — not the provider's shape.
+        // The identity contribution and the provider contribution are each valid on their own,
+        // so the refusal can only be the declaration mismatch.
         label: 'a factory answering a claim its metadata never declared',
-        source: `export default () => ({ apiVersion: 3, contributes: [{ kind: 'darwin-identity', createObserver: () => ({}) }, { kind: 'provider', provider: 'example', credentials: { variables: [] }, setup: () => ({}) }] });`,
+        source: `const identity = { kind: 'darwin-identity', createObserver: () => ({ observe: () => ({ status: 'released' }), list: () => [] }) };
+export default () => ({ apiVersion: 3, contributes: [identity, { kind: 'provider', provider: 'example', credentials: { variables: [] }, setup: () => ({}) }] });`,
         options: { claims: IDENTITY_CLAIMS },
       },
       {
