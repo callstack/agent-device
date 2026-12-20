@@ -45,7 +45,6 @@ extension RunnerTests {
       durationMs: durationMs,
       message: message,
       profile: scrollDragProfile(releaseBehavior: releaseBehavior),
-      // A downward finger path also represents pull-to-refresh on the wire.
       allowSimulatorScroll: releaseBehavior == .controlled && points.y2 < points.y
     )
 #else
@@ -205,13 +204,7 @@ extension RunnerTests {
       referenceHeight: Double(plan.context.geometry.windowOnScreen.rect.height)
     )
     switch try performSynthesizedGesture({
-#if targetEnvironment(simulator)
-      if allowSimulatorScroll,
-        try simulatorScroll(app: activeApp, plan: plan, durationMs: durationMs) {
-        return .performed
-      }
-#endif
-      return try synthesizedDragAt(
+      try synthesizedDragAt(
         app: activeApp,
         x: plan.points.x,
         y: plan.points.y,
@@ -219,7 +212,8 @@ extension RunnerTests {
         y2: plan.points.y2,
         durationMs: durationMs,
         profile: profile,
-        context: plan.context
+        context: plan.context,
+        allowSimulatorScroll: allowSimulatorScroll
       )
     }) {
     case .performed(let timing):
@@ -245,18 +239,16 @@ extension RunnerTests {
 
   /// False permits XCTest synthesis only before contact. A failed contact may have moved the list.
   @MainActor
-  private func simulatorScroll(app: XCUIApplication, plan: SynthesizedDragPlan, durationMs: Double) throws -> Bool {
+  func simulatorScroll(
+    app: XCUIApplication, context: SynthesizedCoordinateContext, start: CGPoint, end: CGPoint,
+    orientation: Int, durationMs: Double
+  ) throws -> Bool {
     var failure: NSString?
     var routedScreen: AnyObject?
-    guard let geometry = digitizerGeometry(app: app, surface: plan.context.geometry),
-      let touch = RunnerSimulatorTouch.prepare(
-        application: app, resolvedWindow: plan.context.dispatchWindow, screen: &routedScreen, failure: &failure
-      ),
-      let size = simulatorTouchDisplayPortraitSize(routedScreen: routedScreen, interfaceOrientation: geometry.orientation)
+    guard let touch = RunnerSimulatorTouch.prepare(
+      application: app, resolvedWindow: context.dispatchWindow, screen: &routedScreen, failure: &failure
+    ), let size = simulatorTouchDisplayPortraitSize(routedScreen: routedScreen, interfaceOrientation: orientation)
     else { return false }
-    let points = plan.points
-    let start = geometry.digitizerPoint(from: SurfacePoint(CGPoint(x: points.x, y: points.y))).point
-    let end = geometry.digitizerPoint(from: SurfacePoint(CGPoint(x: points.x2, y: points.y2))).point
     let samples = Self.simulatorScrollSamples(from: start, to: end, durationMs: durationMs)
     var down: ObjCBool = false
     if let error = touch.dispatchScroll(samples: samples, screenSize: size, touchDown: &down) {
@@ -265,7 +257,7 @@ extension RunnerTests {
     }
     logSynthesizedDispatch(
       kind: "simulator-scroll", start: start, end: end,
-      referenceFrame: plan.context.geometry.windowOnScreen.rect, orientation: geometry.orientation
+      referenceFrame: context.geometry.windowOnScreen.rect, orientation: orientation
     )
     return true
   }

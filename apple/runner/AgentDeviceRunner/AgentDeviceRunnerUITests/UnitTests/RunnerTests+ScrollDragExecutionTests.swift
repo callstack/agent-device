@@ -4,6 +4,20 @@ import AgentDeviceSnapshotPresentation
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(iOS)
 import ObjectiveC.runtime
 
+#if targetEnvironment(simulator)
+private final class ScrollContactStub: NSObject {
+  var sent = false
+  var attempts = 0
+
+  @objc(dispatchScrollSamples:screenSize:touchDown:)
+  func dispatch(_ samples: NSArray, screenSize: CGSize, touchDown: UnsafeMutablePointer<ObjCBool>) -> NSString? {
+    attempts += 1
+    touchDown.pointee = ObjCBool(sent)
+    return "forced contact failure"
+  }
+}
+#endif
+
 /// Fails every synthesized drag, before handing its record to XCTest unless told otherwise.
 private final class RunnerSynthesizedSwipeFailureStub: NSObject {
   static var lastDrag: RunnerSynthesizedDrag?
@@ -27,6 +41,25 @@ private final class RunnerSynthesizedSwipeFailureStub: NSObject {
 extension RunnerTests {
 #if os(iOS)
 #if targetEnvironment(simulator)
+  @MainActor
+  func testSimulatorScrollRetriesOnlyBeforeContact() throws {
+    let touch = ScrollContactStub()
+    let restore = try replaceSimulatorTouchPreparation { _, _, _, _, _ in touch }
+    defer { restore() }
+    let command = #"{"command":"scroll","direction":"down","durationMs":240,"scrollReleaseBehavior":"controlled"}"#
+
+    let refused = try flingWithFailingSynthesis(dispatchedBeforeFailing: false, command: command)
+    XCTAssertEqual(touch.attempts, 1)
+    XCTAssertNotNil(RunnerSynthesizedSwipeFailureStub.lastDrag)
+    XCTAssertEqual(refused.error?.code, RunnerWireErrorCode.synthesizedGestureNotDispatched)
+
+    touch.sent = true
+    let interrupted = try flingWithFailingSynthesis(dispatchedBeforeFailing: false, command: command)
+    XCTAssertEqual(touch.attempts, 2)
+    XCTAssertNil(RunnerSynthesizedSwipeFailureStub.lastDrag)
+    XCTAssertEqual(interrupted.error?.code, RunnerWireErrorCode.synthesizedGestureOutcomeUnknown)
+  }
+
   func testSimulatorScrollPreservesEndpointsAndControlledRelease() {
     let samples = Self.simulatorScrollSamples(
       from: CGPoint(x: 100, y: 680), to: CGPoint(x: 100, y: 200), durationMs: 400
