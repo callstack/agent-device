@@ -623,9 +623,7 @@ type CheckableShownValue = Exclude<ShownValue, { kind: 'opaque' }>;
  * whole-field mask a matched leaf or an unreachable depth won — terminal in either collection
  * order, whatever order the answers arrive in.
  */
-type ShownFieldDecision =
-  | Readonly<{ kind: 'set'; value: string }>
-  | Readonly<{ kind: 'mask' }>;
+type ShownFieldDecision = Readonly<{ kind: 'set'; value: string }> | Readonly<{ kind: 'mask' }>;
 
 /**
  * What the rules decided about the shown surface, collected before anything is applied: one

@@ -102,7 +102,9 @@ function startSession(): WorkerSession | null {
     return null;
   }
   const created: WorkerSession = { worker, pending: new Map(), nextJobId: 0 };
-  worker.on('message', (message: BoundedRedactionResponse) => handleWorkerResponse(created, message));
+  worker.on('message', (message: BoundedRedactionResponse) =>
+    handleWorkerResponse(created, message),
+  );
   worker.on('error', () => retireSession(created));
   worker.on('exit', () => retireSession(created));
   worker.unref();

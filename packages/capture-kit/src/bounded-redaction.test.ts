@@ -34,11 +34,7 @@ test('a worker that cannot answer fails its batches closed while the loop keeps 
     ]);
     assert.equal(first, undefined, 'the deadline fails the held batch closed');
     assert.equal(second, undefined, 'every batch pending on the worker fails closed');
-    assert.equal(
-      new Set(spawned).size,
-      1,
-      'one worker generation serves the concurrent batches',
-    );
+    assert.equal(new Set(spawned).size, 1, 'one worker generation serves the concurrent batches');
     assert.ok(
       Date.now() - startedAt < 5_000,
       'the retired sibling ends the second batch inside its own ten-second deadline',
@@ -53,9 +49,10 @@ test('a worker that cannot answer fails its batches closed while the loop keeps 
   // the round trip below redacts for real.
   const retired = spawned[0];
   assert.ok(retired !== undefined, 'the held worker was spawned');
-  const recovered = redactAppLogTextsBounded([{ text: 'token=ABC', complete: false }], [
-    /token=\w+/g,
-  ]);
+  const recovered = redactAppLogTextsBounded(
+    [{ text: 'token=ABC', complete: false }],
+    [/token=\w+/g],
+  );
   retired.emit('message', {
     id: 1,
     status: 'complete',
