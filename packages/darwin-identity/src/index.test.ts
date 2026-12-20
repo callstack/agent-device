@@ -59,7 +59,8 @@ macosOnly(
           const observed = addon().observe(child.pid!);
           assert.equal(observed.status, 'found', `${name} answers`);
           assert.equal(observed.commandOutcome, 'read');
-          assert.equal(observed.command, `${name} -c read x`);
+          // The argv's space survives as an escape, so the join keeps its boundary.
+          assert.equal(observed.command, `${name} -c read%20x`);
           assert.ok(!JSON.stringify(observed).includes(sentinel), 'no environment value leaks');
         } finally {
           child.kill();
@@ -161,10 +162,39 @@ macosOnly('the parser reads exactly argc strings and rejects what it cannot prov
   }
 });
 
+macosOnly('the joined command keeps argv boundaries reversible', () => {
+  const parsedOf = (buffer: Uint8Array) => addon().parseBuffer(buffer);
+  // ['a b', 'c'] and ['a', 'b c'] join to different commands: a space inside an argument is
+  // an escape, never a separator.
+  const split = parsedOf(bufferOf(2, ['/x\0', '\0\0\0\0\0', 'a b\0', 'c\0']));
+  assert.equal(split.outcome, 'read');
+  assert.equal(split.command, 'a%20b c');
+  const merged = parsedOf(bufferOf(2, ['/x\0', '\0\0\0\0\0', 'a\0', 'b c\0']));
+  assert.equal(merged.outcome, 'read');
+  assert.equal(merged.command, 'a b%20c');
+  // Literal escapes survive: '%' is itself escaped, so no decoded byte can collide with an
+  // escape, and quotes and backslash keep their own.
+  const literal = parsedOf(bufferOf(3, ['/x\0', '\0\0\0\0\0', '%20\0', 'a"b\\c\0', 'd\0']));
+  assert.equal(literal.outcome, 'read');
+  assert.equal(literal.command, '%2520 a%22b%5Cc d');
+  // A daemon entry path with embedded whitespace cannot fake its suffix: the separator the
+  // matchers require is a real argument boundary, never an escaped byte.
+  const fake = parsedOf(bufferOf(1, ['/x\0', '\0\0\0\0\0', '/dist/src/daemon.js extra\0']));
+  assert.equal(fake.outcome, 'read');
+  assert.equal(fake.command, '/dist/src/daemon.js%20extra');
+});
+
 macosOnly('the plugin contract answers the production observer beside the module', () => {
   const observer = darwinIdentityPlugin().contributes[0].createObserver();
   assert.equal(typeof observer.observe, 'function');
   assert.equal(typeof observer.list, 'function');
+});
+
+macosOnly('observe refuses pids that are not positive bounded whole numbers', () => {
+  const observer = darwinIdentityPlugin().contributes[0].createObserver();
+  for (const bad of [NaN, Infinity, -Infinity, 0, -1, 0.5, 1.5, 0x80000000, 1e300]) {
+    assert.throws(() => observer.observe(bad), TypeError, `pid ${String(bad)} is refused`);
+  }
 });
 
 macosOnly('the sandbox that refuses /bin/ps still answers the identity read', () => {

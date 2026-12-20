@@ -17,7 +17,7 @@
   ],
   "scripts": {
     "build": "tsdown --config tsdown.config.ts && node scripts/build-addon.mjs",
-    "prepack": "pnpm build"
+    "prepack": "node scripts/prepack.mjs"
   },
   "exports": {
     "./agent-device": {

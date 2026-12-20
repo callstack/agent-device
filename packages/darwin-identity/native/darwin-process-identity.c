@@ -1,5 +1,6 @@
 /* The Darwin process-identity observer behind host-kit's one identity owner. */
 #include <errno.h>
+#include <math.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -32,6 +33,7 @@ static const char *napi_errno_name(int code) {
     case EINVAL: return "EINVAL";
     case ENOMEM: return "ENOMEM";
     case EIO: return "EIO";
+    case EOVERFLOW: return "EOVERFLOW";
     default: return "EOTHER";
   }
 }
@@ -43,7 +45,7 @@ typedef struct {
   char state;              /* 'R' | 'S' | 'T' | 'Z' when found; '\0' otherwise */
   long long birth_sec;
   long long birth_usec;
-  char *command; /* argc-bounded argv joined with spaces; NULL when unread */
+  char *command; /* the escaped, space-joined argv, argc-bounded; NULL when unread */
   /* 'read' | 'denied' | 'failed' | 'gone' | 'malformed' | '' (no argv read attempted) */
   const char *command_outcome;
   int command_errno;
@@ -112,16 +114,41 @@ static char *parse_args_buffer(const char *buffer, size_t length, const char **o
     if (stop == NULL) return NULL;
     cursor = stop + 1;
   }
-  size_t joined_length = (size_t)(cursor - argv_start);
-  char *joined = malloc(joined_length);
+  /* The join keeps argv boundaries reversible: every argument escapes whitespace, quotes,
+   * backslash, '%' and non-ASCII bytes as %HH, so a single space is always an argument
+   * separator, empties stay empty segments, and no argument can fake another's shape. The
+   * expansion is bounded: every byte can at most triple, plus one separator per gap. */
+  size_t span = (size_t)(cursor - argv_start);
+  if (span > SIZE_MAX / 3 - (size_t)argc) {
+    *outcome = "failed";
+    *errno_code = EOVERFLOW;
+    return NULL;
+  }
+  static const char HEX[] = "0123456789ABCDEF";
+  char *joined = malloc(span * 3 + (size_t)argc);
   if (joined == NULL) {
     *outcome = "failed";
     *errno_code = ENOMEM;
     return NULL;
   }
-  memcpy(joined, argv_start, joined_length);
-  for (size_t i = 0; i + 1 < joined_length; i++) {
-    if (joined[i] == '\0') joined[i] = ' ';
+  size_t out = 0;
+  size_t pos = 0;
+  for (int i = 0; i < argc; i++) {
+    const char *arg = argv_start + pos;
+    const char *stop = (const char *)memchr(arg, '\0', span - pos);
+    size_t arg_length = (size_t)(stop - arg);
+    if (i > 0) joined[out++] = ' ';
+    for (size_t j = 0; j < arg_length; j++) {
+      unsigned char byte = (unsigned char)arg[j];
+      if (byte > 0x20 && byte != '"' && byte != '\\' && byte != '%') {
+        joined[out++] = (char)byte;
+      } else {
+        joined[out++] = '%';
+        joined[out++] = HEX[byte >> 4];
+        joined[out++] = HEX[byte & 0x0f];
+      }
+    }
+    pos += arg_length + 1;
   }
   *outcome = "read";
   return joined;
@@ -233,8 +260,11 @@ static napi_value observe_js(napi_env env, napi_callback_info info) {
   napi_get_cb_info(env, info, &argc, args, NULL, NULL);
   double pid_value = 0;
   napi_value target = argc > 0 ? args[0] : NULL;
+  /* Finiteness and the bound precede the integral cast: casting NaN or an infinity would be
+   * undefined behavior, and only a finite in-bound value may be tested for fractionality. */
   if (target == NULL || napi_get_value_double(env, target, &pid_value) != napi_ok ||
-      pid_value != (double)(long long)pid_value || pid_value < 1 || pid_value > 0x7fffffff) {
+      !isfinite(pid_value) || pid_value < 1 || pid_value > 0x7fffffff ||
+      pid_value != (double)(long long)pid_value) {
     napi_throw_type_error(env, NULL, "pid must be a positive 32-bit integer");
     return NULL;
   }
@@ -264,6 +294,10 @@ static napi_value observe_js(napi_env env, napi_callback_info info) {
   return result;
 }
 
+/* The bounded listing answers either the complete process table or throws: a refusal, an
+ * over-limit table, a misaligned or oversized return, growth between the size queries, or an
+ * allocation failure all fail closed. A truncated tree is never returned — a partial listing
+ * would silently drop descendants from the very tree it exists to prove. */
 static napi_value list_js(napi_env env, napi_callback_info info) {
   int name[3] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL};
   size_t length = 0;
@@ -274,22 +308,35 @@ static napi_value list_js(napi_env env, napi_callback_info info) {
     napi_throw_error(env, napi_errno_name(errno), message);
     return NULL;
   }
-  size_t capacity = DPI_LIST_MAX_ENTRIES * sizeof(struct kinfo_proc);
-  if (length > capacity) length = capacity;
+  const size_t capacity = DPI_LIST_MAX_ENTRIES * sizeof(struct kinfo_proc);
+  /* The size query can over-report; an estimate past the hard bound is an over-limit table,
+   * which the bounded listing refuses rather than truncates. */
+  if (length > capacity) {
+    napi_throw_error(env, "EOVERFLOW", "the process table exceeds the bounded listing");
+    return NULL;
+  }
   length -= length % sizeof(struct kinfo_proc);
   if (length == 0) {
     napi_throw_error(env, NULL, "the process listing named no records");
     return NULL;
   }
-  char *buffer = calloc(1, length);
+  const size_t buffered = length;
+  char *buffer = calloc(1, buffered);
   if (buffer == NULL) {
     napi_throw_error(env, "ENOMEM", "the process listing could not be buffered");
     return NULL;
   }
   if (sysctl(name, 3, buffer, &length, NULL, 0) != 0) {
+    /* A table that grew past the buffer fails here instead of yielding a partial answer. */
     int code = errno;
     free(buffer);
     napi_throw_error(env, napi_errno_name(code), "the process listing could not be read");
+    return NULL;
+  }
+  /* The returned length must name whole records inside the bound before any iteration. */
+  if (length > buffered || length > capacity || length % sizeof(struct kinfo_proc) != 0) {
+    free(buffer);
+    napi_throw_error(env, "EOVERFLOW", "the process listing returned an unusable length");
     return NULL;
   }
   size_t count = length / sizeof(struct kinfo_proc);
