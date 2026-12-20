@@ -18,13 +18,20 @@ import {
   type AndroidAdbProvider,
 } from '../adb-executor.ts';
 import { bindAndroidAdbHostStub } from '../adb-host.fixtures.ts';
-import { androidAdbForwardsDeviceExitStatus } from '../adb-shell-protocol.ts';
+import { currentAndroidHostAdbRoute } from '../adb-provider-scope.ts';
+import { prepareAndroidAutomationHelper } from '../automation-helper-artifact.ts';
+import { executeAndroidTouchHelperDoubleTap } from '../touch-helper.ts';
+import {
+  androidAdbForwardsDeviceExitStatus,
+  forgetAndroidAdbShellProtocolProbe,
+} from '../adb-shell-protocol.ts';
 import { createAndroidAdbRoute, serializeAndroidAdbInvocation } from '../adb-transport.ts';
 import { pressAndroid } from '../input-actions.ts';
 import { captureAndroidUiHierarchy } from '../snapshot.ts';
 import { resetAndroidSnapshotHelperInstallCache } from '../snapshot-helper-install.ts';
 import {
   recordAndroidSnapshotHelperRelease,
+  recoverAndroidSnapshotHelperRetirement,
   getAndroidSnapshotHelperSessionDeviceKey,
   isAndroidHelperStateShared,
 } from '../snapshot-helper-retirement.ts';
@@ -37,6 +44,7 @@ import {
 } from '../snapshot-helper-session-lifecycle.ts';
 import {
   createPersistentSnapshotHelperProvider,
+  androidHelperRuntimeProbeResult,
   isAndroidHelperForwardRemoval,
   isAndroidHelperRuntimeProbe,
 } from './snapshot-helper-session.fixtures.ts';
@@ -151,9 +159,29 @@ test('a host press leaves a lease route session alone and taps through the host 
   assert.equal(hostCalls.filter((call) => call.endsWith('shell input tap 10 20')).length, 1);
 });
 
-test('an install on one route stops only that route session', async () => {
+test('resolving the host provider again preserves a warm route verification', async () => {
+  const calls = bindRecordingHost();
+  for (let i = 0; i < 2; i++) {
+    const provider = { ...resolveAndroidAdbProvider(device), snapshotHelperArtifact: artifact };
+    await withAndroidAdbProvider(provider, { serial: device.id }, () =>
+      prepareAndroidAutomationHelper(device),
+    );
+  }
+  assert.equal(calls.filter((call) => call.includes(' pull ')).length, 1);
+});
+
+test.each([false, true])('install stops only its route session, canceled %s', async (cancel) => {
+  const controller = new AbortController();
   const a = sessionRoute();
   const b = sessionRoute();
+  if (cancel) {
+    const exec = a.provider.exec;
+    a.provider.exec = async (args, options) => {
+      if (args[0] === 'features') return ok;
+      if (isAndroidHelperRuntimeProbe(args)) return androidHelperRuntimeProbeResult('occupied');
+      return await exec(args, options);
+    };
+  }
   await startSession(a);
   await startSession(b);
   // Route A's helper was replaced on its device: a new path, and nothing this host verified.
@@ -165,25 +193,37 @@ test('an install on one route stops only that route session', async () => {
     if (replaced && args.join(' ').includes('dumpsys package')) return ok;
     if (args[0] === 'install') {
       replaced = false;
+      if (cancel) controller.abort(new Error('cancel during install'));
       return ok;
     }
     return await a.provider.exec(args, options);
   };
 
-  await withAndroidAdbProvider(
+  const run = withAndroidAdbProvider(
     { ...a.provider, exec: replacedExec },
     { serial: device.id },
     async () => {
-      await captureAndroidUiHierarchy(device, { helperSessionScope: 'daemon-session' });
+      await captureAndroidUiHierarchy(device, {
+        helperSessionScope: 'daemon-session',
+        signal: controller.signal,
+      });
     },
   );
 
+  if (cancel) await assert.rejects(run, (error) => error === controller.signal.reason);
+  else await run;
   assert.equal(a.sessionRequests.filter((request) => request.startsWith('quit ')).length, 1);
   assert.deepEqual(
     b.sessionRequests.filter((request) => request.startsWith('quit ')),
     [],
   );
   assert.ok(await getLiveAndroidSnapshotHelperSession(b.key()));
+  if (cancel)
+    await assert.rejects(
+      recoverAndroidSnapshotHelperRetirement({ deviceKey: a.key(), adb: a.provider.exec }),
+      (error: { details?: { cause?: string } }) =>
+        error.details?.cause === 'The helper package was replaced.',
+    );
 });
 
 test('closing one route leaves another route usable, and its owner closes it once', async () => {
@@ -274,6 +314,26 @@ test('a route keeps one key through every provider wrapper, and two routes never
   assert.equal(isAndroidHelperStateShared(hostKey), true);
 });
 
+test('pre-canceled automation and touch leave no host route', async () => {
+  const target = { ...device, id: 'pre-canceled' };
+  const signal = AbortSignal.abort(new Error('already canceled'));
+  await assert.rejects(prepareAndroidAutomationHelper(target, signal), signal.reason);
+  assert.equal(currentAndroidHostAdbRoute(target.id), undefined);
+  await assert.rejects(executeAndroidTouchHelperDoubleTap(target, 1, 2, signal), signal.reason);
+  assert.equal(currentAndroidHostAdbRoute(target.id), undefined);
+});
+
+test('forgetting a route fences its in-flight shell feature probe', async () => {
+  const deviceKey = sessionRoute().key();
+  const old = androidAdbForwardsDeviceExitStatus({
+    deviceKey,
+    adb: async () => ({ ...ok, stdout: 'shell_v2' }),
+  });
+  forgetAndroidAdbShellProtocolProbe(deviceKey);
+  assert.equal(await old, true);
+  assert.equal(await androidAdbForwardsDeviceExitStatus({ deviceKey, adb: async () => ok }), false);
+});
+
 test('two operations on a route-less provider share nothing and check every launch', async () => {
   const spawnArgs: (readonly string[])[] = [];
   const calls: (readonly string[])[] = [];
@@ -289,15 +349,17 @@ test('two operations on a route-less provider share nothing and check every laun
   for (let operation = 0; operation < 2; operation += 1) {
     await withAndroidAdbProvider(provider, { serial: device.id }, async () => {
       keys.push(getAndroidSnapshotHelperSessionDeviceKey(device));
+      const start = calls.length;
       await captureAndroidUiHierarchy(device, { helperSessionScope: 'daemon-session' });
+      const operationCalls = joined(calls.slice(start));
+      assert.equal(operationCalls.filter((call) => call.startsWith(`pull ${BASE_APK} `)).length, 1);
+      assert.equal(operationCalls.filter((call) => call.includes(' instrument ')).length, 1);
     });
   }
 
   assert.notEqual(keys[0], keys[1]);
   assert.ok(keys.every((key) => !isAndroidHelperStateShared(key)));
   assert.deepEqual(spawnArgs, [], 'no session outlives its operation');
-  // No memo admits the second operation: each one inspected the installed bytes.
-  assert.equal(joined(calls).filter((call) => call.startsWith(`pull ${BASE_APK} `)).length, 2);
 });
 
 test('a pending release and an exit probe stay with the route that recorded them', async () => {

@@ -2,6 +2,7 @@ import path from 'node:path';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import { findProjectRoot, readVersion } from '@agent-device/host-kit/version';
 import {
+  admittedAdbCommand,
   androidAdbResultError,
   installAndroidAdbPackage,
   pullAndroidAdbFile,
@@ -52,22 +53,23 @@ export async function installAndroidHelperReplacingInstalled(
   adb: AndroidAdbExecutor,
   apkPath: string,
   packageName: string,
-  options: AndroidAdbPackageInstallOptions & { uninstallFirst?: boolean },
+  options: AndroidAdbPackageInstallOptions & {
+    uninstallFirst?: boolean;
+    checkAdmission?: () => void;
+  },
 ): Promise<AndroidAdbExecutorResult> {
-  const { uninstallFirst, ...installOptions } = options;
-  const uninstall = async () =>
-    await adb(['uninstall', packageName], {
+  const { uninstallFirst, checkAdmission, ...installOptions } = options;
+  const uninstall = admittedAdbCommand(checkAdmission, () =>
+    adb(['uninstall', packageName], {
       allowFailure: true,
       timeoutMs: options.timeoutMs,
       signal: options.signal,
-    });
+    }),
+  );
   if (uninstallFirst) await uninstall();
-  const install = async () =>
-    await installAndroidHelperPackage(apkPath, {
-      ...installOptions,
-      replace: true,
-      allowFailure: true,
-    });
+  const install = admittedAdbCommand(checkAdmission, () =>
+    installAndroidHelperPackage(apkPath, { ...installOptions, replace: true, allowFailure: true }),
+  );
   const result = await install();
   if (result.exitCode === 0 || !hasAndroidAdbInstallSignatureMismatch(result)) {
     return result;
@@ -303,15 +305,14 @@ export function makeEnsureAndroidHelperInstalled<
  * The installed versionCode from `dumpsys package`, which every supported Android level answers.
  * `pm list packages --show-versioncode` is absent before Android 8.0.
  */
-export async function readInstalledAndroidHelperVersionCode(
+async function readInstalledAndroidHelperVersionCode(
   adb: AndroidAdbExecutor,
   packageName: string,
   signal?: AbortSignal,
-  timeoutMs = 5_000,
 ): Promise<number | undefined> {
   const result = await runAdbShell(adb, ['dumpsys', 'package', packageName], {
     allowFailure: true,
-    timeoutMs,
+    timeoutMs: 5_000,
     signal,
   });
   if (result.exitCode !== 0) return undefined;

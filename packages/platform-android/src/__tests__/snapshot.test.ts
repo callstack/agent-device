@@ -202,9 +202,9 @@ async function withTempScreenshot(
 }
 
 test('snapshotAndroid uses the injected helper artifact', async () => {
-  const timeouts: Array<number | undefined> = [];
+  const calls: [string | undefined, number | undefined][] = [];
   const helperAdb: AndroidAdbExecutor = async (args, options) => {
-    timeouts.push(options?.timeoutMs);
+    calls.push([args[0] === 'shell' ? args[1] : args[0], options?.timeoutMs]);
     const installedHelper = trustedInstalledSnapshotHelperResult(args);
     if (installedHelper) return installedHelper;
     if (args.includes('instrument')) {
@@ -228,7 +228,12 @@ test('snapshotAndroid uses the injected helper artifact', async () => {
   assert.equal(result.androidSnapshot.installReason, 'current');
   assert.equal(result.androidSnapshot.captureMode, 'interactive-windows');
   assert.equal(result.androidSnapshot.windowCount, 1);
-  assert.deepEqual(timeouts, [5000, 10000, 10000, 30000]);
+  assert.deepEqual(calls, [
+    ['dumpsys', 5000],
+    ['pm', 10000],
+    ['pull', 10000],
+    ['am', 30000],
+  ]);
   assert.equal(mockRunCmd.mock.calls.length, 0);
 });
 
@@ -354,8 +359,8 @@ test('snapshotAndroid resolves helper adb through scoped provider', async () => 
   assert.equal(result.androidSnapshot.backend, 'android-helper');
   assert.equal(result.androidSnapshot.helperVersion, helperArtifact.manifest.version);
   assert.deepEqual(
-    adbCalls.map((args) => args[0]),
-    ['shell', 'shell', 'pull', 'shell'],
+    adbCalls.map((args) => (args[0] === 'shell' ? args[1] : args[0])),
+    ['dumpsys', 'pm', 'pull', 'am'],
   );
   assert.equal(mockRunCmd.mock.calls.length, 0);
 });

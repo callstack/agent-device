@@ -6,11 +6,19 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test, vi } from 'vitest';
 import { captureAndroidSnapshotWithHelperSession } from '../snapshot-helper-session.ts';
 import {
+  acquireAndroidSnapshotHelperSession,
+  runAndroidHelperOneShot,
   resetAndroidSnapshotHelperSessions,
   getLiveAndroidSnapshotHelperSession,
   stopAndroidSnapshotHelperSession,
 } from '../snapshot-helper-session-lifecycle.ts';
-import { recoverAndroidSnapshotHelperRetirement } from '../snapshot-helper-retirement.ts';
+import {
+  isAndroidHelperAdmissionRevoked,
+  isAndroidSnapshotHelperRuntimeOccupiedError,
+  recordAndroidSnapshotHelperRelease,
+  recoverAndroidSnapshotHelperRetirement,
+  retireAndroidHelperKeys,
+} from '../snapshot-helper-retirement.ts';
 import {
   createSessionProvider,
   FakeAndroidProcess,
@@ -24,7 +32,10 @@ import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { mkdtempForTest } from './test-utils/tmp-dir.ts';
 import { currentInstallCheck } from './test-utils/android-snapshot-helper.ts';
-import { withDiagnosticsScope } from '@agent-device/host-kit/diagnostics';
+import {
+  countDiagnosticEventsByPhase,
+  withDiagnosticsScope,
+} from '@agent-device/host-kit/diagnostics';
 
 beforeEach(async () => {
   delete process.env.AGENT_DEVICE_ANDROID_SNAPSHOT_HELPER_SESSION;
@@ -753,33 +764,138 @@ test('probes the adb transport once per device instead of once per teardown', as
   assert.equal(calls.some(isHelperRuntimeForceStop), false);
 });
 
-test('whole-module reset clears a release the last teardown left pending', async () => {
+test('a teardown observes rejected stops before and after the shared deadline', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    await withDiagnosticsScope({}, async () => {
+      const closing = retireAndroidHelperKeys(
+        ['early', 'late'],
+        async (key) => {
+          if (key === 'late') await new Promise((resolve) => setTimeout(resolve, 10_001));
+          throw new Error('stop failed');
+        },
+        { cause: 'test' },
+      );
+      await vi.advanceTimersByTimeAsync(10_000);
+      assert.equal(await closing, false);
+      await vi.advanceTimersByTimeAsync(1);
+      assert.equal(countDiagnosticEventsByPhase(['android_snapshot_helper_release_uncertain']), 2);
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+const resetCases = [
+  ['registered', 'occupied'],
+  ['draining', 'occupied'],
+  ['late stop', 'occupied'],
+  ['drained', 'released'],
+  ['released', 'released'],
+  ['occupied', 'occupied'],
+  ['unknown', 'unreadable'],
+  ['canceled', 'released'],
+  ['late unknown', 'unreadable'],
+  ['late release', 'released'],
+  ['one-shot', 'released'],
+] as const;
+test.each(resetCases)('reset during retirement: %s', async (phase, runtimeRelease) => {
+  const recovery = !['registered', 'draining', 'late stop', 'drained'].includes(phase);
+  const successor = recovery && runtimeRelease === 'released' && phase !== 'canceled';
+  const late = phase.startsWith('late');
+  const controller = new AbortController();
   const options: SessionProviderOptions = {
     calls: [],
     quitResponseMode: 'malformed',
-    runtimeRelease: 'occupied',
+    runtimeRelease,
   };
   const provider = createSessionProvider(options);
   const deviceKey = 'android:emulator-5554';
-
-  await captureAndroidSnapshotWithHelperSession(
-    {
-      adb: provider.exec,
-      adbProvider: provider,
+  const warnings = () =>
+    countDiagnosticEventsByPhase(['android_snapshot_helper_release_uncertain']);
+  let atDeadline: number | undefined;
+  let reset: Promise<void> | undefined;
+  const pending = () =>
+    recordAndroidSnapshotHelperRelease({
       deviceKey,
-    },
-    currentInstallCheck(),
-  );
-  await resetAndroidSnapshotHelperSessions();
-  const forceStopsAfterReset = countForceStops(options);
+      adb: provider.exec,
+      packageName: 'com.callstack.agentdevice.snapshothelper',
+      cause: 'offline',
+      release: 'unknown',
+    });
+  const exec = provider.exec;
+  provider.exec = async (args, opts) => {
+    if (phase !== 'registered' && !reset && isAndroidHelperRuntimeForceStop(args)) {
+      if (late) vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      reset = resetAndroidSnapshotHelperSessions();
+      if (successor) await pending();
+      if (phase === 'canceled') controller.abort(new Error('canceled'));
+      if (late) {
+        await vi.advanceTimersByTimeAsync(10_000);
+        await reset;
+        atDeadline = warnings();
+      }
+    }
+    return await exec(args, opts);
+  };
+  const params = {
+    deviceKey,
+    adb: provider.exec,
+    adbProvider: provider,
+    signal: controller.signal,
+  };
+  const acquire = () => acquireAndroidSnapshotHelperSession(params, currentInstallCheck());
+  const replacing = phase === 'one-shot' ? (await acquire())!.session : undefined;
+  if (!recovery) await captureAndroidSnapshotWithHelperSession(params, currentInstallCheck());
+  else if (!replacing) await pending();
 
+  try {
+    await withDiagnosticsScope({}, async () => {
+      if (phase === 'registered') reset = resetAndroidSnapshotHelperSessions();
+      else if (!recovery) {
+        const session = await getLiveAndroidSnapshotHelperSession(deviceKey);
+        assert.ok(session);
+        await stopAndroidSnapshotHelperSession(session, { force: true });
+      } else {
+        const run = replacing
+          ? runAndroidHelperOneShot({ ...params, replacing, command: 'snapshot' }, async () =>
+              assert.fail('stale launch'),
+            )
+          : acquire();
+        await assert.rejects(run, (error) => {
+          if (phase === 'canceled') return error === controller.signal.reason;
+          return phase === 'occupied'
+            ? isAndroidSnapshotHelperRuntimeOccupiedError(error)
+            : isAndroidHelperAdmissionRevoked(error);
+        });
+      }
+      assert.ok(reset);
+      await reset;
+      if (late) assert.equal(atDeadline, 1);
+      const proven = !late && runtimeRelease === 'released' && phase !== 'canceled';
+      assert.equal(warnings(), proven ? 0 : 1);
+      if (!recovery)
+        assert.equal(
+          countDiagnosticEventsByPhase(['android_snapshot_helper_retirement_pending']),
+          0,
+        );
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+  const forceStopsAfterReset = countForceStops(options);
+  if (recovery) {
+    assert.equal(forceStopsAfterReset, 1);
+    options.runtimeRelease = 'released';
+  } else {
+    assert.ok(forceStopsAfterReset > 0, 'the teardown stopped the runtime');
+    assert.equal(await getLiveAndroidSnapshotHelperSession(deviceKey), undefined);
+  }
   await recoverAndroidSnapshotHelperRetirement({
     deviceKey,
     adb: provider.exec,
   });
-
-  assert.ok(forceStopsAfterReset > 0, 'the teardown stopped the runtime');
-  assert.equal(countForceStops(options), forceStopsAfterReset);
+  assert.equal(countForceStops(options), successor ? 2 : forceStopsAfterReset);
 });
 
 function countForceStops(options: SessionProviderOptions): number {

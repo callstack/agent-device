@@ -1,16 +1,12 @@
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import {
-  resolveAndroidAdbProvider,
-  type AndroidAdbExecutor,
-  type AndroidAdbProvider,
-} from './adb-executor.ts';
+import type { AndroidAdbExecutor, AndroidAdbProvider } from './adb-executor.ts';
 import { resolveAndroidHelperArtifact } from './helper-package-install.ts';
 import { parseAndroidSnapshotHelperManifest } from './snapshot-helper-artifact.ts';
 import {
   createAndroidHelperInstallStep,
   type AndroidSnapshotHelperInstallCheck,
 } from './snapshot-helper-install.ts';
-import { getAndroidSnapshotHelperSessionDeviceKey } from './snapshot-helper-retirement.ts';
+import { bindAndroidHelperRoute } from './snapshot-helper-retirement.ts';
 import type {
   AndroidSnapshotHelperArtifact,
   AndroidSnapshotHelperInstallResult,
@@ -48,13 +44,21 @@ export async function prepareAndroidAutomationHelper(
   device: DeviceInfo,
   signal?: AbortSignal,
 ): Promise<PreparedAndroidAutomationHelper> {
+  const plan = await planAndroidAutomationHelper(bindAndroidHelperRoute(device, signal), signal);
+  const install = await plan.installCheck.prepare();
   signal?.throwIfAborted();
-  const adbProvider = resolveAndroidAdbProvider(device);
+  return { ...plan, install };
+}
+
+export async function planAndroidAutomationHelper(
+  { adbProvider, deviceKey }: ReturnType<typeof bindAndroidHelperRoute>,
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted();
   // Same artifact precedence as snapshot capture: a provider-supplied helper artifact overrides
   // the bundled one so both transports install and run the single shared helper (issue #1275).
   const artifact =
     adbProvider.snapshotHelperArtifact ?? (await resolveAndroidAutomationHelperArtifact());
-  const deviceKey = getAndroidSnapshotHelperSessionDeviceKey(device, adbProvider);
   const installCheck = createAndroidHelperInstallStep({
     adb: adbProvider.exec,
     adbProvider,
@@ -65,9 +69,7 @@ export async function prepareAndroidAutomationHelper(
     timeoutMs: HELPER_INSTALL_TIMEOUT_MS,
     signal,
   });
-  const install = await installCheck.ensure();
-  signal?.throwIfAborted();
-  return { adb: adbProvider.exec, adbProvider, artifact, install, installCheck, deviceKey };
+  return { adb: adbProvider.exec, adbProvider, artifact, installCheck, deviceKey };
 }
 
 async function resolveAndroidAutomationHelperArtifact(): Promise<AndroidSnapshotHelperArtifact> {

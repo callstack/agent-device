@@ -20,12 +20,12 @@ import {
 import { runAndroidSnapshotHelperSessionTouchCommand } from '../snapshot-helper-session.ts';
 import { FIXTURE_SESSION_SECRET, onSessionCommand } from './snapshot-helper-session.fixtures.ts';
 
-vi.mock('../snapshot-helper-session-lifecycle.ts', () => ({
+vi.mock('../snapshot-helper-session-lifecycle.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../snapshot-helper-session-lifecycle.ts')>()),
   isCurrentAndroidSnapshotHelperSession: vi.fn(() => true),
   getLiveAndroidSnapshotHelperSession: vi.fn(),
   retireFailedAndroidSnapshotHelperSession: vi.fn(),
   stopAndroidSnapshotHelperSession: vi.fn(async () => true),
-  trackAndroidHelperRouteOperation: async <T>(_key: string, run: () => Promise<T>) => await run(),
 }));
 
 /** The session the mocked lookup answers, held by the command as a caller would. */
