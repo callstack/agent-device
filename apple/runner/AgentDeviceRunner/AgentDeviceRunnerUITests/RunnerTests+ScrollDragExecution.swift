@@ -252,11 +252,21 @@ extension RunnerTests {
     var routedScreen: AnyObject?
     guard let touch = RunnerSimulatorTouch.prepare(
       application: app, resolvedWindow: context.dispatchWindow, screen: &routedScreen, failure: &failure
-    ), let size = simulatorTouchDisplayPortraitSize(routedScreen: routedScreen, interfaceOrientation: orientation)
-    else {
-      let reason = (failure as String?) ?? "the display size could not be read"
+    ) else {
+      let reason = (failure as String?) ?? "the scroll contact could not be prepared"
       NSLog("AGENT_DEVICE_RUNNER_SIMULATOR_HID_SCROLL outcome=unavailable reason=%@", reason)
       return .notDispatched(message: reason, hint: Self.simulatorHIDRefusalHint)
+    }
+    guard let size = simulatorTouchDisplayPortraitSize(
+      routedScreen: routedScreen, interfaceOrientation: orientation
+    ) else {
+      let refusal = routedScreen == nil
+        ? Self.unmeasuredSoleDisplayOutcome(gesture: "scroll")
+        : Self.unmeasuredRoutedDisplayOutcome(gesture: "scroll")
+      return .notDispatched(
+        message: refusal.refusalText?.message ?? "The scroll display could not be measured.",
+        hint: refusal.refusalText?.hint
+      )
     }
     let samples = Self.simulatorScrollSamples(from: start, to: end, durationMs: durationMs)
     // HID targets the display. The app can leave the foreground during viewport resolution.

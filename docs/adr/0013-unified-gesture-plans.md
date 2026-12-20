@@ -177,7 +177,8 @@ Platform adapters consume the canonical plan:
     The contact has no edge mask and lifts at the final sample.
     Shorter contacts can coast after lift, so they stay on XCTest.
     Other durations and directions stay on XCTest because the simulator evidence covers only this range and direction.
-    Landing distance and the number of passes to a target can change with the delivery route.
+    For the same planned finger distance, HID can move content farther than XCTest at 400 ms and less at 240 ms.
+    A downward scroll and an upward scroll can therefore land at different distances and need different pass counts.
     If HID is unavailable before touch-down, the runner reports `SYNTHESIZED_GESTURE_NOT_DISPATCHED` with the cause.
     It does not retry through XCTest because that would hide the failure and change the delivery route.
     After touch-down, the runner cancels a failed contact and reports `SYNTHESIZED_GESTURE_OUTCOME_UNKNOWN` without replay.

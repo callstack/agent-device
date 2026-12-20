@@ -93,6 +93,26 @@ extension RunnerTests {
   }
 
   @MainActor
+  func testSimulatorScrollReportsUnreadableRoutedDisplayBeforeContact() throws {
+    let touch = ScrollContactStub()
+    let restore = try replaceSimulatorTouchPreparation { _, _, screen, _, _ in
+      screen?.pointee = SizedScreenFixture(widthPx: 1320, heightPx: 2868, scale: 0)
+      return touch
+    }
+    defer { restore() }
+    let response = try flingWithFailingSynthesis(
+      dispatchedBeforeFailing: false,
+      command: #"{"command":"scroll","direction":"down","durationMs":400,"scrollReleaseBehavior":"controlled"}"#
+    )
+    let expected = Self.unmeasuredRoutedDisplayOutcome(gesture: "scroll").refusalText
+    XCTAssertEqual(response.error?.code, RunnerWireErrorCode.synthesizedGestureNotDispatched)
+    XCTAssertEqual(response.error?.message, expected?.message)
+    XCTAssertEqual(response.error?.hint, expected?.hint)
+    XCTAssertEqual(touch.attempts, 0)
+    XCTAssertNil(RunnerSynthesizedSwipeFailureStub.lastDrag)
+  }
+
+  @MainActor
   func testSimulatorScrollDoesNotTouchTheDisplayAfterTargetExit() throws {
     let touch = ScrollContactStub()
     let restore = try replaceSimulatorTouchPreparation { _, _, _, _, _ in
