@@ -317,7 +317,7 @@ function observedIdentityFrom(observer: DarwinIdentityObserver, pid: number): Da
   }
   return { outcome: 'unanswered' };
 }
-const DARWIN_PROCESS_STATE = /^[RSTUZ]$/;
+const DARWIN_PROCESS_STATE = /^[RSTZ]$/;
 const PROCESS_TABLE_ROW =
   /^([IRSTUZ][sN<+XEVL]*)\s+(\S+\s+\S+\s+\d+\s+\d+:\d+:\d+\s+\d{4})\s+(.*)$/;
 function processTableIdentity(pid: number): DarwinIdentity {

@@ -305,14 +305,23 @@ macosOnly(
   },
 );
 
-macosOnly('the strict observation refuses an invalid observer state', async () => {
-  await runWithDarwinIdentityScope(async () => {
-    bindDarwinIdentityObserver({ observe: () => found({ state: '?' }), list: () => [] });
-    assert.deepEqual(
-      readDarwinIdentity(8),
-      { outcome: 'unanswered' },
-      'the verifier cannot grant on a state the kernel does not document',
-    );
-    assert.equal(readProcessCommand(8), null, 'an unproven state is never granted, never signaled');
-  });
+macosOnly('the strict observation refuses every state outside the exact native set', async () => {
+  for (const state of ['?', 'U', 'S?', 'Ss', 'RS']) {
+    await runWithDarwinIdentityScope(async () => {
+      bindDarwinIdentityObserver({
+        observe: () => found({ state, command: '/repo/dist/src/daemon.js' }),
+        list: () => [],
+      });
+      assert.deepEqual(
+        readDarwinIdentity(8),
+        { outcome: 'unanswered' },
+        `state ${JSON.stringify(state)} is not a documented native state`,
+      );
+      assert.equal(
+        readProcessCommand(8, `macos:${BIRTH}`),
+        null,
+        'an unproven state is never granted, never signaled',
+      );
+    });
+  }
 });

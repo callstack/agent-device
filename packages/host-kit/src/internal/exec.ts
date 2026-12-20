@@ -992,5 +992,8 @@ export function bindDaemonIdentityObserver(observer: DarwinIdentityObserver | un
 }
 
 export function currentDarwinIdentityObserver(): DarwinIdentityObserver | undefined {
-  return darwinIdentityContext.getStore()?.observer ?? processDarwinIdentityObserver;
+  // An existing scope is the answer even when its observer is explicitly empty: the daemon
+  // binding never leaks into an invocation that chose to answer nothing.
+  const scope = darwinIdentityContext.getStore();
+  return scope === undefined ? processDarwinIdentityObserver : scope.observer;
 }
