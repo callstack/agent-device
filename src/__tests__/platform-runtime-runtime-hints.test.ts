@@ -265,6 +265,35 @@ test('applyRuntimeHintValues distinguishes run-as denial from general write fail
           );
           assert.equal(error.details?.exitCode, 1);
           assert.match(String(error.details?.stderr), /not debuggable/);
+          assert.equal(error.details?.reason, undefined);
+          return true;
+        },
+      );
+    } finally {
+      delete process.env.AGENT_DEVICE_TEST_RUN_AS_ID_EXIT_CODE;
+      delete process.env.AGENT_DEVICE_TEST_RUN_AS_ID_STDERR;
+    }
+  });
+});
+
+test('applyRuntimeHintValues refuses with a typed reason when run-as cannot drop privileges', async () => {
+  await withMockedAdb(async ({ device }) => {
+    const stderr = 'run-as: setegid(AID_PACKAGE_INFO) failed: Operation not permitted';
+    process.env.AGENT_DEVICE_TEST_RUN_AS_ID_EXIT_CODE = '1';
+    process.env.AGENT_DEVICE_TEST_RUN_AS_ID_STDERR = stderr;
+    try {
+      await assert.rejects(
+        applyRuntimeHintValues({
+          device,
+          appId: 'com.example.demo',
+          values: { metroHost: 'localhost', metroPort: '8097' },
+        }),
+        (error: unknown) => {
+          assert.ok(error instanceof AppError);
+          assert.equal(error.code, 'UNSUPPORTED_OPERATION');
+          assert.equal(error.details?.reason, 'android_run_as_unavailable');
+          assert.match(String(error.details?.hint), /--metro-port 8081/);
+          assert.equal(error.details?.stderr, stderr);
           return true;
         },
       );
