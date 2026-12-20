@@ -8,6 +8,8 @@ vi.mock('@agent-device/plugins/plugin-sync', () => ({
     order.push('sync');
     return { kind: 'current' };
   }),
+  // The requestless ensure now binds the installed reader; no selection here, so it answers none.
+  resolveDarwinIdentityReader: vi.fn(async () => undefined),
 }));
 
 vi.mock('../daemon-client-startup.ts', async (importOriginal) => ({

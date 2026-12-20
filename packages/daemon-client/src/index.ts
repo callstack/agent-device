@@ -580,8 +580,13 @@ export async function ensureDaemon(options: EnsureDaemonOptions = {}): Promise<D
   // A requestless ensure prepares plugins before it may start a daemon; the CLI and MCP transport
   // decide per request instead.
   await (await import('@agent-device/plugins/plugin-sync')).prepareInstalledPlugins(host);
-  const { ensureDaemon: ensure } = await import('./daemon-client-ensure.ts');
-  return await ensure(options, host);
+  // The installed reader answers the launch's identity reads — the birth probe included — so a
+  // plugin-selected host proves its daemon from the plugin rather than the process table. The
+  // requestless ensure carries no signal, so the scope binds without a cancellation guard.
+  return await withScopedIdentityReader(createIdentityReaderResolver(host), async () => {
+    const { ensureDaemon: ensure } = await import('./daemon-client-ensure.ts');
+    return await ensure(options, host);
+  });
 }
 
 /**
