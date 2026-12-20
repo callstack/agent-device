@@ -31,7 +31,6 @@ export {
   waitForProcessExit,
 } from './internal/host-process.ts';
 export type {
-  DarwinIdentity,
   DarwinIdentityObservation,
   DarwinIdentityObserver,
   GracefulStopSignal,
@@ -92,31 +91,24 @@ export async function readProcessExecutablePaths(
 
 // The Darwin reader is loaded lazily: the process table answers every read until the module
 // loads, and the module registers its answers into the read layer as it loads.
-let darwinReader: typeof import('./internal/darwin-identity.ts') | undefined;
-let darwinReaderLoading: Promise<void> | undefined;
+let darwinIdentity: Promise<typeof import('./internal/darwin-identity.ts')> | undefined;
 
-function loadDarwinReader(): Promise<void> {
-  darwinReaderLoading ??= import('./internal/darwin-identity.ts').then((module) => {
-    darwinReader = module;
-  });
-  return darwinReaderLoading;
+function loadDarwinIdentity(): Promise<typeof import('./internal/darwin-identity.ts')> {
+  return (darwinIdentity ??= import('./internal/darwin-identity.ts'));
 }
 
 export async function runWithDarwinIdentityScope<T>(task: () => Promise<T>): Promise<T> {
-  await loadDarwinReader();
-  return darwinReader?.runWithDarwinIdentityScope(task) ?? task();
+  return await (await loadDarwinIdentity()).runWithDarwinIdentityScope(task);
 }
 
 export async function bindDarwinIdentityObserver(
   observer: DarwinIdentityObserver | undefined,
 ): Promise<void> {
-  await loadDarwinReader();
-  darwinReader?.bindDarwinIdentityObserver(observer);
+  (await loadDarwinIdentity()).bindDarwinIdentityObserver(observer);
 }
 
 export async function bindDaemonIdentityObserver(
   observer: DarwinIdentityObserver | undefined,
 ): Promise<void> {
-  await loadDarwinReader();
-  darwinReader?.bindDaemonIdentityObserver(observer);
+  (await loadDarwinIdentity()).bindDaemonIdentityObserver(observer);
 }

@@ -27,6 +27,7 @@ import type { DaemonClientSettings, EnsuredDaemon } from './daemon-client-lifecy
 import type { EnsuringTransportOptions } from './daemon-client-ensuring.ts';
 import {
   createRequestGuard,
+  createStartupWaitGuard,
   readRemoteDaemonHealth,
   sendRequest as sendDaemonRequest,
 } from './daemon-client-transport.ts';
@@ -495,16 +496,14 @@ export { createRequestGuard };
 
 /**
  * One owner's answer to "which reader do my local identity reads use": a lazy resolver caches the
- * resolved observer for the client or server that owns it, so two SDK clients with distinct hosts
- * in one process never share a first-home-wins answer, and the resolution happens at the first
- * read that needs it — never at process start or per request.
+ * resolved observer for the owner, and the resolution happens at the first read that needs it.
  */
 export type IdentityReaderResolver = Readonly<{
   resolve(): Promise<DarwinIdentityObserver | undefined>;
 }>;
 
-// One import promise for every resolver: concurrent resolvers share the load instead of racing
-// it, and the module loads at the first resolution, never at import time.
+// One import promise for every resolver: the module loads at the first resolution, never at
+// import time.
 let identityPluginSync: Promise<typeof import('@agent-device/plugins/plugin-sync')> | undefined;
 
 function loadIdentityPluginSync(): Promise<typeof import('@agent-device/plugins/plugin-sync')> {
@@ -528,27 +527,23 @@ export function createIdentityReaderResolver(
 }
 
 /**
- * Runs `task` inside an identity scope bound to the resolver's cached observer. An empty observer
- * binds too: the scope shadows any process-wide binding and the reads answer from the process
- * table. No global binding happens here; the daemon keeps its own.
- *
- * The request guard wraps the resolution: a cancelled wait releases at once instead of holding a
- * queue behind a stalled factory, and a resolution that finishes after cancellation never
- * dispatches `task`.
+ * Runs `task` inside an identity scope bound to the resolver's cached observer; an empty observer
+ * binds too, so the scope shadows any process-wide binding. The resolution and the reader module
+ * load are pre-dispatch waits: a cancellation releases them at once, and nothing dispatches after
+ * one.
  */
 export async function withScopedIdentityReader<T>(
   resolver: IdentityReaderResolver,
   task: () => Promise<T>,
   signal?: AbortSignal,
 ): Promise<T> {
-  const guard = createRequestGuard({ signal });
-  guard.refuseIfAborted();
-  const observer = await guard.guard(() => resolver.resolve());
-  guard.refuseIfAborted();
-  const { bindDarwinIdentityObserver, runWithDarwinIdentityScope } =
-    await import('@agent-device/host-kit/process');
-  return await runWithDarwinIdentityScope(async () => {
-    await bindDarwinIdentityObserver(observer);
+  const wait = createStartupWaitGuard({ signal });
+  const observer = await wait.guard(() => resolver.resolve());
+  const hostKit = await wait.guard(() => import('@agent-device/host-kit/process'));
+  return await hostKit.runWithDarwinIdentityScope(async () => {
+    await hostKit.bindDarwinIdentityObserver(observer);
+    // No await stands between this check and the dispatch.
+    wait.refuseIfAborted();
     return await task();
   });
 }

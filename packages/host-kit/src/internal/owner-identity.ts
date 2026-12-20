@@ -8,11 +8,11 @@ import {
   readHostProcessIdentityObservationsAsync,
   readProcessIdentityFacts,
   readProcessStartTime,
-  type HostProcessIdentityObservation,
 } from './host-process.ts';
 import { PROCESS_IDENTITY_READ_REASONS } from './exec.ts';
 import type {
   DarwinIdentityObserver,
+  HostProcessIdentityObservation,
   ProcessIdentityReadUnavailable,
   ProcessIdentityReadUnavailableReason,
 } from './host-process-types.ts';
@@ -52,11 +52,7 @@ let currentOwnerIdentity: RememberedOwnerIdentity | undefined;
 
 /**
  * This process's identity. A process's own start time never changes, so the first readable answer
- * is kept for the life of the process and every later call is free — but only under the reader
- * that produced it. A remembered answer never crosses a reader change: an identity read before
- * the plugin bound must not serve the reader the plugin binds, and a scope switch swaps readers
- * even inside one process. An unreadable start time is not kept: the next call asks the host
- * again rather than recording an owner without one.
+ * is kept — but only under the reader that produced it, and an unreadable start time is not kept.
  */
 export function readCurrentOwnerIdentity(): OwnerIdentity {
   const reader = currentDarwinIdentityObserver();

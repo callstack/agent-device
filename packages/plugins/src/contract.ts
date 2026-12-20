@@ -197,10 +197,8 @@ export type Contribution =
   | DarwinIdentityContribution;
 
 /**
- * The in-process macOS identity claim (#2376 scope decision): the installed reader fills
- * host-kit's identity hook through the process loader, so the claim activates nothing here and
- * carries no setup. The contribution must carry the one kernel reader; host-kit narrows its shape
- * at the boundary.
+ * The in-process macOS identity claim: the installed reader fills host-kit's identity hook
+ * through the process loader, so the claim activates nothing here and carries no setup.
  */
 export type DarwinIdentityContribution = Readonly<{
   kind: 'darwin-identity';

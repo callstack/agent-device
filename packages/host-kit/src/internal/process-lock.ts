@@ -13,8 +13,8 @@ import {
   isProcessAlive,
   readHostProcessIdentityObservations,
   readHostProcessIdentityObservationsAsync,
-  type HostProcessIdentityObservation,
 } from './host-process.ts';
+import type { HostProcessIdentityObservation } from './host-process-types.ts';
 import {
   canObserveGuardHolder,
   classifyOwnerLiveness,

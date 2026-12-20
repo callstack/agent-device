@@ -8,6 +8,7 @@ const BIRTH_A = '1797717675:293870';
 const BIRTH_B = '1797717676:293871';
 const PROBE_PID = 4_242_424;
 const HOST_PLATFORM = Object.getOwnPropertyDescriptor(process, 'platform')!;
+const { seam } = vi.hoisted(() => ({ seam: { abort: undefined as (() => void) | undefined } }));
 
 vi.mock('@agent-device/plugins/plugin-sync', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@agent-device/plugins/plugin-sync')>();
@@ -18,6 +19,20 @@ vi.mock('@agent-device/plugins/plugin-sync', async (importOriginal) => {
       if (env.AGENT_DEVICE_HOME === '/home-b') return observerFor(BIRTH_B);
       return undefined;
     }),
+  };
+});
+
+// The bind seam: the one await between the last pre-dispatch wait and the dispatch itself.
+vi.mock('@agent-device/host-kit/process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@agent-device/host-kit/process')>();
+  return {
+    ...actual,
+    bindDarwinIdentityObserver: vi.fn(
+      async (observer: Parameters<typeof actual.bindDarwinIdentityObserver>[0]) => {
+        seam.abort?.();
+        return await actual.bindDarwinIdentityObserver(observer);
+      },
+    ),
   };
 });
 
@@ -37,6 +52,7 @@ function observerFor(birth: string) {
 }
 
 afterEach(async () => {
+  seam.abort = undefined;
   await bindDaemonIdentityObserver(undefined);
   Object.defineProperty(process, 'platform', HOST_PLATFORM);
   vi.restoreAllMocks();
@@ -44,8 +60,8 @@ afterEach(async () => {
   vi.resetModules();
 });
 
-// The review's rule on the client routes: each owner answers from the reader its own home
-// selected, concurrently and cached — and an empty answer shadows any process-wide binding.
+// Each owner answers from the reader its own home selected, concurrently and cached; an empty
+// answer shadows any process-wide binding.
 test('each owner resolves its own home once, and concurrent scopes answer their own readers', async () => {
   Object.defineProperty(process, 'platform', { ...HOST_PLATFORM, value: 'darwin' });
   const { createIdentityReaderResolver, withScopedIdentityReader } = await import('../index.ts');
@@ -73,8 +89,8 @@ test('each owner resolves its own home once, and concurrent scopes answer their 
   assert.equal(vi.mocked(resolveDarwinIdentityReader).mock.calls.length, 3);
 });
 
-// The review's rule on cancellation: a cancelled wait releases at once, so no queue waits on a
-// stalled factory, and a factory that answers after the cancellation dispatches nothing.
+// A cancelled wait releases at once, and neither a late factory answer nor a cancellation at the
+// bind seam dispatches.
 test('a cancelled resolution releases the caller and never dispatches a late factory answer', async () => {
   Object.defineProperty(process, 'platform', { ...HOST_PLATFORM, value: 'darwin' });
   const { createIdentityReaderResolver, withScopedIdentityReader } = await import('../index.ts');
@@ -106,5 +122,28 @@ test('a cancelled resolution releases the caller and never dispatches a late fac
   assert.equal(error.details?.reason, 'request_canceled');
   release?.();
   await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(dispatched, false);
+});
+
+// A cancellation that lands while the observer binds still beats the dispatch.
+test('a cancellation at the bind seam never dispatches', async () => {
+  Object.defineProperty(process, 'platform', { ...HOST_PLATFORM, value: 'darwin' });
+  const { createIdentityReaderResolver, withScopedIdentityReader } = await import('../index.ts');
+  const controller = new AbortController();
+  seam.abort = () => controller.abort();
+  let dispatched = false;
+  const pending = withScopedIdentityReader(
+    createIdentityReaderResolver(
+      createTestHostEnvironment({ env: { AGENT_DEVICE_HOME: '/home-a' } }),
+    ),
+    async () => {
+      dispatched = true;
+      return 'ran';
+    },
+    controller.signal,
+  );
+  const error = await pending.catch((caught: unknown) => caught);
+  assert.ok(error instanceof AppError, `expected the typed cancellation, got ${String(error)}`);
+  assert.equal(error.details?.reason, 'request_canceled');
   assert.equal(dispatched, false);
 });

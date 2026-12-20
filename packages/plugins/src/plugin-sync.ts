@@ -5,7 +5,6 @@ import { resolveUserConfigPath } from '@agent-device/host-kit/path-resolution';
 import { writeStderrBestEffort } from '@agent-device/host-kit/stderr';
 import { isRecord } from '@agent-device/kernel/record';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
-import type { DarwinIdentityContribution } from './contract.ts';
 import type { SyncFailure, SyncResult } from './store-sync.ts';
 import type { SelectedPluginLoad } from './store.ts';
 
@@ -117,12 +116,8 @@ type RegisteredDarwinIdentityObserver = Parameters<
 
 /**
  * Resolves the installed darwin-identity plugin's observer, or nothing: no selection answers
- * nothing and the Darwin identity reads answer from the process table. A selected package loads
- * through the store's one validated loader, and the shared contract rules validate it: the factory
- * result through `validateAgentDevicePlugin` and its claims against the package metadata through
- * `assertClaimsMatchDeclaration`. A selected package that cannot be loaded or validated is never a
- * silent fall back: one fixed stderr line names the plugin, and the thrown plugin text never
- * reaches it.
+ * nothing and identity reads answer from the process table. A selected package that cannot load
+ * or validate warns one fixed stderr line; the thrown plugin text never reaches it.
  */
 export async function resolveDarwinIdentityReader(
   env: NodeJS.ProcessEnv,
@@ -130,16 +125,10 @@ export async function resolveDarwinIdentityReader(
   if (process.platform !== 'darwin') return undefined;
   const { DARWIN_IDENTITY_PLUGIN_PACKAGE } =
     await import('@agent-device/contracts/plugin-installation');
-  let selected: SelectedPluginLoad | undefined;
   try {
     const { loadSelectedPlugin } = await import('./store.ts');
-    selected = await loadSelectedPlugin(env, DARWIN_IDENTITY_PLUGIN_PACKAGE);
-  } catch {
-    warnIdentityLoadFailure(DARWIN_IDENTITY_PLUGIN_PACKAGE);
-    return undefined;
-  }
-  if (selected === undefined) return undefined;
-  try {
+    const selected = await loadSelectedPlugin(env, DARWIN_IDENTITY_PLUGIN_PACKAGE);
+    if (selected === undefined) return undefined;
     return await loadIdentityObserver(selected);
   } catch {
     warnIdentityLoadFailure(DARWIN_IDENTITY_PLUGIN_PACKAGE);
@@ -155,9 +144,7 @@ function warnIdentityLoadFailure(packageName: string): void {
 
 /**
  * Validates the loaded package as the identity plugin with the registry's own rules and answers
- * its observer, or throws: the declared darwin-identity claim, the contract version, duplicate or
- * extra claims, the contribution's `createObserver`, and an observer whose `observe` and `list`
- * are functions.
+ * its observer, or throws.
  */
 async function loadIdentityObserver(
   selected: SelectedPluginLoad,
@@ -169,14 +156,16 @@ async function loadIdentityObserver(
   const { assertClaimsMatchDeclaration } = await import('./registry.ts');
   const claims = validateAgentDevicePlugin(selected.result);
   assertClaimsMatchDeclaration(selected.declaredClaims, selected.packageName, claims);
-  const contribution = claims.find((claim) => claim.kind === 'darwin-identity')?.contribution as
-    | DarwinIdentityContribution
-    | undefined;
-  const observer: unknown = contribution?.createObserver();
+  const contribution = claims.find((claim) => claim.kind === 'darwin-identity')?.contribution;
+  // The factory may be async, and its rejection is this loader's failure, never an unhandled one.
+  const observer: unknown =
+    isRecord(contribution) && contribution.kind === 'darwin-identity'
+      ? await contribution.createObserver()
+      : undefined;
   if (
     !isRecord(observer) ||
-    typeof (observer as { observe?: unknown }).observe !== 'function' ||
-    typeof (observer as { list?: unknown }).list !== 'function'
+    typeof observer.observe !== 'function' ||
+    typeof observer.list !== 'function'
   ) {
     throw new Error('the plugin answers no identity observer');
   }

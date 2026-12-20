@@ -302,7 +302,7 @@ async function loadSlot(
   try {
     raw = await slot.candidate.load();
     const returned = validateAgentDevicePlugin(raw);
-    assertDeclaredClaims(slot.candidate, returned);
+    assertClaimsMatchDeclaration(slot.candidate.declaredClaims, slot.candidate.package, returned);
     const declaredOrder = [...reservations.keys()];
     slot.claims = [...returned]
       .sort((a, b) => declaredOrder.indexOf(claimKeyOf(a)) - declaredOrder.indexOf(claimKeyOf(b)))
@@ -348,9 +348,8 @@ function failedLoadClaims(
 }
 
 /**
- * After the factory runs, declared and returned claims must be exactly equal, unordered. One rule,
- * shared by the registry's slot load and the identity loader: the package's static claims and its
- * factory's answers name the same claim space.
+ * After the factory runs, declared and returned claims must be exactly equal, unordered: one
+ * rule shared by the registry's slot load and the identity loader.
  */
 export function assertClaimsMatchDeclaration(
   declared: readonly PluggedClaim[] | undefined,
@@ -374,10 +373,6 @@ export function assertClaimsMatchDeclaration(
       },
     );
   }
-}
-
-function assertDeclaredClaims(candidate: PluginCandidate, returned: readonly PluggedClaim[]): void {
-  assertClaimsMatchDeclaration(candidate.declaredClaims, candidate.package, returned);
 }
 
 type RegistryScope = 'all' | 'replay-backends' | 'platforms';

@@ -11,11 +11,8 @@ vi.mock('./exec.ts', async () => ({
   runCmd: mockRunCmd,
 }));
 
-import {
-  stopProcessAndConfirmExit,
-  type ConfirmedProcessStop,
-  type ProcessStopTarget,
-} from './host-process.ts';
+import { stopProcessAndConfirmExit, type ConfirmedProcessStop } from './host-process.ts';
+import type { ProcessStopTarget } from './host-process-types.ts';
 
 const PID = 4242;
 const BUDGET = { termTimeoutMs: 1_000, killTimeoutMs: 500 };

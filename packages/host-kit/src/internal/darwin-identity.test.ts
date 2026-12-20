@@ -81,13 +81,11 @@ test('one observation answers the recorded birth and the command it carried', ()
   // One answer validates the recorded birth and its command together; a second read never happens.
   assert.equal(readProcessCommand(4_242_424, TOKEN), '/observed/original');
   assert.equal(observations, 1);
-  // A recorded birth no answer carries returns nothing, from the one observation it took.
   assert.equal(readProcessCommand(4_242_424, 'macos:1797717677:293872'), null);
   assert.equal(observations, 2);
 });
 
 test('a command the reader did not read never travels with a birth', () => {
-  // Every outcome but a successful argv read leaves the command unknown, even beside a stale string.
   for (const commandOutcome of ['denied', 'failed', 'gone', 'malformed', '']) {
     bindDaemonIdentityObserver(
       stubObserver({ command: '/observed/stale', commandOutcome, commandErrno: 'EACCES' }),
@@ -100,7 +98,6 @@ test('a command the reader did not read never travels with a birth', () => {
 
 test('a command the reader cannot match stays unreadable, never a different process command', () => {
   bindDaemonIdentityObserver(stubObserver());
-  // A recorded birth from another lifetime or another reader answers nothing.
   assert.equal(readProcessCommand(4_242_424, 'posix:1797717675000'), null);
   assert.equal(readProcessCommand(4_242_424, 'macos:1797717676:293871'), null);
 });
@@ -125,7 +122,6 @@ test('a refused read reports its typed refusal at the read that lost the evidenc
   );
   assert.deepEqual(refusals, []);
 
-  // The command read refuses on its own outcome, beside the identity it answers.
   refusals.length = 0;
   bindDaemonIdentityObserver(
     stubObserver({ command: null, commandOutcome: 'denied', commandErrno: 'EACCES' }),
@@ -179,8 +175,6 @@ test('the snapshots answer state and birth from the reader, sync and async', asy
 });
 
 test('an observation outside the exact sets answers nothing', () => {
-  // A malformed birth, an unknown state, an unknown status and a reader that throws all stay
-  // unknown evidence: the strict sets refuse to widen into a proof.
   for (const overrides of [
     { birth: '0:1' },
     { birth: '-1:2' },

@@ -131,9 +131,8 @@ export function createAgentDeviceClient(
 ): AgentDeviceClient {
   const host = deps.host ?? captureHostEnvironment(process);
   const defaultTransport = createDaemonTransport(host);
-  // The SDK client's identity entry: its own resolver caches the installed reader for this
-  // client's host, and every local default-transport request runs inside a scope bound to it. A
-  // custom transport belongs to the embedder, and a remote request never reads local identity.
+  // The SDK client resolves its own home for its local default-transport requests; a custom
+  // transport belongs to the embedder, and a remote request never reads local identity.
   const identityResolver = createIdentityReaderResolver(host);
   const transport: AgentDeviceDaemonTransport = deps.transport
     ? deps.transport
@@ -144,7 +143,7 @@ export function createAgentDeviceClient(
         return await withScopedIdentityReader(
           identityResolver,
           () => defaultTransport(request, context),
-          context.signal,
+          context?.signal,
         );
       };
   // A typo in a JSON or JS config must not fall through to the default and manage a daemon.

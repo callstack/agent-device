@@ -39,8 +39,7 @@ export function bindDaemonIdentityObserver(observer: DarwinIdentityObserver | un
 }
 
 export function currentDarwinIdentityObserver(): DarwinIdentityObserver | undefined {
-  // An existing scope is the answer even when its observer is explicitly empty: the process
-  // binding never leaks into an invocation that chose to answer nothing.
+  // An existing scope answers even when its observer is explicitly empty: the process binding never leaks into it.
   const scope = darwinIdentityContext.getStore();
   return scope === undefined ? processDarwinIdentityObserver : scope.observer;
 }
@@ -50,14 +49,18 @@ const boundObserver = (): DarwinIdentityObserver | undefined =>
 
 /** One identity observation: the bound reader's translation, or `undefined` when no reader is bound and the process table answers. */
 function observedIdentityFrom(observer: DarwinIdentityObserver, pid: number): DarwinIdentity {
+  // A pid the read layer would not ask the process table about never reaches the native read.
+  if (!Number.isInteger(pid) || pid <= 0) return { outcome: 'unanswered' };
   try {
     const observed = observer.observe(pid);
     if (observed.status === 'found') {
+      // The token grammar and the state set read strings: a non-string birth or state proves nothing.
+      if (typeof observed.birth !== 'string') return { outcome: 'unanswered' };
       const startTime = `macos:${observed.birth}`;
       if (macosStartTimeTokenSource(startTime) === undefined) return { outcome: 'unanswered' };
-      if (!DARWIN_PROCESS_STATE.test(observed.state)) return { outcome: 'unanswered' };
-      // The command travels only when the reader answered it: a refused read keeps its exact
-      // errno, and every other outcome leaves the command unknown beside this birth.
+      if (typeof observed.state !== 'string' || !DARWIN_PROCESS_STATE.test(observed.state))
+        return { outcome: 'unanswered' };
+      // The command travels only when the reader answered it; every other outcome leaves it unknown.
       const commandRead =
         observed.commandOutcome === 'read' && typeof observed.command === 'string';
       const commandRefusal =
@@ -93,9 +96,8 @@ function darwinRefusal(errno: string): ProcessIdentityReadUnavailable {
 
 /**
  * The bound reader's answer for one process-table field, or `undefined` when the process table
- * must answer: no reader bound, or the host is not Darwin. With an `expectedStartTime`, ONE
- * observation validates the recorded birth and answers the command it carried, so an old birth can
- * never pair with a replacement process's command.
+ * must answer. With an `expectedStartTime`, ONE observation validates the recorded birth and
+ * answers the command it carried.
  */
 export function observedDarwinField(
   pid: number,
@@ -120,8 +122,8 @@ export function observedDarwinField(
 }
 
 /**
- * The bound reader's answers for a batch, or `undefined` when the process table must answer.
- * The reader answers each pid from the kernel; an unanswered pid stays unknown, never absent.
+ * The bound reader's answers for a batch, or `undefined` when the process table must answer; an
+ * unanswered pid stays unknown, never absent.
  */
 export function observedDarwinIdentityRows(
   pids: readonly number[],
@@ -167,8 +169,8 @@ export const listHostProcessIdentities = (): readonly HostProcessInfo[] | null =
   }
 };
 
-// Registering on load hands the read layer these answers whoever loads this module — the process
-// facade or a test. Before any load, the slot is empty and the process table answers.
+// Registering on load hands the read layer these answers to whoever loads this module; before
+// any load the slot is empty and the process table answers.
 setDarwinIdentityReader({
   observedDarwinField,
   observedDarwinIdentityRows,

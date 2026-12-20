@@ -38,11 +38,16 @@ afterEach(() => {
   gate.release = undefined;
 });
 
-// The review's rule on the SDK route: the client resolves its own home before its first local
-// request — once — and never loads the plugin for a remote request or an embedder's transport.
+const localClient = () =>
+  createAgentDeviceClient(
+    {},
+    { host: createTestHostEnvironment({ env: { AGENT_DEVICE_HOME: '/sdk-home' } }) },
+  );
+
+// The client resolves its own home before its first local request — once — and never loads the
+// plugin for a remote request or an embedder's transport.
 test('the SDK client resolves its own home before its first local request, once', async () => {
-  const host = createTestHostEnvironment({ env: { AGENT_DEVICE_HOME: '/sdk-home' } });
-  const client = createAgentDeviceClient({}, { host });
+  const client = localClient();
 
   await client.sessions.list();
   await client.sessions.list();
@@ -79,8 +84,7 @@ test("an embedder transport is the embedder's: no resolution rides it", async ()
   assert.deepEqual(order, ['custom-send']);
 });
 
-// The review's rule on cancellation: the caller's wait releases at cancel, and a factory that
-// answers late never sends the request.
+// The caller's wait releases at cancel, and a factory that answers late never sends the request.
 test('a request canceled during resolution never sends when the factory answers late', async () => {
   vi.mocked(resolveDarwinIdentityReader).mockImplementationOnce(async () => {
     order.push('resolve-stalled');
@@ -89,8 +93,7 @@ test('a request canceled during resolution never sends when the factory answers 
     });
     return undefined;
   });
-  const host = createTestHostEnvironment({ env: { AGENT_DEVICE_HOME: '/sdk-home' } });
-  const client = createAgentDeviceClient({}, { host });
+  const client = localClient();
   const controller = new AbortController();
   const rejection = client.sessions
     .list({ signal: controller.signal })

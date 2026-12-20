@@ -1,10 +1,6 @@
 import { createMcpMessageHandler, type JsonRpcMessage, type McpMessageHandler } from './router.ts';
 import { jsonRpcRequestSchema, type JsonRpcId } from '@agent-device/kernel/contracts';
 import { captureHostEnvironment } from '@agent-device/host-kit/environment';
-import {
-  createIdentityReaderResolver,
-  withScopedIdentityReader,
-} from '@agent-device/daemon-client';
 
 type JsonRpcResponse = NonNullable<Awaited<ReturnType<McpMessageHandler>>>;
 type PayloadContext = { signal?: AbortSignal };
@@ -132,20 +128,29 @@ export function createMcpStdioSession(options: {
   };
 }
 
+type IdentityEntry = {
+  withScopedIdentityReader: typeof import('@agent-device/daemon-client').withScopedIdentityReader;
+  resolver: import('@agent-device/daemon-client').IdentityReaderResolver;
+};
+
 /** One server's JSON-RPC payload boundary: single messages and legacy batches. */
 export function createMcpPayloadHandler(options: { structured: boolean }) {
   const handleMessage = createMcpMessageHandler(options);
-  // The MCP server's identity entry: one resolver per server. Only a tool call reaches it, and
-  // every call binds the cached observer into its own scope.
-  const identityResolver = createIdentityReaderResolver(captureHostEnvironment(process));
+  // The MCP server's identity entry: the daemon-client module and this server's resolver load
+  // with the first tool call — one cached load — and each call binds its observer into its scope.
+  let identityEntry: Promise<IdentityEntry> | undefined;
   return async (payload: unknown, context: PayloadContext = {}): Promise<unknown | null> => {
     const serve = async (): Promise<unknown | null> =>
       Array.isArray(payload)
         ? await handleMcpBatch(handleMessage, payload)
         : await handleInboundMessage(handleMessage, payload, context);
-    return singleMessage(payload)?.method === 'tools/call'
-      ? await withScopedIdentityReader(identityResolver, serve, context.signal)
-      : await serve();
+    if (singleMessage(payload)?.method !== 'tools/call') return await serve();
+    identityEntry ??= import('@agent-device/daemon-client').then((entry) => ({
+      withScopedIdentityReader: entry.withScopedIdentityReader,
+      resolver: entry.createIdentityReaderResolver(captureHostEnvironment(process)),
+    }));
+    const { withScopedIdentityReader, resolver } = await identityEntry;
+    return await withScopedIdentityReader(resolver, serve, context.signal);
   };
 }
 

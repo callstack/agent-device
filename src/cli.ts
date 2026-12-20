@@ -101,8 +101,8 @@ export async function runCli(
 ): Promise<void> {
   // One invocation prepares each plugin home once, whichever route or transport asks first.
   const { withPluginPreparation } = await import('@agent-device/plugins/plugin-sync');
-  // The invocation's identity scope: preparation binds the resolved observer after the plugin
-  // sync, and every identity read in this invocation answers from it.
+  // The invocation's identity scope: every identity read in this invocation answers from the
+  // observer bound after the plugin sync.
   const { runWithDarwinIdentityScope } = await import('@agent-device/host-kit/process');
   await runWithDarwinIdentityScope(async () =>
     withCommandHost(
@@ -147,8 +147,8 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
       const { bindDarwinIdentityReader, prepareInstalledPlugins } =
         await import('@agent-device/plugins/plugin-sync');
       if (commandSyncsPlugins(command)) await prepareInstalledPlugins(host, { core: version });
-      // After the conditional sync, so a command that installs or replaces the identity plugin is
-      // seen here; the resolved observer binds into this invocation's scope for every later read.
+      // After the conditional sync, so a command that installs or replaces the identity plugin
+      // binds the reader every later read answers from.
       await bindDarwinIdentityReader(host.env);
       if (parsed.flags.appUrl) registerDiagnosticSensitiveValue(parsed.flags.appUrl);
       const debugOutputEnabled = isParsedDebugRequested(command, parsed.providedFlags);

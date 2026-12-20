@@ -149,11 +149,7 @@ export type DarwinIdentityObserver = Readonly<{
   list(): ReadonlyArray<{ pid: number; ppid: number }>;
 }>;
 
-/**
- * The answer bundle the lazily loaded darwin reader registers into the read layer when it loads.
- * While the slot is empty the process table answers every read; the bundle is what a bound reader
- * answers through.
- */
+/** The answer bundle the lazily loaded darwin reader registers on load; while the slot is empty the process table answers every read. */
 export type DarwinIdentityReader = Readonly<{
   observedDarwinField: (
     pid: number,

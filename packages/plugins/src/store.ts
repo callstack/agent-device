@@ -257,9 +257,7 @@ export type SelectedPluginLoad = Readonly<{
 
 /**
  * The store's one selected-package loader: reads the selection for `name`, validates the package
- * through the store's own rules, runs the Node floor and calls the factory with the selection's
- * options. Nothing is selected, or the package cannot be read, answers `undefined`; no other
- * package is read or loaded.
+ * and runs the factory. Nothing is selected, or the package cannot be read, answers `undefined`.
  */
 export async function loadSelectedPlugin(
   env: NodeJS.ProcessEnv,
