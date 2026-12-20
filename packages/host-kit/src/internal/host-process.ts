@@ -16,7 +16,6 @@ import type {
   IdentityReadRequest,
   ListHostProcessesOptions,
   PosixProcessFieldRead,
-  ProcessIdentityReadFailure,
   ProcessIdentityReadFailureObserver,
   ProcessIdentityVerdict,
   ProcessStopBudget,
