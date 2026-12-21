@@ -474,7 +474,7 @@ export function createReplaySession(
       const ref = lookup();
       return {
         ...bindInternalObservationAuthority({ sessionStore: store, ref, signal, isActive }),
-        capture: async ({ flags, logPath: captureLogPath }) => {
+        capture: async ({ flags, includeRects, logPath: captureLogPath }) => {
           if (!ref) {
             throw new AppError('NO_ACTIVE_SESSION', `Session "${name}" is no longer active.`);
           }
@@ -489,9 +489,6 @@ export function createReplaySession(
             const session = assertCurrent();
             const bound = await bindCaptureFor(ref.lifetime, session);
             assertCurrent();
-            // Replay uses interactive captures for actions whose target must have bounds.
-            const includeRects =
-              session.device.platform === 'web' ? flags?.snapshotInteractiveOnly : undefined;
             return await captureSnapshot({
               device: session.device,
               includeRects,

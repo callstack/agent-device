@@ -139,7 +139,7 @@ test('target verification captures through the request-bound capture and records
   expect(disclosures()).toEqual([]);
 });
 
-test('replay verifies a recorded web click when the provider returns bounds only on request', async () => {
+test('web replay verifies clicks and ID-bearing reads with the geometry batch', async () => {
   const fixture = selectorCaptureFixture({
     snapshot: ({ options }) => ({
       backend: 'web',
@@ -150,7 +150,9 @@ test('replay verifies a recorded web click when the provider returns bounds only
           ref: 'e1',
           type: 'button',
           label: 'Save',
-          ...(options?.includeRects ? { rect: { x: 10, y: 10, width: 40, height: 20 } } : {}),
+          ...(options?.includeRects
+            ? { identifier: 'save', rect: { x: 10, y: 10, width: 40, height: 20 } }
+            : {}),
         },
       ],
     }),
@@ -160,6 +162,10 @@ test('replay verifies a recorded web click when the provider returns bounds only
     [
       '# agent-device:target-v1 {"role":"button","label":"Save","ancestry":[],"sibling":0,"viewportOrder":0,"verification":"verified"}',
       'click "role=button label=Save"',
+      SAVE_ANNOTATION,
+      'is visible label=Save',
+      SAVE_ANNOTATION,
+      'get attrs id=save',
     ],
     {
       inspectFacts: fixture.inspectFacts,
@@ -172,7 +178,12 @@ test('replay verifies a recorded web click when the provider returns bounds only
   const response = await scene.replay();
 
   expect(response.ok).toBe(true);
-  expect(scene.invoked.map((req) => req.command)).toEqual(['click']);
+  expect(scene.invoked.map((req) => req.command)).toEqual(['click', 'is', 'get']);
+  expect(fixture.captures.map(({ options }) => options?.interactiveOnly)).toEqual([
+    true,
+    false,
+    false,
+  ]);
 });
 
 test.each(['close and reopen', 'open with refreshed device'])(
