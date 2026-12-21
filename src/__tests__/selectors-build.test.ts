@@ -290,3 +290,15 @@ test('web recording drops an ambiguous id from both the selector and target evid
     ]);
   }
 });
+
+test('a distinct test ID sharing the replay prefix does not hide a unique web selector', () => {
+  const prefix = 'x'.repeat(256);
+  const node = { index: 0, type: 'button', identifier: prefix + 'a', label: 'Reply' };
+  const nodes = [
+    node,
+    { index: 1, type: 'button', identifier: 'other', testId: prefix + 'b', label: 'Reply' },
+  ];
+  const chain = buildSelectorChainForNode(node, 'web', { action: 'click', nodes });
+  assert.equal(chain[0], `id="${node.identifier}"`);
+  assert.equal(computeTargetEvidence({ node, preActionNodes: nodes })?.id, prefix);
+});

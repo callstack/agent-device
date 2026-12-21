@@ -82,17 +82,23 @@ export function localIdentitiesEqual(a: LocalIdentity, b: LocalIdentity): boolea
 
 /**
  * #1269: an ID must be unique both as replay evidence (NFC, 256-byte cap)
- * and as the full id= selector. Count each matching node once across both attributes.
+ * and as the full id= selector. Only the primary identifier becomes replay evidence;
+ * a secondary test ID participates solely in selector matching.
  */
 export function idMatchCountInTree(nodes: readonly IdentityTreeNode[], id: string): number {
   const canonicalId = boundedIdentifier(id);
   const query = normalizeSelectorQuery(id);
-  const matches = (value: string | undefined) =>
-    value !== undefined &&
-    (normalizeSelectorQuery(value) === query || boundedIdentifier(value) === canonicalId);
+  const matchesSelector = (value: string | undefined) =>
+    value !== undefined && normalizeSelectorQuery(value) === query;
   let count = 0;
   for (const node of nodes) {
-    if (matches(node.identifier) || matches(node.testId)) count += 1;
+    if (
+      matchesSelector(node.identifier) ||
+      matchesSelector(node.testId) ||
+      (canonicalId !== undefined && boundedIdentifier(node.identifier) === canonicalId)
+    ) {
+      count += 1;
+    }
   }
   return count;
 }
