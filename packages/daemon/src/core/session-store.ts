@@ -222,15 +222,12 @@ export class SessionStore {
     claimOwnership: SessionState['deviceClaim'];
     lease: SessionState['lease'];
     device: DeviceInfo | undefined;
-    /** #5774: the app the live parent's record still names. */
-    appBundleId: SessionState['appBundleId'];
   } {
     const session = this.resolveCurrent(ref);
     return {
       claimOwnership: session?.deviceClaim,
       lease: session?.lease,
       device: session?.device,
-      appBundleId: session?.appBundleId,
     };
   }
 

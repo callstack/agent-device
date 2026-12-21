@@ -185,7 +185,6 @@ function claimOwnerTokens(): (string | undefined)[] {
   return inspectDeviceClaims({}, process.env).map((entry) => entry.claim?.ownerToken);
 }
 
-/** The app positionals the lifecycle fixture dispatched as platform closes, in order. */
 function dispatchedAppCloses(): string[][] {
   return mockDispatchOpen.mock.calls
     .filter(([, command]) => command === 'close')
@@ -927,20 +926,16 @@ test('with no parent session, an attempt-shaped open claims the device itself an
   assert.deepEqual(claimSessions(), []);
 });
 
-// #5774: the attempt's script-issued close borrows the parent's device but not app ownership. The
-// parent's record still names the app the attempt activated, so the attempt's targeted platform
-// close withholds it: the parent keeps its claim, still reads the app without a relaunch, and its
-// own close remains the dispatch that ends the app it names.
-test('the parent keeps its named app through a script-issued attempt close (#5774)', async () => {
+// #5774: both attempt closes withhold the app the verified live parent names; the parent reads it and ends it with its own close.
+test.each<[string, string]>([
+  ['script-issued close', 'open "com.example.demo"\nclose\n'],
+  ['suite cleanup close', 'open "com.example.demo"\n'],
+])('the parent keeps its named app through the %s (#5774)', async (label, script) => {
   const { sessionStore } = setup();
   const root = mkdtempForTestSync('agent-device-attempt-app-hold-');
-  fs.writeFileSync(
-    path.join(root, 'first-launch.ad'),
-    'context platform=android\nopen "com.example.demo"\nclose\n',
-  );
+  fs.writeFileSync(path.join(root, 'first-launch.ad'), `context platform=android\n${script}`);
   const { run, snapshot } = harness(sessionStore);
   await openParent(run, root, 'parent-open', 'com.example.demo');
-
   const response = await run({
     command: 'test',
     session: PARENT,
@@ -948,19 +943,15 @@ test('the parent keeps its named app through a script-issued attempt close (#577
     flags: {},
     meta: { cwd: root, requestId: 'suite-1' },
   });
-
-  assert.equal(response?.ok, true, JSON.stringify(response));
+  assert.equal(response?.ok, true, `${label}: ${JSON.stringify(response)}`);
   const data = response?.ok ? response.data : undefined;
   assert.equal(data?.passed, 1);
   assert.equal(data?.failed, 0);
-  // The attempt's close left the app the parent still names running.
   assert.deepEqual(dispatchedAppCloses(), []);
   assert.equal(sessionStore.get(ATTEMPT), undefined);
-  // The parent still holds its claim and still reads the app it names.
   assert.deepEqual(claimSessions(), [PARENT]);
   const snap = await snapshot(PARENT, root, 'parent-snapshot-after-attempt-close');
   assert.equal(snap?.ok, true, JSON.stringify(snap));
-  // The parent's own close ends the app the parent names.
   const close = await run({
     command: 'close',
     session: PARENT,
@@ -973,119 +964,36 @@ test('the parent keeps its named app through a script-issued attempt close (#577
   assert.deepEqual(claimSessions(), []);
 });
 
-// #5774: the suite's cleanup close (closeReplayTestSession) carries the same parent binding as a
-// script-issued close, so it withholds the app the parent still names the same way.
-test('the parent keeps its named app through the suite cleanup close (#5774)', async () => {
+// #5774 controls: without the binding that names the app, the close ends it as today and releases nothing of the parent's.
+test.each<[string, boolean]>([
+  ['no parent binding', false],
+  ['the parent no longer names the app', true],
+])('an attempt close with %s still ends the app (#5774)', async (label, parentRenamed) => {
   const { sessionStore } = setup();
-  const root = mkdtempForTestSync('agent-device-attempt-app-hold-cleanup-');
-  fs.writeFileSync(path.join(root, 'first-launch.ad'), 'context platform=android\nopen "com.example.demo"\n');
-  const { run, snapshot } = harness(sessionStore);
-  await openParent(run, root, 'parent-open', 'com.example.demo');
-
-  const response = await run({
-    command: 'test',
-    session: PARENT,
-    positionals: [path.join(root, 'first-launch.ad')],
-    flags: {},
-    meta: { cwd: root, requestId: 'suite-1' },
-  });
-
-  assert.equal(response?.ok, true, JSON.stringify(response));
-  const data = response?.ok ? response.data : undefined;
-  assert.equal(data?.passed, 1);
-  assert.equal(data?.failed, 0);
-  // The suite cleanup closed the attempt without ending the app the parent still names.
-  assert.deepEqual(dispatchedAppCloses(), []);
-  assert.equal(sessionStore.get(ATTEMPT), undefined);
-  assert.deepEqual(claimSessions(), [PARENT]);
-  const snap = await snapshot(PARENT, root, 'parent-snapshot-after-cleanup');
-  assert.equal(snap?.ok, true, JSON.stringify(snap));
-  const close = await run({
-    command: 'close',
-    session: PARENT,
-    positionals: [],
-    flags: {},
-    meta: { cwd: root, requestId: 'parent-close' },
-  });
-  assert.equal(close?.ok, true, JSON.stringify(close));
-  assert.deepEqual(dispatchedAppCloses(), [['com.example.demo']]);
-  assert.deepEqual(claimSessions(), []);
-});
-
-// #5774 negative control: an attempt close with no parent binding cannot prove the hold, so it
-// ends the app exactly as it does today.
-test('an attempt close with no parent binding ends the app as it does today (#5774)', async () => {
-  const { sessionStore } = setup();
-  const root = mkdtempForTestSync('agent-device-attempt-unbound-close-');
+  const root = mkdtempForTestSync('agent-device-attempt-app-hold-negative-');
   const { run } = harness(sessionStore);
   await openParent(run, root, 'parent-open', 'com.example.demo');
+  if (parentRenamed) await openParent(run, root, 'parent-open-other', 'com.example.other');
   const captured = sessionStore.lookup(PARENT) as SessionRef;
-
-  // The attempt borrows the parent's claim and opens the app the parent names.
   const attemptOpen = await run({
     command: 'open',
     session: ATTEMPT,
     positionals: ['com.example.demo'],
     flags: { platform: 'android' },
-    meta: { cwd: root, requestId: 'attempt-unbound-close-open' },
+    meta: { cwd: root, requestId: 'attempt-hold-negative-open' },
     internal: { testAttemptParent: captured },
   });
   assert.equal(attemptOpen?.ok, true, JSON.stringify(attemptOpen));
   assert.equal(sessionStore.lookup(ATTEMPT)?.session.borrowedAttemptParent, true);
-
-  // The close carries no parent binding: it ends the app as it does today.
   const close = await run({
     command: 'close',
     session: ATTEMPT,
     positionals: [],
     flags: {},
-    meta: { cwd: root, requestId: 'attempt-unbound-close' },
+    meta: { cwd: root, requestId: 'attempt-hold-negative-close' },
+    ...(parentRenamed ? { internal: { testAttemptParent: captured } } : {}),
   });
-  assert.equal(close?.ok, true, JSON.stringify(close));
-  assert.deepEqual(dispatchedAppCloses(), [['com.example.demo']]);
-  // The parent keeps its claim: the unbound close released nothing of the parent's.
-  assert.deepEqual(claimSessions(), [PARENT]);
-});
-
-// #5774 negative control: once the parent's record no longer names the app the attempt opened,
-// the bound close finds no hold and ends the app the attempt itself activated.
-test('an attempt close ends the app once the parent no longer names it (#5774)', async () => {
-  const { sessionStore } = setup();
-  const root = mkdtempForTestSync('agent-device-attempt-parent-renamed-');
-  const { run } = harness(sessionStore);
-  await openParent(run, root, 'parent-open', 'com.example.demo');
-  // The parent moves to another app: its record no longer names the demo app.
-  const parentReopen = await run({
-    command: 'open',
-    session: PARENT,
-    positionals: ['com.example.other'],
-    flags: { platform: 'android' },
-    meta: { cwd: root, requestId: 'parent-open-other' },
-  });
-  assert.equal(parentReopen?.ok, true, JSON.stringify(parentReopen));
-  const captured = sessionStore.lookup(PARENT) as SessionRef;
-
-  // The attempt borrows the parent and opens the demo app, which the parent no longer names.
-  const attemptOpen = await run({
-    command: 'open',
-    session: ATTEMPT,
-    positionals: ['com.example.demo'],
-    flags: { platform: 'android' },
-    meta: { cwd: root, requestId: 'attempt-parent-renamed-open' },
-    internal: { testAttemptParent: captured },
-  });
-  assert.equal(attemptOpen?.ok, true, JSON.stringify(attemptOpen));
-
-  // The bound close finds no parent hold on the demo app: the attempt ends the app it opened.
-  const close = await run({
-    command: 'close',
-    session: ATTEMPT,
-    positionals: [],
-    flags: {},
-    meta: { cwd: root, requestId: 'attempt-parent-renamed-close' },
-    internal: { testAttemptParent: captured },
-  });
-  assert.equal(close?.ok, true, JSON.stringify(close));
+  assert.equal(close?.ok, true, `${label}: ${JSON.stringify(close)}`);
   assert.deepEqual(dispatchedAppCloses(), [['com.example.demo']]);
   assert.deepEqual(claimSessions(), [PARENT]);
 });

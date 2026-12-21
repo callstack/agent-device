@@ -605,6 +605,45 @@ test('a leased parent keeps its named app when a test attempt closes its own ses
   expect(appCloses).toEqual([{ deviceId: IOS_SIMULATOR.id, positionals: ['com.example.app'] }]);
 });
 
+// #5774: the hold resolves at the platform target selection, against the record the teardown
+// re-reads. A parent that renames its app during the cleanup close's teardown loses the hold:
+// the close ends the app the attempt activated, because the parent no longer names it.
+test('a parent that renames its app during the attempt close cleanup ends the app (#5774)', async () => {
+  const holder: { sessionStore?: ReturnType<typeof leasedParentRouter>['sessionStore'] } = {};
+  const cleanup = platformResourceCleanupFixture({
+    retainExecutionHostAfterClose: () => {
+      const store = holder.sessionStore;
+      const parent = store?.listRefs().find((ref) => !ref.address.includes(':test:'));
+      if (store !== undefined && parent !== undefined) {
+        store.update(parent, { appBundleId: 'com.example.renamed' });
+      }
+      return true;
+    },
+  });
+  const world = leasedParentRouter('agent-device-replay-rename-during-close-', undefined, cleanup);
+  holder.sessionStore = world.sessionStore;
+  const appCloses = spyPlatformAppCloses(world);
+  const scriptPath = path.join(world.root, 'open-only.ad');
+  fs.writeFileSync(scriptPath, 'context platform=ios\nopen "com.example.app"\n');
+  await world.openParent('parent-open');
+
+  const response = await withRequestDeadline('suite-rename-during-close', 60_000, () =>
+    world.send({
+      command: 'test',
+      positionals: [scriptPath],
+      flags: { platform: 'ios' },
+      meta: { cwd: world.root, requestId: 'suite-rename-during-close', ...world.leaseScope },
+    }),
+  );
+  expect(response).toMatchObject({
+    ok: true,
+    data: expect.objectContaining({ passed: 1, failed: 0 }),
+  });
+  // The rename during the cleanup close's teardown beat the target selection: the hold found no
+  // parent naming the app, and the close ended it.
+  expect(appCloses).toEqual([{ deviceId: IOS_SIMULATOR.id, positionals: ['com.example.app'] }]);
+});
+
 // #5129: `shutdown` is not among the flags a suite merges into its step dispatches
 // (INHERITED_PARENT_FLAG_KEYS), and a script's `close` line reads no flags, so an attempt's
 // close can never carry an explicit shutdown while the verified parent retains the lease —

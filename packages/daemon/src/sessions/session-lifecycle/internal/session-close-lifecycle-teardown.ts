@@ -1,5 +1,9 @@
 import type { LeaseRegistry } from '../../../resources/lease-registry.ts';
-import { inspectSessionLeaseRetainedOnClose, type ParentLeaseHold } from '../../lease-lifecycle.ts';
+import {
+  inspectSessionLeaseRetainedOnClose,
+  verifiedParentNamesSessionApp,
+  type ParentLeaseHold,
+} from '../../lease-lifecycle.ts';
 import type { CloseApplicationFinalizationResult } from '@agent-device/contracts/application-lifecycle-runtime';
 import type { TargetShutdownResult } from '@agent-device/contracts/device';
 import type {
@@ -29,6 +33,11 @@ export type PlatformCloseDispatcher = (params: {
   session: SessionState;
   logPath: string;
   lifecycle: CloseRuntime;
+  /**
+   * #5774: the verified live parent still names this session's app on this device. The caller
+   * resolves it at the dispatch site, against the `session` this call carries.
+   */
+  parentNamesSessionApp?: boolean;
 }) => Promise<unknown>;
 
 /** The stop one close owes its device, and the reason it reports when it owes none. */
@@ -258,7 +267,15 @@ export async function runSessionCloseTeardown(params: {
   session = sessionStore.requireCurrent(ref);
   const platformCloseError = repairArmed
     ? undefined
-    : await dispatchTargetedPlatformClose({ req, session, logPath, lifecycle });
+    : await dispatchTargetedPlatformClose({
+        req,
+        session,
+        logPath,
+        lifecycle,
+        // #5774: the hold resolves here, against the record the resource stops above re-read —
+        // not from an earlier read of the close.
+        parentNamesSessionApp: verifiedParentNamesSessionApp({ req, ref, session, sessionStore }),
+      });
   const runtimeHintsClear = runtimeHintsClearInput(configuredRuntimeHints, session.appBundleId);
   if ('clearRuntimeHints' in lifecycle.operations && requiresRuntimeHintsClear(runtimeHintsClear)) {
     const { clearRuntimeHints } = lifecycle.operations;
