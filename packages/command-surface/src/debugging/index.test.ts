@@ -24,11 +24,32 @@ describe('debugging command interface', () => {
     });
   });
 
+  test('reads debug crashes inputs', () => {
+    expect(
+      debugCliReader(['crashes'], {
+        udid: 'DEVICE-1',
+        match: 'DemoApp',
+        includeJetsam: true,
+        since: '2026-12-20T00:00:00Z',
+        limit: 5,
+        out: './crashes',
+      } as CliFlags),
+    ).toEqual({
+      action: 'crashes',
+      udid: 'DEVICE-1',
+      match: 'DemoApp',
+      includeJetsam: true,
+      since: '2026-12-20T00:00:00Z',
+      limit: 5,
+      out: './crashes',
+    });
+  });
+
   test('rejects unsupported debug actions', () => {
     expect(() => debugCliReader(['live'], {} as CliFlags)).toThrow(
       expect.objectContaining({
         code: 'INVALID_ARGS',
-        message: expect.stringContaining('debug supports only symbols'),
+        message: expect.stringContaining('debug supports only symbols and crashes'),
       }),
     );
   });

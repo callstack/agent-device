@@ -125,6 +125,9 @@ Crash symbolication:
     Use logs when you need the lead-up timeline before a failure.
     Use debug symbols when you have crash.ips/crash.log plus a matching dSYM/build directory and need the failing frame.
     Use Xcode/LLDB when you need live state, breakpoints, variables, memory, or stepping.
+  Use debug crashes to list or pull Apple .ips/.crash reports (including Retired/, JetsamEvent, and cpu_resource reports with --include-jetsam) from a physical device via devicectl or simulator DiagnosticReports:
+    agent-device debug crashes --include-jetsam --limit 10 --out ./crashes
+    agent-device debug crashes --udid <device-udid> --match MyApp --since 2026-01-01T00:00:00Z --out ./crashes
   Use debug symbols when you already have an Apple crash artifact and local dSYMs and need the failing code path, not a full log dump:
     agent-device debug symbols --artifact crash.log --dsym MyApp.dSYM --out crash-symbolicated.log
     agent-device debug symbols --artifact crash.ips --search-path ./build --out crash-symbolicated.ips

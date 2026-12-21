@@ -73,12 +73,38 @@ test('debug symbols JSON output returns artifact paths and summary', async () =>
   assert.doesNotMatch(result.stdout, /Thread 0 Crashed/);
 });
 
+test('debug crashes reads simulator DiagnosticReports without contacting daemon', async () => {
+  const dir = await mkdtempForTest('agent-device-cli-debug-crashes-');
+  const reportsDir = path.join(dir, 'Library', 'Logs', 'DiagnosticReports');
+  const outDir = path.join(dir, 'pulled');
+  await fs.mkdir(reportsDir, { recursive: true });
+  await fs.writeFile(path.join(reportsDir, 'Demo-2026.ips'), '{"bug_type":"309"}\n');
+  await fs.writeFile(path.join(reportsDir, 'JetsamEvent-2026.ips'), '{"bug_type":"298"}\n');
+
+  const result = await runCliCapture(
+    ['debug', 'crashes', '--include-jetsam', '--out', outDir, '--json'],
+    { cwd: dir, env: { HOME: dir } },
+  );
+
+  assert.equal(result.code, null);
+  assert.equal(result.calls.length, 0);
+  const payload = JSON.parse(result.stdout);
+  assert.equal(payload.success, true);
+  assert.equal(payload.data.kind, 'debugCrashes');
+  assert.equal(payload.data.source, 'simulator');
+  assert.equal(payload.data.pulledCount, 2);
+  assert.equal(
+    await fs.readFile(path.join(outDir, 'JetsamEvent-2026.ips'), 'utf8'),
+    '{"bug_type":"298"}\n',
+  );
+});
+
 test('debug rejects catch-all diagnostics subcommands', async () => {
   const result = await runCliCapture(['debug', 'perf']);
 
   assert.equal(result.code, 1);
   assert.equal(result.calls.length, 0);
-  assert.match(result.stderr, /debug supports only symbols/);
+  assert.match(result.stderr, /debug supports only symbols and crashes/);
   assert.match(result.stderr, /use logs, network, perf, record, trace, or react-devtools/);
 });
 
