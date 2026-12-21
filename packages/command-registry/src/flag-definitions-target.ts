@@ -448,7 +448,7 @@ export const TARGET_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     type: 'boolean',
     usageLabel: '--probe-copy',
     usageDescription:
-      'Doctor: run a bounded CoreDevice file-copy readiness probe on physical iOS devices',
+      'Doctor: run a bounded read-only CoreDevice files-domain readiness probe on physical iOS devices',
     projectConfig: false,
     recorded: false,
   },

@@ -60,6 +60,18 @@ test('deviceChecks delegates Apple physical devices to applePhysicalDeviceReadin
   expect(mockApplePhysicalDeviceReadinessCheck).toHaveBeenCalledWith(IOS_DEVICE, context);
 });
 
+test('deviceChecks returns an empty list when applePhysicalDeviceReadinessCheck resolves undefined', async () => {
+  mockApplePhysicalDeviceReadinessCheck.mockResolvedValue(undefined);
+
+  const result = await createHostDiagnostics(createLiveTestHostEnvironment()).deviceChecks(
+    IOS_DEVICE,
+    context,
+  );
+
+  expect(result).toEqual([]);
+  expect(mockApplePhysicalDeviceReadinessCheck).toHaveBeenCalledWith(IOS_DEVICE, context);
+});
+
 test('warmup hands an Apple device to the Apple runner warmup and returns its check', async () => {
   const check = {
     id: 'ios-runner-cache',

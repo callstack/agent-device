@@ -813,6 +813,26 @@ test.each([
     status: 'failed',
     reason: 'probe-failed',
   },
+  {
+    name: 'unlocked CoreDeviceService diagnostic timeout',
+    answer: () => ({
+      exitCode: 1,
+      stderr: 'ERROR: CoreDeviceService timed out waiting for device',
+    }),
+    locked: false,
+    status: 'timeout',
+    reason: 'coredevice-timeout',
+  },
+  {
+    name: 'locked CoreDeviceService diagnostic timeout',
+    answer: () => ({
+      exitCode: 1,
+      stderr: 'ERROR: CoreDeviceService timed out waiting for device',
+    }),
+    locked: true,
+    status: 'timeout',
+    reason: 'device-locked',
+  },
 ])('probeIosCopyTransport classifies $name', async ({ answer, locked, status, reason }) => {
   const res = await withCoreDeviceProbe(
     answer,

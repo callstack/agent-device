@@ -742,13 +742,14 @@ Linux desktops run through the optional `@agent-device/linux` plugin (`agent-dev
 Diagnose device, app, dev-server, and RN/Expo readiness.
 
 ```bash
-agent-device doctor [--platform ios|android|harmonyos|vega|macos|linux|web|apple] [--app <id-or-name>] [--remote]
+agent-device doctor [--platform ios|android|harmonyos|vega|macos|linux|web|apple] [--app <id-or-name>] [--remote] [--probe-copy]
 ```
 
 | Option | What it does |
 | --- | --- |
 | `--app <id-or-name>` | Target an app without opening it: doctor verifies an installed app by id or name; settings applies an app-scoped change (permission, iOS location) to a bundle id or package |
 | `--remote` | Doctor: check remote connection setup instead of local device inventory |
+| `--probe-copy` | Doctor: run a bounded read-only CoreDevice files-domain readiness probe on physical iOS devices |
 
 Exact behavior: `agent-device help doctor`.
 

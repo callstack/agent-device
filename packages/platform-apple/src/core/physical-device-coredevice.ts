@@ -611,10 +611,15 @@ export async function probeIosCopyTransport(
       outcome.reason === 'unreadable-json'
         ? outcome.cause
         : outcome.result.stderr.trim() || outcome.result.stdout.trim() || undefined;
+    const outputText =
+      outcome.reason === 'command-failed'
+        ? `${outcome.result.stdout}\n${outcome.result.stderr}`.toLowerCase()
+        : '';
+    const timedOut = outputText.includes('coredeviceservice') && outputText.includes('timed out');
     return {
-      status: 'failed',
+      status: timedOut ? 'timeout' : 'failed',
       durationMs,
-      reason: isLocked ? 'device-locked' : 'probe-failed',
+      reason: isLocked ? 'device-locked' : timedOut ? 'coredevice-timeout' : 'probe-failed',
       ...(detail ? { detail } : {}),
     };
   } catch (error) {

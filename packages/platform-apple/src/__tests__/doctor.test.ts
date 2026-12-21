@@ -187,6 +187,13 @@ test('physical device readiness reports pass, locked warn, and unreadable info',
   assert.match(locked?.hint ?? '', /Unlock iPhone.*once after boot/);
   assert.equal(locked?.evidence?.passcodeRequired, true);
 
+  mockReadIosDeviceDetails.mockResolvedValue({ transportType: 'wired', tunnelState: 'connected' });
+  mockReadIosDeviceLockState.mockResolvedValue(null);
+  const lockUnreadable = await applePhysicalDeviceReadinessCheck(IOS_DEVICE, contextWith());
+  assert.equal(lockUnreadable?.status, 'info');
+  assert.match(lockUnreadable?.summary ?? '', /lock=unreadable/);
+  assert.match(lockUnreadable?.hint ?? '', /devicectl device info lockState/);
+
   mockReadIosDeviceDetails.mockResolvedValue(null);
   mockReadIosDeviceLockState.mockResolvedValue(null);
   const unreadable = await applePhysicalDeviceReadinessCheck(IOS_DEVICE, contextWith());
@@ -202,6 +209,7 @@ test.each([
     probe: { status: 'pass', durationMs: 42, fileCount: 3 },
     status: 'pass',
     hint: undefined,
+    notHint: undefined,
   },
   {
     name: 'unlocked CoreDevice timeout',
@@ -213,7 +221,34 @@ test.each([
       detail: 'timed out',
     },
     status: 'warn',
+    hint: /timed out while unlocked.*CoreDeviceService/,
+    notHint: undefined,
+  },
+  {
+    name: 'unreadable lock state CoreDevice timeout',
+    lockState: null,
+    probe: {
+      status: 'timeout',
+      durationMs: 5000,
+      reason: 'coredevice-timeout',
+      detail: 'timed out',
+    },
+    status: 'warn',
     hint: /CoreDeviceService/,
+    notHint: /while unlocked/,
+  },
+  {
+    name: 'failed probe',
+    lockState: { passcodeRequired: false, unlockedSinceBoot: true },
+    probe: {
+      status: 'failed',
+      durationMs: 120,
+      reason: 'probe-failed',
+      detail: 'ERROR: refused',
+    },
+    status: 'warn',
+    hint: /Verify trust and connection.*systemCrashLogs/,
+    notHint: undefined,
   },
   {
     name: 'locked device stall',
@@ -221,10 +256,11 @@ test.each([
     probe: { status: 'timeout', durationMs: 5000, reason: 'device-locked', detail: 'timed out' },
     status: 'warn',
     hint: /Unlock iPhone/,
+    notHint: undefined,
   },
 ])(
   'physical device readiness surfaces --probe-copy $name',
-  async ({ lockState, probe, status, hint }) => {
+  async ({ lockState, probe, status, hint, notHint }) => {
     mockReadIosDeviceDetails.mockResolvedValue({
       transportType: 'wired',
       tunnelState: 'connected',
@@ -239,5 +275,6 @@ test.each([
     assert.deepEqual(check?.evidence?.copyTransport, probe);
     if (hint) assert.match(check?.hint ?? '', hint);
     else assert.equal(check?.hint, undefined);
+    if (notHint) assert.doesNotMatch(check?.hint ?? '', notHint);
   },
 );

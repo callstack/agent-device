@@ -96,9 +96,10 @@ export async function applePhysicalDeviceReadinessCheck(
       : undefined;
   context.signal?.throwIfAborted();
   const isLocked = lockState?.passcodeRequired === true;
+  const lockKnown = lockState?.passcodeRequired !== undefined;
   const copyIssue = copyTransport !== undefined && copyTransport.status !== 'pass';
   const status: DoctorCheck['status'] =
-    isLocked || copyIssue ? 'warn' : !details && !lockState ? 'info' : 'pass';
+    isLocked || copyIssue ? 'warn' : !details || !lockKnown ? 'info' : 'pass';
   const lockLabel =
     lockState?.passcodeRequired === true
       ? lockState.unlockedSinceBoot === false
@@ -147,13 +148,21 @@ function resolvePhysicalDeviceReadinessHint(
     return `Unlock ${device.name}${bootNote}, then retry.${copyNote}`;
   }
   if (copyTransport?.status === 'timeout') {
-    return 'CoreDevice file-copy probe timed out while unlocked. Reconnect the cable or restart Xcode and CoreDeviceService, then retry.';
+    const lockContext = lockState?.passcodeRequired === false ? ' while unlocked' : '';
+    return `CoreDevice files-domain readiness probe timed out${lockContext}. Reconnect the cable or restart Xcode and CoreDeviceService, then retry.`;
   }
   if (copyTransport?.status === 'failed') {
-    return `CoreDevice file-copy probe failed. Verify trust and connection with \`xcrun devicectl device info files --device ${device.id} --domain-type systemCrashLogs\`.`;
+    return `CoreDevice files-domain readiness probe failed. Verify trust and connection with \`xcrun devicectl device info files --device ${device.id} --domain-type systemCrashLogs\`.`;
   }
-  if (!details && !lockState) {
+  const lockKnown = lockState?.passcodeRequired !== undefined;
+  if (!details && !lockKnown) {
     return `CoreDevice did not report details or lock state. Run \`xcrun devicectl device info details --device ${device.id} --json-output -\` and \`xcrun devicectl device info lockState --device ${device.id} --json-output -\` while unlocked and connected by cable.`;
+  }
+  if (!lockKnown) {
+    return `CoreDevice did not report lock state. Run \`xcrun devicectl device info lockState --device ${device.id} --json-output -\` while unlocked and connected by cable.`;
+  }
+  if (!details) {
+    return `CoreDevice did not report device details. Run \`xcrun devicectl device info details --device ${device.id} --json-output -\` while unlocked and connected by cable.`;
   }
   return undefined;
 }

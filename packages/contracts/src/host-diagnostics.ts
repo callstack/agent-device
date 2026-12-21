@@ -14,6 +14,7 @@ export type HostDiagnosticsContext = Readonly<{
   stateDir: string;
   metroPort: number;
   shouldProbeMetro: boolean;
+  /** Opt-in (`doctor --probe-copy`): bounded read-only CoreDevice files-domain probe; only the physical iOS family reads it. */
   probeCopy?: boolean;
   isProviderDevice(device: DeviceInfo): boolean;
   emitProgress(message: string): void;

@@ -32,7 +32,7 @@ test('the projected family map declares exactly the commands its module owns', (
 });
 
 test('doctor command facet allows and forwards --probe-copy', () => {
-  assert.ok(doctorCommandFacet.cliSchema.allowedFlags.includes('probeCopy'));
+  assert.ok(doctorCommandFacet.cliSchema.allowedFlags?.includes('probeCopy'));
   const parsed = doctorCommandFacet.cliReader([], { probeCopy: true } as CliFlags);
   assert.equal((parsed as { probeCopy?: boolean }).probeCopy, true);
 });
