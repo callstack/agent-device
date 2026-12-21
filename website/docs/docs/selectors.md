@@ -82,6 +82,11 @@ contains `=` or `||`, looks like a `@ref`, or is two numbers such as `10 20` (re
 If more than one actionable element matches, the command refuses before dispatch. Use a current
 `@ref` or a more specific selector to choose the target.
 
+On iOS, the app and its back button can share a label. When they match on one ancestor chain,
+`press`, `click`, `fill`, and `longpress` ignore the non-hittable `UIApplication` root when choosing
+the control. For example, `press 'label="Settings"'` can select the Settings back button.
+Two separate buttons with that label still give `AMBIGUOUS_MATCH`.
+
 A selector expression is one or more terms separated by spaces, and an element must match every
 term. A term is `key=value`, or a boolean key alone, which means `key=true`: `role=switch checked`
 is `role=switch checked=true`. `agent-device help selectors` prints this syntax.
