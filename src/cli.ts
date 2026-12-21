@@ -1,4 +1,4 @@
-import { parseRawArgs, usage } from './cli/parser/args.ts';
+import { readDiagnosticFlags, usage } from './cli/parser/args.ts';
 import {
   asAppError,
   AppError,
@@ -112,8 +112,9 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
   // command client, so a run ensures the daemon once.
   const requestId = createRequestId();
   const version = readVersion();
-  const debugEnabled = isDebugRequested(argv);
-  const jsonRequested = argv.includes('--json');
+  const { command: rawCommand, providedFlags } = readDiagnosticFlags(argv);
+  const debugEnabled = isParsedDebugRequested(rawCommand ?? '', providedFlags);
+  const jsonRequested = providedFlags.some(({ key }) => key === 'json');
   // Best-effort session guess used only for pre-parse diagnostics scope.
   // After parse succeeds, request dispatch uses parsed flags/session resolution.
   const sessionGuess = guessSessionFromArgv(argv) ?? host.env.AGENT_DEVICE_SESSION ?? 'default';
@@ -815,15 +816,6 @@ async function handleRunCliFailure(
   // for the writes above to actually reach the pipe first.
   const { exitCodeForFailure } = await import('./cli/connection/hosted-readiness.ts');
   await exitAfterFlush(exitCodeForFailure(appErr));
-}
-
-function isDebugRequested(argv: string[]): boolean {
-  try {
-    const parsed = parseRawArgs(argv);
-    return isParsedDebugRequested(parsed.command ?? '', parsed.providedFlags);
-  } catch {
-    return argv.includes('--debug') || argv.includes('-v') || argv.includes('--verbose');
-  }
 }
 
 function formatUnhandledCommandMessage(command: string): string {

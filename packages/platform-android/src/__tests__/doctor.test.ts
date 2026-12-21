@@ -239,3 +239,19 @@ test('passes the toolchain on a Windows host when adb only reports Running on Wi
   assert.equal(check.status, 'pass');
   assert.equal(check.evidence?.reason, undefined);
 });
+
+test('doctor stops the ADB reverse probe without starting an IME read after cancellation', async () => {
+  const controller = new AbortController();
+  const calls: Array<AbortSignal | undefined> = [];
+  const adb: AndroidAdbExecutor = async (_, options) => {
+    calls.push(options?.signal);
+    controller.abort();
+    return { exitCode: 0, stdout: '', stderr: '' };
+  };
+  await androidDeviceChecks(ANDROID_EMULATOR, {
+    ...contextWith(adb),
+    signal: controller.signal,
+    shouldProbeMetro: true,
+  });
+  assert.deepEqual(calls, [controller.signal]);
+});

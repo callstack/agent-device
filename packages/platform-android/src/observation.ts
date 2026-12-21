@@ -66,9 +66,9 @@ export function createAndroidObservationAdapter(
   host: AndroidObservationHost,
 ): AndroidObservationAdapter {
   return Object.freeze({
-    async readAppState(device) {
+    async readAppState(device, signal) {
       const control = simulatorControl(device);
-      if (!control) return await readAppState(host, device);
+      if (!control) return await readAppState(device, createDumpReader(host, device, signal));
       return await readApksimState(control);
     },
     readBlockingDialog: async (device) =>
@@ -84,7 +84,7 @@ export function createAndroidObservationAdapter(
         const observation = await readBlockingDialog(host, device, read);
         if (observation.status === 'dialog') return false;
       }
-      return (await readAppState(host, device, read)).package === appBundleId;
+      return (await readAppState(device, read)).package === appBundleId;
     },
     async readSnapshotNodes(device, options) {
       const control = simulatorControl(device);
@@ -134,10 +134,15 @@ export function createAndroidObservationAdapter(
  * variants it walks. A read that times out or finds the budget spent is an unanswered read, like
  * one that printed nothing: the observation reports `unknown` and never refuses the command.
  */
-function createDumpReader(host: AndroidObservationHost, device: DeviceInfo): DumpReader {
+function createDumpReader(
+  host: AndroidObservationHost,
+  device: DeviceInfo,
+  signal?: AbortSignal,
+): DumpReader {
   const dumps = new Map<string, Promise<string>>();
   let deadline: Deadline | undefined;
   return (words) => {
+    signal?.throwIfAborted();
     const key = words.join(' ');
     const cached = dumps.get(key);
     if (cached) return cached;
@@ -148,13 +153,16 @@ function createDumpReader(host: AndroidObservationHost, device: DeviceInfo): Dum
       .runAdb(device, deviceShellArgv('adb', 'shell', words), {
         allowFailure: true,
         timeoutMs: remainingMs,
+        ...(signal ? { signal } : {}),
       })
       .then(
         (result) => {
+          signal?.throwIfAborted();
           recordSections(device, key, result.stdout);
           return result.stdout;
         },
         (error: unknown) => {
+          signal?.throwIfAborted();
           if (!isCommandTimeoutError(error)) throw error;
           return '';
         },
@@ -164,11 +172,7 @@ function createDumpReader(host: AndroidObservationHost, device: DeviceInfo): Dum
   };
 }
 
-async function readAppState(
-  host: AndroidObservationHost,
-  device: DeviceInfo,
-  read: DumpReader = createDumpReader(host, device),
-): Promise<AppStateRuntimeResult> {
+async function readAppState(device: DeviceInfo, read: DumpReader): Promise<AppStateRuntimeResult> {
   for (const args of orderedDumps(device, 'foreground')) {
     const state = parseForeground(await read(args));
     if (state) return state;

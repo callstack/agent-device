@@ -8,7 +8,7 @@
 // whether any of a commit reached the field, which both the soft-success guard and the IME rebind
 // share.
 
-import { afterEach, beforeAll, beforeEach, test } from 'vitest';
+import { afterEach, beforeEach, test, vi } from 'vitest';
 import './test-utils/android-host-test-setup.ts';
 import assert from 'node:assert/strict';
 import { underFakeTimers } from './test-utils/fake-timers.ts';
@@ -39,26 +39,28 @@ const device: DeviceInfo = {
   booted: true,
 };
 
-// One lease route for the file, whose install is verified before any test times its samples: the
-// timed tests advance the fake clock while real I/O runs, so a digest check must not land in them.
 const route = createAndroidAdbRoute();
+let timedPulls = 0;
 
-beforeAll(async () => {
-  const provider = { ...createFillHelperSession().provider, route };
+// Verify the fixture's own executor before the fake clock can advance during real file I/O.
+async function warmFillHelper(session: FillHelperSession) {
+  const provider = { ...session.provider, route };
   await ensureAndroidSnapshotHelper({
     adb: provider.exec,
     adbProvider: provider,
     artifact: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
     deviceKey: getAndroidSnapshotHelperSessionDeviceKey(device, provider),
   });
-});
+}
 
 beforeEach(async () => {
+  timedPulls = 0;
   await resetAndroidSnapshotHelperSessions();
 });
 
 afterEach(async () => {
   await resetAndroidSnapshotHelperSessions();
+  assert.equal(timedPulls, 0, 'APK pulls during timed samples');
 });
 
 test('daemon-session verification samples reuse one warm helper session', async () => {
@@ -120,6 +122,7 @@ test('a value the app renders late still verifies, as long as it lands before th
     textForCapture: (captureIndex) => (captureIndex <= 6 ? 'Key echo' : 'chips'),
   });
 
+  await warmFillHelper(session);
   const verification = await underFakeTimers(
     async () =>
       await withFillHelperProvider(
@@ -141,6 +144,7 @@ test('a value that never lands is a mismatch read from the last sample', async (
   });
   let elapsedMs = 0;
 
+  await warmFillHelper(session);
   const verification = await underFakeTimers(async () => {
     const startedAt = Date.now();
     const result = await withFillHelperProvider(
@@ -247,6 +251,7 @@ function withKeyboardStateProbe(exec: AndroidAdbProvider['exec']): AndroidAdbPro
     if (args.join(' ') === 'shell dumpsys input_method') {
       return { exitCode: 0, stdout: 'mCurMethodId=com.example.ime/.Ime', stderr: '' };
     }
+    if (args[0] === 'pull' && vi.isFakeTimers()) timedPulls++;
     return await exec(args, execOptions);
   };
 }
@@ -348,6 +353,7 @@ for (const mode of ['unique', 'duplicate', 'truncated', 'cache-unknown', 'missin
         ...(i === 1 && mode === 'truncated' ? { truncated: 'true' } : {}),
       }),
     });
+    await warmFillHelper(session);
     const verification = await underFakeTimers(() =>
       withFillHelperProvider(session.provider, async () => {
         const helper = { helperSessionScope: 'daemon-session' as const };

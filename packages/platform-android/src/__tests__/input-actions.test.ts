@@ -500,7 +500,8 @@ test('pressAndroid dispatches no failure suppression even when one is smuggled p
 
 // The orientation settle polls at its own interval; the clock is the assertion, not the wait.
 // A fake clock makes the wait consume that clock, as a real wait does.
-vi.mock('@agent-device/host-kit/retry', () => ({
+vi.mock('@agent-device/host-kit/retry', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@agent-device/host-kit/retry')>()),
   sleep: async (ms: number) => {
     if (vi.isFakeTimers()) vi.setSystemTime(Date.now() + ms);
   },

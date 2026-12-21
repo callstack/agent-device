@@ -174,7 +174,7 @@ extension RunnerTests {
           refreshPoint: textEntryRefreshPoint(frame: input.frameOnScreen, fallbackTo: requestedPoint),
           prefersFocusedElement: false,
           contentTranslation: contentTranslation,
-          reusesCurrentFocus: true,
+          defersCaretTap: true,
           boundIdentity: identity,
           postFocusRead: input
         )
@@ -188,7 +188,7 @@ extension RunnerTests {
         )
         return focusedTextEntryTarget(
           read.element, read: read, requestedPoint: requestedPoint, contentTranslation: contentTranslation,
-          boundIdentity: identity
+          boundIdentity: identity, recheckFocusBeforeClear: textValueForClear(read.attributes) != nil
         )
       }
 #endif
@@ -338,13 +338,16 @@ extension RunnerTests {
     read: ResolvedTextEntryInput?,
     requestedPoint: CGPoint,
     contentTranslation: TextEntryContentTranslation,
-    boundIdentity: TextEntryInputIdentity? = nil
+    boundIdentity: TextEntryInputIdentity? = nil,
+    recheckFocusBeforeClear: Bool = false
   ) -> TextEntryTarget {
     return TextEntryTarget(
       element: element,
       refreshPoint: textEntryRefreshPoint(frame: read?.frameOnScreen, fallbackTo: requestedPoint),
       prefersFocusedElement: false,
       contentTranslation: contentTranslation,
+      defersCaretTap: recheckFocusBeforeClear,
+      recheckFocusBeforeClear: recheckFocusBeforeClear,
       boundIdentity: boundIdentity,
       postFocusRead: read?.snapshot == nil ? nil : read
     )

@@ -408,8 +408,10 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
           signal: request.scope.signal,
         }),
         ...whenAdmitted(facts.operations.ensureReady, () => ({
-          ensureReady: async () =>
-            await ensureAppleReady(host, request.device, request.scope.signal),
+          ensureReady: async ({ skipRunnerWarmup }: EnsureReadyInput) =>
+            await ensureAppleReady(host, request.device, request.scope.signal, {
+              skipRunnerWarmup,
+            }),
         })),
         ...whenAdmitted(facts.operations.bootTarget, () => ({
           bootTarget: async (input: EnsureReadyInput) =>

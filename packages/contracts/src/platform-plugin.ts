@@ -76,7 +76,7 @@ export type PlatformPlugin = {
 export type WebPlatformOperations = ManagedWebBackend &
   Readonly<{
     cleanupOrphans(openWebSessionNames: readonly string[]): Promise<void>;
-    browserLifecycleCheck(stateDir: string): Promise<DoctorCheck>;
+    browserLifecycleCheck(stateDir: string, signal?: AbortSignal): Promise<DoctorCheck>;
     createProvider(session: string): Promise<WebProvider>;
     resolveRequestProvider(): Promise<WebProvider | undefined>;
   }>;
@@ -121,7 +121,7 @@ export type VegaPlatformSelection = Readonly<{
  * them through the host it was set up with.
  */
 export type HarmonyPlatformOperations = Readonly<{
-  toolchainCheck(): Promise<DoctorCheck>;
+  toolchainCheck(signal?: AbortSignal): Promise<DoctorCheck>;
 }>;
 
 export type HarmonyPlatformRegistration = Readonly<{
@@ -150,7 +150,7 @@ export type HarmonyPlatformSelection = Readonly<{
  * set up with. The provider never leaves the package, so the core names none of its vocabulary.
  */
 export type LinuxPlatformOperations = Readonly<{
-  toolchainCheck(): Promise<DoctorCheck>;
+  toolchainCheck(signal?: AbortSignal): Promise<DoctorCheck>;
 }>;
 
 export type LinuxPlatformRegistration = Readonly<{

@@ -14,6 +14,25 @@ import type {
 // normalization resolves to the same object instead of stacking wrappers.
 const adbFailureHintProviders = new WeakSet<AndroidAdbProvider>();
 
+// A replacement invalidates the current revision before dispatch and publishes a new one on settlement.
+type ExecutorSource = { helperRevision: AbortController };
+const executorSources = new WeakMap<AndroidAdbExecutor, ExecutorSource>();
+
+/** Correlates invalidations across wrappers without exposing the underlying executor. */
+export function androidAdbExecutorSource(exec: AndroidAdbExecutor): ExecutorSource {
+  let source = executorSources.get(exec);
+  if (!source) {
+    source = { helperRevision: new AbortController() };
+    executorSources.set(exec, source);
+  }
+  return source;
+}
+
+export function wrapAndroidAdbExecutor(source: AndroidAdbExecutor, wrapped: AndroidAdbExecutor) {
+  executorSources.set(wrapped, androidAdbExecutorSource(source));
+  return wrapped;
+}
+
 export function normalizeAndroidAdbProvider(
   provider: AndroidAdbProvider | AndroidAdbExecutor,
 ): AndroidAdbProvider {
@@ -33,7 +52,10 @@ function withAdbFailureHintProvider(provider: AndroidAdbProvider): AndroidAdbPro
   if (adbFailureHintProviders.has(provider)) return provider;
   const enriched: AndroidAdbProvider = {
     ...provider,
-    exec: withAdbFailureHints(coerceAdbResults(provider.exec)),
+    exec: wrapAndroidAdbExecutor(
+      provider.exec,
+      withAdbFailureHints(coerceAdbResults(provider.exec)),
+    ),
     ...(provider.pull ? { pull: withAdbFailureHints(coerceAdbResults(provider.pull)) } : {}),
     ...(provider.install
       ? { install: withAdbFailureHints(coerceAdbResults(provider.install)) }

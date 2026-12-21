@@ -467,11 +467,21 @@ export const ribbon = {
   },
 };
 
+const hostedProviders = [
+  { name: 'Expo Simulators', platforms: 'iOS and Android', needs: 'Works out of the box' },
+  { name: 'Limrun', platforms: 'iOS and Android', needs: '`@agent-device/router`' },
+  { name: 'Revyl', platforms: 'iOS and Android', needs: '`@agent-device/router`' },
+  { name: 'ADC', platforms: 'Android, including Android TV', needs: '`@agent-device/router`' },
+  { name: 'run.cloud', platforms: 'iOS and Android', needs: '`@agent-device/router`' },
+];
+
 /** The /cloud page: DeviceRouter first, then your own provider accounts, then the other paths. */
 export const cloud = {
   headline: ['Cloud simulators', 'for agents and CI.'],
   lede: 'DeviceRouter lets your coding agent or CI job control a cloud iOS simulator or Android emulator from Linux. The iOS simulator runs on a remote Mac.',
-  status: 'Paid Early Access: join the waitlist and wait for approval. Business use only.',
+  routerIntro: `Use one account to run iOS simulators and Android emulators across ${new Intl.ListFormat('en').format(hostedProviders.map((provider) => provider.name))}. Your agent or CI job can drive them from Linux. iOS simulators run on remote Macs.`,
+  status:
+    'Compare prices and connect times without signing in. Paid Early Access is for businesses only.',
   poster: {
     src: '/device-router-poster.webp',
     width: 1440,
@@ -518,11 +528,7 @@ export const cloud = {
   },
   /** The providers the router picks from today. */
   routes: [
-    { name: 'Expo Simulators', platforms: 'iOS and Android', needs: 'Works out of the box' },
-    { name: 'Limrun', platforms: 'iOS and Android', needs: '`@agent-device/router`' },
-    { name: 'Revyl', platforms: 'iOS and Android', needs: '`@agent-device/router`' },
-    { name: 'ADC', platforms: 'Android, including Android TV', needs: '`@agent-device/router`' },
-    { name: 'run.cloud', platforms: 'iOS and Android', needs: '`@agent-device/router`' },
+    ...hostedProviders,
     {
       name: 'Your own pool',
       platforms: 'Through Simlock',

@@ -26,8 +26,10 @@ import {
 import {
   acquireAndroidSnapshotHelperSession,
   isCurrentAndroidSnapshotHelperSession,
+  isAndroidHelperBorrowed,
   markAndroidSnapshotHelperSessionDead,
   recordAndroidHelperProducer,
+  requireHelperAdmission,
   recordAndroidSnapshotHelperReusedCapture,
   retireFailedAndroidSnapshotHelperSession,
   stopAndroidSnapshotHelperSession,
@@ -74,7 +76,7 @@ async function captureFromHeldSession(
       onWireFailure: () => markAndroidSnapshotHelperSessionDead(session),
     });
     session.capturedCount += 1;
-    recordAndroidHelperProducer(session);
+    recordAndroidHelperProducer(options.ownsHelperSession === false ? 'borrowed' : session);
     if (reused) recordAndroidSnapshotHelperReusedCapture(session.identity);
     return {
       xml: output.xml,
@@ -85,7 +87,7 @@ async function captureFromHeldSession(
       },
     };
   } catch (error) {
-    if (options.ownsHelperSession === false) throw error;
+    if (isAndroidHelperBorrowed(options.ownsHelperSession)) throw error;
     if (isAndroidSnapshotHelperSessionGenerationChanged(error)) throw error;
     // Read before the retirement below, which ends the process: a process that is still running
     // has no cause of its own to report, and the retirement never waits for one.
@@ -260,6 +262,7 @@ async function runSessionTouchCommand(
   const sentAtMs = Date.now();
   const outcome = await sendSessionTouchCommand(session, frame.command, params);
   if (outcome.kind === 'notSent') {
+    requireHelperAdmission(params.deviceKey);
     if (isAndroidSnapshotHelperSessionGenerationChanged(outcome.error)) throw outcome.error;
     await retireUnreachedSession(session, outcome.error, Date.now() - sentAtMs, params);
     return undefined;

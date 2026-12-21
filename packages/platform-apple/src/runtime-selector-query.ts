@@ -100,14 +100,27 @@ function readTouchReceiver(data: Record<string, unknown>): TouchReceiverReading 
 
 function readTouchReceiverElement(entry: unknown): TouchReceiverElement | undefined {
   if (!entry || typeof entry !== 'object') return undefined;
-  const { identifier, label, rect } = entry as Record<string, unknown>;
+  const { identifier, label, rect, virtualContainer } = entry as Record<string, unknown>;
   const frame = parseRect(rect);
   if (!frame) return undefined;
+  const container = readVirtualContainer(virtualContainer);
   return Object.freeze({
     ...(typeof identifier === 'string' ? { identifier } : {}),
     ...(typeof label === 'string' ? { label } : {}),
     rect: frame,
+    ...(container ? { virtualContainer: container } : {}),
   });
+}
+
+function readVirtualContainer(
+  value: unknown,
+): TouchReceiverElement['virtualContainer'] | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { identifier, rect } = value as Record<string, unknown>;
+  if (typeof identifier !== 'string' || !identifier.trim()) return undefined;
+  const frame = parseRect(rect);
+  if (!frame) return undefined;
+  return Object.freeze({ identifier, rect: frame });
 }
 
 function readQuerySelectorNode(

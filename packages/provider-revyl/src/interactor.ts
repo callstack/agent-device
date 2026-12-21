@@ -6,8 +6,6 @@ import { isDeepLinkTarget } from '@agent-device/contracts/command';
 import type { ScrollExecutionOptions } from '@agent-device/contracts/scroll-command';
 import {
   buildScrollGesturePlan,
-  isSplitViewContactOrigin,
-  splitViewUnavailableError,
   type ScrollDirection,
 } from '@agent-device/contracts/scroll-gesture';
 import type {
@@ -22,13 +20,9 @@ import type { GesturePlan } from '@agent-device/contracts/gesture-plan-types';
 import {
   parseAppearanceAction,
   parsePermissionAction,
-  parsePermissionTarget,
   type SettingOptions,
 } from '@agent-device/contracts/settings';
-import type {
-  MobilePermissionTarget,
-  PermissionAction,
-} from '@agent-device/contracts/settings-catalog';
+import type { PermissionAction } from '@agent-device/contracts/settings-catalog';
 import {
   AppError,
   discloseDispatch,
@@ -37,6 +31,12 @@ import {
   type ReasonTable,
 } from '@agent-device/kernel/errors';
 import { setTimeout as sleep } from 'node:timers/promises';
+import {
+  requireRevylGesture,
+  requireRevylLocation,
+  revylPermission,
+  unsupported,
+} from './interaction-support.ts';
 import type { RevylSession } from './revyl-session.ts';
 import { captureRevylSnapshot, createRevylSnapshotReader } from './snapshot.ts';
 
@@ -70,25 +70,6 @@ const REVYL_IMPRECISE_ORIENTATIONS: Partial<Record<DeviceRotation, string>> = {
   'landscape-left': 'landscape',
 };
 
-/**
- * The Maestro permission names `/set_permissions` takes. `contacts-limited` and `location-always`
- * have no Maestro name of their own, so they are absent and refused.
- */
-const REVYL_PERMISSIONS = {
-  all: 'all',
-  camera: 'camera',
-  microphone: 'microphone',
-  photos: 'photos',
-  contacts: 'contacts',
-  notifications: 'notifications',
-  calendar: 'calendar',
-  location: 'location',
-  'media-library': 'medialibrary',
-  motion: 'motion',
-  reminders: 'reminders',
-  siri: 'siri',
-} as const satisfies Partial<Record<MobilePermissionTarget, string>>;
-
 const REVYL_PERMISSION_VALUES = {
   grant: 'allow',
   deny: 'deny',
@@ -116,7 +97,9 @@ class RevylInteractor implements Interactor {
   async open(app: string, options?: { url?: string }): Promise<ApplicationLaunchReport | void> {
     const target = app.trim();
     if (options?.url) {
-      await this.launch(target);
+      // Launching an app that is already running can restart it on iOS, so an app this session
+      // launched and has not closed is addressed by the URL alone.
+      if (!this.isRunning(target)) await this.launch(target);
       await this.workerAction('open_url', { url: options.url });
       return target ? { launchedAppBundleId: target } : undefined;
     }
@@ -128,6 +111,11 @@ class RevylInteractor implements Interactor {
     return target ? { launchedAppBundleId: target } : undefined;
   }
 
+  private isRunning(app: string): boolean {
+    const launched = this.session.launchedApp;
+    return app !== '' && launched.bundleId === app && launched.running === true;
+  }
+
   /**
    * Revyl's worker launches the app the session installed when the body names none, so a blank
    * target is the honest request here rather than a guessed bundle id. That choice is recorded, since
@@ -135,7 +123,10 @@ class RevylInteractor implements Interactor {
    */
   private async launch(app: string): Promise<void> {
     await this.workerAction('launch', app ? { bundle_id: app } : {});
-    if (app) this.session.launchedApp.bundleId = app;
+    if (app) {
+      this.session.launchedApp.bundleId = app;
+      this.session.launchedApp.running = true;
+    }
   }
 
   /** Revyl rents the device to this session alone; there is no local app or viewer to raise. */
@@ -151,6 +142,7 @@ class RevylInteractor implements Interactor {
   async close(app: string): Promise<void> {
     const target = app.trim();
     if (target) this.requireCloseableApp(target, this.session.launchedApp.bundleId);
+    this.session.launchedApp.running = false;
     await this.workerAction('kill_app');
   }
 
@@ -339,9 +331,7 @@ class RevylInteractor implements Interactor {
         'Revyl performs a one-finger fling or pan as one timed drag; it has no multi-touch action.',
       );
     }
-    if (isSplitViewContactOrigin(plan.contactOrigin)) {
-      throw splitViewUnavailableError('Revyl does not support Split View');
-    }
+    requireRevylGesture(plan);
     const samples = plan.pointers[0].samples;
     if (samples.length > 2) {
       throw unsupported(
@@ -500,9 +490,11 @@ class RevylInteractor implements Interactor {
       case 'permission':
         return await this.setPermission(state, this.settingsApp(setting, appId), options);
       case 'clear-app-state':
+        // Clearing the state ends the app, so the next open must launch it again.
         await this.workerAction('clear_app_state', {
           bundle_id: this.settingsApp(setting, appId),
         });
+        this.session.launchedApp.running = false;
         return;
       case 'reset-keychain':
         await this.workerAction('clear_keychain', {});
@@ -543,19 +535,8 @@ class RevylInteractor implements Interactor {
   ): Promise<{ latitude: number; longitude: number } | void> {
     const latitude = options?.latitude;
     const longitude = options?.longitude;
-    if (
-      state === 'on' &&
-      this.session.platform === 'android' &&
-      latitude === undefined &&
-      longitude === undefined
-    )
-      return;
-    if (latitude === undefined || longitude === undefined) {
-      throw unsupported(
-        'settings',
-        `Revyl sets a location fix with set <lat> <lon>; it cannot switch location services ${state}.`,
-      );
-    }
+    requireRevylLocation(this.session.platform, state, latitude, longitude);
+    if (latitude === undefined || longitude === undefined) return;
     await this.workerAction('set_location', { latitude, longitude });
     return { latitude, longitude };
   }
@@ -566,14 +547,10 @@ class RevylInteractor implements Interactor {
     options: SettingOptions | undefined,
   ): Promise<Record<string, unknown>> {
     const action = parsePermissionAction(state);
-    const target = parsePermissionTarget(options?.permissionTarget);
-    if (options?.permissionMode !== undefined) {
-      throw unsupported('settings', 'Revyl does not take a permission mode such as limited.');
-    }
-    if (!Object.hasOwn(REVYL_PERMISSIONS, target)) {
-      throw unsupported('settings', `Revyl has no permission named ${target}.`);
-    }
-    const permission = REVYL_PERMISSIONS[target as keyof typeof REVYL_PERMISSIONS];
+    const { target, permission } = revylPermission(
+      options?.permissionTarget,
+      options?.permissionMode,
+    );
     await this.workerAction('set_permissions', {
       bundle_id: bundleId,
       permissions: { [permission]: REVYL_PERMISSION_VALUES[action] },
@@ -666,11 +643,4 @@ function relativeToViewport(
     width,
     height,
   };
-}
-
-function unsupported(command: string, message: string): AppError {
-  return new AppError('UNSUPPORTED_OPERATION', message, {
-    reason: PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
-    command,
-  });
 }

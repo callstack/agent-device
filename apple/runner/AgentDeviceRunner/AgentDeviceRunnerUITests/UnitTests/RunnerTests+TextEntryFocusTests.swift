@@ -35,7 +35,11 @@ extension RunnerTests {
     XCTAssertTrue(response.ok, String(describing: response.error))
     XCTAssertEqual(app.staticTexts["agent-device-text-entry-value-reads"].value as? String, "second")
     XCTAssertEqual(neighbour.value as? String, "neighbour")
+#if targetEnvironment(simulator)
+    XCTAssertEqual(try textEntryWitnessCounts().taps, 2)
+#else
     XCTAssertEqual(try textEntryWitnessCounts().taps, 3)
+#endif
   }
 
   @MainActor
@@ -51,13 +55,18 @@ extension RunnerTests {
   }
 
   @MainActor
-  func testNewlyFocusedReplacementKeepsCaretPreparation() throws {
+  func testNewlyFocusedReplacementDefersCaretWhenSimulatorConfirmsFocus() throws {
     let field = try launchTextEntryWitness(prefilled: true)
     defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
     XCTAssertFalse(keyboardFocusConfirmed(app: app, element: field))
 
     let counts = try assertWitnessEntry(field, text: "hello")
+#if targetEnvironment(simulator)
+    XCTAssertEqual(counts.taps, 1)
+    XCTAssertEqual(counts.selections, 1)
+#else
     XCTAssertEqual(counts.taps, 2)
+#endif
   }
 
   @MainActor
@@ -88,6 +97,65 @@ extension RunnerTests {
   }
 
 #if targetEnvironment(simulator)
+  @MainActor
+  private func newlyFocusedClearTarget(_ field: XCUIElement) throws -> TextEntryTarget {
+    field.tap()
+    let initial = try XCTUnwrap(ResolvedTextEntryInput(reading: field, contentTranslation: .none))
+    return TextEntryTarget(
+      element: field, refreshPoint: nil, prefersFocusedElement: false, contentTranslation: .none,
+      defersCaretTap: true, recheckFocusBeforeClear: true, postFocusRead: initial
+    )
+  }
+
+  @MainActor
+  func testConfirmedEmptyClearNeedsNoFocusRecheck() throws {
+    let field = try launchTextEntryWitness()
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    let target = try newlyFocusedClearTarget(field)
+    var reader = TextEntryReader(target: target) { _ in
+      XCTFail("An empty field needs no clear keys or focus recheck")
+      return nil
+    }
+    XCTAssertNil(try clearTextInput(app: app, reader: &reader))
+  }
+
+  @MainActor
+  func testClearUsesTheRefreshedFieldAndValueTogether() throws {
+    let field = try launchTextEntryWitness(prefilled: true)
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    let target = try newlyFocusedClearTarget(field)
+    field.typeText("!")
+    var reads = 0
+    var reader = TextEntryReader(target: target) { bound in
+      reads += 1
+      return try self.resolveTextEntryInput(app: self.app, target: bound)
+    }
+    let (fresh, value) = try XCTUnwrap(reader.inputForClear(using: self))
+    XCTAssertEqual(value, "seedvalue!")
+    XCTAssertEqual(fresh.snapshot?.value as? String, value)
+    XCTAssertEqual(try reader.input()?.snapshot?.value as? String, value)
+    XCTAssertEqual(reads, 1)
+  }
+
+  @MainActor
+  func testSimulatorFillChecksFocusAfterKeyboardObservationBeforeSelecting() throws {
+    let field = try launchTextEntryWitness(prefilled: true, extra: ["--agent-device-text-entry-moves-on-focus"])
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    let neighbour = app.textFields["agent-device-text-entry-neighbour"]
+    textEntryKeyboardSettleReadForTesting = {
+      neighbour.tap()
+      return nil
+    }
+    defer { textEntryKeyboardSettleReadForTesting = nil }
+
+    let response = try executeWitnessEntry(field, text: "replacement")
+
+    XCTAssertEqual(response.error?.code, TextEntryFailure.clearNotObserved.wireCode)
+    XCTAssertEqual(try textEntryWitnessCounts().selections, 0)
+    XCTAssertEqual(field.value as? String, "stale")
+    XCTAssertEqual(neighbour.value as? String, "neighbour")
+  }
+
   @MainActor
   func testSimulatorFillWhoseTouchLeavesTheNeighbourFocusedDoesNotEdit() throws {
     let field = try launchTextEntryWitness(extra: ["--agent-device-text-entry-moves-on-focus"])
@@ -186,7 +254,7 @@ extension RunnerTests {
     XCTAssertTrue(keyboardFocusConfirmed(app: app, element: field))
     let target = TextEntryTarget(
       element: field, refreshPoint: nil, prefersFocusedElement: false, contentTranslation: .none,
-      reusesCurrentFocus: true
+      defersCaretTap: true
     )
     var reader = TextEntryReader(target: target) { try self.resolveTextEntryInput(app: self.app, target: $0) }
     let failures = currentXCTestFailureCount()

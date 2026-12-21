@@ -44,7 +44,8 @@ extension RunnerTests {
       plan: SynthesizedDragPlan(points: points, context: context),
       durationMs: durationMs,
       message: message,
-      profile: scrollDragProfile(releaseBehavior: releaseBehavior)
+      profile: scrollDragProfile(releaseBehavior: releaseBehavior),
+      allowSimulatorScroll: releaseBehavior == .controlled && points.y2 < points.y
     )
 #else
     return try executeDragGesture(
@@ -190,7 +191,8 @@ extension RunnerTests {
     plan: SynthesizedDragPlan,
     durationMs: Double,
     message: String,
-    profile: SynthesizedDragProfile
+    profile: SynthesizedDragProfile,
+    allowSimulatorScroll: Bool = false
   ) throws -> Response {
     let durationMs = min(max(durationMs, 16), 10000)
     let dragFrame = DragVisualizationFrame(
@@ -210,7 +212,8 @@ extension RunnerTests {
         y2: plan.points.y2,
         durationMs: durationMs,
         profile: profile,
-        context: plan.context
+        context: plan.context,
+        allowSimulatorScroll: allowSimulatorScroll
       )
     }) {
     case .performed(let timing):
@@ -219,6 +222,73 @@ extension RunnerTests {
       return refusalResponse(refusal)
     }
   }
+
+#if targetEnvironment(simulator)
+  // Shorter HID contacts can coast after lift. Keep unmeasured display configurations on XCTest.
+  static func usesSimulatorScroll(durationMs: Double, orientation: Int, screenCount: Int, hasLitPanel: Bool) -> Bool {
+    (240...400).contains(durationMs) && orientation == RunnerInterfaceOrientation.portrait
+      && screenCount == 1 && !hasLitPanel
+  }
+
+  static func simulatorScrollSamples(from start: CGPoint, to end: CGPoint, durationMs: Double) -> [[String: NSNumber]] {
+    let count = RunnerControlledScrollFrameCount(durationMs)
+    return (0...count).map { index in
+      let t = Double(index) / Double(count)
+      let progress = RunnerControlledScrollProgress(t)
+      return [
+        "x": NSNumber(value: Double(start.x) + Double(end.x - start.x) * progress),
+        "y": NSNumber(value: Double(start.y) + Double(end.y - start.y) * progress),
+        "offsetMs": NSNumber(value: durationMs * t),
+      ]
+    }
+  }
+
+  @MainActor
+  func simulatorScroll(
+    app: XCUIApplication, context: SynthesizedCoordinateContext, start: CGPoint, end: CGPoint,
+    orientation: Int, durationMs: Double
+  ) throws -> RunnerInteractionOutcome {
+    var failure: NSString?
+    var routedScreen: AnyObject?
+    guard let touch = RunnerSimulatorTouch.prepare(
+      application: app, resolvedWindow: context.dispatchWindow, screen: &routedScreen, failure: &failure
+    ) else {
+      let reason = (failure as String?) ?? "the scroll contact could not be prepared"
+      NSLog("AGENT_DEVICE_RUNNER_SIMULATOR_HID_SCROLL outcome=unavailable reason=%@", reason)
+      return .notDispatched(message: reason, hint: Self.simulatorHIDRefusalHint)
+    }
+    guard let size = simulatorTouchDisplayPortraitSize(
+      routedScreen: routedScreen, interfaceOrientation: orientation
+    ) else {
+      let display = routedScreen == nil ? "the device's only screen" : "the screen hosting the app's window"
+      return .notDispatched(
+        message: "Scroll could not measure \(display) before touch-down.",
+        hint: "Retry after the app is foregrounded. The runner log records the screen measurement failure."
+      )
+    }
+    let samples = Self.simulatorScrollSamples(from: start, to: end, durationMs: durationMs)
+    // HID targets the display. The app can leave the foreground during viewport resolution.
+    guard app.state == .runningForeground else {
+      return .notDispatched(
+        message: "The scroll target left the foreground before touch-down.",
+        hint: "Bring the target app to the foreground before scrolling."
+      )
+    }
+    var down: ObjCBool = false
+    let error = touch.dispatchScroll(samples: samples, screenSize: size, touchDown: &down)
+    if let error {
+      NSLog("AGENT_DEVICE_RUNNER_SIMULATOR_HID_SCROLL touchDown=%d reason=%@", down.boolValue, error)
+      return try Self.synthesizedGestureOutcome(
+        failure: error, dispatched: down.boolValue, refusalHint: Self.simulatorHIDRefusalHint
+      )
+    }
+    logSynthesizedDispatch(
+      kind: "simulator-scroll", start: start, end: end,
+      referenceFrame: context.geometry.windowOnScreen.rect, orientation: orientation
+    )
+    return .performed
+  }
+#endif
 #endif
 
   /// Adds the #2500 avoidance evidence to a scroll response. Only the frame resolver knows whether

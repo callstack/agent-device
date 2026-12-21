@@ -3,7 +3,9 @@ title: Device clouds
 description: Compare cloud simulators and physical device farms for agent testing. Run a capped iOS session from CI and capture a screenshot with agent-device.
 ---
 
-Use a device cloud or farm when an agent needs to drive a hosted mobile device without an interactive login. Book one through [DeviceRouter](#devicerouter), or bring your own account with a provider below.
+[Compare iOS simulator and Android emulator providers](https://router.agent-device.dev/providers) by price per minute, median time to connect, isolation and capabilities. You can compare offers without signing in.
+
+Book a hosted device through [DeviceRouter](#devicerouter) or use your own provider account.
 
 ## Cloud simulators or a physical device farm?
 
@@ -29,8 +31,6 @@ Today the router picks from these providers:
 | ADC | Android, including Android TV | `@agent-device/router` |
 | run.cloud | iOS and Android | `@agent-device/router` |
 | Your own device pool, through Simlock | The devices in your pool | An explicit `--vendor` |
-
-DeviceRouter offers iOS simulators and Android emulators. [Compare providers](https://router.agent-device.dev/providers) by price per minute, median time to connect, isolation and capabilities before you sign in.
 
 Expo Simulators and Simlock pools need no plugin. The table shows which capabilities you can request with `--needs` on each platform.
 
@@ -127,7 +127,7 @@ Pick the provider whose account and devices you use:
 | Credentials | `BROWSERSTACK_USERNAME`, `BROWSERSTACK_ACCESS_KEY` | The AWS CLI credential chain, such as `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION` | `LT_USERNAME`, `LT_ACCESS_KEY` | `LIMRUN_API_KEY` (optional `LIMRUN_REGION`), or `LIM_*_INSTANCE_*` for an existing instance | `REVYL_API_KEY` (optional `REVYL_API_URL` for another Revyl backend) |
 | Device allocated on | `open` | `open` | `open` | First device command, such as `install` or `open` | First device command, such as `open` |
 | App source | `--provider-app`: `bs://` reference, HTTP(S) URL, or local path | `--aws-app-arn` upload ARN; no install after allocation | `--provider-app`: `lt://` reference, HTTP(S) URL, or local path | `install <id> <path-or-url>`, or `open <asset-name>` for an uploaded asset | `--provider-app`: a public HTTPS URL only, installed when the device starts |
-| Artifacts after `close` | Video, Appium and device logs, dashboard and public links | Video and log files, once AWS finalizes them | Video, Appium, device, network, and command logs, screenshots, dashboard link | None | None |
+| Artifacts after `close` | Video, Appium and device logs, dashboard and public links | Video and log files, once AWS finalizes them | Video, Appium, device, network, and command logs, screenshots, dashboard link | None | For a session `connect revyl` rents on the public backend (`https://backend.revyl.ai`), the session's Revyl page with its recording; the same link shows the device live while it runs |
 | Port reverse | No; use BrowserStack Local | No | No | Android over ADB; not on iOS | No; publish the app server at a public URL |
 | Live `network dump` | No; the provider owns the network path | No; the provider owns the network path | No; the provider owns the network path | Yes | No; the provider owns the network path |
 

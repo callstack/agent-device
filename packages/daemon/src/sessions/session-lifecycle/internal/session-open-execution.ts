@@ -167,13 +167,14 @@ function buildStartupPerfSample(
   startedAtMs: number,
   appTarget: string | undefined,
   appBundleId: string | undefined,
-): StartupPerfSample {
+): StartupPerfSample | undefined {
+  if (!appTarget) return undefined;
   return {
     durationMs: Math.max(0, Date.now() - startedAtMs),
     measuredAt: new Date().toISOString(),
     method: STARTUP_SAMPLE_METHOD,
     appTarget,
-    appBundleId,
+    ...(appBundleId ? { appBundleId } : {}),
   };
 }
 
@@ -334,6 +335,7 @@ async function dispatchAndPublishOpen(
       outPath: req.flags?.out,
       runtimeLaunchUrl: runtimeHints?.launchUrl,
       appBundleId: sessionAppBundleId,
+      urlHandlerUnknown: params.urlHandlerUnknown,
       boundAppBundleId: namedSessionApp(existingSession),
       surface,
       hasExistingSession: existingSession !== undefined,
@@ -343,7 +345,7 @@ async function dispatchAndPublishOpen(
       stateDir: sessionStore.resolveDaemonStateDir(),
       runtimeHints: openApplicationRuntimeHints(
         runtimeHints,
-        lifecycle.operations.applyRuntimeHints,
+        forward.skipDefaultPortPreferences(lifecycle.operations.applyRuntimeHints),
       ),
       execution: {
         metroRoutePort: forward.routePort,
@@ -364,10 +366,11 @@ async function dispatchAndPublishOpen(
   // platform reports the prepared id back when there is one; Android reports the app it saw for a
   // target without one, such as a deep link with no current app.
   sessionAppBundleId ??= outcome.appBundleId;
+  const { sessionAppName, ...publicApp } = outcome.urlHandlerUnknown
+    ? { sessionAppName: existingSession?.appName, openedUrl: openTarget, appBundleId: undefined }
+    : { sessionAppName: appName, appName, appBundleId: sessionAppBundleId };
   const timing: OpenTiming = { ...outcome.timing };
-  const startupSample = openTarget
-    ? buildStartupPerfSample(openStartedAtMs, openTarget, sessionAppBundleId)
-    : undefined;
+  const startupSample = buildStartupPerfSample(openStartedAtMs, openTarget, publicApp.appBundleId);
   if (isRequestCanceled(req.meta?.requestId)) {
     markUnconfirmedRelaunch();
     const canceled = createRequestCanceledError();
@@ -413,7 +416,7 @@ async function dispatchAndPublishOpen(
     device,
     surface,
     appBundleId: sessionAppBundleId,
-    appName,
+    appName: sessionAppName,
     appFromUrlLookup,
     deviceClaim,
     ...(borrowedAttemptParent === undefined ? {} : { borrowedAttemptParent }),
@@ -427,8 +430,7 @@ async function dispatchAndPublishOpen(
     runnerLogPath: resolveSessionRunnerLogPath(sessionStateDir),
     requestLogPath,
     eventLogPath: sessionStore.resolveEventLogPath(nextRef),
-    appName,
-    appBundleId: sessionAppBundleId,
+    ...publicApp,
     surface,
     startup: startupSample,
     timing,

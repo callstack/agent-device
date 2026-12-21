@@ -15,11 +15,11 @@ import {
 import { runAndroidSnapshotHelperSessionTouchCommand } from '../snapshot-helper-session.ts';
 import { mkdtempForTest } from './test-utils/tmp-dir.ts';
 
-vi.mock('../snapshot-helper-session-lifecycle.ts', () => ({
+vi.mock('../snapshot-helper-session-lifecycle.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../snapshot-helper-session-lifecycle.ts')>()),
   isCurrentAndroidSnapshotHelperSession: vi.fn(() => true),
   getLiveAndroidSnapshotHelperSession: vi.fn(),
   stopAndroidSnapshotHelperSession: vi.fn(async () => true),
-  trackAndroidHelperRouteOperation: async <T>(_key: string, run: () => Promise<T>) => await run(),
 }));
 
 // The real max-command-bytes constant owns this scenario; only dispatch is doubled.

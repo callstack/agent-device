@@ -83,13 +83,15 @@ function readHelperMessage(helper: unknown): string | undefined {
 export async function captureAndroidSnapshotWithHelper(
   options: AndroidSnapshotHelperCaptureOptions,
   installCheck: AndroidSnapshotHelperInstallCheck,
+  checkAdmission?: () => void,
 ): Promise<AndroidSnapshotHelperOutput> {
-  await installCheck.ensure();
+  const adb = await installCheck.forLaunch(options.adb, checkAdmission);
   const resolved = resolveAndroidSnapshotHelperCaptureOptions(options);
   const { deviceKey } = options;
+  const owner = { epoch: installCheck.epoch, revision: installCheck.revision() };
   let result: Awaited<ReturnType<AndroidSnapshotHelperCaptureOptions['adb']>>;
   try {
-    result = await options.adb(
+    result = await adb(
       buildAndroidSnapshotHelperArgs({
         ...resolved,
         waitForIdleTimeoutMs:
@@ -112,6 +114,7 @@ export async function captureAndroidSnapshotWithHelper(
   } catch (error) {
     if (!options.signal?.aborted) throw withoutRawStreams(error);
     await retireCanceledAndroidSnapshotHelperCommand({
+      ...owner,
       deviceKey,
       packageName: resolved.packageName,
       adb: options.adb,
@@ -122,6 +125,7 @@ export async function captureAndroidSnapshotWithHelper(
   }
   if (options.signal?.aborted) {
     await retireCanceledAndroidSnapshotHelperCommand({
+      ...owner,
       deviceKey,
       packageName: resolved.packageName,
       adb: options.adb,
