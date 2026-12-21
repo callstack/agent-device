@@ -21,6 +21,7 @@ import type { PostGesturePreActionBaseline } from '@agent-device/capture-kit/pos
 import type { SnapshotFreshnessWindow } from '@agent-device/capture-kit/snapshot-freshness';
 import type { RefFrame } from './ref-frame-slot.ts';
 import type { SessionLease } from './lease-context.ts';
+import type { SessionLifetimeRef } from './session-lifetime-ref.ts';
 import type { ArtifactOwner } from './tenant-owned-entry.ts';
 import type { SessionScriptPublicationState } from './session-script-publication-state.ts';
 
@@ -134,11 +135,7 @@ export type DeferredSurface =
  * target takes this pair rather than a bare record, so it cannot be handed a session whose address
  * was never resolved.
  */
-export type SessionRef = Readonly<{
-  address: string;
-  session: SessionState;
-  lifetime: Readonly<{ journalId: string }>;
-}>;
+export type SessionRef = SessionLifetimeRef & Readonly<{ session: SessionState }>;
 
 /**
  * Whether a session's `open` owns stopping the device it holds, and whether it must say why not.
@@ -185,6 +182,13 @@ export type SessionState = {
     ownerPid: number;
     ownerStartTime: string | null;
   };
+  /**
+   * #5129: this session's `open` borrowed its suite creator's parent claim instead of taking
+   * one of its own. Set only by that borrowed-open decision at publish time and scoped to this
+   * session's lifetime: a repeat open verifies the borrowed claim only when this is set, so a
+   * claimless flow never infers a borrow.
+   */
+  borrowedAttemptParent?: true;
   device: DeviceInfo;
   /**
    * #4162: this session's `open` booted the local simulator or emulator it now holds, so a plain

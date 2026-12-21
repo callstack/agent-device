@@ -149,6 +149,10 @@ export const handleReplayTestCommand: SessionCommandHandler = async ({
   }
   const coordinator = new SessionCoordinator(sessionStore);
   const attempts = new Map<string, { running: boolean; requestId?: string; ref?: SessionRef }>();
+  // #5129: the parent binding the attempt sessions may borrow, captured against the parent
+  // session's live ref once, here. Nested attempt dispatches carry it on the request's private
+  // half; the claim gates re-verify it is still the live session before borrowing anything.
+  const suiteAttemptParent = coordinator.pin(req, sessionName);
   const isRunning = (name: string) => {
     const attempt = attempts.get(name);
     return attempt?.running === true && !isRequestCanceled(attempt.requestId);
@@ -249,6 +253,9 @@ export const handleReplayTestCommand: SessionCommandHandler = async ({
         ...nested,
         internal: {
           ...nested.internal,
+          ...(attempt !== undefined && suiteAttemptParent !== undefined
+            ? { testAttemptParent: suiteAttemptParent }
+            : {}),
           onLifetimePublished: (address, lifetime) => {
             if (attempt && name === address && isRunning(name)) {
               const ref = coordinator.pin(req, name);
@@ -291,6 +298,7 @@ export const handleReplayTestCommand: SessionCommandHandler = async ({
               platformServices,
               platformResourceCleanup,
               deviceShutdownDenied,
+              testAttemptParent: suiteAttemptParent,
             });
           },
           signal,
@@ -533,6 +541,12 @@ type ReplayTestSessionCleanupParams = Readonly<{
   bindDevice?: BindDeviceRuntime;
   platformResourceCleanup: PlatformResourceCleanup;
   deviceShutdownDenied?: boolean;
+  /**
+   * #5129: the parent ref the suite captured at start. The close re-resolves it and, only when the
+   * current parent still holds the same admitted lease the attempt inherited, withholds the
+   * attempt's release of that lease.
+   */
+  testAttemptParent?: SessionRef;
 }>;
 
 async function closeReplayTestSession(
@@ -552,6 +566,9 @@ async function closeReplayTestSession(
         meta: req.meta,
         internal: {
           cleanupIntent: 'suite-owned-test-session',
+          ...(params.testAttemptParent === undefined
+            ? {}
+            : { testAttemptParent: params.testAttemptParent }),
         },
       },
       req,

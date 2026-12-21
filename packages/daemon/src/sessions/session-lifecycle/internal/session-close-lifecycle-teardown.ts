@@ -1,5 +1,5 @@
 import type { LeaseRegistry } from '../../../resources/lease-registry.ts';
-import { inspectSessionLeaseRetainedOnClose } from '../../lease-lifecycle.ts';
+import { inspectSessionLeaseRetainedOnClose, type ParentLeaseHold } from '../../lease-lifecycle.ts';
 import type { CloseApplicationFinalizationResult } from '@agent-device/contracts/application-lifecycle-runtime';
 import type { TargetShutdownResult } from '@agent-device/contracts/device';
 import type {
@@ -192,6 +192,8 @@ export async function runSessionCloseTeardown(params: {
   }): OrdinaryCloseScript;
   platformResourceCleanup: PlatformResourceCleanup;
   deviceShutdownDenied?: boolean;
+  /** #5129: the parent lease hold computed once for this close. */
+  parentLeaseHold: ParentLeaseHold;
   /** The host process this session's `open` launched, as the root-composed owner answers for it. */
   launchedProcess: LaunchedDeviceProcessService;
 }): Promise<SessionCloseTeardownResult> {
@@ -228,16 +230,23 @@ export async function runSessionCloseTeardown(params: {
     deviceShutdownDenied: params.deviceShutdownDenied === true,
   });
   const { shutdownRequested, ...stopReasons } = deviceStop;
-  const retainExecutionHost = params.platformResourceCleanup.retainExecutionHostAfterClose({
-    device: session.device,
-    shutdownRequested,
-    hasScreenRecording: Boolean(session.screenRecording),
-    leaseWillEnd:
-      Boolean(session.lease) &&
-      !(await attemptCleanup('lease_retention', async () =>
-        inspectSessionLeaseRetainedOnClose({ session, leaseRegistry: params.leaseRegistry }),
-      )),
-  });
+  // #5129: the parent lease hold computed once for this close: the lease truthfully survives
+  // unless the verified same-lease parent withholds this close's release, and retention is
+  // vetoed when the parent holds a different device — that device's runner settles with the
+  // session even when the policy would retain it.
+  const leaseWillEnd =
+    Boolean(session.lease) &&
+    params.parentLeaseHold === 'none' &&
+    !(await attemptCleanup('lease_retention', async () =>
+      inspectSessionLeaseRetainedOnClose({ session, leaseRegistry: params.leaseRegistry }),
+    ));
+  const retainExecutionHost =
+    params.platformResourceCleanup.retainExecutionHostAfterClose({
+      device: session.device,
+      shutdownRequested,
+      hasScreenRecording: Boolean(session.screenRecording),
+      leaseWillEnd,
+    }) && params.parentLeaseHold !== 'other-device';
   const configuredRuntimeHints = sessionStore.getRuntimeHints(sessionName);
   const resourceStops = sessionResourceStopSteps({
     ref,

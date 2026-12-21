@@ -40,6 +40,11 @@ export function publishOpenSession(params: {
   /** Whether `appBundleId` came only from a deep link's scheme owner. */
   appFromUrlLookup?: boolean;
   deviceClaim?: DeviceClaimSessionOwnership;
+  /**
+   * #5129: this open borrowed its suite creator's parent claim; the session record carries the
+   * fact so a repeat open verifies the borrow instead of inferring one.
+   */
+  borrowedAttemptParent?: true;
   /** #4162: who owns stopping this device, and what close must say when nobody proved a boot. */
   bootOwnership: CloseBootOwnership;
   androidLaunchIdentity?: AndroidEmulatorLaunchIdentity;
@@ -78,6 +83,7 @@ export function publishOpenSession(params: {
     appBundleId,
     appName,
     ...(params.appFromUrlLookup ? { appProvenance: 'url-lookup' as const } : {}),
+    ...(params.borrowedAttemptParent ? { borrowedAttemptParent: true as const } : {}),
     createdAt: Date.now(),
     actions: [],
     deviceClaim,

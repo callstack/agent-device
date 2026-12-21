@@ -38,6 +38,7 @@ import type {
   SessionRuntimeHints,
   SessionState,
 } from './session-state.ts';
+import type { SessionLifetimeRef } from './session-lifetime-ref.ts';
 import { recordActionEntry, type RecordActionEntry } from './session-action-recorder.ts';
 import { expireRefFrame } from './ref-frame.ts';
 import { isSafeSessionSegment, safeSessionName } from '@agent-device/host-kit/session-paths';
@@ -211,9 +212,44 @@ export class SessionStore {
     return this.captureRef(address, entry);
   }
 
-  resolveCurrent(ref: SessionRef): SessionState | undefined {
+  resolveCurrent(ref: SessionLifetimeRef): SessionState | undefined {
     const entry = this.sessions.get(ref.address);
     return entry === ref.lifetime ? entry.current : undefined;
+  }
+
+  /** #5129: the live parent facts the attempt gates read, resolved fresh on every call. */
+  resolveTestAttemptParent(ref: SessionLifetimeRef): {
+    claimOwnership: SessionState['deviceClaim'];
+    lease: SessionState['lease'];
+    device: DeviceInfo | undefined;
+  } {
+    const session = this.resolveCurrent(ref);
+    return {
+      claimOwnership: session?.deviceClaim,
+      lease: session?.lease,
+      device: session?.device,
+    };
+  }
+
+  /**
+   * The session standing between this open and `deviceId`: the exact-device holder unless it
+   * is the caller's own session or a verified `exemptSession` (#5129); any other overlapping
+   * holder still conflicts.
+   */
+  findDeviceConflictHolder(
+    deviceId: string,
+    sessionName: string | undefined,
+    exemptSession?: string,
+  ): SessionRef | undefined {
+    const inUse = this.findByDevice(deviceId);
+    if (!inUse) return undefined;
+    if (inUse.address !== sessionName && inUse.address !== exemptSession) return inUse;
+    if (exemptSession === undefined) return undefined;
+    for (const ref of this.listRefs()) {
+      if (ref.address === sessionName || ref.address === exemptSession) continue;
+      if (devicesOverlap(ref.session.device.id, deviceId)) return ref;
+    }
+    return undefined;
   }
 
   refresh(ref: SessionRef): SessionRef {
