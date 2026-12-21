@@ -1,131 +1,32 @@
-import path from 'node:path';
-import { copyContainedHostFile } from '@agent-device/host-kit/host-file';
 import { AppError } from '@agent-device/kernel/errors';
-
-export type AppGroupFileCopyRequest = Readonly<{
-  appGroup: string;
-  remotePath: string;
-  outPath: string;
-  timeoutMs?: number;
-  signal?: AbortSignal;
-}>;
-
-export type SimulatorAppGroupFileCopyRequest = Readonly<
-  AppGroupFileCopyRequest & {
-    appBundleId: string;
-  }
->;
 
 const APP_GROUP_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 export function validateAppGroupId(appGroup: string): string {
   const trimmed = appGroup.trim();
   if (!trimmed || trimmed.includes('..') || !APP_GROUP_ID_PATTERN.test(trimmed)) {
-    throw new AppError(
-      'INVALID_ARGS',
-      `Invalid App Group identifier: ${JSON.stringify(appGroup)}`,
-      {
-        appGroup,
-      },
-    );
+    throw new AppError('INVALID_ARGS', `Invalid App Group identifier: ${JSON.stringify(appGroup)}`);
   }
   return trimmed;
 }
 
 export function normalizeAppGroupRemotePath(remotePath: string): string {
-  if (!remotePath || remotePath.trim().length === 0) {
-    throw new AppError('INVALID_ARGS', 'App Group remote path must not be empty.', { remotePath });
-  }
-  if (remotePath.includes('\0')) {
-    throw new AppError('INVALID_ARGS', 'App Group remote path must not contain NUL bytes.', {
-      remotePath,
-    });
-  }
-  if (remotePath.startsWith('/') || remotePath.startsWith('\\') || /^[A-Za-z]:/.test(remotePath)) {
-    throw new AppError('INVALID_ARGS', 'App Group remote path must be relative to the container.', {
-      remotePath,
-    });
+  const invalid =
+    !remotePath.trim() || remotePath.includes('\0') || /^(?:[\\/]|[A-Za-z]:)/.test(remotePath);
+  if (invalid) {
+    throw new AppError('INVALID_ARGS', 'App Group remote path must be a non-empty relative path.');
   }
   const segments: string[] = [];
   for (const segment of remotePath.split(/[\\/]+/)) {
     if (!segment || segment === '.') continue;
     if (segment === '..') {
-      throw new AppError(
-        'INVALID_ARGS',
-        'App Group remote path must not traverse outside the container.',
-        { remotePath },
-      );
+      throw new AppError('INVALID_ARGS', 'App Group remote path must stay inside the container.');
     }
     segments.push(segment);
   }
-  if (segments.length === 0) {
-    throw new AppError(
-      'INVALID_ARGS',
-      'App Group remote path must name a file inside the container.',
-      { remotePath },
-    );
-  }
   const normalized = segments.join('/');
-  if (normalized.startsWith('-')) {
-    throw new AppError('INVALID_ARGS', 'App Group remote path must not start with "-".', {
-      remotePath,
-    });
+  if (!normalized || normalized.startsWith('-')) {
+    throw new AppError('INVALID_ARGS', 'App Group remote path must name a file inside container.');
   }
   return normalized;
-}
-
-export function requireAppGroupOutPath(outPath: string): string {
-  if (!outPath.trim()) {
-    throw new AppError('INVALID_ARGS', 'App Group destination path must not be empty.');
-  }
-  return outPath;
-}
-
-export function requireAppGroupBundleId(appBundleId: string): string {
-  const trimmed = appBundleId.trim();
-  if (!trimmed || trimmed.startsWith('-') || trimmed.includes('\0')) {
-    throw new AppError('INVALID_ARGS', 'Simulator App Group lookup requires a valid bundle ID.', {
-      appBundleId,
-    });
-  }
-  return trimmed;
-}
-
-export async function copyContainedAppGroupFile(
-  containerRoot: string,
-  normalizedRemotePath: string,
-  destinationPath: string,
-  options: { signal?: AbortSignal } = {},
-): Promise<void> {
-  if (!path.isAbsolute(containerRoot)) {
-    throw new AppError('COMMAND_FAILED', 'App Group container root must be an absolute path.', {
-      containerRoot,
-    });
-  }
-  const outcome = await copyContainedHostFile(
-    containerRoot,
-    normalizedRemotePath.split('/'),
-    destinationPath,
-    options,
-  );
-  if (outcome.ok) return;
-  if (outcome.reason === 'not-found') {
-    throw new AppError(
-      'INVALID_ARGS',
-      `App Group remote file was not found: ${normalizedRemotePath}`,
-      {
-        remotePath: normalizedRemotePath,
-      },
-    );
-  }
-  if (outcome.reason === 'symlink' || outcome.reason === 'escapes-root') {
-    throw new AppError(
-      'INVALID_ARGS',
-      'App Group remote path resolves outside the container root or traverses a symlink.',
-      { remotePath: normalizedRemotePath },
-    );
-  }
-  throw new AppError('INVALID_ARGS', 'App Group remote path must refer to a regular file.', {
-    remotePath: normalizedRemotePath,
-  });
 }

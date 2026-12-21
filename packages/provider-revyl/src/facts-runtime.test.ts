@@ -104,6 +104,7 @@ const EXPECTED_CELLS = {
   performTargetAuthoredDrag: 'mode',
   power: 'mode',
   prepareAppleRunner: 'mode',
+  pullAppGroupFile: 'mode',
   querySelector: 'mode',
   readAlert: 'mode',
   readClipboard: 'mode',

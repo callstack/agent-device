@@ -156,6 +156,7 @@ function summarizeProviderScenarioFlagCoverage(files: readonly string[]) {
     ['androidDeviceAllowlist', 'Android serial allowlist reaches inventory resolution'],
     ['session', 'named session routing'],
     ['targetApp', 'doctor target app discovery without opening a session'],
+    ['appGroup', 'iOS App Group container file pull through daemon runtime'],
     ['surface', 'macOS app/frontmost/desktop/menubar surfaces'],
     ['activity', 'Android explicit launch activity'],
     ['launchConsole', 'iOS simulator launch console capture'],
@@ -463,13 +464,6 @@ function summarizeProviderScenarioFlagExclusions() {
       name: 'daemon screenshot selector crop',
       owner: 'daemon screenshot-crop unit and live device verification',
       keys: ['screenshotCropOn'],
-    },
-    {
-      // `pull` is a local CLI command reading iOS App Group containers directly via devicectl/simctl
-      // without daemon or provider-scenario dispatch.
-      name: 'local iOS App Group container pull',
-      owner: 'platform-apple App Group and CLI pull unit tests',
-      keys: ['appGroup'],
     },
   ];
 }

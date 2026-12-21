@@ -19,6 +19,7 @@ import type {
   AppListOptions,
   AppOpenOptions,
   AppOpenResult,
+  AppPullOptions,
   AppPushOptions,
   ActionButtonCommandOptions,
   FoldCommandOptions,
@@ -193,6 +194,7 @@ export type AgentDeviceClient = {
     open: (options: AppOpenOptions) => Promise<AppOpenResult>;
     close: (options?: AppCloseOptions) => Promise<AppCloseResult>;
     push: (options: AppPushOptions) => Promise<CommandResult<'push'>>;
+    pull: (options: AppPullOptions) => Promise<CommandResult<'pull'>>;
     triggerEvent: (options: AppTriggerEventOptions) => Promise<CommandResult<'trigger-app-event'>>;
   };
   materializations: {

@@ -1,22 +1,20 @@
 import {
-  parseSimctlAppGroupContainers,
   readSimctlContainerPath,
   scopeSimctlArgsForDevice,
   simulatorAddressFor,
 } from './simctl.ts';
 import path from 'node:path';
-import type { DeviceInfo } from '@agent-device/kernel/device';
 import {
   copyHostFile,
   ensureHostDirectory,
   hostFileStat,
+  hostFileStatSync,
   readHostDirectory,
+  realHostPathSync,
   removeHostPath,
 } from '@agent-device/host-kit/host-file';
 import { AppError } from '@agent-device/kernel/errors';
-import { execFailureDetails, requireExecSuccess } from '@agent-device/host-kit/command';
-import type { SimulatorAppGroupFileCopyRequest } from './app-group-files.ts';
-import { IOS_RUNNER_SCREENSHOT_COPY_TIMEOUT_MS } from './config.ts';
+import { requireExecSuccess } from '@agent-device/host-kit/command';
 import type {
   AppleSimulatorFileCopy,
   AppleSimctlToolProvider,
@@ -85,9 +83,26 @@ async function copyFromContainer(
   request.signal?.throwIfAborted();
   const sourcePath = path.isAbsolute(request.sourcePath)
     ? request.sourcePath
-    : path.join(containerPath, request.sourcePath);
+    : resolveContainedSourcePath(containerPath, request.sourcePath);
   await ensureHostDirectory(path.dirname(request.destinationPath));
   await copyHostFile(sourcePath, request.destinationPath);
+}
+
+function resolveContainedSourcePath(containerPath: string, relativeSourcePath: string): string {
+  const root = realHostPathSync(containerPath);
+  const outside = (target: string) => {
+    const rel = path.relative(root, target);
+    return !rel || rel.startsWith('..') || path.isAbsolute(rel);
+  };
+  const candidate = path.resolve(root, relativeSourcePath);
+  if (outside(candidate)) {
+    throw new AppError('INVALID_ARGS', 'Simulator container path escapes container root.');
+  }
+  const resolved = realHostPathSync(candidate);
+  if (outside(resolved) || !hostFileStatSync(resolved).isFile()) {
+    throw new AppError('INVALID_ARGS', 'Simulator container path must be a contained file.');
+  }
+  return resolved;
 }
 
 export async function openSimulatorContainer(
@@ -115,55 +130,4 @@ export async function openSimulatorContainer(
     remove: (relativePath) => removeHostPath(path.join(containerPath, relativePath)),
     ensureDirectory: (relativePath) => ensureHostDirectory(path.join(containerPath, relativePath)),
   };
-}
-
-export async function copySimulatorAppGroupFileToHost(
-  simctl: AppleSimctlToolProvider,
-  device: DeviceInfo,
-  request: SimulatorAppGroupFileCopyRequest,
-): Promise<void> {
-  request.signal?.throwIfAborted();
-  const {
-    copyContainedAppGroupFile,
-    normalizeAppGroupRemotePath,
-    requireAppGroupBundleId,
-    requireAppGroupOutPath,
-    validateAppGroupId,
-  } = await import('./app-group-files.ts');
-  const appBundleId = requireAppGroupBundleId(request.appBundleId);
-  const appGroup = validateAppGroupId(request.appGroup);
-  const remotePath = normalizeAppGroupRemotePath(request.remotePath);
-  const outPath = requireAppGroupOutPath(request.outPath);
-  const timeoutMs = request.timeoutMs ?? IOS_RUNNER_SCREENSHOT_COPY_TIMEOUT_MS;
-  const result = await simctl.run(
-    scopeSimctlArgsForDevice(device, ['get_app_container', device.id, appBundleId, 'groups']),
-    { allowFailure: true, timeoutMs, signal: request.signal },
-  );
-  request.signal?.throwIfAborted();
-  if (result.exitCode !== 0) {
-    throw new AppError(
-      'COMMAND_FAILED',
-      `Failed to resolve App Group containers for ${appBundleId}`,
-      execFailureDetails(result, {
-        deviceId: device.id,
-        appBundleId,
-        appGroup,
-      }),
-    );
-  }
-  const groups = parseSimctlAppGroupContainers(result.stdout);
-  const containerRoot = groups.get(appGroup);
-  if (!containerRoot) {
-    throw new AppError(
-      'COMMAND_FAILED',
-      `App Group container ${appGroup} was not found for ${appBundleId}`,
-      {
-        deviceId: device.id,
-        appBundleId,
-        appGroup,
-        availableGroups: [...groups.keys()].sort(),
-      },
-    );
-  }
-  await copyContainedAppGroupFile(containerRoot, remotePath, outPath, { signal: request.signal });
 }

@@ -1866,7 +1866,7 @@ In a GitHub Actions job, use `${{ secrets.GITHUB_TOKEN }}` instead of `gh auth t
 Pull a file from an iOS App Group container.
 
 ```bash
-agent-device pull <remote-path> <local-path> --app-group <group-id> [--app <bundle-id>] [--udid <udid>] [--device <name>]
+agent-device pull <remote-path> <local-path> --app-group <group-id> [--app <bundle-id>]
 ```
 
 | Option | What it does |

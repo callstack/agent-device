@@ -77,6 +77,7 @@ export const RUNTIME_OPERATION_NAMES = [
   'power',
   'prepareAppleRunner',
   'prepareApplicationOpen',
+  'pullAppGroupFile',
   'querySelector',
   'readAlert',
   'readClipboard',

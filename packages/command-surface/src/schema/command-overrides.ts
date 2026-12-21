@@ -214,21 +214,6 @@ const SCHEMA_ONLY_CLI_COMMAND_SCHEMAS = {
     allowsExtraPositionals: true,
     supportedFlags: COMMON_COMMAND_SUPPORTED_FLAG_KEYS,
   },
-  pull: {
-    text: {
-      summary: 'Pull a file from an iOS App Group container',
-      description:
-        'Copy one relative file path from an iOS App Group container to a local destination path. Physical devices use CoreDevice (`devicectl device copy from --domain-type appGroupDataContainer`) and ignore `--app`; simulators resolve the container via `simctl get_app_container <udid> <bundle-id> groups` and require `--app <bundle-id>`. Traversal (`..`), absolute paths, and symlink escapes outside the container root are rejected.',
-    },
-    usageOverride:
-      'pull <remote-path> <local-path> --app-group <group-id> [--app <bundle-id>] [--udid <udid>] [--device <name>]',
-    usageFlags: [],
-    listUsageOverride: 'pull',
-    positionalArgs: ['remote-path', 'local-path'],
-    allowedFlags: ['appGroup', 'targetApp'],
-    explicitOnlyFlags: ['targetApp'],
-    supportedFlags: ['platform', 'device', 'udid', 'iosSimulatorDeviceSet'],
-  },
   web: {
     text: {
       summary: 'Manage web automation backend',

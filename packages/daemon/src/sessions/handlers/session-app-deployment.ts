@@ -6,10 +6,12 @@ import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DaemonPlatformServices } from '../../core/platform-services.ts';
 import { expandSessionPath } from '@agent-device/host-kit/session-paths';
 import fs from 'node:fs';
+import path from 'node:path';
 import type { AppDeploymentResult } from '@agent-device/contracts/app-deployment-runtime';
 import type { AppUninstallResponse } from '@agent-device/contracts/client';
 import {
   deployAppUse,
+  pullAppGroupFileUse,
   readySendPushNotificationUse,
   uninstallAppUse,
 } from '@agent-device/contracts/app-deployment-runtime-plan';
@@ -18,6 +20,8 @@ import { parseInlineNotificationPayload, readNotificationPayload } from '../disp
 import {
   cleanupUploadedArtifact,
   prepareUploadedArtifact,
+  requestArtifactOwner,
+  reserveFileOutput,
 } from '../../resources/artifact-tracking.ts';
 import { expireRefFrame } from '../../core/ref-frame.ts';
 import type {
@@ -210,6 +214,109 @@ export async function handlePushNotificationCommand(
     positionals: [appId, payloadArg],
   });
   return { ok: true, data };
+}
+
+export async function handlePullCommand(
+  params: RuntimeCommandHandlerParams,
+): Promise<DaemonResponse> {
+  const { req, sessionName, sessionStore } = params;
+  const ref = sessionStore.lookup(sessionName);
+  const session = ref?.session;
+  const flags = req.flags ?? {};
+  const guard = requireSessionOrExplicitSelector('pull', session, flags);
+  if (guard) return guard;
+  const input = parsePullCommandInput(req, session, flags);
+  if (!input.ok) return input.response;
+
+  const device = await resolveCommandDevice({
+    session,
+    req,
+    env: sessionStore.host.env,
+    platformServices: params.platformServices,
+  });
+  const facts = await requireRuntimeFacts(params.inspectFacts)(device);
+  const unsupported = unavailableRuntimeOperationResponse(
+    'pull',
+    facts.operations.pullAppGroupFile,
+  );
+  if (unsupported) return unsupported;
+
+  const runtime = await requireRuntimeBinding(params.bindDevice)(device, pullAppGroupFileUse);
+  const fileName = path.basename(input.remotePath) || 'pulled-file';
+  const reserved = input.remoteOutput
+    ? reserveFileOutput('app-group-file', fileName, {
+        lifetimeId: ref?.lifetime.journalId ?? req.meta?.requestId ?? 'pull',
+        ...requestArtifactOwner(req),
+      })
+    : undefined;
+  const outPath =
+    reserved?.path ?? expandSessionPath(input.rawOutPath!, requestCwd(req, params.host));
+  try {
+    await runtime.operations.pullAppGroupFile({
+      appGroup: input.appGroup,
+      remotePath: input.remotePath,
+      outPath,
+      appBundleId: input.appBundleId,
+    });
+    const artifact = reserved?.commit({
+      field: 'localPath',
+      fileName,
+      localPath: input.clientPath,
+    });
+    const localPath = artifact?.localPath ?? outPath;
+    const kind = device.kind === 'simulator' ? 'simulator' : 'device';
+    const data = {
+      platform: 'ios',
+      deviceId: device.id,
+      deviceName: device.name,
+      kind,
+      appGroup: input.appGroup,
+      ...(kind === 'simulator' && input.appBundleId ? { appBundleId: input.appBundleId } : {}),
+      remotePath: input.remotePath,
+      localPath,
+      ...(artifact ? { artifacts: [artifact] } : {}),
+    };
+    return {
+      ok: true,
+      data: withSuccessText(
+        data,
+        `Pulled ${input.appGroup}:${input.remotePath} from ${device.name} (${device.id}) to ${localPath}`,
+      ),
+    };
+  } catch (error) {
+    reserved?.discard();
+    throw error;
+  }
+}
+
+function parsePullCommandInput(
+  req: DaemonRequest,
+  session: SessionState | undefined,
+  flags: NonNullable<DaemonRequest['flags']>,
+) {
+  const remotePath = req.positionals?.[0]?.trim();
+  const rawOutPath = req.positionals?.[1]?.trim();
+  const appGroup = flags.appGroup?.trim();
+  const clientPath = req.meta?.clientArtifactPaths?.localPath;
+  const remoteOutput = Boolean(req.internal?.publicNetworkOnly || clientPath);
+  if (!remotePath || (!remoteOutput && !rawOutPath) || !appGroup) {
+    return {
+      ok: false as const,
+      response: errorResponse(
+        'INVALID_ARGS',
+        'pull requires <remote-path> <local-path> and --app-group <group-id>.',
+      ),
+    };
+  }
+  return {
+    ok: true as const,
+    remotePath,
+    rawOutPath,
+    appGroup,
+    clientPath,
+    remoteOutput,
+    appBundleId: flags.targetApp?.trim() || session?.appBundleId,
+  };
 }
 
 export async function handleUninstallCommand(

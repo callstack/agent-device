@@ -9,6 +9,7 @@ import { SessionStore } from '../../core/session-store.ts';
 import type { DaemonRequest } from '../../core/daemon-request.ts';
 import {
   handleAppDeploymentCommand,
+  handlePullCommand,
   handlePushNotificationCommand,
   handleUninstallCommand,
 } from './session-app-deployment.ts';
@@ -80,6 +81,17 @@ export async function handleSessionAppDeploymentCommand(params: {
       bindDevice,
       platformServices,
       deviceShutdownDenied,
+    });
+  }
+  if (req.command === 'pull') {
+    return await handlePullCommand({
+      host,
+      req,
+      sessionName,
+      sessionStore,
+      inspectFacts,
+      bindDevice,
+      platformServices,
     });
   }
   return null;
