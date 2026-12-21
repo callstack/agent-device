@@ -6,7 +6,6 @@ import {
   SESSION_SURFACES,
   describeMacOsAppBackend,
   isIosNonAppSurface,
-  isIosSessionSurface,
   isMacOsAppBackend,
   macOsHelperSurface,
   macOsSurfaceBackend,
@@ -56,11 +55,6 @@ test('iOS surfaces include springboard/frontmost-app and macOS rejects springboa
   expect(SESSION_SURFACES).toContain('springboard');
   expect(parseSessionSurface('SpringBoard')).toBe('springboard');
   expect([...IOS_SESSION_SURFACES]).toEqual(['app', 'springboard', 'frontmost-app']);
-  expect(SESSION_SURFACES.filter(isIosSessionSurface)).toEqual([
-    'app',
-    'frontmost-app',
-    'springboard',
-  ]);
   expect(SESSION_SURFACES.filter(isIosNonAppSurface)).toEqual(['frontmost-app', 'springboard']);
   expect(isIosNonAppSurface(undefined)).toBe(false);
   for (const backend of ['xctest', 'native'] as const) {

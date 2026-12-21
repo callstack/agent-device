@@ -6,7 +6,6 @@ export {
   SESSION_SURFACES,
   describeMacOsAppBackend,
   isIosNonAppSurface,
-  isIosSessionSurface,
   isMacOsAppBackend,
   macOsHelperSurface,
   macOsSurfaceBackend,

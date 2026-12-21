@@ -17,11 +17,6 @@ const SESSION_SURFACE_ENUM = defineStringEnum(SESSION_SURFACES, {
 
 export const IOS_SESSION_SURFACES = ['app', 'springboard', 'frontmost-app'] as const;
 export type IosSessionSurface = (typeof IOS_SESSION_SURFACES)[number];
-const IOS_SESSION_SURFACE_SET = new Set<string>(IOS_SESSION_SURFACES);
-
-export function isIosSessionSurface(value: unknown): value is IosSessionSurface {
-  return typeof value === 'string' && IOS_SESSION_SURFACE_SET.has(value);
-}
 
 /** An iOS session surface that targets SpringBoard or the frontmost app/overlay without launching an app. */
 export function isIosNonAppSurface(

@@ -132,6 +132,36 @@ function nonAppSurfaceResponse(session: AppStateSessionRecord): DaemonResponse |
   };
 }
 
+async function checkIosSpringboardLiveSession(
+  params: RuntimeCommandHandlerParams,
+  session: AppStateSessionRecord,
+): Promise<DaemonFailureResponse | undefined> {
+  if (!isIosFamily(session.device) || session.surface !== 'springboard' || !params.inspectFacts) {
+    return undefined;
+  }
+  const facts = await params.inspectFacts(session.device, appStateUse.required);
+  const appStateFact = facts.operations.appState;
+  if (!appStateFact.available && ownerHoldsNoLiveSession(appStateFact.reason)) {
+    return unsupportedOperationResponse('appstate', appStateFact);
+  }
+  return undefined;
+}
+
+async function noTrackedAppSessionResponse(
+  params: RuntimeCommandHandlerParams,
+  session: AppStateSessionRecord,
+): Promise<DaemonResponse> {
+  const surface = nonAppSurfaceResponse(session);
+  if (surface) {
+    return (await checkIosSpringboardLiveSession(params, session)) ?? surface;
+  }
+  const sessionPlatform = isMacOs(session.device) ? 'macOS' : 'iOS';
+  return errorResponse(
+    'COMMAND_FAILED',
+    `No foreground app is tracked for this ${sessionPlatform} session. Open an app in the session, then retry appstate.`,
+  );
+}
+
 /**
  * What this Apple session currently hosts: the tracked app's live runner state when the owner
  * admits a read and has one, otherwise the session record itself. A session with no tracked
@@ -142,22 +172,7 @@ export async function appleSessionAppStateResponse(
   session: AppStateSessionRecord,
 ): Promise<DaemonResponse> {
   if (!session.appName && !session.appBundleId) {
-    const surface = nonAppSurfaceResponse(session);
-    if (surface) {
-      if (isIosFamily(session.device) && session.surface === 'springboard' && params.inspectFacts) {
-        const facts = await params.inspectFacts(session.device, appStateUse.required);
-        const appStateFact = facts.operations.appState;
-        if (!appStateFact.available && ownerHoldsNoLiveSession(appStateFact.reason)) {
-          return unsupportedOperationResponse('appstate', appStateFact);
-        }
-      }
-      return surface;
-    }
-    const sessionPlatform = isMacOs(session.device) ? 'macOS' : 'iOS';
-    return errorResponse(
-      'COMMAND_FAILED',
-      `No foreground app is tracked for this ${sessionPlatform} session. Open an app in the session, then retry appstate.`,
-    );
+    return noTrackedAppSessionResponse(params, session);
   }
 
   const read = await readAppleSessionAppState(params, session);
