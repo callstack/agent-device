@@ -485,6 +485,30 @@ function spyRetainRunners(world: ReturnType<typeof leasedParentRouter>): boolean
   return retainRunners;
 }
 
+/** Captures the device and app positionals each bound closeApplication actually dispatches. */
+function spyPlatformAppCloses(
+  world: ReturnType<typeof leasedParentRouter>,
+): { deviceId: string; positionals: string[] }[] {
+  const closes: { deviceId: string; positionals: string[] }[] = [];
+  const baseBind = world.bind.getMockImplementation();
+  expect(baseBind).toBeDefined();
+  world.bind.mockImplementation(async (bindParams) => {
+    const binding = await baseBind!(bindParams);
+    const baseClose = binding.operations.closeApplication;
+    return {
+      ...binding,
+      operations: {
+        ...binding.operations,
+        closeApplication: async (input) => {
+          closes.push({ deviceId: binding.device.id, positionals: [...input.positionals] });
+          if (baseClose !== undefined) await baseClose(input);
+        },
+      },
+    };
+  });
+  return closes;
+}
+
 // #5129: a script-issued `close` inside the attempt is the same inherited-lease release, reached by
 // a nested attempt dispatch rather than the suite cleanup. The `.ad` opens then closes its own
 // session under a real request deadline, so the close runs as a bounded composite request; the
@@ -546,6 +570,39 @@ test('a leased parent keeps its lease when a test attempt closes its own session
       clientId: 'client-a',
     }),
   ).not.toThrow();
+});
+
+// #5774: the attempt's script-issued close borrows the parent's device but not app ownership: the
+// parent's record still names the app the attempt activated, so the attempt's targeted platform
+// close withholds that app and the parent keeps reading it without a relaunch. The parent's own
+// close remains the dispatch that ends the app it names.
+test('a leased parent keeps its named app when a test attempt closes its own session (#5774)', async () => {
+  const world = leasedParentRouter('agent-device-replay-leased-parent-app-hold-');
+  const appCloses = spyPlatformAppCloses(world);
+  const scriptPath = path.join(world.root, 'open-and-close.ad');
+  fs.writeFileSync(scriptPath, 'context platform=ios\nopen "com.example.app"\nclose\n');
+  const parentRef = await world.openParent('parent-open');
+
+  const response = await withRequestDeadline('suite-app-hold-self-close', 60_000, () =>
+    world.send({
+      command: 'test',
+      positionals: [scriptPath],
+      flags: { platform: 'ios' },
+      meta: { cwd: world.root, requestId: 'suite-app-hold-self-close', ...world.leaseScope },
+    }),
+  );
+  expect(response).toMatchObject({
+    ok: true,
+    data: expect.objectContaining({ passed: 1, failed: 0 }),
+  });
+  // The attempt's close left the app the parent still names running: no platform close reached it.
+  expect(appCloses).toEqual([]);
+  // The parent and its lease survive the attempt close, and the attempt session is gone.
+  expect(world.sessionStore.listRefs().map((ref) => ref.address)).toEqual([parentRef.address]);
+  expect(world.leaseRegistry.listActiveLeases()).toHaveLength(1);
+  // The parent's own close is the dispatch that ends the app the parent names.
+  await sendCloseOk(world, 'parent-close-app-hold');
+  expect(appCloses).toEqual([{ deviceId: IOS_SIMULATOR.id, positionals: ['com.example.app'] }]);
 });
 
 // #5129: `shutdown` is not among the flags a suite merges into its step dispatches

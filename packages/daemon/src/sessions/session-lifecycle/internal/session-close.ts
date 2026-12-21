@@ -34,6 +34,7 @@ import {
 import type { SessionCleanupFailure } from '../../session-teardown.ts';
 import { isWebSession } from '../../web-session-names.ts';
 import { clearDeviceClaim } from '@agent-device/daemon-contracts/device-claims';
+import { deviceIdentity, sameDeviceIdentity } from '@agent-device/kernel/device';
 import { applicationLifecycleExecutionFromRequest } from '../../application-lifecycle-execution.ts';
 import { requiresRuntimeHintsClear, runtimeHintsClearInput } from '../../session-runtime.ts';
 import type {
@@ -87,12 +88,48 @@ type RepairClosePreparation =
  * the way `close <app>` does (#4684). A web session always dispatches, with no app. A native
  * session that never opened an app has nothing to close.
  */
-function platformCloseTarget(req: DaemonRequest, session: SessionState): string[] | undefined {
+function platformCloseTarget(
+  req: DaemonRequest,
+  session: SessionState,
+  parentNamesSessionApp: boolean,
+): string[] | undefined {
   if (req.positionals && req.positionals.length > 0) return req.positionals;
   if (isWebSession(session)) return [];
   // An attached app was running before the session bound it, so a bare close leaves it running.
   if (session.appProvenance === 'attached') return undefined;
+  // #5774: a verified live parent on this device still names this session's app, so a bare close
+  // leaves it running for the parent's record, the way an attached app stays running.
+  if (parentNamesSessionApp) return undefined;
   return session.appBundleId ? [session.appBundleId] : undefined;
+}
+
+/**
+ * #5774: whether the suite creator's verified live parent still names this closing session's app
+ * on this device. An attempt borrows its parent's device and activates the app the parent's record
+ * already names, so the attempt's close leaves that app running and the parent's reads keep
+ * working without a relaunch. It resolves like the #5129 lease hold: the suite-trusted binding,
+ * still the live session, not the closing session itself, on this same device, naming this same
+ * app. A missing binding, a stale binding, a parent on another device, or a parent that no longer
+ * names the app resolves to false and the close ends the app as it does today.
+ */
+function verifiedParentNamesSessionApp(params: {
+  req: DaemonRequest;
+  ref: SessionRef;
+  session: SessionState;
+  sessionStore: SessionStore;
+}): boolean {
+  const parentRef = params.req.internal?.testAttemptParent;
+  // The parent's own close ends its own app; only a tracked child borrows the hold.
+  if (parentRef === undefined || parentRef.address === params.ref.address) return false;
+  const parent = params.sessionStore.resolveTestAttemptParent(parentRef);
+  const parentDevice = parent.device;
+  if (
+    parent.appBundleId === undefined ||
+    parent.appBundleId !== params.session.appBundleId ||
+    parentDevice === undefined
+  )
+    return false;
+  return sameDeviceIdentity(deviceIdentity(parentDevice), deviceIdentity(params.session.device));
 }
 
 async function prepareRepairClose(params: {
@@ -101,17 +138,22 @@ async function prepareRepairClose(params: {
   logPath: string;
   sessionStore: SessionStore;
   lifecycle: CloseRuntime;
+  /** #5774: the verified live parent still names this session's app on this device. */
+  parentNamesSessionApp: boolean;
 }): Promise<RepairClosePreparation> {
-  const { req, ref, logPath, sessionStore, lifecycle } = params;
+  const { req, ref, logPath, sessionStore, lifecycle, parentNamesSessionApp } = params;
   const session = sessionStore.requireCurrent(ref);
   const repairArmed = isRepairArmedSession(session);
-  const closeReceipt = JSON.stringify(platformCloseTarget(req, session) ?? []);
+  const closeReceipt = JSON.stringify(
+    platformCloseTarget(req, session, parentNamesSessionApp) ?? [],
+  );
   if (repairArmed && !hasRepairPlatformCloseReceipt(session, closeReceipt)) {
     const platformCloseError = await dispatchTargetedPlatformClose({
       req,
       session,
       logPath,
       lifecycle,
+      parentNamesSessionApp,
     });
     if (platformCloseError) {
       // Platform-close failure leaves the transaction state unchanged: no receipt is recorded,
@@ -220,9 +262,11 @@ async function dispatchTargetedPlatformClose(params: {
   session: SessionState;
   logPath: string;
   lifecycle: CloseRuntime;
+  /** #5774: the verified live parent still names this session's app on this device. */
+  parentNamesSessionApp: boolean;
 }): Promise<unknown> {
-  const { req, session, logPath, lifecycle } = params;
-  const positionals = platformCloseTarget(req, session);
+  const { req, session, logPath, lifecycle, parentNamesSessionApp } = params;
+  const positionals = platformCloseTarget(req, session, parentNamesSessionApp);
   if (!positionals) return undefined;
   try {
     await lifecycle.operations.closeApplication({
@@ -351,6 +395,9 @@ export async function handleSessionCloseCommands(
   });
   if (admission.type === 'response') return admission.response;
   session = sessionStore.requireCurrent(ref);
+  // #5774: one parent app hold per close; the repair dispatch, the app-only dispatch, and the
+  // teardown dispatch all read it.
+  const parentNamesSessionApp = verifiedParentNamesSessionApp({ req, ref, session, sessionStore });
   // Teardown can restore durable IME state, terminate an app, or shut down a target. All are
   // mutating leaves, so invalidate the frame before the first teardown phase, not after dispatch.
   expireRefFrame(session);
@@ -361,6 +408,7 @@ export async function handleSessionCloseCommands(
       logPath,
       lifecycle: admission.runtime,
       app,
+      parentNamesSessionApp,
     });
   }
   const repair = await prepareRepairClose({
@@ -369,6 +417,7 @@ export async function handleSessionCloseCommands(
     logPath,
     sessionStore,
     lifecycle: admission.runtime,
+    parentNamesSessionApp,
   });
   if ('response' in repair) return repair.response;
   const closed = await markSessionKeptAfterTeardown(sessionStore, ref, () =>
@@ -386,6 +435,7 @@ export async function handleSessionCloseCommands(
       observeLocalAndroidAdbSerials: params.platformServices.observeLocalAndroidAdbSerials,
       launchedProcess: params.platformServices.launchedDeviceProcess,
       deviceShutdownDenied: params.deviceShutdownDenied,
+      parentNamesSessionApp,
     }),
   );
   if (closed.kind === 'response') return closed.response;
@@ -482,6 +532,8 @@ async function runCloseTeardownAndRelease(params: {
   deviceShutdownDenied?: boolean;
   /** The host process this session's `open` launched, as the root-composed owner answers for it. */
   launchedProcess: LaunchedDeviceProcessService;
+  /** #5774: the verified live parent still names this session's app on this device. */
+  parentNamesSessionApp: boolean;
 }): Promise<SessionCloseFinalization> {
   const { req, ref, logPath, sessionStore, leaseRegistry, leaseLifecycleProvider, lifecycle } =
     params;
@@ -517,7 +569,11 @@ async function runCloseTeardownAndRelease(params: {
     lifecycle,
     cleanupFailures,
     repairArmed: params.repairArmed,
-    dispatchTargetedPlatformClose,
+    dispatchTargetedPlatformClose: (dispatchParams) =>
+      dispatchTargetedPlatformClose({
+        ...dispatchParams,
+        parentNamesSessionApp: params.parentNamesSessionApp,
+      }),
     finalizeOrdinaryCloseScript,
     platformResourceCleanup: params.platformResourceCleanup,
     deviceShutdownDenied: params.deviceShutdownDenied,
@@ -775,13 +831,16 @@ async function closeAppWithoutEndingSession(params: {
   logPath: string;
   lifecycle: CloseRuntime;
   app: string;
+  /** #5774: the verified live parent still names this session's app on this device. */
+  parentNamesSessionApp: boolean;
 }): Promise<DaemonResponse> {
-  const { req, session, logPath, lifecycle, app } = params;
+  const { req, session, logPath, lifecycle, app, parentNamesSessionApp } = params;
   const platformCloseError = await dispatchTargetedPlatformClose({
     req,
     session,
     logPath,
     lifecycle,
+    parentNamesSessionApp,
   });
   if (platformCloseError) throw platformCloseError;
   return {
