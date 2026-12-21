@@ -216,6 +216,8 @@ type SnapshotNodeFields = {
   selectionStart?: number;
   selectionEnd?: number;
   visibleToUser?: boolean;
+  /** Raw Android snapshots only. Absent when the helper did not report accessibility importance. */
+  importantForAccessibility?: boolean;
   /** UIKit `isUserInteractionEnabled`; absent means the producer did not read it, not false. */
   userInteractionEnabled?: boolean;
   hittable?: boolean;
