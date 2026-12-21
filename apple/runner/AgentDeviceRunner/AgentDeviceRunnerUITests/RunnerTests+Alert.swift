@@ -640,63 +640,40 @@ extension RunnerTests {
     let presentation: AlertSurfacePresentation?
   }
 
-  /// Every enabled answer, excluding the PineBoard focus hint. A label shared with a button that is not
-  /// hittable yet still reads as a duplicate. The same control can surface twice in one query, so
-  /// entries with the same frame and label count once. Hittability is the chosen button's own gate.
-  /// The returned label is the one the dedup identity read, so the caller's uniqueness filter
-  /// never re-reads it (#5793).
-  private func enabledAlertButtons(in alert: RunnerAlert, deadline: Date) throws -> [(button: XCUIElement, label: String)] {
-    let host = alert.source == .blockingSystemModal ? systemModalHost : nil
-    let root = try modalButtonScope(in: alert.root, host: host, deadline: deadline)
-    let candidates = try readModalElements(deadline: deadline) {
-      root.descendants(matching: .button).allElementsBoundByIndex
-    }
-    var seen = Set<String>()
-    var enabled: [(button: XCUIElement, label: String)] = []
-    for candidate in candidates {
-      // Existence first, then enabled state: a candidate that is neither reads no further
-      // attribute, as the filter's short-circuit read did.
-      let facts = try readModalValue(deadline: deadline) {
-        var exists = false
-        var isEnabled = false
-        var frame = CGRect.null
-        var label = ""
-        exists = candidate.exists
-        if exists {
-          isEnabled = candidate.isEnabled
-          if isEnabled {
-            frame = candidate.frame
-            label = candidate.label
-          }
-        }
-        return (exists: exists, isEnabled: isEnabled, frame: frame, label: label)
-      }
-      guard facts.isEnabled,
-        seen.insert(AlertButtonAcquisition.dedupKey(frame: facts.frame, label: facts.label)).inserted
-      else { continue }
-      enabled.append((candidate, facts.label.trimmingCharacters(in: .whitespacesAndNewlines)))
-    }
-    return enabled
-  }
-
   /// The alert still presents what it presented when the button was chosen, and the button is still
   /// enabled and hittable under the chosen label at the same frame. A named button must also still be
   /// the only enabled match. An application root, such as a remote host, presents the whole host, so
   /// only the button is compared there.
+  ///
+  /// The labeled route answers its presentation comparison and its unique-label frame check from one
+  /// snapshot read per check — the same one-snapshot reader the acquisition made (#5793): the
+  /// check's button facts are the report's, not per-attribute live queries. The chosen button's own
+  /// live read stays as the tap target's gate.
   private func alertSelectionIsCurrent(
     _ alert: RunnerAlert, button: XCUIElement, label: String, requiresUniqueLabel: Bool,
     original: AlertSurfacePresentation, frame: CGRect, deadline: Date
   ) -> Bool {
-    if alert.root.elementType != .application {
-      guard captureAlertPresentation(alert.root) == original else { return false }
-    }
     if requiresUniqueLabel {
-      guard let enabled = try? enabledAlertButtons(in: alert, deadline: deadline),
-        let frames = try? readModalValue(deadline: deadline, {
-          enabled.filter { $0.label == label }.map(\.button.frame)
-        }),
-        frames == [frame]
+      let host = alert.source == .blockingSystemModal ? systemModalHost : nil
+      guard let scope = try? modalButtonScope(in: alert.root, host: host, deadline: deadline),
+        let reported = try? reportedAlertButtons(in: scope, deadline: deadline)
       else { return false }
+      if alert.root.elementType != .application {
+        // The scope's snapshot answers the root's presentation only when the scope is the root; a
+        // narrower scope (a PineBoard pane) keeps the root's own read, the baseline its
+        // acquisition carried no presentation for either.
+        let presentation = scope === alert.root ? reported.presentation : captureAlertPresentation(alert.root)
+        guard presentation == original else { return false }
+      }
+      // The reported frames are in the modal host window's content space, like the acquisition's:
+      // normalize them into the screen's space exactly once, by the same placement-time window
+      // frame, before comparing to the screen-space frame the acquisition named.
+      let matchingFrames = AlertButtonAcquisition.enabledButtons(from: reported.reports)
+        .filter { $0.label.trimmingCharacters(in: .whitespacesAndNewlines) == label }
+        .map { SnapshotContentTranslation.screenSpaceFrame($0.frame, windowFrame: alert.windowFrame) }
+      guard matchingFrames == [frame] else { return false }
+    } else if alert.root.elementType != .application {
+      guard captureAlertPresentation(alert.root) == original else { return false }
     }
     return (try? readModalValue(deadline: deadline) {
       button.exists && button.isEnabled && button.isHittable && button.frame == frame
