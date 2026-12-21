@@ -208,6 +208,12 @@ export async function renewOpenSessionClaim(
   );
 }
 
+/**
+ * #5129: the borrowed-open record marker. The ownership decision derives it once; the dispatch
+ * and provisional publish steps spread it, and an absent projection omits the field entirely.
+ */
+type BorrowedAttemptParentMarker = Readonly<{ borrowedAttemptParent: true }>;
+
 type CompleteOpenInput = OpenCommandDetails & {
   req: SessionOpenRequest;
   sessionName: string;
@@ -221,7 +227,7 @@ type CompleteOpenInput = OpenCommandDetails & {
   existingRef?: SessionRef;
   deviceClaim?: DeviceClaimSessionOwnership;
   /** #5129: this open borrowed the suite creator's parent claim; the record carries the fact. */
-  borrowedAttemptParent?: true;
+  borrowedAttemptParent?: BorrowedAttemptParentMarker;
   /** The stale claim this open released before taking the device, when there was one. */
   tookOverDeviceClaim?: TakenOverDeviceClaim;
   selection?: DeviceSelectionResult;
@@ -313,7 +319,7 @@ async function dispatchAndPublishOpen(
     appFromUrlLookup,
     existingRef,
     bootOwnership,
-    ...(borrowedAttemptParent === undefined ? {} : { borrowedAttemptParent }),
+    ...borrowedAttemptParent,
     androidLaunchIdentity: params.androidLaunchIdentity,
   });
   if (provisionalSession.type === 'response') return provisionalSession;
@@ -419,7 +425,7 @@ async function dispatchAndPublishOpen(
     appName: sessionAppName,
     appFromUrlLookup,
     deviceClaim,
-    ...(borrowedAttemptParent === undefined ? {} : { borrowedAttemptParent }),
+    ...borrowedAttemptParent,
     bootOwnership,
     androidLaunchIdentity: params.androidLaunchIdentity,
   });
@@ -552,7 +558,7 @@ async function prepareOpenDispatchSession(params: {
   appFromUrlLookup: boolean;
   existingRef: SessionRef | undefined;
   bootOwnership: CloseBootOwnership;
-  /** #5129: the borrowed-open fact, so the first published record already carries it. */
+  /** #5129: the borrowed-open record field, so the first published record already carries it. */
   borrowedAttemptParent?: true;
   androidLaunchIdentity?: AndroidEmulatorLaunchIdentity;
 }): Promise<
@@ -580,9 +586,7 @@ async function prepareOpenDispatchSession(params: {
     appBundleId: params.sessionAppBundleId,
     appName: params.appName,
     appFromUrlLookup: params.appFromUrlLookup,
-    ...(params.borrowedAttemptParent === undefined
-      ? {}
-      : { borrowedAttemptParent: params.borrowedAttemptParent }),
+    borrowedAttemptParent: params.borrowedAttemptParent,
     bootOwnership: params.bootOwnership,
     androidLaunchIdentity: params.androidLaunchIdentity,
   });
@@ -761,6 +765,8 @@ async function decideOpenDeviceClaim(params: {
       borrowedClaim: DeviceClaim | undefined;
       ownership: DeviceClaimSessionOwnership | undefined;
       tookOver: TakenOverDeviceClaim | undefined;
+      /** #5129: the record marker the publish steps carry; absent when the open did not borrow. */
+      borrowedAttemptParent: BorrowedAttemptParentMarker | undefined;
     }>
 > {
   const borrowedClaim =
@@ -780,7 +786,13 @@ async function decideOpenDeviceClaim(params: {
   });
   if (conflict) return { status: 'refused', response: conflict };
   if (borrowedClaim !== undefined)
-    return { status: 'granted', borrowedClaim, ownership: undefined, tookOver: undefined };
+    return {
+      status: 'granted',
+      borrowedClaim,
+      ownership: undefined,
+      tookOver: undefined,
+      borrowedAttemptParent: { borrowedAttemptParent: true },
+    };
   const ownerClaim = await acquireDeviceClaimForOwner({
     host: params.host,
     req: params.req,
@@ -803,6 +815,7 @@ async function decideOpenDeviceClaim(params: {
     borrowedClaim: undefined,
     ownership: ownerClaim.status === 'acquired' ? ownerClaim.ownership : undefined,
     tookOver: ownerClaim.status === 'acquired' ? ownerClaim.tookOver : undefined,
+    borrowedAttemptParent: undefined,
   };
 }
 
@@ -854,6 +867,7 @@ export async function openNewSessionWithDeviceClaim(params: {
     borrowedClaim: borrowedParentClaim,
     ownership: deviceClaim,
     tookOver: tookOverDeviceClaim,
+    borrowedAttemptParent,
   } = claimDecision;
   const effects: NewSessionOpenEffects = { mayHaveStarted: false };
   const rollbackClaim = async () =>
@@ -910,7 +924,7 @@ export async function openNewSessionWithDeviceClaim(params: {
       lifecycle,
       surface,
       deviceClaim,
-      ...(borrowedParentClaim === undefined ? {} : { borrowedAttemptParent: true as const }),
+      borrowedAttemptParent,
       tookOverDeviceClaim,
       selection,
       androidLaunchIdentity: params.androidLaunchIdentity,
