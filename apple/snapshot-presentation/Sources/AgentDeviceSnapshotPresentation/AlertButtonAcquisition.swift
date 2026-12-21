@@ -31,8 +31,7 @@ public enum AlertButtonAcquisition {
     }
   }
 
-  /// The identity a reported button deduplicates on: its frame and its raw label — the same
-  /// identity the live candidate read deduplicates on, so both reads answer the same buttons.
+  /// The identity a reported button deduplicates on: its frame and its raw label.
   public static func dedupKey(frame: CGRect, label: String) -> String {
     "\(frame.origin.x)-\(frame.origin.y)-\(frame.size.width)-\(frame.size.height)-\(label)"
   }
