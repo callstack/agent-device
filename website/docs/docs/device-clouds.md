@@ -1,6 +1,6 @@
 ---
 title: Device clouds
-description: Compare cloud simulators and physical device farms for agent testing. Run a capped iOS session from CI and capture a screenshot with agent-device.
+description: Compare cloud simulators and physical device farms for agent testing. Run iOS tests from Linux CI and save screenshots or video for pull requests.
 ---
 
 [Compare iOS simulator and Android emulator providers](https://router.agent-device.dev/providers) by price per minute, median time to connect, isolation and capabilities. You can compare offers without signing in.
@@ -54,13 +54,25 @@ If `--platform` is missing, specify the offer’s platform. If `--os` is missing
 
 Use the same `--session <name>` for every device command. If you started the session, run `agent-device disconnect --session <name>` even on failure.
 
-The router offers 30 device profiles: 21 iOS and 9 Android, covering iPhone 15 to 18 Pro Max, iPads, Apple Watch, Pixels and Android TV. Out of the box `connect cloud` routes to providers agent-device supports natively (Expo Simulators). `@agent-device/router` adds the Limrun, Revyl, ADC and run.cloud plugins in one step. The plugins from this repository match your agent-device release, and the run.cloud plugin is pinned to a release the maintainers vetted. To install run.cloud on its own, use `agent-device plugins add @run-cloud/agent-device`, which picks the vetted release. Do not use `npm install @run-cloud/agent-device`: it does not register the plugin with agent-device.
+Out of the box `connect cloud` routes to providers agent-device supports natively (Expo Simulators). `@agent-device/router` adds the Limrun, Revyl, ADC and run.cloud plugins in one step. The plugins from this repository match your agent-device release, and the run.cloud plugin is pinned to a release the maintainers vetted. To install run.cloud on its own, use `agent-device plugins add @run-cloud/agent-device`, which picks the vetted release. Do not use `npm install @run-cloud/agent-device`: it does not register the plugin with agent-device.
 
 `connect cloud` installs `@agent-device/router` and keeps its vendor plugins installed. When one of them is missing, it installs them after sign-in and prints one progress line on stderr. A vendor you already installed keeps its version. Removing a single vendor is not supported: the next `connect cloud` installs it again. If the install fails, for example offline or without npm, `connect cloud` prints the command to run on stderr and books from the providers it already has. Copy that command as printed: a source build adds a release tag to it. The JSON output does not change.
 
 ### How do I run an iOS simulator from a Linux sandbox?
 
 Run `agent-device` on Linux. The iOS Simulator runs on a remote Mac, so the Linux runner needs no Xcode installation. For your own app, build for the iOS Simulator on macOS and pass the extracted `.app` to the Linux job. An `.ipa` built for an iPhone won’t run in the simulator. To check the connection without an app build, [take a screenshot of Settings](https://router.agent-device.dev/docs/quickstart).
+
+### How can I keep screenshots and video for a pull request?
+
+For a layout change, [save a screenshot](#capture-an-ios-app-screenshot-for-a-pull-request). For a gesture or a transition, choose a device that supports screen recording. If you already have a Mac with a local simulator, you can [capture both files](/docs/commands#media-and-logs) there.
+
+For a hosted device, [check screen recording support](/docs/capabilities#evidence-and-diagnostics-hosted-provider-sessions) before you book. A live viewer does not guarantee a downloadable video. DeviceRouter has no recording filter in `--needs`. To select Limrun, add `--vendor limrun` to the capped `connect cloud` command below.
+
+- **During the session:** On [Limrun](/docs/limrun#record-the-screen), start recording before the interaction. Stop recording before you disconnect to download the MP4. The recording includes the whole screen.
+- **After the session:** If you use your own BrowserStack, AWS Device Farm, or TestMu AI account, [retrieve the video after you close the session](#retrieve-artifacts-after-close). The provider can take time to prepare it.
+- **Revyl session link:** If you book directly with `connect revyl` on Revyl’s public backend, keep the [session link](/docs/revyl#watch-the-session) from `close`. Members of your Revyl organization can watch the recording there. DeviceRouter sessions do not include this link.
+
+Upload the files you want reviewers to see as CI job artifacts. Check the files for sensitive data before you share them.
 
 ### Capture an iOS app screenshot for a pull request
 
@@ -127,7 +139,7 @@ Pick the provider whose account and devices you use:
 | Credentials | `BROWSERSTACK_USERNAME`, `BROWSERSTACK_ACCESS_KEY` | The AWS CLI credential chain, such as `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION` | `LT_USERNAME`, `LT_ACCESS_KEY` | `LIMRUN_API_KEY` (optional `LIMRUN_REGION`), or `LIM_*_INSTANCE_*` for an existing instance | `REVYL_API_KEY` (optional `REVYL_API_URL` for another Revyl backend) |
 | Device allocated on | `open` | `open` | `open` | First device command, such as `install` or `open` | First device command, such as `open` |
 | App source | `--provider-app`: `bs://` reference, HTTP(S) URL, or local path | `--aws-app-arn` upload ARN; no install after allocation | `--provider-app`: `lt://` reference, HTTP(S) URL, or local path | `install <id> <path-or-url>`, or `open <asset-name>` for an uploaded asset | `--provider-app`: a public HTTPS URL only, installed when the device starts |
-| Artifacts after `close` | Video, Appium and device logs, dashboard and public links | Video and log files, once AWS finalizes them | Video, Appium, device, network, and command logs, screenshots, dashboard link | None | For a session `connect revyl` rents on the public backend (`https://backend.revyl.ai`), the session's Revyl page with its recording; the same link shows the device live while it runs |
+| Artifacts after `close` | Video, Appium and device logs, dashboard and public links | Video and log files, once AWS finalizes them | Video, Appium, device, network, and command logs, screenshots, dashboard link | [HAR file if enabled](/docs/limrun#get-artifacts-and-troubleshoot). [Save the recording during the session](/docs/limrun#record-the-screen). | For a session `connect revyl` rents on the public backend (`https://backend.revyl.ai`), the session's Revyl page with its recording; the same link shows the device live while it runs |
 | Port reverse | No; use BrowserStack Local | No | No | Android over ADB; not on iOS | No; publish the app server at a public URL |
 | Live `network dump` | No; the provider owns the network path | No; the provider owns the network path | No; the provider owns the network path | Yes | No; the provider owns the network path |
 
