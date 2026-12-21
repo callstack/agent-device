@@ -31,10 +31,6 @@
       "types": "./src/app-resolution-facade.ts",
       "default": "./src/app-resolution-facade.ts"
     },
-    "./debug-crashes": {
-      "types": "./src/debug-crashes-facade.ts",
-      "default": "./src/debug-crashes-facade.ts"
-    },
     "./debug-symbols": {
       "types": "./src/debug-symbols-facade.ts",
       "default": "./src/debug-symbols-facade.ts"

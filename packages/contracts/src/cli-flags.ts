@@ -118,8 +118,6 @@ export type CliFlags = CloudProviderProfileFields &
     dsym?: string;
     searchPath?: string;
     match?: string;
-    includeJetsam?: boolean;
-    since?: string;
     limit?: number;
     networkInclude?: NetworkIncludeMode;
     baseline?: string;

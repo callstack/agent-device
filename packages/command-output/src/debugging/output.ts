@@ -11,10 +11,10 @@ function debugCliOutput(result: DebugSymbolsResult | DebugCrashesResult): CliOut
 
 function debugCrashesCliOutput(result: DebugCrashesResult): CliOutput {
   const lines = [result.message];
-  for (const artifact of result.artifacts) {
-    const timestamp = artifact.modifiedAt ?? 'unknown';
-    const destination = artifact.localPath ? ` -> ${artifact.localPath}` : '';
-    lines.push(`${artifact.category}  ${timestamp}  ${artifact.relativePath}${destination}`);
+  for (const report of result.reports) {
+    const timestamp = report.modifiedAt ?? 'unknown';
+    const destination = report.localPath ? ` -> ${report.localPath}` : '';
+    lines.push(`${report.category}  ${timestamp}  ${report.relativePath}${destination}`);
   }
   return { data: result, text: lines.join('\n') };
 }

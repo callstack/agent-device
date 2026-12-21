@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { beforeEach, expect, test, vi } from 'vitest';
+import type { DeviceInfo } from '@agent-device/kernel/device';
 import { mkdtempForTest } from '@agent-device/test-kit';
 
 vi.mock('../tool-provider.ts', async (importOriginal) => {
@@ -14,10 +15,18 @@ import {
   classifyCrashArtifact,
   isSafeRelativeCrashPath,
   parseDevicectlCrashFilesPayload,
-  pullCrashArtifacts,
+  pullPhysicalIosCrashArtifacts,
 } from '../debug-crashes.ts';
 
 const mockRunXcrun = vi.mocked(runXcrun);
+const physicalIosDevice: DeviceInfo = {
+  platform: 'apple',
+  appleOs: 'ios',
+  id: 'DEVICE-UDID-1',
+  name: 'iPhone',
+  kind: 'device',
+  booted: true,
+};
 const entry = (relativePath: string, lastModDate?: string, size?: number, isDirectory = false) => ({
   name: path.posix.basename(relativePath),
   relativePath,
@@ -47,7 +56,7 @@ test('isSafeRelativeCrashPath accepts flat and Retired/ paths and rejects traver
   }
 });
 
-test('classifyCrashArtifact separates app crashes, jetsam, cpu_resource, and non-crash files', () => {
+test('classifyCrashArtifact includes app crashes, jetsam, and cpu_resource while excluding non-crash logs', () => {
   assert.equal(classifyCrashArtifact('DemoApp-2026.ips'), 'crash');
   assert.equal(classifyCrashArtifact('DemoApp-2026.crash'), 'crash');
   assert.equal(classifyCrashArtifact('JetsamEvent-2026.ips'), 'jetsam');
@@ -98,7 +107,7 @@ test('parseDevicectlCrashFilesPayload handles JSON v5 metadata.lastModDate, Reti
   );
 });
 
-test('pullCrashArtifacts lists and copies physical device crashes including Retired/ and jetsam', async () => {
+test('pullPhysicalIosCrashArtifacts lists, filters with match/limit, and copies crash and Jetsam reports', async () => {
   const cwd = await mkdtempForTest('agent-device-debug-crashes-dev-');
   const outDir = path.join(cwd, 'pulled');
   const payload = {
@@ -108,7 +117,8 @@ test('pullCrashArtifacts lists and copies physical device crashes including Reti
         entry('DemoApp-crash.ips', '2026-12-20T12:00:00Z', 1200),
         entry('Retired/JetsamEvent-mem.ips', '2026-12-20T11:30:00Z', 2200),
         entry('DemoShare.cpu_resource-2026.ips', '2026-12-20T11:00:00Z', 900),
-        entry('OtherApp-old.ips', '2026-12-19T00:00:00Z', 800),
+        entry('DemoApp(1)-old.ips', '2026-12-19T00:00:00Z', 800),
+        entry('Analytics-2026-12-20.ips', '2026-12-20T14:00:00Z', 100),
         entry('../bad.ips', '2026-12-20T15:00:00Z'),
       ],
     },
@@ -121,31 +131,45 @@ test('pullCrashArtifacts lists and copies physical device crashes including Reti
     return { exitCode: 0, stdout: '', stderr: '' };
   });
 
-  const listOnly = await pullCrashArtifacts({
-    cwd,
-    udid: 'DEVICE-UDID-1',
-    since: '2026-12-20T00:00:00Z',
-  });
-  assert.equal(listOnly.source, 'device');
-  assert.equal(listOnly.matchedCount, 1);
-  assert.equal(listOnly.pulledCount, 0);
+  const listAll = await pullPhysicalIosCrashArtifacts(physicalIosDevice, {});
+  assert.equal(listAll.deviceId, 'DEVICE-UDID-1');
+  assert.equal(listAll.matchedCount, 4);
+  assert.equal(listAll.pulledCount, 0);
   assert.deepEqual(
-    listOnly.artifacts.map((item) => item.relativePath),
-    ['DemoApp-crash.ips'],
+    listAll.reports.map((item) => [item.relativePath, item.category]),
+    [
+      ['DemoApp-crash.ips', 'crash'],
+      ['Retired/JetsamEvent-mem.ips', 'jetsam'],
+      ['DemoShare.cpu_resource-2026.ips', 'cpu'],
+      ['DemoApp(1)-old.ips', 'crash'],
+    ],
   );
-  assert.equal(listOnly.warnings?.[0], 'Skipped 1 crash log entry with unsafe relative paths.');
+  assert.equal(listAll.warnings?.[0], 'Skipped 1 crash log entry with unsafe relative paths.');
+
+  const jetsamOnly = await pullPhysicalIosCrashArtifacts(physicalIosDevice, {
+    match: 'JetsamEvent',
+  });
+  assert.deepEqual(
+    jetsamOnly.reports.map((item) => item.relativePath),
+    ['Retired/JetsamEvent-mem.ips'],
+  );
+
+  const substringFallback = await pullPhysicalIosCrashArtifacts(physicalIosDevice, {
+    match: 'demoapp(',
+  });
+  assert.deepEqual(
+    substringFallback.reports.map((item) => item.relativePath),
+    ['DemoApp(1)-old.ips'],
+  );
 
   mockRunXcrun.mockClear();
-  const pulled = await pullCrashArtifacts({
-    cwd,
-    udid: 'DEVICE-UDID-1',
-    includeJetsam: true,
-    since: '2026-12-20T00:00:00Z',
+  const pulled = await pullPhysicalIosCrashArtifacts(physicalIosDevice, {
     limit: 2,
-    out: outDir,
+    outDir,
   });
-  assert.equal(pulled.matchedCount, 3);
+  assert.equal(pulled.matchedCount, 4);
   assert.equal(pulled.pulledCount, 2);
+  assert.equal(pulled.outDir, outDir);
   const copyCalls = mockRunXcrun.mock.calls.filter(([args]) => args[2] === 'copy');
   assert.deepEqual(
     copyCalls.map(([args]) => args),
@@ -182,14 +206,13 @@ test('pullCrashArtifacts lists and copies physical device crashes including Reti
   );
 });
 
-test('pullCrashArtifacts surfaces devicectl failure with COMMAND_FAILED and hint', async () => {
-  const cwd = await mkdtempForTest('agent-device-debug-crashes-fail-');
+test('pullPhysicalIosCrashArtifacts surfaces devicectl failure with COMMAND_FAILED and hint', async () => {
   mockRunXcrun.mockResolvedValue({
     exitCode: 1,
     stdout: '',
     stderr: 'Device must be paired before querying files.',
   });
-  await expect(pullCrashArtifacts({ cwd, udid: 'DEVICE-UDID-1' })).rejects.toMatchObject({
+  await expect(pullPhysicalIosCrashArtifacts(physicalIosDevice, {})).rejects.toMatchObject({
     code: 'COMMAND_FAILED',
     message: 'Failed to list crash logs on iOS device',
     details: expect.objectContaining({
@@ -199,87 +222,15 @@ test('pullCrashArtifacts surfaces devicectl failure with COMMAND_FAILED and hint
   });
 });
 
-test('pullCrashArtifacts discovers, filters, sorts, and copies simulator DiagnosticReports', async () => {
-  const cwd = await mkdtempForTest('agent-device-debug-crashes-sim-');
-  const homeDir = path.join(cwd, 'home');
-  const reportsDir = path.join(homeDir, 'Library', 'Logs', 'DiagnosticReports');
-  const outDir = path.join(cwd, 'out');
-  await fs.mkdir(path.join(reportsDir, 'Retired'), { recursive: true });
-  const fixtures: Array<[string, string, string]> = [
-    ['DemoApp(1)-old.ips', '{"bug_type":"309"}\n', '2026-12-20T09:00:00Z'],
-    ['DemoApp-old.ips', '{"bug_type":"309"}\n', '2026-12-20T10:00:00Z'],
-    ['DemoApp.cpu_resource-mid.ips', '{"bug_type":"202"}\n', '2026-12-20T11:00:00Z'],
-    ['Retired/JetsamEvent-new.ips', '{"bug_type":"298"}\n', '2026-12-20T12:00:00Z'],
-    ['ignore.plist', 'ignored\n', '2026-12-20T13:00:00Z'],
-  ];
-  for (const [rel, body, iso] of fixtures) {
-    const filePath = path.join(reportsDir, rel);
-    await fs.writeFile(filePath, body);
-    await fs.utimes(filePath, new Date(iso), new Date(iso));
-  }
-
-  const result = await pullCrashArtifacts({
-    cwd,
-    homeDir,
-    includeJetsam: true,
-    match: '^(DemoApp|Jetsam)',
-    limit: 2,
-    out: 'out',
-  });
-  assert.equal(result.source, 'simulator');
-  assert.equal(result.matchedCount, 4);
-  assert.equal(result.pulledCount, 2);
-  assert.deepEqual(
-    result.artifacts.map((item) => item.relativePath),
-    ['Retired/JetsamEvent-new.ips', 'DemoApp.cpu_resource-mid.ips'],
-  );
-  assert.equal(
-    await fs.readFile(path.join(outDir, 'Retired', 'JetsamEvent-new.ips'), 'utf8'),
-    '{"bug_type":"298"}\n',
-  );
-
-  const fallback = await pullCrashArtifacts({
-    cwd,
-    homeDir,
-    includeJetsam: true,
-    match: 'demoapp(',
-  });
-  assert.deepEqual(
-    fallback.artifacts.map((item) => item.relativePath),
-    ['DemoApp(1)-old.ips'],
-  );
-
-  const missing = await pullCrashArtifacts({ cwd, homeDir: path.join(cwd, 'no-such-home') });
-  assert.deepEqual(missing.artifacts, []);
-});
-
-test('pullCrashArtifacts rejects invalid platform, since, and limit options', async () => {
-  const cwd = await mkdtempForTest('agent-device-debug-crashes-args-');
+test('pullPhysicalIosCrashArtifacts rejects invalid limit options', async () => {
   await expect(
-    pullCrashArtifacts({ cwd, homeDir: cwd, platform: 'android' }),
-  ).rejects.toMatchObject({ code: 'UNSUPPORTED_OPERATION' });
-  await expect(
-    pullCrashArtifacts({ cwd, homeDir: cwd, since: 'not-a-date' }),
-  ).rejects.toMatchObject({ code: 'INVALID_ARGS' });
-  await expect(pullCrashArtifacts({ cwd, homeDir: cwd, limit: 0 })).rejects.toMatchObject({
+    pullPhysicalIosCrashArtifacts(physicalIosDevice, { limit: 0 }),
+  ).rejects.toMatchObject({
     code: 'INVALID_ARGS',
   });
-  await expect(pullCrashArtifacts({ cwd, homeDir: cwd, limit: 201 })).rejects.toMatchObject({
+  await expect(
+    pullPhysicalIosCrashArtifacts(physicalIosDevice, { limit: 201 }),
+  ).rejects.toMatchObject({
     code: 'INVALID_ARGS',
-  });
-});
-
-test('pullCrashArtifacts adds a simulator guidance hint when CoreDevice cannot find a device', async () => {
-  const cwd = await mkdtempForTest('agent-device-debug-crashes-notfound-');
-  mockRunXcrun.mockResolvedValue({
-    exitCode: 1,
-    stdout: '',
-    stderr: 'ERROR: Unable to find a device matching SIM-UDID-1234.',
-  });
-  await expect(pullCrashArtifacts({ cwd, udid: 'SIM-UDID-1234' })).rejects.toMatchObject({
-    code: 'COMMAND_FAILED',
-    details: expect.objectContaining({
-      hint: expect.stringContaining('simulator UDID'),
-    }),
   });
 });

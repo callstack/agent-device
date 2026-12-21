@@ -2719,7 +2719,7 @@ agent-device audio probe stop
 Inspect Apple crash reports and symbols.
 
 ```bash
-agent-device debug symbols --artifact <crash.ips|crash.log> (--dsym <App.dSYM> | --search-path <dir>) [--out <symbolicated>] | debug crashes [--udid <id> | --device <name>] [--match <pattern>] [--include-jetsam] [--since <iso>] [--limit <n>] [--out <dir>]
+agent-device debug symbols --artifact <crash.ips|crash.log> (--dsym <App.dSYM> | --search-path <dir>) [--out <symbolicated>] | debug crashes [--match <pattern>] [--limit <n>] [--out <dir>]
 ```
 
 **`debug symbols`**
@@ -2737,8 +2737,6 @@ agent-device debug symbols --artifact <crash.ips|crash.log> (--dsym <App.dSYM> |
 | --- | --- |
 | `--out <path>` | Output path |
 | `--match <pattern>` | Debug crashes: regex or substring filter on crash report filename |
-| `--include-jetsam` | Debug crashes: include JetsamEvent and cpu_resource reports |
-| `--since <iso>` | Debug crashes: include reports modified at or after this ISO-8601 timestamp |
 | `--limit <n>` | Debug crashes: maximum number of reports to return or pull |
 
 Exact behavior: `agent-device help debug`.

@@ -269,7 +269,7 @@ export type AgentDeviceClient = {
   };
   debug: {
     symbols: (options: DebugSymbolsOptions) => Promise<DebugSymbolsResult>;
-    crashes: (options: DebugCrashesOptions) => Promise<DebugCrashesResult>;
+    crashes: (options?: DebugCrashesOptions) => Promise<DebugCrashesResult>;
   };
   recording: {
     record: (options: RecordOptions) => Promise<CommandResult<'record'>>;

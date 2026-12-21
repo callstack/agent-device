@@ -28,18 +28,14 @@ describe('debugging command interface', () => {
     expect(
       debugCliReader(['crashes'], {
         udid: 'DEVICE-1',
-        match: 'DemoApp',
-        includeJetsam: true,
-        since: '2026-12-20T00:00:00Z',
+        match: 'JetsamEvent',
         limit: 5,
         out: './crashes',
       } as CliFlags),
     ).toEqual({
       action: 'crashes',
       udid: 'DEVICE-1',
-      match: 'DemoApp',
-      includeJetsam: true,
-      since: '2026-12-20T00:00:00Z',
+      match: 'JetsamEvent',
       limit: 5,
       out: './crashes',
     });
@@ -54,7 +50,7 @@ describe('debugging command interface', () => {
     );
   });
 
-  test('projects action-specific options when dispatching symbols vs crashes', async () => {
+  test('dispatches symbols and crashes to client.debug', async () => {
     let seenSymbols: unknown;
     let seenCrashes: unknown;
     const fakeClient = {
@@ -74,10 +70,6 @@ describe('debugging command interface', () => {
       action: 'symbols',
       artifact: 'crash.ips',
       dsym: 'App.dSYM',
-      match: 'Demo',
-      includeJetsam: true,
-      since: '2026-12-20',
-      limit: 5,
     });
     expect(seenSymbols).toEqual({
       action: 'symbols',
@@ -87,16 +79,15 @@ describe('debugging command interface', () => {
 
     await debugCommandFacet.definition.invoke(fakeClient, {
       action: 'crashes',
-      artifact: 'crash.ips',
-      dsym: 'App.dSYM',
-      searchPath: './dsyms',
-      match: 'Demo',
-      includeJetsam: true,
+      match: 'JetsamEvent',
+      limit: 5,
+      out: './crashes',
     });
     expect(seenCrashes).toEqual({
       action: 'crashes',
-      match: 'Demo',
-      includeJetsam: true,
+      match: 'JetsamEvent',
+      limit: 5,
+      out: './crashes',
     });
   });
 });

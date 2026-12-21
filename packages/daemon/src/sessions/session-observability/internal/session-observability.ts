@@ -44,8 +44,10 @@ import {
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
 import type { SessionRef, SessionState } from '../../../core/session-state.ts';
 import { handleAudioCommand } from './session-audio.ts';
+import { handleDebugCrashesCommand } from './session-debug-crashes.ts';
 import { handlePerfRuntimeCommand } from './session-perf-runtime.ts';
 import { handleNetworkCommand } from './session-network.ts';
+import type { ResolveRequestSessionRef } from '../../request-admission.ts';
 import {
   type DaemonFailureResponse,
   errorResponse,
@@ -57,6 +59,7 @@ export type SessionObservabilityCommandInput = {
   req: DaemonRequest;
   sessionName: string;
   sessionStore: SessionStore;
+  resolveSessionRef?: ResolveRequestSessionRef;
   bindDevice?: BindDeviceRuntime;
   bindExactDevice?: BindExactDeviceRuntime;
   requestScope?: PlatformRequestScope;
@@ -139,6 +142,9 @@ export async function handleSessionObservabilityCommands(
   }
   if (req.command === 'audio') {
     return await handleAudioCommand(requireAudioSeams(params));
+  }
+  if (req.command === 'debug_crashes') {
+    return await handleDebugCrashesCommand(params);
   }
 
   return null;

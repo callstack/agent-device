@@ -39,6 +39,7 @@ import { networkDumpUse } from '@agent-device/contracts/network-runtime-plan';
 import {
   appEventRuntimeUse,
   clipboardRuntimePlanUses,
+  debugCrashesRuntimeUse,
   gestureViewportRuntimeUse,
   keyboardRuntimePlanUses,
   perfRuntimePlanUses,
@@ -160,6 +161,30 @@ export const SESSION_OPERATION_COMMAND_DESCRIPTORS = [
     batchable: true,
     compositeResource: 'operation',
     platformExecution: { kind: 'device-runtime', uses: audioRuntimePlanUses },
+  },
+  {
+    name: 'debug_crashes',
+    deviceClaimPolicy: 'observe',
+    ...(ownerFilesEnabled
+      ? {
+          ownerFiles: [
+            'packages/daemon/src/sessions/session-observability/internal/session-debug-crashes.ts',
+          ] as const,
+        }
+      : {}),
+    catalog: { group: 'internal', key: 'debugCrashes' },
+    recordsSessionAction: false,
+    daemon: {
+      route: 'session',
+      refFrameEffect: 'preserve',
+      sessionKind: 'observability',
+      lockPolicySelectorOverride: true,
+      preferExplicitDeviceOverExistingSession: true,
+    },
+    platformExecution: { kind: 'device-runtime', use: debugCrashesRuntimeUse },
+    timeoutPolicy: DEFAULT_TIMEOUT_POLICY,
+    batchable: false,
+    compositeResource: 'none',
   },
   {
     name: 'replay',

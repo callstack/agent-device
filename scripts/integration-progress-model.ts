@@ -378,8 +378,6 @@ function summarizeProviderScenarioFlagExclusions() {
         'artifact',
         'dsym',
         'match',
-        'includeJetsam',
-        'since',
         'limit',
         'snapshotDiff',
         'snapshotForceFull',

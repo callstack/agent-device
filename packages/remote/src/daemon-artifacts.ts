@@ -354,6 +354,8 @@ function prepareRemoteArtifactCommand(
     case 'perf':
     case 'trace':
       return prepareRemotePerformance(req, positionals, host);
+    case 'debug_crashes':
+      return prepareRemoteDebugCrashes(req, host);
     case 'test':
       return {
         field: 'artifactsDir',
@@ -434,6 +436,19 @@ function prepareRemotePerformance(
   return {
     field: 'outPath',
     localPath: resolveAbsoluteClientPath(requestedPath, req.meta?.cwd, host),
+  };
+}
+
+function prepareRemoteDebugCrashes(
+  req: Omit<DaemonWireRequest, 'token'>,
+  host: HostEnvironment,
+): RemoteArtifactCommand | null {
+  if (!hasNonEmptyString(req.flags?.out)) return null;
+  return {
+    field: 'outDir',
+    localPath: resolveAbsoluteClientPath(req.flags.out, req.meta?.cwd, host),
+    flagKey: 'out',
+    flagPath: buildRemoteTempArtifactDirPath('debug-crashes'),
   };
 }
 
@@ -765,6 +780,10 @@ async function resolveMaterializedArtifactPath(
   req: DaemonWireRequest,
   host: HostEnvironment,
 ): Promise<{ path: string; fallback: boolean } | undefined> {
+  if (req.command === 'debug_crashes' && artifact.field === 'crashReport') {
+    const crashPath = resolveDebugCrashArtifactPath(artifact, req, host);
+    return crashPath ? { path: crashPath, fallback: false } : undefined;
+  }
   const requestedPath = req.meta?.clientArtifactPaths?.[artifact.field];
   if (hasNonEmptyString(requestedPath)) return { path: requestedPath, fallback: false };
   if (isRecordStop(req)) return await resolveRecordStopPath(artifact, req, host);
@@ -773,6 +792,20 @@ async function resolveMaterializedArtifactPath(
   }
   const fallbackPath = resolveOrdinaryArtifactFallbackPath(artifact, req.meta?.cwd ?? host.cwd);
   return fallbackPath ? { path: fallbackPath, fallback: false } : undefined;
+}
+
+function resolveDebugCrashArtifactPath(
+  artifact: DaemonArtifact,
+  req: DaemonWireRequest,
+  host: HostEnvironment,
+): string | undefined {
+  const rel = typeof artifact.fileName === 'string' ? artifact.fileName : '';
+  if (!rel || rel.includes('\0') || rel.includes('\\') || path.posix.isAbsolute(rel)) return;
+  const segments = rel.split('/');
+  if (!segments.every((seg) => seg.length > 0 && seg !== '.' && seg !== '..')) return;
+  const rootDir = path.resolve(req.meta?.clientArtifactPaths?.outDir ?? req.meta?.cwd ?? host.cwd);
+  const target = path.resolve(rootDir, ...segments);
+  return target.startsWith(`${rootDir}${path.sep}`) ? target : undefined;
 }
 
 function isCaptureOutPath(req: DaemonWireRequest, artifact: DaemonArtifact): boolean {
