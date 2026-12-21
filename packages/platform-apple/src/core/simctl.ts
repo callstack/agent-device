@@ -143,13 +143,6 @@ export function parseSimctlAppGroupContainers(stdout: string): Map<string, strin
   return groups;
 }
 
-export function readSimctlAppGroupContainerPath(
-  stdout: string,
-  appGroup: string,
-): string | undefined {
-  return parseSimctlAppGroupContainers(stdout).get(appGroup);
-}
-
 /**
  * A normalized absolute path that names one `.app` bundle. A parent such as `/Applications`
  * would select the processes of every app under it, so it is never a scope.

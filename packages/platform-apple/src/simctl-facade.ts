@@ -1,14 +1,10 @@
 import type { DeviceInfo } from '@agent-device/kernel/device';
 
 import type { SimulatorAppGroupFileCopyRequest } from './core/app-group-files.ts';
-import {
-  buildSimctlArgsForDevice,
-  parseSimctlAppGroupContainers,
-  readSimctlAppGroupContainerPath,
-} from './core/simctl.ts';
+import { buildSimctlArgsForDevice } from './core/simctl.ts';
 import type { ScopedSimctlCommand } from './core/tool-provider.ts';
 
-export { buildSimctlArgsForDevice, parseSimctlAppGroupContainers, readSimctlAppGroupContainerPath };
+export { buildSimctlArgsForDevice };
 export type { SimulatorAppGroupFileCopyRequest };
 
 export async function copySimulatorAppGroupFile(

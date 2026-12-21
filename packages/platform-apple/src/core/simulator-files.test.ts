@@ -4,7 +4,7 @@ import { expect, test, vi } from 'vitest';
 import { mkdtempForTest } from '@agent-device/test-kit';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { copySimulatorAppGroupFile, copySimulatorFileToHost } from './simulator-files.ts';
-import { parseSimctlAppGroupContainers, readSimctlAppGroupContainerPath } from './simctl.ts';
+import { parseSimctlAppGroupContainers } from './simctl.ts';
 import { createLocalAppleToolProvider, withAppleToolProvider } from './tool-provider.ts';
 
 test.each(['app', 'data', 'group.com.example.shared'])(
@@ -217,18 +217,6 @@ test('parseSimctlAppGroupContainers parses tab-separated lines including spaces 
     ['group.com.example.shared', '/Users/dev/Library/Developer/CoreSimulator/Shared App Group/AAA'],
     ['group.com.example.other', '/tmp/other'],
   ]);
-  expect(
-    readSimctlAppGroupContainerPath(
-      'group.com.example.shared\t/tmp/shared\n',
-      'group.com.example.shared',
-    ),
-  ).toBe('/tmp/shared');
-  expect(
-    readSimctlAppGroupContainerPath(
-      'group.com.example.shared\t(null)\n',
-      'group.com.example.shared',
-    ),
-  ).toBeUndefined();
 });
 
 test('copySimulatorAppGroupFile resolves groups via simctl and copies contained bytes', async () => {
