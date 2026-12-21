@@ -3,6 +3,7 @@ import { centerOfRect, type Rect, type SnapshotNode } from '@agent-device/kernel
 import {
   findNearestAncestor,
   findSnapshotAncestor,
+  isIosApplicationElement,
   normalizeType,
   isViewportRootNode,
   resolveViewportRect,
@@ -72,7 +73,7 @@ export function classifyActionableTouchCandidates(
 
 function isNonHittableApplicationRoot(node: SnapshotNode): boolean {
   return (
-    node.subrole === 'UIApplication' &&
+    isIosApplicationElement(node) &&
     node.depth === 0 &&
     node.parentIndex === undefined &&
     node.hittable === false

@@ -124,7 +124,7 @@ Snapshots and refs:
 
 Selectors:
   id="field-email", label="Allow", role=button label="Search" -- not bare role keys (button="Search"); no CSS selectors/--selector/--text/raw x-y when refs/selectors exist. Full syntax: help selectors.
-  Mutating selector ambiguity: press/click/fill/longpress collapse duplicate accessibility wrappers only when every match is one ancestor-descendant chain resolving to the same actionable node. Matches in distinct subtrees fail with AMBIGUOUS_MATCH and a bounded candidate list; geometry never chooses a winner. On iOS, a non-hittable UIApplication root does not compete with a matching descendant control. Retry one printed candidate ref (pinned to refsGeneration) or narrow the selector with role/id/longer text. Unique-match reads (is except exists/absent, get attrs, find get text/attrs) fail the same way.
+  Mutating selector ambiguity: press/click/fill/longpress collapse an ancestor chain only when it resolves to one actionable node. A non-hittable iOS app root yields to its matched control. Distinct subtrees fail with AMBIGUOUS_MATCH; geometry never chooses a winner. Retry a printed ref (pinned to refsGeneration) or narrow by role/id/text. Unique-match reads (is except exists/absent, get attrs, find get text/attrs) also refuse ambiguity.
   hittable: false on a resolved element does not block dispatch (iOS AX flags are unreliable on deep RN trees); press/fill/click and find focus/type return targetHittable: false plus a hint -- verify or re-target, not a failure.
 
 Text entry:

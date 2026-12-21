@@ -656,19 +656,26 @@ test('rect-requiring pipeline entries do not expose ref-less rect nodes as addre
   assert.equal(action.kind, 'none');
 });
 
-test('an iOS application root does not compete with its same-label back button', () => {
-  for (const row of ['promotedTarget', 'resolvedTarget'] as const) {
-    const action = resolveActionSelectorPipeline(
-      SELECTOR_PIPELINE_POLICIES[row],
-      [SETTINGS_APP, SETTINGS_BAR, SETTINGS_BACK],
-      'label="Settings"',
-      MATCH,
-    );
-    assert.equal(action.kind, 'resolved');
-    if (action.kind !== 'resolved') return;
-    assert.equal(action.resolution.node.ref, 'e3');
-    assert.equal(action.resolution.matches, 2);
-    assert.equal(action.resolution.disambiguation?.tiebreak, 'structural-equivalence');
+test('each iOS application root shape yields to its same-label back button', () => {
+  const roots = [
+    SETTINGS_APP,
+    { ...SETTINGS_APP, type: 'Application', role: 'UIApplication', subrole: undefined },
+    { ...SETTINGS_APP, type: 'Application', subrole: undefined },
+  ];
+  for (const root of roots) {
+    for (const row of ['promotedTarget', 'resolvedTarget'] as const) {
+      const action = resolveActionSelectorPipeline(
+        SELECTOR_PIPELINE_POLICIES[row],
+        [root, SETTINGS_BAR, SETTINGS_BACK],
+        'label="Settings"',
+        MATCH,
+      );
+      assert.equal(action.kind, 'resolved');
+      if (action.kind !== 'resolved') return;
+      assert.equal(action.resolution.node.ref, 'e3');
+      assert.equal(action.resolution.matches, 2);
+      assert.equal(action.resolution.disambiguation?.tiebreak, 'structural-equivalence');
+    }
   }
 });
 
@@ -683,7 +690,12 @@ test('only a proven non-hittable iOS app root can yield to a descendant control'
   const chain = [SETTINGS_BAR, SETTINGS_BACK];
   assert.equal(resolve([SETTINGS_APP, ...chain], 'android'), 'ambiguous');
   assert.equal(resolve([{ ...SETTINGS_APP, subrole: 'UIWindow' }, ...chain]), 'ambiguous');
+  assert.equal(
+    resolve([{ ...SETTINGS_APP, type: 'Window', subrole: undefined }, ...chain]),
+    'ambiguous',
+  );
   assert.equal(resolve([{ ...SETTINGS_APP, hittable: true }, ...chain]), 'ambiguous');
+  assert.equal(resolve([{ ...SETTINGS_APP, hittable: undefined }, ...chain]), 'ambiguous');
   assert.equal(resolve([{ ...SETTINGS_APP, depth: 1 }, ...chain]), 'ambiguous');
   assert.equal(resolve([{ ...SETTINGS_APP, parentIndex: 9 }, ...chain]), 'ambiguous');
   assert.equal(resolve([SETTINGS_APP, SETTINGS_BACK]), 'ambiguous');
