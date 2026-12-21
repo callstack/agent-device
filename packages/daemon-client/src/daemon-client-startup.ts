@@ -446,17 +446,9 @@ async function launchLocalDaemon(settings: DaemonClientSettings): Promise<Ensure
     if (!result.retry) break;
     await sleep(Math.min(150, Math.max(0, deadline - Date.now())));
   }
-  const {
-    startError,
-    startupError,
-    daemonProcess,
-    reason,
-    phases,
-    identityUnavailable,
-  }: Partial<FailedDaemonStartup> = failure ?? {};
   // The attempt already decided the reason; only a startup that never attempted falls back here.
   const failureReason: DaemonStartupFailureReason =
-    reason ??
+    failure?.reason ??
     (attempts === 0
       ? DAEMON_UNAVAILABLE_REASONS.startupCeiling.reason
       : DAEMON_UNAVAILABLE_REASONS.startupExited.reason);
@@ -472,41 +464,43 @@ async function launchLocalDaemon(settings: DaemonClientSettings): Promise<Ensure
     startupTimeoutMs,
     startupAttempts: attempts,
     cleanupResults,
-    startError,
-    startupError,
-    daemonProcess,
-    ...(identityUnavailable ? { identityUnavailable } : {}),
-    ...(phases ? { phases: describeStartupPhaseTimings(phases) } : {}),
+    startError: failure?.startError,
+    startupError: failure?.startupError,
+    daemonProcess: failure?.daemonProcess,
+    ...(failure?.identityUnavailable ? { identityUnavailable: failure.identityUnavailable } : {}),
+    ...(failure?.phases ? { phases: describeStartupPhaseTimings(failure.phases) } : {}),
     ...(daemonLogTail ? { daemonLogTail } : {}),
     metadataState: state,
-    hint: resolveStartupFailureHint(
-      failureReason,
-      startupTimeoutMs,
-      settings.host.env,
-      () => resolveDaemonStartupHint(state, settings.paths),
-      identityUnavailable,
-    ),
+    hint:
+      failure === undefined
+        ? resolveStartupProgressHint(failureReason, startupTimeoutMs)
+        : resolveStartupFailureHint(failure, startupTimeoutMs, settings.host.env, () =>
+            resolveDaemonStartupHint(state, settings.paths),
+          ),
   });
 }
 
 function resolveStartupFailureHint(
-  reason: DaemonStartupFailureReason,
+  failure: FailedDaemonStartup,
   ceilingMs: number,
   env: Readonly<EnvMap>,
   exitedHint: () => string,
-  identityUnavailable?: ProcessIdentityReadUnavailable,
 ): string {
-  switch (reason) {
+  switch (failure.reason) {
+    case DAEMON_UNAVAILABLE_REASONS.startupIdentityUnavailable.reason:
+      // The failure's type carries the refusal beside this reason: the hint keeps that
+      // correlation instead of falling back to another reason's advice.
+      return resolveStartupIdentityRefusalHint(failure.identityUnavailable);
     case DAEMON_UNAVAILABLE_REASONS.startupListenDenied.reason:
       return resolveDaemonLoopbackDeniedHint(env);
     case DAEMON_UNAVAILABLE_REASONS.startupStalled.reason:
     case DAEMON_UNAVAILABLE_REASONS.startupCeiling.reason:
-      return resolveStartupProgressHint(reason, ceilingMs);
-    case DAEMON_UNAVAILABLE_REASONS.startupIdentityUnavailable.reason:
-      return identityUnavailable === undefined
-        ? exitedHint()
-        : resolveStartupIdentityRefusalHint(identityUnavailable);
+      return resolveStartupProgressHint(failure.reason, ceilingMs);
     case DAEMON_UNAVAILABLE_REASONS.startupExited.reason:
+      return exitedHint();
+    // A launch that threw before the spawn decided no reason; the startup never observed a
+    // daemon, so the exited advice is the honest one.
+    case undefined:
       return exitedHint();
   }
 }

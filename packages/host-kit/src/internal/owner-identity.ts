@@ -22,14 +22,16 @@ export type OwnerIdentity = {
   startTime: string | null;
 };
 
-/** This process's identity, with the evidence of the read that should have named its birth. */
-export type OwnerIdentityEvidence = OwnerIdentity &
-  Readonly<{
-    /** True when the read that should have named this process's birth did not answer: the null start time is then unknown evidence, never absence, and no caller may judge the process gone from it. */
-    birthUnanswered?: true;
-    /** The typed refusal behind an unanswered birth when the classifier named one: a refused read or a missing tool, with `tool` and `errno` beside them. A read that ran and failed or timed out names no refusal. */
-    unavailable?: ProcessIdentityReadUnavailable;
-  }>;
+/**
+ * This process's identity, with the evidence of the read that should have named its birth. A null
+ * start time is unknown evidence, never absence, and no caller may judge the process gone from it;
+ * only a refused read or a missing tool names a cause beside that null, so a readable birth
+ * carries no refusal.
+ */
+export type OwnerIdentityEvidence = Readonly<
+  | (OwnerIdentity & { startTime: string; unavailable?: undefined })
+  | (OwnerIdentity & { startTime: null; unavailable?: ProcessIdentityReadUnavailable })
+>;
 
 /** A process id accepted by Node's native signal API. */
 export function isProcessPid(value: unknown): value is number {
@@ -44,7 +46,7 @@ export type OwnerLiveness =
   | 'unknown';
 
 /** The remembered answer keeps the reader that produced it: an answer proves only the reader that wrote it. */
-type RememberedOwnerIdentity = Readonly<OwnerIdentity> & {
+type RememberedOwnerIdentity = Readonly<{ pid: number; startTime: string }> & {
   reader: DarwinIdentityObserver | undefined;
 };
 
@@ -63,9 +65,9 @@ export function readCurrentOwnerIdentity(): OwnerIdentity {
 }
 
 /**
- * {@link readCurrentOwnerIdentity} with the evidence of that same POSIX read: whether it answered
- * at all, and the typed refusal when it was refused. The remembering rule is unchanged. Windows
- * keeps its answer without the refusal channel.
+ * {@link readCurrentOwnerIdentity} with the typed refusal of that same POSIX read when the host
+ * refused it. The remembering rule is unchanged: only a readable birth is kept, and a kept birth
+ * carries no refusal. Windows keeps its answer without the refusal channel.
  */
 export function readCurrentOwnerIdentityEvidence(): OwnerIdentityEvidence {
   const reader = currentDarwinIdentityObserver();
@@ -75,13 +77,16 @@ export function readCurrentOwnerIdentityEvidence(): OwnerIdentityEvidence {
   const startTime = readProcessStartTime(process.pid, (refusal) => {
     unavailable = refusal;
   });
-  const identity = rememberOwnerIdentity(startTime, reader);
-  // A field read that named no birth did not answer: the null is unknown evidence, never
-  // absence. Only a refused read or a missing tool names a cause.
-  if (startTime !== null) return identity;
-  return unavailable === undefined
-    ? { ...identity, birthUnanswered: true }
-    : { ...identity, birthUnanswered: true, unavailable };
+  // Only a readable birth is kept for the life of the process; every later call is free.
+  rememberOwnerIdentity(startTime, reader);
+  if (startTime === null) {
+    // A field read that named no birth did not answer: the null is unknown evidence, never
+    // absence. Only a refused read or a missing tool names a cause.
+    return unavailable === undefined
+      ? { pid: process.pid, startTime: null }
+      : { pid: process.pid, startTime: null, unavailable };
+  }
+  return { pid: process.pid, startTime };
 }
 
 /**
@@ -121,7 +126,7 @@ export async function readCurrentOwnerIdentityAsync(): Promise<OwnerIdentity> {
 /** The remembered answer serves only the pid it was read for and the reader that produced it. */
 function rememberedOwnerIdentity(
   reader: DarwinIdentityObserver | undefined,
-): OwnerIdentity | undefined {
+): OwnerIdentityEvidence | undefined {
   if (
     currentOwnerIdentity === undefined ||
     currentOwnerIdentity.pid !== process.pid ||
@@ -137,7 +142,8 @@ function rememberOwnerIdentity(
   reader: DarwinIdentityObserver | undefined,
 ): OwnerIdentity {
   const identity = { pid: process.pid, startTime };
-  if (startTime !== null) currentOwnerIdentity = Object.freeze({ ...identity, reader });
+  if (startTime !== null)
+    currentOwnerIdentity = Object.freeze({ pid: process.pid, startTime, reader });
   return identity;
 }
 

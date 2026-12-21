@@ -282,16 +282,10 @@ async function startDaemonRuntimeOnHost(
   const screenRecordingAdmissionLedger = createScreenRecordingAdmissionLedger();
   const version = readVersion();
   const token = crypto.randomBytes(24).toString('hex');
-  // The daemon's own birth read travels as evidence (#2376): whether it answered, and the typed
-  // refusal when the host refused it. An unanswered read's null start time is unknown evidence,
-  // never a daemon judged gone.
-  const daemonIdentityRead = readCurrentOwnerIdentityEvidence();
-  const daemonIdentity: OwnerIdentity = {
-    pid: daemonIdentityRead.pid,
-    startTime: daemonIdentityRead.startTime,
-  };
-  const unavailable = daemonIdentityRead.unavailable;
-  const birthUnanswered = daemonIdentityRead.birthUnanswered === true;
+  // The daemon's own birth read travels as evidence (#2376): a null start time is unknown
+  // evidence until the host names a refusal beside it, and only the lifecycle gate and the daemon
+  // log see that refusal. The published identity stays the plain pair.
+  const daemonIdentity = readCurrentOwnerIdentityEvidence();
   const { codeIdentity } = options;
   const requestDrainTimeoutMs =
     options.shutdownBudgets?.requestDrainMs ?? DAEMON_REQUEST_DRAIN_TIMEOUT_MS;
@@ -604,7 +598,7 @@ async function startDaemonRuntimeOnHost(
       void close();
     },
     ownership: () => ownership,
-    unansweredBirthRead: birthUnanswered ? { unavailable } : undefined,
+    birthReadUnavailable: daemonIdentity.unavailable,
   });
 
   const handleRequest: DaemonInvokeFn = lifecycleAdmission.admit(async (req) => {
@@ -745,10 +739,10 @@ async function startDaemonRuntimeOnHost(
   await flushDaemonStartupDiagnostics(logPath, startupDiagnostics);
   await reportPluginStartupFailures(logPath, deps.pluginInventory);
   // Publication truncates the log, so the unreadable-birth record (#2376) lands here, with the other startup diagnostics.
-  if (birthUnanswered)
+  if (daemonIdentity.startTime === null)
     await emitDaemonDiagnostic(logPath, 'daemon_process_identity_unavailable', {
       pid: daemonIdentity.pid,
-      ...unavailable,
+      ...daemonIdentity.unavailable,
     }).catch(() => undefined);
   // Publication truncates the log. Recover claims afterward to retain their diagnostics.
   await reconcileDeviceClaimsForDaemonStartup(
@@ -995,6 +989,9 @@ async function startDaemonRuntimeOnHost(
     run: runtimeState.run,
     socketPort,
     token,
-    identity: Object.freeze({ ...daemonIdentity }),
+    identity: Object.freeze({
+      pid: daemonIdentity.pid,
+      startTime: daemonIdentity.startTime,
+    }),
   };
 }
