@@ -1,17 +1,23 @@
 import assert from 'node:assert/strict';
 import { afterEach, test, vi } from 'vitest';
-import { readCurrentOwnerIdentityEvidence } from './owner-identity.ts';
-import * as hostProcess from './host-process.ts';
 import type { ProcessIdentityReadUnavailable } from './host-process-types.ts';
 
-// This file runs apart from the reader's other tests on purpose: a remembered birth lives for the
-// life of the process, so the file that sets one owns whatever runs after it.
+// The reader remembers what the host answered for the life of its module instance, so each test
+// starts from a fresh one: the two hold in any order, on any branch.
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test('the evidence reader answers a refused birth with the refusal beside the null', () => {
+async function freshEvidenceReader() {
+  vi.resetModules();
+  const hostProcess = await import('./host-process.ts');
+  const { readCurrentOwnerIdentityEvidence } = await import('./owner-identity.ts');
+  return { hostProcess, readCurrentOwnerIdentityEvidence };
+}
+
+test('the evidence reader answers a refused birth with the refusal beside the null', async () => {
+  const { hostProcess, readCurrentOwnerIdentityEvidence } = await freshEvidenceReader();
   const refusal = {
     reason: 'process-identity-read-denied',
     tool: '/bin/ps',
@@ -30,8 +36,8 @@ test('the evidence reader answers a refused birth with the refusal beside the nu
   assert.equal(read.mock.calls.length, 2);
 });
 
-test('the evidence reader remembers a readable birth for the life of the process', () => {
-  // Declared last on purpose: a remembered birth lives for the rest of this file's process.
+test('the evidence reader remembers a readable birth for the life of the process', async () => {
+  const { hostProcess, readCurrentOwnerIdentityEvidence } = await freshEvidenceReader();
   const read = vi.spyOn(hostProcess, 'readProcessStartTime').mockReturnValue('posix:1763493000000');
   const birth = readCurrentOwnerIdentityEvidence();
   assert.deepEqual(birth, { pid: process.pid, startTime: 'posix:1763493000000' });
