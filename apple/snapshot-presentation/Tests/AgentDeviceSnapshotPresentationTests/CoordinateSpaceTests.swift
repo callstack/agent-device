@@ -352,6 +352,32 @@ final class CoordinateSpaceTests: XCTestCase {
     }
   }
 
+  /// A placed window translates a content-space frame by its screen origin; a window at the origin
+  /// and a window frame that cannot answer translate nothing (#5798).
+  func testScreenSpaceFrameTranslatesOnlyAPlacedWindowOrigin() {
+    let content = CGRect(x: 10, y: 20, width: 50, height: 60)
+    XCTAssertEqual(
+      SnapshotContentTranslation.screenSpaceFrame(content, windowFrame: CGRect(x: 100, y: 200, width: 400, height: 800)),
+      CGRect(x: 110, y: 220, width: 50, height: 60),
+      "a placed window's origin is the vector"
+    )
+    XCTAssertEqual(
+      SnapshotContentTranslation.screenSpaceFrame(content, windowFrame: CGRect(x: 0, y: 0, width: 400, height: 800)),
+      content,
+      "a window at the screen origin needs no translation"
+    )
+    XCTAssertEqual(
+      SnapshotContentTranslation.screenSpaceFrame(content, windowFrame: nil),
+      content,
+      "no window translates nothing"
+    )
+    XCTAssertEqual(
+      SnapshotContentTranslation.screenSpaceFrame(content, windowFrame: .null),
+      content,
+      "a window frame that cannot answer translates nothing; an origin is never invented"
+    )
+  }
+
   private func deviceNative(_ appFrame: CGRect, _ interfaceOrientation: Int) -> SnapshotGeometrySpace {
     guard case .reported(let box, _) = SnapshotViewport.reported(box: appFrame) else {
       preconditionFailure("\(appFrame) is not a viewport box")

@@ -527,6 +527,14 @@ extension RunnerTests {
     case .ambiguous: return .refused(ambiguous: true, labels: labels)
     case .chosen(let index):
       let chosen = enabled[index]
+      // The reported frame is in the modal host window's content space; the live frame and the
+      // tap are in the screen's space. Normalize it into the screen's space exactly once, against
+      // the resolved modal host window — never the underlying app's origin. Without a window, or
+      // with a window frame that cannot answer, the reported frame is kept: an unknown origin is
+      // never invented.
+      let chosenFrame = SnapshotContentTranslation.screenSpaceFrame(
+        chosen.frame, windowFrame: alertHostWindowFrame(alert)
+      )
       let handles = try readModalElements(deadline: deadline) {
         scope.descendants(matching: .button)
           .matching(NSPredicate(format: "label == %@", chosen.label))
@@ -541,15 +549,25 @@ extension RunnerTests {
       guard let button = try handles.first(where: { candidate in
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS
         if let override = alertButtonCandidateReadForTesting {
-          return try override(candidate, chosen, deadline)
+          return try override(candidate, chosenFrame, deadline)
         }
 #endif
         return try readModalValue(deadline: deadline) {
-          candidate.isEnabled && candidate.frame == chosen.frame
+          candidate.isEnabled && candidate.frame == chosenFrame
         }
       }) else { throw AlertChangedBeforeTap() }
-      return .labeledButton(button, label: labels[index], acquiredFrame: chosen.frame)
+      return .labeledButton(button, label: labels[index], acquiredFrame: chosenFrame)
     }
+  }
+
+  /// The screen frame of the modal host window the labeled acquisition normalizes against, or nil
+  /// when the alert has no window. The unit-test seam replaces the read so a test can exercise a
+  /// placed window's offset; production reads the resolved window's frame, never the app's.
+  private func alertHostWindowFrame(_ alert: RunnerAlert) -> CGRect? {
+#if AGENT_DEVICE_RUNNER_UNIT_TESTS
+    if let override = alertWindowFrameForTesting { return override(alert.window) }
+#endif
+    return alert.window.map { window in safely("ALERT_WINDOW_FRAME", CGRect.null) { window.frame } }
   }
 
   /// One snapshot read of the alert's button scope, reported as the acquisition's button facts:

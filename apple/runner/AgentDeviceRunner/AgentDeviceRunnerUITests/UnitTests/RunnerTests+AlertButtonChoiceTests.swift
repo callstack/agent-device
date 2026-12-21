@@ -376,6 +376,50 @@ extension RunnerTests {
     XCTAssertEqual(candidateReads, 1, "the deadline must come from the candidate read itself")
   }
 
+  /// A placed modal host window's origin translates the reported frame into the screen's space
+  /// exactly once (#5798). The report names the live frame minus the window's offset, and the
+  /// acquisition translates it back to the live frame, so the enabled same-frame match still
+  /// holds and the tap is handed the screen frame. A translation that is swallowed, applied
+  /// twice, or measured against the wrong origin breaks the match and the acquisition fails.
+  @MainActor
+  func testLabeledAlertChoiceTranslatesAPlacedWindowOffsetExactlyOnce() throws {
+    let answer = try answerDeclineChoiceAlert { alert in
+      let allow = try XCTUnwrap(alert.actions.first { $0.label == "Allow" })
+      let liveFrame = allow.frame
+      let offset = CGSize(width: 100, height: 200)
+      alertButtonReportsForTesting = { _, _ in
+        [
+          AlertButtonReport(
+            label: "Ask App Not to Track",
+            frame: liveFrame.offsetBy(dx: -offset.width - 500, dy: -offset.height),
+            isEnabled: true
+          ),
+          AlertButtonReport(
+            label: "Allow",
+            frame: liveFrame.offsetBy(dx: -offset.width, dy: -offset.height),
+            isEnabled: true
+          ),
+        ]
+      }
+      alertWindowFrameForTesting = { _ in
+        CGRect(origin: .zero, size: CGSize(width: 400, height: 800))
+          .offsetBy(dx: offset.width, dy: offset.height)
+      }
+      defer {
+        alertButtonReportsForTesting = nil
+        alertWindowFrameForTesting = nil
+      }
+      guard case .labeledButton(_, let label, let acquired) = try chooseAlertButton(
+        alert, action: "accept", label: "Allow", deadline: alertTestDeadline
+      ) else {
+        return XCTFail("the placed window's offset is applied and the target still matches")
+      }
+      XCTAssertEqual(label, "Allow")
+      XCTAssertEqual(acquired, liveFrame, "the reported frame is translated back to the live screen frame exactly once")
+    }
+    XCTAssertEqual(answer, "Unanswered")
+  }
+
   /// A disabled button sharing the chosen label must not block the enabled button: the query
   /// answers both handles, and the acquisition resolves the enabled one the report named.
   @MainActor

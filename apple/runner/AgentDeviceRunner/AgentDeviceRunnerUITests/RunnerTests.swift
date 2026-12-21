@@ -252,9 +252,15 @@ final class RunnerTests: XCTestCase {
   var alertButtonReportsForTesting: ((XCUIElement, Date) throws -> [AlertButtonReport])?
   // Replaces the candidate identity read the labeled acquisition performs for each handle the
   // label query answers, so a test can inject a failure at the exact throwing predicate seam
-  // while the report and the query around it stay production. nil keeps the production read.
-  // Production never compiles this property.
-  var alertButtonCandidateReadForTesting: ((XCUIElement, AlertButtonReport, Date) throws -> Bool)?
+  // while the report and the query around it stay production. The second argument is the reported
+  // frame normalized into the screen's space. nil keeps the production read. Production never
+  // compiles this property.
+  var alertButtonCandidateReadForTesting: ((XCUIElement, CGRect, Date) throws -> Bool)?
+  // Replaces the modal host window's screen frame the labeled acquisition reads to normalize its
+  // reported frame into the screen's space, so a test can exercise a placed window's offset. The
+  // argument is the resolved modal host window, nil for an alert with no window. nil keeps the
+  // production read. Production never compiles this property.
+  var alertWindowFrameForTesting: ((XCUIElement?) -> CGRect?)?
   // Unit-test-only seam for the in-place surface probe (`presentedSystemSurfaceHost`): a registered
   // host is an out-of-process XPC service that only comes up because some app presented it, and
   // `open` refuses to launch one, so the foreground answer for every registered host is supplied
