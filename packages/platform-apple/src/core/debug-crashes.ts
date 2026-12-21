@@ -83,6 +83,57 @@ export function classifyCrashArtifact(fileName: string): DebugCrashCategory | nu
   return 'crash';
 }
 
+function parseDevicectlCrashEntry(
+  raw: unknown,
+): { kind: 'skip' } | { kind: 'unsafe' } | { kind: 'artifact'; artifact: DebugCrashArtifact } {
+  if (!raw || typeof raw !== 'object') return { kind: 'skip' };
+  const entry = raw as DevicectlFileEntry;
+  if (
+    entry.isDirectory === true ||
+    entry.resources?.isDirectory === true ||
+    entry.resources?.isRegularFile === false
+  ) {
+    return { kind: 'skip' };
+  }
+  const relativePath = readDevicectlRelativePath(entry);
+  if (!relativePath) return { kind: 'skip' };
+  const category = classifyCrashArtifact(path.posix.basename(relativePath.replaceAll('\\', '/')));
+  if (!category) return { kind: 'skip' };
+  if (!isSafeRelativeCrashPath(relativePath)) return { kind: 'unsafe' };
+  return {
+    kind: 'artifact',
+    artifact: buildDevicectlArtifact(entry, relativePath, category),
+  };
+}
+
+function readDevicectlRelativePath(entry: DevicectlFileEntry): string | undefined {
+  if (typeof entry.relativePath === 'string' && entry.relativePath.length > 0) {
+    return entry.relativePath;
+  }
+  return typeof entry.name === 'string' && entry.name.length > 0 ? entry.name : undefined;
+}
+
+function buildDevicectlArtifact(
+  entry: DevicectlFileEntry,
+  relativePath: string,
+  category: DebugCrashCategory,
+): DebugCrashArtifact {
+  const rawDate = entry.metadata?.lastModDate;
+  const modifiedAt =
+    typeof rawDate === 'string' && Number.isFinite(Date.parse(rawDate)) ? rawDate : undefined;
+  const rawSize = entry.metadata?.size ?? entry.resources?.size;
+  const sizeBytes =
+    typeof rawSize === 'number' && Number.isFinite(rawSize) && rawSize >= 0 ? rawSize : undefined;
+  return {
+    name: path.posix.basename(relativePath),
+    relativePath,
+    source: 'device',
+    category,
+    ...(modifiedAt ? { modifiedAt } : {}),
+    ...(sizeBytes !== undefined ? { sizeBytes } : {}),
+  };
+}
+
 export function parseDevicectlCrashFilesPayload(payload: unknown): ParsedCrashFileList {
   const files = (payload as { result?: { files?: unknown } } | null | undefined)?.result?.files;
   if (!Array.isArray(files)) {
@@ -95,54 +146,18 @@ export function parseDevicectlCrashFilesPayload(payload: unknown): ParsedCrashFi
   let skippedUnsafeCount = 0;
 
   for (const raw of files) {
-    if (!raw || typeof raw !== 'object') continue;
-    const entry = raw as DevicectlFileEntry;
-    if (
-      entry.isDirectory === true ||
-      entry.resources?.isDirectory === true ||
-      entry.resources?.isRegularFile === false
-    ) {
-      continue;
-    }
-
-    const relativePath =
-      typeof entry.relativePath === 'string' && entry.relativePath.length > 0
-        ? entry.relativePath
-        : typeof entry.name === 'string' && entry.name.length > 0
-          ? entry.name
-          : undefined;
-    if (!relativePath) continue;
-
-    const candidateName = path.posix.basename(relativePath.replaceAll('\\', '/'));
-    const category = classifyCrashArtifact(candidateName);
-    if (!category) continue;
-    if (!isSafeRelativeCrashPath(relativePath)) {
+    const parsed = parseDevicectlCrashEntry(raw);
+    if (parsed.kind === 'unsafe') {
       skippedUnsafeCount += 1;
-      continue;
+    } else if (parsed.kind === 'artifact') {
+      artifacts.push(parsed.artifact);
     }
-
-    const name = path.posix.basename(relativePath);
-
-    const rawDate = entry.metadata?.lastModDate;
-    const modifiedAt =
-      typeof rawDate === 'string' && Number.isFinite(Date.parse(rawDate)) ? rawDate : undefined;
-    const rawSize = entry.metadata?.size ?? entry.resources?.size;
-    const sizeBytes =
-      typeof rawSize === 'number' && Number.isFinite(rawSize) && rawSize >= 0 ? rawSize : undefined;
-    artifacts.push({
-      name,
-      relativePath,
-      source: 'device',
-      category,
-      ...(modifiedAt ? { modifiedAt } : {}),
-      ...(sizeBytes !== undefined ? { sizeBytes } : {}),
-    });
   }
 
   return { artifacts: sortCrashArtifacts(artifacts), skippedUnsafeCount };
 }
 
-export function sortCrashArtifacts(artifacts: readonly DebugCrashArtifact[]): DebugCrashArtifact[] {
+function sortCrashArtifacts(artifacts: readonly DebugCrashArtifact[]): DebugCrashArtifact[] {
   return [...artifacts].sort((left, right) => {
     const leftMs = left.modifiedAt ? Date.parse(left.modifiedAt) : Number.NaN;
     const rightMs = right.modifiedAt ? Date.parse(right.modifiedAt) : Number.NaN;
@@ -155,7 +170,7 @@ export function sortCrashArtifacts(artifacts: readonly DebugCrashArtifact[]): De
   });
 }
 
-export function filterCrashArtifacts(
+function filterCrashArtifacts(
   artifacts: readonly DebugCrashArtifact[],
   options: { match?: string; includeJetsam?: boolean; sinceMs?: number; limit: number },
 ): { matchedCount: number; selected: DebugCrashArtifact[] } {
@@ -172,7 +187,7 @@ export function filterCrashArtifacts(
   return { matchedCount: matched.length, selected: matched.slice(0, options.limit) };
 }
 
-export async function listPhysicalDeviceCrashFiles(
+async function listPhysicalDeviceCrashFiles(
   deviceId: string,
   options: { signal?: AbortSignal; timeoutMs?: number } = {},
 ): Promise<ParsedCrashFileList> {
@@ -222,7 +237,7 @@ export async function listPhysicalDeviceCrashFiles(
   return parseDevicectlCrashFilesPayload(outcome.payload);
 }
 
-export async function copyPhysicalDeviceCrashFile(
+async function copyPhysicalDeviceCrashFile(
   deviceId: string,
   relativePath: string,
   destinationPath: string,
@@ -251,7 +266,7 @@ export async function copyPhysicalDeviceCrashFile(
   );
 }
 
-export async function listSimulatorCrashFiles(reportsDir: string): Promise<ParsedCrashFileList> {
+async function listSimulatorCrashFiles(reportsDir: string): Promise<ParsedCrashFileList> {
   const artifacts: DebugCrashArtifact[] = [];
   await collectSimulatorDirectory(reportsDir, '', artifacts);
   await collectSimulatorDirectory(
@@ -262,9 +277,14 @@ export async function listSimulatorCrashFiles(reportsDir: string): Promise<Parse
   return { artifacts: sortCrashArtifacts(artifacts), skippedUnsafeCount: 0 };
 }
 
-export async function pullCrashArtifacts(
-  options: PullCrashArtifactsOptions,
-): Promise<DebugCrashesResult> {
+function validateAndResolveCrashPull(options: PullCrashArtifactsOptions): {
+  sinceMs?: number;
+  limit: number;
+  deviceId?: string;
+  source: DebugCrashesSource;
+  reportsDir?: string;
+  outDir?: string;
+} {
   if (options.action !== undefined && options.action !== 'crashes') {
     throw new AppError('INVALID_ARGS', 'debug crashes supports only the crashes workflow.');
   }
@@ -289,6 +309,33 @@ export async function pullCrashArtifacts(
     );
   }
   const reportsDir = source === 'simulator' ? resolveSimulatorReportsDir(options) : undefined;
+  const outDir = options.out ? path.resolve(options.cwd, options.out) : undefined;
+  return { sinceMs, limit, deviceId, source, reportsDir, outDir };
+}
+
+function formatCrashPullSummary(
+  outDir: string | undefined,
+  pulledCount: number,
+  matchedCount: number,
+  shownCount: number,
+): string {
+  const noun = `crash report${(outDir ? pulledCount : matchedCount) === 1 ? '' : 's'}`;
+  if (outDir) return `Pulled ${pulledCount} ${noun} -> ${outDir}`;
+  const suffix = shownCount < matchedCount ? ` (showing ${shownCount})` : '';
+  return `Found ${matchedCount} matching ${noun}${suffix}`;
+}
+
+function formatUnsafeSkipWarnings(skippedUnsafeCount: number): string[] | undefined {
+  if (skippedUnsafeCount <= 0) return undefined;
+  const suffix = skippedUnsafeCount === 1 ? 'y' : 'ies';
+  return [`Skipped ${skippedUnsafeCount} crash log entr${suffix} with unsafe relative paths.`];
+}
+
+export async function pullCrashArtifacts(
+  options: PullCrashArtifactsOptions,
+): Promise<DebugCrashesResult> {
+  const { sinceMs, limit, deviceId, source, reportsDir, outDir } =
+    validateAndResolveCrashPull(options);
   const listed =
     source === 'device'
       ? await listPhysicalDeviceCrashFiles(deviceId!, options)
@@ -299,21 +346,12 @@ export async function pullCrashArtifacts(
     sinceMs,
     limit,
   });
-  const outDir = options.out ? path.resolve(options.cwd, options.out) : undefined;
   const artifacts = outDir
     ? await materializeCrashArtifacts(selected, { source, deviceId, reportsDir, outDir, options })
     : selected;
   const pulledCount = outDir ? artifacts.length : 0;
-  const warnings =
-    listed.skippedUnsafeCount > 0
-      ? [
-          `Skipped ${listed.skippedUnsafeCount} crash log entr${listed.skippedUnsafeCount === 1 ? 'y' : 'ies'} with unsafe relative paths.`,
-        ]
-      : undefined;
-  const noun = `crash report${(outDir ? pulledCount : matchedCount) === 1 ? '' : 's'}`;
-  const message = outDir
-    ? `Pulled ${pulledCount} ${noun} -> ${outDir}`
-    : `Found ${matchedCount} matching ${noun}${artifacts.length < matchedCount ? ` (showing ${artifacts.length})` : ''}`;
+  const warnings = formatUnsafeSkipWarnings(listed.skippedUnsafeCount);
+  const message = formatCrashPullSummary(outDir, pulledCount, matchedCount, artifacts.length);
 
   return {
     kind: 'debugCrashes',
