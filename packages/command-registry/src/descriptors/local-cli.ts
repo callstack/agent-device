@@ -187,6 +187,17 @@ export const LOCAL_CLI_COMMAND_DESCRIPTORS = [
     platformExecution: NO_PLATFORM_EXECUTION,
   },
   {
+    name: 'pull',
+    deviceClaimPolicy: 'observe',
+    ...(ownerFilesEnabled ? { ownerFiles: ['src/cli/commands/pull.ts'] as const } : {}),
+    catalog: { group: 'local-cli' },
+    recordsSessionAction: false,
+    timeoutPolicy: DEFAULT_TIMEOUT_POLICY,
+    batchable: false,
+    mcpExposed: false,
+    platformExecution: HOST_PLATFORM_EXECUTION,
+  },
+  {
     name: 'web',
     deviceClaimPolicy: 'none',
     ...(ownerFilesEnabled ? { ownerFiles: ['src/cli/commands/web.ts'] as const } : {}),

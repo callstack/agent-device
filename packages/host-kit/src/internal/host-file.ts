@@ -168,3 +168,7 @@ export function readHostDirectorySync(directoryPath: string): string[] {
 export function realHostPathSync(filePath: string): string {
   return fs.realpathSync.native(filePath);
 }
+
+export async function realHostPath(filePath: string): Promise<string> {
+  return await fsPromises.realpath(filePath);
+}

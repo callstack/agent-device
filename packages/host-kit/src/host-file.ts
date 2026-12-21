@@ -21,6 +21,7 @@ export {
   readHostDirectory,
   readHostDirectorySync,
   readHostSymbolicLinkSync,
+  realHostPath,
   realHostPathSync,
   readHostTextFile,
   readHostTextFileSync,

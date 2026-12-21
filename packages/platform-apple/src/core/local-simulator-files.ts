@@ -1,9 +1,11 @@
 import {
+  parseSimctlAppGroupContainers,
   readSimctlContainerPath,
   scopeSimctlArgsForDevice,
   simulatorAddressFor,
 } from './simctl.ts';
 import path from 'node:path';
+import type { DeviceInfo } from '@agent-device/kernel/device';
 import {
   copyHostFile,
   ensureHostDirectory,
@@ -12,7 +14,15 @@ import {
   removeHostPath,
 } from '@agent-device/host-kit/host-file';
 import { AppError } from '@agent-device/kernel/errors';
-import { requireExecSuccess } from '@agent-device/host-kit/command';
+import { execFailureDetails, requireExecSuccess } from '@agent-device/host-kit/command';
+import {
+  requireAppGroupBundleId,
+  requireAppGroupOutPath,
+  resolveContainedAppGroupSourcePath,
+  validateAppGroupId,
+  type SimulatorAppGroupFileCopyRequest,
+} from './app-group-files.ts';
+import { IOS_RUNNER_SCREENSHOT_COPY_TIMEOUT_MS } from './config.ts';
 import type {
   AppleSimulatorFileCopy,
   AppleSimctlToolProvider,
@@ -111,4 +121,48 @@ export async function openSimulatorContainer(
     remove: (relativePath) => removeHostPath(path.join(containerPath, relativePath)),
     ensureDirectory: (relativePath) => ensureHostDirectory(path.join(containerPath, relativePath)),
   };
+}
+
+export async function copySimulatorAppGroupFileToHost(
+  simctl: AppleSimctlToolProvider,
+  device: DeviceInfo,
+  request: SimulatorAppGroupFileCopyRequest,
+): Promise<void> {
+  request.signal?.throwIfAborted();
+  const appBundleId = requireAppGroupBundleId(request.appBundleId);
+  const appGroup = validateAppGroupId(request.appGroup);
+  const outPath = requireAppGroupOutPath(request.outPath);
+  const timeoutMs = request.timeoutMs ?? IOS_RUNNER_SCREENSHOT_COPY_TIMEOUT_MS;
+  const result = await simctl.run(
+    scopeSimctlArgsForDevice(device, ['get_app_container', device.id, appBundleId, 'groups']),
+    { allowFailure: true, timeoutMs, signal: request.signal },
+  );
+  if (result.exitCode !== 0) {
+    throw new AppError(
+      'COMMAND_FAILED',
+      `Failed to resolve App Group containers for ${appBundleId}`,
+      execFailureDetails(result, {
+        deviceId: device.id,
+        appBundleId,
+        appGroup,
+      }),
+    );
+  }
+  const groups = parseSimctlAppGroupContainers(result.stdout);
+  const containerRoot = groups.get(appGroup);
+  if (!containerRoot) {
+    throw new AppError(
+      'COMMAND_FAILED',
+      `App Group container ${appGroup} was not found for ${appBundleId}`,
+      {
+        deviceId: device.id,
+        appBundleId,
+        appGroup,
+        availableGroups: [...groups.keys()].sort(),
+      },
+    );
+  }
+  const sourcePath = await resolveContainedAppGroupSourcePath(containerRoot, request.remotePath);
+  await ensureHostDirectory(path.dirname(outPath));
+  await copyHostFile(sourcePath, outPath);
 }

@@ -16,7 +16,8 @@ import {
   readIosDeviceReadiness,
   resolveCoreDeviceTunnelIp,
 } from './physical-device-coredevice.ts';
-import { copyCoreDeviceRunnerFile } from './physical-device-files.ts';
+import type { AppGroupFileCopyRequest } from './app-group-files.ts';
+import { copyCoreDeviceAppGroupFile, copyCoreDeviceRunnerFile } from './physical-device-files.ts';
 import {
   IOS_DEVICE_READY_COMMAND_TIMEOUT_BUFFER_MS,
   IOS_DEVICE_READY_TIMEOUT_MS,
@@ -72,6 +73,7 @@ export type IosPhysicalDeviceControl = IosPhysicalDeviceRunnerControl & {
     env: Readonly<EnvMap>,
     timeoutMs?: number,
   ): Promise<void>;
+  copyAppGroupFile(device: DeviceInfo, request: AppGroupFileCopyRequest): Promise<void>;
 };
 
 const CONTROLS: Record<IosPhysicalDeviceBackend, IosPhysicalDeviceControl> = {
@@ -84,6 +86,7 @@ const CONTROLS: Record<IosPhysicalDeviceBackend, IosPhysicalDeviceControl> = {
     resolveAppProcesses: resolveCoreDeviceAppProcesses,
     captureScreenshot: captureCoreDeviceScreenshot,
     copyRunnerFile: copyCoreDeviceRunnerFile,
+    copyAppGroupFile: copyCoreDeviceAppGroupFile,
     resolveTunnel: async (device, timeoutBudgetMs) => ({
       tunnelIp: await resolveCoreDeviceTunnelIp(device, timeoutBudgetMs),
     }),
@@ -98,6 +101,7 @@ const CONTROLS: Record<IosPhysicalDeviceBackend, IosPhysicalDeviceControl> = {
     resolveAppProcesses: rejectXctestProcessLookup,
     captureScreenshot: captureXctestDeviceScreenshot,
     copyRunnerFile: rejectXctestRunnerFileCopy,
+    copyAppGroupFile: rejectXctestAppGroupFileCopy,
     resolveTunnel: rejectXctestTunnelLookup,
     readDeviceReadiness: readXctestDeviceReadiness,
   },
@@ -163,6 +167,22 @@ async function rejectXctestRunnerFileCopy(
     {
       deviceId: device.id,
       backend: 'xctest',
+    },
+  );
+}
+
+async function rejectXctestAppGroupFileCopy(
+  device: DeviceInfo,
+  request: AppGroupFileCopyRequest,
+): Promise<never> {
+  throw new AppError(
+    'UNSUPPORTED_OPERATION',
+    'App Group file copy is unavailable on this XCTest-backed physical iOS device.',
+    {
+      deviceId: device.id,
+      backend: 'xctest',
+      appGroup: request.appGroup,
+      hint: 'Use a CoreDevice-backed iOS device to pull files from an App Group container.',
     },
   );
 }

@@ -1,10 +1,14 @@
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
 import { test } from 'vitest';
 import { bindTestCommandHost } from '@agent-device/test-kit';
 import assert from 'node:assert/strict';
 import { AppError } from '@agent-device/kernel/errors';
-import { copyCoreDeviceRunnerFile } from '../physical-device-files.ts';
+import { resolveIosPhysicalDeviceControl } from '../physical-device-control.ts';
+import { copyCoreDeviceAppGroupFile, copyCoreDeviceRunnerFile } from '../physical-device-files.ts';
 import { IOS_DEVICE } from '../../__tests__/device-fixtures.ts';
 import { withFakeAppleTool, type FakeAppleToolScript } from '../../__tests__/fake-apple-tool.ts';
+import { mkdtempForTest } from '../../__tests__/tmp-dir.ts';
 
 /**
  * `copyCoreDeviceRunnerFile` copies one file out of the runner's app data container. The container
@@ -136,3 +140,142 @@ async function assertCopyFailure(script: FakeAppleToolScript, message: RegExp): 
     message,
   );
 }
+
+test('copyCoreDeviceAppGroupFile copies using appGroupDataContainer and creates parent dirs', async () => {
+  const dir = await mkdtempForTest('agent-device-app-group-');
+  const outPath = path.join(dir, 'nested', 'state.json');
+  const calls = await withFakeAppleTool(
+    () => '',
+    async ({ calls }) => {
+      await copyCoreDeviceAppGroupFile(IOS_DEVICE, {
+        appGroup: 'group.com.example.shared',
+        remotePath: './Library/Application Support/state.json',
+        outPath,
+      });
+      return calls;
+    },
+    { device: IOS_DEVICE },
+  );
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], [
+    'devicectl',
+    'device',
+    'copy',
+    'from',
+    '--device',
+    IOS_DEVICE.id,
+    '--domain-type',
+    'appGroupDataContainer',
+    '--domain-identifier',
+    'group.com.example.shared',
+    '--source',
+    'Library/Application Support/state.json',
+    '--destination',
+    outPath,
+  ]);
+  const stat = await fs.stat(path.dirname(outPath));
+  assert.equal(stat.isDirectory(), true);
+});
+
+test('copyCoreDeviceAppGroupFile classifies devicectl failures with hints', async () => {
+  await assert.rejects(
+    async () =>
+      await withFakeAppleTool(
+        () => ({ exitCode: 1, stderr: 'Developer Mode is disabled on this device' }),
+        async () =>
+          await copyCoreDeviceAppGroupFile(IOS_DEVICE, {
+            appGroup: 'group.com.example.shared',
+            remotePath: 'state.json',
+            outPath: path.join(await mkdtempForTest('agent-device-app-group-err-'), 'state.json'),
+          }),
+        { device: IOS_DEVICE },
+      ),
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.code, 'COMMAND_FAILED');
+      assert.match(error.message, /Developer Mode is disabled/);
+      assert.equal(error.details?.appGroup, 'group.com.example.shared');
+      assert.equal(error.details?.remotePath, 'state.json');
+      assert.match(String(error.details?.hint ?? ''), /Developer Mode/);
+      return true;
+    },
+  );
+});
+
+test('copyCoreDeviceAppGroupFile rejects invalid group IDs and path traversal before running devicectl', async () => {
+  const outPath = path.join(await mkdtempForTest('agent-device-app-group-invalid-'), 'state.json');
+  const invalidCases: Array<[string, string]> = [
+    ['', 'state.json'],
+    ['group.bad/id', 'state.json'],
+    ['-flag', 'state.json'],
+    ['group.com.example.shared', '../secret'],
+    ['group.com.example.shared', 'sub/../../secret'],
+    ['group.com.example.shared', '/etc/passwd'],
+    ['group.com.example.shared', './'],
+    ['group.com.example.shared', '-flag.json'],
+    ['group.com.example.shared', 'foo\0bar'],
+  ];
+  const calls: string[][] = [];
+  await withFakeAppleTool(
+    (args) => (calls.push(args), ''),
+    async () => {
+      for (const [appGroup, remotePath] of invalidCases) {
+        await assert.rejects(
+          () => copyCoreDeviceAppGroupFile(IOS_DEVICE, { appGroup, remotePath, outPath }),
+          (error: unknown) => error instanceof AppError && error.code === 'INVALID_ARGS',
+        );
+      }
+    },
+    { device: IOS_DEVICE },
+  );
+  assert.deepEqual(calls, []);
+});
+
+test('copyCoreDeviceAppGroupFile refuses to start once the deadline is spent', async () => {
+  const dir = await mkdtempForTest('agent-device-app-group-timeout-');
+  const calls: string[][] = [];
+  await assert.rejects(
+    async () =>
+      await withFakeAppleTool(
+        (args) => {
+          calls.push(args);
+          return '';
+        },
+        async () =>
+          await copyCoreDeviceAppGroupFile(IOS_DEVICE, {
+            appGroup: 'group.com.example.shared',
+            remotePath: 'state.json',
+            outPath: path.join(dir, 'state.json'),
+            timeoutMs: 0,
+          }),
+        { device: IOS_DEVICE },
+      ),
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.code, 'COMMAND_FAILED');
+      assert.equal(error.details?.step, 'app group file copy');
+      assert.equal(error.details?.timeoutMs, 0);
+      return true;
+    },
+  );
+  assert.deepEqual(calls, []);
+});
+
+test('XCTest physical device backend rejects App Group file copy with UNSUPPORTED_OPERATION', async () => {
+  const xctestDevice = { ...IOS_DEVICE, iosPhysicalDeviceBackend: 'xctest' as const };
+  await assert.rejects(
+    async () =>
+      await resolveIosPhysicalDeviceControl(xctestDevice).copyAppGroupFile(xctestDevice, {
+        appGroup: 'group.com.example.shared',
+        remotePath: 'state.json',
+        outPath: '/tmp/state.json',
+      }),
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.code, 'UNSUPPORTED_OPERATION');
+      assert.equal(error.details?.backend, 'xctest');
+      assert.equal(error.details?.appGroup, 'group.com.example.shared');
+      return true;
+    },
+  );
+});

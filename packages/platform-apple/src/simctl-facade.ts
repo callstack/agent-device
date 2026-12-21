@@ -1,9 +1,23 @@
 import type { DeviceInfo } from '@agent-device/kernel/device';
 
-import { buildSimctlArgsForDevice } from './core/simctl.ts';
+import type { SimulatorAppGroupFileCopyRequest } from './core/app-group-files.ts';
+import {
+  buildSimctlArgsForDevice,
+  parseSimctlAppGroupContainers,
+  readSimctlAppGroupContainerPath,
+} from './core/simctl.ts';
 import type { ScopedSimctlCommand } from './core/tool-provider.ts';
 
-export { buildSimctlArgsForDevice };
+export { buildSimctlArgsForDevice, parseSimctlAppGroupContainers, readSimctlAppGroupContainerPath };
+export type { SimulatorAppGroupFileCopyRequest };
+
+export async function copySimulatorAppGroupFile(
+  device: DeviceInfo,
+  request: SimulatorAppGroupFileCopyRequest,
+): Promise<void> {
+  const { copySimulatorAppGroupFile: copy } = await import('./core/simulator-files.ts');
+  await copy(device, request);
+}
 
 /**
  * Builds the `simctl io recordVideo` argv for one Apple simulator, naming the panel the device

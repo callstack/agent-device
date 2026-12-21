@@ -3,7 +3,9 @@ import path from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { mkdtempForTest } from '@agent-device/test-kit';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { copySimulatorFileToHost } from './simulator-files.ts';
+import { AppError } from '@agent-device/kernel/errors';
+import { copySimulatorAppGroupFile, copySimulatorFileToHost } from './simulator-files.ts';
+import { parseSimctlAppGroupContainers, readSimctlAppGroupContainerPath } from './simctl.ts';
 import { createLocalAppleToolProvider, withAppleToolProvider } from './tool-provider.ts';
 
 test.each(['app', 'data', 'group.com.example.shared'])(
@@ -199,4 +201,158 @@ test('container copies distinguish the same simulator UDID in different simulato
     }
   });
   expect(run).toHaveBeenCalledTimes(2);
+});
+
+test('parseSimctlAppGroupContainers parses tab-separated lines including spaces and ignores sentinels', () => {
+  const parsed = parseSimctlAppGroupContainers(
+    [
+      'group.com.example.shared\t/Users/dev/Library/Developer/CoreSimulator/Shared App Group/AAA',
+      'group.com.example.null\t(null)',
+      'group.com.example.relative\trelative/path',
+      'malformed-line-without-tab',
+      '',
+      'group.com.example.other\t/tmp/other',
+    ].join('\n'),
+  );
+  expect([...parsed.entries()]).toEqual([
+    ['group.com.example.shared', '/Users/dev/Library/Developer/CoreSimulator/Shared App Group/AAA'],
+    ['group.com.example.other', '/tmp/other'],
+  ]);
+  expect(
+    readSimctlAppGroupContainerPath(
+      'group.com.example.shared\t/tmp/shared\n',
+      'group.com.example.shared',
+    ),
+  ).toBe('/tmp/shared');
+  expect(
+    readSimctlAppGroupContainerPath(
+      'group.com.example.shared\t(null)\n',
+      'group.com.example.shared',
+    ),
+  ).toBeUndefined();
+});
+
+test('copySimulatorAppGroupFile resolves groups via simctl and copies contained bytes', async () => {
+  const directory = await mkdtempForTest('simulator-app-group-');
+  const groupRoot = path.join(directory, 'Shared Group');
+  await fs.mkdir(path.join(groupRoot, 'Library'), { recursive: true });
+  const bytes = Buffer.from('{"ok":true}');
+  await fs.writeFile(path.join(groupRoot, 'Library', 'state.json'), bytes);
+  const run = vi.fn(async () => ({
+    stdout: `group.com.example.other\t/tmp/other\ngroup.com.example.shared\t${groupRoot}\n`,
+    stderr: '',
+    exitCode: 0,
+  }));
+  const device: DeviceInfo = {
+    platform: 'apple',
+    appleOs: 'ios',
+    kind: 'simulator',
+    id: 'SIM-1',
+    name: 'Simulator',
+    simulatorSetPath: path.join(directory, 'set'),
+    booted: true,
+  };
+  const outPath = path.join(directory, 'out', 'state.json');
+  await withAppleToolProvider(createLocalAppleToolProvider({ simctl: { run } }), async () => {
+    await copySimulatorAppGroupFile(device, {
+      appBundleId: 'com.example.app',
+      appGroup: 'group.com.example.shared',
+      remotePath: 'Library/state.json',
+      outPath,
+    });
+  });
+  expect(await fs.readFile(outPath)).toEqual(bytes);
+  expect(run).toHaveBeenCalledWith(
+    ['--set', device.simulatorSetPath, 'get_app_container', 'SIM-1', 'com.example.app', 'groups'],
+    expect.objectContaining({ allowFailure: true }),
+  );
+});
+
+test('copySimulatorAppGroupFile rejects missing group and non-zero simctl output', async () => {
+  const outPath = path.join(await mkdtempForTest('simulator-app-group-missing-'), 'out.json');
+  const device: DeviceInfo = {
+    platform: 'apple',
+    appleOs: 'ios',
+    kind: 'simulator',
+    id: 'SIM-1',
+    name: 'Simulator',
+    booted: true,
+  };
+  const request = {
+    appBundleId: 'com.example.app',
+    appGroup: 'group.com.example.shared',
+    remotePath: 'state.json',
+    outPath,
+  };
+  const missingRun = vi.fn(async () => ({
+    stdout: 'group.com.example.other\t/tmp/other\n',
+    stderr: '',
+    exitCode: 0,
+  }));
+  await withAppleToolProvider(
+    createLocalAppleToolProvider({ simctl: { run: missingRun } }),
+    async () => {
+      await expect(copySimulatorAppGroupFile(device, request)).rejects.toMatchObject({
+        code: 'COMMAND_FAILED',
+        details: {
+          appGroup: 'group.com.example.shared',
+          availableGroups: ['group.com.example.other'],
+        },
+      });
+    },
+  );
+  const failingRun = vi.fn(async () => ({ stdout: '', stderr: 'app not installed', exitCode: 1 }));
+  await withAppleToolProvider(
+    createLocalAppleToolProvider({ simctl: { run: failingRun } }),
+    async () => {
+      await expect(copySimulatorAppGroupFile(device, request)).rejects.toBeInstanceOf(AppError);
+    },
+  );
+});
+
+test('copySimulatorAppGroupFile rejects traversal, absolute paths, directories, and symlink escapes', async () => {
+  const directory = await mkdtempForTest('simulator-app-group-escape-');
+  const groupRoot = path.join(directory, 'group');
+  const outsideSecret = path.join(directory, 'secret.txt');
+  const outsideDir = path.join(directory, 'outside');
+  await fs.mkdir(path.join(groupRoot, 'subdir'), { recursive: true });
+  await fs.mkdir(outsideDir, { recursive: true });
+  await fs.writeFile(outsideSecret, 'top-secret');
+  await fs.writeFile(path.join(outsideDir, 'nested.txt'), 'secret-nested');
+  await fs.symlink(outsideSecret, path.join(groupRoot, 'link-secret.txt'));
+  await fs.symlink(outsideDir, path.join(groupRoot, 'link-dir'));
+
+  const run = vi.fn(async () => ({
+    stdout: `group.com.example.shared\t${groupRoot}\n`,
+    stderr: '',
+    exitCode: 0,
+  }));
+  const device: DeviceInfo = {
+    platform: 'apple',
+    appleOs: 'ios',
+    kind: 'simulator',
+    id: 'SIM-1',
+    name: 'Simulator',
+    booted: true,
+  };
+  const outPath = path.join(directory, 'out.txt');
+  await withAppleToolProvider(createLocalAppleToolProvider({ simctl: { run } }), async () => {
+    for (const remotePath of [
+      '../secret.txt',
+      'subdir/../../secret.txt',
+      '/etc/passwd',
+      'link-secret.txt',
+      'link-dir/nested.txt',
+      'subdir',
+    ]) {
+      await expect(
+        copySimulatorAppGroupFile(device, {
+          appBundleId: 'com.example.app',
+          appGroup: 'group.com.example.shared',
+          remotePath,
+          outPath,
+        }),
+      ).rejects.toMatchObject({ code: 'INVALID_ARGS' });
+    }
+  });
 });

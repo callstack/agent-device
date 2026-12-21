@@ -15,6 +15,7 @@ const dedicatedCliCommandHandlerLoaders = {
   plugins: async () => (await import('./plugins.ts')).pluginsCommand,
   daemon: async () => (await import('./daemon.ts')).daemonCommand,
   device: async () => (await import('./device.ts')).deviceCommand,
+  pull: async () => (await import('./pull.ts')).pullCommand,
   proxy: async () => (await import('./proxy.ts')).proxyCommand,
   takeover: async () => (await import('./takeover.ts')).takeoverCommand,
   replay: async () => (await import('./replay.ts')).replayCommand,

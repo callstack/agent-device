@@ -126,6 +126,31 @@ export function readSimctlContainerPath(stdout: string): string | undefined {
 }
 
 /**
+ * Parses `simctl get_app_container <udid> <bundleId> groups` output into a map from App Group ID
+ * to its absolute container path. Splits on the first tab so paths containing spaces stay intact.
+ */
+export function parseSimctlAppGroupContainers(stdout: string): Map<string, string> {
+  const groups = new Map<string, string>();
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    const tabIndex = rawLine.indexOf('\t');
+    if (tabIndex <= 0) continue;
+    const groupId = rawLine.slice(0, tabIndex).trim();
+    const containerPath = rawLine.slice(tabIndex + 1).trim();
+    if (!groupId || !containerPath || containerPath === SIMCTL_NULL_CONTAINER_PATH) continue;
+    if (!path.isAbsolute(containerPath)) continue;
+    groups.set(groupId, containerPath);
+  }
+  return groups;
+}
+
+export function readSimctlAppGroupContainerPath(
+  stdout: string,
+  appGroup: string,
+): string | undefined {
+  return parseSimctlAppGroupContainers(stdout).get(appGroup);
+}
+
+/**
  * A normalized absolute path that names one `.app` bundle. A parent such as `/Applications`
  * would select the processes of every app under it, so it is never a scope.
  */
