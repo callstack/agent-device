@@ -61,6 +61,33 @@ extension RunnerTests {
     XCTAssertNil(xctestRecordedFailureResponse(command: tapCommand, response: runnerFatalResponse))
   }
 
+  func testResolvedIosSurfaceDecodesSpringboardAndFrontmostAppOnly() throws {
+    let springboard = try runnerCommandFixture(#"{"command":"snapshot","surface":"springboard"}"#)
+    XCTAssertEqual(springboard.resolvedIosSurface, .springboard)
+
+    let frontmost = try runnerCommandFixture(#"{"command":"tap","x":10,"y":20,"surface":"frontmost-app"}"#)
+    XCTAssertEqual(frontmost.resolvedIosSurface, .frontmostApp)
+
+    let defaultApp = try runnerCommandFixture(#"{"command":"snapshot","surface":"app"}"#)
+    XCTAssertNil(defaultApp.resolvedIosSurface)
+
+    let absent = try runnerCommandFixture(#"{"command":"snapshot"}"#)
+    XCTAssertNil(absent.resolvedIosSurface)
+
+    let invalid = try runnerCommandFixture(#"{"command":"snapshot","surface":"desktop"}"#)
+    XCTAssertNil(invalid.resolvedIosSurface)
+  }
+
+  @MainActor
+  func testPrepareActiveCommandContextRejectsUnknownRunnerSurface() throws {
+    let invalid = try runnerCommandFixture(#"{"command":"snapshot","surface":"desktop"}"#)
+    guard case .response(let response) = prepareActiveCommandContext(command: invalid) else {
+      return XCTFail("unknown runner surface must fail closed with INVALID_ARGS")
+    }
+    XCTAssertFalse(response.ok)
+    XCTAssertEqual(response.error?.code, "INVALID_ARGS")
+  }
+
   // Simulator-only from here to the matching #endif: these launch the host app, route through
   // SpringBoard, or assert the iOS-only alert/system-modal branches. Tests outside the
   // `os(iOS)` regions in this file are pure runner decisions and also run on the macOS host

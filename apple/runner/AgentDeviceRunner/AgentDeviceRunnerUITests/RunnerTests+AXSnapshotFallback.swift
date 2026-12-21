@@ -189,7 +189,17 @@ extension RunnerTests {
       // `truncated`, and it applied to the acquired tree before this projection split too.
       let ladder = Self.privateAXLadderCapture(attemptDepths: attemptDepths, deadline: deadline) {
         depth in
-        RunnerAXSnapshotBridge.snapshotTree(
+        if let frontmostPid = target.frontmostProcessIdentifier {
+          return RunnerAXSnapshotBridge.snapshotTree(
+            forProcessIdentifier: frontmostPid,
+            maxDepth: depth,
+            maxNodes: Self.privateAXSnapshotMaxNodes,
+            deepExtensionCallLimit: exactDepthRequested ? 0 : Self.privateAXDeepExtensionCallLimit,
+            customActionLimit: hint.customActions ? Self.privateAXCustomActionLimit : 0,
+            deadline: deadline
+          )
+        }
+        return RunnerAXSnapshotBridge.snapshotTree(
           for: app,
           maxDepth: depth,
           maxNodes: Self.privateAXSnapshotMaxNodes,

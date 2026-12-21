@@ -1,7 +1,7 @@
 import { interpretIosNode } from '@agent-device/capture-kit/ios-node-interpretation';
 import type { Point, RawSnapshotNode, Rect } from '@agent-device/kernel/snapshot';
 import type { ElementSelectorKey } from '@agent-device/contracts/interactor-types';
-import type { AppleRunnerCommandOptions } from '@agent-device/apple-runner';
+import type { AppleRunnerCommandOptions, RunnerSurface } from '@agent-device/apple-runner';
 import { isHandheldAppleDevice, type DeviceInfo } from '@agent-device/kernel/device';
 import { runAppleRunnerCommand } from './runner-client.ts';
 
@@ -12,10 +12,18 @@ export async function readAppleRunnerTouchReceiver(
   targetRect: Rect,
   appBundleId: string | undefined,
   options: AppleRunnerCommandOptions,
+  surface?: RunnerSurface,
 ): Promise<Record<string, unknown>> {
   return await runAppleRunnerCommand(
     device,
-    { command: 'touchReceiver', x: point.x, y: point.y, targetRect, appBundleId },
+    {
+      command: 'touchReceiver',
+      x: point.x,
+      y: point.y,
+      targetRect,
+      appBundleId,
+      ...(surface ? { surface } : {}),
+    },
     options,
   );
 }
@@ -27,6 +35,7 @@ export async function queryAppleRunnerSelector(
   appBundleId: string | undefined,
   options: AppleRunnerCommandOptions,
   probe?: 'hittability',
+  surface?: RunnerSurface,
 ): Promise<Record<string, unknown>> {
   const result = await runAppleRunnerCommand(
     device,
@@ -35,6 +44,7 @@ export async function queryAppleRunnerSelector(
       selectorKey: selector.key,
       selectorValue: selector.value,
       appBundleId,
+      ...(surface ? { surface } : {}),
       ...(probe === 'hittability' ? { hittabilityProbe: true } : {}),
     },
     options,

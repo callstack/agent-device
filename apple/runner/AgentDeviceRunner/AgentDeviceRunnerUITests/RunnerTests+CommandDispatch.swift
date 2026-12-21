@@ -116,8 +116,11 @@ extension RunnerTests {
     /// Set when `app` is a system surface served in place over the still-bound session app (#2438).
     var systemSurface: SystemSurfaceHost? = nil
     var observation: SnapshotObservationPayload? = nil
-    /// Set when `app` is SpringBoard serving a coordinate tap in place (iOS only).
+    /// Set when `app` is SpringBoard serving a command directly in place (iOS only).
     var servesSpringboard = false
+    /// Foreground process identifier resolved in place for `surface: "frontmost-app"` when the
+    /// active process is not addressed by an explicit bundle id (iOS only).
+    var frontmostProcessIdentifier: Int? = nil
   }
 
   enum ActiveCommandPreparation {
@@ -559,6 +562,31 @@ extension RunnerTests {
       )))
 #endif
     }
+    if let rawSurface = command.surface?.trimmedNonEmpty,
+      rawSurface.lowercased() != "app",
+      command.resolvedIosSurface == nil
+    {
+      return .response(Response(
+        ok: false,
+        error: ErrorPayload(
+          code: RunnerWireErrorCode.invalidArgs,
+          message: "Invalid runner surface: \(rawSurface). Use springboard or frontmost-app."
+        )
+      ))
+    }
+    if let requestedSurface = command.resolvedIosSurface {
+#if os(iOS)
+      return prepareIosSurfaceCommandContext(command: command, surface: requestedSurface)
+#else
+      return .response(Response(
+        ok: false,
+        error: ErrorPayload(
+          code: "UNSUPPORTED_OPERATION",
+          message: "surface '\(requestedSurface.rawValue)' is supported on iOS and iPadOS runners only"
+        )
+      ))
+#endif
+    }
     if routeToSpringboard {
       return .context(ActiveCommandContext(app: springboard, servesSpringboard: true))
     }
@@ -711,6 +739,63 @@ extension RunnerTests {
     return .context(ActiveCommandContext(app: activeApp))
   }
 
+#if os(iOS)
+  /// Prepares an explicit iOS session surface (`springboard` or `frontmost-app`) directly in place
+  /// without activating, launching, or replacing the cached app target.
+  @MainActor
+  private func prepareIosSurfaceCommandContext(
+    command: Command,
+    surface: RunnerSurface
+  ) -> ActiveCommandPreparation {
+    let context: ActiveCommandContext =
+      surface == .springboard
+      ? ActiveCommandContext(app: springboard, servesSpringboard: true)
+      : resolveFrontmostApplicationContext(command: command)
+    if command.traits.isInteraction { applyInteractionStabilizationIfNeeded() }
+    return .context(context)
+  }
+
+  /// Resolves whichever foreground app, system overlay, or SpringBoard surface currently owns the
+  /// screen without launching or activating any application.
+  @MainActor
+  private func resolveFrontmostApplicationContext(command: Command) -> ActiveCommandContext {
+    if let presented = presentedSystemSurfaceHost() {
+      return ActiveCommandContext(app: presented.app, systemSurface: presented.host)
+    }
+    if command.appBundleId?.trimmedNonEmpty != nil {
+      let candidate = resolveAppWithoutActivation(command: command)
+      if candidate.state == .runningForeground { return ActiveCommandContext(app: candidate) }
+    } else if let bound = mainOwned.app, bound.state == .runningForeground {
+      return ActiveCommandContext(app: bound)
+    }
+    let springboardPid = Self.processIdentifier(of: springboard)
+    let runnerHostPid = Self.processIdentifier(of: app)
+    if let screen = soleDisplayPortraitSize(), screen.width > 0, screen.height > 0 {
+      let hitPid = RunnerAXSnapshotBridge.processIdentifierOfElement(
+        at: CGPoint(x: screen.width / 2, y: screen.height / 2)
+      )
+      if hitPid > 0 {
+        if hitPid == springboardPid { return ActiveCommandContext(app: springboard, servesSpringboard: true) }
+        if hitPid == runnerHostPid { return ActiveCommandContext(app: app) }
+        if let bound = mainOwned.app, hitPid == Self.processIdentifier(of: bound) {
+          return ActiveCommandContext(app: bound)
+        }
+        return ActiveCommandContext(app: springboard, frontmostProcessIdentifier: hitPid)
+      }
+    }
+    let activePids = Set(
+      RunnerAXSnapshotBridge.activeApplicationProcessIdentifiers()
+        .map(\.intValue)
+        .filter { $0 > 0 && $0 != springboardPid && $0 != runnerHostPid }
+    )
+    if activePids.count == 1, let solePid = activePids.first {
+      return ActiveCommandContext(app: springboard, frontmostProcessIdentifier: solePid)
+    }
+    if let bound = mainOwned.app { return ActiveCommandContext(app: bound) }
+    return ActiveCommandContext(app: springboard, servesSpringboard: true)
+  }
+#endif
+
   /// A registered system surface host that is genuinely on screen, or nil. Presence is foreground
   /// state, not tree content: a torn-down host still serves a rich tree, and it can only be
   /// foreground-with-a-stale-tree if something activated it, which the open guard refuses. `state`
@@ -802,6 +887,9 @@ extension RunnerTests {
     _ command: Command
   ) -> Bool? {
 #if os(iOS)
+    if command.resolvedIosSurface == .springboard && isCoordinateOnlyTap(command) {
+      return false
+    }
     guard command.command == .keyboardPress || command.needsVoiceOverForeground || isCoordinateOnlyTap(command) else {
       return false
     }

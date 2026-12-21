@@ -308,3 +308,37 @@ test('appstate refuses --platform macos without a session at the message level',
     );
   }
 });
+
+test.each(['springboard', 'frontmost-app'] as const)(
+  'appstate reports session surface for iOS --surface %s sessions without an appBundleId',
+  async (surface) => {
+    const store = makeSessionStore();
+    const name = `ios-${surface}`;
+    store.publish(name, {
+      name,
+      device: {
+        platform: 'apple',
+        appleOs: 'ios',
+        id: 'SIM-1',
+        name: 'iPhone',
+        kind: 'simulator',
+        target: 'mobile',
+        booted: true,
+      },
+      surface,
+      createdAt: Date.now(),
+      actions: [],
+    });
+    const response = await handleAppStateCommand({
+      host: createTestHostEnvironment(),
+      platformServices: daemonPlatformServicesFixture(),
+      req: appStateRequest(name, { platform: 'ios', session: name }),
+      sessionName: name,
+      sessionStore: store,
+    });
+    expect(response).toMatchObject({
+      ok: true,
+      data: { platform: 'ios', appName: surface, source: 'session', surface, device_udid: 'SIM-1' },
+    });
+  },
+);

@@ -42,6 +42,7 @@ export {
   resolveRunnerRequestSignal,
   type RunnerCommand,
   type RunnerSnapshotBridgeRequest,
+  type RunnerSurface,
 } from './runner-contract.ts';
 export { runnerCommandSurfacePolicy } from './runner-command-traits.ts';
 export { isRunnerMainThreadTimeoutError } from './runner-error-classification.ts';

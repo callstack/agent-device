@@ -45,6 +45,7 @@ import { type SnapshotState } from '@agent-device/contracts/snapshot-model';
 import type { CommandFlags } from '@agent-device/contracts/command';
 import type { DaemonInvokeFn, DaemonRequest } from '../../../core/daemon-request.ts';
 import type { SessionState } from '../../../core/session-state.ts';
+import { isIosNonAppSurface } from '@agent-device/contracts/session';
 import type { AuthorizedMutation, SessionTargetContext } from '../../../core/session-store.ts';
 import type { RecordActionEntry } from '../../../core/session-action-recorder.ts';
 import { contextFromFlags } from '../../../core/context.ts';
@@ -157,7 +158,8 @@ export async function handleFindCommands(params: FindRouteInput): Promise<Daemon
     device,
     sessionAddress: sessionRef.address,
     plan: resolveSelectorCaptureRuntimePlan({
-      hasActiveApp: admittedTarget.appBundleId !== undefined,
+      hasActiveApp:
+        admittedTarget.appBundleId !== undefined || isIosNonAppSurface(admittedTarget.surface),
       intent: findRuntimeIntent(action),
     }),
     inspectFacts: params.inspectFacts,
@@ -546,7 +548,10 @@ function contextFromTargetContext(
   ctx: FindContext,
   target: SessionTargetContext = ctx.mutations.requireTargetContext(),
 ) {
-  return contextFromFlags(ctx.logPath, ctx.req.flags, target.appBundleId, target.traceLogPath);
+  return {
+    ...contextFromFlags(ctx.logPath, ctx.req.flags, target.appBundleId, target.traceLogPath),
+    ...(target.surface === undefined ? {} : { surface: target.surface }),
+  };
 }
 
 /**

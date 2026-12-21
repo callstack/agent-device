@@ -508,7 +508,7 @@ extension RunnerTests {
       // requested bundle id is resolved here and never activated: an observation must not change
       // which app is foregrounded in order to see which display it is on (#2728).
       switch captureObservedScreen(
-        app: resolveAppWithoutActivation(command: command),
+        app: command.resolvedIosSurface == nil ? resolveAppWithoutActivation(command: command) : activeApp,
         litPanel: requestLitPanel
       ) {
       case .failure(let failure):

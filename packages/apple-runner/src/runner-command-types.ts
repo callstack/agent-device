@@ -12,6 +12,9 @@ import type { GesturePlan } from '@agent-device/contracts/gesture-plan-types';
 import type { ScrollDirection } from '@agent-device/contracts/scroll-gesture';
 import type { ScrollReleaseBehavior } from '@agent-device/contracts/scroll-command';
 
+/** Non-default iOS session surfaces addressed directly by the XCTest runner. */
+export type RunnerSurface = 'springboard' | 'frontmost-app';
+
 export type RunnerCommand = {
   coordinateTapTextInputEvidence?: CoordinateTapTextInputEvidence;
   command:
@@ -77,6 +80,7 @@ export type RunnerCommand = {
   commandId?: string;
   statusCommandId?: string;
   appBundleId?: string;
+  surface?: RunnerSurface;
   keyboardPress?: KeyboardPress;
   text?: string;
   selectorKey?: ElementSelectorKey;

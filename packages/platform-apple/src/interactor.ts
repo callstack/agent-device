@@ -5,7 +5,7 @@ import { closeIosApp, openIosApp, openIosDevice } from './core/app-launch.ts';
 import { readIosClipboardText, writeIosClipboardText } from './core/app-device-io.ts';
 import { readIosSetting, setIosSetting } from './core/app-settings.ts';
 import { captureScreenshotViaRunner, screenshotIos } from './core/screenshot.ts';
-import { iosRunnerOverrides } from './interactions.ts';
+import { iosRunnerOverrides, iosSurfaceField } from './interactions.ts';
 import { appleRemotePressCommand } from './os/tvos/remote.ts';
 import { macOsDesktop } from './core/macos-desktop.ts';
 import { actOnAppleAlert, awaitAppleAlert, readAppleAlertStatus } from './alert.ts';
@@ -73,6 +73,7 @@ export function createAppleInteractor(
   const appBackend = isMacOs(device) ? readMacOsAppBackend((name) => env[name]) : 'xctest';
   const helperSurface = (surface: SessionSurface | undefined) =>
     isMacOs(device) ? macOsHelperSurface(surface, appBackend) : undefined;
+  const iosSurface = () => iosSurfaceField(device, runnerContext.surface);
   const interactor: Interactor = {
     open: (app, options) =>
       openIosApp(device, app, {
@@ -97,7 +98,11 @@ export function createAppleInteractor(
     snapshot: async (options) =>
       await captureAppleSnapshot(
         device,
-        { ...options, appBundleId: options?.appBundleId ?? runnerContext.appBundleId },
+        {
+          ...options,
+          appBundleId: options?.appBundleId ?? runnerContext.appBundleId,
+          surface: options?.surface ?? runnerContext.surface,
+        },
         runnerOpts,
         helperSurface(options?.surface),
         env,
@@ -105,7 +110,11 @@ export function createAppleInteractor(
     // The live text at a point: helper for a helper-routed macOS surface, XCTest runner for
     // every other Apple leaf.
     readTextAtPoint: async (point, input) => {
-      const options = { ...input, appBundleId: input?.appBundleId ?? runnerContext.appBundleId };
+      const options = {
+        ...input,
+        appBundleId: input?.appBundleId ?? runnerContext.appBundleId,
+        surface: input?.surface ?? runnerContext.surface,
+      };
       const helper = helperSurface(options?.surface);
       return helper
         ? await readMacOsSurfaceTextAtPoint(
@@ -127,6 +136,7 @@ export function createAppleInteractor(
           command: 'findText',
           text,
           appBundleId: options?.appBundleId ?? runnerContext.appBundleId,
+          ...iosSurface(),
         },
         options?.signal ? { ...runnerOpts, signal: options.signal } : runnerOpts,
       )) as { found?: boolean };
@@ -151,7 +161,7 @@ export function createAppleInteractor(
       // left-edge swipe.
       await runAppleRunnerCommand(
         device,
-        { command: 'backInApp', appBundleId: runnerContext.appBundleId },
+        { command: 'backInApp', appBundleId: runnerContext.appBundleId, ...iosSurface() },
         runnerOpts,
       );
     },
@@ -171,7 +181,7 @@ export function createAppleInteractor(
       }
       await runAppleRunnerCommand(
         device,
-        { command: 'home', appBundleId: runnerContext.appBundleId },
+        { command: 'home', appBundleId: runnerContext.appBundleId, ...iosSurface() },
         runnerOpts,
       );
     },
@@ -189,7 +199,7 @@ export function createAppleInteractor(
       }
       await runAppleRunnerCommand(
         device,
-        { command: 'appSwitcher', appBundleId: runnerContext.appBundleId },
+        { command: 'appSwitcher', appBundleId: runnerContext.appBundleId, ...iosSurface() },
         runnerOpts,
       );
     },
@@ -265,7 +275,7 @@ export function createAppleInteractor(
     keyboardStatus: async () => {
       const result = await runAppleRunnerCommand(
         device,
-        { command: 'keyboardStatus', appBundleId: runnerContext.appBundleId },
+        { command: 'keyboardStatus', appBundleId: runnerContext.appBundleId, ...iosSurface() },
         runnerOpts,
       );
       return {
@@ -278,7 +288,7 @@ export function createAppleInteractor(
     keyboardDismiss: async () => {
       const result = await runAppleRunnerCommand(
         device,
-        { command: 'keyboardDismiss', appBundleId: runnerContext.appBundleId },
+        { command: 'keyboardDismiss', appBundleId: runnerContext.appBundleId, ...iosSurface() },
         runnerOpts,
       );
       return {
@@ -292,14 +302,19 @@ export function createAppleInteractor(
     keyboardPress: async (press) => {
       await runAppleRunnerCommand(
         device,
-        { command: 'keyboardPress', appBundleId: runnerContext.appBundleId, keyboardPress: press },
+        {
+          command: 'keyboardPress',
+          appBundleId: runnerContext.appBundleId,
+          ...iosSurface(),
+          keyboardPress: press,
+        },
         runnerOpts,
       );
     },
     keyboardEnter: async () => {
       const result = await runAppleRunnerCommand(
         device,
-        { command: 'keyboardReturn', appBundleId: runnerContext.appBundleId },
+        { command: 'keyboardReturn', appBundleId: runnerContext.appBundleId, ...iosSurface() },
         runnerOpts,
       );
       return {
@@ -317,14 +332,22 @@ export function createAppleInteractor(
       readAppleAlertStatus(
         device,
         runnerOpts,
-        { ...options, appBundleId: options?.appBundleId ?? runnerContext.appBundleId },
+        {
+          ...options,
+          appBundleId: options?.appBundleId ?? runnerContext.appBundleId,
+          surface: options?.surface ?? runnerContext.surface,
+        },
         env,
       ),
     awaitAlert: (options) =>
       awaitAppleAlert(
         device,
         runnerOpts,
-        { ...options, appBundleId: options?.appBundleId ?? runnerContext.appBundleId },
+        {
+          ...options,
+          appBundleId: options?.appBundleId ?? runnerContext.appBundleId,
+          surface: options?.surface ?? runnerContext.surface,
+        },
         env,
       ),
     acceptAlert: (options) =>
@@ -332,7 +355,11 @@ export function createAppleInteractor(
         device,
         runnerOpts,
         'accept',
-        { ...options, appBundleId: options?.appBundleId ?? runnerContext.appBundleId },
+        {
+          ...options,
+          appBundleId: options?.appBundleId ?? runnerContext.appBundleId,
+          surface: options?.surface ?? runnerContext.surface,
+        },
         env,
       ),
     dismissAlert: (options) =>
@@ -340,7 +367,11 @@ export function createAppleInteractor(
         device,
         runnerOpts,
         'dismiss',
-        { ...options, appBundleId: options?.appBundleId ?? runnerContext.appBundleId },
+        {
+          ...options,
+          appBundleId: options?.appBundleId ?? runnerContext.appBundleId,
+          surface: options?.surface ?? runnerContext.surface,
+        },
         env,
       ),
     ...overrides,
@@ -385,7 +416,7 @@ async function captureAppleRunnerSnapshot(
       async () =>
         await runAppleRunnerCommand(
           device,
-          runnerSnapshotCommand(options),
+          runnerSnapshotCommand(device, options),
           mergeRunnerCallSignal(runnerOpts, options?.signal),
         ),
       { backend: 'xctest' },
@@ -414,12 +445,16 @@ async function captureAppleRunnerSnapshot(
   );
 }
 
-function runnerSnapshotCommand(options: SnapshotOptions | undefined): RunnerCommand {
+function runnerSnapshotCommand(
+  device: DeviceInfo,
+  options: SnapshotOptions | undefined,
+): RunnerCommand {
   const { appBundleId, interactiveOnly, preferredBackend, customActions, depth, scope, raw } =
     options ?? {};
   return {
     command: 'snapshot',
     appBundleId,
+    ...iosSurfaceField(device, options?.surface),
     interactiveOnly,
     preferredBackend,
     customActions,
@@ -558,7 +593,12 @@ async function setRunnerOrientation(
     device,
     // `rotate` is the runner-protocol command name (its own namespace); the
     // CLI-facing command/method is `orientation`.
-    { command: 'rotate', orientation, appBundleId: runnerContext.appBundleId },
+    {
+      command: 'rotate',
+      orientation,
+      appBundleId: runnerContext.appBundleId,
+      ...iosSurfaceField(device, runnerContext.surface),
+    },
     runnerOpts,
   );
   const observed = readRunnerOrientation(result);
@@ -731,12 +771,18 @@ async function readMacOsSurfaceTextAtPoint(
 async function readRunnerTextAtPoint(
   device: DeviceInfo,
   point: Point,
-  options: { appBundleId?: string; signal?: AbortSignal } | undefined,
+  options: { appBundleId?: string; surface?: SessionSurface; signal?: AbortSignal } | undefined,
   runnerOpts: RunnerCallOptions,
 ): Promise<string | undefined> {
   const result = await runAppleRunnerCommand(
     device,
-    { command: 'readText', x: point.x, y: point.y, appBundleId: options?.appBundleId },
+    {
+      command: 'readText',
+      x: point.x,
+      y: point.y,
+      appBundleId: options?.appBundleId,
+      ...iosSurfaceField(device, options?.surface),
+    },
     options?.signal ? { ...runnerOpts, signal: options.signal } : runnerOpts,
   );
   if (typeof result.text === 'string') return result.text;

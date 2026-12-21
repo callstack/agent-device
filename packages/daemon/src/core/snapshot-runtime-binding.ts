@@ -47,6 +47,7 @@ import {
   type BoundNativeTextRead,
   type BoundSelectorQuery,
 } from './selector-operation-binding.ts';
+import { isIosNonAppSurface } from '@agent-device/contracts/session';
 import { errorResponse } from '@agent-device/kernel/contracts';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { isHandheldAppleDevice } from '@agent-device/kernel/device';
@@ -266,7 +267,10 @@ export async function resolveBoundSnapshotCaptureRuntime(
     plan: resolveSnapshotRuntimePlan({
       customActions: req.flags?.snapshotCustomActions === true,
       audit: command === 'audit',
-      hasActiveApp: session?.appBundleId !== undefined || params.attach !== undefined,
+      hasActiveApp:
+        session?.appBundleId !== undefined ||
+        isIosNonAppSurface(session?.surface) ||
+        params.attach !== undefined,
     }),
     inspectFacts,
     platformServices: params.platformServices,

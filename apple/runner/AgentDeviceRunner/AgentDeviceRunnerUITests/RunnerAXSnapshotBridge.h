@@ -44,6 +44,15 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
                                            customActionLimit:(NSInteger)customActionLimit
                                                     deadline:(nullable NSDate *)deadline;
 
+/// Captures the active AX application matching `processIdentifier` in place without requiring an
+/// `XCUIApplication` bound to that bundle identifier.
++ (NSDictionary<NSString *, id> *)snapshotTreeForProcessIdentifier:(NSInteger)processIdentifier
+                                                          maxDepth:(NSInteger)maxDepth
+                                                          maxNodes:(NSInteger)maxNodes
+                                            deepExtensionCallLimit:(NSInteger)deepExtensionCallLimit
+                                                 customActionLimit:(NSInteger)customActionLimit
+                                                          deadline:(nullable NSDate *)deadline;
+
 /// The capture behind `snapshotTreeForApplication:`, for an AX client and target application
 /// element that are already resolved. Every request, extension, and custom-action decision happens
 /// here; the application entry point only resolves the two identities.

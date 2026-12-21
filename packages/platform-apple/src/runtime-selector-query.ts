@@ -7,7 +7,8 @@ import type {
   QuerySelectorResult,
   SelectorObservationRuntimeOperations,
 } from '@agent-device/contracts/selector-observation-runtime';
-import type { DeviceInfo } from '@agent-device/kernel/device';
+import { isIosNonAppSurface } from '@agent-device/contracts/session';
+import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import { parseRect } from '@agent-device/kernel/record';
 import type { RunnerCallOptions } from '@agent-device/contracts/interactor-types';
 
@@ -42,6 +43,9 @@ export function bindAppleQuerySelectorRuntime(
       // evaluation, so mechanics load on the first read, never with the runtime façade.
       const { queryAppleRunnerSelector, readAppleRunnerTouchReceiver } =
         await import('./core/runner-selector-query.ts');
+      const rawSurface = input.options?.surface ?? input.execution?.surface;
+      const runnerSurface =
+        isIosFamily(request.device) && isIosNonAppSurface(rawSurface) ? rawSurface : undefined;
       if (input.probe === 'touchReceiver') {
         const data = await readAppleRunnerTouchReceiver(
           request.device,
@@ -49,6 +53,7 @@ export function bindAppleQuerySelectorRuntime(
           input.targetRect,
           input.options?.appBundleId,
           options,
+          runnerSurface,
         );
         return Object.freeze({ found: false, touchReceiver: readTouchReceiver(data) });
       }
@@ -58,6 +63,7 @@ export function bindAppleQuerySelectorRuntime(
         input.options?.appBundleId,
         options,
         input.probe,
+        runnerSurface,
       );
       if (input.probe === 'hittability') {
         const hittability = readHittabilityProbe(data);

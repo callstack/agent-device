@@ -136,8 +136,9 @@ export const TARGET_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     names: ['--surface'],
     type: 'enum',
     enumValues: SESSION_SURFACES,
-    usageLabel: '--surface app|frontmost-app|desktop|menubar',
-    usageDescription: 'macOS session surface for open (defaults to app)',
+    usageLabel: `--surface ${SESSION_SURFACES.join('|')}`,
+    usageDescription:
+      'Session surface for open: iOS supports app|springboard|frontmost-app; macOS supports app|frontmost-app|desktop|menubar; Linux supports app|desktop|frontmost-app (defaults to app)',
     projectConfig: true,
     recorded: true,
   },

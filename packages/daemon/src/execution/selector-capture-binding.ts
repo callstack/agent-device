@@ -1,3 +1,4 @@
+import { isIosNonAppSurface } from '@agent-device/contracts/session';
 import type { PlatformRequestScope } from '@agent-device/contracts/platform-runtime-host';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DaemonPlatformServices } from '../core/platform-services.ts';
@@ -65,7 +66,8 @@ export async function resolveBoundSelectorCapture(
   const bound = await admitAndBindSnapshotCapture({
     ...params,
     plan: resolveSelectorCaptureRuntimePlan({
-      hasActiveApp: params.session?.appBundleId !== undefined,
+      hasActiveApp:
+        params.session?.appBundleId !== undefined || isIosNonAppSurface(params.session?.surface),
       intent: selectorCaptureIntent(params.command),
     }),
     readinessScope: params.session ? undefined : params.requestScope,

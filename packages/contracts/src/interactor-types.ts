@@ -37,6 +37,7 @@ export type RunnerContext = {
   requestId?: string;
   signal?: AbortSignal;
   appBundleId?: string;
+  surface?: SessionSurface;
   verbose?: boolean;
   logPath?: string;
   traceLogPath?: string;

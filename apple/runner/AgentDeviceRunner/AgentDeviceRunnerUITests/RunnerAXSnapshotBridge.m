@@ -84,13 +84,29 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
                                            customActionLimit:(NSInteger)customActionLimit
                                                     deadline:(nullable NSDate *)deadline
 {
+  NSInteger targetProcessID = [self integerFrom:application selectorName:@"processID"];
+  return [self snapshotTreeForProcessIdentifier:targetProcessID
+                                       maxDepth:maxDepth
+                                       maxNodes:maxNodes
+                         deepExtensionCallLimit:deepExtensionCallLimit
+                              customActionLimit:customActionLimit
+                                       deadline:deadline];
+}
+
++ (NSDictionary<NSString *, id> *)snapshotTreeForProcessIdentifier:(NSInteger)processIdentifier
+                                                          maxDepth:(NSInteger)maxDepth
+                                                          maxNodes:(NSInteger)maxNodes
+                                            deepExtensionCallLimit:(NSInteger)deepExtensionCallLimit
+                                                 customActionLimit:(NSInteger)customActionLimit
+                                                          deadline:(nullable NSDate *)deadline
+{
   @try {
     id axClient = [self accessibilityClient];
     if (nil == axClient) {
       return [self failure:@"XCUIDevice accessibilityInterface is unavailable"];
     }
 
-    id target = [self accessibilityApplicationForApplication:application axClient:axClient];
+    id target = [self accessibilityApplicationForProcessIdentifier:processIdentifier axClient:axClient];
     if (nil == target) {
       return [self failure:@"Could not match active AX application for XCTest application"];
     }
@@ -913,9 +929,8 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
       fabs(CGRectGetMaxY(frame) - CGRectGetMaxY(target)) > tolerance;
 }
 
-+ (id)accessibilityApplicationForApplication:(XCUIApplication *)application axClient:(id)axClient
++ (id)accessibilityApplicationForProcessIdentifier:(NSInteger)targetProcessID axClient:(id)axClient
 {
-  NSInteger targetProcessID = [self integerFrom:application selectorName:@"processID"];
   id activeApplications = [self objectFrom:axClient selectorName:@"activeApplications"];
   if (![activeApplications isKindOfClass:NSArray.class]) {
     return nil;

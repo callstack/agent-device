@@ -12,6 +12,7 @@ import type {
   RunnerCommand,
   RunnerSequenceOrientation,
   RunnerSequenceStep,
+  RunnerSurface,
 } from './runner-command-types.ts';
 import { getRequestSignal, isRequestCanceled } from './host.ts';
 
@@ -38,6 +39,7 @@ export type {
   RunnerSequenceOrientation,
   RunnerSequenceStep,
   RunnerSnapshotBridgeRequest,
+  RunnerSurface,
 } from './runner-command-types.ts';
 
 export function resolveRunnerRequestSignal(options: {
@@ -853,9 +855,10 @@ function assertInRange(
 export function buildRunnerSequenceCommand(
   steps: RunnerSequenceStep[],
   appBundleId?: string,
+  surface?: RunnerSurface,
 ): RunnerCommand {
   validateRunnerSequenceSteps(steps);
-  return { command: 'sequence', steps, appBundleId };
+  return { command: 'sequence', steps, appBundleId, ...(surface ? { surface } : {}) };
 }
 
 /**

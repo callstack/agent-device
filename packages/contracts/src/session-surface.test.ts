@@ -1,17 +1,26 @@
 import { expect, test } from 'vitest';
+import { AppError } from '@agent-device/kernel/errors';
 import {
+  IOS_SESSION_SURFACES,
+  MACOS_SESSION_SURFACES,
   SESSION_SURFACES,
   describeMacOsAppBackend,
+  isIosNonAppSurface,
+  isIosSessionSurface,
   isMacOsAppBackend,
   macOsHelperSurface,
   macOsSurfaceBackend,
+  parseSessionSurface,
   readMacOsAppBackend,
   type MacOsAppBackend,
+  type MacOsSessionSurface,
   type MacOsSurfaceBackend,
-  type SessionSurface,
 } from './session-surface.ts';
 
-const EXPECTED_BACKENDS: Record<MacOsAppBackend, Record<SessionSurface, MacOsSurfaceBackend>> = {
+const EXPECTED_BACKENDS: Record<
+  MacOsAppBackend,
+  Record<MacOsSessionSurface, MacOsSurfaceBackend>
+> = {
   xctest: {
     app: 'xctest',
     'frontmost-app': 'macos-helper',
@@ -28,7 +37,7 @@ const EXPECTED_BACKENDS: Record<MacOsAppBackend, Record<SessionSurface, MacOsSur
 
 test.each(
   (['xctest', 'native'] as const).flatMap((appBackend) => [
-    ...SESSION_SURFACES.map(
+    ...MACOS_SESSION_SURFACES.map(
       (surface) => [appBackend, surface, EXPECTED_BACKENDS[appBackend][surface]] as const,
     ),
     [appBackend, undefined, EXPECTED_BACKENDS[appBackend].app] as const,
@@ -42,6 +51,28 @@ test.each(
     );
   },
 );
+
+test('iOS surfaces include springboard/frontmost-app and macOS rejects springboard', () => {
+  expect(SESSION_SURFACES).toContain('springboard');
+  expect(parseSessionSurface('SpringBoard')).toBe('springboard');
+  expect([...IOS_SESSION_SURFACES]).toEqual(['app', 'springboard', 'frontmost-app']);
+  expect(SESSION_SURFACES.filter(isIosSessionSurface)).toEqual([
+    'app',
+    'frontmost-app',
+    'springboard',
+  ]);
+  expect(SESSION_SURFACES.filter(isIosNonAppSurface)).toEqual(['frontmost-app', 'springboard']);
+  expect(isIosNonAppSurface(undefined)).toBe(false);
+  for (const backend of ['xctest', 'native'] as const) {
+    expect(() => macOsSurfaceBackend('springboard', backend)).toThrow(
+      expect.objectContaining({
+        code: 'UNSUPPORTED_OPERATION',
+        message: expect.stringMatching(/springboard/i),
+      }),
+    );
+    expect(() => macOsHelperSurface('springboard', backend)).toThrow(AppError);
+  }
+});
 
 test.each([
   [undefined, 'xctest'],

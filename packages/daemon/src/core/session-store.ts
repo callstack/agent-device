@@ -796,16 +796,13 @@ export type WithSessionExecutionLock = <T>(
   signal?: AbortSignal,
 ) => Promise<T>;
 
-/**
- * What a command may learn about the session it acts on: the neutral facts its guards, runtime
- * inputs and refusal wording need. The mutable session record stays behind this projection, so a
- * converted caller can neither read nor write a session field it did not declare.
- */
+/** Neutral session facts a mutating command may read without exposing the mutable session record. */
 export type SessionTargetContext = Readonly<{
   /** Public session name, for refusal wording only. */
   name: string;
   device: DeviceInfo;
   appBundleId?: string;
+  surface?: SessionState['surface'];
   traceLogPath?: string;
 }>;
 
@@ -868,6 +865,7 @@ export class SessionCoordinator {
           name: current.name,
           device: current.device,
           ...(current.appBundleId === undefined ? {} : { appBundleId: current.appBundleId }),
+          ...(current.surface === undefined ? {} : { surface: current.surface }),
           ...(current.trace?.outPath === undefined ? {} : { traceLogPath: current.trace.outPath }),
         });
       },

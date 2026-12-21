@@ -333,7 +333,8 @@ test('back command usage documents explicit mode flags', async () => {
 test('open command usage documents surface and console log flags', async () => {
   const help = await usageForCommand('open');
   if (help === null) throw new Error('Expected command help text');
-  assert.match(help, /--surface app\|frontmost-app\|desktop\|menubar/);
+  assert.match(help, /--surface app\|frontmost-app\|springboard\|desktop\|menubar/);
+  assert.match(help, /iOS supports --surface app\|springboard\|frontmost-app/);
   assert.match(help, /macOS also supports --surface/);
   assert.match(help, /--launch-console <path>/);
   assert.match(help, /iOS simulator launch console/);

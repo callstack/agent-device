@@ -108,7 +108,12 @@ test('buildRunnerSequenceCommand returns a validated sequence command', () => {
   const command = buildRunnerSequenceCommand([tap(10, 20)], 'com.example.app');
   assert.equal(command.command, 'sequence');
   assert.equal(command.appBundleId, 'com.example.app');
+  assert.equal('surface' in command, false);
   assert.deepEqual(command.steps, [tap(10, 20)]);
+
+  const springboard = buildRunnerSequenceCommand([tap(10, 20)], undefined, 'springboard');
+  assert.equal(springboard.surface, 'springboard');
+  assert.equal(springboard.appBundleId, undefined);
 });
 
 test('parseRunnerSequenceResult returns ordered results when no step failed', () => {
