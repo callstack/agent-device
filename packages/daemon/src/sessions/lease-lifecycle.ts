@@ -176,11 +176,11 @@ export function verifiedParentNamesSessionApp(params: {
   const parentRef = params.req.internal?.testAttemptParent;
   // The parent's own close ends its own app; only a tracked child borrows the hold.
   if (parentRef === undefined || parentRef.address === params.ref.address) return false;
-  const parent = params.sessionStore.resolveCurrent(parentRef);
+  const parent = params.sessionStore.resolveTestAttemptParent(parentRef);
   if (
-    parent === undefined ||
     parent.appBundleId === undefined ||
-    parent.appBundleId !== params.session.appBundleId
+    parent.appBundleId !== params.session.appBundleId ||
+    parent.device === undefined
   )
     return false;
   return sameDeviceIdentity(deviceIdentity(parent.device), deviceIdentity(params.session.device));
