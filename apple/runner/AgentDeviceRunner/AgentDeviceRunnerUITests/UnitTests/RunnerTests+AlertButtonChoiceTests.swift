@@ -312,11 +312,11 @@ extension RunnerTests {
   }
 
   /// A handle that no longer presents at the frame the report named — a same-label replacement
-  /// that moved between the report and the query — fails the acquisition instead of becoming the
-  /// tap's baseline, and activates nothing.
+  /// that moved between the report and the query — is a target that changed before the tap: it
+  /// reports `ALERT_BUTTON_NOT_FOUND`, the same refusal activation gives, and activates nothing.
   @MainActor
   func testLabeledAlertChoiceFailsWhenTheHandleMovedFromTheAcquiredFrame() throws {
-    try assertLabeledAlertRefusal(expectedCode: RunnerWireErrorCode.alertUnresolved) { alert in
+    try assertLabeledAlertRefusal(expectedCode: RunnerWireErrorCode.alertButtonNotFound) { alert in
       let allow = try XCTUnwrap(alert.actions.first { $0.label == "Allow" })
       let frame = allow.frame
       alertButtonReportsForTesting = { _, _ in

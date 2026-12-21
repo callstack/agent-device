@@ -127,6 +127,9 @@ extension RunnerTests {
         selection = try chooseAlertButton(alert, action: action, label: buttonLabel, deadline: deadline)
       } catch ModalReadFailure.deadlineExceeded {
         return alertVerificationResponse(.timedOut, action: action, activated: false)
+      } catch is AlertChangedBeforeTap {
+        let refusal = alertChangedBeforeTapResponse(action: action)
+        return launchOnly ? launchOnlyRefusal(refusal, deadline: deadline) : refusal
       } catch {
         return alertUnresolvedResponse()
       }
@@ -531,9 +534,10 @@ extension RunnerTests {
       }
       // The query answers by label alone: a disabled twin listed first, or a same-label button
       // that moved since the report, answers too. The handle must be the button the report
-      // named — enabled, at the frame it presented — or the acquisition fails rather than let a
-      // changed target become the tap's baseline. A candidate read that raises or runs past the
-      // deadline fails the acquisition as itself; it is not a mismatch.
+      // named — enabled, at the frame it presented — or the target changed before the tap and
+      // the acquisition reports that, rather than letting a changed target become the tap's
+      // baseline. A candidate read that raises or runs past the deadline fails the acquisition
+      // as itself; it is not a changed target.
       guard let button = try handles.first(where: { candidate in
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS
         if let override = alertButtonCandidateReadForTesting {
@@ -543,7 +547,7 @@ extension RunnerTests {
         return try readModalValue(deadline: deadline) {
           candidate.isEnabled && candidate.frame == chosen.frame
         }
-      }) else { throw ModalReadFailure.queryFailed }
+      }) else { throw AlertChangedBeforeTap() }
       return .labeledButton(button, label: labels[index], acquiredFrame: chosen.frame)
     }
   }
