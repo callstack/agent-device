@@ -320,11 +320,14 @@ extension RunnerTests {
       let allow = try XCTUnwrap(alert.actions.first { $0.label == "Allow" })
       let frame = allow.frame
       alertButtonReportsForTesting = { _, _ in
-        [AlertButtonReport(
-          label: "Allow",
-          frame: CGRect(x: frame.origin.x, y: frame.origin.y + 100, width: frame.width, height: frame.height),
-          isEnabled: true
-        )]
+        ReportedAlertButtons(
+          reports: [AlertButtonReport(
+            label: "Allow",
+            frame: CGRect(x: frame.origin.x, y: frame.origin.y + 100, width: frame.width, height: frame.height),
+            isEnabled: true
+          )],
+          presentation: nil
+        )
       }
     }
   }
@@ -376,6 +379,44 @@ extension RunnerTests {
     XCTAssertEqual(candidateReads, 1, "the deadline must come from the candidate read itself")
   }
 
+  /// A final selection check that reads past the deadline reports the deadline, not "changed
+  /// before tap": the check's query spends the command's budget, and a spent budget is the
+  /// deadline the command ran out of, disclosed before any dispatch. (#5798)
+  @MainActor
+  func testLabeledAlertReportsTheDeadlineWhenTheFinalSelectionCheckOvershoots() throws {
+    app.launchArguments = ["--agent-device-alert-decline-choice"]
+    app.launch()
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    XCTAssertTrue(app.alerts.firstMatch.waitForFixtureExistence(timeout: appExistenceTimeout))
+    let alert = try requireResolvedAlert(within: RunnerTests.alertResolutionAllowance)
+    let liveFrame = try XCTUnwrap(alert.actions.first { $0.label == "Allow" }).frame
+    alertButtonReportsForTesting = { _, _ in
+      ReportedAlertButtons(
+        reports: [AlertButtonReport(label: "Allow", frame: liveFrame, isEnabled: true)],
+        presentation: nil
+      )
+    }
+    // The hittable probe arms a query override that spends the command's remaining budget, so the
+    // final selection check reads past the deadline instead of matching the live button.
+    alertButtonHittabilityProbeOverrideForTesting = { probeDeadline in
+      self.modalElementsQueryOverrideForTesting = {
+        Thread.sleep(until: probeDeadline)
+        return []
+      }
+      return true
+    }
+    defer {
+      alertButtonReportsForTesting = nil
+      alertButtonHittabilityProbeOverrideForTesting = nil
+      modalElementsQueryOverrideForTesting = nil
+    }
+    let response = try handleAlert(
+      alert, action: "accept", label: "Allow", deadline: Date().addingTimeInterval(3)
+    )
+    XCTAssertFalse(response.ok)
+    XCTAssertEqual(response.error?.code, RunnerPassThroughErrorCode.alertDeadlineExceeded)
+  }
+
   /// A placed modal host window's origin translates the reported frame into the screen's space
   /// exactly once (#5798). The alert carries the window's screen frame from placement, and the
   /// report names the live frame minus that origin, so the acquisition translates it back to the
@@ -395,21 +436,24 @@ extension RunnerTests {
           .offsetBy(dx: offset.width, dy: offset.height)
       )
       alertButtonReportsForTesting = { _, _ in
-        [
-          AlertButtonReport(
-            label: "Ask App Not to Track",
-            frame: liveFrame.offsetBy(dx: -offset.width - 500, dy: -offset.height),
-            isEnabled: true
-          ),
-          AlertButtonReport(
-            label: "Allow",
-            frame: liveFrame.offsetBy(dx: -offset.width, dy: -offset.height),
-            isEnabled: true
-          ),
-        ]
+        ReportedAlertButtons(
+          reports: [
+            AlertButtonReport(
+              label: "Ask App Not to Track",
+              frame: liveFrame.offsetBy(dx: -offset.width - 500, dy: -offset.height),
+              isEnabled: true
+            ),
+            AlertButtonReport(
+              label: "Allow",
+              frame: liveFrame.offsetBy(dx: -offset.width, dy: -offset.height),
+              isEnabled: true
+            ),
+          ],
+          presentation: nil
+        )
       }
       defer { alertButtonReportsForTesting = nil }
-      guard case .labeledButton(_, let label, let acquired) = try chooseAlertButton(
+      guard case .labeledButton(_, let label, let acquired, _) = try chooseAlertButton(
         placedAlert, action: "accept", label: "Allow", deadline: alertTestDeadline
       ) else {
         return XCTFail("the placed window's offset is applied and the target still matches")
@@ -418,6 +462,36 @@ extension RunnerTests {
       XCTAssertEqual(acquired, liveFrame, "the reported frame is translated back to the live screen frame exactly once")
     }
     XCTAssertEqual(answer, "Unanswered")
+  }
+
+  /// A replacement prompt with the same enabled button label and frame but a different title/body,
+  /// standing where the acquisition left it, must be refused before the tap: the handoff measures
+  /// the live prompt against the acquisition snapshot's presentation — the same snapshot as the
+  /// button facts — not a re-read of the live one, so a changed prompt cannot re-baseline itself
+  /// into the tap. (#5798)
+  @MainActor
+  func testLabeledAlertChoiceRefusesAReplacementPromptWithTheSameButton() throws {
+    try assertLabeledAlertRefusal(expectedCode: RunnerWireErrorCode.alertButtonNotFound) { alert in
+      let allow = try XCTUnwrap(alert.actions.first { $0.label == "Allow" })
+      let liveFrame = allow.frame
+      alertButtonReportsForTesting = { _, _ in
+        ReportedAlertButtons(
+          reports: [
+            AlertButtonReport(
+              label: "Ask App Not to Track",
+              frame: liveFrame.offsetBy(dx: -500, dy: 0),
+              isEnabled: true
+            ),
+            AlertButtonReport(label: "Allow", frame: liveFrame, isEnabled: true),
+          ],
+          presentation: AlertSurfacePresentation(
+            title: "A different prompt",
+            content: ["A different body"],
+            buttons: ["Ask App Not to Track", "Allow"]
+          )
+        )
+      }
+    }
   }
 
   /// A disabled button sharing the chosen label must not block the enabled button: the query
@@ -429,7 +503,7 @@ extension RunnerTests {
     defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
     XCTAssertTrue(app.alerts.firstMatch.waitForFixtureExistence(timeout: appExistenceTimeout))
     let alert = try requireResolvedAlert(within: RunnerTests.alertResolutionAllowance)
-    guard case .labeledButton(let button, let label, let frame) = try chooseAlertButton(
+    guard case .labeledButton(let button, let label, let frame, _) = try chooseAlertButton(
       alert, action: "accept", label: "OK", deadline: alertTestDeadline
     ) else { return XCTFail("the label chooses the enabled button") }
     XCTAssertEqual(label, "OK")

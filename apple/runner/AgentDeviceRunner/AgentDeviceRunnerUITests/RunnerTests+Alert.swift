@@ -155,15 +155,18 @@ extension RunnerTests {
       let button: XCUIElement
       let chosenLabel: String
       let acquiredFrame: CGRect?
+      let carriedPresentation: AlertSurfacePresentation?
       switch selection {
       case .button(let chosen, let chosenAs):
         button = chosen
         chosenLabel = chosenAs
         acquiredFrame = nil
-      case .labeledButton(let chosen, let chosenAs, let acquired):
+        carriedPresentation = nil
+      case .labeledButton(let chosen, let chosenAs, let acquired, let presentation):
         button = chosen
         chosenLabel = chosenAs
         acquiredFrame = acquired
+        carriedPresentation = presentation
       case .refused(let ambiguous, let labels):
         let refusal = alertChoiceRefusal(alert, action: action, label: buttonLabel, ambiguous: ambiguous, labels: labels)
         return launchOnly ? launchOnlyRefusal(refusal, deadline: deadline) : refusal
@@ -171,7 +174,11 @@ extension RunnerTests {
       guard Date() < deadline else {
         return alertVerificationResponse(.timedOut, action: action, activated: false)
       }
-      guard let original = captureAlertPresentation(alert.root) else {
+      // A labeled selection's baseline is the acquisition snapshot's presentation — the same
+      // snapshot as its button facts — so a replacement prompt that appears after acquisition is
+      // measured against the original, not re-baselined onto. Every other selection reads the
+      // current presentation.
+      guard let original = carriedPresentation ?? captureAlertPresentation(alert.root) else {
         return alertVerificationResponse(.unconfirmed, action: action, activated: false)
       }
       let observesApplicationRoot = alert.root.elementType == .application
@@ -236,6 +243,12 @@ extension RunnerTests {
           selectionIsCurrent: selectionIsCurrent
         )
       } catch is AlertChangedBeforeTap {
+        // The final selection check reads through a deadline and reports a read that spent it as
+        // "changed"; the deadline owns an expiry, so a spent budget is reported as the deadline it
+        // is, before any dispatch.
+        guard Date() < deadline else {
+          return alertVerificationResponse(.timedOut, action: action, activated: false)
+        }
         let refusal = alertChangedBeforeTapResponse(action: action)
         return launchOnly ? launchOnlyRefusal(refusal, deadline: deadline) : refusal
       }
@@ -501,10 +514,12 @@ extension RunnerTests {
     /// The button to activate and the label it was chosen under, for an unlabeled choice. The
     /// handoff reads the button's live frame.
     case button(XCUIElement, label: String)
-    /// A labeled choice: the button, the label it was chosen under, and the frame its report
-    /// presented. The handoff taps and matches that frame, so a target that moved after
-    /// acquisition fails instead of re-baselining the tap onto it.
-    case labeledButton(XCUIElement, label: String, acquiredFrame: CGRect)
+    /// A labeled choice: the button, the label it was chosen under, the frame its report
+    /// presented, and the acquisition snapshot's presentation of the modal root. The handoff taps
+    /// and matches that frame, so a target that moved after acquisition fails instead of
+    /// re-baselining the tap onto it, and uses that presentation as the baseline a replacement
+    /// prompt is measured against. The presentation is nil when the scope is not the modal root.
+    case labeledButton(XCUIElement, label: String, acquiredFrame: CGRect, presentation: AlertSurfacePresentation?)
     /// No button was activated. `labels` are the enabled buttons' labels the choice read.
     case refused(ambiguous: Bool, labels: [String])
   }
@@ -538,9 +553,12 @@ extension RunnerTests {
     let scope = try modalButtonScope(
       in: alert.root, host: alert.source == .blockingSystemModal ? systemModalHost : nil, deadline: deadline
     )
-    let reports = try reportedAlertButtons(in: scope, deadline: deadline)
-    let enabled = AlertButtonAcquisition.enabledButtons(from: reports)
+    let acquired = try reportedAlertButtons(in: scope, deadline: deadline)
+    let enabled = AlertButtonAcquisition.enabledButtons(from: acquired.reports)
     let labels = enabled.map { $0.label.trimmingCharacters(in: .whitespacesAndNewlines) }
+    // The acquisition snapshot's presentation is the alert's only when the scope is the alert root;
+    // a narrower scope (a PineBoard pane) presents its own subtree, so the handoff falls back.
+    let scopePresentation = scope === alert.root ? acquired.presentation : nil
     switch RunnerAlertButtonChoice.choice(for: labels, label: label) {
     case .unrecognized: return .refused(ambiguous: false, labels: labels)
     case .ambiguous: return .refused(ambiguous: true, labels: labels)
@@ -574,21 +592,22 @@ extension RunnerTests {
           candidate.isEnabled && candidate.frame == chosenFrame
         }
       }) else { throw AlertChangedBeforeTap() }
-      return .labeledButton(button, label: labels[index], acquiredFrame: chosenFrame)
+      return .labeledButton(button, label: labels[index], acquiredFrame: chosenFrame, presentation: scopePresentation)
     }
   }
 
-  /// One snapshot read of the alert's button scope, reported as the acquisition's button facts:
-  /// every button's raw label, frame and enabled state in one host round trip.
-  private func reportedAlertButtons(in scope: XCUIElement, deadline: Date) throws -> [AlertButtonReport] {
+  /// One snapshot read of the alert's button scope, answering the button facts and the scope's
+  /// presentation from that same snapshot in one host round trip.
+  private func reportedAlertButtons(in scope: XCUIElement, deadline: Date) throws -> ReportedAlertButtons {
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS
     if let override = alertButtonReportsForTesting { return try override(scope, deadline) }
 #endif
     return try snapshotAlertButtonReports(in: scope, deadline: deadline)
   }
 
-  /// The acquisition's one snapshot read and its walk into reports.
-  func snapshotAlertButtonReports(in scope: XCUIElement, deadline: Date) throws -> [AlertButtonReport] {
+  /// The acquisition's one snapshot read: its walk into button facts and into the scope's
+  /// presentation, so the handoff baseline and the button facts come from the same snapshot.
+  func snapshotAlertButtonReports(in scope: XCUIElement, deadline: Date) throws -> ReportedAlertButtons {
     guard Date() < deadline else { throw ModalReadFailure.deadlineExceeded }
     let (snapshot, exception) = catchingObjCException(fallback: nil as XCUIElementSnapshot?) {
       try? scope.snapshot()
@@ -608,7 +627,17 @@ extension RunnerTests {
       for child in node.children { try collect(child) }
     }
     try collect(snapshot)
-    return reports
+    return ReportedAlertButtons(
+      reports: reports, presentation: AlertSurface.presentation(of: alertSurfaceNode(snapshot))
+    )
+  }
+
+  /// The labeled acquisition's one snapshot read: the reported button facts and the presentation of
+  /// the acquired scope, from the same snapshot. The caller uses the presentation as the handoff
+  /// baseline only when the scope is the alert root.
+  struct ReportedAlertButtons {
+    let reports: [AlertButtonReport]
+    let presentation: AlertSurfacePresentation?
   }
 
   /// Every enabled answer, excluding the PineBoard focus hint. A label shared with a button that is not

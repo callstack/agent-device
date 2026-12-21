@@ -246,10 +246,10 @@ final class RunnerTests: XCTestCase {
   var alertResolutionOverrideForTesting: (@MainActor (Date) -> AlertResolution)?
   var alertButtonHittabilityProbeOverrideForTesting: (@MainActor (Date) -> Bool)?
   // Replaces the acquisition's one reported-button read, so a test can drive the choice with
-  // recorded facts — a twin the screen does not carry, a stale frame — while the choice, the
-  // handle query and the verification around it stay production. nil keeps the production read.
-  // Production never compiles this property.
-  var alertButtonReportsForTesting: ((XCUIElement, Date) throws -> [AlertButtonReport])?
+  // recorded facts — a twin the screen does not carry, a stale frame, a presentation that differs
+  // from the live prompt — while the choice, the handle query and the verification around it stay
+  // production. nil keeps the production read. Production never compiles this property.
+  var alertButtonReportsForTesting: ((XCUIElement, Date) throws -> RunnerTests.ReportedAlertButtons)?
   // Replaces the candidate identity read the labeled acquisition performs for each handle the
   // label query answers, so a test can inject a failure at the exact throwing predicate seam
   // while the report and the query around it stay production. The second argument is the reported
