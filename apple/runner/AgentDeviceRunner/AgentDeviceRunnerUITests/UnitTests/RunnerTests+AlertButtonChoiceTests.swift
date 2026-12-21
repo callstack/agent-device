@@ -282,27 +282,22 @@ extension RunnerTests {
   }
 
   /// A labeled accept that cannot settle on the named button fails with `expectedCode` and
-  /// activates nothing; `fault` arranges the failure, `afterRefusal` runs whatever the outcome,
-  /// and both labeled-acquisition seams are cleared.
+  /// activates nothing; `fault` arranges the failure, and the labeled-acquisition seams are
+  /// cleared whatever happens.
   @MainActor
   private func assertLabeledAlertRefusal(
-    extraArguments: [String] = [],
-    expectedCode: String,
-    deadline: Date? = nil,
-    afterRefusal: @escaping @MainActor () -> Void = {},
-    _ fault: @MainActor (RunnerAlert) throws -> Void
+    expectedCode: String, _ fault: @MainActor (RunnerAlert) throws -> Void
   ) throws {
-    let commandDeadline = deadline ?? alertTestDeadline
-    let answer = try answerDeclineChoiceAlert(extraArguments: extraArguments) { alert in
+    let answer = try answerDeclineChoiceAlert { alert in
       try fault(alert)
       defer {
         alertButtonReportsForTesting = nil
         alertButtonHittabilityProbeOverrideForTesting = nil
+        alertButtonCandidateReadForTesting = nil
       }
-      let response = try handleAlert(alert, action: "accept", label: "Allow", deadline: commandDeadline)
+      let response = try handleAlert(alert, action: "accept", label: "Allow", deadline: alertTestDeadline)
       XCTAssertFalse(response.ok)
       XCTAssertEqual(response.error?.code, expectedCode)
-      afterRefusal()
     }
     XCTAssertEqual(answer, "Unanswered")
   }
@@ -338,13 +333,11 @@ extension RunnerTests {
   /// the handoff taps and matches the frame the report named, not the frame the handle reads
   /// later. Rotating the device re-lays out the alert; the probe override waits for the moved
   /// frame to settle, so the handoff runs against a target that stably moved after the report.
-  /// The after-refusal hook restores portrait whatever the outcome.
+  /// The defer restores portrait even if the handoff throws.
   @MainActor
   func testLabeledAlertChoiceDoesNotActivateATargetThatMovedDuringTheWait() throws {
-    try assertLabeledAlertRefusal(
-      expectedCode: RunnerWireErrorCode.alertButtonNotFound,
-      afterRefusal: { XCUIDevice.shared.orientation = .portrait }
-    ) { alert in
+    defer { XCUIDevice.shared.orientation = .portrait }
+    try assertLabeledAlertRefusal(expectedCode: RunnerWireErrorCode.alertButtonNotFound) { alert in
       let allow = try XCTUnwrap(alert.actions.first { $0.label == "Allow" })
       let acquiredFrame = allow.frame
       alertButtonHittabilityProbeOverrideForTesting = { _ in
@@ -368,22 +361,19 @@ extension RunnerTests {
     }
   }
 
-  /// A read that lands past the command's deadline fails the acquisition as the deadline it is —
-  /// never as a mismatch or an unresolved read — and activates nothing.
+  /// A candidate identity read that lands past the deadline fails the acquisition as the deadline
+  /// it is — never as a mismatch or an unresolved read — and activates nothing. The seam injects
+  /// the failure at the candidate read itself, the exact seam a swallowed read would hide.
   @MainActor
-  func testLabeledAlertChoiceReportsTheDeadlineWhenAcquisitionOvershoots() throws {
-    let deadline = Date().addingTimeInterval(0.5)
-    try assertLabeledAlertRefusal(
-      expectedCode: RunnerPassThroughErrorCode.alertDeadlineExceeded,
-      deadline: deadline
-    ) { alert in
-      let allow = try XCTUnwrap(alert.actions.first { $0.label == "Allow" })
-      let frame = allow.frame
-      alertButtonReportsForTesting = { _, _ in
-        Thread.sleep(until: deadline)
-        return [AlertButtonReport(label: "Allow", frame: frame, isEnabled: true)]
+  func testLabeledAlertChoiceReportsTheDeadlineWhenACandidateReadOvershoots() throws {
+    var candidateReads = 0
+    try assertLabeledAlertRefusal(expectedCode: RunnerPassThroughErrorCode.alertDeadlineExceeded) { _ in
+      alertButtonCandidateReadForTesting = { _, _, _ in
+        candidateReads += 1
+        throw ModalReadFailure.deadlineExceeded
       }
     }
+    XCTAssertEqual(candidateReads, 1, "the deadline must come from the candidate read itself")
   }
 
   /// A disabled button sharing the chosen label must not block the enabled button: the query

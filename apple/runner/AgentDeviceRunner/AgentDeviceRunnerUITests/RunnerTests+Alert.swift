@@ -535,7 +535,12 @@ extension RunnerTests {
       // changed target become the tap's baseline. A candidate read that raises or runs past the
       // deadline fails the acquisition as itself; it is not a mismatch.
       guard let button = try handles.first(where: { candidate in
-        try readModalValue(deadline: deadline) {
+#if AGENT_DEVICE_RUNNER_UNIT_TESTS
+        if let override = alertButtonCandidateReadForTesting {
+          return try override(candidate, chosen, deadline)
+        }
+#endif
+        return try readModalValue(deadline: deadline) {
           candidate.isEnabled && candidate.frame == chosen.frame
         }
       }) else { throw ModalReadFailure.queryFailed }
