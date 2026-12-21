@@ -158,18 +158,19 @@ test('physical device readiness skips ineligible devices and hosts', async () =>
   assert.equal(mockReadIosDeviceLockState.mock.calls.length, 0);
 });
 
-test('physical device readiness reports pass, locked warn, and unreadable info', async () => {
+test('physical device readiness reports pass when unlocked and warn when locked', async () => {
   mockReadIosDeviceDetails.mockResolvedValue({ transportType: 'wired', tunnelState: 'connected' });
   mockReadIosDeviceLockState.mockResolvedValue({
     passcodeRequired: false,
     unlockedSinceBoot: true,
   });
   const ok = await applePhysicalDeviceReadinessCheck(IOS_DEVICE, contextWith());
-  assert.equal(ok?.id, 'ios-physical-device');
-  assert.equal(ok?.status, 'pass');
-  assert.match(ok?.summary ?? '', /transport=wired, tunnel=connected, lock=unlocked/);
-  assert.equal(ok?.hint, undefined);
-  assert.deepEqual(ok?.evidence, {
+  assert.ok(ok);
+  assert.equal(ok.id, 'ios-physical-device');
+  assert.equal(ok.status, 'pass');
+  assert.match(ok.summary, /transport=wired, tunnel=connected, lock=unlocked/);
+  assert.equal(ok.hint, undefined);
+  assert.deepEqual(ok.evidence, {
     transportType: 'wired',
     tunnelState: 'connected',
     passcodeRequired: false,
@@ -182,24 +183,29 @@ test('physical device readiness reports pass, locked warn, and unreadable info',
     unlockedSinceBoot: false,
   });
   const locked = await applePhysicalDeviceReadinessCheck(IOS_DEVICE, contextWith());
-  assert.equal(locked?.status, 'warn');
-  assert.match(locked?.summary ?? '', /lock=locked \(not unlocked since boot\)/);
-  assert.match(locked?.hint ?? '', /Unlock iPhone.*once after boot/);
-  assert.equal(locked?.evidence?.passcodeRequired, true);
+  assert.ok(locked);
+  assert.equal(locked.status, 'warn');
+  assert.match(locked.summary, /lock=locked \(not unlocked since boot\)/);
+  assert.match(locked.hint ?? '', /Unlock iPhone.*once after boot/);
+  assert.equal(locked.evidence?.passcodeRequired, true);
+});
 
+test('physical device readiness reports info when lock state or details are unreadable', async () => {
   mockReadIosDeviceDetails.mockResolvedValue({ transportType: 'wired', tunnelState: 'connected' });
   mockReadIosDeviceLockState.mockResolvedValue(null);
   const lockUnreadable = await applePhysicalDeviceReadinessCheck(IOS_DEVICE, contextWith());
-  assert.equal(lockUnreadable?.status, 'info');
-  assert.match(lockUnreadable?.summary ?? '', /lock=unreadable/);
-  assert.match(lockUnreadable?.hint ?? '', /devicectl device info lockState/);
+  assert.ok(lockUnreadable);
+  assert.equal(lockUnreadable.status, 'info');
+  assert.match(lockUnreadable.summary, /lock=unreadable/);
+  assert.match(lockUnreadable.hint ?? '', /devicectl device info lockState/);
 
   mockReadIosDeviceDetails.mockResolvedValue(null);
   mockReadIosDeviceLockState.mockResolvedValue(null);
   const unreadable = await applePhysicalDeviceReadinessCheck(IOS_DEVICE, contextWith());
-  assert.equal(unreadable?.status, 'info');
-  assert.match(unreadable?.summary ?? '', /lock=unreadable/);
-  assert.match(unreadable?.hint ?? '', /devicectl device info lockState/);
+  assert.ok(unreadable);
+  assert.equal(unreadable.status, 'info');
+  assert.match(unreadable.summary, /lock=unreadable/);
+  assert.match(unreadable.hint ?? '', /devicectl device info lockState/);
 });
 
 test.each([

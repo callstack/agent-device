@@ -556,6 +556,43 @@ export type IosCopyTransportProbeResult =
       detail?: string;
     };
 
+function buildCopyTransportFailure(
+  durationMs: number,
+  timedOut: boolean,
+  isLocked: boolean,
+  detail: string | undefined,
+): IosCopyTransportProbeResult {
+  const reason = isLocked ? 'device-locked' : timedOut ? 'coredevice-timeout' : 'probe-failed';
+  return {
+    status: timedOut ? 'timeout' : 'failed',
+    durationMs,
+    reason,
+    ...(detail ? { detail } : {}),
+  };
+}
+
+function classifyCopyTransportOutcome(
+  outcome: Awaited<ReturnType<typeof runIosDevicectlJsonRequest>>,
+  durationMs: number,
+  isLocked: boolean,
+): IosCopyTransportProbeResult {
+  if (outcome.ok) {
+    const files = asRecord((outcome.payload as { result?: unknown } | undefined)?.result)?.files;
+    return {
+      status: 'pass',
+      durationMs,
+      ...(Array.isArray(files) ? { fileCount: files.length } : {}),
+    };
+  }
+  if (outcome.reason === 'unreadable-json') {
+    return buildCopyTransportFailure(durationMs, false, isLocked, outcome.cause);
+  }
+  const detail = outcome.result.stderr.trim() || outcome.result.stdout.trim() || undefined;
+  const outputText = `${outcome.result.stdout}\n${outcome.result.stderr}`.toLowerCase();
+  const timedOut = outputText.includes('coredeviceservice') && outputText.includes('timed out');
+  return buildCopyTransportFailure(durationMs, timedOut, isLocked, detail);
+}
+
 /** Bounded read-only probe against `systemCrashLogs` to detect CoreDevice copy stalls. */
 export async function probeIosCopyTransport(
   device: DeviceInfo,
@@ -568,12 +605,7 @@ export async function probeIosCopyTransport(
   const isLocked = options.lockState?.passcodeRequired === true;
   const timeoutBudgetMs = options.timeoutBudgetMs ?? IOS_COPY_TRANSPORT_PROBE_TIMEOUT_MS;
   if (!(timeoutBudgetMs > 0)) {
-    return {
-      status: 'timeout',
-      durationMs: 0,
-      reason: isLocked ? 'device-locked' : 'coredevice-timeout',
-      detail: 'No time budget remaining',
-    };
+    return buildCopyTransportFailure(0, true, isLocked, 'No time budget remaining');
   }
   const { timeoutMs, timeoutSeconds } = clampDevicectlTimeout(
     timeoutBudgetMs,
@@ -598,39 +630,16 @@ export async function probeIosCopyTransport(
       signal: options.signal,
       timeoutMs,
     });
-    const durationMs = Math.max(0, Date.now() - startedAt);
-    if (outcome.ok) {
-      const files = asRecord((outcome.payload as { result?: unknown } | undefined)?.result)?.files;
-      return {
-        status: 'pass',
-        durationMs,
-        ...(Array.isArray(files) ? { fileCount: files.length } : {}),
-      };
-    }
-    const detail =
-      outcome.reason === 'unreadable-json'
-        ? outcome.cause
-        : outcome.result.stderr.trim() || outcome.result.stdout.trim() || undefined;
-    const outputText =
-      outcome.reason === 'command-failed'
-        ? `${outcome.result.stdout}\n${outcome.result.stderr}`.toLowerCase()
-        : '';
-    const timedOut = outputText.includes('coredeviceservice') && outputText.includes('timed out');
-    return {
-      status: timedOut ? 'timeout' : 'failed',
-      durationMs,
-      reason: isLocked ? 'device-locked' : timedOut ? 'coredevice-timeout' : 'probe-failed',
-      ...(detail ? { detail } : {}),
-    };
+    return classifyCopyTransportOutcome(outcome, Math.max(0, Date.now() - startedAt), isLocked);
   } catch (error) {
     if (options.signal?.aborted) throw error;
-    const timedOut = isCommandTimeoutError(error);
-    return {
-      status: timedOut ? 'timeout' : 'failed',
-      durationMs: Math.max(0, Date.now() - startedAt),
-      reason: isLocked ? 'device-locked' : timedOut ? 'coredevice-timeout' : 'probe-failed',
-      detail: error instanceof Error ? error.message : String(error),
-    };
+    const detail = error instanceof Error ? error.message : String(error);
+    return buildCopyTransportFailure(
+      Math.max(0, Date.now() - startedAt),
+      isCommandTimeoutError(error),
+      isLocked,
+      detail,
+    );
   }
 }
 

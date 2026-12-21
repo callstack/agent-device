@@ -64,6 +64,47 @@ export async function appleRunnerWarmupCheck(
   };
 }
 
+function isPhysicalCoreDeviceTarget(device: DeviceInfo, context: HostDiagnosticsContext): boolean {
+  if (!isIosFamily(device) || device.kind !== 'device') return false;
+  if (device.iosPhysicalDeviceBackend === 'xctest') return false;
+  return hostPlatform() === 'darwin' && !context.isProviderDevice(device);
+}
+
+function formatPhysicalDeviceLockLabel(lockState: IosDeviceLockState | null): string {
+  if (lockState?.passcodeRequired === true) {
+    return lockState.unlockedSinceBoot === false ? 'locked (not unlocked since boot)' : 'locked';
+  }
+  return lockState?.passcodeRequired === false ? 'unlocked' : 'unreadable';
+}
+
+function resolvePhysicalDeviceStatus(
+  details: IosDeviceDetails | null,
+  lockState: IosDeviceLockState | null,
+  copyTransport: IosCopyTransportProbeResult | undefined,
+): DoctorCheck['status'] {
+  if (lockState?.passcodeRequired === true) return 'warn';
+  if (copyTransport && copyTransport.status !== 'pass') return 'warn';
+  if (!details || lockState?.passcodeRequired === undefined) return 'info';
+  return 'pass';
+}
+
+function formatPhysicalDeviceSummary(
+  device: DeviceInfo,
+  details: IosDeviceDetails | null,
+  lockState: IosDeviceLockState | null,
+  copyTransport: IosCopyTransportProbeResult | undefined,
+): string {
+  const parts = [
+    `transport=${details?.transportType ?? 'unknown'}`,
+    `tunnel=${details?.tunnelState ?? 'unknown'}`,
+    `lock=${formatPhysicalDeviceLockLabel(lockState)}`,
+    ...(copyTransport
+      ? [`copyTransport=${copyTransport.status} (${copyTransport.durationMs}ms)`]
+      : []),
+  ];
+  return `Physical iOS device ${device.name}: ${parts.join(', ')}`;
+}
+
 /**
  * Reports physical iOS device CoreDevice transport, tunnel, and lock state.
  * When `context.probeCopy` is enabled, runs a bounded read-only file-listing probe to surface
@@ -73,9 +114,7 @@ export async function applePhysicalDeviceReadinessCheck(
   device: DeviceInfo,
   context: HostDiagnosticsContext,
 ): Promise<DoctorCheck | undefined> {
-  if (!isIosFamily(device) || device.kind !== 'device') return undefined;
-  if (device.iosPhysicalDeviceBackend === 'xctest') return undefined;
-  if (hostPlatform() !== 'darwin' || context.isProviderDevice(device)) return undefined;
+  if (!isPhysicalCoreDeviceTarget(device, context)) return undefined;
   context.signal?.throwIfAborted();
   const budgetMs = context.remainingMs?.();
   if (budgetMs === 0) return undefined;
@@ -95,32 +134,11 @@ export async function applePhysicalDeviceReadinessCheck(
         })
       : undefined;
   context.signal?.throwIfAborted();
-  const isLocked = lockState?.passcodeRequired === true;
-  const lockKnown = lockState?.passcodeRequired !== undefined;
-  const copyIssue = copyTransport !== undefined && copyTransport.status !== 'pass';
-  const status: DoctorCheck['status'] =
-    isLocked || copyIssue ? 'warn' : !details || !lockKnown ? 'info' : 'pass';
-  const lockLabel =
-    lockState?.passcodeRequired === true
-      ? lockState.unlockedSinceBoot === false
-        ? 'locked (not unlocked since boot)'
-        : 'locked'
-      : lockState?.passcodeRequired === false
-        ? 'unlocked'
-        : 'unreadable';
-  const parts = [
-    `transport=${details?.transportType ?? 'unknown'}`,
-    `tunnel=${details?.tunnelState ?? 'unknown'}`,
-    `lock=${lockLabel}`,
-    ...(copyTransport
-      ? [`copyTransport=${copyTransport.status} (${copyTransport.durationMs}ms)`]
-      : []),
-  ];
   const hint = resolvePhysicalDeviceReadinessHint(device, details, lockState, copyTransport);
   return {
     id: 'ios-physical-device',
-    status,
-    summary: `Physical iOS device ${device.name}: ${parts.join(', ')}`,
+    status: resolvePhysicalDeviceStatus(details, lockState, copyTransport),
+    summary: formatPhysicalDeviceSummary(device, details, lockState, copyTransport),
     ...(hint ? { hint } : {}),
     evidence: {
       transportType: details?.transportType ?? null,
