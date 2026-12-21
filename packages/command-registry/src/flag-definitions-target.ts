@@ -443,16 +443,6 @@ export const TARGET_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     recorded: false,
   },
   {
-    key: 'probeCopy',
-    names: ['--probe-copy'],
-    type: 'boolean',
-    usageLabel: '--probe-copy',
-    usageDescription:
-      'Doctor: run a bounded read-only CoreDevice files-domain readiness probe on physical iOS devices',
-    projectConfig: false,
-    recorded: false,
-  },
-  {
     key: 'activity',
     names: ['--activity'],
     type: 'string',

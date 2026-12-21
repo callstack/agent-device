@@ -464,13 +464,6 @@ function summarizeProviderScenarioFlagExclusions() {
       owner: 'daemon screenshot-crop unit and live device verification',
       keys: ['screenshotCropOn'],
     },
-    {
-      // Physical CoreDevice lockState and files-domain probes only run on local macOS CoreDevice
-      // hosts; provider scenarios cannot run `devicectl` against a physical iOS device.
-      name: 'local physical iOS CoreDevice doctor probe',
-      owner: 'platform-apple doctor, physical-device-coredevice, and daemon doctor option tests',
-      keys: ['probeCopy'],
-    },
   ];
 }
 

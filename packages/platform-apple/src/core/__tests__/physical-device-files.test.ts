@@ -103,10 +103,25 @@ test('copyCoreDeviceRunnerFile refuses to start once the deadline is spent', asy
       assert.match(error.message, /iOS runner file copy timed out after 0ms/);
       assert.equal(error.details?.step, 'runner file copy');
       assert.equal(error.details?.timeoutMs, 0);
+      assert.match(String(error.details?.hint), /Unlock the device/);
       return true;
     },
   );
   assert.deepEqual(calls, []);
+});
+
+test('copyCoreDeviceRunnerFile attaches an unlock hint on locked-device failure', async () => {
+  await assert.rejects(
+    async () =>
+      await withFakeAppleTool(
+        () => ({ exitCode: 1, stderr: 'ERROR: The device is locked.' }),
+        async () =>
+          await copyCoreDeviceRunnerFile(IOS_DEVICE, '/tmp/shot.png', '/out/shot.png', process.env),
+        { device: IOS_DEVICE },
+      ),
+    (error: unknown) =>
+      error instanceof AppError && /Unlock the device/.test(String(error.details?.hint)),
+  );
 });
 
 function domainIdentifier(args: string[]): string {

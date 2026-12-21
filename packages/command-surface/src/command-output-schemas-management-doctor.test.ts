@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { ownerFilesForCommand } from '@agent-device/command-registry/owner-files';
-import { DOCTOR_COMMAND_OUTPUT_SCHEMAS, doctorCommandFacet } from './management/doctor.ts';
+import { DOCTOR_COMMAND_OUTPUT_SCHEMAS } from './management/doctor.ts';
 import { COMMAND_OUTPUT_SCHEMAS } from './command-output-schemas.ts';
-import type { CliFlags } from '@agent-device/contracts/command';
 
 const DOCTOR_COMMANDS = Object.keys(DOCTOR_COMMAND_OUTPUT_SCHEMAS) as Array<
   keyof typeof DOCTOR_COMMAND_OUTPUT_SCHEMAS
@@ -29,10 +28,4 @@ test('the projected family map declares exactly the commands its module owns', (
       `${command} projects its output schema from this module but does not name it as its owner`,
     );
   }
-});
-
-test('doctor command facet allows and forwards --probe-copy', () => {
-  assert.ok(doctorCommandFacet.cliSchema.allowedFlags?.includes('probeCopy'));
-  const parsed = doctorCommandFacet.cliReader([], { probeCopy: true } as CliFlags);
-  assert.equal((parsed as { probeCopy?: boolean }).probeCopy, true);
 });

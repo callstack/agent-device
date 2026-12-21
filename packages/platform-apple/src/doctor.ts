@@ -1,16 +1,10 @@
+import type { IosDeviceReadiness } from '@agent-device/apple-runner';
 import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import type { DoctorCheck } from '@agent-device/contracts/observability';
 import type { HostDiagnosticsContext } from '@agent-device/contracts/host-diagnostics';
 import { commandFirstLine } from '@agent-device/provision-kit/toolchain-probe';
 import { hostPlatform } from '@agent-device/host-kit/process';
-import {
-  probeIosCopyTransport,
-  readIosDeviceDetails,
-  readIosDeviceLockState,
-  type IosCopyTransportProbeResult,
-  type IosDeviceDetails,
-  type IosDeviceLockState,
-} from './core/physical-device-coredevice.ts';
+import { readIosDeviceReadiness } from './core/physical-device-coredevice.ts';
 import { hasCachedAppleRunnerArtifact, prewarmAppleRunnerCache } from './core/runner-client.ts';
 
 type AppleToolchainProbe = {
@@ -70,46 +64,65 @@ function isPhysicalCoreDeviceTarget(device: DeviceInfo, context: HostDiagnostics
   return hostPlatform() === 'darwin' && !context.isProviderDevice(device);
 }
 
-function formatPhysicalDeviceLockLabel(lockState: IosDeviceLockState | null): string {
-  if (lockState?.passcodeRequired === true) {
-    return lockState.unlockedSinceBoot === false ? 'locked (not unlocked since boot)' : 'locked';
-  }
-  return lockState?.passcodeRequired === false ? 'unlocked' : 'unreadable';
+function isReadinessDegraded(readiness: IosDeviceReadiness): boolean {
+  return (
+    readiness.available &&
+    (readiness.developerMode === 'disabled' || readiness.developerDiskImage === 'unavailable')
+  );
 }
 
-function resolvePhysicalDeviceStatus(
-  details: IosDeviceDetails | null,
-  lockState: IosDeviceLockState | null,
-  copyTransport: IosCopyTransportProbeResult | undefined,
-): DoctorCheck['status'] {
-  if (lockState?.passcodeRequired === true) return 'warn';
-  if (copyTransport && copyTransport.status !== 'pass') return 'warn';
-  if (!details || lockState?.passcodeRequired === undefined) return 'info';
+function formatPhysicalDeviceLockLabel(readiness: IosDeviceReadiness): string {
+  if (readiness.passcodeRequired === true) {
+    return readiness.unlockedSinceBoot === false ? 'locked (not unlocked since boot)' : 'locked';
+  }
+  return readiness.passcodeRequired === false ? 'unlocked' : 'unreadable';
+}
+
+function resolvePhysicalDeviceStatus(readiness: IosDeviceReadiness): DoctorCheck['status'] {
+  if (readiness.passcodeRequired === true || isReadinessDegraded(readiness)) return 'warn';
+  if (!readiness.available || readiness.passcodeRequired === undefined) return 'info';
   return 'pass';
 }
 
-function formatPhysicalDeviceSummary(
-  device: DeviceInfo,
-  details: IosDeviceDetails | null,
-  lockState: IosDeviceLockState | null,
-  copyTransport: IosCopyTransportProbeResult | undefined,
-): string {
+function formatPhysicalDeviceSummary(device: DeviceInfo, readiness: IosDeviceReadiness): string {
   const parts = [
-    `transport=${details?.transportType ?? 'unknown'}`,
-    `tunnel=${details?.tunnelState ?? 'unknown'}`,
-    `lock=${formatPhysicalDeviceLockLabel(lockState)}`,
-    ...(copyTransport
-      ? [`copyTransport=${copyTransport.status} (${copyTransport.durationMs}ms)`]
+    `transport=${readiness.transportType ?? 'unknown'}`,
+    `tunnel=${readiness.tunnelState ?? 'unknown'}`,
+    `lock=${formatPhysicalDeviceLockLabel(readiness)}`,
+    ...(readiness.available && readiness.developerMode === 'disabled'
+      ? ['developerMode=disabled']
+      : []),
+    ...(readiness.available && readiness.developerDiskImage === 'unavailable'
+      ? ['ddi=unavailable']
       : []),
   ];
   return `Physical iOS device ${device.name}: ${parts.join(', ')}`;
 }
 
-/**
- * Reports physical iOS device CoreDevice transport, tunnel, and lock state.
- * When `context.probeCopy` is enabled, runs a bounded read-only file-listing probe to surface
- * CoreDevice copy-transport stalls and distinguish locked-device stalls from service hangs.
- */
+function resolvePhysicalDeviceHint(
+  device: DeviceInfo,
+  readiness: IosDeviceReadiness,
+): string | undefined {
+  const hints: string[] = [];
+  if (readiness.passcodeRequired === true) {
+    const bootNote =
+      readiness.unlockedSinceBoot === false ? ' and enter the passcode once after boot' : '';
+    hints.push(`Unlock ${device.name}${bootNote}, then retry.`);
+  }
+  if (readiness.available && readiness.developerMode === 'disabled') {
+    hints.push(readiness.remedies.developerModeOff);
+  } else if (readiness.available && readiness.developerDiskImage === 'unavailable') {
+    hints.push(readiness.remedies.developerDiskImageUnavailable);
+  }
+  if (hints.length > 0) return hints.join(' ');
+  if (!readiness.available) return readiness.hint;
+  if (readiness.passcodeRequired === undefined) {
+    return `CoreDevice did not report lock state. Run \`xcrun devicectl device info lockState --device ${device.id} --json-output -\` while unlocked and connected by cable.`;
+  }
+  return undefined;
+}
+
+/** Reports physical iOS device CoreDevice transport, tunnel, lock, and developer readiness state. */
 export async function applePhysicalDeviceReadinessCheck(
   device: DeviceInfo,
   context: HostDiagnosticsContext,
@@ -119,70 +132,23 @@ export async function applePhysicalDeviceReadinessCheck(
   const budgetMs = context.remainingMs?.();
   if (budgetMs === 0) return undefined;
   context.emitProgress(`Checking physical iOS device state (${device.name})...`);
-  const [details, lockState] = await Promise.all([
-    readIosDeviceDetails(device, budgetMs, context.signal),
-    readIosDeviceLockState(device, budgetMs, context.signal),
-  ]);
+  const readiness = await readIosDeviceReadiness(device, budgetMs, context.signal);
   context.signal?.throwIfAborted();
-  const probeBudgetMs = context.probeCopy ? context.remainingMs?.() : 0;
-  const copyTransport =
-    context.probeCopy && probeBudgetMs !== 0
-      ? await probeIosCopyTransport(device, {
-          timeoutBudgetMs: probeBudgetMs,
-          lockState,
-          signal: context.signal,
-        })
-      : undefined;
-  context.signal?.throwIfAborted();
-  const hint = resolvePhysicalDeviceReadinessHint(device, details, lockState, copyTransport);
+  const hint = resolvePhysicalDeviceHint(device, readiness);
   return {
     id: 'ios-physical-device',
-    status: resolvePhysicalDeviceStatus(details, lockState, copyTransport),
-    summary: formatPhysicalDeviceSummary(device, details, lockState, copyTransport),
+    status: resolvePhysicalDeviceStatus(readiness),
+    summary: formatPhysicalDeviceSummary(device, readiness),
     ...(hint ? { hint } : {}),
     evidence: {
-      transportType: details?.transportType ?? null,
-      tunnelState: details?.tunnelState ?? null,
-      passcodeRequired: lockState?.passcodeRequired ?? null,
-      unlockedSinceBoot: lockState?.unlockedSinceBoot ?? null,
-      ...(copyTransport ? { copyTransport } : {}),
+      transportType: readiness.transportType ?? null,
+      tunnelState: readiness.tunnelState ?? null,
+      passcodeRequired: readiness.passcodeRequired ?? null,
+      unlockedSinceBoot: readiness.unlockedSinceBoot ?? null,
+      developerMode: readiness.available ? readiness.developerMode : null,
+      developerDiskImage: readiness.available ? readiness.developerDiskImage : null,
     },
   };
-}
-
-function resolvePhysicalDeviceReadinessHint(
-  device: DeviceInfo,
-  details: IosDeviceDetails | null,
-  lockState: IosDeviceLockState | null,
-  copyTransport: IosCopyTransportProbeResult | undefined,
-): string | undefined {
-  if (lockState?.passcodeRequired === true) {
-    const bootNote =
-      lockState.unlockedSinceBoot === false ? ' and enter the passcode once after boot' : '';
-    const copyNote =
-      copyTransport && copyTransport.status !== 'pass'
-        ? ' The copy-transport probe stalled/failed while locked.'
-        : ' File-copy operations (`devicectl device copy from`) can hang or time out while locked.';
-    return `Unlock ${device.name}${bootNote}, then retry.${copyNote}`;
-  }
-  if (copyTransport?.status === 'timeout') {
-    const lockContext = lockState?.passcodeRequired === false ? ' while unlocked' : '';
-    return `CoreDevice files-domain readiness probe timed out${lockContext}. Reconnect the cable or restart Xcode and CoreDeviceService, then retry.`;
-  }
-  if (copyTransport?.status === 'failed') {
-    return `CoreDevice files-domain readiness probe failed. Verify trust and connection with \`xcrun devicectl device info files --device ${device.id} --domain-type systemCrashLogs\`.`;
-  }
-  const lockKnown = lockState?.passcodeRequired !== undefined;
-  if (!details && !lockKnown) {
-    return `CoreDevice did not report details or lock state. Run \`xcrun devicectl device info details --device ${device.id} --json-output -\` and \`xcrun devicectl device info lockState --device ${device.id} --json-output -\` while unlocked and connected by cable.`;
-  }
-  if (!lockKnown) {
-    return `CoreDevice did not report lock state. Run \`xcrun devicectl device info lockState --device ${device.id} --json-output -\` while unlocked and connected by cable.`;
-  }
-  if (!details) {
-    return `CoreDevice did not report device details. Run \`xcrun devicectl device info details --device ${device.id} --json-output -\` while unlocked and connected by cable.`;
-  }
-  return undefined;
 }
 
 function appleProbeCheck(probe: AppleToolchainProbe): DoctorCheck {

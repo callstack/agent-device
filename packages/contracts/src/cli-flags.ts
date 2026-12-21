@@ -95,7 +95,6 @@ export type CliFlags = CloudProviderProfileFields &
     testIme?: boolean;
     androidDeviceAllowlist?: string;
     remote?: boolean;
-    probeCopy?: boolean;
     session?: string;
     targetApp?: string;
     metroHost?: string;

@@ -7,5 +7,4 @@ export type DoctorOptions = {
   kind: DoctorKind;
   shouldProbeMetro: boolean;
   remote: boolean;
-  probeCopy: boolean;
 };

@@ -59,22 +59,18 @@ const doctorCommandMetadata = defineFieldCommandMetadata(
       'Installed app package/bundle id or app name to verify without opening a session.',
     ),
     remote: booleanField('Check remote connection setup instead of local device inventory.'),
-    probeCopy: booleanField(
-      'Run a bounded read-only CoreDevice files-domain readiness probe on physical iOS devices.',
-    ),
   },
 );
 
 const doctorCliSchema = {
   usageOverride: 'doctor [--platform ios|android|harmonyos|vega|macos|linux|web|apple]',
-  allowedFlags: ['targetApp', 'remote', 'probeCopy'],
+  allowedFlags: ['targetApp', 'remote'],
 } as const satisfies CommandSchemaOverride;
 
 const doctorCliReader: CliReader = (_positionals, flags) => ({
   ...commonInputFromFlags(flags),
   targetApp: flags.targetApp,
   remote: flags.remote,
-  probeCopy: flags.probeCopy,
 });
 
 const doctorDaemonWriter: DaemonWriter = direct(PUBLIC_COMMANDS.doctor);
@@ -86,7 +82,7 @@ export const doctorCommandFacet = defineCommandFacet({
     summary: 'Diagnose device, app, dev-server, and RN/Expo readiness',
     searchHint: 'health check setup troubleshoot',
     cliDetail:
-      'Run doctor locally on the Metro host from your project directory. For local Metro on Android ADB or Limrun iOS, open <app> --metro-port 8085 verifies the project and forwards that port. Doctor checks reachability without creating a route. Doctor decides whether to check Metro reachability from the project or runtime settings. The daemon skips Metro checks for requests through the proxy and for all HTTP requests to a daemon with an auth hook. On iOS simulators doctor also warms the XCTest runner build cache in the background when missing. On physical iOS devices doctor reports CoreDevice transport, tunnel, and lock state; pass --probe-copy to run a bounded read-only CoreDevice files-domain readiness probe. Pass --app to verify a target app on the one matching booted device without opening a session. Use --remote to check remote connection setup without probing local devices. Doctor answers by its request deadline. A platform whose device inventory has not answered by then gets a device-<platform> check with evidence.reason doctor_inventory_deadline_exceeded. Default output is compact. Use --json for full checks and evidence.',
+      'Run doctor locally on the Metro host from your project directory. For local Metro on Android ADB or Limrun iOS, open <app> --metro-port 8085 verifies the project and forwards that port. Doctor checks reachability without creating a route. Doctor decides whether to check Metro reachability from the project or runtime settings. The daemon skips Metro checks for requests through the proxy and for all HTTP requests to a daemon with an auth hook. On iOS simulators doctor also warms the XCTest runner build cache in the background when missing. Pass --app to verify a target app on the one matching booted device without opening a session. Use --remote to check remote connection setup without probing local devices. Doctor answers by its request deadline. A platform whose device inventory has not answered by then gets a device-<platform> check with evidence.reason doctor_inventory_deadline_exceeded. Default output is compact. Use --json for full checks and evidence.',
     mcpDetail:
       'For Metro reachability, run doctor locally on the Metro host from your project directory. On iOS simulators doctor also warms the XCTest runner build cache in the background when missing.',
   },

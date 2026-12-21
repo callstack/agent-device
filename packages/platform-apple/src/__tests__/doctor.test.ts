@@ -5,16 +5,12 @@ const {
   mockHasCachedRunnerArtifact,
   mockPrewarmRunnerCache,
   mockHostPlatform,
-  mockReadIosDeviceDetails,
-  mockReadIosDeviceLockState,
-  mockProbeIosCopyTransport,
+  mockReadIosDeviceReadiness,
 } = vi.hoisted(() => ({
   mockHasCachedRunnerArtifact: vi.fn(),
   mockPrewarmRunnerCache: vi.fn(),
   mockHostPlatform: vi.fn(),
-  mockReadIosDeviceDetails: vi.fn(),
-  mockReadIosDeviceLockState: vi.fn(),
-  mockProbeIosCopyTransport: vi.fn(),
+  mockReadIosDeviceReadiness: vi.fn(),
 }));
 
 vi.mock('../core/runner-client.ts', () => ({
@@ -22,9 +18,7 @@ vi.mock('../core/runner-client.ts', () => ({
   prewarmAppleRunnerCache: mockPrewarmRunnerCache,
 }));
 vi.mock('../core/physical-device-coredevice.ts', () => ({
-  readIosDeviceDetails: mockReadIosDeviceDetails,
-  readIosDeviceLockState: mockReadIosDeviceLockState,
-  probeIosCopyTransport: mockProbeIosCopyTransport,
+  readIosDeviceReadiness: mockReadIosDeviceReadiness,
 }));
 vi.mock('@agent-device/host-kit/process', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@agent-device/host-kit/process')>()),
@@ -63,9 +57,7 @@ beforeEach(() => {
   mockPrewarmRunnerCache.mockResolvedValue(undefined);
   mockHostPlatform.mockReset();
   mockHostPlatform.mockReturnValue('darwin');
-  mockReadIosDeviceDetails.mockReset();
-  mockReadIosDeviceLockState.mockReset();
-  mockProbeIosCopyTransport.mockReset();
+  mockReadIosDeviceReadiness.mockReset();
 });
 
 test('does not warm non-iOS, physical, or provider-backed devices', async () => {
@@ -146,6 +138,23 @@ test.each(['before', 'during'])('expiry %s the cache read stops warmup', async (
   assert.equal(mockPrewarmRunnerCache.mock.calls.length, 0);
 });
 
+const REMEDIES = {
+  developerModeOff: 'Enable Developer Mode.',
+  developerDiskImageUnavailable: 'Wait for Xcode device support.',
+};
+
+const ready = (overrides: Record<string, unknown> = {}) => ({
+  available: true,
+  developerMode: 'enabled',
+  developerDiskImage: 'available',
+  transportType: 'wired',
+  tunnelState: 'connected',
+  passcodeRequired: false,
+  unlockedSinceBoot: true,
+  remedies: REMEDIES,
+  ...overrides,
+});
+
 test('physical device readiness skips ineligible devices and hosts', async () => {
   const xctestDevice: DeviceInfo = { ...IOS_DEVICE, iosPhysicalDeviceBackend: 'xctest' };
   for (const device of [ANDROID_EMULATOR, IOS_SIMULATOR, MACOS_DEVICE, xctestDevice]) {
@@ -154,133 +163,54 @@ test('physical device readiness skips ineligible devices and hosts', async () =>
   assert.equal(await applePhysicalDeviceReadinessCheck(IOS_DEVICE, contextWith(true)), undefined);
   mockHostPlatform.mockReturnValue('linux');
   assert.equal(await applePhysicalDeviceReadinessCheck(IOS_DEVICE, contextWith()), undefined);
-  assert.equal(mockReadIosDeviceDetails.mock.calls.length, 0);
-  assert.equal(mockReadIosDeviceLockState.mock.calls.length, 0);
+  assert.equal(mockReadIosDeviceReadiness.mock.calls.length, 0);
 });
 
-test('physical device readiness reports pass when unlocked and warn when locked', async () => {
-  mockReadIosDeviceDetails.mockResolvedValue({ transportType: 'wired', tunnelState: 'connected' });
-  mockReadIosDeviceLockState.mockResolvedValue({
-    passcodeRequired: false,
-    unlockedSinceBoot: true,
-  });
+test('physical device readiness reports pass, locked/degraded warn, and unreadable info', async () => {
+  mockReadIosDeviceReadiness.mockResolvedValue(ready());
   const ok = await applePhysicalDeviceReadinessCheck(IOS_DEVICE, contextWith());
-  assert.ok(ok);
-  assert.equal(ok.id, 'ios-physical-device');
-  assert.equal(ok.status, 'pass');
-  assert.match(ok.summary, /transport=wired, tunnel=connected, lock=unlocked/);
-  assert.equal(ok.hint, undefined);
-  assert.deepEqual(ok.evidence, {
+  assert.equal(ok?.id, 'ios-physical-device');
+  assert.equal(ok?.status, 'pass');
+  assert.equal(ok?.hint, undefined);
+  assert.match(ok?.summary ?? '', /transport=wired, tunnel=connected, lock=unlocked/);
+  assert.deepEqual(ok?.evidence, {
     transportType: 'wired',
     tunnelState: 'connected',
     passcodeRequired: false,
     unlockedSinceBoot: true,
+    developerMode: 'enabled',
+    developerDiskImage: 'available',
   });
-  assert.equal(mockProbeIosCopyTransport.mock.calls.length, 0);
 
-  mockReadIosDeviceLockState.mockResolvedValue({
-    passcodeRequired: true,
-    unlockedSinceBoot: false,
-  });
+  mockReadIosDeviceReadiness.mockResolvedValue(
+    ready({
+      developerMode: 'disabled',
+      developerDiskImage: 'unavailable',
+      passcodeRequired: true,
+      unlockedSinceBoot: false,
+    }),
+  );
   const locked = await applePhysicalDeviceReadinessCheck(IOS_DEVICE, contextWith());
-  assert.ok(locked);
-  assert.equal(locked.status, 'warn');
-  assert.match(locked.summary, /lock=locked \(not unlocked since boot\)/);
-  assert.match(locked.hint ?? '', /Unlock iPhone.*once after boot/);
-  assert.equal(locked.evidence?.passcodeRequired, true);
-});
+  assert.equal(locked?.status, 'warn');
+  assert.match(
+    locked?.summary ?? '',
+    /lock=locked \(not unlocked since boot\).*developerMode=disabled/,
+  );
+  assert.match(locked?.hint ?? '', /Unlock iPhone.*once after boot.*Enable Developer Mode/);
 
-test('physical device readiness reports info when lock state or details are unreadable', async () => {
-  mockReadIosDeviceDetails.mockResolvedValue({ transportType: 'wired', tunnelState: 'connected' });
-  mockReadIosDeviceLockState.mockResolvedValue(null);
-  const lockUnreadable = await applePhysicalDeviceReadinessCheck(IOS_DEVICE, contextWith());
-  assert.ok(lockUnreadable);
-  assert.equal(lockUnreadable.status, 'info');
-  assert.match(lockUnreadable.summary, /lock=unreadable/);
-  assert.match(lockUnreadable.hint ?? '', /devicectl device info lockState/);
-
-  mockReadIosDeviceDetails.mockResolvedValue(null);
-  mockReadIosDeviceLockState.mockResolvedValue(null);
+  mockReadIosDeviceReadiness.mockResolvedValue({
+    available: false,
+    reason: 'device_readiness_unreadable',
+    hint: 'Read details directly.',
+  });
   const unreadable = await applePhysicalDeviceReadinessCheck(IOS_DEVICE, contextWith());
-  assert.ok(unreadable);
-  assert.equal(unreadable.status, 'info');
-  assert.match(unreadable.summary, /lock=unreadable/);
-  assert.match(unreadable.hint ?? '', /devicectl device info lockState/);
-});
+  assert.equal(unreadable?.status, 'info');
+  assert.equal(unreadable?.hint, 'Read details directly.');
 
-test.each([
-  {
-    name: 'pass',
-    lockState: { passcodeRequired: false, unlockedSinceBoot: true },
-    probe: { status: 'pass', durationMs: 42, fileCount: 3 },
-    status: 'pass',
-    hint: undefined,
-    notHint: undefined,
-  },
-  {
-    name: 'unlocked CoreDevice timeout',
-    lockState: { passcodeRequired: false, unlockedSinceBoot: true },
-    probe: {
-      status: 'timeout',
-      durationMs: 5000,
-      reason: 'coredevice-timeout',
-      detail: 'timed out',
-    },
-    status: 'warn',
-    hint: /timed out while unlocked.*CoreDeviceService/,
-    notHint: undefined,
-  },
-  {
-    name: 'unreadable lock state CoreDevice timeout',
-    lockState: null,
-    probe: {
-      status: 'timeout',
-      durationMs: 5000,
-      reason: 'coredevice-timeout',
-      detail: 'timed out',
-    },
-    status: 'warn',
-    hint: /CoreDeviceService/,
-    notHint: /while unlocked/,
-  },
-  {
-    name: 'failed probe',
-    lockState: { passcodeRequired: false, unlockedSinceBoot: true },
-    probe: {
-      status: 'failed',
-      durationMs: 120,
-      reason: 'probe-failed',
-      detail: 'ERROR: refused',
-    },
-    status: 'warn',
-    hint: /Verify trust and connection.*systemCrashLogs/,
-    notHint: undefined,
-  },
-  {
-    name: 'locked device stall',
-    lockState: { passcodeRequired: true, unlockedSinceBoot: true },
-    probe: { status: 'timeout', durationMs: 5000, reason: 'device-locked', detail: 'timed out' },
-    status: 'warn',
-    hint: /Unlock iPhone/,
-    notHint: undefined,
-  },
-])(
-  'physical device readiness surfaces --probe-copy $name',
-  async ({ lockState, probe, status, hint, notHint }) => {
-    mockReadIosDeviceDetails.mockResolvedValue({
-      transportType: 'wired',
-      tunnelState: 'connected',
-    });
-    mockReadIosDeviceLockState.mockResolvedValue(lockState);
-    mockProbeIosCopyTransport.mockResolvedValue(probe);
-    const check = await applePhysicalDeviceReadinessCheck(IOS_DEVICE, {
-      ...contextWith(),
-      probeCopy: true,
-    });
-    assert.equal(check?.status, status);
-    assert.deepEqual(check?.evidence?.copyTransport, probe);
-    if (hint) assert.match(check?.hint ?? '', hint);
-    else assert.equal(check?.hint, undefined);
-    if (notHint) assert.doesNotMatch(check?.hint ?? '', notHint);
-  },
-);
+  mockReadIosDeviceReadiness.mockResolvedValue(
+    ready({ passcodeRequired: undefined, unlockedSinceBoot: undefined }),
+  );
+  const lockUnreadable = await applePhysicalDeviceReadinessCheck(IOS_DEVICE, contextWith());
+  assert.equal(lockUnreadable?.status, 'info');
+  assert.match(lockUnreadable?.hint ?? '', /devicectl device info lockState/);
+});

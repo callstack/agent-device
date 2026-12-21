@@ -47,28 +47,15 @@ test('deviceChecks delegates Apple physical devices to applePhysicalDeviceReadin
   const check = {
     id: 'ios-physical-device',
     status: 'pass',
-    summary: 'Physical iOS device iPhone: transport=wired, tunnel=connected, lock=unlocked',
+    summary: 'Physical iOS device iPhone: lock=unlocked',
   };
-  mockApplePhysicalDeviceReadinessCheck.mockResolvedValue(check);
+  mockApplePhysicalDeviceReadinessCheck
+    .mockResolvedValueOnce(check)
+    .mockResolvedValueOnce(undefined);
+  const diagnostics = createHostDiagnostics(createLiveTestHostEnvironment());
 
-  const result = await createHostDiagnostics(createLiveTestHostEnvironment()).deviceChecks(
-    IOS_DEVICE,
-    context,
-  );
-
-  expect(result).toEqual([check]);
-  expect(mockApplePhysicalDeviceReadinessCheck).toHaveBeenCalledWith(IOS_DEVICE, context);
-});
-
-test('deviceChecks returns an empty list when applePhysicalDeviceReadinessCheck resolves undefined', async () => {
-  mockApplePhysicalDeviceReadinessCheck.mockResolvedValue(undefined);
-
-  const result = await createHostDiagnostics(createLiveTestHostEnvironment()).deviceChecks(
-    IOS_DEVICE,
-    context,
-  );
-
-  expect(result).toEqual([]);
+  expect(await diagnostics.deviceChecks(IOS_DEVICE, context)).toEqual([check]);
+  expect(await diagnostics.deviceChecks(IOS_DEVICE, context)).toEqual([]);
   expect(mockApplePhysicalDeviceReadinessCheck).toHaveBeenCalledWith(IOS_DEVICE, context);
 });
 
