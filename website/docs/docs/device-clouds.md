@@ -66,10 +66,11 @@ Run `agent-device` on Linux. The iOS Simulator runs on a remote Mac, so the Linu
 
 For a layout change, [save a screenshot](#capture-an-ios-app-screenshot-for-a-pull-request). For a gesture or a transition, choose a device that supports screen recording. If you already have a Mac with a local simulator, you can [capture both files](/docs/commands#media-and-logs) there.
 
-For a hosted device, [check screen recording support](/docs/capabilities#evidence-and-diagnostics-hosted-provider-sessions) before you book. A live viewer does not guarantee a downloadable video.
+For a hosted device, [check screen recording support](/docs/capabilities#evidence-and-diagnostics-hosted-provider-sessions) before you book. A live viewer does not guarantee a downloadable video. DeviceRouter has no recording filter in `--needs`. To select Limrun, add `--vendor limrun` to the capped `connect cloud` command below.
 
 - **During the session:** On [Limrun](/docs/limrun#record-the-screen), start recording before the interaction. Stop recording before you disconnect to download the MP4. The recording includes the whole screen.
 - **After the session:** If you use your own BrowserStack, AWS Device Farm, or TestMu AI account, [retrieve the video after you close the session](#retrieve-artifacts-after-close). The provider can take time to prepare it.
+- **Revyl session link:** If you book directly with `connect revyl` on Revyl’s public backend, keep the [session link](/docs/revyl#watch-the-session) from `close`. Members of your Revyl organization can watch the recording there. DeviceRouter sessions do not include this link.
 
 Upload the files you want reviewers to see as CI job artifacts. Check the files for sensitive data before you share them.
 
@@ -138,7 +139,7 @@ Pick the provider whose account and devices you use:
 | Credentials | `BROWSERSTACK_USERNAME`, `BROWSERSTACK_ACCESS_KEY` | The AWS CLI credential chain, such as `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION` | `LT_USERNAME`, `LT_ACCESS_KEY` | `LIMRUN_API_KEY` (optional `LIMRUN_REGION`), or `LIM_*_INSTANCE_*` for an existing instance | `REVYL_API_KEY` (optional `REVYL_API_URL` for another Revyl backend) |
 | Device allocated on | `open` | `open` | `open` | First device command, such as `install` or `open` | First device command, such as `open` |
 | App source | `--provider-app`: `bs://` reference, HTTP(S) URL, or local path | `--aws-app-arn` upload ARN; no install after allocation | `--provider-app`: `lt://` reference, HTTP(S) URL, or local path | `install <id> <path-or-url>`, or `open <asset-name>` for an uploaded asset | `--provider-app`: a public HTTPS URL only, installed when the device starts |
-| Artifacts after `close` | Video, Appium and device logs, dashboard and public links | Video and log files, once AWS finalizes them | Video, Appium, device, network, and command logs, screenshots, dashboard link | [Save the recording during the session](/docs/limrun#record-the-screen). | For a session `connect revyl` rents on the public backend (`https://backend.revyl.ai`), the session's Revyl page with its recording; the same link shows the device live while it runs |
+| Artifacts after `close` | Video, Appium and device logs, dashboard and public links | Video and log files, once AWS finalizes them | Video, Appium, device, network, and command logs, screenshots, dashboard link | [HAR file if enabled](/docs/limrun#get-artifacts-and-troubleshoot). [Save the recording during the session](/docs/limrun#record-the-screen). | For a session `connect revyl` rents on the public backend (`https://backend.revyl.ai`), the session's Revyl page with its recording; the same link shows the device live while it runs |
 | Port reverse | No; use BrowserStack Local | No | No | Android over ADB; not on iOS | No; publish the app server at a public URL |
 | Live `network dump` | No; the provider owns the network path | No; the provider owns the network path | No; the provider owns the network path | Yes | No; the provider owns the network path |
 
