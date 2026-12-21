@@ -259,6 +259,41 @@ extension RunnerTests {
     XCTAssertEqual(answer, "Unanswered")
   }
 
+  /// The labeled acquisition spends one snapshot read on the alert's buttons (#5793): the
+  /// per-attribute queries it replaced cost a host round trip each and spent the command's whole
+  /// budget on a busy phone. The count is the evidence — one reported read answers the choice —
+  /// and the reporter's canary proves the labeled accept through it still activates the named
+  /// button and nothing else.
+  @MainActor
+  func testLabeledAlertChoiceAcquiresTheButtonsInOneRead() throws {
+    let answer = try answerDeclineChoiceAlert { alert in
+      var snapshotReads = 0
+      alertButtonSnapshotForTesting = { scope, _ in
+        snapshotReads += 1
+        return try scope.snapshot()
+      }
+      defer { alertButtonSnapshotForTesting = nil }
+      let response = try handleAlert(alert, action: "accept", label: "Allow", deadline: alertTestDeadline)
+      XCTAssertTrue(response.ok, String(describing: response.error))
+      XCTAssertEqual(snapshotReads, 1, "acquisition must answer every button fact from one reported read")
+    }
+    XCTAssertEqual(answer, "Authorized", "the named button is the one the app answers")
+  }
+
+  /// A reported read that fails fails the acquisition like any modal read: the choice is never
+  /// made from a partial report, and nothing is activated.
+  @MainActor
+  func testLabeledAlertChoiceFailsTheAcquisitionWhenTheReportedReadFails() throws {
+    let answer = try answerDeclineChoiceAlert { alert in
+      alertButtonSnapshotForTesting = { _, _ in throw ModalReadFailure.queryFailed }
+      defer { alertButtonSnapshotForTesting = nil }
+      let response = try handleAlert(alert, action: "accept", label: "Allow", deadline: alertTestDeadline)
+      XCTAssertFalse(response.ok)
+      XCTAssertEqual(response.error?.code, RunnerWireErrorCode.alertUnresolved)
+    }
+    XCTAssertEqual(answer, "Unanswered")
+  }
+
   /// A label addresses SpringBoard's system alert only, so the app's own alert under it is no target.
   @MainActor
   func testAlertLabelNeverResolvesTheAppsOwnAlert() throws {

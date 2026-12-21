@@ -211,8 +211,10 @@ extension RunnerTests {
           if !candidate.exists || !candidate.isHittable { return false }
           let frame = candidate.frame
           if frame.isNull || frame.isEmpty { return false }
+          // The query answered by this type, so the candidate's type is the type queried:
+          // reading it back is a host round trip for a known fact (#5793).
           let key = Self.modalActionDedupKey(
-            elementTypeRawValue: candidate.elementType.rawValue, frame: frame, label: candidate.label
+            elementTypeRawValue: type.rawValue, frame: frame, label: candidate.label
           )
           return seen.insert(key).inserted
         }

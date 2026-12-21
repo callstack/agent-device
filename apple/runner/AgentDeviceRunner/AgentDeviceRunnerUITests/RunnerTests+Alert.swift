@@ -476,17 +476,14 @@ extension RunnerTests {
   // Internal, not private: the dismiss-popup wiring is pinned by
   // RunnerTests+AlertTests, and the label rule itself by RunnerAlertButtonChoice.
   func chooseAlertButton(_ alert: RunnerAlert, action: String, label: String? = nil, deadline: Date) throws -> AlertButtonSelection {
-    let buttons: [XCUIElement]
-    if label == nil {
-      buttons = try readModalValue(deadline: deadline) { alert.actions.filter { $0.exists && $0.isEnabled } }
-    } else {
-      buttons = try enabledAlertButtons(in: alert, deadline: deadline)
+    if let label {
+      return try chooseLabeledAlertButton(alert, label: label, deadline: deadline)
     }
+    let buttons = try readModalValue(deadline: deadline) { alert.actions.filter { $0.exists && $0.isEnabled } }
     let labels = try readModalValue(deadline: deadline) {
       buttons.map { $0.label.trimmingCharacters(in: .whitespacesAndNewlines) }
     }
-    let choice = label.map { RunnerAlertButtonChoice.choice(for: labels, label: $0) }
-      ?? RunnerAlertButtonChoice.choice(for: labels, action: action, popupMarkerSurface: alert.source == .dismissPopup)
+    let choice = RunnerAlertButtonChoice.choice(for: labels, action: action, popupMarkerSurface: alert.source == .dismissPopup)
     switch choice {
     case .chosen(let index): return .button(buttons[index], label: labels[index])
     case .unrecognized: return .refused(ambiguous: false, labels: labels)
@@ -494,23 +491,112 @@ extension RunnerTests {
     }
   }
 
+  /// The labeled acquisition reads the alert's buttons once: one snapshot reports every button's
+  /// label, frame and enabled state, and one query resolves the chosen label to its live handle.
+  /// Reading each button's attributes with its own query costs a host round trip per attribute
+  /// and outlasted the command's budget on a busy phone (#5793). The tap's verification still
+  /// reads the chosen button live; only the acquisition's per-attribute fan-out is replaced. A
+  /// read that raises, or lands past the deadline, fails the acquisition like any modal read:
+  /// the choice is never made from a partial report.
+  private func chooseLabeledAlertButton(
+    _ alert: RunnerAlert, label: String, deadline: Date
+  ) throws -> AlertButtonSelection {
+    let scope = try modalButtonScope(
+      in: alert.root, host: alert.source == .blockingSystemModal ? systemModalHost : nil, deadline: deadline
+    )
+    let reports = try reportedAlertButtons(in: scope, deadline: deadline)
+    let enabled = AlertButtonAcquisition.enabledButtons(from: reports)
+    let labels = enabled.map { $0.label.trimmingCharacters(in: .whitespacesAndNewlines) }
+    switch RunnerAlertButtonChoice.choice(for: labels, label: label) {
+    case .unrecognized: return .refused(ambiguous: false, labels: labels)
+    case .ambiguous: return .refused(ambiguous: true, labels: labels)
+    case .chosen(let index):
+      // The handle query answers by the chosen button's raw label. A label the query no longer
+      // resolves failed the acquisition rather than tap a guess; a label several handles carry
+      // stays the verification's to settle, which refuses the tap unless the handle it reads is
+      // the one enabled match at the chosen frame.
+      let handles = try readModalElements(deadline: deadline) {
+        scope.descendants(matching: .button)
+          .matching(NSPredicate(format: "label == %@", enabled[index].label))
+          .allElementsBoundByIndex
+      }
+      guard let button = handles.first else { throw ModalReadFailure.queryFailed }
+      return .button(button, label: labels[index])
+    }
+  }
+
+  /// One snapshot read of the alert's button scope, reported as the acquisition's button facts:
+  /// every button's raw label, frame and enabled state in one host round trip.
+  private func reportedAlertButtons(in scope: XCUIElement, deadline: Date) throws -> [AlertButtonReport] {
+    guard Date() < deadline else { throw ModalReadFailure.deadlineExceeded }
+    let snapshot = try alertButtonScopeSnapshot(in: scope, deadline: deadline)
+    guard Date() < deadline else { throw ModalReadFailure.deadlineExceeded }
+    var reports: [AlertButtonReport] = []
+    func collect(_ node: XCUIElementSnapshot) {
+      if node.elementType == .button {
+        reports.append(AlertButtonReport(label: node.label, frame: node.frame, isEnabled: node.isEnabled))
+      }
+      node.children.forEach(collect)
+    }
+    collect(snapshot)
+    return reports
+  }
+
+  /// The acquisition's one snapshot read. The unit-test seam replaces this read only, so a test
+  /// counts the read while the walk, the choice and the handle query around it stay production.
+  private func alertButtonScopeSnapshot(in scope: XCUIElement, deadline: Date) throws -> XCUIElementSnapshot {
+#if AGENT_DEVICE_RUNNER_UNIT_TESTS
+    if let override = alertButtonSnapshotForTesting {
+      guard let snapshot = try override(scope, deadline) else { throw ModalReadFailure.queryFailed }
+      return snapshot
+    }
+#endif
+    guard Date() < deadline else { throw ModalReadFailure.deadlineExceeded }
+    let (snapshot, exception) = catchingObjCException(fallback: nil as XCUIElementSnapshot?) {
+      try? scope.snapshot()
+    }
+    guard exception == nil, let snapshot else { throw ModalReadFailure.queryFailed }
+    return snapshot
+  }
+
   /// Every enabled answer, excluding the PineBoard focus hint. A label shared with a button that is not
   /// hittable yet still reads as a duplicate. The same control can surface twice in one query, so
   /// entries with the same frame and label count once. Hittability is the chosen button's own gate.
-  private func enabledAlertButtons(in alert: RunnerAlert, deadline: Date) throws -> [XCUIElement] {
+  /// One read answers a candidate's existence, enabled state, frame and label, and the label the
+  /// dedup identity uses is the label the caller's uniqueness filter matches, so no button is
+  /// read twice for one fact (#5793).
+  private func enabledAlertButtons(in alert: RunnerAlert, deadline: Date) throws -> [(button: XCUIElement, label: String)] {
     let host = alert.source == .blockingSystemModal ? systemModalHost : nil
     let root = try modalButtonScope(in: alert.root, host: host, deadline: deadline)
     let candidates = try readModalElements(deadline: deadline) {
       root.descendants(matching: .button).allElementsBoundByIndex
     }
     var seen = Set<String>()
-    return try candidates.filter { candidate in
-      try readModalValue(deadline: deadline) {
-        guard candidate.exists, candidate.isEnabled else { return false }
-        let frame = candidate.frame
-        return seen.insert("\(frame.origin.x)-\(frame.origin.y)-\(frame.size.width)-\(frame.size.height)-\(candidate.label)").inserted
+    var enabled: [(button: XCUIElement, label: String)] = []
+    for candidate in candidates {
+      // Existence first, then enabled state: a candidate that is neither reads no further
+      // attribute, as the filter's short-circuit read did.
+      let facts = try readModalValue(deadline: deadline) {
+        var exists = false
+        var isEnabled = false
+        var frame = CGRect.null
+        var label = ""
+        exists = candidate.exists
+        if exists {
+          isEnabled = candidate.isEnabled
+          if isEnabled {
+            frame = candidate.frame
+            label = candidate.label
+          }
+        }
+        return (exists: exists, isEnabled: isEnabled, frame: frame, label: label)
       }
+      guard facts.isEnabled,
+        seen.insert(AlertButtonAcquisition.dedupKey(frame: facts.frame, label: facts.label)).inserted
+      else { continue }
+      enabled.append((candidate, facts.label.trimmingCharacters(in: .whitespacesAndNewlines)))
     }
+    return enabled
   }
 
   /// The alert still presents what it presented when the button was chosen, and the button is still
@@ -527,7 +613,7 @@ extension RunnerTests {
     if requiresUniqueLabel {
       guard let enabled = try? enabledAlertButtons(in: alert, deadline: deadline),
         let frames = try? readModalValue(deadline: deadline, {
-          enabled.filter { $0.label.trimmingCharacters(in: .whitespacesAndNewlines) == label }.map(\.frame)
+          enabled.filter { $0.label == label }.map(\.button.frame)
         }),
         frames == [frame]
       else { return false }
