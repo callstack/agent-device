@@ -96,6 +96,7 @@ function indexArkUiLabels(root: ArkUiLayoutNode): ReadonlyMap<ArkUiLayoutNode, s
     const attributes = node.attributes ?? {};
     const valueField = insideValueField || arkUiIsValueField(attributes);
     if (
+      attributes.visible !== false && attributes.visible !== 'false' &&
       !valueField &&
       !node.children?.length &&
       (attributes.type === 'Button' || attributes.type === 'Text')
@@ -110,7 +111,7 @@ function indexArkUiLabels(root: ArkUiLayoutNode): ReadonlyMap<ArkUiLayoutNode, s
       textBelow ??= childText;
       controls += (controlsBelow.get(child) ?? 0) + (isClickableArkUiNode(child) ? 1 : 0);
     }
-    const candidate = textBelow ?? arkUiLabelSource(node);
+    const candidate = valueField ? undefined : textBelow ?? arkUiLabelSource(node);
     textOfSubtree.set(node, candidate);
     controlsBelow.set(node, controls);
     return candidate;
@@ -175,7 +176,9 @@ function arkUiRenderedText(attributes: Record<string, unknown>): string | undefi
  * name anything a person would match. A node's own `value` still reports them unchanged.
  */
 function arkUiLabelSource(node: ArkUiLayoutNode): ArkUiLabelSource | undefined {
-  const text = arkUiRenderedText(node.attributes ?? {});
+  const attributes = node.attributes ?? {};
+  if (attributes.visible === false || attributes.visible === 'false') return undefined;
+  const text = arkUiRenderedText(attributes);
   return text === undefined || !/\p{L}/u.test(text) ? undefined : { node, text };
 }
 

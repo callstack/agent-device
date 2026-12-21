@@ -192,16 +192,20 @@ test('editable, secure and aggregated text do not become own-caption labels', ()
         { attributes: { type: 'Text', text: 'masked', password: true } },
         { attributes: { type: 'Button', text: 'masked', secure: 'true' } },
         { attributes: { type: 'Text', text: '', originalText: 'hidden' } },
+        { attributes: { type: 'Text', text: 'hidden', visible: false } },
         {
-          attributes: { type: 'Button', text: 'typed' },
-          children: [{ attributes: { type: 'TextInput', text: 'typed' } }],
+          attributes: { type: 'Button', clickable: 'true' },
+          children: [
+            { attributes: { type: 'TextInput', text: 'typed' } },
+            { attributes: { type: 'Text', text: 'hidden', visible: 'false' } },
+          ],
         },
       ],
     },
     { ...UNBOUNDED, maxNodes: 20 },
   );
 
-  assert.equal(nodes.length, 12);
+  assert.equal(nodes.length, 14);
   assert.ok(nodes.every((node) => node.label === undefined));
 });
 
