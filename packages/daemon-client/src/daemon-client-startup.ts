@@ -397,11 +397,9 @@ function emitDaemonTakeoverNotice(notice: DaemonTakeoverNotice): void {
 }
 
 type FailedDaemonStartup = {
-  cleanup?: DaemonRetirementResult;
   startError?: string;
   startupError?: NormalizedError;
   daemonProcess?: ExecDetachedExit | { pid: number };
-  retry: boolean;
   phases?: StartupPhaseObservation;
 } & (
   | {
@@ -410,10 +408,14 @@ type FailedDaemonStartup = {
         typeof DAEMON_UNAVAILABLE_REASONS.startupIdentityUnavailable.reason
       >;
       identityUnavailable?: undefined;
+      retry: boolean;
+      cleanup?: DaemonRetirementResult;
     }
   | {
       reason: typeof DAEMON_UNAVAILABLE_REASONS.startupIdentityUnavailable.reason;
       identityUnavailable: ProcessIdentityReadUnavailable;
+      retry: false;
+      cleanup?: never;
     }
 );
 
@@ -497,9 +499,6 @@ function resolveStartupFailureHint(
     case DAEMON_UNAVAILABLE_REASONS.startupCeiling.reason:
       return resolveStartupProgressHint(failure.reason, ceilingMs);
     case DAEMON_UNAVAILABLE_REASONS.startupExited.reason:
-      return exitedHint();
-    // A launch that threw before the spawn decided no reason; the startup never observed a
-    // daemon, so the exited advice is the honest one.
     case undefined:
       return exitedHint();
   }
@@ -572,7 +571,10 @@ async function settledStartupFailure(
   settings: DaemonClientSettings,
   launch: DaemonStartupLaunch,
   deadline: number,
-  startup: DaemonStartupWaitResult,
+  startup: Extract<
+    DaemonStartupWaitResult,
+    { kind: 'early_exit' | 'exit_unobserved' | 'stalled' | 'ceiling' }
+  >,
   observation: StartupPhaseObservation,
 ): Promise<FailedDaemonStartup> {
   const { cleanup, joined } = await retireStartupAttempt(settings, launch, deadline);
@@ -601,8 +603,12 @@ async function settledStartupFailure(
 /** The typed refusal of this launch's birth read, when the host refused it and the launch is still alive. */
 function birthReadRefusal(launch: DaemonStartupLaunch): ProcessIdentityReadUnavailable | undefined {
   if (launch.startTime) return undefined;
+  // The refusal answers first: a Windows launch has no refusal channel, and a read that merely
+  // named nothing is not a refusal, so neither pays for a liveness probe.
+  const refusal = launch.readBirthUnavailable();
+  if (refusal === undefined) return undefined;
   if (!isProcessAlive(launch.pid)) return undefined;
-  return launch.readBirthUnavailable();
+  return refusal;
 }
 
 async function recoverFailedDaemonLaunch(

@@ -70,15 +70,11 @@ export function readCurrentOwnerIdentityEvidence(): OwnerIdentityEvidence {
     unavailable = refusal;
   });
   // Only a readable birth is kept for the life of the process; every later call is free.
-  rememberOwnerIdentity(startTime);
-  if (startTime === null) {
-    // A field read that named no birth did not answer: the null is unknown evidence, never
-    // absence. Only a refused read or a missing tool names a cause.
-    return unavailable === undefined
-      ? { pid: process.pid, startTime: null }
-      : { pid: process.pid, startTime: null, unavailable };
-  }
-  return { pid: process.pid, startTime };
+  const identity = rememberOwnerIdentity(startTime);
+  // A refused read names its cause beside the null it left; a readable birth carries none.
+  if (identity.startTime === null && unavailable !== undefined)
+    return { pid: process.pid, startTime: null, unavailable };
+  return identity;
 }
 
 /**
@@ -118,10 +114,10 @@ function rememberedOwnerIdentity(): ReadableOwnerIdentity | undefined {
   return currentOwnerIdentity?.pid === process.pid ? { ...currentOwnerIdentity } : undefined;
 }
 
-function rememberOwnerIdentity(startTime: string | null): OwnerIdentity {
-  const identity = { pid: process.pid, startTime };
-  if (startTime !== null) currentOwnerIdentity = Object.freeze({ pid: process.pid, startTime });
-  return identity;
+function rememberOwnerIdentity(startTime: string | null): OwnerIdentityEvidence {
+  if (startTime === null) return { pid: process.pid, startTime: null };
+  currentOwnerIdentity = Object.freeze({ pid: process.pid, startTime });
+  return { pid: process.pid, startTime };
 }
 
 export function ownerIdentityMatches(
