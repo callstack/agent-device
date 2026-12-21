@@ -177,20 +177,15 @@ extension RunnerTests {
     case unknown
   }
 
-  enum CaretPreparation {
-    case beforeClear
-    case alreadyFocused
-    case justFocused
-  }
-
   struct TextEntryTarget {
     let element: XCUIElement?
     let refreshPoint: CGPoint?
     let prefersFocusedElement: Bool
     let contentTranslation: TextEntryContentTranslation
     let fromTapWitness: Bool
-    /// Select All needs no caret positioning once a single bound field has confirmed focus.
-    let caretPreparation: CaretPreparation
+    /// When true, try Select All before moving the caret. Otherwise prepare the caret first.
+    let defersCaretTap: Bool
+    let recheckFocusBeforeClear: Bool
     /// The input the first resolved element was. Once bound, resolution refuses any other input.
     let boundIdentity: TextEntryInputIdentity?
     /// The text input that sat under `refreshPoint` before the focus tap, which binds the target to
@@ -209,7 +204,8 @@ extension RunnerTests {
       prefersFocusedElement: Bool,
       contentTranslation: TextEntryContentTranslation,
       fromTapWitness: Bool = false,
-      caretPreparation: CaretPreparation = .beforeClear,
+      defersCaretTap: Bool = false,
+      recheckFocusBeforeClear: Bool = false,
       boundIdentity: TextEntryInputIdentity? = nil,
       inputAtRefreshPoint: TextInputAtPoint? = nil,
       postFocusRead: ResolvedTextEntryInput? = nil
@@ -219,7 +215,8 @@ extension RunnerTests {
       self.prefersFocusedElement = prefersFocusedElement
       self.contentTranslation = contentTranslation
       self.fromTapWitness = fromTapWitness
-      self.caretPreparation = caretPreparation
+      self.defersCaretTap = defersCaretTap
+      self.recheckFocusBeforeClear = recheckFocusBeforeClear
       self.boundIdentity = boundIdentity ?? inputAtRefreshPoint?.identity
       self.inputAtRefreshPoint = inputAtRefreshPoint
       self.postFocusRead = postFocusRead
@@ -238,7 +235,8 @@ extension RunnerTests {
         prefersFocusedElement: prefersFocusedElement,
         contentTranslation: contentTranslation,
         fromTapWitness: fromTapWitness,
-        caretPreparation: caretPreparation,
+        defersCaretTap: defersCaretTap,
+        recheckFocusBeforeClear: recheckFocusBeforeClear,
         boundIdentity: boundIdentity ?? input.identity,
         inputAtRefreshPoint: inputAtRefreshPoint
       )
@@ -328,9 +326,19 @@ extension RunnerTests {
       self.resolve = resolve
     }
 
-    mutating func refresh() throws -> ResolvedTextEntryInput? {
+    mutating func inputForClear(using runner: RunnerTests) throws -> (ResolvedTextEntryInput, String?)? {
+      guard let current = try input() else { return nil }
+      let existing = runner.textValueForClear(current.attributes)
+      guard target.recheckFocusBeforeClear, existing?.isEmpty != true else {
+        return (current, existing)
+      }
+      // Keyboard presentation can transfer focus between the tap and the first key.
       lastRead = nil
-      return try input()
+      guard let fresh = try input(), let snapshot = fresh.snapshot,
+            runner.snapshotHasKeyboardFocus(snapshot), let value = runner.textValueForClear(snapshot) else {
+        throw ClearFocusLost()
+      }
+      return (fresh, value)
     }
 
     mutating func input() throws -> ResolvedTextEntryInput? {
@@ -457,33 +465,11 @@ extension RunnerTests {
   }
 
   private func clearBoundInput(app: XCUIApplication, reader: inout TextEntryReader) throws -> TextEntryFailure? {
-    guard let input = try reader.input() else {
-      return nil
-    }
-    // Skip the clear (edge-tap, select all, delete bursts) ONLY when we can confirm the
-    // field is empty. Why skip: the edge-tap computes a point from the element frame, which can
-    // be stale after the field repositions on focus (e.g. the Settings search bar jumps
-    // bottom->top and reveals a "Suggestions" list) — tapping there navigates away instead of
-    // clearing; and replacing into an already-empty field is a no-op anyway.
-    // textValueForClear returns nil for secure (and unknown) fields, and for a placeholder that is
-    // itself a mask, where we CANNOT confirm emptiness — those must still be cleared, or
-    // replace would concatenate stale + new text. So distinguish nil (clear) from "" (skip). On iOS
-    // the masked route below can still prove a masked field empty.
-    let existing = textValueForClear(input.attributes)
-    if existing?.isEmpty == true {
-      return nil
-    }
-    let defersCaretTap = reader.target.caretPreparation != .beforeClear
-#if os(iOS) && targetEnvironment(simulator)
-    // Keyboard presentation can transfer focus between the tap and the first key.
-    if reader.target.caretPreparation == .justFocused {
-      guard let fresh = try reader.refresh(), let snapshot = fresh.snapshot,
-            snapshotHasKeyboardFocus(snapshot), let freshValue = textValueForClear(snapshot) else {
-        return .clearNotObserved
-      }
-      if freshValue.isEmpty { return nil }
-    }
-#endif
+    guard let (input, existing) = try reader.inputForClear(using: self) else { return nil }
+    // A caret tap can miss a field that moved on focus. Skip it only for confirmed empty
+    // text. A masked or unknown value still needs the clear.
+    if existing?.isEmpty == true { return nil }
+    let defersCaretTap = reader.target.defersCaretTap
     var valueLength = normalizedElementText(input.attributes.value).count
 #if os(iOS)
     // A masked value cannot aim the caret tap, which lands at the field's right edge, where an app
