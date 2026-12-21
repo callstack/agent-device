@@ -536,7 +536,7 @@ export const cloud = {
     },
   ],
   profiles:
-    '30 device profiles: 21 iOS and 9 Android, covering iPhone 15 to 18 Pro Max, iPads, Apple Watch, Pixels and Android TV. Out of the box `connect cloud` routes to providers agent-device supports natively (Expo Simulators). `connect cloud` installs `@agent-device/router`, which adds the Limrun, Revyl, ADC and run.cloud plugins.',
+    'After sign-in, run `agent-device connect cloud list` to see current models and OS versions. Out of the box `connect cloud` routes to providers agent-device supports natively (Expo Simulators). `connect cloud` installs `@agent-device/router`, which adds the Limrun, Revyl, ADC and run.cloud plugins.',
   anywhere: {
     headline: ['Same commands.', 'Any device, anywhere.'],
     lede: 'Your agent keeps the same agent-device workflow when it leaves your laptop: replay in CI, run from Linux against a Mac that hosts the simulators, or drive hosted devices.',
