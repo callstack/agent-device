@@ -439,7 +439,9 @@ extension RunnerTests {
     let announcedRelaunchCoversBinding =
       !performedActivation
       && firstInteractionWindow?.origin.announcesRelaunch(of: bundleId) == true
-    if !announcedRelaunchCoversBinding {
+    if announcedRelaunchCoversBinding {
+      snapshotXCTestPenaltyWarmupExemption.isPending = true
+    } else {
       beginFirstInteractionStabilization(origin: .activation)
     }
     return target
