@@ -169,3 +169,32 @@ test('a config holdMs never becomes a gesture pan hold; a typed field and gestur
   assert.doesNotThrow(() => readGesturePayload(fling.input));
   assert.equal('holdMs' in readGesturePayload(fling.input), false);
 });
+
+test('a config hideTouches never reaches the test tool; a typed field still does', async () => {
+  const { cwd, configPath } = hostPinnedTo({ hideTouches: true });
+  vi.stubEnv('AGENT_DEVICE_CONFIG', configPath);
+  const flow = path.join(cwd, 'login.ad');
+  fs.writeFileSync(flow, 'open com.example.app\n');
+  const requests: Array<{ flags?: Record<string, unknown> }> = [];
+  const transport: AgentDeviceDaemonTransport = async (request) => {
+    requests.push(request as { flags?: Record<string, unknown> });
+    return { ok: true, data: {} };
+  };
+  const executor = createCommandToolExecutor({
+    structuredContent: 'declared',
+    createClient: (config, devicePin) => createAgentDeviceClient(config, { transport, devicePin }),
+  });
+
+  const fromConfig = await executor.execute('test', { paths: [flow], recordVideo: true });
+  assert.equal(fromConfig.isError, false);
+  assert.equal(requests.length, 1);
+  assert.equal('hideTouches' in (requests[0]?.flags ?? {}), false);
+
+  const typed = await executor.execute('test', {
+    paths: [flow],
+    recordVideo: true,
+    hideTouches: true,
+  });
+  assert.equal(typed.isError, false);
+  assert.equal(requests[1]?.flags?.hideTouches, true);
+});
