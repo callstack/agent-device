@@ -281,14 +281,13 @@ describe('normalizeAgentBrowserSnapshot ref-less content', () => {
     expect(result.nodes.find((node) => node.ref === 'e2')?.value).toBe(String.raw`a\"b`);
   });
 
-  test('attaches geometry only to the nodes the backend can measure', async () => {
+  test('attaches bounds and test IDs by ref, skipping intervening text', async () => {
     const result = await normalizeAgentBrowserSnapshot(FORM_AFTER_SUBMIT, {
-      details: async (refs) =>
-        new Map(
-          refs.flatMap((ref) =>
-            ref === 'e2' ? [[ref, { rect: { x: 1, y: 2, width: 10, height: 20 } }] as const] : [],
-          ),
-        ),
+      details: async (refs) => {
+        expect(refs).toContain('e2');
+        const rect = { x: 1, y: 2, width: 10, height: 20 };
+        return new Map([['e2', { rect, identifier: 'name-field' }]]);
+      },
       frameContentInsets: async () => new Map(),
     });
 
@@ -298,6 +297,7 @@ describe('normalizeAgentBrowserSnapshot ref-less content', () => {
       width: 10,
       height: 20,
     });
+    expect(result.nodes.filter((node) => node.identifier).map((node) => node.ref)).toEqual(['e2']);
     expect(refLessNodes(result).every((node) => !node.rect)).toBe(true);
   });
 

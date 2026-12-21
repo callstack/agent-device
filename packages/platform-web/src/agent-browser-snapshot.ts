@@ -38,7 +38,7 @@ const PRESENTATIONAL_REFLESS_ROLES = new Set(['listmarker']);
  */
 const LABEL_ELEMENT_ROLES = new Set(['labeltext']);
 
-export type SnapshotRefDetails = { rect?: Rect; id?: string; testId?: string };
+export type SnapshotRefDetails = { rect?: Rect; identifier?: string };
 
 /** The border and padding between an iframe's border box and the viewport its document renders into. */
 export type FrameContentInset = { left: number; top: number; right: number; bottom: number };
@@ -53,7 +53,7 @@ type FrameContentInsetFetch = (
 
 type SnapshotRefFetch = {
   details: (refs: readonly string[]) => Promise<Map<string, SnapshotRefDetails>>;
-  frameContentInsets?: FrameContentInsetFetch;
+  frameContentInsets: FrameContentInsetFetch;
 };
 
 export async function normalizeAgentBrowserSnapshot(
@@ -92,14 +92,6 @@ async function attachRefDetails(
   const details = await fetch.details(
     drafts.flatMap((draft) => (draft.ref === undefined ? [] : [draft.ref])),
   );
-  for (const { ref, node } of drafts) {
-    if (!ref) continue;
-    const { id, testId } = details.get(ref) ?? {};
-    const identifier = id || testId;
-    if (identifier) node.identifier = identifier;
-    if (testId && testId !== identifier) node.testId = testId;
-  }
-  if (!fetch.frameContentInsets) return;
   const frameIndexes = drafts.map((draft) =>
     findAncestorIndex(drafts, draft.node.parentIndex, isFrameDraft),
   );
@@ -112,11 +104,13 @@ async function attachRefDetails(
   // content is placed.
   const frameViewports = new Map<number, FrameViewport>();
   for (const [index, draft] of drafts.entries()) {
-    const measured = draft.ref === undefined ? undefined : details.get(draft.ref)?.rect;
-    const placed = measured && placeRect(measured, frameViewports, frameIndexes[index]);
+    if (draft.ref === undefined) continue;
+    const detail = details.get(draft.ref);
+    if (detail?.identifier?.trim()) draft.node.identifier = detail.identifier;
+    const placed = detail?.rect && placeRect(detail.rect, frameViewports, frameIndexes[index]);
     if (!placed) continue;
     draft.node.rect = placed.visible;
-    const inset = draft.ref === undefined ? undefined : insets.get(draft.ref);
+    const inset = insets.get(draft.ref);
     const viewport = inset && frameViewport(placed, inset);
     if (viewport) frameViewports.set(index, viewport);
   }

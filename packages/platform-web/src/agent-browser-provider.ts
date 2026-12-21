@@ -342,15 +342,16 @@ async function captureAgentBrowserSnapshot(
   options: WebSnapshotOptions | undefined,
 ): Promise<WebSnapshotResult> {
   const data = await runJson(buildSnapshotArgs(options));
-  return await normalizeAgentBrowserSnapshot(data, {
-    details: (refs) => fetchRefDetails(runJson, refs, options?.includeRects === true),
-    frameContentInsets: options?.includeRects
-      ? (refs) =>
-          readRefsInBatches(runJson, refs, ['styles'], ({ styles }) =>
-            parseFrameContentInset(styles),
-          )
+  return await normalizeAgentBrowserSnapshot(
+    data,
+    options?.includeRects
+      ? {
+          details: (refs) => fetchRefDetails(runJson, refs),
+          frameContentInsets: (frameRefs) =>
+            readRefsInBatches(runJson, frameRefs, 'styles', parseFrameContentInset),
+        }
       : undefined,
-  });
+  );
 }
 
 /**
@@ -368,44 +369,44 @@ function buildSnapshotArgs(options: WebSnapshotOptions | undefined): string[] {
   ];
 }
 
-/** Bound each backend call to 200 refs, with at most three reads per ref. */
+/** Each batch handles up to 200 refs: two reads per box, one per frame style. */
 const MAX_REFS_PER_BATCH = 200;
 
 type AgentBrowserRunJson = (args: string[], run?: AgentBrowserRunOptions) => Promise<unknown>;
 
-type RefProperty = 'box' | 'styles' | 'id' | 'data-testid';
-
-/** Keep all reads for a ref together and validate every echo before assigning results. */
+/**
+ * Read data-testid alongside boxes in the same process. DOM ids can change between loads,
+ * so only the author-provided test hook can become a recorded identifier.
+ *
+ * Keep going after a failed read: --bail would lose every later ref in the batch.
+ */
 async function readRefsInBatches<T>(
   runJson: AgentBrowserRunJson,
   refs: readonly string[],
-  properties: readonly RefProperty[],
-  parse: (values: Partial<Record<RefProperty, unknown>>) => T | undefined,
+  property: 'box' | 'styles',
+  parse: (result: unknown, identifier?: string) => T | undefined,
 ): Promise<Map<string, T>> {
   const values = new Map<string, T>();
+  // No refs is an empty group list, so the loop below never runs and the backend is never called.
   for (let start = 0; start < refs.length; start += MAX_REFS_PER_BATCH) {
     const group = refs.slice(start, start + MAX_REFS_PER_BATCH);
-    const commands = group.flatMap((ref) =>
-      properties.map((property) =>
-        property === 'id' || property === 'data-testid'
-          ? ['get', 'attr', browserRefSelector(ref), property]
-          : ['get', property, browserRefSelector(ref)],
-      ),
-    );
+    const commands = group.map((ref) => ['get', property, browserRefSelector(ref)]);
+    if (property === 'box') {
+      for (const ref of group) {
+        commands.push(['get', 'attr', browserRefSelector(ref), 'data-testid']);
+      }
+    }
     const entries = parseBatchEntries(
       await runJson(['batch'], { stdin: JSON.stringify(commands) }),
       commands,
       refs.length,
       group.length,
     );
-    let index = 0;
-    for (const ref of group) {
-      const results: Partial<Record<RefProperty, unknown>> = {};
-      for (const property of properties) {
-        const entry = entries[index++];
-        if (entry?.success === true) results[property] = entry.result;
-      }
-      const value = parse(results);
+    for (const [index, ref] of group.entries()) {
+      const entry = entries[index];
+      const attr = entries[group.length + index];
+      const identifier = attr?.success ? readStringProperty(attr.result, 'value') : undefined;
+      const value = parse(entry?.success ? entry.result : undefined, identifier);
       if (value !== undefined) values.set(ref, value);
     }
   }
@@ -415,19 +416,14 @@ async function readRefsInBatches<T>(
 async function fetchRefDetails(
   runJson: AgentBrowserRunJson,
   refs: readonly string[],
-  includeRects: boolean,
 ): Promise<Map<string, SnapshotRefDetails>> {
-  const details = await readRefsInBatches(
-    runJson,
-    refs,
-    includeRects ? ['box', 'id', 'data-testid'] : ['id', 'data-testid'],
-    (results) => ({
-      rect: parseRect(results.box),
-      id: readStringProperty(results.id, 'value'),
-      testId: readStringProperty(results['data-testid'], 'value'),
-    }),
-  );
-  if (includeRects && refs.length > 0 && ![...details.values()].some((entry) => entry.rect)) {
+  // A capture with no addressable node asks nothing, which is also what keeps it from tripping the
+  // refusal below: nothing failed, there was nothing to measure.
+  const details = await readRefsInBatches(runJson, refs, 'box', (box, identifier) => ({
+    rect: parseRect(box),
+    identifier,
+  }));
+  if (refs.length > 0 && ![...details.values()].some((detail) => detail.rect)) {
     // An element the backend CAN see measures as a box even when it is hidden or zero-sized, so a
     // capture whose every ref failed answered to a ref namespace the snapshot does not publish —
     // typically refs that went stale between the snapshot and this fetch. Surfacing no geometry at
@@ -489,7 +485,7 @@ type AgentBrowserBatchEntry = {
  * ref it measured, so position is trusted only as the order of the echo, never as the pairing
  * itself. Anything that breaks that pairing — an answer that is not a list of entries, a list that
  * does not cover the commands sent, an entry with no verdict, an entry describing some other command
- * — means the results cannot be matched back and is refused, naming which invariant broke.
+ * — means the geometry cannot be matched back and is refused, naming which invariant broke.
  *
  * Each refusal is keyed by a stable `reason` identifier rather than by its own sentence, so a caller
  * branches on the failure without reading prose. `captureRefs` is the capture's whole ref count
@@ -505,7 +501,7 @@ function parseBatchEntries(
   const unusable = (reason: AgentBrowserBatchRefusal): AppError =>
     new AppError(
       'COMMAND_FAILED',
-      `agent-browser returned an unusable batch result for snapshot refs (${reason})`,
+      `agent-browser returned an unusable batch result for snapshot geometry (${reason})`,
       {
         cmd: AGENT_BROWSER,
         args: ['batch'],
@@ -542,7 +538,7 @@ function sameBatchCommand(
 
 function isBatchEntry(value: unknown): value is AgentBrowserBatchEntry {
   // An object with no verdict is not an answer about a ref: treated as a failed entry it would
-  // silently drop that node's facts.
+  // silently drop that node's geometry, which reads as "this element has no box".
   return isJsonObject(value) && typeof value.success === 'boolean';
 }
 

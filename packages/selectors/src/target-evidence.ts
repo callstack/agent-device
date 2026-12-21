@@ -72,7 +72,7 @@ export function computeTargetEvidence(
   // every list row is the measured case) is not selective — demote it to
   // role+label via the same shared predicate `buildSelectorChainForNode`
   // keys off, so the identity tuple and the selector chain never disagree.
-  const identity = demoteNonUniqueLocalIdentity(node, nodes);
+  const identity = demoteNonUniqueLocalIdentity(boundedLocalIdentity(node), nodes);
   if (mode === 'landmark' && identity.id === undefined && identity.label === undefined) {
     return undefined;
   }

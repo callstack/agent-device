@@ -1,10 +1,7 @@
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
-import { normalizeSelectorQuery as normalizeText } from '@agent-device/contracts/snapshot';
 import { AppError } from '@agent-device/kernel/errors';
 import { roleSpellingsOfNode } from './node.ts';
 import { tryParseSelectorChain } from './parse.ts';
-
-export { normalizeText };
 
 export const FIND_LOCATORS = ['any', 'text', 'label', 'value', 'role', 'id'] as const;
 export type FindLocator = (typeof FIND_LOCATORS)[number];
@@ -131,7 +128,7 @@ function matchNode(node: SnapshotNode, locator: FindLocator, query: string): num
     case 'value':
       return matchText(node.value, query);
     case 'id':
-      return Math.max(matchText(node.identifier, query), matchText(node.testId, query));
+      return matchText(node.identifier, query);
     case 'text':
     case 'any':
     default:
@@ -139,7 +136,6 @@ function matchNode(node: SnapshotNode, locator: FindLocator, query: string): num
         matchText(node.label, query),
         matchText(node.value, query),
         matchText(node.identifier, query),
-        matchText(node.testId, query),
       );
   }
 }
@@ -186,6 +182,10 @@ function matchRole(node: SnapshotNode, query: string): number {
 function roleLeafSegment(spelling: string): string {
   const lastDot = spelling.lastIndexOf('.');
   return lastDot === -1 ? spelling : spelling.slice(lastDot + 1);
+}
+
+export function normalizeText(value: string): string {
+  return value.trim().toLowerCase().replaceAll(/\s+/g, ' ');
 }
 
 export type ParsedFindArgs = {

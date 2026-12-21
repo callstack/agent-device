@@ -18,36 +18,6 @@ function makeNode(ref: string, label?: string, identifier?: string): SnapshotNod
   };
 }
 
-test('web id matches either attribute once per node and preserves collisions across nodes', () => {
-  const nodes = [
-    { index: 0, ref: 'e2', label: 'Reply', identifier: 'first', testId: 'reply-alpha' },
-    { index: 1, ref: 'e4', label: 'Reply', identifier: 'second', testId: 'reply-beta' },
-    { index: 2, ref: 'e5', label: 'Other', identifier: 'REPLY-BETA' },
-    { index: 3, ref: 'e7', label: 'Both', identifier: 'both', testId: 'Both' },
-  ];
-  const resolve = (selector: string) =>
-    resolveSelectorChain(nodes, parseSelectorChain(selector), {
-      platform: 'web',
-      requireUnique: true,
-    });
-
-  assert.equal(resolve('id=second')?.node.ref, 'e4');
-  assert.equal(resolve('id=reply-alpha')?.node.ref, 'e2');
-  assert.equal(resolve('id=both')?.node.ref, 'e7');
-  const both = findBestMatchesByLocator(nodes, 'id', 'both');
-  assert.equal(both.score, 2);
-  assert.deepEqual(
-    both.matches.map((node) => node.ref),
-    ['e7'],
-  );
-  assert.equal(resolve('id=reply-beta'), null);
-  assert.equal(resolve('id=reply-beta label=Reply')?.node.ref, 'e4');
-  assert.deepEqual(
-    findBestMatchesByLocator(nodes, 'id', 'reply-beta').matches.map((node) => node.ref),
-    ['e4', 'e5'],
-  );
-});
-
 test('findBestMatchesByLocator returns all best-scored matches', () => {
   const nodes: SnapshotNode[] = [
     makeNode('e1', 'Continue'),

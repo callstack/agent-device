@@ -120,13 +120,10 @@ ones that do.
 Text values match the whole field, ignoring case and extra whitespace: `label="sign in"` matches
 `Sign In` but not `Sign In Now`. For partial matches, use `find`.
 
-On web, `id=` matches either the DOM `id` or `data-testid` of an element with a snapshot ref.
-For `<button id="second-reply" data-testid="reply-beta">Reply</button>`, use
-`agent-device click id=second-reply` or `agent-device click id=reply-beta`.
-`get attrs` shows the DOM ID as `identifier` and a distinct test ID as `testId`.
-If only the test ID is present, it becomes `identifier`.
-Neither attribute takes priority when matching. If the same value matches two controls,
-add a term such as `label="Reply to Sam"` or use a current ref.
+On web, `agent-device click id=reply-beta` targets a button such as
+`<button data-testid="reply-beta">Reply</button>`. Web snapshots with bounds use
+`data-testid` as the identifier. DOM `id` values can change on reload and are ignored.
+For reads that skip bounds, such as `get attrs`, use a label or a current ref.
 
 On Android, `id=` matches the element's full resource-id, which keeps its `pkg:id/name` form for
 native XML ids, while a React Native `testID` arrives bare (`id="login"`). A Jetpack Compose

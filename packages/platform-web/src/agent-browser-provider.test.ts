@@ -334,7 +334,7 @@ test('agent-browser provider normalizes snapshot refs, labels, values, and paren
   await withManagedAgentBrowserProvider({ session: 'web-session' }, async (provider) => {
     const calls: AgentBrowserCall[] = [];
     const snapshot = await withCommandExecutorOverride(
-      recordingExecutor(calls),
+      snapshotExecutor(calls),
       async () => await provider.snapshot({ interactiveOnly: true, depth: 4, scope: '#main' }),
     );
 
@@ -349,10 +349,7 @@ test('agent-browser provider normalizes snapshot refs, labels, values, and paren
       '--session',
       'web-session',
     ]);
-    assert.deepEqual(
-      calls.map((call) => call.args[0]),
-      ['snapshot', 'batch'],
-    );
+    assert.equal(calls.length, 1);
     assertNormalizedSnapshot(snapshot);
     assertRoleSelectorResolves(snapshot);
   });
@@ -632,7 +629,6 @@ function recordingExecutor(calls: AgentBrowserCall[], selectionResult: string = 
     options: { stdin?: string | Buffer } = {},
   ): Promise<ExecResult> => {
     const cliArgs = recordAgentBrowserCall(calls, cmd, args, options.stdin);
-    if (cliArgs[0] === 'snapshot') return snapshotPayload();
     if (cliArgs[0] === 'batch') {
       const commands = JSON.parse(String(options.stdin)) as string[][];
       return agentBrowserJsonResult(
@@ -655,6 +651,18 @@ function recordAgentBrowserCall(
   const cliArgs = managedAgentBrowserCliArgs(args);
   calls.push({ cmd, args: cliArgs, ...(typeof stdin === 'string' ? { stdin } : {}) });
   return cliArgs;
+}
+
+/**
+ * The capture-only half of the backend's answers. The geometry the capture asks for is answered by
+ * `agent-browser-provider-rects.test.ts`, which owns the batch contract.
+ */
+function snapshotExecutor(calls: AgentBrowserCall[]) {
+  return async (cmd: string, args: readonly string[]): Promise<ExecResult> => {
+    const cliArgs = recordAgentBrowserCall(calls, cmd, args);
+    if (cliArgs[0] === 'snapshot') return snapshotPayload();
+    return agentBrowserJsonResult({ success: true, data: {} });
+  };
 }
 
 function assertNormalizedSnapshot(snapshot: WebSnapshotResult): void {

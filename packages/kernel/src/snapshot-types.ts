@@ -193,8 +193,6 @@ type SnapshotNodeFields = {
   /** The Android helper capped the text, so `label` and `value` hold only its prefix. */
   textClipped?: boolean;
   identifier?: string;
-  /** Web data-testid when it differs from the primary DOM identifier. */
-  testId?: string;
   rect?: Rect;
   enabled?: boolean;
   selected?: boolean;

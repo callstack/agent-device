@@ -2,11 +2,6 @@ import type { Platform, PublicPlatform } from '@agent-device/kernel/device';
 import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
 import type { SnapshotProducerIdentity } from './snapshot-producers.ts';
 
-/** Exact selector and locator comparisons, including uniqueness checks for recorded IDs. */
-export function normalizeSelectorQuery(value: string): string {
-  return value.trim().toLowerCase().replaceAll(/\s+/g, ' ');
-}
-
 export function normalizeType(type: string): string {
   let normalized = type
     .trim()

@@ -365,14 +365,6 @@ test('attrs digest keeps explicit false/zero/empty field facts; unavailable ones
   }
 });
 
-test('attrs digest keeps both web identifiers', () => {
-  const node = { ...MATCHED_NODE, testId: 'login-action' };
-  expect(getView!({ ref: 'e7', node }, 'digest').node).toEqual({
-    ...COMPACT_NODE,
-    testId: 'login-action',
-  });
-});
-
 test('attrs digest carries explicit checked states, and none for a node that cannot be checked', () => {
   for (const checked of [true, false, 'mixed'] as const) {
     const digest = getView!({ ref: 'e7', node: { ...MATCHED_NODE, checked } }, 'digest');

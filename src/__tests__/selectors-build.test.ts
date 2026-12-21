@@ -272,33 +272,3 @@ test('#1269 cross-invariant: evidence.id present iff chain leads with id= — de
   });
   assert.ok(!chain.some((entry) => entry.startsWith('id=')));
 });
-
-test('web recording drops an ambiguous id from both the selector and target evidence', () => {
-  for (const id of ['Reply now', 'x'.repeat(256) + ' reply']) {
-    const node = { index: 0, type: 'button', identifier: id, label: 'Send' };
-    const alias = '  ' + id.toUpperCase().replace(' ', '\t  ') + ' ';
-    const nodes = [
-      node,
-      { index: 1, type: 'button', identifier: 'other', testId: alias, label: 'Edit' },
-    ];
-    const evidence = computeTargetEvidence({ node, preActionNodes: nodes });
-    assert.ok(evidence);
-    assert.equal(evidence.id, undefined);
-    assert.deepEqual(buildSelectorChainForNode(node, 'web', { action: 'click', nodes }), [
-      'role="button" label="Send"',
-      'label="Send"',
-    ]);
-  }
-});
-
-test('a distinct test ID sharing the replay prefix does not hide a unique web selector', () => {
-  const prefix = 'x'.repeat(256);
-  const node = { index: 0, type: 'button', identifier: prefix + 'a', label: 'Reply' };
-  const nodes = [
-    node,
-    { index: 1, type: 'button', identifier: 'other', testId: prefix + 'b', label: 'Reply' },
-  ];
-  const chain = buildSelectorChainForNode(node, 'web', { action: 'click', nodes });
-  assert.equal(chain[0], `id="${node.identifier}"`);
-  assert.equal(computeTargetEvidence({ node, preActionNodes: nodes })?.id, prefix);
-});

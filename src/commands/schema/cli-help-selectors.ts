@@ -23,7 +23,7 @@ Matching:
   Text values match the whole field, ignoring case and extra whitespace: label="sign in" matches Sign In, not Sign In Now. For a partial match, use find text "Sign" click.
   Boolean keys take true or false: visible=false, editable=true. visible, hidden, editable, selected, focused, enabled, and hittable test the element state of that name.
   checked tests a switch, checkbox, radio, or checkable menu item. checked=true matches only an explicitly checked control and checked=false only an explicitly unchecked one; a mixed state and an element with no checked state match neither.
-  On web, id= matches either id or data-testid on a snapshot ref. If the same value matches different controls, add a label or use a ref.
+  On web, click id= matches data-testid on a snapshot ref. DOM ids are ignored. Reads without bounds use labels or refs.
   On Android, id= matches the full resource-id (pkg:id/name for native XML ids); a React Native testID arrives bare (id="login").
   Matches in distinct subtrees make a mutating command fail with AMBIGUOUS_MATCH and a candidate list. Retry with one candidate ref, or narrow the selector with role, id, or longer text.
 

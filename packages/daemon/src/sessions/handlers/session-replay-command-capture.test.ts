@@ -149,18 +149,24 @@ test('replay verifies a recorded web click when the provider returns bounds only
           index: 0,
           ref: 'e1',
           type: 'button',
-          identifier: 'save',
           label: 'Save',
           ...(options?.includeRects ? { rect: { x: 10, y: 10, width: 40, height: 20 } } : {}),
         },
       ],
     }),
   });
-  const scene = replayScriptScene('agent-device-replay-web-click-', verifiedClick, {
-    inspectFacts: fixture.inspectFacts,
-    platformServices: daemonPlatformServicesFixture(),
-    bindDevice: fixture.bindDevice,
-  });
+  const scene = replayScriptScene(
+    'agent-device-replay-web-click-',
+    [
+      '# agent-device:target-v1 {"role":"button","label":"Save","ancestry":[],"sibling":0,"viewportOrder":0,"verification":"verified"}',
+      'click "role=button label=Save"',
+    ],
+    {
+      inspectFacts: fixture.inspectFacts,
+      platformServices: daemonPlatformServicesFixture(),
+      bindDevice: fixture.bindDevice,
+    },
+  );
   scene.sessionStore.get(scene.sessionName)!.device = WEB_DESKTOP_DEVICE;
 
   const response = await scene.replay();
