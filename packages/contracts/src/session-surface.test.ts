@@ -5,7 +5,6 @@ import {
   MACOS_SESSION_SURFACES,
   SESSION_SURFACES,
   describeMacOsAppBackend,
-  isIosNonAppSurface,
   isMacOsAppBackend,
   macOsHelperSurface,
   macOsSurfaceBackend,
@@ -51,12 +50,10 @@ test.each(
   },
 );
 
-test('iOS surfaces include springboard/frontmost-app and macOS rejects springboard', () => {
+test('iOS surfaces include springboard only and macOS rejects springboard', () => {
   expect(SESSION_SURFACES).toContain('springboard');
   expect(parseSessionSurface('SpringBoard')).toBe('springboard');
-  expect([...IOS_SESSION_SURFACES]).toEqual(['app', 'springboard', 'frontmost-app']);
-  expect(SESSION_SURFACES.filter(isIosNonAppSurface)).toEqual(['frontmost-app', 'springboard']);
-  expect(isIosNonAppSurface(undefined)).toBe(false);
+  expect([...IOS_SESSION_SURFACES]).toEqual(['app', 'springboard']);
   for (const backend of ['xctest', 'native'] as const) {
     expect(() => macOsSurfaceBackend('springboard', backend)).toThrow(
       expect.objectContaining({

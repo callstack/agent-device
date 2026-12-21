@@ -31,33 +31,10 @@ extension RunnerTests {
             bundleId: command.appBundleId?.trimmedNonEmpty,
             processIdentifier: Self.processIdentifier(of: context.app)
           )
-        } else if let frontmostPid = context.frontmostProcessIdentifier {
-          target = SnapshotCaptureTarget(
-            app: context.app,
-            bundleId: nil,
-            processIdentifier: frontmostPid,
-            frontmostProcessIdentifier: frontmostPid
-          )
         } else if context.servesSpringboard {
           target = SnapshotCaptureTarget(
             app: context.app,
             bundleId: Self.springboardBundleId,
-            processIdentifier: Self.processIdentifier(of: context.app)
-          )
-        } else if command.resolvedIosSurface == .frontmostApp {
-          let resolvedBundleId: String?
-          if let systemBundleId = context.systemSurface?.bundleId {
-            resolvedBundleId = systemBundleId
-          } else if let bound = self.mainOwned.app, context.app === bound {
-            resolvedBundleId = self.mainOwned.bundleId
-          } else if context.app === self.app {
-            resolvedBundleId = nil
-          } else {
-            resolvedBundleId = command.appBundleId?.trimmedNonEmpty
-          }
-          target = SnapshotCaptureTarget(
-            app: context.app,
-            bundleId: resolvedBundleId,
             processIdentifier: Self.processIdentifier(of: context.app)
           )
         } else {

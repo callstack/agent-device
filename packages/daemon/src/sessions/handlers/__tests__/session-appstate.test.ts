@@ -359,33 +359,3 @@ test('appstate reports session surface for iOS --surface springboard and refuses
   });
   expect(gone.ok).toBe(false);
 });
-
-test('appstate refuses iOS --surface frontmost-app without a tracked app, matching macOS', async () => {
-  const store = makeSessionStore();
-  store.publish('ios-frontmost', {
-    name: 'ios-frontmost',
-    device: {
-      platform: 'apple',
-      appleOs: 'ios',
-      id: 'SIM-1',
-      name: 'iPhone',
-      kind: 'simulator',
-      target: 'mobile',
-      booted: true,
-    },
-    surface: 'frontmost-app',
-    createdAt: Date.now(),
-    actions: [],
-  });
-  const response = await handleAppStateCommand({
-    host: createTestHostEnvironment(),
-    platformServices: daemonPlatformServicesFixture(),
-    req: appStateRequest('ios-frontmost', { platform: 'ios', session: 'ios-frontmost' }),
-    sessionName: 'ios-frontmost',
-    sessionStore: store,
-  });
-  expect(response.ok).toBe(false);
-  if (!response.ok) {
-    expect(response.error.code).toBe('COMMAND_FAILED');
-  }
-});

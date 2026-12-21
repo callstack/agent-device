@@ -65,8 +65,8 @@ function resolveIosOpenSurface(
   const surface = parseSessionSurface(surfaceFlag);
   if (!IOS_SUPPORTED_SURFACES.has(surface)) {
     throw new AppError(
-      'INVALID_ARGS',
-      `iOS supports --surface app, springboard, and frontmost-app (got "${surfaceFlag}")`,
+      'UNSUPPORTED_OPERATION',
+      `iOS supports --surface app and springboard (got "${surfaceFlag}")`,
     );
   }
   assertOpenSurfaceHasNoTarget(surface, openTarget);
@@ -99,7 +99,7 @@ function resolveMacOsOpenSurface(
   const surface = parseSessionSurface(surfaceFlag);
   if (!MACOS_SUPPORTED_SURFACES.has(surface)) {
     throw new AppError(
-      'INVALID_ARGS',
+      'UNSUPPORTED_OPERATION',
       `macOS supports --surface app, frontmost-app, desktop, and menubar (got "${surfaceFlag}")`,
     );
   }

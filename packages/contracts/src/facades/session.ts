@@ -5,7 +5,6 @@ export {
   MACOS_SESSION_SURFACES,
   SESSION_SURFACES,
   describeMacOsAppBackend,
-  isIosNonAppSurface,
   isMacOsAppBackend,
   macOsHelperSurface,
   macOsSurfaceBackend,
@@ -13,7 +12,6 @@ export {
   readMacOsAppBackend,
 } from '../session-surface.ts';
 export type {
-  IosSessionSurface,
   MacOsAppBackend,
   MacOsHelperSurface,
   MacOsSessionSurface,

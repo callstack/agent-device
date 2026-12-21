@@ -1,9 +1,7 @@
-import { isIosNonAppSurface } from '@agent-device/contracts/session';
 import { pressJitter } from '@agent-device/contracts/touch-runtime';
 import type { PressPointOptions } from '@agent-device/contracts/interactor-types';
 import {
   isHandheldAppleDevice,
-  isIosFamily,
   runnerSynthesizesTap,
   type DeviceInfo,
 } from '@agent-device/kernel/device';
@@ -19,7 +17,6 @@ import {
   type RunnerCommand,
   type RunnerSequenceOrientation,
   type RunnerSequenceStep,
-  type RunnerSurface,
 } from './runner-contract.ts';
 
 const RUNNER_SEQUENCE_REASONS = {
@@ -43,12 +40,10 @@ export async function runApplePressSeries(
   appBundleId: string | undefined,
   runCommand: (command: RunnerCommand) => Promise<Record<string, unknown>>,
 ): Promise<Record<string, unknown>> {
-  const surface: RunnerSurface | undefined =
-    isIosFamily(device) && isIosNonAppSurface(options.surface) ? options.surface : undefined;
   const commands = chunkRunnerSequenceStepsByBudget(
     buildPressSteps(device, point, options),
     MAX_RUNNER_SEQUENCE_STEPS,
-  ).map((chunk) => buildRunnerSequenceCommand(chunk, appBundleId, surface));
+  ).map((chunk) => buildRunnerSequenceCommand(chunk, appBundleId));
   let first: Record<string, unknown> | undefined;
   let last: Record<string, unknown> | undefined;
   let completedSteps = 0;

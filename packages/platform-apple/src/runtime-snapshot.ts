@@ -13,7 +13,6 @@ import type {
   PlatformRuntimeOperations,
 } from '@agent-device/contracts/platform-runtime-operations';
 import {
-  isIosNonAppSurface,
   macOsHelperSurface,
   macOsSurfaceBackend,
   type MacOsAppBackend,
@@ -54,7 +53,10 @@ export function bindAppleSnapshotRuntime(
   const captureSnapshot = async (input: CaptureSnapshotInput) => {
     if (input.options?.attachForegroundOwner === true) return await captureForegroundOwner(input);
     if (input.options?.observeOnly === true) return await appSnapshot.captureSnapshot(input);
-    if (isIosFamily(request.device) && isIosNonAppSurface(input.options?.surface)) {
+    if (
+      isIosFamily(request.device) &&
+      (input.options?.surface ?? input.execution?.surface) === 'springboard'
+    ) {
       return await appSnapshot.captureSnapshot(input);
     }
     const helperSurface = isMacOs(request.device)

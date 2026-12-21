@@ -189,17 +189,7 @@ extension RunnerTests {
       // `truncated`, and it applied to the acquired tree before this projection split too.
       let ladder = Self.privateAXLadderCapture(attemptDepths: attemptDepths, deadline: deadline) {
         depth in
-        if let frontmostPid = target.frontmostProcessIdentifier {
-          return RunnerAXSnapshotBridge.snapshotTree(
-            forProcessIdentifier: frontmostPid,
-            maxDepth: depth,
-            maxNodes: Self.privateAXSnapshotMaxNodes,
-            deepExtensionCallLimit: exactDepthRequested ? 0 : Self.privateAXDeepExtensionCallLimit,
-            customActionLimit: hint.customActions ? Self.privateAXCustomActionLimit : 0,
-            deadline: deadline
-          )
-        }
-        return RunnerAXSnapshotBridge.snapshotTree(
+        RunnerAXSnapshotBridge.snapshotTree(
           for: app,
           maxDepth: depth,
           maxNodes: Self.privateAXSnapshotMaxNodes,
@@ -227,15 +217,12 @@ extension RunnerTests {
       }
 
       let rootFrame = privateAXRect(root["frame"])
-      let viewport: SnapshotViewport =
-        target.frontmostProcessIdentifier != nil
-        ? Self.privateAXRootViewport(rootFrame: rootFrame, fullScreenFrame: .null)
-        : privateAXSnapshotViewport(
-            app: app,
-            bundleId: target.bundleId,
-            soleScreenSize: target.soleScreenSize,
-            rootFrame: rootFrame
-          )
+      let viewport = privateAXSnapshotViewport(
+        app: app,
+        bundleId: target.bundleId,
+        soleScreenSize: target.soleScreenSize,
+        rootFrame: rootFrame
+      )
       let nodes = privateAXAcquisition(
         rawRoot: root,
         hint: hint

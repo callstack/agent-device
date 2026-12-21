@@ -45,7 +45,6 @@ import { type SnapshotState } from '@agent-device/contracts/snapshot-model';
 import type { CommandFlags } from '@agent-device/contracts/command';
 import type { DaemonInvokeFn, DaemonRequest } from '../../../core/daemon-request.ts';
 import type { SessionState } from '../../../core/session-state.ts';
-import { isIosNonAppSurface } from '@agent-device/contracts/session';
 import type { AuthorizedMutation, SessionTargetContext } from '../../../core/session-store.ts';
 import type { RecordActionEntry } from '../../../core/session-action-recorder.ts';
 import { contextFromFlags } from '../../../core/context.ts';
@@ -58,7 +57,10 @@ import { executeFocusPoint } from '../../focus-runtime.ts';
 import { confirmIosOffscreenTargetVisible } from '../../offscreen-target-probe.ts';
 import { executeBoundTypeText, parseTypeTextRequest } from '../../type-text-runtime.ts';
 import { dispatchFindReadOnlyViaRuntime } from '../../selector-runtime.ts';
-import { admitAndBindSnapshotCapture } from '../../../core/snapshot-runtime-binding.ts';
+import {
+  admitAndBindSnapshotCapture,
+  hasActiveSessionTarget,
+} from '../../../core/snapshot-runtime-binding.ts';
 import type { BoundSelectorQuery } from '../../../core/selector-operation-binding.ts';
 import { runtimeExecutionFromContext } from '../../../core/snapshot-runtime-capture-input.ts';
 import type { FocusPointInput } from '@agent-device/contracts/focus-runtime';
@@ -158,8 +160,7 @@ export async function handleFindCommands(params: FindRouteInput): Promise<Daemon
     device,
     sessionAddress: sessionRef.address,
     plan: resolveSelectorCaptureRuntimePlan({
-      hasActiveApp:
-        admittedTarget.appBundleId !== undefined || isIosNonAppSurface(admittedTarget.surface),
+      hasActiveApp: hasActiveSessionTarget(admittedTarget),
       intent: findRuntimeIntent(action),
     }),
     inspectFacts: params.inspectFacts,

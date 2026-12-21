@@ -12,9 +12,6 @@ struct SnapshotCaptureTarget {
   let app: XCUIApplication
   let bundleId: String?
   let processIdentifier: Int?
-  /// Non-nil when a `frontmost-app` request resolved an arbitrary foreground process by PID;
-  /// snapshot plans capture that exact process through the private AX bridge without activation.
-  var frontmostProcessIdentifier: Int? = nil
   /// The lit panel's window the request booked; set only on a multi-panel request.
   var litPanelSurface: LitPanelSurface? = nil
   /// Set on an observe-only capture, whose answer asserts app provenance: the system-alert tier then

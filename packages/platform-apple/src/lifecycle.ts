@@ -16,7 +16,6 @@ import {
   invokeApplicationOpen,
 } from '@agent-device/contracts/application-lifecycle-interaction';
 import { isDeepLinkTarget, isWebUrl } from '@agent-device/contracts/command';
-import { isIosNonAppSurface } from '@agent-device/contracts/session';
 import { hasSimulatorBridge } from './snapshot-observability.ts';
 import { ensureAppleReady, type AppleReadinessOptions } from './readiness/runtime.ts';
 import {
@@ -167,7 +166,7 @@ async function openAppleApplication(
   observation: LaunchObservationPort | undefined,
 ): Promise<OpenApplicationOutcome> {
   const timing: MutableOpenTiming = {};
-  if (isIosFamily(binding.device) && isIosNonAppSurface(input.surface)) {
+  if (isIosFamily(binding.device) && input.surface === 'springboard') {
     const startedAtMs = Date.now();
     await invokeApplicationOpen({
       device: binding.device,

@@ -245,10 +245,9 @@ struct RunnerLitPanelFact: Codable {
   let heightPt: Double
 }
 
-/// Explicit non-default iOS session surfaces addressed directly by the runner.
+/// Explicit non-default iOS session surface addressed directly by the runner.
 enum RunnerSurface: String, Codable, Equatable {
   case springboard
-  case frontmostApp = "frontmost-app"
 }
 
 struct Command: Codable {
@@ -309,7 +308,7 @@ struct Command: Codable {
 }
 
 extension Command {
-  /// Validated non-default iOS surface when `surface` names one (`springboard` or `frontmost-app`).
+  /// Validated non-default iOS surface when `surface` names `"springboard"`.
   /// Absent or `"app"` returns `nil` so app-session routing stays unchanged.
   var resolvedIosSurface: RunnerSurface? {
     guard let raw = surface?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),

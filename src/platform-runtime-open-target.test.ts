@@ -197,7 +197,7 @@ test('resolveRequestedOpenSurface keeps a macOS app device on the app surface', 
 });
 
 test('resolveRequestedOpenSurface validates iOS surfaces, targets, continuity, and platform guards', () => {
-  for (const surface of ['app', 'springboard', 'frontmost-app'] as const) {
+  for (const surface of ['app', 'springboard'] as const) {
     expect(
       resolveRequestedOpenSurface({
         device: iosSimulator,
@@ -206,7 +206,7 @@ test('resolveRequestedOpenSurface validates iOS surfaces, targets, continuity, a
       }),
     ).toBe(surface);
   }
-  for (const surface of ['desktop', 'menubar'] as const) {
+  for (const surface of ['frontmost-app', 'desktop', 'menubar'] as const) {
     expect(() =>
       resolveRequestedOpenSurface({
         device: iosSimulator,
@@ -215,22 +215,18 @@ test('resolveRequestedOpenSurface validates iOS surfaces, targets, continuity, a
       }),
     ).toThrow(
       expect.objectContaining({
-        code: 'INVALID_ARGS',
-        message: expect.stringMatching(
-          /iOS supports --surface app, springboard, and frontmost-app/i,
-        ),
+        code: 'UNSUPPORTED_OPERATION',
+        message: expect.stringMatching(/iOS supports --surface app and springboard/i),
       }),
     );
   }
-  for (const surface of ['springboard', 'frontmost-app'] as const) {
-    expect(() =>
-      resolveRequestedOpenSurface({
-        device: iosDevice,
-        surfaceFlag: surface,
-        openTarget: 'com.apple.Preferences',
-      }),
-    ).toThrow(/does not accept an app target/i);
-  }
+  expect(() =>
+    resolveRequestedOpenSurface({
+      device: iosDevice,
+      surfaceFlag: 'springboard',
+      openTarget: 'com.apple.Preferences',
+    }),
+  ).toThrow(/does not accept an app target/i);
   expect(
     resolveRequestedOpenSurface({
       device: iosSimulator,
@@ -253,7 +249,14 @@ test('resolveRequestedOpenSurface validates iOS surfaces, targets, continuity, a
       surfaceFlag: 'springboard',
       openTarget: undefined,
     }),
-  ).toThrow(/macOS supports --surface app, frontmost-app, desktop, and menubar/i);
+  ).toThrow(
+    expect.objectContaining({
+      code: 'UNSUPPORTED_OPERATION',
+      message: expect.stringMatching(
+        /macOS supports --surface app, frontmost-app, desktop, and menubar/i,
+      ),
+    }),
+  );
   expect(() =>
     resolveRequestedOpenSurface({
       device: androidEmulator,

@@ -15,7 +15,6 @@ import type {
   AlertInteractorOptions,
   RunnerCallOptions,
 } from '@agent-device/contracts/interactor-types';
-import { isIosNonAppSurface } from '@agent-device/contracts/session';
 import { isIosFamily, isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import { AppError } from '@agent-device/kernel/errors';
@@ -74,7 +73,6 @@ function runAppleAlert(
         command: 'alert',
         action,
         appBundleId: options?.appBundleId,
-        ...(isIosNonAppSurface(options?.surface) ? { surface: options.surface } : {}),
         ...(options?.label === undefined ? {} : { text: options.label }),
         timeoutMs: alertRunnerBudgetMs(timeoutMs),
         ...(action === 'accept' && options?.launchConfirmationOnly

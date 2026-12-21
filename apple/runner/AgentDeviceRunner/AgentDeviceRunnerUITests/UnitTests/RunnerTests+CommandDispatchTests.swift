@@ -61,12 +61,9 @@ extension RunnerTests {
     XCTAssertNil(xctestRecordedFailureResponse(command: tapCommand, response: runnerFatalResponse))
   }
 
-  func testResolvedIosSurfaceDecodesSpringboardAndFrontmostAppOnly() throws {
+  func testResolvedIosSurfaceDecodesSpringboardOnly() throws {
     let springboard = try runnerCommandFixture(#"{"command":"snapshot","surface":"springboard"}"#)
     XCTAssertEqual(springboard.resolvedIosSurface, .springboard)
-
-    let frontmost = try runnerCommandFixture(#"{"command":"tap","x":10,"y":20,"surface":"frontmost-app"}"#)
-    XCTAssertEqual(frontmost.resolvedIosSurface, .frontmostApp)
 
     let defaultApp = try runnerCommandFixture(#"{"command":"snapshot","surface":"app"}"#)
     XCTAssertNil(defaultApp.resolvedIosSurface)
@@ -74,18 +71,34 @@ extension RunnerTests {
     let absent = try runnerCommandFixture(#"{"command":"snapshot"}"#)
     XCTAssertNil(absent.resolvedIosSurface)
 
-    let invalid = try runnerCommandFixture(#"{"command":"snapshot","surface":"desktop"}"#)
-    XCTAssertNil(invalid.resolvedIosSurface)
+    let frontmost = try runnerCommandFixture(#"{"command":"snapshot","surface":"frontmost-app"}"#)
+    XCTAssertNil(frontmost.resolvedIosSurface)
+
+    let desktop = try runnerCommandFixture(#"{"command":"snapshot","surface":"desktop"}"#)
+    XCTAssertNil(desktop.resolvedIosSurface)
   }
 
   @MainActor
-  func testPrepareActiveCommandContextRejectsUnknownRunnerSurface() throws {
-    let invalid = try runnerCommandFixture(#"{"command":"snapshot","surface":"desktop"}"#)
-    guard case .response(let response) = prepareActiveCommandContext(command: invalid) else {
-      return XCTFail("unknown runner surface must fail closed with INVALID_ARGS")
+  func testPrepareActiveCommandContextRejectsUnsupportedRunnerSurfacesAndLifecycleCommands() throws {
+    for rawSurface in ["desktop", "frontmost-app"] {
+      let invalid = try runnerCommandFixture(#"{"command":"snapshot","surface":"\#(rawSurface)"}"#)
+      guard case .response(let response) = prepareActiveCommandContext(command: invalid) else {
+        return XCTFail("unsupported runner surface \(rawSurface) must fail closed with INVALID_ARGS")
+      }
+      XCTAssertFalse(response.ok)
+      XCTAssertEqual(response.error?.code, "INVALID_ARGS")
     }
-    XCTAssertFalse(response.ok)
-    XCTAssertEqual(response.error?.code, "INVALID_ARGS")
+
+    for lifecycleCommand in ["activate", "terminate"] {
+      let command = try runnerCommandFixture(
+        #"{"command":"\#(lifecycleCommand)","surface":"springboard"}"#
+      )
+      guard case .response(let response) = prepareActiveCommandContext(command: command) else {
+        return XCTFail("\(lifecycleCommand) with springboard surface must fail closed with INVALID_ARGS")
+      }
+      XCTAssertFalse(response.ok)
+      XCTAssertEqual(response.error?.code, "INVALID_ARGS")
+    }
   }
 
   // Simulator-only from here to the matching #endif: these launch the host app, route through

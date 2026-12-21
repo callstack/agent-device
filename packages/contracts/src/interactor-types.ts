@@ -55,6 +55,7 @@ export type RunnerCallOptions = Pick<
   | 'logPath'
   | 'traceLogPath'
   | 'requestId'
+  | 'surface'
   | 'iosXctestrunFile'
   | 'iosXctestDerivedDataPath'
   | 'iosXctestEnvDir'

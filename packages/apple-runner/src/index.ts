@@ -42,7 +42,6 @@ export {
   resolveRunnerRequestSignal,
   type RunnerCommand,
   type RunnerSnapshotBridgeRequest,
-  type RunnerSurface,
 } from './runner-contract.ts';
 export { runnerCommandSurfacePolicy } from './runner-command-traits.ts';
 export { isRunnerMainThreadTimeoutError } from './runner-error-classification.ts';
@@ -197,6 +196,34 @@ function resolveReadOnlyResendBudget(requestId: string | undefined): ReadOnlyRes
   };
 }
 
+const NON_SURFACE_RUNNER_COMMANDS: ReadonlySet<RunnerCommand['command']> = new Set([
+  'activate',
+  'terminate',
+  'appState',
+  'status',
+  'uptime',
+  'targetReset',
+  'shutdown',
+  'snapshotBridge',
+  'pasteboardWrite',
+]);
+
+function withIosRunnerSurface(
+  device: DeviceInfo,
+  command: RunnerCommand,
+  options: AppleRunnerCommandOptions,
+): RunnerCommand {
+  if (
+    command.surface !== undefined ||
+    !isIosFamily(device) ||
+    options.surface !== 'springboard' ||
+    NON_SURFACE_RUNNER_COMMANDS.has(command.command)
+  ) {
+    return command;
+  }
+  return { ...command, surface: 'springboard' };
+}
+
 export async function runAppleRunnerCommand(
   device: DeviceInfo,
   command: RunnerCommand,
@@ -204,7 +231,7 @@ export async function runAppleRunnerCommand(
 ): Promise<Record<string, unknown>> {
   validateRunnerDevice(device);
   assertRunnerRequestActive(options.requestId);
-  const runnerCommand = withRunnerCommandId(command);
+  const runnerCommand = withRunnerCommandId(withIosRunnerSurface(device, command, options));
   const provider = resolveAppleRunnerRuntime(device, options);
   if (!isReadOnlyRunnerCommand(runnerCommand)) {
     return provider.runCommand(device, runnerCommand, options);

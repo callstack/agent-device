@@ -26,13 +26,11 @@ const PRESS: Omit<PressPointOptions, 'surface'> = {
 };
 
 test.each([
-  ['simulator', iosSimulator, 'springboard'],
-  ['simulator', iosSimulator, 'frontmost-app'],
-  ['device', iosDevice, 'springboard'],
-  ['device', iosDevice, 'frontmost-app'],
+  ['simulator', iosSimulator],
+  ['device', iosDevice],
 ] as const)(
-  'openApplication on iOS %s --surface %s opens device without launching or closing an app',
-  async (_kind, device, surface) => {
+  'openApplication on iOS %s --surface springboard opens device without launching or closing an app',
+  async (_kind, device) => {
     const [open, openDevice, close] = [vi.fn(), vi.fn(), vi.fn()];
     const lifecycle = bindAppleApplicationLifecycle({
       device,
@@ -50,7 +48,7 @@ test.each([
       positionals: [],
       appBundleId: undefined,
       relaunch: false,
-      surface,
+      surface: 'springboard',
     });
     expect(openDevice).toHaveBeenCalledOnce();
     expect(open).not.toHaveBeenCalled();
@@ -59,68 +57,69 @@ test.each([
   },
 );
 
-test.each(['springboard', 'frontmost-app'] as const)(
-  'bindAppleSnapshotRuntime bypasses bridge and interactor forwards surface=%s on iOS runner wire',
-  async (surface) => {
-    const routeCapture = vi.fn();
-    const snapshot = vi.fn(async () => ({
-      nodes: [],
-      truncated: false,
-      backend: 'xctest' as const,
-      producer: 'apple-runner' as const,
-    }));
-    const runtime = bindAppleSnapshotRuntime(
-      {
-        ...platformRuntimeHostFixture(),
-        localInteractors: { resolve: async () => ({ snapshot }) as unknown as Interactor },
-      },
-      { device: iosSimulator, signal: new AbortController().signal, appBackend: 'xctest' },
-      { capture: routeCapture } as unknown as AppleSnapshotRoute,
-    );
-    await runtime.captureSnapshot({ options: { surface } });
-    expect(routeCapture).not.toHaveBeenCalled();
-    expect(snapshot).toHaveBeenCalledWith(expect.objectContaining({ surface }));
+test('bindAppleSnapshotRuntime bypasses bridge and runner stamps surface=springboard once on iOS', async () => {
+  const routeCapture = vi.fn();
+  const snapshot = vi.fn(async () => ({
+    nodes: [],
+    truncated: false,
+    backend: 'xctest' as const,
+    producer: 'apple-runner' as const,
+  }));
+  const runtime = bindAppleSnapshotRuntime(
+    {
+      ...platformRuntimeHostFixture(),
+      localInteractors: { resolve: async () => ({ snapshot }) as unknown as Interactor },
+    },
+    { device: iosSimulator, signal: new AbortController().signal, appBackend: 'xctest' },
+    { capture: routeCapture } as unknown as AppleSnapshotRoute,
+  );
+  await runtime.captureSnapshot({ options: { surface: 'springboard' } });
+  expect(routeCapture).not.toHaveBeenCalled();
+  expect(snapshot).toHaveBeenCalledWith(expect.objectContaining({ surface: 'springboard' }));
 
-    const calls: RecordedRunnerCall[] = [];
-    const interactor = createAppleInteractor(
-      iosSimulator,
-      { surface },
-      { env: {}, cwd: process.cwd() },
-      recordingRunnerProvider(calls, {
-        sequence: { completedSteps: 2, sequenceResults: [{ ok: true }, { ok: true }] },
-        readText: { text: 'Widget' },
-        findText: { found: true },
-        alert: { title: 'Sheet', buttons: ['Cancel'] },
-      }),
-    );
-    await interactor.snapshot({ surface });
-    await interactor.tap(120, 240);
-    await interactor.pressPoint?.({ x: 80, y: 160 }, { ...PRESS, surface });
-    await interactor.longPress(40, 80, 500);
-    await interactor.scroll('down', { amount: 0.4 });
-    await interactor.type('hello');
-    await interactor.readTextAtPoint?.({ x: 10, y: 20 }, { surface });
-    await interactor.findText?.('Widget');
-    await interactor.performGesture?.(singlePointerPanPlan());
-    await interactor.readAlert?.({ surface });
-    expect(calls.map((c) => c.command.command)).toEqual([
-      'snapshot',
-      'tap',
-      'sequence',
-      'longPress',
-      'scroll',
-      'type',
-      'readText',
-      'findText',
-      'gesture',
-      'alert',
-    ]);
-    for (const call of calls) {
-      expect(call.command.surface).toBe(surface);
-      expect(call.command.appBundleId).toBeUndefined();
-    }
-  },
-);
+  const calls: RecordedRunnerCall[] = [];
+  const interactor = createAppleInteractor(
+    iosSimulator,
+    { surface: 'springboard' },
+    { env: {}, cwd: process.cwd() },
+    recordingRunnerProvider(calls, {
+      sequence: { completedSteps: 2, sequenceResults: [{ ok: true }, { ok: true }] },
+      readText: { text: 'Widget' },
+      findText: { found: true },
+      alert: { title: 'Sheet', buttons: ['Cancel'] },
+      appState: { state: 'notRunning' },
+    }),
+  );
+  await interactor.snapshot({ surface: 'springboard' });
+  await interactor.tap(120, 240);
+  await interactor.pressPoint?.({ x: 80, y: 160 }, { ...PRESS, surface: 'springboard' });
+  await interactor.longPress(40, 80, 500);
+  await interactor.scroll('down', { amount: 0.4 });
+  await interactor.type('hello');
+  await interactor.readTextAtPoint?.({ x: 10, y: 20 }, { surface: 'springboard' });
+  await interactor.findText?.('Widget');
+  await interactor.performGesture?.(singlePointerPanPlan());
+  await interactor.readAlert?.({ surface: 'springboard' });
+  await interactor.appState?.();
+  expect(calls.map((c) => c.command.command)).toEqual([
+    'snapshot',
+    'tap',
+    'sequence',
+    'longPress',
+    'scroll',
+    'type',
+    'readText',
+    'findText',
+    'gesture',
+    'alert',
+    'appState',
+  ]);
+  for (const call of calls.slice(0, -1)) {
+    expect(call.command.surface).toBe('springboard');
+    expect(call.command.appBundleId).toBeUndefined();
+  }
+  expect('surface' in calls.at(-1)!.command).toBe(false);
+});
 
 test('createAppleInteractor omits surface on the wire for default iOS app sessions', async () => {
   const calls: RecordedRunnerCall[] = [];

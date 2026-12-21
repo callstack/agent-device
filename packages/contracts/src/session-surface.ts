@@ -15,15 +15,7 @@ const SESSION_SURFACE_ENUM = defineStringEnum(SESSION_SURFACES, {
   message: (value) => `Invalid surface: ${value}. Use ${SESSION_SURFACES.join('|')}.`,
 });
 
-export const IOS_SESSION_SURFACES = ['app', 'springboard', 'frontmost-app'] as const;
-export type IosSessionSurface = (typeof IOS_SESSION_SURFACES)[number];
-
-/** An iOS session surface that targets SpringBoard or the frontmost app/overlay without launching an app. */
-export function isIosNonAppSurface(
-  surface: SessionSurface | undefined,
-): surface is Exclude<IosSessionSurface, 'app'> {
-  return surface === 'springboard' || surface === 'frontmost-app';
-}
+export const IOS_SESSION_SURFACES = ['app', 'springboard'] as const;
 
 export const MACOS_SESSION_SURFACES = ['app', 'frontmost-app', 'desktop', 'menubar'] as const;
 export type MacOsSessionSurface = (typeof MACOS_SESSION_SURFACES)[number];

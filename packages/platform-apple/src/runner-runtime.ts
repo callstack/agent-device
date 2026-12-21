@@ -16,7 +16,6 @@ import {
   PLATFORM_RUNTIME_REASONS,
 } from '@agent-device/contracts/platform-runtime';
 import { readRunnerSessionLiveness, runAppleRunnerCommand } from './core/runner-client.ts';
-import { isIosNonAppSurface } from '@agent-device/contracts/session';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { Interactor, RunnerContext } from '@agent-device/contracts/interactor-types';
@@ -66,7 +65,7 @@ export function createAppleRunnerRuntime(options: {
         // Remote XCTest products target Runner.app; only the caller can name the app or iOS surface under test.
         if (
           !(input?.appBundleId ?? context.appBundleId) &&
-          !isIosNonAppSurface(input?.surface ?? context.surface)
+          (input?.surface ?? context.surface) !== 'springboard'
         ) {
           throw new AppError('INVALID_ARGS', 'Remote Apple snapshots require an app bundle ID', {
             hint: 'Open an app in this session or pass snapshot({ appBundleId }).',

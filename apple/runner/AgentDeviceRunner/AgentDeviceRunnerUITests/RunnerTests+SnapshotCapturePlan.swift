@@ -169,16 +169,8 @@ extension RunnerTests {
     )
 #endif
     // Only the tree tier can prove which panel a window is on, so a multi-panel request runs it
-    // alone; preparation already refused a pin to another backend. A PID-resolved `frontmost-app`
-    // capture targets a process without a bound XCUIApplication bundle, so it runs private-AX.
-    let surfacePlan: [SnapshotBackendKind]
-    if target.litPanelSurface != nil {
-      surfacePlan = [.recursiveTree]
-    } else if target.frontmostProcessIdentifier != nil {
-      surfacePlan = [.privateAX]
-    } else {
-      surfacePlan = plan
-    }
+    // alone; preparation already refused a pin to another backend.
+    let surfacePlan = target.litPanelSurface == nil ? plan : [.recursiveTree]
     let effective = Self.effectiveSnapshotCapturePlan(
       surfacePlan,
       xCTestChannelPenalized: xCTestChannelPenalized,

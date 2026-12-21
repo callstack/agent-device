@@ -11,12 +11,7 @@ import {
   type TextEntryRoute,
   type TypeTextBackendResult,
 } from '@agent-device/contracts/interactor-types';
-import {
-  isIosNonAppSurface,
-  macOsHelperSurface,
-  type MacOsHelperSurface,
-  type SessionSurface,
-} from '@agent-device/contracts/session';
+import { macOsHelperSurface, type MacOsHelperSurface } from '@agent-device/contracts/session';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import {
   SCROLL_DURATION_MAX_MS,
@@ -32,7 +27,6 @@ import {
 import { assertAppleMultiTouchSupported } from './multitouch-support.ts';
 import { appleSplitViewRunnerPlan, requireAppleSplitViewPanel } from './foldable/split-view.ts';
 import {
-  isIosFamily,
   isMacOs,
   isTvOsDevice,
   runnerSynthesizesTap,
@@ -45,7 +39,6 @@ import {
   buildRunnerSequenceCommand,
   parseRunnerSequenceResult,
   type RunnerCommand,
-  type RunnerSurface,
 } from '@agent-device/apple-runner';
 import {
   materializeIosScrollOptions,
@@ -89,15 +82,12 @@ export function iosRunnerOverrides(
     logPath: ctx.logPath,
     traceLogPath: ctx.traceLogPath,
     requestId: ctx.requestId,
+    ...(ctx.surface === undefined ? {} : { surface: ctx.surface }),
     iosXctestrunFile: ctx.iosXctestrunFile,
     iosXctestDerivedDataPath: ctx.iosXctestDerivedDataPath,
     iosXctestEnvDir: ctx.iosXctestEnvDir,
     runnerLeaseContext: ctx.runnerLeaseContext,
   };
-  const target = (surface: SessionSurface | undefined = ctx.surface) => ({
-    appBundleId: ctx.appBundleId,
-    ...iosSurfaceField(device, surface),
-  });
   return {
     runnerOpts,
     overrides: {
@@ -118,7 +108,7 @@ export function iosRunnerOverrides(
               ? { x: selector.expectedPoint.x, y: selector.expectedPoint.y }
               : {}),
             ...(runnerSynthesizesTap(device) ? { synthesized: true } : {}),
-            ...target(),
+            appBundleId: ctx.appBundleId,
           },
           runnerOpts,
         );
@@ -128,11 +118,7 @@ export function iosRunnerOverrides(
         // result surfaces a failed step as an AppError instead of an ok-shaped payload.
         const runnerResult = await runAppleRunnerCommand(
           device,
-          buildRunnerSequenceCommand(
-            [{ kind: 'doubleTap', x, y }],
-            ctx.appBundleId,
-            iosRunnerSurface(device, ctx.surface),
-          ),
+          buildRunnerSequenceCommand([{ kind: 'doubleTap', x, y }], ctx.appBundleId),
           runnerOpts,
         );
         parseRunnerSequenceResult(runnerResult);
@@ -149,7 +135,7 @@ export function iosRunnerOverrides(
       longPress: async (x, y, durationMs) => {
         return await runAppleRunnerCommand(
           device,
-          { command: 'longPress', x, y, durationMs, ...target() },
+          { command: 'longPress', x, y, durationMs, appBundleId: ctx.appBundleId },
           runnerOpts,
         );
       },
@@ -165,7 +151,7 @@ export function iosRunnerOverrides(
               text,
               delayMs,
               textEntryMode: text === '\n' ? undefined : 'append',
-              ...target(),
+              appBundleId: ctx.appBundleId,
             },
             runnerOpts,
           ),
@@ -184,7 +170,7 @@ export function iosRunnerOverrides(
             ...(options?.allowNonHittableCoordinateFallback
               ? { allowNonHittableCoordinateFallback: true }
               : {}),
-            ...target(),
+            appBundleId: ctx.appBundleId,
           },
           runnerOpts,
         );
@@ -204,7 +190,7 @@ export function iosRunnerOverrides(
         if (scope === 'display') await requireAppleSplitViewPanel(device, runnerOpts.signal);
         const result = await runAppleRunnerCommand(
           device,
-          appleGestureViewportCommand(device, ctx.appBundleId, ctx.surface, scope),
+          appleGestureViewportCommand(ctx.appBundleId, scope),
           runnerOpts,
         );
         return readGestureViewport(result);
@@ -226,18 +212,22 @@ async function runApplePressPoint(
   if (helper) {
     return await runMacOsSurfacePress(context, point, options, helper, env);
   }
+  const opts =
+    options.surface === undefined || options.surface === runnerOpts.surface
+      ? runnerOpts
+      : { ...runnerOpts, surface: options.surface };
   if (options.button !== 'primary') {
-    return await runAppleAlternateClick(device, context, runnerOpts, point, options.button);
+    return await runAppleAlternateClick(device, context, opts, point, options.button);
   }
   if (options.count === 1) {
-    return await runSingleApplePress(device, context, runnerOpts, point, options);
+    return await runSingleApplePress(device, context, opts, point, options);
   }
   return await runApplePressSeries(
     device,
     point,
-    { ...options, surface: options.surface ?? context.surface },
+    options,
     context.appBundleId,
-    async (command) => await runAppleRunnerCommand(device, command, runnerOpts),
+    async (command) => await runAppleRunnerCommand(device, command, opts),
   );
 }
 
@@ -308,14 +298,12 @@ async function runSingleApplePress(
   point: { x: number; y: number },
   options: PressPointOptions,
 ) {
-  const surface = options.surface ?? context.surface;
   if (options.doubleTap) {
     const result = await runAppleRunnerCommand(
       device,
       buildRunnerSequenceCommand(
         [{ kind: 'doubleTap', x: point.x, y: point.y }],
         context.appBundleId,
-        iosRunnerSurface(device, surface),
       ),
       runnerOpts,
     );
@@ -331,21 +319,13 @@ async function runSingleApplePress(
         y: point.y,
         durationMs: options.holdMs,
         appBundleId: context.appBundleId,
-        ...iosSurfaceField(device, surface),
       },
       runnerOpts,
     );
   }
   return await runAppleRunnerCommand(
     device,
-    iosTapCommand(
-      device,
-      context,
-      point.x,
-      point.y,
-      options.coordinateTapTextInputEvidence,
-      surface,
-    ),
+    iosTapCommand(device, context, point.x, point.y, options.coordinateTapTextInputEvidence),
     runnerOpts,
   );
 }
@@ -405,7 +385,7 @@ async function readAppGestureWindowFrame(
 ) {
   const result = await runAppleRunnerCommand(
     device,
-    appleGestureViewportCommand(device, ctx.appBundleId, ctx.surface, 'including-keyboard'),
+    appleGestureViewportCommand(ctx.appBundleId, 'including-keyboard'),
     runnerOpts,
   );
   return readGestureViewport(result);
@@ -416,15 +396,12 @@ async function readAppGestureWindowFrame(
  * lit panel's surface for `display`.
  */
 function appleGestureViewportCommand(
-  device: DeviceInfo,
   appBundleId: string | undefined,
-  surface: SessionSurface | undefined,
   scope: GestureViewportScope | undefined,
 ): RunnerCommand {
   return {
     command: 'gestureViewport',
     appBundleId,
-    ...iosSurfaceField(device, surface),
     ...(scope === 'including-keyboard' ? { includesKeyboard: true } : {}),
     ...(scope === 'display' ? { displayViewport: true } : {}),
   };
@@ -467,12 +444,7 @@ export async function performGestureApple(
   }
   return await runAppleRunnerCommand(
     device,
-    {
-      command: 'gesture',
-      gesturePlan: plan,
-      appBundleId: ctx.appBundleId,
-      ...iosSurfaceField(device, ctx.surface),
-    },
+    { command: 'gesture', gesturePlan: plan, appBundleId: ctx.appBundleId },
     runnerOpts,
   );
 }
@@ -484,28 +456,12 @@ function dominantDirection(from: { x: number; y: number }, to: { x: number; y: n
   return dy >= 0 ? ('down' as const) : ('up' as const);
 }
 
-function iosRunnerSurface(
-  device: DeviceInfo,
-  surface: SessionSurface | undefined,
-): RunnerSurface | undefined {
-  return isIosFamily(device) && isIosNonAppSurface(surface) ? surface : undefined;
-}
-
-export function iosSurfaceField(
-  device: DeviceInfo,
-  surface: SessionSurface | undefined,
-): { surface: RunnerSurface } | Record<string, never> {
-  const resolved = iosRunnerSurface(device, surface);
-  return resolved ? { surface: resolved } : {};
-}
-
 function iosTapCommand(
   device: DeviceInfo,
   ctx: RunnerContext,
   x: number,
   y: number,
   coordinateTapTextInputEvidence?: CoordinateTapTextInputEvidence,
-  surface?: SessionSurface,
 ): RunnerCommand {
   return {
     command: 'tap',
@@ -516,7 +472,6 @@ function iosTapCommand(
       : {}),
     ...(runnerSynthesizesTap(device) ? { synthesized: true } : {}),
     appBundleId: ctx.appBundleId,
-    ...iosSurfaceField(device, surface ?? ctx.surface),
   };
 }
 
@@ -575,7 +530,6 @@ async function runAppleScroll(
         ...(iosOptions.containerRect && { scrollContainerRect: iosOptions.containerRect }),
         ...(iosOptions.startOccluders && { scrollStartOccluders: iosOptions.startOccluders }),
         appBundleId: ctx.appBundleId,
-        ...iosSurfaceField(device, ctx.surface),
       },
       runnerOpts,
     );

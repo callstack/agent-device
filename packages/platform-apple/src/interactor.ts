@@ -5,7 +5,7 @@ import { closeIosApp, openIosApp, openIosDevice } from './core/app-launch.ts';
 import { readIosClipboardText, writeIosClipboardText } from './core/app-device-io.ts';
 import { readIosSetting, setIosSetting } from './core/app-settings.ts';
 import { captureScreenshotViaRunner, screenshotIos } from './core/screenshot.ts';
-import { iosRunnerOverrides, iosSurfaceField } from './interactions.ts';
+import { iosRunnerOverrides } from './interactions.ts';
 import { appleRemotePressCommand } from './os/tvos/remote.ts';
 import { macOsDesktop } from './core/macos-desktop.ts';
 import { actOnAppleAlert, awaitAppleAlert, readAppleAlertStatus } from './alert.ts';
@@ -73,7 +73,10 @@ export function createAppleInteractor(
   const appBackend = isMacOs(device) ? readMacOsAppBackend((name) => env[name]) : 'xctest';
   const helperSurface = (surface: SessionSurface | undefined) =>
     isMacOs(device) ? macOsHelperSurface(surface, appBackend) : undefined;
-  const iosSurface = () => iosSurfaceField(device, runnerContext.surface);
+  const withSurface = (surface: SessionSurface | undefined): RunnerCallOptions =>
+    surface === undefined || surface === runnerOpts.surface
+      ? runnerOpts
+      : { ...runnerOpts, surface };
   const interactor: Interactor = {
     open: (app, options) =>
       openIosApp(device, app, {
@@ -91,33 +94,23 @@ export function createAppleInteractor(
         device,
         outPath,
         options,
-        runnerOpts,
-        helperSurface(options?.surface),
+        withSurface(options?.surface),
+        helperSurface(options?.surface ?? runnerContext.surface),
         env,
       ),
-    snapshot: async (options) => {
-      const surface = options?.surface ?? runnerContext.surface;
-      return await captureAppleSnapshot(
+    snapshot: async (options) =>
+      await captureAppleSnapshot(
         device,
-        {
-          ...options,
-          appBundleId: options?.appBundleId ?? runnerContext.appBundleId,
-          surface,
-        },
-        runnerOpts,
-        helperSurface(surface),
+        { ...options, appBundleId: options?.appBundleId ?? runnerContext.appBundleId },
+        withSurface(options?.surface),
+        helperSurface(options?.surface ?? runnerContext.surface),
         env,
-      );
-    },
+      ),
     // The live text at a point: helper for a helper-routed macOS surface, XCTest runner for
     // every other Apple leaf.
     readTextAtPoint: async (point, input) => {
-      const options = {
-        ...input,
-        appBundleId: input?.appBundleId ?? runnerContext.appBundleId,
-        surface: input?.surface ?? runnerContext.surface,
-      };
-      const helper = helperSurface(options?.surface);
+      const options = { ...input, appBundleId: input?.appBundleId ?? runnerContext.appBundleId };
+      const helper = helperSurface(options?.surface ?? runnerContext.surface);
       return helper
         ? await readMacOsSurfaceTextAtPoint(
             point,
@@ -126,7 +119,7 @@ export function createAppleInteractor(
             options?.signal,
             env,
           )
-        : await readRunnerTextAtPoint(device, point, options, runnerOpts);
+        : await readRunnerTextAtPoint(device, point, options, withSurface(options?.surface));
     },
     // The XCTest runner's own text reading: it observes the live accessibility hierarchy
     // directly, so it answers without the cost — and without the pruning — of a tree capture.
@@ -138,7 +131,6 @@ export function createAppleInteractor(
           command: 'findText',
           text,
           appBundleId: options?.appBundleId ?? runnerContext.appBundleId,
-          ...iosSurface(),
         },
         options?.signal ? { ...runnerOpts, signal: options.signal } : runnerOpts,
       )) as { found?: boolean };
@@ -163,7 +155,7 @@ export function createAppleInteractor(
       // left-edge swipe.
       await runAppleRunnerCommand(
         device,
-        { command: 'backInApp', appBundleId: runnerContext.appBundleId, ...iosSurface() },
+        { command: 'backInApp', appBundleId: runnerContext.appBundleId },
         runnerOpts,
       );
     },
@@ -183,7 +175,7 @@ export function createAppleInteractor(
       }
       await runAppleRunnerCommand(
         device,
-        { command: 'home', appBundleId: runnerContext.appBundleId, ...iosSurface() },
+        { command: 'home', appBundleId: runnerContext.appBundleId },
         runnerOpts,
       );
     },
@@ -201,7 +193,7 @@ export function createAppleInteractor(
       }
       await runAppleRunnerCommand(
         device,
-        { command: 'appSwitcher', appBundleId: runnerContext.appBundleId, ...iosSurface() },
+        { command: 'appSwitcher', appBundleId: runnerContext.appBundleId },
         runnerOpts,
       );
     },
@@ -277,7 +269,7 @@ export function createAppleInteractor(
     keyboardStatus: async () => {
       const result = await runAppleRunnerCommand(
         device,
-        { command: 'keyboardStatus', appBundleId: runnerContext.appBundleId, ...iosSurface() },
+        { command: 'keyboardStatus', appBundleId: runnerContext.appBundleId },
         runnerOpts,
       );
       return {
@@ -290,7 +282,7 @@ export function createAppleInteractor(
     keyboardDismiss: async () => {
       const result = await runAppleRunnerCommand(
         device,
-        { command: 'keyboardDismiss', appBundleId: runnerContext.appBundleId, ...iosSurface() },
+        { command: 'keyboardDismiss', appBundleId: runnerContext.appBundleId },
         runnerOpts,
       );
       return {
@@ -304,19 +296,14 @@ export function createAppleInteractor(
     keyboardPress: async (press) => {
       await runAppleRunnerCommand(
         device,
-        {
-          command: 'keyboardPress',
-          appBundleId: runnerContext.appBundleId,
-          ...iosSurface(),
-          keyboardPress: press,
-        },
+        { command: 'keyboardPress', appBundleId: runnerContext.appBundleId, keyboardPress: press },
         runnerOpts,
       );
     },
     keyboardEnter: async () => {
       const result = await runAppleRunnerCommand(
         device,
-        { command: 'keyboardReturn', appBundleId: runnerContext.appBundleId, ...iosSurface() },
+        { command: 'keyboardReturn', appBundleId: runnerContext.appBundleId },
         runnerOpts,
       );
       return {
@@ -333,47 +320,31 @@ export function createAppleInteractor(
     readAlert: (options) =>
       readAppleAlertStatus(
         device,
-        runnerOpts,
-        {
-          ...options,
-          appBundleId: options?.appBundleId ?? runnerContext.appBundleId,
-          surface: options?.surface ?? runnerContext.surface,
-        },
+        withSurface(options?.surface),
+        { ...options, appBundleId: options?.appBundleId ?? runnerContext.appBundleId },
         env,
       ),
     awaitAlert: (options) =>
       awaitAppleAlert(
         device,
-        runnerOpts,
-        {
-          ...options,
-          appBundleId: options?.appBundleId ?? runnerContext.appBundleId,
-          surface: options?.surface ?? runnerContext.surface,
-        },
+        withSurface(options?.surface),
+        { ...options, appBundleId: options?.appBundleId ?? runnerContext.appBundleId },
         env,
       ),
     acceptAlert: (options) =>
       actOnAppleAlert(
         device,
-        runnerOpts,
+        withSurface(options?.surface),
         'accept',
-        {
-          ...options,
-          appBundleId: options?.appBundleId ?? runnerContext.appBundleId,
-          surface: options?.surface ?? runnerContext.surface,
-        },
+        { ...options, appBundleId: options?.appBundleId ?? runnerContext.appBundleId },
         env,
       ),
     dismissAlert: (options) =>
       actOnAppleAlert(
         device,
-        runnerOpts,
+        withSurface(options?.surface),
         'dismiss',
-        {
-          ...options,
-          appBundleId: options?.appBundleId ?? runnerContext.appBundleId,
-          surface: options?.surface ?? runnerContext.surface,
-        },
+        { ...options, appBundleId: options?.appBundleId ?? runnerContext.appBundleId },
         env,
       ),
     ...overrides,
@@ -418,7 +389,7 @@ async function captureAppleRunnerSnapshot(
       async () =>
         await runAppleRunnerCommand(
           device,
-          runnerSnapshotCommand(device, options),
+          runnerSnapshotCommand(options),
           mergeRunnerCallSignal(runnerOpts, options?.signal),
         ),
       { backend: 'xctest' },
@@ -447,16 +418,12 @@ async function captureAppleRunnerSnapshot(
   );
 }
 
-function runnerSnapshotCommand(
-  device: DeviceInfo,
-  options: SnapshotOptions | undefined,
-): RunnerCommand {
+function runnerSnapshotCommand(options: SnapshotOptions | undefined): RunnerCommand {
   const { appBundleId, interactiveOnly, preferredBackend, customActions, depth, scope, raw } =
     options ?? {};
   return {
     command: 'snapshot',
     appBundleId,
-    ...iosSurfaceField(device, options?.surface),
     interactiveOnly,
     preferredBackend,
     customActions,
@@ -595,12 +562,7 @@ async function setRunnerOrientation(
     device,
     // `rotate` is the runner-protocol command name (its own namespace); the
     // CLI-facing command/method is `orientation`.
-    {
-      command: 'rotate',
-      orientation,
-      appBundleId: runnerContext.appBundleId,
-      ...iosSurfaceField(device, runnerContext.surface),
-    },
+    { command: 'rotate', orientation, appBundleId: runnerContext.appBundleId },
     runnerOpts,
   );
   const observed = readRunnerOrientation(result);
@@ -773,18 +735,12 @@ async function readMacOsSurfaceTextAtPoint(
 async function readRunnerTextAtPoint(
   device: DeviceInfo,
   point: Point,
-  options: { appBundleId?: string; surface?: SessionSurface; signal?: AbortSignal } | undefined,
+  options: { appBundleId?: string; signal?: AbortSignal } | undefined,
   runnerOpts: RunnerCallOptions,
 ): Promise<string | undefined> {
   const result = await runAppleRunnerCommand(
     device,
-    {
-      command: 'readText',
-      x: point.x,
-      y: point.y,
-      appBundleId: options?.appBundleId,
-      ...iosSurfaceField(device, options?.surface),
-    },
+    { command: 'readText', x: point.x, y: point.y, appBundleId: options?.appBundleId },
     options?.signal ? { ...runnerOpts, signal: options.signal } : runnerOpts,
   );
   if (typeof result.text === 'string') return result.text;

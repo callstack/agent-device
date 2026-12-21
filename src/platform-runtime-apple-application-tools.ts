@@ -6,7 +6,6 @@ import type {
   OpenTargetResolutionInput,
   PrepareAppleRunnerInput,
 } from '@agent-device/contracts/application-lifecycle-runtime';
-import { isIosNonAppSurface } from '@agent-device/contracts/session';
 import { isIosFamily, isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 
@@ -136,7 +135,7 @@ async function resolveAppleOpenTarget(
     const { resolveMacOsAppDeviceOpenTarget } = await loadAppResolution();
     return await resolveMacOsAppDeviceOpenTarget(device, input.target);
   }
-  if (isIosFamily(device) && isIosNonAppSurface(input.surface)) {
+  if (isIosFamily(device) && input.surface === 'springboard') {
     return {};
   }
   const macOsSurface = await resolveMacOsSurface(device, input.surface, env);

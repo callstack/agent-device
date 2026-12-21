@@ -55,11 +55,10 @@ test('forwards the selector, app scope, and the full runner-execution projection
       iosXctestrunFile: '/tmp/run.xctestrun',
     }),
     undefined,
-    undefined,
   );
 });
 
-test('forwards iOS non-app surface to querySelector and omits app/absent surface', async () => {
+test('forwards surface in runner call options for querySelector', async () => {
   await bind().querySelector({
     selector: { key: 'label', value: 'Settings' },
     execution: { surface: 'springboard' },
@@ -68,9 +67,8 @@ test('forwards iOS non-app surface to querySelector and omits app/absent surface
     IOS_SIMULATOR,
     { key: 'label', value: 'Settings' },
     undefined,
-    expect.anything(),
+    expect.objectContaining({ surface: 'springboard' }),
     undefined,
-    'springboard',
   );
 
   await bind().querySelector({
@@ -81,8 +79,7 @@ test('forwards iOS non-app surface to querySelector and omits app/absent surface
     IOS_SIMULATOR,
     { key: 'label', value: 'Submit' },
     APP,
-    expect.anything(),
-    undefined,
+    expect.objectContaining({ surface: 'app' }),
     undefined,
   );
 });
@@ -106,7 +103,6 @@ test('the hittability probe forwards its mode and projects the runner reading', 
     undefined,
     expect.anything(),
     'hittability',
-    undefined,
   );
   expect(result).toEqual({
     found: true,
@@ -202,7 +198,6 @@ test('the touch receiver probe forwards the point and target, and projects a mea
     TARGET_RECT,
     APP,
     expect.anything(),
-    undefined,
   );
   expect(queryAppleRunnerSelector).not.toHaveBeenCalled();
   expect(result).toEqual({
