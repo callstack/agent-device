@@ -172,7 +172,9 @@ test('quiesce refuses a wrong token, a remote origin, and any other instance', a
   }
   // A runtime that cannot prove its own birth cannot be addressed at all, through quiesce: a pid alone
   // cannot tell this lifetime from the process that recycled its number, and a drain would end a
-  // stranger's daemon. Admission stays open, so that daemon is still serving.
+  // stranger's daemon. The null birth is unknown evidence, so the refusal names the unreadable
+  // identity, never a mismatch a client reads as a daemon judged gone. Admission stays open, so
+  // that daemon is still serving.
   const unprovable = makeSeam({
     ownership: 'detached',
     identity: { ...FENCE, processStartTime: null },
@@ -180,7 +182,7 @@ test('quiesce refuses a wrong token, a remote origin, and any other instance', a
   const refused = unprovable.served;
   assert.equal(
     reasonOf(await unprovable.admit(refused)(lifecycleRequest())),
-    'daemon-instance-mismatch',
+    'daemon-identity-unavailable',
   );
   await settled();
   assert.equal(unprovable.drained.mock.calls.length, 0, 'a refusal never drained');

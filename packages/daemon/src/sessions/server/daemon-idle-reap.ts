@@ -223,8 +223,13 @@ export function createDaemonLifecycleAdmission(params: {
   drain: () => void;
   /** Who owns this process and may close it. */
   ownership: () => DaemonRuntimeOwnership;
-  /** The evidence that the daemon's own birth read did not answer: present whenever that read named no lifetime, so a null start time stays unknown evidence and never collapses into a mismatch a client reads as a daemon judged gone. `unavailable` names the cause when the read was refused. */
-  unansweredBirthRead?: { unavailable?: ProcessIdentityReadUnavailable };
+  /**
+   * The host's typed refusal of the daemon's own birth read, when that read named no lifetime: a
+   * refused read or a missing tool, with `tool` and `errno` beside them. The null start time then
+   * stays unknown evidence and never collapses into a mismatch a client reads as a daemon judged
+   * gone; a read that ran and failed or timed out names no refusal.
+   */
+  birthReadUnavailable?: ProcessIdentityReadUnavailable;
 }): DaemonLifecycleAdmission {
   let admitting = true;
   const refuse = (error: AppError): DaemonResponse => ({
@@ -244,12 +249,10 @@ export function createDaemonLifecycleAdmission(params: {
     // A pid alone can name a recycled process, so a daemon that cannot prove its start time
     // cannot be addressed at all.
     if (!fence || fence.pid !== params.identity.pid) return refuse(instanceMismatch());
+    // A null birth is unknown evidence even when the read timed out and named no cause: the
+    // gate refuses rather than answers a mismatch a client reads as a daemon judged gone.
     if (params.identity.processStartTime === null)
-      return refuse(
-        params.unansweredBirthRead
-          ? identityUnavailableRefusal(params.unansweredBirthRead.unavailable)
-          : instanceMismatch(),
-      );
+      return refuse(identityUnavailableRefusal(params.birthReadUnavailable));
     if (fence.processStartTime !== params.identity.processStartTime) {
       return refuse(instanceMismatch());
     }

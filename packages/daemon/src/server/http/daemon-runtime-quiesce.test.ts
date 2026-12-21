@@ -498,6 +498,8 @@ test('a daemon holding a session, a repair session or a live lease refuses to qu
 test('a quiesce with the wrong token or for another daemon instance leaves the daemon running', async () => {
   const daemon = await bootDaemon();
   try {
+    // A readable birth answers with no identity diagnostic at all.
+    expect(probe.identityUnavailableDiagnostics).toBe(0);
     const wrongToken = await daemon.quiesce({ token: 'not-the-token' });
     expect(!wrongToken.ok && wrongToken.error.code).toBe('UNAUTHORIZED');
 
@@ -520,7 +522,7 @@ const deniedRead = {
 } satisfies ProcessIdentityReadUnavailable;
 
 test('a daemon the host will not let prove its lifetime refuses a matching fence with the identity refusal', async () => {
-  mockUnreadableDaemonIdentity({ birthUnanswered: true, unavailable: deniedRead });
+  mockUnreadableDaemonIdentity({ unavailable: deniedRead });
   const daemon = await bootDaemon();
   try {
     // The published record names no start time, so the fence below matches the record exactly.
@@ -546,7 +548,7 @@ const toolMissing = {
 test('a daemon whose identity read ran out of time is never judged gone at the lifecycle gate', async () => {
   // A read that ran and timed out names no cause, but it did not answer: the fence still refuses
   // with the identity refusal, never a mismatch a client reads as a daemon judged gone.
-  mockUnreadableDaemonIdentity({ birthUnanswered: true });
+  mockUnreadableDaemonIdentity();
   const daemon = await bootDaemon();
   try {
     const refusal = await daemon.quiesce();
@@ -562,41 +564,31 @@ test('a daemon whose identity read ran out of time is never judged gone at the l
   }
 });
 
-test.each([
-  ['an answered read that named nothing', {}, undefined, 0],
-  [
-    'a tool-missing read behind another instance fence',
-    { birthUnanswered: true, unavailable: toolMissing },
-    { pid: process.pid + 1 },
-    1,
-  ],
-] as const)(
-  'a daemon with %s keeps the instance mismatch at the lifecycle gate',
-  async (_label, evidence, fence, diagnostics) => {
-    // daemon.log records every unreadable identity; only an unanswered read rewrites the
-    // instance mismatch, and a fence naming another instance is a mismatch before any read counts.
-    mockUnreadableDaemonIdentity(evidence);
-    const daemon = await bootDaemon();
-    try {
-      const refusal = await daemon.quiesce(fence);
-      expect(reasonOf(refusal)).toBe('daemon-instance-mismatch');
-      expect(probe.identityUnavailableDiagnostics).toBe(diagnostics);
-    } finally {
-      await daemon.runtime.close();
-    }
-  },
-);
+test('a tool-missing read behind another instance fence keeps the instance mismatch', async () => {
+  // daemon.log records every unreadable identity; only a null birth rewrites the instance
+  // mismatch, and a fence naming another instance is a mismatch before any read counts.
+  mockUnreadableDaemonIdentity({ unavailable: toolMissing });
+  const daemon = await bootDaemon();
+  try {
+    const refusal = await daemon.quiesce({ pid: process.pid + 1 });
+    expect(reasonOf(refusal)).toBe('daemon-instance-mismatch');
+    expect(probe.identityUnavailableDiagnostics).toBe(1);
+  } finally {
+    await daemon.runtime.close();
+  }
+});
 
 function mockUnreadableDaemonIdentity(
-  evidence: { birthUnanswered?: true; unavailable?: ProcessIdentityReadUnavailable } = {},
+  evidence: { unavailable?: ProcessIdentityReadUnavailable } = {},
 ): void {
   const identity = { pid: process.pid, startTime: null };
   // The registration reads the plain identity; the runtime reads the evidence variant. Both
   // answers stay the same null birth, so only one read's shape differs between them.
   vi.spyOn(hostProcess, 'readCurrentOwnerIdentity').mockReturnValue(identity);
-  vi.spyOn(hostProcess, 'readCurrentOwnerIdentityEvidence').mockReturnValue(
-    evidence.birthUnanswered === true ? { ...identity, ...evidence } : identity,
-  );
+  vi.spyOn(hostProcess, 'readCurrentOwnerIdentityEvidence').mockReturnValue({
+    ...identity,
+    ...evidence,
+  });
 }
 
 async function quiesceOverHttp(
