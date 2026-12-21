@@ -156,7 +156,10 @@ class RevylRuntimeImplementation implements ProviderDeviceRuntime {
    * session belongs to the cloud service's organization, whose pages its user cannot open.
    */
   private readonly viewerUrl: (sessionId: string) => string | undefined = () => undefined;
-  /** The session each lease rented, kept after release so `artifacts` can still name its page. */
+  /**
+   * The session of each lease this runtime released, so `artifacts` can still name its page after
+   * close. A running lease is read from the lease table instead.
+   */
   private readonly sessionByLease = new Map<string, string>();
   readonly provider = REVYL_PROVIDER;
   readonly rentalRecoveryPrincipal: string;
@@ -309,7 +312,6 @@ class RevylRuntimeImplementation implements ProviderDeviceRuntime {
           requireSameRevylStartRequest(lease.leaseId, started.selection, selection),
       },
     );
-    this.rememberSession(lease.leaseId, session.sessionId);
     return this.allocationResult(session);
   }
 
@@ -361,17 +363,20 @@ class RevylRuntimeImplementation implements ProviderDeviceRuntime {
   }
 
   /**
-   * What the lease lifecycle reports for one session. The core reads `providerSessionId` to record the
-   * provider session and the device to address the rented device from then on. `viewerUrl` is the
-   * session's Revyl page, when Revyl has one this runtime's user can open.
+   * What the lease lifecycle reports for one session, at allocation or release. The core reads
+   * `providerSessionId` to record the provider session and the device, when the session has one, to
+   * address the rented device from then on. `viewerUrl` is the session's Revyl page, when Revyl has
+   * one this runtime's user can open.
    */
-  private allocationResult(session: RevylSession): Record<string, unknown> {
+  private allocationResult(
+    session: Readonly<{ sessionId: string; runId?: string; device?: DeviceInfo }>,
+  ): Record<string, unknown> {
     const viewerUrl = this.viewerUrl(session.sessionId);
     return {
       revylRunId: session.runId,
       providerSessionId: session.sessionId,
       ...(viewerUrl === undefined ? {} : { viewerUrl }),
-      device: session.device,
+      ...(session.device === undefined ? {} : { device: session.device }),
     };
   }
 
@@ -385,14 +390,8 @@ class RevylRuntimeImplementation implements ProviderDeviceRuntime {
     }
     const released = await this.leases.release(lease.leaseId);
     if (released === undefined) return undefined;
-    if (released.session) return this.allocationResult(released.session);
     this.rememberSession(lease.leaseId, released.handle.sessionId);
-    const viewerUrl = this.viewerUrl(released.handle.sessionId);
-    return {
-      revylRunId: released.handle.runId,
-      providerSessionId: released.handle.sessionId,
-      ...(viewerUrl === undefined ? {} : { viewerUrl }),
-    };
+    return this.allocationResult(released.session ?? released.handle);
   }
 
   private sessionForDevice(device: DeviceInfo): RevylSession | undefined {

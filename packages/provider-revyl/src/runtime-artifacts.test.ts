@@ -61,6 +61,28 @@ test('artifacts and close link the Revyl page of a public-backend session, live 
   }
 });
 
+test('artifacts keep the page of a lease closed after 64 later leases started and closed', async () => {
+  const fixture = await startFixture();
+  const runtime = publicBackendRuntime(fixture);
+  const first = revylLease('android', 'lease-first');
+  const viewerUrl = `https://app.revyl.ai/sessions/${revylSessionIdForLease('lease-first')}`;
+
+  await runtime.leaseLifecycle?.allocate?.(first);
+  for (let index = 0; index < 64; index += 1) {
+    const later = revylLease('android', `lease-later-${index}`);
+    await runtime.leaseLifecycle?.allocate?.(later);
+    await runtime.leaseLifecycle?.release?.(later);
+  }
+  await runtime.leaseLifecycle?.release?.(first);
+  const released = await runtime.cloudArtifacts?.listCloudArtifacts?.({ leaseId: 'lease-first' });
+
+  assert.equal(released?.status, 'ready');
+  assert.deepEqual(
+    released?.cloudArtifacts.map(({ url }) => url),
+    [viewerUrl],
+  );
+});
+
 test('a session on another backend is named but gets no Revyl page', async () => {
   const fixture = await startFixture();
   const runtime = fixture.createRuntime();
