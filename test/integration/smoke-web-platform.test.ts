@@ -373,6 +373,7 @@ async function runWebSmoke(context: WebSmokeContext): Promise<void> {
     await assertInitialWebSurface(context);
     await assertWebNetwork(context);
     await assertReadAndVisibility(context);
+    await assertWebRadioSelection(context);
     await assertWebInteractions(context);
     await assertWebScreenshot(context);
   } finally {
@@ -491,6 +492,33 @@ async function assertWebNetwork(context: WebSmokeContext): Promise<void> {
   }
   assert.equal(fixtureEntry.method, 'GET');
   assert.equal(typeof fixtureEntry.requestHeaders, 'object');
+}
+
+async function assertWebRadioSelection(context: WebSmokeContext): Promise<void> {
+  const readChecked = async (selector: string) => {
+    const result = await runStep(context, 'read radio state', [
+      'get',
+      'attrs',
+      selector,
+      ...context.common,
+    ]);
+    return result.json?.data?.node?.checked;
+  };
+  const collision = await runStep(
+    context,
+    'reject conflicting identifiers',
+    ['click', 'id=shared', ...context.common],
+    1,
+  );
+  assert.equal(collision.json?.error?.code, 'AMBIGUOUS_MATCH');
+  assert.equal(await readChecked('id=first-mode'), true);
+  assert.equal(await readChecked('id=second-mode'), false);
+
+  await runStep(context, 'choose by DOM id', ['click', 'id=second-mode', ...context.common]);
+  assert.equal(await readChecked('id=first-mode'), false);
+  assert.equal(await readChecked('id=second-mode'), true);
+  await runStep(context, 'choose by test ID', ['click', 'id=first-mode', ...context.common]);
+  assert.equal(await readChecked('id=first-mode'), true);
 }
 
 async function assertWebInteractions(context: WebSmokeContext): Promise<void> {
@@ -774,6 +802,8 @@ function fixtureHtml(): string {
       <label for="email">Email</label>
       <input id="email" name="email" aria-label="Email" autocomplete="off" />
       <button id="submit" type="button">Submit order</button>
+      <input type="radio" name="mode" aria-label="Mode" id="shared" data-testid="first-mode" checked />
+      <input type="radio" name="mode" aria-label="Mode" id="second-mode" data-testid="shared" />
       <p id="status" role="status" aria-live="polite">Idle</p>
     </main>
     <script>

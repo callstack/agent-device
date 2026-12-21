@@ -162,15 +162,15 @@ export function displayLabel(node: SnapshotNode, type: string): string {
 /**
  * The state markers every rendering path prints, and the states a snapshot diff compares: the diff
  * renders its lines without text-surface summarizing, and a fact it weighs has to be visible in the
- * line it prints, or a flip reads as a changed pair whose two lines look identical. Both checked
- * answers render, since a checkable control shown plain would hide that it toggles; a node that
- * cannot be checked carries neither.
+ * line it prints, or a flip reads as a changed pair whose two lines look identical. An absent checked
+ * state carries no marker.
  */
 export function stateMarkers(node: SnapshotNode): string[] {
   const markers: string[] = [];
   if (node.enabled === false) markers.push('disabled');
   if (node.selected === true) markers.push('selected');
-  if (node.checked !== undefined) markers.push(node.checked ? 'checked' : 'unchecked');
+  if (node.checked === 'mixed') markers.push('mixed');
+  else if (node.checked !== undefined) markers.push(node.checked ? 'checked' : 'unchecked');
   return markers;
 }
 

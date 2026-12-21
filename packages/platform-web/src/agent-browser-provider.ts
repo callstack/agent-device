@@ -19,7 +19,11 @@ import {
   normalizeAgentBrowserAudioProbeResult,
 } from './agent-browser-audio-probe.ts';
 import { normalizeAgentBrowserNetworkRequests } from './agent-browser-network.ts';
-import { normalizeAgentBrowserSnapshot, type FrameContentInset } from './agent-browser-snapshot.ts';
+import {
+  normalizeAgentBrowserSnapshot,
+  type FrameContentInset,
+  type SnapshotRefDetails,
+} from './agent-browser-snapshot.ts';
 import {
   isJsonObject,
   readNumberProperty,
@@ -338,16 +342,15 @@ async function captureAgentBrowserSnapshot(
   options: WebSnapshotOptions | undefined,
 ): Promise<WebSnapshotResult> {
   const data = await runJson(buildSnapshotArgs(options));
-  return await normalizeAgentBrowserSnapshot(
-    data,
-    options?.includeRects
-      ? {
-          rects: (refs) => fetchRefRects(runJson, refs),
-          frameContentInsets: (frameRefs) =>
-            readRefsInBatches(runJson, frameRefs, 'styles', parseFrameContentInset),
-        }
+  return await normalizeAgentBrowserSnapshot(data, {
+    details: (refs) => fetchRefDetails(runJson, refs, options?.includeRects === true),
+    frameContentInsets: options?.includeRects
+      ? (refs) =>
+          readRefsInBatches(runJson, refs, ['styles'], ({ styles }) =>
+            parseFrameContentInset(styles),
+          )
       : undefined,
-  );
+  });
 }
 
 /**
@@ -365,60 +368,66 @@ function buildSnapshotArgs(options: WebSnapshotOptions | undefined): string[] {
   ];
 }
 
-/**
- * Refs per backend `batch` call. The bound is the group that finishes inside the command timeout it
- * runs under (`AGENT_BROWSER_TIMEOUT_MS`, 30 s) with room to spare: measured on a 408-ref page, 200
- * refs measured in 0.28 s and all 408 in 0.33 s inside one process, because a command inside a batch
- * is a DOM read of an already-loaded page rather than an interpreter boot. Raising the number is safe
- * only while that ratio holds — the stdin payload itself (~23 bytes per ref) is not the constraint.
- */
+/** Bound each backend call to 200 refs, with at most three reads per ref. */
 const MAX_REFS_PER_BATCH = 200;
 
 type AgentBrowserRunJson = (args: string[], run?: AgentBrowserRunOptions) => Promise<unknown>;
 
-/**
- * One `get <property>` read for every ref, in `batch` round trips: the backend reads them inside
- * one process, where the per-ref alternative pays one spawn per ref (measured on a 408-ref page: one
- * capture cost 385 spawns and 90 s, and 4 spawns and 0.3 s batched).
- *
- * A ref the backend could not read comes back as a failed entry and is simply absent from the map —
- * an element that is absent or has no box is an ordinary answer, and the entry's own `success` field
- * is what distinguishes it, never the error wording. `--bail` is deliberately not requested: it stops
- * at the first failed entry, which would silently drop the answer for every ref after it.
- */
+type RefProperty = 'box' | 'styles' | 'id' | 'data-testid';
+
+/** Keep all reads for a ref together and validate every echo before assigning results. */
 async function readRefsInBatches<T>(
   runJson: AgentBrowserRunJson,
   refs: readonly string[],
-  property: 'box' | 'styles',
-  parse: (result: unknown) => T | undefined,
+  properties: readonly RefProperty[],
+  parse: (values: Partial<Record<RefProperty, unknown>>) => T | undefined,
 ): Promise<Map<string, T>> {
   const values = new Map<string, T>();
-  // No refs is an empty group list, so the loop below never runs and the backend is never called.
   for (let start = 0; start < refs.length; start += MAX_REFS_PER_BATCH) {
     const group = refs.slice(start, start + MAX_REFS_PER_BATCH);
-    const commands = group.map((ref) => ['get', property, browserRefSelector(ref)]);
+    const commands = group.flatMap((ref) =>
+      properties.map((property) =>
+        property === 'id' || property === 'data-testid'
+          ? ['get', 'attr', browserRefSelector(ref), property]
+          : ['get', property, browserRefSelector(ref)],
+      ),
+    );
     const entries = parseBatchEntries(
       await runJson(['batch'], { stdin: JSON.stringify(commands) }),
       commands,
       refs.length,
+      group.length,
     );
-    for (const [index, entry] of entries.entries()) {
-      const ref = group[index];
-      const value = entry.success === true ? parse(entry.result) : undefined;
-      if (value !== undefined && ref !== undefined) values.set(ref, value);
+    let index = 0;
+    for (const ref of group) {
+      const results: Partial<Record<RefProperty, unknown>> = {};
+      for (const property of properties) {
+        const entry = entries[index++];
+        if (entry?.success === true) results[property] = entry.result;
+      }
+      const value = parse(results);
+      if (value !== undefined) values.set(ref, value);
     }
   }
   return values;
 }
 
-async function fetchRefRects(
+async function fetchRefDetails(
   runJson: AgentBrowserRunJson,
   refs: readonly string[],
-): Promise<Map<string, Rect>> {
-  // A capture with no addressable node asks nothing, which is also what keeps it from tripping the
-  // refusal below: nothing failed, there was nothing to measure.
-  const rects = await readRefsInBatches(runJson, refs, 'box', parseRect);
-  if (refs.length > 0 && rects.size === 0) {
+  includeRects: boolean,
+): Promise<Map<string, SnapshotRefDetails>> {
+  const details = await readRefsInBatches(
+    runJson,
+    refs,
+    includeRects ? ['box', 'id', 'data-testid'] : ['id', 'data-testid'],
+    (results) => ({
+      rect: parseRect(results.box),
+      id: readStringProperty(results.id, 'value'),
+      testId: readStringProperty(results['data-testid'], 'value'),
+    }),
+  );
+  if (includeRects && refs.length > 0 && ![...details.values()].some((entry) => entry.rect)) {
     // An element the backend CAN see measures as a box even when it is hidden or zero-sized, so a
     // capture whose every ref failed answered to a ref namespace the snapshot does not publish —
     // typically refs that went stale between the snapshot and this fetch. Surfacing no geometry at
@@ -437,7 +446,7 @@ async function fetchRefRects(
       },
     );
   }
-  return rects;
+  return details;
 }
 
 /**
@@ -480,7 +489,7 @@ type AgentBrowserBatchEntry = {
  * ref it measured, so position is trusted only as the order of the echo, never as the pairing
  * itself. Anything that breaks that pairing — an answer that is not a list of entries, a list that
  * does not cover the commands sent, an entry with no verdict, an entry describing some other command
- * — means the geometry cannot be matched back and is refused, naming which invariant broke.
+ * — means the results cannot be matched back and is refused, naming which invariant broke.
  *
  * Each refusal is keyed by a stable `reason` identifier rather than by its own sentence, so a caller
  * branches on the failure without reading prose. `captureRefs` is the capture's whole ref count
@@ -491,17 +500,18 @@ function parseBatchEntries(
   data: unknown,
   commands: readonly (readonly string[])[],
   captureRefs: number,
+  groupRefs: number,
 ): AgentBrowserBatchEntry[] {
   const unusable = (reason: AgentBrowserBatchRefusal): AppError =>
     new AppError(
       'COMMAND_FAILED',
-      `agent-browser returned an unusable batch result for snapshot geometry (${reason})`,
+      `agent-browser returned an unusable batch result for snapshot refs (${reason})`,
       {
         cmd: AGENT_BROWSER,
         args: ['batch'],
         reason,
         requestedRefs: captureRefs,
-        groupRefs: commands.length,
+        groupRefs,
         hint: AGENT_BROWSER_DOCTOR_HINT,
       },
     );
@@ -532,7 +542,7 @@ function sameBatchCommand(
 
 function isBatchEntry(value: unknown): value is AgentBrowserBatchEntry {
   // An object with no verdict is not an answer about a ref: treated as a failed entry it would
-  // silently drop that node's geometry, which reads as "this element has no box".
+  // silently drop that node's facts.
   return isJsonObject(value) && typeof value.success === 'boolean';
 }
 

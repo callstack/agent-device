@@ -104,6 +104,16 @@ test('idMatchCountInTree counts every node sharing the canonical id, independent
   assert.equal(idMatchCountInTree(nodes, 'does-not-exist'), 0);
 });
 
+test('a DOM id shared with another test ID cannot identify a recorded target', () => {
+  const node = { type: 'button', identifier: 'reply', testId: 'reply', label: 'Reply' };
+  const identity = readNodeLocalIdentity(node);
+  assert.equal(demoteNonUniqueLocalIdentity(identity, [node]).id, 'reply');
+  assert.equal(
+    demoteNonUniqueLocalIdentity(identity, [node, { identifier: 'other', testId: 'reply' }]).id,
+    undefined,
+  );
+});
+
 test('demoteNonUniqueLocalIdentity drops only a shared id tier', () => {
   const nodes = sharedIdRows();
 

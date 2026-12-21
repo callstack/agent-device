@@ -20,7 +20,10 @@ function matchesTerm(
 ): boolean {
   switch (term.key) {
     case 'id':
-      return textEquals(node.identifier, String(term.value));
+      return (
+        textEquals(node.identifier, String(term.value)) ||
+        (node.testId !== undefined && textEquals(node.testId, String(term.value)))
+      );
     case 'role':
       return matchesRoleKind(node, String(term.value));
     case 'label':

@@ -283,10 +283,10 @@ describe('normalizeAgentBrowserSnapshot ref-less content', () => {
 
   test('attaches geometry only to the nodes the backend can measure', async () => {
     const result = await normalizeAgentBrowserSnapshot(FORM_AFTER_SUBMIT, {
-      rects: async (refs) =>
+      details: async (refs) =>
         new Map(
           refs.flatMap((ref) =>
-            ref === 'e2' ? [[ref, { x: 1, y: 2, width: 10, height: 20 }] as const] : [],
+            ref === 'e2' ? [[ref, { rect: { x: 1, y: 2, width: 10, height: 20 } }] as const] : [],
           ),
         ),
       frameContentInsets: async () => new Map(),

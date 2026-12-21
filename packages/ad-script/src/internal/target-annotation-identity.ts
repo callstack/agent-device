@@ -43,7 +43,7 @@ import {
 
 export type { LocalIdentity, NodeStructuralDenotation };
 
-type IdentityTreeNode = Pick<RawSnapshotNode, 'type' | 'identifier' | 'label'>;
+type IdentityTreeNode = Pick<RawSnapshotNode, 'type' | 'identifier' | 'testId' | 'label'>;
 
 /**
  * ADR 0012 decision 3: the ONE snapshot-node local-identity reader —
@@ -94,7 +94,13 @@ export function localIdentitiesEqual(a: LocalIdentity, b: LocalIdentity): boolea
 export function idMatchCountInTree(nodes: readonly IdentityTreeNode[], id: string): number {
   let count = 0;
   for (const node of nodes) {
-    if (readNodeLocalIdentity(node).id === id) count += 1;
+    // A web id= selector also matches a distinct data-testid on another node.
+    if (
+      readNodeLocalIdentity(node).id === id ||
+      (node.testId !== undefined && readNodeLocalIdentity({ identifier: node.testId }).id === id)
+    ) {
+      count += 1;
+    }
   }
   return count;
 }

@@ -119,6 +119,7 @@ const SELECTOR_DIGEST_NODE_FIELDS = [
   'contentDescription',
   'text',
   'identifier',
+  'testId',
   'enabled',
   'selected',
   'checked',

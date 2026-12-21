@@ -36,6 +36,41 @@ type AgentBrowserCall = {
   stdin?: string;
 };
 
+test('agent-browser pairs identifiers by ref even without geometry or a complete set of attributes', async () => {
+  await withWebProvider(async (provider) => {
+    const calls: AgentBrowserCall[] = [];
+    const snapshot = await withCommandExecutorOverride(
+      batchExecutor(
+        calls,
+        () =>
+          jsonResult({
+            success: true,
+            data: {
+              snapshot:
+                '- button "Reply" [ref=e2]\n- button "Reply" [ref=e8]\n- button "Reply to Sam" [ref=e9]',
+            },
+          }),
+        ([, property, ref, attr]) => {
+          assert.equal(property, 'attr');
+          if (ref === '@e2') return { value: attr === 'id' ? 'first-reply' : 'reply-alpha' };
+          if (ref === '@e8') return attr === 'id' ? undefined : { value: 'reply-beta' };
+          return { value: null };
+        },
+      ),
+      async () => await provider.snapshot(),
+    );
+
+    assert.deepEqual(
+      snapshot.nodes.map(({ identifier, testId, label }) => [identifier, testId, label]),
+      [
+        ['first-reply', 'reply-alpha', 'Reply'],
+        ['reply-beta', undefined, 'Reply'],
+        [undefined, undefined, 'Reply to Sam'],
+      ],
+    );
+  });
+});
+
 test('agent-browser provider fetches snapshot geometry in one batch for the whole capture', async () => {
   await withWebProvider(async (provider) => {
     const calls: AgentBrowserCall[] = [];
@@ -53,12 +88,14 @@ test('agent-browser provider fetches snapshot geometry in one batch for the whol
     );
     // One round trip for every ref of the capture: each backend call is a process spawn, and a page
     // can hold hundreds of refs.
-    assert.deepEqual(readBatchCommands(calls[1]?.stdin), [
-      ['get', 'box', '@e1'],
-      ['get', 'box', '@e2'],
-      ['get', 'box', '@e3'],
-      ['get', 'box', '@e4'],
-    ]);
+    assert.deepEqual(
+      readBatchCommands(calls[1]?.stdin),
+      ['@e1', '@e2', '@e3', '@e4'].flatMap((ref) => [
+        ['get', 'box', ref],
+        ['get', 'attr', ref, 'id'],
+        ['get', 'attr', ref, 'data-testid'],
+      ]),
+    );
     assertGeometryRects(snapshot);
   });
 });
@@ -125,7 +162,7 @@ test('agent-browser provider splits snapshot geometry into bounded batches', asy
       .filter((call) => call.args[0] === 'batch')
       .map((call) => readBatchCommands(call.stdin));
     assert.deepEqual(
-      groups.map((group) => group.length),
+      groups.map((group) => group.filter((command) => command[1] === 'box').length),
       [200, 50],
     );
     assert.equal(
@@ -147,7 +184,7 @@ test('agent-browser provider keeps a capture whose later groups measured after a
         const cliArgs = recordCall(calls, cmd, args, options.stdin);
         if (cliArgs[0] !== 'batch') return manyRefSnapshotPayload(250);
         const commands = readBatchCommands(options.stdin);
-        const firstGroup = commands.length === 200;
+        const firstGroup = commands[0]?.[2] === '@e1';
         return jsonResult(
           commands.map((command) =>
             firstGroup
@@ -380,7 +417,7 @@ test('agent-browser provider surfaces a stale ref as a refusal of the geometry i
 });
 
 test('agent-browser provider passes snapshot cancellation to the geometry batch', async () => {
-  // The batch is the call that now carries up to 200 commands, so it is the one where a dropped
+  // The batch is the call that now carries up to 200 refs, so it is the one where a dropped
   // signal costs a whole 30 s after the caller gave up. The capture call has its own test; this is
   // the geometry half.
   const controller = new AbortController();

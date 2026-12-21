@@ -128,7 +128,7 @@ function matchNode(node: SnapshotNode, locator: FindLocator, query: string): num
     case 'value':
       return matchText(node.value, query);
     case 'id':
-      return matchText(node.identifier, query);
+      return Math.max(matchText(node.identifier, query), matchText(node.testId, query));
     case 'text':
     case 'any':
     default:
@@ -136,6 +136,7 @@ function matchNode(node: SnapshotNode, locator: FindLocator, query: string): num
         matchText(node.label, query),
         matchText(node.value, query),
         matchText(node.identifier, query),
+        matchText(node.testId, query),
       );
   }
 }

@@ -193,11 +193,13 @@ type SnapshotNodeFields = {
   /** The Android helper capped the text, so `label` and `value` hold only its prefix. */
   textClipped?: boolean;
   identifier?: string;
+  /** Web data-testid when it differs from the primary DOM identifier. */
+  testId?: string;
   rect?: Rect;
   enabled?: boolean;
   selected?: boolean;
   /** Checked state of a checkable control (switch, checkbox, radio); absent means not checkable or unavailable. */
-  checked?: boolean;
+  checked?: boolean | 'mixed';
   focused?: boolean;
   /** Accessibility heading flag an app set on the node; absent means not a heading or unavailable. */
   heading?: boolean;
