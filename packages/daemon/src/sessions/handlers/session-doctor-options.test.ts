@@ -35,6 +35,12 @@ test('an enabled opt-in provider flag counts as configured provider scope', () =
   assert.deepEqual(check?.evidence, { providerNetworkLogs: '<configured>' });
 });
 
+test('doctor parses probeCopy opt-in flag', () => {
+  assert.equal(readDoctorOptions(doctorRequest({}), undefined).probeCopy, false);
+  assert.equal(readDoctorOptions(doctorRequest({ probeCopy: true }), undefined).probeCopy, true);
+  assert.equal(readDoctorOptions(doctorRequest({ probeCopy: false }), undefined).probeCopy, false);
+});
+
 test('a disabled opt-in provider flag is not provider scope', () => {
   const [check] = remoteConnectionChecks(doctorRequest({ providerNetworkLogs: false }), {
     required: true,

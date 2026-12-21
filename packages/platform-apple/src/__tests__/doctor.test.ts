@@ -1,17 +1,30 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test, vi } from 'vitest';
 
-const { mockHasCachedRunnerArtifact, mockPrewarmRunnerCache, mockHostPlatform } = vi.hoisted(
-  () => ({
-    mockHasCachedRunnerArtifact: vi.fn(),
-    mockPrewarmRunnerCache: vi.fn(),
-    mockHostPlatform: vi.fn(),
-  }),
-);
+const {
+  mockHasCachedRunnerArtifact,
+  mockPrewarmRunnerCache,
+  mockHostPlatform,
+  mockReadIosDeviceDetails,
+  mockReadIosDeviceLockState,
+  mockProbeIosCopyTransport,
+} = vi.hoisted(() => ({
+  mockHasCachedRunnerArtifact: vi.fn(),
+  mockPrewarmRunnerCache: vi.fn(),
+  mockHostPlatform: vi.fn(),
+  mockReadIosDeviceDetails: vi.fn(),
+  mockReadIosDeviceLockState: vi.fn(),
+  mockProbeIosCopyTransport: vi.fn(),
+}));
 
 vi.mock('../core/runner-client.ts', () => ({
   hasCachedAppleRunnerArtifact: mockHasCachedRunnerArtifact,
   prewarmAppleRunnerCache: mockPrewarmRunnerCache,
+}));
+vi.mock('../core/physical-device-coredevice.ts', () => ({
+  readIosDeviceDetails: mockReadIosDeviceDetails,
+  readIosDeviceLockState: mockReadIosDeviceLockState,
+  probeIosCopyTransport: mockProbeIosCopyTransport,
 }));
 vi.mock('@agent-device/host-kit/process', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@agent-device/host-kit/process')>()),
@@ -21,7 +34,7 @@ vi.mock('@agent-device/host-kit/process', async (importOriginal) => ({
 import type { HostDiagnosticsContext } from '@agent-device/contracts/host-diagnostics';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { IOS_DEVICE, IOS_SIMULATOR, MACOS_DEVICE } from './device-fixtures.ts';
-import { appleRunnerWarmupCheck } from '../doctor.ts';
+import { applePhysicalDeviceReadinessCheck, appleRunnerWarmupCheck } from '../doctor.ts';
 
 const ANDROID_EMULATOR: DeviceInfo = {
   platform: 'android',
@@ -50,6 +63,9 @@ beforeEach(() => {
   mockPrewarmRunnerCache.mockResolvedValue(undefined);
   mockHostPlatform.mockReset();
   mockHostPlatform.mockReturnValue('darwin');
+  mockReadIosDeviceDetails.mockReset();
+  mockReadIosDeviceLockState.mockReset();
+  mockProbeIosCopyTransport.mockReset();
 });
 
 test('does not warm non-iOS, physical, or provider-backed devices', async () => {
@@ -129,3 +145,99 @@ test.each(['before', 'during'])('expiry %s the cache read stops warmup', async (
   assert.equal(mockHasCachedRunnerArtifact.mock.calls.length, when === 'before' ? 0 : 1);
   assert.equal(mockPrewarmRunnerCache.mock.calls.length, 0);
 });
+
+test('physical device readiness skips ineligible devices and hosts', async () => {
+  const xctestDevice: DeviceInfo = { ...IOS_DEVICE, iosPhysicalDeviceBackend: 'xctest' };
+  for (const device of [ANDROID_EMULATOR, IOS_SIMULATOR, MACOS_DEVICE, xctestDevice]) {
+    assert.equal(await applePhysicalDeviceReadinessCheck(device, contextWith()), undefined);
+  }
+  assert.equal(await applePhysicalDeviceReadinessCheck(IOS_DEVICE, contextWith(true)), undefined);
+  mockHostPlatform.mockReturnValue('linux');
+  assert.equal(await applePhysicalDeviceReadinessCheck(IOS_DEVICE, contextWith()), undefined);
+  assert.equal(mockReadIosDeviceDetails.mock.calls.length, 0);
+  assert.equal(mockReadIosDeviceLockState.mock.calls.length, 0);
+});
+
+test('physical device readiness reports pass, locked warn, and unreadable info', async () => {
+  mockReadIosDeviceDetails.mockResolvedValue({ transportType: 'wired', tunnelState: 'connected' });
+  mockReadIosDeviceLockState.mockResolvedValue({
+    passcodeRequired: false,
+    unlockedSinceBoot: true,
+  });
+  const ok = await applePhysicalDeviceReadinessCheck(IOS_DEVICE, contextWith());
+  assert.equal(ok?.id, 'ios-physical-device');
+  assert.equal(ok?.status, 'pass');
+  assert.match(ok?.summary ?? '', /transport=wired, tunnel=connected, lock=unlocked/);
+  assert.equal(ok?.hint, undefined);
+  assert.deepEqual(ok?.evidence, {
+    transportType: 'wired',
+    tunnelState: 'connected',
+    passcodeRequired: false,
+    unlockedSinceBoot: true,
+  });
+  assert.equal(mockProbeIosCopyTransport.mock.calls.length, 0);
+
+  mockReadIosDeviceLockState.mockResolvedValue({
+    passcodeRequired: true,
+    unlockedSinceBoot: false,
+  });
+  const locked = await applePhysicalDeviceReadinessCheck(IOS_DEVICE, contextWith());
+  assert.equal(locked?.status, 'warn');
+  assert.match(locked?.summary ?? '', /lock=locked \(not unlocked since boot\)/);
+  assert.match(locked?.hint ?? '', /Unlock iPhone.*once after boot/);
+  assert.equal(locked?.evidence?.passcodeRequired, true);
+
+  mockReadIosDeviceDetails.mockResolvedValue(null);
+  mockReadIosDeviceLockState.mockResolvedValue(null);
+  const unreadable = await applePhysicalDeviceReadinessCheck(IOS_DEVICE, contextWith());
+  assert.equal(unreadable?.status, 'info');
+  assert.match(unreadable?.summary ?? '', /lock=unreadable/);
+  assert.match(unreadable?.hint ?? '', /devicectl device info lockState/);
+});
+
+test.each([
+  {
+    name: 'pass',
+    lockState: { passcodeRequired: false, unlockedSinceBoot: true },
+    probe: { status: 'pass', durationMs: 42, fileCount: 3 },
+    status: 'pass',
+    hint: undefined,
+  },
+  {
+    name: 'unlocked CoreDevice timeout',
+    lockState: { passcodeRequired: false, unlockedSinceBoot: true },
+    probe: {
+      status: 'timeout',
+      durationMs: 5000,
+      reason: 'coredevice-timeout',
+      detail: 'timed out',
+    },
+    status: 'warn',
+    hint: /CoreDeviceService/,
+  },
+  {
+    name: 'locked device stall',
+    lockState: { passcodeRequired: true, unlockedSinceBoot: true },
+    probe: { status: 'timeout', durationMs: 5000, reason: 'device-locked', detail: 'timed out' },
+    status: 'warn',
+    hint: /Unlock iPhone/,
+  },
+])(
+  'physical device readiness surfaces --probe-copy $name',
+  async ({ lockState, probe, status, hint }) => {
+    mockReadIosDeviceDetails.mockResolvedValue({
+      transportType: 'wired',
+      tunnelState: 'connected',
+    });
+    mockReadIosDeviceLockState.mockResolvedValue(lockState);
+    mockProbeIosCopyTransport.mockResolvedValue(probe);
+    const check = await applePhysicalDeviceReadinessCheck(IOS_DEVICE, {
+      ...contextWith(),
+      probeCopy: true,
+    });
+    assert.equal(check?.status, status);
+    assert.deepEqual(check?.evidence?.copyTransport, probe);
+    if (hint) assert.match(check?.hint ?? '', hint);
+    else assert.equal(check?.hint, undefined);
+  },
+);

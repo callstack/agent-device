@@ -59,6 +59,7 @@ export function readDoctorOptions(
     metroPort,
     kind,
     remote: req.flags?.remote === true,
+    probeCopy: req.flags?.probeCopy === true,
     shouldProbeMetro: shouldProbeMetro(req, kind),
   };
 }

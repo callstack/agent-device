@@ -14,6 +14,7 @@ export type HostDiagnosticsContext = Readonly<{
   stateDir: string;
   metroPort: number;
   shouldProbeMetro: boolean;
+  probeCopy?: boolean;
   isProviderDevice(device: DeviceInfo): boolean;
   emitProgress(message: string): void;
   listLocalDeviceInventory(

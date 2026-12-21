@@ -156,6 +156,7 @@ export type PrepareCommandOptions = DeviceCommandBaseOptions & {
 export type DoctorCommandOptions = DeviceCommandBaseOptions & {
   targetApp?: string;
   remote?: boolean;
+  probeCopy?: boolean;
 };
 
 export type ViewportCommandOptions = DeviceCommandBaseOptions & {

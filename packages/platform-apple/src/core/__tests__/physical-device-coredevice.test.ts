@@ -9,6 +9,9 @@ import {
   ensureCoreDeviceReady,
   launchCoreDeviceApp,
   parseIosDeviceDetailsPayload,
+  parseIosDeviceLockStatePayload,
+  probeIosCopyTransport,
+  readIosDeviceLockState,
   readIosDeviceReadiness,
   requireWiredIosConnection,
   resolveIosReadyHint,
@@ -726,6 +729,133 @@ test('ensureCoreDeviceReady keeps a plain error as the probe-failure cause', asy
     throw cause;
   });
   assert.equal(error.cause, cause);
+});
+
+test('parseIosDeviceLockStatePayload reads booleans and ignores malformed values', () => {
+  assert.deepEqual(
+    parseIosDeviceLockStatePayload({
+      result: { deviceIdentifier: 'id-1', passcodeRequired: true, unlockedSinceBoot: true },
+    }),
+    { passcodeRequired: true, unlockedSinceBoot: true },
+  );
+  assert.deepEqual(parseIosDeviceLockStatePayload({ result: { passcodeRequired: false } }), {
+    passcodeRequired: false,
+  });
+  assert.deepEqual(
+    parseIosDeviceLockStatePayload({ result: { passcodeRequired: 'yes', unlockedSinceBoot: 1 } }),
+    {},
+  );
+  assert.deepEqual(parseIosDeviceLockStatePayload(null), {});
+});
+
+test('readIosDeviceLockState returns parsed state and null on failure, empty payload, or spent budget', async () => {
+  const read = (answer: ReadyProbeAnswer, budget?: number) =>
+    withCoreDeviceProbe(answer, () => readIosDeviceLockState(IOS_DEVICE, budget));
+  assert.deepEqual(
+    await read((args) => {
+      assert.deepEqual(args.slice(0, 6), [
+        'devicectl',
+        'device',
+        'info',
+        'lockState',
+        '--device',
+        IOS_DEVICE.id,
+      ]);
+      return {
+        json: {
+          info: { outcome: 'success' },
+          result: { passcodeRequired: true, unlockedSinceBoot: true },
+        },
+      };
+    }),
+    { passcodeRequired: true, unlockedSinceBoot: true },
+  );
+  assert.equal(await read(() => ({ exitCode: 1, stderr: 'ERROR: unreachable' })), null);
+  assert.equal(await read(() => ({ json: { info: { outcome: 'success' }, result: {} } })), null);
+  let called = false;
+  assert.equal(
+    await read(() => ((called = true), { json: { result: { passcodeRequired: false } } }), 0),
+    null,
+  );
+  assert.equal(called, false);
+});
+
+const COPY_PROBE_TIMEOUT = () => {
+  throw new AppError('COMMAND_FAILED', 'xcrun timed out after 5000ms', {
+    cmd: 'xcrun',
+    args: ['devicectl'],
+    stdout: '',
+    stderr: '',
+    exitCode: 124,
+    timeoutMs: 5000,
+  });
+};
+
+test.each([
+  {
+    name: 'unlocked timeout',
+    answer: COPY_PROBE_TIMEOUT,
+    locked: false,
+    status: 'timeout',
+    reason: 'coredevice-timeout',
+  },
+  {
+    name: 'locked timeout',
+    answer: COPY_PROBE_TIMEOUT,
+    locked: true,
+    status: 'timeout',
+    reason: 'device-locked',
+  },
+  {
+    name: 'unlocked failure',
+    answer: () => ({ exitCode: 1, stderr: 'CoreDeviceService refused' }),
+    locked: false,
+    status: 'failed',
+    reason: 'probe-failed',
+  },
+])('probeIosCopyTransport classifies $name', async ({ answer, locked, status, reason }) => {
+  const res = await withCoreDeviceProbe(
+    answer,
+    async () =>
+      await probeIosCopyTransport(IOS_DEVICE, { lockState: { passcodeRequired: locked } }),
+  );
+  assert.equal(res.status, status);
+  if (res.status !== 'pass') assert.equal(res.reason, reason);
+});
+
+test('probeIosCopyTransport passes on readable file list and propagates abort', async () => {
+  const passed = await withCoreDeviceProbe(
+    (args) => {
+      assert.deepEqual(args.slice(0, 8), [
+        'devicectl',
+        'device',
+        'info',
+        'files',
+        '--device',
+        IOS_DEVICE.id,
+        '--domain-type',
+        'systemCrashLogs',
+      ]);
+      return { json: { result: { files: [{ name: 'a.ips' }, { name: 'b.ips' }] } } };
+    },
+    async () => await probeIosCopyTransport(IOS_DEVICE),
+  );
+  assert.deepEqual(
+    passed.status === 'pass' ? { status: passed.status, fileCount: passed.fileCount } : passed,
+    { status: 'pass', fileCount: 2 },
+  );
+  const controller = new AbortController();
+  const abortError = new Error('canceled');
+  await assert.rejects(
+    withCoreDeviceProbe(
+      () => {
+        controller.abort(abortError);
+        throw abortError;
+      },
+      async () => await probeIosCopyTransport(IOS_DEVICE, { signal: controller.signal }),
+    ),
+    (error) => error === abortError,
+  );
 });
 
 async function expectReadyFailure(answer: ReadyProbeAnswer): Promise<AppError> {

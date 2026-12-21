@@ -1,6 +1,10 @@
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
-import { execFailureDetails, type ExecResult } from '@agent-device/host-kit/command';
+import {
+  execFailureDetails,
+  isCommandTimeoutError,
+  type ExecResult,
+} from '@agent-device/host-kit/command';
 import type {
   IosDeveloperDiskImageState,
   IosDeveloperModeState,
@@ -32,6 +36,8 @@ import {
 } from './physical-device-constants.ts';
 
 const IOS_RUNNER_DEVICE_INFO_TIMEOUT_MS = 10_000;
+const IOS_DEVICE_LOCK_STATE_TIMEOUT_MS = 5_000;
+const IOS_COPY_TRANSPORT_PROBE_TIMEOUT_MS = 5_000;
 
 export async function launchCoreDeviceApp(
   device: DeviceInfo,
@@ -202,9 +208,9 @@ export async function requireWiredIosConnection(
  * that spells the command out, and an unreadable device stays unreadable instead of becoming an
  * assumption about what is wrong with it (#2683).
  */
-async function readIosDeviceDetails(
+export async function readIosDeviceDetails(
   device: DeviceInfo,
-  timeoutBudgetMs: number,
+  timeoutBudgetMs = IOS_RUNNER_DEVICE_INFO_TIMEOUT_MS,
   signal?: AbortSignal,
 ): Promise<IosDeviceDetails | null> {
   if (!(timeoutBudgetMs > 0)) return null;
@@ -473,6 +479,154 @@ function readDeveloperDiskImageState(available: boolean | undefined): IosDevelop
   if (available === true) return 'available';
   if (available === false) return 'unavailable';
   return 'unknown';
+}
+
+export type IosDeviceLockState = {
+  passcodeRequired?: boolean;
+  unlockedSinceBoot?: boolean;
+};
+
+function clampDevicectlTimeout(budgetMs: number, maxMs: number) {
+  const timeoutMs = Math.max(1, Math.min(maxMs, budgetMs));
+  return {
+    timeoutMs,
+    timeoutSeconds: Math.max(IOS_DEVICECTL_MIN_TIMEOUT_SECONDS, Math.ceil(timeoutMs / 1000)),
+  };
+}
+
+export function parseIosDeviceLockStatePayload(payload: unknown): IosDeviceLockState {
+  const result = asRecord((payload as { result?: unknown } | undefined)?.result);
+  if (!result) return {};
+  const passcodeRequired = readBoolean(result.passcodeRequired);
+  const unlockedSinceBoot = readBoolean(result.unlockedSinceBoot);
+  return {
+    ...(passcodeRequired !== undefined ? { passcodeRequired } : {}),
+    ...(unlockedSinceBoot !== undefined ? { unlockedSinceBoot } : {}),
+  };
+}
+
+/** Reads `devicectl device info lockState`; returns `null` on failure, timeout, or empty payload. */
+export async function readIosDeviceLockState(
+  device: DeviceInfo,
+  timeoutBudgetMs = IOS_DEVICE_LOCK_STATE_TIMEOUT_MS,
+  signal?: AbortSignal,
+): Promise<IosDeviceLockState | null> {
+  if (!(timeoutBudgetMs > 0)) return null;
+  const { timeoutMs, timeoutSeconds } = clampDevicectlTimeout(
+    timeoutBudgetMs,
+    IOS_DEVICE_LOCK_STATE_TIMEOUT_MS,
+  );
+  try {
+    const outcome = await runIosDevicectlJsonRequest({
+      jsonPrefix: 'agent-device-coredevice-lockstate',
+      args: [
+        'devicectl',
+        'device',
+        'info',
+        'lockState',
+        '--device',
+        device.id,
+        '--timeout',
+        String(timeoutSeconds),
+      ],
+      signal,
+      timeoutMs,
+    });
+    if (!outcome.ok) return null;
+    const infoOutcome = readNonEmptyString(
+      (outcome.payload as { info?: { outcome?: unknown } } | undefined)?.info?.outcome,
+    );
+    if (infoOutcome && infoOutcome !== 'success') return null;
+    const state = parseIosDeviceLockStatePayload(outcome.payload);
+    return state.passcodeRequired === undefined && state.unlockedSinceBoot === undefined
+      ? null
+      : state;
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return null;
+  }
+}
+
+export type IosCopyTransportProbeResult =
+  | { status: 'pass'; durationMs: number; fileCount?: number }
+  | {
+      status: 'timeout' | 'failed';
+      durationMs: number;
+      reason: 'device-locked' | 'coredevice-timeout' | 'probe-failed';
+      detail?: string;
+    };
+
+/** Bounded read-only probe against `systemCrashLogs` to detect CoreDevice copy stalls. */
+export async function probeIosCopyTransport(
+  device: DeviceInfo,
+  options: {
+    timeoutBudgetMs?: number;
+    lockState?: IosDeviceLockState | null;
+    signal?: AbortSignal;
+  } = {},
+): Promise<IosCopyTransportProbeResult> {
+  const isLocked = options.lockState?.passcodeRequired === true;
+  const timeoutBudgetMs = options.timeoutBudgetMs ?? IOS_COPY_TRANSPORT_PROBE_TIMEOUT_MS;
+  if (!(timeoutBudgetMs > 0)) {
+    return {
+      status: 'timeout',
+      durationMs: 0,
+      reason: isLocked ? 'device-locked' : 'coredevice-timeout',
+      detail: 'No time budget remaining',
+    };
+  }
+  const { timeoutMs, timeoutSeconds } = clampDevicectlTimeout(
+    timeoutBudgetMs,
+    IOS_COPY_TRANSPORT_PROBE_TIMEOUT_MS,
+  );
+  const startedAt = Date.now();
+  try {
+    const outcome = await runIosDevicectlJsonRequest({
+      jsonPrefix: 'agent-device-coredevice-copy-probe',
+      args: [
+        'devicectl',
+        'device',
+        'info',
+        'files',
+        '--device',
+        device.id,
+        '--domain-type',
+        'systemCrashLogs',
+        '--timeout',
+        String(timeoutSeconds),
+      ],
+      signal: options.signal,
+      timeoutMs,
+    });
+    const durationMs = Math.max(0, Date.now() - startedAt);
+    if (outcome.ok) {
+      const files = asRecord((outcome.payload as { result?: unknown } | undefined)?.result)?.files;
+      return {
+        status: 'pass',
+        durationMs,
+        ...(Array.isArray(files) ? { fileCount: files.length } : {}),
+      };
+    }
+    const detail =
+      outcome.reason === 'unreadable-json'
+        ? outcome.cause
+        : outcome.result.stderr.trim() || outcome.result.stdout.trim() || undefined;
+    return {
+      status: 'failed',
+      durationMs,
+      reason: isLocked ? 'device-locked' : 'probe-failed',
+      ...(detail ? { detail } : {}),
+    };
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+    const timedOut = isCommandTimeoutError(error);
+    return {
+      status: timedOut ? 'timeout' : 'failed',
+      durationMs: Math.max(0, Date.now() - startedAt),
+      reason: isLocked ? 'device-locked' : timedOut ? 'coredevice-timeout' : 'probe-failed',
+      detail: error instanceof Error ? error.message : String(error),
+    };
+  }
 }
 
 export function resolveIosReadyHint(stdout: string, stderr: string): string {

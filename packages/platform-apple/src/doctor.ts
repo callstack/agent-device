@@ -3,6 +3,14 @@ import type { DoctorCheck } from '@agent-device/contracts/observability';
 import type { HostDiagnosticsContext } from '@agent-device/contracts/host-diagnostics';
 import { commandFirstLine } from '@agent-device/provision-kit/toolchain-probe';
 import { hostPlatform } from '@agent-device/host-kit/process';
+import {
+  probeIosCopyTransport,
+  readIosDeviceDetails,
+  readIosDeviceLockState,
+  type IosCopyTransportProbeResult,
+  type IosDeviceDetails,
+  type IosDeviceLockState,
+} from './core/physical-device-coredevice.ts';
 import { hasCachedAppleRunnerArtifact, prewarmAppleRunnerCache } from './core/runner-client.ts';
 
 type AppleToolchainProbe = {
@@ -54,6 +62,100 @@ export async function appleRunnerWarmupCheck(
       'iOS runner build started in the background; the first open gets faster once it completes',
     hint: 'Run `agent-device prepare ios-runner` to wait for a fully warmed runner instead.',
   };
+}
+
+/**
+ * Reports physical iOS device CoreDevice transport, tunnel, and lock state.
+ * When `context.probeCopy` is enabled, runs a bounded read-only file-listing probe to surface
+ * CoreDevice copy-transport stalls and distinguish locked-device stalls from service hangs.
+ */
+export async function applePhysicalDeviceReadinessCheck(
+  device: DeviceInfo,
+  context: HostDiagnosticsContext,
+): Promise<DoctorCheck | undefined> {
+  if (!isIosFamily(device) || device.kind !== 'device') return undefined;
+  if (device.iosPhysicalDeviceBackend === 'xctest') return undefined;
+  if (hostPlatform() !== 'darwin' || context.isProviderDevice(device)) return undefined;
+  context.signal?.throwIfAborted();
+  const budgetMs = context.remainingMs?.();
+  if (budgetMs === 0) return undefined;
+  context.emitProgress(`Checking physical iOS device state (${device.name})...`);
+  const [details, lockState] = await Promise.all([
+    readIosDeviceDetails(device, budgetMs, context.signal),
+    readIosDeviceLockState(device, budgetMs, context.signal),
+  ]);
+  context.signal?.throwIfAborted();
+  const probeBudgetMs = context.probeCopy ? context.remainingMs?.() : 0;
+  const copyTransport =
+    context.probeCopy && probeBudgetMs !== 0
+      ? await probeIosCopyTransport(device, {
+          timeoutBudgetMs: probeBudgetMs,
+          lockState,
+          signal: context.signal,
+        })
+      : undefined;
+  context.signal?.throwIfAborted();
+  const isLocked = lockState?.passcodeRequired === true;
+  const copyIssue = copyTransport !== undefined && copyTransport.status !== 'pass';
+  const status: DoctorCheck['status'] =
+    isLocked || copyIssue ? 'warn' : !details && !lockState ? 'info' : 'pass';
+  const lockLabel =
+    lockState?.passcodeRequired === true
+      ? lockState.unlockedSinceBoot === false
+        ? 'locked (not unlocked since boot)'
+        : 'locked'
+      : lockState?.passcodeRequired === false
+        ? 'unlocked'
+        : 'unreadable';
+  const parts = [
+    `transport=${details?.transportType ?? 'unknown'}`,
+    `tunnel=${details?.tunnelState ?? 'unknown'}`,
+    `lock=${lockLabel}`,
+    ...(copyTransport
+      ? [`copyTransport=${copyTransport.status} (${copyTransport.durationMs}ms)`]
+      : []),
+  ];
+  const hint = resolvePhysicalDeviceReadinessHint(device, details, lockState, copyTransport);
+  return {
+    id: 'ios-physical-device',
+    status,
+    summary: `Physical iOS device ${device.name}: ${parts.join(', ')}`,
+    ...(hint ? { hint } : {}),
+    evidence: {
+      transportType: details?.transportType ?? null,
+      tunnelState: details?.tunnelState ?? null,
+      passcodeRequired: lockState?.passcodeRequired ?? null,
+      unlockedSinceBoot: lockState?.unlockedSinceBoot ?? null,
+      ...(copyTransport ? { copyTransport } : {}),
+    },
+  };
+}
+
+function resolvePhysicalDeviceReadinessHint(
+  device: DeviceInfo,
+  details: IosDeviceDetails | null,
+  lockState: IosDeviceLockState | null,
+  copyTransport: IosCopyTransportProbeResult | undefined,
+): string | undefined {
+  if (lockState?.passcodeRequired === true) {
+    const bootNote =
+      lockState.unlockedSinceBoot === false ? ' and enter the passcode once after boot' : '';
+    const copyNote =
+      copyTransport && copyTransport.status !== 'pass'
+        ? ' The copy-transport probe stalled/failed while locked.'
+        : ' File-copy operations (`devicectl device copy from`) can hang or time out while locked.';
+    return `Unlock ${device.name}${bootNote}, then retry.${copyNote}`;
+  }
+  if (copyTransport?.status === 'timeout') {
+    return 'CoreDevice file-copy probe timed out while unlocked. Reconnect the cable or restart Xcode and CoreDeviceService, then retry.';
+  }
+  if (copyTransport?.status === 'failed') {
+    return `CoreDevice file-copy probe failed. Verify trust and connection with \`xcrun devicectl device info files --device ${device.id} --domain-type systemCrashLogs\`.`;
+  }
+  if (!details && !lockState) {
+    return `CoreDevice did not report details or lock state. Run \`xcrun devicectl device info details --device ${device.id} --json-output -\` and \`xcrun devicectl device info lockState --device ${device.id} --json-output -\` while unlocked and connected by cable.`;
+  }
+  return undefined;
 }
 
 function appleProbeCheck(probe: AppleToolchainProbe): DoctorCheck {

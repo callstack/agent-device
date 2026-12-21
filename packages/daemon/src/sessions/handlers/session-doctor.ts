@@ -204,6 +204,7 @@ function hostDiagnosticsContext(
     remainingMs,
     metroPort: options.metroPort,
     shouldProbeMetro: options.shouldProbeMetro,
+    probeCopy: options.probeCopy,
     isProviderDevice: (device: DeviceInfo) => isActiveProviderDevice(device),
     emitProgress: (message: string) => {
       if (!signal.aborted) emitRequestProgress({ type: 'command', status: 'progress', message });
