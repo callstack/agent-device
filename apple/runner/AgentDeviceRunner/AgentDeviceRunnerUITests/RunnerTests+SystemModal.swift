@@ -126,6 +126,9 @@ extension RunnerTests {
   struct HostedSystemModal {
     let root: XCUIElement
     let window: XCUIElement
+    /// The window's screen frame, read once for placement and carried so the labeled acquisition
+    /// normalizes its reported frame without another window read.
+    let screenFrame: CGRect
   }
 
   /// An alert in any window wins over a sheet. One windows query answers both types, so the
@@ -159,9 +162,13 @@ extension RunnerTests {
       let modals = try readModalElements(deadline: deadline) {
         window.descendants(matching: type).allElementsBoundByIndex
       }
+      guard !modals.isEmpty else { continue }
+      // The placement read is also the frame the labeled acquisition normalizes against, so it is
+      // read once per window here rather than per modal, and carried on the resolved modal.
+      let windowFrame = try readModalValue(deadline: deadline, { window.frame })
       for modal in modals {
-        if try readModalValue(deadline: deadline, { isBlockingSystemModal(modal, in: window) }) {
-          return HostedSystemModal(root: modal, window: window)
+        if try readModalValue(deadline: deadline, { isBlockingSystemModal(modal, inWindowFrame: windowFrame) }) {
+          return HostedSystemModal(root: modal, window: window, screenFrame: windowFrame)
         }
       }
     }
@@ -194,8 +201,8 @@ extension RunnerTests {
     safely("MODAL_QUERY", [], fetch)
   }
 
-  private func isBlockingSystemModal(_ element: XCUIElement, in window: XCUIElement) -> Bool {
-    element.exists && AlertSurface.isPlaced(element.frame, in: window.frame)
+  private func isBlockingSystemModal(_ element: XCUIElement, inWindowFrame frame: CGRect) -> Bool {
+    element.exists && AlertSurface.isPlaced(element.frame, in: frame)
   }
 
   func readModalActions(in element: XCUIElement, deadline: Date, host: SystemModalHost? = nil) throws -> [XCUIElement] {

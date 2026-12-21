@@ -352,14 +352,19 @@ final class CoordinateSpaceTests: XCTestCase {
     }
   }
 
-  /// A placed window translates a content-space frame by its screen origin; a window at the origin
-  /// and a window frame that cannot answer translate nothing (#5798).
+  /// A placed window translates a content-space frame by its exact screen origin; a window frame
+  /// that cannot answer translates nothing (#5798).
   func testScreenSpaceFrameTranslatesOnlyAPlacedWindowOrigin() {
     let content = CGRect(x: 10, y: 20, width: 50, height: 60)
     XCTAssertEqual(
       SnapshotContentTranslation.screenSpaceFrame(content, windowFrame: CGRect(x: 100, y: 200, width: 400, height: 800)),
       CGRect(x: 110, y: 220, width: 50, height: 60),
       "a placed window's origin is the vector"
+    )
+    XCTAssertEqual(
+      SnapshotContentTranslation.screenSpaceFrame(content, windowFrame: CGRect(x: 0.5, y: 0.25, width: 400, height: 800)),
+      CGRect(x: 10.5, y: 20.25, width: 50, height: 60),
+      "a small nonzero offset translates exactly, not by a tolerance"
     )
     XCTAssertEqual(
       SnapshotContentTranslation.screenSpaceFrame(content, windowFrame: CGRect(x: 0, y: 0, width: 400, height: 800)),

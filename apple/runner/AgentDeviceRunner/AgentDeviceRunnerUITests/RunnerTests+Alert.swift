@@ -9,6 +9,25 @@ extension RunnerTests {
     let source: AlertSurfaceSource
     /// The window hosting a blocking system modal; nil routes through `ownerApp`.
     let window: XCUIElement?
+    /// The window's screen frame, carried from placement so the labeled acquisition normalizes its
+    /// reported frame without another window read. Nil when the alert has no window.
+    let windowFrame: CGRect?
+
+    init(
+      root: XCUIElement,
+      ownerApp: XCUIApplication,
+      actions: [XCUIElement],
+      source: AlertSurfaceSource,
+      window: XCUIElement?,
+      windowFrame: CGRect? = nil
+    ) {
+      self.root = root
+      self.ownerApp = ownerApp
+      self.actions = actions
+      self.source = source
+      self.window = window
+      self.windowFrame = windowFrame
+    }
   }
 
   enum AlertResolution {
@@ -528,12 +547,11 @@ extension RunnerTests {
     case .chosen(let index):
       let chosen = enabled[index]
       // The reported frame is in the modal host window's content space; the live frame and the
-      // tap are in the screen's space. Normalize it into the screen's space exactly once, against
-      // the resolved modal host window — never the underlying app's origin. Without a window, or
-      // with a window frame that cannot answer, the reported frame is kept: an unknown origin is
-      // never invented.
+      // tap are in the screen's space. Normalize it into the screen's space exactly once, by the
+      // placement-time host window frame carried on the alert — never the app's origin. Without a
+      // window frame, the reported frame is kept: an unknown origin is never invented.
       let chosenFrame = SnapshotContentTranslation.screenSpaceFrame(
-        chosen.frame, windowFrame: alertHostWindowFrame(alert)
+        chosen.frame, windowFrame: alert.windowFrame
       )
       let handles = try readModalElements(deadline: deadline) {
         scope.descendants(matching: .button)
@@ -558,16 +576,6 @@ extension RunnerTests {
       }) else { throw AlertChangedBeforeTap() }
       return .labeledButton(button, label: labels[index], acquiredFrame: chosenFrame)
     }
-  }
-
-  /// The screen frame of the modal host window the labeled acquisition normalizes against, or nil
-  /// when the alert has no window. The unit-test seam replaces the read so a test can exercise a
-  /// placed window's offset; production reads the resolved window's frame, never the app's.
-  private func alertHostWindowFrame(_ alert: RunnerAlert) -> CGRect? {
-#if AGENT_DEVICE_RUNNER_UNIT_TESTS
-    if let override = alertWindowFrameForTesting { return override(alert.window) }
-#endif
-    return alert.window.map { window in safely("ALERT_WINDOW_FRAME", CGRect.null) { window.frame } }
   }
 
   /// One snapshot read of the alert's button scope, reported as the acquisition's button facts:

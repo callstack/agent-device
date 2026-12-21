@@ -256,11 +256,6 @@ final class RunnerTests: XCTestCase {
   // frame normalized into the screen's space. nil keeps the production read. Production never
   // compiles this property.
   var alertButtonCandidateReadForTesting: ((XCUIElement, CGRect, Date) throws -> Bool)?
-  // Replaces the modal host window's screen frame the labeled acquisition reads to normalize its
-  // reported frame into the screen's space, so a test can exercise a placed window's offset. The
-  // argument is the resolved modal host window, nil for an alert with no window. nil keeps the
-  // production read. Production never compiles this property.
-  var alertWindowFrameForTesting: ((XCUIElement?) -> CGRect?)?
   // Unit-test-only seam for the in-place surface probe (`presentedSystemSurfaceHost`): a registered
   // host is an out-of-process XPC service that only comes up because some app presented it, and
   // `open` refuses to launch one, so the foreground answer for every registered host is supplied
