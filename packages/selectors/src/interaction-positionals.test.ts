@@ -140,10 +140,26 @@ test('tap targets keep the refusals for malformed targets and extra arguments', 
 });
 
 test('tap targets keep a parsed selector with = or || as a selector', () => {
-  for (const selector of ['text=Products', 'label="Sign in" || text="Log in"']) {
+  for (const selector of [
+    'text=Products',
+    'label="Sign in" || text="Log in"',
+    'visible label="Allow"',
+    'enabled role=button label="Continue"',
+    'editable || label="Email"',
+    'hittable label="Allow" || label="Allow While Using App"',
+  ]) {
     const target = readInteractionTargetFromPositionals([selector], { allowBareText: true });
     assert.ok('selector' in target);
+    assert.equal(target.selector, selector);
     assert.doesNotMatch(target.selector, /^text="/);
+  }
+});
+
+test('tap targets keep bare text containing boolean words as literal text', () => {
+  for (const text of ['Click visible button', 'visible email address']) {
+    assert.deepEqual(readInteractionTargetFromPositionals([text], { allowBareText: true }), {
+      selector: `text="${text}"`,
+    });
   }
 });
 
@@ -181,6 +197,33 @@ test('readFillTargetFromPositionals still parses "x y" points and selectors', ()
     target: { selector: 'id="field-email"' },
     text: 'qa@example.com',
   });
+  assert.deepEqual(readFillTargetFromPositionals(['editable label="Email"', 'user@example.com']), {
+    kind: 'selector',
+    target: { selector: 'editable label="Email"' },
+    text: 'user@example.com',
+  });
+  assert.deepEqual(
+    readFillTargetFromPositionals(['editable || label="Email"', 'user@example.com']),
+    {
+      kind: 'selector',
+      target: { selector: 'editable || label="Email"' },
+      text: 'user@example.com',
+    },
+  );
+  assert.deepEqual(readFillTargetFromPositionals(['editable label="Email"', 'visible']), {
+    kind: 'selector',
+    target: { selector: 'editable label="Email"' },
+    text: 'visible',
+  });
+});
+
+test('readFillTargetFromPositionals rejects bare text containing boolean words as a target', () => {
+  for (const target of ['Click visible button', 'visible email address']) {
+    assertInvalidArgs(
+      () => readFillTargetFromPositionals([target, 'user@example.com']),
+      'Target is not a @ref, selector, or "x y" point.',
+    );
+  }
 });
 
 test('readFillTargetFromPositionals treats every token after a ref as text', () => {
