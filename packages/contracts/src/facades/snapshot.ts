@@ -52,6 +52,7 @@ export {
   isFillableType,
   isMeaningfulLabel,
   isMeaningfulSignal,
+  normalizeSelectorQuery,
   normalizeType,
   isNativeIosSnapshotBarNode,
   snapshotBarKind,

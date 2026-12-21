@@ -519,6 +519,7 @@ async function assertWebRadioSelection(context: WebSmokeContext): Promise<void> 
   assert.equal(await readChecked('id=second-mode'), true);
   await runStep(context, 'choose by test ID', ['click', 'id=first-mode', ...context.common]);
   assert.equal(await readChecked('id=first-mode'), true);
+  assert.equal(await readChecked('id=second-mode'), false);
 }
 
 async function assertWebInteractions(context: WebSmokeContext): Promise<void> {

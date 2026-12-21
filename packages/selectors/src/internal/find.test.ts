@@ -34,6 +34,12 @@ test('web id matches either attribute once per node and preserves collisions acr
   assert.equal(resolve('id=second')?.node.ref, 'e4');
   assert.equal(resolve('id=reply-alpha')?.node.ref, 'e2');
   assert.equal(resolve('id=both')?.node.ref, 'e7');
+  const both = findBestMatchesByLocator(nodes, 'id', 'both');
+  assert.equal(both.score, 2);
+  assert.deepEqual(
+    both.matches.map((node) => node.ref),
+    ['e7'],
+  );
   assert.equal(resolve('id=reply-beta'), null);
   assert.equal(resolve('id=reply-beta label=Reply')?.node.ref, 'e4');
   assert.deepEqual(

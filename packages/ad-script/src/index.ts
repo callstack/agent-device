@@ -34,7 +34,6 @@ export {
   annotationLocalIdentity,
   demoteNonUniqueLocalIdentity,
   firstAncestryMismatch,
-  idMatchCountInTree,
   identityFieldMismatches,
   localIdentitiesEqual,
   matchesAncestryPrefix,

@@ -47,7 +47,7 @@ test('agent-browser pairs identifiers by ref even without geometry or a complete
             success: true,
             data: {
               snapshot:
-                '- button "Reply" [ref=e2]\n- button "Reply" [ref=e8]\n- button "Reply to Sam" [ref=e9]',
+                '- button "Reply" [ref=e2]\n- StaticText "Between"\n- button "Reply" [ref=e8]\n- button "Reply to Sam" [ref=e9]',
             },
           }),
         ([, property, ref, attr]) => {
@@ -61,11 +61,17 @@ test('agent-browser pairs identifiers by ref even without geometry or a complete
     );
 
     assert.deepEqual(
-      snapshot.nodes.map(({ identifier, testId, label }) => [identifier, testId, label]),
+      snapshot.nodes.map(({ ref, identifier, testId, label, value }) => [
+        ref,
+        identifier,
+        testId,
+        label ?? value,
+      ]),
       [
-        ['first-reply', 'reply-alpha', 'Reply'],
-        ['reply-beta', undefined, 'Reply'],
-        [undefined, undefined, 'Reply to Sam'],
+        ['e2', 'first-reply', 'reply-alpha', 'Reply'],
+        [undefined, undefined, undefined, 'Between'],
+        ['e8', 'reply-beta', undefined, 'Reply'],
+        ['e9', undefined, undefined, 'Reply to Sam'],
       ],
     );
   });

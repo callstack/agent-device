@@ -272,3 +272,21 @@ test('#1269 cross-invariant: evidence.id present iff chain leads with id= — de
   });
   assert.ok(!chain.some((entry) => entry.startsWith('id=')));
 });
+
+test('web recording drops an ambiguous id from both the selector and target evidence', () => {
+  for (const id of ['Reply now', 'x'.repeat(256) + ' reply']) {
+    const node = { index: 0, type: 'button', identifier: id, label: 'Send' };
+    const alias = '  ' + id.toUpperCase().replace(' ', '\t  ') + ' ';
+    const nodes = [
+      node,
+      { index: 1, type: 'button', identifier: 'other', testId: alias, label: 'Edit' },
+    ];
+    const evidence = computeTargetEvidence({ node, preActionNodes: nodes });
+    assert.ok(evidence);
+    assert.equal(evidence.id, undefined);
+    assert.deepEqual(buildSelectorChainForNode(node, 'web', { action: 'click', nodes }), [
+      'role="button" label="Send"',
+      'label="Send"',
+    ]);
+  }
+});

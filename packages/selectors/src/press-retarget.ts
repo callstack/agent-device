@@ -43,7 +43,7 @@ function isCompetingInteractive(node: SnapshotNode): boolean {
  * would read as identity-bearing and skip the retarget it needs most.
  */
 function isIdentityEmpty(node: SnapshotNode, nodes: readonly SnapshotNode[]): boolean {
-  const identity = demoteNonUniqueLocalIdentity(readNodeLocalIdentity(node), nodes);
+  const identity = demoteNonUniqueLocalIdentity(node, nodes);
   if (identity.id !== undefined || identity.label !== undefined) return false;
   return normalizeSelectorText(node.value) === null;
 }

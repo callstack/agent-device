@@ -16,7 +16,7 @@
  */
 
 import type { RawSnapshotNode, Rect } from '@agent-device/kernel/snapshot';
-import { normalizeType } from '@agent-device/contracts/snapshot';
+import { normalizeSelectorQuery, normalizeType } from '@agent-device/contracts/snapshot';
 import type {
   LocalIdentity,
   NodeStructuralDenotation,
@@ -45,6 +45,11 @@ export type { LocalIdentity, NodeStructuralDenotation };
 
 type IdentityTreeNode = Pick<RawSnapshotNode, 'type' | 'identifier' | 'testId' | 'label'>;
 
+function boundedIdentifier(value: string | undefined): string | undefined {
+  const id = normalizeIdentifierField(value);
+  return id === undefined ? undefined : truncateToUtf8Bytes(id, TARGET_ANNOTATION_MAX_FIELD_BYTES);
+}
+
 /**
  * ADR 0012 decision 3: the ONE snapshot-node local-identity reader —
  * normalized (NFC, label whitespace collapse, `normalizeType` role) AND
@@ -59,10 +64,10 @@ export function readNodeLocalIdentity(
   node: Pick<RawSnapshotNode, 'type' | 'identifier' | 'label'>,
 ): LocalIdentity {
   const role = normalizeRoleField(normalizeType(node.type ?? ''));
-  const id = normalizeIdentifierField(node.identifier);
+  const id = boundedIdentifier(node.identifier);
   const label = normalizeLabelField(node.label);
   return {
-    ...(id !== undefined ? { id: truncateToUtf8Bytes(id, TARGET_ANNOTATION_MAX_FIELD_BYTES) } : {}),
+    ...(id !== undefined ? { id } : {}),
     role: truncateToUtf8Bytes(role, TARGET_ANNOTATION_MAX_FIELD_BYTES),
     ...(label !== undefined
       ? { label: truncateToUtf8Bytes(label, TARGET_ANNOTATION_MAX_FIELD_BYTES) }
@@ -76,52 +81,29 @@ export function localIdentitiesEqual(a: LocalIdentity, b: LocalIdentity): boolea
 }
 
 /**
- * ADR 0012 decision 3 amendment (#1269): how many nodes in `nodes` carry the
- * canonical identity `id`. THE single uniqueness predicate behind both
- * id-demotion sites — `computeTargetEvidence`'s `target-v1` identity tuple
- * and `buildSelectorChainForNode`'s selector chain. Sharing it is the
- * correctness guarantee: a non-unique id is dropped from BOTH or NEITHER,
- * never half-demoted (dropped from identity while still leading the chain, or
- * the reverse — the exact split #1269's fix exists to close).
- *
- * `id` is a canonical identity id (`readNodeLocalIdentity(node).id`: NFC +
- * 256-byte field cap, no trimming), and every candidate is measured through
- * the SAME reader, so the count is over exactly the identities the replay
- * verifier keys on. There is deliberately NO ancestry / parent-walk
- * exclusion: an id is non-selective the moment two nodes anywhere in the tree
- * carry it, independent of structural context or a broken parent linkage.
+ * #1269: an ID must be unique both as replay evidence (NFC, 256-byte cap)
+ * and as the full id= selector. Count each matching node once across both attributes.
  */
 export function idMatchCountInTree(nodes: readonly IdentityTreeNode[], id: string): number {
+  const canonicalId = boundedIdentifier(id);
+  const query = normalizeSelectorQuery(id);
+  const matches = (value: string | undefined) =>
+    value !== undefined &&
+    (normalizeSelectorQuery(value) === query || boundedIdentifier(value) === canonicalId);
   let count = 0;
   for (const node of nodes) {
-    // A web id= selector also matches a distinct data-testid on another node.
-    if (
-      readNodeLocalIdentity(node).id === id ||
-      (node.testId !== undefined && readNodeLocalIdentity({ identifier: node.testId }).id === id)
-    ) {
-      count += 1;
-    }
+    if (matches(node.identifier) || matches(node.testId)) count += 1;
   }
   return count;
 }
 
-/**
- * ADR 0012 decision 3 amendment (#1269): `identity` with its `id` demoted
- * whenever the id is non-unique in `nodes`, built on the SAME
- * `idMatchCountInTree` predicate `buildSelectorChainForNode`'s
- * `selectableId` keys off directly. `computeTargetEvidence` uses this
- * whole-identity form; extracted so a third call site (#1280's
- * press-retarget identity-empty check, `packages/selectors/src/press-retarget.ts`)
- * shares it rather than re-deriving the rule a third way. A demoted id
- * falls back to role+label, the same shape an unrecorded id already
- * computes.
- */
+/** The selector chain, target-v1 evidence and press retargeting must demote the same IDs. */
 export function demoteNonUniqueLocalIdentity(
-  identity: LocalIdentity,
+  node: IdentityTreeNode,
   nodes: readonly IdentityTreeNode[],
 ): LocalIdentity {
-  if (identity.id === undefined) return identity;
-  if (idMatchCountInTree(nodes, identity.id) <= 1) return identity;
+  const identity = readNodeLocalIdentity(node);
+  if (!node.identifier || idMatchCountInTree(nodes, node.identifier) <= 1) return identity;
   const { role, label } = identity;
   return { role, ...(label !== undefined ? { label } : {}) };
 }

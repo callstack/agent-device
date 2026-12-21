@@ -106,10 +106,9 @@ test('idMatchCountInTree counts every node sharing the canonical id, independent
 
 test('a DOM id shared with another test ID cannot identify a recorded target', () => {
   const node = { type: 'button', identifier: 'reply', testId: 'reply', label: 'Reply' };
-  const identity = readNodeLocalIdentity(node);
-  assert.equal(demoteNonUniqueLocalIdentity(identity, [node]).id, 'reply');
+  assert.equal(demoteNonUniqueLocalIdentity(node, [node]).id, 'reply');
   assert.equal(
-    demoteNonUniqueLocalIdentity(identity, [node, { identifier: 'other', testId: 'reply' }]).id,
+    demoteNonUniqueLocalIdentity(node, [node, { identifier: 'other', testId: ' REPLY ' }]).id,
     undefined,
   );
 });
@@ -119,21 +118,21 @@ test('demoteNonUniqueLocalIdentity drops only a shared id tier', () => {
 
   const sharedIdentity = readNodeLocalIdentity(nodes[0]!);
   assert.equal(sharedIdentity.id, 'android:id/title');
-  assert.deepEqual(demoteNonUniqueLocalIdentity(sharedIdentity, nodes), {
+  assert.deepEqual(demoteNonUniqueLocalIdentity(nodes[0]!, nodes), {
     role: 'textview',
     label: 'Network & internet',
   });
 
   const uniqueIdentity = readNodeLocalIdentity(nodes[2]!);
   assert.equal(uniqueIdentity.id, 'save');
-  assert.deepEqual(demoteNonUniqueLocalIdentity(uniqueIdentity, nodes), uniqueIdentity);
+  assert.deepEqual(demoteNonUniqueLocalIdentity(nodes[2]!, nodes), uniqueIdentity);
 });
 
 test('demoteNonUniqueLocalIdentity passes through identities without an id', () => {
   const nodes: RawSnapshotNode[] = [{ index: 0, type: 'Button', label: 'Unlabeled row' }];
   const identity = readNodeLocalIdentity(nodes[0]!);
   assert.equal(identity.id, undefined);
-  assert.deepEqual(demoteNonUniqueLocalIdentity(identity, nodes), identity);
+  assert.deepEqual(demoteNonUniqueLocalIdentity(nodes[0]!, nodes), identity);
 });
 
 // ---------------------------------------------------------------------------
