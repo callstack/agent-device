@@ -218,16 +218,13 @@ export class SessionStore {
   }
 
   /** #5129: the live parent facts the attempt gates read, resolved fresh on every call. */
-  resolveTestAttemptParent(ref: SessionLifetimeRef): {
-    claimOwnership: SessionState['deviceClaim'];
-    lease: SessionState['lease'];
-    device: DeviceInfo | undefined;
-  } {
+  resolveTestAttemptParent(ref: SessionLifetimeRef) {
     const session = this.resolveCurrent(ref);
     return {
       claimOwnership: session?.deviceClaim,
       lease: session?.lease,
       device: session?.device,
+      appBundleId: session?.appBundleId,
     };
   }
 
