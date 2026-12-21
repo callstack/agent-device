@@ -17,12 +17,8 @@ public struct AlertButtonReport: Equatable {
 }
 
 /// The labeled accept/dismiss acquisition's rules over one reported-button read (#5793).
-///
-/// Acquisition reads an alert's buttons once: every button's label, frame and enabled state
-/// arrives as one report, and these rules are the whole of what the report answers. A rule here
-/// receives the reports as an argument and holds no read of its own, so no rule can spend
-/// another host round trip per button — the fan-out that outlasted the command's budget on a
-/// busy phone is structurally unreachable from this module.
+/// Acquisition reads an alert's buttons once; these rules answer the choice's facts — enabled
+/// entries, duplicates, order — from that one report and hold no read of their own.
 public enum AlertButtonAcquisition {
   /// The enabled buttons of one report, in the read's order. A button that is not enabled is
   /// excluded. The same control can surface twice in one read, so entries with the same frame

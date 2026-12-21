@@ -1,4 +1,5 @@
 import XCTest
+import AgentDeviceSnapshotPresentation
 
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS
 private struct AlertButtonChoiceFixture: Decodable {
@@ -259,7 +260,7 @@ extension RunnerTests {
     XCTAssertEqual(answer, "Unanswered")
   }
 
-  /// The labeled acquisition spends one snapshot read on the alert's buttons (#5793): the
+  /// The labeled acquisition spends one reported read on the alert's buttons (#5793): the
   /// per-attribute queries it replaced cost a host round trip each and spent the command's whole
   /// budget on a busy phone. The count is the evidence — one reported read answers the choice —
   /// and the reporter's canary proves the labeled accept through it still activates the named
@@ -267,15 +268,15 @@ extension RunnerTests {
   @MainActor
   func testLabeledAlertChoiceAcquiresTheButtonsInOneRead() throws {
     let answer = try answerDeclineChoiceAlert { alert in
-      var snapshotReads = 0
-      alertButtonSnapshotForTesting = { scope, _ in
-        snapshotReads += 1
-        return try scope.snapshot()
+      var reportedReads = 0
+      alertButtonReportsForTesting = { scope, deadline in
+        reportedReads += 1
+        return try self.snapshotAlertButtonReports(in: scope, deadline: deadline)
       }
-      defer { alertButtonSnapshotForTesting = nil }
+      defer { alertButtonReportsForTesting = nil }
       let response = try handleAlert(alert, action: "accept", label: "Allow", deadline: alertTestDeadline)
       XCTAssertTrue(response.ok, String(describing: response.error))
-      XCTAssertEqual(snapshotReads, 1, "acquisition must answer every button fact from one reported read")
+      XCTAssertEqual(reportedReads, 1, "acquisition must answer every button fact from one reported read")
     }
     XCTAssertEqual(answer, "Authorized", "the named button is the one the app answers")
   }
@@ -285,8 +286,47 @@ extension RunnerTests {
   @MainActor
   func testLabeledAlertChoiceFailsTheAcquisitionWhenTheReportedReadFails() throws {
     let answer = try answerDeclineChoiceAlert { alert in
-      alertButtonSnapshotForTesting = { _, _ in throw ModalReadFailure.queryFailed }
-      defer { alertButtonSnapshotForTesting = nil }
+      alertButtonReportsForTesting = { _, _ in throw ModalReadFailure.queryFailed }
+      defer { alertButtonReportsForTesting = nil }
+      let response = try handleAlert(alert, action: "accept", label: "Allow", deadline: alertTestDeadline)
+      XCTAssertFalse(response.ok)
+      XCTAssertEqual(response.error?.code, RunnerWireErrorCode.alertUnresolved)
+    }
+    XCTAssertEqual(answer, "Unanswered")
+  }
+
+  /// A disabled button sharing the chosen label must not block the enabled button: the query
+  /// answers both handles, and the acquisition resolves the enabled one the report named.
+  @MainActor
+  func testLabeledAlertChoiceResolvesPastADisabledSameLabelTwin() throws {
+    app.launchArguments = ["--agent-device-alert-duplicate-label"]
+    app.launch()
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    XCTAssertTrue(app.alerts.firstMatch.waitForFixtureExistence(timeout: appExistenceTimeout))
+    let alert = try requireResolvedAlert(within: RunnerTests.alertResolutionAllowance)
+    guard case .button(let button, let label) = try chooseAlertButton(
+      alert, action: "accept", label: "OK", deadline: alertTestDeadline
+    ) else { return XCTFail("the label chooses the enabled button") }
+    XCTAssertEqual(label, "OK")
+    XCTAssertTrue(button.isEnabled, "the enabled same-label button must win over a disabled twin")
+  }
+
+  /// A handle that no longer presents at the frame the report named — a same-label replacement
+  /// that moved between the report and the query — fails the acquisition instead of becoming the
+  /// tap's baseline, and activates nothing.
+  @MainActor
+  func testLabeledAlertChoiceFailsWhenTheHandleMovedFromTheAcquiredFrame() throws {
+    let answer = try answerDeclineChoiceAlert { alert in
+      let allow = try XCTUnwrap(alert.actions.first { $0.label == "Allow" })
+      let frame = allow.frame
+      alertButtonReportsForTesting = { _, _ in
+        [AlertButtonReport(
+          label: "Allow",
+          frame: CGRect(x: frame.origin.x, y: frame.origin.y + 100, width: frame.width, height: frame.height),
+          isEnabled: true
+        )]
+      }
+      defer { alertButtonReportsForTesting = nil }
       let response = try handleAlert(alert, action: "accept", label: "Allow", deadline: alertTestDeadline)
       XCTAssertFalse(response.ok)
       XCTAssertEqual(response.error?.code, RunnerWireErrorCode.alertUnresolved)

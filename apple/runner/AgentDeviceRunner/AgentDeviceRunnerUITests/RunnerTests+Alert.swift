@@ -493,11 +493,9 @@ extension RunnerTests {
 
   /// The labeled acquisition reads the alert's buttons once: one snapshot reports every button's
   /// label, frame and enabled state, and one query resolves the chosen label to its live handle.
-  /// Reading each button's attributes with its own query costs a host round trip per attribute
-  /// and outlasted the command's budget on a busy phone (#5793). The tap's verification still
-  /// reads the chosen button live; only the acquisition's per-attribute fan-out is replaced. A
-  /// read that raises, or lands past the deadline, fails the acquisition like any modal read:
-  /// the choice is never made from a partial report.
+  /// The per-attribute queries it replaced cost a host round trip each and outlasted the
+  /// command's budget on a busy phone (#5793). A read that raises, or lands past the deadline,
+  /// fails the acquisition like any modal read: the choice is never made from a partial report.
   private func chooseLabeledAlertButton(
     _ alert: RunnerAlert, label: String, deadline: Date
   ) throws -> AlertButtonSelection {
@@ -511,16 +509,21 @@ extension RunnerTests {
     case .unrecognized: return .refused(ambiguous: false, labels: labels)
     case .ambiguous: return .refused(ambiguous: true, labels: labels)
     case .chosen(let index):
-      // The handle query answers by the chosen button's raw label. A label the query no longer
-      // resolves failed the acquisition rather than tap a guess; a label several handles carry
-      // stays the verification's to settle, which refuses the tap unless the handle it reads is
-      // the one enabled match at the chosen frame.
+      let chosen = enabled[index]
       let handles = try readModalElements(deadline: deadline) {
         scope.descendants(matching: .button)
-          .matching(NSPredicate(format: "label == %@", enabled[index].label))
+          .matching(NSPredicate(format: "label == %@", chosen.label))
           .allElementsBoundByIndex
       }
-      guard let button = handles.first else { throw ModalReadFailure.queryFailed }
+      // The query answers by label alone: a disabled twin listed first, or a same-label button
+      // that moved since the report, answers too. The handle must be the button the report
+      // named — enabled, at the frame it presented — or the acquisition fails rather than let a
+      // changed target become the tap's baseline.
+      guard let button = handles.first(where: { candidate in
+        (try? readModalValue(deadline: deadline) {
+          candidate.isEnabled && candidate.frame == chosen.frame
+        }) ?? false
+      }) else { throw ModalReadFailure.queryFailed }
       return .button(button, label: labels[index])
     }
   }
@@ -528,8 +531,19 @@ extension RunnerTests {
   /// One snapshot read of the alert's button scope, reported as the acquisition's button facts:
   /// every button's raw label, frame and enabled state in one host round trip.
   private func reportedAlertButtons(in scope: XCUIElement, deadline: Date) throws -> [AlertButtonReport] {
+#if AGENT_DEVICE_RUNNER_UNIT_TESTS
+    if let override = alertButtonReportsForTesting { return try override(scope, deadline) }
+#endif
+    return try snapshotAlertButtonReports(in: scope, deadline: deadline)
+  }
+
+  /// The acquisition's one snapshot read and its walk into reports.
+  func snapshotAlertButtonReports(in scope: XCUIElement, deadline: Date) throws -> [AlertButtonReport] {
     guard Date() < deadline else { throw ModalReadFailure.deadlineExceeded }
-    let snapshot = try alertButtonScopeSnapshot(in: scope, deadline: deadline)
+    let (snapshot, exception) = catchingObjCException(fallback: nil as XCUIElementSnapshot?) {
+      try? scope.snapshot()
+    }
+    guard exception == nil, let snapshot else { throw ModalReadFailure.queryFailed }
     guard Date() < deadline else { throw ModalReadFailure.deadlineExceeded }
     var reports: [AlertButtonReport] = []
     func collect(_ node: XCUIElementSnapshot) {
@@ -542,29 +556,11 @@ extension RunnerTests {
     return reports
   }
 
-  /// The acquisition's one snapshot read. The unit-test seam replaces this read only, so a test
-  /// counts the read while the walk, the choice and the handle query around it stay production.
-  private func alertButtonScopeSnapshot(in scope: XCUIElement, deadline: Date) throws -> XCUIElementSnapshot {
-#if AGENT_DEVICE_RUNNER_UNIT_TESTS
-    if let override = alertButtonSnapshotForTesting {
-      guard let snapshot = try override(scope, deadline) else { throw ModalReadFailure.queryFailed }
-      return snapshot
-    }
-#endif
-    guard Date() < deadline else { throw ModalReadFailure.deadlineExceeded }
-    let (snapshot, exception) = catchingObjCException(fallback: nil as XCUIElementSnapshot?) {
-      try? scope.snapshot()
-    }
-    guard exception == nil, let snapshot else { throw ModalReadFailure.queryFailed }
-    return snapshot
-  }
-
   /// Every enabled answer, excluding the PineBoard focus hint. A label shared with a button that is not
   /// hittable yet still reads as a duplicate. The same control can surface twice in one query, so
   /// entries with the same frame and label count once. Hittability is the chosen button's own gate.
-  /// One read answers a candidate's existence, enabled state, frame and label, and the label the
-  /// dedup identity uses is the label the caller's uniqueness filter matches, so no button is
-  /// read twice for one fact (#5793).
+  /// The returned label is the one the dedup identity read, so the caller's uniqueness filter
+  /// never re-reads it (#5793).
   private func enabledAlertButtons(in alert: RunnerAlert, deadline: Date) throws -> [(button: XCUIElement, label: String)] {
     let host = alert.source == .blockingSystemModal ? systemModalHost : nil
     let root = try modalButtonScope(in: alert.root, host: host, deadline: deadline)
