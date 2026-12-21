@@ -130,18 +130,22 @@ extension RunnerTests {
   }
 
   @MainActor
-  func testShortControlledScrollUsesXCTestWithoutPreparingHID() throws {
+  func testScrollOutsideTheHIDProfileUsesXCTestWithoutPreparingHID() throws {
     let restore = try replaceSimulatorTouchPreparation { _, _, _, _, _ in
-      XCTFail("Short scrolls must use XCTest directly")
+      XCTFail("Expected XCTest without HID preparation")
       return nil
     }
     defer { restore() }
-    let response = try flingWithFailingSynthesis(
-      dispatchedBeforeFailing: false,
-      command: #"{"command":"scroll","direction":"down","durationMs":180,"scrollReleaseBehavior":"controlled"}"#
-    )
-    XCTAssertNotNil(RunnerSynthesizedSwipeFailureStub.lastDrag)
-    XCTAssertEqual(response.error?.message, "forced private synthesis failure")
+    for command in [
+      #"{"command":"scroll","direction":"down","durationMs":180,"scrollReleaseBehavior":"controlled"}"#,
+      #"{"command":"scroll","direction":"up","durationMs":400,"scrollReleaseBehavior":"controlled"}"#,
+      #"{"command":"scroll","direction":"down","durationMs":400}"#,
+      #"{"command":"scroll","direction":"down","durationMs":400,"scrollReleaseBehavior":"inertial"}"#,
+    ] {
+      let response = try flingWithFailingSynthesis(dispatchedBeforeFailing: false, command: command)
+      XCTAssertNotNil(RunnerSynthesizedSwipeFailureStub.lastDrag, command)
+      XCTAssertEqual(response.error?.message, "forced private synthesis failure", command)
+    }
   }
 
   func testSimulatorScrollSamplesPreserveEndpointsAndCubicTiming() {

@@ -103,7 +103,7 @@ extension RunnerTests {
     let initial = try XCTUnwrap(ResolvedTextEntryInput(reading: field, contentTranslation: .none))
     return TextEntryTarget(
       element: field, refreshPoint: nil, prefersFocusedElement: false, contentTranslation: .none,
-      defersCaretTap: true, recheckFocusBeforeClear: true, postFocusRead: initial
+      clearPreparation: .recheckFocus, postFocusRead: initial
     )
   }
 
@@ -130,9 +130,10 @@ extension RunnerTests {
       reads += 1
       return try self.resolveTextEntryInput(app: self.app, target: bound)
     }
-    let (fresh, value) = try XCTUnwrap(reader.inputForClear(using: self))
-    XCTAssertEqual(value, "seedvalue!")
-    XCTAssertEqual(fresh.snapshot?.value as? String, value)
+    let fresh = try XCTUnwrap(reader.inputForClear(using: self))
+    let value = "seedvalue!"
+    XCTAssertEqual(fresh.value, .text(value))
+    XCTAssertEqual(fresh.input.snapshot?.value as? String, value)
     XCTAssertEqual(try reader.input()?.snapshot?.value as? String, value)
     XCTAssertEqual(reads, 1)
   }
@@ -254,7 +255,7 @@ extension RunnerTests {
     XCTAssertTrue(keyboardFocusConfirmed(app: app, element: field))
     let target = TextEntryTarget(
       element: field, refreshPoint: nil, prefersFocusedElement: false, contentTranslation: .none,
-      defersCaretTap: true
+      clearPreparation: .alreadyFocused
     )
     var reader = TextEntryReader(target: target) { try self.resolveTextEntryInput(app: self.app, target: $0) }
     let failures = currentXCTestFailureCount()

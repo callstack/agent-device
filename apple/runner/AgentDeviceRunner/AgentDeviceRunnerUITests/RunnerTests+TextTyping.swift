@@ -126,7 +126,7 @@ extension RunnerTests {
         logTextEntryPhase(commandId: commandId, phase: "total", startedAt: totalStartedAt, chars: text.count, mode: repairMode)
         return TextEntryResult(verified: nil, repaired: false, expectedText: expectedText, observedText: nil)
       }
-      if textValueForClear(initialTarget?.attributes)?.isEmpty != true {
+      if textValueForClear(initialTarget?.attributes) != .empty {
         let clearStartedAt = Date()
         let clearFailure = try clearTextInput(app: app, reader: &reader)
         logTextEntryPhase(
