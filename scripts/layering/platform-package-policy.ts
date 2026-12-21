@@ -101,6 +101,7 @@ const MECHANICS_FACET_SUBPATHS: Readonly<Partial<Record<PlatformFamily, readonly
   apple: [
     '@agent-device/platform-apple/app-lifecycle',
     '@agent-device/platform-apple/app-resolution',
+    '@agent-device/platform-apple/debug-crashes',
     '@agent-device/platform-apple/debug-symbols',
     '@agent-device/platform-apple/doctor',
     '@agent-device/platform-apple/install-artifact',

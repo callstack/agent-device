@@ -1,6 +1,7 @@
 import { AppError } from '@agent-device/kernel/errors';
 import type { CommandSchemaOverride } from '@agent-device/command-registry/command-schema';
 import type { FlagKey } from '@agent-device/command-registry/flag-types';
+import type { DebugCrashesResult, DebugSymbolsResult } from '@agent-device/contracts/observability';
 import { enumField, optionField, requiredField, stringField } from '../command-input.ts';
 import { defineCommandFacet, defineCommandFamilyFromFacets } from '../family/types.ts';
 import { defineFieldCommandMetadata } from '../field-command-contract.ts';
@@ -49,6 +50,7 @@ const debugCliSchema = {
   positionalArgs: ['symbols|crashes'],
   allowedFlags: DEBUG_ALLOWED_FLAGS,
   flagsByAction: DEBUG_FLAGS_BY_ACTION,
+  explicitOnlyFlags: ['udid', 'device'],
 } as const satisfies CommandSchemaOverride;
 
 export const debugCliReader: CliReader = (positionals, flags) => {
@@ -82,12 +84,26 @@ export const debugCommandFacet = defineCommandFacet({
     searchHint: 'report ips jetsam',
   },
   metadata: debugCommandMetadata,
-  run: (client, input) => {
-    if (input.action === 'crashes') return client.debug.crashes(input);
+  run: async (client, input): Promise<DebugSymbolsResult | DebugCrashesResult> => {
+    if (input.action === 'crashes') {
+      const { artifact: _artifact, dsym: _dsym, searchPath: _searchPath, ...crashesInput } = input;
+      return await client.debug.crashes({ ...crashesInput, action: 'crashes' });
+    }
     if (typeof input.artifact !== 'string' || input.artifact.length === 0) {
       throw new AppError('INVALID_ARGS', 'debug symbols requires --artifact.');
     }
-    return client.debug.symbols({ ...input, action: 'symbols', artifact: input.artifact });
+    const {
+      match: _match,
+      includeJetsam: _includeJetsam,
+      since: _since,
+      limit: _limit,
+      ...symbolsInput
+    } = input;
+    return await client.debug.symbols({
+      ...symbolsInput,
+      action: 'symbols',
+      artifact: input.artifact,
+    });
   },
   cliSchema: debugCliSchema,
   cliReader: debugCliReader,

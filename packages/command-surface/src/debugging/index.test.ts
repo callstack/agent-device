@@ -53,4 +53,50 @@ describe('debugging command interface', () => {
       }),
     );
   });
+
+  test('projects action-specific options when dispatching symbols vs crashes', async () => {
+    let seenSymbols: unknown;
+    let seenCrashes: unknown;
+    const fakeClient = {
+      debug: {
+        symbols: async (opts: unknown) => {
+          seenSymbols = opts;
+          return { kind: 'debugSymbols' };
+        },
+        crashes: async (opts: unknown) => {
+          seenCrashes = opts;
+          return { kind: 'debugCrashes' };
+        },
+      },
+    } as never;
+
+    await debugCommandFacet.definition.invoke(fakeClient, {
+      action: 'symbols',
+      artifact: 'crash.ips',
+      dsym: 'App.dSYM',
+      match: 'Demo',
+      includeJetsam: true,
+      since: '2026-12-20',
+      limit: 5,
+    });
+    expect(seenSymbols).toEqual({
+      action: 'symbols',
+      artifact: 'crash.ips',
+      dsym: 'App.dSYM',
+    });
+
+    await debugCommandFacet.definition.invoke(fakeClient, {
+      action: 'crashes',
+      artifact: 'crash.ips',
+      dsym: 'App.dSYM',
+      searchPath: './dsyms',
+      match: 'Demo',
+      includeJetsam: true,
+    });
+    expect(seenCrashes).toEqual({
+      action: 'crashes',
+      match: 'Demo',
+      includeJetsam: true,
+    });
+  });
 });

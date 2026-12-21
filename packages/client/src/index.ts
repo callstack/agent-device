@@ -98,7 +98,6 @@ import {
 } from '@agent-device/kernel/record';
 import { readSnapshotViewportSize } from '@agent-device/kernel/rect';
 import { captureHostEnvironment } from '@agent-device/host-kit/environment';
-import { hostHomeDirectoryFromEnv } from '@agent-device/host-kit/host-file';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { createLeaseClient } from './lease-client.ts';
 import { normalizeScreenshotCaptureResult } from './screenshot-result.ts';
@@ -613,7 +612,10 @@ export function createAgentDeviceClient(
         });
       },
       crashes: async (options) => {
-        const { pullCrashArtifacts } = await import('@agent-device/platform-apple/debug-crashes');
+        const [{ pullCrashArtifacts }, { hostHomeDirectoryFromEnv }] = await Promise.all([
+          import('@agent-device/platform-apple/debug-crashes'),
+          import('@agent-device/host-kit/host-file'),
+        ]);
         return pullCrashArtifacts({
           ...options,
           cwd: options.cwd ?? config.cwd ?? host.cwd,

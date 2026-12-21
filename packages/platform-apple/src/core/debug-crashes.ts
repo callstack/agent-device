@@ -26,6 +26,28 @@ const DEFAULT_CRASH_LIMIT = 20;
 const MAX_CRASH_LIMIT = 200;
 const RETIRED_SUBDIRECTORY = 'Retired';
 const CRASH_LOG_DOMAIN = 'systemCrashLogs';
+const SUPPORTED_CRASH_PLATFORMS = new Set(['ios', 'apple', 'macos']);
+const NON_CRASH_DIAGNOSTIC_PREFIXES = [
+  'analytics-',
+  'awd-',
+  'coretime-',
+  'differentialprivacy-',
+  'generallog-',
+  'log-aggregated-',
+  'resetcounter-',
+  'sirisearchfeedback-',
+  'siriservice-',
+  'stacks+',
+  'stacks-',
+  'sysdiagnose',
+  'thermalmonitor-',
+] as const;
+const NON_CRASH_RESOURCE_MARKERS = [
+  '.diskwrites_resource-',
+  '.io_resource-',
+  '.memory_resource-',
+  '.wakeups_resource-',
+] as const;
 
 type DevicectlFileEntry = {
   name?: unknown;
@@ -56,12 +78,18 @@ export function classifyCrashArtifact(fileName: string): DebugCrashCategory | nu
   if (!lower.endsWith('.ips') && !lower.endsWith('.crash')) return null;
   if (lower.startsWith('jetsamevent-')) return 'jetsam';
   if (lower.includes('.cpu_resource-')) return 'cpu';
+  if (NON_CRASH_DIAGNOSTIC_PREFIXES.some((prefix) => lower.startsWith(prefix))) return null;
+  if (NON_CRASH_RESOURCE_MARKERS.some((marker) => lower.includes(marker))) return null;
   return 'crash';
 }
 
 export function parseDevicectlCrashFilesPayload(payload: unknown): ParsedCrashFileList {
   const files = (payload as { result?: { files?: unknown } } | null | undefined)?.result?.files;
-  if (!Array.isArray(files)) return { artifacts: [], skippedUnsafeCount: 0 };
+  if (!Array.isArray(files)) {
+    throw new AppError('COMMAND_FAILED', 'Unsupported iOS device crash log listing payload', {
+      hint: 'devicectl device info files did not return a result.files array.',
+    });
+  }
 
   const artifacts: DebugCrashArtifact[] = [];
   let skippedUnsafeCount = 0;
@@ -84,14 +112,16 @@ export function parseDevicectlCrashFilesPayload(payload: unknown): ParsedCrashFi
           ? entry.name
           : undefined;
     if (!relativePath) continue;
+
+    const candidateName = path.posix.basename(relativePath.replaceAll('\\', '/'));
+    const category = classifyCrashArtifact(candidateName);
+    if (!category) continue;
     if (!isSafeRelativeCrashPath(relativePath)) {
       skippedUnsafeCount += 1;
       continue;
     }
 
     const name = path.posix.basename(relativePath);
-    const category = classifyCrashArtifact(name);
-    if (!category) continue;
 
     const rawDate = entry.metadata?.lastModDate;
     const modifiedAt =
@@ -165,6 +195,11 @@ export async function listPhysicalDeviceCrashFiles(
   if (!outcome.ok) {
     if (outcome.reason === 'command-failed') {
       const { stdout, stderr } = outcome.result;
+      const combined = `${stdout}\n${stderr}`.toLowerCase();
+      const notFoundHint =
+        combined.includes('unable to find a device') || combined.includes('no device')
+          ? 'CoreDevice did not find that physical device. If you passed a simulator UDID or name, omit --udid/--device (simulator reports are read from ~/Library/Logs/DiagnosticReports) or pass source: "simulator".'
+          : undefined;
       throw new AppError(
         'COMMAND_FAILED',
         'Failed to list crash logs on iOS device',
@@ -174,7 +209,8 @@ export async function listPhysicalDeviceCrashFiles(
           stdout,
           stderr,
           deviceId,
-          hint: resolveIosDevicectlHint(stdout, stderr) ?? IOS_DEVICECTL_DEFAULT_HINT,
+          hint:
+            resolveIosDevicectlHint(stdout, stderr) ?? notFoundHint ?? IOS_DEVICECTL_DEFAULT_HINT,
         }),
       );
     }
@@ -231,6 +267,16 @@ export async function pullCrashArtifacts(
 ): Promise<DebugCrashesResult> {
   if (options.action !== undefined && options.action !== 'crashes') {
     throw new AppError('INVALID_ARGS', 'debug crashes supports only the crashes workflow.');
+  }
+  if (
+    options.platform !== undefined &&
+    !SUPPORTED_CRASH_PLATFORMS.has(options.platform.toLowerCase())
+  ) {
+    throw new AppError(
+      'UNSUPPORTED_OPERATION',
+      `debug crashes supports only Apple platforms (got --platform ${options.platform}).`,
+      { platform: options.platform },
+    );
   }
   const sinceMs = parseSinceOption(options.since);
   const limit = resolveLimit(options.limit);

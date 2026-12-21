@@ -52,11 +52,19 @@ test('classifyCrashArtifact separates app crashes, jetsam, cpu_resource, and non
   assert.equal(classifyCrashArtifact('DemoApp-2026.crash'), 'crash');
   assert.equal(classifyCrashArtifact('JetsamEvent-2026.ips'), 'jetsam');
   assert.equal(classifyCrashArtifact('DemoWidget.cpu_resource-2026.ips'), 'cpu');
+  assert.equal(classifyCrashArtifact('Analytics-2026-12-20-000000.ips'), null);
+  assert.equal(classifyCrashArtifact('ResetCounter-2026-12-20.ips'), null);
+  assert.equal(classifyCrashArtifact('stacks+Demo-2026-12-20.ips'), null);
+  assert.equal(classifyCrashArtifact('Demo.wakeups_resource-2026.ips'), null);
   assert.equal(classifyCrashArtifact('DemoApp.plist'), null);
   assert.equal(classifyCrashArtifact('Retired'), null);
 });
 
 test('parseDevicectlCrashFilesPayload handles JSON v5 metadata.lastModDate, Retired/, and unsafe paths', () => {
+  assert.throws(
+    () => parseDevicectlCrashFilesPayload({ info: { jsonVersion: 5 }, result: {} }),
+    /Unsupported iOS device crash log listing payload/,
+  );
   const parsed = parseDevicectlCrashFilesPayload({
     info: { jsonVersion: 5 },
     result: {
@@ -71,6 +79,8 @@ test('parseDevicectlCrashFilesPayload handles JSON v5 metadata.lastModDate, Reti
         },
         entry('Retired/DemoApp-mid.ips', '2026-12-20T11:00:00Z', 512),
         entry('../../evil.ips', '2026-12-20T13:00:00Z'),
+        entry('../../notes.txt', '2026-12-20T13:00:00Z'),
+        entry('Analytics-2026-12-20.ips', '2026-12-20T13:00:00Z'),
         entry('notes.txt', '2026-12-20T13:00:00Z'),
         entry('DemoApp-undated.ips'),
       ],
@@ -243,8 +253,11 @@ test('pullCrashArtifacts discovers, filters, sorts, and copies simulator Diagnos
   assert.deepEqual(missing.artifacts, []);
 });
 
-test('pullCrashArtifacts rejects invalid since and limit options', async () => {
+test('pullCrashArtifacts rejects invalid platform, since, and limit options', async () => {
   const cwd = await mkdtempForTest('agent-device-debug-crashes-args-');
+  await expect(
+    pullCrashArtifacts({ cwd, homeDir: cwd, platform: 'android' }),
+  ).rejects.toMatchObject({ code: 'UNSUPPORTED_OPERATION' });
   await expect(
     pullCrashArtifacts({ cwd, homeDir: cwd, since: 'not-a-date' }),
   ).rejects.toMatchObject({ code: 'INVALID_ARGS' });
@@ -253,5 +266,20 @@ test('pullCrashArtifacts rejects invalid since and limit options', async () => {
   });
   await expect(pullCrashArtifacts({ cwd, homeDir: cwd, limit: 201 })).rejects.toMatchObject({
     code: 'INVALID_ARGS',
+  });
+});
+
+test('pullCrashArtifacts adds a simulator guidance hint when CoreDevice cannot find a device', async () => {
+  const cwd = await mkdtempForTest('agent-device-debug-crashes-notfound-');
+  mockRunXcrun.mockResolvedValue({
+    exitCode: 1,
+    stdout: '',
+    stderr: 'ERROR: Unable to find a device matching SIM-UDID-1234.',
+  });
+  await expect(pullCrashArtifacts({ cwd, udid: 'SIM-UDID-1234' })).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    details: expect.objectContaining({
+      hint: expect.stringContaining('simulator UDID'),
+    }),
   });
 });
