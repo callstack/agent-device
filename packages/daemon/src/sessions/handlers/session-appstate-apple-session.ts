@@ -8,11 +8,15 @@ import {
   type DeviceInfo,
   type PlatformSelector,
 } from '@agent-device/kernel/device';
-import { isIosNonAppSurface, type SessionSurface } from '@agent-device/contracts/session';
+import type { SessionSurface } from '@agent-device/contracts/session';
 import { errorResponse } from '@agent-device/kernel/contracts';
 import { namedSessionNotFoundDetails } from '@agent-device/kernel/errors';
 import { appStateUse } from '@agent-device/contracts/platform-runtime-operations';
-import { admitRuntimeUse, ownerHoldsNoLiveSession } from '../../core/runtime-admission.ts';
+import {
+  admitRuntimeUse,
+  ownerHoldsNoLiveSession,
+  unsupportedOperationResponse,
+} from '../../core/runtime-admission.ts';
 import { callerSessionName } from '../../core/session-tenant-scope.ts';
 import type { DaemonRequest } from '../../core/daemon-request.ts';
 import type { RuntimeCommandHandlerParams } from '../../core/session-runtime-admission.ts';
@@ -103,13 +107,13 @@ async function readAppleSessionAppState(
   return { state: read.applicationState };
 }
 
-/** A non-app Apple surface (macOS desktop/menubar or iOS springboard/frontmost-app) is answered from the session record alone. */
+/** A non-app Apple surface (macOS desktop/menubar or iOS springboard) is answered from the session record. */
 function nonAppSurfaceResponse(session: AppStateSessionRecord): DaemonResponse | undefined {
   if (!session.surface) return undefined;
   const isMacSurface =
     isMacOs(session.device) && session.surface !== 'app' && session.surface !== 'frontmost-app';
-  const isIosSurface = isIosFamily(session.device) && isIosNonAppSurface(session.surface);
-  if (!isMacSurface && !isIosSurface) return undefined;
+  const isIosSpringboard = isIosFamily(session.device) && session.surface === 'springboard';
+  if (!isMacSurface && !isIosSpringboard) return undefined;
   return {
     ok: true,
     data: {
@@ -118,7 +122,7 @@ function nonAppSurfaceResponse(session: AppStateSessionRecord): DaemonResponse |
       appBundleId: session.appBundleId,
       source: 'session',
       surface: session.surface,
-      ...(isIosSurface
+      ...(isIosSpringboard
         ? {
             device_udid: session.device.id,
             ios_simulator_device_set: session.device.simulatorSetPath ?? null,
@@ -139,7 +143,16 @@ export async function appleSessionAppStateResponse(
 ): Promise<DaemonResponse> {
   if (!session.appName && !session.appBundleId) {
     const surface = nonAppSurfaceResponse(session);
-    if (surface) return surface;
+    if (surface) {
+      if (isIosFamily(session.device) && session.surface === 'springboard' && params.inspectFacts) {
+        const facts = await params.inspectFacts(session.device, appStateUse.required);
+        const appStateFact = facts.operations.appState;
+        if (!appStateFact.available && ownerHoldsNoLiveSession(appStateFact.reason)) {
+          return unsupportedOperationResponse('appstate', appStateFact);
+        }
+      }
+      return surface;
+    }
     const sessionPlatform = isMacOs(session.device) ? 'macOS' : 'iOS';
     return errorResponse(
       'COMMAND_FAILED',

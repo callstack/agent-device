@@ -929,6 +929,12 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
       fabs(CGRectGetMaxY(frame) - CGRectGetMaxY(target)) > tolerance;
 }
 
++ (id)accessibilityApplicationForApplication:(XCUIApplication *)application axClient:(id)axClient
+{
+  NSInteger targetProcessID = [self integerFrom:application selectorName:@"processID"];
+  return [self accessibilityApplicationForProcessIdentifier:targetProcessID axClient:axClient];
+}
+
 + (id)accessibilityApplicationForProcessIdentifier:(NSInteger)targetProcessID axClient:(id)axClient
 {
   id activeApplications = [self objectFrom:axClient selectorName:@"activeApplications"];

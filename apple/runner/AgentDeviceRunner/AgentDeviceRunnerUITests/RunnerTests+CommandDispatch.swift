@@ -575,6 +575,15 @@ extension RunnerTests {
       ))
     }
     if let requestedSurface = command.resolvedIosSurface {
+      if command.command == .terminate || command.command == .activate {
+        return .response(Response(
+          ok: false,
+          error: ErrorPayload(
+            code: RunnerWireErrorCode.invalidArgs,
+            message: "\(command.command.rawValue) does not accept surface '\(requestedSurface.rawValue)'"
+          )
+        ))
+      }
 #if os(iOS)
       return prepareIosSurfaceCommandContext(command: command, surface: requestedSurface)
 #else
@@ -791,7 +800,9 @@ extension RunnerTests {
     if activePids.count == 1, let solePid = activePids.first {
       return ActiveCommandContext(app: springboard, frontmostProcessIdentifier: solePid)
     }
-    if let bound = mainOwned.app { return ActiveCommandContext(app: bound) }
+    if let bound = mainOwned.app, bound.state == .runningForeground {
+      return ActiveCommandContext(app: bound)
+    }
     return ActiveCommandContext(app: springboard, servesSpringboard: true)
   }
 #endif

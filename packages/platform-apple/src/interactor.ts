@@ -95,18 +95,20 @@ export function createAppleInteractor(
         helperSurface(options?.surface),
         env,
       ),
-    snapshot: async (options) =>
-      await captureAppleSnapshot(
+    snapshot: async (options) => {
+      const surface = options?.surface ?? runnerContext.surface;
+      return await captureAppleSnapshot(
         device,
         {
           ...options,
           appBundleId: options?.appBundleId ?? runnerContext.appBundleId,
-          surface: options?.surface ?? runnerContext.surface,
+          surface,
         },
         runnerOpts,
-        helperSurface(options?.surface),
+        helperSurface(surface),
         env,
-      ),
+      );
+    },
     // The live text at a point: helper for a helper-routed macOS surface, XCTest runner for
     // every other Apple leaf.
     readTextAtPoint: async (point, input) => {

@@ -227,12 +227,15 @@ extension RunnerTests {
       }
 
       let rootFrame = privateAXRect(root["frame"])
-      let viewport = privateAXSnapshotViewport(
-        app: app,
-        bundleId: target.bundleId,
-        soleScreenSize: target.soleScreenSize,
-        rootFrame: rootFrame
-      )
+      let viewport: SnapshotViewport =
+        target.frontmostProcessIdentifier != nil
+        ? Self.privateAXRootViewport(rootFrame: rootFrame, fullScreenFrame: .null)
+        : privateAXSnapshotViewport(
+            app: app,
+            bundleId: target.bundleId,
+            soleScreenSize: target.soleScreenSize,
+            rootFrame: rootFrame
+          )
       let nodes = privateAXAcquisition(
         rawRoot: root,
         hint: hint

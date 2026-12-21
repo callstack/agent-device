@@ -18,7 +18,8 @@ function resolveLinuxSurface(surface: SessionSurface | undefined): 'desktop' | '
     case 'app':
       return 'frontmost-app';
     case 'menubar':
-      throw new AppError('INVALID_ARGS', 'Linux does not support --surface menubar');
+    case 'springboard':
+      throw new AppError('INVALID_ARGS', `Linux does not support --surface ${surface}`);
     default:
       return surface satisfies never;
   }

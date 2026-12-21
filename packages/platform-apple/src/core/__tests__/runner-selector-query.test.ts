@@ -7,7 +7,10 @@ const { runAppleRunnerCommand } = vi.hoisted(() => ({
 
 vi.mock('../runner-client.ts', () => ({ runAppleRunnerCommand }));
 
-import { queryAppleRunnerSelector } from '../runner-selector-query.ts';
+import {
+  queryAppleRunnerSelector,
+  readAppleRunnerTouchReceiver,
+} from '../runner-selector-query.ts';
 
 test('builds the one querySelector runner command for every caller', async () => {
   const options = { requestId: 'request-1' };
@@ -62,4 +65,47 @@ test('querySelector interprets native and RN node facts at the runner result sea
       },
     ],
   });
+});
+
+test('forwards surface to querySelector and touchReceiver runner commands when provided', async () => {
+  await queryAppleRunnerSelector(
+    IOS_SIMULATOR,
+    { key: 'label', value: 'Settings' },
+    undefined,
+    {},
+    undefined,
+    'springboard',
+  );
+  expect(runAppleRunnerCommand).toHaveBeenLastCalledWith(
+    IOS_SIMULATOR,
+    {
+      command: 'querySelector',
+      selectorKey: 'label',
+      selectorValue: 'Settings',
+      appBundleId: undefined,
+      surface: 'springboard',
+    },
+    {},
+  );
+
+  await readAppleRunnerTouchReceiver(
+    IOS_SIMULATOR,
+    { x: 10, y: 20 },
+    { x: 0, y: 0, width: 40, height: 40 },
+    undefined,
+    {},
+    'frontmost-app',
+  );
+  expect(runAppleRunnerCommand).toHaveBeenLastCalledWith(
+    IOS_SIMULATOR,
+    {
+      command: 'touchReceiver',
+      x: 10,
+      y: 20,
+      targetRect: { x: 0, y: 0, width: 40, height: 40 },
+      appBundleId: undefined,
+      surface: 'frontmost-app',
+    },
+    {},
+  );
 });

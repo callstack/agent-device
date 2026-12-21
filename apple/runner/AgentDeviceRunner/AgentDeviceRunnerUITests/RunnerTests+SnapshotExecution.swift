@@ -45,11 +45,19 @@ extension RunnerTests {
             processIdentifier: Self.processIdentifier(of: context.app)
           )
         } else if command.resolvedIosSurface == .frontmostApp {
+          let resolvedBundleId: String?
+          if let systemBundleId = context.systemSurface?.bundleId {
+            resolvedBundleId = systemBundleId
+          } else if let bound = self.mainOwned.app, context.app === bound {
+            resolvedBundleId = self.mainOwned.bundleId
+          } else if context.app === self.app {
+            resolvedBundleId = nil
+          } else {
+            resolvedBundleId = command.appBundleId?.trimmedNonEmpty
+          }
           target = SnapshotCaptureTarget(
             app: context.app,
-            bundleId: context.systemSurface?.bundleId
-              ?? command.appBundleId?.trimmedNonEmpty
-              ?? self.mainOwned.bundleId,
+            bundleId: resolvedBundleId,
             processIdentifier: Self.processIdentifier(of: context.app)
           )
         } else {

@@ -309,36 +309,83 @@ test('appstate refuses --platform macos without a session at the message level',
   }
 });
 
-test.each(['springboard', 'frontmost-app'] as const)(
-  'appstate reports session surface for iOS --surface %s sessions without an appBundleId',
-  async (surface) => {
-    const store = makeSessionStore();
-    const name = `ios-${surface}`;
-    store.publish(name, {
-      name,
-      device: {
-        platform: 'apple',
-        appleOs: 'ios',
-        id: 'SIM-1',
-        name: 'iPhone',
-        kind: 'simulator',
-        target: 'mobile',
-        booted: true,
-      },
-      surface,
-      createdAt: Date.now(),
-      actions: [],
-    });
-    const response = await handleAppStateCommand({
-      host: createTestHostEnvironment(),
-      platformServices: daemonPlatformServicesFixture(),
-      req: appStateRequest(name, { platform: 'ios', session: name }),
-      sessionName: name,
-      sessionStore: store,
-    });
-    expect(response).toMatchObject({
-      ok: true,
-      data: { platform: 'ios', appName: surface, source: 'session', surface, device_udid: 'SIM-1' },
-    });
-  },
-);
+test('appstate reports session surface for iOS --surface springboard and refuses when the device is gone', async () => {
+  const store = makeSessionStore();
+  const device: DeviceInfo = {
+    platform: 'apple',
+    appleOs: 'ios',
+    id: 'SIM-1',
+    name: 'iPhone',
+    kind: 'simulator',
+    target: 'mobile',
+    booted: true,
+  };
+  store.publish('ios-springboard', {
+    name: 'ios-springboard',
+    device,
+    surface: 'springboard',
+    createdAt: Date.now(),
+    actions: [],
+  });
+  const response = await handleAppStateCommand({
+    host: createTestHostEnvironment(),
+    platformServices: daemonPlatformServicesFixture(),
+    req: appStateRequest('ios-springboard', { platform: 'ios', session: 'ios-springboard' }),
+    sessionName: 'ios-springboard',
+    sessionStore: store,
+  });
+  expect(response).toMatchObject({
+    ok: true,
+    data: {
+      platform: 'ios',
+      appName: 'springboard',
+      source: 'session',
+      surface: 'springboard',
+      device_udid: 'SIM-1',
+    },
+  });
+
+  const gone = await handleAppStateCommand({
+    host: createTestHostEnvironment(),
+    platformServices: daemonPlatformServicesFixture(),
+    req: appStateRequest('ios-springboard', { platform: 'ios', session: 'ios-springboard' }),
+    sessionName: 'ios-springboard',
+    sessionStore: store,
+    inspectFacts: async (inspectedDevice) =>
+      createUnavailableRuntimeFactsForTest(inspectedDevice, localRuntimeOwner('apple'), {
+        available: false,
+        reason: 'owner-capability-missing',
+      }),
+  });
+  expect(gone.ok).toBe(false);
+});
+
+test('appstate refuses iOS --surface frontmost-app without a tracked app, matching macOS', async () => {
+  const store = makeSessionStore();
+  store.publish('ios-frontmost', {
+    name: 'ios-frontmost',
+    device: {
+      platform: 'apple',
+      appleOs: 'ios',
+      id: 'SIM-1',
+      name: 'iPhone',
+      kind: 'simulator',
+      target: 'mobile',
+      booted: true,
+    },
+    surface: 'frontmost-app',
+    createdAt: Date.now(),
+    actions: [],
+  });
+  const response = await handleAppStateCommand({
+    host: createTestHostEnvironment(),
+    platformServices: daemonPlatformServicesFixture(),
+    req: appStateRequest('ios-frontmost', { platform: 'ios', session: 'ios-frontmost' }),
+    sessionName: 'ios-frontmost',
+    sessionStore: store,
+  });
+  expect(response.ok).toBe(false);
+  if (!response.ok) {
+    expect(response.error.code).toBe('COMMAND_FAILED');
+  }
+});

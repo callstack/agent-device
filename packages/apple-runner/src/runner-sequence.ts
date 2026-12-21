@@ -1,3 +1,4 @@
+import { isIosNonAppSurface } from '@agent-device/contracts/session';
 import { pressJitter } from '@agent-device/contracts/touch-runtime';
 import type { PressPointOptions } from '@agent-device/contracts/interactor-types';
 import {
@@ -43,10 +44,7 @@ export async function runApplePressSeries(
   runCommand: (command: RunnerCommand) => Promise<Record<string, unknown>>,
 ): Promise<Record<string, unknown>> {
   const surface: RunnerSurface | undefined =
-    isIosFamily(device) &&
-    (options.surface === 'springboard' || options.surface === 'frontmost-app')
-      ? options.surface
-      : undefined;
+    isIosFamily(device) && isIosNonAppSurface(options.surface) ? options.surface : undefined;
   const commands = chunkRunnerSequenceStepsByBudget(
     buildPressSteps(device, point, options),
     MAX_RUNNER_SEQUENCE_STEPS,

@@ -387,10 +387,7 @@ function hasAppleSessionSurface(
 ): boolean {
   if (session.surface === undefined || session.surface === 'app') return false;
   if (isMacOs(device)) return session.surface !== 'frontmost-app';
-  return (
-    isIosFamily(device) &&
-    (session.surface === 'springboard' || session.surface === 'frontmost-app')
-  );
+  return isIosFamily(device) && session.surface === 'springboard';
 }
 
 async function handleAppsInventory(params: {
