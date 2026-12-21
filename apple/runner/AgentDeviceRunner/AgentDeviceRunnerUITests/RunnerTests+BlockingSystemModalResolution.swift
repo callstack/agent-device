@@ -81,7 +81,7 @@ extension RunnerTests {
       guard !actions.isEmpty else { return .unresolved }
       return .resolved(RunnerAlert(
         root: modal.root, ownerApp: hostApp, actions: actions,
-        source: .blockingSystemModal, window: modal.window
+        source: .blockingSystemModal, window: modal.window, windowFrame: modal.screenFrame
       ))
     } catch {
       if case ModalReadFailure.deadlineExceeded = error {
