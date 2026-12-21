@@ -416,8 +416,8 @@ function providerArtifactNotes(state: RemoteConnectionState, includeAppIdNote: b
       : []),
     // Notes carry runnable commands too, so they need the same session scoping as
     // nextSteps: an unscoped artifacts call adopts the host-global active connection
-    // and can hand back another concurrent job's provider video and logs.
-    `After close, run ${scopeCommand(state, 'agent-device artifacts --json')} for provider video and logs.`,
+    // and can hand back another concurrent job's provider artifacts.
+    `After close, run ${scopeCommand(state, 'agent-device artifacts --json')} to check which provider artifacts are available.`,
   ];
 }
 

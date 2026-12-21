@@ -343,7 +343,7 @@ test('connect browserstack JSON preserves the workflow notes from human output',
   ]);
   assert.deepEqual(output.notes, [
     'Use the installed package or bundle identifier in open, not the app artifact name.',
-    `After close, run agent-device artifacts --json --session ${output.session} for provider video and logs.`,
+    `After close, run agent-device artifacts --json --session ${output.session} to check which provider artifacts are available.`,
   ]);
 });
 
