@@ -231,8 +231,9 @@ test('copyCoreDeviceAppGroupFile rejects invalid group IDs and path traversal be
   assert.deepEqual(calls, []);
 });
 
-test('copyCoreDeviceAppGroupFile refuses to start once the deadline is spent', async () => {
+test('copyCoreDeviceAppGroupFile refuses to start once the deadline is spent without creating directories', async () => {
   const dir = await mkdtempForTest('agent-device-app-group-timeout-');
+  const nestedDir = path.join(dir, 'should-not-exist');
   const calls: string[][] = [];
   await assert.rejects(
     async () =>
@@ -245,7 +246,7 @@ test('copyCoreDeviceAppGroupFile refuses to start once the deadline is spent', a
           await copyCoreDeviceAppGroupFile(IOS_DEVICE, {
             appGroup: 'group.com.example.shared',
             remotePath: 'state.json',
-            outPath: path.join(dir, 'state.json'),
+            outPath: path.join(nestedDir, 'state.json'),
             timeoutMs: 0,
           }),
         { device: IOS_DEVICE },
@@ -259,6 +260,7 @@ test('copyCoreDeviceAppGroupFile refuses to start once the deadline is spent', a
     },
   );
   assert.deepEqual(calls, []);
+  await assert.rejects(() => fs.stat(nestedDir), { code: 'ENOENT' });
 });
 
 test('XCTest physical device backend rejects App Group file copy with UNSUPPORTED_OPERATION', async () => {

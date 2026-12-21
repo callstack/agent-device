@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import fsPromises from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 
 export function hostHomeDirectory(): string {
   return os.homedir();
@@ -171,4 +172,104 @@ export function realHostPathSync(filePath: string): string {
 
 export async function realHostPath(filePath: string): Promise<string> {
   return await fsPromises.realpath(filePath);
+}
+
+export type ContainedHostFileCopyResult =
+  | { ok: true }
+  | { ok: false; reason: 'not-found' | 'symlink' | 'escapes-root' | 'not-regular-file' };
+
+function isStrictlyInsideDirectory(candidatePath: string, rootPath: string): boolean {
+  const relative = path.relative(rootPath, candidatePath);
+  return (
+    relative.length > 0 &&
+    relative !== '..' &&
+    !relative.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(relative)
+  );
+}
+
+/**
+ * Copies a regular file located at `relativeSegments` inside `containerRoot` to `destinationPath`
+ * via a no-follow file handle verified against the real container root, closing symlink TOCTOU gaps.
+ */
+export async function copyContainedHostFile(
+  containerRoot: string,
+  relativeSegments: readonly string[],
+  destinationPath: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<ContainedHostFileCopyResult> {
+  options.signal?.throwIfAborted();
+  let realRoot: string;
+  try {
+    realRoot = await fsPromises.realpath(containerRoot);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { ok: false, reason: 'not-found' };
+    }
+    throw error;
+  }
+
+  for (let index = 0; index < relativeSegments.length - 1; index += 1) {
+    options.signal?.throwIfAborted();
+    const prefixPath = path.resolve(realRoot, ...relativeSegments.slice(0, index + 1));
+    if (!isStrictlyInsideDirectory(prefixPath, realRoot)) {
+      return { ok: false, reason: 'escapes-root' };
+    }
+    try {
+      const prefixStat = await fsPromises.lstat(prefixPath);
+      if (prefixStat.isSymbolicLink()) return { ok: false, reason: 'symlink' };
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') return { ok: false, reason: 'not-found' };
+      throw error;
+    }
+  }
+
+  const candidate = path.resolve(realRoot, ...relativeSegments);
+  if (!isStrictlyInsideDirectory(candidate, realRoot)) {
+    return { ok: false, reason: 'escapes-root' };
+  }
+  options.signal?.throwIfAborted();
+
+  const openFlags =
+    fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
+  let handle: fsPromises.FileHandle;
+  try {
+    handle = await fsPromises.open(candidate, openFlags);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return { ok: false, reason: 'not-found' };
+    if (code === 'ELOOP' || code === 'EMLINK') return { ok: false, reason: 'symlink' };
+    if (code === 'EISDIR') return { ok: false, reason: 'not-regular-file' };
+    throw error;
+  }
+
+  try {
+    const fdStat = await handle.stat();
+    if (!fdStat.isFile()) return { ok: false, reason: 'not-regular-file' };
+    const realTarget = await fsPromises.realpath(candidate);
+    if (!isStrictlyInsideDirectory(realTarget, realRoot)) {
+      return { ok: false, reason: 'escapes-root' };
+    }
+    const pathStat = await fsPromises.stat(realTarget);
+    if (pathStat.dev !== fdStat.dev || pathStat.ino !== fdStat.ino) {
+      return { ok: false, reason: 'escapes-root' };
+    }
+    options.signal?.throwIfAborted();
+    await ensureHostDirectory(path.dirname(destinationPath));
+    options.signal?.throwIfAborted();
+    try {
+      await pipeline(
+        handle.createReadStream({ autoClose: false }),
+        fs.createWriteStream(destinationPath),
+        options.signal ? { signal: options.signal } : {},
+      );
+    } catch (error) {
+      await fsPromises.unlink(destinationPath).catch(() => {});
+      throw error;
+    }
+    return { ok: true };
+  } finally {
+    await handle.close();
+  }
 }

@@ -464,6 +464,13 @@ function summarizeProviderScenarioFlagExclusions() {
       owner: 'daemon screenshot-crop unit and live device verification',
       keys: ['screenshotCropOn'],
     },
+    {
+      // `pull` is a local CLI command reading iOS App Group containers directly via devicectl/simctl
+      // without daemon or provider-scenario dispatch.
+      name: 'local iOS App Group container pull',
+      owner: 'platform-apple App Group and CLI pull unit tests',
+      keys: ['appGroup'],
+    },
   ];
 }
 

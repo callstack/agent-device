@@ -20,17 +20,19 @@ vi.mock('../shared.ts', () => ({
 
 const HOST = { env: {}, cwd: '/tmp' };
 const CLIENT = {} as AgentDeviceClient;
+const BASE_FLAGS = { json: false, help: false, version: false };
 
 beforeEach(() => {
   mocks.pullIosAppGroupFile.mockReset();
   mocks.writeCommandOutput.mockReset();
 });
 
-test('pull schema exposes remote-path, local-path, --app-group, and --app', () => {
+test('pull schema exposes remote-path, local-path, --app-group, and explicit-only --app', () => {
   const schema = getCliCommandSchema('pull');
   assert.ok(schema);
   assert.deepEqual(schema.positionalArgs, ['remote-path', 'local-path']);
   assert.deepEqual(schema.allowedFlags, ['appGroup', 'targetApp']);
+  assert.deepEqual(schema.explicitOnlyFlags, ['targetApp']);
 });
 
 test('pull validates positionals, --app-group, and platform', async () => {
@@ -38,7 +40,7 @@ test('pull validates positionals, --app-group, and platform', async () => {
     async () =>
       await pullCommand({
         positionals: ['state.json'],
-        flags: { appGroup: 'group.com.example.shared' },
+        flags: { ...BASE_FLAGS, appGroup: 'group.com.example.shared' },
         host: HOST,
         client: CLIENT,
       }),
@@ -48,7 +50,7 @@ test('pull validates positionals, --app-group, and platform', async () => {
     async () =>
       await pullCommand({
         positionals: ['state.json', './out.json'],
-        flags: {},
+        flags: { ...BASE_FLAGS },
         host: HOST,
         client: CLIENT,
       }),
@@ -58,7 +60,7 @@ test('pull validates positionals, --app-group, and platform', async () => {
     async () =>
       await pullCommand({
         positionals: ['state.json', './out.json'],
-        flags: { appGroup: 'group.com.example.shared', platform: 'android' },
+        flags: { ...BASE_FLAGS, appGroup: 'group.com.example.shared', platform: 'android' },
         host: HOST,
         client: CLIENT,
       }),
@@ -83,6 +85,7 @@ test('pull forwards flags to pullIosAppGroupFile and writes structured output', 
   const handled = await pullCommand({
     positionals: ['Library/state.json', './out.json'],
     flags: {
+      ...BASE_FLAGS,
       appGroup: 'group.com.example.shared',
       targetApp: 'com.example.app',
       udid: 'SIM-1',
@@ -98,7 +101,7 @@ test('pull forwards flags to pullIosAppGroupFile and writes structured output', 
     host: HOST,
     appGroup: 'group.com.example.shared',
     remotePath: 'Library/state.json',
-    outPath: './out.json',
+    outPath: '/tmp/out.json',
     appBundleId: 'com.example.app',
     udid: 'SIM-1',
     deviceName: undefined,

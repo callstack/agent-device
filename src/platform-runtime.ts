@@ -29,7 +29,6 @@ import {
   loadShutdownRuntime as loadAppleShutdownRuntime,
   runtimeModule as appleRuntimeModule,
 } from '@agent-device/platform-apple';
-export { appleInventoryModule };
 import {
   createAndroidObservationAdapter as createPackageAndroidObservationAdapter,
   createAndroidInventoryModule,

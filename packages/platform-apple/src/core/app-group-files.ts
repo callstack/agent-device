@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { hostFileStat, realHostPath } from '@agent-device/host-kit/host-file';
+import { copyContainedHostFile } from '@agent-device/host-kit/host-file';
 import { AppError } from '@agent-device/kernel/errors';
 
 export type AppGroupFileCopyRequest = Readonly<{
@@ -75,11 +75,10 @@ export function normalizeAppGroupRemotePath(remotePath: string): string {
 }
 
 export function requireAppGroupOutPath(outPath: string): string {
-  const trimmed = outPath.trim();
-  if (!trimmed) {
+  if (!outPath.trim()) {
     throw new AppError('INVALID_ARGS', 'App Group destination path must not be empty.');
   }
-  return trimmed;
+  return outPath;
 }
 
 export function requireAppGroupBundleId(appBundleId: string): string {
@@ -92,46 +91,41 @@ export function requireAppGroupBundleId(appBundleId: string): string {
   return trimmed;
 }
 
-function isStrictlyInsideRoot(candidatePath: string, rootPath: string): boolean {
-  const relative = path.relative(rootPath, candidatePath);
-  return (
-    relative.length > 0 &&
-    relative !== '..' &&
-    !relative.startsWith(`..${path.sep}`) &&
-    !path.isAbsolute(relative)
-  );
-}
-
-export async function resolveContainedAppGroupSourcePath(
+export async function copyContainedAppGroupFile(
   containerRoot: string,
-  remotePath: string,
-): Promise<string> {
-  const normalizedRemotePath = normalizeAppGroupRemotePath(remotePath);
+  normalizedRemotePath: string,
+  destinationPath: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<void> {
   if (!path.isAbsolute(containerRoot)) {
     throw new AppError('COMMAND_FAILED', 'App Group container root must be an absolute path.', {
       containerRoot,
     });
   }
-  const realRoot = await realHostPath(containerRoot);
-  const candidate = path.resolve(realRoot, ...normalizedRemotePath.split('/'));
-  if (!isStrictlyInsideRoot(candidate, realRoot)) {
-    throw new AppError('INVALID_ARGS', 'App Group remote path escapes the container root.', {
-      remotePath,
-    });
-  }
-  const realTarget = await realHostPath(candidate);
-  if (!isStrictlyInsideRoot(realTarget, realRoot)) {
+  const outcome = await copyContainedHostFile(
+    containerRoot,
+    normalizedRemotePath.split('/'),
+    destinationPath,
+    options,
+  );
+  if (outcome.ok) return;
+  if (outcome.reason === 'not-found') {
     throw new AppError(
       'INVALID_ARGS',
-      'App Group remote path resolves outside the container root.',
-      { remotePath },
+      `App Group remote file was not found: ${normalizedRemotePath}`,
+      {
+        remotePath: normalizedRemotePath,
+      },
     );
   }
-  const stats = await hostFileStat(realTarget);
-  if (!stats.isFile()) {
-    throw new AppError('INVALID_ARGS', 'App Group remote path must refer to a regular file.', {
-      remotePath,
-    });
+  if (outcome.reason === 'symlink' || outcome.reason === 'escapes-root') {
+    throw new AppError(
+      'INVALID_ARGS',
+      'App Group remote path resolves outside the container root or traverses a symlink.',
+      { remotePath: normalizedRemotePath },
+    );
   }
-  return realTarget;
+  throw new AppError('INVALID_ARGS', 'App Group remote path must refer to a regular file.', {
+    remotePath: normalizedRemotePath,
+  });
 }

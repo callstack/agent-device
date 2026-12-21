@@ -1,3 +1,4 @@
+import { resolveUserPath } from '@agent-device/host-kit/path-resolution';
 import { AppError } from '@agent-device/kernel/errors';
 import { pullIosAppGroupFile } from '../../platform-runtime/apple-app-group.ts';
 import type { ClientCommandHandler } from './router-types.ts';
@@ -6,7 +7,7 @@ import { writeCommandOutput } from './shared.ts';
 const SUPPORTED_PLATFORMS = new Set(['ios', 'apple']);
 
 export const pullCommand: ClientCommandHandler = async ({ positionals, flags, host }) => {
-  if (positionals.length !== 2 || !positionals[0] || !positionals[1]) {
+  if (positionals.length !== 2 || !positionals[0] || !positionals[1]?.trim()) {
     throw new AppError(
       'INVALID_ARGS',
       'pull requires <remote-path> <local-path> and --app-group <group-id>.',
@@ -24,7 +25,8 @@ export const pullCommand: ClientCommandHandler = async ({ positionals, flags, ho
   if (!appGroup) {
     throw new AppError('INVALID_ARGS', 'pull requires --app-group <group-id>.');
   }
-  const [remotePath, outPath] = positionals;
+  const [remotePath, rawOutPath] = positionals;
+  const outPath = resolveUserPath(rawOutPath, { cwd: host.cwd, env: host.env });
   const result = await pullIosAppGroupFile({
     host,
     appGroup,

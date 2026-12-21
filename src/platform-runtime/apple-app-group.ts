@@ -1,4 +1,8 @@
-import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
+import {
+  isIosFamily,
+  matchesDeviceNameSelector,
+  type DeviceInfo,
+} from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 
@@ -72,11 +76,11 @@ async function selectIosTargetDevice(
   input: PullIosAppGroupFileInput,
   signal: AbortSignal,
 ): Promise<DeviceInfo> {
-  const [{ appleInventoryModule }, { createDeviceInventoryHost }] = await Promise.all([
-    import('../platform-runtime.ts'),
+  const [{ inventoryModule }, { createDeviceInventoryHost }] = await Promise.all([
+    import('@agent-device/platform-apple'),
     import('../platform-runtime-host.ts'),
   ]);
-  const inventory = await appleInventoryModule.loadInventory(createDeviceInventoryHost(input.host));
+  const inventory = await inventoryModule.loadInventory(createDeviceInventoryHost(input.host));
   const discovered = await inventory.discover(
     {
       platform: 'ios',
@@ -84,7 +88,11 @@ async function selectIosTargetDevice(
       ...(input.deviceName ? { deviceName: input.deviceName } : {}),
       ...(input.iosSimulatorDeviceSet ? { iosSimulatorSetPath: input.iosSimulatorDeviceSet } : {}),
     },
-    { signal },
+    {
+      signal,
+      diagnostics: { emit: () => {} },
+      progress: { report: () => {} },
+    },
   );
   const candidates = discovered.filter((device) => isIosFamily(device));
   if (input.udid) {
@@ -95,8 +103,9 @@ async function selectIosTargetDevice(
     });
   }
   if (input.deviceName) {
-    const lowered = input.deviceName.trim().toLowerCase();
-    const matched = candidates.filter((device) => device.name.trim().toLowerCase() === lowered);
+    const matched = candidates.filter((device) =>
+      matchesDeviceNameSelector(device, input.deviceName!),
+    );
     return requireSingleIosDevice(matched, `device name "${input.deviceName}"`);
   }
   const bootedOrPhysical = candidates.filter((device) => device.booted || device.kind === 'device');

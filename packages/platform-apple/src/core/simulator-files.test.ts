@@ -3,7 +3,6 @@ import path from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { mkdtempForTest } from '@agent-device/test-kit';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { AppError } from '@agent-device/kernel/errors';
 import { copySimulatorAppGroupFile, copySimulatorFileToHost } from './simulator-files.ts';
 import { parseSimctlAppGroupContainers, readSimctlAppGroupContainerPath } from './simctl.ts';
 import { createLocalAppleToolProvider, withAppleToolProvider } from './tool-provider.ts';
@@ -305,9 +304,97 @@ test('copySimulatorAppGroupFile rejects missing group and non-zero simctl output
   await withAppleToolProvider(
     createLocalAppleToolProvider({ simctl: { run: failingRun } }),
     async () => {
-      await expect(copySimulatorAppGroupFile(device, request)).rejects.toBeInstanceOf(AppError);
+      await expect(copySimulatorAppGroupFile(device, request)).rejects.toMatchObject({
+        code: 'COMMAND_FAILED',
+        details: expect.objectContaining({
+          exitCode: 1,
+          stderr: 'app not installed',
+          deviceId: 'SIM-1',
+          appBundleId: 'com.example.app',
+          appGroup: 'group.com.example.shared',
+        }),
+      });
     },
   );
+});
+
+test('copySimulatorAppGroupFile rejects invalid remotePath before simctl, missing files as INVALID_ARGS, and post-lookup aborts', async () => {
+  const directory = await mkdtempForTest('simulator-app-group-checks-');
+  const groupRoot = path.join(directory, 'group');
+  await fs.mkdir(groupRoot, { recursive: true });
+  await fs.writeFile(path.join(groupRoot, 'state.json'), '{"ok":true}');
+  const outPath = path.join(directory, 'out.json');
+  const device: DeviceInfo = {
+    platform: 'apple',
+    appleOs: 'ios',
+    kind: 'simulator',
+    id: 'SIM-1',
+    name: 'Simulator',
+    booted: true,
+  };
+
+  const unusedRun = vi.fn(async () => ({ stdout: '', stderr: '', exitCode: 0 }));
+  await withAppleToolProvider(
+    createLocalAppleToolProvider({ simctl: { run: unusedRun } }),
+    async () => {
+      await expect(
+        copySimulatorAppGroupFile(device, {
+          appBundleId: 'com.example.app',
+          appGroup: 'group.com.example.shared',
+          remotePath: '../escape.json',
+          outPath,
+        }),
+      ).rejects.toMatchObject({ code: 'INVALID_ARGS' });
+    },
+  );
+  expect(unusedRun).not.toHaveBeenCalled();
+
+  const missingRun = vi.fn(async () => ({
+    stdout: `group.com.example.shared\t${groupRoot}\n`,
+    stderr: '',
+    exitCode: 0,
+  }));
+  await withAppleToolProvider(
+    createLocalAppleToolProvider({ simctl: { run: missingRun } }),
+    async () => {
+      await expect(
+        copySimulatorAppGroupFile(device, {
+          appBundleId: 'com.example.app',
+          appGroup: 'group.com.example.shared',
+          remotePath: 'does-not-exist.json',
+          outPath,
+        }),
+      ).rejects.toMatchObject({
+        code: 'INVALID_ARGS',
+        details: { remotePath: 'does-not-exist.json' },
+      });
+    },
+  );
+
+  const controller = new AbortController();
+  const abortingRun = vi.fn(async () => {
+    controller.abort(new Error('canceled-after-simctl'));
+    return {
+      stdout: `group.com.example.shared\t${groupRoot}\n`,
+      stderr: '',
+      exitCode: 0,
+    };
+  });
+  await withAppleToolProvider(
+    createLocalAppleToolProvider({ simctl: { run: abortingRun } }),
+    async () => {
+      await expect(
+        copySimulatorAppGroupFile(device, {
+          appBundleId: 'com.example.app',
+          appGroup: 'group.com.example.shared',
+          remotePath: 'state.json',
+          outPath,
+          signal: controller.signal,
+        }),
+      ).rejects.toThrow('canceled-after-simctl');
+    },
+  );
+  await expect(fs.stat(outPath)).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
 test('copySimulatorAppGroupFile rejects traversal, absolute paths, directories, and symlink escapes', async () => {

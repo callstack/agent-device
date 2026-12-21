@@ -195,7 +195,9 @@ export const LOCAL_CLI_COMMAND_DESCRIPTORS = [
     timeoutPolicy: DEFAULT_TIMEOUT_POLICY,
     batchable: false,
     mcpExposed: false,
-    platformExecution: HOST_PLATFORM_EXECUTION,
+    // Resolves the target iOS device via inventory and copies one App Group file locally without
+    // opening or mutating a daemon session.
+    platformExecution: { kind: 'inventory', use: inventoryUse },
   },
   {
     name: 'web',

@@ -15,13 +15,7 @@ import {
 } from '@agent-device/host-kit/host-file';
 import { AppError } from '@agent-device/kernel/errors';
 import { execFailureDetails, requireExecSuccess } from '@agent-device/host-kit/command';
-import {
-  requireAppGroupBundleId,
-  requireAppGroupOutPath,
-  resolveContainedAppGroupSourcePath,
-  validateAppGroupId,
-  type SimulatorAppGroupFileCopyRequest,
-} from './app-group-files.ts';
+import type { SimulatorAppGroupFileCopyRequest } from './app-group-files.ts';
 import { IOS_RUNNER_SCREENSHOT_COPY_TIMEOUT_MS } from './config.ts';
 import type {
   AppleSimulatorFileCopy,
@@ -129,14 +123,23 @@ export async function copySimulatorAppGroupFileToHost(
   request: SimulatorAppGroupFileCopyRequest,
 ): Promise<void> {
   request.signal?.throwIfAborted();
+  const {
+    copyContainedAppGroupFile,
+    normalizeAppGroupRemotePath,
+    requireAppGroupBundleId,
+    requireAppGroupOutPath,
+    validateAppGroupId,
+  } = await import('./app-group-files.ts');
   const appBundleId = requireAppGroupBundleId(request.appBundleId);
   const appGroup = validateAppGroupId(request.appGroup);
+  const remotePath = normalizeAppGroupRemotePath(request.remotePath);
   const outPath = requireAppGroupOutPath(request.outPath);
   const timeoutMs = request.timeoutMs ?? IOS_RUNNER_SCREENSHOT_COPY_TIMEOUT_MS;
   const result = await simctl.run(
     scopeSimctlArgsForDevice(device, ['get_app_container', device.id, appBundleId, 'groups']),
     { allowFailure: true, timeoutMs, signal: request.signal },
   );
+  request.signal?.throwIfAborted();
   if (result.exitCode !== 0) {
     throw new AppError(
       'COMMAND_FAILED',
@@ -162,7 +165,5 @@ export async function copySimulatorAppGroupFileToHost(
       },
     );
   }
-  const sourcePath = await resolveContainedAppGroupSourcePath(containerRoot, request.remotePath);
-  await ensureHostDirectory(path.dirname(outPath));
-  await copyHostFile(sourcePath, outPath);
+  await copyContainedAppGroupFile(containerRoot, remotePath, outPath, { signal: request.signal });
 }

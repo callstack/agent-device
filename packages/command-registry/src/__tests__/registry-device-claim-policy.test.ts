@@ -51,7 +51,16 @@ test('every command that deviates from require-owner is a reviewed, diffable set
       'shutdown',
       'uninstall',
     ],
-    observe: ['apps', 'appstate', 'capabilities', 'device', 'devices', 'doctor', 'takeover'],
+    observe: [
+      'apps',
+      'appstate',
+      'capabilities',
+      'device',
+      'devices',
+      'doctor',
+      'pull',
+      'takeover',
+    ],
     none: [
       'artifacts',
       'auth',

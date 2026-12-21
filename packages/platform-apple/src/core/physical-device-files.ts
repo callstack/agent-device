@@ -5,12 +5,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import { execFailureDetails } from '@agent-device/host-kit/command';
 import { ensureHostDirectory } from '@agent-device/host-kit/host-file';
 import { Deadline } from '@agent-device/host-kit/retry';
-import {
-  normalizeAppGroupRemotePath,
-  requireAppGroupOutPath,
-  validateAppGroupId,
-  type AppGroupFileCopyRequest,
-} from './app-group-files.ts';
+import type { AppGroupFileCopyRequest } from './app-group-files.ts';
 import { IOS_RUNNER_SCREENSHOT_COPY_TIMEOUT_MS } from './config.ts';
 import { IOS_DEVICECTL_DEFAULT_HINT, resolveIosDevicectlHint } from './devicectl.ts';
 import { runXcrun } from './tool-provider.ts';
@@ -20,12 +15,16 @@ export async function copyCoreDeviceAppGroupFile(
   request: AppGroupFileCopyRequest,
 ): Promise<void> {
   request.signal?.throwIfAborted();
+  const { normalizeAppGroupRemotePath, requireAppGroupOutPath, validateAppGroupId } =
+    await import('./app-group-files.ts');
   const appGroup = validateAppGroupId(request.appGroup);
   const remotePath = normalizeAppGroupRemotePath(request.remotePath);
   const outPath = requireAppGroupOutPath(request.outPath);
   const timeoutMs = request.timeoutMs ?? IOS_RUNNER_SCREENSHOT_COPY_TIMEOUT_MS;
   const deadline = Deadline.fromTimeoutMs(timeoutMs);
+  const copyTimeoutMs = resolveCopyTimeoutMs(deadline, timeoutMs, 'app group file copy');
   await ensureHostDirectory(path.dirname(outPath));
+  request.signal?.throwIfAborted();
   const args: ['devicectl', ...string[]] = [
     'devicectl',
     'device',
@@ -44,7 +43,7 @@ export async function copyCoreDeviceAppGroupFile(
   ];
   const copyResult = await runXcrun(args, {
     allowFailure: true,
-    timeoutMs: resolveCopyTimeoutMs(deadline, timeoutMs, 'app group file copy'),
+    timeoutMs: copyTimeoutMs,
     signal: request.signal,
   });
   if (copyResult.exitCode === 0) return;
