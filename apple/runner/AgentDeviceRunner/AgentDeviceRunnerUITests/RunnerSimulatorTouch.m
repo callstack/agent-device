@@ -70,7 +70,7 @@ static NSString * _Nullable RunnerResolveTouchscreenSender(
 - (NSString * _Nullable)dispatchSamples:(NSArray<NSDictionary<NSString *, NSNumber *> *> *)samples
                              screenSize:(CGSize)screenSize
                               touchDown:(BOOL *)touchDown {
-  return RunnerDispatchEdgeContact(self.functions, self.client, self.sender, samples, screenSize, touchDown);
+  return RunnerDispatchMovingContact(self.functions, self.client, self.sender, samples, screenSize, YES, touchDown);
 }
 
 - (NSString * _Nullable)dispatchScrollSamples:(NSArray<NSDictionary<NSString *, NSNumber *> *> *)samples

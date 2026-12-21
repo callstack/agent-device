@@ -177,15 +177,31 @@ extension RunnerTests {
     case unknown
   }
 
+  enum ClearPreparation {
+    case positionCaret
+    case alreadyFocused
+    case recheckFocus
+  }
+
+  struct ClearInput {
+    enum Value: Equatable {
+      case unreadable
+      case empty
+      case text(String)
+    }
+
+    let input: ResolvedTextEntryInput
+    let value: Value
+  }
+
   struct TextEntryTarget {
     let element: XCUIElement?
     let refreshPoint: CGPoint?
     let prefersFocusedElement: Bool
     let contentTranslation: TextEntryContentTranslation
     let fromTapWitness: Bool
-    /// When true, try Select All before moving the caret. Otherwise prepare the caret first.
-    let defersCaretTap: Bool
-    let recheckFocusBeforeClear: Bool
+    /// Only position the caret before Select All when focus has not been confirmed.
+    let clearPreparation: ClearPreparation
     /// The input the first resolved element was. Once bound, resolution refuses any other input.
     let boundIdentity: TextEntryInputIdentity?
     /// The text input that sat under `refreshPoint` before the focus tap, which binds the target to
@@ -204,8 +220,7 @@ extension RunnerTests {
       prefersFocusedElement: Bool,
       contentTranslation: TextEntryContentTranslation,
       fromTapWitness: Bool = false,
-      defersCaretTap: Bool = false,
-      recheckFocusBeforeClear: Bool = false,
+      clearPreparation: ClearPreparation = .positionCaret,
       boundIdentity: TextEntryInputIdentity? = nil,
       inputAtRefreshPoint: TextInputAtPoint? = nil,
       postFocusRead: ResolvedTextEntryInput? = nil
@@ -215,8 +230,7 @@ extension RunnerTests {
       self.prefersFocusedElement = prefersFocusedElement
       self.contentTranslation = contentTranslation
       self.fromTapWitness = fromTapWitness
-      self.defersCaretTap = defersCaretTap
-      self.recheckFocusBeforeClear = recheckFocusBeforeClear
+      self.clearPreparation = clearPreparation
       self.boundIdentity = boundIdentity ?? inputAtRefreshPoint?.identity
       self.inputAtRefreshPoint = inputAtRefreshPoint
       self.postFocusRead = postFocusRead
@@ -235,8 +249,7 @@ extension RunnerTests {
         prefersFocusedElement: prefersFocusedElement,
         contentTranslation: contentTranslation,
         fromTapWitness: fromTapWitness,
-        defersCaretTap: defersCaretTap,
-        recheckFocusBeforeClear: recheckFocusBeforeClear,
+        clearPreparation: clearPreparation,
         boundIdentity: boundIdentity ?? input.identity,
         inputAtRefreshPoint: inputAtRefreshPoint
       )
@@ -326,19 +339,21 @@ extension RunnerTests {
       self.resolve = resolve
     }
 
-    mutating func inputForClear(using runner: RunnerTests) throws -> (ResolvedTextEntryInput, String?)? {
+    mutating func inputForClear(using runner: RunnerTests) throws -> ClearInput? {
       guard let current = try input() else { return nil }
       let existing = runner.textValueForClear(current.attributes)
-      guard target.recheckFocusBeforeClear, existing?.isEmpty != true else {
-        return (current, existing)
+      guard target.clearPreparation == .recheckFocus, existing != .empty else {
+        return ClearInput(input: current, value: existing)
       }
       // Keyboard presentation can transfer focus between the tap and the first key.
       lastRead = nil
       guard let fresh = try input(), let snapshot = fresh.snapshot,
-            runner.snapshotHasKeyboardFocus(snapshot), let value = runner.textValueForClear(snapshot) else {
+            runner.snapshotHasKeyboardFocus(snapshot) else {
         throw ClearFocusLost()
       }
-      return (fresh, value)
+      let value = runner.textValueForClear(snapshot)
+      guard value != .unreadable else { throw ClearFocusLost() }
+      return ClearInput(input: fresh, value: value)
     }
 
     mutating func input() throws -> ResolvedTextEntryInput? {
@@ -465,11 +480,10 @@ extension RunnerTests {
   }
 
   private func clearBoundInput(app: XCUIApplication, reader: inout TextEntryReader) throws -> TextEntryFailure? {
-    guard let (input, existing) = try reader.inputForClear(using: self) else { return nil }
-    // A caret tap can miss a field that moved on focus. Skip it only for confirmed empty
-    // text. A masked or unknown value still needs the clear.
-    if existing?.isEmpty == true { return nil }
-    let defersCaretTap = reader.target.defersCaretTap
+    // Skip the clear only for confirmed empty text. A masked or unknown value still needs it.
+    guard let clear = try reader.inputForClear(using: self), clear.value != .empty else { return nil }
+    let input = clear.input
+    let defersCaretTap = reader.target.clearPreparation != .positionCaret
     var valueLength = normalizedElementText(input.attributes.value).count
 #if os(iOS)
     // A masked value cannot aim the caret tap, which lands at the field's right edge, where an app
@@ -516,7 +530,7 @@ extension RunnerTests {
     // bursts from there reach only what is before the caret (#3851). Select all reaches all of it, but
     // only a read can show it took: a masked field can ignore it, so an unreadable value keeps the
     // bursts alone.
-    if existing != nil {
+    if case .text = clear.value {
       var passes = 0
       var clearStopped = false
 #if targetEnvironment(simulator)
@@ -955,18 +969,13 @@ extension RunnerTests {
     return value
   }
 
-  /// The text a clear can trust in the input `attributes` describe, with a placeholder read as empty;
-  /// nil when unreadable. A placeholder that is itself a mask is nil too, since text of its length shows
-  /// it as well, so that field is cleared instead of skipped. Only the clear reads it this way: the
-  /// shared read keeps such a placeholder empty for verification, as a PIN field that shows its digits needs.
-  func textValueForClear(_ attributes: (any XCUIElementAttributes)?) -> String? {
+  /// A masked placeholder can hide text of the same length, so it cannot prove emptiness.
+  func textValueForClear(_ attributes: (any XCUIElementAttributes)?) -> ClearInput.Value {
     guard let value = editableTextValue(for: attributes, treatingPlaceholderAsEmpty: true) else {
-      return nil
+      return .unreadable
     }
-    if value.isEmpty, Self.isMaskedTextValue(normalizedElementText(attributes?.value)) {
-      return nil
-    }
-    return value
+    if !value.isEmpty { return .text(value) }
+    return Self.isMaskedTextValue(normalizedElementText(attributes?.value)) ? .unreadable : .empty
   }
 
   /// Whether an accessibility value is a masked rendering of a secure field: one or more

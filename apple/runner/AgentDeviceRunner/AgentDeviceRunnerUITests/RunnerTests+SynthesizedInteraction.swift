@@ -11,8 +11,7 @@ extension RunnerTests {
     y2: Double,
     durationMs: Double,
     profile: SynthesizedDragProfile,
-    context: SynthesizedCoordinateContext? = nil,
-    allowSimulatorScroll: Bool = false
+    context: SynthesizedCoordinateContext? = nil
   ) throws -> RunnerInteractionOutcome {
 #if os(iOS)
     guard x.isFinite, y.isFinite, x2.isFinite, y2.isFinite else {
@@ -39,7 +38,7 @@ extension RunnerTests {
     let start = geometry.digitizerPoint(from: SurfacePoint(CGPoint(x: x, y: y))).point
     let end = geometry.digitizerPoint(from: SurfacePoint(CGPoint(x: x2, y: y2))).point
 #if targetEnvironment(simulator)
-    if allowSimulatorScroll, Self.usesSimulatorScroll(
+    if profile == .controlledScroll, y2 < y, Self.usesSimulatorScroll(
       durationMs: durationMs, orientation: geometry.orientation,
       screenCount: XCUIScreen.screens.count, hasLitPanel: requestLitPanel != nil
     ) {
@@ -62,7 +61,7 @@ extension RunnerTests {
       resolvedWindow: context.dispatchWindow,
       interfaceOrientation: geometry.orientation,
       drag: RunnerSynthesizedDrag(start: start, end: end, durationMs: durationMs,
-                                  controlledScroll: ObjCBool(profile == .controlledScroll)),
+                                  controlledScroll: ObjCBool(profile != .fastSwipe)),
       dispatched: &dispatched
     )
     return try Self.synthesizedGestureOutcome(

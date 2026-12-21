@@ -57,6 +57,7 @@ extension RunnerTests {
   }
 
   enum SynthesizedDragProfile: Equatable {
+    case defaultScroll
     case controlledScroll
     case fastSwipe
   }
@@ -64,7 +65,11 @@ extension RunnerTests {
   func scrollDragProfile(
     releaseBehavior: ScrollReleaseBehavior?
   ) -> SynthesizedDragProfile {
-    releaseBehavior == .inertial ? .fastSwipe : .controlledScroll
+    switch releaseBehavior {
+    case .controlled: return .controlledScroll
+    case .inertial: return .fastSwipe
+    case nil: return .defaultScroll
+    }
   }
 
   struct TouchVisualizationFrame {
