@@ -262,9 +262,9 @@ extension RunnerTests {
 
   /// The labeled acquisition spends one reported read on the alert's buttons (#5793): the
   /// per-attribute queries it replaced cost a host round trip each and spent the command's whole
-  /// budget on a busy phone. The count is the evidence — one reported read answers the choice —
-  /// and the reporter's canary proves the labeled accept through it still activates the named
-  /// button and nothing else.
+  /// budget on a busy phone. The seam wraps the production snapshot read, so one counted read is
+  /// one production snapshot call; the reporter's canary proves the labeled accept through it
+  /// still activates the named button and nothing else.
   @MainActor
   func testLabeledAlertChoiceAcquiresTheButtonsInOneRead() throws {
     let answer = try answerDeclineChoiceAlert { alert in
@@ -281,18 +281,109 @@ extension RunnerTests {
     XCTAssertEqual(answer, "Authorized", "the named button is the one the app answers")
   }
 
+  /// A labeled accept that cannot settle on the named button fails with `expectedCode` and
+  /// activates nothing; `fault` arranges the failure, `afterRefusal` runs whatever the outcome,
+  /// and both labeled-acquisition seams are cleared.
+  @MainActor
+  private func assertLabeledAlertRefusal(
+    extraArguments: [String] = [],
+    expectedCode: String,
+    deadline: Date? = nil,
+    afterRefusal: @escaping @MainActor () -> Void = {},
+    _ fault: @MainActor (RunnerAlert) throws -> Void
+  ) throws {
+    let commandDeadline = deadline ?? alertTestDeadline
+    let answer = try answerDeclineChoiceAlert(extraArguments: extraArguments) { alert in
+      try fault(alert)
+      defer {
+        alertButtonReportsForTesting = nil
+        alertButtonHittabilityProbeOverrideForTesting = nil
+      }
+      let response = try handleAlert(alert, action: "accept", label: "Allow", deadline: commandDeadline)
+      XCTAssertFalse(response.ok)
+      XCTAssertEqual(response.error?.code, expectedCode)
+      afterRefusal()
+    }
+    XCTAssertEqual(answer, "Unanswered")
+  }
+
   /// A reported read that fails fails the acquisition like any modal read: the choice is never
   /// made from a partial report, and nothing is activated.
   @MainActor
   func testLabeledAlertChoiceFailsTheAcquisitionWhenTheReportedReadFails() throws {
-    let answer = try answerDeclineChoiceAlert { alert in
+    try assertLabeledAlertRefusal(expectedCode: RunnerWireErrorCode.alertUnresolved) { _ in
       alertButtonReportsForTesting = { _, _ in throw ModalReadFailure.queryFailed }
-      defer { alertButtonReportsForTesting = nil }
-      let response = try handleAlert(alert, action: "accept", label: "Allow", deadline: alertTestDeadline)
-      XCTAssertFalse(response.ok)
-      XCTAssertEqual(response.error?.code, RunnerWireErrorCode.alertUnresolved)
     }
-    XCTAssertEqual(answer, "Unanswered")
+  }
+
+  /// A handle that no longer presents at the frame the report named — a same-label replacement
+  /// that moved between the report and the query — fails the acquisition instead of becoming the
+  /// tap's baseline, and activates nothing.
+  @MainActor
+  func testLabeledAlertChoiceFailsWhenTheHandleMovedFromTheAcquiredFrame() throws {
+    try assertLabeledAlertRefusal(expectedCode: RunnerWireErrorCode.alertUnresolved) { alert in
+      let allow = try XCTUnwrap(alert.actions.first { $0.label == "Allow" })
+      let frame = allow.frame
+      alertButtonReportsForTesting = { _, _ in
+        [AlertButtonReport(
+          label: "Allow",
+          frame: CGRect(x: frame.origin.x, y: frame.origin.y + 100, width: frame.width, height: frame.height),
+          isEnabled: true
+        )]
+      }
+    }
+  }
+
+  /// A target that moves after acquisition — during the hittable wait — must not be activated:
+  /// the handoff taps and matches the frame the report named, not the frame the handle reads
+  /// later. Rotating the device re-lays out the alert; the probe override waits for the moved
+  /// frame to settle, so the handoff runs against a target that stably moved after the report.
+  /// The after-refusal hook restores portrait whatever the outcome.
+  @MainActor
+  func testLabeledAlertChoiceDoesNotActivateATargetThatMovedDuringTheWait() throws {
+    try assertLabeledAlertRefusal(
+      expectedCode: RunnerWireErrorCode.alertButtonNotFound,
+      afterRefusal: { XCUIDevice.shared.orientation = .portrait }
+    ) { alert in
+      let allow = try XCTUnwrap(alert.actions.first { $0.label == "Allow" })
+      let acquiredFrame = allow.frame
+      alertButtonHittabilityProbeOverrideForTesting = { _ in
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let settled = Date().addingTimeInterval(5)
+        var last = acquiredFrame
+        var stableReads = 0
+        while Date() < settled {
+          Thread.sleep(forTimeInterval: 0.1)
+          let current = allow.frame
+          if current == last {
+            stableReads += 1
+            if stableReads >= 2, current != acquiredFrame { break }
+          } else {
+            stableReads = 0
+            last = current
+          }
+        }
+        return true
+      }
+    }
+  }
+
+  /// A read that lands past the command's deadline fails the acquisition as the deadline it is —
+  /// never as a mismatch or an unresolved read — and activates nothing.
+  @MainActor
+  func testLabeledAlertChoiceReportsTheDeadlineWhenAcquisitionOvershoots() throws {
+    let deadline = Date().addingTimeInterval(0.5)
+    try assertLabeledAlertRefusal(
+      expectedCode: RunnerPassThroughErrorCode.alertDeadlineExceeded,
+      deadline: deadline
+    ) { alert in
+      let allow = try XCTUnwrap(alert.actions.first { $0.label == "Allow" })
+      let frame = allow.frame
+      alertButtonReportsForTesting = { _, _ in
+        Thread.sleep(until: deadline)
+        return [AlertButtonReport(label: "Allow", frame: frame, isEnabled: true)]
+      }
+    }
   }
 
   /// A disabled button sharing the chosen label must not block the enabled button: the query
@@ -304,34 +395,12 @@ extension RunnerTests {
     defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
     XCTAssertTrue(app.alerts.firstMatch.waitForFixtureExistence(timeout: appExistenceTimeout))
     let alert = try requireResolvedAlert(within: RunnerTests.alertResolutionAllowance)
-    guard case .button(let button, let label) = try chooseAlertButton(
+    guard case .labeledButton(let button, let label, let frame) = try chooseAlertButton(
       alert, action: "accept", label: "OK", deadline: alertTestDeadline
     ) else { return XCTFail("the label chooses the enabled button") }
     XCTAssertEqual(label, "OK")
     XCTAssertTrue(button.isEnabled, "the enabled same-label button must win over a disabled twin")
-  }
-
-  /// A handle that no longer presents at the frame the report named — a same-label replacement
-  /// that moved between the report and the query — fails the acquisition instead of becoming the
-  /// tap's baseline, and activates nothing.
-  @MainActor
-  func testLabeledAlertChoiceFailsWhenTheHandleMovedFromTheAcquiredFrame() throws {
-    let answer = try answerDeclineChoiceAlert { alert in
-      let allow = try XCTUnwrap(alert.actions.first { $0.label == "Allow" })
-      let frame = allow.frame
-      alertButtonReportsForTesting = { _, _ in
-        [AlertButtonReport(
-          label: "Allow",
-          frame: CGRect(x: frame.origin.x, y: frame.origin.y + 100, width: frame.width, height: frame.height),
-          isEnabled: true
-        )]
-      }
-      defer { alertButtonReportsForTesting = nil }
-      let response = try handleAlert(alert, action: "accept", label: "Allow", deadline: alertTestDeadline)
-      XCTAssertFalse(response.ok)
-      XCTAssertEqual(response.error?.code, RunnerWireErrorCode.alertUnresolved)
-    }
-    XCTAssertEqual(answer, "Unanswered")
+    XCTAssertEqual(frame, button.frame, "the selection carries the frame the report presented")
   }
 
   /// A label addresses SpringBoard's system alert only, so the app's own alert under it is no target.

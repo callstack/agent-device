@@ -132,10 +132,16 @@ extension RunnerTests {
       }
       let button: XCUIElement
       let chosenLabel: String
+      let acquiredFrame: CGRect?
       switch selection {
       case .button(let chosen, let chosenAs):
         button = chosen
         chosenLabel = chosenAs
+        acquiredFrame = nil
+      case .labeledButton(let chosen, let chosenAs, let acquired):
+        button = chosen
+        chosenLabel = chosenAs
+        acquiredFrame = acquired
       case .refused(let ambiguous, let labels):
         let refusal = alertChoiceRefusal(alert, action: action, label: buttonLabel, ambiguous: ambiguous, labels: labels)
         return launchOnly ? launchOnlyRefusal(refusal, deadline: deadline) : refusal
@@ -153,7 +159,10 @@ extension RunnerTests {
       guard waitUntilAlertButtonHittable(button, deadline: deadline) else {
         return alertVerificationResponse(.timedOut, action: action, activated: false)
       }
-      let buttonFrame = button.frame
+      // A labeled selection taps and matches the frame its report presented: a target that moved
+      // after acquisition fails the handoff instead of re-baselining the tap onto it. An
+      // unlabeled selection has no report frame and reads the button's live frame.
+      let buttonFrame = acquiredFrame ?? button.frame
       guard Date() < deadline else {
         return alertVerificationResponse(.timedOut, action: action, activated: false)
       }
@@ -467,8 +476,13 @@ extension RunnerTests {
   )
 
   enum AlertButtonSelection {
-    /// The button to activate and the label it was chosen under.
+    /// The button to activate and the label it was chosen under, for an unlabeled choice. The
+    /// handoff reads the button's live frame.
     case button(XCUIElement, label: String)
+    /// A labeled choice: the button, the label it was chosen under, and the frame its report
+    /// presented. The handoff taps and matches that frame, so a target that moved after
+    /// acquisition fails instead of re-baselining the tap onto it.
+    case labeledButton(XCUIElement, label: String, acquiredFrame: CGRect)
     /// No button was activated. `labels` are the enabled buttons' labels the choice read.
     case refused(ambiguous: Bool, labels: [String])
   }
@@ -518,13 +532,14 @@ extension RunnerTests {
       // The query answers by label alone: a disabled twin listed first, or a same-label button
       // that moved since the report, answers too. The handle must be the button the report
       // named — enabled, at the frame it presented — or the acquisition fails rather than let a
-      // changed target become the tap's baseline.
-      guard let button = handles.first(where: { candidate in
-        (try? readModalValue(deadline: deadline) {
+      // changed target become the tap's baseline. A candidate read that raises or runs past the
+      // deadline fails the acquisition as itself; it is not a mismatch.
+      guard let button = try handles.first(where: { candidate in
+        try readModalValue(deadline: deadline) {
           candidate.isEnabled && candidate.frame == chosen.frame
-        }) ?? false
+        }
       }) else { throw ModalReadFailure.queryFailed }
-      return .button(button, label: labels[index])
+      return .labeledButton(button, label: labels[index], acquiredFrame: chosen.frame)
     }
   }
 
@@ -543,16 +558,21 @@ extension RunnerTests {
     let (snapshot, exception) = catchingObjCException(fallback: nil as XCUIElementSnapshot?) {
       try? scope.snapshot()
     }
-    guard exception == nil, let snapshot else { throw ModalReadFailure.queryFailed }
+    // A read that spent the budget is a timeout, not a query failure: the deadline is judged
+    // before a nil answer is classified.
     guard Date() < deadline else { throw ModalReadFailure.deadlineExceeded }
+    guard exception == nil, let snapshot else { throw ModalReadFailure.queryFailed }
     var reports: [AlertButtonReport] = []
-    func collect(_ node: XCUIElementSnapshot) {
+    // The walk is bounded by the same deadline, checked before each node: a tree read on a busy
+    // host cannot outlast the command's budget.
+    func collect(_ node: XCUIElementSnapshot) throws {
+      guard Date() < deadline else { throw ModalReadFailure.deadlineExceeded }
       if node.elementType == .button {
         reports.append(AlertButtonReport(label: node.label, frame: node.frame, isEnabled: node.isEnabled))
       }
-      node.children.forEach(collect)
+      for child in node.children { try collect(child) }
     }
-    collect(snapshot)
+    try collect(snapshot)
     return reports
   }
 
