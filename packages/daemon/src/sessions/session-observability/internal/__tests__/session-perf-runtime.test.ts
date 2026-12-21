@@ -515,6 +515,13 @@ const refusedReport = Object.freeze({
 test.each([
   { outcome: 'reports through it', ownsDevice: true, admission: available, exact: available },
   {
+    outcome: 'reports through it when the kind is inferred',
+    ownsDevice: true,
+    admission: available,
+    exact: available,
+    inferKind: true,
+  },
+  {
     outcome: 'refuses after it lost the device',
     ownsDevice: false,
     admission: available,
@@ -535,7 +542,7 @@ test.each([
   },
 ])(
   'a provider-recorded Simpleperf profile binds report to its recording owner and $outcome',
-  async ({ ownsDevice, admission, exact }) => {
+  async ({ ownsDevice, admission, exact, inferKind }) => {
     const sessionStore = makeStore();
     const device = sessionStore.get('android')!.device;
     const owner = providerRuntimeOwner('adc', 'lease');
@@ -625,7 +632,7 @@ test.each([
     const stopped = await perf(['cpu', 'profile', 'stop', 'simpleperf']);
     assert.equal(stopped?.ok, true, JSON.stringify(stopped));
     const inspectionsBeforeReport = inspections;
-    const report = await perf(['cpu', 'profile', 'report', 'simpleperf']);
+    const report = await perf(['cpu', 'profile', 'report', ...(inferKind ? [] : ['simpleperf'])]);
 
     // The ordinary route would pick whichever owner claims the device now, such as host adb.
     assert.deepEqual(runtime.uses, [['perfNativeCaptureStart']]);
