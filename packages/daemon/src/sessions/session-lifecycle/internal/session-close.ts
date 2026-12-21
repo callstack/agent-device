@@ -237,10 +237,10 @@ async function dispatchTargetedPlatformClose(params: {
    * #5774: the verified live parent still names this session's app on this device. Only the
    * bare-close target consults it; a close carrying explicit positionals never does.
    */
-  parentNamesSessionApp?: boolean;
+  parentNamesSessionApp: boolean;
 }): Promise<unknown> {
-  const { req, session, logPath, lifecycle } = params;
-  const positionals = platformCloseTarget(req, session, params.parentNamesSessionApp === true);
+  const { req, session, logPath, lifecycle, parentNamesSessionApp } = params;
+  const positionals = platformCloseTarget(req, session, parentNamesSessionApp);
   if (!positionals) return undefined;
   try {
     await lifecycle.operations.closeApplication({
@@ -800,6 +800,9 @@ async function closeAppWithoutEndingSession(params: {
     session,
     logPath,
     lifecycle,
+    // The app-only close always carries an explicit app positional, which the hold never
+    // consults, so it answers the required field with the bare-close default: no hold.
+    parentNamesSessionApp: false,
   });
   if (platformCloseError) throw platformCloseError;
   return {

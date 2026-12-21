@@ -37,7 +37,7 @@ export type PlatformCloseDispatcher = (params: {
    * #5774: the verified live parent still names this session's app on this device. The caller
    * resolves it at the dispatch site, against the `session` this call carries.
    */
-  parentNamesSessionApp?: boolean;
+  parentNamesSessionApp: boolean;
 }) => Promise<unknown>;
 
 /** The stop one close owes its device, and the reason it reports when it owes none. */
