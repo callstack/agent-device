@@ -489,8 +489,12 @@ export function createReplaySession(
             const session = assertCurrent();
             const bound = await bindCaptureFor(ref.lifetime, session);
             assertCurrent();
+            // Replay uses interactive captures for actions whose target must have bounds.
+            const includeRects =
+              session.device.platform === 'web' ? flags?.snapshotInteractiveOnly : undefined;
             return await captureSnapshot({
               device: session.device,
+              includeRects,
               session,
               flags,
               logPath: captureLogPath,
@@ -506,6 +510,7 @@ export function createReplaySession(
                           meta: capture?.meta,
                           session,
                           snapshotScope: undefined,
+                          includeRects,
                           signal,
                         }),
                       ),

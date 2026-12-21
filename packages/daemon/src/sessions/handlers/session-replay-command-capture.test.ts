@@ -16,7 +16,7 @@ import type {
   CaptureSnapshotInput,
   SnapshotResult,
 } from '@agent-device/contracts/snapshot-runtime';
-import { IOS_SIMULATOR } from '@agent-device/test-kit';
+import { IOS_SIMULATOR, WEB_DESKTOP_DEVICE } from '@agent-device/test-kit';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { createRequestRuntimeBindings } from '../../core/request-runtime-binding.ts';
 import { createRequestDispatchLedger } from '../../core/request-dispatch-ledger.ts';
@@ -137,6 +137,36 @@ test('target verification captures through the request-bound capture and records
     producer: 'simulator-ax-bridge',
   });
   expect(disclosures()).toEqual([]);
+});
+
+test('replay verifies a recorded web click when the provider returns bounds only on request', async () => {
+  const fixture = selectorCaptureFixture({
+    snapshot: ({ options }) => ({
+      backend: 'web',
+      producer: 'agent-browser',
+      nodes: [
+        {
+          index: 0,
+          ref: 'e1',
+          type: 'button',
+          identifier: 'save',
+          label: 'Save',
+          ...(options?.includeRects ? { rect: { x: 10, y: 10, width: 40, height: 20 } } : {}),
+        },
+      ],
+    }),
+  });
+  const scene = replayScriptScene('agent-device-replay-web-click-', verifiedClick, {
+    inspectFacts: fixture.inspectFacts,
+    platformServices: daemonPlatformServicesFixture(),
+    bindDevice: fixture.bindDevice,
+  });
+  scene.sessionStore.get(scene.sessionName)!.device = WEB_DESKTOP_DEVICE;
+
+  const response = await scene.replay();
+
+  expect(response.ok).toBe(true);
+  expect(scene.invoked.map((req) => req.command)).toEqual(['click']);
 });
 
 test.each(['close and reopen', 'open with refreshed device'])(
