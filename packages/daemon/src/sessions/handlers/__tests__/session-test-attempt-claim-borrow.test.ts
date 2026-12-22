@@ -72,6 +72,7 @@ import {
   clearRequestAbortRegistration,
 } from '@agent-device/host-kit/request';
 import { SessionStore } from '../../../core/session-store.ts';
+import { resolveTestAttemptParentClaim } from '../../../server/request-device-access.ts';
 import type { SessionRef } from '../../../core/session-state.ts';
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
@@ -745,20 +746,18 @@ test('a parent retired before the ownership check cannot authorize its attempt (
   const { run } = harness(sessionStore);
   await openParent(run, root);
   const captured = sessionStore.lookup(PARENT) as SessionRef;
-
-  // The admission is constructed while the parent is live and holds the claim.
-  const admission = makeAdmission(stateDir, ATTEMPT, root, {
-    parentSession: PARENT,
-    resolveOwnership: () => sessionStore.resolveCurrent(captured)?.deviceClaim,
+  // The production coverage resolver, while the parent is live and holds the claim.
+  const coverage = resolveTestAttemptParentClaim({
+    req: { internal: { testAttemptParent: captured } } as DaemonRequest,
+    sessionStore,
   });
-
+  const admission = makeAdmission(stateDir, ATTEMPT, root, coverage);
   // The parent retires while its durable claim record survives.
   assert.ok(sessionStore.retire(captured));
   const tokensBefore = claimOwnerTokens();
 
   // The coverage check resolves the retired parent to no ownership under the claim lock: the
-  // surviving record authorizes nothing, and the attempt's transient claim conflicts with the
-  // record instead of borrowing it.
+  // surviving record authorizes nothing; the attempt's transient claim conflicts instead.
   await assert.rejects(
     async () => await admission.admit(EMULATOR, localRuntimeOwner('android')),
     isDeviceInUse,

@@ -114,48 +114,19 @@ function resolveVerifiedAttemptParent(params: {
   req: DaemonRequest;
   ref: SessionRef;
   sessionStore: SessionStore;
-}): ReturnType<SessionStore['resolveTestAttemptParent']> | undefined {
+}): ReturnType<SessionStore['resolveTestAttemptParent']> {
   const parent = params.sessionStore.resolveTestAttemptParent(params.req);
   return parent !== undefined && parent.parentSession === params.ref.address ? undefined : parent;
 }
 
-/** #5129: the resolved parent still holds exactly the lease the closing session inherited. */
-function parentLeaseMatches(
-  parent: ReturnType<SessionStore['resolveTestAttemptParent']> | undefined,
-  lease: NonNullable<SessionState['lease']>,
-): boolean {
-  return Boolean(
-    parent?.lease &&
-    parent.lease.leaseId === lease.leaseId &&
-    parent.lease.tenantId === lease.tenantId &&
-    parent.lease.runId === lease.runId &&
-    parent.lease.clientId === lease.clientId,
-  );
-}
-
 /**
- * #5129: whether a `test` attempt's close withholds release of the device lease it inherited
- * from the suite's parent. Withhold only when the request carries the suite-trusted attempt
- * binding, the exact current parent it names still holds the same admitted lease (leaseId,
- * tenantId, runId, clientId), and the closing session is the child rather than the parent,
- * which ends the lease on its own close. A stale or absent parent resolves to nothing and
- * releases normally.
- */
-export function verifiedParentHoldsSessionLease(params: {
-  req: DaemonRequest;
-  ref: SessionRef;
-  session: SessionState;
-  sessionStore: SessionStore;
-}): boolean {
-  const lease = params.session.lease;
-  if (!lease) return false;
-  return parentLeaseMatches(resolveVerifiedAttemptParent(params), lease);
-}
-
-/**
- * #5129: how the verified parent holds the closing session's lease. Computed once per close:
- * the lease-truth decision follows 'none', the retention veto follows 'other-device', and the
- * retirement skip follows 'same-device'.
+ * #5129: how the verified parent holds the closing session's lease, and whether a `test`
+ * attempt's close withholds release of the device lease it inherited from the suite's parent.
+ * Withhold only when the request carries the suite-trusted attempt binding, the exact current
+ * parent it names still holds the same admitted lease (leaseId, tenantId, runId, clientId), and
+ * the closing session is the child rather than the parent, which ends the lease on its own
+ * close. A stale or absent parent resolves to nothing and releases normally. The device split:
+ * the retention veto follows 'other-device', and the retirement skip follows 'same-device'.
  */
 export type ParentLeaseHold = 'none' | 'same-device' | 'other-device';
 
@@ -167,7 +138,16 @@ export function parentLeaseHold(params: {
 }): ParentLeaseHold {
   const lease = params.session.lease;
   const parent = resolveVerifiedAttemptParent(params);
-  if (!lease || !parentLeaseMatches(parent, lease)) return 'none';
+  const parentLease = parent?.lease;
+  if (
+    !lease ||
+    !parentLease ||
+    parentLease.leaseId !== lease.leaseId ||
+    parentLease.tenantId !== lease.tenantId ||
+    parentLease.runId !== lease.runId ||
+    parentLease.clientId !== lease.clientId
+  )
+    return 'none';
   const parentDevice = parent?.device;
   return parentDevice !== undefined &&
     sameDeviceIdentity(deviceIdentity(parentDevice), deviceIdentity(params.session.device))
