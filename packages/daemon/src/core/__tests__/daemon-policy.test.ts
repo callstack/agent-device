@@ -21,7 +21,7 @@ import {
 } from '@agent-device/device-selection/inventory-gateways-fixtures';
 import type { DeviceInventoryRequest } from '@agent-device/contracts/device';
 import { makeIosSession } from '../../__tests__/support/session-factories.ts';
-import type { CloseBootOwnership } from '../session-state.ts';
+import type { SessionState } from '../session-state.ts';
 import { makeSessionStore } from '../../__tests__/support/store-factory.ts';
 import { parseDaemonPolicy } from '@agent-device/daemon-contracts/daemon-policy-file';
 import { acquireDeviceClaim } from '@agent-device/daemon-contracts/device-claims';
@@ -58,7 +58,7 @@ function makeHandler(
     inventory?: readonly DeviceInfo[];
     providerInventory?: readonly DeviceInfo[];
     leaseRegistry?: LeaseRegistry;
-    bootOwnership?: CloseBootOwnership;
+    bootOwnership?: SessionState['bootOwnership'];
   } = {},
 ) {
   const sessionStore = makeSessionStore('agent-device-daemon-policy-');

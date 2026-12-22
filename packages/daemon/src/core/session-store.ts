@@ -39,6 +39,7 @@ import type {
   SessionState,
   TestAttemptParentFacts,
 } from './session-state.ts';
+import { ownsBootStop, recordedBootOwnership } from './session-state.ts';
 import type { SessionLifetimeRef } from './session-lifetime-ref.ts';
 import { recordActionEntry, type RecordActionEntry } from './session-action-recorder.ts';
 import { expireRefFrame } from './ref-frame.ts';
@@ -608,9 +609,7 @@ export class SessionStore {
   ): void {
     const current = this.requireCurrent(ref);
     const retainsBoot = sameDeviceIdentity(deviceIdentity(current.device), deviceIdentity(device));
-    const provesBoot = bootOwnership === 'proved' || bootOwnership === 'inferred';
-    const currentOwnsBoot =
-      current.bootOwnership === 'proved' || current.bootOwnership === 'inferred';
+    const provesBoot = ownsBootStop(bootOwnership);
     this.update(ref, {
       device,
       // Provisional opens keep the previous route until the new launch commits.
@@ -623,15 +622,10 @@ export class SessionStore {
       // #4791: the reason rides the ownership it refused. A write that owns a stop — including a
       // re-open that disproves its OWN boot while an earlier open of this same device proved one
       // and #4162 keeps it — records the preserved member, because close stops on that proof.
-      bootOwnership: provesBoot
-        ? bootOwnership
-        : retainsBoot
-          ? currentOwnsBoot || bootOwnership !== 'disproved'
-            ? current.bootOwnership
-            : 'disproved'
-          : bootOwnership === 'disproved'
-            ? 'disproved'
-            : undefined,
+      bootOwnership: recordedBootOwnership(
+        retainsBoot ? current.bootOwnership : undefined,
+        bootOwnership,
+      ),
     });
   }
 

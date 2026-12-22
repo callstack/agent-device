@@ -4,7 +4,6 @@ import {
   sessionCloseShutdownFixture,
   type SessionState,
 } from './session-close-shutdown.fixtures.ts';
-import type { CloseBootOwnership } from '../../../../core/session-state.ts';
 import {
   mkdtempForTestSync,
   bindTestCommandHost,
@@ -65,7 +64,7 @@ const LAUNCH_IDENTITY = { pid: 4112, startTime: 'launch-start-time' } as const;
 async function closeSession(params: {
   sessionName: string;
   device: SessionState['device'];
-  bootOwnership?: CloseBootOwnership;
+  bootOwnership?: SessionState['bootOwnership'];
   claim?: 'missing' | 'successor';
   flags?: Record<string, unknown>;
   deviceShutdownDenied?: boolean;

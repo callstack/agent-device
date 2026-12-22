@@ -16,6 +16,7 @@ import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
 import type { OrdinaryCloseScript } from './session-close-script.ts';
 import type { SessionRef, SessionState } from '../../../core/session-state.ts';
+import { ownsBootStop } from '../../../core/session-state.ts';
 import { SessionStore } from '../../../core/session-store.ts';
 import { cleanupRetainedMaterializedPathsForSession } from '../../materialized-path-registry.ts';
 import {
@@ -106,9 +107,7 @@ async function decideDeviceStopOnClose(params: {
 }): Promise<CloseDeviceStopDecision> {
   const { session } = params;
   const implicitShutdown =
-    !params.explicitShutdown &&
-    (session.bootOwnership === 'proved' || session.bootOwnership === 'inferred') &&
-    params.localFamily;
+    !params.explicitShutdown && ownsBootStop(session.bootOwnership) && params.localFamily;
   // #4791: the open recorded a boot the platform later said it did not perform, so there is no stop
   // for this close to owe. The device is somebody else's boot and stays as it is.
   const implicitShutdownBootOwnerUnverified =

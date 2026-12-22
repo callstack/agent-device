@@ -14,6 +14,7 @@ import {
   withDeviceClaimLockHeld,
 } from '@agent-device/daemon-contracts/device-claims';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import { ownsBootStop } from '../../../core/session-state.ts';
 import { AppError } from '@agent-device/kernel/errors';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { processStartTimesDiffer } from '@agent-device/host-kit/process';
@@ -176,8 +177,7 @@ function launchHasPublishedSessionOwner(params: {
   launch: OpenDeviceLaunch;
 }): boolean {
   const session = params.sessionStore.get(params.sessionName);
-  if (!session || (session.bootOwnership !== 'proved' && session.bootOwnership !== 'inferred'))
-    return false;
+  if (!session || !ownsBootStop(session.bootOwnership)) return false;
   const recorded = session.androidLaunchIdentity;
   if (params.launch.identity === undefined) return recorded === undefined;
   if (recorded?.pid !== params.launch.identity.pid) return false;

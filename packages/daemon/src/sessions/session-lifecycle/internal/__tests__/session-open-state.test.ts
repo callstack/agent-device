@@ -4,7 +4,7 @@ import { expect, test, vi } from 'vitest';
 import { publishOpenSession } from '../session-open-state.ts';
 import { makeSessionStore } from './session-open-runtime.fixtures.ts';
 import { NO_BOOT_PROOF } from '../../../../__tests__/support/boot-ownership-fixtures.ts';
-import type { CloseBootOwnership } from '../../../../core/session-state.ts';
+import type { CloseBootOwnership, SessionState } from '../../../../core/session-state.ts';
 import {
   authoringPublication,
   makeIosSession,
@@ -175,7 +175,11 @@ test.each([
   },
 );
 
-const bootOwnershipFacts: readonly (CloseBootOwnership | undefined)[] = ['proved', undefined];
+const bootOwnershipFacts: readonly SessionState['bootOwnership'][] = [
+  'proved',
+  'inferred',
+  undefined,
+];
 
 test.each([false, true])('replacement target owns only its own boot: %s', (replacementBooted) => {
   const store = makeSessionStore();
