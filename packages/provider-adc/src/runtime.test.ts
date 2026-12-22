@@ -1,4 +1,3 @@
-import { AppError } from '@agent-device/kernel/errors';
 import type { AndroidAdbProvider } from '@agent-device/platform-android/mechanics';
 import type { StartMetroForward } from '@agent-device/contracts/application-lifecycle-runtime';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
@@ -175,13 +174,18 @@ it('forwards Metro through the attached ADC lease and returns its cleanup', asyn
     expect(open).toHaveBeenCalledOnce();
     await operations.clearRuntimeHints!({ appId: app, values });
     expect(hints.clearRuntimeHints).toHaveBeenCalledOnce();
-    const transient = new AppError('COMMAND_FAILED', 'Could not inspect reverse mappings.');
+    const adb: AndroidAdbProvider = android.bindRuntimeHints.mock.calls[0]![1];
+    // A refused server override is a lease ADB error, but the lease is still live.
+    release.mockImplementationOnce(async () => {
+      await adb.exec(['reverse', '--list'], { serverPort: 5037 });
+    });
+    await expect(cleanup()).rejects.toMatchObject({ code: 'INVALID_ARGS' });
+    const transient = new Error('Could not inspect reverse mappings.');
     release.mockRejectedValueOnce(transient);
     await expect(cleanup()).rejects.toBe(transient);
     await cleanup();
-    expect(release).toHaveBeenCalledTimes(2);
+    expect(release).toHaveBeenCalledTimes(3);
 
-    const adb: AndroidAdbProvider = android.bindRuntimeHints.mock.calls[0]![1];
     const inspect = async () => {
       await adb.exec(['reverse', '--list']);
     };
