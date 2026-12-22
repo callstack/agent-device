@@ -63,17 +63,46 @@ export async function listPhysicalAppleDevices(
   host: DeviceInventoryHostFor<'apple'>,
   scope: PlatformRequestScope,
 ): Promise<DeviceInfo[]> {
-  const [devicectl, xctrace] = await Promise.all([
+  const [devicectl, usbmuxUdids] = await Promise.all([
     listPhysicalDevicesFromDevicectl(host, scope),
-    listPhysicalDevicesFromXctrace(host, scope),
+    readUsbmuxUdids(scope.signal),
   ]);
-  return mergeAppleDevices(devicectl, xctrace);
+  const missingFrom = (devices: DeviceInfo[]) =>
+    usbmuxUdids?.filter((udid) => !devices.some((device) => device.id === udid));
+  if (devicectl.complete && missingFrom(devicectl.devices)?.length === 0) return devicectl.devices;
+  const devices = mergeAppleDevices(
+    devicectl.devices,
+    await listPhysicalDevicesFromXctrace(host, scope),
+  );
+  for (const udid of missingFrom(devices) ?? []) {
+    scope.progress.report({
+      phase: 'device_inventory',
+      message: `Connected device ${udid} is not listed, because Xcode did not describe it. Unlock it, trust this Mac, then retry.`,
+    });
+  }
+  return devices;
 }
 
+/** The devices the XCTest backend can reach, or `undefined` when the local usbmuxd cannot say. */
+async function readUsbmuxUdids(signal: AbortSignal): Promise<string[] | undefined> {
+  const { hasScopedAppleToolProvider } = await import('./core/tool-provider.ts');
+  // A scoped provider's Apple tools may run on another Mac, whose usbmuxd this is not.
+  if (hasScopedAppleToolProvider()) return undefined;
+  try {
+    const { listUsbmuxDeviceUdids } = await import('./core/runner-client.ts');
+    return await listUsbmuxDeviceUdids(signal);
+  } catch {
+    signal.throwIfAborted();
+    return undefined;
+  }
+}
+
+/** `complete` only when the read succeeded and every record is a device or a known other one. */
 async function listPhysicalDevicesFromDevicectl(
   host: DeviceInventoryHostFor<'apple'>,
   scope: PlatformRequestScope,
-): Promise<DeviceInfo[]> {
+): Promise<{ devices: DeviceInfo[]; complete: boolean }> {
+  const devices: DeviceInfo[] = [];
   let temporaryFile;
   try {
     temporaryFile = await host.files.createTemporaryTextFile({
@@ -89,15 +118,23 @@ async function listPhysicalDevicesFromDevicectl(
       },
       scope.signal,
     );
-    if (result.exitCode !== 0) return [];
+    if (result.exitCode !== 0) return { devices, complete: false };
     const payload = JSON.parse(await temporaryFile.readText()) as DevicectlListDevicesPayload;
-    return (payload.result?.devices ?? []).flatMap((device) => {
-      const mapped = mapDevicectlAppleDevice(device);
-      return mapped ? [mapped] : [];
-    });
+    const records = payload.result?.devices;
+    let complete = Array.isArray(records);
+    for (const record of records ?? []) {
+      try {
+        const device = mapDevicectlAppleDevice(record);
+        if (device) devices.push(device);
+        else complete &&= Boolean(record.hardwareProperties?.platform);
+      } catch {
+        complete = false;
+      }
+    }
+    return { devices, complete };
   } catch {
     scope.signal.throwIfAborted();
-    return [];
+    return { devices, complete: false };
   } finally {
     try {
       await temporaryFile?.[Symbol.asyncDispose]();
@@ -123,7 +160,7 @@ async function listPhysicalDevicesFromXctrace(
   }
 }
 
-function mergeAppleDevices(primary: DeviceInfo[], supplemental: DeviceInfo[]): DeviceInfo[] {
+export function mergeAppleDevices(primary: DeviceInfo[], supplemental: DeviceInfo[]): DeviceInfo[] {
   const ids = new Set(primary.map((device) => device.id));
   const merged = [...primary];
   for (const device of supplemental) {

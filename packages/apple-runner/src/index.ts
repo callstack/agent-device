@@ -9,6 +9,7 @@
  */
 
 export { RUNNER_STARTUP_TIMEOUT_MS } from './runner-startup-transport.ts';
+export { listUsbmuxDeviceUdids } from './runner-usbmux.ts';
 export async function createLaunchedAppleRunnerProvider(
   ...args: Parameters<
     typeof import('./runner-launcher-provider.ts').createLaunchedAppleRunnerProvider
