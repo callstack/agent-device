@@ -10,9 +10,8 @@ export function adcInstaller(adb: AndroidAdbProvider): AppDeploymentInstaller {
       throw new AppError('UNSUPPORTED_OPERATION', 'Install an APK on the ADC device.');
     }
     const { size } = await stat(apk);
-    signal.throwIfAborted();
-    // Without delayed ACKs a relay can transfer only about 120 KiB/s. Allow
-    // another 30 s for Android verification. Stay within the 320 s deploy reserve.
+    // Budget 120 KiB/s for margin below the roughly 159 KiB/s measured
+    // without delayed ACKs in #5820. Allow 30 s for Android verification.
     const transferMs = Math.ceil((size * 1000) / (120 * 1024));
     const timeoutMs = Math.min(300_000, Math.max(120_000, transferMs + 30_000));
     await adb.exec(['install', '-r', apk], { signal, timeoutMs });
