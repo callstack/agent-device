@@ -395,6 +395,28 @@ test.skipIf(process.platform === 'win32')(
 );
 
 test.skipIf(process.platform === 'win32')(
+  'a cancel while the destination directory is prepared leaves an existing destination as it was',
+  async () => {
+    const controller = new AbortController();
+    const reason = new Error('pull cancelled');
+    const mkdir = fs.mkdir.bind(fs);
+    const mkdirSpy = vi.spyOn(fs, 'mkdir');
+    try {
+      const cancelled = await pullOntoExistingFile(async (request) => {
+        await fs.writeFile(request.destinationPath, 'complete');
+        mkdirSpy.mockImplementation(async (...args) => {
+          controller.abort(reason);
+          return await mkdir(...args);
+        });
+      }, controller.signal);
+      expect(cancelled).toEqual({ failure: reason, contents: 'previous' });
+    } finally {
+      mkdirSpy.mockRestore();
+    }
+  },
+);
+
+test.skipIf(process.platform === 'win32')(
   'a completed provider copy keeps the destination link and mode',
   async () => {
     const pulled = await pullOntoExistingFile(async (request) => {
