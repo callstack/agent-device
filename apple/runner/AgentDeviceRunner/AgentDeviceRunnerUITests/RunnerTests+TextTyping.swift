@@ -436,7 +436,7 @@ extension RunnerTests {
     }
   }
 
-  private func verifyAppendTextEntryWithRepairIfNeeded(
+  func verifyAppendTextEntryWithRepairIfNeeded(
     app: XCUIApplication,
     reader: inout TextEntryReader,
     expectedText: String?
@@ -530,8 +530,17 @@ extension RunnerTests {
     expectedText: String?,
     repaired: Bool
   ) throws -> TextEntryResult {
-    let targetInput = try reader.input()
-    let observedText = appendTextEntryValue(for: targetInput)
+    var targetInput = try reader.input()
+    var observedText = appendTextEntryValue(for: targetInput)
+#if os(iOS)
+    // The app may show the text a moment after it was typed, so one empty read is not a cleared field.
+    let echoDeadline = Date().addingTimeInterval(TextEntryTiming.verificationStabilityWindow)
+    while expectedText?.isEmpty == false, observedText == "", Date() < echoDeadline {
+      reader.dispatch { sleepFor(TextEntryTiming.pollInterval) }
+      targetInput = try reader.input()
+      observedText = appendTextEntryValue(for: targetInput)
+    }
+#endif
     guard let expectedText, let observedText else {
       return TextEntryResult(
         verified: nil,

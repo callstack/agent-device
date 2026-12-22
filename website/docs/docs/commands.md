@@ -1300,7 +1300,7 @@ Text-entry errors and what to do:
 - `TEXT_INPUT_PROBE_UNAVAILABLE` (`text_input_probe_unavailable`, iOS `fill`): the runner could not look up the input, and nothing changed. Retry the fill.
 - `TEXT_INPUT_SYNTHESIS_UNAVAILABLE` (iOS `type "\n"`): show the software keyboard, then retry.
 - `TEXT_INPUT_COMMIT_NOT_OBSERVED` (iOS `fill`): the field may hold none, part, or all of the text. Run `snapshot -i`; if the field is wrong, retry `fill` with the `--delay-ms` value from the error hint.
-- `TEXT_INPUT_COMMIT_NOT_OBSERVED` (iOS `type` with an empty read-back): the app may have consumed and cleared the input, or the entry may have been dropped. Inspect the resulting screen before entering more text.
+- `TEXT_INPUT_COMMIT_NOT_OBSERVED` (iOS `type` with an empty read-back): the app may have consumed and cleared the input, or the entry may have been dropped. Text equal to the placeholder also reads back as empty. Inspect the resulting screen before entering more text.
 - `TEXT_INPUT_CLEAR_NOT_OBSERVED` (iOS `fill`): the old text was not cleared, so nothing was typed. Inspect with `snapshot -i`, then retry `fill`.
 - `TEXT_INPUT_SYNTHESIS_BUDGET_EXCEEDED` (iOS `fill`): the text is too long for one command, and nothing was typed. Fill up to the limit that the hint names, then append the rest with `type`. A longer timeout does not help.
 - `TEXT_ENTRY_MISMATCH` (iOS `fill`): the field shows dropped characters or no change. App masks and filters can cause this too (`5` into `$0.00` can show `$0.05`). Retry `fill` only if the field needs correction, with the `--delay-ms` value from the error hint.

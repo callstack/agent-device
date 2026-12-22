@@ -214,6 +214,32 @@ extension RunnerTests {
     XCTAssertEqual(response.data?.textEntryRoute, "xctest-element")
   }
 
+  // The app shows the text only at the second read, as a controlled input that renders late does.
+  @MainActor
+  func testAppendVerifiesTextThatShowsAfterAnEmptyFirstRead() throws {
+    let textField = try launchHardwareKeyboardFixture()
+    try tapHardwareKeyboardInput(commandId: "tap-late-echo")
+    try skipUnlessSoftwareKeyboardIsHidden()
+    let target = TextEntryTarget(
+      element: textField, refreshPoint: nil, prefersFocusedElement: false, contentTranslation: .none
+    )
+    var reads = 0
+    var reader = TextEntryReader(target: target) { _ in
+      reads += 1
+      if reads == 2 {
+        textField.typeText("123456")
+      }
+      return ResolvedTextEntryInput(reading: textField, contentTranslation: .none)
+    }
+
+    let result = try verifyAppendTextEntryWithRepairIfNeeded(app: app, reader: &reader, expectedText: "123456")
+
+    XCTAssertEqual(result.verified, true)
+    XCTAssertFalse(result.repaired)
+    XCTAssertNil(result.failure)
+    XCTAssertEqual(textField.value as? String, "123456")
+  }
+
   // An auto-submitting code field: the last digit navigates to a screen with its own input where the
   // code field was. Every character was delivered, so the fill succeeds unverified, without an
   // XCTest failure (XCTEST_RECORDED_FAILURE and a session restart), and without verifying or
