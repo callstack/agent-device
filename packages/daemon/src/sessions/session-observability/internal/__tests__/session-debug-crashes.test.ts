@@ -378,3 +378,67 @@ test('local Unix socket debug_crashes allows standalone explicit selector and lo
     outDir: localOutDir,
   });
 });
+
+test('debug_crashes refuses raw --out without clientArtifactPaths.outDir when host writes are unavailable', async () => {
+  const sessionStore = makeSessionStore();
+  const session = makeSession('ios-scoped-socket', physicalIosDevice);
+  sessionStore.publish(session.name, session);
+  const pullDebugCrashes = vi.fn();
+  const runtime = makeDebugCrashesRuntime(physicalIosDevice, { available: true }, pullDebugCrashes);
+
+  const response = await withLocalSocket(() =>
+    handleSessionCommands({
+      host: createTestHostEnvironment(),
+      createCommandSurface: fakeCreateCommandSurface,
+      platformServices: daemonPlatformServicesFixture(),
+      req: {
+        token: 't',
+        session: session.name,
+        command: 'debug_crashes',
+        positionals: [],
+        flags: { out: './crashes' },
+        meta: { runId: 'run-123' },
+      },
+      sessionName: session.name,
+      logPath: path.join(sessionStore.resolveSessionDir(session.name), 'daemon.log'),
+      sessionStore,
+      inspectFacts: runtime.inspectFacts,
+      bindDevice: runtime.bindDevice,
+      invoke: noopInvoke,
+    }),
+  );
+
+  expect(response).toMatchObject({
+    ok: false,
+    error: {
+      code: 'INVALID_ARGS',
+      hint: expect.stringContaining('unscoped local Unix socket'),
+    },
+  });
+  expect(pullDebugCrashes).not.toHaveBeenCalled();
+
+  const rawHttpResponse = await handleSessionCommands({
+    host: createTestHostEnvironment(),
+    createCommandSurface: fakeCreateCommandSurface,
+    platformServices: daemonPlatformServicesFixture(),
+    req: {
+      token: 't',
+      session: session.name,
+      command: 'debug_crashes',
+      positionals: [],
+      flags: { out: './crashes' },
+    },
+    sessionName: session.name,
+    logPath: path.join(sessionStore.resolveSessionDir(session.name), 'daemon.log'),
+    sessionStore,
+    inspectFacts: runtime.inspectFacts,
+    bindDevice: runtime.bindDevice,
+    invoke: noopInvoke,
+  });
+
+  expect(rawHttpResponse).toMatchObject({
+    ok: false,
+    error: { code: 'INVALID_ARGS' },
+  });
+  expect(pullDebugCrashes).not.toHaveBeenCalled();
+});

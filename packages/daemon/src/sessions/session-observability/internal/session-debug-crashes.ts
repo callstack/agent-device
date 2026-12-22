@@ -121,12 +121,22 @@ async function executeDebugCrashesPull(
     const result = await pullDebugCrashes({ match: flags.match, limit: flags.limit });
     return { ok: true, data: result };
   }
-  if (!isRemote && !clientOutDir) {
-    const outDir = path.resolve(requestCwd(req, host), rawOut!);
-    const result = await pullDebugCrashes({ match: flags.match, limit: flags.limit, outDir });
-    return { ok: true, data: result };
+  if (clientOutDir) {
+    return await pullRemoteDebugCrashes(req, pullDebugCrashes);
   }
-  return await pullRemoteDebugCrashes(req, pullDebugCrashes);
+  if (isRemote) {
+    return errorResponse(
+      'INVALID_ARGS',
+      'debug crashes --out cannot deliver staged files without an HTTP artifact endpoint or an unscoped local Unix socket.',
+      undefined,
+      {
+        hint: 'Use an unscoped local Unix socket (shorter --state-dir, without runId/lease) or connect over HTTP with artifact downloads enabled.',
+      },
+    );
+  }
+  const outDir = path.resolve(requestCwd(req, host), rawOut!);
+  const result = await pullDebugCrashes({ match: flags.match, limit: flags.limit, outDir });
+  return { ok: true, data: result };
 }
 
 async function pullRemoteDebugCrashes(
