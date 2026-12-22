@@ -27,7 +27,7 @@ vi.mock('ws', async (importOriginal) => {
 });
 
 it.skipIf(process.platform === 'win32')(
-  'relays bytes through a private socket and reaps its ADB server on disconnect',
+  'enables burst mode only on the private ADB server, relays bytes and reaps it on disconnect',
   async () => {
     const sdk = await mkdtempForTest('adc-sdk-');
     const platformTools = path.join(sdk, 'platform-tools');
@@ -38,6 +38,8 @@ it.skipIf(process.platform === 'win32')(
       '#!/usr/bin/env node',
       "const net = require('node:net');",
       'const args = process.argv.slice(2);',
+      "const role = args.includes('nodaemon') ? 'server' : 'client';",
+      "require('node:fs').writeFileSync(__dirname + '/' + role, process.env.ADB_BURST_MODE ?? 'unset');",
       "if (args.includes('nodaemon')) net.createServer().listen(args[1].slice('localfilesystem:'.length));",
       "if (args.includes('get-state')) process.stdout.write('device');",
     ].join('\n');
@@ -59,9 +61,11 @@ it.skipIf(process.platform === 'win32')(
       const signal = AbortSignal.timeout(10_000);
       tunnel = await connectAdb(
         { url, token: 'lease-token' },
-        { ...process.env, ANDROID_HOME: sdk },
+        { ...process.env, ANDROID_HOME: sdk, ADB_BURST_MODE: '0' },
         signal,
       );
+      expect(await readFile(path.join(platformTools, 'server'), 'utf8')).toBe('1');
+      expect(await readFile(path.join(platformTools, 'client'), 'utf8')).toBe('unset');
       const socketPath = tunnel.serial.slice('localfilesystem:'.length);
       const directory = path.dirname(socketPath);
       const metadata = await stat(directory);
