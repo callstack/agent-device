@@ -12,7 +12,7 @@ import {
   buildRemoteTempArtifactDirPath,
   buildRemoteTempArtifactPath,
 } from '@agent-device/contracts/daemon-http';
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { AppError, isRequestCanceledError, type ReasonTable } from '@agent-device/kernel/errors';
 import { assertScriptTargetVacant, resolveScriptDestination } from '@agent-device/host-kit/file';
 import { portableArtifactFileName } from '@agent-device/host-kit/path-resolution';
 import { leaseScopeFromRequest } from '@agent-device/contracts/lease-scope';
@@ -607,6 +607,7 @@ async function downloadResponseArtifacts(
   const recording = isRecordStop(req) ? recordingDelivery() : undefined;
   const dropped: DroppedArtifact[] = [];
   const crashReportPaths = new Map<string, string>();
+  let crashReportError: unknown;
   const delivery = { nextData, nextArtifacts, recording, dropped, crashReportPaths };
   for (const artifact of artifacts) {
     if (isSessionScriptArtifact(artifact)) {
@@ -617,11 +618,17 @@ async function downloadResponseArtifacts(
       nextArtifacts.push(artifact);
       continue;
     }
-    await downloadOneArtifact(endpoint, req, host, artifact, delivery);
+    try {
+      await downloadOneArtifact(endpoint, req, host, artifact, delivery);
+    } catch (error) {
+      // One crash report that cannot be saved must not hide the others.
+      if (!isDebugCrashArtifact(req, artifact) || isRequestCanceledError(error)) throw error;
+      crashReportError = error;
+    }
   }
   nextData.artifacts = nextArtifacts;
   recording?.report(nextData);
-  await finalizeDebugCrashReports(nextData, req, crashReportPaths);
+  await finalizeDebugCrashReports(nextData, req, crashReportPaths, crashReportError);
   if (dropped.length > 0) discloseDroppedArtifacts(nextData, dropped);
   return { ok: true, data: nextData };
 }
@@ -643,10 +650,11 @@ async function finalizeDebugCrashReports(
   data: Record<string, unknown>,
   req: DaemonWireRequest,
   crashReportPaths: ReadonlyMap<string, string>,
+  error?: unknown,
 ): Promise<void> {
   if (req.command !== 'debug_crashes') return;
   const { applyDebugCrashReportPaths } = await import('./debug-crashes-artifacts.ts');
-  applyDebugCrashReportPaths(data, req, crashReportPaths);
+  applyDebugCrashReportPaths(data, req, crashReportPaths, error);
 }
 
 /** Why a remote trace or perf capture is refused before any local path is prepared. */

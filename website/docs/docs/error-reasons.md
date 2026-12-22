@@ -150,7 +150,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 
 | Reason | Meaning |
 | --- | --- |
-| `debug_crashes_none_copied` | `debug crashes --out` copied no report. `details.reports` gives the outcome and reason of each one. |
+| `debug_crashes_none_copied` | `debug crashes --out` selected reports but saved none. `details.reports` gives the outcome and reason of each one. |
 
 ### `disconnect`
 

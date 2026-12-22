@@ -10,6 +10,7 @@ export function applyDebugCrashReportPaths(
   data: Record<string, unknown>,
   req: DaemonWireRequest,
   materializedByRelativePath: ReadonlyMap<string, string>,
+  error?: unknown,
 ): void {
   if (req.command !== 'debug_crashes') return;
   if (!Array.isArray(data.reports)) return;
@@ -25,12 +26,12 @@ export function applyDebugCrashReportPaths(
         typeof report.relativePath === 'string'
           ? materializedByRelativePath.get(report.relativePath)
           : undefined;
-      return outDir
-        ? { ...report, ...deliveredOutcome(report, localPath) }
-        : { outcome: 'listed', ...report };
+      return outDir ? { ...report, ...deliveredOutcome(report, localPath) } : report;
     });
   data.reports = reports;
-  if (outDir) Object.assign(data, { outDir }, summarizeDebugCrashPull(reports, outDir));
+  if (!outDir) return;
+  const warnings = Array.isArray(data.warnings) ? data.warnings : [];
+  Object.assign(data, { outDir }, summarizeDebugCrashPull(reports, { outDir, warnings, error }));
 }
 
 /** Only a saved report is `pulled`; one the daemon did not copy keeps its own outcome. */

@@ -1,6 +1,5 @@
 import path from 'node:path';
 
-import type { DebugCrashDeviceFailure } from '@agent-device/contracts/observability';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
 import { type ExecResult, execFailureDetails } from '@agent-device/host-kit/command';
@@ -37,8 +36,6 @@ type IosDeviceProcessesPayload = {
 
 type IosDevicectlErrorPayload = {
   error?: {
-    code?: unknown;
-    domain?: unknown;
     userInfo?: {
       NSUnderlyingError?: {
         error?: {
@@ -461,46 +458,13 @@ export const IOS_DEVICE_DEVELOPER_MODE_OFF_HINT =
 export const IOS_DEVICE_DEVELOPER_DISK_IMAGE_HINT =
   'Let Xcode finish preparing this device: keep it unlocked and connected by cable, open Xcode > Settings > Platforms (or Window > Devices and Simulators), wait for device support to install, then retry.';
 
-export const IOS_DEVICE_UNREACHABLE_HINT =
-  'CoreDevice cannot reach the device. Connect it by cable or to the same network as this Mac, unlock it, and wait until Xcode Devices lists it as available, then retry.';
-
-/** CoreDevice errors for a device it knows but cannot reach (4016) and one it cannot find (1000). */
-const UNREACHABLE_CORE_DEVICE_CODES: readonly unknown[] = [1000, 4016];
-
-export type IosDevicectlDeviceFailure = Readonly<{
-  reason: DebugCrashDeviceFailure;
-  hint: string;
-}>;
-
 export function resolveIosDevicectlHint(stdout: string, stderr: string): string | null {
-  return classifyIosDevicectlFailure(stdout, stderr)?.hint ?? null;
-}
-
-/** Names the device state behind a failed devicectl command, or null if it names none. */
-export function classifyIosDevicectlFailure(
-  stdout: string,
-  stderr: string,
-  payload?: unknown,
-): IosDevicectlDeviceFailure | null {
-  const error = (payload as IosDevicectlErrorPayload | null | undefined)?.error;
-  if (
-    error?.domain === 'com.apple.dt.CoreDeviceError' &&
-    UNREACHABLE_CORE_DEVICE_CODES.includes(error.code)
-  ) {
-    return { reason: 'device-unreachable', hint: IOS_DEVICE_UNREACHABLE_HINT };
-  }
   const text = `${stdout}\n${stderr}`.toLowerCase();
   if (text.includes('device is busy') && text.includes('connecting')) {
-    return {
-      reason: 'device-connecting',
-      hint: 'iOS device is still connecting. Keep it unlocked and connected by cable until it is fully available in Xcode Devices, then retry.',
-    };
+    return 'iOS device is still connecting. Keep it unlocked and connected by cable until it is fully available in Xcode Devices, then retry.';
   }
   if (text.includes('coredeviceservice') && text.includes('timed out')) {
-    return {
-      reason: 'device-service-timed-out',
-      hint: 'CoreDevice service timed out. Unlock the device, reconnect it, and retry; if it persists restart Xcode and the iOS device.',
-    };
+    return 'CoreDevice service timed out. Unlock the device, reconnect it, and retry; if it persists restart Xcode and the iOS device.';
   }
   // A device that is unlocked, trusted and `available (paired)` still cannot
   // mount its developer disk image while Developer Mode is off, which is the
@@ -512,26 +476,20 @@ export function classifyIosDevicectlFailure(
   // toggle is off, and the device reports both states directly, so the name of one is never used as
   // the name of the other.
   if (text.includes('developer mode is disabled')) {
-    return { reason: 'developer-mode-off', hint: IOS_DEVICE_DEVELOPER_MODE_OFF_HINT };
+    return IOS_DEVICE_DEVELOPER_MODE_OFF_HINT;
   }
   if (text.includes('developer disk image')) {
-    return {
-      reason: 'developer-disk-image-unavailable',
-      hint: IOS_DEVICE_DEVELOPER_DISK_IMAGE_HINT,
-    };
+    return IOS_DEVICE_DEVELOPER_DISK_IMAGE_HINT;
   }
   if (text.includes('must be paired')) {
-    return {
-      reason: 'device-not-paired',
-      hint: 'Pair the iOS device with this Mac: connect it by cable, unlock it, accept the Trust prompt, and enter the device passcode, then retry.',
-    };
+    return 'Pair the iOS device with this Mac: connect it by cable, unlock it, accept the Trust prompt, and enter the device passcode, then retry.';
   }
   if (
     text.includes('device is locked') ||
     text.includes('passcode') ||
     text.includes('kamddevicelockederror')
   ) {
-    return { reason: 'device-locked', hint: 'Unlock the device and retry.' };
+    return 'Unlock the device and retry.';
   }
   return null;
 }

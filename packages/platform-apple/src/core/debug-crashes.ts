@@ -8,16 +8,11 @@ import type {
   DebugCrashesResult,
   PullDebugCrashesRuntimeInput,
 } from '@agent-device/contracts/observability';
-import { execFailureDetails, isCommandTimeoutError } from '@agent-device/host-kit/command';
+import { isCommandTimeoutError } from '@agent-device/host-kit/command';
 import { ensureHostDirectory } from '@agent-device/host-kit/host-file';
-import { AppError, isRequestCanceledError, type ReasonTable } from '@agent-device/kernel/errors';
+import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
 import { IOS_DEVICECTL_TIMEOUT_MS } from './config.ts';
-import {
-  classifyIosDevicectlFailure,
-  type IosDevicectlDeviceFailure,
-  runIosDevicectlJsonCommand,
-  runIosDevicectlJsonRequest,
-} from './devicectl.ts';
+import { runIosDevicectl, runIosDevicectlJsonCommand } from './devicectl.ts';
 
 const DEFAULT_CRASH_LIMIT = 20;
 const MAX_CRASH_LIMIT = 200;
@@ -46,25 +41,6 @@ const NON_CRASH_RESOURCE_MARKERS = [
 
 const PULL_FEWER_HINT =
   'Keep the iOS device unlocked and connected, then pull the remaining reports with --match or a smaller --limit.';
-const COPY_FAILED_HINT =
-  'iOS can remove a report after it is listed. Run debug crashes without --out to see which reports remain, then retry.';
-
-const DEBUG_CRASHES_REASONS = {
-  // `debug crashes --out` copied no report. `details.reports` gives the outcome and reason of each one.
-  noneCopied: { reason: 'debug_crashes_none_copied' },
-} as const satisfies ReasonTable<'debug'>;
-
-/** Why no later report can be copied either. */
-type CopyStop = IosDevicectlDeviceFailure | Readonly<{ reason: 'deadline'; hint: string }>;
-
-type CopyFailure = Readonly<{
-  reason: Extract<DebugCrashArtifact, { outcome: 'failed' }>['reason'];
-  hint: string;
-  stop?: CopyStop;
-  details?: Record<string, unknown>;
-  cause?: Error;
-}>;
-
 type DevicectlFileEntry = {
   name?: unknown;
   relativePath?: unknown;
@@ -142,33 +118,35 @@ export async function pullPhysicalIosCrashArtifacts(
     ? listed.artifacts.filter((artifact) => matchesName(artifact.name))
     : listed.artifacts;
   const selected = matched.slice(0, limit);
-  const pull = input.outDir
-    ? await copySelectedCrashReports(
-        device.id,
-        selected,
-        input.outDir,
-        deadlineAtMs,
-        options.signal,
-      )
-    : undefined;
-  const reports =
-    pull?.reports ?? selected.map((file) => ({ ...file, outcome: 'listed' as const }));
-  const warnings = [
-    ...formatUnsafeSkipWarnings(listed.skippedUnsafeCount),
-    ...(pull?.warning ? [pull.warning] : []),
-  ];
-
-  return {
+  const warnings = formatUnsafeSkipWarnings(listed.skippedUnsafeCount);
+  const result = {
     kind: 'debugCrashes',
     platform: 'apple',
     deviceId: device.id,
-    ...(input.outDir ? { outDir: input.outDir } : {}),
     matchedCount: matched.length,
-    reports,
     ...(warnings.length > 0 ? { warnings } : {}),
-    ...(pull
-      ? summarizeDebugCrashPull(reports, input.outDir)
-      : { pulledCount: 0, message: formatCrashListSummary(matched.length, reports.length) }),
+  } as const;
+  const { outDir } = input;
+  if (!outDir) {
+    return {
+      ...result,
+      pulledCount: 0,
+      reports: selected.map((file) => ({ ...file, outcome: 'listed' })),
+      message: formatCrashListSummary(matched.length, selected.length),
+    };
+  }
+  const { reports, ...failure } = await copySelectedCrashReports(
+    device.id,
+    selected,
+    outDir,
+    deadlineAtMs,
+    options.signal,
+  );
+  return {
+    ...result,
+    outDir,
+    reports,
+    ...summarizeDebugCrashPull(reports, { outDir, warnings, ...failure }),
   };
 }
 
@@ -240,122 +218,58 @@ async function copySelectedCrashReports(
   outDir: string,
   deadlineAtMs: number,
   signal: AbortSignal | undefined,
-): Promise<{ reports: DebugCrashArtifact[]; warning?: string }> {
+): Promise<{ reports: DebugCrashArtifact[]; error?: unknown; hint?: string }> {
   await ensureHostDirectory(outDir);
   const reports: DebugCrashArtifact[] = [];
-  let failure: CopyFailure | undefined;
-  let stop: CopyStop | undefined;
+  let error: unknown;
+  let hint: string | undefined;
   for (const file of selected) {
     signal?.throwIfAborted();
-    if (!stop && Date.now() >= deadlineAtMs) stop = { reason: 'deadline', hint: PULL_FEWER_HINT };
-    if (stop) {
-      reports.push({ ...file, outcome: 'not-attempted', reason: stop.reason });
+    if (Date.now() >= deadlineAtMs) {
+      hint = PULL_FEWER_HINT;
+      reports.push({ ...file, outcome: 'not-attempted', reason: 'deadline' });
       continue;
     }
-    const localPath = resolveSafeDestinationPath(outDir, file.relativePath);
-    const failed = await copyCrashReport(deviceId, file, localPath, deadlineAtMs, signal);
-    if (!failed) {
+    // The listing parser admits only safe relative paths.
+    const localPath = path.join(outDir, ...file.relativePath.split('/'));
+    try {
+      await ensureHostDirectory(path.dirname(localPath));
+      await runIosDevicectl(
+        [
+          'device',
+          'copy',
+          'from',
+          '--device',
+          deviceId,
+          '--domain-type',
+          CRASH_LOG_DOMAIN,
+          '--source',
+          file.relativePath,
+          '--destination',
+          localPath,
+        ],
+        { action: `copy crash log ${file.relativePath}`, deviceId },
+        { timeoutMs: remainingDevicectlTimeoutMs(deadlineAtMs), signal },
+      );
       reports.push({ ...file, outcome: 'pulled', localPath });
-      continue;
+    } catch (copyError) {
+      if (isRequestCanceledError(copyError)) throw copyError;
+      error = copyError;
+      const timedOut = isCommandTimeoutError(copyError);
+      if (timedOut) hint = PULL_FEWER_HINT;
+      reports.push({
+        ...file,
+        outcome: 'failed',
+        reason: timedOut ? 'copy-timed-out' : 'copy-failed',
+      });
     }
-    failure = failed;
-    stop = failed.stop;
-    reports.push({ ...file, outcome: 'failed', reason: failed.reason });
   }
-
-  const missed = reports.filter((report) => report.outcome !== 'pulled');
-  if (missed.length === 0) return { reports };
-  const hint = stop?.hint ?? failure?.hint;
-  if (missed.length === reports.length) {
-    throw new AppError(
-      'COMMAND_FAILED',
-      'Failed to copy any crash report from the iOS device',
-      {
-        ...failure?.details,
-        reason: DEBUG_CRASHES_REASONS.noneCopied.reason,
-        deviceId,
-        reports,
-        hint,
-      },
-      failure?.cause,
-    );
-  }
-  return {
-    reports,
-    warning: `${missed.length} of ${reports.length} crash reports were not copied from the device. ${hint}`,
-  };
-}
-
-/** Copies one report. Returns why it failed; only a cancellation throws. */
-async function copyCrashReport(
-  deviceId: string,
-  file: DebugCrashFile,
-  destinationPath: string,
-  deadlineAtMs: number,
-  signal: AbortSignal | undefined,
-): Promise<CopyFailure | undefined> {
-  try {
-    await ensureHostDirectory(path.dirname(destinationPath));
-    const outcome = await runIosDevicectlJsonRequest({
-      jsonPrefix: 'agent-device-ios-crash-copy',
-      args: [
-        'devicectl',
-        'device',
-        'copy',
-        'from',
-        '--device',
-        deviceId,
-        '--domain-type',
-        CRASH_LOG_DOMAIN,
-        '--source',
-        file.relativePath,
-        '--destination',
-        destinationPath,
-      ],
-      timeoutMs: remainingDevicectlTimeoutMs(deadlineAtMs),
-      signal,
-    });
-    // The exit code decides: a copy that succeeded without readable JSON is still on disk.
-    if (outcome.ok || outcome.reason === 'unreadable-json') return undefined;
-    // A report or directory name such as `PasscodeDemo` must not read as a locked device.
-    const withoutPaths = (text: string) =>
-      text.replaceAll(destinationPath, '').replaceAll(file.name, '');
-    const { stdout, stderr } = outcome.result;
-    const stop =
-      classifyIosDevicectlFailure(withoutPaths(stdout), withoutPaths(stderr), outcome.payload) ??
-      undefined;
-    return {
-      reason: stop?.reason ?? 'copy-failed',
-      hint: stop?.hint ?? COPY_FAILED_HINT,
-      stop,
-      details: execFailureDetails(outcome.result),
-    };
-  } catch (error) {
-    signal?.throwIfAborted();
-    if (isRequestCanceledError(error)) throw error;
-    const cause = error instanceof Error ? error : undefined;
-    return isCommandTimeoutError(error)
-      ? { reason: 'copy-timed-out', hint: PULL_FEWER_HINT, cause }
-      : { reason: 'copy-failed', hint: COPY_FAILED_HINT, cause };
-  }
+  signal?.throwIfAborted();
+  return { reports, error, hint };
 }
 
 function remainingDevicectlTimeoutMs(deadlineAtMs: number): number {
   return Math.max(1, Math.min(IOS_DEVICECTL_TIMEOUT_MS, deadlineAtMs - Date.now()));
-}
-
-function resolveSafeDestinationPath(rootDir: string, relativePath: string): string {
-  if (!isSafeRelativeCrashPath(relativePath)) {
-    throw new AppError('INVALID_ARGS', `Unsafe crash log path: ${relativePath}`, { relativePath });
-  }
-  const resolvedRoot = path.resolve(rootDir);
-  const resolvedTarget = path.resolve(resolvedRoot, ...relativePath.split('/'));
-  if (!resolvedTarget.startsWith(`${resolvedRoot}${path.sep}`)) {
-    throw new AppError('INVALID_ARGS', `Crash log path escapes target directory: ${relativePath}`, {
-      relativePath,
-    });
-  }
-  return resolvedTarget;
 }
 
 function resolveLimit(limit: number | undefined): number {

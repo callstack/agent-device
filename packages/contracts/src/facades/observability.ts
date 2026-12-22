@@ -14,7 +14,6 @@ export type {
 export type {
   DebugCrashArtifact,
   DebugCrashCategory,
-  DebugCrashDeviceFailure,
   DebugCrashesOptions,
   DebugCrashesResult,
   DebugCrashesRuntimeOperations,

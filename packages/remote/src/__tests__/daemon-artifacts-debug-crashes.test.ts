@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { test } from 'vitest';
+import { expect, test } from 'vitest';
 import {
   closeLoopbackServer,
   createTestHostEnvironment,
@@ -246,4 +246,87 @@ test('materializeRemoteArtifacts rejects symlinked child directory and replaces 
   } finally {
     await closeLoopbackServer(server);
   }
+});
+
+/** Delivers `names`, of which the server can serve only `served`, from a daemon with no outcomes. */
+async function deliverCrashReports(outDir: string, names: string[], served: string[]) {
+  const server = createArtifactDownloadServer(
+    new Map(served.map((name) => [name, Buffer.from(name, 'utf8')])),
+  );
+  const port = await listenOnLoopback(server);
+  try {
+    return await materializeRemoteArtifacts(
+      { baseUrl: `http://127.0.0.1:${port}`, token: 'secret' },
+      {
+        token: 'secret',
+        session: 'default',
+        command: 'debug_crashes',
+        positionals: [],
+        flags: {},
+        meta: { clientArtifactPaths: { outDir } },
+      },
+      {
+        ok: true,
+        data: {
+          kind: 'debugCrashes',
+          pulledCount: names.length,
+          reports: names.map((name) => ({ name, relativePath: name, category: 'crash' })),
+          artifacts: names.map((name) => ({
+            field: 'crashReport',
+            artifactId: name,
+            artifactType: 'crash-report',
+            fileName: name,
+          })),
+        },
+      },
+      createTestHostEnvironment(),
+      outDir,
+    );
+  } finally {
+    await closeLoopbackServer(server);
+  }
+}
+
+test('one failed download keeps the crash reports before and after it', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t, 'remote debug_crashes failed download')) return;
+  const outDir = mkdtempForTestSync('agent-device-remote-crashes-partial-');
+
+  const response = await deliverCrashReports(
+    outDir,
+    ['A.ips', 'B.ips', 'C.ips'],
+    ['A.ips', 'C.ips'],
+  );
+
+  assert.equal(response.ok, true);
+  if (!response.ok || !response.data) return;
+  assert.deepEqual(fs.readdirSync(outDir).sort(), ['A.ips', 'C.ips']);
+  assert.equal(response.data.message, `Pulled 2 of 3 crash reports -> ${outDir} (1 failed)`);
+  const reports = response.data.reports as Array<Record<string, unknown>>;
+  assert.deepEqual(
+    reports.map(({ outcome, reason }) => [outcome, reason]),
+    [
+      ['pulled', undefined],
+      ['failed', 'not-delivered'],
+      ['pulled', undefined],
+    ],
+  );
+  assert.match(String((response.data.warnings as string[])[0]), /Check the output directory/);
+});
+
+test('a pull with every report undelivered fails', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t, 'remote debug_crashes undelivered pull')) return;
+  const outDir = mkdtempForTestSync('agent-device-remote-crashes-none-');
+  const undelivered = {
+    code: 'COMMAND_FAILED',
+    details: { reason: 'debug_crashes_none_copied' },
+  };
+
+  await expect(deliverCrashReports(outDir, ['A.ips', 'B.ips'], [])).rejects.toMatchObject(
+    undelivered,
+  );
+
+  fs.symlinkSync(mkdtempForTestSync('agent-device-outside-'), path.join(outDir, 'Retired'));
+  await expect(
+    deliverCrashReports(outDir, ['Retired/A.ips'], ['Retired/A.ips']),
+  ).rejects.toMatchObject(undelivered);
 });

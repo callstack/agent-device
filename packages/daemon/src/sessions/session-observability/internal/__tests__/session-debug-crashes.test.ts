@@ -200,8 +200,8 @@ test('debug_crashes stages remote clientArtifactPaths.outDir without flags.out o
         platform: 'apple',
         deviceId: physicalIosDevice.id,
         outDir: input.outDir,
-        matchedCount: 2,
-        pulledCount: 1,
+        matchedCount: 3,
+        pulledCount: 2,
         reports: [
           {
             name: 'JetsamEvent-2026.ips',
@@ -211,6 +211,13 @@ test('debug_crashes stages remote clientArtifactPaths.outDir without flags.out o
             localPath: target,
           },
           {
+            name: 'Unpublished.ips',
+            relativePath: 'Unpublished.ips',
+            category: 'crash',
+            outcome: 'pulled',
+            localPath: path.join(input.outDir!, 'Unpublished.ips'),
+          },
+          {
             name: 'Gone.ips',
             relativePath: 'Gone.ips',
             category: 'crash',
@@ -218,7 +225,7 @@ test('debug_crashes stages remote clientArtifactPaths.outDir without flags.out o
             reason: 'copy-failed',
           },
         ],
-        message: `Pulled 1 of 2 crash reports -> ${input.outDir} (1 failed)`,
+        message: `Pulled 2 of 3 crash reports -> ${input.outDir} (1 failed)`,
       };
     },
   );
@@ -252,9 +259,10 @@ test('debug_crashes stages remote clientArtifactPaths.outDir without flags.out o
     ok: true,
     data: {
       pulledCount: 1,
-      message: 'Pulled 1 of 2 crash reports (1 failed)',
+      message: 'Pulled 1 of 3 crash reports (2 failed)',
       reports: [
         { relativePath: 'Retired/JetsamEvent-2026.ips', outcome: 'pulled' },
+        { relativePath: 'Unpublished.ips', outcome: 'failed', reason: 'not-delivered' },
         { relativePath: 'Gone.ips', outcome: 'failed', reason: 'copy-failed' },
       ],
       artifacts: [
@@ -271,7 +279,7 @@ test('debug_crashes stages remote clientArtifactPaths.outDir without flags.out o
   if (response?.ok && response.data) {
     expect('outDir' in response.data).toBe(false);
     const reports = response.data.reports as Array<Record<string, unknown>>;
-    expect('localPath' in reports[0]!).toBe(false);
+    expect(reports.some((report) => 'localPath' in report)).toBe(false);
     const artifacts = response.data.artifacts as Array<Record<string, unknown>>;
     expect('localPath' in artifacts[0]!).toBe(false);
   }

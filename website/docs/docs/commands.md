@@ -2771,7 +2771,7 @@ agent-device debug symbols --artifact crash.ips --search-path ./build --out cras
 agent-device debug crashes --limit 10 --out ./crashes
 ```
 
-`debug crashes --out` keeps the reports it copied when others fail. Each report has an `outcome`: `pulled`, `failed`, or `not-attempted`. A report that was not copied also has a `reason`, for example `copy-failed`, `device-locked`, or `deadline`. If no report could be copied, the command fails with `debug_crashes_none_copied`.
+`debug crashes --out` keeps the reports it copied when others fail. Each report has an `outcome`: `pulled`, `failed`, or `not-attempted`. A report that was not copied also has a `reason`, one of `copy-failed`, `copy-timed-out`, `not-delivered`, or `deadline`. If the command selected reports but could copy none, it fails with `debug_crashes_none_copied`. If `--match` selects no report, it succeeds and says that there are no matching reports.
 
 ## Tracing
 

@@ -17,25 +17,15 @@ export type DebugCrashFile = {
   category: DebugCrashCategory;
 };
 
-/** A state of the device itself, so it also fails every later copy and ends the pull. */
-export type DebugCrashDeviceFailure =
-  | 'device-connecting'
-  | 'device-locked'
-  | 'device-not-paired'
-  | 'device-service-timed-out'
-  | 'device-unreachable'
-  | 'developer-disk-image-unavailable'
-  | 'developer-mode-off';
-
 export type DebugCrashOutcome =
   | { outcome: 'listed' }
   | { outcome: 'pulled'; localPath: string }
   | {
       outcome: 'failed';
-      /** `not-delivered`: the daemon copied the report, but the client could not save it. */
-      reason: DebugCrashDeviceFailure | 'copy-failed' | 'copy-timed-out' | 'not-delivered';
+      /** `not-delivered`: the report left the device, but the caller did not get it. */
+      reason: 'copy-failed' | 'copy-timed-out' | 'not-delivered';
     }
-  | { outcome: 'not-attempted'; reason: DebugCrashDeviceFailure | 'deadline' };
+  | { outcome: 'not-attempted'; reason: 'deadline' };
 
 export type DebugCrashArtifact = DebugCrashFile & DebugCrashOutcome;
 

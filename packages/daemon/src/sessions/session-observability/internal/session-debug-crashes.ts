@@ -25,11 +25,7 @@ import {
   requireRuntimeBinding,
   requireRuntimeFacts,
 } from '../../../core/session-runtime-admission.ts';
-import {
-  requestArtifactOwner,
-  reserveFileOutput,
-  settleCommittedFileOutputs,
-} from '../../../resources/artifact-tracking.ts';
+import { requestArtifactOwner, reserveFileOutput } from '../../../resources/artifact-tracking.ts';
 import {
   requireSessionOrExplicitSelector,
   resolveCommandDevice,
@@ -128,13 +124,8 @@ async function executeDebugCrashesPull(
   };
   const clientOutDir = req.meta?.clientArtifactPaths?.outDir?.trim() || undefined;
   const rawOut = flags.out?.trim();
-  if (!clientOutDir && !rawOut) {
-    const result = await pullDebugCrashes(input);
-    return { ok: true, data: result };
-  }
-  if (clientOutDir) {
-    return await pullRemoteDebugCrashes(req, input, pullDebugCrashes);
-  }
+  if (clientOutDir) return await pullRemoteDebugCrashes(req, input, pullDebugCrashes);
+  if (!rawOut) return { ok: true, data: await pullDebugCrashes(input) };
   if (isRemote) {
     return errorResponse(
       'INVALID_ARGS',
@@ -145,7 +136,7 @@ async function executeDebugCrashesPull(
       },
     );
   }
-  const outDir = path.resolve(requestCwd(req, host), rawOut!);
+  const outDir = path.resolve(requestCwd(req, host), rawOut);
   const result = await pullDebugCrashes({ ...input, outDir });
   return { ok: true, data: result };
 }
@@ -156,7 +147,6 @@ async function pullRemoteDebugCrashes(
   pullDebugCrashes: PullDebugCrashes,
 ): Promise<DaemonResponse> {
   const stagingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-device-debug-crashes-'));
-  const reservations: Array<ReturnType<typeof reserveFileOutput>> = [];
   const artifacts: DaemonArtifact[] = [];
   const producer = {
     lifetimeId: req.meta?.requestId ?? crypto.randomUUID(),
@@ -165,19 +155,21 @@ async function pullRemoteDebugCrashes(
 
   try {
     const result = await pullDebugCrashes({ ...input, outDir: stagingDir });
+    let publishError: unknown;
     const reports = result.reports.map((report) => {
       if (report.outcome !== 'pulled') return report;
-      const reservation = reserveFileOutput('crash-report', report.name, producer);
-      reservations.push(reservation);
-      moveFileSync(report.localPath, reservation.path);
-      artifacts.push(
-        reservation.commit({
-          field: 'crashReport',
-          fileName: report.relativePath,
-        }),
-      );
-      const { localPath: _localPath, ...remoteReport } = report;
-      return remoteReport;
+      const { localPath, ...remoteReport } = report;
+      let reservation: ReturnType<typeof reserveFileOutput> | undefined;
+      try {
+        reservation = reserveFileOutput('crash-report', report.name, producer);
+        moveFileSync(localPath, reservation.path);
+        artifacts.push(reservation.commit({ field: 'crashReport', fileName: report.relativePath }));
+        return remoteReport;
+      } catch (error) {
+        reservation?.discard();
+        publishError = error;
+        return { ...remoteReport, outcome: 'failed', reason: 'not-delivered' };
+      }
     });
     const { outDir: _stagingOutDir, ...remoteResult } = result;
     return {
@@ -185,14 +177,10 @@ async function pullRemoteDebugCrashes(
       data: {
         ...remoteResult,
         reports,
-        ...summarizeDebugCrashPull(reports),
+        ...summarizeDebugCrashPull(reports, { warnings: result.warnings, error: publishError }),
         ...(artifacts.length > 0 ? { artifacts } : {}),
       },
     };
-  } catch (error) {
-    for (const reservation of reservations) reservation.discard();
-    settleCommittedFileOutputs(artifacts, false);
-    throw error;
   } finally {
     fs.rmSync(stagingDir, { recursive: true, force: true });
   }
