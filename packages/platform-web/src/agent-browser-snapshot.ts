@@ -58,13 +58,13 @@ type SnapshotRefFetch = {
 
 export async function normalizeAgentBrowserSnapshot(
   data: unknown,
-  fetch?: SnapshotRefFetch,
+  refFetch?: SnapshotRefFetch,
 ): Promise<WebSnapshotResult> {
   const snapshotText = readStringProperty(data, 'snapshot') ?? '';
   const refs = collectSnapshotRefs(readProperty(data, 'refs'));
   const drafts = parseSnapshotDraftNodes(snapshotText, refs);
 
-  if (fetch) await attachRefDetails(drafts, fetch);
+  if (refFetch) await attachRefDetails(drafts, refFetch);
 
   return {
     // Preserve each draft's backend ref as the node's `ref`. agent-browser resolves
@@ -87,9 +87,9 @@ export async function normalizeAgentBrowserSnapshot(
 
 async function attachRefDetails(
   drafts: SnapshotDraftNode[],
-  fetch: SnapshotRefFetch,
+  refFetch: SnapshotRefFetch,
 ): Promise<void> {
-  const details = await fetch.details(
+  const details = await refFetch.details(
     drafts.flatMap((draft) => (draft.ref === undefined ? [] : [draft.ref])),
   );
   const frameIndexes = drafts.map((draft) =>
@@ -98,7 +98,7 @@ async function attachRefDetails(
   const frameRefs = [...new Set(frameIndexes.flatMap((index) => drafts[index ?? -1]?.ref ?? []))];
   const insets =
     frameRefs.length > 0
-      ? await fetch.frameContentInsets(frameRefs)
+      ? await refFetch.frameContentInsets(frameRefs)
       : new Map<string, FrameContentInset>();
   // Drafts list a parent before its children, so each frame's viewport is known before its
   // content is placed.

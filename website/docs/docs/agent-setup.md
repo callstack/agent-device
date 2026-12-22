@@ -27,7 +27,7 @@ A coding agent on Linux can test an iOS app without a local Mac. The simulator r
 - In an interactive terminal, run `agent-device auth login` and approve access in your browser.
 - In CI, store an API key in your secret manager. Set `AGENT_DEVICE_CLOUD_API_KEY` from that secret in the job. Skip browser login.
 
-Before booking, check the available targets with `agent-device connect cloud list --json`. Get approval for the time and spending limits. DeviceRouter requires at least 5 minutes for `--max-minutes`. If the approved limit is shorter, do not book.
+Before booking, check the available targets with `agent-device connect cloud list --json`. If the job requires a specific provider, pass `--vendor <id>` to `connect cloud`. Otherwise, DeviceRouter tries the lowest-priced match first. Get approval for the time and spending limits. DeviceRouter requires at least 5 minutes for `--max-minutes`. If the approved limit is shorter, do not book.
 
 Pass the approved limits to `connect cloud` with `--max-minutes` and `--max-usd`. Choose a unique session name for each job or agent. Pass the same `--session <name>` to `connect cloud` and every device command. If the job started a session, run `agent-device disconnect --session <name>` in cleanup even if the test fails.
 

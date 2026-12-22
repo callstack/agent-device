@@ -250,7 +250,7 @@ async function readIosDevicectlJsonPayload(
   }
 }
 
-async function runIosDevicectlJsonCommand(
+export async function runIosDevicectlJsonCommand(
   device: DeviceInfo,
   options: {
     jsonPrefix: string;

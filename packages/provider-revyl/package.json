@@ -1,6 +1,6 @@
 {
   "name": "@agent-device/revyl",
-  "version": "0.22.9-dev",
+  "version": "0.22.10-dev",
   "engines": {
     "node": ">=22.12"
   },

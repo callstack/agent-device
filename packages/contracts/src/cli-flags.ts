@@ -117,6 +117,8 @@ export type CliFlags = CloudProviderProfileFields &
     artifact?: string;
     dsym?: string;
     searchPath?: string;
+    match?: string;
+    limit?: number;
     networkInclude?: NetworkIncludeMode;
     baseline?: string;
     threshold?: string;

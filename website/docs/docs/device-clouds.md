@@ -19,9 +19,16 @@ For an iOS simulator, build the app for the simulator on a Mac or use an existin
 
 ## DeviceRouter
 
-[DeviceRouter by Callstack](https://agent-device.dev/router) is a hosted router for iOS and Android devices. Run `agent-device connect cloud`, and the router picks a provider by price, availability and capabilities. Narrow the pick with `--device`, `--os` and `--needs`. DeviceRouter is in paid Early Access: [join the waitlist](https://agent-device.dev/router) and wait for approval. It is for business use only.
+[DeviceRouter by Callstack](https://agent-device.dev/router) lets you choose a provider or have it find the lowest available rate for your iOS or Android device.
 
-Today the router picks from these providers:
+- **Choose a provider.** [Compare rates and capabilities](https://router.agent-device.dev/providers). After sign-in, run `agent-device connect cloud list --live` to see provider IDs. Add `--vendor <id>` to `agent-device connect cloud` to use only that provider. For example, `--vendor limrun` keeps the request on Limrun even if another provider has capacity.
+- **Let DeviceRouter choose.** Leave out `--vendor`. DeviceRouter tries matching providers in order of price per minute, lowest first. Use `--device`, `--os` and `--needs` to narrow the matches.
+
+**What will I pay?** The provider sets the rate. `--max-usd 0.50` caps the entire session at $0.50. If the cheapest match is full, the next provider may cost more. The cap still applies. [See a 90-second example and how credit holds work](https://router.agent-device.dev/pricing#session-cost).
+
+DeviceRouter is in paid Early Access for business use. [Join the waitlist](https://agent-device.dev/router) and wait for approval.
+
+Available providers:
 
 | Provider | Platforms | Needs |
 | --- | --- | --- |
