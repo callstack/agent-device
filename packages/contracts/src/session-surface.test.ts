@@ -1,5 +1,4 @@
 import { expect, test } from 'vitest';
-import { AppError } from '@agent-device/kernel/errors';
 import {
   IOS_SESSION_SURFACES,
   MACOS_SESSION_SURFACES,
@@ -61,7 +60,9 @@ test('iOS surfaces include springboard only and macOS rejects springboard', () =
         message: expect.stringMatching(/springboard/i),
       }),
     );
-    expect(() => macOsHelperSurface('springboard', backend)).toThrow(AppError);
+    expect(() => macOsHelperSurface('springboard', backend)).toThrow(
+      expect.objectContaining({ code: 'UNSUPPORTED_OPERATION' }),
+    );
   }
 });
 
