@@ -99,7 +99,7 @@ A coding agent on Linux can test an iOS app without a local Mac. The simulator r
 * In an interactive terminal, run `agent-device auth login` and approve access in your browser.
 * In CI, store an API key in your secret manager. Set `AGENT_DEVICE_CLOUD_API_KEY` from that secret in the job. Skip browser login.
 
-Before booking, check the available targets with `agent-device connect cloud list --json`. Get approval for the time and spending limits. DeviceRouter requires at least 5 minutes for `--max-minutes`. If the approved limit is shorter, do not book.
+Before booking, check the available targets with `agent-device connect cloud list --json`. If the job requires a specific provider, pass `--vendor <id>` to `connect cloud`. Otherwise, DeviceRouter tries the lowest-priced match first. Get approval for the time and spending limits. DeviceRouter requires at least 5 minutes for `--max-minutes`. If the approved limit is shorter, do not book.
 
 Pass the approved limits to `connect cloud` with `--max-minutes` and `--max-usd`. Choose a unique session name for each job or agent. Pass the same `--session <name>` to `connect cloud` and every device command. If the job started a session, run `agent-device disconnect --session <name>` in cleanup even if the test fails.
 
@@ -4235,7 +4235,7 @@ Run `proxy` on the machine that can reach the simulator, emulator, or device, an
 
 ## Rent a cloud device
 
-`connect cloud` books a hosted iOS or Android device through [DeviceRouter](https://agent-device.dev/router), which picks a provider by price, availability and capabilities. DeviceRouter is in paid Early Access; see [Device clouds](/docs/device-clouds#devicerouter) for the setup. Every DeviceRouter device is a simulator or an emulator, and each provider offers its own capabilities.
+`connect cloud` books a hosted iOS or Android device through [DeviceRouter](https://agent-device.dev/router). Add `--vendor <id>` to use only that provider. Otherwise, DeviceRouter tries matching providers from lowest to highest price per minute. DeviceRouter is in paid Early Access; see [Device clouds](/docs/device-clouds#devicerouter) for the setup. Every DeviceRouter device is a simulator or an emulator, and each provider offers its own capabilities.
 
 After sign-in, `connect cloud` installs `@agent-device/router`, which adds the ADC, Limrun, Revyl and run.cloud plugins, whenever one of them is missing, and prints one progress line on stderr. If the install fails, it prints the command to run on stderr and books from the providers agent-device supports natively. Copy that command as printed: a source build adds a release tag to it. The JSON output does not change.
 
@@ -5090,9 +5090,16 @@ For an iOS simulator, build the app for the simulator on a Mac or use an existin
 
 ## DeviceRouter
 
-[DeviceRouter by Callstack](https://agent-device.dev/router) is a hosted router for iOS and Android devices. Run `agent-device connect cloud`, and the router picks a provider by price, availability and capabilities. Narrow the pick with `--device`, `--os` and `--needs`. DeviceRouter is in paid Early Access: [join the waitlist](https://agent-device.dev/router) and wait for approval. It is for business use only.
+[DeviceRouter by Callstack](https://agent-device.dev/router) lets you choose a provider or have it find the lowest available rate for your iOS or Android device.
 
-Today the router picks from these providers:
+* **Choose a provider.** [Compare rates and capabilities](https://router.agent-device.dev/providers). After sign-in, run `agent-device connect cloud list --live` to see provider IDs. Add `--vendor <id>` to `agent-device connect cloud` to use only that provider. For example, `--vendor limrun` keeps the request on Limrun even if another provider has capacity.
+* **Let DeviceRouter choose.** Leave out `--vendor`. DeviceRouter tries matching providers in order of price per minute, lowest first. Use `--device`, `--os` and `--needs` to narrow the matches.
+
+**What will I pay?** The provider sets the rate. `--max-usd 0.50` caps the entire session at $0.50. If the cheapest match is full, the next provider may cost more. The cap still applies. [See a 90-second example and how credit holds work](https://router.agent-device.dev/pricing#session-cost).
+
+DeviceRouter is in paid Early Access for business use. [Join the waitlist](https://agent-device.dev/router) and wait for approval.
+
+Available providers:
 
 | Provider                              | Platforms                     | Needs                  |
 | ------------------------------------- | ----------------------------- | ---------------------- |
@@ -8230,7 +8237,7 @@ The archive must contain an npm package with a name, an exact version, and an `.
 
 Open an app, read its UI, and interact with it from the command line.
 
-**No local device?** [Try DeviceRouter](https://router.agent-device.dev/docs/quickstart) from Linux or a cloud coding agent. The paid example opens Settings on an iOS simulator, takes a screenshot and disconnects. It caps the session at five minutes and $0.50. For your own build, see [Device clouds](/docs/device-clouds#devicerouter).
+**No local device?** [Try DeviceRouter](https://router.agent-device.dev/docs/quickstart) from Linux or a cloud coding agent. The paid example opens Settings on an iOS simulator, takes a screenshot and disconnects. You pay the provider’s rate for up to five minutes. The $0.50 limit caps total spending. [Choose a provider or let DeviceRouter pick the lowest rate that fits](/docs/device-clouds#devicerouter).
 
 For a local device, [install `agent-device`](/docs/installation) and the platform tools for your target: Xcode for iOS, the Android SDK and ADB for Android, or the HarmonyOS Command Line Tools plus the `@agent-device/harmonyos` plugin for HarmonyOS. To set up Cursor, Codex, Claude Code, Windsurf, Cline, Goose, or another coding agent, see [AI agent setup](/docs/agent-setup). To give an agent the whole documentation as one text file, use [llms-full.txt](https://agent-device.dev/llms-full.txt).
 

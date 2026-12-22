@@ -2,7 +2,7 @@
 
 Open an app, read its UI, and interact with it from the command line.
 
-**No local device?** [Try DeviceRouter](https://router.agent-device.dev/docs/quickstart) from Linux or a cloud coding agent. The paid example opens Settings on an iOS simulator, takes a screenshot and disconnects. It caps the session at five minutes and $0.50. For your own build, see [Device clouds](/docs/device-clouds#devicerouter).
+**No local device?** [Try DeviceRouter](https://router.agent-device.dev/docs/quickstart) from Linux or a cloud coding agent. The paid example opens Settings on an iOS simulator, takes a screenshot and disconnects. You pay the provider’s rate for up to five minutes. The $0.50 limit caps total spending. [Choose a provider or let DeviceRouter pick the lowest rate that fits](/docs/device-clouds#devicerouter).
 
 For a local device, [install `agent-device`](/docs/installation) and the platform tools for your target: Xcode for iOS, the Android SDK and ADB for Android, or the HarmonyOS Command Line Tools plus the `@agent-device/harmonyos` plugin for HarmonyOS. To set up Cursor, Codex, Claude Code, Windsurf, Cline, Goose, or another coding agent, see [AI agent setup](/docs/agent-setup). To give an agent the whole documentation as one text file, use [llms-full.txt](https://agent-device.dev/llms-full.txt).
 
