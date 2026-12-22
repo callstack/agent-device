@@ -55,20 +55,21 @@ export function createAdbProvider(
     requireManagedAndroidAdbCommand(command);
     const selected = requireManagedAndroidAdbSerial(target, serial);
     const socketSpec = socket();
-    return serializeAndroidAdbInvocation({
+    const argv = serializeAndroidAdbInvocation({
       target: { ...selected, hostGlobals: ['-L', socketSpec] },
       command,
     });
+    return { argv, command };
   }
   return {
     exec: async (args, options) => {
-      const argv = route(args, options?.serverPort);
+      const { argv, command } = route(args, options?.serverPort);
       const run = () => runCmd(adb, argv, { ...options, env: childEnv });
       const terminal = () => withoutCommandExecutorOverride(run);
       try {
         return await withCommandHost(scope, terminal);
       } catch (error) {
-        if (isCommandTimeoutError(error) && args[0] === 'install') {
+        if (isCommandTimeoutError(error) && command[0] === 'install') {
           error.details = {
             ...error.details,
             hint: 'ADC uses a private ADB server. Check the lease connection and try a smaller APK. The install timeout includes upload time.',
@@ -79,7 +80,7 @@ export function createAdbProvider(
     },
     ...(helperRoute ? { route: helperRoute } : {}),
     spawn: (args, options) => {
-      const argv = route(args, options?.serverPort);
+      const { argv } = route(args, options?.serverPort);
       return spawn(adb, argv, {
         cwd: options?.cwd,
         stdio: options?.stdio,

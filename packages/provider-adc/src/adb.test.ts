@@ -78,11 +78,13 @@ it.skipIf(process.platform === 'win32')(
       ...process.env,
       ANDROID_HOME: sdk,
     });
-    await expect(
-      provider.exec(['install', '-r', 'app.apk'], { timeoutMs: 200 }),
-    ).rejects.toMatchObject({
-      code: 'COMMAND_FAILED',
-      details: { timeoutMs: 200, hint: expect.stringContaining('private ADB server') },
-    });
+    for (const target of [[], ['-s', 'leased']]) {
+      await expect(
+        provider.exec([...target, 'install', '-r', 'app.apk'], { timeoutMs: 200 }),
+      ).rejects.toMatchObject({
+        code: 'COMMAND_FAILED',
+        details: { timeoutMs: 200, hint: expect.stringContaining('private ADB server') },
+      });
+    }
   },
 );
