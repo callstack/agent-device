@@ -491,8 +491,8 @@ export const cloud = {
   values: [
     {
       icon: 'signpost',
-      title: 'Many providers, one booking',
-      body: 'Run `agent-device connect cloud` and the router picks a provider by price, availability and capabilities. Narrow the pick with `--device`, `--os` and `--needs`.',
+      title: 'Choose your provider',
+      body: 'Add `--vendor limrun` to `agent-device connect cloud` to use only Limrun, for example. Without `--vendor`, DeviceRouter tries matching providers at the lowest rate first.',
     },
     {
       icon: 'grid',
@@ -522,7 +522,7 @@ export const cloud = {
     ].join('\n'),
     notes: [
       'Sign in to DeviceRouter and open iOS Settings. You don’t need Xcode or an app build.',
-      'This uses prepaid credit. The session is capped at 5 minutes and $0.50.',
+      'You pay the provider’s rate for up to 5 minutes. $0.50 is the spending cap for the whole session.',
       'Use a unique session name in place of `quickstart`. If you connect, run `disconnect` even if a command fails.',
     ],
   },
