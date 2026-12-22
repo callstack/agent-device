@@ -99,3 +99,17 @@ test('server text is cut at a code point, never inside a surrogate pair', () => 
   const text = readCloudServerText(`${'x'.repeat(499)}\u{1f600}tail`)!;
   expect(text).toBe(`${'x'.repeat(499)}\u{1f600}…`);
 });
+
+test.each([401, 403])('shows a bare %i reason after message and detail', async (status) => {
+  const error = await refused(status, { error: 'edge_required' });
+  expect(error.code).toBe('UNAUTHORIZED');
+  expect(error.message).toBe(`${GENERIC.slice(0, -1)}: edge_required`);
+  const detailed = await refused(status, { error: 'edge_required', detail: 'Use the API edge.' });
+  expect(detailed.message).toBe(`${GENERIC.slice(0, -1)}: Use the API edge.`);
+});
+
+test('withholds credentials echoed in an authorization reason', async () => {
+  const error = await refused(403, { error: 'private_key_echo' }, 'private_key_echo');
+  expect(error.message).toBe(GENERIC);
+  expect(error.details).toEqual({ status: 403 });
+});
