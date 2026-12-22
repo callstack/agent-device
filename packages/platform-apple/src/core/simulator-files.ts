@@ -1,7 +1,6 @@
 import path from 'node:path';
 import {
   copyContainedHostFile,
-  ensureHostDirectory,
   makeHostTemporaryDirectory,
   removeHostPath,
 } from '@agent-device/host-kit/host-file';
@@ -18,9 +17,10 @@ export async function copySimulatorFileToHost(request: AppleSimulatorFileCopy): 
   try {
     const destinationPath = path.join(directory, 'file');
     await resolveAppleToolProvider().simulatorFiles.copyToHost({ ...request, destinationPath });
-    await ensureHostDirectory(path.dirname(request.destinationPath));
     request.signal?.throwIfAborted();
-    await copyContainedHostFile(directory, 'file', request.destinationPath);
+    await copyContainedHostFile(directory, 'file', request.destinationPath, {
+      signal: request.signal,
+    });
   } finally {
     await removeHostPath(directory);
   }

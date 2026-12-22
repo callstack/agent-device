@@ -400,18 +400,29 @@ test.skipIf(process.platform === 'win32')(
     const controller = new AbortController();
     const reason = new Error('pull cancelled');
     const mkdir = fs.mkdir.bind(fs);
-    const mkdirSpy = vi.spyOn(fs, 'mkdir');
+    const openSpy = vi.spyOn(fs, 'open');
+    const held = Promise.withResolvers<void>();
+    const released = Promise.withResolvers<void>();
+    const mkdirSpy = vi.spyOn(fs, 'mkdir').mockImplementation(async (...args) => {
+      // The copy opens the staged file first, so this is the last step before it opens the destination.
+      if (openSpy.mock.calls.length > 0) {
+        held.resolve();
+        await released.promise;
+      }
+      return await mkdir(...args);
+    });
     try {
-      const cancelled = await pullOntoExistingFile(async (request) => {
+      const pull = pullOntoExistingFile(async (request) => {
         await fs.writeFile(request.destinationPath, 'complete');
-        mkdirSpy.mockImplementation(async (...args) => {
-          controller.abort(reason);
-          return await mkdir(...args);
-        });
+        openSpy.mockClear();
       }, controller.signal);
-      expect(cancelled).toEqual({ failure: reason, contents: 'previous' });
+      await held.promise;
+      controller.abort(reason);
+      released.resolve();
+      expect(await pull).toEqual({ failure: reason, contents: 'previous' });
     } finally {
       mkdirSpy.mockRestore();
+      openSpy.mockRestore();
     }
   },
 );
