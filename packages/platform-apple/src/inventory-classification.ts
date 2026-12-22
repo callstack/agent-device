@@ -121,7 +121,7 @@ export function mapDevicectlAppleDevice(device: DevicectlAppleDevice): DeviceInf
   if (!isSupportedAppleDevicectlDevice(device)) return null;
   const id = device.hardwareProperties?.udid ?? device.identifier ?? '';
   const name = device.name ?? device.deviceProperties?.name ?? id;
-  if (!id) return null;
+  if (!id || typeof id !== 'string') throw new TypeError('devicectl record names no device');
   const target = resolveAppleTargetFromDevicectlDevice(device);
   const model = device.hardwareProperties?.marketingName?.trim();
   const osVersion = device.deviceProperties?.osVersionNumber?.trim();

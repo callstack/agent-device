@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
 import { createAppleInventorySource } from './inventory.ts';
 import { commandResult, createInventoryHost, inventoryScope } from './inventory.fixtures.ts';
@@ -8,6 +8,8 @@ import {
   bindAbsentMacOsLeafFixture,
   bindMacOsLeafFixture,
 } from './__tests__/macos-leaf.fixtures.ts';
+
+vi.mock('./core/runner-client.ts', () => ({ listUsbmuxDeviceUdids: async () => [] }));
 
 test('Apple inventory projects the host Mac without loading native tools', async () => {
   bindMacOsLeafFixture();

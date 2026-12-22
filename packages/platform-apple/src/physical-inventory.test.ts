@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import {
   listPhysicalAppleDevices,
   parseXctracePhysicalAppleDevices,
 } from './physical-inventory.ts';
 import { commandResult, createInventoryHost, inventoryScope } from './inventory.fixtures.ts';
+import { createLocalAppleToolProvider, withAppleToolProvider } from './core/tool-provider.ts';
+
+const listUsbmuxDeviceUdids = vi.hoisted(() => vi.fn());
+vi.mock('./core/runner-client.ts', () => ({ listUsbmuxDeviceUdids }));
 
 test('xctrace parser accepts Apple devices only from the online Devices section', () => {
   assert.deepEqual(
@@ -40,115 +44,135 @@ test('xctrace parser reports the OS version printed beside a physical device', (
   assert.equal(device?.model, undefined);
 });
 
-type ToolAnswer = ReturnType<typeof commandResult> | Error;
+const PHONE_RECORD = {
+  name: 'My iPhone',
+  hardwareProperties: { platform: 'iOS', productType: 'iPhone16,2', udid: 'phone-1' },
+};
 
-/** The devices found when `devicectl` lists `phone-1`, and how often each native tool started. */
-async function discover(
-  options: {
-    devicectl?: ToolAnswer;
-    payload?: string;
-    usbmux?: (signal?: AbortSignal) => Promise<readonly string[]>;
-    signal?: AbortSignal;
-  } = {},
-) {
+type Scenario = {
+  devicectl?: () => ReturnType<typeof commandResult>;
+  records?: unknown;
+  usbmux?: (signal: AbortSignal) => Promise<string[] | undefined>;
+  xctrace?: string;
+  signal?: AbortSignal;
+};
+
+/** What discovery lists and reports, and how often it starts each native tool. */
+async function discover(scenario: Scenario = {}) {
   const launches = { devicectl: 0, xctrace: 0 };
-  const xctraceTimeouts: Array<number | undefined> = [];
-  let disposed = 0;
+  const reports: string[] = [];
+  listUsbmuxDeviceUdids.mockImplementation(scenario.usbmux ?? (async () => []));
+  const signal = scenario.signal ?? inventoryScope.signal;
   const host = createInventoryHost({
-    run: async (request) => {
+    run: async (request, toolSignal) => {
+      assert.equal(toolSignal, signal);
       if (request.tool === 'devicectl') {
         launches.devicectl += 1;
-        const answer = options.devicectl ?? commandResult();
-        if (answer instanceof Error) throw answer;
-        return answer;
+        return scenario.devicectl?.() ?? commandResult();
       }
       assert.equal(request.tool, 'xctrace');
+      // The request bounds this call: a shorter limit could drop a phone that is slow to describe.
+      assert.equal(request.timeoutMs, undefined);
       launches.xctrace += 1;
-      xctraceTimeouts.push(request.timeoutMs);
-      return commandResult('== Devices ==\nMy iPhone [phone-1]\nApple TV [tv-1]');
+      return commandResult(
+        scenario.xctrace ?? '== Devices ==\nMy iPhone [phone-1]\nApple TV [tv-1]',
+      );
     },
-    listUsbmuxDeviceUdids: options.usbmux ?? (async () => []),
     createTemporaryTextFile: async () => ({
       path: '/tmp/devices.json',
       writeText: async () => {},
-      readText: async () => options.payload ?? DEVICECTL_PAYLOAD,
-      [Symbol.asyncDispose]: async () => {
-        disposed += 1;
-      },
+      readText: async () =>
+        JSON.stringify({ result: { devices: scenario.records ?? [PHONE_RECORD] } }),
+      [Symbol.asyncDispose]: async () => undefined,
     }),
   });
-  const scope = { ...inventoryScope, signal: options.signal ?? inventoryScope.signal };
-  let devices: unknown;
-  let failure: unknown;
-  try {
-    const found = await listPhysicalAppleDevices(host, scope);
-    devices = found.map((device) => [device.id, device.iosPhysicalDeviceBackend]);
-  } catch (error) {
-    failure = error;
-  }
-  return { devices, failure, launches, xctraceTimeouts, disposed };
+  const devices = await listPhysicalAppleDevices(host, {
+    ...inventoryScope,
+    signal,
+    progress: { report: (update) => reports.push(update.message) },
+  }).then(
+    (found) => found.map((device) => `${device.id} ${device.iosPhysicalDeviceBackend}`),
+    (error: unknown) => error,
+  );
+  return { devices, launches, reports };
 }
 
-const DEVICECTL_PAYLOAD = JSON.stringify({
-  result: {
-    devices: [
-      {
-        name: 'My iPhone',
-        hardwareProperties: { platform: 'iOS', productType: 'iPhone16,2', udid: 'phone-1' },
+const SKIPPED = { devicectl: 1, xctrace: 0 };
+const FELL_BACK = { devicectl: 1, xctrace: 1 };
+
+test.each<[string, Scenario]>([
+  ['usbmuxd lists nothing', {}],
+  ['usbmuxd lists only what devicectl returned', { usbmux: async () => ['phone-1'] }],
+  [
+    'devicectl also returns a device of another family',
+    { records: [PHONE_RECORD, { hardwareProperties: { platform: 'watchOS' } }] },
+  ],
+])('physical inventory does not start xctrace when %s', async (_name, scenario) => {
+  const found = await discover(scenario);
+  assert.deepEqual(found, { devices: ['phone-1 coredevice'], launches: SKIPPED, reports: [] });
+});
+
+test.each<[string, Scenario]>([
+  ['usbmuxd lists another device', { usbmux: async () => ['phone-1', 'tv-1'] }],
+  ['usbmuxd does not answer with a list', { usbmux: async () => undefined }],
+  [
+    'usbmuxd cannot be read',
+    {
+      usbmux: async () => {
+        throw new Error('connect ENOENT /var/run/usbmuxd');
       },
-    ],
-  },
-});
-
-test.each([
-  ['lists nothing', []],
-  ['lists only what devicectl returned', ['phone-1']],
-])('physical inventory does not start xctrace when usbmuxd %s', async (_name, udids) => {
-  const found = await discover({ usbmux: async () => udids });
-
-  assert.deepEqual(found.devices, [['phone-1', 'coredevice']]);
-  assert.deepEqual(found.launches, { devicectl: 1, xctrace: 0 });
-  assert.equal(found.disposed, 1);
-});
-
-test('physical inventory asks xctrace about a device only usbmuxd lists', async () => {
-  const found = await discover({ usbmux: async () => ['phone-1', 'tv-1'] });
-
-  assert.deepEqual(found.devices, [
-    ['phone-1', 'coredevice'],
-    ['tv-1', 'xctest'],
-  ]);
-  assert.deepEqual(found.launches, { devicectl: 1, xctrace: 1 });
-  assert.ok(found.xctraceTimeouts[0]);
-});
-
-test.each<[string, Parameters<typeof discover>[0]]>([
-  ['exits non-zero', { devicectl: commandResult('', 'failed', 1) }],
-  ['cannot start', { devicectl: new Error('CoreDevice unavailable') }],
-  ['writes unreadable JSON', { payload: 'not json' }],
-  ['writes no device list', { payload: '{}' }],
-])('physical inventory falls back to xctrace when devicectl %s', async (_name, options) => {
-  const found = await discover(options);
-
-  assert.deepEqual(found.devices, [
-    ['phone-1', 'xctest'],
-    ['tv-1', 'xctest'],
-  ]);
-  assert.deepEqual(found.launches, { devicectl: 1, xctrace: 1 });
-});
-
-test('physical inventory takes a failed usbmuxd read for unknown, not for no devices', async () => {
-  const found = await discover({
-    usbmux: async () => {
-      throw new Error('connect ENOENT /var/run/usbmuxd');
     },
+  ],
+  ['a record is not an object', { records: [42, null, PHONE_RECORD] }],
+  ['a record has a mistyped value', { records: [{ name: 3 }, PHONE_RECORD] }],
+  [
+    'a supported record names no device',
+    { records: [{ hardwareProperties: { platform: 'iOS' } }, PHONE_RECORD] },
+  ],
+  ['a record names no family', { records: [{ identifier: 'device-1' }, PHONE_RECORD] }],
+])('physical inventory keeps valid records and asks xctrace when %s', async (_name, scenario) => {
+  const found = await discover(scenario);
+  assert.deepEqual(found, {
+    devices: ['phone-1 coredevice', 'tv-1 xctest'],
+    launches: FELL_BACK,
+    reports: [],
   });
+});
 
-  assert.deepEqual(found.devices, [
-    ['phone-1', 'coredevice'],
-    ['tv-1', 'xctest'],
-  ]);
-  assert.deepEqual(found.launches, { devicectl: 1, xctrace: 1 });
+test.each<[string, Scenario]>([
+  ['exits non-zero', { devicectl: () => commandResult('', 'failed', 1) }],
+  [
+    'cannot start',
+    {
+      devicectl: () => {
+        throw new Error('CoreDevice unavailable');
+      },
+    },
+  ],
+  ['writes no device list', { records: {} }],
+])('physical inventory falls back to xctrace when devicectl %s', async (_name, scenario) => {
+  const found = await discover(scenario);
+  assert.deepEqual(found.devices, ['phone-1 xctest', 'tv-1 xctest']);
+  assert.deepEqual(found.launches, FELL_BACK);
+});
+
+test('physical inventory reports a connected device that nothing describes', async () => {
+  const found = await discover({
+    usbmux: async () => ['phone-1', 'phone-2'],
+    xctrace: '== Devices ==',
+  });
+  assert.deepEqual(found.devices, ['phone-1 coredevice']);
+  assert.equal(found.reports.length, 1);
+  assert.match(found.reports[0]!, /phone-2 is not listed.*trust this Mac/);
+});
+
+test('physical inventory does not ask the local usbmuxd about a scoped provider', async () => {
+  const usbmux = vi.fn(async () => []);
+  const found = await withAppleToolProvider(createLocalAppleToolProvider(), () =>
+    discover({ usbmux }),
+  );
+  assert.equal(usbmux.mock.calls.length, 0);
+  assert.deepEqual(found.launches, FELL_BACK);
 });
 
 test('physical inventory stops on cancellation instead of falling back', async () => {
@@ -158,13 +182,12 @@ test('physical inventory stops on cancellation instead of falling back', async (
     signal: controller.signal,
     usbmux: async (signal) => {
       controller.abort(reason);
-      assert.equal(signal?.aborted, true);
+      assert.equal(signal.aborted, true);
       throw new Error('socket closed');
     },
   });
-
-  assert.equal(found.failure, reason);
-  assert.deepEqual(found.launches, { devicectl: 1, xctrace: 0 });
+  assert.equal(found.devices, reason);
+  assert.deepEqual(found.launches, SKIPPED);
 });
 
 test('physical inventory preserves request cancellation instead of failing soft', async () => {

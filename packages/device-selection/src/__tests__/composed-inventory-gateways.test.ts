@@ -47,7 +47,6 @@ const host: DeviceInventoryHost = Object.freeze({
   hostName: 'test-host',
   homeDirectory: '/tmp/test-home',
   observations: Object.freeze({ deviceBooted: async () => {} }),
-  listUsbmuxDeviceUdids: async () => [],
 });
 
 describe('composed device inventory gateway', () => {

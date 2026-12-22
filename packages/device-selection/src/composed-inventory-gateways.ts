@@ -174,7 +174,6 @@ function appleInventoryHost(host: DeviceInventoryHost): DeviceInventoryHostFor<'
     files: host.files,
     hostName: host.hostName,
     hostOs: host.hostOs,
-    listUsbmuxDeviceUdids: host.listUsbmuxDeviceUdids,
     observations: host.observations,
   });
 }

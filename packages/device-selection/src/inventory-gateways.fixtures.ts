@@ -56,7 +56,6 @@ export const testInventoryHost: DeviceInventoryHost = Object.freeze({
   hostName: 'test-host',
   homeDirectory: '/tmp/test-home',
   observations: Object.freeze({ deviceBooted: async () => {} }),
-  listUsbmuxDeviceUdids: async () => [],
 });
 
 function testInventoryModules(

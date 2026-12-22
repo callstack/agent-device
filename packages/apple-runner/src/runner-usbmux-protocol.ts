@@ -64,41 +64,28 @@ async function resolveUsbmuxDeviceId(
   timeoutMs: number,
   signal?: AbortSignal,
 ): Promise<number> {
-  const xml = await requestUsbmuxDeviceList(socketPath, timeoutMs, signal);
-  const selection = selectUsbmuxDevice(xml, route.udid, route.acceptsNetworkEntry);
+  const { devices } = await readUsbmuxDevices(socketPath, timeoutMs, signal);
+  const selection = selectUsbmuxDevice(devices, route.udid, route.acceptsNetworkEntry);
   if (selection.deviceId !== undefined) return selection.deviceId;
   throw buildUsbmuxNoRouteError(route.udid, selection.networkEntryOnly);
 }
 
-/** Every UDID usbmuxd lists, over cable or Wi-Fi sync. An answer that is not a readable list rejects. */
-export async function readUsbmuxDeviceUdids(
+/** The devices a runner command can select. `answered` is false for a reply without a device list. */
+export async function readUsbmuxDevices(
   socketPath: string,
   timeoutMs: number,
   signal?: AbortSignal,
-): Promise<string[]> {
-  const xml = await requestUsbmuxDeviceList(socketPath, timeoutMs, signal);
-  const answer = parseXmlDocumentSync(xml)
-    .find((node) => node.name === 'plist')
-    ?.children.find((node) => node.name === 'dict');
-  const list = answer && readDictEntry(answer, 'DeviceList');
-  const devices = list?.name === 'array' ? list.children.map(readListedDevice) : [undefined];
-  return devices.map((device) => {
-    if (device) return device.udid;
-    throw new AppError('COMMAND_FAILED', 'usbmuxd did not answer with a readable device list');
-  });
-}
-
-async function requestUsbmuxDeviceList(
-  socketPath: string,
-  timeoutMs: number,
-  signal?: AbortSignal,
-): Promise<string> {
+): Promise<{ devices: ListedDevice[]; answered: boolean }> {
   const deadline = Deadline.fromTimeoutMs(timeoutMs);
   const socket = await connectUsbmuxd(socketPath, deadline.remainingMs(), signal);
   try {
     await writePlistPacket(socket, 1, buildPlistMessage('ListDevices'));
     const packet = await readUsbmuxPacket(socket, deadline.remainingMs(), signal);
-    return packet.payload.toString('utf8');
+    const nodes = [...walkXmlNodes(parseXmlDocumentSync(packet.payload.toString('utf8')))];
+    return {
+      devices: nodes.flatMap((node) => readListedDevice(node) ?? []),
+      answered: nodes.some((node) => readDictEntry(node, 'DeviceList')?.name === 'array'),
+    };
   } finally {
     socket.destroy();
   }
@@ -294,21 +281,16 @@ const USBMUX_CONNECTION_TYPE_NETWORK = 'Network';
  * CoreDevice tunnel, and a rejected one is reported so the refusal can name it.
  */
 function selectUsbmuxDevice(
-  xml: string,
+  devices: readonly ListedDevice[],
   udid: string,
   acceptsNetworkEntry: boolean,
 ): { deviceId: number | undefined; networkEntryOnly: boolean } {
   let fallback: number | undefined;
   let sawRejectedNetworkEntry = false;
-  for (const node of walkXmlNodes(parseXmlDocumentSync(xml))) {
-    const device = readListedDevice(node);
-    if (device?.udid !== udid) continue;
-    const connectionType = readDictEntry(
-      readDictEntry(node, 'Properties')!,
-      'ConnectionType',
-    )?.text;
-    if (connectionType === 'USB') return { deviceId: device.id, networkEntryOnly: false };
-    if (connectionType === USBMUX_CONNECTION_TYPE_NETWORK && !acceptsNetworkEntry) {
+  for (const device of devices) {
+    if (device.udid !== udid) continue;
+    if (device.connectionType === 'USB') return { deviceId: device.id, networkEntryOnly: false };
+    if (device.connectionType === USBMUX_CONNECTION_TYPE_NETWORK && !acceptsNetworkEntry) {
       sawRejectedNetworkEntry = true;
       continue;
     }
@@ -320,14 +302,16 @@ function selectUsbmuxDevice(
   };
 }
 
-function readListedDevice(node: XmlNode): { udid: string; id: number } | undefined {
+type ListedDevice = { udid: string; id: number; connectionType?: string | null };
+
+function readListedDevice(node: XmlNode): ListedDevice | undefined {
   if (node.name !== 'dict') return undefined;
   const properties = readDictEntry(node, 'Properties');
   if (properties?.name !== 'dict') return undefined;
   const udid = readDictEntry(properties, 'SerialNumber')?.text;
   const id = Number(readDictEntry(node, 'DeviceID')?.text);
   if (!udid || !Number.isSafeInteger(id) || id <= 0) return undefined;
-  return { udid, id };
+  return { udid, id, connectionType: readDictEntry(properties, 'ConnectionType')?.text };
 }
 
 function readPlistInteger(xml: string, key: string): number | undefined {

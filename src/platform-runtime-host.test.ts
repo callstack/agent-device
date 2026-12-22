@@ -11,14 +11,12 @@ import { bindPlatformLeaves, composePlatformPlugins } from './platform-runtime/p
 const toolchains = vi.hoisted(() => ({
   appleEvaluations: 0,
   appleAvailabilityChecks: [] as string[],
-  appleScoped: false,
   appleRuns: [] as Array<{ args: string[]; signal?: AbortSignal }>,
 }));
 
 vi.mock('@agent-device/platform-apple/tool-provider', () => {
   toolchains.appleEvaluations += 1;
   return {
-    hasScopedAppleToolProvider: () => toolchains.appleScoped,
     resolveAppleToolProvider: () => ({
       whichCommand: async (command: string) => {
         toolchains.appleAvailabilityChecks.push(command);
@@ -51,18 +49,6 @@ test('inventory host loads scoped Apple mechanics only on first Apple tool use',
   ).resolves.toEqual({ stdout: 'ok', stderr: '', exitCode: 0 });
   expect(toolchains.appleEvaluations).toBe(1);
   expect(toolchains.appleRuns).toEqual([{ args: ['devicectl', 'list', 'devices'], signal }]);
-});
-
-test('inventory host refuses to answer for a scoped Apple tool provider from the local usbmuxd', async () => {
-  toolchains.appleScoped = true;
-  try {
-    const host = createDeviceInventoryHost(createLiveTestHostEnvironment());
-    await expect(host.listUsbmuxDeviceUdids()).rejects.toMatchObject({
-      code: 'UNSUPPORTED_OPERATION',
-    });
-  } finally {
-    toolchains.appleScoped = false;
-  }
 });
 
 test.skipIf(process.platform === 'win32')(

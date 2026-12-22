@@ -215,16 +215,11 @@ export type DeviceInventoryHost = Readonly<{
    */
   homeDirectory: string | undefined;
   observations: DeviceObservationSink;
-  /** UDIDs the local usbmuxd lists. Rejects when usbmuxd cannot answer for the Apple tools in use. */
-  listUsbmuxDeviceUdids(signal?: AbortSignal): Promise<readonly string[]>;
 }>;
 
 /** The exact host authority made visible to each family inventory implementation. */
 export type DeviceInventoryHostByFamily = Readonly<{
-  apple: Pick<
-    DeviceInventoryHost,
-    'appleTools' | 'files' | 'hostName' | 'hostOs' | 'listUsbmuxDeviceUdids' | 'observations'
-  >;
+  apple: Pick<DeviceInventoryHost, 'appleTools' | 'files' | 'hostName' | 'hostOs' | 'observations'>;
   android: Pick<DeviceInventoryHost, 'commands' | 'files' | 'homeDirectory' | 'toolchains'>;
   /** The HarmonyOS plugin carries its own host, so its inventory asks the core for nothing. */
   harmonyos: never;
