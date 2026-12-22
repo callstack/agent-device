@@ -10,7 +10,11 @@ import { isDeepLinkTarget, localhostUrlPort } from '@agent-device/contracts/comm
 import { waitForAndroidBoot } from './emulator-lifecycle.ts';
 import { ANDROID_LOCALHOST_URL_REVERSE_OWNER } from './adb-port-reverse.ts';
 import { runAndroidShell } from './adb.ts';
-import { isMissingAdbDeviceRefusal, throwIfAdbDeviceMissing } from './adb-failure.ts';
+import {
+  isMissingAdbDeviceRefusal,
+  throwIfAdbDeviceMissing,
+  withRequiredAdbDevice,
+} from './adb-failure.ts';
 import type { AndroidAdbExecutorResult } from './adb-transport.ts';
 import {
   androidAdbResultError,
@@ -232,20 +236,11 @@ export async function openAndroidApp(
   const options = normalizeOpenAndroidAppOptions(optionsOrActivity);
   const signal = options.signal ?? new AbortController().signal;
   signal.throwIfAborted();
-  try {
-    const result = await startAndroidApp(device, app, { ...options, signal });
-    signal.throwIfAborted();
-    return launchedAndroidPackage(result);
-  } catch (error) {
-    signal.throwIfAborted();
-    if (!isMissingAdbDeviceRefusal(error)) throw error;
-    throw new AppError(
-      'DEVICE_NOT_FOUND',
-      `No online Android device with serial ${device.id}`,
-      { ...error.details, serial: device.id },
-      error,
-    );
-  }
+  const result = await withRequiredAdbDevice(device.id, () =>
+    startAndroidApp(device, app, { ...options, signal }),
+  );
+  signal.throwIfAborted();
+  return launchedAndroidPackage(result);
 }
 
 async function startAndroidApp(
@@ -1004,7 +999,11 @@ async function readAndroidPackagePids(
     if (isCommandTimeoutError(error)) return undefined;
     throw error;
   }
-  throwIfAdbDeviceMissing(result);
+  // Plain close uses this reason to confirm the serial is absent before releasing its claim.
+  throwIfAdbDeviceMissing(result, {
+    reason: ANDROID_APP_CLOSE_REASONS.processProbeUnavailable.reason,
+    packageName,
+  });
   if ((result.stderr ?? '').trim() !== '') return undefined;
   const pids = (result.stdout ?? '').trim();
   if (result.exitCode === 0 && /^\d+(\s+\d+)*$/.test(pids)) return new Set(pids.split(/\s+/));

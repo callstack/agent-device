@@ -396,6 +396,34 @@ test('an Android relaunch closes the requested package before opening it', async
   expect(calls.slice(0, 2)).toEqual(['close:com.android.settings', 'open:com.android.settings']);
 });
 
+test('a missing serial during relaunch stops before open and stays verifiable on close', async () => {
+  bindAndroidAdbHostStub({});
+  const { calls, lifecycle } = createLifecycle({
+    close: async (app) => await closeAndroidApp(device, app),
+  });
+  await withAndroidAdbProvider(
+    {
+      exec: async () => ({
+        exitCode: 1,
+        stdout: '',
+        stderr: `adb: device '${device.id}' not found`,
+      }),
+    },
+    { serial: device.id },
+    async () => {
+      await expect(lifecycle.closeApplication(closeInput())).rejects.toMatchObject({
+        code: 'COMMAND_FAILED',
+        details: { reason: 'android-process-probe-unavailable' },
+      });
+      await expect(lifecycle.openApplication(openInput({ relaunch: true }))).rejects.toMatchObject({
+        code: 'DEVICE_NOT_FOUND',
+        details: { serial: device.id, adbFailure: 'device_not_found', adbHostRefusal: true },
+      });
+    },
+  );
+  expect(calls).toEqual(['close:com.example.app', 'close:com.example.app']);
+});
+
 test('a bad second argument after the relaunch close carries no dispatch verdict', async () => {
   const { calls, lifecycle } = createLifecycle({ openedAppBundleId: 'com.example.app' });
 

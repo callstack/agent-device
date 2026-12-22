@@ -359,10 +359,28 @@ export function isMissingAdbDeviceRefusal(error: unknown): error is AppError {
 }
 
 /** A probe may tolerate a nonzero device exit, but a missing device never ran the probe. */
-export function throwIfAdbDeviceMissing(result: AndroidAdbExecutorResult): void {
+export function throwIfAdbDeviceMissing(
+  result: AndroidAdbExecutorResult,
+  details?: Record<string, unknown>,
+): void {
   if (result.exitCode === 0 || (!result.failure && !result.stderr)) return;
-  const error = androidAdbResultError('Android device unavailable', result);
+  const error = androidAdbResultError('Android device unavailable', result, details);
   if (isMissingAdbDeviceRefusal(error)) throw error;
+}
+
+/** Translate a missing serial only for operations that require an online target. */
+export async function withRequiredAdbDevice<T>(serial: string, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (!isMissingAdbDeviceRefusal(error)) throw error;
+    throw new AppError(
+      'DEVICE_NOT_FOUND',
+      `No online Android device with serial ${serial}`,
+      { ...error.details, serial },
+      error,
+    );
+  }
 }
 
 const HOST_SERIAL_EXCLUSION_REASONS = {
