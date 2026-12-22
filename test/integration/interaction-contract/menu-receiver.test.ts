@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
+import { aroundEach, describe, test } from 'vitest';
+import {
+  PROVIDER_SCENARIO_SETUP_TIMEOUT_MS,
+  type ProviderScenarioHarness,
+} from '../provider-scenarios/harness.ts';
+import type { ProviderScenarioTranscript } from '../provider-scenarios/transcript.ts';
 import { assertRpcOk } from '../provider-scenarios/assertions.ts';
 import { FIRST_SCREEN_NODES } from '../provider-scenarios/fixtures.ts';
 import { runnerSnapshotEntry, runnerTapEntry, withIosContractDaemon } from './daemon-harness.ts';
@@ -25,39 +30,49 @@ for (const [scenario, parentRect, receiverChain, admitted] of [
   ['shifted child', wrapper, [{ rect: { ...button, x: 270 } }, hit], false],
   ['shifted live parent', wrapper, [child, { ...hit, rect: { ...button, x: 270 } }], false],
 ] as const) {
-  test(`anonymous menu child: ${scenario}`, async () => {
-    const nodes = [
-      FIRST_SCREEN_NODES[0],
-      { index: 1, parentIndex: 0, type: 'PopUpButton', ...menu, rect: parentRect },
-      { index: 2, parentIndex: 1, type: 'Button', rect: button, hittable: true },
-    ];
-    await withIosContractDaemon(
-      [
-        runnerSnapshotEntry(nodes),
-        {
-          command: 'ios.runner.touchReceiver',
-          result: {
-            receiverRead: 'measured',
-            receiverChain,
+  describe(`anonymous menu child: ${scenario}`, () => {
+    let daemon: ProviderScenarioHarness;
+    let transcript: ProviderScenarioTranscript;
+    aroundEach(async (runTest) => {
+      const nodes = [
+        FIRST_SCREEN_NODES[0],
+        { index: 1, parentIndex: 0, type: 'PopUpButton', ...menu, rect: parentRect },
+        { index: 2, parentIndex: 1, type: 'Button', rect: button, hittable: true },
+      ];
+      await withIosContractDaemon(
+        [
+          runnerSnapshotEntry(nodes),
+          {
+            command: 'ios.runner.touchReceiver',
+            result: {
+              receiverRead: 'measured',
+              receiverChain,
+            },
           },
+          ...(admitted ? [runnerTapEntry({})] : []),
+        ],
+        async (session, script) => {
+          daemon = session;
+          transcript = script;
+          await runTest();
         },
-        ...(admitted ? [runnerTapEntry({})] : []),
-      ],
-      async (daemon, transcript) => {
-        assertRpcOk(await daemon.callCommand('snapshot'));
-        const result = await daemon.callCommand('press', ['@e3']);
-        if (admitted) {
-          assertRpcOk(result);
-        } else {
-          const details = result.json?.error?.data?.details;
-          assert.equal(details?.reason, 'target_covered', JSON.stringify(result.json));
-          assert.equal(details?.dispatched, 'no');
-        }
-        assert.equal(
-          transcript.calls.filter((call) => call.command === 'ios.runner.tap').length,
-          Number(admitted),
-        );
-      },
-    );
+      );
+    }, PROVIDER_SCENARIO_SETUP_TIMEOUT_MS);
+
+    test('dispatches only to an admitted receiver', async () => {
+      assertRpcOk(await daemon.callCommand('snapshot'));
+      const result = await daemon.callCommand('press', ['@e3']);
+      if (admitted) {
+        assertRpcOk(result);
+      } else {
+        const details = result.json?.error?.data?.details;
+        assert.equal(details?.reason, 'target_covered', JSON.stringify(result.json));
+        assert.equal(details?.dispatched, 'no');
+      }
+      assert.equal(
+        transcript.calls.filter((call) => call.command === 'ios.runner.tap').length,
+        Number(admitted),
+      );
+    });
   });
 }
