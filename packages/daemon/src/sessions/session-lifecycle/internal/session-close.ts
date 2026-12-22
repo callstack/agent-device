@@ -448,7 +448,7 @@ type SessionCloseFinalization =
       shutdownResult?: TargetShutdownResult;
       /** What close delivers for a remote recording, taken from the close-time write (ADR 0016). */
       remoteScript?: RemoteCloseScript;
-      /** #4162/#4585/#4791: why the implicit stop this close owed was withheld, if it was. */
+      /** #4162/#4585/#4791: why a plain close did not request the implicit stop, if it did not. */
       implicitShutdownWithheld?: ImplicitShutdownWithheldReason;
       shutdownStopUnconfirmed: boolean;
     };
@@ -699,7 +699,7 @@ const IMPLICIT_SHUTDOWN_WITHHELD_WARNINGS: Readonly<
       : "This session's open booted this device, but open recorded no emulator process identity, so close did not request a stop and left the device as it found it.",
   // #4791: the platform's own boot step said it never booted the device, so whatever runs is
   // somebody else's boot and close leaves it running.
-  'boot-owner-unverified': () =>
+  [CLOSE_BOOT_OWNER_UNVERIFIED_REASONS.bootOwnerUnverified.reason]: () =>
     `This session's open found this device stopped, but reported ${CLOSE_BOOT_OWNER_UNVERIFIED_REASONS.bootOwnerUnverified.reason}: its own boot step never booted the device, so close did not request a stop. The device is still running.`,
 };
 

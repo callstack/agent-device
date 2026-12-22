@@ -6,9 +6,10 @@ import {
 } from '../../lease-lifecycle.ts';
 import type { CloseApplicationFinalizationResult } from '@agent-device/contracts/application-lifecycle-runtime';
 import type { TargetShutdownResult } from '@agent-device/contracts/device';
-import type {
-  LaunchedDeviceProcessService,
-  LaunchedProcessCheck,
+import {
+  CLOSE_BOOT_OWNER_UNVERIFIED_REASONS,
+  type LaunchedDeviceProcessService,
+  type LaunchedProcessCheck,
 } from '@agent-device/contracts/device-boot';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import { renewDeviceClaim } from '@agent-device/daemon-contracts/device-claims';
@@ -41,15 +42,15 @@ export type PlatformCloseDispatcher = (params: {
 }) => Promise<unknown>;
 
 /**
- * #4162/#4585/#4791: why a close that owed its own boot's implicit stop withheld it — the policy
- * denies `device-shutdown`, the device claim could not be verified, the launched process is gone or
- * cannot be verified, or the platform said its own boot step never booted the device. Absence owes
- * no stop or requested it; the close itself succeeded in every case.
+ * #4162/#4585/#4791: why a plain close did not request the implicit stop — the policy denies
+ * `device-shutdown`, the device claim could not be verified, the launched process is gone or
+ * cannot be verified, or the platform said its own boot step never booted the device. Absence
+ * means the stop was requested or never owed; the close itself succeeded in every case.
  */
 export type ImplicitShutdownWithheldReason =
   | 'denied-by-policy'
   | 'claim-lost'
-  | 'boot-owner-unverified'
+  | (typeof CLOSE_BOOT_OWNER_UNVERIFIED_REASONS)['bootOwnerUnverified']['reason']
   | 'launched-process-gone'
   | 'launched-process-unverified';
 
@@ -96,29 +97,25 @@ async function decideDeviceStopOnClose(params: {
   deviceShutdownDenied: boolean;
 }): Promise<CloseDeviceStopDecision> {
   const { session } = params;
-  const implicitShutdown =
-    !params.explicitShutdown && ownsBootStop(session.bootOwnership) && params.localFamily;
   // #4791: the open recorded a boot the platform later said it did not perform, so there is no stop
   // for this close to owe. The device is somebody else's boot and stays as it is.
-  const bootOwnerUnverified =
-    !params.explicitShutdown && session.bootOwnership === 'disproved' && params.localFamily;
-  const claimRenewal = implicitShutdown
-    ? await renewDeviceClaim(session.deviceClaim, params.env)
-    : undefined;
-  const claimLost = claimRenewal?.status === 'lost';
-  const deniedByPolicy = implicitShutdown && !claimLost && params.deviceShutdownDenied;
-  // The three answers are exclusive by construction: a disproof owns no implicit stop, and the
-  // policy denial waits on a claim that was not lost.
-  let implicitShutdownWithheld: ImplicitShutdownWithheldReason | undefined;
-  if (bootOwnerUnverified) implicitShutdownWithheld = 'boot-owner-unverified';
-  else if (claimLost) implicitShutdownWithheld = 'claim-lost';
-  else if (deniedByPolicy) implicitShutdownWithheld = 'denied-by-policy';
-  return {
-    shutdownRequested:
-      params.explicitShutdown ||
-      (implicitShutdown && !deniedByPolicy && claimRenewal?.status === 'renewed'),
-    implicitShutdownWithheld,
-  };
+  if (!params.explicitShutdown && session.bootOwnership === 'disproved' && params.localFamily) {
+    return {
+      shutdownRequested: false,
+      implicitShutdownWithheld: CLOSE_BOOT_OWNER_UNVERIFIED_REASONS.bootOwnerUnverified.reason,
+    };
+  }
+  if (params.explicitShutdown || !ownsBootStop(session.bootOwnership) || !params.localFamily) {
+    return { shutdownRequested: params.explicitShutdown };
+  }
+  const claimRenewal = await renewDeviceClaim(session.deviceClaim, params.env);
+  if (claimRenewal.status === 'lost') {
+    return { shutdownRequested: false, implicitShutdownWithheld: 'claim-lost' };
+  }
+  if (params.deviceShutdownDenied) {
+    return { shutdownRequested: false, implicitShutdownWithheld: 'denied-by-policy' };
+  }
+  return { shutdownRequested: true };
 }
 
 /**
@@ -283,14 +280,14 @@ export async function runSessionCloseTeardown(params: {
   const launchedProcess = implicitStop
     ? await checkLaunchedProcessOwnership(session, params.launchedProcess)
     : 'not-applicable';
-  const stopOwed =
-    shutdownRequested && launchedProcess !== 'changed' && launchedProcess !== 'unverified';
-  // #4585: the ownership read outranks the decision's answer — and the two cannot both speak: the
-  // read only runs once a stop is requested, which every decision reason prevents.
-  let implicitShutdownWithheld = withheldByDecision;
-  if (launchedProcess === 'changed') implicitShutdownWithheld = 'launched-process-gone';
-  else if (launchedProcess === 'unverified')
-    implicitShutdownWithheld = 'launched-process-unverified';
+  const implicitShutdownWithheld =
+    withheldByDecision ??
+    (launchedProcess === 'changed'
+      ? 'launched-process-gone'
+      : launchedProcess === 'unverified'
+        ? 'launched-process-unverified'
+        : undefined);
+  const stopOwed = shutdownRequested && implicitShutdownWithheld === undefined;
   const finalization = await attemptCleanup(
     'application_lifecycle',
     async (): Promise<CloseApplicationFinalizationResult> =>
