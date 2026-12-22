@@ -16,6 +16,7 @@ export type {
   DebugCrashCategory,
   DebugCrashesOptions,
   DebugCrashesResult,
+  DebugCrashesRuntimeOperations,
   PullDebugCrashesRuntimeInput,
 } from '../debug-crashes.ts';
 export type {
