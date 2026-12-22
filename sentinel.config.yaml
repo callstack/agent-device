@@ -1,7 +1,7 @@
 version: 1.0
 
+report:
+  level: quiet
+
 user_settings:
   reviewers: [thymikee]
-
-  min_severity: minor
-  report_floor: corroborated-minor
