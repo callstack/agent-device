@@ -2716,19 +2716,28 @@ agent-device audio probe stop
 
 <!-- generated:command debug -->
 
-Symbolicate Apple crash artifacts.
+Inspect Apple crash reports and symbols.
 
 ```bash
-agent-device debug symbols --artifact <crash.ips|crash.log> (--dsym <App.dSYM> | --search-path <dir>) [--out <symbolicated>]
+agent-device debug symbols --artifact <crash.ips|crash.log> (--dsym <App.dSYM> | --search-path <dir>) [--out <symbolicated>] | debug crashes [--match <pattern>] [--limit <n>] [--out <dir>]
 ```
+
+**`debug symbols`**
 
 | Option | What it does |
 | --- | --- |
+| `--out <path>` | Output path |
 | `--artifact <path>` | Debug symbols: Apple crash artifact path (.ips, .crash, or .log) |
 | `--dsym <path>` | Debug symbols: matching .dSYM bundle path |
 | `--search-path <dir>` | Debug symbols: directory to scan for matching .dSYM bundles |
 
-Also accepts: [common options](#common-options): `--out <path>`.
+**`debug crashes`**
+
+| Option | What it does |
+| --- | --- |
+| `--out <path>` | Output path |
+| `--match <pattern>` | Debug crashes: regex or substring filter on crash report filename |
+| `--limit <n>` | Debug crashes: maximum number of reports to return or pull |
 
 Exact behavior: `agent-device help debug`.
 

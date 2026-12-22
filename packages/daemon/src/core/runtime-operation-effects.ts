@@ -84,6 +84,7 @@ export const RUNTIME_OPERATION_EFFECTS: Readonly<
   power: 'mutates',
   prepareAppleRunner: 'repeatable',
   prepareApplicationOpen: 'repeatable',
+  pullDebugCrashes: 'repeatable',
   querySelector: 'repeatable',
   readAlert: 'repeatable',
   readClipboard: 'repeatable',

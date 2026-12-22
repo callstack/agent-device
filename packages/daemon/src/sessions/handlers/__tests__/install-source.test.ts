@@ -565,6 +565,7 @@ function sourceRuntimeFacts(
       ...systemButtonRuntimeOperationFacts({ unsupported: unavailable }),
       setFoldPose: unavailable,
       sendTelephonyEvent: unavailable,
+      pullDebugCrashes: unavailable,
       triggerAppEvent: unavailable,
       setSetting: unavailable,
       readSetting: unavailable,
