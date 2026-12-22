@@ -330,6 +330,7 @@ async function writeHar(
     await writeLimrunHar(output.sink.destination, capture.harEntries());
     return { phase: 'written', output: await publish(), failures };
   } catch (error) {
+    await fs.promises.rm(output.sink.destination, { force: true }).catch(() => undefined);
     return { phase: 'unavailable', reason: 'har-write-failed', message: errorMessage(error) };
   }
 }

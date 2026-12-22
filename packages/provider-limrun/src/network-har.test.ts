@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { expect, test, vi } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import {
   FINAL_HAR_BUDGET_MS,
   finalizeCapture,
@@ -15,6 +15,8 @@ import {
   recordedProducerOutputs,
   type RecordedProducerOutputs,
 } from './producer-outputs.fixtures.ts';
+
+afterEach(() => vi.restoreAllMocks());
 
 type LiveCapture = Extract<NetworkCapture, { phase: 'capturing' }>;
 
@@ -64,6 +66,37 @@ test('a snapshot that cannot commit is unavailable, and the capture still delive
   expect(outputs.delivered).toEqual(['output-1']);
 });
 
+/** Stores the first part of one HAR and then fails, as a full disk does. */
+function failNextWriteMidway(): void {
+  vi.spyOn(fs.promises, 'writeFile').mockImplementationOnce(async (file, data) => {
+    fs.writeFileSync(file as string, String(data).slice(0, 20));
+    throw new Error('ENOSPC: no space left on device');
+  });
+}
+
+const FULL_DISK_RECORD = {
+  phase: 'unavailable',
+  reason: 'har-write-failed',
+  message: 'ENOSPC: no space left on device',
+};
+
+test.each([
+  ['snapshot', snapshotCapture],
+  ['final delivery', finalizeCapture],
+])('a write that fails midway leaves no file, and the next %s is written', async (_label, next) => {
+  const outputs = recordedProducerOutputs();
+  const capture = liveCapture(outputs);
+  failNextWriteMidway();
+
+  expect(await snapshotCapture(capture)).toEqual(FULL_DISK_RECORD);
+  expect(fs.readdirSync(outputs.dir)).toEqual([]);
+  expect(capture.output.live()).toBe(true);
+
+  const record = await next(capture);
+  expect(record?.phase).toBe('written');
+  expect(JSON.parse(fs.readFileSync(outputs.committed[0]!.path, 'utf8')).log.version).toBe('1.2');
+});
+
 test('a read whose lease started to end answers nothing until the teardown takes the capture', async () => {
   const outputs = recordedProducerOutputs();
   const capture = liveCapture(outputs);
@@ -86,33 +119,43 @@ test('the teardown drops reads that still wait, and they answer with the deliver
   expect(outputs.delivered).toHaveLength(1);
 });
 
-test('a last HAR that misses its budget is unavailable and publishes nothing later', async () => {
-  const outputs = recordedProducerOutputs();
-  const { promise: gate, resolve: openGate } = Promise.withResolvers<void>();
-  const capture = liveCapture(outputs, {
-    failures: async () => {
-      await gate;
-      return { count: 0, truncated: 0 };
-    },
-  });
-  vi.useFakeTimers();
-  try {
-    const finalized = finalizeCapture(capture);
-    await vi.advanceTimersByTimeAsync(FINAL_HAR_BUDGET_MS);
-    expect(await finalized).toEqual({
-      phase: 'unavailable',
-      reason: 'har-write-failed',
-      message: 'the HAR was not written within 8 seconds',
+test.each([
+  ['succeeds', () => {}],
+  ['fails midway', failNextWriteMidway],
+])(
+  'a last HAR that misses its budget is unavailable, and leaves no file when its write %s later',
+  async (_label, arm) => {
+    const outputs = recordedProducerOutputs();
+    const { promise: gate, resolve: openGate } = Promise.withResolvers<void>();
+    const capture = liveCapture(outputs, {
+      failures: async () => {
+        await gate;
+        return { count: 0, truncated: 0 };
+      },
     });
-  } finally {
-    vi.useRealTimers();
-  }
+    vi.useFakeTimers();
+    try {
+      const finalized = finalizeCapture(capture);
+      await vi.advanceTimersByTimeAsync(FINAL_HAR_BUDGET_MS);
+      expect(await finalized).toEqual({
+        phase: 'unavailable',
+        reason: 'har-write-failed',
+        message: 'the HAR was not written within 8 seconds',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
 
-  openGate();
-  await vi.waitFor(() => expect(fs.readdirSync(outputs.dir)).toEqual([]));
-  expect(capture.output.live()).toBe(false);
-  expect(outputs.committed).toEqual([]);
-});
+    arm();
+    const write = vi.spyOn(fs.promises, 'writeFile');
+    openGate();
+    await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
+    await Promise.allSettled([write.mock.results[0]!.value]);
+    await vi.waitFor(() => expect(fs.readdirSync(outputs.dir)).toEqual([]));
+    expect(capture.output.live()).toBe(false);
+    expect(outputs.committed).toEqual([]);
+  },
+);
 
 test('a written record reports the HAR unavailable once its download id has ended', async () => {
   const outputs = recordedProducerOutputs();

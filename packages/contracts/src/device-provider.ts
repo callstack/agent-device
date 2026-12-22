@@ -63,7 +63,10 @@ export type ProducerOutputs = {
 };
 
 export type OutputReservation = {
-  /** The private path the producer writes. Each commit takes the file away from it. */
+  /**
+   * The private path the producer writes. Each commit takes the file away from it. A producer whose
+   * write fails removes what it wrote, and can then write again.
+   */
   readonly sink: { kind: 'file'; destination: string };
   /** False once the lease began to end, or this reservation delivered or was discarded. */
   live(): boolean;
