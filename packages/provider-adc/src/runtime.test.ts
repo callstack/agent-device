@@ -1,5 +1,6 @@
 import { AppError } from '@agent-device/kernel/errors';
 import type { AndroidAdbProvider } from '@agent-device/platform-android/mechanics';
+import type { StartMetroForward } from '@agent-device/contracts/application-lifecycle-runtime';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import * as adbModule from './adb.ts';
 import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
@@ -106,7 +107,7 @@ it('forwards Metro through the attached ADC lease and returns its cleanup', asyn
   });
   const release = vi.fn(async () => {});
   const hints = {
-    forward: vi.fn(async () => release),
+    forward: vi.fn<StartMetroForward>().mockResolvedValue(release),
     prepare: vi.fn(async (input) => input),
     applyRuntimeHints: vi.fn(),
     clearRuntimeHints: vi.fn(),
