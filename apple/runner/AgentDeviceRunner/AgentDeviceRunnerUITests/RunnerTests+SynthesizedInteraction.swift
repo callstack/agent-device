@@ -498,10 +498,20 @@ extension RunnerTests {
   func deferredWindowTapContext(app: XCUIApplication) -> SynthesizedCoordinateContext? {
 #if os(iOS)
     guard requestLitPanel == nil,
-      let geometry = soleScreenGeometry(app: app, phoneOnly: true),
-      geometry.orientation == RunnerInterfaceOrientation.portrait
-        || mainOwned.soleDisplaySizeConfirmedByWindow
+      let geometry = soleScreenGeometry(app: app, phoneOnly: true)
     else { return nil }
+    let isPortrait = geometry.orientation == RunnerInterfaceOrientation.portrait
+    let isConfirmed = mainOwned.soleDisplayPortraitSize.map { size in
+      mainOwned.confirmedSoleDisplaySize == ConfirmedSoleDisplaySize(
+        portraitSize: size,
+        bundleId: mainOwned.bundleId,
+        processIdentifier: mainOwned.processIdentifier
+      )
+    } ?? false
+    let axChannelUnavailable =
+      mainOwned.accessibilityHealth == .unavailable
+      || isSnapshotXCTestChannelPenalized(bundleId: mainOwned.bundleId)
+    guard isPortrait || isConfirmed || axChannelUnavailable else { return nil }
     return SynthesizedCoordinateContext(
       validating: geometry,
       windowSource: .deferred,
@@ -570,10 +580,19 @@ extension RunnerTests {
       orientation: surface.orientation
     ) {
       if fromResolvedWindow {
-        mainOwned.soleDisplaySizeConfirmedByWindow = true
+        mainOwned.confirmedSoleDisplaySize = ConfirmedSoleDisplaySize(
+          portraitSize: portraitSize,
+          bundleId: mainOwned.bundleId,
+          processIdentifier: mainOwned.processIdentifier
+        )
       }
       return SurfaceGeometry(windowOnScreen: surface.windowOnScreen,
                              panelNativeSize: portraitSize, orientation: surface.orientation)
+    }
+    if fromResolvedWindow, let portraitSize,
+      mainOwned.confirmedSoleDisplaySize?.portraitSize == portraitSize
+    {
+      mainOwned.confirmedSoleDisplaySize = nil
     }
     let routeAdmits = soleScreenRouteAdmits(app)
     if !routeAdmits, let portraitSize, Self.panelCoversWindowSize(

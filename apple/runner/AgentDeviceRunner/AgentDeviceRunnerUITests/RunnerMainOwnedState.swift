@@ -1,5 +1,14 @@
 import XCTest
 
+/// Display size confirmed by a resolved window for one app target binding. Persists across the
+/// per-command `soleDisplayPortraitSize` reset so rotated taps can keep taking the zero-query
+/// deferred route while the screen size and target binding match (#5804).
+struct ConfirmedSoleDisplaySize: Equatable {
+  let portraitSize: CGSize
+  let bundleId: String?
+  let processIdentifier: Int?
+}
+
 /// Runner state only the main thread reads or writes. Off-main code reads target identity from a
 /// `SnapshotCaptureTarget` taken on main and writes through `applyMainOwnedSnapshotState`.
 @MainActor
@@ -16,17 +25,9 @@ final class RunnerMainOwnedState {
   /// The device's only screen in portrait points, kept for the rest of the command after its first
   /// successful read. Each command reads it again, because display scaling can change it while the
   /// runner runs; orientation is applied per gesture.
-  var soleDisplayPortraitSize: CGSize? {
-    didSet {
-      if soleDisplayPortraitSize != oldValue {
-        soleDisplaySizeConfirmedByWindow = false
-      }
-    }
-  }
-  /// Whether a resolved window in the current command confirmed that `soleDisplayPortraitSize`
-  /// contains the app's window. Deferred taps require this confirmation before building a synthetic
-  /// window frame from the reported display size when rotation depends on panel dimensions (#5804).
-  var soleDisplaySizeConfirmedByWindow = false
+  var soleDisplayPortraitSize: CGSize?
+  /// Last `soleDisplayPortraitSize` confirmed by a resolved window for the current app binding.
+  var confirmedSoleDisplaySize: ConfirmedSoleDisplaySize?
 
   nonisolated init() {}
 }
