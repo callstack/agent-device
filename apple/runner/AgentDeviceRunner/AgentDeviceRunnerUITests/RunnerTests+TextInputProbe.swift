@@ -196,7 +196,7 @@ extension RunnerTests {
           if let attributes = object as? XCUIElementAttributes { observed.append(attributes.elementType) }
           return true
         }
-        let listed = root.descendants(matching: .any).matching(predicate).matching(record).allElementsBoundByIndex
+        let listed = listTextInputs(root.descendants(matching: .any).matching(predicate).matching(record))
         return (root, observed.count == listed.count ? Set(observed) : Set(types))
       }
       return types.flatMap { type in
@@ -205,6 +205,13 @@ extension RunnerTests {
     }
 #endif
     return queries(matching: types, in: roots)
+  }
+
+  private func listTextInputs(_ query: XCUIElementQuery) -> [XCUIElement] {
+#if AGENT_DEVICE_RUNNER_UNIT_TESTS
+    textInputListingsForTesting += 1
+#endif
+    return query.allElementsBoundByIndex
   }
 
   /// One listing pass of the lookup, with the screen box each of its candidates carried. A nil box says
@@ -244,12 +251,12 @@ extension RunnerTests {
   /// plain query does, after the user's tap moves the input. The lookup's own candidate check still
   /// decides every match.
   private func textInputListing(of query: XCUIElementQuery) -> [TextInputListingCandidate] {
-    let listed = query.allElementsBoundByIndex
+    let listed = listTextInputs(query)
     guard listed.count >= Self.textInputPrunedListingCandidates else {
       return listed.map { TextInputListingCandidate(element: $0, box: nil) }
     }
     let recorder = TextInputBoxRecorder()
-    let recorded = query.matching(recorder.predicate).allElementsBoundByIndex
+    let recorded = listTextInputs(query.matching(recorder.predicate))
     recorder.stopRecording()
     guard recorded.count == listed.count, recorder.boxes.count == listed.count else {
       return listed.map { TextInputListingCandidate(element: $0, box: nil) }
