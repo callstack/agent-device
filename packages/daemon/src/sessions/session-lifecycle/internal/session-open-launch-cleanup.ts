@@ -176,7 +176,8 @@ function launchHasPublishedSessionOwner(params: {
   launch: OpenDeviceLaunch;
 }): boolean {
   const session = params.sessionStore.get(params.sessionName);
-  if (!session || session.bootedByOpen !== true) return false;
+  if (!session || (session.bootOwnership !== 'proved' && session.bootOwnership !== 'inferred'))
+    return false;
   const recorded = session.androidLaunchIdentity;
   if (params.launch.identity === undefined) return recorded === undefined;
   if (recorded?.pid !== params.launch.identity.pid) return false;

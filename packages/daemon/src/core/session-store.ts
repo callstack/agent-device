@@ -595,9 +595,9 @@ export class SessionStore {
 
   /**
    * Keep boot ownership and its launch identity together for the same device identity. A `none`
-   * write — a re-open that proved nothing — keeps the recorded disproval: it establishes no ownership
-   * of its own, and a session that disproved a boot is still the same promise to report keeping that
-   * device running, whether this re-open then succeeds or fails partway.
+   * write — a re-open that proved nothing — keeps the recorded ownership: it establishes no
+   * ownership of its own, and a session that proved or disproved a boot is still the same
+   * promise about that device, whether this re-open then succeeds or fails partway.
    */
   updateOpenDevice(
     ref: SessionRef,
@@ -609,7 +609,8 @@ export class SessionStore {
     const current = this.requireCurrent(ref);
     const retainsBoot = sameDeviceIdentity(deviceIdentity(current.device), deviceIdentity(device));
     const provesBoot = bootOwnership === 'proved' || bootOwnership === 'inferred';
-    const ownsBoot = provesBoot || (retainsBoot && current.bootedByOpen === true);
+    const currentOwnsBoot =
+      current.bootOwnership === 'proved' || current.bootOwnership === 'inferred';
     this.update(ref, {
       device,
       // Provisional opens keep the previous route until the new launch commits.
@@ -619,16 +620,17 @@ export class SessionStore {
         : retainsBoot
           ? current.androidLaunchIdentity
           : undefined,
-      bootedByOpen: ownsBoot ? true : undefined,
       // #4791: the reason rides the ownership it refused. A write that owns a stop — including a
-      // re-open that disproves its OWN boot while an earlier open of this same device proved one and
-      // #4162 keeps it — reports nothing, because close stops on the preserved proof.
-      bootOwnerUnverified: ownsBoot
-        ? undefined
-        : bootOwnership === 'disproved'
-          ? true
-          : retainsBoot
-            ? current.bootOwnerUnverified
+      // re-open that disproves its OWN boot while an earlier open of this same device proved one
+      // and #4162 keeps it — records the preserved member, because close stops on that proof.
+      bootOwnership: provesBoot
+        ? bootOwnership
+        : retainsBoot
+          ? currentOwnsBoot || bootOwnership !== 'disproved'
+            ? current.bootOwnership
+            : 'disproved'
+          : bootOwnership === 'disproved'
+            ? 'disproved'
             : undefined,
     });
   }

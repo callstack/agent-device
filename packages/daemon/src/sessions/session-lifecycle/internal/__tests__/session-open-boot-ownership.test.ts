@@ -23,8 +23,8 @@ import {
 test.each([
   { fails: false, priorBoot: undefined },
   { fails: true, priorBoot: undefined },
-  { fails: false, priorBoot: true },
-  { fails: true, priorBoot: true },
+  { fails: false, priorBoot: 'proved' },
+  { fails: true, priorBoot: 'proved' },
 ] as const)(
   'reopen preserves boot ownership with a stale device snapshot (fails: $fails, owned: $priorBoot)',
   async ({ fails, priorBoot }) => {
@@ -32,11 +32,11 @@ test.each([
     const device = { ...makeAndroidEmulator(), booted: false };
     const ref = store.publish('reopen', {
       ...makeSession('reopen', device),
-      bootedByOpen: priorBoot,
+      bootOwnership: priorBoot,
     });
     const { loader } = lifecycleOperationsSpy({
       openApplication: async () => {
-        expect(store.requireCurrent(ref).bootedByOpen).toBe(priorBoot);
+        expect(store.requireCurrent(ref).bootOwnership).toBe(priorBoot);
         if (fails) throw new AppError('COMMAND_FAILED', 'Launch rejected');
         return { timing: {} };
       },
@@ -56,7 +56,7 @@ test.each([
     });
     if (fails) await expect(pending).rejects.toThrow('Launch rejected');
     else expect((await pending).type).toBe('opened');
-    expect(store.requireCurrent(ref).bootedByOpen).toBe(priorBoot);
+    expect(store.requireCurrent(ref).bootOwnership).toBe(priorBoot);
   },
 );
 
@@ -177,7 +177,7 @@ test.each(['recording', 'launch', 'cancel'] as const)(
       });
       if (failure === 'launch') await expect(pending).rejects.toThrow('Launch rejected');
       else expect(await pending).toMatchObject({ type: 'response', response: { ok: false } });
-      expect(store.get('provisional')?.bootedByOpen).toBe(true);
+      expect(store.get('provisional')?.bootOwnership).toBe('inferred');
     } finally {
       clearRequestAbortRegistration(registration);
     }

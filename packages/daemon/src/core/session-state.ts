@@ -200,22 +200,13 @@ export type SessionState = {
   borrowedAttemptParent?: true;
   device: DeviceInfo;
   /**
-   * #4162: this session's `open` booted the local simulator or emulator it now holds, so a plain
-   * `close` stops it and leaves the device as the session found it. Recorded when device selection
-   * reports the boot (`selection.bootOccurred`) or the platform's own boot step reports performing
-   * it (#4791), neither of which happens for a provider or physical target, nor for a device that
-   * was already running. The open-state publisher sets it through `SessionStore.updateOpenDevice`;
-   * changing device identity clears it. Close only reads it.
+   * #4162/#4791: what this session's `open` owns stopping on the device it holds — a plain
+   * `close` stops a `proved` or `inferred` boot and reports the kept-running device for a
+   * `disproved` one. `resolveSessionBootOwnership` decides the member,
+   * `SessionStore.updateOpenDevice` records it against the current device identity, and close
+   * only reads it; changing device identity starts the record over.
    */
-  bootedByOpen?: true;
-  /**
-   * #4791: this session's `open` inferred a boot from a pre-open snapshot that said the device was
-   * stopped, and the platform then answered its own boot step with "this call did not boot it". The
-   * session therefore owns no stop, and a plain `close` reports in `warnings` that it left the device
-   * running rather than stopping a boot it never caused. Recorded and cleared by the same
-   * `SessionStore.updateOpenDevice` write as `bootedByOpen`; close only reads it.
-   */
-  bootOwnerUnverified?: true;
+  bootOwnership?: CloseBootOwnership;
   androidLaunchIdentity?: AndroidEmulatorLaunchIdentity;
   createdAt: number;
   surface?: SessionSurface;
