@@ -107,3 +107,57 @@ test('devicectl records report the marketing model and OS version', () => {
   assert.equal(device?.model, 'iPhone 17 Pro');
   assert.equal(device?.osVersion, '26.5');
 });
+
+test('devicectl records that carry only `properties` map like the deprecated form', () => {
+  const hardwareProperties = {
+    marketingName: 'iPad Pro',
+    platform: 'iOS',
+    productType: 'iPad16,3',
+    udid: '00000000-0000000000000001',
+  };
+  const device = mapDevicectlAppleDevice({
+    properties: {
+      connection: { state: 'unavailable' },
+      hardware: hardwareProperties,
+      software: { osVersionNumber: { stringValue: '27.3' } },
+      state: { name: 'Test tablet' },
+    },
+  });
+  assert.equal(device?.name, 'Test tablet');
+  assert.equal(device?.booted, false);
+  assert.deepEqual(
+    device,
+    mapDevicectlAppleDevice({
+      hardwareProperties,
+      deviceProperties: { name: 'Test tablet', osVersionNumber: '27.3' },
+      connectionProperties: { tunnelState: 'unavailable' },
+    }),
+  );
+  const family = (deviceType: string) =>
+    mapDevicectlAppleDevice({
+      identifier: 'device-1',
+      properties: { hardware: { deviceType, productType: 'unknown' } },
+    })?.appleOs;
+  assert.deepEqual(['iPhone', 'iPad', 'appleTV', 'unknown'].map(family), [
+    'ios',
+    'ipados',
+    'tvos',
+    undefined,
+  ]);
+});
+
+test('devicectl records drop only a known simulator', () => {
+  const hardware = { platform: 'iOS', productType: 'iPhone18,1', udid: 'device-1' };
+  const kept = (deprecated?: string, current?: string) =>
+    mapDevicectlAppleDevice({
+      hardwareProperties: { ...hardware, ...(deprecated ? { reality: deprecated } : {}) },
+      properties: { hardware: { ...hardware, reality: current } },
+    }) !== null;
+
+  assert.equal(kept('simulated'), false);
+  assert.equal(kept(undefined, 'simulated'), false);
+  assert.equal(kept('physical'), true);
+  assert.equal(kept('unknown'), true);
+  assert.equal(kept('physical', 'simulated'), true);
+  assert.equal(kept(), true);
+});

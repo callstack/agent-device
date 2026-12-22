@@ -1,5 +1,5 @@
 import type { AppleOS, DeviceInfo, DeviceTarget } from '@agent-device/kernel/device';
-import { isCoreDeviceReachable } from './core/physical-device-constants.ts';
+import { completeDevicectlSections, isCoreDeviceReachable } from './core/devicectl-device.ts';
 
 const APPLE_PRODUCT_TYPE_PATTERN = /^(iphone|ipad|ipod|appletv|realitydevice)/i;
 const APPLE_IPAD_PATTERN = /ipad/i;
@@ -19,6 +19,7 @@ export type DevicectlAppleDevice = {
     udid?: string;
     productType?: string;
     marketingName?: string;
+    reality?: string;
   };
   deviceProperties?: {
     name?: string;
@@ -27,6 +28,7 @@ export type DevicectlAppleDevice = {
     osVersionNumber?: string;
   };
   connectionProperties?: { tunnelState?: string };
+  properties?: unknown;
 };
 
 function normalizeAppleDescriptor(value: string | undefined): string {
@@ -114,10 +116,14 @@ export function isSupportedAppleDevicectlDevice(device: DevicectlAppleDevice): b
     return true;
   }
   if (isAppleProductType(devicectlProductType(device))) return true;
+  if (resolveAppleTargetFromLabel(device.deviceProperties?.deviceType ?? '')) return true;
   return devicectlLabels(device).some(isAppleTvLabel);
 }
 
-export function mapDevicectlAppleDevice(device: DevicectlAppleDevice): DeviceInfo | null {
+export function mapDevicectlAppleDevice(record: DevicectlAppleDevice): DeviceInfo | null {
+  const device = completeDevicectlSections(record);
+  // devicectl lists simulators too. An unknown reality still counts as a physical device.
+  if (device.hardwareProperties?.reality === 'simulated') return null;
   if (!isSupportedAppleDevicectlDevice(device)) return null;
   const id = device.hardwareProperties?.udid ?? device.identifier ?? '';
   const name = device.name ?? device.deviceProperties?.name ?? id;

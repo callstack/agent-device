@@ -20,7 +20,7 @@ import { copyCoreDeviceRunnerFile } from './physical-device-files.ts';
 import {
   IOS_DEVICE_READY_COMMAND_TIMEOUT_BUFFER_MS,
   IOS_DEVICE_READY_TIMEOUT_MS,
-} from './physical-device-constants.ts';
+} from './config.ts';
 import {
   captureCoreDeviceScreenshot,
   captureXctestDeviceScreenshot,

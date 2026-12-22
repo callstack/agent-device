@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test } from 'vitest';
 import type { IosDeviceReadiness } from '@agent-device/apple-runner';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { IOS_DEVICECTL_MIN_TIMEOUT_SECONDS } from '../config.ts';
+import { IOS_DEVICE_READY_TIMEOUT_MS, IOS_DEVICECTL_MIN_TIMEOUT_SECONDS } from '../config.ts';
 import {
   ensureCoreDeviceReady,
   launchCoreDeviceApp,
@@ -14,7 +14,6 @@ import {
   requireWiredIosConnection,
   resolveIosReadyHint,
 } from '../physical-device-coredevice.ts';
-import { IOS_DEVICE_READY_TIMEOUT_MS } from '../physical-device-constants.ts';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   IOS_DEVICE_DEVELOPER_DISK_IMAGE_HINT,
@@ -187,16 +186,56 @@ test('parseIosDeviceDetailsPayload reads the developer mode toggle and the disk 
   );
 });
 
-test('parseIosDeviceDetailsPayload reads one field per fact and not the display mirror', () => {
-  // `result.properties.state` mirrors the toggle in a structured form the tool renders for humans.
-  // Reading it too would give two sources for one fact, so the mirror stays unread and a payload
-  // that carries only the mirror reports nothing (#2683).
+test('parseIosDeviceDetailsPayload reads `properties` only for a key the deprecated sections lack', () => {
+  // devicectl will drop the deprecated sections. Until then they are the one source for a fact, in
+  // either envelope and whatever their value, so `properties` cannot contradict them (#2683).
+  const properties = {
+    connection: { state: 'connected' },
+    state: { developerModeStatus: { enabled: { mode: 1 } } },
+  };
+  assert.deepEqual(parseIosDeviceDetailsPayload({ result: { properties } }), {
+    tunnelState: 'connected',
+    developerModeStatus: 'enabled',
+  });
+  const deviceProperties = { developerModeStatus: 'disabled' };
+  for (const result of [
+    { deviceProperties, properties },
+    { deviceProperties, device: { properties } },
+    { device: { deviceProperties }, properties },
+  ]) {
+    assert.equal(parseIosDeviceDetailsPayload({ result }).developerModeStatus, 'disabled');
+  }
   assert.deepEqual(
     parseIosDeviceDetailsPayload({
-      result: { properties: { state: { developerModeStatus: { enabled: { mode: 1 } } } } },
+      result: {
+        connectionProperties: { tunnelState: null },
+        deviceProperties: { developerModeStatus: null },
+        properties,
+      },
     }),
     {},
   );
+});
+
+test('a recorded report without its deprecated sections leaves only the disk image unknown', async () => {
+  const { info, result } = JSON.parse(DEVICE_INFO_DETAILS_TEXT);
+  const { connectionProperties, deviceProperties, hardwareProperties, ...current } = result;
+  assert.ok(connectionProperties && deviceProperties && hardwareProperties);
+
+  assert.deepEqual(parseIosDeviceDetailsPayload({ info, result: current }), {
+    outcome: 'success',
+    transportType: 'wired',
+    tunnelIp: 'fd00:0000:0000::1',
+    developerModeStatus: 'enabled',
+    bootState: 'booted',
+  });
+  assert.deepEqual(await readDeviceDetails(JSON.stringify({ info, result: current })), {
+    available: true,
+    developerMode: 'enabled',
+    developerDiskImage: 'unknown',
+    transportType: 'wired',
+    remedies: DEVICE_REMEDIES,
+  });
 });
 
 test('parseIosDeviceDetailsPayload ignores malformed device states', () => {
