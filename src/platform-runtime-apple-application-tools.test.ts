@@ -1,5 +1,7 @@
 import { expect, test, vi } from 'vitest';
+import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import { runtimeModule } from '@agent-device/platform-apple';
 import { macOsDesktop } from '@agent-device/platform-apple/macos-desktop';
 import {
   prepareIosRunner,
@@ -73,18 +75,32 @@ test('the runner session prewarm forwards the request execution, signal, and err
   );
 });
 
-test('every prewarm names the request that scheduled it, even when that request ends first', async () => {
+test('a boot and every prewarm build for the request that scheduled them and in its runner log', async () => {
   mockPrewarmIosRunnerSession.mockClear();
   const registration = registerRequestAbort('open-1')!;
   const buildRequest = registration.controller.signal;
-  const log = { logPath: '/tmp/runner.log', traceLogPath: '/tmp/trace.log', verbose: true };
-  const execution = { requestId: 'open-1', ...log };
+  const logPath = '/tmp/runner.log';
+  const execution = { requestId: 'open-1', logPath };
   const tools = createAppleApplicationTools(process.env);
 
   await withDiagnosticsScope(
-    { session: 'default', requestId: 'open-1', command: 'open' },
+    { session: 'default', requestId: 'open-1', command: 'boot', runnerLogPath: logPath },
     async () => {
-      createAppleAutomationKeepHotHost().keepHot(iosSimulator, log);
+      const keepHotHost = createAppleAutomationKeepHotHost();
+      const appleAutomation = { ...keepHotHost, wasRecentlyObservedBooted: async () => true };
+      const host = {
+        deviceReadiness: { appleAutomation },
+        screenRecording: { apple: { availability: async () => ({ available: true }) } },
+        localInteractors: {},
+        audioProbe: {},
+      };
+      const runtime = await runtimeModule.loadRuntime(host as unknown as PlatformRuntimeHost);
+      const { operations } = await runtime.bind({
+        device: iosSimulator,
+        intent: { kind: 'ordinary' },
+        scope: { signal: buildRequest } as never,
+      });
+      await operations.bootTarget?.({});
     },
   );
   const prewarms = [
@@ -94,12 +110,10 @@ test('every prewarm names the request that scheduled it, even when that request 
   clearRequestAbortRegistration(registration);
   await Promise.all(prewarms);
 
-  const scheduled = expect.objectContaining({ buildRequest, ...log });
+  const scheduled = expect.objectContaining({ buildRequest, logPath });
   await vi.waitFor(() => expect(prewarmAppleRunnerCache).toHaveBeenCalledTimes(2));
-  expect(vi.mocked(prewarmAppleRunnerCache).mock.calls).toEqual([
-    [iosSimulator, scheduled],
-    [iosSimulator, scheduled],
-  ]);
+  expect(prewarmAppleRunnerCache).toHaveBeenNthCalledWith(1, iosSimulator, scheduled);
+  expect(prewarmAppleRunnerCache).toHaveBeenNthCalledWith(2, iosSimulator, scheduled);
   expect(mockPrewarmIosRunnerSession).toHaveBeenCalledExactlyOnceWith(iosSimulator, scheduled);
 });
 

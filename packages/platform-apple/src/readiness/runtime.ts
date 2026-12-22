@@ -1,5 +1,4 @@
 import { BOOT_TIMEOUT_REASON } from '@agent-device/contracts/device-readiness-runtime';
-import type { RunnerCallOptions } from '@agent-device/contracts/interactor-types';
 import type { DeviceBootPerformance } from '@agent-device/contracts/device-boot';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import { isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
@@ -20,7 +19,6 @@ const LIST_TIMEOUT_MS = 15_000;
 
 export type AppleReadinessOptions = Readonly<{
   skipRunnerWarmup?: true;
-  runner?: RunnerCallOptions;
   /**
    * Absolute deadline for the Simulator boot wait. A first boot runs Apple's data migration and
    * can take minutes, so a caller-stated `--timeout` must reach this wait instead of the
@@ -68,8 +66,7 @@ export async function ensureAppleReady(
   }
 
   const keepHot = () => {
-    if (options.skipRunnerWarmup) return;
-    host.deviceReadiness.appleAutomation.keepHot(device, options.runner);
+    if (!options.skipRunnerWarmup) host.deviceReadiness.appleAutomation.keepHot(device);
   };
   const recentlyObservedBooted = await readRecentBootObservation(host, device);
   if (recentlyObservedBooted) {

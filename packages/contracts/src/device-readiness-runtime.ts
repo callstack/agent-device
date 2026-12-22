@@ -1,6 +1,5 @@
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { DeviceInventoryRequest } from './device-inventory.ts';
-import type { RunnerCallOptions } from './interactor-types.ts';
 
 /** Typed `details.reason` every platform reports when the boot deadline expires. */
 export const BOOT_TIMEOUT_REASON = 'boot_timeout';
@@ -99,8 +98,7 @@ export type DeviceReadinessRuntimeHost = Readonly<{
     ensureConnected(device: DeviceInfo, signal: AbortSignal): Promise<void>;
   }>;
   appleAutomation: Readonly<{
-    /** The runner build writes to the log that `runner` names. */
-    keepHot(device: DeviceInfo, runner?: RunnerCallOptions): void;
+    keepHot(device: DeviceInfo): void;
     /** Reads the bounded memo populated only by a fresh native Booted observation. */
     wasRecentlyObservedBooted(device: DeviceInfo): Promise<boolean>;
     /**

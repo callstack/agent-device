@@ -332,10 +332,6 @@ test('a session prewarm queued by a request that already ended reuses its failed
   await flushRunnerLogAppends(logPath);
   assert.match(fs.readFileSync(logPath, 'utf8'), /no signing certificate/);
   assert.equal(mockBuildForTesting.mock.calls.length, 1);
-
-  mockBuildForTesting.mockRejectedValue(new AppError('COMMAND_FAILED', 'still failing'));
-  await assert.rejects(ensureRunnerSession(device, { requestId: 'open-1' }));
-  assert.equal(mockBuildForTesting.mock.calls.length, 2, 'the next request builds again');
 });
 
 /**

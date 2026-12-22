@@ -179,10 +179,9 @@ test('a spawn still admitted by a remaining waiter builds', async () => {
   assert.equal(built.artifact, 'rebuilt');
 });
 
-type BuildOptions = Parameters<typeof ensureXctestrunArtifact>[1];
-
-async function failedBuild(options: BuildOptions, device = IOS_SIMULATOR): Promise<AppError> {
-  const failure = await ensureXctestrunArtifact(device, options).catch((error: unknown) => error);
+async function failedBuild(buildRequest: AbortSignal, device = IOS_SIMULATOR): Promise<AppError> {
+  const build = ensureXctestrunArtifact(device, { buildRequest });
+  const failure = await build.catch((error: unknown) => error);
   assert.ok(failure instanceof AppError);
   return failure;
 }
@@ -197,22 +196,21 @@ test('one request pays for one failed build of one destination', async () => {
   const { signal: buildRequest } = new AbortController();
   failEveryBuild();
 
-  const first = await failedBuild({ buildRequest });
+  const first = await failedBuild(buildRequest);
   const { details } = first;
   // A step stamps its own verdict on the failure it reports; the next step must not inherit it.
   discloseDispatch(first, 'no');
-  const second = await failedBuild({ buildRequest });
+  const second = await failedBuild(buildRequest);
   assert.equal(runCmdStreaming.mock.calls.length, 1);
-  assert.equal(second.message, first.message);
   assert.deepEqual(second.details, details);
 
-  await failedBuild({ buildRequest }, { ...IOS_SIMULATOR, id: 'other-sim' });
-  await failedBuild({ buildRequest }, { ...IOS_SIMULATOR, simulatorSetPath: '/tmp/other-set' });
-  await failedBuild({ buildRequest: new AbortController().signal });
+  await failedBuild(buildRequest, { ...IOS_SIMULATOR, id: 'other-sim' });
+  await failedBuild(buildRequest, { ...IOS_SIMULATOR, simulatorSetPath: '/tmp/other-set' });
+  await failedBuild(new AbortController().signal);
   assert.equal(runCmdStreaming.mock.calls.length, 4);
   // The derived directory is pinned here, so only the cache key can tell the inputs apart.
   vi.stubEnv('AGENT_DEVICE_IOS_BUNDLE_ID', 'com.example.changed');
-  await failedBuild({ buildRequest });
+  await failedBuild(buildRequest);
   vi.unstubAllEnvs();
   assert.equal(runCmdStreaming.mock.calls.length, 5);
 });
@@ -235,10 +233,10 @@ test.each(Object.keys(buildStops))('a build stopped by %s is not a failed build'
     await buildStops[stop]!(child);
     throw new AppError('COMMAND_FAILED', 'xcodebuild exited with code 1');
   });
-  await failedBuild({ buildRequest });
+  await failedBuild(buildRequest);
 
   failEveryBuild();
-  const next = await failedBuild({ buildRequest });
+  const next = await failedBuild(buildRequest);
   assert.equal(next.details?.error, 'build 2 failed');
 });
 

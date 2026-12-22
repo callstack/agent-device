@@ -271,6 +271,7 @@ export async function createRequestExecutionScope(params: {
     session: sessionName,
     logPath: requestLog.path,
     logRecord: requestLog.ref,
+    runnerLogPath,
   });
   emitDiagnostic({
     level: 'info',
