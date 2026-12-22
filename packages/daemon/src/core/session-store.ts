@@ -14,6 +14,7 @@ import { randomUUID } from 'node:crypto';
 import {
   AppError,
   createRequestCanceledError,
+  errorMessage,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
 import { isRequestCanceled, throwIfRequestCanceled } from '@agent-device/host-kit/request';
@@ -50,8 +51,9 @@ import {
   type RepairSessionTombstone,
 } from '@agent-device/daemon-contracts/session-repair-tombstone';
 import {
-  readIdleSessionTombstoneFile,
-  resolveIdleSessionTombstonePath,
+  clearIdleSessionTombstoneFile,
+  readIdleSessionTombstoneFor,
+  writeIdleSessionTombstoneFile,
   type IdleSessionTombstone,
 } from './session-idle-tombstone.ts';
 import { NO_SCRIPT_PUBLICATION, isRepairCommittable } from './session-script-publication-state.ts';
@@ -558,7 +560,7 @@ export class SessionStore {
         phase: 'repair_tombstone_write_failed',
         data: {
           session: ref.address,
-          error: error instanceof Error ? error.message : String(error),
+          error: errorMessage(error),
         },
       });
     }
@@ -630,71 +632,19 @@ export class SessionStore {
     delete this.requireCurrent(ref).closeEffectsUnconfirmed;
   }
 
-  /**
-   * #2833: drops the bounded marker an idle-expired session leaves, so the next command on that key
-   * learns why its session is gone instead of being told to run `open`. Best effort — the expiry
-   * already happened, and a marker that cannot be written must not undo it.
-   */
+  /** #2833: drops the bounded marker an idle-expired session leaves. Best effort. */
   writeIdleExpiryTombstone(sessionName: string, tombstone: IdleSessionTombstone): void {
-    try {
-      fs.mkdirSync(this.resolveSessionDir(sessionName), { recursive: true });
-      fs.writeFileSync(
-        resolveIdleSessionTombstonePath(this.resolveSessionDir(sessionName)),
-        `${JSON.stringify(tombstone)}\n`,
-      );
-    } catch (error) {
-      emitDiagnostic({
-        level: 'warn',
-        phase: 'idle_expiry_tombstone_write_failed',
-        data: {
-          session: sessionName,
-          error: error instanceof Error ? error.message : String(error),
-        },
-      });
-    }
+    writeIdleSessionTombstoneFile(this.sessionsDir, sessionName, tombstone);
   }
 
-  /**
-   * #2833: the non-expired idle-expiry marker this exact session key left when it was expired, or
-   * `undefined`. Total by design: a name that cannot address a session directory has no marker rather
-   * than the `INVALID_ARGS` `resolveSessionDir` would raise, because this read runs on an error path
-   * where a throw would replace the caller's own failure with an internal one.
-   *
-   * The recorded owner has to be the key being asked about, not merely a session that shares its
-   * directory. A session name becomes a directory through `safeSessionName`, which is a many-to-one
-   * encoding — the same one every other session artifact shares, and one no marker may quietly fork
-   * from — so two distinct keys can land in one directory. Answering for either of them with the
-   * other's expiry would report the wrong window and, worse, the wrong device as the one this caller
-   * just lost. Absent rather than borrowed is the safe answer.
-   */
+  /** #2833: the non-expired idle-expiry marker this exact key left, or `undefined`. */
   readIdleExpiryTombstone(sessionName: string): IdleSessionTombstone | undefined {
-    if (!isSafeSessionSegment(sessionName)) return undefined;
-    const tombstone = readIdleSessionTombstoneFile(
-      resolveIdleSessionTombstonePath(this.resolveSessionDir(sessionName)),
-    );
-    return tombstone?.owner === sessionName ? tombstone : undefined;
+    return readIdleSessionTombstoneFor(this.sessionsDir, sessionName);
   }
 
-  /**
-   * #2833: a fresh `open` on this key clears the idle-expiry marker, so a later `SESSION_NOT_FOUND`
-   * for a DIFFERENT removal of this session (an explicit `close`, a lease expiry) can't borrow the
-   * old expiry's explanation. Best effort, like the write.
-   */
+  /** #2833: a fresh `open` on this key clears the idle-expiry marker. Best effort. */
   clearIdleExpiryTombstone(sessionName: string): void {
-    try {
-      fs.rmSync(resolveIdleSessionTombstonePath(this.resolveSessionDir(sessionName)), {
-        force: true,
-      });
-    } catch (error) {
-      emitDiagnostic({
-        level: 'warn',
-        phase: 'idle_expiry_tombstone_clear_failed',
-        data: {
-          session: sessionName,
-          error: error instanceof Error ? error.message : String(error),
-        },
-      });
-    }
+    clearIdleSessionTombstoneFile(this.sessionsDir, sessionName);
   }
 
   private repairTombstonePath(sessionName: string): string {
