@@ -44,8 +44,10 @@ import {
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
 import type { SessionRef, SessionState } from '../../../core/session-state.ts';
 import { handleAudioCommand } from './session-audio.ts';
+import { handleDebugCrashesCommand } from './session-debug-crashes.ts';
 import { handlePerfRuntimeCommand } from './session-perf-runtime.ts';
 import { handleNetworkCommand } from './session-network.ts';
+import type { ResolveRequestSessionRef } from '../../request-admission.ts';
 import {
   type DaemonFailureResponse,
   errorResponse,
@@ -57,6 +59,7 @@ export type SessionObservabilityCommandInput = {
   req: DaemonRequest;
   sessionName: string;
   sessionStore: SessionStore;
+  resolveSessionRef?: ResolveRequestSessionRef;
   bindDevice?: BindDeviceRuntime;
   bindExactDevice?: BindExactDeviceRuntime;
   requestScope?: PlatformRequestScope;
@@ -128,9 +131,6 @@ export async function handleSessionObservabilityCommands(
       throwIfCanceled: params.throwIfCanceled ?? (() => {}),
     });
   }
-  if (req.command === 'logs') {
-    return handleLogsCommand(params);
-  }
   if (req.command === 'events') {
     return await handleEventsCommand(req);
   }
@@ -139,6 +139,12 @@ export async function handleSessionObservabilityCommands(
   }
   if (req.command === 'audio') {
     return await handleAudioCommand(requireAudioSeams(params));
+  }
+  if (req.command === 'logs' || req.command === 'debug_crashes') {
+    const ref = params.sessionStore.lookup(params.sessionName);
+    return req.command === 'logs'
+      ? handleLogsCommand(params, ref)
+      : await handleDebugCrashesCommand(params, ref);
   }
 
   return null;
@@ -164,9 +170,11 @@ async function handleEventsCommand(req: DaemonRequest): Promise<DaemonResponse> 
 // logs
 // ---------------------------------------------------------------------------
 
-async function handleLogsCommand(params: ObservabilityInput): Promise<DaemonResponse> {
-  const { req, sessionName, sessionStore } = params;
-  const ref = sessionStore.lookup(sessionName);
+async function handleLogsCommand(
+  params: ObservabilityInput,
+  ref: SessionRef | undefined,
+): Promise<DaemonResponse> {
+  const { req, sessionStore } = params;
   if (!ref) {
     return errorResponse('SESSION_NOT_FOUND', 'logs requires an active session');
   }

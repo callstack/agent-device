@@ -22,6 +22,7 @@ import { isPositiveFiniteRect, pickLargestRect, rectContains } from '@agent-devi
 import {
   ANDROID_WINDOW_TYPE_INPUT_METHOD,
   isAgentTarget,
+  readAndroidScreenReaderFacts,
   readAndroidSiblingOrder,
   type AndroidNode,
   type AndroidUiHierarchy,
@@ -496,12 +497,16 @@ function createAndroidRawSnapshotNode(
   systemChrome: boolean,
   systemBar: RawSnapshotNode['systemBar'],
 ): AndroidRawSnapshotNode {
+  const importantForAccessibility = state.options.raw
+    ? readAndroidScreenReaderFacts(node)?.important
+    : undefined;
   return {
     index: state.nodes.length,
     type: (state.composeRoleFolds.get(node) ?? node).type ?? undefined,
     label: node.label ?? undefined,
     value: node.value ?? undefined,
     ...node.passiveFacts,
+    ...(importantForAccessibility === undefined ? {} : { importantForAccessibility }),
     identifier: node.identifier ?? undefined,
     bundleId: node.packageName ?? undefined,
     rect: node.rect,

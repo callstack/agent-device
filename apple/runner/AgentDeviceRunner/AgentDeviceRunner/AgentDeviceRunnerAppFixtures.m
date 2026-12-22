@@ -658,6 +658,20 @@ static NSTimeInterval AgentDeviceKeyboardBusyWindow(void) {
     self.alertFixtureStarted = YES;
     [self presentAlertDeclineChoiceFixture];
   }
+  // Two buttons share one label, the first disabled: the labeled choice must resolve the enabled
+  // button, not the first handle the label query answers.
+  if (!self.alertFixtureStarted &&
+      [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-duplicate-label"]) {
+    self.alertFixtureStarted = YES;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Duplicate labels"
+                                                                 message:@"Two buttons share one label"
+                                                              preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertAction *disabled = [UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil];
+    disabled.enabled = NO;
+    [alert addAction:disabled];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:NO completion:nil];
+  }
   if (!self.alertFixtureStarted &&
       [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-replacement-regression"]) {
     self.alertFixtureStarted = YES;

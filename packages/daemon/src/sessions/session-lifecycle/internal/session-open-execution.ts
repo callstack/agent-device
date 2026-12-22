@@ -645,14 +645,14 @@ function findBorrowedAttemptParentClaim(params: {
   device: DeviceInfo;
   sessionStore: SessionStore;
 }): DeviceClaim | undefined {
-  const parentRef = params.req.internal?.testAttemptParent;
-  if (parentRef === undefined || canHostScopedDevices(params.device)) return undefined;
-  const parentOwnership = params.sessionStore.resolveTestAttemptParent(parentRef).claimOwnership;
+  const parent = params.sessionStore.resolveTestAttemptParent(params.req);
+  if (parent === undefined || canHostScopedDevices(params.device)) return undefined;
+  const parentOwnership = parent.claimOwnership;
   if (parentOwnership === undefined) return undefined;
   const requestScopeRoot = resolveCallerScopeRoot(requestCwd(params.req, params.host));
   return findCoveringOpenSessionClaim({
     device: params.device,
-    parentSession: parentRef.address,
+    parentSession: parent.parentSession,
     parentOwnership,
     coveredClaimIsOwnedByRequest: (claim) =>
       resolveCallerScopeRoot(claim.workspace) === requestScopeRoot,

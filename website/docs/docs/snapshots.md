@@ -388,6 +388,9 @@ backends the XCTest runner tries.
   to conservative behavior there, and `androidSnapshot.occlusionScanUnavailable: true` tells you so.
 - `--raw` returns the tree as captured. It also keeps nodes Android marks invisible and stale
   application windows.
+- With `--raw --json`, Android nodes include `importantForAccessibility` when the snapshot helper
+  reports it. Both `true` and `false` are preserved. The field is absent when the value is unknown.
+  A layout container can report `false` while its children remain accessible to TalkBack.
 - `--raw` nodes carry four interaction facts that default and `-i` snapshots leave out. An absent
   field means the capture could not read it, not `false`:
   - `clickable`: the node accepts a tap.

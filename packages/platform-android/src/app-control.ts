@@ -2,11 +2,8 @@ import { AppError } from '@agent-device/kernel/errors';
 import type { AndroidAdbExecutor } from './adb-executor.ts';
 import { runAdbShell } from './adb-executor.ts';
 import { androidAdbResultError } from './adb-failure.ts';
-import {
-  androidActivityComponent,
-  isAmStartError,
-  parseAndroidLaunchComponent,
-} from './app-lifecycle.ts';
+import { androidActivityComponent } from './app-lifecycle.ts';
+import { isAmStartError, parseAndroidLaunchComponent } from './app-parsers.ts';
 
 const ANDROID_LAUNCHER_CATEGORY = 'android.intent.category.LAUNCHER';
 

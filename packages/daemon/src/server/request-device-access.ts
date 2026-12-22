@@ -35,17 +35,19 @@ import type { RequestDispatchLedger } from '../core/request-dispatch-ledger.ts';
  * #5129: resolves a request's test-attempt parent binding to its coverage: the parent's ownership
  * resolves when a gate runs the coverage check — under the claim lock — so a parent that retires
  * or re-acquires while the request is in flight cannot authorize coverage from a stale snapshot.
- * `undefined` when the request carries no binding.
+ * `undefined` when the request carries no binding or the bound parent is no longer the live
+ * session.
  */
 export function resolveTestAttemptParentClaim(params: {
   req: DaemonRequest;
   sessionStore: SessionStore;
 }): AttemptParentCoverage | undefined {
-  const parentRef = params.req.internal?.testAttemptParent;
-  if (parentRef === undefined) return undefined;
+  const parent = params.sessionStore.resolveTestAttemptParent(params.req);
+  if (parent === undefined) return undefined;
   return {
-    parentSession: parentRef.address,
-    resolveOwnership: () => params.sessionStore.resolveTestAttemptParent(parentRef).claimOwnership,
+    parentSession: parent.parentSession,
+    resolveOwnership: () =>
+      params.sessionStore.resolveTestAttemptParent(params.req)?.claimOwnership,
   };
 }
 

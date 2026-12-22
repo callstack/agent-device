@@ -72,6 +72,7 @@ const handleSessionObservabilityCommandGroup: SessionCommandHandler = async ({
   req,
   sessionName,
   sessionStore,
+  resolveSessionRef,
   bindDevice,
   bindExactDevice,
   requestScope,
@@ -87,6 +88,7 @@ const handleSessionObservabilityCommandGroup: SessionCommandHandler = async ({
     req,
     sessionName,
     sessionStore,
+    resolveSessionRef,
     bindDevice,
     bindExactDevice,
     requestScope,
@@ -187,6 +189,7 @@ const SESSION_COMMAND_HANDLER_IMPLS = {
   events: handleSessionObservabilityCommandGroup,
   network: handleSessionObservabilityCommandGroup,
   audio: handleSessionObservabilityCommandGroup,
+  debug_crashes: handleSessionObservabilityCommandGroup,
   prepare: async ({
     req,
     sessionName,

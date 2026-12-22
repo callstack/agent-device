@@ -1,6 +1,23 @@
 import type { CommandName } from '@agent-device/command-surface';
-import type { DebugSymbolsResult } from '@agent-device/contracts/observability';
+import type { DebugCrashesResult, DebugSymbolsResult } from '@agent-device/contracts/observability';
 import { resultOutput, type CliOutputFormatter, type CliOutput } from '../output-common.ts';
+
+function debugCliOutput(result: DebugSymbolsResult | DebugCrashesResult): CliOutput {
+  if ('kind' in result && result.kind === 'debugCrashes') {
+    return debugCrashesCliOutput(result);
+  }
+  return debugSymbolsCliOutput(result);
+}
+
+function debugCrashesCliOutput(result: DebugCrashesResult): CliOutput {
+  const lines = [result.message];
+  for (const report of result.reports) {
+    const timestamp = report.modifiedAt ?? 'unknown';
+    const destination = report.localPath ? ` -> ${report.localPath}` : '';
+    lines.push(`${report.category}  ${timestamp}  ${report.relativePath}${destination}`);
+  }
+  return { data: result, text: lines.join('\n') };
+}
 
 function debugSymbolsCliOutput(result: DebugSymbolsResult): CliOutput {
   const lines = [result.outPath, result.message];
@@ -13,7 +30,7 @@ function debugSymbolsCliOutput(result: DebugSymbolsResult): CliOutput {
 }
 
 export const debuggingCliOutputFormatters = {
-  debug: resultOutput(debugSymbolsCliOutput),
+  debug: resultOutput(debugCliOutput),
 } as const satisfies Partial<Record<CommandName, CliOutputFormatter>>;
 
 function formatDebugCrashSummary(result: DebugSymbolsResult): string[] {
