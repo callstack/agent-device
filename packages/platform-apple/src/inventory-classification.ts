@@ -1,9 +1,5 @@
 import type { AppleOS, DeviceInfo, DeviceTarget } from '@agent-device/kernel/device';
-import {
-  isCoreDeviceReachable,
-  parseDevicectlDevice,
-  type DevicectlDevice,
-} from './core/devicectl-device.ts';
+import { completeDevicectlSections, isCoreDeviceReachable } from './core/devicectl-device.ts';
 
 const APPLE_PRODUCT_TYPE_PATTERN = /^(iphone|ipad|ipod|appletv|realitydevice)/i;
 const APPLE_IPAD_PATTERN = /ipad/i;
@@ -14,6 +10,26 @@ const APPLE_WATCH_SIMULATOR_PATTERN = /\bSimRuntime\.watchOS-|\bSimDeviceType\.A
 const APPLE_MOBILE_LABEL_PATTERN = /\b(iphone|ipad|ipod)\b/i;
 const APPLE_TV_PRODUCT_TYPE_PATTERN = /^appletv/i;
 const APPLE_TV_LABEL_HINTS = ['apple tv', 'appletv', 'tvos'] as const;
+
+export type DevicectlAppleDevice = {
+  identifier?: string;
+  name?: string;
+  hardwareProperties?: {
+    platform?: string;
+    udid?: string;
+    productType?: string;
+    marketingName?: string;
+    reality?: string;
+  };
+  deviceProperties?: {
+    name?: string;
+    productType?: string;
+    deviceType?: string;
+    osVersionNumber?: string;
+  };
+  connectionProperties?: { tunnelState?: string };
+  properties?: unknown;
+};
 
 function normalizeAppleDescriptor(value: string | undefined): string {
   return (value ?? '').trim().toLowerCase();
@@ -74,46 +90,57 @@ function isAppleTvProductType(productType: string): boolean {
   return APPLE_TV_PRODUCT_TYPE_PATTERN.test(productType.trim());
 }
 
-function devicectlLabels(device: DevicectlDevice): string[] {
-  return [device.name ?? '', device.deviceType ?? ''];
+function devicectlLabels(device: DevicectlAppleDevice): string[] {
+  return [
+    device.name ?? '',
+    device.deviceProperties?.name ?? '',
+    device.deviceProperties?.deviceType ?? '',
+  ];
 }
 
-function resolveAppleTargetFromDevicectlDevice(device: DevicectlDevice): DeviceTarget {
-  if (isAppleTvPlatform(normalizeAppleDescriptor(device.platform))) return 'tv';
-  if (isAppleTvProductType(device.productType ?? '')) return 'tv';
+function devicectlProductType(device: DevicectlAppleDevice): string {
+  return device.hardwareProperties?.productType ?? device.deviceProperties?.productType ?? '';
+}
+
+export function resolveAppleTargetFromDevicectlDevice(device: DevicectlAppleDevice): DeviceTarget {
+  const platform = normalizeAppleDescriptor(device.hardwareProperties?.platform);
+  if (isAppleTvPlatform(platform)) return 'tv';
+  const productType = devicectlProductType(device);
+  if (isAppleTvProductType(productType)) return 'tv';
   return devicectlLabels(device).some(isAppleTvLabel) ? 'tv' : 'mobile';
 }
 
-/** devicectl lists simulators too; a record that does not state its reality is a physical device. */
-function isSimulatedDevicectlDevice(device: DevicectlDevice): boolean {
-  return device.reality !== undefined && device.reality.toLowerCase() !== 'physical';
-}
-
-function isSupportedAppleDevicectlDevice(device: DevicectlDevice): boolean {
-  const platform = normalizeAppleDescriptor(device.platform);
+export function isSupportedAppleDevicectlDevice(device: DevicectlAppleDevice): boolean {
+  const platform = normalizeAppleDescriptor(device.hardwareProperties?.platform);
   if (platform.includes('ios') || isAppleTvPlatform(platform) || isAppleVisionPlatform(platform)) {
     return true;
   }
-  if (isAppleProductType(device.productType ?? '')) return true;
+  if (isAppleProductType(devicectlProductType(device))) return true;
+  if (resolveAppleTargetFromLabel(device.deviceProperties?.deviceType ?? '')) return true;
   return devicectlLabels(device).some(isAppleTvLabel);
 }
 
-export function mapDevicectlAppleDevice(record: unknown): DeviceInfo | null {
-  const device = parseDevicectlDevice(record);
-  if (isSimulatedDevicectlDevice(device) || !isSupportedAppleDevicectlDevice(device)) return null;
-  const id = device.udid ?? device.identifier;
+export function mapDevicectlAppleDevice(record: DevicectlAppleDevice): DeviceInfo | null {
+  const device = completeDevicectlSections(record);
+  // devicectl lists simulators too. An unknown reality still counts as a physical device.
+  if (device.hardwareProperties?.reality === 'simulated') return null;
+  if (!isSupportedAppleDevicectlDevice(device)) return null;
+  const id = device.hardwareProperties?.udid ?? device.identifier ?? '';
+  const name = device.name ?? device.deviceProperties?.name ?? id;
   if (!id) return null;
   const target = resolveAppleTargetFromDevicectlDevice(device);
+  const model = device.hardwareProperties?.marketingName?.trim();
+  const osVersion = device.deviceProperties?.osVersionNumber?.trim();
   return {
     platform: 'apple',
     id,
-    name: device.name ?? id,
+    name,
     kind: 'device',
     target,
-    appleOs: resolveAppleOs(target, [device.productType ?? '', ...devicectlLabels(device)]),
-    ...(device.marketingName ? { model: device.marketingName } : {}),
-    ...(device.osVersion ? { osVersion: device.osVersion } : {}),
+    appleOs: resolveAppleOs(target, [devicectlProductType(device), ...devicectlLabels(device)]),
+    ...(model ? { model } : {}),
+    ...(osVersion ? { osVersion } : {}),
     iosPhysicalDeviceBackend: 'coredevice',
-    booted: isCoreDeviceReachable(device.tunnelState),
+    booted: isCoreDeviceReachable(device.connectionProperties?.tunnelState),
   };
 }

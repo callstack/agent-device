@@ -186,27 +186,54 @@ test('parseIosDeviceDetailsPayload reads the developer mode toggle and the disk 
   );
 });
 
-test('a report without the deprecated sections answers everything but the disk image', async () => {
-  // `devicectl --omit-deprecated-fields-in-json` shows the form that outlives the legacy sections. It
-  // has no disk image answer, and that has to stay unknown rather than read as a missing image.
-  const readiness = await readDeviceDetails(
-    JSON.stringify({
-      info: { outcome: 'success' },
+test('parseIosDeviceDetailsPayload reads `properties` only for a key the deprecated sections lack', () => {
+  // devicectl will drop the deprecated sections. Until then they are the one source for a fact, in
+  // either envelope and whatever their value, so `properties` cannot contradict them (#2683).
+  const properties = {
+    connection: { state: 'connected' },
+    state: { developerModeStatus: { enabled: { mode: 1 } } },
+  };
+  assert.deepEqual(parseIosDeviceDetailsPayload({ result: { properties } }), {
+    tunnelState: 'connected',
+    developerModeStatus: 'enabled',
+  });
+  const deviceProperties = { developerModeStatus: 'disabled' };
+  for (const result of [
+    { deviceProperties, properties },
+    { deviceProperties, device: { properties } },
+    { device: { deviceProperties }, properties },
+  ]) {
+    assert.equal(parseIosDeviceDetailsPayload({ result }).developerModeStatus, 'disabled');
+  }
+  assert.deepEqual(
+    parseIosDeviceDetailsPayload({
       result: {
-        properties: {
-          connection: { state: 'connected', transportType: 'wired' },
-          state: { bootState: 'booted', developerModeStatus: { disabled: {} } },
-        },
+        connectionProperties: { tunnelState: null },
+        deviceProperties: { developerModeStatus: null },
+        properties,
       },
     }),
+    {},
   );
+});
 
-  assert.deepEqual(readiness, {
+test('a recorded report without its deprecated sections leaves only the disk image unknown', async () => {
+  const { info, result } = JSON.parse(DEVICE_INFO_DETAILS_TEXT);
+  const { connectionProperties, deviceProperties, hardwareProperties, ...current } = result;
+  assert.ok(connectionProperties && deviceProperties && hardwareProperties);
+
+  assert.deepEqual(parseIosDeviceDetailsPayload({ info, result: current }), {
+    outcome: 'success',
+    transportType: 'wired',
+    tunnelIp: 'fd00:0000:0000::1',
+    developerModeStatus: 'enabled',
+    bootState: 'booted',
+  });
+  assert.deepEqual(await readDeviceDetails(JSON.stringify({ info, result: current })), {
     available: true,
-    developerMode: 'disabled',
+    developerMode: 'enabled',
     developerDiskImage: 'unknown',
     transportType: 'wired',
-    tunnelState: 'connected',
     remedies: DEVICE_REMEDIES,
   });
 });
@@ -236,13 +263,9 @@ test('resolveIosReadyHint falls back to generic guidance', () => {
 
 function detailsPayloadWithTransport(transportType: string): string {
   const payload = JSON.parse(DEVICE_INFO_DETAILS_TEXT) as {
-    result: {
-      connectionProperties: { transportType: string };
-      properties: { connection: { transportType: string } };
-    };
+    result: { connectionProperties: { transportType: string } };
   };
   payload.result.connectionProperties.transportType = transportType;
-  payload.result.properties.connection.transportType = transportType;
   return JSON.stringify(payload);
 }
 

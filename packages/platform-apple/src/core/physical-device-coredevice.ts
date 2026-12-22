@@ -12,11 +12,7 @@ import {
   IOS_DEVICE_READY_TIMEOUT_MS,
   IOS_DEVICECTL_MIN_TIMEOUT_SECONDS,
 } from './config.ts';
-import {
-  isCoreDeviceReachable,
-  parseDevicectlDevice,
-  type DevicectlDevice,
-} from './devicectl-device.ts';
+import { completeDevicectlSections, isCoreDeviceReachable } from './devicectl-device.ts';
 import {
   IOS_DEVICE_DEVELOPER_DISK_IMAGE_HINT,
   IOS_DEVICE_DEVELOPER_MODE_OFF_HINT,
@@ -272,24 +268,106 @@ async function runCoreDeviceDetails(
  * exposes developer disk image services, are two separate answers the device gives, and a reader
  * that turns them into a verdict has to be able to see that one arrived and the other did not.
  */
-type IosDeviceDetails = DevicectlDevice & { outcome?: string };
+export type IosDeviceDetails = {
+  outcome?: string;
+  transportType?: string;
+  tunnelState?: string;
+  tunnelIp?: string;
+  /** `deviceProperties.developerModeStatus`, spelled as CoreDevice spells it. */
+  developerModeStatus?: string;
+  /** `deviceProperties.ddiServicesAvailable`, which is what the device says about its developer disk image. */
+  developerDiskImageServicesAvailable?: boolean;
+  /** `deviceProperties.bootState`, which says whether the device was awake enough to answer at all. */
+  bootState?: string;
+};
 
-/** The device sits either on `result` or on `result.device`; a direct field wins over a nested one. */
-export function parseIosDeviceDetailsPayload(payload: unknown): IosDeviceDetails {
-  const { info, result } = (payload ?? {}) as {
-    info?: { outcome?: unknown };
-    result?: { device?: unknown };
+/**
+ * What one payload reports, whichever of the two shapes CoreDevice used. Fields arrive either on
+ * `result` or nested under `result.device`, and that is a fact about the payload rather than about
+ * any field, so the shapes are collapsed into one pair of sections before anything is read: a parser
+ * that prefers the direct value per field has to spell the fallback out every time it grows a field,
+ * which is how a new state ends up read from only one of the two shapes (#2683).
+ */
+/** The payload\'s two sections, after the shape difference between releases is resolved. */
+type ReportedSections = {
+  connectionProperties?: Record<string, unknown>;
+  deviceProperties?: Record<string, unknown>;
+  properties?: unknown;
+};
+
+function readReportedSections(result: object): ReportedSections {
+  const source = result as {
+    device?: unknown;
+    connectionProperties?: unknown;
+    deviceProperties?: unknown;
+    properties?: unknown;
   };
-  const outcome = readNonEmptyString(info?.outcome);
+  const nested = asRecord(source.device);
   return {
-    ...(outcome ? { outcome } : {}),
-    ...parseDevicectlDevice(result?.device),
-    ...parseDevicectlDevice(result),
+    connectionProperties: mergeReportedSections(
+      asRecord(source.connectionProperties),
+      asRecord(nested?.connectionProperties),
+    ),
+    deviceProperties: mergeReportedSections(
+      asRecord(source.deviceProperties),
+      asRecord(nested?.deviceProperties),
+    ),
+    properties: source.properties ?? nested?.properties,
   };
+}
+
+/** Direct wins wherever it spelled a value; the nested section fills the fields it left blank. */
+function mergeReportedSections(
+  direct: Record<string, unknown> | undefined,
+  nested: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  if (!direct) return nested;
+  if (!nested) return direct;
+  const merged: Record<string, unknown> = { ...nested };
+  for (const [key, value] of Object.entries(direct)) {
+    if (value !== undefined) merged[key] = value;
+  }
+  return merged;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : undefined;
+}
+
+export function parseIosDeviceDetailsPayload(payload: unknown): IosDeviceDetails {
+  const result = asRecord((payload as { result?: unknown } | undefined)?.result);
+  if (!result) return {};
+  const { connectionProperties, deviceProperties } = completeDevicectlSections(
+    readReportedSections(result),
+  );
+  return {
+    ...withValue(
+      'outcome',
+      readNonEmptyString((payload as { info?: { outcome?: unknown } })?.info?.outcome),
+    ),
+    ...withValue('tunnelState', readNonEmptyString(connectionProperties?.tunnelState)),
+    ...withValue('transportType', readNonEmptyString(connectionProperties?.transportType)),
+    ...withValue('tunnelIp', readNonEmptyString(connectionProperties?.tunnelIPAddress)),
+    ...withValue('developerModeStatus', readNonEmptyString(deviceProperties?.developerModeStatus)),
+    ...withValue(
+      'developerDiskImageServicesAvailable',
+      readBoolean(deviceProperties?.ddiServicesAvailable),
+    ),
+    ...withValue('bootState', readNonEmptyString(deviceProperties?.bootState)),
+  };
+}
+
+/**
+ * Reports a field only when the payload carried it. An absent state has to stay absent so the reader
+ * can tell that the device said nothing from the device saying no.
+ */
+function withValue<K extends keyof IosDeviceDetails>(
+  key: K,
+  value: IosDeviceDetails[K],
+): Pick<IosDeviceDetails, K> {
+  return value === undefined
+    ? ({} as Pick<IosDeviceDetails, K>)
+    : ({ [key]: value } as Pick<IosDeviceDetails, K>);
 }
 
 function readNonEmptyString(value: unknown): string | undefined {

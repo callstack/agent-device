@@ -7,6 +7,7 @@ import {
   mapDevicectlAppleDevice,
   resolveAppleOs,
   resolveAppleTargetFromLabel,
+  type DevicectlAppleDevice,
 } from './inventory-classification.ts';
 
 const IOS_DEVICECTL_LIST_TIMEOUT_MS = 8_000;
@@ -15,7 +16,7 @@ const XCTRACE_DEVICE_LINE_PATTERN =
   /^(?<name>.+?)\s+(?:\[(?<idBracket>[^[\]]+)\]|\((?<osVersion>[^)]+)\)\s+\((?<idParen>[^)]+)\))\s*$/;
 
 type DevicectlListDevicesPayload = {
-  result?: { devices?: unknown[] };
+  result?: { devices?: DevicectlAppleDevice[] };
 };
 
 export function parseXctracePhysicalAppleDevices(output: string): DeviceInfo[] {
