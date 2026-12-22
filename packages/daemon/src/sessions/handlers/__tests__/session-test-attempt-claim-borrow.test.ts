@@ -153,8 +153,7 @@ function harness(sessionStore: SessionStore) {
         return nestedResponse;
       },
     });
-  // The real snapshot route over the suite's snapshot runtime fixture: a genuine device read of
-  // the parent's bound device, not a synthetic admission call.
+  // The suite's real snapshot route: a genuine device read of the parent's bound device, not a synthetic admission call.
   const snapshot = async (
     session: string,
     cwd: string,
@@ -245,8 +244,7 @@ test('the parent keeps its claim, snapshot, and close after a failing attempt (#
   fs.writeFileSync(path.join(root, 'first-launch.ad'), 'context platform=android\nopen "Demo"\n');
   const { run, snapshot } = harness(sessionStore);
   await openParent(run, root);
-  // The attempt's borrowed open fails after the borrow: the rollback must not touch the
-  // parent's claim, and no claim of the attempt's own may be recorded.
+  // The borrowed open fails after the borrow: the rollback must touch neither the parent's claim nor one of the attempt's own.
   mockPrepareOpen.mockRejectedValueOnce(new Error('launch failed'));
 
   const response = await run({
@@ -308,9 +306,8 @@ test('the parent keeps its claim, snapshot, and close after a cancelled attempt 
     clearRequestAbortRegistration(suiteRegistration);
   }
 
-  // The borrowed open reached prepare (the hook ran during it), and the attempt ended as a typed
-  // cancellation — an unrelated error fails here. The assertion checks the public typed reason
-  // structurally: 'request_canceled' on a COMMAND_FAILED error.
+  // The borrowed open reached prepare and ended as a typed cancellation; an unrelated error fails here.
+  // The assertion checks the public typed reason structurally: 'request_canceled' on COMMAND_FAILED.
   assert.equal(prepareCalls, 1);
   if (thrown !== undefined) {
     const thrownError = thrown as { code?: string; details?: { reason?: string } };
@@ -422,8 +419,7 @@ test('a stale binding after a same-name same-daemon reopen is refused at both ga
   assert.equal(staleOpen.error.code, 'DEVICE_IN_USE');
   assert.deepEqual(claimOwnerTokens(), [reopenedToken]);
 
-  // The admission gate refuses the stale binding too: the record now carries the reopened
-  // parent's token, which the captured pre-reopen ownership no longer matches.
+  // The admission gate refuses the stale binding too: the record carries the reopened parent's token.
   const admission = makeAdmission(stateDir, ATTEMPT, root, {
     parentSession: PARENT,
     resolveOwnership: () => firstOwnership,
@@ -613,8 +609,7 @@ test('a borrowed attempt reopened after the parent released is refused before pr
   assert.equal(parentClose?.ok, true, JSON.stringify(parentClose));
   assert.deepEqual(claimSessions(), []);
 
-  // The repeat open of the borrowed attempt is refused with the typed reason: it borrowed a
-  // claim that no longer exists, and the refusal precedes any preparation or app effect.
+  // The repeat open refuses with the typed reason before any preparation: it borrowed a claim that no longer exists.
   const repeat = await run({
     command: 'open',
     session: ATTEMPT,
@@ -746,11 +741,15 @@ test('a parent retired before the ownership check cannot authorize its attempt (
   const { run } = harness(sessionStore);
   await openParent(run, root);
   const captured = sessionStore.lookup(PARENT) as SessionRef;
-  // The production coverage resolver, while the parent is live and holds the claim.
-  const coverage = resolveTestAttemptParentClaim({
-    req: { internal: { testAttemptParent: captured } } as DaemonRequest,
-    sessionStore,
-  });
+  const req: DaemonRequest = {
+    token: 'test',
+    command: 'open',
+    session: ATTEMPT,
+    positionals: ['Demo'],
+    flags: {},
+    internal: { testAttemptParent: captured },
+  };
+  const coverage = resolveTestAttemptParentClaim({ req, sessionStore });
   const admission = makeAdmission(stateDir, ATTEMPT, root, coverage);
   // The parent retires while its durable claim record survives.
   assert.ok(sessionStore.retire(captured));
