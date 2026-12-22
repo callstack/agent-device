@@ -24,13 +24,22 @@ extension RunnerTests {
         if self.requestLitPanel != nil, let refusal = Self.litPanelBackendPinRefusal(command) {
           return .response(refusal)
         }
-        var target = context.observation == nil
-          ? self.takeSnapshotCaptureTarget(app: context.app)
-          : SnapshotCaptureTarget(
+        var target: SnapshotCaptureTarget
+        if context.observation != nil {
+          target = SnapshotCaptureTarget(
             app: context.app,
             bundleId: command.appBundleId?.trimmedNonEmpty,
             processIdentifier: Self.processIdentifier(of: context.app)
           )
+        } else if context.servesSpringboard {
+          target = SnapshotCaptureTarget(
+            app: context.app,
+            bundleId: Self.springboardBundleId,
+            processIdentifier: Self.processIdentifier(of: context.app)
+          )
+        } else {
+          target = self.takeSnapshotCaptureTarget(app: context.app)
+        }
         target.litPanelSurface = self.litPanelState.surface
         target.refusesSystemAlertSubstitution = context.observation != nil
         // Snapshot commands skip `executePrepared`, which starts every other command without a

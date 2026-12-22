@@ -116,7 +116,7 @@ extension RunnerTests {
     /// Set when `app` is a system surface served in place over the still-bound session app (#2438).
     var systemSurface: SystemSurfaceHost? = nil
     var observation: SnapshotObservationPayload? = nil
-    /// Set when `app` is SpringBoard serving a coordinate tap in place (iOS only).
+    /// Set when `app` is SpringBoard serving a command directly in place (iOS only).
     var servesSpringboard = false
   }
 
@@ -559,6 +559,41 @@ extension RunnerTests {
       )))
 #endif
     }
+    if let rawSurface = command.surface?.trimmedNonEmpty,
+      rawSurface.lowercased() != "app",
+      command.resolvedIosSurface == nil
+    {
+      return .response(Response(
+        ok: false,
+        error: ErrorPayload(
+          code: RunnerWireErrorCode.invalidArgs,
+          message: "Invalid runner surface: \(rawSurface). Use springboard."
+        )
+      ))
+    }
+    if command.resolvedIosSurface == .springboard {
+      if command.command == .terminate || command.command == .activate {
+        return .response(Response(
+          ok: false,
+          error: ErrorPayload(
+            code: RunnerWireErrorCode.invalidArgs,
+            message: "\(command.command.rawValue) does not accept surface 'springboard'"
+          )
+        ))
+      }
+#if os(iOS)
+      if command.traits.isInteraction { applyInteractionStabilizationIfNeeded() }
+      return .context(ActiveCommandContext(app: springboard, servesSpringboard: true))
+#else
+      return .response(Response(
+        ok: false,
+        error: ErrorPayload(
+          code: "UNSUPPORTED_OPERATION",
+          message: "surface 'springboard' is supported on iOS and iPadOS runners only"
+        )
+      ))
+#endif
+    }
     if routeToSpringboard {
       return .context(ActiveCommandContext(app: springboard, servesSpringboard: true))
     }
@@ -802,6 +837,9 @@ extension RunnerTests {
     _ command: Command
   ) -> Bool? {
 #if os(iOS)
+    if command.resolvedIosSurface == .springboard && isCoordinateOnlyTap(command) {
+      return false
+    }
     guard command.command == .keyboardPress || command.needsVoiceOverForeground || isCoordinateOnlyTap(command) else {
       return false
     }

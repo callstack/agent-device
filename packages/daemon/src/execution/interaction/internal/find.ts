@@ -57,7 +57,10 @@ import { executeFocusPoint } from '../../focus-runtime.ts';
 import { confirmIosOffscreenTargetVisible } from '../../offscreen-target-probe.ts';
 import { executeBoundTypeText, parseTypeTextRequest } from '../../type-text-runtime.ts';
 import { dispatchFindReadOnlyViaRuntime } from '../../selector-runtime.ts';
-import { admitAndBindSnapshotCapture } from '../../../core/snapshot-runtime-binding.ts';
+import {
+  admitAndBindSnapshotCapture,
+  hasActiveSessionTarget,
+} from '../../../core/snapshot-runtime-binding.ts';
 import type { BoundSelectorQuery } from '../../../core/selector-operation-binding.ts';
 import { runtimeExecutionFromContext } from '../../../core/snapshot-runtime-capture-input.ts';
 import type { FocusPointInput } from '@agent-device/contracts/focus-runtime';
@@ -157,7 +160,7 @@ export async function handleFindCommands(params: FindRouteInput): Promise<Daemon
     device,
     sessionAddress: sessionRef.address,
     plan: resolveSelectorCaptureRuntimePlan({
-      hasActiveApp: admittedTarget.appBundleId !== undefined,
+      hasActiveApp: hasActiveSessionTarget(admittedTarget),
       intent: findRuntimeIntent(action),
     }),
     inspectFacts: params.inspectFacts,
@@ -546,7 +549,10 @@ function contextFromTargetContext(
   ctx: FindContext,
   target: SessionTargetContext = ctx.mutations.requireTargetContext(),
 ) {
-  return contextFromFlags(ctx.logPath, ctx.req.flags, target.appBundleId, target.traceLogPath);
+  return {
+    ...contextFromFlags(ctx.logPath, ctx.req.flags, target.appBundleId, target.traceLogPath),
+    ...(target.surface === undefined ? {} : { surface: target.surface }),
+  };
 }
 
 /**

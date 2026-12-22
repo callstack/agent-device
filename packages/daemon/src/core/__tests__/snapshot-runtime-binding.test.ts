@@ -302,3 +302,45 @@ test('the capture carries each keyboard route fact only when the owner facts ser
   expect(dismissOnly.ok && dismissOnly.keyboardDismissServed).toBe(true);
   expect(dismissOnly.ok && 'keyboardEnterServed' in dismissOnly).toBe(false);
 });
+
+test('admits iOS snapshot binding without appBundleId on --surface springboard and forwards surface', async () => {
+  const fixture = snapshotRuntimeFixture();
+  const capture = vi.fn<(input: CaptureSnapshotInput) => Promise<SnapshotResult>>(async () => ({
+    backend: 'xctest',
+    producer: 'apple-runner',
+    nodes: [],
+  }));
+  const sessionStore = makeSessionStore();
+  const session = 'ios-springboard';
+  sessionStore.publish(
+    session,
+    makeIosSession(session, {
+      device: IOS_SIMULATOR,
+      appBundleId: undefined,
+      surface: 'springboard',
+    }),
+  );
+  const resolved = await resolveBoundSnapshotCaptureRuntime(
+    {
+      createCommandSurface: fakeCreateCommandSurface,
+      platformServices: fixture.platformServices,
+      req: { command: 'snapshot', positionals: [], session, token: 't' },
+      sessionName: session,
+      logPath: `/tmp/${session}.log`,
+      sessionStore,
+      inspectFacts: fixture.inspectFacts,
+      bindDevice: async (device, use) => {
+        const bound = await fixture.bindDevice(device, use);
+        return { ...bound, operations: { ...bound.operations, captureSnapshot: capture } };
+      },
+    },
+    'snapshot',
+  );
+  expect(resolved.ok).toBe(true);
+  if (!resolved.ok) return;
+  await resolved.captureSnapshot();
+  expect(capture.mock.calls[0]?.[0]).toMatchObject({
+    options: { surface: 'springboard' },
+    execution: { surface: 'springboard' },
+  });
+});
