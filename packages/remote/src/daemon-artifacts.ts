@@ -586,14 +586,7 @@ async function downloadResponseArtifacts(
 ): Promise<DaemonResponse> {
   const artifacts = Array.isArray(response.data?.artifacts) ? response.data.artifacts : [];
   const data = withoutScriptFieldOwner(response.data);
-  if (artifacts.length === 0) {
-    if (req.command !== 'debug_crashes') {
-      return data === response.data ? response : { ok: true, data };
-    }
-    const nextData: Record<string, unknown> = { ...(data ?? {}) };
-    await finalizeDebugCrashReports(nextData, req, new Map());
-    return { ok: true, data: nextData };
-  }
+  if (artifacts.length === 0) return await emptyArtifactsResponse(response, data, req);
   const nextData: Record<string, unknown> = { ...(data ?? {}) };
   const nextArtifacts: DaemonArtifact[] = [];
   const recording = isRecordStop(req) ? recordingDelivery() : undefined;
@@ -615,6 +608,19 @@ async function downloadResponseArtifacts(
   recording?.report(nextData);
   await finalizeDebugCrashReports(nextData, req, crashReportPaths);
   if (dropped.length > 0) discloseDroppedArtifacts(nextData, dropped);
+  return { ok: true, data: nextData };
+}
+
+async function emptyArtifactsResponse(
+  response: Extract<DaemonResponse, { ok: true }>,
+  data: DaemonResponseData | undefined,
+  req: DaemonWireRequest,
+): Promise<DaemonResponse> {
+  if (req.command !== 'debug_crashes') {
+    return data === response.data ? response : { ok: true, data };
+  }
+  const nextData: Record<string, unknown> = { ...(data ?? {}) };
+  await finalizeDebugCrashReports(nextData, req, new Map());
   return { ok: true, data: nextData };
 }
 
