@@ -3,9 +3,16 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { macOsDesktop } from '@agent-device/platform-apple/macos-desktop';
 import {
   prepareIosRunner,
+  prewarmAppleRunnerCache,
   prewarmIosRunnerSession,
 } from '@agent-device/platform-apple/runner/operations';
+import { withDiagnosticsScope } from '@agent-device/host-kit/diagnostics';
+import {
+  clearRequestAbortRegistration,
+  registerRequestAbort,
+} from '@agent-device/host-kit/request';
 import { createAppleApplicationTools } from './platform-runtime-apple-application-tools.ts';
+import { createAppleAutomationKeepHotHost } from './platform-runtime-apple-automation-keep-hot.ts';
 
 vi.mock('@agent-device/platform-apple/macos-desktop', () => {
   const operations = { frontmostApp: vi.fn(), runAlertAction: vi.fn() };
@@ -18,6 +25,7 @@ vi.mock('@agent-device/platform-apple/runner/operations', () => ({
     healthCheckMs: 3,
   })),
   prewarmIosRunnerSession: vi.fn(async () => {}),
+  prewarmAppleRunnerCache: vi.fn(async () => {}),
 }));
 
 const mockResolveFrontmostMacOsApp = vi.mocked((await macOsDesktop()).frontmostApp);
@@ -63,6 +71,35 @@ test('the runner session prewarm forwards the request execution, signal, and err
       signal,
     }),
   );
+});
+
+test('every prewarm names the request that scheduled it, even when that request ends first', async () => {
+  mockPrewarmIosRunnerSession.mockClear();
+  const registration = registerRequestAbort('open-1')!;
+  const buildRequest = registration.controller.signal;
+  const execution = { requestId: 'open-1' };
+  const tools = createAppleApplicationTools(process.env);
+
+  await withDiagnosticsScope(
+    { session: 'default', requestId: 'open-1', command: 'open' },
+    async () => {
+      createAppleAutomationKeepHotHost().keepHot(iosSimulator);
+    },
+  );
+  const prewarms = [
+    tools.prewarmRunnerCache(iosSimulator, execution, buildRequest),
+    tools.prewarmRunnerSession(iosSimulator, execution, buildRequest, false),
+  ];
+  clearRequestAbortRegistration(registration);
+  await Promise.all(prewarms);
+
+  const scheduled = expect.objectContaining({ requestId: 'open-1', buildRequest });
+  await vi.waitFor(() => expect(prewarmAppleRunnerCache).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(prewarmAppleRunnerCache).mock.calls).toEqual([
+    [iosSimulator, scheduled],
+    [iosSimulator, scheduled],
+  ]);
+  expect(mockPrewarmIosRunnerSession).toHaveBeenCalledExactlyOnceWith(iosSimulator, scheduled);
 });
 
 test('preparing the runner spends the requested budget on stale-bundle cleanup, build, health, and startup', async () => {

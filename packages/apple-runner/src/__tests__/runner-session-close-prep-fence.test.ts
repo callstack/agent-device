@@ -3,7 +3,11 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, test, vi } from 'vitest';
-import { createRequestCanceledError, isRequestCanceledError } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  createRequestCanceledError,
+  isRequestCanceledError,
+} from '@agent-device/kernel/errors';
 import type { ExecBackgroundResult, ExecResult } from '@agent-device/host-kit/command';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { appleRunnerTestHost } from '../test-host.ts';
@@ -95,6 +99,7 @@ import {
   ensureRunnerSession,
   releaseIosRunnerOnClose,
 } from '../runner-session.ts';
+import { prewarmAppleRunnerCache, prewarmIosRunnerSession } from '../index.ts';
 import { runnerPrepProcessChildren } from '../runner-xctestrun.ts';
 import { runnerStartTeardownPending } from '../runner-artifact.ts';
 
@@ -296,6 +301,26 @@ test('a start after a settled teardown opens fresh and builds', async () => {
     'the independent open built its own runner',
   );
   assert.equal(next.deviceId, device.id);
+});
+
+test('the keep-hot prewarm, the session prewarm and the first command of one request run one build', async () => {
+  const device = { ...IOS_ADMISSION_SIMULATOR, id: 'runner-one-failed-build-sim' };
+  const { signal } = new AbortController();
+  appleRunnerTestHost.update({
+    getRequestSignal: (id?: string) => (id === 'open-1' ? signal : undefined),
+  });
+  mockBuildForTesting.mockRejectedValue(new AppError('COMMAND_FAILED', 'signing failed'));
+  const request = { requestId: 'open-1' };
+
+  const keepHot = prewarmAppleRunnerCache(device, request);
+  const session = prewarmIosRunnerSession(device, { ...request, healthCheck: false });
+  await Promise.all([keepHot, session]);
+  await assert.rejects(
+    ensureRunnerSession(device, request),
+    (error: unknown) => error instanceof AppError && error.details?.error === 'signing failed',
+  );
+
+  assert.equal(mockBuildForTesting.mock.calls.length, 1);
 });
 
 /**

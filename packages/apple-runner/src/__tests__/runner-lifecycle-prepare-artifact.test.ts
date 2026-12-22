@@ -342,6 +342,7 @@ function assertBadCacheRecoverySideEffects(
     cleanStaleBundles: true,
     forceRunnerXctestrunRebuild: true,
     startAdmission: firstCallOptions?.startAdmission,
+    buildRequest: undefined,
   });
   // Every start of the prepare loop shares one admission token: the rebuild
   // is the replacement build for the failed attempts, not a newcomer.

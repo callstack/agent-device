@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, test, vi } from 'vitest';
-import { isRequestCanceledError } from '@agent-device/kernel/errors';
+import { AppError, discloseDispatch, isRequestCanceledError } from '@agent-device/kernel/errors';
 import type { ExecResult } from '@agent-device/host-kit/command';
 import { appleRunnerTestHost } from '../test-host.ts';
 import {
@@ -13,6 +14,7 @@ import {
   openRunnerStartAdmission,
   runnerStartAdmitsPreparation,
 } from '../runner-artifact.ts';
+import { stopRunnerPrepProcesses } from '../runner-disposal.ts';
 import { IOS_SIMULATOR } from './device-fixtures.ts';
 import { seedRunnerProductBundle, writeXctestrunFixture } from './runner-xctestrun.fixtures.ts';
 import { mkdtempForTestSync } from './tmp-dir.ts';
@@ -175,6 +177,114 @@ test('a spawn still admitted by a remaining waiter builds', async () => {
 
   assert.equal(runCmdStreaming.mock.calls.length, 1, 'the surviving waiter kept the build alive');
   assert.equal(built.artifact, 'rebuilt');
+});
+
+/** Requests as the daemon registers them: one live signal per id, dropped when the request ends. */
+function requestRegistry() {
+  const live = new Map<string, AbortSignal>();
+  appleRunnerTestHost.update({ getRequestSignal: (id) => (id ? live.get(id) : undefined) });
+  const register = (id: string) => live.set(id, new AbortController().signal).get(id)!;
+  return { live, register };
+}
+
+type BuildOptions = Parameters<typeof ensureXctestrunArtifact>[1];
+
+async function failedBuild(options: BuildOptions, device = IOS_SIMULATOR): Promise<AppError> {
+  const failure = await ensureXctestrunArtifact(device, options).catch((error: unknown) => error);
+  assert.ok(failure instanceof AppError);
+  return failure;
+}
+
+function failEveryBuild(): void {
+  runCmdStreaming.mockImplementation(async () => {
+    throw new AppError('COMMAND_FAILED', `build ${runCmdStreaming.mock.calls.length} failed`);
+  });
+}
+
+test('one request pays for one failed build of one destination', async () => {
+  const { register } = requestRegistry();
+  register('open-1');
+  failEveryBuild();
+
+  const first = await failedBuild({ requestId: 'open-1' });
+  const { details } = first;
+  // A step stamps its own verdict on the failure it reports; the next step must not inherit it.
+  discloseDispatch(first, 'no');
+  const second = await failedBuild({ requestId: 'open-1' });
+  assert.equal(runCmdStreaming.mock.calls.length, 1);
+  assert.equal(second.message, first.message);
+  assert.deepEqual(second.details, details);
+
+  const otherDevice = await failedBuild(
+    { requestId: 'open-1' },
+    { ...IOS_SIMULATOR, id: 'other-sim' },
+  );
+  assert.equal(otherDevice.details?.error, 'build 2 failed');
+  const otherSet = await failedBuild(
+    { requestId: 'open-1' },
+    { ...IOS_SIMULATOR, simulatorSetPath: '/tmp/other-set' },
+  );
+  assert.equal(otherSet.details?.error, 'build 3 failed');
+  // The derived directory is pinned here, so only the cache key can tell the inputs apart.
+  appleRunnerTestHost.update({
+    hostEnvironment: () => ({
+      env: { ...process.env, AGENT_DEVICE_IOS_BUNDLE_ID: 'com.example.changed' },
+      cwd: process.cwd(),
+    }),
+  });
+  const changedInputs = await failedBuild({ requestId: 'open-1' });
+  assert.equal(changedInputs.details?.error, 'build 4 failed');
+});
+
+test('a build whose request ended neither reads nor leaves a failure for the next owner of its id', async () => {
+  const { live, register } = requestRegistry();
+  const ended = register('open-1');
+  runCmdStreaming.mockImplementationOnce(async () => {
+    register('open-1');
+    throw new AppError('COMMAND_FAILED', 'detached build failed');
+  });
+  await failedBuild({ requestId: 'open-1', buildRequest: ended });
+
+  failEveryBuild();
+  const next = await failedBuild({ requestId: 'open-1' });
+  assert.equal(next.details?.error, 'build 2 failed');
+  const late = await failedBuild({ requestId: 'open-1', buildRequest: ended });
+  assert.equal(late.details?.error, 'build 3 failed');
+  live.clear();
+  await failedBuild({ requestId: 'open-1' });
+  assert.equal(runCmdStreaming.mock.calls.length, 4);
+});
+
+test.each([
+  ['a host deadline', async () => {}, { timeoutMs: 5 }],
+  [
+    'an outside signal',
+    async (child: EventEmitter) => Object.assign(child, { signalCode: 'SIGKILL' }),
+    {},
+  ],
+  [
+    'a teardown that already settled',
+    async () => await stopRunnerPrepProcesses(IOS_SIMULATOR.id),
+    {},
+  ],
+] as const)('a build stopped by %s is not a failed build', async (_name, stop, details) => {
+  requestRegistry().register('open-1');
+  const child = new EventEmitter();
+  appleRunnerTestHost.update({
+    runAppleToolCommand: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
+    isCommandTimeoutError: (error): error is AppError =>
+      (error as AppError).details?.timeoutMs !== undefined,
+  });
+  runCmdStreaming.mockImplementationOnce(async (_command, _args, options) => {
+    options.onSpawn(child);
+    await stop(child);
+    throw new AppError('COMMAND_FAILED', 'xcodebuild exited with code 1', details);
+  });
+  await failedBuild({ requestId: 'open-1' });
+
+  failEveryBuild();
+  const next = await failedBuild({ requestId: 'open-1' });
+  assert.equal(next.details?.error, 'build 2 failed');
 });
 
 /** Stands in for a successful `xcodebuild build-for-testing`: the products land under SYMROOT. */

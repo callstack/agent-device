@@ -22,6 +22,8 @@ export type AppleRunnerCommandOptions = AppleRunnerRequestOptions & {
 
 export type AppleRunnerLifecycleOptions = AppleRunnerCommandOptions & {
   buildTimeoutMs?: number;
+  /** The signal of the request that pays for a build, read before the build is scheduled. */
+  buildRequest?: AbortSignal;
   forceRunnerXctestrunRebuild?: boolean;
   /** The session is started ahead of any command that needs it (a prewarm). */
   speculative?: boolean;

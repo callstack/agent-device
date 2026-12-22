@@ -1,10 +1,16 @@
 import type { DeviceReadinessRuntimeHost } from '@agent-device/contracts/device-readiness-runtime';
+import { getDiagnosticsMeta } from '@agent-device/host-kit/diagnostics';
+import { getRequestSignal } from '@agent-device/host-kit/request';
 
 export function createAppleAutomationKeepHotHost(): DeviceReadinessRuntimeHost['appleAutomation'] {
   return Object.freeze({
     keepHot: (device) => {
+      const { requestId } = getDiagnosticsMeta();
+      const buildRequest = getRequestSignal(requestId);
       void import('@agent-device/platform-apple/runner/operations')
-        .then(({ prewarmAppleRunnerCache }) => prewarmAppleRunnerCache(device, {}))
+        .then(({ prewarmAppleRunnerCache }) =>
+          prewarmAppleRunnerCache(device, { requestId, buildRequest }),
+        )
         .catch(() => {});
     },
     wasRecentlyObservedBooted: async (device) => {

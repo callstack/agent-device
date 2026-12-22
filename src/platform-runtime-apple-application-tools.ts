@@ -1,3 +1,4 @@
+import { getRequestSignal } from '@agent-device/host-kit/request';
 import type {
   AppleApplicationTools,
   AppleRunnerSessionPrewarmOptions,
@@ -54,8 +55,9 @@ export function createAppleApplicationTools(env: Readonly<EnvMap>): AppleApplica
   return Object.freeze({
     resolveOpenTarget: async (device, input) => await resolveAppleOpenTarget(device, input, env),
     prewarmRunnerCache: async (device, execution, signal) => {
+      const runnerOptions = appleRunnerOptions(execution, signal);
       const { prewarmAppleRunnerCache } = await loadRunnerOperations();
-      await prewarmAppleRunnerCache(device, appleRunnerOptions(execution, signal));
+      await prewarmAppleRunnerCache(device, runnerOptions);
     },
     prewarmRunnerSession: async (
       device,
@@ -64,9 +66,10 @@ export function createAppleApplicationTools(env: Readonly<EnvMap>): AppleApplica
       propagateError,
       options?: AppleRunnerSessionPrewarmOptions,
     ) => {
+      const runnerOptions = appleRunnerOptions(execution, signal);
       const { prewarmIosRunnerSession } = await loadRunnerOperations();
       await prewarmIosRunnerSession(device, {
-        ...appleRunnerOptions(execution, signal),
+        ...runnerOptions,
         propagateError,
         ...options,
       });
@@ -164,6 +167,7 @@ async function resolveMacOsSurface(
 function appleRunnerOptions(execution: PrepareAppleRunnerInput['execution'], signal: AbortSignal) {
   return {
     requestId: execution.requestId,
+    buildRequest: getRequestSignal(execution.requestId),
     logPath: execution.logPath,
     traceLogPath: execution.traceLogPath,
     verbose: execution.verbose,
