@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import type { Server } from 'node:net';
-import { afterEach, test } from 'vitest';
+import net, { type Server } from 'node:net';
+import { afterEach, test, vi } from 'vitest';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import { createUsbmuxRunnerTransport } from '../runner-usbmux.ts';
@@ -345,13 +345,46 @@ test.each([
   assert.deepEqual(await readUdidsFrom(body), expected);
 });
 
-test('a usbmuxd answer without a device list is a failed read', async () => {
-  await assert.rejects(
-    readUdidsFrom(
-      '<key>MessageType</key><string>Result</string><key>Number</key><integer>1</integer>',
-    ),
-    /device list/,
-  );
+test.each([
+  [
+    'no device list',
+    '<key>MessageType</key><string>Result</string><key>Number</key><integer>1</integer>',
+  ],
+  ['a device list that is not an array', '<key>DeviceList</key><string/>'],
+  [
+    'a device list only inside another value',
+    '<key>X</key><dict><key>DeviceList</key><array/></dict>',
+  ],
+  [
+    'an entry without a UDID',
+    '<key>DeviceList</key><array><dict><key>DeviceID</key><integer>1</integer></dict></array>',
+  ],
+])('a usbmuxd answer with %s is a failed read', async (_name, body) => {
+  await assert.rejects(readUdidsFrom(body), /readable device list/);
+});
+
+test('connecting and reading the usbmuxd device list share one time limit', async () => {
+  const limitMs = 300;
+  const connectMs = 100;
+  const socketPath = await createSocketPath(socketDirectories);
+  await createFakeUsbmuxd(openServers, socketPath, async (socket) => {
+    await readPacket(socket);
+  });
+  const connect = vi.spyOn(net, 'createConnection').mockImplementation(() => {
+    const socket = new net.Socket();
+    setTimeout(() => socket.connect(socketPath), connectMs);
+    return socket;
+  });
+  try {
+    await assert.rejects(readUsbmuxDeviceUdids(socketPath, limitMs), (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.match(error.message, /Timed out reading/);
+      assert.ok(Number(error.details?.timeoutMs) <= limitMs - connectMs / 2);
+      return true;
+    });
+  } finally {
+    connect.mockRestore();
+  }
 });
 
 test('a missing usbmuxd socket and a cancelled read are failed reads', async () => {

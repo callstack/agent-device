@@ -70,18 +70,22 @@ async function resolveUsbmuxDeviceId(
   throw buildUsbmuxNoRouteError(route.udid, selection.networkEntryOnly);
 }
 
-/** Every UDID usbmuxd lists, over cable or Wi-Fi sync. An answer without a list rejects. */
+/** Every UDID usbmuxd lists, over cable or Wi-Fi sync. An answer that is not a readable list rejects. */
 export async function readUsbmuxDeviceUdids(
   socketPath: string,
   timeoutMs: number,
   signal?: AbortSignal,
 ): Promise<string[]> {
   const xml = await requestUsbmuxDeviceList(socketPath, timeoutMs, signal);
-  const nodes = [...walkXmlNodes(parseXmlDocumentSync(xml))];
-  if (!nodes.some((node) => node.name === 'key' && node.text === 'DeviceList')) {
-    throw new AppError('COMMAND_FAILED', 'usbmuxd did not answer with a device list');
-  }
-  return nodes.flatMap((node) => readListedDevice(node)?.udid ?? []);
+  const answer = parseXmlDocumentSync(xml)
+    .find((node) => node.name === 'plist')
+    ?.children.find((node) => node.name === 'dict');
+  const list = answer && readDictEntry(answer, 'DeviceList');
+  const devices = list?.name === 'array' ? list.children.map(readListedDevice) : [undefined];
+  return devices.map((device) => {
+    if (device) return device.udid;
+    throw new AppError('COMMAND_FAILED', 'usbmuxd did not answer with a readable device list');
+  });
 }
 
 async function requestUsbmuxDeviceList(
@@ -89,10 +93,12 @@ async function requestUsbmuxDeviceList(
   timeoutMs: number,
   signal?: AbortSignal,
 ): Promise<string> {
-  const socket = await connectUsbmuxd(socketPath, timeoutMs, signal);
+  const deadline = Deadline.fromTimeoutMs(timeoutMs);
+  const socket = await connectUsbmuxd(socketPath, deadline.remainingMs(), signal);
   try {
     await writePlistPacket(socket, 1, buildPlistMessage('ListDevices'));
-    return (await readUsbmuxPacket(socket, timeoutMs, signal)).payload.toString('utf8');
+    const packet = await readUsbmuxPacket(socket, deadline.remainingMs(), signal);
+    return packet.payload.toString('utf8');
   } finally {
     socket.destroy();
   }
