@@ -4,6 +4,7 @@ import { afterEach, test } from 'vitest';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import { createUsbmuxRunnerTransport } from '../runner-usbmux.ts';
+import { readUsbmuxDeviceUdids } from '../runner-usbmux-protocol.ts';
 import { IOS_DEVICE } from './device-fixtures.ts';
 import {
   buildPacket,
@@ -325,3 +326,45 @@ test('reports a refused runner port as the runner not listening, not a cable pro
   assert.match(appError.message, /not listening on the device port/);
   assert.doesNotMatch(String(appError.details?.hint), /cable/);
 });
+
+test.each([
+  [
+    'every listed device, over cable or Wi-Fi sync',
+    `<key>DeviceList</key><array>
+      <dict><key>DeviceID</key><integer>1</integer><key>Properties</key><dict>
+        <key>ConnectionType</key><string>USB</string>
+        <key>SerialNumber</key><string>${DEVICE_UDID}</string></dict></dict>
+      <dict><key>DeviceID</key><integer>2</integer><key>Properties</key><dict>
+        <key>ConnectionType</key><string>Network</string>
+        <key>SerialNumber</key><string>00000000-0000000000000002</string></dict></dict>
+    </array>`,
+    [DEVICE_UDID, '00000000-0000000000000002'],
+  ],
+  ['no device', '<key>DeviceList</key><array/>', []],
+])('the usbmuxd device list reports %s', async (_name, body, expected) => {
+  assert.deepEqual(await readUdidsFrom(body), expected);
+});
+
+test('a usbmuxd answer without a device list is a failed read', async () => {
+  await assert.rejects(
+    readUdidsFrom(
+      '<key>MessageType</key><string>Result</string><key>Number</key><integer>1</integer>',
+    ),
+    /device list/,
+  );
+});
+
+test('a missing usbmuxd socket and a cancelled read are failed reads', async () => {
+  const socketPath = await createSocketPath(socketDirectories);
+  await assert.rejects(readUsbmuxDeviceUdids(socketPath, 1_000), { code: 'ENOENT' });
+  await assert.rejects(readUsbmuxDeviceUdids(socketPath, 1_000, AbortSignal.abort()), /cancel/i);
+});
+
+async function readUdidsFrom(body: string): Promise<string[]> {
+  const socketPath = await createSocketPath(socketDirectories);
+  await createFakeUsbmuxd(openServers, socketPath, async (socket) => {
+    assert.match(await readPacket(socket), /<string>ListDevices<\/string>/);
+    socket.end(buildPacket(`<plist><dict>${body}</dict></plist>`));
+  });
+  return await readUsbmuxDeviceUdids(socketPath, 1_000);
+}

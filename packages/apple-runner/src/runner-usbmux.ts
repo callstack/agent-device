@@ -12,9 +12,10 @@ import {
   runnerRequestHeaders,
   type RunnerEndpoint,
 } from './runner-contract.ts';
-import { openUsbmuxRunnerSocket } from './runner-usbmux-protocol.ts';
+import { openUsbmuxRunnerSocket, readUsbmuxDeviceUdids } from './runner-usbmux-protocol.ts';
 
 const USBMUXD_SOCKET_PATH = '/var/run/usbmuxd';
+const USBMUX_LIST_TIMEOUT_MS = 2_000;
 const RUNNER_HTTP_MAX_BODY_BYTES = 64 * 1024 * 1024;
 
 export type UsbmuxRunnerTransport = {
@@ -62,6 +63,10 @@ export function createUsbmuxRunnerTransport(socketPath: string): UsbmuxRunnerTra
 }
 
 export const usbmuxRunnerTransport = createUsbmuxRunnerTransport(USBMUXD_SOCKET_PATH);
+
+export async function listUsbmuxDeviceUdids(signal?: AbortSignal): Promise<string[]> {
+  return await readUsbmuxDeviceUdids(USBMUXD_SOCKET_PATH, USBMUX_LIST_TIMEOUT_MS, signal);
+}
 
 async function postRunnerHttpCommand(
   socket: Socket,

@@ -11,6 +11,7 @@ import {
 } from './inventory-classification.ts';
 
 const IOS_DEVICECTL_LIST_TIMEOUT_MS = 8_000;
+const XCTRACE_LIST_TIMEOUT_MS = 20_000;
 const XCTRACE_SECTION_HEADER_PATTERN = /^==\s*(.+?)\s*==$/;
 const XCTRACE_DEVICE_LINE_PATTERN =
   /^(?<name>.+?)\s+(?:\[(?<idBracket>[^[\]]+)\]|\((?<osVersion>[^)]+)\)\s+\((?<idParen>[^)]+)\))\s*$/;
@@ -63,17 +64,35 @@ export async function listPhysicalAppleDevices(
   host: DeviceInventoryHostFor<'apple'>,
   scope: PlatformRequestScope,
 ): Promise<DeviceInfo[]> {
-  const [devicectl, xctrace] = await Promise.all([
+  const [devicectl, usbmuxUdids] = await Promise.all([
     listPhysicalDevicesFromDevicectl(host, scope),
-    listPhysicalDevicesFromXctrace(host, scope),
+    listUsbmuxUdids(host, scope),
   ]);
-  return mergeAppleDevices(devicectl, xctrace);
+  const devices = devicectl ?? [];
+  const everyDriveableDeviceIsListed =
+    devicectl && usbmuxUdids?.every((udid) => devices.some((device) => device.id === udid));
+  if (everyDriveableDeviceIsListed) return devices;
+  return mergeAppleDevices(devices, await listPhysicalDevicesFromXctrace(host, scope));
 }
 
+/** `undefined` when usbmuxd could not answer, which is not the same as listing no device. */
+async function listUsbmuxUdids(
+  host: DeviceInventoryHostFor<'apple'>,
+  scope: PlatformRequestScope,
+): Promise<readonly string[] | undefined> {
+  try {
+    return await host.listUsbmuxDeviceUdids(scope.signal);
+  } catch {
+    scope.signal.throwIfAborted();
+    return undefined;
+  }
+}
+
+/** `undefined` when the read failed, so the caller cannot take it for an empty list. */
 async function listPhysicalDevicesFromDevicectl(
   host: DeviceInventoryHostFor<'apple'>,
   scope: PlatformRequestScope,
-): Promise<DeviceInfo[]> {
+): Promise<DeviceInfo[] | undefined> {
   let temporaryFile;
   try {
     temporaryFile = await host.files.createTemporaryTextFile({
@@ -89,15 +108,15 @@ async function listPhysicalDevicesFromDevicectl(
       },
       scope.signal,
     );
-    if (result.exitCode !== 0) return [];
+    if (result.exitCode !== 0) return undefined;
     const payload = JSON.parse(await temporaryFile.readText()) as DevicectlListDevicesPayload;
-    return (payload.result?.devices ?? []).flatMap((device) => {
+    return payload.result?.devices?.flatMap((device) => {
       const mapped = mapDevicectlAppleDevice(device);
       return mapped ? [mapped] : [];
     });
   } catch {
     scope.signal.throwIfAborted();
-    return [];
+    return undefined;
   } finally {
     try {
       await temporaryFile?.[Symbol.asyncDispose]();
@@ -113,7 +132,12 @@ async function listPhysicalDevicesFromXctrace(
 ): Promise<DeviceInfo[]> {
   try {
     const result = await host.appleTools.run(
-      { tool: 'xctrace', args: ['list', 'devices'], allowFailure: true },
+      {
+        tool: 'xctrace',
+        args: ['list', 'devices'],
+        allowFailure: true,
+        timeoutMs: XCTRACE_LIST_TIMEOUT_MS,
+      },
       scope.signal,
     );
     return result.exitCode === 0 ? parseXctracePhysicalAppleDevices(result.stdout) : [];

@@ -177,15 +177,21 @@ test('unscoped Apple inventory starts simulator and physical discovery concurren
         await simulatorsBlocked;
         return commandResult(JSON.stringify({ devices: {} }));
       }
-      return commandResult(request.tool === 'xctrace' ? '== Devices ==' : '');
+      return commandResult();
     },
+    createTemporaryTextFile: async () => ({
+      path: '/tmp/devices.json',
+      readText: async () => '{"result":{"devices":[]}}',
+      writeText: async () => {},
+      [Symbol.asyncDispose]: async () => undefined,
+    }),
   });
 
   const discovery = createAppleInventorySource(host).discover({}, inventoryScope);
   await new Promise((resolve) => setTimeout(resolve, 0));
 
   assert.ok(calls.includes('simctl'));
-  assert.ok(calls.includes('xctrace'));
+  assert.ok(calls.includes('devicectl'));
   releaseSimulators();
   await discovery;
 });

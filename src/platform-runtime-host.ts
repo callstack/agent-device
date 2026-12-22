@@ -5,6 +5,7 @@ import type {
   HostTemporaryTextFile,
 } from '@agent-device/contracts/platform-runtime-host';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import { AppError } from '@agent-device/kernel/errors';
 import { constants } from 'node:fs';
 import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -39,6 +40,17 @@ export function createDeviceInventoryHost(host: HostEnvironment): DeviceInventor
         markSimulatorBooted(device);
       },
     }),
+    listUsbmuxDeviceUdids: async (signal?: AbortSignal) => {
+      const { hasScopedAppleToolProvider } =
+        await import('@agent-device/platform-apple/tool-provider');
+      // A scoped provider's Apple tools may run on another Mac, whose usbmuxd this is not.
+      if (hasScopedAppleToolProvider()) {
+        throw new AppError('UNSUPPORTED_OPERATION', 'usbmuxd belongs to the local Apple tools');
+      }
+      const { listUsbmuxDeviceUdids } =
+        await import('@agent-device/platform-apple/runner/operations');
+      return await listUsbmuxDeviceUdids(signal);
+    },
   });
 }
 

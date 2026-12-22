@@ -26,6 +26,7 @@ export function createInventoryHost(
     createTemporaryTextFile?: DeviceInventoryHostFor<'apple'>['files']['createTemporaryTextFile'];
     hostOs?: DeviceInventoryHostFor<'apple'>['hostOs'];
     observed?: string[];
+    listUsbmuxDeviceUdids?: DeviceInventoryHostFor<'apple'>['listUsbmuxDeviceUdids'];
   } = {},
 ): DeviceInventoryHostFor<'apple'> {
   return {
@@ -48,6 +49,7 @@ export function createInventoryHost(
     },
     hostOs: options.hostOs ?? 'darwin',
     hostName: 'Test Mac',
+    listUsbmuxDeviceUdids: options.listUsbmuxDeviceUdids ?? (async () => []),
     observations: {
       deviceBooted: async (device) => {
         options.observed?.push(device.id);

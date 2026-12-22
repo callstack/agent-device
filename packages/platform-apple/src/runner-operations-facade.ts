@@ -10,6 +10,7 @@ export {
   detachIosRunnerSessionsForShutdown,
   findRunnerXctestrun,
   hasLiveIosRunnerSession,
+  listUsbmuxDeviceUdids,
   notifyIosRunnerAppRelaunched,
   prepareIosRunner,
   prewarmAppleRunnerCache,

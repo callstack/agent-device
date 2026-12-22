@@ -64,17 +64,35 @@ async function resolveUsbmuxDeviceId(
   timeoutMs: number,
   signal?: AbortSignal,
 ): Promise<number> {
+  const xml = await requestUsbmuxDeviceList(socketPath, timeoutMs, signal);
+  const selection = selectUsbmuxDevice(xml, route.udid, route.acceptsNetworkEntry);
+  if (selection.deviceId !== undefined) return selection.deviceId;
+  throw buildUsbmuxNoRouteError(route.udid, selection.networkEntryOnly);
+}
+
+/** Every UDID usbmuxd lists, over cable or Wi-Fi sync. An answer without a list rejects. */
+export async function readUsbmuxDeviceUdids(
+  socketPath: string,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  const xml = await requestUsbmuxDeviceList(socketPath, timeoutMs, signal);
+  const nodes = [...walkXmlNodes(parseXmlDocumentSync(xml))];
+  if (!nodes.some((node) => node.name === 'key' && node.text === 'DeviceList')) {
+    throw new AppError('COMMAND_FAILED', 'usbmuxd did not answer with a device list');
+  }
+  return nodes.flatMap((node) => readListedDevice(node)?.udid ?? []);
+}
+
+async function requestUsbmuxDeviceList(
+  socketPath: string,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<string> {
   const socket = await connectUsbmuxd(socketPath, timeoutMs, signal);
   try {
     await writePlistPacket(socket, 1, buildPlistMessage('ListDevices'));
-    const packet = await readUsbmuxPacket(socket, timeoutMs, signal);
-    const selection = selectUsbmuxDevice(
-      packet.payload.toString('utf8'),
-      route.udid,
-      route.acceptsNetworkEntry,
-    );
-    if (selection.deviceId !== undefined) return selection.deviceId;
-    throw buildUsbmuxNoRouteError(route.udid, selection.networkEntryOnly);
+    return (await readUsbmuxPacket(socket, timeoutMs, signal)).payload.toString('utf8');
   } finally {
     socket.destroy();
   }
