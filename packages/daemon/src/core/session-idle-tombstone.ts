@@ -4,6 +4,7 @@ import { resolveSessionDir } from '@agent-device/daemon-contracts/session-artifa
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { isSafeSessionSegment } from '@agent-device/host-kit/session-paths';
 import { errorMessage } from '@agent-device/kernel/errors';
+import { isRecord } from '@agent-device/kernel/record';
 
 /**
  * #2833: the bounded marker an idle-expired session leaves behind, so the next command that finds no
@@ -56,22 +57,19 @@ export function readIdleSessionTombstoneFile(
   } catch {
     return undefined;
   }
-  return isIdleSessionTombstone(parsed) ? parsed : undefined;
+  if (!isIdleSessionTombstone(parsed) || parsed.expiresAt <= Date.now()) return undefined;
+  return parsed;
 }
 
 /** The writer's range guarantees, applied to an untyped parse before it is one. */
 function isIdleSessionTombstone(value: unknown): value is IdleSessionTombstone {
-  if (typeof value !== 'object' || value === null) return false;
-  const candidate = value as Record<string, unknown>;
-  if (typeof candidate.expiresAt !== 'number' || !Number.isFinite(candidate.expiresAt)) {
+  if (!isRecord(value)) return false;
+  if (!isFiniteTimestamp(value.expiresAt)) return false;
+  if (typeof value.owner !== 'string') return false;
+  if (!isFiniteTimestamp(value.expiredAtMs) || !isFiniteTimestamp(value.idleExpiryMs)) {
     return false;
   }
-  if (candidate.expiresAt <= Date.now()) return false;
-  if (typeof candidate.owner !== 'string') return false;
-  if (!isFiniteTimestamp(candidate.expiredAtMs) || !isFiniteTimestamp(candidate.idleExpiryMs)) {
-    return false;
-  }
-  if (candidate.deviceKey !== undefined && typeof candidate.deviceKey !== 'string') return false;
+  if (value.deviceKey !== undefined && typeof value.deviceKey !== 'string') return false;
   return true;
 }
 
