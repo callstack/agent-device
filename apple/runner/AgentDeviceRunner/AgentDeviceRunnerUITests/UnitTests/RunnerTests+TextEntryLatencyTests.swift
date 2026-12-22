@@ -84,6 +84,13 @@ extension RunnerTests {
     let target = TextEntryTarget(element: nil, refreshPoint: point, prefersFocusedElement: false, contentTranslation: .none)
 
     let (lookup, lookupReads) = try countingReads { try textInputCandidatesAt(app: app, point: point, contentTranslation: .none).first }
+#if targetEnvironment(simulator)
+    let (fill, fillReads) = try countingReads {
+      try textInputCandidatesAt(app: app, point: point, contentTranslation: .none, forFill: true)
+    }
+    XCTAssertEqual(fill.first?.snapshot?.identifier, "agent-device-hardware-keyboard-input")
+    XCTAssertLessThan(fillReads, lookupReads)
+#endif
     let (input, resolutionReads) = try countingReads { try resolveTextEntryInput(app: app, target: target) }
 
     XCTAssertEqual(lookup?.snapshot?.identifier, "agent-device-hardware-keyboard-input")

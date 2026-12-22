@@ -20,8 +20,13 @@ enum TextInputProbeOutcome {
 }
 
 extension RunnerTests {
-  func textInputCandidatesAt(app: XCUIApplication, point: CGPoint, contentTranslation: TextEntryContentTranslation) throws -> [ResolvedTextEntryInput] {
-    let queries = try textInputQueries(app: app)
+  func textInputCandidatesAt(
+    app: XCUIApplication,
+    point: CGPoint,
+    contentTranslation: TextEntryContentTranslation,
+    forFill: Bool = false
+  ) throws -> [ResolvedTextEntryInput] {
+    let queries = try textInputQueries(app: app, forFill: forFill)
     return safely("TEXT_INPUT_AT_POINT", []) {
       queryTextInputs(queries: queries, point: point, contentTranslation: contentTranslation, shouldStop: { false })
     }
@@ -178,8 +183,17 @@ extension RunnerTests {
   }
 
   /// Resolved before the probe's issue containment, so a lit-panel refusal is not read as no input.
-  private func textInputQueries(app: XCUIApplication) throws -> [XCUIElementQuery] {
-    try elementQueries(app: app, matching: .textField, .secureTextField, .searchField, .textView)
+  private func textInputQueries(app: XCUIApplication, forFill: Bool = false) throws -> [XCUIElementQuery] {
+    let types: [XCUIElement.ElementType] = [.textField, .secureTextField, .searchField, .textView]
+#if os(iOS) && targetEnvironment(simulator)
+    // Each listing snapshots the app. A fill needs every input under its point, even when
+    // different kinds overlap, so list them together within each lit window.
+    if forFill {
+      let predicate = NSPredicate(format: "elementType IN %@", types.map { NSNumber(value: $0.rawValue) })
+      return try elementQueries(app: app, matching: .any).map { $0.matching(predicate) }
+    }
+#endif
+    return try elementQueries(app: app, matching: types)
   }
 
   /// One listing pass of the lookup, with the screen box each of its candidates carried. A nil box says
