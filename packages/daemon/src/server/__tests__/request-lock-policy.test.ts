@@ -452,3 +452,38 @@ test('points a bound-session --device UDID conflict to --udid', () => {
       error.message.includes('--udid SIM-001'),
   );
 });
+
+test('rejects debug_crashes with a conflicting --udid against a bound session (with and without --out)', () => {
+  for (const flags of [{ udid: 'PHYS-002' }, { udid: 'PHYS-002', out: './crashes' }] as const) {
+    assert.throws(
+      () =>
+        applyRequestLockPolicy(
+          {
+            token: 'token',
+            session: 'qa-ios',
+            command: 'debug_crashes',
+            positionals: [],
+            flags: { ...flags },
+            meta: { lockPolicy: 'reject' },
+          },
+          ref(IOS_SESSION),
+        ),
+      (error: unknown) =>
+        error instanceof Error &&
+        error.message.includes('qa-ios') &&
+        error.message.includes('--udid=PHYS-002'),
+    );
+  }
+  const matched = applyRequestLockPolicy(
+    {
+      token: 'token',
+      session: 'qa-ios',
+      command: 'debug_crashes',
+      positionals: [],
+      flags: { udid: 'SIM-001' },
+      meta: { lockPolicy: 'reject' },
+    },
+    ref(IOS_SESSION),
+  );
+  assert.equal(matched.flags?.udid, 'SIM-001');
+});

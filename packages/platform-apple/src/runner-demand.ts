@@ -44,6 +44,7 @@ const APPLE_SIMULATOR_OPERATION_HOSTS: Readonly<
   appLogReattach: 'simulator',
   appLogCleanup: 'simulator',
   networkDump: 'simulator',
+  pullDebugCrashes: 'simulator',
   audioProbeStart: 'simulator',
   audioProbeQuery: 'simulator',
   audioProbeReattach: 'simulator',
