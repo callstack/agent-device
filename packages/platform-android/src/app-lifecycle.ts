@@ -27,6 +27,8 @@ import {
   resolveAndroidApp,
 } from './app-deployment-resolution.ts';
 import {
+  isAmStartError,
+  parseAndroidLaunchComponent,
   parseAndroidLaunchablePackages,
   parseAndroidUserInstalledPackages,
 } from './app-parsers.ts';
@@ -625,33 +627,6 @@ async function resolveAndroidLaunchComponent(
     }
     const component = parseAndroidLaunchComponent(result.stdout);
     if (component) return { component, category };
-  }
-  return null;
-}
-
-export function isAmStartError(stdout: string, stderr: string): boolean {
-  return `${stdout}\n${stderr}`.split('\n').some((line) => {
-    const normalized = line.toLowerCase();
-    return (
-      normalized.startsWith('error:') &&
-      (normalized.includes('activity not started') ||
-        normalized.includes('unable to resolve intent') ||
-        normalized.includes('activity class'))
-    );
-  });
-}
-
-export function parseAndroidLaunchComponent(stdout: string): string | null {
-  const lines = stdout
-    .split('\n')
-    .map((line: string) => line.trim())
-    .filter(Boolean);
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const line = lines[index];
-    if (line === undefined) continue;
-    if (!line.includes('/')) continue;
-    const component = line.split(/\s+/)[0];
-    if (component !== undefined) return component;
   }
   return null;
 }

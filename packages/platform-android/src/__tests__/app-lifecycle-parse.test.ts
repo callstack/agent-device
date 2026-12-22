@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { isAmStartError, parseAndroidLaunchComponent } from '../app-lifecycle.ts';
+import { isAmStartError, parseAndroidLaunchComponent } from '../app-parsers.ts';
 
 test('isAmStartError only matches an error line with a known launch failure', () => {
   assert.equal(isAmStartError('', 'Error: Activity not started'), true);
