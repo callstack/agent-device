@@ -8,19 +8,19 @@ extension RunnerTests {
     case notFocused = "TEXT_INPUT_NOT_FOCUSED"
     case synthesisUnavailable = "TEXT_INPUT_SYNTHESIS_UNAVAILABLE"
     case commitNotObserved = "TEXT_INPUT_COMMIT_NOT_OBSERVED"
+    case emptyAppendReadBack
     case clearNotObserved = "TEXT_INPUT_CLEAR_NOT_OBSERVED"
     case synthesisBudgetExceeded = "TEXT_INPUT_SYNTHESIS_BUDGET_EXCEEDED"
 
-    /// The code this refusal puts on the wire: always the `RunnerPassThroughErrorCode` member that
-    /// shares the raw value. The raw value stays for test assertions; only this property may carry
-    /// the code, so the literal guard sees one constant per code.
+    /// Only this property selects the wire code. An empty append read-back shares the
+    /// unconfirmed commit code and gives the caller different recovery advice.
     var wireCode: String {
       switch self {
       case .notFocused:
         return RunnerPassThroughErrorCode.textInputNotFocused
       case .synthesisUnavailable:
         return RunnerPassThroughErrorCode.textInputSynthesisUnavailable
-      case .commitNotObserved:
+      case .commitNotObserved, .emptyAppendReadBack:
         return RunnerPassThroughErrorCode.textInputCommitNotObserved
       case .clearNotObserved:
         return RunnerPassThroughErrorCode.textInputClearNotObserved
@@ -37,6 +37,8 @@ extension RunnerTests {
         return "Reliable text synthesis is unavailable while the software keyboard is hidden."
       case .commitNotObserved:
         return "The runner could not confirm the typed text reached the field."
+      case .emptyAppendReadBack:
+        return "The field read back empty after typing. The result is unconfirmed."
       case .clearNotObserved:
         return "The runner could not clear the field before typing, so it typed nothing."
       case .synthesisBudgetExceeded:
@@ -52,6 +54,8 @@ extension RunnerTests {
         return "Show the software keyboard, then retry type."
       case .commitNotObserved:
         return "The field may hold none, part, or all of the text. Run snapshot -i and inspect the field: if it already matches, continue; otherwise retry fill with the full text quoted and --delay-ms \(TextEntryTiming.recoveryDelayMilliseconds). Do not use type, which appends to whatever committed."
+      case .emptyAppendReadBack:
+        return "Inspect the resulting screen before entering more text."
       case .clearNotObserved:
         return "The field may still hold some or all of its old text. Run snapshot -i and inspect the field, then retry fill. Do not use type, which appends to whatever the field holds."
       case .synthesisBudgetExceeded:
