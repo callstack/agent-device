@@ -21,8 +21,9 @@ export function resolveHomeDirectory(env?: EnvMap): string {
 
 export function expandUserHomePath(inputPath: string, options: PathResolutionOptions = {}): string {
   if (inputPath === '~') return resolveHomeDirectory(options.env);
-  if (inputPath.startsWith('~/')) {
-    return hostPathRules().join(resolveHomeDirectory(options.env), inputPath.slice(2));
+  const rules = hostPathRules();
+  if (inputPath.startsWith('~/') || (rules === path.win32 && inputPath.startsWith('~\\'))) {
+    return rules.join(resolveHomeDirectory(options.env), inputPath.slice(2));
   }
   return inputPath;
 }
