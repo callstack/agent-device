@@ -175,7 +175,8 @@ async function assertHandleContained(
 /**
  * Opens and copies a regular file contained under `containerPath` from the verified FileHandle
  * without re-opening the path, preventing symlink-swap TOCTOU races and mapping ENOENT/ENOTDIR
- * and symlink/escape failures to typed INVALID_ARGS errors.
+ * and symlink/escape failures to typed INVALID_ARGS errors. `signal` cancels only until the
+ * destination is opened: an open write completes, because aborting it would leave a partial file.
  */
 export async function copyContainedHostFile(
   containerPath: string,
@@ -202,7 +203,6 @@ export async function copyContainedHostFile(
     await pipeline(
       handle.createReadStream({ autoClose: false }),
       fs.createWriteStream(destinationPath),
-      { signal },
     );
   } finally {
     await handle.close();
