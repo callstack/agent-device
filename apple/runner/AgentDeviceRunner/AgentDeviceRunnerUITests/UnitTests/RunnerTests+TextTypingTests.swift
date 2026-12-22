@@ -533,19 +533,7 @@ extension RunnerTests {
   // unverified and this test reads the field itself to show every character arrived.
   @MainActor
   func testOverBudgetTypeWithoutResolvableElementTypesApplicationWide() throws {
-    app.launchArguments = [
-      "--agent-device-text-entry-regression",
-      "--agent-device-text-entry-soft-keyboard",
-    ]
-    app.launch()
-    addTeardownBlock { [self] in
-      invalidateCachedTarget(reason: "unit_test_cleanup")
-      app.terminate()
-    }
-    XCTAssertTrue(app.waitForFixtureExistence(timeout: appExistenceTimeout))
-
-    let textField = app.textFields["agent-device-hardware-keyboard-input"]
-    XCTAssertTrue(textField.waitForFixtureExistence(timeout: appExistenceTimeout))
+    let textField = try launchHardwareKeyboardFixture("--agent-device-text-entry-soft-keyboard")
     let tapCommand = try runnerCommandFixture(
       #"{"command":"tap","commandId":"tap-soft-keyboard-input","selectorKey":"id","selectorValue":"agent-device-hardware-keyboard-input"}"#
     )
@@ -606,18 +594,7 @@ extension RunnerTests {
   // show/hide toggle commonly sits (tester-army/e2e#872).
   @MainActor
   func testFillIntoMaskedTextFieldIsUnverifiedRatherThanAMismatch() throws {
-    app.launchArguments = [
-      "--agent-device-text-entry-regression",
-      "--agent-device-text-entry-masked-value",
-    ]
-    app.launch()
-    addTeardownBlock { [self] in
-      invalidateCachedTarget(reason: "unit_test_cleanup")
-      app.terminate()
-    }
-    XCTAssertTrue(app.waitForFixtureExistence(timeout: appExistenceTimeout))
-    let textField = app.textFields["agent-device-hardware-keyboard-input"]
-    XCTAssertTrue(textField.waitForFixtureExistence(timeout: appExistenceTimeout))
+    let textField = try launchHardwareKeyboardFixture("--agent-device-text-entry-masked-value")
     let togglePresses = app.staticTexts["agent-device-masked-toggle-presses"]
     XCTAssertTrue(togglePresses.waitForFixtureExistence(timeout: appExistenceTimeout))
     XCTAssertEqual(togglePresses.label, "presses=0")
