@@ -911,13 +911,15 @@ extension RunnerTests {
     let restoreAXRuntime = try simulateUnreadableSystemApplication()
     defer { restoreAXRuntime() }
     mainOwned.soleDisplayPortraitSize = nil
-    let placedWindow = CGRect(x: 224, y: 207, width: 386, height: 682)
+    let screenShort = min(frame.width, frame.height)
+    let screenLong = max(frame.width, frame.height)
+    let placedWindow = CGRect(x: 40, y: 20, width: screenLong / 2, height: screenShort / 2)
     let measured = try XCTUnwrap(unscopedDigitizerBasis(
       app: app, window: placedWindow, interfaceOrientation: RunnerInterfaceOrientation.landscapeRight
     ))
     XCTAssertEqual(measured.origin, .zero)
-    XCTAssertEqual(measured.width, max(frame.width, frame.height), accuracy: 0.5)
-    XCTAssertEqual(measured.height, min(frame.width, frame.height), accuracy: 0.5)
+    XCTAssertEqual(measured.width, screenLong, accuracy: 0.5)
+    XCTAssertEqual(measured.height, screenShort, accuracy: 0.5)
   }
 
   /// #3899: a synthesized turn swaps the display's side lengths, never a placed window's smaller box.
@@ -935,11 +937,12 @@ extension RunnerTests {
     let appFrame = app.frame
     let restoreUIKit = try simulateCompatibilityModeScreen()
     defer { restoreUIKit() }
-    let placedWindow = CGRect(x: 224, y: 207, width: 386, height: 682)
     let screen = CGSize(
       width: min(appFrame.width, appFrame.height),
       height: max(appFrame.width, appFrame.height)
     )
+    let side = min(screen.width, screen.height) / 2
+    let placedWindow = CGRect(x: 40, y: 20, width: side, height: side)
     XCTAssertNotEqual(screen, CGSize(width: 768, height: 1024), "the host app must not fill a 768x1024 screen")
     // Portrait and an unknown orientation skip the read; landscape and upside-down read the box.
     let expectations = [
@@ -960,7 +963,7 @@ extension RunnerTests {
   @MainActor
   func testSoleDisplaySizeIsReadOncePerCommandAndAFailedReadIsNotKept() throws {
     try XCTSkipUnless(XCUIScreen.screens.count == 1, "a multi-screen host keeps its panel's window box")
-    let placedWindow = CGRect(x: 224, y: 207, width: 386, height: 682)
+    let placedWindow = CGRect(x: 40, y: 20, width: 160, height: 180)
     let landscape = RunnerInterfaceOrientation.landscapeRight
     mainOwned.soleDisplayPortraitSize = nil
     let measured = try XCTUnwrap(unscopedDigitizerBasis(app: app, window: placedWindow, interfaceOrientation: landscape))
@@ -978,6 +981,101 @@ extension RunnerTests {
     )
     restoreDisplay()
     XCTAssertEqual(unscopedDigitizerBasis(app: app, window: placedWindow, interfaceOrientation: landscape), measured)
+  }
+
+  /// #5804: a smaller test-host display that cannot contain the landscape app window must not
+  /// become the rotation basis. When the sole-screen route admits the app, it falls back to the
+  /// window bounds so rotated taps remain inside the window.
+  @MainActor
+  func testSmallerReportedDisplayIsIgnoredForFullScreenLandscapeWindow() throws {
+    try XCTSkipUnless(XCUIScreen.screens.count == 1, "a multi-screen host keeps its panel's window box")
+    try XCTSkipUnless(
+      soleScreenRouteIsOpen(for: app),
+      "an app not proven full-screen must refuse instead of using window bounds; the placed-window test covers it"
+    )
+    let cached = mainOwned.soleDisplayPortraitSize
+    defer { mainOwned.soleDisplayPortraitSize = cached }
+    mainOwned.soleDisplayPortraitSize = CGSize(width: 320, height: 568)
+
+    let window = CGRect(x: 0, y: 0, width: 844, height: 390)
+    let tap = SurfacePoint<InterfaceScreenSpace>(CGPoint(x: 652, y: 330))
+    let expectations = [
+      (RunnerInterfaceOrientation.landscapeRight, CGPoint(x: 60, y: 652)),
+      (RunnerInterfaceOrientation.landscapeLeft, CGPoint(x: 330, y: 192)),
+    ]
+    for (orientation, expectedPoint) in expectations {
+      let surface = SurfaceGeometry(
+        windowOnScreen: SurfaceRect(window),
+        panelNativeSize: nil,
+        orientation: orientation
+      )
+      let geometry = try XCTUnwrap(digitizerGeometry(app: app, surface: surface))
+      XCTAssertNil(geometry.panelNativeSize)
+      XCTAssertEqual(geometry.digitizerBasis.rect, window)
+      XCTAssertEqual(geometry.digitizerPoint(from: tap).point, expectedPoint)
+    }
+  }
+
+  /// #5804: when the reported display cannot contain the window and the sole-screen route does not
+  /// admit the app, the placed window must not become the rotation basis.
+  @MainActor
+  func testSmallerReportedDisplayRefusesPlacedWindow() throws {
+    try XCTSkipUnless(XCUIScreen.screens.count == 1, "a multi-screen host keeps its panel's window box")
+    try XCTSkipIf(
+      soleScreenRouteIsOpen(for: app),
+      "an app proven full-screen turns about its window; the full-screen test covers it"
+    )
+    let cached = mainOwned.soleDisplayPortraitSize
+    defer { mainOwned.soleDisplayPortraitSize = cached }
+    mainOwned.soleDisplayPortraitSize = CGSize(width: 320, height: 568)
+
+    let window = CGRect(x: 0, y: 0, width: 844, height: 390)
+    for orientation in [RunnerInterfaceOrientation.landscapeRight, RunnerInterfaceOrientation.landscapeLeft] {
+      let surface = SurfaceGeometry(
+        windowOnScreen: SurfaceRect(window),
+        panelNativeSize: nil,
+        orientation: orientation
+      )
+      XCTAssertNil(digitizerGeometry(app: app, surface: surface))
+    }
+  }
+
+  func testPanelContainsWindowChecksRotatedPanelAndTolerance() {
+    let landscapeWindow = CGRect(x: 0, y: 0, width: 844, height: 390)
+    let smallHost = CGSize(width: 320, height: 568)
+    let fullDisplay = CGSize(width: 390, height: 844)
+    for orientation in [RunnerInterfaceOrientation.landscapeRight, RunnerInterfaceOrientation.landscapeLeft] {
+      XCTAssertFalse(Self.panelContainsWindow(portraitSize: smallHost, window: landscapeWindow, orientation: orientation))
+      XCTAssertTrue(Self.panelContainsWindow(portraitSize: fullDisplay, window: landscapeWindow, orientation: orientation))
+      XCTAssertTrue(
+        Self.panelContainsWindow(
+          portraitSize: fullDisplay,
+          window: CGRect(x: 0, y: 0, width: 844.5, height: 390.5),
+          orientation: orientation
+        )
+      )
+      XCTAssertFalse(
+        Self.panelContainsWindow(
+          portraitSize: fullDisplay,
+          window: CGRect(x: 0, y: 0, width: 846, height: 390),
+          orientation: orientation
+        )
+      )
+    }
+    XCTAssertFalse(
+      Self.panelContainsWindow(
+        portraitSize: fullDisplay,
+        window: .null,
+        orientation: RunnerInterfaceOrientation.landscapeRight
+      )
+    )
+    XCTAssertFalse(
+      Self.panelContainsWindow(
+        portraitSize: .zero,
+        window: landscapeWindow,
+        orientation: RunnerInterfaceOrientation.landscapeRight
+      )
+    )
   }
 
 #if targetEnvironment(simulator)
