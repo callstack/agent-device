@@ -121,7 +121,7 @@ async function listPhysicalDevicesFromDevicectl(
     if (result.exitCode !== 0) return { devices, complete: false };
     const payload = JSON.parse(await temporaryFile.readText()) as DevicectlListDevicesPayload;
     const records = payload.result?.devices;
-    let complete = records !== undefined;
+    let complete = Array.isArray(records);
     for (const record of records ?? []) {
       try {
         const device = mapDevicectlAppleDevice(record);

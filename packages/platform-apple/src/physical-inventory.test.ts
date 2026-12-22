@@ -82,7 +82,9 @@ async function discover(scenario: Scenario = {}) {
       path: '/tmp/devices.json',
       writeText: async () => {},
       readText: async () =>
-        JSON.stringify({ result: { devices: scenario.records ?? [PHONE_RECORD] } }),
+        JSON.stringify({
+          result: { devices: 'records' in scenario ? scenario.records : [PHONE_RECORD] },
+        }),
       [Symbol.asyncDispose]: async () => undefined,
     }),
   });
@@ -150,6 +152,7 @@ test.each<[string, Scenario]>([
     },
   ],
   ['writes no device list', { records: {} }],
+  ['writes a null device list', { records: null }],
 ])('physical inventory falls back to xctrace when devicectl %s', async (_name, scenario) => {
   const found = await discover(scenario);
   assert.deepEqual(found.devices, ['phone-1 xctest', 'tv-1 xctest']);
