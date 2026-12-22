@@ -19,7 +19,9 @@ import type {
   AgentArtifactsResult,
   CloudArtifactProvider,
 } from '@agent-device/contracts/observability';
+import { normalizeTenantId } from '@agent-device/contracts/daemon-http';
 import type { DaemonRequest } from '../../core/daemon-request.ts';
+import { tenantOutputRefusal } from '../../core/tenant-owned-entry.ts';
 import { requestCwd } from '../../core/context.ts';
 import type { LeaseRegistry } from '../../resources/lease-registry.ts';
 import {
@@ -582,7 +584,7 @@ async function listCloudArtifactsForRequest(
   }
   // A presented lease id is checked with its labels first, before any tenant-filtered lookup.
   const heldLeaseId = leaseScope.leaseId
-    ? assertRequestHoldsProviderLease(leaseRegistry, req, leaseScope.leaseId)
+    ? assertRequestHoldsProviderLease(leaseRegistry, req, leaseScope.leaseId, leaseScope.tenantId)
     : undefined;
   const providerSession = resolveProviderSession(req, leaseRegistry, leaseScope, providerSessionId);
   const leaseId = providerSession?.leaseId ?? heldLeaseId;
@@ -640,18 +642,23 @@ function resolveProviderSession(
 
 /**
  * Checks the request against the lease that its raw id names, also after that lease ended, so no
- * provider is asked about another tenant's lease. Returns the canonical id, or `undefined` for an id
- * this daemon holds no proof of.
+ * provider is asked about another tenant's lease. The lease's tenant is required, as it is to download
+ * the output: `tenantId` comes from the request, or from the leased session it acts on. Returns the
+ * canonical id, or `undefined` for an id this daemon holds no proof of.
  */
 function assertRequestHoldsProviderLease(
   leaseRegistry: LeaseRegistry,
   req: DaemonRequest,
   leaseId: string,
+  tenantId: string | undefined,
 ): string | undefined {
   const lease =
     leaseRegistry.inspectActiveLease(leaseId) ?? leaseRegistry.inspectEndedProviderLease(leaseId);
   if (!lease) return undefined;
   assertRequestPresentsLease(req, lease);
+  if (normalizeTenantId(tenantId) !== lease.tenantId) {
+    throw tenantOutputRefusal('Lease artifacts belong');
+  }
   return lease.leaseId;
 }
 

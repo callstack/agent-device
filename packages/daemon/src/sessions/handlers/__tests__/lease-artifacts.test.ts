@@ -17,8 +17,10 @@ import type {
 import { createRuntimeStateHandle } from '@agent-device/host-kit/runtime-slots';
 import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
 import { clearRequestCanceled, markRequestCanceled } from '@agent-device/host-kit/request';
+import { makeAndroidSession } from '../../../__tests__/support/session-factories.ts';
 import { makeSessionStore } from '../../../__tests__/support/store-factory.ts';
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
+import { sessionLeaseOf } from '../../../core/lease-context.ts';
 import { handleLeaseCommands } from '../lease.ts';
 import { LeaseRegistry } from '../../../resources/lease-registry.ts';
 import {
@@ -371,6 +373,54 @@ test('artifacts refuses a lease id this daemon holds no proof of before provider
   assert.deepEqual(world.providerCalls, []);
 });
 
+test.each([
+  ['active', false],
+  ['ended', true],
+] as const)(
+  'artifacts by an %s lease id refuses a request without the tenant of the lease',
+  async (_phase, ended) => {
+    const world = createWorld();
+    const lease = await allocateLease(world, 'tenant-a', 'run-a');
+    if (ended) await releaseLease(world, lease);
+    const withoutTenant = { runId: 'run-a', leaseId: lease.leaseId };
+
+    await assert.rejects(
+      () => listArtifacts(world, withoutTenant),
+      (error: unknown) =>
+        error instanceof AppError &&
+        error.code === 'UNAUTHORIZED' &&
+        error.details?.reason === 'TENANT_OUTPUT_MISMATCH',
+    );
+    assert.deepEqual(world.providerCalls, []);
+
+    for (const owner of [
+      { ...withoutTenant, tenantId: ' tenant-a ' },
+      { ...withoutTenant, flags: { tenant: 'tenant-a' } },
+    ]) {
+      assert.equal((await listArtifacts(world, owner)).ok, true);
+    }
+    assert.deepEqual(
+      world.providerCalls.map(({ leaseId }) => leaseId),
+      [lease.leaseId, lease.leaseId],
+    );
+  },
+);
+
+test('artifacts on an open leased session takes the tenant from the session lease', async () => {
+  const world = createWorld();
+  const lease = await allocateLease(world, 'tenant-a', 'run-a');
+  world.sessionStore.publish(
+    'artifact-test',
+    makeAndroidSession('artifact-test', { lease: sessionLeaseOf(lease) }),
+  );
+
+  assert.equal((await listArtifacts(world, { leaseId: lease.leaseId })).ok, true);
+  assert.deepEqual(
+    world.providerCalls.map(({ leaseId }) => leaseId),
+    [lease.leaseId],
+  );
+});
+
 const MINUTE_MS = 60_000;
 const UNKNOWN_LEASE_HINT =
   'Check the lease id. A daemon forgets its ended leases when it restarts, and the oldest of them past 10,000: find their files on the provider dashboard.';
@@ -561,8 +611,8 @@ async function releaseLease(world: World, lease: DeviceLease): Promise<void> {
 async function listArtifacts(
   world: World,
   scope: {
-    tenantId: string;
-    runId: string;
+    tenantId?: string;
+    runId?: string;
     providerSessionId?: string;
     leaseProvider?: string;
     leaseId?: string;
