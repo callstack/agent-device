@@ -122,6 +122,21 @@ export async function readApksimState(
   return parseAndroidComponent(string(state.focusedTitle) ?? '') ?? {};
 }
 
+/** Whether a window of the instance belongs to an activity of this package. */
+export async function showsPackage(
+  control: Control,
+  packageName: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const { windows } = record(parseApksimJson(await control('windows', signal)), 'windows');
+  if (!Array.isArray(windows)) invalidResponse('windows');
+  return windows.some(
+    (window) =>
+      parseAndroidComponent(string(record(window, 'windows').activity) ?? '')?.package ===
+      packageName,
+  );
+}
+
 export async function captureViews(control: Control, signal: AbortSignal): Promise<SnapshotResult> {
   const before = await readDisplay(control, signal);
   const dump = parseViews(await control('dump-views', signal));

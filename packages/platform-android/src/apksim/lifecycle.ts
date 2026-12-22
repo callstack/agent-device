@@ -8,7 +8,14 @@ import { settleWithin } from '@agent-device/host-kit/settle-within';
 import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
 import { AppError, discloseDispatchAfterSteps } from '@agent-device/kernel/errors';
 import type { OpenApplicationInput } from '@agent-device/contracts/application-lifecycle-runtime';
-import { registerApksimOwner } from './owner.ts';
+import {
+  apksimAttachment,
+  detachAllApksim,
+  pinForeignApksim,
+  recordAttachment,
+  registerApksimOwner,
+  settleAll,
+} from './owner.ts';
 import { apksimEnv } from './packages.ts';
 import {
   commandRejected,
@@ -16,6 +23,7 @@ import {
   controlUnavailable,
   isPongReply,
   socketListens,
+  staleAttachment,
   type Control,
 } from './control.ts';
 import { appCrashed, readCrashReport, type CrashReport } from './crash.ts';
@@ -133,9 +141,61 @@ export class ApksimProcesses {
   /** The latest run that opened on each instance. It stays after the exit, to name its crash. */
   private readonly opened = new Map<string, Running>();
 
+  /** Whether this daemon launched or attached to the app that runs there now. */
   owns(instance: string, name: string): boolean {
     const run = this.running.get(instance);
-    return run?.packageName === name && run.registration?.current() === true;
+    if (run) return run.packageName === name && run.registration?.current() === true;
+    const attachment = apksimAttachment(instanceRoot(instance));
+    return attachment?.packageName === name && attachment.link !== undefined;
+  }
+
+  /**
+   * Delivers an open to the running app and tells who launched it, or returns undefined when the
+   * open must launch it. With `attach`, a delivery to a foreign app attaches this daemon to it.
+   */
+  async openRunning(
+    instance: string,
+    packageName: string,
+    attach: boolean,
+    deliver: (foreign?: Control) => Promise<void>,
+    signal: AbortSignal,
+  ): Promise<'launched' | 'foreign' | undefined> {
+    const root = instanceRoot(instance);
+    const launched = this.running.has(instance);
+    if (!launched && !(await socketListens(path.join(root, 'control.sock'), signal)))
+      return undefined;
+    if (this.owns(instance, packageName)) {
+      await deliver();
+      return launched ? 'launched' : 'foreign';
+    }
+    const attachment = apksimAttachment(root);
+    if (launched || attachment?.link) return undefined;
+    if (!attach) {
+      if (attachment) throw staleAttachment();
+      return undefined;
+    }
+    const app = await pinForeignApksim(root, packageName, signal);
+    if (!app) return undefined;
+    try {
+      await deliver(app.control);
+      signal.throwIfAborted();
+    } catch (error) {
+      await app.discard();
+      throw error;
+    }
+    await app.commit();
+    this.opened.delete(instance);
+    return 'foreign';
+  }
+
+  /** Lets go of an attached app and leaves it running. Returns false when none is on record. */
+  async detach(instance: string, target?: string): Promise<boolean> {
+    const root = instanceRoot(instance);
+    const attachment = apksimAttachment(root);
+    if (!attachment) return false;
+    requireTarget(attachment.packageName, target);
+    await recordAttachment(root, { packageName: attachment.packageName });
+    return true;
   }
 
   async stop(instance: string, target?: string): Promise<void> {
@@ -143,11 +203,7 @@ export class ApksimProcesses {
     if (!target || this.opened.get(instance)?.packageName === target) this.opened.delete(instance);
     const run = this.running.get(instance);
     if (!run) return;
-    if (target && target !== run.packageName)
-      throw new AppError(
-        'INVALID_ARGS',
-        'The requested package does not own this apksim instance.',
-      );
+    requireTarget(run.packageName, target);
     run.stopping = true;
     if (!run.registration?.current()) {
       await this.terminate(run);
@@ -169,7 +225,10 @@ export class ApksimProcesses {
   }
 
   async shutdown(): Promise<void> {
-    await Promise.all([...this.running.keys()].map(async (name) => await this.stop(name)));
+    await settleAll([
+      detachAllApksim(),
+      ...[...this.running.keys()].map(async (name) => await this.stop(name)),
+    ]);
   }
 
   /** The crash that ended the latest app that opened, optionally only for one package. */
@@ -219,7 +278,7 @@ export class ApksimProcesses {
       throw error;
     }
     throw new AppError('DEVICE_IN_USE', 'Another process owns this apksim instance.', {
-      hint: `If the instance is orphaned, run ANDROID_CLI_APKSIM=1 android apksim -- ctl ${instance} quit.`,
+      hint: `To attach to an app that Agent Device did not launch, open the package it runs without a relaunch or launch options. If the instance is orphaned, run ANDROID_CLI_APKSIM=1 android apksim -- ctl ${instance} quit.`,
     });
   }
 
@@ -233,6 +292,7 @@ export class ApksimProcesses {
     link?: string,
   ): Promise<void> {
     signal.throwIfAborted();
+    await recordAttachment(instanceRoot(instance));
     this.opened.delete(instance);
     const earlierReport = readCrashReport(instance)?.identity;
     let background: ExecBackgroundResult;
@@ -323,6 +383,11 @@ export class ApksimProcesses {
       throw discloseDispatchAfterSteps(error, 1);
     }
   }
+}
+
+function requireTarget(packageName: string, target: string | undefined): void {
+  if (target && target !== packageName)
+    throw new AppError('INVALID_ARGS', 'The requested package does not own this apksim instance.');
 }
 
 function watchCrash(

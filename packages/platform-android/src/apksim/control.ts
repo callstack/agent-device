@@ -8,7 +8,7 @@ import {
   lstatIfPresent,
   unixSocketPathFits,
 } from '@agent-device/host-kit/file';
-import { hostHomeDirectory } from '@agent-device/host-kit/host-file';
+import { hostHomeDirectory, realHostPathSync } from '@agent-device/host-kit/host-file';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 
 const APKSIM_REASONS = {
@@ -16,6 +16,8 @@ const APKSIM_REASONS = {
   unavailable: { reason: 'android_apksim_control_unavailable' },
   // APKSim answered a control command with an error. The text is withheld, as it can hold app text.
   rejected: { reason: 'android_apksim_command_rejected' },
+  // The attachment to the app ended, for example because its owner restarted it. Open the package again.
+  staleAttachment: { reason: 'android_apksim_attachment_stale' },
 } as const satisfies ReasonTable<'android apksim'>;
 
 const MAX_FRAME_BYTES = 64 * 1024 * 1024;
@@ -59,7 +61,12 @@ export function instanceRoot(name: string): string {
   const home = hostHomeDirectory();
   assertApksimHome(home);
   const root = path.join(apksimRunDirectory(home) ?? path.join(home, '.apksim', 'run'), name);
-  apksimDirectoryStat(root);
+  // Claims and ownership use the name, and a case-insensitive volume finds one directory by many.
+  if (apksimDirectoryStat(root) && path.basename(realHostPathSync(root)) !== name)
+    throw new AppError('INVALID_ARGS', 'The APKSim instance name does not match its directory.', {
+      dispatched: 'no',
+      hint: 'Use the upper and lower case letters that the devices command shows.',
+    });
   return root;
 }
 
@@ -81,6 +88,14 @@ export function unavailableControl(cause?: unknown) {
     { reason: APKSIM_REASONS.unavailable.reason, dispatched: 'no' },
     cause,
   );
+}
+
+export function staleAttachment() {
+  return new AppError('DEVICE_IN_USE', 'The attachment to the running app ended.', {
+    reason: APKSIM_REASONS.staleAttachment.reason,
+    dispatched: 'no',
+    hint: 'Another process restarted the app. Run open <package> to attach again.',
+  });
 }
 
 export function apksimControl(root: string): Control {

@@ -121,7 +121,12 @@ test('request disposal preserves the owned instance and relaunch checks for a fo
     execution: {},
   } as const;
   const runtime = createAndroidPlatformRuntime(androidRuntimeHost());
-  const owns = vi.spyOn(processes, 'owns').mockReturnValue(true);
+  const openRunning = vi
+    .spyOn(processes, 'openRunning')
+    .mockImplementation(async (_instance, _name, _attach, deliver) => {
+      await deliver();
+      return 'launched';
+    });
   const stop = vi.spyOn(processes, 'stop').mockResolvedValue();
   const stopped = vi.spyOn(processes, 'requireStopped').mockResolvedValue();
   const launch = vi.spyOn(processes, 'launch').mockResolvedValue();
@@ -138,12 +143,18 @@ test('request disposal preserves the owned instance and relaunch checks for a fo
           alreadyForeground: true,
         });
         await first[Symbol.asyncDispose]();
-        expect(owns).toHaveBeenCalledWith('trial', name);
+        expect(openRunning).toHaveBeenCalledWith(
+          'trial',
+          name,
+          true,
+          expect.any(Function),
+          expect.any(AbortSignal),
+        );
         expect(stop).not.toHaveBeenCalled();
         const second = await bindOrdinary(runtime, device);
         const open = second.operations.openApplication!;
         await open({ ...input, relaunch: true });
-        expect(stop.mock.contexts[0]).toBe(owns.mock.contexts[0]);
+        expect(stop.mock.contexts[0]).toBe(openRunning.mock.contexts[0]);
         expect(prepare).toHaveBeenCalledWith(cli, 'trial', name, expect.any(AbortSignal), false);
         expect(launch).toHaveBeenCalledTimes(1);
         expect(resolve).toHaveBeenCalledTimes(1);
@@ -347,7 +358,12 @@ test('a link reaches the running app, and a restart or a stopped app takes it as
     execution: {},
   } as const;
   const runtime = createAndroidPlatformRuntime(androidRuntimeHost());
-  const owns = vi.spyOn(processes, 'owns').mockReturnValue(true);
+  const openRunning = vi
+    .spyOn(processes, 'openRunning')
+    .mockImplementation(async (_instance, _name, _attach, deliver) => {
+      await deliver();
+      return 'launched';
+    });
   const stop = vi.spyOn(processes, 'stop').mockResolvedValue();
   vi.spyOn(processes, 'requireStopped').mockResolvedValue();
   vi.spyOn(packages, 'prepareInstalledPackage').mockResolvedValue();
@@ -394,7 +410,7 @@ test('a link reaches the running app, and a restart or a stopped app takes it as
     };
     await cold({ ...input, relaunch: true });
     await cold({ ...input, execution: { launchArgs: ['--window'] } });
-    owns.mockReturnValue(false);
+    openRunning.mockResolvedValue(undefined);
     await cold(input);
     await cold(linkOnly);
     expect(launch).toHaveBeenCalledTimes(4);

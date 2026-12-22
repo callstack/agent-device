@@ -147,6 +147,14 @@ its process at `open`. Plain `close` stops the process this daemon launched. If 
 has exited and left an orphaned instance, use `daemon stop --clean` to quit its owned instances. For manual recovery, run `ANDROID_CLI_APKSIM=1 android apksim -- ctl demo quit`
 with your instance name.
 
+If another process already runs the app on the instance, `open <package>` attaches to it without a
+restart. `close` and `daemon stop` then leave the app running. While that app runs, `install`,
+`reinstall`, `--relaunch`, launch arguments and other packages fail with `DEVICE_IN_USE`.
+If its owner restarts the app, commands fail with reason `android_apksim_attachment_stale` until
+you run `open <package>` or `open <package> <url>` again. `open <url>` alone does not attach.
+An app that another agent-device daemon launched stays with that daemon, so `open` fails with
+`DEVICE_IN_USE`.
+
 Use `install` with a local APK, then `open` with its package name. To reset one app, use
 `reinstall <package> <apk>` or add `--launch-args=--fresh` to `open`. Launches default to
 headless. Add `--launch-args=--window` for a window or `--launch-args=--profile=tablet`

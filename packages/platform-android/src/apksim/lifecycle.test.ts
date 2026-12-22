@@ -29,7 +29,8 @@ vi.mock('@agent-device/host-kit/process', async (original) => ({
 }));
 let pinned: (line: string) => Promise<Buffer>;
 let linkReply = '';
-vi.mock('./owner.ts', () => ({
+vi.mock(import('./owner.ts'), async (original) => ({
+  ...(await original()),
   registerApksimOwner: () => ({ control: pinned, current: () => true, release: async () => {} }),
 }));
 
@@ -187,7 +188,7 @@ test('an occupied instance reports the exact recovery command without stopping i
   ).rejects.toMatchObject({
     code: 'DEVICE_IN_USE',
     details: {
-      hint: 'If the instance is orphaned, run ANDROID_CLI_APKSIM=1 android apksim -- ctl demo quit.',
+      hint: 'To attach to an app that Agent Device did not launch, open the package it runs without a relaunch or launch options. If the instance is orphaned, run ANDROID_CLI_APKSIM=1 android apksim -- ctl demo quit.',
     },
   });
   expect(control).toHaveBeenCalledTimes(1);
