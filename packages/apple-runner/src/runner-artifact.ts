@@ -42,15 +42,10 @@ import {
   requireRunnerPhaseRemainingMs,
   resolveBuildRunnerCacheMetadata,
   resolveExpectedRunnerCacheMetadata,
-  resolveRunnerArchBuildSettings,
   resolveRunnerBuildLocationSettings,
-  resolveRunnerBundleBuildSettings,
   resolveRunnerDerivedPath,
   resolveRunnerMaxConcurrentDestinationsFlag,
-  resolveRunnerPerformanceBuildSettings,
   resolveRunnerProvisioningAuthArgs,
-  resolveRunnerSandboxBuildArgs,
-  resolveRunnerSigningBuildSettings,
   requireCertifiedRunnerCacheArtifacts,
   writeRunnerCacheMetadataForArtifacts,
   type ExistingXctestrunState,
@@ -73,7 +68,11 @@ import {
   runnerCacheBuildDevice,
 } from './apple-runner-platform.ts';
 import { createRunnerPhaseBudget } from './runner-phase-budget.ts';
-import { resolveRunnerCacheKey, resolveRunnerKeyedDerivedPath } from './runner-cache-metadata.ts';
+import {
+  resolveRunnerArchBuildSettings,
+  resolveRunnerCacheKey,
+  resolveRunnerKeyedDerivedPath,
+} from './runner-cache-metadata.ts';
 import { resolveAppleRunnerProjectPath } from './runner-source.ts';
 export { prepareXctestrunWithEnv } from './runner-artifact-env.ts';
 
@@ -758,7 +757,15 @@ async function buildXctestrunArtifact(params: {
     'Build',
     `Products-${crypto.randomBytes(4).toString('hex')}`,
   );
-  await buildRunnerXctestrun(device, projectPath, derived, productsDir, options, buildTimeoutMs);
+  await buildRunnerXctestrun(
+    device,
+    projectPath,
+    derived,
+    productsDir,
+    expectedCacheMetadata,
+    options,
+    buildTimeoutMs,
+  );
   const buildMs = Math.max(0, Date.now() - buildStartedAt);
 
   const built = findXctestrun(productsDir, device);
@@ -878,6 +885,7 @@ async function buildRunnerXctestrun(
   projectPath: string,
   derived: string,
   productsDir: string,
+  metadata: RunnerXctestrunCacheMetadata,
   options: RunnerXctestrunBuildOptions,
   /** What {@link requireRunnerPhaseRemainingMs} left of the build phase, for the exec layer. */
   buildTimeoutMs: number | undefined,
@@ -887,18 +895,16 @@ async function buildRunnerXctestrun(
   // refuses it. Checking at registration would be a check after the child exists (#3220).
   assertRunnerStartAdmitsPreparation(device.id, options.startAdmission);
   const { env } = hostEnvironment();
-  const runnerBundleBuildSettings = resolveRunnerBundleBuildSettings(env);
-  const signingBuildSettings = resolveRunnerSigningBuildSettings(
-    env,
-    device.kind === 'device',
-    device,
-  );
   const forDeviceBuild = device.kind === 'device';
   const provisioningArgs = forDeviceBuild ? ['-allowProvisioningUpdates'] : [];
+  if (metadata.deviceRegistrationDestination) {
+    provisioningArgs.push('-allowProvisioningDeviceRegistration');
+  }
+  const destination =
+    metadata.deviceRegistrationDestination ??
+    options.buildDestination ??
+    resolveRunnerBuildDestination(device);
   const provisioningAuthArgs = resolveRunnerProvisioningAuthArgs(env, forDeviceBuild, device);
-  const performanceBuildSettings = resolveRunnerPerformanceBuildSettings();
-  const archBuildSettings = resolveRunnerArchBuildSettings(env);
-  const sandboxBuildArgs = resolveRunnerSandboxBuildArgs(env);
   const writeTrace = bindRunnerTraceOutput(options.traceLogPath);
   const logBuildChunk = (chunk: string) =>
     logChunk(chunk, options.logPath, writeTrace, options.verbose);
@@ -915,20 +921,17 @@ async function buildRunnerXctestrun(
         'NO',
         resolveRunnerMaxConcurrentDestinationsFlag(device),
         '1',
-        ...xcodebuildDestinationArgs(
-          device,
-          options.buildDestination ?? resolveRunnerBuildDestination(device),
-        ),
+        ...xcodebuildDestinationArgs(device, destination),
         '-derivedDataPath',
         derived,
         ...resolveRunnerBuildLocationSettings(derived, productsDir),
-        ...performanceBuildSettings,
-        ...archBuildSettings,
-        ...sandboxBuildArgs,
-        ...runnerBundleBuildSettings,
+        ...metadata.runnerPerformanceBuildSettings,
+        ...metadata.runnerArchBuildSettings,
+        ...metadata.runnerSandboxBuildArgs,
+        ...metadata.runnerBundleBuildSettings,
         ...provisioningArgs,
         ...provisioningAuthArgs,
-        ...signingBuildSettings,
+        ...metadata.runnerSigningBuildSettings,
       ],
       {
         detached: true,
