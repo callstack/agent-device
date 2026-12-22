@@ -160,14 +160,7 @@ export function renderConnectSuccess(options: ConnectionPresentation): string {
     `${status === 'verified' ? 'Connected' : 'Configured'} successfully with ${readiness.service}.`,
     `${status === 'verified' ? 'Verified' : 'Status'}: ${readiness.verificationMessage}`,
   ];
-  if (state.cloudSession && options.fallbackFrom?.length) {
-    lines.push(renderVendorFallback(state.cloudSession.vendor, options.fallbackFrom));
-  }
-  if (options.cheaperOffers?.length) {
-    const rates = options.cheaperOffers.map((o) => `${o.vendor} ($${o.usdPerMinute}/min)`);
-    lines.push(`Skipped cheaper offers: ${rates.join(', ')}.`);
-  }
-  if (options.metroMechanism) lines.push(`Metro route: ${options.metroMechanism}.`);
+  lines.push(...renderBookingDetails(options));
   if (readiness.project) {
     lines.push(`Project: ${readiness.project.name ?? readiness.project.reference} — verified`);
   }
@@ -182,6 +175,19 @@ export function renderConnectSuccess(options: ConnectionPresentation): string {
   if (runtimePreparation) lines.push(runtimePreparation.message);
   if (previousLeaseNotice) lines.push(previousLeaseNotice.message);
   return lines.join('\n');
+}
+
+function renderBookingDetails(options: ConnectionPresentation): string[] {
+  const lines: string[] = [];
+  if (options.state.cloudSession && options.fallbackFrom?.length) {
+    lines.push(renderVendorFallback(options.state.cloudSession.vendor, options.fallbackFrom));
+  }
+  if (options.cheaperOffers?.length) {
+    const rates = options.cheaperOffers.map((o) => `${o.vendor} ($${o.usdPerMinute}/min)`);
+    lines.push(`Skipped cheaper offers: ${rates.join(', ')}.`);
+  }
+  if (options.metroMechanism) lines.push(`Metro route: ${options.metroMechanism}.`);
+  return lines;
 }
 
 function renderVendorFallback(vendor: string, unavailable: string[]): string {
