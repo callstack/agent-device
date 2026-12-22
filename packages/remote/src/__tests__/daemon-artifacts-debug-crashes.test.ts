@@ -16,7 +16,7 @@ const REMOTE = { baseUrl: 'http://remote-mac.example.test:7777/agent-device', to
 const LOCAL = { token: 'secret' };
 const NO_CANCELLATION = new AbortController().signal;
 
-test('remote debug_crashes redirects --out to a daemon temp dir and records client outDir', async () => {
+test('remote debug_crashes omits flags.out and records client outDir', async () => {
   const prepared = await prepareRemoteRequestArtifacts(
     {
       session: 'default',
@@ -30,7 +30,8 @@ test('remote debug_crashes redirects --out to a daemon temp dir and records clie
     createTestHostEnvironment(),
   );
 
-  assert.ok(String(prepared.flags?.out).startsWith('/tmp/agent-device-debug-crashes-'));
+  assert.equal(prepared.flags?.out, undefined);
+  assert.equal('out' in (prepared.flags ?? {}), false);
   assert.equal(prepared.clientArtifactPaths?.outDir, path.resolve('/repo', 'crashes'));
 });
 
@@ -52,7 +53,7 @@ test('local debug_crashes leaves --out untouched', async () => {
   assert.equal(prepared.clientArtifactPaths, undefined);
 });
 
-test('materializeRemoteArtifacts writes crash reports under outDir and drops traversal names', async (t) => {
+test('materializeRemoteArtifacts fills reports[].localPath from materialized files and drops traversal names', async (t) => {
   if (await skipWhenLoopbackUnavailable(t, 'remote debug_crashes download coverage')) return;
   const tempDir = mkdtempForTestSync('agent-device-remote-crashes-');
   const outDir = path.join(tempDir, 'pulled');
@@ -72,14 +73,29 @@ test('materializeRemoteArtifacts writes crash reports under outDir and drops tra
         session: 'default',
         command: 'debug_crashes',
         positionals: [],
-        flags: { out: '/tmp/agent-device-debug-crashes-1' },
+        flags: {},
         meta: { cwd: tempDir, clientArtifactPaths: { outDir } },
       },
       {
         ok: true,
         data: {
           kind: 'debugCrashes',
-          outDir,
+          pulledCount: 2,
+          reports: [
+            {
+              name: 'JetsamEvent-2026.ips',
+              relativePath: 'Retired/JetsamEvent-2026.ips',
+              category: 'jetsam',
+              localPath: String.raw`/mac-daemon/C:\reports/Retired/JetsamEvent-2026.ips`,
+            },
+            {
+              name: 'evil.ips',
+              relativePath: '../../evil.ips',
+              category: 'crash',
+              localPath: '/mac-daemon/evil.ips',
+            },
+          ],
+          message: 'Pulled 2 crash reports',
           artifacts: [
             {
               field: 'crashReport',
@@ -101,9 +117,103 @@ test('materializeRemoteArtifacts writes crash reports under outDir and drops tra
     );
 
     assert.equal(response.ok, true);
-    const downloaded = path.join(outDir, 'Retired', 'JetsamEvent-2026.ips');
+    if (!response.ok || !response.data) return;
+    const downloaded = path.join(fs.realpathSync(outDir), 'Retired', 'JetsamEvent-2026.ips');
     assert.equal(fs.readFileSync(downloaded, 'utf8'), '{"bug_type":"298"}\n');
     assert.equal(fs.existsSync(path.join(tempDir, 'evil.ips')), false);
+    assert.equal(response.data.outDir, outDir);
+    assert.equal(response.data.message, `Pulled 2 crash reports -> ${outDir}`);
+    const reports = response.data.reports as Array<Record<string, unknown>>;
+    assert.equal(reports[0]?.localPath, downloaded);
+    assert.equal('localPath' in reports[1]!, false);
+    assert.equal('crashReport' in response.data, false);
+  } finally {
+    await closeLoopbackServer(server);
+  }
+});
+
+test('materializeRemoteArtifacts rejects symlinked child directory and replaces symlinked final file atomically', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t, 'remote debug_crashes symlink coverage')) return;
+  const tempDir = mkdtempForTestSync('agent-device-remote-crashes-symlink-');
+  const outDir = path.join(tempDir, 'crashes');
+  const outsideDir = path.join(tempDir, 'outside');
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.mkdirSync(outsideDir, { recursive: true });
+  fs.symlinkSync(outsideDir, path.join(outDir, 'Retired'));
+  const outsideVictim = path.join(outsideDir, 'victim.ips');
+  fs.writeFileSync(outsideVictim, 'untouched\n', 'utf8');
+  fs.symlinkSync(outsideVictim, path.join(outDir, 'Current.ips'));
+
+  const server = createArtifactDownloadServer(
+    new Map([
+      ['crash-symlink-dir', Buffer.from('escape-attempt\n', 'utf8')],
+      ['crash-symlink-file', Buffer.from('replaced-locally\n', 'utf8')],
+    ]),
+  );
+
+  try {
+    const port = await listenOnLoopback(server);
+    const response = await materializeRemoteArtifacts(
+      { baseUrl: `http://127.0.0.1:${port}`, token: 'secret' },
+      {
+        token: 'secret',
+        session: 'default',
+        command: 'debug_crashes',
+        positionals: [],
+        flags: {},
+        meta: { cwd: tempDir, clientArtifactPaths: { outDir } },
+      },
+      {
+        ok: true,
+        data: {
+          kind: 'debugCrashes',
+          pulledCount: 2,
+          reports: [
+            {
+              name: 'JetsamEvent-2026.ips',
+              relativePath: 'Retired/JetsamEvent-2026.ips',
+              category: 'jetsam',
+            },
+            {
+              name: 'Current.ips',
+              relativePath: 'Current.ips',
+              category: 'crash',
+            },
+          ],
+          message: 'Pulled 2 crash reports',
+          artifacts: [
+            {
+              field: 'crashReport',
+              artifactId: 'crash-symlink-dir',
+              artifactType: 'crash-report',
+              fileName: 'Retired/JetsamEvent-2026.ips',
+            },
+            {
+              field: 'crashReport',
+              artifactId: 'crash-symlink-file',
+              artifactType: 'crash-report',
+              fileName: 'Current.ips',
+            },
+          ],
+        },
+      },
+      createTestHostEnvironment(),
+      tempDir,
+    );
+
+    assert.equal(response.ok, true);
+    if (!response.ok || !response.data) return;
+    assert.equal(fs.existsSync(path.join(outsideDir, 'JetsamEvent-2026.ips')), false);
+    assert.equal(fs.readFileSync(outsideVictim, 'utf8'), 'untouched\n');
+    const currentPath = path.join(fs.realpathSync(outDir), 'Current.ips');
+    assert.equal(fs.lstatSync(currentPath).isSymbolicLink(), false);
+    assert.equal(fs.readFileSync(currentPath, 'utf8'), 'replaced-locally\n');
+    const reports = response.data.reports as Array<Record<string, unknown>>;
+    assert.equal('localPath' in reports[0]!, false);
+    assert.equal(reports[1]?.localPath, currentPath);
+    assert.deepEqual(response.data.droppedArtifacts, [
+      { field: 'crashReport', reason: 'artifact_name_invalid' },
+    ]);
   } finally {
     await closeLoopbackServer(server);
   }

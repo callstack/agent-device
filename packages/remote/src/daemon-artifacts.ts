@@ -228,13 +228,21 @@ function applyRemoteArtifactCommand(
   if (remoteArtifact.positionalIndex !== undefined && remoteArtifact.positionalPath !== undefined) {
     positionals[remoteArtifact.positionalIndex] = remoteArtifact.positionalPath;
   }
-  const nextFlags = applyRemoteArtifactFlag(
-    flags,
-    remoteArtifact.flagKey ?? 'out',
-    remoteArtifact.flagPath,
-  );
+  const nextFlags = remoteArtifact.omitFlagKey
+    ? omitFlag(flags, remoteArtifact.omitFlagKey)
+    : applyRemoteArtifactFlag(flags, remoteArtifact.flagKey ?? 'out', remoteArtifact.flagPath);
   clientArtifactPaths[remoteArtifact.field] = remoteArtifact.localPath;
   return nextFlags;
+}
+
+function omitFlag(
+  flags: DaemonWireRequest['flags'] | undefined,
+  flagKey: keyof NonNullable<DaemonWireRequest['flags']>,
+): DaemonWireRequest['flags'] | undefined {
+  if (!flags || !(flagKey in flags)) return flags;
+  const next = { ...flags };
+  delete next[flagKey];
+  return next;
 }
 
 function applyRemoteArtifactFlag(
@@ -337,6 +345,7 @@ type RemoteArtifactCommand = {
   positionalPath?: string;
   flagKey?: string;
   flagPath?: string;
+  omitFlagKey?: keyof NonNullable<DaemonWireRequest['flags']>;
 };
 
 function prepareRemoteArtifactCommand(
@@ -447,8 +456,7 @@ function prepareRemoteDebugCrashes(
   return {
     field: 'outDir',
     localPath: resolveAbsoluteClientPath(req.flags.out, req.meta?.cwd, host),
-    flagKey: 'out',
-    flagPath: buildRemoteTempArtifactDirPath('debug-crashes'),
+    omitFlagKey: 'out',
   };
 }
 
@@ -578,12 +586,20 @@ async function downloadResponseArtifacts(
 ): Promise<DaemonResponse> {
   const artifacts = Array.isArray(response.data?.artifacts) ? response.data.artifacts : [];
   const data = withoutScriptFieldOwner(response.data);
-  if (artifacts.length === 0) return data === response.data ? response : { ok: true, data };
+  if (artifacts.length === 0) {
+    if (req.command !== 'debug_crashes') {
+      return data === response.data ? response : { ok: true, data };
+    }
+    const nextData: Record<string, unknown> = { ...(data ?? {}) };
+    await finalizeDebugCrashReports(nextData, req, new Map());
+    return { ok: true, data: nextData };
+  }
   const nextData: Record<string, unknown> = { ...(data ?? {}) };
   const nextArtifacts: DaemonArtifact[] = [];
   const recording = isRecordStop(req) ? recordingDelivery() : undefined;
   const dropped: DroppedArtifact[] = [];
-  const delivery = { nextData, nextArtifacts, recording, dropped };
+  const crashReportPaths = new Map<string, string>();
+  const delivery = { nextData, nextArtifacts, recording, dropped, crashReportPaths };
   for (const artifact of artifacts) {
     if (isSessionScriptArtifact(artifact)) {
       await scripts?.publish(artifact, nextData, nextArtifacts);
@@ -597,8 +613,19 @@ async function downloadResponseArtifacts(
   }
   nextData.artifacts = nextArtifacts;
   recording?.report(nextData);
+  await finalizeDebugCrashReports(nextData, req, crashReportPaths);
   if (dropped.length > 0) discloseDroppedArtifacts(nextData, dropped);
   return { ok: true, data: nextData };
+}
+
+async function finalizeDebugCrashReports(
+  data: Record<string, unknown>,
+  req: DaemonWireRequest,
+  crashReportPaths: ReadonlyMap<string, string>,
+): Promise<void> {
+  if (req.command !== 'debug_crashes') return;
+  const { applyDebugCrashReportPaths } = await import('./debug-crashes-artifacts.ts');
+  applyDebugCrashReportPaths(data, req, crashReportPaths);
 }
 
 /** Why a remote trace or perf capture is refused before any local path is prepared. */
@@ -617,11 +644,13 @@ async function downloadOneArtifact(
     nextArtifacts,
     recording,
     dropped,
+    crashReportPaths,
   }: {
     nextData: Record<string, unknown>;
     nextArtifacts: DaemonArtifact[];
     recording: { add(field: string, written: string, fallback: boolean): void } | undefined;
     dropped: DroppedArtifact[];
+    crashReportPaths: Map<string, string>;
   },
 ): Promise<void> {
   if (typeof artifact.field !== 'string' || isClientOwnedResponseField(artifact.field)) return;
@@ -637,6 +666,7 @@ async function downloadOneArtifact(
     dropped.push({ field: artifact.field, reason: 'artifact_name_invalid' });
     return;
   }
+  const isCrashReport = isDebugCrashArtifact(req, artifact);
   const materializedPath = await downloadRemoteArtifact({
     ...endpoint,
     artifactId: artifact.artifactId,
@@ -648,17 +678,27 @@ async function downloadOneArtifact(
     // `downloadRemoteArtifact`).
     isDirectory: recording === undefined && artifact.artifactType === 'test-artifacts',
     // A staged download replaces an existing destination only once every byte has arrived.
-    stagedFile: recording !== undefined || isPerfMemorySnapshot(req),
+    stagedFile: recording !== undefined || isPerfMemorySnapshot(req) || isCrashReport,
   });
   recording?.add(artifact.field, materializedPath, destination.fallback);
-  // Directory artifacts download into a caller-owned root, then atomically publish their one
-  // top-level entry beneath it. Use the path the download actually published rather than the
-  // root hint sent over the wire; otherwise `artifactsDir` loses its suite invocation segment.
-  nextData[artifact.field] = materializedPath;
+  if (isCrashReport) {
+    if (typeof artifact.fileName === 'string') {
+      crashReportPaths.set(artifact.fileName, materializedPath);
+    }
+  } else {
+    // Directory artifacts download into a caller-owned root, then atomically publish their one
+    // top-level entry beneath it. Use the path the download actually published rather than the
+    // root hint sent over the wire; otherwise `artifactsDir` loses its suite invocation segment.
+    nextData[artifact.field] = materializedPath;
+  }
   nextArtifacts.push({
     ...artifact,
     localPath: materializedPath,
   });
+}
+
+function isDebugCrashArtifact(req: DaemonWireRequest, artifact: DaemonArtifact): boolean {
+  return req.command === 'debug_crashes' && artifact.field === 'crashReport';
 }
 
 const RECORDING_DESTINATION_REASONS = {
@@ -780,8 +820,9 @@ async function resolveMaterializedArtifactPath(
   req: DaemonWireRequest,
   host: HostEnvironment,
 ): Promise<{ path: string; fallback: boolean } | undefined> {
-  if (req.command === 'debug_crashes' && artifact.field === 'crashReport') {
-    const crashPath = resolveDebugCrashArtifactPath(artifact, req, host);
+  if (isDebugCrashArtifact(req, artifact)) {
+    const { resolveDebugCrashArtifactPath } = await import('./debug-crashes-artifacts.ts');
+    const crashPath = await resolveDebugCrashArtifactPath(artifact, req, host);
     return crashPath ? { path: crashPath, fallback: false } : undefined;
   }
   const requestedPath = req.meta?.clientArtifactPaths?.[artifact.field];
@@ -792,20 +833,6 @@ async function resolveMaterializedArtifactPath(
   }
   const fallbackPath = resolveOrdinaryArtifactFallbackPath(artifact, req.meta?.cwd ?? host.cwd);
   return fallbackPath ? { path: fallbackPath, fallback: false } : undefined;
-}
-
-function resolveDebugCrashArtifactPath(
-  artifact: DaemonArtifact,
-  req: DaemonWireRequest,
-  host: HostEnvironment,
-): string | undefined {
-  const rel = typeof artifact.fileName === 'string' ? artifact.fileName : '';
-  if (!rel || rel.includes('\0') || rel.includes('\\') || path.posix.isAbsolute(rel)) return;
-  const segments = rel.split('/');
-  if (!segments.every((seg) => seg.length > 0 && seg !== '.' && seg !== '..')) return;
-  const rootDir = path.resolve(req.meta?.clientArtifactPaths?.outDir ?? req.meta?.cwd ?? host.cwd);
-  const target = path.resolve(rootDir, ...segments);
-  return target.startsWith(`${rootDir}${path.sep}`) ? target : undefined;
 }
 
 function isCaptureOutPath(req: DaemonWireRequest, artifact: DaemonArtifact): boolean {

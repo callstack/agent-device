@@ -2,12 +2,19 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { DaemonArtifact, DaemonResponse } from '@agent-device/kernel/contracts';
+import {
+  errorResponse,
+  type DaemonArtifact,
+  type DaemonResponse,
+} from '@agent-device/kernel/contracts';
 import { normalizeError } from '@agent-device/kernel/errors';
 import { debugCrashesRuntimeUse } from '@agent-device/contracts/platform-runtime-operations';
 import type { DebugCrashesResult } from '@agent-device/contracts/observability';
 import { requestCwd } from '../../../core/context.ts';
 import { resolveCommandAndroidAvdSelection } from '../../../core/daemon-command-registry.ts';
+import { allowsHostDevice } from '../../../core/daemon-policy.ts';
+import { hasExplicitDeviceSelector } from '../../../core/device/device-selector-intent.ts';
+import { listSessionSelectorConflicts } from '../../../core/session-selector.ts';
 import { unsupportedOperationResponse } from '../../../core/runtime-admission.ts';
 import {
   requireRuntimeBinding,
@@ -28,28 +35,12 @@ import type { SessionObservabilityCommandInput } from './session-observability.t
 export async function handleDebugCrashesCommand(
   params: SessionObservabilityCommandInput,
 ): Promise<DaemonResponse> {
-  const {
-    host,
-    req,
-    sessionName,
-    sessionStore,
-    platformServices,
-    resolveSessionRef = resolveRequestSessionRef,
-  } = params;
+  const { host, req, resolveSessionRef = resolveRequestSessionRef } = params;
 
   try {
-    const session = resolveSessionRef(req, sessionStore.lookup(sessionName))?.session;
-    const flags = req.flags ?? {};
-    const missingSelector = requireSessionOrExplicitSelector('debug crashes', session, flags);
-    if (missingSelector) return missingSelector;
-
-    const device = await resolveCommandDevice({
-      session,
-      req,
-      env: host.env,
-      platformServices,
-      androidAvdSelection: resolveCommandAndroidAvdSelection(req.command),
-    });
+    const resolved = await resolveDebugCrashesTarget(params, resolveSessionRef);
+    if ('response' in resolved) return resolved.response;
+    const { device, isRemote } = resolved;
 
     const facts = await requireRuntimeFacts(params.inspectFacts)(device);
     const fact = facts.operations.pullDebugCrashes;
@@ -57,32 +48,85 @@ export async function handleDebugCrashesCommand(
       return unsupportedOperationResponse('debug crashes', fact);
     }
     const runtime = await requireRuntimeBinding(params.bindDevice)(device, debugCrashesRuntimeUse);
-
-    const rawOut = flags.out?.trim();
-    if (!rawOut) {
-      const result = await runtime.operations.pullDebugCrashes({
-        match: flags.match,
-        limit: flags.limit,
-      });
-      return { ok: true, data: result };
-    }
-
-    const clientOutDir = req.meta?.clientArtifactPaths?.outDir;
-    const isRemoteOut = Boolean(req.internal?.publicNetworkOnly || clientOutDir);
-    if (!isRemoteOut) {
-      const outDir = path.resolve(requestCwd(req, host), rawOut);
-      const result = await runtime.operations.pullDebugCrashes({
-        match: flags.match,
-        limit: flags.limit,
-        outDir,
-      });
-      return { ok: true, data: result };
-    }
-
-    return await pullRemoteDebugCrashes(req, runtime.operations.pullDebugCrashes, clientOutDir);
+    return await executeDebugCrashesPull(host, req, runtime.operations.pullDebugCrashes, isRemote);
   } catch (error) {
     return { ok: false, error: normalizeError(error) };
   }
+}
+
+async function resolveDebugCrashesTarget(
+  params: SessionObservabilityCommandInput,
+  resolveSessionRef: NonNullable<SessionObservabilityCommandInput['resolveSessionRef']>,
+): Promise<
+  | { response: DaemonResponse }
+  | {
+      device: NonNullable<ReturnType<typeof params.sessionStore.lookup>>['session']['device'];
+      isRemote: boolean;
+    }
+> {
+  const { host, req, sessionName, sessionStore, platformServices } = params;
+  const session = resolveSessionRef(req, sessionStore.lookup(sessionName))?.session;
+  const flags = req.flags ?? {};
+  const isRemote = !allowsHostDevice(req);
+  if (isRemote) {
+    const refusal = checkRemoteDebugCrashesSession(sessionName, session, flags);
+    if (refusal) return { response: refusal };
+    return { device: session!.device, isRemote: true };
+  }
+  const missingSelector = requireSessionOrExplicitSelector('debug crashes', session, flags);
+  if (missingSelector) return { response: missingSelector };
+  const device = await resolveCommandDevice({
+    session,
+    req,
+    env: host.env,
+    platformServices,
+    androidAvdSelection: resolveCommandAndroidAvdSelection(req.command),
+  });
+  return { device, isRemote: false };
+}
+
+function checkRemoteDebugCrashesSession(
+  sessionName: string,
+  session:
+    | NonNullable<ReturnType<SessionObservabilityCommandInput['sessionStore']['lookup']>>['session']
+    | undefined,
+  flags: NonNullable<SessionObservabilityCommandInput['req']['flags']>,
+): DaemonResponse | null {
+  if (!session) {
+    return errorResponse('SESSION_NOT_FOUND', 'debug crashes requires an active session');
+  }
+  if (!hasExplicitDeviceSelector(flags)) return null;
+  const conflicts = listSessionSelectorConflicts(session, flags);
+  if (conflicts.length === 0) return null;
+  return errorResponse(
+    'INVALID_ARGS',
+    `Session "${sessionName}" is bound to ${session.device.id}, which conflicts with requested selector(s): ${conflicts.map((conflict) => conflict.key).join(', ')}.`,
+  );
+}
+
+async function executeDebugCrashesPull(
+  host: SessionObservabilityCommandInput['host'],
+  req: SessionObservabilityCommandInput['req'],
+  pullDebugCrashes: (input: {
+    match?: string;
+    limit?: number;
+    outDir?: string;
+  }) => Promise<DebugCrashesResult>,
+  isRemote: boolean,
+): Promise<DaemonResponse> {
+  const flags = req.flags ?? {};
+  const clientOutDir = req.meta?.clientArtifactPaths?.outDir?.trim() || undefined;
+  const rawOut = flags.out?.trim();
+  if (!clientOutDir && !rawOut) {
+    const result = await pullDebugCrashes({ match: flags.match, limit: flags.limit });
+    return { ok: true, data: result };
+  }
+  if (!isRemote && !clientOutDir) {
+    const outDir = path.resolve(requestCwd(req, host), rawOut!);
+    const result = await pullDebugCrashes({ match: flags.match, limit: flags.limit, outDir });
+    return { ok: true, data: result };
+  }
+  return await pullRemoteDebugCrashes(req, pullDebugCrashes);
 }
 
 async function pullRemoteDebugCrashes(
@@ -92,7 +136,6 @@ async function pullRemoteDebugCrashes(
     limit?: number;
     outDir?: string;
   }) => Promise<DebugCrashesResult>,
-  clientOutDir: string | undefined,
 ): Promise<DaemonResponse> {
   const stagingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-device-debug-crashes-'));
   const reservations: Array<ReturnType<typeof reserveFileOutput>> = [];
@@ -113,30 +156,23 @@ async function pullRemoteDebugCrashes(
       const reservation = reserveFileOutput('crash-report', report.name, producer);
       reservations.push(reservation);
       moveFileSync(report.localPath, reservation.path);
-      const clientPath = clientOutDir
-        ? path.resolve(clientOutDir, ...report.relativePath.split('/'))
-        : undefined;
       artifacts.push(
         reservation.commit({
           field: 'crashReport',
           fileName: report.relativePath,
-          ...(clientPath ? { localPath: clientPath } : {}),
         }),
       );
-      return clientPath
-        ? { ...report, localPath: clientPath }
-        : { ...report, localPath: undefined };
+      const { localPath: _localPath, ...remoteReport } = report;
+      return remoteReport;
     });
+    const { outDir: _stagingOutDir, ...remoteResult } = result;
     const noun = `crash report${result.pulledCount === 1 ? '' : 's'}`;
     return {
       ok: true,
       data: {
-        ...result,
-        ...(clientOutDir ? { outDir: clientOutDir } : { outDir: undefined }),
+        ...remoteResult,
         reports,
-        message: clientOutDir
-          ? `Pulled ${result.pulledCount} ${noun} -> ${clientOutDir}`
-          : `Pulled ${result.pulledCount} ${noun}`,
+        message: `Pulled ${result.pulledCount} ${noun}`,
         ...(artifacts.length > 0 ? { artifacts } : {}),
       },
     };

@@ -19,6 +19,8 @@ import {
   createUnavailableRuntimeFactsForTest,
   mkdtempForTest,
 } from '@agent-device/test-kit';
+import { withTestDeviceInventory } from '@agent-device/device-selection/inventory-gateways-fixtures';
+import { withLocalSocket } from '../../../../core/daemon-policy.ts';
 import type {
   BindDeviceRuntime,
   InspectDeviceRuntimeFacts,
@@ -181,11 +183,11 @@ test('debug_crashes refuses non-physical iOS targets with UNSUPPORTED_OPERATION'
   });
 });
 
-test('debug_crashes stages remote --out files into downloadable daemon artifacts', async () => {
+test('debug_crashes stages remote clientArtifactPaths.outDir without flags.out or daemon-cwd localPath', async () => {
   const sessionStore = makeSessionStore();
   const session = makeSession('ios-remote', physicalIosDevice);
   sessionStore.publish(session.name, session);
-  const clientOutDir = await mkdtempForTest('agent-device-remote-crashes-out-');
+  const clientOutDir = String.raw`C:\reports`;
   const pullDebugCrashes = vi.fn(
     async (input: PullDebugCrashesRuntimeInput): Promise<DebugCrashesResult> => {
       const target = path.join(input.outDir!, 'Retired', 'JetsamEvent-2026.ips');
@@ -221,7 +223,7 @@ test('debug_crashes stages remote --out files into downloadable daemon artifacts
       session: session.name,
       command: 'debug_crashes',
       positionals: [],
-      flags: { out: '/tmp/agent-device-debug-crashes-placeholder' },
+      flags: {},
       meta: { clientArtifactPaths: { outDir: clientOutDir }, requestId: 'req-remote-crashes' },
       internal: { publicNetworkOnly: true },
     },
@@ -236,13 +238,11 @@ test('debug_crashes stages remote --out files into downloadable daemon artifacts
   expect(response).toMatchObject({
     ok: true,
     data: {
-      outDir: clientOutDir,
       pulledCount: 1,
-      message: `Pulled 1 crash report -> ${clientOutDir}`,
+      message: 'Pulled 1 crash report',
       reports: [
         {
           relativePath: 'Retired/JetsamEvent-2026.ips',
-          localPath: path.join(clientOutDir, 'Retired', 'JetsamEvent-2026.ips'),
         },
       ],
       artifacts: [
@@ -254,5 +254,127 @@ test('debug_crashes stages remote --out files into downloadable daemon artifacts
         },
       ],
     },
+  });
+  if (response?.ok && response.data) {
+    expect('outDir' in response.data).toBe(false);
+    const reports = response.data.reports as Array<Record<string, unknown>>;
+    expect('localPath' in reports[0]!).toBe(false);
+    const artifacts = response.data.artifacts as Array<Record<string, unknown>>;
+    expect('localPath' in artifacts[0]!).toBe(false);
+  }
+});
+
+test('direct remote HTTP debug_crashes requires an admitted session even without publicNetworkOnly', async () => {
+  const sessionStore = makeSessionStore();
+  const otherSession = makeSession('other-owner', { ...physicalIosDevice, id: 'PHYS-UDID-2' });
+  sessionStore.publish(otherSession.name, otherSession);
+  const pullDebugCrashes = vi.fn();
+  const runtime = makeDebugCrashesRuntime(physicalIosDevice, { available: true }, pullDebugCrashes);
+
+  const response = await handleSessionCommands({
+    host: createTestHostEnvironment(),
+    createCommandSurface: fakeCreateCommandSurface,
+    platformServices: daemonPlatformServicesFixture(),
+    req: {
+      token: 't',
+      session: 'fresh-remote',
+      command: 'debug_crashes',
+      positionals: [],
+      flags: { udid: 'PHYS-UDID-2', out: './crashes' },
+    },
+    sessionName: 'fresh-remote',
+    logPath: path.join(sessionStore.resolveSessionDir('fresh-remote'), 'daemon.log'),
+    sessionStore,
+    inspectFacts: runtime.inspectFacts,
+    bindDevice: runtime.bindDevice,
+    invoke: noopInvoke,
+  });
+
+  expect(response).toMatchObject({
+    ok: false,
+    error: { code: 'SESSION_NOT_FOUND' },
+  });
+  expect(pullDebugCrashes).not.toHaveBeenCalled();
+});
+
+test('direct remote HTTP debug_crashes refuses conflicting explicit selector against bound session', async () => {
+  const sessionStore = makeSessionStore();
+  const session = makeSession('ios-remote-bound', physicalIosDevice);
+  sessionStore.publish(session.name, session);
+  const pullDebugCrashes = vi.fn();
+  const runtime = makeDebugCrashesRuntime(physicalIosDevice, { available: true }, pullDebugCrashes);
+
+  const response = await handleSessionCommands({
+    host: createTestHostEnvironment(),
+    createCommandSurface: fakeCreateCommandSurface,
+    platformServices: daemonPlatformServicesFixture(),
+    req: {
+      token: 't',
+      session: session.name,
+      command: 'debug_crashes',
+      positionals: [],
+      flags: { udid: 'PHYS-UDID-2' },
+    },
+    sessionName: session.name,
+    logPath: path.join(sessionStore.resolveSessionDir(session.name), 'daemon.log'),
+    sessionStore,
+    inspectFacts: runtime.inspectFacts,
+    bindDevice: runtime.bindDevice,
+    invoke: noopInvoke,
+  });
+
+  expect(response).toMatchObject({
+    ok: false,
+    error: { code: 'INVALID_ARGS' },
+  });
+  expect(pullDebugCrashes).not.toHaveBeenCalled();
+});
+
+test('local Unix socket debug_crashes allows standalone explicit selector and local --out', async () => {
+  const sessionStore = makeSessionStore();
+  const localOutDir = await mkdtempForTest('agent-device-local-crashes-out-');
+  const pullDebugCrashes = vi.fn(
+    async (input: PullDebugCrashesRuntimeInput): Promise<DebugCrashesResult> => ({
+      kind: 'debugCrashes',
+      platform: 'apple',
+      deviceId: physicalIosDevice.id,
+      outDir: input.outDir,
+      matchedCount: 0,
+      pulledCount: 0,
+      reports: [],
+      message: `Pulled 0 crash reports -> ${input.outDir}`,
+    }),
+  );
+  const runtime = makeDebugCrashesRuntime(physicalIosDevice, { available: true }, pullDebugCrashes);
+  const services = daemonPlatformServicesFixture();
+
+  const response = await withTestDeviceInventory({ local: async () => [physicalIosDevice] }, () =>
+    withLocalSocket(() =>
+      handleSessionCommands({
+        host: createTestHostEnvironment(),
+        createCommandSurface: fakeCreateCommandSurface,
+        platformServices: services,
+        req: {
+          token: 't',
+          session: 'standalone',
+          command: 'debug_crashes',
+          positionals: [],
+          flags: { platform: 'ios', udid: physicalIosDevice.id, out: localOutDir },
+        },
+        sessionName: 'standalone',
+        logPath: path.join(sessionStore.resolveSessionDir('standalone'), 'daemon.log'),
+        sessionStore,
+        inspectFacts: runtime.inspectFacts,
+        bindDevice: runtime.bindDevice,
+        invoke: noopInvoke,
+      }),
+    ),
+  );
+
+  expect(response?.ok).toBe(true);
+  expect(pullDebugCrashes).toHaveBeenCalledWith({
+    match: undefined,
+    limit: undefined,
+    outDir: localOutDir,
   });
 });

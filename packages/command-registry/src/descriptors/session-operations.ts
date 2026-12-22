@@ -178,8 +178,6 @@ export const SESSION_OPERATION_COMMAND_DESCRIPTORS = [
       route: 'session',
       refFrameEffect: 'preserve',
       sessionKind: 'observability',
-      lockPolicySelectorOverride: true,
-      preferExplicitDeviceOverExistingSession: true,
     },
     platformExecution: { kind: 'device-runtime', use: debugCrashesRuntimeUse },
     timeoutPolicy: DEFAULT_TIMEOUT_POLICY,
