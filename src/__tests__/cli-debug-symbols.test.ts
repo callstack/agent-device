@@ -73,12 +73,71 @@ test('debug symbols JSON output returns artifact paths and summary', async () =>
   assert.doesNotMatch(result.stdout, /Thread 0 Crashed/);
 });
 
+test('debug crashes routes to the daemon and formats crash reports', async () => {
+  const dir = await mkdtempForTest('agent-device-cli-debug-crashes-');
+  const outDir = path.join(dir, 'pulled');
+
+  const result = await runCliCapture(
+    [
+      'debug',
+      'crashes',
+      '--udid',
+      'DEVICE-1',
+      '--match',
+      'JetsamEvent',
+      '--limit',
+      '5',
+      '--out',
+      outDir,
+      '--json',
+    ],
+    {
+      cwd: dir,
+      sendToDaemon: async () => ({
+        ok: true,
+        data: {
+          kind: 'debugCrashes',
+          platform: 'apple',
+          deviceId: 'DEVICE-1',
+          outDir,
+          matchedCount: 1,
+          pulledCount: 1,
+          reports: [
+            {
+              name: 'JetsamEvent-2026.ips',
+              relativePath: 'Retired/JetsamEvent-2026.ips',
+              category: 'jetsam',
+              modifiedAt: '2026-12-20T12:00:00Z',
+              localPath: path.join(outDir, 'Retired', 'JetsamEvent-2026.ips'),
+            },
+          ],
+          message: `Pulled 1 crash report -> ${outDir}`,
+        },
+      }),
+    },
+  );
+
+  assert.equal(result.code, null);
+  assert.equal(result.calls.length, 1);
+  assert.equal(result.calls[0]?.command, 'debug_crashes');
+  assert.equal(result.calls[0]?.flags?.udid, 'DEVICE-1');
+  assert.equal(result.calls[0]?.flags?.match, 'JetsamEvent');
+  assert.equal(result.calls[0]?.flags?.limit, 5);
+  assert.equal(result.calls[0]?.flags?.out, outDir);
+  const payload = JSON.parse(result.stdout);
+  assert.equal(payload.success, true);
+  assert.equal(payload.data.kind, 'debugCrashes');
+  assert.equal(payload.data.deviceId, 'DEVICE-1');
+  assert.equal(payload.data.pulledCount, 1);
+  assert.equal(payload.data.reports[0].relativePath, 'Retired/JetsamEvent-2026.ips');
+});
+
 test('debug rejects catch-all diagnostics subcommands', async () => {
   const result = await runCliCapture(['debug', 'perf']);
 
   assert.equal(result.code, 1);
   assert.equal(result.calls.length, 0);
-  assert.match(result.stderr, /debug supports only symbols/);
+  assert.match(result.stderr, /debug supports only symbols and crashes/);
   assert.match(result.stderr, /use logs, network, perf, record, trace, or react-devtools/);
 });
 

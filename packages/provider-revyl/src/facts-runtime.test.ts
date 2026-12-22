@@ -105,6 +105,7 @@ const EXPECTED_CELLS = {
   power: 'mode',
   prepareAppleRunner: 'mode',
   pullAppGroupFile: 'mode',
+  pullDebugCrashes: 'mode',
   querySelector: 'mode',
   readAlert: 'mode',
   readClipboard: 'mode',

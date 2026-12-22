@@ -118,6 +118,8 @@ import type { BatchRunResult } from '@agent-device/command-registry/batch';
 import type {
   AgentArtifactsResult,
   CloudProviderSessionResult,
+  DebugCrashesOptions,
+  DebugCrashesResult,
   DebugSymbolsOptions,
   DebugSymbolsResult,
 } from '@agent-device/contracts/observability';
@@ -269,6 +271,7 @@ export type AgentDeviceClient = {
   };
   debug: {
     symbols: (options: DebugSymbolsOptions) => Promise<DebugSymbolsResult>;
+    crashes: (options?: DebugCrashesOptions) => Promise<DebugCrashesResult>;
   };
   recording: {
     record: (options: RecordOptions) => Promise<CommandResult<'record'>>;

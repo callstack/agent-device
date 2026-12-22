@@ -445,6 +445,26 @@ function isInstallLikeCommand(command: string | undefined): boolean {
  * stay out of `cli.ts`'s eager closure, which every command pays for. Both are cheap and local: the
  * lease scope is read from the request the caller already built.
  */
+function localHttpArtifactEndpoint(
+  info: DaemonInfo,
+  settings: DaemonClientSettings,
+  request: Omit<DaemonRequest, 'token'>,
+  endpoint: DaemonInfo & { uploadHandoff?: <T>(start: () => Promise<T>) => Promise<T> },
+): DaemonInfo & { uploadHandoff?: <T>(start: () => Promise<T>) => Promise<T> } {
+  if (
+    request.command !== INTERNAL_COMMANDS.debugCrashes ||
+    isRemoteDaemon(info) ||
+    !info.httpPort
+  ) {
+    return endpoint;
+  }
+  const usesHttp =
+    settings.transportPreference === 'http' ||
+    (settings.transportPreference === 'auto' &&
+      (!info.port || (info.transport !== 'socket' && info.transport !== 'dual')));
+  return usesHttp ? { ...endpoint, baseUrl: `http://127.0.0.1:${info.httpPort}` } : endpoint;
+}
+
 async function protectArtifactUploadWithLeaseBeats(
   info: DaemonInfo,
   settings: DaemonClientSettings,
@@ -452,7 +472,7 @@ async function protectArtifactUploadWithLeaseBeats(
   { dispatch, onProgress, signal: callerSignal }: DaemonTransportOptions,
 ): Promise<PreparedRemoteRequest> {
   const leaseScope = leaseScopeFromRequest(request);
-  const endpoint = dispatch
+  const baseEndpoint = dispatch
     ? {
         ...info,
         uploadHandoff: async <T>(start: () => Promise<T>) => {
@@ -461,6 +481,7 @@ async function protectArtifactUploadWithLeaseBeats(
         },
       }
     : info;
+  const endpoint = localHttpArtifactEndpoint(info, settings, request, baseEndpoint);
   // A checked request uploads nothing (`remoteCheckedRpc`), so it has no phase for a beat to cover.
   if (!isRemoteDaemon(info) || !leaseScope.leaseId || settings.remoteCheckedRpc) {
     return await prepareRemoteRequestArtifacts(

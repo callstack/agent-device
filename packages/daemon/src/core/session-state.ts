@@ -10,6 +10,7 @@ import type {
 import type { ScreenRecordingLiveHandle } from '@agent-device/contracts/screen-recording-runtime';
 import type { SessionAction, SessionScope, SessionSurface } from '@agent-device/contracts/session';
 import type { MovingTargetBaseline } from '@agent-device/contracts/runtime-contract';
+import type { DeviceClaimSessionOwnership } from '@agent-device/daemon-contracts/device-claims';
 import type { SessionRuntimeHints as PublicSessionRuntimeHints } from '@agent-device/kernel/contracts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type {
@@ -138,6 +139,19 @@ export type DeferredSurface =
 export type SessionRef = SessionLifetimeRef & Readonly<{ session: SessionState }>;
 
 /**
+ * #5129: the live parent facts the attempt gates read from the session store. A parent that is
+ * not the live session behind the request's binding resolves to no facts, so `device` is present
+ * in every returned record.
+ */
+export type TestAttemptParentFacts = Readonly<{
+  parentSession: string;
+  claimOwnership: DeviceClaimSessionOwnership | undefined;
+  lease: SessionState['lease'];
+  device: DeviceInfo;
+  appBundleId: SessionState['appBundleId'];
+}>;
+
+/**
  * Whether a session's `open` owns stopping the device it holds, and whether it must say why not.
  * The four answers are exclusive by type: an open either proved its boot, inferred one the platform
  * did not disprove, disproved the inference it started from, or has no claim at all. #4791: only
@@ -176,12 +190,7 @@ export type SessionState = {
    */
   closeEffectsUnconfirmed?: true;
   /** Enforced host-global local-device claim owned by this session, if acquired. */
-  deviceClaim?: {
-    deviceKey: string;
-    ownerToken: string;
-    ownerPid: number;
-    ownerStartTime: string | null;
-  };
+  deviceClaim?: DeviceClaimSessionOwnership;
   /**
    * #5129: this session's `open` borrowed its suite creator's parent claim instead of taking
    * one of its own. Set only by that borrowed-open decision at publish time and scoped to this

@@ -230,6 +230,7 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
           query: audioQueryUnavailable,
         }),
         ...perfRuntimeOperationFacts(applePerfFacts(device)),
+        pullDebugCrashes: appleDebugCrashesFact(device),
         ensureReady: available,
         bootTarget: boot,
         bootTargetHeadless: headlessUnavailable,
@@ -281,8 +282,19 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
           },
         }),
       );
+      const debugCrashesOperations: Partial<Pick<PlatformRuntimeOperations, 'pullDebugCrashes'>> =
+        whenAdmitted(facts.operations.pullDebugCrashes, () => ({
+          pullDebugCrashes: async (input) => {
+            request.scope.signal.throwIfAborted();
+            const { pullPhysicalIosCrashArtifacts } = await import('./core/debug-crashes.ts');
+            return await pullPhysicalIosCrashArtifacts(request.device, input, {
+              signal: request.scope.signal,
+            });
+          },
+        }));
       const operations: DeviceBinding<PlatformRuntimeOperations>['operations'] = {
         ...nativeAuditOperations,
+        ...debugCrashesOperations,
         ...appStateOperations,
         ...selectorQueryOperations,
         ...logs.operations,
@@ -478,6 +490,19 @@ function applePerfFacts(device: DeviceInfo): Readonly<{
     nativeCapture: fact,
     profileReport: fact,
   };
+}
+
+function appleDebugCrashesFact(device: DeviceInfo): RuntimeOperationFact {
+  if (!isIosFamily(device) || device.kind !== 'device') {
+    return unsupportedAppleDeviceKind('debug crashes targets physical iOS devices.');
+  }
+  if (device.iosPhysicalDeviceBackend === 'xctest') {
+    return unavailableFact(
+      PLATFORM_RUNTIME_REASONS.unsupportedDeviceBackend.reason,
+      'debug crashes requires a CoreDevice-backed physical iOS device.',
+    );
+  }
+  return available;
 }
 
 /**

@@ -38,14 +38,7 @@ const PRESENTATIONAL_REFLESS_ROLES = new Set(['listmarker']);
  */
 const LABEL_ELEMENT_ROLES = new Set(['labeltext']);
 
-/**
- * The bounds of every ref the capture published, in one call.
- *
- * Grouping the refs into backend round trips is the fetcher's decision, not the projection's: what
- * the capture owes this seam is the question, and only the fetcher can weigh how much of it to send
- * at once. A ref the backend could not measure is simply absent from the returned map.
- */
-export type SnapshotRectFetch = (refs: readonly string[]) => Promise<Map<string, Rect>>;
+export type SnapshotRefDetails = { rect?: Rect; identifier?: string };
 
 /** The border and padding between an iframe's border box and the viewport its document renders into. */
 export type FrameContentInset = { left: number; top: number; right: number; bottom: number };
@@ -58,20 +51,20 @@ type FrameContentInsetFetch = (
   frameRefs: readonly string[],
 ) => Promise<Map<string, FrameContentInset>>;
 
-type SnapshotGeometryFetch = {
-  rects: SnapshotRectFetch;
+type SnapshotRefFetch = {
+  details: (refs: readonly string[]) => Promise<Map<string, SnapshotRefDetails>>;
   frameContentInsets: FrameContentInsetFetch;
 };
 
 export async function normalizeAgentBrowserSnapshot(
   data: unknown,
-  geometry?: SnapshotGeometryFetch,
+  refFetch?: SnapshotRefFetch,
 ): Promise<WebSnapshotResult> {
   const snapshotText = readStringProperty(data, 'snapshot') ?? '';
   const refs = collectSnapshotRefs(readProperty(data, 'refs'));
   const drafts = parseSnapshotDraftNodes(snapshotText, refs);
 
-  if (geometry) await attachDraftRects(drafts, geometry);
+  if (refFetch) await attachRefDetails(drafts, refFetch);
 
   return {
     // Preserve each draft's backend ref as the node's `ref`. agent-browser resolves
@@ -92,13 +85,11 @@ export async function normalizeAgentBrowserSnapshot(
   };
 }
 
-async function attachDraftRects(
+async function attachRefDetails(
   drafts: SnapshotDraftNode[],
-  geometry: SnapshotGeometryFetch,
+  refFetch: SnapshotRefFetch,
 ): Promise<void> {
-  // One fetch for the whole capture. A capture of nothing addressable still comes through, and the
-  // fetcher decides not to call the backend for it: that decision belongs with the refusal below.
-  const rects = await geometry.rects(
+  const details = await refFetch.details(
     drafts.flatMap((draft) => (draft.ref === undefined ? [] : [draft.ref])),
   );
   const frameIndexes = drafts.map((draft) =>
@@ -107,17 +98,19 @@ async function attachDraftRects(
   const frameRefs = [...new Set(frameIndexes.flatMap((index) => drafts[index ?? -1]?.ref ?? []))];
   const insets =
     frameRefs.length > 0
-      ? await geometry.frameContentInsets(frameRefs)
+      ? await refFetch.frameContentInsets(frameRefs)
       : new Map<string, FrameContentInset>();
   // Drafts list a parent before its children, so each frame's viewport is known before its
   // content is placed.
   const frameViewports = new Map<number, FrameViewport>();
   for (const [index, draft] of drafts.entries()) {
-    const measured = draft.ref === undefined ? undefined : rects.get(draft.ref);
-    const placed = measured && placeRect(measured, frameViewports, frameIndexes[index]);
+    if (draft.ref === undefined) continue;
+    const detail = details.get(draft.ref);
+    if (detail?.identifier?.trim()) draft.node.identifier = detail.identifier;
+    const placed = detail?.rect && placeRect(detail.rect, frameViewports, frameIndexes[index]);
     if (!placed) continue;
     draft.node.rect = placed.visible;
-    const inset = draft.ref === undefined ? undefined : insets.get(draft.ref);
+    const inset = insets.get(draft.ref);
     const viewport = inset && frameViewport(placed, inset);
     if (viewport) frameViewports.set(index, viewport);
   }
@@ -405,6 +398,9 @@ function snapshotNodeFromLine(
   depth: number,
 ): RawSnapshotNode {
   const type = extractRole(line) ?? readMetadataString(metadata, ['role', 'type']);
+  // The backend appends an unquoted URL after the ref. Its commas can look like state fields.
+  const annotation = extractNodeAnnotation(line)?.split(/,\s*url=/, 1)[0] ?? '';
+  const checked = annotation.match(/(?:^|,\s*)checked=(true|false|mixed)(?=,|$)/)?.[1];
   return {
     index: 0,
     type,
@@ -412,9 +408,10 @@ function snapshotNodeFromLine(
     label: extractQuotedText(line) ?? readMetadataString(metadata, ['label', 'name', 'text']),
     value: extractValue(line) ?? readMetadataString(metadata, ['value']),
     depth,
+    ...(checked ? { checked: checked === 'mixed' ? 'mixed' : checked === 'true' } : {}),
     enabled:
       readMetadataBoolean(metadata, ['enabled']) ??
-      (isLineMarkedDisabled(line) ? false : undefined),
+      (/\bdisabled\b/i.test(annotation) ? false : undefined),
     focused: readMetadataBoolean(metadata, ['focused']),
   };
 }
@@ -533,10 +530,6 @@ function extractRole(line: string): string | undefined {
 function extractQuotedText(line: string): string | undefined {
   const quoted = line.match(/"((?:[^"\\]|\\.)+)"/)?.[1] ?? line.match(/'((?:[^'\\]|\\.)+)'/)?.[1];
   return quoted?.replaceAll(/\\(["'\\])/g, '$1');
-}
-
-function isLineMarkedDisabled(line: string): boolean {
-  return /\bdisabled\b/i.test(extractNodeAnnotation(line) ?? '');
 }
 
 function extractValue(line: string): string | undefined {

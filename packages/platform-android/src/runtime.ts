@@ -486,6 +486,10 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
           nativeCapture: androidTouchFact(device),
           profileReport: androidTouchFact(device),
         }),
+        pullDebugCrashes: unavailableFact(
+          PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
+          'debug crashes targets physical iOS devices.',
+        ),
         ensureReady: available,
         bootTarget: available,
         bootTargetHeadless: device.kind === 'emulator' ? available : headlessUnavailable,

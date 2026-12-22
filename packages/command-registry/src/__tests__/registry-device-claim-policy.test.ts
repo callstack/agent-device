@@ -55,6 +55,7 @@ test('every command that deviates from require-owner is a reviewed, diffable set
       'apps',
       'appstate',
       'capabilities',
+      'debug_crashes',
       'device',
       'devices',
       'doctor',

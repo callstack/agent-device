@@ -167,10 +167,11 @@ test('workflow help keeps common copyable command forms', async () => {
   assert.match(help, /help remote/);
 });
 
-test('debug command help stays scoped to symbolication', async () => {
+test('debug command help stays scoped to symbolication and crash reports', async () => {
   const help = await usageForCommand('debug');
   if (help === null) throw new Error('Expected debug help text');
   assert.match(help, /debug symbols --artifact/);
+  assert.match(help, /debug crashes/);
   assert.doesNotMatch(help, /agent-device debug perf/);
   assert.doesNotMatch(help, /agent-device debug logs/);
 });
