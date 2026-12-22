@@ -245,11 +245,17 @@ struct RunnerLitPanelFact: Codable {
   let heightPt: Double
 }
 
+/// Explicit non-default iOS session surface addressed directly by the runner.
+enum RunnerSurface: String, Codable, Equatable {
+  case springboard
+}
+
 struct Command: Codable {
   let command: CommandType
   let commandId: String?
   let statusCommandId: String?
   let appBundleId: String?
+  let surface: String?
   let keyboardPress: RunnerKeyboardPress?
   let text: String?
   let selectorKey: String?
@@ -302,6 +308,17 @@ struct Command: Codable {
 }
 
 extension Command {
+  /// Validated non-default iOS surface when `surface` names `"springboard"`.
+  /// Absent or `"app"` returns `nil` so app-session routing stays unchanged.
+  var resolvedIosSurface: RunnerSurface? {
+    guard let raw = surface?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+      !raw.isEmpty, raw != "app"
+    else {
+      return nil
+    }
+    return RunnerSurface(rawValue: raw)
+  }
+
   /// How the runner classifies this request. Exhaustive by construction: a new CommandType cannot
   /// compile without choosing a group, and the facts that depend on the payload are settled here
   /// rather than re-read by each consumer.

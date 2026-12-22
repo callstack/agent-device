@@ -6,7 +6,7 @@ import type {
   OpenTargetResolutionInput,
   PrepareAppleRunnerInput,
 } from '@agent-device/contracts/application-lifecycle-runtime';
-import { isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
+import { isIosFamily, isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 
 /**
@@ -135,6 +135,9 @@ async function resolveAppleOpenTarget(
     const { resolveMacOsAppDeviceOpenTarget } = await loadAppResolution();
     return await resolveMacOsAppDeviceOpenTarget(device, input.target);
   }
+  if (isIosFamily(device) && input.surface === 'springboard') {
+    return {};
+  }
   const macOsSurface = await resolveMacOsSurface(device, input.surface, env);
   const { resolveSessionAppBundleIdForTarget } = await loadOpenTarget();
   return {
@@ -150,7 +153,7 @@ async function resolveMacOsSurface(
   surface: OpenTargetResolutionInput['surface'],
   env: Readonly<EnvMap>,
 ): Promise<OpenTargetResolution> {
-  if (!isMacOs(device) || surface === 'app' || surface === 'desktop' || surface === 'menubar') {
+  if (!isMacOs(device) || surface !== 'frontmost-app') {
     return {};
   }
   const { macOsDesktop } = await loadMacOsDesktop();
