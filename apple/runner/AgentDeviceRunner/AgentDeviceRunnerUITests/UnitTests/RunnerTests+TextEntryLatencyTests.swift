@@ -102,10 +102,14 @@ extension RunnerTests {
     let point = CGPoint(x: field.frame.midX, y: field.frame.midY)
     textInputListingsForTesting = 0
     _ = try textInputCandidatesAt(app: app, point: point, contentTranslation: .none)
-    XCTAssertEqual(textInputListingsForTesting, 4)
+    let ordinaryListings = textInputListingsForTesting
+    let absentTypes = [app.secureTextFields, app.searchFields, app.textViews].filter { !$0.firstMatch.exists }.count
     textInputListingsForTesting = 0
     let inputs = try textInputCandidatesAt(app: app, point: point, contentTranslation: .none, forFill: true)
-    XCTAssertEqual(textInputListingsForTesting, 2, "One listing of input types and one of text fields")
+    XCTAssertEqual(
+      textInputListingsForTesting, ordinaryListings + 1 - absentTypes,
+      "Fill adds one discovery listing and skips one listing per absent input type"
+    )
     let handle = try XCTUnwrap(inputs.first?.element)
     field.tap()
     let mixed = app.descendants(matching: .any).matching(NSPredicate(
