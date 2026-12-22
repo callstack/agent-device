@@ -574,7 +574,14 @@ export const cloud = {
       cmd: 'agent-device connect cloud list --platform ios',
       href: docs.clouds,
     },
-  ] satisfies { icon: IconName; label: string; title: string; body: string; cmd: string; href: string }[],
+  ] satisfies {
+    icon: IconName;
+    label: string;
+    title: string;
+    body: string;
+    cmd: string;
+    href: string;
+  }[],
   byo: {
     headline: ['Your device cloud,', 'same session model.'],
     lede: 'Already pay for a device cloud? Connect it with its provider plugin, and your agent opens, reads and drives its devices with the commands it already uses. Which evidence each provider returns differs; compare them before you pick.',

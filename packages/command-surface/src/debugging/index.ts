@@ -76,7 +76,7 @@ export const debugCommandFacet = defineCommandFacet({
   effect: 'write',
   text: {
     summary: 'Inspect Apple crash reports and symbols',
-    searchHint: 'report ips jetsam',
+    searchHint: 'report ips',
   },
   metadata: debugCommandMetadata,
   run: async (client, input): Promise<DebugSymbolsResult | DebugCrashesResult> => {
