@@ -131,9 +131,6 @@ export async function handleSessionObservabilityCommands(
       throwIfCanceled: params.throwIfCanceled ?? (() => {}),
     });
   }
-  if (req.command === 'logs') {
-    return handleLogsCommand(params);
-  }
   if (req.command === 'events') {
     return await handleEventsCommand(req);
   }
@@ -143,8 +140,11 @@ export async function handleSessionObservabilityCommands(
   if (req.command === 'audio') {
     return await handleAudioCommand(requireAudioSeams(params));
   }
-  if (req.command === 'debug_crashes') {
-    return await handleDebugCrashesCommand(params);
+  if (req.command === 'logs' || req.command === 'debug_crashes') {
+    const ref = params.sessionStore.lookup(params.sessionName);
+    return req.command === 'logs'
+      ? handleLogsCommand(params, ref)
+      : await handleDebugCrashesCommand(params, ref);
   }
 
   return null;
@@ -170,9 +170,11 @@ async function handleEventsCommand(req: DaemonRequest): Promise<DaemonResponse> 
 // logs
 // ---------------------------------------------------------------------------
 
-async function handleLogsCommand(params: ObservabilityInput): Promise<DaemonResponse> {
-  const { req, sessionName, sessionStore } = params;
-  const ref = sessionStore.lookup(sessionName);
+async function handleLogsCommand(
+  params: ObservabilityInput,
+  ref: SessionRef | undefined,
+): Promise<DaemonResponse> {
+  const { req, sessionStore } = params;
   if (!ref) {
     return errorResponse('SESSION_NOT_FOUND', 'logs requires an active session');
   }

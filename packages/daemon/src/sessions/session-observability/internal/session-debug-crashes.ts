@@ -30,15 +30,17 @@ import {
   resolveCommandDevice,
 } from '../../../resources/session-device-resolution.ts';
 import { resolveRequestSessionRef } from '../../request-admission.ts';
+import type { SessionRef } from '../../../core/session-state.ts';
 import type { SessionObservabilityCommandInput } from './session-observability.ts';
 
 export async function handleDebugCrashesCommand(
   params: SessionObservabilityCommandInput,
+  sessionRef: SessionRef | undefined,
 ): Promise<DaemonResponse> {
   const { host, req, resolveSessionRef = resolveRequestSessionRef } = params;
 
   try {
-    const resolved = await resolveDebugCrashesTarget(params, resolveSessionRef);
+    const resolved = await resolveDebugCrashesTarget(params, resolveSessionRef, sessionRef);
     if ('response' in resolved) return resolved.response;
     const { device, isRemote } = resolved;
 
@@ -57,15 +59,16 @@ export async function handleDebugCrashesCommand(
 async function resolveDebugCrashesTarget(
   params: SessionObservabilityCommandInput,
   resolveSessionRef: NonNullable<SessionObservabilityCommandInput['resolveSessionRef']>,
+  sessionRef: SessionRef | undefined,
 ): Promise<
   | { response: DaemonResponse }
   | {
-      device: NonNullable<ReturnType<typeof params.sessionStore.lookup>>['session']['device'];
+      device: NonNullable<SessionRef>['session']['device'];
       isRemote: boolean;
     }
 > {
-  const { host, req, sessionName, sessionStore, platformServices } = params;
-  const session = resolveSessionRef(req, sessionStore.lookup(sessionName))?.session;
+  const { host, req, sessionName, platformServices } = params;
+  const session = resolveSessionRef(req, sessionRef)?.session;
   const flags = req.flags ?? {};
   const isRemote = !allowsHostDevice(req);
   if (isRemote) {
