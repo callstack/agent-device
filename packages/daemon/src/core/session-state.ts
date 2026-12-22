@@ -161,34 +161,6 @@ export type TestAttemptParentFacts = Readonly<{
  */
 export type CloseBootOwnership = 'proved' | 'inferred' | 'disproved' | 'none';
 
-/**
- * #4162: whether the recorded ownership owes close the device's stop — a proved or inferred boot.
- * One predicate for the store, the close teardown, and the launch cleanup, so a future ownership
- * member cannot make those lifecycle decisions drift.
- */
-export function ownsBootStop(
-  bootOwnership: CloseBootOwnership | undefined,
-): bootOwnership is 'proved' | 'inferred' {
-  return bootOwnership === 'proved' || bootOwnership === 'inferred';
-}
-
-/**
- * #4162/#4791: what the record holds after `SessionStore.updateOpenDevice` writes `bootOwnership`
- * for a device transition. `retained` is the recorded ownership of the same device — `undefined`
- * for a different device, which starts over. A proving write records itself; otherwise the same
- * device keeps its recorded member — a proof survives a disproving re-open, a disproof survives a
- * `none` re-open — and a different device takes the write's own answer or nothing.
- */
-export function recordedBootOwnership(
-  retained: Exclude<CloseBootOwnership, 'none'> | undefined,
-  bootOwnership: CloseBootOwnership,
-): Exclude<CloseBootOwnership, 'none'> | undefined {
-  if (ownsBootStop(bootOwnership)) return bootOwnership;
-  if (ownsBootStop(retained)) return retained;
-  if (bootOwnership === 'disproved') return 'disproved';
-  return retained;
-}
-
 export type SessionMetroRoutes = Readonly<{
   deviceId: string;
   activePort?: number;

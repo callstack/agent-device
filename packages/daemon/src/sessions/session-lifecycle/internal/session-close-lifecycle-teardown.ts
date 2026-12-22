@@ -16,8 +16,7 @@ import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
 import type { OrdinaryCloseScript } from './session-close-script.ts';
 import type { SessionRef, SessionState } from '../../../core/session-state.ts';
-import { ownsBootStop } from '../../../core/session-state.ts';
-import { SessionStore } from '../../../core/session-store.ts';
+import { ownsBootStop, SessionStore } from '../../../core/session-store.ts';
 import { cleanupRetainedMaterializedPathsForSession } from '../../materialized-path-registry.ts';
 import {
   reportSessionCleanupFailures,

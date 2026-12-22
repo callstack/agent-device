@@ -39,7 +39,6 @@ import type {
   SessionState,
   TestAttemptParentFacts,
 } from './session-state.ts';
-import { ownsBootStop, recordedBootOwnership } from './session-state.ts';
 import type { SessionLifetimeRef } from './session-lifetime-ref.ts';
 import { recordActionEntry, type RecordActionEntry } from './session-action-recorder.ts';
 import { expireRefFrame } from './ref-frame.ts';
@@ -122,9 +121,8 @@ export class SessionStore {
   private readonly scriptWriter: SessionScriptWriter;
 
   /**
-   * Records a suite recording whose completion a live stop or a session teardown committed. A
-   * replay or a recovery never records one, so only the committing caller lets the suite archive
-   * publish the recording.
+   * Records a suite recording committed by a live stop or teardown, never by a replay or recovery,
+   * so only the committing caller lets the suite archive publish it.
    */
   noteSuiteRecordingCommitted(token: string): void {
     this.committedSuiteRecordings.add(token);
@@ -235,9 +233,8 @@ export class SessionStore {
   }
 
   /**
-   * The session standing between this open and `deviceId`: the exact-device holder unless it
-   * is the caller's own session or a verified `exemptSession` (#5129); any other overlapping
-   * holder still conflicts.
+   * The session between this open and `deviceId`: the exact-device holder unless it is the
+   * caller's own or a verified `exemptSession` (#5129); any other overlapping holder conflicts.
    */
   findDeviceConflictHolder(
     deviceId: string,
@@ -486,9 +483,8 @@ export class SessionStore {
     // The remote caller already holds the latest version; a daemon-side teardown file would be orphaned.
     if (remoteScriptDelivery(session)) return;
     this.recordRepairFinalizeCloseIfCommitting(ref);
-    // #1258: no live request here (idle-reap/daemon-shutdown teardown), so
-    // the only source of `force` is whatever was persisted on the session at
-    // arm time.
+    // #1258: no live request here (idle-reap/daemon-shutdown teardown), so the only source of
+    // `force` is whatever was persisted on the session at arm time.
     const result = this.writeSessionLog(ref, {
       force: effectiveWriteForce(session, undefined),
     });
@@ -595,10 +591,8 @@ export class SessionStore {
   }
 
   /**
-   * Keep boot ownership and its launch identity together for the same device identity. A `none`
-   * write — a re-open that proved nothing — keeps the recorded ownership: it establishes no
-   * ownership of its own, and a session that proved or disproved a boot is still the same
-   * promise about that device, whether this re-open then succeeds or fails partway.
+   * Keep boot ownership and its launch identity together for the same device identity; a `none`
+   * re-open keeps the recorded ownership — the same promise about that device.
    */
   updateOpenDevice(
     ref: SessionRef,
@@ -619,9 +613,6 @@ export class SessionStore {
         : retainsBoot
           ? current.androidLaunchIdentity
           : undefined,
-      // #4791: the reason rides the ownership it refused. A write that owns a stop — including a
-      // re-open that disproves its OWN boot while an earlier open of this same device proved one
-      // and #4162 keeps it — records the preserved member, because close stops on that proof.
       bootOwnership: recordedBootOwnership(
         retainsBoot ? current.bootOwnership : undefined,
         bootOwnership,
@@ -724,9 +715,7 @@ export class SessionStore {
     return resolveSessionDir(this.sessionsDir, sessionName);
   }
 
-  // Daemon state dir (parent of the `sessions/` dir), matching daemonPaths.baseDir. Called via
-  // sessionStore.resolveDaemonStateDir() in session-lifecycle/internal/session-open.ts and
-  // session-lifecycle/internal/session-close.ts.
+  // Daemon state dir (parent of the `sessions/` dir), matching daemonPaths.baseDir.
   resolveDaemonStateDir(): string {
     return path.dirname(this.sessionsDir);
   }
@@ -753,6 +742,24 @@ export class SessionStore {
   private journalRoot(): string {
     return path.join(this.resolveDaemonStateDir(), 'session-journals');
   }
+}
+
+/** #4162: whether the recorded ownership owes close the stop — a proved or inferred boot. */
+export function ownsBootStop(
+  bootOwnership: CloseBootOwnership | undefined,
+): bootOwnership is 'proved' | 'inferred' {
+  return bootOwnership === 'proved' || bootOwnership === 'inferred';
+}
+
+/** #4162/#4791: the member `updateOpenDevice` records for a device transition. */
+function recordedBootOwnership(
+  retained: Exclude<CloseBootOwnership, 'none'> | undefined,
+  bootOwnership: CloseBootOwnership,
+): Exclude<CloseBootOwnership, 'none'> | undefined {
+  if (ownsBootStop(bootOwnership)) return bootOwnership;
+  if (ownsBootStop(retained)) return retained;
+  if (bootOwnership === 'disproved') return 'disproved';
+  return retained;
 }
 
 function removeEmptySessionDirectory(directory: string): void {
