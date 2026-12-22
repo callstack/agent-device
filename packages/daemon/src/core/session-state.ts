@@ -10,6 +10,7 @@ import type {
 import type { ScreenRecordingLiveHandle } from '@agent-device/contracts/screen-recording-runtime';
 import type { SessionAction, SessionScope, SessionSurface } from '@agent-device/contracts/session';
 import type { MovingTargetBaseline } from '@agent-device/contracts/runtime-contract';
+import type { DeviceClaimSessionOwnership } from '@agent-device/daemon-contracts/device-claims';
 import type { SessionRuntimeHints as PublicSessionRuntimeHints } from '@agent-device/kernel/contracts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type {
@@ -144,7 +145,7 @@ export type SessionRef = SessionLifetimeRef & Readonly<{ session: SessionState }
  */
 export type TestAttemptParentFacts = Readonly<{
   parentSession: string;
-  claimOwnership: SessionState['deviceClaim'];
+  claimOwnership: DeviceClaimSessionOwnership | undefined;
   lease: SessionState['lease'];
   device: DeviceInfo;
   appBundleId: SessionState['appBundleId'];
@@ -189,12 +190,7 @@ export type SessionState = {
    */
   closeEffectsUnconfirmed?: true;
   /** Enforced host-global local-device claim owned by this session, if acquired. */
-  deviceClaim?: {
-    deviceKey: string;
-    ownerToken: string;
-    ownerPid: number;
-    ownerStartTime: string | null;
-  };
+  deviceClaim?: DeviceClaimSessionOwnership;
   /**
    * #5129: this session's `open` borrowed its suite creator's parent claim instead of taking
    * one of its own. Set only by that borrowed-open decision at publish time and scoped to this
