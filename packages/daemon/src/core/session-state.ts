@@ -138,6 +138,19 @@ export type DeferredSurface =
 export type SessionRef = SessionLifetimeRef & Readonly<{ session: SessionState }>;
 
 /**
+ * #5129: the live parent facts the attempt gates read from the session store. A parent that is
+ * not the live session behind the request's binding resolves to no facts, so `device` is present
+ * in every returned record.
+ */
+export type TestAttemptParentFacts = Readonly<{
+  parentSession: string;
+  claimOwnership: SessionState['deviceClaim'];
+  lease: SessionState['lease'];
+  device: DeviceInfo;
+  appBundleId: SessionState['appBundleId'];
+}>;
+
+/**
  * Whether a session's `open` owns stopping the device it holds, and whether it must say why not.
  * The four answers are exclusive by type: an open either proved its boot, inferred one the platform
  * did not disprove, disproved the inference it started from, or has no claim at all. #4791: only

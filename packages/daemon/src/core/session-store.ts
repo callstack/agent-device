@@ -37,6 +37,7 @@ import type {
   SessionRef,
   SessionRuntimeHints,
   SessionState,
+  TestAttemptParentFacts,
 } from './session-state.ts';
 import type { SessionLifetimeRef } from './session-lifetime-ref.ts';
 import { recordActionEntry, type RecordActionEntry } from './session-action-recorder.ts';
@@ -218,16 +219,17 @@ export class SessionStore {
   }
 
   /** #5129: the live parent facts the attempt gates read, resolved fresh on every call. */
-  resolveTestAttemptParent(req: DaemonRequest) {
+  resolveTestAttemptParent(req: DaemonRequest): TestAttemptParentFacts | undefined {
     const parentRef = req.internal?.testAttemptParent;
     if (parentRef === undefined) return undefined;
     const session = this.resolveCurrent(parentRef);
+    if (session === undefined) return undefined;
     return {
       parentSession: parentRef.address,
-      claimOwnership: session?.deviceClaim,
-      lease: session?.lease,
-      device: session?.device,
-      appBundleId: session?.appBundleId,
+      claimOwnership: session.deviceClaim,
+      lease: session.lease,
+      device: session.device,
+      appBundleId: session.appBundleId,
     };
   }
 
