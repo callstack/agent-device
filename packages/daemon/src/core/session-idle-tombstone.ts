@@ -3,6 +3,7 @@ import path from 'node:path';
 import { resolveSessionDir } from '@agent-device/daemon-contracts/session-artifact-paths';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { isSafeSessionSegment } from '@agent-device/host-kit/session-paths';
+import { errorMessage } from '@agent-device/kernel/errors';
 
 /**
  * #2833: the bounded marker an idle-expired session leaves behind, so the next command that finds no
@@ -75,8 +76,8 @@ function isFiniteTimestamp(value: unknown): value is number {
  * already happened, and a marker that cannot be written must not undo it.
  */
 export function writeIdleSessionTombstoneFile(
-  sessionName: string,
   sessionsDir: string,
+  sessionName: string,
   tombstone: IdleSessionTombstone,
 ): void {
   try {
@@ -89,7 +90,7 @@ export function writeIdleSessionTombstoneFile(
       phase: 'idle_expiry_tombstone_write_failed',
       data: {
         session: sessionName,
-        error: error instanceof Error ? error.message : String(error),
+        error: errorMessage(error),
       },
     });
   }
@@ -109,8 +110,8 @@ export function writeIdleSessionTombstoneFile(
  * just lost. Absent rather than borrowed is the safe answer.
  */
 export function readIdleSessionTombstoneFor(
-  sessionName: string,
   sessionsDir: string,
+  sessionName: string,
 ): IdleSessionTombstone | undefined {
   if (!isSafeSessionSegment(sessionName)) return undefined;
   const tombstone = readIdleSessionTombstoneFile(
@@ -124,7 +125,7 @@ export function readIdleSessionTombstoneFor(
  * for a DIFFERENT removal of this session (an explicit `close`, a lease expiry) can't borrow the
  * old expiry's explanation. Best effort, like the write.
  */
-export function clearIdleSessionTombstoneFile(sessionName: string, sessionsDir: string): void {
+export function clearIdleSessionTombstoneFile(sessionsDir: string, sessionName: string): void {
   try {
     fs.rmSync(resolveIdleSessionTombstonePath(resolveSessionDir(sessionsDir, sessionName)), {
       force: true,
@@ -135,7 +136,7 @@ export function clearIdleSessionTombstoneFile(sessionName: string, sessionsDir: 
       phase: 'idle_expiry_tombstone_clear_failed',
       data: {
         session: sessionName,
-        error: error instanceof Error ? error.message : String(error),
+        error: errorMessage(error),
       },
     });
   }

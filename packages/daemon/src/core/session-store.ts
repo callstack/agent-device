@@ -14,6 +14,7 @@ import { randomUUID } from 'node:crypto';
 import {
   AppError,
   createRequestCanceledError,
+  errorMessage,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
 import { isRequestCanceled, throwIfRequestCanceled } from '@agent-device/host-kit/request';
@@ -559,7 +560,7 @@ export class SessionStore {
         phase: 'repair_tombstone_write_failed',
         data: {
           session: ref.address,
-          error: error instanceof Error ? error.message : String(error),
+          error: errorMessage(error),
         },
       });
     }
@@ -633,17 +634,17 @@ export class SessionStore {
 
   /** #2833: drops the bounded marker an idle-expired session leaves. Best effort. */
   writeIdleExpiryTombstone(sessionName: string, tombstone: IdleSessionTombstone): void {
-    writeIdleSessionTombstoneFile(sessionName, this.sessionsDir, tombstone);
+    writeIdleSessionTombstoneFile(this.sessionsDir, sessionName, tombstone);
   }
 
   /** #2833: the non-expired idle-expiry marker this exact key left, or `undefined`. */
   readIdleExpiryTombstone(sessionName: string): IdleSessionTombstone | undefined {
-    return readIdleSessionTombstoneFor(sessionName, this.sessionsDir);
+    return readIdleSessionTombstoneFor(this.sessionsDir, sessionName);
   }
 
   /** #2833: a fresh `open` on this key clears the idle-expiry marker. Best effort. */
   clearIdleExpiryTombstone(sessionName: string): void {
-    clearIdleSessionTombstoneFile(sessionName, this.sessionsDir);
+    clearIdleSessionTombstoneFile(this.sessionsDir, sessionName);
   }
 
   private repairTombstonePath(sessionName: string): string {
