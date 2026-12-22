@@ -50,20 +50,29 @@ export function readIdleSessionTombstoneFile(
   } catch {
     return undefined;
   }
-  let parsed: IdleSessionTombstone;
+  let parsed: unknown;
   try {
-    parsed = JSON.parse(raw) as IdleSessionTombstone;
+    parsed = JSON.parse(raw);
   } catch {
     return undefined;
   }
-  if (typeof parsed?.expiresAt !== 'number' || !Number.isFinite(parsed.expiresAt)) return undefined;
-  if (parsed.expiresAt <= Date.now()) return undefined;
-  if (typeof parsed.owner !== 'string') return undefined;
-  if (!isFiniteTimestamp(parsed.expiredAtMs) || !isFiniteTimestamp(parsed.idleExpiryMs)) {
-    return undefined;
+  return isIdleSessionTombstone(parsed) ? parsed : undefined;
+}
+
+/** The writer's range guarantees, applied to an untyped parse before it is one. */
+function isIdleSessionTombstone(value: unknown): value is IdleSessionTombstone {
+  if (typeof value !== 'object' || value === null) return false;
+  const candidate = value as Record<string, unknown>;
+  if (typeof candidate.expiresAt !== 'number' || !Number.isFinite(candidate.expiresAt)) {
+    return false;
   }
-  if (parsed.deviceKey !== undefined && typeof parsed.deviceKey !== 'string') return undefined;
-  return parsed;
+  if (candidate.expiresAt <= Date.now()) return false;
+  if (typeof candidate.owner !== 'string') return false;
+  if (!isFiniteTimestamp(candidate.expiredAtMs) || !isFiniteTimestamp(candidate.idleExpiryMs)) {
+    return false;
+  }
+  if (candidate.deviceKey !== undefined && typeof candidate.deviceKey !== 'string') return false;
+  return true;
 }
 
 function isFiniteTimestamp(value: unknown): value is number {
