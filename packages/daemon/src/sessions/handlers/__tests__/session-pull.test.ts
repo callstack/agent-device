@@ -23,7 +23,7 @@ const iphone: DeviceInfo = {
   appleOs: 'ios',
   kind: 'device',
   iosPhysicalDeviceBackend: 'coredevice',
-  id: '00008110-0011223344556677',
+  id: 'physical-ios-device-1',
   name: 'iPhone',
   booted: true,
 };
