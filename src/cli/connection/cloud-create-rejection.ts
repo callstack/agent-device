@@ -72,7 +72,9 @@ export function genericCreateRejection(
   body?: Record<string, unknown>,
 ): AppError {
   const code = status === 401 || status === 403 ? 'UNAUTHORIZED' : 'COMMAND_FAILED';
-  const explanation = readCloudServerText(body?.message) ?? readCloudServerText(body?.detail);
+  const prose = readCloudServerText(body?.message) ?? readCloudServerText(body?.detail);
+  const fallback = code === 'UNAUTHORIZED' && !prose ? body?.error : undefined;
+  const explanation = prose ?? readCloudServerText(fallback);
   const hint = readCloudServerText(body?.hint);
   const plain = new AppError(code, CREATE_REJECTED_MESSAGE, {
     status,
@@ -82,7 +84,7 @@ export function genericCreateRejection(
   const shown = explanation ? `${CREATE_REJECTED_MESSAGE.slice(0, -1)}: ${explanation}` : null;
   const details = { ...plain.details, ...(hint ? { hint } : {}) };
   const error = new AppError(code, shown ?? CREATE_REJECTED_MESSAGE, details);
-  return recordCloudServerProse(error, [body?.message, body?.detail, body?.hint], plain);
+  return recordCloudServerProse(error, [body?.message, body?.detail, fallback, body?.hint], plain);
 }
 
 export function appSourceUnsupported(status: 400 | 404 | 405): AppError {
