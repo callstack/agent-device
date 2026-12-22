@@ -90,6 +90,27 @@ test('retains Android helper clickable facts from the same hierarchy projection'
   assert.equal(readSnapshotClickabilityEvidence(publicSnapshot), undefined);
 });
 
+test('only raw Android nodes report observed accessibility importance', () => {
+  const tree = parseUiHierarchyTree(`<hierarchy>
+    <node ax-id="0" text="Shown" bounds="[0,0][80,40]" clickable="true" important="true" />
+    <node ax-id="1" text="Hidden" bounds="[0,40][80,80]" clickable="true" important="false" />
+    <node ax-id="2" text="Unknown" bounds="[0,80][80,120]" clickable="true" />
+  </hierarchy>`);
+  const raw = buildUiHierarchySnapshot(tree, undefined, { raw: true });
+  assert.deepEqual(
+    raw.nodes.map((node) => node.importantForAccessibility),
+    [true, false, undefined],
+  );
+  assert.equal('importantForAccessibility' in raw.nodes[2]!, false);
+
+  const regular = buildUiHierarchySnapshot(tree, undefined, {});
+  assert.equal(regular.nodes.length, 3);
+  assert.equal(
+    regular.nodes.some((node) => 'importantForAccessibility' in node),
+    false,
+  );
+});
+
 test('the regular projection keeps the clickability facts off the node', () => {
   const built = buildUiHierarchySnapshot(
     parseUiHierarchyTree(`<hierarchy>
