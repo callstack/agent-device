@@ -1147,6 +1147,8 @@ These reasons can come from more than one command.
 | `limrun_download_endpoint_blocked` | An authenticated download requires HTTPS on the instance origin. |
 | `limrun_instance_command_failed` | The instance refused or could not answer the command; its text, with this session's credential removed, is the message. |
 | `limrun_file_response_invalid` | The instance returned an unreadable JSON reply for a simulator file operation. |
+| `limrun_perf_system_app_not_sampled` | The instance samples only apps you installed, so an iOS system app such as Settings has no figure. |
+| `limrun_perf_app_not_running` | The app has no process on the instance, so there is nothing to sample. |
 | `limrun_xctest_slot_occupied` | Another XCTest run holds the simulator's one run slot. |
 | `limrun_runner_launch_failed` | The remote XCTest run could not be started, or its run stream never arrived. |
 | `limrun_runner_products_invalid` | The runner app or its manifest does not match the instance this client rented. |
