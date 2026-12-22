@@ -115,9 +115,22 @@ function resolveVerifiedAttemptParent(params: {
   ref: SessionRef;
   sessionStore: SessionStore;
 }): ReturnType<SessionStore['resolveTestAttemptParent']> | undefined {
-  const parentRef = params.req.internal?.testAttemptParent;
-  if (parentRef === undefined || parentRef.address === params.ref.address) return undefined;
-  return params.sessionStore.resolveTestAttemptParent(parentRef);
+  const parent = params.sessionStore.resolveTestAttemptParent(params.req);
+  return parent !== undefined && parent.parentSession === params.ref.address ? undefined : parent;
+}
+
+/** #5129: the resolved parent still holds exactly the lease the closing session inherited. */
+function parentLeaseMatches(
+  parent: ReturnType<SessionStore['resolveTestAttemptParent']> | undefined,
+  lease: NonNullable<SessionState['lease']>,
+): boolean {
+  return Boolean(
+    parent?.lease &&
+    parent.lease.leaseId === lease.leaseId &&
+    parent.lease.tenantId === lease.tenantId &&
+    parent.lease.runId === lease.runId &&
+    parent.lease.clientId === lease.clientId,
+  );
 }
 
 /**
@@ -136,14 +149,7 @@ export function verifiedParentHoldsSessionLease(params: {
 }): boolean {
   const lease = params.session.lease;
   if (!lease) return false;
-  const parentLease = resolveVerifiedAttemptParent(params)?.lease;
-  return Boolean(
-    parentLease &&
-    parentLease.leaseId === lease.leaseId &&
-    parentLease.tenantId === lease.tenantId &&
-    parentLease.runId === lease.runId &&
-    parentLease.clientId === lease.clientId,
-  );
+  return parentLeaseMatches(resolveVerifiedAttemptParent(params), lease);
 }
 
 /**
@@ -159,8 +165,10 @@ export function parentLeaseHold(params: {
   session: SessionState;
   sessionStore: SessionStore;
 }): ParentLeaseHold {
-  if (!verifiedParentHoldsSessionLease(params)) return 'none';
-  const parentDevice = resolveVerifiedAttemptParent(params)?.device;
+  const lease = params.session.lease;
+  const parent = resolveVerifiedAttemptParent(params);
+  if (!lease || !parentLeaseMatches(parent, lease)) return 'none';
+  const parentDevice = parent?.device;
   return parentDevice !== undefined &&
     sameDeviceIdentity(deviceIdentity(parentDevice), deviceIdentity(params.session.device))
     ? 'same-device'

@@ -41,11 +41,12 @@ export function resolveTestAttemptParentClaim(params: {
   req: DaemonRequest;
   sessionStore: SessionStore;
 }): AttemptParentCoverage | undefined {
-  const parentRef = params.req.internal?.testAttemptParent;
-  if (parentRef === undefined) return undefined;
+  const parent = params.sessionStore.resolveTestAttemptParent(params.req);
+  if (parent === undefined) return undefined;
   return {
-    parentSession: parentRef.address,
-    resolveOwnership: () => params.sessionStore.resolveTestAttemptParent(parentRef).claimOwnership,
+    parentSession: parent.parentSession,
+    resolveOwnership: () =>
+      params.sessionStore.resolveTestAttemptParent(params.req)?.claimOwnership,
   };
 }
 

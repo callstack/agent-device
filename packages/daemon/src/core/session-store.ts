@@ -218,9 +218,12 @@ export class SessionStore {
   }
 
   /** #5129: the live parent facts the attempt gates read, resolved fresh on every call. */
-  resolveTestAttemptParent(ref: SessionLifetimeRef) {
-    const session = this.resolveCurrent(ref);
+  resolveTestAttemptParent(req: DaemonRequest) {
+    const parentRef = req.internal?.testAttemptParent;
+    if (parentRef === undefined) return undefined;
+    const session = this.resolveCurrent(parentRef);
     return {
+      parentSession: parentRef.address,
       claimOwnership: session?.deviceClaim,
       lease: session?.lease,
       device: session?.device,
@@ -843,13 +846,7 @@ export class SessionCoordinator {
     return this.bind(ref, () => active() && !isRequestCanceled(req.meta?.requestId));
   }
 
-  /**
-   * Hands the admitted request the session effects a mutating command owns: the target context it
-   * reads, the ref-frame expiry at its side-effect seam, and its recorded action. The brand is
-   * constructed here only, so nothing outside the dispatcher can forge one, and every operation
-   * checks the admitted lifetime again when used. An ended lifetime refuses with its own typed
-   * reason and never resolves the address again, so a stale capability cannot reach a successor.
-   */
+  /** Hands the admitted request the `AuthorizedMutation` effects; only here constructs the brand. */
   mutate(req: DaemonRequest, ref: SessionRef, active: () => boolean): AuthorizedMutation {
     const session = this.#store.requireCurrent(ref);
     assertRequestHoldsSessionLease(req, session);
