@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import {
+  isCommandTimeoutError,
   runCmd,
   withCommandHost,
   withoutCommandExecutorOverride,
@@ -64,7 +65,17 @@ export function createAdbProvider(
       const argv = route(args, options?.serverPort);
       const run = () => runCmd(adb, argv, { ...options, env: childEnv });
       const terminal = () => withoutCommandExecutorOverride(run);
-      return await withCommandHost(scope, terminal);
+      try {
+        return await withCommandHost(scope, terminal);
+      } catch (error) {
+        if (isCommandTimeoutError(error) && args[0] === 'install') {
+          error.details = {
+            ...error.details,
+            hint: 'ADC uses a private ADB server. Check the lease connection and try a smaller APK. The install timeout includes upload time.',
+          };
+        }
+        throw error;
+      }
     },
     ...(helperRoute ? { route: helperRoute } : {}),
     spawn: (args, options) => {

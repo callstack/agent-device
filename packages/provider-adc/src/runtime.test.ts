@@ -155,6 +155,12 @@ it.each([
       expect(cold?.package).toBe('com.example.foreground');
       expect(exec).not.toHaveBeenCalled();
       const settings = await owner.bind({ device, intent: { kind: 'ordinary' }, scope });
+      expect(settings.facts.operations.openApplication.available).toBe(true);
+      expect(settings.facts.operations.applyRuntimeHints).toMatchObject({
+        available: false,
+        reason: 'unsupported-provider-mode',
+        hint: expect.stringContaining('--metro-port'),
+      });
       await settings.operations.readSetting?.({ setting: 'text-size' });
       expect(readSetting).toHaveBeenCalledWith('text-size');
       expect(settings.facts.operations.setSetting).toMatchObject({
