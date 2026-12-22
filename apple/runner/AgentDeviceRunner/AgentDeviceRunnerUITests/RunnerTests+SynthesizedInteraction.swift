@@ -27,7 +27,11 @@ extension RunnerTests {
         hint: "Retry after the app is foregrounded, or use a plain screenshot to choose coordinates."
       )
     }
-    guard let geometry = digitizerGeometry(app: app, surface: context.geometry) else {
+    guard let geometry = digitizerGeometry(
+      app: app,
+      surface: context.geometry,
+      fromResolvedWindow: context.resolvedWindow != nil
+    ) else {
       let unmeasured = Self.unmeasuredSoleDisplayOutcome(gesture: "drag").refusalText
       return .notDispatched(
         message: unmeasured?.message ?? "drag could not measure the display",
@@ -493,7 +497,11 @@ extension RunnerTests {
   @MainActor
   func deferredWindowTapContext(app: XCUIApplication) -> SynthesizedCoordinateContext? {
 #if os(iOS)
-    guard requestLitPanel == nil, let geometry = soleScreenGeometry(app: app, phoneOnly: true) else { return nil }
+    guard requestLitPanel == nil,
+      let geometry = soleScreenGeometry(app: app, phoneOnly: true),
+      geometry.orientation == RunnerInterfaceOrientation.portrait
+        || mainOwned.soleDisplaySizeConfirmedByWindow
+    else { return nil }
     return SynthesizedCoordinateContext(
       validating: geometry,
       windowSource: .deferred,
@@ -541,7 +549,11 @@ extension RunnerTests {
   }
 
   @MainActor
-  func digitizerGeometry(app: XCUIApplication, surface: SurfaceGeometry) -> SurfaceGeometry? {
+  func digitizerGeometry(
+    app: XCUIApplication,
+    surface: SurfaceGeometry,
+    fromResolvedWindow: Bool = false
+  ) -> SurfaceGeometry? {
     if surface.panelNativeSize != nil { return surface }
     guard XCUIScreen.screens.count == 1 else { return surface }
     switch surface.orientation {
@@ -557,6 +569,9 @@ extension RunnerTests {
       window: surface.windowOnScreen.rect,
       orientation: surface.orientation
     ) {
+      if fromResolvedWindow {
+        mainOwned.soleDisplaySizeConfirmedByWindow = true
+      }
       return SurfaceGeometry(windowOnScreen: surface.windowOnScreen,
                              panelNativeSize: portraitSize, orientation: surface.orientation)
     }
@@ -742,7 +757,11 @@ extension RunnerTests {
     gesture: SynthesizedPointGesture
   ) -> PointGestureResolution {
     if let context {
-      guard let geometry = digitizerGeometry(app: app, surface: context.geometry) else {
+      guard let geometry = digitizerGeometry(
+        app: app,
+        surface: context.geometry,
+        fromResolvedWindow: context.resolvedWindow != nil
+      ) else {
         return .refused(Self.unmeasuredSoleDisplayOutcome(gesture: gesture.rawValue))
       }
       let point = geometry.digitizerPoint(from: SurfacePoint(CGPoint(x: x, y: y))).point
@@ -1007,7 +1026,11 @@ extension RunnerTests {
     guard let context = try synthesizedCoordinateContext(app: app) else {
       return .refused(.notDispatched(message: "\(gesture) could not resolve a surface", hint: nil))
     }
-    guard let geometry = digitizerGeometry(app: app, surface: context.geometry) else {
+    guard let geometry = digitizerGeometry(
+      app: app,
+      surface: context.geometry,
+      fromResolvedWindow: context.resolvedWindow != nil
+    ) else {
       let unmeasured = Self.unmeasuredSoleDisplayOutcome(gesture: gesture).refusalText
       return .refused(.notDispatched(
         message: unmeasured?.message ?? "\(gesture) could not measure the display",

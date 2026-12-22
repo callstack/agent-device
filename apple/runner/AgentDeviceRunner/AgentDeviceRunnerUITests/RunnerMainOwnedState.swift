@@ -16,7 +16,17 @@ final class RunnerMainOwnedState {
   /// The device's only screen in portrait points, kept for the rest of the command after its first
   /// successful read. Each command reads it again, because display scaling can change it while the
   /// runner runs; orientation is applied per gesture.
-  var soleDisplayPortraitSize: CGSize?
+  var soleDisplayPortraitSize: CGSize? {
+    didSet {
+      if soleDisplayPortraitSize != oldValue {
+        soleDisplaySizeConfirmedByWindow = false
+      }
+    }
+  }
+  /// Whether a resolved window in the current command confirmed that `soleDisplayPortraitSize`
+  /// contains the app's window. Deferred taps require this confirmation before building a synthetic
+  /// window frame from the reported display size when rotation depends on panel dimensions (#5804).
+  var soleDisplaySizeConfirmedByWindow = false
 
   nonisolated init() {}
 }

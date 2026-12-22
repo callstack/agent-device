@@ -1176,6 +1176,115 @@ extension RunnerTests {
   }
 
 #if targetEnvironment(simulator)
+  /// #5804: a plain coordinate tap command in landscape must not take the deferred route while the
+  /// reported display size is unconfirmed by a resolved window. When the screen reports 320x568 and
+  /// the resolved window is 844x390, tap (652, 330) must rotate against the resolved window
+  /// ((60, 652) in landscapeRight and (330, 192) in landscapeLeft), never (-10, 652) or (330, -84).
+  @MainActor
+  func testCoordinateTapCommandWithUndersizedDisplayAndLandscapeWindowDoesNotLandOffTarget() throws {
+    try XCTSkipUnless(XCUIScreen.screens.count == 1, "a multi-screen host keeps its panel's window box")
+    try XCTSkipUnless(
+      soleScreenRouteIsOpen(for: app),
+      "an app not proven full-screen refuses instead of using window bounds"
+    )
+    let cached = mainOwned.soleDisplayPortraitSize
+    defer { mainOwned.soleDisplayPortraitSize = cached }
+
+    let restoreDisplay = try overrideSoleScreenValues([
+      "bounds": NSValue(cgRect: CGRect(x: 0, y: 0, width: 320, height: 568)),
+      "scale": NSNumber(value: 1),
+    ])
+    defer { restoreDisplay() }
+
+    let querySelector = #selector(getter: XCUIElementQuery.allElementsBoundByIndex)
+    let queryMethod = try XCTUnwrap(class_getInstanceMethod(XCUIElementQuery.self, querySelector))
+    let originalQuery = method_getImplementation(queryMethod)
+    let stubbedWindow = app.children(matching: .window).firstMatch
+    let queryBlock: @convention(block) (AnyObject) -> NSArray = { _ in [stubbedWindow] }
+    let queryImp = imp_implementationWithBlock(queryBlock)
+    method_setImplementation(queryMethod, queryImp)
+    defer {
+      method_setImplementation(queryMethod, originalQuery)
+      imp_removeBlock(queryImp)
+    }
+
+    let existsSelector = #selector(getter: XCUIElement.exists)
+    let existsMethod = try XCTUnwrap(class_getInstanceMethod(XCUIElement.self, existsSelector))
+    let originalExists = method_getImplementation(existsMethod)
+    let existsBlock: @convention(block) (AnyObject) -> Bool = { _ in true }
+    let existsImp = imp_implementationWithBlock(existsBlock)
+    method_setImplementation(existsMethod, existsImp)
+    defer {
+      method_setImplementation(existsMethod, originalExists)
+      imp_removeBlock(existsImp)
+    }
+
+    let frameSelector = #selector(getter: XCUIElement.frame)
+    let frameMethod = try XCTUnwrap(class_getInstanceMethod(XCUIElement.self, frameSelector))
+    let originalFrame = method_getImplementation(frameMethod)
+    let frameBlock: @convention(block) (AnyObject) -> CGRect = { _ in CGRect(x: 0, y: 0, width: 844, height: 390) }
+    let frameImp = imp_implementationWithBlock(frameBlock)
+    method_setImplementation(frameMethod, frameImp)
+    defer {
+      method_setImplementation(frameMethod, originalFrame)
+      imp_removeBlock(frameImp)
+    }
+
+    var stubbedOrientation = RunnerInterfaceOrientation.landscapeRight
+    let orientationSelector = #selector(RunnerSynthesizedGesture.interfaceOrientation(forApplication:))
+    let orientationMethod = try XCTUnwrap(class_getClassMethod(RunnerSynthesizedGesture.self, orientationSelector))
+    let originalOrientation = method_getImplementation(orientationMethod)
+    let orientationBlock: @convention(block) (AnyObject, AnyObject) -> Int = { _, _ in stubbedOrientation }
+    let orientationImp = imp_implementationWithBlock(orientationBlock)
+    method_setImplementation(orientationMethod, orientationImp)
+    defer {
+      method_setImplementation(orientationMethod, originalOrientation)
+      imp_removeBlock(orientationImp)
+    }
+
+    let restoreTouch = try replaceSimulatorTouchPreparation { _, _, _, _, _ in RunnerRecordedHIDTouch() }
+    defer {
+      RunnerRecordedHIDTouch.taps.removeAll()
+      restoreTouch()
+    }
+
+    mainOwned.app = app
+    mainOwned.bundleId = "com.callstack.agentdevice.runner"
+    clearSnapshotXCTestChannelPenalty(reason: "fresh-runner")
+
+    let resolvedWindow = try XCTUnwrap(resolveRunnerWindowElement(app: app))
+    XCTAssertEqual(resolvedWindow.frame, CGRect(x: 0, y: 0, width: 844, height: 390))
+
+    let expectations = [
+      (RunnerInterfaceOrientation.landscapeRight, CGPoint(x: 60, y: 652)),
+      (RunnerInterfaceOrientation.landscapeLeft, CGPoint(x: 330, y: 192)),
+    ]
+    for (orientation, expectedPoint) in expectations {
+      stubbedOrientation = orientation
+      RunnerRecordedHIDTouch.taps.removeAll()
+      mainOwned.soleDisplayPortraitSize = nil
+
+      XCTAssertNil(
+        deferredWindowTapContext(app: app),
+        "landscape tap must not defer window resolution before a resolved window confirms the display size"
+      )
+
+      let tap = try runnerCommandFixture(
+        #"{"appBundleId":"com.callstack.agentdevice.runner","command":"tap","commandId":"tap-undersized-\#(orientation)","x":652,"y":330,"synthesized":true,"coordinateTapTextInputEvidence":{"targetBundleId":"com.callstack.agentdevice.runner","point":{"x":652,"y":330},"textInputRects":[]}}"#
+      )
+      let response = try executeOnMainPrepared(command: tap, activeApp: app, activeAppBundleId: "com.callstack.agentdevice.runner")
+      XCTAssertTrue(response.ok, String(describing: response.error))
+      XCTAssertEqual(RunnerRecordedHIDTouch.taps.count, 1)
+      XCTAssertEqual(RunnerRecordedHIDTouch.taps.first?.point, expectedPoint)
+      XCTAssertFalse(
+        mainOwned.soleDisplaySizeConfirmedByWindow,
+        "an undersized reported display must not be confirmed by a larger resolved window"
+      )
+    }
+  }
+#endif
+
+#if targetEnvironment(simulator)
   /// #4091: a portrait turn leaves the point as it is, so an unreadable display box does not refuse
   /// it through a placed window. On a simulator the HID contact then needs that display size, so the
   /// tap answers the HID refusal and sends nothing.
