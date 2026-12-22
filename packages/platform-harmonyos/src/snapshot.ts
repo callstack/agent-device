@@ -84,6 +84,21 @@ function isArkUiRowOf(container: ArkUiLayoutNode, control: ArkUiLayoutNode): boo
   );
 }
 
+/** Only visible, non-value-field Button and Text leaves may label themselves by caption. */
+function arkUiOwnCaption(node: ArkUiLayoutNode, valueField: boolean): string | undefined {
+  const attributes = node.attributes ?? {};
+  if (
+    attributes.visible === false ||
+    attributes.visible === 'false' ||
+    valueField ||
+    node.children?.length ||
+    (attributes.type !== 'Button' && attributes.type !== 'Text')
+  ) {
+    return undefined;
+  }
+  return arkUiNodeValue(attributes)?.trim();
+}
+
 function indexArkUiLabels(root: ArkUiLayoutNode): ReadonlyMap<ArkUiLayoutNode, string> {
   const labels = new Map<ArkUiLayoutNode, string>();
   const textOfSubtree = new Map<ArkUiLayoutNode, ArkUiLabelSource | undefined>();
@@ -100,16 +115,8 @@ function indexArkUiLabels(root: ArkUiLayoutNode): ReadonlyMap<ArkUiLayoutNode, s
     const attributes = node.attributes ?? {};
     const valueField = insideValueField || arkUiIsValueField(attributes);
     if (valueField) valueFieldNodes.add(node);
-    if (
-      attributes.visible !== false &&
-      attributes.visible !== 'false' &&
-      !valueField &&
-      !node.children?.length &&
-      (attributes.type === 'Button' || attributes.type === 'Text')
-    ) {
-      const caption = arkUiNodeValue(attributes)?.trim();
-      if (caption) labels.set(node, caption);
-    }
+    const caption = arkUiOwnCaption(node, valueField);
+    if (caption) labels.set(node, caption);
     let textBelow: ArkUiLabelSource | undefined;
     let controls = 0;
     let containsValueField = valueField;
