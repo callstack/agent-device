@@ -294,27 +294,24 @@ extension RunnerTests {
   }
 
   func testHttpConnectionAuthenticatesEveryRequestAndClosesOnRefusal() throws {
-    let endpoint = try startTransportListener()
-    let socket = TransportSocket(port: endpoint.port)
-    defer { socket.connection.cancel() }
-    try socket.send(endpoint.rawCommand(#"{"command":"uptime"}"#))
-    XCTAssertEqual(try socket.response().status, 200)
-    try socket.send(
-      endpoint.presenting("wrong").rawCommand(#"{"command":"appState","commandId":"unauthorized-followup"}"#)
-        + endpoint.rawCommand(#"{"command":"appState","commandId":"after-refusal"}"#)
-    )
-    let denied = try socket.response()
-    XCTAssertEqual(denied.status, 401)
-    XCTAssertEqual(try denied.envelope().error?.code, "UNAUTHORIZED")
-    XCTAssertTrue(denied.head.contains("Connection: close"))
-    try socket.expectEOF()
-    for id in ["unauthorized-followup", "after-refusal"] {
-      XCTAssertEqual(commandJournal.status(normalizedCommandId: id).lifecycleState, RunnerCommandLifecycleState.notAccepted.rawValue)
+    try withWarmTransportSocket { socket, endpoint in
+      try socket.send(
+        endpoint.presenting("wrong").rawCommand(#"{"command":"appState","commandId":"unauthorized-followup"}"#)
+          + endpoint.rawCommand(#"{"command":"appState","commandId":"after-refusal"}"#)
+      )
+      let denied = try socket.response()
+      XCTAssertEqual(denied.status, 401)
+      XCTAssertEqual(try denied.envelope().error?.code, "UNAUTHORIZED")
+      XCTAssertTrue(denied.head.contains("Connection: close"))
+      try socket.expectEOF()
+      for id in ["unauthorized-followup", "after-refusal"] {
+        XCTAssertEqual(commandJournal.status(normalizedCommandId: id).lifecycleState, RunnerCommandLifecycleState.notAccepted.rawValue)
+      }
+      let other = TransportSocket(port: endpoint.port)
+      defer { other.connection.cancel() }
+      try other.send(endpoint.rawCommand(#"{"command":"uptime"}"#))
+      XCTAssertEqual(try other.response().status, 200)
     }
-    let other = TransportSocket(port: endpoint.port)
-    defer { other.connection.cancel() }
-    try other.send(endpoint.rawCommand(#"{"command":"uptime"}"#))
-    XCTAssertEqual(try other.response().status, 200)
   }
 
   func testHttpConnectionRefusesMalformedFollowupBeforeReadingItsBody() throws {
