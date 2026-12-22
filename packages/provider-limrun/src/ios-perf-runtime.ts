@@ -30,6 +30,8 @@ export type LimrunIosPerfSession = Readonly<{
 
 /** The instance samples each running app once a second, so a live sample is at most this far away. */
 const LIVE_SAMPLE_WAIT_MS = 5_000;
+/** Bounds the inventory read that explains a missing sample, so it cannot hold up the answer. */
+const INVENTORY_WAIT_MS = 2_000;
 const MEMORY_REPORT_KIND = 'memory-report';
 
 /** Why a memory sample of a Limrun iOS app has no figure. */
@@ -143,6 +145,7 @@ async function readMemorySample(
   signal: AbortSignal,
 ): Promise<object> {
   const sample = await readLiveSample(session, appId, signal);
+  if (!sample) throw await explainMissingSample(session, appId, signal);
   return {
     footprintBytes: sample.footprintBytes,
     peakFootprintBytes: sample.peakFootprintBytes,
@@ -157,16 +160,14 @@ async function readMemorySample(
  * instance replays recent samples on connect and then sends its replay marker, so only a sample after
  * that marker on the same connection is live. A dropped connection fails the read instead of
  * reconnecting: a resumed connection replays missed samples with no marker before them, and one of
- * those can come from a process that has since exited. The stream closes on every outcome.
- *
- * The stream says nothing about an app it does not sample, so the app inventory, read beside it,
- * names the cause. An inventory that cannot be read leaves the stream's own outcome.
+ * those can come from a process that has since exited. The stream closes on every outcome. Returns
+ * nothing when the wait ends without a sample of the app.
  */
 async function readLiveSample(
   session: LimrunIosPerfSession,
   appId: string,
   signal: AbortSignal,
-): Promise<PerformanceSample> {
+): Promise<PerformanceSample | undefined> {
   const [{ createEventSource }, { EnvHttpProxyAgent }] = await Promise.all([
     import('eventsource-client'),
     import('undici'),
@@ -184,7 +185,7 @@ async function readLiveSample(
     source?.close();
     void dispatcher.close().catch(() => {});
   };
-  const pending = new Promise<PerformanceSample>((resolve, reject) => {
+  const pending = new Promise<PerformanceSample | undefined>((resolve, reject) => {
     const settle = (outcome: () => void) => {
       if (closed) return;
       stop();
@@ -194,22 +195,13 @@ async function readLiveSample(
       settle(() => reject(scrubInstanceCommandFailure(error, [`Bearer ${session.token}`])));
     let replayed = false;
     let sawSamples = false;
-    let inventoried: InventoriedApp = 'unknown';
     timer = setTimeout(
       () =>
         settle(() =>
-          reject(
-            inventoried === 'not-running'
-              ? appNotRunningError(appId)
-              : noLiveSampleError(appId, sawSamples && !replayed),
-          ),
+          sawSamples && !replayed ? reject(replayMarkerMissingError(appId)) : resolve(undefined),
         ),
       LIVE_SAMPLE_WAIT_MS,
     );
-    void inventoryApp(session, appId).then((app) => {
-      inventoried = app;
-      if (app === 'system') settle(() => reject(systemAppNotSampledError(appId)));
-    });
     source = createEventSource({
       url: `${session.apiUrl}/session/performance/events`,
       headers: { Authorization: `Bearer ${session.token}` },
@@ -250,21 +242,24 @@ async function readLiveSample(
   }
 }
 
-type InventoriedApp = 'system' | 'running' | 'not-running' | 'unknown';
-
-async function inventoryApp(session: LimrunIosPerfSession, appId: string): Promise<InventoriedApp> {
-  try {
-    const [{ isUserInstalledIosApp }, apps] = await Promise.all([
-      import('./ios.ts'),
-      session.client.listApps(),
-    ]);
-    const app = apps.find(({ bundleId }) => bundleId === appId);
-    if (!app) return 'unknown';
-    if (!isUserInstalledIosApp(app)) return 'system';
-    return app.pid === undefined ? 'not-running' : 'running';
-  } catch {
-    return 'unknown';
-  }
+/**
+ * The stream says nothing about an app it does not sample, so the app inventory names the cause. It
+ * is read only after the wait, when the app's process state is current.
+ */
+async function explainMissingSample(
+  session: LimrunIosPerfSession,
+  appId: string,
+  signal: AbortSignal,
+): Promise<AppError> {
+  const apps = await awaitWithSignal(
+    session.client.listApps(),
+    AbortSignal.any([signal, AbortSignal.timeout(INVENTORY_WAIT_MS)]),
+  ).catch(() => []);
+  signal.throwIfAborted();
+  const app = apps.find(({ bundleId }) => bundleId === appId);
+  if (app?.installType?.toLowerCase() === 'system') return systemAppNotSampledError(appId);
+  if (app && app.pid === undefined) return appNotRunningError(appId);
+  return noLiveSampleError(appId, 'Keep the app running, or run open <app> again, then retry.');
 }
 
 /** The SSE event the instance sends once it has replayed its recent samples. */
@@ -306,16 +301,18 @@ function appNotRunningError(appId: string): AppError {
   });
 }
 
-function noLiveSampleError(appId: string, replayMarkerMissing: boolean): AppError {
+function replayMarkerMissingError(appId: string): AppError {
+  return noLiveSampleError(
+    appId,
+    'This Limrun instance runtime predates live performance samples, so retrying will not help.',
+  );
+}
+
+function noLiveSampleError(appId: string, hint: string): AppError {
   return new AppError(
     'COMMAND_FAILED',
     `No live performance sample arrived for ${appId} within ${LIVE_SAMPLE_WAIT_MS / 1000} seconds.`,
-    {
-      appBundleId: appId,
-      hint: replayMarkerMissing
-        ? 'This Limrun instance runtime predates live performance samples, so retrying will not help.'
-        : 'Keep the app running, or run open <app> again, then retry.',
-    },
+    { appBundleId: appId, hint },
   );
 }
 
