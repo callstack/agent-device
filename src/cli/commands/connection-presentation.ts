@@ -130,7 +130,7 @@ function isConfiguredAwsConnection(
   );
 }
 
-export function renderConnectSuccess(options: {
+type ConnectionPresentation = CloudGrant & {
   state: RemoteConnectionState;
   readiness?: ConnectReadiness;
   runtimePreparation?: RuntimePreparationNotice;
@@ -140,7 +140,9 @@ export function renderConnectSuccess(options: {
   hostedReadiness?: HostedReadinessResult;
   /** Adds the stage timings of a hosted connect. */
   verbose?: boolean;
-}): string {
+};
+
+export function renderConnectSuccess(options: ConnectionPresentation): string {
   const { state, readiness, runtimePreparation, previousLeaseNotice, env } = options;
   if (!readiness) {
     const leasePreparation = buildLeasePreparationNotice(state, undefined, env);
@@ -161,6 +163,11 @@ export function renderConnectSuccess(options: {
   if (state.cloudSession && options.fallbackFrom?.length) {
     lines.push(renderVendorFallback(state.cloudSession.vendor, options.fallbackFrom));
   }
+  if (options.cheaperOffers?.length) {
+    const rates = options.cheaperOffers.map((o) => `${o.vendor} ($${o.usdPerMinute}/min)`);
+    lines.push(`Skipped cheaper offers: ${rates.join(', ')}.`);
+  }
+  if (options.metroMechanism) lines.push(`Metro route: ${options.metroMechanism}.`);
   if (readiness.project) {
     lines.push(`Project: ${readiness.project.name ?? readiness.project.reference} — verified`);
   }
@@ -215,17 +222,7 @@ function renderHostedReadiness(
   return verbose && timings?.length ? `${ready}\n${renderConnectTimings(timings)}` : ready;
 }
 
-export function serializeConnectionState(
-  options: CloudGrant & {
-    state: RemoteConnectionState;
-    runtimePreparation?: RuntimePreparationNotice;
-    readiness?: ConnectReadiness;
-    previousLeaseNotice?: PreviousLeaseReleaseNotice;
-    env: NodeJS.ProcessEnv;
-    fallbackFrom?: string[];
-    hostedReadiness?: HostedReadinessResult;
-  },
-): Record<string, unknown> {
+export function serializeConnectionState(options: ConnectionPresentation): Record<string, unknown> {
   const { state, runtimePreparation, readiness, previousLeaseNotice, env } = options;
   const leasePreparation = buildLeasePreparationNotice(state, readiness, env);
   return {

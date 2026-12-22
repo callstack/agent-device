@@ -887,7 +887,7 @@ function parseCloudSession(
     attachment,
     viewerUrl: safeViewerUrl,
     fallbackFrom: readFallbackFrom(fallbackFrom),
-    ...readCloudGrant(record),
+    ...readCloudGrant(record, request, sessionCredentials(access, record)),
   };
 }
 

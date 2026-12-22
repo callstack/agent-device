@@ -1,10 +1,7 @@
-import {
-  DEVICE_ROUTER_PLUGIN_PACKAGE,
-  DEVICE_ROUTER_VENDOR_PACKAGES,
-  pluginInstallCommand,
-} from '@agent-device/contracts/plugin-installation';
+import { DEVICE_ROUTER_VENDOR_PACKAGES } from '@agent-device/contracts/plugin-installation';
 import { getProviderPluginDeclaration } from '@agent-device/contracts/provider-plugin-catalog';
-import { readVersion } from '@agent-device/host-kit/version';
+import { asCloudRecord, containsCloudCredential } from '../cloud-response.ts';
+import type { CloudAccept } from './cloud-attachment-schema.ts';
 
 type Offer = { vendor: string; requiredPackage: string; usdPerMinute: number };
 
@@ -13,39 +10,38 @@ export type CloudGrant = {
   metroMechanism?: 'adb-reverse' | 'provider-tunnel' | 'public-tunnel';
 };
 
-// Optional broker hints must never invalidate a usable lease or supply command text.
-export function readCloudGrant(record: Record<string, unknown>): CloudGrant {
+// Ignore unsafe hints individually without invalidating the lease.
+export function readCloudGrant(
+  record: Record<string, unknown>,
+  request: { vendor?: string; accepts: readonly CloudAccept[] },
+  credentials: readonly string[],
+): CloudGrant {
   const grant: CloudGrant = {};
-  const mechanism = record.metroMechanism;
+  const route = record.metroMechanism;
   if (
-    mechanism === 'adb-reverse' ||
-    mechanism === 'provider-tunnel' ||
-    mechanism === 'public-tunnel'
+    (route === 'adb-reverse' || route === 'provider-tunnel' || route === 'public-tunnel') &&
+    !containsCloudCredential(route, credentials)
   ) {
-    grant.metroMechanism = mechanism;
+    grant.metroMechanism = route;
   }
-  if (!Array.isArray(record.cheaperOffers)) return grant;
+  if (request.vendor || !Array.isArray(record.cheaperOffers)) return grant;
   const offers = new Map<string, Offer>();
   for (const entry of record.cheaperOffers) {
-    if (!entry || typeof entry !== 'object') continue;
-    const { vendor, requiredPackage, usdPerMinute } = entry;
+    const { vendor, requiredPackage, usdPerMinute } = asCloudRecord(entry) ?? {};
     if (
-      typeof vendor === 'string' &&
-      DEVICE_ROUTER_VENDOR_PACKAGES.includes(requiredPackage) &&
-      getProviderPluginDeclaration(vendor)?.package === requiredPackage &&
-      typeof usdPerMinute === 'number' &&
-      Number.isFinite(usdPerMinute) &&
-      usdPerMinute >= 0
-    ) {
-      offers.set(vendor, { vendor, requiredPackage, usdPerMinute });
-    }
+      typeof vendor !== 'string' ||
+      typeof requiredPackage !== 'string' ||
+      !DEVICE_ROUTER_VENDOR_PACKAGES.includes(requiredPackage) ||
+      getProviderPluginDeclaration(vendor)?.package !== requiredPackage ||
+      request.accepts.some((a) => typeof a !== 'string' && a.plugin === requiredPackage) ||
+      typeof usdPerMinute !== 'number' ||
+      !Number.isFinite(usdPerMinute) ||
+      usdPerMinute < 0
+    )
+      continue;
+    const offer = { vendor, requiredPackage, usdPerMinute };
+    if (!containsCloudCredential(offer, credentials)) offers.set(vendor, offer);
   }
   if (offers.size) grant.cheaperOffers = [...offers.values()];
   return grant;
-}
-
-export function cheaperOfferNotice(offers: Offer[]): string {
-  const rates = offers.map(({ vendor, usdPerMinute }) => `${vendor} ($${usdPerMinute}/min)`);
-  const command = pluginInstallCommand({ package: DEVICE_ROUTER_PLUGIN_PACKAGE }, readVersion());
-  return `Skipped cheaper offers because plugins were missing: ${rates.join(', ')}. For future sessions, run ${command}\n`;
 }
