@@ -103,7 +103,6 @@ function indexArkUiLabels(root: ArkUiLayoutNode): ReadonlyMap<ArkUiLayoutNode, s
   const labels = new Map<ArkUiLayoutNode, string>();
   const textOfSubtree = new Map<ArkUiLayoutNode, ArkUiLabelSource | undefined>();
   const controlsBelow = new Map<ArkUiLayoutNode, number>();
-  const valueFieldNodes = new Set<ArkUiLayoutNode>();
 
   // Words below a node beat the node's own `text`, because ArkUI aggregates a whole subtree into a
   // container's `text` ("USB debugging, Enable Debug mode when USB is connected.") — what a screen
@@ -114,7 +113,6 @@ function indexArkUiLabels(root: ArkUiLayoutNode): ReadonlyMap<ArkUiLayoutNode, s
   ): { source: ArkUiLabelSource | undefined; containsValueField: boolean } => {
     const attributes = node.attributes ?? {};
     const valueField = insideValueField || arkUiIsValueField(attributes);
-    if (valueField) valueFieldNodes.add(node);
     const caption = arkUiOwnCaption(node, valueField);
     if (caption) labels.set(node, caption);
     let textBelow: ArkUiLabelSource | undefined;
@@ -144,7 +142,6 @@ function indexArkUiLabels(root: ArkUiLayoutNode): ReadonlyMap<ArkUiLayoutNode, s
   const borrowedLabel = (node: ArkUiLayoutNode, ancestors: ArkUiLayoutNode[]) => {
     if (
       !isClickableArkUiNode(node) ||
-      valueFieldNodes.has(node) ||
       arkUiNamesItself(node) ||
       (controlsBelow.get(node) ?? 0) > 0
     ) {

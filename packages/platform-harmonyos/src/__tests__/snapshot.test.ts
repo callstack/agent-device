@@ -235,6 +235,58 @@ test('editable, secure and aggregated text do not become own-caption labels', ()
   assert.ok(nodes.every((node) => node.label === undefined));
 });
 
+test('editable fields can borrow a genuine row title without advertising field contents', () => {
+  const { nodes } = collectArkUiNodes(
+    {
+      children: [
+        {
+          attributes: { type: 'Row', bounds: '[0,0][200,40]' },
+          children: [
+            { attributes: { type: 'Text', id: 'emailTitle', text: 'Email' } },
+            {
+              attributes: {
+                type: 'TextInput',
+                id: 'email',
+                text: '',
+                clickable: 'true',
+                bounds: '[80,0][200,40]',
+              },
+            },
+          ],
+        },
+        {
+          attributes: { type: 'Row', bounds: '[0,40][200,80]' },
+          children: [
+            { attributes: { type: 'Text', id: 'passwordTitle', text: 'Password' } },
+            {
+              attributes: {
+                type: 'TextInput',
+                id: 'password',
+                password: true,
+                text: '',
+                clickable: 'true',
+                bounds: '[80,40][200,80]',
+              },
+              children: [{ attributes: { type: 'Text', text: 'example input' } }],
+            },
+          ],
+        },
+      ],
+    },
+    { ...UNBOUNDED, maxNodes: 12 },
+  );
+
+  assert.deepEqual(
+    nodes.filter((node) => node.label !== undefined).map((node) => [node.identifier, node.label]),
+    [
+      ['email', 'Email'],
+      ['password', 'Password'],
+    ],
+  );
+  assert.equal(nodes.find((node) => node.identifier === 'emailTitle')?.value, 'Email');
+  assert.equal(nodes.find((node) => node.identifier === 'passwordTitle')?.value, 'Password');
+});
+
 test('a genuine row title still labels its toggle beside an editable field', () => {
   const { nodes } = collectArkUiNodes(
     {
