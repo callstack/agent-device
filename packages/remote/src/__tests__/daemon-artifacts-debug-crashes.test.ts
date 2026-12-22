@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
-import { expect, test } from 'vitest';
+import { expect, onTestFinished, test, vi } from 'vitest';
 import {
   closeLoopbackServer,
   createTestHostEnvironment,
@@ -248,11 +249,11 @@ test('materializeRemoteArtifacts rejects symlinked child directory and replaces 
   }
 });
 
-/** Delivers `names`, of which the server can serve only `served`, from a daemon with no outcomes. */
-async function deliverCrashReports(outDir: string, names: string[], served: string[]) {
-  const server = createArtifactDownloadServer(
-    new Map(served.map((name) => [name, Buffer.from(name, 'utf8')])),
-  );
+const serving = (...names: string[]) =>
+  createArtifactDownloadServer(new Map(names.map((name) => [name, Buffer.from(name, 'utf8')])));
+
+/** Delivers `names` through `server` from a daemon that sends no outcomes. */
+async function deliverCrashReports(outDir: string, names: string[], server: http.Server) {
   const port = await listenOnLoopback(server);
   try {
     return await materializeRemoteArtifacts(
@@ -294,7 +295,7 @@ test('one failed download keeps the crash reports before and after it', async (t
   const response = await deliverCrashReports(
     outDir,
     ['A.ips', 'B.ips', 'C.ips'],
-    ['A.ips', 'C.ips'],
+    serving('A.ips', 'C.ips'),
   );
 
   assert.equal(response.ok, true);
@@ -321,12 +322,44 @@ test('a pull with every report undelivered fails', async (t) => {
     details: { reason: 'debug_crashes_none_copied' },
   };
 
-  await expect(deliverCrashReports(outDir, ['A.ips', 'B.ips'], [])).rejects.toMatchObject(
+  await expect(deliverCrashReports(outDir, ['A.ips', 'B.ips'], serving())).rejects.toMatchObject(
     undelivered,
   );
 
   fs.symlinkSync(mkdtempForTestSync('agent-device-outside-'), path.join(outDir, 'Retired'));
   await expect(
-    deliverCrashReports(outDir, ['Retired/A.ips'], ['Retired/A.ips']),
+    deliverCrashReports(outDir, ['Retired/A.ips'], serving('Retired/A.ips')),
   ).rejects.toMatchObject(undelivered);
+});
+
+test('a timed-out download stops the pull and keeps the reports before it', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t, 'remote debug_crashes stalled download')) return;
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const outDir = mkdtempForTestSync('agent-device-remote-crashes-stalled-');
+  const requested: Array<string | undefined> = [];
+  const stallsOnB = http.createServer((request, response) => {
+    requested.push(request.url);
+    if (request.url === '/artifacts/B.ips') vi.runOnlyPendingTimers();
+    else response.end('{}');
+  });
+
+  const response = await deliverCrashReports(outDir, ['A.ips', 'B.ips', 'C.ips'], stallsOnB);
+
+  assert.deepEqual(requested, ['/artifacts/A.ips', '/artifacts/B.ips']);
+  assert.deepEqual(fs.readdirSync(outDir), ['A.ips']);
+  assert.equal(response.ok, true);
+  if (!response.ok || !response.data) return;
+  assert.equal(response.data.message, `Pulled 1 of 3 crash reports -> ${outDir} (2 failed)`);
+  const reports = response.data.reports as Array<Record<string, unknown>>;
+  assert.deepEqual(
+    reports.map(({ outcome, reason }) => [outcome, reason]),
+    [
+      ['pulled', undefined],
+      ['failed', 'not-delivered'],
+      ['failed', 'not-delivered'],
+    ],
+  );
 });

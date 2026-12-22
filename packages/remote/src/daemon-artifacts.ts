@@ -12,7 +12,12 @@ import {
   buildRemoteTempArtifactDirPath,
   buildRemoteTempArtifactPath,
 } from '@agent-device/contracts/daemon-http';
-import { AppError, isRequestCanceledError, type ReasonTable } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  isRequestCanceledError,
+  type ReasonTable,
+  TIMEOUT_REASONS,
+} from '@agent-device/kernel/errors';
 import { assertScriptTargetVacant, resolveScriptDestination } from '@agent-device/host-kit/file';
 import { portableArtifactFileName } from '@agent-device/host-kit/path-resolution';
 import { leaseScopeFromRequest } from '@agent-device/contracts/lease-scope';
@@ -621,9 +626,11 @@ async function downloadResponseArtifacts(
     try {
       await downloadOneArtifact(endpoint, req, host, artifact, delivery);
     } catch (error) {
-      // One crash report that cannot be saved must not hide the others.
+      // One crash report that cannot be saved must not hide the others, nor stall each in turn.
       if (!isDebugCrashArtifact(req, artifact) || isRequestCanceledError(error)) throw error;
       crashReportError = error;
+      const reason = error instanceof AppError ? error.details?.reason : undefined;
+      if (reason === TIMEOUT_REASONS.operationDeadline.reason) break;
     }
   }
   nextData.artifacts = nextArtifacts;
