@@ -36,6 +36,16 @@ The lease owner creates a lease with its ADC workspace key and calls `POST /v2/l
 
 Run the same connect, open and disconnect commands with the leased form factor. Disconnect closes your local ADB tunnel. The lease owner handles release and billing.
 
+### Connect a development build to local Metro
+
+With a local daemon, start Metro in your app’s project directory. Install the Android development build on the ADC session. From the same directory, open the app with your package name, port and session name.
+
+```bash
+agent-device open com.example.app --metro-port 8081 --session phone
+```
+
+The client verifies the Metro project. The ADC plugin forwards the port through the lease’s private ADB server. Close the app session or disconnect to remove the forwarding. You don’t need a public tunnel or a separate `adb reverse` command.
+
 ### Read performance data
 
 On an open session, use the same commands as on a local Android device. Pass the session name of your lease; these examples use `phone`:

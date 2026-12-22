@@ -41,10 +41,6 @@ import type { AdcSession } from './runtime.ts';
 const available = { available: true } as const;
 const unsupported = unavailableFact(PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason);
 const unavailable = createFullyUnavailablePlatformRuntimeFacts(unsupported);
-const runtimeHintsUnavailable = unavailableFact(
-  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
-  'ADC supports open without runtime hints. Omit --metro-port and other runtime hints, or use a provider that supports them.',
-);
 const locationCoordinatesUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedDeviceKind.reason,
   'ADC devices are physical. Use an Android emulator to set location coordinates.',
@@ -60,7 +56,7 @@ export async function createPlatformOwner(
   host: PlatformRuntimeHost,
   android: Pick<
     ProviderAndroidHost,
-    'getForegroundApp' | 'bindDeployment' | 'bindPerformance' | 'bindAppLogs'
+    'getForegroundApp' | 'bindRuntimeHints' | 'bindDeployment' | 'bindPerformance' | 'bindAppLogs'
   >,
   sessionFor: (device: DeviceInfo) => AdcSession,
 ): Promise<PlatformRuntimeOwner> {
@@ -127,7 +123,8 @@ export async function createPlatformOwner(
         resolveOpenTarget: available,
         prepareApplicationOpen: available,
         openApplication: available,
-        applyRuntimeHints: runtimeHintsUnavailable,
+        applyRuntimeHints: available,
+        clearRuntimeHints: available,
         closeApplication: available,
         finalizeApplicationClose: available,
         listApps: available,
@@ -202,12 +199,24 @@ export async function createPlatformOwner(
             bound = undefined;
             throw error;
           }));
-      const lifecycle = bindDirectApplicationLifecycle({
+      const direct = bindDirectApplicationLifecycle({
         binding,
         owner: 'ADC',
         openTargetIdentity: 'bundle-id',
         closeBeforeRelaunch: true,
       });
+      const metro = android.bindRuntimeHints(device, adb);
+      const lifecycle: typeof direct = {
+        ...direct,
+        applyRuntimeHints: metro.applyRuntimeHints,
+        clearRuntimeHints: metro.clearRuntimeHints,
+        prepareApplicationOpen: async (input) => {
+          await direct.prepareApplicationOpen(input);
+          return { startMetroForward: metro.forward };
+        },
+        openApplication: async (input) =>
+          await direct.openApplication(input.runtimeHints ? await metro.prepare(input) : input),
+      };
       const deployment = await android.bindDeployment(device, adb, {
         host,
         signal,

@@ -44,6 +44,7 @@ export function createRegistration(
   android: Pick<
     ProviderAndroidHost,
     | 'createLeaseInteractor'
+    | 'bindRuntimeHints'
     | 'bindDeployment'
     | 'bindPerformance'
     | 'bindAppLogs'
