@@ -1212,6 +1212,14 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
       [textField.widthAnchor constraintEqualToConstant:240],
       [textField.heightAnchor constraintEqualToConstant:AgentDeviceTextEntryFieldHeight],
     ]];
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-insert-text-view-on-focus"]) {
+      __weak UIView *container = self.view;
+      [textField addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
+        UITextView *inserted = [[UITextView alloc] initWithFrame:CGRectMake(10, 64, 130, 44)];
+        inserted.accessibilityIdentifier = @"inserted-text-view";
+        [container insertSubview:inserted atIndex:0];
+      }] forControlEvents:UIControlEventEditingDidBegin];
+    }
     if (countsValueReads || witnessesReplacement) {
       AgentDeviceValueReadCountLabel *valueReads = [[AgentDeviceValueReadCountLabel alloc] init];
       valueReads.countedField = textField;
