@@ -1,3 +1,5 @@
+import { AppError } from '@agent-device/kernel/errors';
+import type { AndroidAdbProvider } from '@agent-device/platform-android/mechanics';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import * as adbModule from './adb.ts';
 import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
@@ -89,11 +91,12 @@ it('attaches an Android TV and closes only its local tunnel', async () => {
 });
 
 it('forwards Metro through the attached ADC lease and returns its cleanup', async () => {
+  const closed = new AbortController();
   const serial = 'localfilesystem:/metro-device';
   vi.mocked(connectAdb).mockResolvedValueOnce({
     serial,
     socketSpec: 'localfilesystem:/metro-server',
-    closed: new AbortController().signal,
+    closed: closed.signal,
     close: async () => {},
   });
   const config = credentials({
@@ -171,8 +174,24 @@ it('forwards Metro through the attached ADC lease and returns its cleanup', asyn
     expect(open).toHaveBeenCalledOnce();
     await operations.clearRuntimeHints!({ appId: app, values });
     expect(hints.clearRuntimeHints).toHaveBeenCalledOnce();
+    const transient = new AppError('COMMAND_FAILED', 'Could not inspect reverse mappings.');
+    release.mockRejectedValueOnce(transient);
+    await expect(cleanup()).rejects.toBe(transient);
     await cleanup();
-    expect(release).toHaveBeenCalledOnce();
+    expect(release).toHaveBeenCalledTimes(2);
+
+    const adb: AndroidAdbProvider = android.bindRuntimeHints.mock.calls[0]![1];
+    const inspect = async () => {
+      await adb.exec(['reverse', '--list']);
+    };
+    hints.forward.mockResolvedValueOnce(inspect);
+    const cleanupAfterLoss = await prepared.startMetroForward(8081);
+    closed.abort();
+    await vi.waitFor(() => expect(android.closeAdbRoute).toHaveBeenCalledOnce());
+    await expect(inspect()).rejects.toMatchObject({
+      details: { reason: LEASE_REASONS.connectionClosed.reason },
+    });
+    await expect(cleanupAfterLoss()).resolves.toBeUndefined();
   } finally {
     await runtime.leaseLifecycle.release!(lease);
   }

@@ -50,6 +50,21 @@ const permissionOtherAppUnavailable = unavailableFact(
   'ADC changes permissions only for the session app. Open the app first, and name no other app.',
 );
 
+function releaseMetroOnLease(release: () => Promise<void>) {
+  return async () => {
+    try {
+      await release();
+    } catch (error) {
+      // The reverse transport dies with the private ADB server. Other failures need a retry.
+      if (
+        !(error instanceof AppError) ||
+        error.details?.reason !== LEASE_REASONS.connectionClosed.reason
+      )
+        throw error;
+    }
+  };
+}
+
 export async function createPlatformOwner(
   owner: RuntimeOwnerRef,
   runtime: ProviderDeviceRuntime,
@@ -212,7 +227,10 @@ export async function createPlatformOwner(
         clearRuntimeHints: metro.clearRuntimeHints,
         prepareApplicationOpen: async (input) => {
           await direct.prepareApplicationOpen(input);
-          return { startMetroForward: metro.forward };
+          return {
+            startMetroForward: async (port: number) =>
+              releaseMetroOnLease(await metro.forward(port)),
+          };
         },
         openApplication: async (input) =>
           await direct.openApplication(input.runtimeHints ? await metro.prepare(input) : input),
