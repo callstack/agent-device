@@ -626,11 +626,8 @@ async function downloadResponseArtifacts(
     try {
       await downloadOneArtifact(endpoint, req, host, artifact, delivery);
     } catch (error) {
-      // One crash report that cannot be saved must not hide the others, nor stall each in turn.
-      if (!isDebugCrashArtifact(req, artifact) || isRequestCanceledError(error)) throw error;
       crashReportError = error;
-      const reason = error instanceof AppError ? error.details?.reason : undefined;
-      if (reason === TIMEOUT_REASONS.operationDeadline.reason) break;
+      if (endsCrashPull(req, artifact, error)) break;
     }
   }
   nextData.artifacts = nextArtifacts;
@@ -640,28 +637,30 @@ async function downloadResponseArtifacts(
   return { ok: true, data: nextData };
 }
 
+/** One unsaved crash report must not hide the others, nor stall each in turn. Else rethrows. */
+function endsCrashPull(req: DaemonWireRequest, artifact: DaemonArtifact, error: unknown): boolean {
+  if (!isDebugCrashArtifact(req, artifact) || isRequestCanceledError(error)) throw error;
+  const reason = error instanceof AppError ? error.details?.reason : undefined;
+  return reason === TIMEOUT_REASONS.operationDeadline.reason;
+}
+
 async function emptyArtifactsResponse(
   response: Extract<DaemonResponse, { ok: true }>,
   data: DaemonResponseData | undefined,
   req: DaemonWireRequest,
 ): Promise<DaemonResponse> {
-  if (req.command !== 'debug_crashes') {
-    return data === response.data ? response : { ok: true, data };
-  }
+  if (data === response.data && req.command !== 'debug_crashes') return response;
   const nextData: Record<string, unknown> = { ...(data ?? {}) };
   await finalizeDebugCrashReports(nextData, req, new Map());
   return { ok: true, data: nextData };
 }
 
 async function finalizeDebugCrashReports(
-  data: Record<string, unknown>,
-  req: DaemonWireRequest,
-  crashReportPaths: ReadonlyMap<string, string>,
-  error?: unknown,
+  ...args: Parameters<typeof import('./debug-crashes-artifacts.ts').applyDebugCrashReportPaths>
 ): Promise<void> {
-  if (req.command !== 'debug_crashes') return;
+  if (args[1].command !== 'debug_crashes') return;
   const { applyDebugCrashReportPaths } = await import('./debug-crashes-artifacts.ts');
-  applyDebugCrashReportPaths(data, req, crashReportPaths, error);
+  applyDebugCrashReportPaths(...args);
 }
 
 /** Why a remote trace or perf capture is refused before any local path is prepared. */
