@@ -137,9 +137,8 @@ export class SessionStore {
   }
 
   /**
-   * The runtime host this store's sessions live on. Script targets are recorded relative to its
-   * working directory, and the event-log cap is read from its environment; neither is ever taken
-   * from the process this module happens to run inside (#3753).
+   * The runtime host the sessions live on; script targets and the event-log cap come from it,
+   * never from the process this module runs inside (#3753).
    */
   readonly host: HostEnvironment;
 
@@ -590,10 +589,7 @@ export class SessionStore {
     session.lastActivityAtMs = atMs;
   }
 
-  /**
-   * Keep boot ownership and its launch identity together for the same device identity; a `none`
-   * re-open keeps the recorded ownership — the same promise about that device.
-   */
+  /** Keep boot ownership and its launch identity together for the same device identity. */
   updateOpenDevice(
     ref: SessionRef,
     device: DeviceInfo,
@@ -751,11 +747,15 @@ export function ownsBootStop(
   return bootOwnership === 'proved' || bootOwnership === 'inferred';
 }
 
-/** #4162/#4791: the member `updateOpenDevice` records for a device transition. */
+/**
+ * #4162/#4791: the member `updateOpenDevice` records for a device transition, in precedence
+ * order: a proving write, then the same-device recorded proof, then a disproof, then whatever
+ * was recorded.
+ */
 function recordedBootOwnership(
-  retained: Exclude<CloseBootOwnership, 'none'> | undefined,
+  retained: SessionState['bootOwnership'],
   bootOwnership: CloseBootOwnership,
-): Exclude<CloseBootOwnership, 'none'> | undefined {
+): SessionState['bootOwnership'] {
   if (ownsBootStop(bootOwnership)) return bootOwnership;
   if (ownsBootStop(retained)) return retained;
   if (bootOwnership === 'disproved') return 'disproved';
