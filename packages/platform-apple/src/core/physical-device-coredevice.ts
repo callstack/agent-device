@@ -11,6 +11,7 @@ import { IOS_DEVICECTL_MIN_TIMEOUT_SECONDS } from './config.ts';
 import {
   IOS_DEVICE_DEVELOPER_DISK_IMAGE_HINT,
   IOS_DEVICE_DEVELOPER_MODE_OFF_HINT,
+  IOS_DEVICE_UNREACHABLE_HINT,
   IOS_DEVICECTL_DEFAULT_HINT,
   resolveIosDevicectlHint,
   runIosDevicectl,
@@ -88,7 +89,7 @@ export async function ensureCoreDeviceReady(
           kind: 'not_ready',
           deviceId: device.id,
           tunnelState,
-          hint: 'CoreDevice cannot reach the device. Connect it by cable or to the same network as this Mac, unlock it, and wait until Xcode Devices lists it as available, then retry.',
+          hint: IOS_DEVICE_UNREACHABLE_HINT,
         });
       }
       return;

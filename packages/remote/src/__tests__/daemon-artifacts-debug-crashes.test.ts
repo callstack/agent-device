@@ -86,16 +86,32 @@ test('materializeRemoteArtifacts fills reports[].localPath from materialized fil
               name: 'JetsamEvent-2026.ips',
               relativePath: 'Retired/JetsamEvent-2026.ips',
               category: 'jetsam',
+              outcome: 'pulled',
               localPath: String.raw`/mac-daemon/C:\reports/Retired/JetsamEvent-2026.ips`,
             },
             {
               name: 'evil.ips',
               relativePath: '../../evil.ips',
               category: 'crash',
+              outcome: 'pulled',
               localPath: '/mac-daemon/evil.ips',
             },
+            {
+              name: 'Gone.ips',
+              relativePath: 'Gone.ips',
+              category: 'crash',
+              outcome: 'failed',
+              reason: 'copy-failed',
+            },
+            {
+              name: 'Late.ips',
+              relativePath: 'Late.ips',
+              category: 'crash',
+              outcome: 'not-attempted',
+              reason: 'deadline',
+            },
           ],
-          message: 'Pulled 2 crash reports',
+          message: 'Pulled 2 of 4 crash reports (1 failed, 1 not attempted)',
           artifacts: [
             {
               field: 'crashReport',
@@ -122,10 +138,23 @@ test('materializeRemoteArtifacts fills reports[].localPath from materialized fil
     assert.equal(fs.readFileSync(downloaded, 'utf8'), '{"bug_type":"298"}\n');
     assert.equal(fs.existsSync(path.join(tempDir, 'evil.ips')), false);
     assert.equal(response.data.outDir, outDir);
-    assert.equal(response.data.message, `Pulled 2 crash reports -> ${outDir}`);
+    assert.equal(response.data.pulledCount, 1);
+    assert.equal(
+      response.data.message,
+      `Pulled 1 of 4 crash reports -> ${outDir} (2 failed, 1 not attempted)`,
+    );
     const reports = response.data.reports as Array<Record<string, unknown>>;
     assert.equal(reports[0]?.localPath, downloaded);
     assert.equal('localPath' in reports[1]!, false);
+    assert.deepEqual(
+      reports.map(({ outcome, reason }) => [outcome, reason]),
+      [
+        ['pulled', undefined],
+        ['failed', 'not-delivered'],
+        ['failed', 'copy-failed'],
+        ['not-attempted', 'deadline'],
+      ],
+    );
     assert.equal('crashReport' in response.data, false);
   } finally {
     await closeLoopbackServer(server);

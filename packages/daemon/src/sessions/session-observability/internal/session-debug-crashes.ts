@@ -9,7 +9,12 @@ import {
 } from '@agent-device/kernel/contracts';
 import { normalizeError } from '@agent-device/kernel/errors';
 import { debugCrashesRuntimeUse } from '@agent-device/contracts/platform-runtime-operations';
-import type { DebugCrashesResult } from '@agent-device/contracts/observability';
+import { summarizeDebugCrashPull } from '@agent-device/contracts/debug-crash-summary';
+import type {
+  DebugCrashesResult,
+  PullDebugCrashesRuntimeInput,
+} from '@agent-device/contracts/observability';
+import { getRequestDeadlineMs } from '@agent-device/host-kit/request';
 import { requestCwd } from '../../../core/context.ts';
 import { resolveCommandAndroidAvdSelection } from '../../../core/daemon-command-registry.ts';
 import { allowsHostDevice } from '../../../core/daemon-policy.ts';
@@ -107,25 +112,28 @@ function checkRemoteDebugCrashesSession(
   );
 }
 
+type PullDebugCrashes = (input: PullDebugCrashesRuntimeInput) => Promise<DebugCrashesResult>;
+
 async function executeDebugCrashesPull(
   host: SessionObservabilityCommandInput['host'],
   req: SessionObservabilityCommandInput['req'],
-  pullDebugCrashes: (input: {
-    match?: string;
-    limit?: number;
-    outDir?: string;
-  }) => Promise<DebugCrashesResult>,
+  pullDebugCrashes: PullDebugCrashes,
   isRemote: boolean,
 ): Promise<DaemonResponse> {
   const flags = req.flags ?? {};
+  const input = {
+    match: flags.match,
+    limit: flags.limit,
+    deadlineAtMs: getRequestDeadlineMs(req.meta?.requestId),
+  };
   const clientOutDir = req.meta?.clientArtifactPaths?.outDir?.trim() || undefined;
   const rawOut = flags.out?.trim();
   if (!clientOutDir && !rawOut) {
-    const result = await pullDebugCrashes({ match: flags.match, limit: flags.limit });
+    const result = await pullDebugCrashes(input);
     return { ok: true, data: result };
   }
   if (clientOutDir) {
-    return await pullRemoteDebugCrashes(req, pullDebugCrashes);
+    return await pullRemoteDebugCrashes(req, input, pullDebugCrashes);
   }
   if (isRemote) {
     return errorResponse(
@@ -138,17 +146,14 @@ async function executeDebugCrashesPull(
     );
   }
   const outDir = path.resolve(requestCwd(req, host), rawOut!);
-  const result = await pullDebugCrashes({ match: flags.match, limit: flags.limit, outDir });
+  const result = await pullDebugCrashes({ ...input, outDir });
   return { ok: true, data: result };
 }
 
 async function pullRemoteDebugCrashes(
   req: SessionObservabilityCommandInput['req'],
-  pullDebugCrashes: (input: {
-    match?: string;
-    limit?: number;
-    outDir?: string;
-  }) => Promise<DebugCrashesResult>,
+  input: PullDebugCrashesRuntimeInput,
+  pullDebugCrashes: PullDebugCrashes,
 ): Promise<DaemonResponse> {
   const stagingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-device-debug-crashes-'));
   const reservations: Array<ReturnType<typeof reserveFileOutput>> = [];
@@ -159,13 +164,9 @@ async function pullRemoteDebugCrashes(
   };
 
   try {
-    const result = await pullDebugCrashes({
-      match: req.flags?.match,
-      limit: req.flags?.limit,
-      outDir: stagingDir,
-    });
+    const result = await pullDebugCrashes({ ...input, outDir: stagingDir });
     const reports = result.reports.map((report) => {
-      if (!report.localPath) return report;
+      if (report.outcome !== 'pulled') return report;
       const reservation = reserveFileOutput('crash-report', report.name, producer);
       reservations.push(reservation);
       moveFileSync(report.localPath, reservation.path);
@@ -179,13 +180,12 @@ async function pullRemoteDebugCrashes(
       return remoteReport;
     });
     const { outDir: _stagingOutDir, ...remoteResult } = result;
-    const noun = `crash report${result.pulledCount === 1 ? '' : 's'}`;
     return {
       ok: true,
       data: {
         ...remoteResult,
         reports,
-        message: `Pulled ${result.pulledCount} ${noun}`,
+        ...summarizeDebugCrashPull(reports),
         ...(artifacts.length > 0 ? { artifacts } : {}),
       },
     };

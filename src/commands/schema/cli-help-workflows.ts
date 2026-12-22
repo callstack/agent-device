@@ -128,6 +128,7 @@ Crash symbolication:
   Use debug crashes to list or pull Apple .ips/.crash reports (including Retired/, JetsamEvent, and cpu_resource reports) from a physical iOS device:
     agent-device debug crashes --limit 10 --out ./crashes
     agent-device debug crashes --udid <device-udid> --match JetsamEvent --out ./crashes
+  With --out, each report has an outcome: pulled, failed, or not-attempted, with a reason when it was not copied. The command succeeds if at least one report was pulled, so check the outcomes. A locked or unreachable device, or the time limit, ends the pull and keeps the reports already copied. The command fails if it copied none.
   Use debug symbols when you already have an Apple crash artifact and local dSYMs and need the failing code path, not a full log dump:
     agent-device debug symbols --artifact crash.log --dsym MyApp.dSYM --out crash-symbolicated.log
     agent-device debug symbols --artifact crash.ips --search-path ./build --out crash-symbolicated.ips

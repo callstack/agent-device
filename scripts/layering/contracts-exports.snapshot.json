@@ -42,6 +42,7 @@
   "@agent-device/contracts/credential-transport",
   "@agent-device/contracts/daemon-command-surface",
   "@agent-device/contracts/daemon-http",
+  "@agent-device/contracts/debug-crash-summary",
   "@agent-device/contracts/deploy-result-target",
   "@agent-device/contracts/device",
   "@agent-device/contracts/device-boot",

@@ -9,14 +9,35 @@ export type DebugCrashesOptions = DeviceCommandBaseOptions & {
   out?: string;
 };
 
-export type DebugCrashArtifact = {
+export type DebugCrashFile = {
   name: string;
   relativePath: string;
   modifiedAt?: string;
   sizeBytes?: number;
   category: DebugCrashCategory;
-  localPath?: string;
 };
+
+/** A state of the device itself, so it also fails every later copy and ends the pull. */
+export type DebugCrashDeviceFailure =
+  | 'device-connecting'
+  | 'device-locked'
+  | 'device-not-paired'
+  | 'device-service-timed-out'
+  | 'device-unreachable'
+  | 'developer-disk-image-unavailable'
+  | 'developer-mode-off';
+
+export type DebugCrashOutcome =
+  | { outcome: 'listed' }
+  | { outcome: 'pulled'; localPath: string }
+  | {
+      outcome: 'failed';
+      /** `not-delivered`: the daemon copied the report, but the client could not save it. */
+      reason: DebugCrashDeviceFailure | 'copy-failed' | 'copy-timed-out' | 'not-delivered';
+    }
+  | { outcome: 'not-attempted'; reason: DebugCrashDeviceFailure | 'deadline' };
+
+export type DebugCrashArtifact = DebugCrashFile & DebugCrashOutcome;
 
 export type DebugCrashesResult = {
   kind: 'debugCrashes';
@@ -34,6 +55,8 @@ export type PullDebugCrashesRuntimeInput = Readonly<{
   match?: string;
   limit?: number;
   outDir?: string;
+  /** Epoch milliseconds by which the pull must have its result. */
+  deadlineAtMs?: number;
 }>;
 
 export type DebugCrashesRuntimeOperations = {

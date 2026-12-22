@@ -2768,7 +2768,10 @@ Exact behavior: `agent-device help debug`.
 ```bash
 agent-device debug symbols --artifact crash.log --dsym MyApp.dSYM --out crash-symbolicated.log
 agent-device debug symbols --artifact crash.ips --search-path ./build --out crash-symbolicated.ips
+agent-device debug crashes --limit 10 --out ./crashes
 ```
+
+`debug crashes --out` keeps the reports it copied when others fail. Each report has an `outcome`: `pulled`, `failed`, or `not-attempted`. A report that was not copied also has a `reason`, for example `copy-failed`, `device-locked`, or `deadline`. If no report could be copied, the command fails with `debug_crashes_none_copied`.
 
 ## Tracing
 

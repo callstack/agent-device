@@ -14,9 +14,12 @@ export type {
 export type {
   DebugCrashArtifact,
   DebugCrashCategory,
+  DebugCrashDeviceFailure,
   DebugCrashesOptions,
   DebugCrashesResult,
   DebugCrashesRuntimeOperations,
+  DebugCrashFile,
+  DebugCrashOutcome,
   PullDebugCrashesRuntimeInput,
 } from '../debug-crashes.ts';
 export type {
