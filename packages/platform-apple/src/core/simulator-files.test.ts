@@ -1,11 +1,15 @@
-import nodeFs, { promises as fs } from 'node:fs';
+import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { mkdtempForTest } from '@agent-device/test-kit';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { copySimulatorFileToHost } from './simulator-files.ts';
 import { openSimulatorContainer } from './local-simulator-files.ts';
-import { createLocalAppleToolProvider, withAppleToolProvider } from './tool-provider.ts';
+import {
+  createLocalAppleToolProvider,
+  type AppleToolProvider,
+  withAppleToolProvider,
+} from './tool-provider.ts';
 
 test.each(['app', 'data', 'group.com.example.shared'])(
   'local %s container copies preserve bytes and reuse the resolved container',
@@ -254,7 +258,7 @@ test('copySimulatorFileToHost reads from the verified handle when source is swap
   const realMkdir = fs.mkdir.bind(fs);
   let swapped = false;
   const mkdirSpy = vi.spyOn(fs, 'mkdir').mockImplementation(async (...args) => {
-    if (!swapped && args[0] === path.dirname(destinationPath)) {
+    if (!swapped) {
       swapped = true;
       await fs.unlink(source);
       await fs.symlink(secret, source);
@@ -328,64 +332,74 @@ test.each(['groups', 'group.', 'group.com.example..bad', 'com.example.app'])(
   },
 );
 
-async function pullFixture(prefix: string, contents: Buffer | string) {
-  const directory = await mkdtempForTest(prefix);
-  const container = path.join(directory, 'container');
-  const out = path.join(directory, 'out');
-  await fs.mkdir(container);
-  await fs.mkdir(out);
-  await fs.writeFile(path.join(container, 'state.bin'), contents);
-  const run = async () => ({ stdout: container, stderr: '', exitCode: 0 });
-  const pull = async (destinationPath: string, signal?: AbortSignal) =>
-    await withAppleToolProvider(createLocalAppleToolProvider({ simctl: { run } }), async () => {
-      await copySimulatorFileToHost({
-        device: { platform: 'apple', kind: 'simulator', id: directory, name: 'Simulator' },
-        bundleId: 'com.example.app',
-        containerType: 'data',
-        sourcePath: 'state.bin',
-        destinationPath,
-        timeoutMs: 1000,
-        signal,
-      });
+type CopyToHost = AppleToolProvider['simulatorFiles']['copyToHost'];
+
+/** Pulls through a provider whose transport is `copyToHost`, onto a file that already exists. */
+async function pullOntoExistingFile(copyToHost: CopyToHost, signal?: AbortSignal) {
+  const directory = await mkdtempForTest('simulator-files-existing-');
+  const target = path.join(directory, 'target.bin');
+  const destinationPath = path.join(directory, 'link.bin');
+  await fs.writeFile(target, 'previous');
+  await fs.chmod(target, 0o640);
+  await fs.symlink(target, destinationPath);
+  const staged: string[] = [];
+  const local = createLocalAppleToolProvider();
+  const provider = {
+    ...local,
+    simulatorFiles: {
+      ...local.simulatorFiles,
+      copyToHost: async (request: Parameters<CopyToHost>[0]) => {
+        staged.push(request.destinationPath);
+        expect((await fs.stat(path.dirname(request.destinationPath))).mode & 0o777).toBe(0o700);
+        await copyToHost(request);
+      },
+    },
+  };
+  const failure = await withAppleToolProvider(provider, async () => {
+    await copySimulatorFileToHost({
+      device: { platform: 'apple', kind: 'simulator', id: directory, name: 'Simulator' },
+      bundleId: 'com.example.app',
+      containerType: 'data',
+      sourcePath: 'state.bin',
+      destinationPath,
+      timeoutMs: 1000,
+      signal,
     });
-  return { out, pull };
+  }).catch((error: unknown) => error);
+  expect(staged).toHaveLength(1);
+  await expect(fs.stat(path.dirname(staged[0]!))).rejects.toMatchObject({ code: 'ENOENT' });
+  expect((await fs.lstat(destinationPath)).isSymbolicLink()).toBe(true);
+  expect((await fs.stat(target)).mode & 0o777).toBe(0o640);
+  return { failure, contents: await fs.readFile(target, 'utf8') };
 }
 
-test('a cancelled container copy leaves the destination as it was', async () => {
-  const { out, pull } = await pullFixture('simulator-files-cancel-', Buffer.alloc(4 << 20, 1));
-  await fs.writeFile(path.join(out, 'existing.bin'), 'previous');
-  const createWriteStream = nodeFs.createWriteStream;
-  const spy = vi.spyOn(nodeFs, 'createWriteStream');
-  try {
-    for (const name of ['existing.bin', 'new.bin']) {
-      const controller = new AbortController();
-      spy.mockImplementation((...args) =>
-        createWriteStream(...args).once('drain', () => controller.abort()),
-      );
-      await expect(pull(path.join(out, name), controller.signal)).rejects.toMatchObject({
-        name: 'AbortError',
-      });
-    }
-  } finally {
-    spy.mockRestore();
-  }
-  expect(await fs.readdir(out)).toEqual(['existing.bin']);
-  expect(await fs.readFile(path.join(out, 'existing.bin'), 'utf8')).toBe('previous');
-});
+test.skipIf(process.platform === 'win32')(
+  'a failed or cancelled provider copy leaves an existing destination as it was',
+  async () => {
+    const lost = new Error('transport lost');
+    const failed = await pullOntoExistingFile(async (request) => {
+      await fs.writeFile(request.destinationPath, 'part');
+      await fs.rm(request.destinationPath);
+      throw lost;
+    });
+    expect(failed).toEqual({ failure: lost, contents: 'previous' });
+
+    const controller = new AbortController();
+    const reason = new Error('pull cancelled');
+    const cancelled = await pullOntoExistingFile(async (request) => {
+      await fs.writeFile(request.destinationPath, 'complete');
+      controller.abort(reason);
+    }, controller.signal);
+    expect(cancelled).toEqual({ failure: reason, contents: 'previous' });
+  },
+);
 
 test.skipIf(process.platform === 'win32')(
-  'a container copy keeps a linked destination and its private mode',
+  'a completed provider copy keeps the destination link and mode',
   async () => {
-    const { out, pull } = await pullFixture('simulator-files-link-', 'pulled');
-    const target = path.join(out, 'target.bin');
-    const link = path.join(out, 'link.bin');
-    await fs.writeFile(target, 'previous', { mode: 0o600 });
-    await fs.symlink(target, link);
-
-    await pull(link);
-
-    expect((await fs.lstat(link)).isSymbolicLink()).toBe(true);
-    expect(await fs.readFile(target, 'utf8')).toBe('pulled');
-    expect((await fs.stat(target)).mode & 0o777).toBe(0o600);
+    const pulled = await pullOntoExistingFile(async (request) => {
+      await fs.writeFile(request.destinationPath, 'pulled', { mode: 0o600 });
+    });
+    expect(pulled).toEqual({ failure: undefined, contents: 'pulled' });
   },
 );

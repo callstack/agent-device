@@ -4,7 +4,6 @@ import {
   simulatorAddressFor,
 } from './simctl.ts';
 import path from 'node:path';
-import { publishWrittenFile } from '@agent-device/host-kit/file';
 import {
   copyContainedHostFile,
   copyHostFile,
@@ -88,10 +87,8 @@ async function copyFromContainer(
     await copyHostFile(request.sourcePath, request.destinationPath);
     return;
   }
-  await publishWrittenFile(request.destinationPath, async (temporaryPath) => {
-    await copyContainedHostFile(containerPath, request.sourcePath, temporaryPath, {
-      signal: request.signal,
-    });
+  await copyContainedHostFile(containerPath, request.sourcePath, request.destinationPath, {
+    signal: request.signal,
   });
 }
 

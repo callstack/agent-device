@@ -157,30 +157,6 @@ export function withAtomicPublishTempPathSync<T>(
   }
 }
 
-/**
- * Replaces `destination` with the file `write` completes at a temporary sibling. A failed write leaves
- * the destination as it was. An existing file keeps its mode, and a link to it stays a link.
- */
-export async function publishWrittenFile(
-  destination: string,
-  write: (temporaryPath: string) => Promise<void>,
-): Promise<void> {
-  const existing = fs.statSync(destination, { throwIfNoEntry: false });
-  const target = existing ? fs.realpathSync(destination) : destination;
-  const temporaryPath = createAtomicPublishTempPath(path.dirname(target), target);
-  try {
-    if (existing?.isFile()) {
-      // The mode is set before any content arrives, so a private file is never readable by others.
-      fs.writeFileSync(temporaryPath, '', { flag: 'wx', mode: 0o600 });
-      fs.chmodSync(temporaryPath, existing.mode & 0o777);
-    }
-    await write(temporaryPath);
-    fs.renameSync(temporaryPath, target);
-  } finally {
-    removeTempBestEffort(target, temporaryPath);
-  }
-}
-
 /** Syncs a containing directory where the filesystem supports directory fsync. */
 function syncDirectoryBestEffort(directory: string): void {
   let descriptor: number | undefined;

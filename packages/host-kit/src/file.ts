@@ -5,7 +5,6 @@ export {
   isAtomicPublishTemporaryPath,
   publishDurableFileSync,
   publishFileSync,
-  publishWrittenFile,
   type DurableFilePublishMode,
 } from './internal/atomic-publish.ts';
 export {
