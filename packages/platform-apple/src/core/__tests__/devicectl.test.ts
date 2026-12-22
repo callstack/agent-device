@@ -160,6 +160,14 @@ test('resolveIosDevicectlHint explains how to pair an unpaired device', () => {
   assert.match(String(hint), /passcode/);
 });
 
+test('resolveIosDevicectlHint suggests unlocking on locked-device and CoreDevice timeout errors', () => {
+  assert.match(String(resolveIosDevicectlHint('', 'The device is locked.')), /Unlock the device/);
+  assert.match(
+    String(resolveIosDevicectlHint('', 'CoreDeviceService timed out')),
+    /Unlock the device/,
+  );
+});
+
 test('resolveIosDevicectlHint still returns null for an unrecognised failure', () => {
   assert.equal(resolveIosDevicectlHint('', 'some unrelated devicectl explosion'), null);
 });

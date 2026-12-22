@@ -2,11 +2,15 @@ import path from 'node:path';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import { AppError } from '@agent-device/kernel/errors';
+import { isCommandTimeoutError } from '@agent-device/host-kit/command';
 import { ensureHostDirectory } from '@agent-device/host-kit/host-file';
 import { Deadline } from '@agent-device/host-kit/retry';
 import { IOS_RUNNER_SCREENSHOT_COPY_TIMEOUT_MS } from './config.ts';
 import { IOS_DEVICECTL_DEFAULT_HINT, resolveIosDevicectlHint } from './devicectl.ts';
 import { runXcrun } from './tool-provider.ts';
+
+const IOS_COPY_UNLOCK_HINT =
+  'Unlock the device and retry; file copy can stall or fail while an iOS device is locked.';
 
 export async function copyCoreDeviceRunnerFile(
   device: DeviceInfo,
@@ -58,7 +62,17 @@ export async function copyCoreDeviceRunnerFile(
         timeoutMs: resolveCopyTimeoutMs(deadline, timeoutMs),
         signal: options?.signal,
       },
-    );
+    ).catch((error: unknown) => {
+      if (isCommandTimeoutError(error) && error instanceof AppError) {
+        throw new AppError(
+          error.code,
+          error.message,
+          { ...(error.details ?? {}), hint: IOS_COPY_UNLOCK_HINT },
+          error,
+        );
+      }
+      throw error;
+    });
     if (copyResult.exitCode === 0) return;
   }
 
@@ -69,13 +83,11 @@ export async function copyCoreDeviceRunnerFile(
   throw new AppError(
     'COMMAND_FAILED',
     `Failed to copy ${isAppGroup ? 'App Group' : 'runner'} file from iOS device: ${copyError}`,
-    isAppGroup
-      ? {
-          hint:
-            resolveIosDevicectlHint(copyResult.stdout, copyResult.stderr) ??
-            IOS_DEVICECTL_DEFAULT_HINT,
-        }
-      : undefined,
+    {
+      hint:
+        resolveIosDevicectlHint(copyResult.stdout, copyResult.stderr) ??
+        (isAppGroup ? IOS_DEVICECTL_DEFAULT_HINT : IOS_COPY_UNLOCK_HINT),
+    },
   );
 }
 
@@ -85,5 +97,6 @@ function resolveCopyTimeoutMs(deadline: Deadline, timeoutMs: number): number {
   throw new AppError('COMMAND_FAILED', `iOS runner file copy timed out after ${timeoutMs}ms`, {
     timeoutMs,
     step: 'runner file copy',
+    hint: IOS_COPY_UNLOCK_HINT,
   });
 }

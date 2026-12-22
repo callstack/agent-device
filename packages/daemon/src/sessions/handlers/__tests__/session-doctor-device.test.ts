@@ -14,6 +14,7 @@ import {
   appendDeviceInventoryCheck,
   createDoctorLocalInventory,
   isDoctorInventoryDeadlineError,
+  resolveSoleBootedPhysicalIosDoctorDevice,
 } from '../session-doctor-device.ts';
 import { appendDoctorCheck } from '../session-doctor-output.ts';
 import { createDoctorDeadline } from '../session-doctor-deadline.ts';
@@ -517,4 +518,43 @@ test('a doctor check streams an uncolored line and its status as a marker', asyn
       marker: 'warn',
     },
   ]);
+});
+
+test('resolveSoleBootedPhysicalIosDoctorDevice returns only a sole booted physical iOS device', () => {
+  const physicalIos: DeviceInfo = {
+    platform: 'apple',
+    appleOs: 'ios',
+    id: 'IPHONE-1',
+    name: 'iPhone',
+    kind: 'device',
+    booted: true,
+  };
+  assert.equal(
+    resolveSoleBootedPhysicalIosDoctorDevice({
+      devices: [physicalIos],
+      hostDevices: [physicalIos],
+      platform: 'ios',
+      target: 'mobile',
+    }),
+    physicalIos,
+  );
+  assert.equal(
+    resolveSoleBootedPhysicalIosDoctorDevice({
+      devices: [BOOTED_IOS_SIMULATOR],
+      hostDevices: [BOOTED_IOS_SIMULATOR],
+      platform: 'ios',
+      target: 'mobile',
+    }),
+    undefined,
+  );
+  assert.equal(
+    resolveSoleBootedPhysicalIosDoctorDevice({
+      devices: [physicalIos, BOOTED_IOS_SIMULATOR],
+      hostDevices: [physicalIos, BOOTED_IOS_SIMULATOR],
+      platform: 'ios',
+      target: 'mobile',
+    }),
+    undefined,
+  );
+  assert.equal(resolveSoleBootedPhysicalIosDoctorDevice(undefined), undefined);
 });

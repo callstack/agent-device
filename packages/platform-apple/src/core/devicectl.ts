@@ -464,7 +464,7 @@ export function resolveIosDevicectlHint(stdout: string, stderr: string): string 
     return 'iOS device is still connecting. Keep it unlocked and connected by cable until it is fully available in Xcode Devices, then retry.';
   }
   if (text.includes('coredeviceservice') && text.includes('timed out')) {
-    return 'CoreDevice service timed out. Reconnect the device and retry; if it persists restart Xcode and the iOS device.';
+    return 'CoreDevice service timed out. Unlock the device, reconnect it, and retry; if it persists restart Xcode and the iOS device.';
   }
   // A device that is unlocked, trusted and `available (paired)` still cannot
   // mount its developer disk image while Developer Mode is off, which is the
@@ -483,6 +483,13 @@ export function resolveIosDevicectlHint(stdout: string, stderr: string): string 
   }
   if (text.includes('must be paired')) {
     return 'Pair the iOS device with this Mac: connect it by cable, unlock it, accept the Trust prompt, and enter the device passcode, then retry.';
+  }
+  if (
+    text.includes('device is locked') ||
+    text.includes('passcode') ||
+    text.includes('kamddevicelockederror')
+  ) {
+    return 'Unlock the device and retry.';
   }
   return null;
 }

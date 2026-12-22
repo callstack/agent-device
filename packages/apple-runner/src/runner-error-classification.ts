@@ -906,6 +906,7 @@ export type IosRunnerDeviceStates = Readonly<{
   developerDiskImage: IosDeveloperDiskImageState;
   /** The remedy for an unavailable image, worded by `core/devicectl.ts` and read, not rewritten. */
   developerDiskImageHint: string;
+  passcodeRequired?: boolean;
 }>;
 
 /**
@@ -930,26 +931,27 @@ export function enrichRunnerStartupFailureWithDeviceStates(
   states: IosRunnerDeviceStates | undefined,
 ): unknown {
   if (!states || !(error instanceof AppError)) return error;
-  const speaks =
-    claimedStartupFailureReason(error) === undefined &&
+  const details: AppErrorDetails = {
+    ...(error.details ?? {}),
+    developerDiskImage: states.developerDiskImage,
+  };
+  if (states.passcodeRequired !== undefined) details.passcodeRequired = states.passcodeRequired;
+  const unclaimed = claimedStartupFailureReason(error) === undefined;
+  if (
+    unclaimed &&
     states.developerDiskImage === 'unavailable' &&
     !startupFailureRuleMatched(error) &&
-    !startupFailureHostDeadlineHit(error);
-  return new AppError(
-    error.code,
-    error.message,
-    {
-      ...(error.details ?? {}),
-      ...(speaks
-        ? {
-            reason: RUNNER_STARTUP_FAILURE_REASONS.deviceDeveloperDiskImageUnavailable.reason,
-            hint: states.developerDiskImageHint,
-          }
-        : {}),
-      developerDiskImage: states.developerDiskImage,
-    },
-    error.cause,
-  );
+    !startupFailureHostDeadlineHit(error)
+  ) {
+    details.reason = RUNNER_STARTUP_FAILURE_REASONS.deviceDeveloperDiskImageUnavailable.reason;
+    details.hint = states.developerDiskImageHint;
+  } else if (
+    states.passcodeRequired === true &&
+    (unclaimed || typeof error.details?.runnerConnectFailureReason === 'string')
+  ) {
+    details.hint = 'Unlock the device and retry.';
+  }
+  return new AppError(error.code, error.message, details, error.cause);
 }
 
 /**
