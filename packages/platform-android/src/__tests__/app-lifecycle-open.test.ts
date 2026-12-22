@@ -621,6 +621,16 @@ test('openAndroidApp shell-quotes launchArgs containing JSON or shell metacharac
   });
 });
 
+function assertMissingDevice(error: unknown, serial: string): true {
+  assert.ok(error instanceof AppError);
+  assert.equal(error.code, 'DEVICE_NOT_FOUND');
+  assert.equal(error.details?.serial, serial);
+  assert.equal(error.details?.adbFailure, 'device_not_found');
+  assert.equal(error.details?.adbHostRefusal, true);
+  assert.match(String(error.details?.hint), /adb devices/);
+  return true;
+}
+
 test.each([
   ['package', 1],
   ['activity', 1],
@@ -639,19 +649,44 @@ test.each([
     },
     async ({ calls, device }) => {
       const activity = stage === 'activity' ? '.Main' : undefined;
-      await assert.rejects(openAndroidApp(device, 'com.example.app', activity), (error) => {
-        assert.ok(error instanceof AppError);
-        assert.equal(error.code, 'DEVICE_NOT_FOUND');
-        assert.equal(error.details?.serial, serial);
-        assert.equal(error.details?.adbFailure, 'device_not_found');
-        assert.match(String(error.details?.hint), /adb devices/);
-        return true;
-      });
+      await assert.rejects(openAndroidApp(device, 'com.example.app', activity), (error) =>
+        assertMissingDevice(error, serial),
+      );
       assert.equal(calls.length, count);
     },
     { device: { ...ANDROID_EMULATOR, kind: 'device', target: 'mobile', id: serial } },
   );
 });
+
+test.each([
+  ['Clock', 'pm list packages', false],
+  ['Clock', 'pm list packages', true],
+  ['com.example.app', 'pidof com.example.app', false],
+  ['com.example.app', 'am force-stop com.example.app', false],
+  ['com.example.app', 'am force-stop com.example.app', true],
+] as const)(
+  'openAndroidApp reports a missing device during %s setup at %s (returned failure: %s)',
+  async (app, probe, returnFailedResults) => {
+    const serial = '127.0.0.1:5556';
+    await withFakeAdb(
+      (args) => {
+        if (args.slice(1).join(' ') === probe) {
+          return { exitCode: 1, stderr: `adb: device '${serial}' not found\n` };
+        }
+        if (args.includes('pidof')) return { exitCode: 1 };
+        throw new Error(`Unexpected command after missing device: ${args.join(' ')}`);
+      },
+      async ({ calls, device }) => {
+        await assert.rejects(
+          openAndroidApp(device, app, { terminateRunningApp: app !== 'Clock' }),
+          (error) => assertMissingDevice(error, serial),
+        );
+        assert.equal(calls.at(-1)?.slice(1).join(' '), probe);
+      },
+      { device: { ...ANDROID_EMULATOR, id: serial }, returnFailedResults },
+    );
+  },
+);
 
 test('openAndroidApp keeps a no-devices refusal when the transport redacts stderr', async () => {
   await withFakeAdb(
@@ -660,9 +695,13 @@ test('openAndroidApp keeps a no-devices refusal when the transport redacts stder
       failure: { reason: 'no_devices', hostRefusal: true, hint: 'Check the device connection.' },
     }),
     async ({ device, calls }) => {
-      await assertRejectsAppError(() => openAndroidApp(device, 'com.example.app'), {
-        code: 'DEVICE_NOT_FOUND',
-        hint: 'Check the device connection.',
+      await assert.rejects(openAndroidApp(device, 'com.example.app'), (error) => {
+        assert.ok(error instanceof AppError);
+        assert.equal(error.code, 'DEVICE_NOT_FOUND');
+        assert.equal(error.details?.adbFailure, 'no_devices');
+        assert.equal(error.details?.adbHostRefusal, true);
+        assert.equal(error.details?.hint, 'Check the device connection.');
+        return true;
       });
       assert.equal(calls.length, 1);
     },

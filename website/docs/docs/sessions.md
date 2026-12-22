@@ -203,8 +203,8 @@ instead of timing out on the client. Nothing was sent to the device, and the ear
 running. Retry after it finishes.
 
 If a running Android device selected for a new session disappears or stays offline before `open` can use it,
-`open` returns `DEVICE_NOT_FOUND`. In an existing session, `open` also returns `DEVICE_NOT_FOUND` if
-ADB reports that the session's serial is missing during a package launch. Check `adb devices` before retrying.
+`open` returns `DEVICE_NOT_FOUND`. If ADB reports a missing target serial during app lookup,
+relaunch, or launch, `open` also returns `DEVICE_NOT_FOUND`. Check `adb devices` before retrying.
 
 ### Session visibility
 

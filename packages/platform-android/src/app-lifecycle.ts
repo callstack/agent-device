@@ -9,7 +9,8 @@ import { isDeepLinkTarget, localhostUrlPort } from '@agent-device/contracts/comm
 
 import { waitForAndroidBoot } from './emulator-lifecycle.ts';
 import { ANDROID_LOCALHOST_URL_REVERSE_OWNER } from './adb-port-reverse.ts';
-import { runAndroidShell, runAndroidShellOnRequiredDevice } from './adb.ts';
+import { runAndroidShell } from './adb.ts';
+import { isMissingAdbDeviceRefusal, throwIfAdbDeviceMissing } from './adb-failure.ts';
 import type { AndroidAdbExecutorResult } from './adb-transport.ts';
 import {
   androidAdbResultError,
@@ -231,9 +232,20 @@ export async function openAndroidApp(
   const options = normalizeOpenAndroidAppOptions(optionsOrActivity);
   const signal = options.signal ?? new AbortController().signal;
   signal.throwIfAborted();
-  const result = await startAndroidApp(device, app, { ...options, signal });
-  signal.throwIfAborted();
-  return launchedAndroidPackage(result);
+  try {
+    const result = await startAndroidApp(device, app, { ...options, signal });
+    signal.throwIfAborted();
+    return launchedAndroidPackage(result);
+  } catch (error) {
+    signal.throwIfAborted();
+    if (!isMissingAdbDeviceRefusal(error)) throw error;
+    throw new AppError(
+      'DEVICE_NOT_FOUND',
+      `No online Android device with serial ${device.id}`,
+      { ...error.details, serial: device.id },
+      error,
+    );
+  }
 }
 
 async function startAndroidApp(
@@ -450,7 +462,7 @@ async function openAndroidPackageActivity(
     return result;
   } catch (error) {
     options.signal.throwIfAborted();
-    if (error instanceof AppError && error.code === 'DEVICE_NOT_FOUND') throw error;
+    if (isMissingAdbDeviceRefusal(error)) throw error;
     await maybeRethrowAndroidMissingPackageError(device, packageName, error, options.signal);
     throw error;
   }
@@ -498,13 +510,13 @@ async function openAndroidPackage(
   return fallbackResult;
 }
 
-function launchAndroidActivity(
+async function launchAndroidActivity(
   device: DeviceInfo,
   options: AndroidLaunchOptions,
   args: string[],
   policy?: { allowFailure: true },
 ): Promise<AndroidAdbExecutorResult> {
-  return runAndroidShellOnRequiredDevice(
+  const result = await runAndroidShell(
     device,
     ['am', 'start', '-W', ...args, ...androidLaunchArgs(options)],
     {
@@ -512,6 +524,8 @@ function launchAndroidActivity(
       signal: options.signal,
     },
   );
+  throwIfAdbDeviceMissing(result);
+  return result;
 }
 
 async function requireAndroidPackageForOpen(
@@ -551,10 +565,11 @@ async function isAndroidPackageInstalled(
   packageName: string,
   signal: AbortSignal,
 ): Promise<boolean> {
-  const result = await runAndroidShellOnRequiredDevice(device, ['pm', 'path', packageName], {
+  const result = await runAndroidShell(device, ['pm', 'path', packageName], {
     signal,
     allowFailure: true,
   });
+  throwIfAdbDeviceMissing(result);
   return result.exitCode === 0 && /\bpackage:/i.test(`${result.stdout}\n${result.stderr}`);
 }
 
@@ -594,7 +609,7 @@ async function resolveAndroidLaunchComponent(
     includeFallbackCategories: true,
   });
   for (const category of categories) {
-    const result = await runAndroidShellOnRequiredDevice(
+    const result = await runAndroidShell(
       device,
       [
         'cmd',
@@ -609,6 +624,7 @@ async function resolveAndroidLaunchComponent(
       ],
       { allowFailure: true, signal },
     );
+    throwIfAdbDeviceMissing(result);
     if (result.exitCode !== 0) {
       continue;
     }
@@ -691,7 +707,8 @@ async function stopAndroidPackage(
   if (!killed) {
     throw androidPidofUnavailableError(packageName);
   }
-  await runAndroidShell(device, ['am', 'force-stop', packageName], { signal });
+  const stop = await runAndroidShell(device, ['am', 'force-stop', packageName], { signal });
+  throwIfAdbDeviceMissing(stop);
   const observations: ForegroundObservation[] = [];
   const expired = await waitForAndroidPackageStopped(
     device,
@@ -987,6 +1004,7 @@ async function readAndroidPackagePids(
     if (isCommandTimeoutError(error)) return undefined;
     throw error;
   }
+  throwIfAdbDeviceMissing(result);
   if ((result.stderr ?? '').trim() !== '') return undefined;
   const pids = (result.stdout ?? '').trim();
   if (result.exitCode === 0 && /^\d+(\s+\d+)*$/.test(pids)) return new Set(pids.split(/\s+/));

@@ -1,15 +1,12 @@
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { ShellWord } from '@agent-device/kernel/device-shell';
-import { AppError } from '@agent-device/kernel/errors';
 import {
-  androidAdbResultError,
   resolveAndroidAdbExecutor,
   runAdbExecOut,
   runAdbShell,
   type AndroidAdbExecutorOptions,
   type AndroidAdbExecutorResult,
 } from './adb-executor.ts';
-import { isAdbHostRefusal } from './adb-failure.ts';
 
 export { sleep } from '@agent-device/host-kit/retry';
 
@@ -33,37 +30,6 @@ export async function runAndroidShell(
 ): Promise<AndroidAdbExecutorResult> {
   options?.signal?.throwIfAborted();
   return await runAdbShell(resolveAndroidAdbExecutor(device), words, options);
-}
-
-/** A missing device cannot answer a probe, even when the caller accepts a nonzero shell exit. */
-export async function runAndroidShellOnRequiredDevice(
-  device: DeviceInfo,
-  words: readonly ShellWord[],
-  options: AndroidAdbExecutorOptions,
-): Promise<AndroidAdbExecutorResult> {
-  let result;
-  try {
-    result = await runAndroidShell(device, words, options);
-  } catch (error) {
-    if (error instanceof AppError) throwIfDeviceMissing(device.id, error);
-    throw error;
-  }
-  if (result.exitCode !== 0) {
-    throwIfDeviceMissing(device.id, androidAdbResultError('Android shell command failed', result));
-  }
-  return result;
-}
-
-function throwIfDeviceMissing(serial: string, error: AppError): void {
-  const failure = error.details?.adbFailure;
-  if (error.code !== 'COMMAND_FAILED' || !isAdbHostRefusal(error)) return;
-  if (failure !== 'device_not_found' && failure !== 'no_devices') return;
-  throw new AppError(
-    'DEVICE_NOT_FOUND',
-    `No online Android device with serial ${serial}`,
-    { ...error.details, serial },
-    error,
-  );
 }
 
 /** Runs `adb exec-out <words>` (raw stdout) for the device. */
