@@ -96,7 +96,8 @@ function indexArkUiLabels(root: ArkUiLayoutNode): ReadonlyMap<ArkUiLayoutNode, s
     const attributes = node.attributes ?? {};
     const valueField = insideValueField || arkUiIsValueField(attributes);
     if (
-      attributes.visible !== false && attributes.visible !== 'false' &&
+      attributes.visible !== false &&
+      attributes.visible !== 'false' &&
       !valueField &&
       !node.children?.length &&
       (attributes.type === 'Button' || attributes.type === 'Text')
@@ -111,7 +112,7 @@ function indexArkUiLabels(root: ArkUiLayoutNode): ReadonlyMap<ArkUiLayoutNode, s
       textBelow ??= childText;
       controls += (controlsBelow.get(child) ?? 0) + (isClickableArkUiNode(child) ? 1 : 0);
     }
-    const candidate = valueField ? undefined : textBelow ?? arkUiLabelSource(node);
+    const candidate = valueField ? undefined : (textBelow ?? arkUiLabelSource(node));
     textOfSubtree.set(node, candidate);
     controlsBelow.set(node, controls);
     return candidate;
