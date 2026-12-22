@@ -148,7 +148,7 @@ const pullCommandFacet = defineCommandFacet({
   text: { summary: 'Pull a file from an iOS App Group container', searchHint: 'app group file' },
   metadata: defineFieldCommandMetadata(
     'pull',
-    'Copy a relative file from an iOS App Group container to a local path. Physical devices use CoreDevice (`devicectl device copy from --domain-type appGroupDataContainer`); simulators resolve `<group-id>` via `simctl get_app_container` and require `--app <bundle-id>` (or an active session app).',
+    'Copy a relative file from an iOS App Group container to a local path. Both physical devices and simulators require `--app <bundle-id>` (or an active session app) to verify App Group membership. Physical devices use CoreDevice (`devicectl device copy from --domain-type appGroupDataContainer`); simulators resolve `<group-id>` via `simctl get_app_container`.',
     {
       remotePath: requiredField(stringField()),
       localPath: requiredField(stringField()),

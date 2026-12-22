@@ -747,7 +747,7 @@ agent-device doctor [--platform ios|android|harmonyos|vega|macos|linux|web|apple
 
 | Option | What it does |
 | --- | --- |
-| `--app <id-or-name>` | Target an app without opening it: doctor verifies an installed app by id or name; settings applies an app-scoped change (permission, iOS location) to a bundle id or package; pull uses it for simulator App Group lookup |
+| `--app <id-or-name>` | Target an app without opening it: doctor verifies an installed app by id or name; settings applies an app-scoped change (permission, iOS location) to a bundle id or package; pull requires it (or an active session app) for iOS App Group lookup and membership verification |
 | `--remote` | Doctor: check remote connection setup instead of local device inventory |
 
 Exact behavior: `agent-device help doctor`.
@@ -1871,7 +1871,7 @@ agent-device pull <remote-path> <local-path> --app-group <group-id> [--app <bund
 
 | Option | What it does |
 | --- | --- |
-| `--app <id-or-name>` | Target an app without opening it: doctor verifies an installed app by id or name; settings applies an app-scoped change (permission, iOS location) to a bundle id or package; pull uses it for simulator App Group lookup |
+| `--app <id-or-name>` | Target an app without opening it: doctor verifies an installed app by id or name; settings applies an app-scoped change (permission, iOS location) to a bundle id or package; pull requires it (or an active session app) for iOS App Group lookup and membership verification |
 | `--app-group <group-id>` | iOS App Group container identifier for pull (for example group.com.example.shared) |
 
 Exact behavior: `agent-device help pull`.
@@ -1941,7 +1941,7 @@ agent-device settings <wifi|bluetooth|airplane|mobile-data|keep-awake|location|a
 
 | Option | What it does |
 | --- | --- |
-| `--app <id-or-name>` | Target an app without opening it: doctor verifies an installed app by id or name; settings applies an app-scoped change (permission, iOS location) to a bundle id or package; pull uses it for simulator App Group lookup |
+| `--app <id-or-name>` | Target an app without opening it: doctor verifies an installed app by id or name; settings applies an app-scoped change (permission, iOS location) to a bundle id or package; pull requires it (or an active session app) for iOS App Group lookup and membership verification |
 
 Supported targets: [System and app settings helpers](/docs/capabilities#system-and-hardware).
 
