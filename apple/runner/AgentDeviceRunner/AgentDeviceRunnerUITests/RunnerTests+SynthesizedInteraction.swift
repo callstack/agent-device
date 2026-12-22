@@ -551,17 +551,24 @@ extension RunnerTests {
     default:
       return surface
     }
-    if let portraitSize = soleDisplayPortraitSize(),
-      Self.panelContainsWindow(
-        portraitSize: portraitSize,
-        window: surface.windowOnScreen.rect,
-        orientation: surface.orientation
-      )
-    {
+    let portraitSize = soleDisplayPortraitSize()
+    if let portraitSize, Self.panelContainsWindow(
+      portraitSize: portraitSize,
+      window: surface.windowOnScreen.rect,
+      orientation: surface.orientation
+    ) {
       return SurfaceGeometry(windowOnScreen: surface.windowOnScreen,
                              panelNativeSize: portraitSize, orientation: surface.orientation)
     }
     let routeAdmits = soleScreenRouteAdmits(app)
+    if !routeAdmits, let portraitSize, Self.panelCoversWindowSize(
+      portraitSize: portraitSize,
+      window: surface.windowOnScreen.rect,
+      orientation: surface.orientation
+    ) {
+      return SurfaceGeometry(windowOnScreen: surface.windowOnScreen,
+                             panelNativeSize: portraitSize, orientation: surface.orientation)
+    }
     NSLog(
       "AGENT_DEVICE_RUNNER_APP_SCREEN_UNRESOLVED stage=rotation-basis basis=%@",
       routeAdmits ? "window" : "refused"
@@ -576,12 +583,35 @@ extension RunnerTests {
     orientation: Int
   ) -> Bool {
     guard let panel = SurfaceGeometry.panelFrame(nativeSize: portraitSize, orientation: orientation),
+      window.minX.isFinite, window.minY.isFinite,
       window.maxX.isFinite, window.maxY.isFinite
     else {
       return false
     }
     let tolerance = SnapshotGeometrySpace.quarterTurnTolerance
-    return panel.width + tolerance >= window.maxX && panel.height + tolerance >= window.maxY
+    return panel.minX - tolerance <= window.minX
+      && panel.minY - tolerance <= window.minY
+      && panel.maxX + tolerance >= window.maxX
+      && panel.maxY + tolerance >= window.maxY
+  }
+
+  /// A partially off-screen placed window can extend past the panel edges while still fitting
+  /// within the display's dimensions; only a window larger than the panel proves an undersized
+  /// display report (#5804).
+  static func panelCoversWindowSize(
+    portraitSize: CGSize,
+    window: CGRect,
+    orientation: Int
+  ) -> Bool {
+    guard let panel = SurfaceGeometry.panelFrame(nativeSize: portraitSize, orientation: orientation),
+      window.minX.isFinite, window.minY.isFinite,
+      window.maxX.isFinite, window.maxY.isFinite,
+      window.size.width >= 0, window.size.height >= 0
+    else {
+      return false
+    }
+    let tolerance = SnapshotGeometrySpace.quarterTurnTolerance
+    return panel.width + tolerance >= window.width && panel.height + tolerance >= window.height
   }
 
   func surfaceGeometry(windowFrame: CGRect, app: XCUIApplication) -> SurfaceGeometry {

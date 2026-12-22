@@ -1044,6 +1044,7 @@ extension RunnerTests {
     let landscapeWindow = CGRect(x: 0, y: 0, width: 844, height: 390)
     let smallHost = CGSize(width: 320, height: 568)
     let fullDisplay = CGSize(width: 390, height: 844)
+    let ipadDisplay = CGSize(width: 1024, height: 1366)
     for orientation in [RunnerInterfaceOrientation.landscapeRight, RunnerInterfaceOrientation.landscapeLeft] {
       XCTAssertFalse(Self.panelContainsWindow(portraitSize: smallHost, window: landscapeWindow, orientation: orientation))
       XCTAssertTrue(Self.panelContainsWindow(portraitSize: fullDisplay, window: landscapeWindow, orientation: orientation))
@@ -1054,10 +1055,38 @@ extension RunnerTests {
           orientation: orientation
         )
       )
+      XCTAssertTrue(
+        Self.panelContainsWindow(
+          portraitSize: fullDisplay,
+          window: CGRect(x: -0.5, y: -0.5, width: 844, height: 390),
+          orientation: orientation
+        )
+      )
+      XCTAssertFalse(
+        Self.panelContainsWindow(
+          portraitSize: fullDisplay,
+          window: CGRect(x: -2, y: 0, width: 844, height: 390),
+          orientation: orientation
+        )
+      )
+      XCTAssertFalse(
+        Self.panelContainsWindow(
+          portraitSize: fullDisplay,
+          window: CGRect(x: 0, y: -2, width: 844, height: 390),
+          orientation: orientation
+        )
+      )
       XCTAssertFalse(
         Self.panelContainsWindow(
           portraitSize: fullDisplay,
           window: CGRect(x: 0, y: 0, width: 846, height: 390),
+          orientation: orientation
+        )
+      )
+      XCTAssertFalse(
+        Self.panelContainsWindow(
+          portraitSize: ipadDisplay,
+          window: CGRect(x: 1100, y: 100, width: 400, height: 500),
           orientation: orientation
         )
       )
@@ -1076,6 +1105,74 @@ extension RunnerTests {
         orientation: RunnerInterfaceOrientation.landscapeRight
       )
     )
+  }
+
+  func testPanelCoversWindowSizeDistinguishesUndersizedReportFromOffScreenWindow() {
+    let ipadDisplay = CGSize(width: 1024, height: 1366)
+    let smallHost = CGSize(width: 320, height: 568)
+    let offScreenRight = CGRect(x: 1100, y: 100, width: 400, height: 500)
+    let offScreenLeft = CGRect(x: -50, y: 100, width: 400, height: 500)
+    let fullScreenLandscape = CGRect(x: 0, y: 0, width: 844, height: 390)
+    for orientation in [RunnerInterfaceOrientation.landscapeRight, RunnerInterfaceOrientation.landscapeLeft] {
+      XCTAssertTrue(Self.panelCoversWindowSize(portraitSize: ipadDisplay, window: offScreenRight, orientation: orientation))
+      XCTAssertTrue(Self.panelCoversWindowSize(portraitSize: ipadDisplay, window: offScreenLeft, orientation: orientation))
+      XCTAssertFalse(Self.panelCoversWindowSize(portraitSize: smallHost, window: fullScreenLandscape, orientation: orientation))
+      XCTAssertFalse(Self.panelCoversWindowSize(portraitSize: smallHost, window: offScreenRight, orientation: orientation))
+    }
+    XCTAssertFalse(
+      Self.panelCoversWindowSize(
+        portraitSize: ipadDisplay,
+        window: .null,
+        orientation: RunnerInterfaceOrientation.landscapeRight
+      )
+    )
+    XCTAssertFalse(
+      Self.panelCoversWindowSize(
+        portraitSize: ipadDisplay,
+        window: CGRect(x: 0, y: 0, width: -10, height: 500),
+        orientation: RunnerInterfaceOrientation.landscapeRight
+      )
+    )
+    XCTAssertFalse(
+      Self.panelCoversWindowSize(
+        portraitSize: .zero,
+        window: offScreenRight,
+        orientation: RunnerInterfaceOrientation.landscapeRight
+      )
+    )
+  }
+
+  /// #5804: a partially off-screen placed iPad window whose dimensions fit the reported display
+  /// keeps using that valid panel as its rotation basis instead of being refused.
+  @MainActor
+  func testPartiallyOffScreenPlacedWindowPreservesValidPanelGeometry() throws {
+    try XCTSkipUnless(XCUIScreen.screens.count == 1, "a multi-screen host keeps its panel's window box")
+    try XCTSkipIf(
+      soleScreenRouteIsOpen(for: app),
+      "an app proven full-screen uses containment before falling back to window bounds"
+    )
+    let cached = mainOwned.soleDisplayPortraitSize
+    defer { mainOwned.soleDisplayPortraitSize = cached }
+    let ipadPortrait = CGSize(width: 1024, height: 1366)
+    mainOwned.soleDisplayPortraitSize = ipadPortrait
+
+    let window = CGRect(x: 1100, y: 100, width: 400, height: 500)
+    let tap = SurfacePoint<InterfaceScreenSpace>(CGPoint(x: 1200, y: 300))
+    let expectations = [
+      (RunnerInterfaceOrientation.landscapeRight, CGPoint(x: 724, y: 1200)),
+      (RunnerInterfaceOrientation.landscapeLeft, CGPoint(x: 300, y: 166)),
+    ]
+    for (orientation, expectedPoint) in expectations {
+      let surface = SurfaceGeometry(
+        windowOnScreen: SurfaceRect(window),
+        panelNativeSize: nil,
+        orientation: orientation
+      )
+      let geometry = try XCTUnwrap(digitizerGeometry(app: app, surface: surface))
+      XCTAssertEqual(geometry.panelNativeSize, ipadPortrait)
+      XCTAssertEqual(geometry.digitizerBasis.rect, CGRect(x: 0, y: 0, width: 1366, height: 1024))
+      XCTAssertEqual(geometry.digitizerPoint(from: tap).point, expectedPoint)
+    }
   }
 
 #if targetEnvironment(simulator)
