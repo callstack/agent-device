@@ -152,8 +152,10 @@ function readPointTarget(
       formatUnknownSelectorKeyFailure(unknownKey, positionals, quotePositionals),
     );
   }
-  const x = Number(positionals[0]);
-  const y = Number(positionals[1]);
+  const rawX = positionals[0]?.trim() ?? '';
+  const rawY = positionals[1]?.trim() ?? '';
+  const x = rawX === '' ? Number.NaN : Number(rawX);
+  const y = rawY === '' ? Number.NaN : Number(rawY);
   if (Number.isFinite(x) && Number.isFinite(y)) return { x, y };
   throw new AppError('INVALID_ARGS', formatTargetParseFailure(positionals, quotePositionals));
 }

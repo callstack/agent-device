@@ -77,6 +77,34 @@ test('readInteractionTargetFromPositionals still parses "x y" points', () => {
   assert.deepEqual(readInteractionTargetFromPositionals(['10', '20']), { x: 10, y: 20 });
 });
 
+test('readInteractionTargetFromPositionals and readFillTargetFromPositionals reject blank coordinates', () => {
+  for (const positionals of [
+    ['', ''],
+    ['   ', '   '],
+  ]) {
+    assertInvalidArgs(() => readInteractionTargetFromPositionals(positionals), 'Missing target');
+  }
+  for (const positionals of [
+    ['100', ''],
+    ['', '200'],
+    ['100', '   '],
+  ]) {
+    assertInvalidArgs(
+      () => readInteractionTargetFromPositionals(positionals),
+      'is not a @ref, selector, or "x y" point',
+    );
+  }
+  for (const positionals of [
+    ['100', '', 'hello'],
+    ['100', '   ', 'hello'],
+  ]) {
+    assertInvalidArgs(
+      () => readFillTargetFromPositionals(positionals),
+      'Target is not a @ref, selector, or "x y" point',
+    );
+  }
+});
+
 test('readInteractionTargetFromPositionals still resolves @refs and valid selectors', () => {
   assert.deepEqual(readInteractionTargetFromPositionals(['@e5']), { ref: '@e5' });
   assert.deepEqual(readInteractionTargetFromPositionals(['text="Sign in"']), {
