@@ -1,7 +1,6 @@
 version: 1.0
 
+reviewers: [thymikee]
+
 report:
   level: quiet
-
-user_settings:
-  reviewers: [thymikee]
