@@ -364,6 +364,20 @@ function prepareRemoteArtifactCommand(
     case 'perf':
     case 'trace':
       return prepareRemotePerformance(req, positionals, host);
+    case 'pull':
+      return {
+        field: 'localPath',
+        localPath: resolveAbsoluteClientPath(
+          positionals[1] || path.basename(positionals[0] || 'pulled-file'),
+          req.meta?.cwd,
+          host,
+        ),
+        positionalIndex: 1,
+        positionalPath: buildRemoteTempArtifactPath(
+          'pull',
+          path.extname(positionals[1] || positionals[0] || '') || '.bin',
+        ),
+      };
     case 'debug_crashes':
       return prepareRemoteDebugCrashes(req, host);
     case 'test':

@@ -215,6 +215,7 @@ const SESSION_COMMAND_HANDLER_IMPLS = {
   release_materialized_paths: async ({ req }) =>
     await handleReleaseMaterializedPathsCommand({ req }),
   push: handleSessionAppDeploymentCommand,
+  pull: handleSessionAppDeploymentCommand,
   'trigger-app-event': handleAppEventCommand,
   open: handleSessionOpenCommandGroup,
   replay: handleReplayCommand,

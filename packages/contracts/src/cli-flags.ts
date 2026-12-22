@@ -97,6 +97,7 @@ export type CliFlags = CloudProviderProfileFields &
     remote?: boolean;
     session?: string;
     targetApp?: string;
+    appGroup?: string;
     metroHost?: string;
     metroPort?: number;
     bundleUrl?: string;

@@ -156,6 +156,7 @@ function summarizeProviderScenarioFlagCoverage(files: readonly string[]) {
     ['androidDeviceAllowlist', 'Android serial allowlist reaches inventory resolution'],
     ['session', 'named session routing'],
     ['targetApp', 'doctor target app discovery without opening a session'],
+    ['appGroup', 'iOS App Group container file pull through daemon runtime'],
     ['surface', 'macOS app/frontmost/desktop/menubar surfaces'],
     ['activity', 'Android explicit launch activity'],
     ['launchConsole', 'iOS simulator launch console capture'],

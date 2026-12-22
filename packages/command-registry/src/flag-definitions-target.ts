@@ -168,7 +168,17 @@ export const TARGET_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     type: 'string',
     usageLabel: '--app <id-or-name>',
     usageDescription:
-      'Target an app without opening it: doctor verifies an installed app by id or name; settings applies an app-scoped change (permission, iOS location) to a bundle id or package',
+      'Target an app without opening it: doctor verifies an installed app by id or name; settings applies an app-scoped change (permission, iOS location) to a bundle id or package; pull requires it (or an active session app) for iOS App Group lookup and membership verification',
+    projectConfig: false,
+    recorded: false,
+  },
+  {
+    key: 'appGroup',
+    names: ['--app-group'],
+    type: 'string',
+    usageLabel: '--app-group <group-id>',
+    usageDescription:
+      'iOS App Group container identifier for pull (for example group.com.example.shared)',
     projectConfig: false,
     recorded: false,
   },

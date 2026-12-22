@@ -454,6 +454,7 @@ function webRuntimeFacts(
       materializeAppSource: readinessUnavailable,
       deployMaterializedApp: readinessUnavailable,
       sendPushNotification: readinessUnavailable,
+      pullAppGroupFile: readinessUnavailable,
       uninstallApp: readinessUnavailable,
       shutdownTarget: readinessUnavailable,
       ...webLifecycleFacts(device),

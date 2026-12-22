@@ -59,6 +59,7 @@ test('every command that deviates from require-owner is a reviewed, diffable set
       'device',
       'devices',
       'doctor',
+      'pull',
       'takeover',
     ],
     none: [

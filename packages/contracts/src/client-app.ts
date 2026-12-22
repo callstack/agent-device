@@ -218,6 +218,13 @@ export type AppPushOptions = DeviceCommandBaseOptions & {
   payload: string | JsonObject;
 };
 
+export type AppPullOptions = DeviceCommandBaseOptions & {
+  remotePath: string;
+  localPath: string;
+  appGroup: string;
+  targetApp?: string;
+};
+
 export type AppUninstallOptions = DeviceCommandBaseOptions &
   Omit<LeaseDeviceSpec, 'deviceNeeds'> & {
     app: string;

@@ -23,6 +23,7 @@ import {
 } from '../descriptor-timeout-policies.ts';
 import {
   deployAppUse,
+  pullAppGroupFileUse,
   readyMaterializeAndDeployAppUse,
   readySendPushNotificationUse,
   uninstallAppUse,
@@ -399,6 +400,22 @@ export const SESSION_OPERATION_COMMAND_DESCRIPTORS = [
     platformExecution: { kind: 'device-runtime', use: readySendPushNotificationUse },
     timeoutPolicy: DEFAULT_TIMEOUT_POLICY,
     batchable: true,
+    compositeResource: 'none',
+  },
+  {
+    name: 'pull',
+    deviceClaimPolicy: 'observe',
+    ...(ownerFilesEnabled
+      ? { ownerFiles: ['packages/command-surface/src/management/push.ts'] as const }
+      : {}),
+    catalog: { group: 'public' },
+    frameworkTier: 'extended',
+    recordsSessionAction: false,
+    daemon: { route: 'session', refFrameEffect: 'preserve' },
+    platformExecution: { kind: 'device-runtime', use: pullAppGroupFileUse },
+    timeoutPolicy: DEFAULT_TIMEOUT_POLICY,
+    batchable: false,
+    mcpExposed: false,
     compositeResource: 'none',
   },
   {

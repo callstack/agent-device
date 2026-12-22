@@ -20,6 +20,28 @@ type Files = AppleToolProvider['simulatorFiles'];
 type ParsePlist = LimrunIosHost['apple']['tools']['parsePlist'];
 type Container = Parameters<Files['openContainer']>[0];
 
+const MAX_LIMRUN_APP_GROUP_ID_LENGTH = 255;
+const LIMRUN_APP_GROUP_ID_PATTERN = /^group\.[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const BUILTIN_LIMRUN_CONTAINER_TYPES = new Set(['app', 'data']);
+
+function assertLimrunContainerType(containerType: string): string {
+  const trimmed = containerType.trim();
+  if (BUILTIN_LIMRUN_CONTAINER_TYPES.has(trimmed)) return trimmed;
+  if (
+    !trimmed ||
+    trimmed.length > MAX_LIMRUN_APP_GROUP_ID_LENGTH ||
+    trimmed.includes('..') ||
+    trimmed.endsWith('.') ||
+    !LIMRUN_APP_GROUP_ID_PATTERN.test(trimmed)
+  ) {
+    throw new AppError(
+      'INVALID_ARGS',
+      `Invalid simulator container type: ${JSON.stringify(containerType)}`,
+    );
+  }
+  return trimmed;
+}
+
 const LIMRUN_FILE_REASONS = {
   // The instance returned an unreadable JSON reply for a simulator file operation.
   invalidResponse: { reason: 'limrun_file_response_invalid' },
@@ -83,7 +105,7 @@ export function createLimrunSimulatorFiles(
     url.searchParams.set(route === 'files/list' ? 'path' : 'name', name);
     if (container) {
       url.searchParams.set('bundleId', container.bundleId);
-      url.searchParams.set('containerType', container.containerType);
+      url.searchParams.set('containerType', assertLimrunContainerType(container.containerType));
     }
     return url;
   };

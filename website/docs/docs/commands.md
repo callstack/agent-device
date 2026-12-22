@@ -747,7 +747,7 @@ agent-device doctor [--platform ios|android|harmonyos|vega|macos|linux|web|apple
 
 | Option | What it does |
 | --- | --- |
-| `--app <id-or-name>` | Target an app without opening it: doctor verifies an installed app by id or name; settings applies an app-scoped change (permission, iOS location) to a bundle id or package |
+| `--app <id-or-name>` | Target an app without opening it: doctor verifies an installed app by id or name; settings applies an app-scoped change (permission, iOS location) to a bundle id or package; pull requires it (or an active session app) for iOS App Group lookup and membership verification |
 | `--remote` | Doctor: check remote connection setup instead of local device inventory |
 
 Exact behavior: `agent-device help doctor`.
@@ -1859,6 +1859,27 @@ agent-device install-from-source "$url" --platform android
 
 In a GitHub Actions job, use `${{ secrets.GITHUB_TOKEN }}` instead of `gh auth token`. The token stays on the machine that runs the command.
 
+## App Group file pull (iOS)
+
+<!-- generated:command pull -->
+
+Pull a file from an iOS App Group container.
+
+```bash
+agent-device pull <remote-path> <local-path> --app-group <group-id> [--app <bundle-id>]
+```
+
+| Option | What it does |
+| --- | --- |
+| `--app <id-or-name>` | Target an app without opening it: doctor verifies an installed app by id or name; settings applies an app-scoped change (permission, iOS location) to a bundle id or package; pull requires it (or an active session app) for iOS App Group lookup and membership verification |
+| `--app-group <group-id>` | iOS App Group container identifier for pull (for example group.com.example.shared) |
+
+Supported targets: [App Group file pull (iOS)](/docs/capabilities#system-and-hardware).
+
+Exact behavior: `agent-device help pull`.
+
+<!-- /generated -->
+
 ## Push notification simulation
 
 <!-- generated:command push -->
@@ -1922,7 +1943,7 @@ agent-device settings <wifi|bluetooth|airplane|mobile-data|keep-awake|location|a
 
 | Option | What it does |
 | --- | --- |
-| `--app <id-or-name>` | Target an app without opening it: doctor verifies an installed app by id or name; settings applies an app-scoped change (permission, iOS location) to a bundle id or package |
+| `--app <id-or-name>` | Target an app without opening it: doctor verifies an installed app by id or name; settings applies an app-scoped change (permission, iOS location) to a bundle id or package; pull requires it (or an active session app) for iOS App Group lookup and membership verification |
 
 Supported targets: [System and app settings helpers](/docs/capabilities#system-and-hardware).
 

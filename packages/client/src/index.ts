@@ -481,6 +481,7 @@ export function createAgentDeviceClient(
         };
       },
       push: async (options) => await executeCommand<CommandResult<'push'>>('push', options),
+      pull: async (options) => await executeCommand<CommandResult<'pull'>>('pull', options),
       triggerEvent: async (options) =>
         await executeCommand<CommandResult<'trigger-app-event'>>('trigger-app-event', options),
     },
