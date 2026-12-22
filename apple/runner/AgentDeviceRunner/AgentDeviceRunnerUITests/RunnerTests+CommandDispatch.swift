@@ -116,8 +116,9 @@ extension RunnerTests {
     /// Set when `app` is a system surface served in place over the still-bound session app (#2438).
     var systemSurface: SystemSurfaceHost? = nil
     var observation: SnapshotObservationPayload? = nil
-    /// Set when `app` is SpringBoard serving a coordinate tap in place (iOS only).
+    /// Set when SpringBoard serves a tap or a notification reply in place (iOS only).
     var servesSpringboard = false
+    var notificationReply: TextEntryTarget? = nil
   }
 
   enum ActiveCommandPreparation {
@@ -412,11 +413,13 @@ extension RunnerTests {
     )
     let activeApp: XCUIApplication
     let activeAppBundleId: String?
+    let notificationReply: TextEntryTarget?
     switch preparation {
     case .response(let response):
       return response
     case .context(let context):
       activeApp = context.app
+      notificationReply = context.notificationReply
       activeAppBundleId = context.servesSpringboard
         ? Self.springboardBundleId
         : context.systemSurface?.bundleId ?? mainOwned.bundleId
@@ -527,6 +530,7 @@ extension RunnerTests {
       command: command,
       activeApp: activeApp,
       activeAppBundleId: activeAppBundleId,
+      notificationReply: notificationReply,
       alertDeadline: alertDeadline
     )
   }
@@ -655,15 +659,28 @@ extension RunnerTests {
     {
       return .response(notRunning)
     }
+    if requestedBundleId == nil {
+      // Do not reuse stale bundle targets when the caller does not explicitly request one.
+      invalidateCachedTarget(reason: "missing_app_bundle")
+    }
+#if os(iOS) && targetEnvironment(simulator)
+    // Activating a non-foreground session app would dismiss a focused notification reply.
+    if isBareAppendType(command), resolveAppWithoutActivation(command: command).state != .runningForeground,
+      let reply = notificationReply()
+    {
+      guard case .success(let target) = reply else {
+        clearRememberedTextEntryTap()
+        return .response(textEntryFailureResponse(.notFocused))
+      }
+      return .context(ActiveCommandContext(app: springboard, servesSpringboard: true, notificationReply: target))
+    }
+#endif
     if let bundleId = requestedBundleId {
       if mainOwned.bundleId != bundleId || mainOwned.app == nil {
         _ = activateTarget(bundleId: bundleId, reason: "bundle_changed")
       } else {
         refreshCachedTargetIfProcessChanged(bundleId: bundleId)
       }
-    } else {
-      // Do not reuse stale bundle targets when the caller does not explicitly request one.
-      invalidateCachedTarget(reason: "missing_app_bundle")
     }
 
     // Read back after the bundle resolution above, which is what may have just bound a target.

@@ -20,6 +20,47 @@ enum TextInputProbeOutcome {
 }
 
 extension RunnerTests {
+#if os(iOS) && targetEnvironment(simulator)
+  func isBareAppendType(_ command: Command) -> Bool {
+    command.command == .type && command.x == nil && command.y == nil
+      && resolveTextEntryMode(command) == .append
+  }
+
+  /// The expanded card and its reply bar can occupy separate SpringBoard windows on one display.
+  /// The editor shares its container with the action button, whose title is app-defined.
+  func notificationReply() -> Result<TextEntryTarget, TextEntryFocusNotConfirmed>? {
+    var sawExpandedNotification = false
+    let result = containingTextInputProbeIssues(fallback: nil as TextEntryTarget?) { shouldStop in
+      let expanded = "notification-expanded-view"
+      guard springboard.otherElements.matching(identifier: expanded).firstMatch.exists else { return nil }
+      sawExpandedNotification = true
+      let displayID = requestLitPanel?.displayID
+      guard let roots = try? elementSearchRoots(root: springboard, litDisplayID: displayID),
+            displayID == nil || roots.contains(where: { $0.otherElements[expanded].exists }) else { return nil }
+      let editors = roots.flatMap {
+        $0.otherElements.containing(.button, identifier: nil).children(matching: .textView)
+          .allElementsBoundByAccessibilityElement
+      }
+      guard !editors.isEmpty, !shouldStop() else { return nil }
+      let translation = liveContentTranslation(app: springboard)
+      if case .unknown = translation { return nil }
+      for editor in editors {
+        guard let input = ResolvedTextEntryInput(readingListed: editor, contentTranslation: translation),
+              let snapshot = input.snapshot, snapshot.isEnabled, snapshotHasKeyboardFocus(snapshot),
+              editor.isHittable else { continue }
+        return TextEntryTarget(
+          element: editor, refreshPoint: nil, prefersFocusedElement: false,
+          contentTranslation: translation, boundIdentity: input.identity, postFocusRead: input
+        )
+      }
+      return nil
+    }
+    guard sawExpandedNotification else { return nil }
+    guard case .success(let input?) = result else { return .failure(TextEntryFocusNotConfirmed()) }
+    return .success(input)
+  }
+#endif
+
   func textInputCandidatesAt(app: XCUIApplication, point: CGPoint, contentTranslation: TextEntryContentTranslation) throws -> [ResolvedTextEntryInput] {
     let queries = try textInputQueries(app: app)
     return safely("TEXT_INPUT_AT_POINT", []) {
