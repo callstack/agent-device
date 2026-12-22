@@ -154,6 +154,62 @@ extension RunnerTests {
     XCTAssertFalse(textField.exists)
   }
 
+  @MainActor
+  func testAppendReportsUnconfirmedWhenAutoSubmitClearsTheField() throws {
+    let textField = try launchRemovableInputFixture("--agent-device-text-entry-auto-submit-and-clear")
+    try tapHardwareKeyboardInput(commandId: "tap-auto-submit-and-clear")
+
+    let response = try executeOnMainPrepared(
+      command: try runnerCommandFixture(
+        #"{"command":"type","commandId":"type-auto-submit-and-clear","text":"123456","textEntryMode":"append"}"#
+      ),
+      activeApp: app
+    )
+
+    XCTAssertEqual(app.staticTexts["agent-device-text-entry-events"].label, "1")
+    XCTAssertEqual(editableTextValue(for: textField, treatingPlaceholderAsEmpty: true), "")
+    XCTAssertFalse(response.ok)
+    XCTAssertEqual(response.error?.code, TextEntryFailure.commitNotObserved.rawValue)
+    XCTAssertEqual(response.error?.hint, "Inspect the resulting screen before entering more text.")
+  }
+
+  @MainActor
+  func testAppendWithSubmitKeyReportsUnconfirmedWhenPrefilledFieldClearsToPlaceholder() throws {
+    let textField = try launchRemovableInputFixture(
+      "--agent-device-text-entry-auto-submit-and-clear",
+      "--agent-device-text-entry-prefilled-code"
+    )
+    try tapHardwareKeyboardInput(commandId: "tap-prefilled-code")
+
+    let response = try executeTypeCommand(
+      activeApp: app,
+      command: try runnerCommandFixture(
+        #"{"command":"type","commandId":"type-prefilled-code","text":"3456\n","textEntryMode":"append"}"#
+      )
+    )
+
+    XCTAssertEqual(app.staticTexts["agent-device-text-entry-events"].label, "1")
+    XCTAssertEqual(textField.value as? String, "12345")
+    XCTAssertEqual(response.error?.code, TextEntryFailure.commitNotObserved.rawValue)
+  }
+
+  @MainActor
+  func testAppendRepairsNonemptyDroppedCharacterReadBack() throws {
+    let textField = try launchRemovableInputFixture("--agent-device-text-entry-drop-final-digit-once")
+    try tapHardwareKeyboardInput(commandId: "tap-drop-final-digit")
+
+    let response = try executeTypeCommand(
+      activeApp: app,
+      command: try runnerCommandFixture(
+        #"{"command":"type","commandId":"type-drop-final-digit","text":"123456","textEntryMode":"append"}"#
+      )
+    )
+
+    XCTAssertEqual(textField.value as? String, "123456")
+    XCTAssertTrue(response.ok, String(describing: response.error))
+    XCTAssertEqual(response.data?.message, "typed after repair")
+  }
+
   // An auto-submitting code field: the last digit navigates to a screen with its own input where the
   // code field was. Every character was delivered, so the fill succeeds unverified, without an
   // XCTest failure (XCTEST_RECORDED_FAILURE and a session restart), and without verifying or

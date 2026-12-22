@@ -243,6 +243,9 @@ static UIAlertController *RunnerAlertDeclineChoiceFixture(BOOL affirmativeOnly, 
 @property(nonatomic, assign) NSUInteger replacementAlertActions;
 @property(nonatomic, strong) UILabel *textEntryWriteBackStatus;
 @property(nonatomic, strong) UILabel *textEntryDigitSlots;
+@property(nonatomic, strong) UILabel *textEntrySubmitStatus;
+@property(nonatomic, assign) NSUInteger textEntrySubmits;
+@property(nonatomic, assign) BOOL textEntryDroppedFinalDigit;
 // Counts presses a gesture landed on a control that is not a text input, so a test can tell a
 // refusal that ran nothing from one that dispatched its gesture first and refused afterwards.
 @property(nonatomic, strong) UILabel *tapWitnessStatus;
@@ -793,6 +796,19 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
   if (textField.superview == nil) {
     return;
   }
+  if (codeComplete && !self.textEntryDroppedFinalDigit &&
+      [arguments containsObject:@"--agent-device-text-entry-drop-final-digit-once"]) {
+    self.textEntryDroppedFinalDigit = YES;
+    textField.text = [textField.text substringToIndex:AgentDeviceTextEntryAutoSubmitLength - 1];
+    return;
+  }
+  if (self.textEntrySubmitStatus != nil &&
+      AgentDeviceDigitCount(textField.text, textField.text.length) == AgentDeviceTextEntryAutoSubmitLength &&
+      textField.text.length == AgentDeviceTextEntryAutoSubmitLength) {
+    self.textEntrySubmits += 1;
+    self.textEntrySubmitStatus.text = [NSString stringWithFormat:@"%lu", (unsigned long)self.textEntrySubmits];
+    textField.text = @"";
+  }
   if ((codeComplete && [arguments containsObject:@"--agent-device-text-entry-auto-submit"]) ||
       (textField.text.length > 0 && [arguments containsObject:@"--agent-device-text-entry-replace-after-input"]) ||
       [arguments containsObject:@"--agent-device-text-entry-populated-successor"]) {
@@ -1141,6 +1157,8 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
         [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-currency-value"];
     BOOL submitClears =
         [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-submit-clears"];
+    BOOL autoSubmitClears =
+        [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-auto-submit-and-clear"];
     BOOL maskedValue =
         [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-masked-value"];
     // A native secure field, which iOS clears on the first delete after it takes focus.
@@ -1186,6 +1204,11 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
     if (![NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-unnamed-input"]) {
       textField.accessibilityIdentifier = @"agent-device-hardware-keyboard-input";
     }
+    if (autoSubmitClears &&
+        [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-prefilled-code"]) {
+      textField.text = @"12";
+      textField.placeholder = @"12345";
+    }
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-long-prefill"]) {
       // Longer than one clear burst and far wider than the field, so its end is scrolled out of view.
       textField.text = [@"" stringByPaddingToLength:300 withString:@"stale long value " startingAtIndex:0];
@@ -1224,7 +1247,7 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
         [valueReads.topAnchor constraintEqualToAnchor:textField.bottomAnchor constant:12],
       ]];
     }
-    if (currencyValue || submitClears) {
+    if (currencyValue || submitClears || autoSubmitClears) {
       UILabel *entryStatus = [[UILabel alloc] init];
       entryStatus.accessibilityIdentifier = @"agent-device-text-entry-events";
       entryStatus.text = @"0";
@@ -1236,8 +1259,10 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
       ]];
       if (currencyValue) {
         ((AgentDeviceCurrencyTextField *)textField).entryStatus = entryStatus;
-      } else {
+      } else if (submitClears) {
         ((AgentDeviceSubmitClearingTextField *)textField).entryStatus = entryStatus;
+      } else {
+        self.textEntrySubmitStatus = entryStatus;
       }
     }
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-tap-witness"]) {

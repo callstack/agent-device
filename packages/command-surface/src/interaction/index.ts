@@ -633,6 +633,8 @@ const typeCommandFacet = defineCommandFacet({
   text: {
     summary: 'Append text to the focused input',
     searchHint: 'keys keyboard',
+    cliDetail:
+      'On iOS, an empty read-back after an append returns TEXT_INPUT_COMMIT_NOT_OBSERVED. The app may have consumed and cleared the input. Inspect the resulting screen before entering more text.',
   },
   metadata: metadata('type'),
   run: (client, input) => client.interactions.type(input as TypeTextOptions),
