@@ -12,6 +12,7 @@ const STRING_FIELD_PATHS = {
     'hardwareProperties.productType',
     'deviceProperties.productType',
   ],
+  reality: ['properties.hardware.reality', 'hardwareProperties.reality'],
   deviceType: [
     'properties.hardware.deviceType',
     'hardwareProperties.deviceType',
@@ -71,8 +72,10 @@ function readText(value: unknown): string | undefined {
 /** `properties` spells an enum as its case name around that case's values: `{ enabled: { mode: 1 } }`. */
 function readEnumCase(value: unknown): string | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
-  const cases = Object.keys(value);
-  return cases.length === 1 ? cases[0] : undefined;
+  const [only, ...others] = Object.entries(value);
+  if (!only || others.length > 0) return undefined;
+  const [name, payload] = only;
+  return typeof payload === 'object' && payload !== null ? name : undefined;
 }
 
 /** CoreDevice opens a tunnel on demand, so only `unavailable` means it cannot reach the device. */

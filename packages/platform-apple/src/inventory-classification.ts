@@ -84,6 +84,11 @@ function resolveAppleTargetFromDevicectlDevice(device: DevicectlDevice): DeviceT
   return devicectlLabels(device).some(isAppleTvLabel) ? 'tv' : 'mobile';
 }
 
+/** devicectl lists simulators too; a record that does not state its reality is a physical device. */
+function isSimulatedDevicectlDevice(device: DevicectlDevice): boolean {
+  return device.reality !== undefined && device.reality.toLowerCase() !== 'physical';
+}
+
 function isSupportedAppleDevicectlDevice(device: DevicectlDevice): boolean {
   const platform = normalizeAppleDescriptor(device.platform);
   if (platform.includes('ios') || isAppleTvPlatform(platform) || isAppleVisionPlatform(platform)) {
@@ -95,7 +100,7 @@ function isSupportedAppleDevicectlDevice(device: DevicectlDevice): boolean {
 
 export function mapDevicectlAppleDevice(record: unknown): DeviceInfo | null {
   const device = parseDevicectlDevice(record);
-  if (!isSupportedAppleDevicectlDevice(device)) return null;
+  if (isSimulatedDevicectlDevice(device) || !isSupportedAppleDevicectlDevice(device)) return null;
   const id = device.udid ?? device.identifier;
   if (!id) return null;
   const target = resolveAppleTargetFromDevicectlDevice(device);

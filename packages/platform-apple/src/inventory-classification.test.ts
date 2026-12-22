@@ -144,3 +144,16 @@ test('devicectl records that carry only `properties` map like the legacy form', 
     booted: false,
   });
 });
+
+test('devicectl records of simulators are not physical devices', () => {
+  const hardware = { platform: 'iOS', productType: 'iPhone18,1', udid: 'device-1' };
+  const legacy = (reality: string) => ({ hardwareProperties: { ...hardware, reality } });
+  const current = (reality: string) => ({ properties: { hardware: { ...hardware, reality } } });
+
+  assert.equal(mapDevicectlAppleDevice(legacy('simulated')), null);
+  assert.equal(mapDevicectlAppleDevice(current('simulated')), null);
+  assert.equal(mapDevicectlAppleDevice(legacy('physical'))?.id, 'device-1');
+  assert.equal(mapDevicectlAppleDevice(current('physical'))?.id, 'device-1');
+  // Older releases may not state it, and they list physical devices only.
+  assert.equal(mapDevicectlAppleDevice({ hardwareProperties: hardware })?.id, 'device-1');
+});

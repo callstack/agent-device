@@ -11,18 +11,19 @@ const LEGACY_SECTIONS = {
     tunnelState: 'disconnected',
   },
   deviceProperties: {
-    bootState: 'booted',
+    bootState: 'shutdown',
     ddiServicesAvailable: false,
-    developerModeStatus: 'enabled',
+    developerModeStatus: 'disabled',
     name: 'Legacy phone',
     osVersionNumber: '26.0',
   },
   hardwareProperties: {
-    deviceType: 'iPhone',
-    marketingName: 'iPhone 17 Pro',
-    platform: 'iOS',
-    productType: 'iPhone18,1',
-    udid: '00000000-0000000000000001',
+    deviceType: 'legacy-type',
+    marketingName: 'Legacy model',
+    platform: 'legacy-os',
+    productType: 'Legacy1,1',
+    reality: 'legacy-reality',
+    udid: '00000000-0000000000000002',
   },
 };
 
@@ -38,6 +39,7 @@ const CURRENT_SECTION = {
       marketingName: 'iPhone 17 Pro',
       platform: 'iOS',
       productType: 'iPhone18,1',
+      reality: 'physical',
       udid: '00000000-0000000000000001',
     },
     software: { osVersionNumber: { components: [27, 3, 0, 0, 0], stringValue: '27.3' } },
@@ -55,6 +57,7 @@ const CURRENT_FACTS = {
   name: 'Current phone',
   platform: 'iOS',
   productType: 'iPhone18,1',
+  reality: 'physical',
   deviceType: 'iPhone',
   marketingName: 'iPhone 17 Pro',
   osVersion: '27.3',
@@ -67,12 +70,20 @@ const CURRENT_FACTS = {
 
 test('a record with only the legacy sections is read whole', () => {
   assert.deepEqual(parseDevicectlDevice({ identifier: IDENTIFIER, ...LEGACY_SECTIONS }), {
-    ...CURRENT_FACTS,
+    identifier: IDENTIFIER,
+    udid: '00000000-0000000000000002',
     name: 'Legacy phone',
+    platform: 'legacy-os',
+    productType: 'Legacy1,1',
+    reality: 'legacy-reality',
+    deviceType: 'legacy-type',
+    marketingName: 'Legacy model',
     osVersion: '26.0',
     transportType: 'localNetwork',
     tunnelState: 'disconnected',
     tunnelIp: 'fd00::1',
+    bootState: 'shutdown',
+    developerModeStatus: 'disabled',
     developerDiskImageServicesAvailable: false,
   });
 });
@@ -99,7 +110,7 @@ test('a field `properties` does not carry falls back on its own', () => {
   });
   assert.equal(device.transportType, 'wired');
   assert.equal(device.tunnelState, 'disconnected');
-  assert.equal(device.platform, 'iOS');
+  assert.equal(device.platform, 'legacy-os');
 });
 
 test('malformed values and records report nothing', () => {
@@ -108,7 +119,7 @@ test('malformed values and records report nothing', () => {
   assert.deepEqual(
     parseDevicectlDevice({
       deviceProperties: { ddiServicesAvailable: 'yes', developerModeStatus: {}, name: ' ' },
-      properties: { connection: null, state: { developerModeStatus: {}, name: 3 } },
+      properties: { connection: null, state: { developerModeStatus: { enabled: null }, name: 3 } },
     }),
     {},
   );
