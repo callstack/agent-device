@@ -1,6 +1,6 @@
 {
   "name": "@agent-device/tizen",
-  "version": "0.22.10-dev",
+  "version": "0.22.11-dev",
   "engines": {
     "node": ">=22.12"
   },

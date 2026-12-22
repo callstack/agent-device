@@ -1,6 +1,6 @@
 {
   "name": "@agent-device/web",
-  "version": "0.22.10-dev",
+  "version": "0.22.11-dev",
   "type": "module",
   "description": "Managed web platform plugin for agent-device.",
   "exports": {
