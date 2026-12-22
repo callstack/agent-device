@@ -1187,6 +1187,43 @@ extension RunnerTests {
     }
   }
 
+  /// #5804: a partially off-screen auxiliary window on an admitted full-screen iPhone whose
+  /// dimensions fit the reported display preserves that valid panel as its rotation basis without
+  /// confirming the deferred route.
+  @MainActor
+  func testPartiallyOffScreenAuxiliaryWindowOnPhonePreservesValidPanelGeometry() throws {
+    try XCTSkipUnless(XCUIScreen.screens.count == 1, "a multi-screen host keeps its panel's window box")
+    try XCTSkipUnless(
+      soleScreenRouteIsOpen(for: app),
+      "non-admitted placed windows are covered by testPartiallyOffScreenPlacedWindowPreservesValidPanelGeometry"
+    )
+    let cached = mainOwned.soleDisplayPortraitSize
+    let cachedConfirmation = mainOwned.confirmedSoleDisplaySize
+    defer {
+      mainOwned.soleDisplayPortraitSize = cached
+      mainOwned.confirmedSoleDisplaySize = cachedConfirmation
+    }
+    let phonePortrait = CGSize(width: 390, height: 844)
+    mainOwned.soleDisplayPortraitSize = phonePortrait
+    mainOwned.confirmedSoleDisplaySize = nil
+
+    let auxiliaryWindow = CGRect(x: 700, y: 50, width: 200, height: 300)
+    let tap = SurfacePoint<InterfaceScreenSpace>(CGPoint(x: 750, y: 100))
+    let surface = SurfaceGeometry(
+      windowOnScreen: SurfaceRect(auxiliaryWindow),
+      panelNativeSize: nil,
+      orientation: RunnerInterfaceOrientation.landscapeLeft
+    )
+    let geometry = try XCTUnwrap(digitizerGeometry(app: app, surface: surface, fromResolvedWindow: true))
+    XCTAssertEqual(geometry.panelNativeSize, phonePortrait)
+    XCTAssertEqual(geometry.digitizerBasis.rect, CGRect(x: 0, y: 0, width: 844, height: 390))
+    XCTAssertEqual(geometry.digitizerPoint(from: tap).point, CGPoint(x: 100, y: 94))
+    XCTAssertNil(
+      mainOwned.confirmedSoleDisplaySize,
+      "a window that is not 4-edge contained must not confirm the deferred route"
+    )
+  }
+
 #if targetEnvironment(simulator)
   /// #5804: a plain coordinate tap command in landscape must not take the deferred route while the
   /// reported display size is unconfirmed by a resolved window. When the screen reports 320x568 and

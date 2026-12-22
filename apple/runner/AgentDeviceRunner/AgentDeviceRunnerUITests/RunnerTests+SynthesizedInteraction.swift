@@ -594,8 +594,7 @@ extension RunnerTests {
     {
       mainOwned.confirmedSoleDisplaySize = nil
     }
-    let routeAdmits = soleScreenRouteAdmits(app)
-    if !routeAdmits, let portraitSize, Self.panelCoversWindowSize(
+    if let portraitSize, Self.panelCoversWindowSize(
       portraitSize: portraitSize,
       window: surface.windowOnScreen.rect,
       orientation: surface.orientation
@@ -603,6 +602,7 @@ extension RunnerTests {
       return SurfaceGeometry(windowOnScreen: surface.windowOnScreen,
                              panelNativeSize: portraitSize, orientation: surface.orientation)
     }
+    let routeAdmits = soleScreenRouteAdmits(app)
     NSLog(
       "AGENT_DEVICE_RUNNER_APP_SCREEN_UNRESOLVED stage=rotation-basis basis=%@",
       routeAdmits ? "window" : "refused"
