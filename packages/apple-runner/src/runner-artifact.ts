@@ -987,7 +987,8 @@ async function buildRunnerXctestrun(
       },
     ];
     const stopped = build && (stoppedRunnerBuilds.has(build) || build.signalCode);
-    if (!stopped && !hostDeadlineHit)
+    // A replayed failure must name a log that holds the build output.
+    if (options.logPath && !stopped && !hostDeadlineHit)
       failedRunnerBuildsOf(options.buildRequest)?.set(options.buildKey, failure);
     throw new AppError(...failure);
   }

@@ -1,5 +1,6 @@
 import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
 import {
+  getDiagnosticsMeta,
   getRequestSignal,
   runnerRuntimeSlot,
   withKeyedLock,
@@ -101,6 +102,7 @@ export async function ensureRunnerSession(
   options: RunnerSessionOptions,
 ): Promise<RunnerSession> {
   options = { buildRequest: getRequestSignal(options.requestId), ...options };
+  options = { ...options, logPath: options.logPath ?? getDiagnosticsMeta().runnerLogPath };
   // This start's admission: the loop that owns the start across retries supplies one, and every
   // other start takes a token for itself. Both are taken synchronously, before the first await and
   // registered with the device, so a teardown beginning in this same turn closes it even while

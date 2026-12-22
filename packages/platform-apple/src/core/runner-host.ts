@@ -13,6 +13,7 @@ import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import {
   captureDiagnosticTraceWriter,
   emitDiagnostic,
+  getDiagnosticsMeta,
   withDiagnosticTimer,
 } from '@agent-device/host-kit/diagnostics';
 import {
@@ -97,6 +98,7 @@ export const appleRunnerHost: AppleRunnerHost = {
   shellQuote,
   captureDiagnosticTraceWriter,
   emitDiagnostic,
+  getDiagnosticsMeta,
   withDiagnosticTimer,
   retryWithPolicy,
   isEnvTruthy,

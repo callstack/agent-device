@@ -99,7 +99,7 @@ import {
   ensureRunnerSession,
   releaseIosRunnerOnClose,
 } from '../runner-session.ts';
-import { prewarmAppleRunnerCache } from '../index.ts';
+import { prewarmAppleRunnerCache, runAppleRunnerCommand } from '../index.ts';
 import { flushRunnerLogAppends } from '../runner-io.ts';
 import { runnerPrepProcessChildren } from '../runner-xctestrun.ts';
 import { runnerStartTeardownPending } from '../runner-artifact.ts';
@@ -327,6 +327,31 @@ test('a session prewarm queued by a request that already ended reuses its failed
   await keepHot;
   await assert.rejects(
     queued,
+    (error: unknown) => error instanceof AppError && error.details?.logPath === logPath,
+  );
+  await flushRunnerLogAppends(logPath);
+  assert.match(fs.readFileSync(logPath, 'utf8'), /no signing certificate/);
+  assert.equal(mockBuildForTesting.mock.calls.length, 1);
+});
+
+test('the clock-anchor read of a recording builds in the log that a later step names', async () => {
+  const device = { ...IOS_ADMISSION_SIMULATOR, id: 'runner-clock-anchor-sim' };
+  const { signal } = new AbortController();
+  const logPath = path.join(derived, 'runner.log');
+  appleRunnerTestHost.update({
+    getRequestSignal: () => signal,
+    getDiagnosticsMeta: () => ({ runnerLogPath: logPath }),
+  });
+  mockBuildForTesting.mockImplementation(async (_command, _args, options) => {
+    options.onStdoutChunk('error: no signing certificate\n');
+    throw new AppError('COMMAND_FAILED', 'signing failed');
+  });
+
+  // The recording passes no log path, and swallows this failure.
+  const anchor = { command: 'snapshot', interactiveOnly: true, depth: 1 } as const;
+  await assert.rejects(runAppleRunnerCommand(device, anchor, { signal, requestId: 'batch-1' }));
+  await assert.rejects(
+    runAppleRunnerCommand(device, { command: 'tap', x: 1, y: 1 }, { requestId: 'batch-1' }),
     (error: unknown) => error instanceof AppError && error.details?.logPath === logPath,
   );
   await flushRunnerLogAppends(logPath);

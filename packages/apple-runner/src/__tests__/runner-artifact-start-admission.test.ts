@@ -179,8 +179,12 @@ test('a spawn still admitted by a remaining waiter builds', async () => {
   assert.equal(built.artifact, 'rebuilt');
 });
 
-async function failedBuild(buildRequest: AbortSignal, device = IOS_SIMULATOR): Promise<AppError> {
-  const build = ensureXctestrunArtifact(device, { buildRequest });
+async function failedBuild(
+  buildRequest: AbortSignal,
+  device = IOS_SIMULATOR,
+  logPath: string | null = path.join(derived, 'runner.log'),
+): Promise<AppError> {
+  const build = ensureXctestrunArtifact(device, { buildRequest, logPath: logPath ?? undefined });
   const failure = await build.catch((error: unknown) => error);
   assert.ok(failure instanceof AppError);
   return failure;
@@ -213,6 +217,13 @@ test('one request pays for one failed build of one destination', async () => {
   await failedBuild(buildRequest);
   vi.unstubAllEnvs();
   assert.equal(runCmdStreaming.mock.calls.length, 5);
+});
+
+test('a failed build without a log is not replayed', async () => {
+  const { signal: buildRequest } = new AbortController();
+  failEveryBuild();
+  await failedBuild(buildRequest, IOS_SIMULATOR, null);
+  assert.equal((await failedBuild(buildRequest)).details?.error, 'build 2 failed');
 });
 
 const buildStops: Record<string, (child: EventEmitter) => unknown> = {
