@@ -1,5 +1,11 @@
 import XCTest
 
+/// Identity of the target app binding used to scope per-target runner observations.
+struct TargetAppBinding: Equatable {
+  let bundleId: String?
+  let processIdentifier: Int?
+}
+
 /// Display size confirmed by a resolved window for one app target binding. Persists across the
 /// per-command `soleDisplayPortraitSize` reset so rotated taps can keep taking the zero-query
 /// deferred route while the screen size and target binding match (#5804).
@@ -28,6 +34,8 @@ final class RunnerMainOwnedState {
   var soleDisplayPortraitSize: CGSize?
   /// Last `soleDisplayPortraitSize` confirmed by a resolved window for the current app binding.
   var confirmedSoleDisplaySize: ConfirmedSoleDisplaySize?
+  /// Target app binding whose window validation failed with an AX rejection (#5804).
+  var windowValidationFailedBinding: TargetAppBinding?
 
   nonisolated init() {}
 }

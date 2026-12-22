@@ -225,6 +225,7 @@ extension RunnerTests {
     mainOwned.app = nil
     mainOwned.bundleId = nil
     mainOwned.processIdentifier = nil
+    mainOwned.windowValidationFailedBinding = nil
     resetTargetBoundState()
     // An announced relaunch covers only the binding its reset dropped; any later drop ends that.
     firstInteractionWindow = firstInteractionWindow?.attributedToActivation()

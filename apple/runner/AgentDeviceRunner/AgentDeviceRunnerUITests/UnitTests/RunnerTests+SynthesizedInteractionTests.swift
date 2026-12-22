@@ -1496,6 +1496,93 @@ extension RunnerTests {
       return XCTFail("penalized AX channel must keep rotated taps deferred")
     }
   }
+
+  /// #5804: when rotated-tap window validation hits an AX rejection on a bridge-only app whose
+  /// `accessibilityHealth` is `.unknown` with no penalty, the failure is retained for that app
+  /// binding so subsequent rotated taps take the AX-free deferred route without re-querying windows.
+  @MainActor
+  func testWindowValidationAXRejectionIsRetainedForAppBinding() throws {
+    try XCTSkipUnless(XCUIScreen.screens.count == 1, "a multi-screen host keeps its panel's window box")
+    try XCTSkipUnless(
+      soleScreenRouteIsOpen(for: app),
+      "deferred taps only apply to sole-screen phones"
+    )
+    let cached = mainOwned.soleDisplayPortraitSize
+    let cachedConfirmation = mainOwned.confirmedSoleDisplaySize
+    let cachedFailedBinding = mainOwned.windowValidationFailedBinding
+    let cachedBundleId = mainOwned.bundleId
+    let cachedPid = mainOwned.processIdentifier
+    let cachedHealth = mainOwned.accessibilityHealth
+    defer {
+      mainOwned.soleDisplayPortraitSize = cached
+      mainOwned.confirmedSoleDisplaySize = cachedConfirmation
+      mainOwned.windowValidationFailedBinding = cachedFailedBinding
+      mainOwned.bundleId = cachedBundleId
+      mainOwned.processIdentifier = cachedPid
+      mainOwned.accessibilityHealth = cachedHealth
+      clearSnapshotXCTestChannelPenalty(reason: "unit_test_cleanup")
+    }
+
+    let orientationSelector = #selector(RunnerSynthesizedGesture.interfaceOrientation(forApplication:))
+    let orientationMethod = try XCTUnwrap(class_getClassMethod(RunnerSynthesizedGesture.self, orientationSelector))
+    let originalOrientation = method_getImplementation(orientationMethod)
+    let orientationBlock: @convention(block) (AnyObject, AnyObject) -> Int = { _, _ in
+      RunnerInterfaceOrientation.landscapeRight
+    }
+    let orientationImp = imp_implementationWithBlock(orientationBlock)
+    method_setImplementation(orientationMethod, orientationImp)
+    defer {
+      method_setImplementation(orientationMethod, originalOrientation)
+      imp_removeBlock(orientationImp)
+    }
+
+    var queryCount = 0
+    let querySelector = #selector(getter: XCUIElementQuery.allElementsBoundByIndex)
+    let queryMethod = try XCTUnwrap(class_getInstanceMethod(XCUIElementQuery.self, querySelector))
+    let originalQuery = method_getImplementation(queryMethod)
+    let queryBlock: @convention(block) (AnyObject) -> NSArray = { _ in
+      queryCount += 1
+      return []
+    }
+    let queryImp = imp_implementationWithBlock(queryBlock)
+    method_setImplementation(queryMethod, queryImp)
+    defer {
+      method_setImplementation(queryMethod, originalQuery)
+      imp_removeBlock(queryImp)
+    }
+
+    mainOwned.bundleId = "com.example.bridge-only"
+    mainOwned.processIdentifier = 2468
+    mainOwned.accessibilityHealth = .unknown
+    mainOwned.soleDisplayPortraitSize = CGSize(width: 390, height: 844)
+    mainOwned.confirmedSoleDisplaySize = nil
+    mainOwned.windowValidationFailedBinding = nil
+    clearSnapshotXCTestChannelPenalty(reason: "test-setup")
+
+    // First tap: unconfirmed + unknown AX health -> must try window validation, which rejects.
+    XCTAssertNil(deferredWindowTapContext(app: app))
+    let firstContext = try XCTUnwrap(try synthesizedCoordinateContext(app: app))
+    XCTAssertEqual(firstContext.accessibilityHealth, .unavailable)
+    XCTAssertEqual(queryCount, 1)
+    XCTAssertEqual(
+      mainOwned.windowValidationFailedBinding,
+      TargetAppBinding(bundleId: "com.example.bridge-only", processIdentifier: 2468)
+    )
+
+    // Second tap on the same binding: uses AX-free deferred route without querying windows again.
+    let secondContext = try XCTUnwrap(deferredWindowTapContext(app: app))
+    guard case .deferred = secondContext.windowSource else {
+      return XCTFail("subsequent rotated tap must stay on the deferred route after AX validation rejection")
+    }
+    XCTAssertEqual(queryCount, 1)
+
+    // Changing the app binding resets the bypass so the new binding validates again.
+    mainOwned.processIdentifier = 9999
+    XCTAssertNil(deferredWindowTapContext(app: app))
+    mainOwned.processIdentifier = 2468
+    mainOwned.bundleId = "com.example.other-app"
+    XCTAssertNil(deferredWindowTapContext(app: app))
+  }
 #endif
 
 #if targetEnvironment(simulator)

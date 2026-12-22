@@ -461,6 +461,13 @@ extension RunnerTests {
       return context
     }
     if let resolved = resolveRunnerWindowElement(app: app) {
+      let currentBinding = TargetAppBinding(
+        bundleId: mainOwned.bundleId,
+        processIdentifier: mainOwned.processIdentifier
+      )
+      if mainOwned.windowValidationFailedBinding == currentBinding {
+        mainOwned.windowValidationFailedBinding = nil
+      }
       geometry = surfaceGeometry(windowFrame: resolved.frame, app: app)
       let soleScreen = soleScreenGeometry(app: app, phoneOnly: true, orientation: geometry.orientation)
       windowSource = .resolved(
@@ -476,8 +483,13 @@ extension RunnerTests {
       guard let soleScreen else { return nil }
       geometry = soleScreen
       // The windows query just failed on this tree, so this gesture's keyboard probes would fail on
-      // it too, after XCTest's own retries.
+      // it too, after XCTest's own retries. Retain the failure for this app binding so subsequent
+      // rotated taps stay on the AX-free deferred route instead of re-entering window retries (#5804).
       health = .unavailable
+      mainOwned.windowValidationFailedBinding = TargetAppBinding(
+        bundleId: mainOwned.bundleId,
+        processIdentifier: mainOwned.processIdentifier
+      )
       windowSource = .soleScreen
     }
     return SynthesizedCoordinateContext(
@@ -508,8 +520,13 @@ extension RunnerTests {
         processIdentifier: mainOwned.processIdentifier
       )
     } ?? false
+    let currentBinding = TargetAppBinding(
+      bundleId: mainOwned.bundleId,
+      processIdentifier: mainOwned.processIdentifier
+    )
     let axChannelUnavailable =
       mainOwned.accessibilityHealth == .unavailable
+      || mainOwned.windowValidationFailedBinding == currentBinding
       || isSnapshotXCTestChannelPenalized(bundleId: mainOwned.bundleId)
     guard isPortrait || isConfirmed || axChannelUnavailable else { return nil }
     return SynthesizedCoordinateContext(
