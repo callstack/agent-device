@@ -12,6 +12,7 @@ import {
   invokeApplicationOpen,
 } from '@agent-device/contracts/application-lifecycle-interaction';
 import { isDeepLinkTarget } from '@agent-device/contracts/command';
+import { withRequiredAdbDevice } from './adb-failure.ts';
 import { observeAndroidLaunch } from './launch-observation.ts';
 import { confirmAndroidDeviceOnline, ensureAndroidReady } from './readiness/runtime.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -159,8 +160,14 @@ async function openAndroidApplication(
   const relaunchOwner = relaunching ? input.appBundleId : undefined;
   if (relaunchOwner) {
     const closeStartedAtMs = Date.now();
-    await dispatch(input.execution, (interactor) =>
-      invokeApplicationClose({ device: binding.device, interactor, positionals: [relaunchOwner] }),
+    await withRequiredAdbDevice(binding.device.id, () =>
+      dispatch(input.execution, (interactor) =>
+        invokeApplicationClose({
+          device: binding.device,
+          interactor,
+          positionals: [relaunchOwner],
+        }),
+      ),
     );
     timing.relaunchCloseDurationMs = elapsed(closeStartedAtMs);
   }
