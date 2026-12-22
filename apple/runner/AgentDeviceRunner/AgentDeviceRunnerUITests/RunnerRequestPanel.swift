@@ -133,10 +133,6 @@ extension RunnerTests {
 
   /// One walk of the roots for every type, so a multi-type read walks the lit windows once.
   func elementQueries(app: XCUIApplication, matching types: XCUIElement.ElementType...) throws -> [XCUIElementQuery] {
-    try elementQueries(app: app, matching: types)
-  }
-
-  func elementQueries(app: XCUIApplication, matching types: [XCUIElement.ElementType]) throws -> [XCUIElementQuery] {
     queries(matching: types, in: try elementSearchRoots(root: app, litDisplayID: requestLitPanel?.displayID))
   }
 
@@ -148,7 +144,7 @@ extension RunnerTests {
     queries(matching: types, in: try elementSearchRoots(root: root, litDisplayID: litDisplayID))
   }
 
-  private func queries(
+  func queries(
     matching types: [XCUIElement.ElementType],
     in roots: [XCUIElement]
   ) -> [XCUIElementQuery] {

@@ -26,9 +26,10 @@ extension RunnerTests {
     contentTranslation: TextEntryContentTranslation,
     forFill: Bool = false
   ) throws -> [ResolvedTextEntryInput] {
-    let queries = try textInputQueries(app: app, forFill: forFill)
+    let roots = try elementSearchRoots(root: app, litDisplayID: requestLitPanel?.displayID)
     return safely("TEXT_INPUT_AT_POINT", []) {
-      queryTextInputs(queries: queries, point: point, contentTranslation: contentTranslation, shouldStop: { false })
+      let queries = textInputQueries(in: roots, forFill: forFill)
+      return queryTextInputs(queries: queries, point: point, contentTranslation: contentTranslation, shouldStop: { false })
     }
   }
 
@@ -104,7 +105,7 @@ extension RunnerTests {
   }
 
   func probeTextInputs(app: XCUIApplication, point: CGPoint, contentTranslation: TextEntryContentTranslation) throws -> TextInputProbeOutcome {
-    let queries = try textInputQueries(app: app)
+    let queries = textInputQueries(in: try elementSearchRoots(root: app, litDisplayID: requestLitPanel?.displayID), forFill: false)
     switch containingTextInputProbeIssues(fallback: TextInputProbeOutcome.unavailable(.emptyTree), { shouldStop in
       var treeReadable = app.descendants(matching: .any).firstMatch.exists
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS
@@ -182,18 +183,28 @@ extension RunnerTests {
     return true
   }
 
-  /// Resolved before the probe's issue containment, so a lit-panel refusal is not read as no input.
-  private func textInputQueries(app: XCUIApplication, forFill: Bool = false) throws -> [XCUIElementQuery] {
+  private func textInputQueries(in roots: [XCUIElement], forFill: Bool) -> [XCUIElementQuery] {
     let types: [XCUIElement.ElementType] = [.textField, .secureTextField, .searchField, .textView]
 #if os(iOS) && targetEnvironment(simulator)
-    // Each listing snapshots the app. A fill needs every input under its point, even when
-    // different kinds overlap, so list them together within each lit window.
     if forFill {
+      // A grouped index can name a different kind of input after the focus tap. Use one listing
+      // per window to rule out absent types, but bind every handle within its own type as before.
       let predicate = NSPredicate(format: "elementType IN %@", types.map { NSNumber(value: $0.rawValue) })
-      return try elementQueries(app: app, matching: .any).map { $0.matching(predicate) }
+      let windows = roots.map { root in
+        var observed: [XCUIElement.ElementType] = []
+        let record = NSPredicate { object, _ in
+          if let attributes = object as? XCUIElementAttributes { observed.append(attributes.elementType) }
+          return true
+        }
+        let listed = root.descendants(matching: .any).matching(predicate).matching(record).allElementsBoundByIndex
+        return (root, observed.count == listed.count ? Set(observed) : Set(types))
+      }
+      return types.flatMap { type in
+        windows.compactMap { root, present in present.contains(type) ? root.descendants(matching: type) : nil }
+      }
     }
 #endif
-    return try elementQueries(app: app, matching: types)
+    return queries(matching: types, in: roots)
   }
 
   /// One listing pass of the lookup, with the screen box each of its candidates carried. A nil box says
