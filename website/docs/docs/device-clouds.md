@@ -24,7 +24,7 @@ For an iOS simulator, build the app for the simulator on a Mac or use an existin
 - **Choose a provider.** [Compare rates and capabilities](https://router.agent-device.dev/providers). After sign-in, run `agent-device connect cloud list --live` to see provider IDs. Add `--vendor <id>` to `agent-device connect cloud` to use only that provider. For example, `--vendor limrun` keeps the request on Limrun even if another provider has capacity.
 - **Let DeviceRouter choose.** Leave out `--vendor`. DeviceRouter tries matching providers in order of price per minute, lowest first. Use `--device`, `--os` and `--needs` to narrow the matches.
 
-**What will I pay?** The provider sets the rate. `--max-usd 0.50` caps the entire session at $0.50. For example, at $0.02 per minute with per-second billing, 90 seconds costs $0.03. [See how billing and credit holds work](https://router.agent-device.dev/pricing#session-cost).
+**What will I pay?** The provider sets the rate. `--max-usd 0.50` caps the entire session at $0.50. If the cheapest match is full, the next provider may cost more. The cap still applies. [See a 90-second example and how credit holds work](https://router.agent-device.dev/pricing#session-cost).
 
 DeviceRouter is in paid Early Access for business use. [Join the waitlist](https://agent-device.dev/router) and wait for approval.
 
