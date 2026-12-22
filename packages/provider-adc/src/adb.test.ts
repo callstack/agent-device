@@ -64,3 +64,31 @@ it.skipIf(process.platform === 'win32')(
     expect(() => provider.spawn!(['get-state'])).toThrow('closed');
   },
 );
+
+it.skipIf(process.platform === 'win32')(
+  'app and helper install timeouts explain the private server and confirmation prompt',
+  async () => {
+    const sdk = await mkdtempForTest('adc-timeout-');
+    const tools = path.join(sdk, 'platform-tools');
+    await mkdir(tools);
+    await writeFile(path.join(tools, 'adb'), '#!/usr/bin/env node\nsetTimeout(() => {}, 60000)', {
+      mode: 0o700,
+    });
+    const provider = createAdbProvider('leased', () => 'localfilesystem:/private/server', {
+      ...process.env,
+      ANDROID_HOME: sdk,
+    });
+    for (const args of [
+      ['install', '-r', 'app.apk'],
+      ['-s', 'leased', 'install', '-r', 'helper.apk'],
+    ]) {
+      await expect(provider.exec(args, { timeoutMs: 200 })).rejects.toMatchObject({
+        code: 'COMMAND_FAILED',
+        details: {
+          timeoutMs: 200,
+          hint: expect.stringMatching(/private ADB server.*device screen.*confirmation prompt/),
+        },
+      });
+    }
+  },
+);

@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import {
+  isCommandTimeoutError,
   runCmd,
   withCommandHost,
   withoutCommandExecutorOverride,
@@ -54,21 +55,32 @@ export function createAdbProvider(
     requireManagedAndroidAdbCommand(command);
     const selected = requireManagedAndroidAdbSerial(target, serial);
     const socketSpec = socket();
-    return serializeAndroidAdbInvocation({
+    const argv = serializeAndroidAdbInvocation({
       target: { ...selected, hostGlobals: ['-L', socketSpec] },
       command,
     });
+    return { argv, command };
   }
   return {
     exec: async (args, options) => {
-      const argv = route(args, options?.serverPort);
+      const { argv, command } = route(args, options?.serverPort);
       const run = () => runCmd(adb, argv, { ...options, env: childEnv });
       const terminal = () => withoutCommandExecutorOverride(run);
-      return await withCommandHost(scope, terminal);
+      try {
+        return await withCommandHost(scope, terminal);
+      } catch (error) {
+        if (isCommandTimeoutError(error) && command[0] === 'install') {
+          error.details = {
+            ...error.details,
+            hint: 'ADC uses a private ADB server. Check the lease connection and the device screen for an install confirmation prompt, then retry. The timeout includes upload time. For a large app, try a smaller APK.',
+          };
+        }
+        throw error;
+      }
     },
     ...(helperRoute ? { route: helperRoute } : {}),
     spawn: (args, options) => {
-      const argv = route(args, options?.serverPort);
+      const { argv } = route(args, options?.serverPort);
       return spawn(adb, argv, {
         cwd: options?.cwd,
         stdio: options?.stdio,

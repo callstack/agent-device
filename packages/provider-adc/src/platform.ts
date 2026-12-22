@@ -41,6 +41,10 @@ import type { AdcSession } from './runtime.ts';
 const available = { available: true } as const;
 const unsupported = unavailableFact(PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason);
 const unavailable = createFullyUnavailablePlatformRuntimeFacts(unsupported);
+const runtimeHintsUnavailable = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+  'ADC supports open without runtime hints. Omit --metro-port and other runtime hints, or use a provider that supports them.',
+);
 const locationCoordinatesUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedDeviceKind.reason,
   'ADC devices are physical. Use an Android emulator to set location coordinates.',
@@ -123,6 +127,7 @@ export async function createPlatformOwner(
         resolveOpenTarget: available,
         prepareApplicationOpen: available,
         openApplication: available,
+        applyRuntimeHints: runtimeHintsUnavailable,
         closeApplication: available,
         finalizeApplicationClose: available,
         listApps: available,
