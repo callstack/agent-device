@@ -131,7 +131,7 @@ agent-device disconnect
 
 Use a selector from your app's snapshot in place of `Continue`.
 
-On Android, agent-device connects to Limrun over an ADB tunnel. Snapshots use the Android snapshot helper, local installs use HTTP delta sync, and port reverse runs over ADB, including the usual reverse setup for a local Metro server. `push` sends the same broadcast as on a local emulator, with the same payload format.
+For Android, install Android SDK Platform-Tools and put `adb` on PATH on the machine running agent-device. The CLI connects to Limrun over an ADB tunnel. Snapshots use the Android snapshot helper, local installs use HTTP delta sync, and port reverse runs over ADB, including the usual reverse setup for a local Metro server. `push` sends the same broadcast as on a local emulator, with the same payload format.
 
 ## Use an iOS simulator
 
