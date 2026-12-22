@@ -40,20 +40,23 @@ export type PlatformCloseDispatcher = (params: {
   parentNamesSessionApp: boolean;
 }) => Promise<unknown>;
 
+/**
+ * #4162/#4585/#4791: why a close that owed its own boot's implicit stop withheld it — the policy
+ * denies `device-shutdown`, the device claim could not be verified, the launched process is gone or
+ * cannot be verified, or the platform said its own boot step never booted the device. Absence owes
+ * no stop or requested it; the close itself succeeded in every case.
+ */
+export type ImplicitShutdownWithheldReason =
+  | 'denied-by-policy'
+  | 'claim-lost'
+  | 'boot-owner-unverified'
+  | 'launched-process-gone'
+  | 'launched-process-unverified';
+
 /** The stop one close owes its device, and the reason it reports when it owes none. */
 type CloseDeviceStopDecision = Readonly<{
   shutdownRequested: boolean;
-  /**
-   * #4162: the close owned stopping the device its own `open` booted, and this daemon's policy
-   * denies `device-shutdown`, so the device stays running. The close itself succeeded.
-   */
-  implicitShutdownDeniedByPolicy: boolean;
-  implicitShutdownClaimLost: boolean;
-  /**
-   * #4791: the session recorded the snapshot's boot inference and the platform then said its own boot
-   * step did not boot the device, so close owns no stop and reports the device it left running.
-   */
-  implicitShutdownBootOwnerUnverified: boolean;
+  implicitShutdownWithheld?: ImplicitShutdownWithheldReason;
 }>;
 
 export type SessionCloseTeardownResult = Readonly<{
@@ -62,18 +65,6 @@ export type SessionCloseTeardownResult = Readonly<{
   saveScriptOutcome: OrdinaryCloseScript;
   shutdownResult?: TargetShutdownResult;
   shutdownPrepared: boolean;
-  /**
-   * #4585: the process this session's `open` launched is not running the device any more, so whoever
-   * answers that device address now is somebody else's device and the implicit stop is withheld. The
-   * close itself succeeded.
-   */
-  implicitShutdownLaunchedProcessGone: boolean;
-  /**
-   * #4585: close could not establish whether its own launched process still runs, so it stops
-   * nothing. This covers the open that recorded no process identity and a host that would not answer
-   * for the recorded process.
-   */
-  implicitShutdownLaunchedProcessUnverified: boolean;
   /**
    * #4807: the stop was asked for, on either the implicit or the explicit `--shutdown` path, but the
    * process this session launched was still running when the confirmation budget ended and the pid
@@ -109,21 +100,24 @@ async function decideDeviceStopOnClose(params: {
     !params.explicitShutdown && ownsBootStop(session.bootOwnership) && params.localFamily;
   // #4791: the open recorded a boot the platform later said it did not perform, so there is no stop
   // for this close to owe. The device is somebody else's boot and stays as it is.
-  const implicitShutdownBootOwnerUnverified =
+  const bootOwnerUnverified =
     !params.explicitShutdown && session.bootOwnership === 'disproved' && params.localFamily;
   const claimRenewal = implicitShutdown
     ? await renewDeviceClaim(session.deviceClaim, params.env)
     : undefined;
-  const implicitShutdownClaimLost = claimRenewal?.status === 'lost';
-  const implicitShutdownDeniedByPolicy =
-    implicitShutdown && !implicitShutdownClaimLost && params.deviceShutdownDenied;
+  const claimLost = claimRenewal?.status === 'lost';
+  const deniedByPolicy = implicitShutdown && !claimLost && params.deviceShutdownDenied;
+  // The three answers are exclusive by construction: a disproof owns no implicit stop, and the
+  // policy denial waits on a claim that was not lost.
+  let implicitShutdownWithheld: ImplicitShutdownWithheldReason | undefined;
+  if (bootOwnerUnverified) implicitShutdownWithheld = 'boot-owner-unverified';
+  else if (claimLost) implicitShutdownWithheld = 'claim-lost';
+  else if (deniedByPolicy) implicitShutdownWithheld = 'denied-by-policy';
   return {
     shutdownRequested:
       params.explicitShutdown ||
-      (implicitShutdown && !implicitShutdownDeniedByPolicy && claimRenewal?.status === 'renewed'),
-    implicitShutdownDeniedByPolicy,
-    implicitShutdownClaimLost,
-    implicitShutdownBootOwnerUnverified,
+      (implicitShutdown && !deniedByPolicy && claimRenewal?.status === 'renewed'),
+    implicitShutdownWithheld,
   };
 }
 
@@ -238,7 +232,7 @@ export async function runSessionCloseTeardown(params: {
     localFamily: lifecycle.owner.kind === 'local-family',
     deviceShutdownDenied: params.deviceShutdownDenied === true,
   });
-  const { shutdownRequested, ...stopReasons } = deviceStop;
+  const { shutdownRequested, implicitShutdownWithheld: withheldByDecision } = deviceStop;
   // #5129: the parent lease hold computed once for this close: the lease truthfully survives
   // unless the verified same-lease parent withholds this close's release, and retention is
   // vetoed when the parent holds a different device — that device's runner settles with the
@@ -291,6 +285,12 @@ export async function runSessionCloseTeardown(params: {
     : 'not-applicable';
   const stopOwed =
     shutdownRequested && launchedProcess !== 'changed' && launchedProcess !== 'unverified';
+  // #4585: the ownership read outranks the decision's answer — and the two cannot both speak: the
+  // read only runs once a stop is requested, which every decision reason prevents.
+  let implicitShutdownWithheld = withheldByDecision;
+  if (launchedProcess === 'changed') implicitShutdownWithheld = 'launched-process-gone';
+  else if (launchedProcess === 'unverified')
+    implicitShutdownWithheld = 'launched-process-unverified';
   const finalization = await attemptCleanup(
     'application_lifecycle',
     async (): Promise<CloseApplicationFinalizationResult> =>
@@ -324,9 +324,7 @@ export async function runSessionCloseTeardown(params: {
     saveScriptOutcome,
     shutdownResult: finalization?.shutdown,
     shutdownPrepared: finalization !== undefined,
-    ...stopReasons,
-    implicitShutdownLaunchedProcessGone: launchedProcess === 'changed',
-    implicitShutdownLaunchedProcessUnverified: launchedProcess === 'unverified',
+    implicitShutdownWithheld,
     shutdownStopUnconfirmed: stopUnconfirmed,
   };
 }
