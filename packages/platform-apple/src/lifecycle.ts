@@ -467,6 +467,10 @@ async function closeAppleApplication(
   binding: BoundAppleInteractor,
   input: CloseApplicationInput,
 ): Promise<void> {
+  if (binding.device.iosPhysicalDeviceBackend === 'xctest') {
+    await closeXctestApplication(host, binding, input);
+    return;
+  }
   if (isApplePlatform(binding.device.platform) && !isIosSimulator(binding.device)) {
     await host.appleApplications.stopRunnerSession(binding.device.id);
   }
@@ -476,6 +480,57 @@ async function closeAppleApplication(
     positionals: input.positionals,
   });
   if (isIosSimulator(binding.device)) await host.clock.sleep(POST_CLOSE_SETTLE_MS, binding.signal);
+}
+
+/** This backend terminates an app through the runner, so the runner stops last. */
+async function closeXctestApplication(
+  host: AppleLifecycleServices,
+  binding: BoundAppleInteractor,
+  input: CloseApplicationInput,
+): Promise<void> {
+  const { device } = binding;
+  try {
+    await terminateThroughReadyRunner(binding, input);
+  } catch (error) {
+    await host.appleApplications.stopRunnerSession(device.id).catch(() => {});
+    throw error;
+  }
+  await host.appleApplications.stopRunnerSession(device.id);
+}
+
+async function terminateThroughReadyRunner(
+  binding: BoundAppleInteractor,
+  input: CloseApplicationInput,
+): Promise<void> {
+  const { device } = binding;
+  const { readRunnerSessionLiveness } = await import('./core/runner-client.ts');
+  const runner = readRunnerSessionLiveness(device.id);
+  if (runner?.liveness === 'ready') {
+    await invokeApplicationClose({
+      device,
+      interactor: await binding.resolveInteractor(
+        { ...input.execution, expectedRunnerSessionId: runner.sessionId },
+        input.appBundleId,
+      ),
+      positionals: input.positionals,
+    });
+    return;
+  }
+  const app = input.positionals[0];
+  // A session must still close after its runner is gone, or a failed close could never be retried.
+  if (!input.ensureReady) {
+    emitDiagnostic({
+      level: 'warn',
+      phase: 'ios_app_terminate_skipped_runner_absent',
+      data: { deviceId: device.id, app },
+    });
+    return;
+  }
+  throw new AppError('COMMAND_FAILED', `Cannot close ${app}: no XCTest runner is running.`, {
+    deviceId: device.id,
+    backend: 'xctest',
+    hint: `This device closes apps through its XCTest runner. Run open ${app}, then close.`,
+  });
 }
 
 async function finalizeAppleApplicationClose(

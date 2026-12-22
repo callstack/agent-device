@@ -45,6 +45,8 @@ export type RunnerContext = {
   iosXctestDerivedDataPath?: string;
   iosXctestEnvDir?: string;
   runnerLeaseContext?: RunnerLogicalLeaseContext;
+  /** Restricts runner commands to this session, so none of them starts or replaces a runner. */
+  expectedRunnerSessionId?: string;
 };
 
 /** Subset of {@link RunnerContext} forwarded to runner command invocations. */
@@ -60,6 +62,7 @@ export type RunnerCallOptions = Pick<
   | 'iosXctestDerivedDataPath'
   | 'iosXctestEnvDir'
   | 'runnerLeaseContext'
+  | 'expectedRunnerSessionId'
 >;
 
 export type { BackMode };

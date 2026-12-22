@@ -87,6 +87,7 @@ export function iosRunnerOverrides(
     iosXctestDerivedDataPath: ctx.iosXctestDerivedDataPath,
     iosXctestEnvDir: ctx.iosXctestEnvDir,
     runnerLeaseContext: ctx.runnerLeaseContext,
+    expectedRunnerSessionId: ctx.expectedRunnerSessionId,
   };
   return {
     runnerOpts,

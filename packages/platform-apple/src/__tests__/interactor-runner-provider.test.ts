@@ -9,7 +9,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { IOS_SIMULATOR, MACOS_DEVICE } from './device-fixtures.ts';
-import type { AppleRunnerProvider } from '@agent-device/apple-runner';
+import { withAppleRunnerProvider, type AppleRunnerProvider } from '@agent-device/apple-runner';
 import { createAppleInteractor } from '../interactor.ts';
 import { createAppleRunnerRuntime } from '../runner-runtime.ts';
 import {
@@ -604,4 +604,30 @@ test('VoiceOver rejects incomplete runner replies', async () => {
     recordingRunnerProvider([], { voiceover: {} }),
   );
   await assert.rejects(interactor.voiceOver!(), { code: 'COMMAND_FAILED' });
+});
+
+test('a close bound to one runner session never lets its terminate start another', async () => {
+  const calls: RecordedRunnerCall[] = [];
+  const phone = {
+    ...IOS_SIMULATOR,
+    kind: 'device',
+    iosPhysicalDeviceBackend: 'xctest',
+  } as const;
+
+  await withAppleRunnerProvider(
+    recordingRunnerProvider(calls),
+    { deviceId: phone.id },
+    async () => {
+      await createAppleInteractor(
+        phone,
+        { expectedRunnerSessionId: 'runner-1' },
+        createLiveTestHostEnvironment(),
+      ).close('com.example.app');
+    },
+  );
+
+  assert.deepEqual(
+    calls.map(({ command, options }) => [command.command, options.expectedRunnerSessionId]),
+    [['terminate', 'runner-1']],
+  );
 });

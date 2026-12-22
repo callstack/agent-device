@@ -64,6 +64,7 @@ function applicationLifecycleRunnerContext(
     iosXctestDerivedDataPath: execution.iosXctestDerivedDataPath,
     iosXctestEnvDir: execution.iosXctestEnvDir,
     runnerLeaseContext: execution.runnerLeaseContext,
+    expectedRunnerSessionId: execution.expectedRunnerSessionId,
   };
 }
 

@@ -68,6 +68,8 @@ export type ApplicationLifecycleExecution = Readonly<{
   iosXctestDerivedDataPath?: string;
   iosXctestEnvDir?: string;
   runnerLeaseContext?: RunnerLogicalLeaseContext;
+  /** Restricts runner commands to this session, so none of them starts or replaces a runner. */
+  expectedRunnerSessionId?: string;
   /**
    * The runtime operations the steps still ahead of this request inside the same plan (today: the
    * remaining steps of a `batch`) must execute, derived by the daemon from the command descriptors'
