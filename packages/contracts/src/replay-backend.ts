@@ -71,6 +71,7 @@ export type ReplaySessionObservation = Readonly<{
     Readonly<{
       capture: (params: {
         flags: DaemonWireRequest['flags'];
+        includeRects?: boolean;
         logPath: string;
       }) => Promise<{ snapshot: SnapshotState }>;
     }>;

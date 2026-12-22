@@ -245,6 +245,17 @@ final class RunnerTests: XCTestCase {
   var systemModalHostAppOverrideForTesting: XCUIApplication?
   var alertResolutionOverrideForTesting: (@MainActor (Date) -> AlertResolution)?
   var alertButtonHittabilityProbeOverrideForTesting: (@MainActor (Date) -> Bool)?
+  // Replaces the acquisition's one reported-button read, so a test can drive the choice with
+  // recorded facts — a twin the screen does not carry, a stale frame, a presentation that differs
+  // from the live prompt — while the choice, the handle query and the verification around it stay
+  // production. nil keeps the production read. Production never compiles this property.
+  var alertButtonReportsForTesting: ((XCUIElement, Date) throws -> RunnerTests.ReportedAlertButtons)?
+  // Replaces the candidate identity read the labeled acquisition performs for each handle the
+  // label query answers, so a test can inject a failure at the exact throwing predicate seam
+  // while the report and the query around it stay production. The second argument is the reported
+  // frame normalized into the screen's space. nil keeps the production read. Production never
+  // compiles this property.
+  var alertButtonCandidateReadForTesting: ((XCUIElement, CGRect, Date) throws -> Bool)?
   // Unit-test-only seam for the in-place surface probe (`presentedSystemSurfaceHost`): a registered
   // host is an out-of-process XPC service that only comes up because some app presented it, and
   // `open` refuses to launch one, so the foreground answer for every registered host is supplied

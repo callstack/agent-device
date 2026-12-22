@@ -105,6 +105,22 @@ function closeLeaseDecision(
 }
 
 /**
+ * #5129: the live parent facts the attempt bindings resolve, fresh on every call. A binding that
+ * is absent, or names the closing session itself, resolves to nothing — the parent's own close
+ * ends its own lease and app, so only a tracked child borrows either hold. Every attempt gate —
+ * the lease hold, its device split, and the #5774 app hold — resolves through this one lookup.
+ */
+function resolveVerifiedAttemptParent(params: {
+  req: DaemonRequest;
+  ref: SessionRef;
+  sessionStore: SessionStore;
+}): ReturnType<SessionStore['resolveTestAttemptParent']> | undefined {
+  const parentRef = params.req.internal?.testAttemptParent;
+  if (parentRef === undefined || parentRef.address === params.ref.address) return undefined;
+  return params.sessionStore.resolveTestAttemptParent(parentRef);
+}
+
+/**
  * #5129: whether a `test` attempt's close withholds release of the device lease it inherited
  * from the suite's parent. Withhold only when the request carries the suite-trusted attempt
  * binding, the exact current parent it names still holds the same admitted lease (leaseId,
@@ -118,13 +134,9 @@ export function verifiedParentHoldsSessionLease(params: {
   session: SessionState;
   sessionStore: SessionStore;
 }): boolean {
-  const parentRef = params.req.internal?.testAttemptParent;
   const lease = params.session.lease;
-  if (!parentRef || !lease) return false;
-  // Withhold only for the tracked child: the closing session must not be the parent the binding
-  // names, so the parent's own close still ends the lease.
-  if (params.ref.address === parentRef.address) return false;
-  const parentLease = params.sessionStore.resolveTestAttemptParent(parentRef).lease;
+  if (!lease) return false;
+  const parentLease = resolveVerifiedAttemptParent(params)?.lease;
   return Boolean(
     parentLease &&
     parentLease.leaseId === lease.leaseId &&
@@ -148,15 +160,36 @@ export function parentLeaseHold(params: {
   sessionStore: SessionStore;
 }): ParentLeaseHold {
   if (!verifiedParentHoldsSessionLease(params)) return 'none';
-  const parentRef = params.req.internal?.testAttemptParent;
-  const parentDevice =
-    parentRef === undefined
-      ? undefined
-      : params.sessionStore.resolveTestAttemptParent(parentRef).device;
+  const parentDevice = resolveVerifiedAttemptParent(params)?.device;
   return parentDevice !== undefined &&
     sameDeviceIdentity(deviceIdentity(parentDevice), deviceIdentity(params.session.device))
     ? 'same-device'
     : 'other-device';
+}
+
+/**
+ * #5774: whether the suite creator's verified live parent still names this closing session's app
+ * on this device. It resolves like the #5129 lease hold — the suite-trusted binding, still the
+ * live session, not the closing session itself — and reads the parent record only. A missing,
+ * stale, other-device, or renamed-parent binding resolves to false and the close ends the app
+ * as it does today. A caller resolves it at the platform target selection, against the session
+ * that selection receives, so the hold never outlives the record it was decided from.
+ */
+export function verifiedParentNamesSessionApp(params: {
+  req: DaemonRequest;
+  ref: SessionRef;
+  session: SessionState;
+  sessionStore: SessionStore;
+}): boolean {
+  const parent = resolveVerifiedAttemptParent(params);
+  if (
+    parent === undefined ||
+    parent.appBundleId === undefined ||
+    parent.appBundleId !== params.session.appBundleId ||
+    parent.device === undefined
+  )
+    return false;
+  return sameDeviceIdentity(deviceIdentity(parent.device), deviceIdentity(params.session.device));
 }
 
 export function beginSessionLeaseEnd(
