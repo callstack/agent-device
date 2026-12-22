@@ -13,7 +13,7 @@ import type {
 import { assertRequestLeaseAdmission } from './request-admission.ts';
 import type { SessionStore } from '../core/session-store.ts';
 import type { DaemonRequest } from '../core/daemon-request.ts';
-import type { SessionRef, SessionState } from '../core/session-state.ts';
+import type { SessionRef, SessionState, TestAttemptParentFacts } from '../core/session-state.ts';
 import type { DaemonPolicy } from '@agent-device/daemon-contracts/daemon-policy-file';
 
 export type SessionTeardown = (ref: SessionRef) => Promise<void>;
@@ -114,7 +114,7 @@ function resolveVerifiedAttemptParent(params: {
   req: DaemonRequest;
   ref: SessionRef;
   sessionStore: SessionStore;
-}): ReturnType<SessionStore['resolveTestAttemptParent']> {
+}): TestAttemptParentFacts | undefined {
   const parent = params.sessionStore.resolveTestAttemptParent(params.req);
   return parent !== undefined && parent.parentSession === params.ref.address ? undefined : parent;
 }
@@ -138,7 +138,8 @@ export function parentLeaseHold(params: {
 }): ParentLeaseHold {
   const lease = params.session.lease;
   const parent = resolveVerifiedAttemptParent(params);
-  const parentLease = parent?.lease;
+  if (parent === undefined) return 'none';
+  const parentLease = parent.lease;
   if (
     !lease ||
     !parentLease ||
@@ -148,9 +149,7 @@ export function parentLeaseHold(params: {
     parentLease.clientId !== lease.clientId
   )
     return 'none';
-  const parentDevice = parent?.device;
-  return parentDevice !== undefined &&
-    sameDeviceIdentity(deviceIdentity(parentDevice), deviceIdentity(params.session.device))
+  return sameDeviceIdentity(deviceIdentity(parent.device), deviceIdentity(params.session.device))
     ? 'same-device'
     : 'other-device';
 }
@@ -173,8 +172,7 @@ export function verifiedParentNamesSessionApp(params: {
   if (
     parent === undefined ||
     parent.appBundleId === undefined ||
-    parent.appBundleId !== params.session.appBundleId ||
-    parent.device === undefined
+    parent.appBundleId !== params.session.appBundleId
   )
     return false;
   return sameDeviceIdentity(deviceIdentity(parent.device), deviceIdentity(params.session.device));
