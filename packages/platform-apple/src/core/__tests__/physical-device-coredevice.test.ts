@@ -835,6 +835,8 @@ async function expectReadyFailure(answer: ReadyProbeAnswer): Promise<AppError> {
   }
   assert.ok(failure instanceof AppError, 'expected ensureCoreDeviceReady to fail');
   assert.equal(failure.code, 'COMMAND_FAILED');
+  // Readiness only reads the device, so no refusal can follow an action.
+  assert.equal(failure.details?.dispatched, 'no');
   return failure;
 }
 

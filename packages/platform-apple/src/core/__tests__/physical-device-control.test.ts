@@ -61,6 +61,19 @@ test('XCTest readiness uses xcdevice instead of devicectl', async () => {
   );
 });
 
+test('an XCTest readiness refusal discloses that nothing was dispatched', async () => {
+  await assert.rejects(
+    withAppleToolProvider(
+      createLocalAppleToolProvider({
+        runCommand: async () => ({ exitCode: 1, stdout: '', stderr: 'timed out' }),
+      }),
+      async () =>
+        await resolveIosPhysicalDeviceControl(XCTEST_IOS_DEVICE).ensureReady(XCTEST_IOS_DEVICE),
+    ),
+    (error: unknown) => (error as AppError).details?.dispatched === 'no',
+  );
+});
+
 test('app lifecycle uses runner commands for an xctrace-only physical device', async () => {
   const commands: unknown[] = [];
 

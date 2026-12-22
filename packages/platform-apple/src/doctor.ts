@@ -4,6 +4,8 @@ import type { DoctorCheck } from '@agent-device/contracts/observability';
 import type { HostDiagnosticsContext } from '@agent-device/contracts/host-diagnostics';
 import { commandFirstLine } from '@agent-device/provision-kit/toolchain-probe';
 import { hostPlatform } from '@agent-device/host-kit/process';
+import { IOS_DEVICE_UNREACHABLE_HINT } from './core/devicectl.ts';
+import { isCoreDeviceReachable } from './core/devicectl-device.ts';
 import { readIosDeviceReadiness } from './core/physical-device-coredevice.ts';
 import { hasCachedAppleRunnerArtifact, prewarmAppleRunnerCache } from './core/runner-client.ts';
 
@@ -79,6 +81,7 @@ function formatPhysicalDeviceLockLabel(readiness: IosDeviceReadiness): string {
 }
 
 function resolvePhysicalDeviceStatus(readiness: IosDeviceReadiness): DoctorCheck['status'] {
+  if (!isCoreDeviceReachable(readiness.tunnelState)) return 'warn';
   if (readiness.passcodeRequired === true || isReadinessDegraded(readiness)) return 'warn';
   if (!readiness.available || readiness.passcodeRequired === undefined) return 'info';
   return 'pass';
@@ -96,13 +99,15 @@ function formatPhysicalDeviceSummary(device: DeviceInfo, readiness: IosDeviceRea
       ? ['ddi=unavailable']
       : []),
   ];
-  return `Physical iOS device ${device.name}: ${parts.join(', ')}`;
+  const unreachable = isCoreDeviceReachable(readiness.tunnelState) ? '' : ' is unreachable';
+  return `Physical iOS device ${device.name}${unreachable}: ${parts.join(', ')}`;
 }
 
 function resolvePhysicalDeviceHint(
   device: DeviceInfo,
   readiness: IosDeviceReadiness,
 ): string | undefined {
+  if (!isCoreDeviceReachable(readiness.tunnelState)) return IOS_DEVICE_UNREACHABLE_HINT;
   const hints: string[] = [];
   if (readiness.passcodeRequired === true) {
     const bootNote =

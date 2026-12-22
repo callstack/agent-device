@@ -19,7 +19,7 @@ import {
   isDoctorInventoryDeadlineError,
   type DoctorDeviceInventory,
   resolveDoctorDeviceForAppCheck,
-  resolveSoleBootedPhysicalIosDoctorDevice,
+  resolveSolePhysicalIosDoctorDevice,
 } from './session-doctor-device.ts';
 import { probeMetro } from './session-doctor-metro.ts';
 import {
@@ -305,7 +305,7 @@ async function appendLocalDoctorChecks(params: {
       }),
     ]);
   }
-  const deviceCheckDevice = device ?? resolveSoleBootedPhysicalIosDoctorDevice(inventory);
+  const deviceCheckDevice = device ?? resolveSolePhysicalIosDoctorDevice(inventory);
   if (deviceCheckDevice) {
     await stage(async () => await hostDiagnostics.deviceChecks(deviceCheckDevice, context));
   }

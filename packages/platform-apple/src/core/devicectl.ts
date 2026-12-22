@@ -458,6 +458,9 @@ export const IOS_DEVICE_DEVELOPER_MODE_OFF_HINT =
 export const IOS_DEVICE_DEVELOPER_DISK_IMAGE_HINT =
   'Let Xcode finish preparing this device: keep it unlocked and connected by cable, open Xcode > Settings > Platforms (or Window > Devices and Simulators), wait for device support to install, then retry.';
 
+export const IOS_DEVICE_UNREACHABLE_HINT =
+  'CoreDevice cannot reach the device. Connect it by cable or to the same network as this Mac, unlock it, and wait until Xcode Devices lists it as available, then retry.';
+
 export function resolveIosDevicectlHint(stdout: string, stderr: string): string | null {
   const text = `${stdout}\n${stderr}`.toLowerCase();
   if (text.includes('device is busy') && text.includes('connecting')) {
