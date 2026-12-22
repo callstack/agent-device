@@ -35,10 +35,12 @@ describe('Provider-backed integration Android find flow', () => {
   let includeDuplicateAppsRow: boolean;
   let waitClock: CommandClock | undefined;
   let expireNextCapture = false;
+  let captureAborted: boolean;
 
   beforeEach(async ({ onTestFinished }) => {
     adbCalls = [];
     includeDuplicateAppsRow = false;
+    captureAborted = false;
     const ime = createAndroidProviderShellState();
     const adbProvider: AndroidAdbProvider = {
       snapshotHelperArtifact: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
@@ -47,8 +49,8 @@ describe('Provider-backed integration Android find flow', () => {
         if (expireNextCapture && args.join(' ').startsWith('shell am instrument ')) {
           expireNextCapture = false;
           vi.advanceTimersByTime(1);
-          assert.ok(options?.signal?.aborted);
-          options.signal.throwIfAborted();
+          captureAborted = options?.signal?.aborted === true;
+          options?.signal?.throwIfAborted();
         }
         adbCalls.push([...args]);
         updateAndroidProviderImeShellState([...args], ime);
@@ -179,6 +181,7 @@ describe('Provider-backed integration Android find flow', () => {
         expireNextCapture = true;
       };
       const deadline = (await waitForNetwork()).json?.error?.data?.details;
+      assert.equal(captureAborted, true);
       assert.equal(deadline?.reason, WAIT_REASONS.deadlineExceeded.reason);
       assert.equal(deadline.readableCaptures, 1);
       assert.equal(deadline.captures, 2);
