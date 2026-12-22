@@ -78,7 +78,7 @@ test.each([false, true])(
       env: { ...process.env, AGENT_DEVICE_CLAIMS_DIR: path.join(root, 'claims') },
     });
     const session = makeIosSession('default', {
-      bootedByOpen: true,
+      bootOwnership: 'proved',
       appBundleId: 'com.example.app',
     });
     const claim = await acquireDeviceClaim({

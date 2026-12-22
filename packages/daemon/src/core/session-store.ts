@@ -121,9 +121,8 @@ export class SessionStore {
   private readonly scriptWriter: SessionScriptWriter;
 
   /**
-   * Records a suite recording whose completion a live stop or a session teardown committed. A
-   * replay or a recovery never records one, so only the committing caller lets the suite archive
-   * publish the recording.
+   * Records a suite recording committed by a live stop or teardown, never by a replay or recovery,
+   * so only the committing caller lets the suite archive publish it.
    */
   noteSuiteRecordingCommitted(token: string): void {
     this.committedSuiteRecordings.add(token);
@@ -138,9 +137,8 @@ export class SessionStore {
   }
 
   /**
-   * The runtime host this store's sessions live on. Script targets are recorded relative to its
-   * working directory, and the event-log cap is read from its environment; neither is ever taken
-   * from the process this module happens to run inside (#3753).
+   * The runtime host the sessions live on; script targets and the event-log cap come from it,
+   * never from the process this module runs inside (#3753).
    */
   readonly host: HostEnvironment;
 
@@ -234,9 +232,8 @@ export class SessionStore {
   }
 
   /**
-   * The session standing between this open and `deviceId`: the exact-device holder unless it
-   * is the caller's own session or a verified `exemptSession` (#5129); any other overlapping
-   * holder still conflicts.
+   * The session between this open and `deviceId`: the exact-device holder unless it is the
+   * caller's own or a verified `exemptSession` (#5129); any other overlapping holder conflicts.
    */
   findDeviceConflictHolder(
     deviceId: string,
@@ -485,9 +482,8 @@ export class SessionStore {
     // The remote caller already holds the latest version; a daemon-side teardown file would be orphaned.
     if (remoteScriptDelivery(session)) return;
     this.recordRepairFinalizeCloseIfCommitting(ref);
-    // #1258: no live request here (idle-reap/daemon-shutdown teardown), so
-    // the only source of `force` is whatever was persisted on the session at
-    // arm time.
+    // #1258: no live request here (idle-reap/daemon-shutdown teardown), so the only source of
+    // `force` is whatever was persisted on the session at arm time.
     const result = this.writeSessionLog(ref, {
       force: effectiveWriteForce(session, undefined),
     });
@@ -593,12 +589,7 @@ export class SessionStore {
     session.lastActivityAtMs = atMs;
   }
 
-  /**
-   * Keep boot ownership and its launch identity together for the same device identity. A `none`
-   * write — a re-open that proved nothing — keeps the recorded disproval: it establishes no ownership
-   * of its own, and a session that disproved a boot is still the same promise to report keeping that
-   * device running, whether this re-open then succeeds or fails partway.
-   */
+  /** Keep boot ownership and its launch identity together for the same device identity. */
   updateOpenDevice(
     ref: SessionRef,
     device: DeviceInfo,
@@ -608,8 +599,7 @@ export class SessionStore {
   ): void {
     const current = this.requireCurrent(ref);
     const retainsBoot = sameDeviceIdentity(deviceIdentity(current.device), deviceIdentity(device));
-    const provesBoot = bootOwnership === 'proved' || bootOwnership === 'inferred';
-    const ownsBoot = provesBoot || (retainsBoot && current.bootedByOpen === true);
+    const provesBoot = ownsBootStop(bootOwnership);
     this.update(ref, {
       device,
       // Provisional opens keep the previous route until the new launch commits.
@@ -619,17 +609,10 @@ export class SessionStore {
         : retainsBoot
           ? current.androidLaunchIdentity
           : undefined,
-      bootedByOpen: ownsBoot ? true : undefined,
-      // #4791: the reason rides the ownership it refused. A write that owns a stop — including a
-      // re-open that disproves its OWN boot while an earlier open of this same device proved one and
-      // #4162 keeps it — reports nothing, because close stops on the preserved proof.
-      bootOwnerUnverified: ownsBoot
-        ? undefined
-        : bootOwnership === 'disproved'
-          ? true
-          : retainsBoot
-            ? current.bootOwnerUnverified
-            : undefined,
+      bootOwnership: recordedBootOwnership(
+        retainsBoot ? current.bootOwnership : undefined,
+        bootOwnership,
+      ),
     });
   }
 
@@ -728,9 +711,7 @@ export class SessionStore {
     return resolveSessionDir(this.sessionsDir, sessionName);
   }
 
-  // Daemon state dir (parent of the `sessions/` dir), matching daemonPaths.baseDir. Called via
-  // sessionStore.resolveDaemonStateDir() in session-lifecycle/internal/session-open.ts and
-  // session-lifecycle/internal/session-close.ts.
+  // Daemon state dir (parent of the `sessions/` dir), matching daemonPaths.baseDir.
   resolveDaemonStateDir(): string {
     return path.dirname(this.sessionsDir);
   }
@@ -757,6 +738,28 @@ export class SessionStore {
   private journalRoot(): string {
     return path.join(this.resolveDaemonStateDir(), 'session-journals');
   }
+}
+
+/** #4162: whether the recorded ownership owes close the stop — a proved or inferred boot. */
+export function ownsBootStop(
+  bootOwnership: CloseBootOwnership | undefined,
+): bootOwnership is 'proved' | 'inferred' {
+  return bootOwnership === 'proved' || bootOwnership === 'inferred';
+}
+
+/**
+ * #4162/#4791: the member `updateOpenDevice` records for a device transition, in precedence
+ * order: a proving write, then the same-device recorded proof, then a disproof, then whatever
+ * was recorded.
+ */
+function recordedBootOwnership(
+  retained: SessionState['bootOwnership'],
+  bootOwnership: CloseBootOwnership,
+): SessionState['bootOwnership'] {
+  if (ownsBootStop(bootOwnership)) return bootOwnership;
+  if (ownsBootStop(retained)) return retained;
+  if (bootOwnership === 'disproved') return 'disproved';
+  return retained;
 }
 
 function removeEmptySessionDirectory(directory: string): void {
