@@ -72,7 +72,7 @@ export function createAdbProvider(
         if (isCommandTimeoutError(error) && command[0] === 'install') {
           error.details = {
             ...error.details,
-            hint: 'ADC uses a private ADB server. Check the lease connection and try a smaller APK. The install timeout includes upload time.',
+            hint: 'ADC uses a private ADB server. Check the lease connection and the device screen for an install confirmation prompt, then retry. The timeout includes upload time. For a large app, try a smaller APK.',
           };
         }
         throw error;

@@ -66,7 +66,7 @@ it.skipIf(process.platform === 'win32')(
 );
 
 it.skipIf(process.platform === 'win32')(
-  'an install timeout explains the private server and preserves the timeout',
+  'app and helper install timeouts explain the private server and confirmation prompt',
   async () => {
     const sdk = await mkdtempForTest('adc-timeout-');
     const tools = path.join(sdk, 'platform-tools');
@@ -78,12 +78,16 @@ it.skipIf(process.platform === 'win32')(
       ...process.env,
       ANDROID_HOME: sdk,
     });
-    for (const target of [[], ['-s', 'leased']]) {
-      await expect(
-        provider.exec([...target, 'install', '-r', 'app.apk'], { timeoutMs: 200 }),
-      ).rejects.toMatchObject({
+    for (const args of [
+      ['install', '-r', 'app.apk'],
+      ['-s', 'leased', 'install', '-r', 'helper.apk'],
+    ]) {
+      await expect(provider.exec(args, { timeoutMs: 200 })).rejects.toMatchObject({
         code: 'COMMAND_FAILED',
-        details: { timeoutMs: 200, hint: expect.stringContaining('private ADB server') },
+        details: {
+          timeoutMs: 200,
+          hint: expect.stringMatching(/private ADB server.*device screen.*confirmation prompt/),
+        },
       });
     }
   },
