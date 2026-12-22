@@ -14,7 +14,7 @@ import {
   appendDeviceInventoryCheck,
   createDoctorLocalInventory,
   isDoctorInventoryDeadlineError,
-  resolveSoleBootedPhysicalIosDoctorDevice,
+  resolveSolePhysicalIosDoctorDevice,
 } from '../session-doctor-device.ts';
 import { appendDoctorCheck } from '../session-doctor-output.ts';
 import { createDoctorDeadline } from '../session-doctor-deadline.ts';
@@ -520,7 +520,7 @@ test('a doctor check streams an uncolored line and its status as a marker', asyn
   ]);
 });
 
-test('resolveSoleBootedPhysicalIosDoctorDevice returns only a sole booted physical iOS device', () => {
+test('resolveSolePhysicalIosDoctorDevice returns the sole physical iOS device doctor can mean', () => {
   const physicalIos: DeviceInfo = {
     platform: 'apple',
     appleOs: 'ios',
@@ -530,7 +530,7 @@ test('resolveSoleBootedPhysicalIosDoctorDevice returns only a sole booted physic
     booted: true,
   };
   assert.equal(
-    resolveSoleBootedPhysicalIosDoctorDevice({
+    resolveSolePhysicalIosDoctorDevice({
       devices: [physicalIos],
       hostDevices: [physicalIos],
       platform: 'ios',
@@ -539,7 +539,7 @@ test('resolveSoleBootedPhysicalIosDoctorDevice returns only a sole booted physic
     physicalIos,
   );
   assert.equal(
-    resolveSoleBootedPhysicalIosDoctorDevice({
+    resolveSolePhysicalIosDoctorDevice({
       devices: [BOOTED_IOS_SIMULATOR],
       hostDevices: [BOOTED_IOS_SIMULATOR],
       platform: 'ios',
@@ -548,7 +548,7 @@ test('resolveSoleBootedPhysicalIosDoctorDevice returns only a sole booted physic
     undefined,
   );
   assert.equal(
-    resolveSoleBootedPhysicalIosDoctorDevice({
+    resolveSolePhysicalIosDoctorDevice({
       devices: [physicalIos, BOOTED_IOS_SIMULATOR],
       hostDevices: [physicalIos, BOOTED_IOS_SIMULATOR],
       platform: 'ios',
@@ -556,5 +556,19 @@ test('resolveSoleBootedPhysicalIosDoctorDevice returns only a sole booted physic
     }),
     undefined,
   );
-  assert.equal(resolveSoleBootedPhysicalIosDoctorDevice(undefined), undefined);
+  const unreachable: DeviceInfo = { ...physicalIos, id: 'IPHONE-2', booted: false };
+  const select = (...devices: DeviceInfo[]) =>
+    resolveSolePhysicalIosDoctorDevice({
+      devices,
+      hostDevices: devices,
+      platform: 'ios',
+      target: 'mobile',
+    });
+  assert.equal(select(unreachable), unreachable);
+  assert.equal(select(unreachable, physicalIos), physicalIos);
+  assert.equal(select(unreachable, BOOTED_IOS_SIMULATOR), undefined);
+  assert.equal(select(unreachable, { ...unreachable, id: 'IPHONE-3' }), undefined);
+  assert.equal(select({ ...BOOTED_IOS_SIMULATOR, booted: false }), undefined);
+  assert.equal(select(), undefined);
+  assert.equal(resolveSolePhysicalIosDoctorDevice(undefined), undefined);
 });

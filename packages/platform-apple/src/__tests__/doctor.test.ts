@@ -214,3 +214,26 @@ test('physical device readiness reports pass, locked/degraded warn, and unreadab
   assert.equal(lockUnreadable?.status, 'info');
   assert.match(lockUnreadable?.hint ?? '', /devicectl device info lockState/);
 });
+
+test('an unreachable physical device warns with the step that reaches it', async () => {
+  mockReadIosDeviceReadiness.mockResolvedValue({
+    available: false,
+    reason: 'device_readiness_unreadable',
+    hint: 'Read details directly.',
+    transportType: 'localNetwork',
+    tunnelState: 'unavailable',
+  });
+  const check = await applePhysicalDeviceReadinessCheck(IOS_DEVICE, contextWith());
+
+  assert.equal(check?.status, 'warn');
+  assert.match(check?.summary ?? '', /iPhone is unreachable: .*tunnel=unavailable/);
+  assert.match(check?.hint ?? '', /^CoreDevice cannot reach the device\. Connect it/);
+
+  // Stale paired facts do not displace the step that has to come first.
+  mockReadIosDeviceReadiness.mockResolvedValue(
+    ready({ tunnelState: 'unavailable', developerMode: 'disabled', passcodeRequired: undefined }),
+  );
+  const stale = await applePhysicalDeviceReadinessCheck(IOS_DEVICE, contextWith());
+  assert.equal(stale?.status, 'warn');
+  assert.equal(stale?.hint, check?.hint);
+});

@@ -1,5 +1,5 @@
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { AppError, discloseDispatch, type ReasonTable } from '@agent-device/kernel/errors';
 import { execFailureDetails, type ExecResult } from '@agent-device/host-kit/command';
 import type {
   IosDeveloperDiskImageState,
@@ -16,6 +16,7 @@ import { completeDevicectlSections, isCoreDeviceReachable } from './devicectl-de
 import {
   IOS_DEVICE_DEVELOPER_DISK_IMAGE_HINT,
   IOS_DEVICE_DEVELOPER_MODE_OFF_HINT,
+  IOS_DEVICE_UNREACHABLE_HINT,
   IOS_DEVICECTL_DEFAULT_HINT,
   resolveIosDevicectlHint,
   runIosDevicectl,
@@ -87,7 +88,7 @@ export async function ensureCoreDeviceReady(
           kind: 'not_ready',
           deviceId: device.id,
           tunnelState,
-          hint: 'CoreDevice cannot reach the device. Connect it by cable or to the same network as this Mac, unlock it, and wait until Xcode Devices lists it as available, then retry.',
+          hint: IOS_DEVICE_UNREACHABLE_HINT,
         });
       }
       return;
@@ -103,7 +104,7 @@ export async function ensureCoreDeviceReady(
       }),
     );
   } catch (error) {
-    throw normalizeCoreDeviceReadyError(device.id, error);
+    throw discloseDispatch(normalizeCoreDeviceReadyError(device.id, error), 'no');
   }
 }
 

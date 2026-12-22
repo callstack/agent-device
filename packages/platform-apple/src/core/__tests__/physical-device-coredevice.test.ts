@@ -14,7 +14,12 @@ import {
   requireWiredIosConnection,
   resolveIosReadyHint,
 } from '../physical-device-coredevice.ts';
-import { AppError } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  createRequestCanceledError,
+  isRequestCanceledError,
+} from '@agent-device/kernel/errors';
+import type { ExecResult } from '@agent-device/host-kit/command';
 import {
   IOS_DEVICE_DEVELOPER_DISK_IMAGE_HINT,
   IOS_DEVICE_DEVELOPER_MODE_OFF_HINT,
@@ -774,6 +779,43 @@ test('ensureCoreDeviceReady keeps a plain error as the probe-failure cause', asy
   assert.equal(error.cause, cause);
 });
 
+test('every XCTest readiness refusal keeps its facts and discloses that nothing was dispatched', async () => {
+  const refuse = async (runCommand: () => Promise<ExecResult>): Promise<AppError> => {
+    const failure = await withAppleToolProvider(
+      createLocalAppleToolProvider({ runCommand }),
+      async () =>
+        await resolveIosPhysicalDeviceControl(XCTEST_IOS_DEVICE)
+          .ensureReady(XCTEST_IOS_DEVICE)
+          .catch((error: unknown) => error),
+    );
+    assert.ok(failure instanceof AppError);
+    assert.equal(failure.code, 'COMMAND_FAILED');
+    assert.equal(failure.details?.dispatched, 'no');
+    return failure;
+  };
+
+  const exited = await refuse(async () => ({ exitCode: 1, stdout: '', stderr: 'not found' }));
+  assert.match(exited.message, /not ready for XCTest automation/);
+  assert.equal(exited.details?.backend, 'xctest');
+
+  const timedOut = await refuse(async () => {
+    throw new AppError('COMMAND_FAILED', 'xcrun timed out after 18000ms', { timeoutMs: 18_000 });
+  });
+  assert.equal(timedOut.message, 'xcrun timed out after 18000ms');
+  assert.equal(timedOut.details?.timeoutMs, 18_000);
+
+  const canceled = await refuse(async () => {
+    throw createRequestCanceledError();
+  });
+  assert.equal(isRequestCanceledError(canceled), true);
+
+  const cause = new Error('spawn failed');
+  const unspawned = await refuse(async () => {
+    throw cause;
+  });
+  assert.equal(unspawned.cause, cause);
+});
+
 test('parseIosDeviceLockStatePayload reads booleans and ignores malformed values', () => {
   assert.deepEqual(
     parseIosDeviceLockStatePayload({
@@ -835,6 +877,8 @@ async function expectReadyFailure(answer: ReadyProbeAnswer): Promise<AppError> {
   }
   assert.ok(failure instanceof AppError, 'expected ensureCoreDeviceReady to fail');
   assert.equal(failure.code, 'COMMAND_FAILED');
+  // Readiness only reads the device, so no refusal can follow an action.
+  assert.equal(failure.details?.dispatched, 'no');
   return failure;
 }
 

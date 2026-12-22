@@ -4,6 +4,8 @@ import type { DoctorCheck } from '@agent-device/contracts/observability';
 import type { HostDiagnosticsContext } from '@agent-device/contracts/host-diagnostics';
 import { commandFirstLine } from '@agent-device/provision-kit/toolchain-probe';
 import { hostPlatform } from '@agent-device/host-kit/process';
+import { IOS_DEVICE_UNREACHABLE_HINT } from './core/devicectl.ts';
+import { isCoreDeviceReachable } from './core/devicectl-device.ts';
 import { readIosDeviceReadiness } from './core/physical-device-coredevice.ts';
 import { hasCachedAppleRunnerArtifact, prewarmAppleRunnerCache } from './core/runner-client.ts';
 
@@ -84,8 +86,8 @@ function resolvePhysicalDeviceStatus(readiness: IosDeviceReadiness): DoctorCheck
   return 'pass';
 }
 
-function formatPhysicalDeviceSummary(device: DeviceInfo, readiness: IosDeviceReadiness): string {
-  const parts = [
+function formatPhysicalDeviceFacts(readiness: IosDeviceReadiness): string {
+  return [
     `transport=${readiness.transportType ?? 'unknown'}`,
     `tunnel=${readiness.tunnelState ?? 'unknown'}`,
     `lock=${formatPhysicalDeviceLockLabel(readiness)}`,
@@ -95,8 +97,28 @@ function formatPhysicalDeviceSummary(device: DeviceInfo, readiness: IosDeviceRea
     ...(readiness.available && readiness.developerDiskImage === 'unavailable'
       ? ['ddi=unavailable']
       : []),
-  ];
-  return `Physical iOS device ${device.name}: ${parts.join(', ')}`;
+  ].join(', ');
+}
+
+function physicalDeviceVerdict(
+  device: DeviceInfo,
+  readiness: IosDeviceReadiness,
+): Pick<DoctorCheck, 'status' | 'summary' | 'hint'> {
+  const facts = formatPhysicalDeviceFacts(readiness);
+  // Every other fact is stale while the device is unreachable, so only the step that reaches it helps.
+  if (!isCoreDeviceReachable(readiness.tunnelState)) {
+    return {
+      status: 'warn',
+      summary: `Physical iOS device ${device.name} is unreachable: ${facts}`,
+      hint: IOS_DEVICE_UNREACHABLE_HINT,
+    };
+  }
+  const hint = resolvePhysicalDeviceHint(device, readiness);
+  return {
+    status: resolvePhysicalDeviceStatus(readiness),
+    summary: `Physical iOS device ${device.name}: ${facts}`,
+    ...(hint ? { hint } : {}),
+  };
 }
 
 function resolvePhysicalDeviceHint(
@@ -134,12 +156,9 @@ export async function applePhysicalDeviceReadinessCheck(
   context.emitProgress(`Checking physical iOS device state (${device.name})...`);
   const readiness = await readIosDeviceReadiness(device, budgetMs, context.signal);
   context.signal?.throwIfAborted();
-  const hint = resolvePhysicalDeviceHint(device, readiness);
   return {
     id: 'ios-physical-device',
-    status: resolvePhysicalDeviceStatus(readiness),
-    summary: formatPhysicalDeviceSummary(device, readiness),
-    ...(hint ? { hint } : {}),
+    ...physicalDeviceVerdict(device, readiness),
     evidence: {
       transportType: readiness.transportType ?? null,
       tunnelState: readiness.tunnelState ?? null,

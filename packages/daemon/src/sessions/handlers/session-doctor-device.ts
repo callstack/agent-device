@@ -102,13 +102,14 @@ export async function appendDeviceInventoryCheck(
   }
 }
 
-export function resolveSoleBootedPhysicalIosDoctorDevice(
+/** The phone doctor means: the only booted device, or the only matching device when none is booted. */
+export function resolveSolePhysicalIosDoctorDevice(
   inventory: DoctorDeviceInventory | undefined,
 ): DeviceInfo | undefined {
   if (!inventory) return undefined;
   const booted = inventory.devices.filter((device) => device.booted === true);
-  if (booted.length !== 1) return undefined;
-  const [candidate] = booted;
+  const [candidate, ...others] = booted.length > 0 ? booted : inventory.devices;
+  if (others.length > 0) return undefined;
   return candidate && isIosFamily(candidate) && candidate.kind === 'device' ? candidate : undefined;
 }
 
