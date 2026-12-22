@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test } from 'vitest';
 import type { IosDeviceReadiness } from '@agent-device/apple-runner';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { IOS_DEVICECTL_MIN_TIMEOUT_SECONDS } from '../config.ts';
+import { IOS_DEVICE_READY_TIMEOUT_MS, IOS_DEVICECTL_MIN_TIMEOUT_SECONDS } from '../config.ts';
 import {
   ensureCoreDeviceReady,
   launchCoreDeviceApp,
@@ -14,7 +14,6 @@ import {
   requireWiredIosConnection,
   resolveIosReadyHint,
 } from '../physical-device-coredevice.ts';
-import { IOS_DEVICE_READY_TIMEOUT_MS } from '../physical-device-constants.ts';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   IOS_DEVICE_DEVELOPER_DISK_IMAGE_HINT,
@@ -187,16 +186,29 @@ test('parseIosDeviceDetailsPayload reads the developer mode toggle and the disk 
   );
 });
 
-test('parseIosDeviceDetailsPayload reads one field per fact and not the display mirror', () => {
-  // `result.properties.state` mirrors the toggle in a structured form the tool renders for humans.
-  // Reading it too would give two sources for one fact, so the mirror stays unread and a payload
-  // that carries only the mirror reports nothing (#2683).
-  assert.deepEqual(
-    parseIosDeviceDetailsPayload({
-      result: { properties: { state: { developerModeStatus: { enabled: { mode: 1 } } } } },
+test('a report without the deprecated sections answers everything but the disk image', async () => {
+  // `devicectl --omit-deprecated-fields-in-json` shows the form that outlives the legacy sections. It
+  // has no disk image answer, and that has to stay unknown rather than read as a missing image.
+  const readiness = await readDeviceDetails(
+    JSON.stringify({
+      info: { outcome: 'success' },
+      result: {
+        properties: {
+          connection: { state: 'connected', transportType: 'wired' },
+          state: { bootState: 'booted', developerModeStatus: { disabled: {} } },
+        },
+      },
     }),
-    {},
   );
+
+  assert.deepEqual(readiness, {
+    available: true,
+    developerMode: 'disabled',
+    developerDiskImage: 'unknown',
+    transportType: 'wired',
+    tunnelState: 'connected',
+    remedies: DEVICE_REMEDIES,
+  });
 });
 
 test('parseIosDeviceDetailsPayload ignores malformed device states', () => {
@@ -224,9 +236,13 @@ test('resolveIosReadyHint falls back to generic guidance', () => {
 
 function detailsPayloadWithTransport(transportType: string): string {
   const payload = JSON.parse(DEVICE_INFO_DETAILS_TEXT) as {
-    result: { connectionProperties: { transportType: string } };
+    result: {
+      connectionProperties: { transportType: string };
+      properties: { connection: { transportType: string } };
+    };
   };
   payload.result.connectionProperties.transportType = transportType;
+  payload.result.properties.connection.transportType = transportType;
   return JSON.stringify(payload);
 }
 

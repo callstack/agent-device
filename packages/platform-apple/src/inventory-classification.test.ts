@@ -2,10 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import {
   isAppleProductType,
-  isSupportedAppleDevicectlDevice,
   mapDevicectlAppleDevice,
   resolveAppleOs,
-  resolveAppleTargetFromDevicectlDevice,
 } from './inventory-classification.ts';
 
 test('devicectl classification recognizes Apple families without relying on a device name', () => {
@@ -14,19 +12,19 @@ test('devicectl classification recognizes Apple families without relying on a de
   assert.equal(isAppleProductType('RealityDevice14,1'), true);
   assert.equal(isAppleProductType('Pixel 9'), false);
   assert.equal(
-    isSupportedAppleDevicectlDevice({
-      hardwareProperties: { productType: 'AppleTV11,1' },
+    mapDevicectlAppleDevice({
+      hardwareProperties: { productType: 'AppleTV11,1', udid: 'tv-1' },
       deviceProperties: { name: 'Living Room' },
-    }),
-    true,
+    })?.target,
+    'tv',
   );
 });
 
 test('devicectl classification resolves tvOS, iPadOS, and visionOS vocabulary', () => {
   assert.equal(
-    resolveAppleTargetFromDevicectlDevice({
-      hardwareProperties: { platform: 'tvOS' },
-    }),
+    mapDevicectlAppleDevice({
+      hardwareProperties: { platform: 'tvOS', udid: 'tv-1' },
+    })?.target,
     'tv',
   );
   assert.equal(resolveAppleOs('mobile', ['iPad16,3']), 'ipados');
@@ -78,7 +76,7 @@ test('devicectl records report a paired device CoreDevice cannot reach as not bo
   assert.equal(
     mapDevicectlAppleDevice({
       hardwareProperties: { platform: 'iOS', productType: 'iPhone18,1', udid: 'phone-1' },
-      connectionProperties: { tunnelState: 3 as unknown as string },
+      connectionProperties: { tunnelState: 3 },
     })?.booted,
     true,
   );
@@ -106,4 +104,43 @@ test('devicectl records report the marketing model and OS version', () => {
   assert.equal(device?.name, 'Oskar iPhone');
   assert.equal(device?.model, 'iPhone 17 Pro');
   assert.equal(device?.osVersion, '26.5');
+});
+
+test('devicectl records that carry only `properties` map like the legacy form', () => {
+  const legacy = {
+    identifier: '11111111-2222-4333-8444-555555555555',
+    hardwareProperties: {
+      deviceType: 'iPad',
+      marketingName: 'iPad Pro',
+      platform: 'iOS',
+      productType: 'iPad16,3',
+      udid: '00000000-0000000000000001',
+    },
+    deviceProperties: { name: 'Test tablet', osVersionNumber: '27.3' },
+    connectionProperties: { tunnelState: 'unavailable' },
+  };
+  const { osVersionNumber, ...state } = legacy.deviceProperties;
+  const current = {
+    identifier: legacy.identifier,
+    properties: {
+      connection: { state: legacy.connectionProperties.tunnelState },
+      hardware: legacy.hardwareProperties,
+      software: { osVersionNumber: { components: [27, 3], stringValue: osVersionNumber } },
+      state,
+    },
+  };
+  const device = mapDevicectlAppleDevice(current);
+  assert.deepEqual(device, mapDevicectlAppleDevice(legacy));
+  assert.deepEqual(device, {
+    platform: 'apple',
+    id: '00000000-0000000000000001',
+    name: 'Test tablet',
+    kind: 'device',
+    target: 'mobile',
+    appleOs: 'ipados',
+    model: 'iPad Pro',
+    osVersion: '27.3',
+    iosPhysicalDeviceBackend: 'coredevice',
+    booted: false,
+  });
 });
