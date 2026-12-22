@@ -46,6 +46,7 @@ import type {
 import { resolveDeviceReadinessInput } from '../../core/device-readiness-input.ts';
 import { composeAndroidEmulatorLaunchStop } from '../android-emulator-launch-stop.ts';
 import { requestCwd } from '../../core/context.ts';
+import { listSessionSelectorConflicts } from '../../core/session-selector.ts';
 import type { DaemonPlatformServices } from '../../core/platform-services.ts';
 import type { InstalledAppInfo } from '@agent-device/contracts/app-inventory-runtime';
 import type { BoundDeviceRuntime } from '@agent-device/contracts/platform-runtime';
@@ -305,7 +306,11 @@ async function appendLocalDoctorChecks(params: {
       }),
     ]);
   }
-  const deviceCheckDevice = device ?? resolveSolePhysicalIosDoctorDevice(inventory);
+  // Doctor may run in a session whose device is not the one the caller names.
+  const namesOtherDevice =
+    session !== undefined && listSessionSelectorConflicts(session, req.flags).length > 0;
+  const deviceCheckDevice =
+    (namesOtherDevice ? undefined : device) ?? resolveSolePhysicalIosDoctorDevice(inventory);
   if (deviceCheckDevice) {
     await stage(async () => await hostDiagnostics.deviceChecks(deviceCheckDevice, context));
   }

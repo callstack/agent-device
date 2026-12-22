@@ -81,14 +81,13 @@ function formatPhysicalDeviceLockLabel(readiness: IosDeviceReadiness): string {
 }
 
 function resolvePhysicalDeviceStatus(readiness: IosDeviceReadiness): DoctorCheck['status'] {
-  if (!isCoreDeviceReachable(readiness.tunnelState)) return 'warn';
   if (readiness.passcodeRequired === true || isReadinessDegraded(readiness)) return 'warn';
   if (!readiness.available || readiness.passcodeRequired === undefined) return 'info';
   return 'pass';
 }
 
-function formatPhysicalDeviceSummary(device: DeviceInfo, readiness: IosDeviceReadiness): string {
-  const parts = [
+function formatPhysicalDeviceFacts(readiness: IosDeviceReadiness): string {
+  return [
     `transport=${readiness.transportType ?? 'unknown'}`,
     `tunnel=${readiness.tunnelState ?? 'unknown'}`,
     `lock=${formatPhysicalDeviceLockLabel(readiness)}`,
@@ -98,16 +97,34 @@ function formatPhysicalDeviceSummary(device: DeviceInfo, readiness: IosDeviceRea
     ...(readiness.available && readiness.developerDiskImage === 'unavailable'
       ? ['ddi=unavailable']
       : []),
-  ];
-  const unreachable = isCoreDeviceReachable(readiness.tunnelState) ? '' : ' is unreachable';
-  return `Physical iOS device ${device.name}${unreachable}: ${parts.join(', ')}`;
+  ].join(', ');
+}
+
+function physicalDeviceVerdict(
+  device: DeviceInfo,
+  readiness: IosDeviceReadiness,
+): Pick<DoctorCheck, 'status' | 'summary' | 'hint'> {
+  const facts = formatPhysicalDeviceFacts(readiness);
+  // Every other fact is stale while the device is unreachable, so only the step that reaches it helps.
+  if (!isCoreDeviceReachable(readiness.tunnelState)) {
+    return {
+      status: 'warn',
+      summary: `Physical iOS device ${device.name} is unreachable: ${facts}`,
+      hint: IOS_DEVICE_UNREACHABLE_HINT,
+    };
+  }
+  const hint = resolvePhysicalDeviceHint(device, readiness);
+  return {
+    status: resolvePhysicalDeviceStatus(readiness),
+    summary: `Physical iOS device ${device.name}: ${facts}`,
+    ...(hint ? { hint } : {}),
+  };
 }
 
 function resolvePhysicalDeviceHint(
   device: DeviceInfo,
   readiness: IosDeviceReadiness,
 ): string | undefined {
-  if (!isCoreDeviceReachable(readiness.tunnelState)) return IOS_DEVICE_UNREACHABLE_HINT;
   const hints: string[] = [];
   if (readiness.passcodeRequired === true) {
     const bootNote =
@@ -139,12 +156,9 @@ export async function applePhysicalDeviceReadinessCheck(
   context.emitProgress(`Checking physical iOS device state (${device.name})...`);
   const readiness = await readIosDeviceReadiness(device, budgetMs, context.signal);
   context.signal?.throwIfAborted();
-  const hint = resolvePhysicalDeviceHint(device, readiness);
   return {
     id: 'ios-physical-device',
-    status: resolvePhysicalDeviceStatus(readiness),
-    summary: formatPhysicalDeviceSummary(device, readiness),
-    ...(hint ? { hint } : {}),
+    ...physicalDeviceVerdict(device, readiness),
     evidence: {
       transportType: readiness.transportType ?? null,
       tunnelState: readiness.tunnelState ?? null,

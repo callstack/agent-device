@@ -1,7 +1,7 @@
 import type { ScreenshotCaptureFacts } from '@agent-device/contracts/interactor-types';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { EnvMap } from '@agent-device/kernel/source-value';
-import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
+import { AppError, asAppError, discloseDispatch } from '@agent-device/kernel/errors';
 import { execFailureDetails } from '@agent-device/host-kit/command';
 import type { AppsFilter } from '@agent-device/contracts/device';
 import type { IosAppInfo, IosDeviceAppProcesses } from './app-info.ts';
@@ -176,14 +176,14 @@ async function ensureXctestDeviceReady(device: DeviceInfo, signal?: AbortSignal)
     `--timeout=${timeoutSeconds}`,
     device.id,
   ];
-  const result = await runXcrun(args, {
-    allowFailure: true,
-    signal,
-    timeoutMs: IOS_DEVICE_READY_TIMEOUT_MS + IOS_DEVICE_READY_COMMAND_TIMEOUT_BUFFER_MS,
-  });
-  if (result.exitCode === 0) return;
-  throw discloseDispatch(
-    new AppError(
+  try {
+    const result = await runXcrun(args, {
+      allowFailure: true,
+      signal,
+      timeoutMs: IOS_DEVICE_READY_TIMEOUT_MS + IOS_DEVICE_READY_COMMAND_TIMEOUT_BUFFER_MS,
+    });
+    if (result.exitCode === 0) return;
+    throw new AppError(
       'COMMAND_FAILED',
       'iOS device is not ready for XCTest automation',
       execFailureDetails(result, {
@@ -193,9 +193,10 @@ async function ensureXctestDeviceReady(device: DeviceInfo, signal?: AbortSignal)
         backend: 'xctest',
         hint: 'Keep the device unlocked, trusted, connected, and visible in `xcrun xcdevice list`, then retry.',
       }),
-    ),
-    'no',
-  );
+    );
+  } catch (error) {
+    throw discloseDispatch(asAppError(error, 'COMMAND_FAILED'), 'no');
+  }
 }
 
 async function launchXctestDeviceApp(

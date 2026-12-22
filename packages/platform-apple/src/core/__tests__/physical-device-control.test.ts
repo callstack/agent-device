@@ -4,7 +4,12 @@ import path from 'node:path';
 import { test } from 'vitest';
 import { IOS_DEVICE as SHARED_IOS_DEVICE } from '../../__tests__/device-fixtures.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import type { AppError } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  createRequestCanceledError,
+  isRequestCanceledError,
+} from '@agent-device/kernel/errors';
+import type { ExecResult } from '@agent-device/host-kit/command';
 import { createAppleInteractor } from '../../interactor.ts';
 import { closeIosApp, openIosApp } from '../app-launch.ts';
 import { listIosApps } from '../app-resolution.ts';
@@ -61,17 +66,41 @@ test('XCTest readiness uses xcdevice instead of devicectl', async () => {
   );
 });
 
-test('an XCTest readiness refusal discloses that nothing was dispatched', async () => {
-  await assert.rejects(
-    withAppleToolProvider(
-      createLocalAppleToolProvider({
-        runCommand: async () => ({ exitCode: 1, stdout: '', stderr: 'timed out' }),
-      }),
+test('every XCTest readiness refusal keeps its facts and discloses that nothing was dispatched', async () => {
+  const refuse = async (runCommand: () => Promise<ExecResult>): Promise<AppError> => {
+    const failure = await withAppleToolProvider(
+      createLocalAppleToolProvider({ runCommand }),
       async () =>
-        await resolveIosPhysicalDeviceControl(XCTEST_IOS_DEVICE).ensureReady(XCTEST_IOS_DEVICE),
-    ),
-    (error: unknown) => (error as AppError).details?.dispatched === 'no',
-  );
+        await resolveIosPhysicalDeviceControl(XCTEST_IOS_DEVICE)
+          .ensureReady(XCTEST_IOS_DEVICE)
+          .catch((error: unknown) => error),
+    );
+    assert.ok(failure instanceof AppError);
+    assert.equal(failure.code, 'COMMAND_FAILED');
+    assert.equal(failure.details?.dispatched, 'no');
+    return failure;
+  };
+
+  const exited = await refuse(async () => ({ exitCode: 1, stdout: '', stderr: 'not found' }));
+  assert.match(exited.message, /not ready for XCTest automation/);
+  assert.equal(exited.details?.backend, 'xctest');
+
+  const timedOut = await refuse(async () => {
+    throw new AppError('COMMAND_FAILED', 'xcrun timed out after 18000ms', { timeoutMs: 18_000 });
+  });
+  assert.equal(timedOut.message, 'xcrun timed out after 18000ms');
+  assert.equal(timedOut.details?.timeoutMs, 18_000);
+
+  const canceled = await refuse(async () => {
+    throw createRequestCanceledError();
+  });
+  assert.equal(isRequestCanceledError(canceled), true);
+
+  const cause = new Error('spawn failed');
+  const unspawned = await refuse(async () => {
+    throw cause;
+  });
+  assert.equal(unspawned.cause, cause);
 });
 
 test('app lifecycle uses runner commands for an xctrace-only physical device', async () => {
