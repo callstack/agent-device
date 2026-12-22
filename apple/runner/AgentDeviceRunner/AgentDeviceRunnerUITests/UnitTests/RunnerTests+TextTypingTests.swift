@@ -156,8 +156,9 @@ extension RunnerTests {
 
   @MainActor
   func testAppendReportsUnconfirmedWhenAutoSubmitClearsTheField() throws {
-    let textField = try launchRemovableInputFixture("--agent-device-text-entry-auto-submit-and-clear")
+    let textField = try launchHardwareKeyboardFixture("--agent-device-text-entry-auto-submit-and-clear")
     try tapHardwareKeyboardInput(commandId: "tap-auto-submit-and-clear")
+    try skipUnlessSoftwareKeyboardIsHidden()
 
     let response = try executeOnMainPrepared(
       command: try runnerCommandFixture(
@@ -175,11 +176,12 @@ extension RunnerTests {
 
   @MainActor
   func testAppendWithSubmitKeyReportsUnconfirmedWhenPrefilledFieldClearsToPlaceholder() throws {
-    let textField = try launchRemovableInputFixture(
+    let textField = try launchHardwareKeyboardFixture(
       "--agent-device-text-entry-auto-submit-and-clear",
       "--agent-device-text-entry-prefilled-code"
     )
     try tapHardwareKeyboardInput(commandId: "tap-prefilled-code")
+    try skipUnlessSoftwareKeyboardIsHidden()
 
     let response = try executeTypeCommand(
       activeApp: app,
@@ -195,8 +197,9 @@ extension RunnerTests {
 
   @MainActor
   func testAppendRepairsNonemptyDroppedCharacterReadBack() throws {
-    let textField = try launchRemovableInputFixture("--agent-device-text-entry-drop-final-digit-once")
+    let textField = try launchHardwareKeyboardFixture("--agent-device-text-entry-drop-final-digit-once")
     try tapHardwareKeyboardInput(commandId: "tap-drop-final-digit")
+    try skipUnlessSoftwareKeyboardIsHidden()
 
     let response = try executeTypeCommand(
       activeApp: app,
@@ -208,6 +211,7 @@ extension RunnerTests {
     XCTAssertEqual(textField.value as? String, "123456")
     XCTAssertTrue(response.ok, String(describing: response.error))
     XCTAssertEqual(response.data?.message, "typed after repair")
+    XCTAssertEqual(response.data?.textEntryRoute, "xctest-element")
   }
 
   // An auto-submitting code field: the last digit navigates to a screen with its own input where the
@@ -836,8 +840,8 @@ extension RunnerTests {
     }
   }
 
-  private func launchHardwareKeyboardFixture() throws -> XCUIElement {
-    app.launchArguments = ["--agent-device-text-entry-regression"]
+  private func launchHardwareKeyboardFixture(_ arguments: String...) throws -> XCUIElement {
+    app.launchArguments = ["--agent-device-text-entry-regression"] + arguments
     app.launch()
     addTeardownBlock { [self] in
       invalidateCachedTarget(reason: "unit_test_cleanup")
