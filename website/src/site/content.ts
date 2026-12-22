@@ -509,7 +509,7 @@ export const cloud = {
       title: 'Spending caps built in',
       body: '`--max-minutes` limits how long a session runs, and `--max-usd` caps what it can charge. Sessions settle on a confirmed `disconnect`.',
     },
-  ] as { icon: IconName; title: string; body: string }[],
+  ] satisfies { icon: IconName; title: string; body: string }[],
   quickstart: {
     file: 'quickstart.sh',
     script: [
@@ -574,7 +574,7 @@ export const cloud = {
       cmd: 'agent-device connect cloud list --platform ios',
       href: docs.clouds,
     },
-  ] as { icon: IconName; label: string; title: string; body: string; cmd: string; href: string }[],
+  ] satisfies { icon: IconName; label: string; title: string; body: string; cmd: string; href: string }[],
   byo: {
     headline: ['Your device cloud,', 'same session model.'],
     lede: 'Already pay for a device cloud? Connect it with its provider plugin, and your agent opens, reads and drives its devices with the commands it already uses. Which evidence each provider returns differs; compare them before you pick.',
