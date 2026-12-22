@@ -300,6 +300,8 @@ type OpenApplicationOutcomeBase = Readonly<{
    * foreground before its dispatch; an unreadable read claims nothing.
    */
   alreadyForeground?: true;
+  /** Publishes what the owner withholds until the daemon has published the session of this open. */
+  commit?: () => void;
   timing: OpenApplicationTiming;
 }>;
 

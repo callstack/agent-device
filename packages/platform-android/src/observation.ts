@@ -2,6 +2,7 @@ import { getRequestSignal } from '@agent-device/host-kit/request';
 import { getDiagnosticsMeta } from '@agent-device/host-kit/diagnostics';
 import { ownedApksimControl } from './apksim/owner.ts';
 import { apksimInstance, instanceRoot } from './apksim/control.ts';
+import { apksimProcesses } from './apksim/lifecycle.ts';
 import { parseViews, readApksimState, readDisplay } from './apksim/views.ts';
 import type {
   AndroidBlockingDialogFocus,
@@ -54,7 +55,9 @@ const everAnswered = new Map<string, Map<string, boolean>>();
 function simulatorControl(device: DeviceInfo) {
   const instance = isAndroidAppSimulator(device) && apksimInstance(device.id);
   if (!instance) return undefined;
-  const control = ownedApksimControl(instanceRoot(instance));
+  const control = ownedApksimControl(instanceRoot(instance), () =>
+    apksimProcesses().attachment(instance),
+  );
   const request = getRequestSignal(getDiagnosticsMeta().requestId);
   return (command: string) => {
     const timeout = AbortSignal.timeout(DUMP_OBSERVATION_BUDGET_MS);

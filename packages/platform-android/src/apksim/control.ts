@@ -18,6 +18,8 @@ const APKSIM_REASONS = {
   rejected: { reason: 'android_apksim_command_rejected' },
   // The attachment to the app ended, for example because its owner restarted it. Open the package again.
   staleAttachment: { reason: 'android_apksim_attachment_stale' },
+  // The attached app is not running. Its owner can be restarting it, so nothing launched a copy.
+  attachedAppStopped: { reason: 'android_apksim_attached_app_stopped' },
 } as const satisfies ReasonTable<'android apksim'>;
 
 const MAX_FRAME_BYTES = 64 * 1024 * 1024;
@@ -95,6 +97,15 @@ export function staleAttachment() {
     reason: APKSIM_REASONS.staleAttachment.reason,
     dispatched: 'no',
     hint: 'Another process restarted the app. Run open <package> to attach again.',
+  });
+}
+
+export function attachedAppStopped() {
+  return new AppError('DEVICE_IN_USE', 'The attached app is not running.', {
+    reason: APKSIM_REASONS.attachedAppStopped.reason,
+    dispatched: 'no',
+    retriable: true,
+    hint: 'Another process launched the app and may be restarting it. Retry when it runs again. To launch it with Agent Device instead, close the session first.',
   });
 }
 

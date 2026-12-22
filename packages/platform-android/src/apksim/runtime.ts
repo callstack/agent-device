@@ -24,7 +24,7 @@ import { settingsRuntimeOperationFacts } from '@agent-device/contracts/settings-
 import { isDeepLinkTarget } from '@agent-device/contracts/command';
 import { sleep } from '@agent-device/host-kit/retry';
 import { resolveAndroidCli } from './android-cli.ts';
-import { apksimControl, instanceRoot, type Control } from './control.ts';
+import { apksimControl, instanceRoot } from './control.ts';
 import { ownedApksimControl } from './owner.ts';
 import { readApksimState } from './views.ts';
 import { apksimInteractor } from './interactions.ts';
@@ -127,10 +127,14 @@ function stagedApkFor(target: string, name: string, staged: StagedApk | undefine
 }
 
 /**
- * The package and optional link an open delivers. A plan with `reuse` prefers the running app. Every
- * other plan restarts the app from the staged APK or the installed package.
+ * The package and optional link an open delivers. A plan without `launch` reaches the running app;
+ * one with it restarts the app from the staged APK or the installed package.
  */
-function openPlan(input: OpenApplicationInput, staged: StagedApk | undefined) {
+function openPlan(
+  input: OpenApplicationInput,
+  staged: StagedApk | undefined,
+  running: (name: string) => boolean,
+) {
   const { target, name, opensSessionApp } = openTarget(input);
   const link = requestedLink(input);
   const { args, fresh } = launchOptions(input, link);
@@ -138,13 +142,13 @@ function openPlan(input: OpenApplicationInput, staged: StagedApk | undefined) {
     throw refuseLink('Clearing app state requires an app target, not a deep link.');
   const { relaunch, execution } = input;
   const changesLaunch = fresh || relaunch || execution.launchArgs?.length || execution.activity;
-  const reuse = (target === name || opensSessionApp) && !changesLaunch;
-  // A link alone does not name the app, so it cannot attach to one that this daemon did not open.
+  if ((target === name || opensSessionApp) && !changesLaunch && running(name))
+    return { name, link };
   return {
     name,
     link,
-    reuse,
-    attach: !opensSessionApp,
+    // A link must not reach an app before an open of its package committed the attachment.
+    attachable: target === name && link === undefined && !changesLaunch,
     launch: { apk: stagedApkFor(target, name, staged), args, fresh },
   };
 }
@@ -160,7 +164,10 @@ export function bindApksim(
     scope: { signal },
   } = request;
   const root = instanceRoot(instance);
-  const control = processes.reportCrashes(instance, ownedApksimControl(root));
+  const control = processes.reportCrashes(
+    instance,
+    ownedApksimControl(root, () => processes.attachment(instance)),
+  );
   const startup = apksimControl(root);
   const facts = apksimFacts(device);
   const resolver = {
@@ -178,13 +185,10 @@ export function bindApksim(
     await listPackages(await androidCli(), instance, signal);
     return { ...device, booted: true };
   };
-  const stop = async (target?: string) => {
-    await processes.stop(instance, target);
-    await processes.requireStopped(instance, startup, signal);
-  };
   let staged: StagedApk | undefined;
+  let pending: Awaited<ReturnType<ApksimProcesses['attach']>>;
   // The session outlives a refused close, so its finalization must keep the attachment too.
-  let closeRefused = false;
+  let detachRefused = false;
   const operations: Partial<PlatformRuntimeOperations> = {
     ...appLogs,
     ...bindLocalInteractorOperationSet({
@@ -213,19 +217,29 @@ export function bindApksim(
       signal.throwIfAborted();
     },
     openApplication: async (input) => {
-      const { name, link, reuse, attach, launch } = openPlan(input, staged);
-      const deliver = async (foreign: Control = control) => {
-        if (link !== undefined) await startLink(foreign, name, link, signal);
-      };
-      const running =
-        reuse && (await processes.openRunning(instance, name, attach, deliver, signal));
-      if (running) {
-        // The advice for an app that was already open is a relaunch, which a foreign app refuses.
-        const alreadyForeground = running === 'launched' && link === undefined;
-        return { appBundleId: name, timing: {}, ...(alreadyForeground && { alreadyForeground }) };
+      await processes.requireAttachedAppRuns(instance, signal);
+      const { name, link, attachable, launch } = openPlan(input, staged, (name) =>
+        processes.owns(instance, name),
+      );
+      if (!launch) {
+        if (link === undefined) {
+          // The advice for an app that was already open is a relaunch, which a foreign app refuses.
+          const alreadyForeground = !processes.isForeign(instance) || undefined;
+          return { appBundleId: name, alreadyForeground, timing: {} };
+        }
+        await startLink(control, name, link, signal);
+        return { appBundleId: name, timing: {} };
+      }
+      if (attachable) {
+        pending = await processes.attach(instance, name, signal);
+        const commit = () => {
+          pending?.commit();
+          pending = undefined;
+        };
+        if (pending) return { appBundleId: name, commit, timing: {} };
       }
       const cli = await androidCli();
-      await stop();
+      await processes.vacate(instance, startup, signal);
       if (launch.apk) await installPackage(cli, instance, launch.apk, name, signal, launch.fresh);
       else await prepareInstalledPackage(cli, instance, name, signal, launch.fresh);
       await processes.launch(cli, instance, name, launch.args, startup, signal, link);
@@ -240,20 +254,22 @@ export function bindApksim(
       if (input.replaceExisting && input.app !== name)
         throw new AppError('INVALID_ARGS', 'Reinstall requires the APK package name.');
       const cli = await androidCli();
-      await stop();
+      await processes.vacate(instance, startup, signal);
       await installPackage(cli, instance, apk, name, signal, input.replaceExisting);
       return { packageName: name, launchTarget: name };
     },
     closeApplication: async (input) => {
       const target = input.positionals[0] ?? input.appBundleId;
-      closeRefused = true;
-      const detached = await processes.detach(instance, target);
-      closeRefused = false;
-      if (!detached) await stop(target);
+      const foreign = processes.isForeign(instance);
+      // Only a close of a session names its app here. A selector alone cannot let go of the app.
+      const detaches = foreign && input.appBundleId !== undefined;
+      detachRefused = detaches;
+      if (detaches || !foreign) await processes.stop(instance, target);
+      detachRefused = false;
+      if (!detaches) await processes.requireStopped(instance, startup, signal);
     },
     finalizeApplicationClose: async () => {
-      if (closeRefused) return;
-      if (!(await processes.detach(instance))) await processes.stop(instance);
+      if (!detachRefused) await processes.stop(instance);
     },
   };
   return {
@@ -261,6 +277,9 @@ export function bindApksim(
     owner,
     facts,
     operations: Object.freeze(operations),
-    [Symbol.asyncDispose]: async () => await staged?.dispose(),
+    [Symbol.asyncDispose]: async () => {
+      await pending?.discard();
+      await staged?.dispose();
+    },
   };
 }

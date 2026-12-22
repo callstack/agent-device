@@ -29,8 +29,8 @@ vi.mock('@agent-device/host-kit/process', async (original) => ({
 }));
 let pinned: (line: string) => Promise<Buffer>;
 let linkReply = '';
-vi.mock(import('./owner.ts'), async (original) => ({
-  ...(await original()),
+vi.mock('./owner.ts', () => ({
+  reserveApksim: () => async () => {},
   registerApksimOwner: () => ({ control: pinned, current: () => true, release: async () => {} }),
 }));
 
@@ -174,7 +174,9 @@ test('startup exit and bad ping do not publish a running app', async () => {
 });
 
 test('cancellation before idle releases the process', async () => {
+  vi.mocked(runCmdBackground).mockClear();
   const run = launch();
+  await vi.waitFor(() => expect(runCmdBackground).toHaveBeenCalled());
   run.controller.abort();
   await expect(run.started).rejects.toMatchObject({ name: 'AbortError' });
   expect(run.control).not.toHaveBeenCalled();
@@ -188,7 +190,7 @@ test('an occupied instance reports the exact recovery command without stopping i
   ).rejects.toMatchObject({
     code: 'DEVICE_IN_USE',
     details: {
-      hint: 'To attach to an app that Agent Device did not launch, open the package it runs without a relaunch or launch options. If the instance is orphaned, run ANDROID_CLI_APKSIM=1 android apksim -- ctl demo quit.',
+      hint: 'To attach to an app that Agent Device did not launch, run a plain open with the package it runs, without a link, a relaunch or launch options. If the instance is orphaned, run ANDROID_CLI_APKSIM=1 android apksim -- ctl demo quit.',
     },
   });
   expect(control).toHaveBeenCalledTimes(1);
@@ -374,6 +376,7 @@ describe('an app that crashes', () => {
     // An open of another package stops the running app first.
     await first.processes.stop('demo');
     const other = launch('pong', first.processes, 'demo', undefined, 'dev.other');
+    await vi.waitFor(() => expect(runCmdBackground).toHaveBeenCalledTimes(2));
     await writeReport();
     other.end(1);
     await expect(other.started).rejects.toMatchObject({

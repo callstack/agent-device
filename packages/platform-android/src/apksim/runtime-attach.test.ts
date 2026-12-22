@@ -10,19 +10,10 @@ import { mkdtempForTest } from '../__tests__/test-utils/tmp-dir.ts';
 import { androidRuntimeHost } from '../runtime.fixtures.ts';
 import { createAndroidPlatformRuntime } from '../runtime.ts';
 import * as androidCli from './android-cli.ts';
-import { cleanupApksimForOwner, registerApksimOwner } from './owner.ts';
+import { ApksimProcesses } from './lifecycle.ts';
+import { cleanupApksimForOwner, registerApksimOwner, reserveApksim } from './owner.ts';
 
-const state = vi.hoisted(() => ({ root: '', keepsAttachedLinks: false }));
-vi.mock(import('@agent-device/host-kit/host-file'), async (original) => {
-  const files = await original();
-  return {
-    ...files,
-    unlinkHostFile: async (file) => {
-      if (state.keepsAttachedLinks && file.includes('/.at-')) throw new Error('EACCES');
-      await files.unlinkHostFile(file);
-    },
-  };
-});
+const state = vi.hoisted(() => ({ root: '' }));
 vi.mock(import('./control.ts'), async (original) => ({
   ...(await original()),
   instanceRoot: () => state.root,
@@ -31,10 +22,6 @@ vi.mock(import('./control.ts'), async (original) => ({
 const device = { platform: 'android', kind: 'simulator', id: 'apksim:d', name: 'd' } as const;
 const name = 'dev.example';
 const url = 'example://item';
-/** The app has no activity for this link. */
-const unhandled = 'example://unhandled';
-/** The app never answers this link. */
-const silent = 'example://silent';
 const input = {
   target: name,
   positionals: [name],
@@ -48,6 +35,8 @@ const input = {
   execution: {},
 } as const;
 const close = { positionals: [], appBundleId: name, surface: 'app', execution: {} } as const;
+/** `close <package> --serial ...` without a session does not know the app of a session. */
+const selectorClose = { positionals: [name], surface: 'app', execution: {} } as const;
 const finalize = {
   appBundleId: name,
   surface: 'app',
@@ -67,6 +56,8 @@ const tap = {
   },
 } as const;
 
+const inUse = { code: 'DEVICE_IN_USE' };
+const refusedOpen = { ...inUse, details: { dispatched: 'no' } };
 const stale = {
   code: 'DEVICE_IN_USE',
   details: { reason: 'android_apksim_attachment_stale', dispatched: 'no' },
@@ -77,7 +68,6 @@ let runtime: ReturnType<typeof createAndroidPlatformRuntime>;
 const owners: Array<{ stop(): Promise<void> }> = [];
 
 beforeEach(async () => {
-  state.keepsAttachedLinks = false;
   home = await fs.realpath(await mkdtempForTest('a'));
   state.root = path.join(home, '.apksim', 'run', 'd');
   await fs.mkdir(state.root, { recursive: true });
@@ -85,7 +75,6 @@ beforeEach(async () => {
   vi.spyOn(androidCli, 'resolveAndroidCli').mockResolvedValue('/cli/android');
 });
 afterEach(async () => {
-  state.keepsAttachedLinks = false;
   await runtime.shutdown();
   for (const owner of owners.splice(0)) await owner.stop();
   vi.restoreAllMocks();
@@ -95,7 +84,6 @@ afterEach(async () => {
 /** The control socket of an app that a process outside this daemon launched. */
 async function startForeignApp(packageName = name) {
   const commands: string[] = [];
-  let onCommand = (_command: string) => {};
   const activity = `${packageName}/.Main`;
   const replies: Record<string, string> = {
     ping: 'pong',
@@ -110,19 +98,13 @@ async function startForeignApp(packageName = name) {
     socket.on('data', (data) => {
       const command = data.toString().trim();
       commands.push(command);
-      onCommand(command);
-      if (command.includes(silent)) return;
-      const known = command.includes(unhandled) ? 'Status: ok\n' : replies[command.split(' ')[0]!];
-      const reply = known ?? 'ok';
+      const reply = replies[command.split(' ')[0]!] ?? 'ok';
       socket.end(`OK ${reply.length}\n${reply}`);
     });
   });
   server.listen(path.join(state.root, 'control.sock'));
   await once(server, 'listening');
   const app = {
-    onCommand: (listener: typeof onCommand) => {
-      onCommand = listener;
-    },
     /** Commands that change the app or end it. */
     changes: () => commands.filter((command) => !['ping', 'windows'].includes(command)),
     stop: async () => {
@@ -142,27 +124,40 @@ const held = async () =>
 const run = async <T>(work: () => Promise<T>) =>
   await withCommandHost({ host: createTestHostEnvironment(), requestEnv: undefined }, work);
 
-async function bound(signal = new AbortController().signal) {
-  const { operations } = await runtime.bind({
+type Operations = Awaited<ReturnType<typeof runtime.bind>>['operations'];
+type OpenRequest = Parameters<NonNullable<Operations['openApplication']>>[0];
+
+/** One request of a session. The daemon commits an open after it published the session. */
+async function bound() {
+  const { signal } = new AbortController();
+  const binding = await runtime.bind({
     device,
     intent: { kind: 'ordinary' },
     scope: { signal, diagnostics: { emit: () => {} }, progress: { report: () => {} } },
   });
+  const { operations } = binding;
+  const openUncommitted = async (request: OpenRequest) =>
+    await run(async () => await operations.openApplication!(request));
   return {
-    open: async (request: Parameters<NonNullable<typeof operations.openApplication>>[0]) =>
-      await run(async () => await operations.openApplication!(request)),
+    openUncommitted,
+    open: async (request: OpenRequest) => {
+      const { commit, ...outcome } = await openUncommitted(request);
+      commit?.();
+      return outcome;
+    },
     tap: async () => await operations.tapPoint!(tap),
-    close: async (request: Parameters<NonNullable<typeof operations.closeApplication>>[0]) =>
+    close: async (request: Parameters<NonNullable<Operations['closeApplication']>>[0]) =>
       await run(async () => await operations.closeApplication!(request)),
     finalize: async () => await operations.finalizeApplicationClose!(finalize),
+    dispose: async () => await binding[Symbol.asyncDispose](),
   };
 }
 
 describe.skipIf(process.platform === 'win32')('an app that another process launched', () => {
-  test('a plain open attaches, and close leaves the app running', async () => {
+  test('a plain open attaches, and only a close of that session detaches', async () => {
     const app = await startForeignApp();
     const session = await bound();
-    await expect(session.tap()).rejects.toMatchObject({ code: 'DEVICE_IN_USE' });
+    await expect(session.tap()).rejects.toMatchObject(inUse);
     expect(app.changes()).toEqual([]);
 
     // `alreadyForeground` advises a relaunch, which this app refuses.
@@ -172,17 +167,25 @@ describe.skipIf(process.platform === 'win32')('an app that another process launc
     await session.open({ ...input, target: url, positionals: [url] });
     expect(app.changes()).toEqual(['input tap 1 1', expect.stringContaining(url)]);
 
+    await expect(session.close(selectorClose)).rejects.toMatchObject(inUse);
     await expect(session.close({ ...close, positionals: ['dev.other'] })).rejects.toMatchObject({
       code: 'INVALID_ARGS',
     });
+    await session.finalize();
+    await session.tap();
+
     // A close whose other cleanup failed runs again.
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      await session.close(close);
-      await session.finalize();
+      const closing = await bound();
+      await closing.close(close);
+      await closing.finalize();
       expect(await held()).toEqual([]);
-      await expect(session.tap()).rejects.toMatchObject({ code: 'DEVICE_IN_USE' });
+      await expect(session.tap()).rejects.toMatchObject(inUse);
     }
-    expect(app.changes()).toHaveLength(2);
+    await app.stop();
+    const restarted = await startForeignApp();
+    await expect(session.close(selectorClose)).rejects.toMatchObject(inUse);
+    expect([...app.changes().slice(2), ...restarted.changes()]).toEqual(['input tap 1 1']);
   });
 
   test.each([
@@ -193,16 +196,15 @@ describe.skipIf(process.platform === 'win32')('an app that another process launc
   ])('%s is refused before and after attaching', async (_name, change) => {
     const app = await startForeignApp();
     const session = await bound();
-    const refused = { code: 'DEVICE_IN_USE' };
-    await expect(session.open({ ...input, ...change })).rejects.toMatchObject(refused);
+    await expect(session.open({ ...input, ...change })).rejects.toMatchObject(refusedOpen);
     expect(await held()).toEqual([]);
     await session.open(input);
-    await expect(session.open({ ...input, ...change })).rejects.toMatchObject(refused);
+    await expect(session.open({ ...input, ...change })).rejects.toMatchObject(refusedOpen);
     await session.tap();
     expect(app.changes()).toEqual(['input tap 1 1']);
   });
 
-  test('a restarted app gets no command until the next open', async () => {
+  test('an open waits for the owner to restart the app, and then attaches again', async () => {
     const first = await startForeignApp();
     const session = await bound();
     await session.open(input);
@@ -210,122 +212,82 @@ describe.skipIf(process.platform === 'win32')('an app that another process launc
     await expect(session.tap()).rejects.toMatchObject({
       details: { reason: 'android_apksim_control_unavailable' },
     });
+    const launch = vi.spyOn(ApksimProcesses.prototype, 'launch');
+    const expectStopped = async () => {
+      for (const change of [{}, { relaunch: true }, { positionals: [name, url] }])
+        await expect(session.open({ ...input, ...change })).rejects.toMatchObject({
+          ...inUse,
+          details: { reason: 'android_apksim_attached_app_stopped', retriable: true },
+        });
+    };
+    await expectStopped();
+    // A killed app leaves its socket file with no listener.
+    const socket = path.join(state.root, 'control.sock');
+    const [attached] = await fs.readdir(path.join(home, '.apksim', (await held())[0]!));
+    await fs.link(path.join(home, '.apksim', (await held())[0]!, attached!), socket);
+    await expectStopped();
+    await fs.unlink(socket);
+    expect(launch).not.toHaveBeenCalled();
+
     const second = await startForeignApp();
     await expect(session.tap()).rejects.toMatchObject(stale);
-    expect(second.changes()).toEqual([]);
     await session.open(input);
     await session.tap();
     expect(second.changes()).toEqual(['input tap 1 1']);
     expect(first.changes()).toEqual([]);
   });
 
-  test('a link alone reuses an attachment and does not attach to a restarted app', async () => {
+  test.each([
+    ['a URL', { target: url, positionals: [url] }],
+    ['a package with a URL', { positionals: [name, url] }],
+    ['a launch URL', { runtimeLaunchUrl: url }],
+  ])('%s reaches only an app that an earlier open attached to', async (_name, change) => {
+    const link = { ...input, ...change };
     const first = await startForeignApp();
     const session = await bound();
-    const linkOnly = { ...input, target: url, positionals: [url] };
-    await expect(session.open(linkOnly)).rejects.toMatchObject({ code: 'DEVICE_IN_USE' });
+    await expect(session.open(link)).rejects.toMatchObject(inUse);
+    expect(first.changes()).toEqual([]);
     await session.open(input);
-    await session.open(linkOnly);
+    await session.open(link);
     expect(first.changes()).toEqual([expect.stringContaining(url)]);
 
     await first.stop();
     const second = await startForeignApp();
-    await expect(session.open(linkOnly)).rejects.toMatchObject(stale);
-    await expect(session.tap()).rejects.toMatchObject(stale);
+    await expect(session.open(link)).rejects.toMatchObject(inUse);
     expect(second.changes()).toEqual([]);
-    await session.open({ ...input, positionals: [name, url] });
-    expect(second.changes()).toEqual([expect.stringContaining(url)]);
   });
 
-  test.each([
-    ['fails', unhandled, { details: { reason: 'android_apksim_link_not_opened' } }],
-    ['is canceled', silent, { message: 'canceled' }],
-  ])('a switch to another app whose link %s attaches to nothing', async (_name, link, failure) => {
+  test('an open that the daemon does not commit keeps the earlier attachment', async () => {
     const first = await startForeignApp();
     const session = await bound();
     await session.open(input);
     await first.stop();
     const other = await startForeignApp('dev.other');
-    const request = new AbortController();
-    const switching = await bound(request.signal);
-    const opened = switching.open({
-      ...input,
-      target: 'dev.other',
-      appBundleId: 'dev.other',
-      positionals: ['dev.other', link],
-    });
-    const refused = expect(opened).rejects.toMatchObject(failure);
-    await vi.waitFor(() => expect(other.changes()).toHaveLength(1));
-    if (link === silent) request.abort(new Error('canceled'));
-    await refused;
-
+    const canceled = await bound();
+    await canceled.openUncommitted({ ...input, target: 'dev.other', appBundleId: 'dev.other' });
+    await expect(session.tap()).rejects.toMatchObject(stale);
+    await canceled.dispose();
     await expect(session.tap()).rejects.toMatchObject(stale);
     await session.close(close);
     expect(await held()).toEqual([]);
-    expect(other.changes()).toEqual([expect.stringContaining(link)]);
+    expect(other.changes()).toEqual([]);
   });
 
-  test('a failed link keeps the attachment that carried it', async () => {
-    const app = await startForeignApp();
-    const session = await bound();
-    await session.open(input);
-    await expect(
-      session.open({ ...input, target: unhandled, positionals: [unhandled] }),
-    ).rejects.toMatchObject({ details: { reason: 'android_apksim_link_not_opened' } });
-    await session.tap();
-    expect(app.changes()).toEqual([expect.stringContaining(unhandled), 'input tap 1 1']);
-  });
-
-  test('a link that cannot be removed lets no command through until shutdown removes it', async () => {
-    const app = await startForeignApp();
-    const session = await bound();
-    state.keepsAttachedLinks = true;
-    const other = { ...input, target: 'dev.other', appBundleId: 'dev.other' };
-    await expect(session.open(other)).rejects.toMatchObject({ code: 'DEVICE_IN_USE' });
-    await expect(session.tap()).rejects.toMatchObject({ code: 'DEVICE_IN_USE' });
-    await session.open(input);
-    await session.close(close);
-    await expect(session.tap()).rejects.toMatchObject(stale);
-    expect(app.changes()).toEqual([]);
-
-    await expect(runtime.shutdown()).rejects.toThrow('EACCES');
-    expect(await held()).toHaveLength(1);
-    state.keepsAttachedLinks = false;
-    await runtime.shutdown();
-    expect(await held()).toEqual([]);
-  });
-
-  test('a pending attach through another spelling of the name leaves an attachment alone', async ({
-    skip,
-  }) => {
-    const alias = path.join(path.dirname(state.root), 'D');
-    const present = await fs.stat(alias).catch(() => undefined);
-    skip(!present, 'This volume tells the two spellings apart.');
-    const first = await startForeignApp();
-    const session = await bound();
-    await session.open(input);
-    await first.stop();
-    const second = await startForeignApp();
-    state.root = alias;
-    const request = new AbortController();
-    const pending = (await bound(request.signal)).open({ ...input, positionals: [name, silent] });
-    const canceled = expect(pending).rejects.toThrow('canceled');
-    await vi.waitFor(() => expect(second.changes()).toHaveLength(1));
-
-    await expect(session.tap()).rejects.toMatchObject(stale);
-    request.abort(new Error('canceled'));
-    await canceled;
-    expect(second.changes()).toEqual([expect.stringContaining(silent)]);
-  });
-
-  test('daemon shutdown and the cleanup of a crashed daemon never quit the app', async () => {
+  test('daemon shutdown and the cleanup of a crashed daemon quit only launched apps', async () => {
     const app = await startForeignApp();
     const session = await bound();
     await session.open(input);
     // The cleanup of an older CLI quits every app it finds under .ad-.
     expect(await held()).toEqual([expect.not.stringMatching(/^\.ad-/)]);
+    const attachedRoot = state.root;
+    state.root = path.join(path.dirname(attachedRoot), 'launched');
+    await fs.mkdir(state.root);
+    const launched = await startForeignApp('dev.launched');
+    registerApksimOwner(state.root, readCurrentOwnerIdentity());
+    state.root = attachedRoot;
     await cleanupApksimForOwner({ env: { HOME: home }, cwd: home }, readCurrentOwnerIdentity());
     expect(await held()).toEqual([]);
+    expect(launched.changes()).toEqual(['quit']);
 
     await session.finalize();
     await session.open(input);
@@ -335,44 +297,42 @@ describe.skipIf(process.platform === 'win32')('an app that another process launc
     expect(app.changes()).toEqual([]);
   });
 
-  test('cleanup quits a launched app when an attached link cannot be removed', async () => {
-    const attached = await startForeignApp();
-    await (await bound()).open(input);
-    const attachedRoot = state.root;
-    state.root = path.join(path.dirname(attachedRoot), 'launched');
-    await fs.mkdir(state.root);
-    const launched = await startForeignApp('dev.launched');
-    registerApksimOwner(state.root, readCurrentOwnerIdentity());
-    state.root = attachedRoot;
-
-    state.keepsAttachedLinks = true;
-    await expect(
-      cleanupApksimForOwner({ env: { HOME: home }, cwd: home }, readCurrentOwnerIdentity()),
-    ).rejects.toThrow('EACCES');
-    expect(launched.changes()).toEqual(['quit']);
-    expect(attached.changes()).toEqual([]);
-  });
-
-  test('an app that a daemon launched during the attach is refused', async () => {
+  test('an app that another daemon launches or launched stays with that daemon', async () => {
     const app = await startForeignApp();
-    app.onCommand((command) => {
-      if (command === 'windows')
-        registerApksimOwner(state.root, { pid: 42, startTime: 'launching' });
+    const session = await bound();
+    // The other daemon registers its app only after the app answers.
+    const release = reserveApksim(state.root);
+    await expect(session.open(input)).rejects.toMatchObject({
+      ...inUse,
+      details: { retriable: true },
     });
-    const session = await bound();
-    await expect(session.open(input)).rejects.toMatchObject({ code: 'DEVICE_IN_USE' });
-    await expect(session.tap()).rejects.toMatchObject({ code: 'DEVICE_IN_USE' });
-    expect(await held()).toEqual([expect.stringMatching(/^\.ad-/)]);
-    expect(app.changes()).toEqual([]);
-  });
-
-  test('an app that another daemon launched stays with that daemon', async () => {
-    const app = await startForeignApp();
     registerApksimOwner(state.root, { pid: 42, startTime: 'crashed' });
+    await release();
     const links = await held();
-    const session = await bound();
-    await expect(session.open(input)).rejects.toMatchObject({ code: 'DEVICE_IN_USE' });
+    await expect(session.open(input)).rejects.toMatchObject(inUse);
+    await expect(session.tap()).rejects.toMatchObject(inUse);
     expect(await held()).toEqual(links);
     expect(app.changes()).toEqual([]);
+  });
+
+  test('a launch is refused while another open holds the instance or an app listens', async () => {
+    const processes = new ApksimProcesses();
+    const launch = async () =>
+      await processes.launch(
+        '/nonexistent/android',
+        'd',
+        name,
+        [],
+        async () => Buffer.from('pong'),
+        new AbortController().signal,
+      );
+    const release = reserveApksim(state.root);
+    await expect(launch()).rejects.toMatchObject({ ...inUse, details: { retriable: true } });
+    await release();
+    const app = await startForeignApp();
+    await expect(launch()).rejects.toMatchObject(inUse);
+    expect(app.changes()).toEqual([]);
+    // A refused launch gives the reservation back.
+    await reserveApksim(state.root)();
   });
 });
