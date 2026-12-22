@@ -252,11 +252,16 @@ async function pullAppleAppGroupFile(
     await import('../core/app-group-files.ts');
   const appGroup = validateAppGroupId(input.appGroup);
   const remotePath = normalizeAppGroupRemotePath(input.remotePath);
+  const bundleId = input.appBundleId?.trim();
+  if (!bundleId || bundleId.startsWith('-') || bundleId.includes('\0')) {
+    throw new AppError(
+      'INVALID_ARGS',
+      device.kind === 'simulator'
+        ? 'pull requires --app <bundle-id> for an iOS simulator.'
+        : 'pull requires --app <bundle-id> (or an active session app) for an iOS device.',
+    );
+  }
   if (device.kind === 'simulator') {
-    const bundleId = input.appBundleId?.trim();
-    if (!bundleId || bundleId.startsWith('-') || bundleId.includes('\0')) {
-      throw new AppError('INVALID_ARGS', 'pull requires --app <bundle-id> for an iOS simulator.');
-    }
     await (
       await import('../core/simulator-files.ts')
     ).copySimulatorFileToHost({
@@ -270,6 +275,11 @@ async function pullAppleAppGroupFile(
     });
     return;
   }
+  const { verifyIosDeviceAppGroupMembership } = await import('../core/devicectl.ts');
+  await verifyIosDeviceAppGroupMembership(device, bundleId, appGroup, {
+    timeoutMs: IOS_RUNNER_SCREENSHOT_COPY_TIMEOUT_MS,
+    signal,
+  });
   await (
     await import('../core/physical-device-files.ts')
   ).copyCoreDeviceRunnerFile(

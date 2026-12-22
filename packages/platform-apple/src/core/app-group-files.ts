@@ -1,11 +1,37 @@
 import { AppError } from '@agent-device/kernel/errors';
 
-const APP_GROUP_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const MAX_APP_GROUP_ID_LENGTH = 255;
+const APP_GROUP_ID_PATTERN = /^group\.[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const BUILTIN_SIMULATOR_CONTAINER_TYPES = new Set(['app', 'data']);
+
+function isValidAppGroupId(value: string): boolean {
+  return (
+    value.length > 0 &&
+    value.length <= MAX_APP_GROUP_ID_LENGTH &&
+    !value.includes('..') &&
+    !value.endsWith('.') &&
+    APP_GROUP_ID_PATTERN.test(value)
+  );
+}
 
 export function validateAppGroupId(appGroup: string): string {
   const trimmed = appGroup.trim();
-  if (!trimmed || trimmed.includes('..') || !APP_GROUP_ID_PATTERN.test(trimmed)) {
+  if (!isValidAppGroupId(trimmed)) {
     throw new AppError('INVALID_ARGS', `Invalid App Group identifier: ${JSON.stringify(appGroup)}`);
+  }
+  return trimmed;
+}
+
+export function assertSimulatorContainerType(containerType: string): string {
+  const trimmed = containerType.trim();
+  if (BUILTIN_SIMULATOR_CONTAINER_TYPES.has(trimmed)) {
+    return trimmed;
+  }
+  if (!isValidAppGroupId(trimmed)) {
+    throw new AppError(
+      'INVALID_ARGS',
+      `Invalid simulator container type: ${JSON.stringify(containerType)}`,
+    );
   }
   return trimmed;
 }

@@ -15,7 +15,10 @@ import {
   readySendPushNotificationUse,
   uninstallAppUse,
 } from '@agent-device/contracts/app-deployment-runtime-plan';
-import { isIosFamily, publicPlatformString } from '@agent-device/kernel/device';
+import { canonicalDeviceId, isIosFamily, publicPlatformString } from '@agent-device/kernel/device';
+import { sessionOrDeviceSelectorRequiredDetails } from '@agent-device/kernel/errors';
+import { allowsHostDevice } from '../../core/daemon-policy.ts';
+import { hasExplicitDeviceSelector } from '../../core/device/device-selector-intent.ts';
 import { parseInlineNotificationPayload, readNotificationPayload } from '../dispatch-payload.ts';
 import {
   cleanupUploadedArtifact,
@@ -38,6 +41,7 @@ import { recordSessionAction } from '../../core/session-action-recorder.ts';
 import {
   requireSessionOrExplicitSelector,
   resolveCommandDevice,
+  selectorTargetsSessionDevice,
 } from '../../resources/session-device-resolution.ts';
 import {
   requireRuntimeBinding,
@@ -223,7 +227,8 @@ export async function handlePullCommand(
   const ref = sessionStore.lookup(sessionName);
   const session = ref?.session;
   const flags = req.flags ?? {};
-  const guard = requireSessionOrExplicitSelector('pull', session, flags);
+  const remotePull = isRemotePullRequest(req);
+  const guard = guardPullRequest(remotePull, session, flags);
   if (guard) return guard;
   const input = parsePullCommandInput(req, session, flags);
   if (!input.ok) return input.response;
@@ -234,6 +239,16 @@ export async function handlePullCommand(
     env: sessionStore.host.env,
     platformServices: params.platformServices,
   });
+  if (
+    remotePull &&
+    session &&
+    canonicalDeviceId(device.id) !== canonicalDeviceId(session.device.id)
+  ) {
+    return errorResponse(
+      'INVALID_ARGS',
+      'pull on a remote daemon must bind to the device held by the active session.',
+    );
+  }
   const facts = await requireRuntimeFacts(params.inspectFacts)(device);
   const unsupported = unavailableRuntimeOperationResponse(
     'pull',
@@ -263,30 +278,64 @@ export async function handlePullCommand(
       fileName,
       localPath: input.clientPath,
     });
-    const localPath = artifact?.localPath ?? outPath;
-    const kind = device.kind === 'simulator' ? 'simulator' : 'device';
-    const data = {
-      platform: 'ios',
-      deviceId: device.id,
-      deviceName: device.name,
-      kind,
-      appGroup: input.appGroup,
-      ...(kind === 'simulator' && input.appBundleId ? { appBundleId: input.appBundleId } : {}),
-      remotePath: input.remotePath,
-      localPath,
-      ...(artifact ? { artifacts: [artifact] } : {}),
-    };
     return {
       ok: true,
-      data: withSuccessText(
-        data,
-        `Pulled ${input.appGroup}:${input.remotePath} from ${device.name} (${device.id}) to ${localPath}`,
-      ),
+      data: buildPullResponseData(device, input, artifact?.localPath ?? outPath, artifact),
     };
   } catch (error) {
     reserved?.discard();
     throw error;
   }
+}
+
+function buildPullResponseData(
+  device: SessionState['device'],
+  input: Extract<ReturnType<typeof parsePullCommandInput>, { ok: true }>,
+  localPath: string,
+  artifact: ReturnType<ReturnType<typeof reserveFileOutput>['commit']> | undefined,
+) {
+  const kind = device.kind === 'simulator' ? 'simulator' : 'device';
+  const data = {
+    platform: 'ios',
+    deviceId: device.id,
+    deviceName: device.name,
+    kind,
+    appGroup: input.appGroup,
+    ...(input.appBundleId ? { appBundleId: input.appBundleId } : {}),
+    remotePath: input.remotePath,
+    localPath,
+    ...(artifact ? { artifacts: [artifact] } : {}),
+  };
+  return withSuccessText(
+    data,
+    `Pulled ${input.appGroup}:${input.remotePath} from ${device.name} (${device.id}) to ${localPath}`,
+  );
+}
+
+function isRemotePullRequest(req: DaemonRequest): boolean {
+  return !allowsHostDevice(req) || Boolean(req.meta?.clientArtifactPaths?.localPath);
+}
+
+function guardPullRequest(
+  remotePull: boolean,
+  session: SessionState | undefined,
+  flags: NonNullable<DaemonRequest['flags']>,
+): DaemonResponse | null {
+  if (!remotePull) return requireSessionOrExplicitSelector('pull', session, flags);
+  if (!session) {
+    return errorResponse(
+      'INVALID_ARGS',
+      'pull on a remote daemon requires an active session holding the target device.',
+      sessionOrDeviceSelectorRequiredDetails(),
+    );
+  }
+  if (hasExplicitDeviceSelector(flags) && !selectorTargetsSessionDevice(flags, session)) {
+    return errorResponse(
+      'INVALID_ARGS',
+      'pull on a remote daemon cannot target a device outside the active session.',
+    );
+  }
+  return null;
 }
 
 function parsePullCommandInput(
@@ -295,11 +344,12 @@ function parsePullCommandInput(
   flags: NonNullable<DaemonRequest['flags']>,
 ) {
   const remotePath = req.positionals?.[0]?.trim();
-  const rawOutPath = req.positionals?.[1]?.trim();
+  const positionalOutPath = req.positionals?.[1];
+  const hasOutPath = Boolean(positionalOutPath?.trim());
   const appGroup = flags.appGroup?.trim();
   const clientPath = req.meta?.clientArtifactPaths?.localPath;
   const remoteOutput = Boolean(req.internal?.publicNetworkOnly || clientPath);
-  if (!remotePath || (!remoteOutput && !rawOutPath) || !appGroup) {
+  if (!remotePath || (!remoteOutput && !hasOutPath) || !appGroup) {
     return {
       ok: false as const,
       response: errorResponse(
@@ -311,7 +361,7 @@ function parsePullCommandInput(
   return {
     ok: true as const,
     remotePath,
-    rawOutPath,
+    rawOutPath: hasOutPath ? positionalOutPath : undefined,
     appGroup,
     clientPath,
     remoteOutput,

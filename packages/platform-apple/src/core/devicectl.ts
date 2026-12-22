@@ -101,6 +101,91 @@ export async function listIosDeviceApps(
   return filterIosDeviceApps(parseIosDeviceAppsPayload(payload), filter);
 }
 
+export async function verifyIosDeviceAppGroupMembership(
+  device: DeviceInfo,
+  bundleId: string,
+  appGroup: string,
+  options: { signal?: AbortSignal; timeoutMs?: number } = {},
+): Promise<void> {
+  if (options.signal?.aborted) {
+    throw createRequestCanceledError({ deviceId: device.id });
+  }
+  const payload = await runIosDevicectlJsonCommand(device, {
+    jsonPrefix: 'agent-device-ios-app-groups',
+    args: [
+      'devicectl',
+      'device',
+      'info',
+      'apps',
+      '--device',
+      device.id,
+      '--include-app-group-identifiers',
+      '--bundle-id',
+      bundleId,
+    ],
+    failureMessage: `Failed to inspect App Groups for ${bundleId}`,
+    parseFailureMessage: `Failed to parse App Group metadata for ${bundleId}`,
+    timeoutMs: options.timeoutMs,
+    signal: options.signal,
+  });
+  assertAppInAppGroupPayload(payload, device.id, bundleId, appGroup);
+}
+
+type IosDeviceAppGroupEntry = {
+  bundleIdentifier?: unknown;
+  containerAccessible?: unknown;
+  appGroupIdentifiers?: unknown;
+};
+
+function assertAppInAppGroupPayload(
+  payload: unknown,
+  deviceId: string,
+  bundleId: string,
+  appGroup: string,
+): void {
+  const apps = (payload as { result?: { apps?: unknown } } | null | undefined)?.result?.apps;
+  if (!Array.isArray(apps)) {
+    throw new AppError(
+      'COMMAND_FAILED',
+      `Could not verify App Group ${appGroup} membership for ${bundleId}: devicectl did not return result.apps.`,
+      { deviceId, appBundleId: bundleId, appGroup },
+    );
+  }
+  const entry = apps.find((candidate): candidate is IosDeviceAppGroupEntry => {
+    if (!candidate || typeof candidate !== 'object') return false;
+    const rawId = (candidate as IosDeviceAppGroupEntry).bundleIdentifier;
+    return typeof rawId === 'string' && rawId.trim() === bundleId;
+  });
+  if (!entry) {
+    throw new AppError(
+      'APP_NOT_INSTALLED',
+      `App ${bundleId} is not installed on iOS device ${deviceId}, so App Group ${appGroup} membership could not be verified.`,
+      { deviceId, appBundleId: bundleId, appGroup },
+    );
+  }
+  if (entry.containerAccessible !== true) {
+    throw new AppError(
+      'INVALID_ARGS',
+      `App ${bundleId} container is not accessible on iOS device ${deviceId}; cannot verify App Group ${appGroup} membership.`,
+      { deviceId, appBundleId: bundleId, appGroup },
+    );
+  }
+  if (!Array.isArray(entry.appGroupIdentifiers)) {
+    throw new AppError(
+      'COMMAND_FAILED',
+      `Could not verify App Group ${appGroup} membership for ${bundleId}: devicectl did not return appGroupIdentifiers.`,
+      { deviceId, appBundleId: bundleId, appGroup },
+    );
+  }
+  if (!entry.appGroupIdentifiers.some((id) => typeof id === 'string' && id === appGroup)) {
+    throw new AppError(
+      'INVALID_ARGS',
+      `App ${bundleId} does not belong to App Group ${appGroup} on iOS device ${deviceId}.`,
+      { deviceId, appBundleId: bundleId, appGroup },
+    );
+  }
+}
+
 async function listIosDeviceProcesses(device: DeviceInfo): Promise<IosDeviceProcessInfo[]> {
   const payload = await runIosDevicectlJsonCommand(device, {
     jsonPrefix: 'agent-device-ios-processes',

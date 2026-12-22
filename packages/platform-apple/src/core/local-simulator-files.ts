@@ -5,16 +5,16 @@ import {
 } from './simctl.ts';
 import path from 'node:path';
 import {
+  copyContainedHostFile,
   copyHostFile,
   ensureHostDirectory,
   hostFileStat,
-  hostFileStatSync,
   readHostDirectory,
-  realHostPathSync,
   removeHostPath,
 } from '@agent-device/host-kit/host-file';
 import { AppError } from '@agent-device/kernel/errors';
 import { requireExecSuccess } from '@agent-device/host-kit/command';
+import { assertSimulatorContainerType } from './app-group-files.ts';
 import type {
   AppleSimulatorFileCopy,
   AppleSimctlToolProvider,
@@ -33,10 +33,11 @@ export async function copySimulatorFileToHost(
     await copyFromContainer('', request);
     return;
   }
+  const containerType = assertSimulatorContainerType(request.containerType);
   const key = JSON.stringify([
     simulatorAddressFor(request.device),
     request.bundleId,
-    request.containerType,
+    containerType,
   ]);
   const cached = containerPaths.get(key);
   if (cached) {
@@ -61,7 +62,7 @@ export async function copySimulatorFileToHost(
       'get_app_container',
       request.device.id,
       request.bundleId,
-      request.containerType,
+      containerType,
     ]),
     { timeoutMs: request.timeoutMs, signal: request.signal },
   );
@@ -69,7 +70,7 @@ export async function copySimulatorFileToHost(
   if (!containerPath) {
     throw new AppError(
       'COMMAND_FAILED',
-      `simctl get_app_container returned no ${request.containerType} container path`,
+      `simctl get_app_container returned no ${containerType} container path`,
     );
   }
   containerPaths.set(key, containerPath);
@@ -81,36 +82,23 @@ async function copyFromContainer(
   request: AppleSimulatorFileCopy,
 ): Promise<void> {
   request.signal?.throwIfAborted();
-  const sourcePath = path.isAbsolute(request.sourcePath)
-    ? request.sourcePath
-    : resolveContainedSourcePath(containerPath, request.sourcePath);
-  await ensureHostDirectory(path.dirname(request.destinationPath));
-  await copyHostFile(sourcePath, request.destinationPath);
-}
-
-function resolveContainedSourcePath(containerPath: string, relativeSourcePath: string): string {
-  const root = realHostPathSync(containerPath);
-  const outside = (target: string) => {
-    const rel = path.relative(root, target);
-    return !rel || rel.startsWith('..') || path.isAbsolute(rel);
-  };
-  const candidate = path.resolve(root, relativeSourcePath);
-  if (outside(candidate)) {
-    throw new AppError('INVALID_ARGS', 'Simulator container path escapes container root.');
+  if (path.isAbsolute(request.sourcePath)) {
+    await ensureHostDirectory(path.dirname(request.destinationPath));
+    await copyHostFile(request.sourcePath, request.destinationPath);
+    return;
   }
-  const resolved = realHostPathSync(candidate);
-  if (outside(resolved) || !hostFileStatSync(resolved).isFile()) {
-    throw new AppError('INVALID_ARGS', 'Simulator container path must be a contained file.');
-  }
-  return resolved;
+  await copyContainedHostFile(containerPath, request.sourcePath, request.destinationPath, {
+    signal: request.signal,
+  });
 }
 
 export async function openSimulatorContainer(
   simctl: AppleSimctlToolProvider,
   request: AppleSimulatorContainerRequest,
 ): Promise<AppleSimulatorContainer | null> {
-  const { device, bundleId, containerType, timeoutMs, signal } = request;
+  const { device, bundleId, timeoutMs, signal } = request;
   signal?.throwIfAborted();
+  const containerType = assertSimulatorContainerType(request.containerType);
   const result = requireExecSuccess(
     await simctl.run(
       scopeSimctlArgsForDevice(device, ['get_app_container', device.id, bundleId, containerType]),

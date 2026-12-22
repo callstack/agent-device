@@ -4,6 +4,7 @@ import { expect, test, vi } from 'vitest';
 import { mkdtempForTest } from '@agent-device/test-kit';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { copySimulatorFileToHost } from './simulator-files.ts';
+import { openSimulatorContainer } from './local-simulator-files.ts';
 import { createLocalAppleToolProvider, withAppleToolProvider } from './tool-provider.ts';
 
 test.each(['app', 'data', 'group.com.example.shared'])(
@@ -34,7 +35,7 @@ test.each(['app', 'data', 'group.com.example.shared'])(
     await withAppleToolProvider(createLocalAppleToolProvider({ simctl: { run } }), async () => {
       await expect(
         copySimulatorFileToHost({ ...request, sourcePath: 'Documents/missing.bin' }),
-      ).rejects.toMatchObject({ code: 'ENOENT' });
+      ).rejects.toMatchObject({ code: 'INVALID_ARGS' });
       await copySimulatorFileToHost(request);
       await copySimulatorFileToHost(request);
       expect(await fs.readFile(request.destinationPath)).toEqual(bytes);
@@ -47,7 +48,7 @@ test.each(['app', 'data', 'group.com.example.shared'])(
       await fs.writeFile(path.join(container, 'tmp', 'missing.bin'), 'unrelated file');
       await expect(
         copySimulatorFileToHost({ ...request, sourcePath: 'Documents/missing.bin' }),
-      ).rejects.toMatchObject({ code: 'ENOENT' });
+      ).rejects.toMatchObject({ code: 'INVALID_ARGS' });
       expect(run).toHaveBeenCalledTimes(1);
     });
   },
@@ -232,6 +233,97 @@ test('copySimulatorFileToHost rejects traversal, directories, and symlink escape
           code: 'INVALID_ARGS',
         });
       }
+      await fs.writeFile(path.join(container, 'inside.txt'), 'inside');
+      await fs.symlink(path.join(container, 'inside.txt'), path.join(container, 'inside-link.txt'));
+      await expect(
+        copySimulatorFileToHost({ ...base, sourcePath: 'inside-link.txt' }),
+      ).rejects.toMatchObject({ code: 'INVALID_ARGS' });
     },
   );
 });
+
+test('copySimulatorFileToHost reads from the verified handle when source is swapped with a symlink', async () => {
+  const dir = await mkdtempForTest('simulator-file-toctou-');
+  const container = path.join(dir, 'group');
+  const source = path.join(container, 'file.bin');
+  const secret = path.join(dir, 'secret.txt');
+  const destinationPath = path.join(dir, 'nested', 'out.bin');
+  await fs.mkdir(container, { recursive: true });
+  await fs.writeFile(source, 'original');
+  await fs.writeFile(secret, 'secret');
+  const realMkdir = fs.mkdir.bind(fs);
+  let swapped = false;
+  const mkdirSpy = vi.spyOn(fs, 'mkdir').mockImplementation(async (...args) => {
+    if (!swapped && args[0] === path.dirname(destinationPath)) {
+      swapped = true;
+      await fs.unlink(source);
+      await fs.symlink(secret, source);
+    }
+    return await realMkdir(...args);
+  });
+  try {
+    await withAppleToolProvider(
+      createLocalAppleToolProvider({
+        simctl: { run: async () => ({ stdout: container, stderr: '', exitCode: 0 }) },
+      }),
+      async () => {
+        await copySimulatorFileToHost({
+          device: {
+            platform: 'apple',
+            appleOs: 'ios',
+            kind: 'simulator',
+            id: dir,
+            name: 'Sim',
+            booted: true,
+          },
+          bundleId: 'com.example.app',
+          containerType: 'group.com.example.shared',
+          sourcePath: 'file.bin',
+          destinationPath,
+          timeoutMs: 1000,
+        });
+      },
+    );
+    expect(swapped).toBe(true);
+    expect(await fs.readFile(destinationPath, 'utf8')).toBe('original');
+  } finally {
+    mkdirSpy.mockRestore();
+  }
+});
+
+test.each(['groups', 'group.', 'group.com.example..bad', 'com.example.app'])(
+  'simulator container operations reject invalid containerType %s',
+  async (containerType) => {
+    const run = vi.fn(async () => ({ stdout: '/tmp/unused', stderr: '', exitCode: 0 }));
+    const device: DeviceInfo = {
+      platform: 'apple',
+      appleOs: 'ios',
+      kind: 'simulator',
+      id: 'sim-invalid-container',
+      name: 'Sim',
+      booted: true,
+    };
+    const { resolveAppleToolProvider } = await import('./tool-provider.ts');
+    await withAppleToolProvider(createLocalAppleToolProvider({ simctl: { run } }), async () => {
+      await expect(
+        copySimulatorFileToHost({
+          device,
+          bundleId: 'com.example.app',
+          containerType,
+          sourcePath: 'file.bin',
+          destinationPath: '/tmp/out.bin',
+          timeoutMs: 1000,
+        }),
+      ).rejects.toMatchObject({ code: 'INVALID_ARGS' });
+      await expect(
+        openSimulatorContainer(resolveAppleToolProvider().simctl, {
+          device,
+          bundleId: 'com.example.app',
+          containerType,
+          timeoutMs: 1000,
+        }),
+      ).rejects.toMatchObject({ code: 'INVALID_ARGS' });
+      expect(run).not.toHaveBeenCalled();
+    });
+  },
+);
