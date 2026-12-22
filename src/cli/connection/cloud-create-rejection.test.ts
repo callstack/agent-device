@@ -104,6 +104,8 @@ test.each([401, 403])('shows a bare %i reason after message and detail', async (
   const error = await refused(status, { error: 'edge_required' });
   expect(error.code).toBe('UNAUTHORIZED');
   expect(error.message).toBe(`${GENERIC.slice(0, -1)}: edge_required`);
+  const explained = await refused(status, { error: 'edge_required', message: 'Use the edge.' });
+  expect(explained.message).toBe(`${GENERIC.slice(0, -1)}: Use the edge.`);
   const detailed = await refused(status, { error: 'edge_required', detail: 'Use the API edge.' });
   expect(detailed.message).toBe(`${GENERIC.slice(0, -1)}: Use the API edge.`);
 });
