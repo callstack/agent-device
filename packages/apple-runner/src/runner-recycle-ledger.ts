@@ -1,5 +1,5 @@
 import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
-import { emitDiagnostic, getRequestSignal, runnerRuntimeSlot } from './host.ts';
+import { emitDiagnostic, runnerRuntimeSlot } from './host.ts';
 import type { RunnerCommand } from './runner-contract.ts';
 
 // Caps how many times one daemon request may pay for a full runner recycle
@@ -29,16 +29,11 @@ export const stoppedRunnerBuilds = new WeakSet<object>();
 type FailedBuilds = Map<string, ConstructorParameters<typeof AppError>>;
 const failedBuilds = new WeakMap<AbortSignal, FailedBuilds>();
 
-/**
- * The runner builds that failed in the request that scheduled this one. A request that ended has
- * none, because its id can already name another request.
- */
-export function failedRunnerBuildsOf(options: {
-  requestId?: string;
-  buildRequest?: AbortSignal;
-}): FailedBuilds | undefined {
-  const { buildRequest, requestId } = options;
-  if (!buildRequest || buildRequest !== getRequestSignal(requestId)) return undefined;
+/** Keyed by the request's signal, so its queued builds share a record that no other request sees. */
+export function failedRunnerBuildsOf(
+  buildRequest: AbortSignal | undefined,
+): FailedBuilds | undefined {
+  if (!buildRequest) return undefined;
   const builds: FailedBuilds = failedBuilds.get(buildRequest) ?? new Map();
   failedBuilds.set(buildRequest, builds);
   return builds;

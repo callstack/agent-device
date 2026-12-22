@@ -77,13 +77,14 @@ test('every prewarm names the request that scheduled it, even when that request 
   mockPrewarmIosRunnerSession.mockClear();
   const registration = registerRequestAbort('open-1')!;
   const buildRequest = registration.controller.signal;
-  const execution = { requestId: 'open-1' };
+  const log = { logPath: '/tmp/runner.log', traceLogPath: '/tmp/trace.log', verbose: true };
+  const execution = { requestId: 'open-1', ...log };
   const tools = createAppleApplicationTools(process.env);
 
   await withDiagnosticsScope(
     { session: 'default', requestId: 'open-1', command: 'open' },
     async () => {
-      createAppleAutomationKeepHotHost().keepHot(iosSimulator);
+      createAppleAutomationKeepHotHost().keepHot(iosSimulator, log);
     },
   );
   const prewarms = [
@@ -93,7 +94,7 @@ test('every prewarm names the request that scheduled it, even when that request 
   clearRequestAbortRegistration(registration);
   await Promise.all(prewarms);
 
-  const scheduled = expect.objectContaining({ requestId: 'open-1', buildRequest });
+  const scheduled = expect.objectContaining({ buildRequest, ...log });
   await vi.waitFor(() => expect(prewarmAppleRunnerCache).toHaveBeenCalledTimes(2));
   expect(vi.mocked(prewarmAppleRunnerCache).mock.calls).toEqual([
     [iosSimulator, scheduled],

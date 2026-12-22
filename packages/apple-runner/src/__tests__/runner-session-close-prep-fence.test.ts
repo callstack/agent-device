@@ -99,7 +99,8 @@ import {
   ensureRunnerSession,
   releaseIosRunnerOnClose,
 } from '../runner-session.ts';
-import { prewarmAppleRunnerCache, prewarmIosRunnerSession } from '../index.ts';
+import { prewarmAppleRunnerCache } from '../index.ts';
+import { flushRunnerLogAppends } from '../runner-io.ts';
 import { runnerPrepProcessChildren } from '../runner-xctestrun.ts';
 import { runnerStartTeardownPending } from '../runner-artifact.ts';
 
@@ -303,24 +304,38 @@ test('a start after a settled teardown opens fresh and builds', async () => {
   assert.equal(next.deviceId, device.id);
 });
 
-test('the keep-hot prewarm, the session prewarm and the first command of one request run one build', async () => {
+test('a session prewarm queued by a request that already ended reuses its failed build', async () => {
   const device = { ...IOS_ADMISSION_SIMULATOR, id: 'runner-one-failed-build-sim' };
-  const { signal } = new AbortController();
+  let signal: AbortSignal | undefined = new AbortController().signal;
   appleRunnerTestHost.update({
     getRequestSignal: (id?: string) => (id === 'open-1' ? signal : undefined),
   });
-  mockBuildForTesting.mockRejectedValue(new AppError('COMMAND_FAILED', 'signing failed'));
-  const request = { requestId: 'open-1' };
+  const logPath = path.join(derived, 'runner.log');
+  let failBuild = () => {};
+  mockBuildForTesting.mockImplementation(async (_command, _args, options) => {
+    options.onStdoutChunk('error: no signing certificate\n');
+    await new Promise<void>((resolve) => (failBuild = resolve));
+    throw new AppError('COMMAND_FAILED', 'signing failed');
+  });
 
-  const keepHot = prewarmAppleRunnerCache(device, request);
-  const session = prewarmIosRunnerSession(device, { ...request, healthCheck: false });
-  await Promise.all([keepHot, session]);
+  const keepHot = prewarmAppleRunnerCache(device, { buildRequest: signal, logPath });
+  await vi.waitFor(() => assert.equal(mockBuildForTesting.mock.calls.length, 1));
+  const queued = ensureRunnerSession(device, { requestId: 'open-1' });
+  // The next request already uses the same id when the build fails.
+  signal = new AbortController().signal;
+  failBuild();
+  await keepHot;
   await assert.rejects(
-    ensureRunnerSession(device, request),
-    (error: unknown) => error instanceof AppError && error.details?.error === 'signing failed',
+    queued,
+    (error: unknown) => error instanceof AppError && error.details?.logPath === logPath,
   );
-
+  await flushRunnerLogAppends(logPath);
+  assert.match(fs.readFileSync(logPath, 'utf8'), /no signing certificate/);
   assert.equal(mockBuildForTesting.mock.calls.length, 1);
+
+  mockBuildForTesting.mockRejectedValue(new AppError('COMMAND_FAILED', 'still failing'));
+  await assert.rejects(ensureRunnerSession(device, { requestId: 'open-1' }));
+  assert.equal(mockBuildForTesting.mock.calls.length, 2, 'the next request builds again');
 });
 
 /**

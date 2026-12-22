@@ -121,6 +121,7 @@ export function bindAppleApplicationLifecycleWithServices(
     prepareApplicationOpen: async (input) => {
       const readied = await params.host.ensureReady(device, params.signal, {
         deadlineAtMs: input.execution.startupDeadlineAtMs,
+        runner: input.execution,
         onColdBootStart: input.prewarmRunnerOnColdBoot
           ? () => {
               void params.host.appleApplications
@@ -142,7 +143,9 @@ export function bindAppleApplicationLifecycleWithServices(
       await params.host.appleApplications.clearRuntimeHints(device, input),
     closeApplication: async (input) => {
       if (input.ensureReady) {
-        adoptReadiedDevice(await params.host.ensureReady(device, params.signal));
+        adoptReadiedDevice(
+          await params.host.ensureReady(device, params.signal, { runner: input.execution }),
+        );
       }
       await closeAppleApplication(params.host, binding, input);
     },
@@ -513,7 +516,10 @@ async function prepareAppleRunner(
   return await withDiagnosticTimer(
     'prepare_apple_runner',
     async () => {
-      const readied = await host.ensureReady(device, signal, { deadlineAtMs });
+      const readied = await host.ensureReady(device, signal, {
+        deadlineAtMs,
+        runner: input.execution,
+      });
       const timeoutMs = Math.max(1, deadlineAtMs - Date.now());
       emitDiagnostic({
         phase: 'prepare_apple_runner',

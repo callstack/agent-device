@@ -10,7 +10,7 @@ import {
 } from '@agent-device/kernel/errors';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { ReadinessPhase } from '@agent-device/contracts/wait';
-import { emitDiagnostic, getRequestSignal } from './host.ts';
+import { emitDiagnostic } from './host.ts';
 import { RUNNER_STARTUP_TIMEOUT_MS } from './runner-startup-transport.ts';
 import { RUNNER_COMMAND_TIMEOUT_MS } from './runner-transport.ts';
 import {
@@ -89,7 +89,6 @@ export async function prepareLocalIosRunner(
   // lands mid-loop closes it, and the health retry that would re-enter the start and rebuild the
   // runner the loop's killed child was building meets a closed gate instead (#3220).
   const startAdmission = openRunnerStartLoopAdmission(device.id);
-  const buildRequest = options.buildRequest ?? getRequestSignal(options.requestId);
   let recoveryReason: string | undefined;
   let suspect: SuspectCachedArtifact | undefined;
   try {
@@ -97,7 +96,7 @@ export async function prepareLocalIosRunner(
       const result = await runPrepareAttempt({
         device,
         command,
-        options: { ...options, startAdmission, buildRequest },
+        options: { ...options, startAdmission },
         signal,
         attempt,
         recoveryReason,

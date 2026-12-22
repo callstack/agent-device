@@ -11,7 +11,6 @@ import {
   runCmdStreaming,
   emitDiagnostic,
   emitRequestProgress,
-  getRequestSignal,
   findProjectRoot,
   isCommandTimeoutError,
   hostEnvironment,
@@ -489,7 +488,6 @@ export type ExternalXctestRunnerOptions = {
 
 /** What the build phase reads: its budget, and where it logs. */
 type RunnerXctestrunBuildOptions = {
-  requestId?: string;
   buildRequest?: AbortSignal;
   verbose?: boolean;
   logPath?: string;
@@ -522,7 +520,6 @@ export async function ensureXctestrunArtifact(
   const external = resolveExternalXctestrunArtifact(options);
   if (external) return external;
 
-  const buildRequest = options.buildRequest ?? getRequestSignal(options.requestId);
   const projectRoot = findProjectRoot();
   const expectedCacheMetadata = resolveBuildRunnerCacheMetadata(
     device,
@@ -533,7 +530,7 @@ export async function ensureXctestrunArtifact(
   const artifact = await withRunnerXctestrunBuildLock(derived, options.budget, () =>
     ensureXctestrunUnderCacheLock({
       device,
-      options: { ...options, buildRequest },
+      options,
       projectRoot,
       expectedCacheMetadata,
       derived,
@@ -754,7 +751,7 @@ async function buildXctestrunArtifact(params: {
   const cacheKey = resolveRunnerCacheKey(expectedCacheMetadata);
   const buildKey = [device.id, runnerSimulatorSetPath(device), derived, cacheKey].join('\0');
   const options = { ...params.options, buildKey };
-  const failed = failedRunnerBuildsOf(options)?.get(buildKey);
+  const failed = failedRunnerBuildsOf(options.buildRequest)?.get(buildKey);
   if (failed) throw new AppError(...failed);
 
   const buildTimeoutMs = requireRunnerPhaseRemainingMs(options.budget, 'runner_xctestrun_build');
@@ -990,7 +987,8 @@ async function buildRunnerXctestrun(
       },
     ];
     const stopped = build && (stoppedRunnerBuilds.has(build) || build.signalCode);
-    if (!stopped && !hostDeadlineHit) failedRunnerBuildsOf(options)?.set(options.buildKey, failure);
+    if (!stopped && !hostDeadlineHit)
+      failedRunnerBuildsOf(options.buildRequest)?.set(options.buildKey, failure);
     throw new AppError(...failure);
   }
 }
