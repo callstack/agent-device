@@ -247,7 +247,7 @@
     "packages/daemon-contracts/src/daemon-resolution.ts#DAEMON_CAPABILITIES": "sha256:d9c69493b573db9dd75e9c49b32e0fd1c67cc64d72525b5b76b97e28a9e23c71",
     "packages/daemon-contracts/src/daemon-resolution.ts#DaemonCapability": "sha256:2a5acf280a72e3d54c5ad7b52aece3ced37a30e4e721ef106a98e3bbd18ddbc3",
     "packages/daemon-contracts/src/daemon-resolution.ts#readDaemonCapabilities": "sha256:e410d36be74d307f7e5d8ddae63af5aae77f8eef77951ce9eeb7724f2fefae88",
-    "packages/remote/src/daemon-artifacts.ts#downloadResponseArtifacts": "sha256:0a9c30f858f194bd2f943c8c85881c3e629b8473e0639cd3ebea09b09ea8715b",
+    "packages/remote/src/daemon-artifacts.ts#downloadResponseArtifacts": "sha256:c3b056942c321f651019025652e772bec15ec67f1886f361c73c2d526ce48e5d",
     "packages/remote/src/daemon-artifacts.ts#downloadOneArtifact": "sha256:b0aba24a3328299de1ed53d400b440182872982a15e089354e199ed91edf1d86",
     "packages/remote/src/daemon-artifacts.ts#DroppedArtifact": "sha256:c340f0a9a4b99d0664f8c32ac78b3a054c95e7f171cf3531331f7cdc143e0cfb",
     "packages/remote/src/session-script-destination.ts#SessionScriptDelivery": "sha256:741fafbb8e2b43e2e967b2f4206f1d60017a636f63e3cde68b6258fd4efefa18",
@@ -261,7 +261,7 @@
     "packages/remote/src/artifact-download.ts#RemoteArtifactRequest": "sha256:8e4ef9a2751e5ce2bd4ec8c9ade2f3616933386f1d284dcba38f96bfb4a005dc",
     "packages/remote/src/artifact-download.ts#RemoteArtifactFetch": "sha256:e83939ec48a66917df9ec84becf53b6ca3c8115cfdada10731046381ac9e32c1",
     "packages/remote/src/artifact-download.ts#fetchRemoteArtifactFromUrl": "sha256:de6e71abdc758f760beffba0dc260473f88a8c60b13540b9c14d39f1a3d5e3a1",
-    "packages/remote/src/artifact-download.ts#requestRemoteArtifact": "sha256:bbf81a8b1e030f92cc9578039eebfc3ba2be5642997b4b305f717b67781675c3",
+    "packages/remote/src/artifact-download.ts#requestRemoteArtifact": "sha256:f42118c70a3269fef52cdd88cd341738b0ea296f69f2f7304702f8d73e877aa5",
     "packages/daemon-client/src/daemon-client-checked-rpc.ts#isCheckedRpcOutcomeResponse": "sha256:75fb9f3444a3f8f4a762811ba7cbe02d92a39ed4e55483ea0cf7f029e5720a3e",
     "packages/daemon-client/src/daemon-client-checked-rpc.ts#CheckedRpcOutcome": "sha256:8aa7e58307417460bb54938f6bbbd340254e14ffbbaf2093272996909592f7be",
     "packages/daemon-client/src/daemon-client-checked-rpc.ts#ReadHealthLink": "sha256:86a9e6f1ebdaecca3ddaa16081c221321c01c684b70197961ecd71a3f54a464f",
@@ -714,8 +714,8 @@
     },
     {
       "declaration": "packages/remote/src/daemon-artifacts.ts#downloadResponseArtifacts",
-      "digest": "sha256:0a9c30f858f194bd2f943c8c85881c3e629b8473e0639cd3ebea09b09ea8715b",
-      "rationale": "#4518 and #4661 change client-side delivery. Record stop keeps its request destination and cwd fallback behavior. The client can skip an unusable destination and append a local reason and warning after parsing the daemon response. The daemon protocol still uses the same request fields, headers, and response framing. The response download loop forwards the optional client-local handoff through its endpoint. It reads the same artifact inventory and preserves local destination behavior. For debug_crashes, the client fills reports[].localPath from materialized crashReport artifacts and clears any daemon-supplied localPath before returning; wire routes, headers, and framing are unchanged. #5839 lets the client continue after one crashReport download fails and record that report as not delivered. It sends the same GET requests, and a daemon that sends no report outcome is still read."
+      "digest": "sha256:c3b056942c321f651019025652e772bec15ec67f1886f361c73c2d526ce48e5d",
+      "rationale": "#4518 and #4661 change client-side delivery. Record stop keeps its request destination and cwd fallback behavior. The client can skip an unusable destination and append a local reason and warning after parsing the daemon response. The daemon protocol still uses the same request fields, headers, and response framing. The response download loop forwards the optional client-local handoff through its endpoint. It reads the same artifact inventory and preserves local destination behavior. For debug_crashes, the client fills reports[].localPath from materialized crashReport artifacts and clears any daemon-supplied localPath before returning; wire routes, headers, and framing are unchanged. #5839 lets the client continue after one crashReport download fails and record that report as not delivered. A download that times out ends the loop, so the client sends no further GET. Each GET it sends is unchanged, and a daemon that sends no report outcome is still read."
     },
     {
       "declaration": "packages/kernel/src/contracts.ts#DaemonInstallSource",
@@ -784,8 +784,8 @@
     },
     {
       "declaration": "packages/remote/src/artifact-download.ts#requestRemoteArtifact",
-      "digest": "sha256:bbf81a8b1e030f92cc9578039eebfc3ba2be5642997b4b305f717b67781675c3",
-      "rationale": "The optional client-local callback checks ownership after the connection is prepared and holds admission through header write completion. The response is read outside admission. A refusal before send skips local file cleanup. The method, path, headers, status and body framing are unchanged."
+      "digest": "sha256:f42118c70a3269fef52cdd88cd341738b0ea296f69f2f7304702f8d73e877aa5",
+      "rationale": "The optional client-local callback checks ownership after the connection is prepared and holds admission through header write completion. The response is read outside admission. A refusal before send skips local file cleanup. The method, path, headers, status and body framing are unchanged. #5839 adds a reason to the client-local timeout error."
     }
   ]
 }
