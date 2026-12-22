@@ -116,6 +116,19 @@ export function coveredInteractionDetails(
   };
 }
 
+/** The covered refusal of a target whose usable points all fall in a floating toolbar's touch area. */
+export function floatingBarInteractionDetails(barRect: Rect) {
+  const coveredBy: SnapshotCoveringNode = { kind: 'toolbar', rect: barRect, persistentBar: true };
+  return {
+    reason: INTERACTION_ERROR_REASONS.targetCovered.reason,
+    interactionBlocked: 'covered',
+    coveredBy,
+    hint:
+      `A tap this close to ${describeCoverForHint(coveredBy)} lands on the toolbar. ` +
+      'Scroll the target clear of it, then take a fresh snapshot -i and retry.',
+  } as const;
+}
+
 /**
  * The recovery hint a covered refusal publishes: what to dismiss when the occlusion scan named the
  * cover, the generic recovery when nothing nameable covered. Owned here rather than by the snapshot

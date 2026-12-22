@@ -20,14 +20,24 @@ export type InteractionTouchPointResolution =
    * `competitorRefs` names them as far as the capture made that possible.
    */
   | { kind: 'blocked'; competitorCount: number; competitorRefs: string[] }
+  /** Every usable point of the target is within a floating toolbar's touch area. */
+  | { kind: 'floating-bar'; barRect: Rect }
   | { kind: 'invalid' };
 
 const MIN_COMPETITOR_CLEARANCE = 12;
 const MAX_PARENT_EDGE_CLEARANCE = 12;
+/**
+ * How far a tap stays from the frame of a floating iOS toolbar, which takes touches outside that
+ * frame. Measured on an iPhone 17 Pro (iOS 27.3) above a bar at y 798: a touch at y 778 reached the
+ * row and one at y 779 reached the bar, so the bar claims about 19 pt. The rest is margin, up to the
+ * 23.6 pt contact radius UIKit reported for the touch. That the radius causes the claim is likely
+ * and not proven.
+ */
+const FLOATING_BAR_TOUCH_CLEARANCE = 24;
 
-type InteractiveDescendantRect = { ref?: string; index: number; rect: Rect };
+type TouchObstacle = { rect: Rect; clearance: number };
+type InteractiveDescendantRect = TouchObstacle & { ref?: string; index: number };
 type RankedPoint = { point: Point; distanceSquared: number; clearance: number };
-type PointClearance = { parentEdge: number; competitor: number };
 
 export function resolveInteractionTouchPoint(
   nodes: readonly SnapshotNode[],
@@ -43,7 +53,8 @@ export function resolveInteractionTouchPoint(
   if (!Number.isFinite(center.x) || !Number.isFinite(center.y)) return { kind: 'invalid' };
 
   const competitors = collectInteractiveDescendantRects(nodes, node, targetRect);
-  if (competitors.length === 0) {
+  const bars = collectFloatingBars(nodes, node);
+  if (competitors.length === 0 && bars.every((bar) => isClearOf(center, bar))) {
     return { kind: 'resolved', point: center, strategy: 'center' };
   }
 
@@ -51,10 +62,13 @@ export function resolveInteractionTouchPoint(
     (current, bound) => (current ? intersectRects(current, bound) : undefined),
     inputRect,
   );
-  const point = searchRect
-    ? findNearestParentOwnedPoint(targetRect, searchRect, center, competitors)
-    : null;
+  const findPoint = (obstacles: readonly TouchObstacle[]) =>
+    searchRect ? findNearestParentOwnedPoint(targetRect, searchRect, center, obstacles) : null;
+  const point = findPoint([...competitors, ...bars]);
   if (!point) {
+    const ownPoint = competitors.length === 0 ? center : findPoint(competitors);
+    const bar = ownPoint && bars.find((candidate) => !isClearOf(ownPoint, candidate));
+    if (bar) return { kind: 'floating-bar', barRect: bar.rect };
     return {
       kind: 'blocked',
       competitorRefs: snapshotRefBodies(competitors),
@@ -86,10 +100,35 @@ function collectInteractiveDescendantRects(
         const rect = normalizeRect(candidate.rect);
         if (!rect || areRectsApproximatelyEqual(rect, targetRect)) return [];
         const clipped = intersectRects(rect, targetRect);
-        return clipped ? [{ ref: candidate.ref, index: candidate.index, rect: clipped }] : [];
+        return clipped
+          ? [
+              {
+                ref: candidate.ref,
+                index: candidate.index,
+                rect: clipped,
+                clearance: MIN_COMPETITOR_CLEARANCE,
+              },
+            ]
+          : [];
       })
       .sort((left, right) => left.index - right.index)
   );
+}
+
+/** The floating toolbars drawn over the target. Tree order is drawing order, as for occlusion. */
+function collectFloatingBars(nodes: readonly SnapshotNode[], node: SnapshotNode): TouchObstacle[] {
+  if (node.floatingBarRect) return [];
+  const drawnLater = nodes.filter(
+    (candidate) => candidate.floatingBarRect !== undefined && candidate.index > node.index,
+  );
+  if (drawnLater.length === 0) return [];
+  const byIndex = new Map(nodes.map((candidate) => [candidate.index, candidate]));
+  return drawnLater
+    .filter((candidate) => !isDescendantOf(candidate, node, byIndex))
+    .map((candidate) => ({
+      rect: candidate.floatingBarRect!,
+      clearance: FLOATING_BAR_TOUCH_CLEARANCE,
+    }));
 }
 
 export function isDescendantOf(
@@ -120,21 +159,21 @@ function findNearestParentOwnedPoint(
   targetRect: Rect,
   searchRect: Rect,
   center: Point,
-  competitors: readonly InteractiveDescendantRect[],
+  obstacles: readonly TouchObstacle[],
 ): Point | null {
   const parentEdgeClearance = resolveParentEdgeClearance(targetRect);
   const xCandidates = candidateAxisCoordinates(
     searchRect.x,
     searchRect.width,
     center.x,
-    competitors.flatMap(({ rect }) => [rect.x, rect.x + rect.width]),
+    obstacles.map(({ rect, clearance }) => ({ from: rect.x, to: rect.x + rect.width, clearance })),
     parentEdgeClearance,
   );
   const yCandidates = candidateAxisCoordinates(
     searchRect.y,
     searchRect.height,
     center.y,
-    competitors.flatMap(({ rect }) => [rect.y, rect.y + rect.height]),
+    obstacles.map(({ rect, clearance }) => ({ from: rect.y, to: rect.y + rect.height, clearance })),
     parentEdgeClearance,
   );
 
@@ -152,7 +191,7 @@ function findNearestParentOwnedPoint(
         point,
         targetRect,
         center,
-        competitors,
+        obstacles,
         parentEdgeClearance,
       );
       return ranked ? [ranked] : [];
@@ -165,21 +204,22 @@ function rankParentOwnedPoint(
   point: Point,
   targetRect: Rect,
   center: Point,
-  competitors: readonly InteractiveDescendantRect[],
+  obstacles: readonly TouchObstacle[],
   parentEdgeClearance: number,
 ): RankedPoint | null {
-  const clearance = pointClearance(point, targetRect, competitors);
-  if (
-    clearance.parentEdge < parentEdgeClearance ||
-    clearance.competitor < MIN_COMPETITOR_CLEARANCE
-  ) {
-    return null;
-  }
+  const parentEdge = Math.min(
+    point.x - targetRect.x,
+    targetRect.x + targetRect.width - point.x,
+    point.y - targetRect.y,
+    targetRect.y + targetRect.height - point.y,
+  );
+  if (parentEdge < parentEdgeClearance) return null;
+  if (!obstacles.every((obstacle) => isClearOf(point, obstacle))) return null;
   const distanceSquared = (point.x - center.x) ** 2 + (point.y - center.y) ** 2;
   return {
     point,
     distanceSquared,
-    clearance: Math.min(clearance.parentEdge, clearance.competitor),
+    clearance: Math.min(parentEdge, ...obstacles.map(({ rect }) => distanceToRect(point, rect))),
   };
 }
 
@@ -196,17 +236,20 @@ function candidateAxisCoordinates(
   origin: number,
   size: number,
   center: number,
-  obstacleEdges: readonly number[],
+  obstacles: readonly { from: number; to: number; clearance: number }[],
   parentEdgeClearance: number,
 ): number[] {
   const min = origin + parentEdgeClearance;
   const max = Math.min(origin + size - parentEdgeClearance, Math.ceil(origin + size) - 1);
   if (min > max) return [];
+  const obstacleEdges = obstacles.flatMap(({ from, to }) => [from, to]);
   const boundaries = [...new Set([origin, origin + size, ...obstacleEdges])].sort((a, b) => a - b);
   const candidates = new Set<number>([center, min, max]);
-  for (const edge of obstacleEdges) {
-    candidates.add(edge - MIN_COMPETITOR_CLEARANCE);
-    candidates.add(edge + MIN_COMPETITOR_CLEARANCE);
+  for (const { from, to, clearance } of obstacles) {
+    for (const edge of [from, to]) {
+      candidates.add(edge - clearance);
+      candidates.add(edge + clearance);
+    }
   }
   for (let index = 1; index < boundaries.length; index += 1) {
     candidates.add((boundaries[index - 1]! + boundaries[index]!) / 2);
@@ -214,24 +257,14 @@ function candidateAxisCoordinates(
   return [...candidates].filter((value) => value >= min && value <= max).sort((a, b) => a - b);
 }
 
-function pointClearance(
-  point: Point,
-  targetRect: Rect,
-  competitors: readonly InteractiveDescendantRect[],
-): PointClearance {
-  const parentEdge = Math.min(
-    point.x - targetRect.x,
-    targetRect.x + targetRect.width - point.x,
-    point.y - targetRect.y,
-    targetRect.y + targetRect.height - point.y,
-  );
-  let competitor = Number.POSITIVE_INFINITY;
-  for (const { rect } of competitors) {
-    const dx = point.x < rect.x ? rect.x - point.x : Math.max(0, point.x - (rect.x + rect.width));
-    const dy = point.y < rect.y ? rect.y - point.y : Math.max(0, point.y - (rect.y + rect.height));
-    competitor = Math.min(competitor, Math.max(dx, dy));
-  }
-  return { parentEdge, competitor };
+function isClearOf(point: Point, { rect, clearance }: TouchObstacle): boolean {
+  return distanceToRect(point, rect) >= clearance;
+}
+
+function distanceToRect(point: Point, rect: Rect): number {
+  const dx = point.x < rect.x ? rect.x - point.x : Math.max(0, point.x - (rect.x + rect.width));
+  const dy = point.y < rect.y ? rect.y - point.y : Math.max(0, point.y - (rect.y + rect.height));
+  return Math.max(dx, dy);
 }
 
 function resolveParentEdgeClearance(targetRect: Rect): number {

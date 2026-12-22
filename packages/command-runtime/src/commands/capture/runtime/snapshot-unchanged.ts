@@ -102,6 +102,7 @@ type ComparableSnapshotNode = Omit<
   | 'inheritsIdentifier'
   | 'iosValueSemantics'
   | 'roleContext'
+  | 'floatingBarRect'
 >;
 
 type ScalarPresentationField = Exclude<
