@@ -12,6 +12,7 @@ import {
   type DeviceInventoryRequest,
 } from '@agent-device/contracts/device';
 import {
+  isIosFamily,
   matchesDeviceSelector,
   publicPlatformString,
   type DeviceInfo,
@@ -99,6 +100,16 @@ export async function appendDeviceInventoryCheck(
     });
     return { devices: [], hostDevices: [], platform: selector.platform, target: selector.target };
   }
+}
+
+export function resolveSoleBootedPhysicalIosDoctorDevice(
+  inventory: DoctorDeviceInventory | undefined,
+): DeviceInfo | undefined {
+  if (!inventory) return undefined;
+  const booted = inventory.devices.filter((device) => device.booted === true);
+  if (booted.length !== 1) return undefined;
+  const [candidate] = booted;
+  return candidate && isIosFamily(candidate) && candidate.kind === 'device' ? candidate : undefined;
 }
 
 export function resolveDoctorDeviceForAppCheck(
