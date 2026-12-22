@@ -71,28 +71,35 @@ export async function handleSessionAppDeploymentCommand(params: {
       platformServices,
     });
   }
-  if (req.command === 'push') {
-    return await handlePushNotificationCommand({
-      host,
-      req,
-      sessionName,
-      sessionStore,
-      inspectFacts,
-      bindDevice,
-      platformServices,
-      deviceShutdownDenied,
-    });
-  }
-  if (req.command === 'pull') {
-    return await handlePullCommand({
-      host,
-      req,
-      sessionName,
-      sessionStore,
-      inspectFacts,
-      bindDevice,
-      platformServices,
-    });
+  if (req.command === 'push' || req.command === 'pull') {
+    const sessionRef = sessionStore.lookup(sessionName);
+    if (req.command === 'push') {
+      return await handlePushNotificationCommand(
+        {
+          host,
+          req,
+          sessionName,
+          sessionStore,
+          inspectFacts,
+          bindDevice,
+          platformServices,
+          deviceShutdownDenied,
+        },
+        sessionRef,
+      );
+    }
+    return await handlePullCommand(
+      {
+        host,
+        req,
+        sessionName,
+        sessionStore,
+        inspectFacts,
+        bindDevice,
+        platformServices,
+      },
+      sessionRef,
+    );
   }
   return null;
 }

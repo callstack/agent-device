@@ -151,9 +151,9 @@ export async function handleAppDeploymentCommand(params: {
 
 export async function handlePushNotificationCommand(
   params: RuntimeCommandHandlerParams,
+  ref?: SessionRef,
 ): Promise<DaemonResponse> {
   const { req, sessionName, sessionStore } = params;
-  const ref = sessionStore.lookup(sessionName);
   const session = ref?.session;
   const flags = req.flags ?? {};
   const guard = requireSessionOrExplicitSelector('push', session, flags);
@@ -222,9 +222,9 @@ export async function handlePushNotificationCommand(
 
 export async function handlePullCommand(
   params: RuntimeCommandHandlerParams,
+  ref?: SessionRef,
 ): Promise<DaemonResponse> {
-  const { req, sessionName, sessionStore } = params;
-  const ref = sessionStore.lookup(sessionName);
+  const { req, sessionStore } = params;
   const session = ref?.session;
   const flags = req.flags ?? {};
   const remotePull = isRemotePullRequest(req);

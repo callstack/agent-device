@@ -269,6 +269,7 @@ What a **Yes** does not claim:
 | [TV remote keys](/docs/commands#tv-targets) | No | No | No | No | No | No |
 | [System and app settings helpers](/docs/commands#settings-helpers) | Yes | USB-connected CoreDevice phones: Wi-Fi and Airplane Mode switches; other settings and reads unsupported | Yes | Yes | Clear app state only; other settings and reads unsupported | Clear app state only; other settings and reads unsupported |
 | [Clipboard read and write](/docs/commands#clipboard) | Yes | No | Read with the test IME, write with `cmd clipboard` | Read with the test IME, write with `cmd clipboard` | No | No |
+| [App Group file pull (iOS)](/docs/commands#app-group-file-pull-ios) | Yes | Yes | No | No | No | No |
 | [Push notification simulation](/docs/commands#push-notification-simulation) | Yes | No | Yes | Yes | No | No |
 | [App event triggers through the app hook](/docs/commands#app-event-triggers-app-hook) | Yes | Yes | Yes | Yes | No | No |
 | [Call and SMS simulation](/docs/commands#navigation) | No | No | Yes | No | No | No |
@@ -288,6 +289,7 @@ What a **Yes** does not claim:
 | [TV remote keys](/docs/commands#tv-targets) | Yes | Yes | Yes | Yes | Yes |
 | [System and app settings helpers](/docs/commands#settings-helpers) | Yes | Yes | Set only; no reads | No | No |
 | [Clipboard read and write](/docs/commands#clipboard) | Read with the test IME, write with `cmd clipboard` | Read with the test IME, write with `cmd clipboard` | Yes | No | No |
+| [App Group file pull (iOS)](/docs/commands#app-group-file-pull-ios) | No | No | Yes | Yes | No |
 | [Push notification simulation](/docs/commands#push-notification-simulation) | Yes | Yes | Yes | No | No |
 | [App event triggers through the app hook](/docs/commands#app-event-triggers-app-hook) | Yes | Yes | Yes | Yes | No |
 | [Call and SMS simulation](/docs/commands#navigation) | Yes | No | No | No | No |
@@ -307,6 +309,7 @@ What a **Yes** does not claim:
 | [TV remote keys](/docs/commands#tv-targets) | No | No | No | No |
 | [System and app settings helpers](/docs/commands#settings-helpers) | Set only; no reads | No | No | No |
 | [Clipboard read and write](/docs/commands#clipboard) | Yes | No | Yes | No |
+| [App Group file pull (iOS)](/docs/commands#app-group-file-pull-ios) | No | No | No | No |
 | [Push notification simulation](/docs/commands#push-notification-simulation) | No | No | No | No |
 | [App event triggers through the app hook](/docs/commands#app-event-triggers-app-hook) | Yes | Yes | No | No |
 | [Call and SMS simulation](/docs/commands#navigation) | No | No | No | No |
@@ -326,6 +329,7 @@ What a **Yes** does not claim:
 | [TV remote keys](/docs/commands#tv-targets) | No | No | No | No | No | No | No | No | unverified | unverified | unverified | unverified |
 | [System and app settings helpers](/docs/commands#settings-helpers) | No | No | No | No | As on the iOS Simulator, except time zone and reset keychain | As on the Android Emulator, except the Do Not Disturb read | Appearance, location coordinates, permission, clear app state, and reset keychain; no reads | Appearance, location coordinates, permission, and clear app state; no reads | Location on and off, appearance, locale, and permission for the session app; location coordinates are unavailable (per plugin docs) | unverified | Refused by its plugin (per plugin docs) | unverified |
 | [Clipboard read and write](/docs/commands#clipboard) | Yes | Yes | Yes | Yes | Yes | Write only with `cmd clipboard` | No | No | Refused on Android 16 (per plugin docs) | unverified | Yes (per plugin docs) | unverified |
+| [App Group file pull (iOS)](/docs/commands#app-group-file-pull-ios) | No | No | No | No | Yes | No | No | No | unverified | unverified | unverified | unverified |
 | [Push notification simulation](/docs/commands#push-notification-simulation) | No | No | No | No | Yes | Yes | No | No | unverified | unverified | unverified | unverified |
 | [App event triggers through the app hook](/docs/commands#app-event-triggers-app-hook) | Yes | Yes | Yes | Yes | Yes | Yes | No | No | unverified | unverified | unverified | unverified |
 | [Call and SMS simulation](/docs/commands#navigation) | No | No | No | No | No | No | No | No | unverified | unverified | unverified | unverified |

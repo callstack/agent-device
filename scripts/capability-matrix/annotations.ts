@@ -692,6 +692,12 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
         },
       },
       {
+        id: 'pull',
+        label: 'App Group file pull (iOS)',
+        commands: ['pull'],
+        link: docs('commands', 'app-group-file-pull-ios'),
+      },
+      {
         id: 'push',
         label: 'Push notification simulation',
         commands: ['push'],
