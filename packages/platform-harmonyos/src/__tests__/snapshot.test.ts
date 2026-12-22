@@ -194,6 +194,32 @@ test('editable, secure and aggregated text do not become own-caption labels', ()
         { attributes: { type: 'Text', text: '', originalText: 'hidden' } },
         { attributes: { type: 'Text', text: 'hidden', visible: false } },
         {
+          attributes: { type: 'Row', text: 'example input', bounds: '[0,0][200,40]' },
+          children: [
+            { attributes: { type: 'TextInput', text: 'example input', clickable: 'false' } },
+            { attributes: { type: 'Toggle', clickable: 'true', bounds: '[160,0][200,40]' } },
+          ],
+        },
+        {
+          attributes: { type: 'Row', bounds: '[0,40][200,80]' },
+          children: [
+            {
+              attributes: { type: 'Column', originalText: 'example input' },
+              children: [{ attributes: { type: 'Text', password: true, text: 'example input' } }],
+            },
+            { attributes: { type: 'Toggle', clickable: 'true', bounds: '[160,40][200,80]' } },
+          ],
+        },
+        {
+          attributes: { type: 'Button', clickable: 'true' },
+          children: [
+            {
+              attributes: { type: 'Row', text: 'example input' },
+              children: [{ attributes: { type: 'TextInput', text: 'example input' } }],
+            },
+          ],
+        },
+        {
           attributes: { type: 'Button', clickable: 'true' },
           children: [
             { attributes: { type: 'TextInput', text: 'typed' } },
@@ -202,11 +228,46 @@ test('editable, secure and aggregated text do not become own-caption labels', ()
         },
       ],
     },
-    { ...UNBOUNDED, maxNodes: 20 },
+    { ...UNBOUNDED, maxNodes: 30 },
   );
 
-  assert.equal(nodes.length, 14);
+  assert.equal(nodes.length, 24);
   assert.ok(nodes.every((node) => node.label === undefined));
+});
+
+test('a genuine row title still labels its toggle beside an editable field', () => {
+  const { nodes } = collectArkUiNodes(
+    {
+      children: [
+        {
+          attributes: {
+            type: 'Row',
+            text: 'Example setting, example input',
+            bounds: '[0,0][200,40]',
+          },
+          children: [
+            { attributes: { type: 'Text', text: 'Example setting', id: 'title' } },
+            { attributes: { type: 'TextInput', text: 'example input', clickable: 'false' } },
+            {
+              attributes: {
+                type: 'Toggle',
+                id: 'toggle',
+                clickable: 'true',
+                bounds: '[160,0][200,40]',
+              },
+            },
+          ],
+        },
+      ],
+    },
+    { ...UNBOUNDED, maxNodes: 10 },
+  );
+
+  assert.equal(nodes.find((node) => node.identifier === 'title')?.value, 'Example setting');
+  assert.deepEqual(
+    nodes.filter((node) => node.label !== undefined).map((node) => [node.identifier, node.label]),
+    [['toggle', 'Example setting']],
+  );
 });
 
 test('collectArkUiNodes labels a control with the words its row renders', () => {

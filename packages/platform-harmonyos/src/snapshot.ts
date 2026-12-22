@@ -88,13 +88,18 @@ function indexArkUiLabels(root: ArkUiLayoutNode): ReadonlyMap<ArkUiLayoutNode, s
   const labels = new Map<ArkUiLayoutNode, string>();
   const textOfSubtree = new Map<ArkUiLayoutNode, ArkUiLabelSource | undefined>();
   const controlsBelow = new Map<ArkUiLayoutNode, number>();
+  const valueFieldNodes = new Set<ArkUiLayoutNode>();
 
   // Words below a node beat the node's own `text`, because ArkUI aggregates a whole subtree into a
   // container's `text` ("USB debugging, Enable Debug mode when USB is connected.") — what a screen
   // reader says, rather than the first line shown.
-  const fold = (node: ArkUiLayoutNode, insideValueField: boolean): ArkUiLabelSource | undefined => {
+  const fold = (
+    node: ArkUiLayoutNode,
+    insideValueField: boolean,
+  ): { source: ArkUiLabelSource | undefined; containsValueField: boolean } => {
     const attributes = node.attributes ?? {};
     const valueField = insideValueField || arkUiIsValueField(attributes);
+    if (valueField) valueFieldNodes.add(node);
     if (
       attributes.visible !== false &&
       attributes.visible !== 'false' &&
@@ -107,15 +112,21 @@ function indexArkUiLabels(root: ArkUiLayoutNode): ReadonlyMap<ArkUiLayoutNode, s
     }
     let textBelow: ArkUiLabelSource | undefined;
     let controls = 0;
+    let containsValueField = valueField;
     for (const child of node.children ?? []) {
-      const childText = fold(child, valueField);
-      textBelow ??= childText;
+      const childFold = fold(child, valueField);
+      textBelow ??= childFold.source;
+      containsValueField ||= childFold.containsValueField;
       controls += (controlsBelow.get(child) ?? 0) + (isClickableArkUiNode(child) ? 1 : 0);
     }
-    const candidate = valueField ? undefined : (textBelow ?? arkUiLabelSource(node));
+    // A container can aggregate editable values into its own text. Only an actual
+    // non-field descendant may supply a caption when the subtree contains a value field.
+    const candidate = valueField
+      ? undefined
+      : (textBelow ?? (containsValueField ? undefined : arkUiLabelSource(node)));
     textOfSubtree.set(node, candidate);
     controlsBelow.set(node, controls);
-    return candidate;
+    return { source: candidate, containsValueField };
   };
   fold(root, false);
 
@@ -126,6 +137,7 @@ function indexArkUiLabels(root: ArkUiLayoutNode): ReadonlyMap<ArkUiLayoutNode, s
   const borrowedLabel = (node: ArkUiLayoutNode, ancestors: ArkUiLayoutNode[]) => {
     if (
       !isClickableArkUiNode(node) ||
+      valueFieldNodes.has(node) ||
       arkUiNamesItself(node) ||
       (controlsBelow.get(node) ?? 0) > 0
     ) {
