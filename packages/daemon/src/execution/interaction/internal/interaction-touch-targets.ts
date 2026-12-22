@@ -9,9 +9,9 @@ import {
   readFillTargetFromPositionals,
   stripAtPrefix,
   type DecodedFillTarget,
+  parsePointCoordinates,
 } from '@agent-device/selectors/interaction-positionals';
 import { isRefToken, retiredRefPinRefusal } from '@agent-device/kernel/snapshot';
-import { parseCoordinateTarget } from './interaction-targeting.ts';
 import { parseVersionedRefPositional } from '../../ref-positionals.ts';
 import { errorResponse } from '@agent-device/kernel/contracts';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
@@ -36,7 +36,7 @@ export type ParsedTouchTarget =
 const SEQUENCE_TOUCH_COMMANDS: ReadonlySet<string> = new Set(['press', 'click']);
 
 export function parseTouchTarget(positionals: string[], commandLabel: string): ParsedTouchTarget {
-  const coordinates = parseCoordinateTarget(positionals);
+  const coordinates = parsePointCoordinates(positionals);
   if (coordinates) {
     return { ok: true, target: { kind: 'point', x: coordinates.x, y: coordinates.y } };
   }
@@ -69,7 +69,8 @@ export function parseTouchTarget(positionals: string[], commandLabel: string): P
     };
   }
   const selector = positionals.join(' ').trim();
-  if (!selector) {
+  // A bare number is a point with one coordinate missing or blank. No selector looks like that.
+  if (Number.isFinite(Number(selector))) {
     return {
       ok: false,
       response: errorResponse(
@@ -196,7 +197,7 @@ export type ParsedLongPressTarget =
   | { ok: false; response: DaemonResponse };
 
 export function parseLongPressTarget(positionals: string[]): ParsedLongPressTarget {
-  const coordinates = parseCoordinateTarget(positionals);
+  const coordinates = parsePointCoordinates(positionals);
   if (coordinates) {
     return {
       ok: true,

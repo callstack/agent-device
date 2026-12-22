@@ -139,6 +139,15 @@ function formatFillMissingTargetFailure(positionals: string[]): string {
   return `fill needs <target> <text> but ${got}. If a ref variable expanded to nothing, the target is missing: pass an @ref from snapshot, a selector, or x y coordinates before the text.`;
 }
 
+/** Reads `x y`, or returns null. `Number('')` is 0, so a blank coordinate needs its own check. */
+export function parsePointCoordinates(positionals: string[]): { x: number; y: number } | null {
+  const [rawX = '', rawY = ''] = positionals;
+  if (rawX.trim() === '' || rawY.trim() === '') return null;
+  const x = Number(rawX);
+  const y = Number(rawY);
+  return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
+}
+
 function readPointTarget(
   positionals: string[],
   options: { quotePositionals?: boolean } = {},
@@ -152,11 +161,8 @@ function readPointTarget(
       formatUnknownSelectorKeyFailure(unknownKey, positionals, quotePositionals),
     );
   }
-  const rawX = positionals[0]?.trim() ?? '';
-  const rawY = positionals[1]?.trim() ?? '';
-  const x = rawX === '' ? Number.NaN : Number(rawX);
-  const y = rawY === '' ? Number.NaN : Number(rawY);
-  if (Number.isFinite(x) && Number.isFinite(y)) return { x, y };
+  const point = parsePointCoordinates(positionals);
+  if (point) return point;
   throw new AppError('INVALID_ARGS', formatTargetParseFailure(positionals, quotePositionals));
 }
 
