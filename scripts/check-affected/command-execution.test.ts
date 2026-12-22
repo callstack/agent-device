@@ -4,6 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 import { runCmdBackground } from '@agent-device/host-kit/command';
+import { announceFileSource } from '../lib/announce-file.fixtures.ts';
 import { entry, fixture, run } from './execution.fixtures.ts';
 import type { ExecutionReceipt } from './execution.ts';
 
@@ -112,10 +113,8 @@ test(
   },
 );
 
-// The rename makes the file appear with its complete content, so a reader never sees a partial write.
 function announceReadySource(ready: string): string {
-  const partial = JSON.stringify(`${ready}.partial`);
-  return `const fs = require('node:fs'); fs.writeFileSync(${partial}, JSON.stringify(process.pid)); fs.renameSync(${partial}, ${JSON.stringify(ready)}); setInterval(() => {}, 1000);`;
+  return `${announceFileSource(ready, 'process.pid')} setInterval(() => {}, 1000);`;
 }
 
 // The command group runs detached from the validation parent, so a test that fails before it
