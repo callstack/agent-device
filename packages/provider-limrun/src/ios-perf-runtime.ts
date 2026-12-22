@@ -8,7 +8,7 @@ import {
 } from '@agent-device/contracts/perf-runtime-operation-builder';
 import type { PerfData, PerfRuntimeOperations } from '@agent-device/contracts/perf-runtime';
 import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { InstanceClient, MemoryReport } from '@limrun/api/ios-client';
 import type { PerformanceSample } from '@limrun/api/resources/session-artifacts';
 import { readErrorStatus } from './error-text.ts';
@@ -24,13 +24,21 @@ export type LimrunIosPerfSession = Readonly<{
   platform: 'ios';
   /** The instance's own API URL (`status.apiUrl`). */
   apiUrl: string;
-  client: Pick<InstanceClient, 'memoryReport'>;
+  client: Pick<InstanceClient, 'listApps' | 'memoryReport'>;
   token: string;
 }>;
 
 /** The instance samples each running app once a second, so a live sample is at most this far away. */
 const LIVE_SAMPLE_WAIT_MS = 5_000;
 const MEMORY_REPORT_KIND = 'memory-report';
+
+/** Why a memory sample of a Limrun iOS app has no figure. */
+const LIMRUN_IOS_PERF_REASONS = {
+  // The instance samples only apps you installed, so an iOS system app such as Settings has no figure.
+  systemAppNotSampled: { reason: 'limrun_perf_system_app_not_sampled' },
+  // The app has no process on the instance, so there is nothing to sample.
+  appNotRunning: { reason: 'limrun_perf_app_not_running' },
+} as const satisfies ReasonTable<'limrun'>;
 
 const MEMORY_SAMPLING = Object.freeze({
   method: 'limrun-performance-stream',
@@ -150,6 +158,9 @@ async function readMemorySample(
  * that marker on the same connection is live. A dropped connection fails the read instead of
  * reconnecting: a resumed connection replays missed samples with no marker before them, and one of
  * those can come from a process that has since exited. The stream closes on every outcome.
+ *
+ * The stream says nothing about an app it does not sample, so the app inventory, read beside it,
+ * names the cause. An inventory that cannot be read leaves the stream's own outcome.
  */
 async function readLiveSample(
   session: LimrunIosPerfSession,
@@ -183,10 +194,22 @@ async function readLiveSample(
       settle(() => reject(scrubInstanceCommandFailure(error, [`Bearer ${session.token}`])));
     let replayed = false;
     let sawSamples = false;
+    let inventoried: InventoriedApp = 'unknown';
     timer = setTimeout(
-      () => settle(() => reject(noLiveSampleError(appId, sawSamples && !replayed))),
+      () =>
+        settle(() =>
+          reject(
+            inventoried === 'not-running'
+              ? appNotRunningError(appId)
+              : noLiveSampleError(appId, sawSamples && !replayed),
+          ),
+        ),
       LIVE_SAMPLE_WAIT_MS,
     );
+    void inventoryApp(session, appId).then((app) => {
+      inventoried = app;
+      if (app === 'system') settle(() => reject(systemAppNotSampledError(appId)));
+    });
     source = createEventSource({
       url: `${session.apiUrl}/session/performance/events`,
       headers: { Authorization: `Bearer ${session.token}` },
@@ -227,6 +250,23 @@ async function readLiveSample(
   }
 }
 
+type InventoriedApp = 'system' | 'running' | 'not-running' | 'unknown';
+
+async function inventoryApp(session: LimrunIosPerfSession, appId: string): Promise<InventoriedApp> {
+  try {
+    const [{ isUserInstalledIosApp }, apps] = await Promise.all([
+      import('./ios.ts'),
+      session.client.listApps(),
+    ]);
+    const app = apps.find(({ bundleId }) => bundleId === appId);
+    if (!app) return 'unknown';
+    if (!isUserInstalledIosApp(app)) return 'system';
+    return app.pid === undefined ? 'not-running' : 'running';
+  } catch {
+    return 'unknown';
+  }
+}
+
 /** The SSE event the instance sends once it has replayed its recent samples. */
 const REPLAYED_EVENT = 'replayed';
 
@@ -244,6 +284,26 @@ function parsePerformanceSample(data: string): PerformanceSample | undefined {
   if (typeof sample.bundleId !== 'string') return undefined;
   if (!numbers.every((key) => Number.isFinite(sample[key]))) return undefined;
   return value as PerformanceSample;
+}
+
+function systemAppNotSampledError(appId: string): AppError {
+  return new AppError(
+    'UNSUPPORTED_OPERATION',
+    `Limrun iOS samples only apps you installed, and ${appId} is an iOS system app.`,
+    {
+      appBundleId: appId,
+      reason: LIMRUN_IOS_PERF_REASONS.systemAppNotSampled.reason,
+      hint: 'Open an app you installed, then retry. Retrying with this app will not help.',
+    },
+  );
+}
+
+function appNotRunningError(appId: string): AppError {
+  return new AppError('COMMAND_FAILED', `${appId} is not running, so it has no memory to sample.`, {
+    appBundleId: appId,
+    reason: LIMRUN_IOS_PERF_REASONS.appNotRunning.reason,
+    hint: 'Run open <app>, then retry. If the app exits again, read its logs or crash report.',
+  });
 }
 
 function noLiveSampleError(appId: string, replayMarkerMissing: boolean): AppError {

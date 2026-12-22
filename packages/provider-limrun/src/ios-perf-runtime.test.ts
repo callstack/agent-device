@@ -3,7 +3,11 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { expect, test, vi } from 'vitest';
-import { AppProfilingUnavailableError, type MemoryReport } from '@limrun/api/ios-client';
+import {
+  AppProfilingUnavailableError,
+  type InstalledApp,
+  type MemoryReport,
+} from '@limrun/api/ios-client';
 import type { PerformanceSample } from '@limrun/api/resources/session-artifacts';
 import { createLimrunPlatformRuntimeOwner } from './app-log-runtime.ts';
 import { limrunIosSimulator, limrunOwnerOptions, limrunScope } from './app-log-runtime.fixtures.ts';
@@ -68,18 +72,29 @@ function sample(overrides: Partial<PerformanceSample>): PerformanceSample {
 }
 
 function iosPerf(
-  session: Readonly<{ apiUrl?: string; memoryReport?: unknown }>,
+  session: Readonly<{
+    apiUrl?: string;
+    memoryReport?: unknown;
+    listApps?: () => Promise<InstalledApp[]>;
+  }>,
   signal = new AbortController().signal,
 ) {
   return createLimrunIosPerfOperations(
     () => ({
       platform: 'ios' as const,
       apiUrl: session.apiUrl ?? 'http://127.0.0.1:9',
-      client: { memoryReport: session.memoryReport } as LimrunIosPerfSession['client'],
+      client: {
+        memoryReport: session.memoryReport,
+        listApps: session.listApps ?? (async () => [installedApp({ pid: 42 })]),
+      } as LimrunIosPerfSession['client'],
       token: TOKEN,
     }),
     signal,
   );
+}
+
+function installedApp(overrides: Partial<InstalledApp>): InstalledApp {
+  return { bundleId: APP, name: 'Example', installType: 'user', ...overrides };
 }
 
 test('a memory sample reads the first live sample of the session app, never a replayed one', async () => {
@@ -171,6 +186,67 @@ test('a runtime without the replay marker never reports a sample as live', async
       },
     });
     await endpoint.connections[0]!.closed;
+  } finally {
+    vi.useRealTimers();
+    await endpoint.close();
+  }
+});
+
+test('a system app is refused at once, because the instance never samples it', async () => {
+  const appId = 'com.apple.Preferences';
+  // The instance keeps streaming the XCTest runner, and lists Settings as a running system app.
+  const endpoint = await performanceEndpoint((connection) => {
+    sendReplayed(connection);
+    sendSample(connection, { bundleId: 'com.example.xctrunner', testRunner: true });
+  });
+  try {
+    const result = await iosPerf({
+      apiUrl: endpoint.apiUrl,
+      listApps: async () => [installedApp({ bundleId: appId, installType: 'system', pid: 7 })],
+    }).perfMemorySample({ appId });
+    expect(result.metric).toMatchObject({
+      available: false,
+      reason: expect.stringContaining('only apps you installed'),
+      error: {
+        code: 'UNSUPPORTED_OPERATION',
+        hint: expect.stringContaining('Open an app you installed'),
+        details: { reason: 'limrun_perf_system_app_not_sampled', appBundleId: appId },
+      },
+    });
+  } finally {
+    await endpoint.close();
+  }
+});
+
+test.each<[string, () => Promise<InstalledApp[]>, Record<string, unknown>]>([
+  [
+    'an exited app reports that it is not running',
+    async () => [installedApp({})],
+    { reason: 'limrun_perf_app_not_running' },
+  ],
+  [
+    'an unreadable inventory leaves the timeout to answer',
+    async () => {
+      throw new Error('inventory refused');
+    },
+    { appBundleId: APP },
+  ],
+])('%s', async (_name, listApps, details) => {
+  let connected!: () => void;
+  const streaming = new Promise<void>((resolve) => (connected = resolve));
+  const endpoint = await performanceEndpoint((connection) => {
+    // The replay still holds the exited process.
+    sendSample(connection, { ts: 900 });
+    sendReplayed(connection);
+    connected();
+  });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const pending = iosPerf({ apiUrl: endpoint.apiUrl, listApps }).perfMemorySample({ appId: APP });
+    await streaming;
+    await vi.advanceTimersByTimeAsync(5_000);
+    const { metric } = await pending;
+    expect(metric).toMatchObject({ available: false, error: { code: 'COMMAND_FAILED', details } });
   } finally {
     vi.useRealTimers();
     await endpoint.close();
