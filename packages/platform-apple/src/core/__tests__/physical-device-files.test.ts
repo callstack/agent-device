@@ -12,9 +12,11 @@ import { mkdtempForTest } from '../../__tests__/tmp-dir.ts';
 /**
  * `copyCoreDeviceRunnerFile` copies one file out of the runner's app data container. The container
  * is owned by whichever bundle id Xcode happened to install the runner under, so the copy tries the
- * candidate bundle ids in order and reports only what the last one said. The shapes below pin the
- * retry boundary (one success stops the loop) and each source of the reported message.
+ * candidate bundle ids in order. The shapes below pin the retry boundary (one success stops the
+ * loop) and each source of the reported message.
  */
+const missingContainer = (bundleId: string) => `ERROR: No container for bundle with ID ${bundleId}`;
+
 bindTestCommandHost();
 
 test('copyCoreDeviceRunnerFile copies with the app data container domain', async () => {
@@ -31,24 +33,22 @@ test('copyCoreDeviceRunnerFile retries the next runner container and stops at th
   // The container is owned by whichever bundle id the runner was installed under, so a miss must
   // move to the next candidate rather than fail the copy, and the hit must stop the loop there.
   let attempts = 0;
-  const calls = await runCopy(() => {
+  const calls = await runCopy((args) => {
     attempts += 1;
-    return attempts === 1 ? { exitCode: 1, stderr: 'no such container' } : '';
+    return attempts === 1 ? { exitCode: 1, stderr: missingContainer(domainIdentifier(args)) } : '';
   });
   assert.equal(calls.length, 2);
   assert.notEqual(domainIdentifier(calls[0]!), domainIdentifier(calls[1]!));
 });
 
 test('copyCoreDeviceRunnerFile reports the last container error', async () => {
-  // Distinct per-attempt errors: reporting an earlier candidate's failure instead of the final
-  // one is the regression this pins, so the message must carry the last attempt's text only.
   const calls: string[][] = [];
   await assert.rejects(
     async () =>
       await withFakeAppleTool(
         (args) => {
           calls.push(args);
-          return { exitCode: 1, stderr: `container miss ${calls.length}` };
+          return { exitCode: 1, stderr: missingContainer(domainIdentifier(args)) };
         },
         async () =>
           await copyCoreDeviceRunnerFile(IOS_DEVICE, '/tmp/shot.png', '/out/shot.png', process.env),
@@ -59,11 +59,30 @@ test('copyCoreDeviceRunnerFile reports the last container error', async () => {
       // Every candidate container is tried, and the report names the last one alone.
       assert.ok(calls.length >= 2, 'every candidate container must be tried');
       assert.ok(domainIdentifier(calls[0]!) !== domainIdentifier(calls[1]!));
-      assert.ok(message.endsWith(`container miss ${calls.length}`), message);
+      assert.ok(message.endsWith(missingContainer(domainIdentifier(calls.at(-1)!))), message);
       return true;
     },
   );
 });
+
+test.each([
+  ['the first container', 0],
+  ['the second container', 1],
+])(
+  'copyCoreDeviceRunnerFile reports a failure of %s over a missing container',
+  async (_name, lockedAttempt) => {
+    let attempts = 0;
+    await assertCopyFailure((args) => {
+      const attempt = attempts++;
+      const stderr =
+        attempt === lockedAttempt
+          ? 'ERROR: The device is locked.'
+          : missingContainer(domainIdentifier(args));
+      return { exitCode: 1, stderr };
+    }, /Failed to copy runner file from iOS device: ERROR: The device is locked\.$/);
+    assert.equal(attempts, 2);
+  },
+);
 
 test('copyCoreDeviceRunnerFile falls back to stdout when stderr is empty', async () => {
   await assertCopyFailure(

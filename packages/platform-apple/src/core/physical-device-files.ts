@@ -2,15 +2,21 @@ import path from 'node:path';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import { AppError } from '@agent-device/kernel/errors';
-import { isCommandTimeoutError } from '@agent-device/host-kit/command';
+import { type ExecResult, isCommandTimeoutError } from '@agent-device/host-kit/command';
 import { ensureHostDirectory } from '@agent-device/host-kit/host-file';
 import { Deadline } from '@agent-device/host-kit/retry';
 import { IOS_RUNNER_SCREENSHOT_COPY_TIMEOUT_MS } from './config.ts';
-import { IOS_DEVICECTL_DEFAULT_HINT, resolveIosDevicectlHint } from './devicectl.ts';
+import { resolveIosDevicectlHint } from './devicectl.ts';
 import { runXcrun } from './tool-provider.ts';
 
 const IOS_COPY_UNLOCK_HINT =
   'Unlock the device and retry; file copy can stall or fail while an iOS device is locked.';
+
+const APP_GROUP_COPY_HINT =
+  'Check that the remote path names an existing file in the App Group container and that the device is still connected, then retry.';
+
+/** Only chooses which failure to report: this CoreDevice text is not confirmed on a phone. */
+const MISSING_CONTAINER_TEXT = 'No container for bundle with ID';
 
 export async function copyCoreDeviceRunnerFile(
   device: DeviceInfo,
@@ -38,9 +44,9 @@ export async function copyCoreDeviceRunnerFile(
     await ensureHostDirectory(path.dirname(outPath));
     options?.signal?.throwIfAborted();
   }
-  let copyResult = { exitCode: 1, stdout: '', stderr: '' };
+  const failures: ExecResult[] = [];
   for (const domainIdentifier of identifiers) {
-    copyResult = await runXcrun(
+    const copyResult = await runXcrun(
       [
         'devicectl',
         'device',
@@ -74,19 +80,22 @@ export async function copyCoreDeviceRunnerFile(
       throw error;
     });
     if (copyResult.exitCode === 0) return;
+    failures.push(copyResult);
   }
 
-  const copyError =
-    copyResult.stderr.trim() ||
-    copyResult.stdout.trim() ||
-    `devicectl exited with code ${copyResult.exitCode}`;
+  const failure =
+    failures.find(
+      ({ stdout, stderr }) => !`${stderr}\n${stdout}`.includes(MISSING_CONTAINER_TEXT),
+    ) ?? failures.at(-1);
+  const { stdout = '', stderr = '', exitCode = 1 } = failure ?? {};
+  const copyError = stderr.trim() || stdout.trim() || `devicectl exited with code ${exitCode}`;
   throw new AppError(
     'COMMAND_FAILED',
     `Failed to copy ${isAppGroup ? 'App Group' : 'runner'} file from iOS device: ${copyError}`,
     {
       hint:
-        resolveIosDevicectlHint(copyResult.stdout, copyResult.stderr) ??
-        (isAppGroup ? IOS_DEVICECTL_DEFAULT_HINT : IOS_COPY_UNLOCK_HINT),
+        resolveIosDevicectlHint(stdout, stderr) ??
+        (isAppGroup ? APP_GROUP_COPY_HINT : IOS_COPY_UNLOCK_HINT),
     },
   );
 }

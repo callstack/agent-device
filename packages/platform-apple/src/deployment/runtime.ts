@@ -29,7 +29,11 @@ import {
   IOS_DEVICE_INSTALL_TIMEOUT_MS,
   IOS_RUNNER_SCREENSHOT_COPY_TIMEOUT_MS,
 } from '../core/config.ts';
-import { IOS_DEVICECTL_DEFAULT_HINT, resolveIosDevicectlHint } from '../core/devicectl.ts';
+import {
+  IOS_DEVICECTL_DEFAULT_HINT,
+  listIosDeviceApps,
+  resolveIosDevicectlHint,
+} from '../core/devicectl.ts';
 import { ensureAppleReady } from '../readiness/runtime.ts';
 import { scopeSimctlArgsForDevice } from '../core/simctl.ts';
 
@@ -223,26 +227,48 @@ async function uninstallAppleApp(
   signal: AbortSignal,
 ): Promise<void> {
   await ensureAppleReady(host, device, signal);
-  await runAppleTool(
-    host,
-    device.kind === 'simulator'
-      ? {
-          tool: 'simctl',
-          args: scopeSimctlArgsForDevice(device, ['uninstall', device.id, bundleId]),
-          timeoutMs: IOS_APP_UNINSTALL_TIMEOUT_MS,
-        }
-      : {
+  const failureMessage = `Apple app uninstall failed for ${bundleId}`;
+  if (device.kind !== 'simulator') {
+    try {
+      await runAppleTool(
+        host,
+        {
           tool: 'devicectl',
           args: ['device', 'uninstall', 'app', '--device', device.id, bundleId],
           timeoutMs: IOS_APP_UNINSTALL_TIMEOUT_MS,
         },
+        signal,
+        failureMessage,
+      );
+    } catch (error) {
+      if (!(await isAppAbsentFromDevice(device, bundleId, signal))) throw error;
+    }
+    return;
+  }
+  await runAppleTool(
+    host,
+    {
+      tool: 'simctl',
+      args: scopeSimctlArgsForDevice(device, ['uninstall', device.id, bundleId]),
+      timeoutMs: IOS_APP_UNINSTALL_TIMEOUT_MS,
+    },
     signal,
-    `Apple app uninstall failed for ${bundleId}`,
+    failureMessage,
     {
       tolerate: (result) =>
         isMissingAppErrorOutput(`${result.stdout}\n${result.stderr}`.toLowerCase()),
     },
   );
+}
+
+/** A real listing always holds system apps, so an empty one proves nothing. */
+async function isAppAbsentFromDevice(
+  device: DeviceInfo,
+  bundleId: string,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const apps = await listIosDeviceApps(device, 'all', { signal }).catch(() => []);
+  return !signal.aborted && apps.length > 0 && !apps.some((app) => app.bundleId === bundleId);
 }
 
 async function pullAppleAppGroupFile(
@@ -337,7 +363,7 @@ async function pushAppleNotification(
  * exit always throws the same COMMAND_FAILED shape as every other exec call site, with the
  * caller's curated message. A devicectl failure gets the same Developer Mode,
  * developer-disk-image, and pairing hints the other devicectl call sites attach. `tolerate`
- * lets a caller accept a specific non-zero result (uninstall's "already missing" case)
+ * lets a caller accept a specific non-zero result (a simulator uninstall's "already missing" case)
  * without losing that guard for every other outcome.
  */
 async function runAppleTool(
