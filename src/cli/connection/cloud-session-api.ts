@@ -1,3 +1,4 @@
+import { readCloudGrant, type CloudGrant } from './cloud-grant.ts';
 import {
   chargeSettled,
   checkStopError,
@@ -69,7 +70,7 @@ type CloudAccess = {
   credentials?: ReadonlySet<string>;
 };
 
-export type CreatedCloudSession = {
+export type CreatedCloudSession = CloudGrant & {
   binding: Omit<CloudSessionBinding, 'generation'>;
   attachment: CloudAttachment;
   viewerUrl?: string;
@@ -886,6 +887,7 @@ function parseCloudSession(
     attachment,
     viewerUrl: safeViewerUrl,
     fallbackFrom: readFallbackFrom(fallbackFrom),
+    ...readCloudGrant(record),
   };
 }
 

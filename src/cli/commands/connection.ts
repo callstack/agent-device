@@ -1,3 +1,4 @@
+import { cheaperOfferNotice } from '../connection/cloud-grant.ts';
 import {
   cloudConnectionUnavailable,
   CLOUD_CONNECTION_REASONS,
@@ -222,9 +223,12 @@ async function saveConnectProfile(
     previousLeaseNotice,
     env: host.env,
     fallbackFrom: cloud?.fallbackFrom,
+    cheaperOffers: cloud?.cheaperOffers,
+    metroMechanism: cloud?.metroMechanism,
     hostedReadiness,
     verbose: connectFlags.verbose,
   };
+  if (cloud?.cheaperOffers) writeStderr(cheaperOfferNotice(cloud.cheaperOffers));
   await writeCommandOutput(connectFlags, serializeConnectionState(presentation), () =>
     renderConnectSuccess(presentation),
   );

@@ -1,3 +1,4 @@
+import type { CloudGrant } from '../connection/cloud-grant.ts';
 import {
   fingerprint,
   type RemoteConnectionState,
@@ -214,15 +215,17 @@ function renderHostedReadiness(
   return verbose && timings?.length ? `${ready}\n${renderConnectTimings(timings)}` : ready;
 }
 
-export function serializeConnectionState(options: {
-  state: RemoteConnectionState;
-  runtimePreparation?: RuntimePreparationNotice;
-  readiness?: ConnectReadiness;
-  previousLeaseNotice?: PreviousLeaseReleaseNotice;
-  env: NodeJS.ProcessEnv;
-  fallbackFrom?: string[];
-  hostedReadiness?: HostedReadinessResult;
-}): Record<string, unknown> {
+export function serializeConnectionState(
+  options: CloudGrant & {
+    state: RemoteConnectionState;
+    runtimePreparation?: RuntimePreparationNotice;
+    readiness?: ConnectReadiness;
+    previousLeaseNotice?: PreviousLeaseReleaseNotice;
+    env: NodeJS.ProcessEnv;
+    fallbackFrom?: string[];
+    hostedReadiness?: HostedReadinessResult;
+  },
+): Record<string, unknown> {
   const { state, runtimePreparation, readiness, previousLeaseNotice, env } = options;
   const leasePreparation = buildLeasePreparationNotice(state, readiness, env);
   return {
@@ -246,6 +249,7 @@ export function serializeConnectionState(options: {
           vendor: state.cloudSession.vendor,
           deadlineAt: state.cloudSession.deadlineAt,
           viewerAvailable: state.cloudSession.viewerAvailable === true,
+          ...(options.cheaperOffers ? { cheaperOffers: options.cheaperOffers } : {}),
           ...(options.fallbackFrom?.length ? { fallbackFrom: options.fallbackFrom } : {}),
           ...(options.hostedReadiness
             ? {
@@ -262,9 +266,12 @@ export function serializeConnectionState(options: {
         }
       : {}),
     ...buildReadinessFields(readiness, leasePreparation),
-    metro: state.metro
-      ? { prepared: true, projectRoot: state.metro.projectRoot }
-      : { prepared: false },
+    metro: {
+      ...(state.metro
+        ? { prepared: true, projectRoot: state.metro.projectRoot }
+        : { prepared: false }),
+      ...(options.metroMechanism ? { mechanism: options.metroMechanism } : {}),
+    },
     ...buildConnectionNoticeFields({ leasePreparation, runtimePreparation, previousLeaseNotice }),
     connectedAt: state.connectedAt,
     updatedAt: state.updatedAt,
