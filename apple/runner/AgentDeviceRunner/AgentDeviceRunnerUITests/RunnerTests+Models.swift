@@ -19,6 +19,7 @@ enum CommandType: String, Codable, CaseIterable {
   case touchReceiver
   case snapshot
   case accessibilityAudit
+  case voiceover
   case screenshot
   case backInApp
   case home
@@ -67,8 +68,7 @@ enum CommandLaunchPolicy: Equatable {
   case noApp
   /// Answers from the surface that already has focus, where activating an app would cancel exactly
   /// what the command is about: an in-place system surface, or a press that belongs to the system.
-  /// Only iOS registers surfaces that can be served in place, and
-  /// `prepareActiveCommandContext` is where that one platform exception is written.
+  /// When PineBoard hosts the prompt, alert commands inspect or answer it without activating the app behind it.
   case presentedSurface
   /// Refuses with `APP_NOT_RUNNING` rather than starting a stopped app, because `activate()` on a
   /// not-running app is a bare launch (#2852). The refusal is about a session app, so it answers an
@@ -245,11 +245,17 @@ struct RunnerLitPanelFact: Codable {
   let heightPt: Double
 }
 
+/// Explicit non-default iOS session surface addressed directly by the runner.
+enum RunnerSurface: String, Codable, Equatable {
+  case springboard
+}
+
 struct Command: Codable {
   let command: CommandType
   let commandId: String?
   let statusCommandId: String?
   let appBundleId: String?
+  let surface: String?
   let keyboardPress: RunnerKeyboardPress?
   let text: String?
   let selectorKey: String?
@@ -278,6 +284,8 @@ struct Command: Codable {
   let amount: Double?
   let pixels: Double?
   let scrollReleaseBehavior: ScrollReleaseBehavior?
+  let scrollContainerRect: SnapshotRect?
+  let scrollStartOccluders: [SnapshotRect]?
   let orientation: String?
   let gesturePlan: RunnerGesturePlan?
   let outPath: String?
@@ -300,11 +308,25 @@ struct Command: Codable {
 }
 
 extension Command {
+  /// Validated non-default iOS surface when `surface` names `"springboard"`.
+  /// Absent or `"app"` returns `nil` so app-session routing stays unchanged.
+  var resolvedIosSurface: RunnerSurface? {
+    guard let raw = surface?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+      !raw.isEmpty, raw != "app"
+    else {
+      return nil
+    }
+    return RunnerSurface(rawValue: raw)
+  }
+
   /// How the runner classifies this request. Exhaustive by construction: a new CommandType cannot
   /// compile without choosing a group, and the facts that depend on the payload are settled here
   /// rather than re-read by each consumer.
   var traits: CommandTraits {
     switch command {
+    case .voiceover:
+      return .runnerCaptureRead(retainsJournalResponseJson: true)
+
     // The gesture families, each classified with what it is built from. keyboardReturn is the
     // sibling of keyboardDismiss (missing from the historical switch — drift the table now
     // prevents). .scroll is the fused frame-resolve + drag scroll and .desktopScroll the macOS
@@ -526,13 +548,15 @@ struct TargetActivationFactPayload: Codable {
 
 struct DataPayload: Codable {
   var auditIssues: [NativeAuditIssuePayload]?
+  var enabled: Bool?
+  var speech: String?
   var message: String?
   var imageBase64: String?
   var text: String?
   var found: Bool?
   var items: [String]?
-  /// Set on an alert read that is SpringBoard's `Open in “<App>”?` launch confirmation, in the
-  /// device's language; absent otherwise.
+  /// Set on an alert read that is the system-modal host's `Open in “<App>”?` launch confirmation, in
+  /// the device's language; absent otherwise.
   var launchConfirmationPrompt: Bool?
   var nodes: [PresentedNode]?
   var truncated: Bool?
@@ -630,22 +654,47 @@ struct DataPayload: Codable {
   var receiverChain: [TouchReceiverElementPayload]?
 }
 
+private func decodeTouchReceiverRect(_ raw: Any?) -> SnapshotRect? {
+  guard let rect = raw as? [String: Any],
+    let x = (rect["x"] as? NSNumber)?.doubleValue,
+    let y = (rect["y"] as? NSNumber)?.doubleValue,
+    let width = (rect["width"] as? NSNumber)?.doubleValue,
+    let height = (rect["height"] as? NSNumber)?.doubleValue
+  else { return nil }
+  return SnapshotRect(x: x, y: y, width: width, height: height)
+}
+
+/// The identified virtual accessibility container backed by a Metal canvas (e.g. PHPicker's
+/// `photos_layout` `UIAccessibilityElement` over its `MTKView` surface).
+struct TouchReceiverVirtualContainerPayload: Codable, Equatable {
+  let identifier: String
+  let rect: SnapshotRect
+
+  init?(_ entry: [String: Any]) {
+    guard let identifier = entry["identifier"] as? String,
+      !identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      let rect = decodeTouchReceiverRect(entry["rect"])
+    else { return nil }
+    self.identifier = identifier
+    self.rect = rect
+  }
+}
+
 /// One element of a `touchReceiver` chain, in screen points.
 struct TouchReceiverElementPayload: Codable, Equatable {
   let identifier: String?
   let label: String?
   let rect: SnapshotRect
+  let virtualContainer: TouchReceiverVirtualContainerPayload?
 
   init?(_ entry: [String: Any]) {
-    guard let rect = entry["rect"] as? [String: Any],
-      let x = (rect["x"] as? NSNumber)?.doubleValue,
-      let y = (rect["y"] as? NSNumber)?.doubleValue,
-      let width = (rect["width"] as? NSNumber)?.doubleValue,
-      let height = (rect["height"] as? NSNumber)?.doubleValue
-    else { return nil }
+    guard let rect = decodeTouchReceiverRect(entry["rect"]) else { return nil }
     self.identifier = entry["identifier"] as? String
     self.label = entry["label"] as? String
-    self.rect = SnapshotRect(x: x, y: y, width: width, height: height)
+    self.rect = rect
+    self.virtualContainer = (entry["virtualContainer"] as? [String: Any]).flatMap(
+      TouchReceiverVirtualContainerPayload.init
+    )
   }
 }
 

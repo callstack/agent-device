@@ -1,17 +1,14 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
-import { startDaemonRuntime, type DaemonRuntimeController } from '@agent-device/daemon';
-import { createTestHostEnvironment, mkdtempForTestSync } from '@agent-device/test-kit';
-import type { DaemonResponse } from '@agent-device/daemon-client';
+import { mkdtempForTestSync } from '@agent-device/test-kit';
 import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
-import { bindHostedDaemon } from '../cli/connection/cloud-attachment.ts';
 import {
   cloudAttachmentPath,
   readCloudConnection,
 } from '../cli/connection/cloud-connection-record.ts';
-import { hostedPluginDaemonDir } from '../cli/connection/cloud-plugin-attachment.ts';
-import { createDaemonRuntimeDeps } from '../daemon-composition.ts';
-import { runCliCapture, type CapturedDaemonRequest } from './cli-capture.ts';
+import { hostedReadinessReply, runCliCapture } from './cli-capture.ts';
+import { attachmentDaemon } from './cli-cloud-attachment-daemon.fixtures.ts';
 import {
   cloudEnv,
   hostedDevice,
@@ -32,11 +29,9 @@ vi.mock('@agent-device/plugins/store', async (importOriginal) => ({
 
 /** The network as the test found it: the daemon's own loopback RPC goes through it. */
 const realFetch = globalThis.fetch;
-const runtimes: DaemonRuntimeController[] = [];
 
-afterEach(async () => {
+afterEach(() => {
   vi.unstubAllGlobals();
-  await Promise.all(runtimes.splice(0).map(async (runtime) => await runtime.close()));
 });
 
 const token = 'fixture-booked-revyl-token';
@@ -109,68 +104,6 @@ function stubCloudAndRevyl(platform: 'ios' | 'android') {
   return { routed, reattaches };
 }
 
-/**
- * Serves each CLI daemon request from a real attachment daemon, started on the first request for
- * the generation connect staged, as the CLI's own daemon launch would.
- */
-function attachmentDaemon(env: ReturnType<typeof cloudEnv>) {
-  const location = locationOf(env);
-  let runtime: DaemonRuntimeController | undefined;
-  return async (request: CapturedDaemonRequest): Promise<DaemonResponse> => {
-    if (!runtime) {
-      const generation = readCloudConnection(location)!.generation;
-      const stateDir = hostedPluginDaemonDir(location, { generation });
-      const host = createTestHostEnvironment({
-        env: {
-          ...env,
-          AGENT_DEVICE_CLOUD_API_KEY: undefined,
-          AGENT_DEVICE_STATE_DIR: stateDir,
-          AGENT_DEVICE_DAEMON_SERVER_MODE: 'http',
-          AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS: '0',
-          AGENT_DEVICE_HOSTED_ATTACHMENT: JSON.stringify({ ...location, generation }),
-        },
-      });
-      runtime = await startDaemonRuntime({
-        host,
-        bindAttachment: async (directory) => bindHostedDaemon(host, directory),
-        ownership: 'embedded',
-        composeDeps: createDaemonRuntimeDeps,
-        stdout: { write: () => {} },
-        stderr: { write: () => {} },
-      });
-      runtimes.push(runtime);
-    }
-    const reply = await realFetch(`http://127.0.0.1:${runtime.httpPort}/rpc`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${runtime.token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: String(request.meta?.requestId ?? 'probe'),
-        method: 'agent_device.command',
-        params: request,
-      }),
-    });
-    const body = (await reply.json()) as {
-      result?: DaemonResponse;
-      error?: { message?: string; data?: Record<string, unknown> };
-    };
-    if (body.result) return body.result;
-    // A JSON-RPC error carries the daemon failure in `data`, as the daemon client reads it.
-    const data = body.error?.data ?? {};
-    return {
-      ok: false,
-      error: {
-        code: String(data.code ?? 'COMMAND_FAILED'),
-        message: String(data.message ?? body.error?.message ?? 'Daemon RPC request failed'),
-        ...(data.details && typeof data.details === 'object'
-          ? { details: data.details as Record<string, unknown> }
-          : {}),
-        ...(typeof data.hint === 'string' ? { hint: data.hint } : {}),
-      },
-    } as DaemonResponse;
-  };
-}
-
 test.each(['ios', 'android'] as const)(
   'connect cloud commits a booked Revyl %s session through the real readiness check',
   async (platform) => {
@@ -239,3 +172,209 @@ test('a saved Revyl attachment without Revyl URLs is refused with its hint befor
   expect(reattaches()).toHaveLength(0);
   expect(readCloudConnection(locationOf(env))?.attachmentRefresh).toBeUndefined();
 });
+
+test('Revyl refuses launch arguments before clearing, relaunching or opening a URL', async () => {
+  const env = { ...cloudEnv(), AGENT_DEVICE_HOME: mkdtempForTestSync('revyl-launch-args-') };
+  const { routed } = stubCloudAndRevyl('ios');
+  const options = { env, sendToDaemon: attachmentDaemon(env), hostedReadiness: false };
+  const run = (...argv: string[]) => runCliCapture([...argv, '--json'], options);
+  const connected = await run('connect', 'cloud', '--platform', 'ios');
+  expect(connected.code, connected.stdout).toBeNull();
+
+  const app = 'com.example.app';
+  const url = 'demo://checkout';
+  const before = routed.length;
+  for (const { args, clearAppState } of [
+    { args: [app], clearAppState: true },
+    { args: [app, '--relaunch'] },
+    { args: [url] },
+    { args: [app, url] },
+  ]) {
+    const refused = await runCliCapture(['open', ...args, '--launch-args', 'x', '--json'], {
+      ...options,
+      // Replay supplies clearAppState on the daemon request. The CLI has no switch for it.
+      sendToDaemon: (req) =>
+        options.sendToDaemon(
+          clearAppState && req.command === 'open'
+            ? { ...req, flags: { ...req.flags, clearAppState } }
+            : req,
+        ),
+    });
+    expect(
+      routed.slice(before).map(({ path }) => path),
+      args.join(' '),
+    ).toEqual([]);
+    expect(refused.code, refused.stdout).toBe(1);
+    expect(JSON.parse(refused.stdout).error, refused.stdout).toMatchObject({
+      code: 'UNSUPPORTED_OPERATION',
+      details: { reason: 'unsupported-provider-mode' },
+      hint: expect.stringContaining('deep link'),
+    });
+  }
+
+  const opened = await run('open', app, '--no-snapshot');
+  expect(opened.code, opened.stdout).toBeNull();
+  expect(routed.slice(before).map(({ path }) => path)).toEqual(['POST launch']);
+  const closed = await run('close');
+  expect(closed.code, closed.stdout).toBeNull();
+});
+
+const url = 'demo://checkout';
+const app = 'com.example.app';
+const grant = ['settings', 'permission', 'grant'];
+const location = ['settings', 'location'];
+const splitView = ['gesture', 'swipe', 'split-view-left'];
+const bundleUrl = 'https://example.test/app.js';
+const bundle = ['open', app, '--bundle-url', bundleUrl];
+const batch = (command: string, input: Record<string, unknown> = {}) => [
+  'batch',
+  '--steps',
+  JSON.stringify([{ command, input }]),
+];
+const runner = ['screenshot', '--capture-backend', 'runner'];
+const mask = ['--screen-mask', 'black'];
+const liveDiff = ['diff', 'screenshot', '--baseline', 'before.png', ...mask];
+const maskReason = 'screenshot-screen-mask-unsupported';
+const pathGesture = JSON.stringify({
+  durationMs: 200,
+  samples: [0, 100, 200].map((offsetMs) => ({ offsetMs, point: { x: 10 + offsetMs, y: 10 } })),
+});
+
+async function freshRevylProfile(platform: string) {
+  const home = mkdtempForTestSync('revyl-profile-');
+  const env = { ...cloudEnv(), AGENT_DEVICE_HOME: home, REVYL_API_KEY: 'fixture-key' };
+  const fetch = vi.fn(async () => Response.json({ uuid: 'user-1' }));
+  vi.stubGlobal('fetch', fetch);
+  const connect = ['connect', 'revyl', '--platform', platform, '--json'];
+  const connected = await runCliCapture(connect, { env });
+  expect(connected.code, connected.stdout).toBeNull();
+  const profile = readRemoteConnectionState(locationOf(env));
+  expect(profile?.leaseProvider).toBe('revyl');
+  expect(profile?.leaseId).toBeUndefined();
+  fetch.mockClear();
+  return { env, fetch };
+}
+
+test('a fresh Revyl batch prepares a test script only once at dispatch', async () => {
+  const { env } = await freshRevylProfile('ios');
+  const script = path.join(env.AGENT_DEVICE_HOME, 'suite.ad');
+  fs.writeFileSync(script, 'back\n');
+  using reads = vi.spyOn(fs, 'readFileSync');
+  const result = await runCliCapture([...batch('test', { paths: [script] }), '--json'], {
+    env,
+    sendToDaemon: async (req) => hostedReadinessReply(req) ?? { ok: true, data: { results: [] } },
+  });
+  expect(result.code, result.stdout).toBeNull();
+  expect(result.calls.map(({ command }) => command)).toEqual(['lease_allocate', 'batch']);
+  expect(reads.mock.calls.filter(([file]) => file === script)).toHaveLength(1);
+});
+
+test.each([
+  ['ios', ['back'], 'back button', undefined],
+  ['ios', batch('back'), 'back button', undefined],
+  ['ios', batch('open', { app, bundleUrl }), 'Runtime hints', undefined],
+  ['android', batch('snapshot', { customActions: true }), 'Custom snapshot actions', batch('back')],
+  ['ios', batch('gesture', { kind: 'pinch', scale: 2 }), 'multi-touch', undefined],
+  ['android', ['clipboard', 'read'], 'pasteboard', ['back']],
+  ['ios', runner, undefined, ['screenshot'], 'screenshot-capture-backend-unsupported'],
+  ['android', ['screenshot', ...mask], undefined, ['screenshot'], maskReason],
+  ['ios', liveDiff, undefined, undefined, maskReason],
+  ['ios', ['snapshot', '--actions'], 'Custom snapshot actions', ['snapshot']],
+  ['android', ['orientation', 'auto'], 'sensor', ['orientation', 'portrait']],
+  ['ios', ['settings', 'text-size'], 'this setting', ['settings', 'appearance', 'dark']],
+  ['android', ['settings', 'wifi', 'off'], 'this setting', [...location, 'on']],
+  ['ios', ['gesture', 'pinch', '2'], 'multi-touch', ['gesture', 'pan', '10', '20', '30', '40']],
+  ['android', [...location, 'off'], 'location services off', undefined],
+  ['ios', [...location, 'on'], 'location services on', [...location, 'set', '1', '2']],
+  ['ios', [...grant, 'photos', 'limited'], 'permission mode', [...grant, 'photos']],
+  ['ios', [...grant, 'location-always'], 'location-always', [...grant, 'location']],
+  ['ios', splitView, 'inner panel', ['gesture', 'swipe', 'left'], 'split_view_unavailable'],
+  ['ios', ['gesture', 'path', pathGesture], 'held-drag', undefined],
+  ['android', ['boot', '--headless'], 'Headless boot', ['boot']],
+  ['ios', bundle, 'Runtime hints', ['open', app, '--launch-url', url]],
+  ['ios', ['open', url, '--launch-args', 'x'], 'deep link', undefined],
+] as const)(
+  'a fresh Revyl %s profile refuses %j before allocation',
+  async (platform, argv, hint, control, reason: string = 'unsupported-provider-mode') => {
+    const { env, fetch } = await freshRevylProfile(platform);
+    const refused = await runCliCapture([...argv, '--json'], { env });
+    expect(refused.calls).toEqual([]);
+    expect(fetch).not.toHaveBeenCalled();
+    const { error } = JSON.parse(refused.stdout);
+    expect(error).toMatchObject({ code: 'UNSUPPORTED_OPERATION', details: { reason } });
+    if (hint) expect(error.hint).toContain(hint);
+    if (!control) return;
+    const data =
+      control[0] === 'batch'
+        ? { results: [{ step: 1, command: 'back', data: {} }], executed: 1, total: 1 }
+        : { path: 'capture.png' };
+    const allowed = await runCliCapture([...control, '--json'], {
+      env,
+      sendToDaemon: async (req) => hostedReadinessReply(req) ?? { ok: true, data },
+    });
+    expect(allowed.code, allowed.stdout).toBeNull();
+    expect(allowed.calls.map(({ command }) => command)).toEqual(['lease_allocate', control[0]]);
+    if (control[0] === 'batch')
+      expect(allowed.calls[1]?.flags?.batchSteps).toMatchObject([{ command: 'back' }]);
+  },
+);
+
+function expectUnknownOwner(snapshot: unknown) {
+  expect(snapshot).toMatchObject({ nodes: expect.arrayContaining([expect.any(Object)]) });
+  expect(snapshot).not.toHaveProperty('appBundleId');
+  expect(snapshot).not.toHaveProperty('appName');
+}
+
+test.each(['ios', 'android'] as const)(
+  'Revyl %s keeps snapshot and URL identity separate from the session app across fresh leases',
+  async (platform) => {
+    const env = { ...cloudEnv(), AGENT_DEVICE_HOME: mkdtempForTestSync('revyl-identity-') };
+    const { routed } = stubCloudAndRevyl(platform);
+    const options = { env, sendToDaemon: attachmentDaemon(env), hostedReadiness: false };
+    const run = async (...argv: string[]) => {
+      const result = await runCliCapture([...argv, '--json'], options);
+      expect(result.code, result.stdout + result.stderr).toBeNull();
+      return { calls: result.calls, data: JSON.parse(result.stdout).data };
+    };
+    const first = async (...argv: string[]) => {
+      const { calls, data } = await run(...argv);
+      expect(calls.map(({ command }) => command)).toContain('lease_allocate');
+      return data;
+    };
+    await run('connect', 'cloud', '--platform', platform);
+    await run('close');
+    const checkUrl = (data: Record<string, unknown>) => {
+      expect(data).toMatchObject({ startup: { appTarget: url } });
+      expect(data).not.toHaveProperty('appBundleId');
+      expect(data).not.toHaveProperty('appName');
+      expect(data.startup).not.toHaveProperty('appBundleId');
+      expect(data.warnings ?? []).not.toContainEqual(expect.stringContaining('restart'));
+      expectUnknownOwner(data.snapshot);
+    };
+    expectUnknownOwner(await first('snapshot'));
+    await run('close');
+    checkUrl(await first('open', url));
+    await run('close');
+    const openPair = async (...launch: string[]) => {
+      const data = await first('open', app, ...launch);
+      expect(data).toMatchObject({ appBundleId: app, startup: { appBundleId: app } });
+      const restart = data.warnings?.some((w: string) => w.includes('restart'));
+      expect(restart ?? false).toBe(platform === 'ios');
+      expectUnknownOwner(data.snapshot);
+    };
+    await openPair(url);
+    expectUnknownOwner((await run('snapshot')).data);
+    const { data: launched } = await run('open', app, '--no-snapshot');
+    expect(launched.appBundleId).toBe(app);
+    expect(launched.warnings ?? []).not.toContainEqual(expect.stringContaining('restart'));
+    const before = routed.length;
+    const { data } = await run('open', url);
+    const actions = () => routed.slice(before).map(({ path }) => path);
+    expect(actions()).toEqual(['POST open_url', 'GET hierarchy']);
+    checkUrl(data);
+    await run('close');
+    expect(actions()).toContain('POST kill_app');
+    await openPair('--launch-url', url);
+    await run('close');
+  },
+);

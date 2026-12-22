@@ -136,8 +136,9 @@ export const TARGET_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     names: ['--surface'],
     type: 'enum',
     enumValues: SESSION_SURFACES,
-    usageLabel: '--surface app|frontmost-app|desktop|menubar',
-    usageDescription: 'macOS session surface for open (defaults to app)',
+    usageLabel: `--surface ${SESSION_SURFACES.join('|')}`,
+    usageDescription:
+      'Session surface for open: iOS supports app|springboard; macOS supports app|frontmost-app|desktop|menubar; Linux supports app|desktop|frontmost-app (defaults to app)',
     projectConfig: true,
     recorded: true,
   },
@@ -167,7 +168,17 @@ export const TARGET_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     type: 'string',
     usageLabel: '--app <id-or-name>',
     usageDescription:
-      'Target an app without opening it: doctor verifies an installed app by id or name; settings applies an app-scoped change (permission, iOS location) to a bundle id or package',
+      'Target an app without opening it: doctor verifies an installed app by id or name; settings applies an app-scoped change (permission, iOS location) to a bundle id or package; pull requires it (or an active session app) for iOS App Group lookup and membership verification',
+    projectConfig: false,
+    recorded: false,
+  },
+  {
+    key: 'appGroup',
+    names: ['--app-group'],
+    type: 'string',
+    usageLabel: '--app-group <group-id>',
+    usageDescription:
+      'iOS App Group container identifier for pull (for example group.com.example.shared)',
     projectConfig: false,
     recorded: false,
   },
@@ -188,7 +199,18 @@ export const TARGET_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     max: 65535,
     usageLabel: '--metro-port <port>',
     usageDescription:
-      'Session-scoped Metro/debug port hint; on an emulator/simulator the host defaults to the loopback alias, physical devices still need --metro-host',
+      'Metro port. On open with a local daemon, a port alone verifies this project and forwards localhost on Android ADB and Limrun iOS until close or disconnect',
+    projectConfig: false,
+    recorded: true,
+  },
+  {
+    key: 'metroReverse',
+    names: ['--no-metro-reverse'],
+    type: 'boolean',
+    setValue: false,
+    usageLabel: '--no-metro-reverse',
+    usageDescription:
+      'open: verify this project on localhost and use your existing route without creating a forward',
     projectConfig: false,
     recorded: true,
   },

@@ -33,6 +33,7 @@ import type {
 } from '@agent-device/contracts/interaction';
 import type { ClipboardCommandResult } from '@agent-device/contracts/clipboard';
 import type { KeyboardCommandResult } from '@agent-device/contracts/keyboard';
+import type { VoiceOverResult } from '@agent-device/contracts/voiceover';
 import type { ScrollCommandResult } from '@agent-device/contracts/scroll-command';
 import type { WaitCommandResult } from '@agent-device/contracts/wait';
 import type { DoctorCommandResult } from '@agent-device/contracts/observability';
@@ -78,6 +79,7 @@ export interface CommandResultMap {
   'trigger-app-event': TriggerAppEventCommandResult;
   'tv-remote': TvRemoteCommandResult;
   viewport: ViewportCommandResult;
+  voiceover: VoiceOverResult;
   wait: WaitCommandResult;
 }
 

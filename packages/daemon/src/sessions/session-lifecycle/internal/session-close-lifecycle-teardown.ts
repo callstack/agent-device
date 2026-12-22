@@ -1,5 +1,9 @@
 import type { LeaseRegistry } from '../../../resources/lease-registry.ts';
-import { inspectSessionLeaseRetainedOnClose } from '../../lease-lifecycle.ts';
+import {
+  inspectSessionLeaseRetainedOnClose,
+  verifiedParentNamesSessionApp,
+  type ParentLeaseHold,
+} from '../../lease-lifecycle.ts';
 import type { CloseApplicationFinalizationResult } from '@agent-device/contracts/application-lifecycle-runtime';
 import type { TargetShutdownResult } from '@agent-device/contracts/device';
 import type {
@@ -16,22 +20,24 @@ import { SessionStore } from '../../../core/session-store.ts';
 import { cleanupRetainedMaterializedPathsForSession } from '../../materialized-path-registry.ts';
 import {
   reportSessionCleanupFailures,
+  runIsolatedSessionCleanup,
   sessionResourceStopSteps,
   type SessionCleanupFailure,
 } from '../../session-teardown.ts';
 import type { PlatformResourceCleanup } from '../../../core/platform-resource-cleanup.ts';
 import { requiresRuntimeHintsClear, runtimeHintsClearInput } from '../../session-runtime.ts';
-import type {
-  CloseRuntime,
-  CloseRuntimeWithRuntimeHintClear,
-  RuntimeHintClearOperation,
-} from './session-close-runtime-admission.ts';
+import type { CloseRuntime } from './session-close-runtime-admission.ts';
 
 export type PlatformCloseDispatcher = (params: {
   req: DaemonRequest;
   session: SessionState;
   logPath: string;
-  lifecycle: CloseRuntime | CloseRuntimeWithRuntimeHintClear;
+  lifecycle: CloseRuntime;
+  /**
+   * #5774: the verified live parent still names this session's app on this device. The caller
+   * resolves it at the dispatch site, against the `session` this call carries.
+   */
+  parentNamesSessionApp: boolean;
 }) => Promise<unknown>;
 
 /** The stop one close owes its device, and the reason it reports when it owes none. */
@@ -183,8 +189,7 @@ export async function runSessionCloseTeardown(params: {
   logPath: string;
   sessionStore: SessionStore;
   leaseRegistry: LeaseRegistry;
-  lifecycle: CloseRuntime | CloseRuntimeWithRuntimeHintClear;
-  clearRuntimeHints?: RuntimeHintClearOperation;
+  lifecycle: CloseRuntime;
   cleanupFailures: SessionCleanupFailure[];
   repairArmed: boolean;
   dispatchTargetedPlatformClose: PlatformCloseDispatcher;
@@ -196,6 +201,8 @@ export async function runSessionCloseTeardown(params: {
   }): OrdinaryCloseScript;
   platformResourceCleanup: PlatformResourceCleanup;
   deviceShutdownDenied?: boolean;
+  /** #5129: the parent lease hold computed once for this close. */
+  parentLeaseHold: ParentLeaseHold;
   /** The host process this session's `open` launched, as the root-composed owner answers for it. */
   launchedProcess: LaunchedDeviceProcessService;
 }): Promise<SessionCloseTeardownResult> {
@@ -205,7 +212,6 @@ export async function runSessionCloseTeardown(params: {
     logPath,
     sessionStore,
     lifecycle,
-    clearRuntimeHints,
     cleanupFailures,
     repairArmed,
     dispatchTargetedPlatformClose,
@@ -233,16 +239,23 @@ export async function runSessionCloseTeardown(params: {
     deviceShutdownDenied: params.deviceShutdownDenied === true,
   });
   const { shutdownRequested, ...stopReasons } = deviceStop;
-  const retainExecutionHost = params.platformResourceCleanup.retainExecutionHostAfterClose({
-    device: session.device,
-    shutdownRequested,
-    hasScreenRecording: Boolean(session.screenRecording),
-    leaseWillEnd:
-      Boolean(session.lease) &&
-      !(await attemptCleanup('lease_retention', async () =>
-        inspectSessionLeaseRetainedOnClose({ session, leaseRegistry: params.leaseRegistry }),
-      )),
-  });
+  // #5129: the parent lease hold computed once for this close: the lease truthfully survives
+  // unless the verified same-lease parent withholds this close's release, and retention is
+  // vetoed when the parent holds a different device — that device's runner settles with the
+  // session even when the policy would retain it.
+  const leaseWillEnd =
+    Boolean(session.lease) &&
+    params.parentLeaseHold === 'none' &&
+    !(await attemptCleanup('lease_retention', async () =>
+      inspectSessionLeaseRetainedOnClose({ session, leaseRegistry: params.leaseRegistry }),
+    ));
+  const retainExecutionHost =
+    params.platformResourceCleanup.retainExecutionHostAfterClose({
+      device: session.device,
+      shutdownRequested,
+      hasScreenRecording: Boolean(session.screenRecording),
+      leaseWillEnd,
+    }) && params.parentLeaseHold !== 'other-device';
   const configuredRuntimeHints = sessionStore.getRuntimeHints(sessionName);
   const resourceStops = sessionResourceStopSteps({
     ref,
@@ -250,16 +263,23 @@ export async function runSessionCloseTeardown(params: {
     platformCleanup: params.platformResourceCleanup,
     appLog: 'run',
   });
-  for (const { step, run } of resourceStops) await attemptCleanup(step, run);
+  cleanupFailures.push(...(await runIsolatedSessionCleanup(resourceStops)));
   session = sessionStore.requireCurrent(ref);
   const platformCloseError = repairArmed
     ? undefined
-    : await dispatchTargetedPlatformClose({ req, session, logPath, lifecycle });
+    : await dispatchTargetedPlatformClose({
+        req,
+        session,
+        logPath,
+        lifecycle,
+        // #5774: the hold resolves here, against the record the resource stops above re-read —
+        // not from an earlier read of the close.
+        parentNamesSessionApp: verifiedParentNamesSessionApp({ req, ref, session, sessionStore }),
+      });
   const runtimeHintsClear = runtimeHintsClearInput(configuredRuntimeHints, session.appBundleId);
-  if (clearRuntimeHints && requiresRuntimeHintsClear(runtimeHintsClear)) {
-    await attemptCleanup('runtime_hints', async () => {
-      await clearRuntimeHints(runtimeHintsClear);
-    });
+  if ('clearRuntimeHints' in lifecycle.operations && requiresRuntimeHintsClear(runtimeHintsClear)) {
+    const { clearRuntimeHints } = lifecycle.operations;
+    await attemptCleanup('runtime_hints', () => clearRuntimeHints(runtimeHintsClear));
   }
   // #4585: the one ownership read, after every other close step and right before the stop is asked
   // for. A replacement that took the serial during platform close or hint cleanup is seen here.

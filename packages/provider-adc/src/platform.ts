@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { ProviderAndroidHost } from 'agent-device/plugins/device-host';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
+import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
 import type { ProviderDeviceRuntime } from '@agent-device/contracts/device';
 import type {
   PlatformRuntimeHost,
@@ -24,6 +25,7 @@ import {
 import { INTERACTOR_OPERATIONS } from '@agent-device/contracts/interactor-operation-catalog';
 import { bindAdmittedProviderInteractorOperations } from '@agent-device/contracts/interactor-operation-binding';
 import { settingsRuntimeOperationFacts } from '@agent-device/contracts/settings-runtime';
+import { perfRuntimeOperationFacts } from '@agent-device/contracts/perf-runtime';
 import { availableApplicationLifecycleOperations } from '@agent-device/contracts/application-lifecycle-runtime';
 import {
   bindDirectApplicationLifecycle,
@@ -39,12 +41,23 @@ import type { AdcSession } from './runtime.ts';
 const available = { available: true } as const;
 const unsupported = unavailableFact(PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason);
 const unavailable = createFullyUnavailablePlatformRuntimeFacts(unsupported);
+const locationCoordinatesUnavailable = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.unsupportedDeviceKind.reason,
+  'ADC devices are physical. Use an Android emulator to set location coordinates.',
+);
+const permissionOtherAppUnavailable = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+  'ADC changes permissions only for the session app. Open the app first, and name no other app.',
+);
 
 export async function createPlatformOwner(
   owner: RuntimeOwnerRef,
   runtime: ProviderDeviceRuntime,
   host: PlatformRuntimeHost,
-  android: Pick<ProviderAndroidHost, 'getForegroundApp' | 'bindDeployment'>,
+  android: Pick<
+    ProviderAndroidHost,
+    'getForegroundApp' | 'bindDeployment' | 'bindPerformance' | 'bindAppLogs'
+  >,
   sessionFor: (device: DeviceInfo) => AdcSession,
 ): Promise<PlatformRuntimeOwner> {
   const [providerAndroidInteractionFacts, clipboardSupport] = await Promise.all([
@@ -70,18 +83,39 @@ export async function createPlatformOwner(
     if (!ownsDevice(device)) return base;
     const session = sessionFor(device);
     const support = session.clipboardSupport ?? 'probe-failed';
-    const clipboard = clipboardSupport.androidClipboardRuntimeFact(support);
+    const clipboardWrite = clipboardSupport.androidClipboardRuntimeFact(support);
     return {
       device: base.device,
       operations: {
         ...base.operations,
-        ...providerAndroidInteractionFacts(device, clipboard),
+        ...providerAndroidInteractionFacts(device, clipboardWrite),
         ...settingsRuntimeOperationFacts({
           target: available,
           unsupported,
-          write: {},
+          write: {
+            location: available,
+            appearance: available,
+            locale: available,
+            permission: available,
+          },
+          refusedWriteForms: {
+            'location-coordinates': locationCoordinatesUnavailable,
+            'permission-other-app': permissionOtherAppUnavailable,
+          },
           read: { 'text-size': available },
         }),
+        ...perfRuntimeOperationFacts({
+          frames: available,
+          memorySample: available,
+          memorySnapshot: available,
+          nativeCapture: available,
+          profileReport: available,
+        }),
+        appLogInspect: available,
+        appLogDoctor: available,
+        appLogStart: available,
+        appLogReattach: available,
+        appLogCleanup: available,
         captureSnapshot: available,
         captureSnapshotWithoutActiveApp: available,
         captureScreenshot: available,
@@ -108,10 +142,9 @@ export async function createPlatformOwner(
     owner,
     ownsDevice,
     async inspectFacts(device, requested) {
-      if (
-        ownsDevice(device) &&
-        (requested?.includes('readClipboard') || requested?.includes('writeClipboard'))
-      ) {
+      // Only the write leg consults the shell probe: the read has no route on this lease
+      // (#2685), so a read-only inspection must not pay for a probe its fact never reads.
+      if (ownsDevice(device) && requested?.includes('writeClipboard')) {
         const session = sessionFor(device);
         if (session.clipboardSupport === undefined) {
           session.clipboardProbe ??= probeClipboard(session);
@@ -128,10 +161,16 @@ export async function createPlatformOwner(
         throw new AppError('DEVICE_NOT_FOUND', 'No active ADC lease owns this device.');
       const facts = factsFor(device);
       const signal = scope.signal;
-      const { adb } = sessionFor(device);
+      // The binding keeps the lease it was made for. A later lease that reuses the serial is not
+      // this binding's, so a call after the lease ends is refused rather than resolved again.
+      const session = sessionFor(device);
+      const { adb } = session;
+      const interactor = runtime.getInteractor(device);
       function requireInteractor() {
-        const interactor = runtime.getInteractor(device);
-        if (!interactor) throw new AppError('DEVICE_NOT_FOUND', 'ADC lease is closed.');
+        if (!interactor || sessionFor(device) !== session)
+          throw new AppError('DEVICE_NOT_FOUND', 'ADC lease is closed.', {
+            reason: LEASE_REASONS.connectionClosed.reason,
+          });
         return interactor;
       }
       const interaction = bindProviderInteractionOperations({
@@ -147,6 +186,17 @@ export async function createPlatformOwner(
         signal,
         resolveInteractor: requireInteractor,
       });
+      // Binding reads no host state; the perf host is read when a perf operation runs.
+      const performance = async () =>
+        await android.bindPerformance(device, adb, host.perf.android, owner);
+      let bound: ReturnType<typeof android.bindAppLogs> | undefined;
+      const appLogs = () =>
+        (bound ??= android
+          .bindAppLogs(adb, host, owner, { device, intent, scope })
+          .catch((error: unknown) => {
+            bound = undefined;
+            throw error;
+          }));
       const lifecycle = bindDirectApplicationLifecycle({
         binding,
         owner: 'ADC',
@@ -182,12 +232,25 @@ export async function createPlatformOwner(
             resolveInteractor: requireInteractor,
             facts: facts.operations,
           }),
+          perfFrames: async (input) => await (await performance()).perfFrames(input),
+          perfMemorySample: async (input) => await (await performance()).perfMemorySample(input),
+          perfMemorySnapshot: async (input) =>
+            await (await performance()).perfMemorySnapshot(input),
+          perfNativeCaptureStart: async (input) =>
+            await (await performance()).perfNativeCaptureStart(input),
+          perfNativeCaptureReattach: async (input) =>
+            await (await performance()).perfNativeCaptureReattach(input),
+          perfNativeCaptureCleanup: async (input) =>
+            await (await performance()).perfNativeCaptureCleanup(input),
+          perfProfileReport: async (input) => await (await performance()).perfProfileReport(input),
+          appLogInspect: async () => await (await appLogs()).appLogInspect(),
+          appLogDoctor: async (input) => await (await appLogs()).appLogDoctor(input),
+          appLogStart: async (input) => await (await appLogs()).appLogStart(input),
+          appLogReattach: async (input) => await (await appLogs()).appLogReattach(input),
+          appLogCleanup: async (input) => await (await appLogs()).appLogCleanup(input),
           ensureReady: async () => device,
           bootTarget: async () => device,
-          shutdownTarget: async ({ releaseLease }) => {
-            const { leaseId } = sessionFor(device);
-            return await releaseLease(leaseId);
-          },
+          shutdownTarget: async ({ releaseLease }) => await releaseLease(session.leaseId),
           async listApps({ filter }) {
             const apps = await listAndroidAppsWithAdb(adb.exec, {
               filter,

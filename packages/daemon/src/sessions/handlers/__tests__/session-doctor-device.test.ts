@@ -1,16 +1,28 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import {
   withTestDeviceInventory,
   withTestDeviceInventoryProvider as withDeviceInventoryProvider,
 } from '@agent-device/device-selection/inventory-gateways-fixtures';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
+import type { DeviceInventoryRequest } from '@agent-device/contracts/device';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { attachAdbFailureHint } from '@agent-device/platform-android/mechanics';
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
-import { appendDeviceInventoryCheck } from '../session-doctor-device.ts';
+import { withLocalSocket } from '../../../core/daemon-policy.ts';
+import {
+  appendDeviceInventoryCheck,
+  createDoctorLocalInventory,
+  isDoctorInventoryDeadlineError,
+  resolveSoleBootedPhysicalIosDoctorDevice,
+} from '../session-doctor-device.ts';
 import { appendDoctorCheck } from '../session-doctor-output.ts';
-import { withRequestProgressSink } from '@agent-device/host-kit/request';
+import { createDoctorDeadline } from '../session-doctor-deadline.ts';
+import {
+  clearRequestAbortRegistration,
+  registerRequestAbort,
+  withRequestProgressSink,
+} from '@agent-device/host-kit/request';
 import type { RequestProgressEvent } from '@agent-device/contracts/progress';
 import type { DoctorCheck } from '@agent-device/contracts/observability';
 
@@ -51,7 +63,13 @@ test('doctor android inventory timeout surfaces the wedged-adb-server hint', asy
       return [];
     },
     async () => {
-      await appendDeviceInventoryCheck(checks, req, undefined, process.env);
+      await appendDeviceInventoryCheck(
+        checks,
+        req,
+        undefined,
+        process.env,
+        createDoctorDeadline(undefined),
+      );
     },
   );
 
@@ -64,6 +82,37 @@ test('doctor android inventory timeout surfaces the wedged-adb-server hint', asy
   assert.match(androidCheck?.summary ?? '', /timed out after 10000ms/);
   assert.match(androidCheck?.hint ?? '', /adb kill-server && adb start-server/);
 });
+
+test.each([{}, { platform: 'android' }] as const)(
+  'doctor with %j does not ask for app simulators',
+  async (flags) => {
+    const requests: DeviceInventoryRequest[] = [];
+    const req = { token: 't', session: 'default', command: 'doctor', positionals: [], flags };
+
+    await withTestDeviceInventory(
+      {
+        local: async (request) => {
+          requests.push(request);
+          return [];
+        },
+      },
+      async () =>
+        await withLocalSocket(
+          async () =>
+            await appendDeviceInventoryCheck(
+              [],
+              req,
+              undefined,
+              process.env,
+              createDoctorDeadline(undefined),
+            ),
+        ),
+    );
+
+    assert.ok(requests.length > 0);
+    for (const request of requests) assert.equal('includeAppSimulators' in request, false);
+  },
+);
 
 test('doctor unscoped sweep skips an optional family whose plugin is not installed', async () => {
   // The typed plugin-not-installed outcome means the user did not install that family, which an
@@ -89,7 +138,13 @@ test('doctor unscoped sweep skips an optional family whose plugin is not install
       return [];
     },
     async () => {
-      await appendDeviceInventoryCheck(checks, req, undefined, process.env);
+      await appendDeviceInventoryCheck(
+        checks,
+        req,
+        undefined,
+        process.env,
+        createDoctorDeadline(undefined),
+      );
     },
   );
 
@@ -122,7 +177,14 @@ test('doctor reads every platform inventory concurrently and keeps platform orde
       }
       return [];
     },
-    async () => await appendDeviceInventoryCheck(checks, req, undefined, process.env),
+    async () =>
+      await appendDeviceInventoryCheck(
+        checks,
+        req,
+        undefined,
+        process.env,
+        createDoctorDeadline(undefined),
+      ),
   );
 
   assert.deepEqual(
@@ -152,7 +214,14 @@ test('doctor inventory names as host devices only the platforms this host discov
       },
       local: async () => [androidEmulator],
     },
-    async () => await appendDeviceInventoryCheck([], req, undefined, process.env),
+    async () =>
+      await appendDeviceInventoryCheck(
+        [],
+        req,
+        undefined,
+        process.env,
+        createDoctorDeadline(undefined),
+      ),
   );
 
   assert.deepEqual(
@@ -163,6 +232,266 @@ test('doctor inventory names as host devices only the platforms this host discov
     inventory?.hostDevices.map((device) => device.id),
     [androidEmulator.id],
   );
+});
+
+const ANDROID_EMULATOR: DeviceInfo = {
+  platform: 'android',
+  id: 'emulator-5554',
+  name: 'Pixel',
+  kind: 'emulator',
+  booted: true,
+};
+
+// A cold macOS host: the first simctl listing waits for the simulator service to start, which can
+// outlast the client's envelope. This read answers only when doctor stops it.
+async function readUntilStopped(signal: AbortSignal): Promise<never> {
+  return await new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  });
+}
+
+async function doctorInventoryWithPendingApple(
+  options: Readonly<{
+    platform?: 'ios';
+    android?: readonly DeviceInfo[];
+    afterAppleStarts?: (request: AbortController) => void;
+  }>,
+) {
+  const requestId = `doctor-inventory-${options.platform ?? 'all'}-${String(options.android?.length)}-${String(Boolean(options.afterAppleStarts))}`;
+  const registration = registerRequestAbort(requestId, undefined, {
+    resultDeadlineMs: Date.now() + 50,
+  });
+  const req = {
+    token: 't',
+    session: 'default',
+    command: 'doctor',
+    flags: options.platform ? { platform: options.platform } : {},
+    meta: { requestId },
+  } as DaemonRequest;
+  const checks: DoctorCheck[] = [];
+  let appleRead: AbortSignal | undefined;
+  let guard: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const answered = withDeviceInventoryProvider(
+      async (request, signal) => {
+        if (request.platform === 'apple' || request.platform === 'ios') {
+          assert.ok(signal, 'doctor must hand the Apple read a signal it can stop');
+          appleRead = signal;
+          if (options.afterAppleStarts) {
+            assert.ok(registration, 'the request must be registered to cancel it');
+            options.afterAppleStarts(registration.controller);
+          }
+          return await readUntilStopped(signal);
+        }
+        if (request.platform === 'android') return [...(options.android ?? [])];
+        return [];
+      },
+      async () =>
+        await appendDeviceInventoryCheck(
+          checks,
+          req,
+          undefined,
+          process.env,
+          createDoctorDeadline(requestId),
+        ),
+    );
+    const inventory = await Promise.race([
+      answered,
+      new Promise<never>((_, reject) => {
+        guard = setTimeout(
+          () => reject(new Error('doctor kept waiting for the Apple inventory')),
+          2_000,
+        );
+      }),
+    ]);
+    return { inventory, checks, appleRead };
+  } finally {
+    clearTimeout(guard);
+    clearRequestAbortRegistration(registration);
+  }
+}
+
+const DEADLINE_REASON = 'doctor_inventory_deadline_exceeded';
+
+test('an unscoped doctor stops an inventory still reading at its result deadline and reports the rest', async () => {
+  const { inventory, checks, appleRead } = await doctorInventoryWithPendingApple({
+    android: [ANDROID_EMULATOR],
+  });
+
+  assert.equal(appleRead?.aborted, true, 'the Apple read must be stopped, not left running');
+  assert.deepEqual(
+    inventory?.devices.map((device) => device.id),
+    [ANDROID_EMULATOR.id],
+  );
+  assert.equal(checks.find((check) => check.id === 'device')?.status, 'pass');
+  const apple = checks.find((check) => check.id === 'device-apple');
+  assert.equal(apple?.status, 'warn');
+  assert.equal(apple?.evidence?.reason, DEADLINE_REASON);
+  assert.match(apple?.hint ?? '', /Run doctor again/);
+});
+
+test('a deadline warns for its platform even when no device matches', async () => {
+  const { checks } = await doctorInventoryWithPendingApple({});
+
+  const device = checks.find((check) => check.id === 'device');
+  assert.equal(device?.status, 'fail');
+  const failures = device?.evidence?.failures as { platform: string; reason?: string }[];
+  assert.deepEqual(
+    failures.map(({ platform, reason }) => [platform, reason]),
+    [['apple', DEADLINE_REASON]],
+  );
+  assert.equal(
+    checks.find((check) => check.id === 'device-apple')?.evidence?.reason,
+    DEADLINE_REASON,
+  );
+});
+
+test('a scoped doctor reports its inventory deadline through the same platform warning', async () => {
+  const { checks, appleRead } = await doctorInventoryWithPendingApple({ platform: 'ios' });
+
+  assert.equal(appleRead?.aborted, true);
+  assert.equal(checks.find((check) => check.id === 'device')?.status, 'fail');
+  const ios = checks.find((check) => check.id === 'device-ios');
+  assert.equal(ios?.status, 'warn');
+  assert.equal(ios?.evidence?.reason, DEADLINE_REASON);
+});
+
+for (const platform of [undefined, 'ios'] as const) {
+  test(`a canceled request rethrows its reason instead of a ${platform ?? 'unscoped'} doctor result`, async () => {
+    const reason = createRequestCanceledError();
+    await assert.rejects(
+      doctorInventoryWithPendingApple({
+        platform,
+        android: [ANDROID_EMULATOR],
+        afterAppleStarts: (request) => request.abort(reason),
+      }),
+      (error) => error === reason,
+    );
+  });
+}
+
+test('a host diagnostic local read still running at the deadline gets the platform warning', async () => {
+  const requestId = 'doctor-local-inventory-deadline';
+  const registration = registerRequestAbort(requestId, undefined, {
+    resultDeadlineMs: Date.now() + 50,
+  });
+  const deadline = createDoctorDeadline(requestId);
+  const localInventory = createDoctorLocalInventory(deadline);
+  let vegaRead: AbortSignal | undefined;
+  const checks: DoctorCheck[] = [];
+  try {
+    await withTestDeviceInventory(
+      {
+        // A Vega toolchain check's second device list that has not answered.
+        local: async (request, signal) => {
+          if (request.platform !== 'vega') return [];
+          vegaRead = signal;
+          return await readUntilStopped(signal);
+        },
+      },
+      async () => {
+        await assert.rejects(localInventory.list({ platform: 'vega', target: 'tv' }), (error) =>
+          isDoctorInventoryDeadlineError(error),
+        );
+      },
+    );
+    localInventory.appendLateWarnings(checks);
+  } finally {
+    clearRequestAbortRegistration(registration);
+  }
+
+  assert.equal(vegaRead?.aborted, true, 'the Vega read must be stopped, not left running');
+  const vega = checks.find((check) => check.id === 'device-vega');
+  assert.equal(vega?.status, 'warn');
+  assert.equal(vega?.evidence?.reason, DEADLINE_REASON);
+});
+
+test.each(['clock', 'timer', 'scoped'])(
+  'inventory preserves a refusal at the %s cutoff',
+  async (mode) => {
+    vi.useFakeTimers();
+    const id = 'doctor-inventory-refusal';
+    const registration = registerRequestAbort(id, undefined, { resultDeadlineMs: Date.now() + 50 });
+    const deadline = createDoctorDeadline(id);
+    const checks: DoctorCheck[] = [];
+    const release = Promise.withResolvers<void>();
+    try {
+      await withTestDeviceInventory(
+        {
+          local: async ({ platform }, signal) => {
+            if (platform === 'android') return [ANDROID_EMULATOR];
+            await release.promise;
+            if (platform === 'vega') throw new AppError('INVALID_ARGS', 'Invalid Vega selector');
+            if (platform === 'apple') throw createRequestCanceledError();
+            if (platform === 'harmonyos' && mode === 'clock') {
+              throw Object.assign(new Error('HDC refused discovery'), { name: 'AbortError' });
+            }
+            if (platform === 'linux' && mode === 'timer') {
+              throw new Error('probe stopped', { cause: signal.reason });
+            }
+            if (platform === 'linux') return [];
+            return await new Promise<never>(() => {});
+          },
+        },
+        async () => {
+          const flags = mode === 'scoped' ? { platform: 'vega' as const } : {};
+          const req = { token: 't', session: 'default', command: 'doctor', flags, positionals: [] };
+          const pending = appendDeviceInventoryCheck(checks, req, undefined, {}, deadline);
+          await vi.advanceTimersByTimeAsync(0);
+          if (mode === 'clock') vi.setSystemTime(deadline.atMs!);
+          else vi.advanceTimersByTime(50);
+          release.resolve();
+          await pending;
+        },
+      );
+      const row = mode === 'scoped' ? 'device' : 'device-vega';
+      assert.equal(checks.find((check) => check.id === row)?.evidence?.code, 'INVALID_ARGS');
+      if (mode !== 'scoped') {
+        const hdc = checks.find((check) => check.id === 'device-harmonyos');
+        if (mode === 'clock') assert.match(hdc?.summary ?? '', /HDC refused discovery/);
+        else assert.equal(hdc?.evidence?.reason, DEADLINE_REASON);
+        for (const id of ['device-apple', 'device-linux']) {
+          assert.equal(checks.find((check) => check.id === id)?.evidence?.reason, DEADLINE_REASON);
+        }
+      }
+    } finally {
+      deadline.close();
+      clearRequestAbortRegistration(registration);
+      vi.useRealTimers();
+    }
+  },
+);
+
+test('an inventory failure before the deadline keeps its earlier evidence shape', async () => {
+  const checks: DoctorCheck[] = [];
+  const req = { token: 't', session: 'default', command: 'doctor' } as DaemonRequest;
+
+  await withDeviceInventoryProvider(
+    async (request) => {
+      if (request.platform === 'apple') {
+        throw new AppError('COMMAND_FAILED', 'xcrun: error: unable to find utility "simctl"', {
+          reason: 'xcrun-tool-not-found',
+        });
+      }
+      if (request.platform === 'android') return [ANDROID_EMULATOR];
+      return [];
+    },
+    async () =>
+      await appendDeviceInventoryCheck(
+        checks,
+        req,
+        undefined,
+        process.env,
+        createDoctorDeadline(undefined),
+      ),
+  );
+
+  assert.deepEqual(checks.find((check) => check.id === 'device-apple')?.evidence, {
+    platform: 'apple',
+    code: 'COMMAND_FAILED',
+  });
+  const failures = checks.find((check) => check.id === 'device')?.evidence?.failures as object[];
+  assert.ok(failures.every((failure) => !('reason' in failure)));
 });
 
 test('a doctor check streams an uncolored line and its status as a marker', async () => {
@@ -189,4 +518,43 @@ test('a doctor check streams an uncolored line and its status as a marker', asyn
       marker: 'warn',
     },
   ]);
+});
+
+test('resolveSoleBootedPhysicalIosDoctorDevice returns only a sole booted physical iOS device', () => {
+  const physicalIos: DeviceInfo = {
+    platform: 'apple',
+    appleOs: 'ios',
+    id: 'IPHONE-1',
+    name: 'iPhone',
+    kind: 'device',
+    booted: true,
+  };
+  assert.equal(
+    resolveSoleBootedPhysicalIosDoctorDevice({
+      devices: [physicalIos],
+      hostDevices: [physicalIos],
+      platform: 'ios',
+      target: 'mobile',
+    }),
+    physicalIos,
+  );
+  assert.equal(
+    resolveSoleBootedPhysicalIosDoctorDevice({
+      devices: [BOOTED_IOS_SIMULATOR],
+      hostDevices: [BOOTED_IOS_SIMULATOR],
+      platform: 'ios',
+      target: 'mobile',
+    }),
+    undefined,
+  );
+  assert.equal(
+    resolveSoleBootedPhysicalIosDoctorDevice({
+      devices: [physicalIos, BOOTED_IOS_SIMULATOR],
+      hostDevices: [physicalIos, BOOTED_IOS_SIMULATOR],
+      platform: 'ios',
+      target: 'mobile',
+    }),
+    undefined,
+  );
+  assert.equal(resolveSoleBootedPhysicalIosDoctorDevice(undefined), undefined);
 });

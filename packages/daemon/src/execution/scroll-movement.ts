@@ -1,14 +1,22 @@
-import type { ScrollMovementObservation } from '@agent-device/contracts/scroll-command';
+import type {
+  ScrollContainerTarget,
+  ScrollMovementObservation,
+} from '@agent-device/contracts/scroll-command';
 import type { ScrollDirection } from '@agent-device/contracts/scroll-gesture';
 import { SCROLL_REASONS } from '@agent-device/contracts/scroll-reasons';
 import type { SnapshotResult } from '@agent-device/contracts/interactor-types';
 import type { CommandFlags } from '@agent-device/contracts/command';
-import { isMobilePlatform, type DeviceInfo } from '@agent-device/kernel/device';
+import {
+  isHandheldAppleDevice,
+  isMobilePlatform,
+  type DeviceInfo,
+} from '@agent-device/kernel/device';
 import {
   buildSnapshotState,
   snapshotPresentationOptionsFromFlags,
 } from '@agent-device/capture-kit/snapshot-state';
 import {
+  readScrollContainerTarget,
   readScrollEdgeState,
   readSwipeStartOccluder,
   scrollNoProgressHint,
@@ -218,12 +226,12 @@ export async function readScrollTargetContainer(
   device: DeviceInfo,
   session: SessionState,
   direction: ScrollDirection,
-): Promise<Rect | undefined> {
-  if (!isMobilePlatform(device)) return undefined;
+): Promise<ScrollContainerTarget> {
+  if (!isMobilePlatform(device)) return {};
   const edge = verticalEdgeFor(direction);
   const nodes = session.snapshot?.nodes;
-  if (!edge || !nodes || nodes.length === 0 || storedSurfaceStaleness(session)) return undefined;
-  return (await readScrollEdgeState(nodes, edge)).containerRect;
+  if (!edge || !nodes || nodes.length === 0 || storedSurfaceStaleness(session)) return {};
+  return readScrollContainerTarget(nodes, edge, isHandheldAppleDevice(device));
 }
 
 /**
@@ -683,7 +691,7 @@ function scrollNoProgressError(
         ? { swipeStart: { x, y }, swipeStartedOn: swipeStartedOnDetails(occluder.node) }
         : {}),
       hint: occluder
-        ? `Start the drag inside the list, clear of ${element}: swipe x1 y1 x2 y2, or scroll ${direction} --until <selector> on a target in the list.`
+        ? `Start inside the list, clear of ${element}: use gesture pan for a controlled scroll or swipe x1 y1 x2 y2 for a fling. For a target, use scroll ${direction} --until <selector>.`
         : scrollNoProgressHint({
             targetDirectly: `with scroll ${direction} --until <selector>`,
             rawDrag: swipe.midpoint !== undefined,

@@ -69,18 +69,27 @@ Under WSL, the Windows `adb.exe` (for example from an `ANDROID_HOME` under `/mnt
 
 Install Linux Android platform-tools inside WSL, put them first on `PATH`, and point `ANDROID_HOME` at a Linux SDK. `agent-device doctor` fails the toolchain check with reason `android_adb_windows_binary_on_posix_host` when `adb` reports a Windows install path or reports that it is running on Windows. The same check catches a Windows `adb.exe` reached from macOS or Linux through WSL interop or Wine.
 
-## Android: no clipboard access over adb on Android 16
+## Android: clipboard write needs a `cmd clipboard` shell command
 
 On Android 16 (API 36), `adb shell cmd clipboard` exits with status **0** but never touches the clipboard; it prints `No shell command implementation.` on stderr. AOSP's clipboard service has no shell command implementation (not at `android13-release` through `android16-release`, nor on AOSP `main`), and physical devices ship the same service.
 
-`agent-device` checks each device once and refuses instead of reporting a false success:
+The clipboard write rides that shell command, so `agent-device` checks each device once and refuses instead of reporting a false success:
 
-- `capabilities` omits `clipboard` on such a device.
-- `clipboard read` and `clipboard write` fail with `UNSUPPORTED_OPERATION` and a hint naming the missing shell command and the substitute, instead of returning `text: ""` or "Clipboard updated".
+- `capabilities` omits `clipboard write` on such a device.
+- `clipboard write` fails with `UNSUPPORTED_OPERATION` and reason `android_clipboard_shell_command_unavailable`, instead of reporting "Clipboard updated".
 
-**Workaround:** verify a copy flow from the app side. Trigger the app's copy action, paste into a focused text field, and read that field back with `snapshot`. This proves the app's own clipboard write, which an adb-side read never could.
+## Android: clipboard read runs through the test IME
 
-On a build that does implement `cmd clipboard`, Android 10+ still restricts clipboard reads to the app with input focus or the current input method service, and adb is neither. An adb-side read can therefore come back blank. `agent-device` reports the empty clipboard it received rather than guessing at a denial. If you hit this on such a build, file an issue with the output of `adb shell cmd clipboard get text; echo rc=$?`.
+Android 10+ restricts clipboard reads to the app with input focus or the current input method service, and `adb shell` is neither. `agent-device` reads the clipboard through its bundled test IME instead — an input method service may read the clipboard, and `agent-device` already installs and activates that IME. The current daemon must have activated the test IME. The IME must still be active. A read never activates it.
+
+- Check `clipboardActions.read` in the `capabilities` output. The command list includes `clipboard` even when only writes are available.
+- After a daemon restart, or if another daemon activated the helper, Android can still show the test IME as active. Reopen the session with `open --test-ime` through the daemon that will read the clipboard.
+- Without a confirmed activation, `clipboard read` fails with `UNSUPPORTED_OPERATION` and reason `android_clipboard_read_route_unavailable`. Open a session with the test IME enabled (default for emulators, `open --test-ime` to opt in on a device), then retry.
+- Clipboard reads do not require a focused editor. The active test IME returns `text: ""` when Android reports no clip and the read returns no data. If the checks disagree or Android throws an error, the read fails with `android_clipboard_read_denied`.
+- Reads over 48,000 UTF-8 bytes fail with `android_clipboard_read_too_large`. Copy smaller sections and read each separately.
+- For a clip with items, the helper reads the first text item, including an empty string. A clip with no text item fails with `android_clipboard_read_no_text`.
+
+**Workaround for a read without the test IME:** verify a copy flow from the app side. Trigger the app's copy action, paste into a focused text field, and read that field back with `snapshot`. This proves the app's own clipboard write, which an adb-side read never could.
 
 ## HarmonyOS: no clipboard access over HDC
 

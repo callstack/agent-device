@@ -30,7 +30,16 @@ import {
   type RevylActionClient,
   type RevylClient,
 } from './revyl-client.ts';
-import { revylRouteIdentity, type RevylAttachedRoute } from './credentials.ts';
+import type {
+  CloudArtifactProvider,
+  CloudArtifactsQuery,
+  CloudArtifactsResult,
+} from '@agent-device/contracts/observability';
+import {
+  revylRouteIdentity,
+  revylSessionViewerUrl,
+  type RevylAttachedRoute,
+} from './credentials.ts';
 import {
   attachRevylSession,
   keepRevylSessionAlive,
@@ -142,6 +151,16 @@ class RevylRuntimeImplementation implements ProviderDeviceRuntime {
   private readonly leases: ProviderLeaseTable<RevylSession, RevylRentedSession, RevylLeaseRequest>;
   /** Ends an attached session's idle-clock refresh; a no-op for a runtime that rents. */
   private readonly endAttachment: () => void = () => {};
+  /**
+   * The Revyl page of a session this runtime rented, by session id. An attached runtime has none: the
+   * session belongs to the cloud service's organization, whose pages its user cannot open.
+   */
+  private readonly viewerUrl: (sessionId: string) => string | undefined = () => undefined;
+  /**
+   * The session of each lease this runtime released, so `artifacts` can still name its page after
+   * close. A running lease is read from the lease table instead.
+   */
+  private readonly sessionByLease = new Map<string, string>();
   readonly provider = REVYL_PROVIDER;
   readonly rentalRecoveryPrincipal: string;
 
@@ -170,6 +189,15 @@ class RevylRuntimeImplementation implements ProviderDeviceRuntime {
         return { release: 'unknown', error };
       }
     },
+  };
+
+  /**
+   * The session's Revyl page as a provider-session artifact. It shows the device live while the
+   * session runs and its recording once it ends, so `artifacts` answers the same link before and
+   * after `close`.
+   */
+  readonly cloudArtifacts: CloudArtifactProvider = {
+    listCloudArtifacts: async (query) => this.listCloudArtifacts(query),
   };
 
   readonly recoverExpiredLease: ProviderExpiredLeaseRecovery = async (lease) => {
@@ -212,6 +240,7 @@ class RevylRuntimeImplementation implements ProviderDeviceRuntime {
       clientVersion: options.clientVersion,
     });
     this.client = client;
+    this.viewerUrl = (sessionId) => revylSessionViewerUrl(client.backendUrl, sessionId);
     this.rentalRecoveryPrincipal = resolveRevylRuntimeInstance(options);
     this.leases = createProviderLeaseTable(createRevylLeaseDriver(client));
   }
@@ -283,7 +312,72 @@ class RevylRuntimeImplementation implements ProviderDeviceRuntime {
           requireSameRevylStartRequest(lease.leaseId, started.selection, selection),
       },
     );
-    return allocationResult(session);
+    return this.allocationResult(session);
+  }
+
+  private rememberSession(leaseId: string, sessionId: string): void {
+    this.sessionByLease.delete(leaseId);
+    this.sessionByLease.set(leaseId, sessionId);
+    if (this.sessionByLease.size > REMEMBERED_SESSIONS) {
+      const oldest = this.sessionByLease.keys().next().value;
+      if (oldest !== undefined) this.sessionByLease.delete(oldest);
+    }
+  }
+
+  private listCloudArtifacts(query: CloudArtifactsQuery): CloudArtifactsResult | undefined {
+    if (this.client === undefined) return undefined;
+    if (query.provider !== undefined && query.provider !== this.provider) return undefined;
+    const sessionId =
+      query.providerSessionId ??
+      (query.leaseId === undefined
+        ? undefined
+        : (this.leases.live(query.leaseId)?.sessionId ?? this.sessionByLease.get(query.leaseId)));
+    if (sessionId === undefined) return undefined;
+    const url = this.viewerUrl(sessionId);
+    if (url === undefined) {
+      return {
+        provider: REVYL_PROVIDER,
+        status: 'unavailable',
+        cloudArtifacts: [],
+        providerSessionId: sessionId,
+        message: 'Revyl links sessions only on its public backend, https://backend.revyl.ai.',
+      };
+    }
+    return {
+      provider: REVYL_PROVIDER,
+      status: 'ready',
+      providerSessionId: sessionId,
+      cloudArtifacts: [
+        {
+          provider: REVYL_PROVIDER,
+          kind: 'provider-session',
+          name: 'Revyl session',
+          url,
+          providerSessionId: sessionId,
+          availability: 'ready',
+        },
+      ],
+      message:
+        "The Revyl session page shows the device live while the session runs, then its recording. It opens for a signed-in member of the API key's organization.",
+    };
+  }
+
+  /**
+   * What the lease lifecycle reports for one session, at allocation or release. The core reads
+   * `providerSessionId` to record the provider session and the device, when the session has one, to
+   * address the rented device from then on. `viewerUrl` is the session's Revyl page, when Revyl has
+   * one this runtime's user can open.
+   */
+  private allocationResult(
+    session: Readonly<{ sessionId: string; runId?: string; device?: DeviceInfo }>,
+  ): Record<string, unknown> {
+    const viewerUrl = this.viewerUrl(session.sessionId);
+    return {
+      revylRunId: session.runId,
+      providerSessionId: session.sessionId,
+      ...(viewerUrl === undefined ? {} : { viewerUrl }),
+      ...(session.device === undefined ? {} : { device: session.device }),
+    };
   }
 
   /**
@@ -296,9 +390,8 @@ class RevylRuntimeImplementation implements ProviderDeviceRuntime {
     }
     const released = await this.leases.release(lease.leaseId);
     if (released === undefined) return undefined;
-    return released.session
-      ? allocationResult(released.session)
-      : { revylRunId: released.handle.runId, providerSessionId: released.handle.sessionId };
+    this.rememberSession(lease.leaseId, released.handle.sessionId);
+    return this.allocationResult(released.session ?? released.handle);
   }
 
   private sessionForDevice(device: DeviceInfo): RevylSession | undefined {
@@ -485,6 +578,9 @@ function createAttachedRevylLeaseDriver(
   return { driver, end };
 }
 
+/** How many released leases keep their session id for `artifacts`; the `viewerUrl` from `close` outlives them. */
+const REMEMBERED_SESSIONS = 64;
+
 /** One `health` read binds an attached session, so its start needs no rental budget. */
 const ATTACH_TIMEOUT_MS = 60_000;
 
@@ -558,16 +654,4 @@ async function loadRevylPlatformRuntime(
     getInteractor: (device, runner) => runtime.getInteractor(device, runner),
     getDeploymentSession: (device) => runtime.getDeploymentSession(device),
   });
-}
-
-/**
- * What the lease lifecycle reports for one session. The core reads `providerSessionId` to record the
- * provider session and the device to address the rented device from then on.
- */
-function allocationResult(session: RevylSession): Record<string, unknown> {
-  return {
-    revylRunId: session.runId,
-    providerSessionId: session.sessionId,
-    device: session.device,
-  };
 }

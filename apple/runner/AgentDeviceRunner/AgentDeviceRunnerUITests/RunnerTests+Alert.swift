@@ -7,8 +7,27 @@ extension RunnerTests {
     let ownerApp: XCUIApplication
     let actions: [XCUIElement]
     let source: AlertSurfaceSource
-    /// The window hosting a SpringBoard modal; nil routes through `ownerApp`.
+    /// The window hosting a blocking system modal; nil routes through `ownerApp`.
     let window: XCUIElement?
+    /// The window's screen frame, carried from placement so the labeled acquisition normalizes its
+    /// reported frame without another window read. Nil when the alert has no window.
+    let windowFrame: CGRect?
+
+    init(
+      root: XCUIElement,
+      ownerApp: XCUIApplication,
+      actions: [XCUIElement],
+      source: AlertSurfaceSource,
+      window: XCUIElement?,
+      windowFrame: CGRect? = nil
+    ) {
+      self.root = root
+      self.ownerApp = ownerApp
+      self.actions = actions
+      self.source = source
+      self.window = window
+      self.windowFrame = windowFrame
+    }
   }
 
   enum AlertResolution {
@@ -71,9 +90,9 @@ extension RunnerTests {
     }
   }
 
-  /// The alert an explicit label may address: SpringBoard's own blocking modal only. An app's own
-  /// alert, Safari dialog or popover is never a target, and a modal mirrored from a remote host has
-  /// no boundary the runner can prove, so it stays unresolved.
+  /// The alert an explicit label may address: the system-modal host's own blocking modal only. An
+  /// app's own alert, Safari dialog or popover is never a target, and a modal mirrored from a
+  /// remote host has no boundary the runner can prove, so it stays unresolved.
   @MainActor
   func resolveSystemAlert(deadline: Date) -> AlertResolution {
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS
@@ -87,7 +106,7 @@ extension RunnerTests {
     switch resolveBlockingSystemModal(deadline: deadline) {
     case .absent: return .absent
     case .unresolved: return .unresolved
-    case .resolved(let alert): return alert.ownerApp === springboard ? .resolved(alert) : .unresolved
+    case .resolved(let alert): return alert.ownerApp === systemModalHostApp ? .resolved(alert) : .unresolved
     }
 #endif
   }
@@ -127,15 +146,27 @@ extension RunnerTests {
         selection = try chooseAlertButton(alert, action: action, label: buttonLabel, deadline: deadline)
       } catch ModalReadFailure.deadlineExceeded {
         return alertVerificationResponse(.timedOut, action: action, activated: false)
+      } catch is AlertChangedBeforeTap {
+        let refusal = alertChangedBeforeTapResponse(action: action)
+        return launchOnly ? launchOnlyRefusal(refusal, deadline: deadline) : refusal
       } catch {
         return alertUnresolvedResponse()
       }
       let button: XCUIElement
       let chosenLabel: String
+      let acquiredFrame: CGRect?
+      let carriedPresentation: AlertSurfacePresentation?
       switch selection {
       case .button(let chosen, let chosenAs):
         button = chosen
         chosenLabel = chosenAs
+        acquiredFrame = nil
+        carriedPresentation = nil
+      case .labeledButton(let chosen, let chosenAs, let acquired, let presentation):
+        button = chosen
+        chosenLabel = chosenAs
+        acquiredFrame = acquired
+        carriedPresentation = presentation
       case .refused(let ambiguous, let labels):
         let refusal = alertChoiceRefusal(alert, action: action, label: buttonLabel, ambiguous: ambiguous, labels: labels)
         return launchOnly ? launchOnlyRefusal(refusal, deadline: deadline) : refusal
@@ -143,7 +174,11 @@ extension RunnerTests {
       guard Date() < deadline else {
         return alertVerificationResponse(.timedOut, action: action, activated: false)
       }
-      guard let original = captureAlertPresentation(alert.root) else {
+      // A labeled selection's baseline is the acquisition snapshot's presentation — the same
+      // snapshot as its button facts — so a replacement prompt that appears after acquisition is
+      // measured against the original, not re-baselined onto. Every other selection reads the
+      // current presentation.
+      guard let original = carriedPresentation ?? captureAlertPresentation(alert.root) else {
         return alertVerificationResponse(.unconfirmed, action: action, activated: false)
       }
       let observesApplicationRoot = alert.root.elementType == .application
@@ -153,7 +188,10 @@ extension RunnerTests {
       guard waitUntilAlertButtonHittable(button, deadline: deadline) else {
         return alertVerificationResponse(.timedOut, action: action, activated: false)
       }
-      let buttonFrame = button.frame
+      // A labeled selection taps and matches the frame its report presented: a target that moved
+      // after acquisition fails the handoff instead of re-baselining the tap onto it. An
+      // unlabeled selection has no report frame and reads the button's live frame.
+      let buttonFrame = acquiredFrame ?? button.frame
       guard Date() < deadline else {
         return alertVerificationResponse(.timedOut, action: action, activated: false)
       }
@@ -205,6 +243,12 @@ extension RunnerTests {
           selectionIsCurrent: selectionIsCurrent
         )
       } catch is AlertChangedBeforeTap {
+        // The final selection check reads through a deadline and reports a read that spent it as
+        // "changed"; the deadline owns an expiry, so a spent budget is reported as the deadline it
+        // is, before any dispatch.
+        guard Date() < deadline else {
+          return alertVerificationResponse(.timedOut, action: action, activated: false)
+        }
         let refusal = alertChangedBeforeTapResponse(action: action)
         return launchOnly ? launchOnlyRefusal(refusal, deadline: deadline) : refusal
       }
@@ -226,7 +270,7 @@ extension RunnerTests {
           )
         ) else { continue }
         // A button the caller named answers only when its alert is gone; changed content proves
-        // nothing about it. The launch accept keeps the ranked rule: SpringBoard can show a queued
+        // nothing about it. The launch accept keeps the ranked rule: the shell can show a queued
         // prompt, such as a permission prompt, in the confirmation's place once it is answered.
         let confirmed = label != nil && verification == .presentationChanged ? .unconfirmed : verification
         return alertVerificationResponse(confirmed, action: action, activated: true)
@@ -264,8 +308,8 @@ extension RunnerTests {
     return launchConfirmationOpenLabel(alert, title: title, items: items)
   }
 
-  /// The launch confirmation is SpringBoard's own modal. An app alert can carry the same wording
-  /// and buttons, and `open` accepts a marked alert, so the mark needs the SpringBoard source too.
+  /// The launch confirmation is the system-modal host's own modal. An app alert can carry the same
+  /// wording and buttons, and `open` accepts a marked alert, so the mark needs the host source too.
   func marksLaunchConfirmation(_ alert: RunnerAlert, title: String, items: [String]) -> Bool {
     launchConfirmationOpenLabel(alert, title: title, items: items) != nil
   }
@@ -273,14 +317,33 @@ extension RunnerTests {
   /// The marked confirmation's open label in the simulator's language. Unlabeled `accept` and
   /// `dismiss` keep ranking English labels on it, like on any other alert.
   func launchConfirmationOpenLabel(_ alert: RunnerAlert, title: String, items: [String]) -> String? {
-    guard alert.source == .blockingSystemModal, alert.ownerApp === springboard else { return nil }
-    return RunnerLaunchConfirmationPrompt.system.openLabel(title: title, buttons: items)
+    Self.launchConfirmationOpenLabel(
+      source: alert.source,
+      ownerIsSystemModalHost: alert.ownerApp === systemModalHostApp,
+      prompt: .system,
+      title: title,
+      items: items
+    )
   }
 
-  /// A launch-only accept that tapped nothing because the alert changed reads SpringBoard's current
-  /// modal. When it is a readable alert other than the confirmation, such as a permission prompt that
-  /// replaced it, the refusal is `ALERT_NOT_LAUNCH_CONFIRMATION`, which `open` reads as that alert.
-  /// Otherwise the refusal stays as it was.
+  /// The one marking rule, split from the reads above so the host lane can prove it without a
+  /// screen: only the platform's own system-modal host's blocking modal is the launch confirmation,
+  /// and only that prompt's wording names the open button.
+  static func launchConfirmationOpenLabel(
+    source: AlertSurfaceSource,
+    ownerIsSystemModalHost: Bool,
+    prompt: RunnerLaunchConfirmationPrompt,
+    title: String,
+    items: [String]
+  ) -> String? {
+    guard source == .blockingSystemModal, ownerIsSystemModalHost else { return nil }
+    return prompt.openLabel(title: title, buttons: items)
+  }
+
+  /// A launch-only accept that tapped nothing because the alert changed reads the system-modal
+  /// host's current modal. When it is a readable alert other than the confirmation, such as a
+  /// permission prompt that replaced it, the refusal is `ALERT_NOT_LAUNCH_CONFIRMATION`, which
+  /// `open` reads as that alert. Otherwise the refusal stays as it was.
   @MainActor
   func launchOnlyRefusal(_ refusal: Response, deadline: Date) -> Response {
 #if os(macOS)
@@ -448,8 +511,15 @@ extension RunnerTests {
   )
 
   enum AlertButtonSelection {
-    /// The button to activate and the label it was chosen under.
+    /// The button to activate and the label it was chosen under, for an unlabeled choice. The
+    /// handoff reads the button's live frame.
     case button(XCUIElement, label: String)
+    /// A labeled choice: the button, the label it was chosen under, the frame its report
+    /// presented, and the acquisition snapshot's presentation of the modal root. The handoff taps
+    /// and matches that frame, so a target that moved after acquisition fails instead of
+    /// re-baselining the tap onto it, and uses that presentation as the baseline a replacement
+    /// prompt is measured against. The presentation is nil when the scope is not the modal root.
+    case labeledButton(XCUIElement, label: String, acquiredFrame: CGRect, presentation: AlertSurfacePresentation?)
     /// No button was activated. `labels` are the enabled buttons' labels the choice read.
     case refused(ambiguous: Bool, labels: [String])
   }
@@ -457,17 +527,14 @@ extension RunnerTests {
   // Internal, not private: the dismiss-popup wiring is pinned by
   // RunnerTests+AlertTests, and the label rule itself by RunnerAlertButtonChoice.
   func chooseAlertButton(_ alert: RunnerAlert, action: String, label: String? = nil, deadline: Date) throws -> AlertButtonSelection {
-    let buttons: [XCUIElement]
-    if label == nil {
-      buttons = try readModalValue(deadline: deadline) { alert.actions.filter { $0.exists && $0.isEnabled } }
-    } else {
-      buttons = try enabledAlertButtons(in: alert.root, deadline: deadline)
+    if let label {
+      return try chooseLabeledAlertButton(alert, label: label, deadline: deadline)
     }
+    let buttons = try readModalValue(deadline: deadline) { alert.actions.filter { $0.exists && $0.isEnabled } }
     let labels = try readModalValue(deadline: deadline) {
       buttons.map { $0.label.trimmingCharacters(in: .whitespacesAndNewlines) }
     }
-    let choice = label.map { RunnerAlertButtonChoice.choice(for: labels, label: $0) }
-      ?? RunnerAlertButtonChoice.choice(for: labels, action: action, popupMarkerSurface: alert.source == .dismissPopup)
+    let choice = RunnerAlertButtonChoice.choice(for: labels, action: action, popupMarkerSurface: alert.source == .dismissPopup)
     switch choice {
     case .chosen(let index): return .button(buttons[index], label: labels[index])
     case .unrecognized: return .refused(ambiguous: false, labels: labels)
@@ -475,41 +542,138 @@ extension RunnerTests {
     }
   }
 
-  /// Every enabled button of the alert, hittable or not, so a label shared with a button that is not
-  /// hittable yet still reads as a duplicate. The same control can surface twice in one query, so
-  /// entries with the same frame and label count once. Hittability is the chosen button's own gate.
-  private func enabledAlertButtons(in root: XCUIElement, deadline: Date) throws -> [XCUIElement] {
-    let candidates = try readModalElements(deadline: deadline) {
-      root.descendants(matching: .button).allElementsBoundByIndex
-    }
-    var seen = Set<String>()
-    return try candidates.filter { candidate in
-      try readModalValue(deadline: deadline) {
-        guard candidate.exists, candidate.isEnabled else { return false }
-        let frame = candidate.frame
-        return seen.insert("\(frame.origin.x)-\(frame.origin.y)-\(frame.size.width)-\(frame.size.height)-\(candidate.label)").inserted
+  /// The labeled acquisition reads the alert's buttons once: one snapshot reports every button's
+  /// label, frame and enabled state, and one query resolves the chosen label to its live handle.
+  /// The per-attribute queries it replaced cost a host round trip each and outlasted the
+  /// command's budget on a busy phone (#5793). A read that raises, or lands past the deadline,
+  /// fails the acquisition like any modal read: the choice is never made from a partial report.
+  private func chooseLabeledAlertButton(
+    _ alert: RunnerAlert, label: String, deadline: Date
+  ) throws -> AlertButtonSelection {
+    let scope = try modalButtonScope(
+      in: alert.root, host: alert.source == .blockingSystemModal ? systemModalHost : nil, deadline: deadline
+    )
+    let acquired = try reportedAlertButtons(in: scope, deadline: deadline)
+    let enabled = AlertButtonAcquisition.enabledButtons(from: acquired.reports)
+    let labels = enabled.map { $0.label.trimmingCharacters(in: .whitespacesAndNewlines) }
+    // The acquisition snapshot's presentation is the alert's only when the scope is the alert root;
+    // a narrower scope (a PineBoard pane) presents its own subtree, so the handoff falls back.
+    let scopePresentation = scope === alert.root ? acquired.presentation : nil
+    switch RunnerAlertButtonChoice.choice(for: labels, label: label) {
+    case .unrecognized: return .refused(ambiguous: false, labels: labels)
+    case .ambiguous: return .refused(ambiguous: true, labels: labels)
+    case .chosen(let index):
+      let chosen = enabled[index]
+      // The reported frame is in the modal host window's content space; the live frame and the
+      // tap are in the screen's space. Normalize it into the screen's space exactly once, by the
+      // placement-time host window frame carried on the alert — never the app's origin. Without a
+      // window frame, the reported frame is kept: an unknown origin is never invented.
+      let chosenFrame = SnapshotContentTranslation.screenSpaceFrame(
+        chosen.frame, windowFrame: alert.windowFrame
+      )
+      let handles = try readModalElements(deadline: deadline) {
+        scope.descendants(matching: .button)
+          .matching(NSPredicate(format: "label == %@", chosen.label))
+          .allElementsBoundByIndex
       }
+      // The query answers by label alone: a disabled twin listed first, or a same-label button
+      // that moved since the report, answers too. The handle must be the button the report
+      // named — enabled, at the frame it presented — or the target changed before the tap and
+      // the acquisition reports that, rather than letting a changed target become the tap's
+      // baseline. A candidate read that raises or runs past the deadline fails the acquisition
+      // as itself; it is not a changed target.
+      guard let button = try handles.first(where: { candidate in
+#if AGENT_DEVICE_RUNNER_UNIT_TESTS
+        if let override = alertButtonCandidateReadForTesting {
+          return try override(candidate, chosenFrame, deadline)
+        }
+#endif
+        return try readModalValue(deadline: deadline) {
+          candidate.isEnabled && candidate.frame == chosenFrame
+        }
+      }) else { throw AlertChangedBeforeTap() }
+      return .labeledButton(button, label: labels[index], acquiredFrame: chosenFrame, presentation: scopePresentation)
     }
+  }
+
+  /// One snapshot read of the alert's button scope, answering the button facts and the scope's
+  /// presentation from that same snapshot in one host round trip.
+  private func reportedAlertButtons(in scope: XCUIElement, deadline: Date) throws -> ReportedAlertButtons {
+#if AGENT_DEVICE_RUNNER_UNIT_TESTS
+    if let override = alertButtonReportsForTesting { return try override(scope, deadline) }
+#endif
+    return try snapshotAlertButtonReports(in: scope, deadline: deadline)
+  }
+
+  /// The acquisition's one snapshot read: its walk into button facts and into the scope's
+  /// presentation, so the handoff baseline and the button facts come from the same snapshot.
+  func snapshotAlertButtonReports(in scope: XCUIElement, deadline: Date) throws -> ReportedAlertButtons {
+    guard Date() < deadline else { throw ModalReadFailure.deadlineExceeded }
+    let (snapshot, exception) = catchingObjCException(fallback: nil as XCUIElementSnapshot?) {
+      try? scope.snapshot()
+    }
+    // A read that spent the budget is a timeout, not a query failure: the deadline is judged
+    // before a nil answer is classified.
+    guard Date() < deadline else { throw ModalReadFailure.deadlineExceeded }
+    guard exception == nil, let snapshot else { throw ModalReadFailure.queryFailed }
+    var reports: [AlertButtonReport] = []
+    // The walk is bounded by the same deadline, checked before each node: a tree read on a busy
+    // host cannot outlast the command's budget.
+    func collect(_ node: XCUIElementSnapshot) throws {
+      guard Date() < deadline else { throw ModalReadFailure.deadlineExceeded }
+      if node.elementType == .button {
+        reports.append(AlertButtonReport(label: node.label, frame: node.frame, isEnabled: node.isEnabled))
+      }
+      for child in node.children { try collect(child) }
+    }
+    try collect(snapshot)
+    return ReportedAlertButtons(
+      reports: reports, presentation: AlertSurface.presentation(of: alertSurfaceNode(snapshot))
+    )
+  }
+
+  /// The labeled acquisition's one snapshot read: the reported button facts and the presentation of
+  /// the acquired scope, from the same snapshot. The caller uses the presentation as the handoff
+  /// baseline only when the scope is the alert root.
+  struct ReportedAlertButtons {
+    let reports: [AlertButtonReport]
+    let presentation: AlertSurfacePresentation?
   }
 
   /// The alert still presents what it presented when the button was chosen, and the button is still
   /// enabled and hittable under the chosen label at the same frame. A named button must also still be
   /// the only enabled match. An application root, such as a remote host, presents the whole host, so
   /// only the button is compared there.
+  ///
+  /// The labeled route answers its presentation comparison and its unique-label frame check from one
+  /// snapshot read per check — the same one-snapshot reader the acquisition made (#5793): the
+  /// check's button facts are the report's, not per-attribute live queries. The chosen button's own
+  /// live read stays as the tap target's gate.
   private func alertSelectionIsCurrent(
     _ alert: RunnerAlert, button: XCUIElement, label: String, requiresUniqueLabel: Bool,
     original: AlertSurfacePresentation, frame: CGRect, deadline: Date
   ) -> Bool {
-    if alert.root.elementType != .application {
-      guard captureAlertPresentation(alert.root) == original else { return false }
-    }
     if requiresUniqueLabel {
-      guard let enabled = try? enabledAlertButtons(in: alert.root, deadline: deadline),
-        let frames = try? readModalValue(deadline: deadline, {
-          enabled.filter { $0.label.trimmingCharacters(in: .whitespacesAndNewlines) == label }.map(\.frame)
-        }),
-        frames == [frame]
+      let host = alert.source == .blockingSystemModal ? systemModalHost : nil
+      guard let scope = try? modalButtonScope(in: alert.root, host: host, deadline: deadline),
+        let reported = try? reportedAlertButtons(in: scope, deadline: deadline)
       else { return false }
+      if alert.root.elementType != .application {
+        // The scope's snapshot answers the root's presentation only when the scope is the root; a
+        // narrower scope (a PineBoard pane) keeps the root's own read, the baseline its
+        // acquisition carried no presentation for either.
+        let presentation = scope === alert.root ? reported.presentation : captureAlertPresentation(alert.root)
+        guard presentation == original else { return false }
+      }
+      // The reported frames are in the modal host window's content space, like the acquisition's:
+      // normalize them into the screen's space exactly once, by the same placement-time window
+      // frame, before comparing to the screen-space frame the acquisition named.
+      let matchingFrames = AlertButtonAcquisition.enabledButtons(from: reported.reports)
+        .filter { $0.label.trimmingCharacters(in: .whitespacesAndNewlines) == label }
+        .map { SnapshotContentTranslation.screenSpaceFrame($0.frame, windowFrame: alert.windowFrame) }
+      guard matchingFrames == [frame] else { return false }
+    } else if alert.root.elementType != .application {
+      guard captureAlertPresentation(alert.root) == original else { return false }
     }
     return (try? readModalValue(deadline: deadline) {
       button.exists && button.isEnabled && button.isHittable && button.frame == frame

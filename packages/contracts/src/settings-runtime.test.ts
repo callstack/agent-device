@@ -51,6 +51,28 @@ test('an operation none of whose settings is available answers with the first re
 
 // The daemon has already parsed the CLI form, resolved the target app, and typed the coordinates
 // by the time a binding runs, so what reaches the owner is its own settings vocabulary.
+test('a refused write form narrows only its setting, and an unlisted form follows it', () => {
+  const narrowed = settingsRuntimeOperationFacts({
+    target: available,
+    unsupported,
+    write: { location: available, permission: available },
+    refusedWriteForms: { 'location-coordinates': handheldOnly },
+  });
+  const plain = settingsRuntimeOperationFacts({
+    target: available,
+    unsupported,
+    write: { location: available },
+  });
+  const coordinates = ['location-coordinates'];
+  expect(runtimeSubjectFact(narrowed.setSetting, 'location')).toEqual(available);
+  expect(runtimeSubjectFact(narrowed.setSetting, 'location', coordinates)).toEqual(handheldOnly);
+  expect(runtimeSubjectFact(narrowed.setSetting, 'permission', ['permission-other-app'])).toEqual(
+    available,
+  );
+  expect(runtimeSubjectFact(plain.setSetting, 'location', coordinates)).toEqual(available);
+  expect(runtimeSubjectFact(narrowed.setSetting, 'wifi', coordinates)).toEqual(unsupported);
+});
+
 test('a local binding forwards the neutral mutation to its owner', async () => {
   const setSetting = vi.fn(async () => ({ message: 'Location updated' }));
   const resolveInteractor = vi.fn(async () => ({ setSetting }) as unknown as Interactor);

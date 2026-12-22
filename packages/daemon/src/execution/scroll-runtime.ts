@@ -8,6 +8,7 @@ import {
   resolveScrollExecutionOptions,
   type ResolvedScrollExecutionOptions,
   type ScrollCommandOptions,
+  type ScrollContainerTarget,
   type ScrollMovementObservation,
 } from '@agent-device/contracts/scroll-command';
 import { parseScrollDirection, type ScrollDirection } from '@agent-device/contracts/scroll-gesture';
@@ -39,7 +40,7 @@ import {
   runScrollUntilVisible,
   scrollCaptureRefusal,
 } from './scroll-until.ts';
-import { publicPlatformString } from '@agent-device/kernel/device';
+import { isHandheldAppleDevice, publicPlatformString } from '@agent-device/kernel/device';
 import type { CommandFlags } from '@agent-device/contracts/command';
 import { withSuccessText } from '@agent-device/kernel/success-text';
 import type { DaemonCommandContext } from '../core/context.ts';
@@ -163,20 +164,18 @@ export async function resolveBoundScrollRuntime(
         flags: params.flags,
         session: params.session,
       });
-      const containerRect = await readScrollTargetContainer(
+      const container = await readScrollTargetContainer(
         params.device,
         params.session,
         target.direction,
       );
-      const directionOptions =
-        containerRect === undefined ? options : { ...options, containerRect };
       return await resolveBoundGenericRuntime(
         { ...admission, use: plan.use },
         async (runtime, dispatchContext) =>
           await executeDirectionScroll(
             runtime,
             target,
-            directionOptions,
+            { ...options, ...container },
             dispatchContext,
             movementPlan,
           ),
@@ -197,7 +196,14 @@ export async function resolveBoundScrollRuntime(
           use: plan.use,
         },
         async (runtime, dispatchContext) =>
-          await executeEdgeScroll(runtime, edge, target, options, dispatchContext),
+          await executeEdgeScroll(
+            runtime,
+            edge,
+            target,
+            options,
+            dispatchContext,
+            isHandheldAppleDevice(params.device),
+          ),
       );
     }
     case 'refresh': {
@@ -217,7 +223,14 @@ export async function resolveBoundScrollRuntime(
           use: plan.use,
         },
         async (runtime, dispatchContext) =>
-          await executeRefreshScroll(runtime, target, options, dispatchContext, movementPlan),
+          await executeRefreshScroll(
+            runtime,
+            target,
+            options,
+            dispatchContext,
+            movementPlan,
+            isHandheldAppleDevice(params.device),
+          ),
       );
     }
     case 'until': {
@@ -296,8 +309,9 @@ async function executeRefreshScroll(
   options: ResolvedScrollExecutionOptions,
   context: DaemonCommandContext,
   movementPlan: ScrollMovementPlan,
+  avoidOverlays: boolean,
 ): Promise<Record<string, unknown>> {
-  const top = await captureEdgeState(runtime, 'top', undefined, context);
+  const top = await captureEdgeState(runtime, 'top', undefined, context, avoidOverlays);
   if ('refused' in top) throw buildScrollEdgeCaptureError('top', top.refused);
   if (top.canScroll) {
     throw new AppError('COMMAND_FAILED', 'scroll refresh needs the content at its top', {
@@ -305,9 +319,7 @@ async function executeRefreshScroll(
       hint: 'Run scroll top, then scroll refresh.',
     });
   }
-  const pullOptions =
-    top.containerRect === undefined ? options : { ...options, containerRect: top.containerRect };
-  const pull = await scrollOnce(runtime, target, pullOptions, context);
+  const pull = await scrollOnce(runtime, target, options, context, top);
   const observed = await directionalMovementClaim(
     runtime,
     target.direction,
@@ -391,12 +403,16 @@ async function executeEdgeScroll(
   target: ScrollTarget,
   options: ResolvedScrollExecutionOptions,
   context: DaemonCommandContext,
+  avoidOverlays: boolean,
 ): Promise<Record<string, unknown>> {
   const edgeResult = await runScrollEdgePasses({
     signal: context.signal,
     edge,
-    captureState: async (scope) => await captureEdgeState(runtime, edge, scope, context),
-    scroll: async () => await scrollOnce(runtime, target, options, context),
+    avoidOverlays,
+    captureState: async (scope, preferredScope) =>
+      await captureEdgeState(runtime, edge, scope, context, avoidOverlays, preferredScope),
+    scroll: async (selected) =>
+      await scrollOnce(runtime, target, options, context, avoidOverlays ? selected : undefined),
     settleAfterPass: async (scope) => {
       await pollForScrollRest(
         async () =>
@@ -426,7 +442,14 @@ async function executeUntilScroll(
     passLimit: context.maxPasses,
     signal: context.signal,
     capture: async () => await runtime.operations.captureSnapshot(scrollCaptureInput(context)),
-    scroll: async () => await scrollOnce(runtime, target, options, context),
+    scroll: async (selected) =>
+      await scrollOnce(
+        runtime,
+        target,
+        options,
+        context,
+        isHandheldAppleDevice(device) ? selected : undefined,
+      ),
   });
   return withSuccessText(
     {
@@ -451,10 +474,13 @@ async function captureEdgeState(
   edge: ScrollEdge,
   scope: string | undefined,
   context: DaemonCommandContext,
+  avoidOverlays: boolean,
+  preferredScope?: string,
 ): Promise<ScrollEdgeObservation> {
   let lastCapture: SnapshotResult | undefined;
   const state = await captureScrollEdgeState({
     edge,
+    target: { avoidOverlays, preferredScope },
     scope,
     captureNodes: async (snapshotScope) => {
       context.signal?.throwIfAborted();
@@ -474,8 +500,13 @@ async function scrollOnce(
   target: ScrollTarget,
   options: ResolvedScrollExecutionOptions,
   context: DaemonCommandContext,
+  selected?: ScrollContainerTarget,
 ): Promise<ScrollDirectionResult> {
-  return await runtime.operations.scrollDirection(scrollInput(target.direction, options, context));
+  const { containerRect, startOccluders } = selected ?? {};
+  const resolved = containerRect
+    ? { ...options, containerRect, ...(startOccluders && { startOccluders }) }
+    : options;
+  return await runtime.operations.scrollDirection(scrollInput(target.direction, resolved, context));
 }
 
 const SCROLL_REST_TIMEOUT_MS = 1200;

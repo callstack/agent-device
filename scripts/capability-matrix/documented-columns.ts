@@ -30,8 +30,15 @@ function documented(
 export const DOCUMENTED_COLUMNS: readonly DocumentedColumn[] = [
   documented('adc', 'ADC', {
     install: perDocs('Install: yes'),
-    settings: perDocs('No writes'),
+    settings: perDocs(
+      'Location on and off, appearance, locale, and permission for the session app; location coordinates are unavailable',
+    ),
     clipboard: perDocs('Refused on Android 16'),
+    record: perDocs('No'),
+    logs: perDocs('Yes, over the lease connection; stop before disconnect'),
+    perf: perDocs(
+      'Yes. Frame reads reset the app’s frame counters; an HPROF snapshot needs an app that permits heap dumps; native captures need the device’s `simpleperf` or `perfetto` binary, and a missing binary fails with `UNSUPPORTED_OPERATION` ([requirements](/docs/adc#read-performance-data))',
+    ),
   }),
   documented('expo', 'Expo Simulators', {
     install: perDocs('Install: yes'),

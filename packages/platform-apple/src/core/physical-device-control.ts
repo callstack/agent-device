@@ -44,7 +44,8 @@ type IosPhysicalDeviceLaunchOptions = {
 
 export type IosPhysicalDeviceControl = IosPhysicalDeviceRunnerControl & {
   ensureReady(device: DeviceInfo, signal?: AbortSignal): Promise<void>;
-  listApps(device: DeviceInfo, filter: AppsFilter): Promise<IosAppInfo[]>;
+  /** `signal` cancels the caller: an aborted signal launches nothing, an in-flight abort ends the read. */
+  listApps(device: DeviceInfo, filter: AppsFilter, signal?: AbortSignal): Promise<IosAppInfo[]>;
   launchApp(
     device: DeviceInfo,
     bundleId: string,

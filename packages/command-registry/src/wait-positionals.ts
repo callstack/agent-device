@@ -1,4 +1,4 @@
-import { parseTimeout } from './parse-timeout.ts';
+import { MAX_ARMABLE_WAIT_WINDOW_MS, parseTimeout } from './timeout-policy.ts';
 import {
   detectUnknownSelectorKeyToken,
   isRoleHintWord,
@@ -9,6 +9,7 @@ import {
 } from '@agent-device/selectors';
 
 export type WaitInvalidReason =
+  | 'wait-budget-too-long'
   | 'unknown-selector-key'
   | 'selector-shaped-text'
   | 'absent-selector-required'
@@ -29,6 +30,22 @@ export type WaitParsed =
 const CONDITION_WORDS = new Set(['exists', 'present', 'appears', 'gone', 'disappears']);
 
 export function parseWaitPositionals(args: string[]): WaitParsed | null {
+  const target = parseWaitTarget(args);
+  return waitBudgetRefusal(waitBudgetMs(target)) ?? target;
+}
+
+export function waitBudgetRefusal(
+  budgetMs: number | null | undefined,
+): Extract<WaitParsed, { kind: 'invalid' }> | undefined {
+  if (typeof budgetMs !== 'number' || budgetMs <= MAX_ARMABLE_WAIT_WINDOW_MS) return undefined;
+  return {
+    kind: 'invalid',
+    reason: 'wait-budget-too-long',
+    message: `Wait durations and timeouts cannot exceed ${MAX_ARMABLE_WAIT_WINDOW_MS} ms.`,
+  };
+}
+
+function parseWaitTarget(args: string[]): WaitParsed | null {
   const firstArg = args[0];
   if (firstArg === undefined) return null;
   const sleepMs = parseTimeout(firstArg);
@@ -200,9 +217,10 @@ function formatSelectorShapedMessage(argsWithoutTimeout: string[]): string {
  * (ADR 0008) so the client's request envelope can extend past it.
  */
 export function resolveWaitBudgetMs(positionals: string[]): number | null {
-  const parsed = parseWaitPositionals(positionals);
-  if (!parsed) return null;
-  if (parsed.kind === 'sleep') return parsed.durationMs;
-  if (parsed.kind === 'invalid') return null;
-  return parsed.timeoutMs;
+  return waitBudgetMs(parseWaitPositionals(positionals));
+}
+
+function waitBudgetMs(parsed: WaitParsed | null): number | null {
+  if (!parsed || parsed.kind === 'invalid') return null;
+  return parsed.kind === 'sleep' ? parsed.durationMs : parsed.timeoutMs;
 }

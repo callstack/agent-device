@@ -33,6 +33,7 @@ export type DaemonPlatformServices = Readonly<{
     openTarget: string | undefined;
     existingSurface?: SessionSurface;
   }): SessionSurface;
+  requireLocalMetro(port: number, projectRoot: string): Promise<void>;
   validateOpenRelaunchTarget(params: {
     target: string | undefined;
     platform: string | undefined;

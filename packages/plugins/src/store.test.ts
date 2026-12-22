@@ -9,6 +9,7 @@ import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   changePlugin,
+  installInProject,
   listPlugins,
   createPluginSelectionGuard,
   storePluginCandidates,
@@ -16,7 +17,10 @@ import {
 import { pluginHome, selectPlugin, pluginSource } from '@agent-device/test-kit';
 import { deviceRouterVendorVersions } from '@agent-device/contracts/plugin-installation';
 
-vi.mock('@agent-device/host-kit/command', () => ({ runCmd: vi.fn() }));
+vi.mock('@agent-device/host-kit/command', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@agent-device/host-kit/command')>();
+  return { ...actual, runCmd: vi.fn() };
+});
 afterEach(() => vi.mocked(runCmd).mockReset());
 
 const packageName = '@example/provider';
@@ -198,6 +202,35 @@ test('adding the router selects the missing vendors and keeps a pinned one as it
     ],
   );
 });
+
+test.each([
+  ['0.22.4', '0.2.0-next.4', '0.2.0-next.5'],
+  ['0.22.5-nightly.20261213.449', '0.2.0-next.4', '0.2.0-next.5'],
+  ['0.22.5-nightly.20261216.478', '0.2.0-next.4', '0.2.0-next.5'],
+  ['0.22.5', '0.2.0-next.5', '0.2.0-next.4'],
+])(
+  'router %s installs missing vendors only with its exact run.cloud pin',
+  async (version, pin, wrong) => {
+    const { env } = pluginHome();
+    const dependencies = {
+      '@agent-device/adc': version,
+      '@agent-device/limrun': version,
+      '@agent-device/revyl': version,
+      '@run-cloud/agent-device': pin,
+    };
+    const install = () => changePlugin('add', `@agent-device/router@${version}`, env, '0.22.5');
+    installRouterFixture(version, {
+      dependencies: { ...dependencies, '@run-cloud/agent-device': wrong },
+    });
+    await assert.rejects(install(), {
+      details: { reason: 'invalid_plugin', package: '@agent-device/router' },
+    });
+    installRouterFixture(version, { dependencies });
+    await install();
+    const installed = await listPlugins(env, []);
+    assert.equal(installed.find(({ name }) => name === '@run-cloud/agent-device')?.version, pin);
+  },
+);
 
 test('adding the router keeps a vendor installed from a local archive', async () => {
   const { home, env } = pluginHome();
@@ -757,5 +790,79 @@ test('a release failure after publication preserves the selected installation', 
     assert.ok(fs.existsSync(path.join(selected.directory, 'package.json')));
   } finally {
     spy.mockRestore();
+  }
+});
+
+test('installInProject on windows runs npm-cli.js under node or falls back to npm.exe on PATH', async () => {
+  const { home, env } = pluginHome();
+  const nodeDir = path.join(home, 'nodejs');
+  const fakeNode = path.join(nodeDir, 'node.exe');
+  const bundledNpmCli = path.join(nodeDir, 'node_modules', 'npm', 'bin', 'npm-cli.js');
+  const advertisedNpmCli = path.join(home, 'advertised', 'npm-cli.js');
+  const nativeBinDir = path.join(home, 'native-bin');
+  const nativeNpmExe = path.join(nativeBinDir, 'npm.exe');
+  fs.mkdirSync(path.dirname(bundledNpmCli), { recursive: true });
+  fs.writeFileSync(bundledNpmCli, '');
+  fs.mkdirSync(path.dirname(advertisedNpmCli), { recursive: true });
+  fs.writeFileSync(advertisedNpmCli, '');
+  fs.mkdirSync(nativeBinDir, { recursive: true });
+  fs.writeFileSync(nativeNpmExe, '');
+  fs.chmodSync(nativeNpmExe, 0o755);
+
+  const origPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  const origExecPath = Object.getOwnPropertyDescriptor(process, 'execPath');
+  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+  Object.defineProperty(process, 'execPath', { value: fakeNode, configurable: true });
+
+  try {
+    vi.mocked(runCmd).mockResolvedValue({ stdout: '', stderr: '', exitCode: 0 });
+
+    // 1. Advertised npm_execpath pointing to npm-cli.js
+    await installInProject(home, { npm_execpath: advertisedNpmCli });
+    assert.equal(vi.mocked(runCmd).mock.calls[0]?.[0], fakeNode);
+    assert.equal(vi.mocked(runCmd).mock.calls[0]?.[1]?.[0], advertisedNpmCli);
+    assert.equal(vi.mocked(runCmd).mock.calls[0]?.[1]?.[1], 'install');
+
+    // 2. Fallback to bundled npm-cli.js beside node when npm_execpath is absent or not npm-cli.js
+    vi.mocked(runCmd).mockClear();
+    await installInProject(home, { npm_execpath: path.join(home, 'pnpm.cjs') });
+    assert.equal(vi.mocked(runCmd).mock.calls[0]?.[0], fakeNode);
+    assert.equal(vi.mocked(runCmd).mock.calls[0]?.[1]?.[0], bundledNpmCli);
+    assert.equal(vi.mocked(runCmd).mock.calls[0]?.[1]?.[1], 'install');
+
+    // 3. Fallback to native npm.exe on PATH when neither npm-cli.js exists
+    vi.mocked(runCmd).mockClear();
+    fs.rmSync(bundledNpmCli);
+    await installInProject(home, { PATH: nativeBinDir });
+    assert.equal(vi.mocked(runCmd).mock.calls[0]?.[0], nativeNpmExe);
+    assert.equal(vi.mocked(runCmd).mock.calls[0]?.[1]?.[0], 'install');
+
+    // 4. Missing npm-cli.js and npm.exe fails with TOOL_MISSING and specific hint without spawning
+    vi.mocked(runCmd).mockClear();
+    await assert.rejects(
+      installInProject(home, { PATH: '' }),
+      (error: unknown) =>
+        error instanceof AppError &&
+        error.code === 'TOOL_MISSING' &&
+        error.message === 'npm not found in PATH' &&
+        typeof error.details?.hint === 'string' &&
+        error.details.hint.includes('npm-cli.js') &&
+        error.details.hint.includes('npm_execpath'),
+    );
+    assert.equal(vi.mocked(runCmd).mock.calls.length, 0);
+
+    // 5. Registry install preserves the specific TOOL_MISSING hint through installFailure
+    await assert.rejects(
+      changePlugin('add', packageName, { ...env, PATH: '', npm_execpath: '' }),
+      (error: unknown) =>
+        error instanceof AppError &&
+        error.code === 'TOOL_MISSING' &&
+        typeof error.details?.hint === 'string' &&
+        error.details.hint.includes('npm-cli.js') &&
+        error.details.hint.includes('npm_execpath'),
+    );
+  } finally {
+    if (origPlatform) Object.defineProperty(process, 'platform', origPlatform);
+    if (origExecPath) Object.defineProperty(process, 'execPath', origExecPath);
   }
 });

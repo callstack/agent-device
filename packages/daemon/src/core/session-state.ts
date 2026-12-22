@@ -10,13 +10,19 @@ import type {
 import type { ScreenRecordingLiveHandle } from '@agent-device/contracts/screen-recording-runtime';
 import type { SessionAction, SessionScope, SessionSurface } from '@agent-device/contracts/session';
 import type { MovingTargetBaseline } from '@agent-device/contracts/runtime-contract';
+import type { DeviceClaimSessionOwnership } from '@agent-device/daemon-contracts/device-claims';
 import type { SessionRuntimeHints as PublicSessionRuntimeHints } from '@agent-device/kernel/contracts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import type {
+  ResourceOwnershipFence,
+  RuntimeOwnerRef,
+} from '@agent-device/contracts/platform-runtime';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 import type { PostGesturePreActionBaseline } from '@agent-device/capture-kit/post-gesture-stability';
 import type { SnapshotFreshnessWindow } from '@agent-device/capture-kit/snapshot-freshness';
 import type { RefFrame } from './ref-frame-slot.ts';
 import type { SessionLease } from './lease-context.ts';
+import type { SessionLifetimeRef } from './session-lifetime-ref.ts';
 import type { ArtifactOwner } from './tenant-owned-entry.ts';
 import type { SessionScriptPublicationState } from './session-script-publication-state.ts';
 
@@ -130,10 +136,19 @@ export type DeferredSurface =
  * target takes this pair rather than a bare record, so it cannot be handed a session whose address
  * was never resolved.
  */
-export type SessionRef = Readonly<{
-  address: string;
-  session: SessionState;
-  lifetime: Readonly<{ journalId: string }>;
+export type SessionRef = SessionLifetimeRef & Readonly<{ session: SessionState }>;
+
+/**
+ * #5129: the live parent facts the attempt gates read from the session store. A parent that is
+ * not the live session behind the request's binding resolves to no facts, so `device` is present
+ * in every returned record.
+ */
+export type TestAttemptParentFacts = Readonly<{
+  parentSession: string;
+  claimOwnership: DeviceClaimSessionOwnership | undefined;
+  lease: SessionState['lease'];
+  device: DeviceInfo;
+  appBundleId: SessionState['appBundleId'];
 }>;
 
 /**
@@ -146,7 +161,15 @@ export type SessionRef = Readonly<{
  */
 export type CloseBootOwnership = 'proved' | 'inferred' | 'disproved' | 'none';
 
+export type SessionMetroRoutes = Readonly<{
+  deviceId: string;
+  activePort?: number;
+  releases: ReadonlyMap<number, () => Promise<void>>;
+  close(port?: number): Promise<void>;
+}>;
+
 export type SessionState = {
+  metroForward?: SessionMetroRoutes;
   name: string;
   sessionScope?: SessionScope;
   readonly lease?: SessionLease;
@@ -167,12 +190,14 @@ export type SessionState = {
    */
   closeEffectsUnconfirmed?: true;
   /** Enforced host-global local-device claim owned by this session, if acquired. */
-  deviceClaim?: {
-    deviceKey: string;
-    ownerToken: string;
-    ownerPid: number;
-    ownerStartTime: string | null;
-  };
+  deviceClaim?: DeviceClaimSessionOwnership;
+  /**
+   * #5129: this session's `open` borrowed its suite creator's parent claim instead of taking
+   * one of its own. Set only by that borrowed-open decision at publish time and scoped to this
+   * session's lifetime: a repeat open verifies the borrowed claim only when this is set, so a
+   * claimless flow never infers a borrow.
+   */
+  borrowedAttemptParent?: true;
   device: DeviceInfo;
   /**
    * #4162: this session's `open` booted the local simulator or emulator it now holds, so a plain
@@ -271,6 +296,12 @@ export type SessionState = {
   lastPerfProfile?: {
     profile: PerfProfileHandoff;
     owner: ArtifactOwner;
+    /** A provider-recorded profile reports only through the runtime owner that recorded it. */
+    providerRuntime?: Readonly<{
+      device: DeviceInfo;
+      owner: RuntimeOwnerRef;
+      fence: ResourceOwnershipFence;
+    }>;
   };
   /** Native sampler mechanics stay behind the adopted runtime handle. */
   audioProbe?: {

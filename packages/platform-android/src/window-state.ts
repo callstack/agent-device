@@ -113,13 +113,16 @@ const androidWindowDumpEverAnswered = new Map<string, Map<string, boolean>>();
  */
 export type AndroidWindowDumpReader = (args: readonly string[]) => Promise<string>;
 
-export function createAndroidWindowDumpReader(device: DeviceInfo): AndroidWindowDumpReader {
+export function createAndroidWindowDumpReader(
+  device: DeviceInfo,
+  signal?: AbortSignal,
+): AndroidWindowDumpReader {
   const dumps = new Map<string, Promise<string>>();
   return (args) => {
     const key = args.join(' ');
     const pending =
       dumps.get(key) ??
-      runAndroidShell(device, args, { allowFailure: true }).then((result) => {
+      runAndroidShell(device, args, { allowFailure: true, signal }).then((result) => {
         const stdout = result.stdout ?? '';
         recordAndroidWindowDumpSections(device, key, stdout);
         return stdout;

@@ -8,8 +8,14 @@ import { APP_LOG_RESOURCE_KIND } from '@agent-device/contracts/app-log-runtime';
 import { createDurableResourceEnvelope, encodeDurableDescriptor } from '@agent-device/capture-kit';
 import { decodeAppLogLifetimeId } from '@agent-device/capture-kit/app-log-lifetime-id';
 
+const TRANSPORTS = [
+  'android-logcat-local',
+  'android-logcat-transport-composed',
+  'android-apksim-control',
+] as const;
+
 export type AndroidAppLogDescriptor = Readonly<{
-  transport: 'android-logcat-local' | 'android-logcat-transport-composed';
+  transport: (typeof TRANSPORTS)[number];
   outputPath: string;
   pidPath: string;
   /** Absent on a descriptor written before app logs were scoped to a session lifetime. */
@@ -25,9 +31,9 @@ export const androidAppLogDescriptorCodec: DurableDescriptorCodec<
   encode: (descriptor: AndroidAppLogDescriptor) => ({ ...descriptor }),
   decode: (body) => {
     const lifetime = decodeAppLogLifetimeId(body.lifetimeId);
+    const transport = TRANSPORTS.find((name) => name === body.transport);
     if (
-      (body.transport !== 'android-logcat-local' &&
-        body.transport !== 'android-logcat-transport-composed') ||
+      !transport ||
       !isNonEmptyString(body.outputPath) ||
       !isNonEmptyString(body.pidPath) ||
       !lifetime
@@ -37,7 +43,7 @@ export const androidAppLogDescriptorCodec: DurableDescriptorCodec<
     return {
       status: 'decoded',
       descriptor: Object.freeze({
-        transport: body.transport,
+        transport,
         outputPath: body.outputPath,
         pidPath: body.pidPath,
         ...lifetime,

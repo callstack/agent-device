@@ -1,3 +1,4 @@
+import type { RuntimeUseStep } from './command-platform-execution.ts';
 import type { AccessibilityAuditRuntimeOperations } from './audit.ts';
 import type { AppLogRuntimeHost, AppLogRuntimeOperations } from './app-log-runtime.ts';
 import type { AppInventoryRuntimeOperations } from './app-inventory-runtime.ts';
@@ -28,6 +29,7 @@ import type { FoldRuntimeOperations } from './fold-runtime.ts';
 import type { TelephonyRuntimeOperations } from './telephony-runtime.ts';
 import type { TvRemoteRuntimeOperations } from './tv-remote-runtime.ts';
 import type { KeyboardRuntimeOperations } from './keyboard-runtime.ts';
+import type { VoiceOverRuntimeOperations } from './voiceover-runtime.ts';
 import type { ClipboardRuntimeOperations } from './clipboard-runtime.ts';
 import type {
   LockScreenStatusRuntimeOperations,
@@ -37,6 +39,7 @@ import type { AppEventRuntimeOperations } from './app-event-runtime.ts';
 import type { ReadableSetting } from './settings-catalog.ts';
 import type { SettingsRuntimeOperations } from './settings-runtime.ts';
 import type { AlertRuntimeOperations } from './alert-runtime.ts';
+import type { DebugCrashesRuntimeOperations } from './debug-crashes.ts';
 import type { AudioProbeRuntimeOperations } from './audio-probe-runtime.ts';
 import type { AudioProbeRuntimeHost } from './audio-probe-runtime-host.ts';
 import type { PerfRuntimeOperations } from './perf-runtime.ts';
@@ -87,6 +90,7 @@ export type PlatformRuntimeOperations = AccessibilityAuditRuntimeOperations &
   TelephonyRuntimeOperations &
   TvRemoteRuntimeOperations &
   KeyboardRuntimeOperations &
+  VoiceOverRuntimeOperations &
   ClipboardRuntimeOperations &
   SystemButtonRuntimeOperations &
   LockScreenStatusRuntimeOperations &
@@ -95,6 +99,7 @@ export type PlatformRuntimeOperations = AccessibilityAuditRuntimeOperations &
   AlertRuntimeOperations &
   AudioProbeRuntimeOperations &
   PerfRuntimeOperations &
+  DebugCrashesRuntimeOperations &
   TouchRuntimeOperations &
   DeviceReadinessRuntimeOperations &
   DeviceShutdownRuntimeOperations &
@@ -129,6 +134,11 @@ export const focusRuntimeUse = defineUse({ required: ['focusPoint'] });
 export const typeTextRuntimeUse = defineUse({ required: ['typeText'] });
 export const backRuntimeUse = defineUse({ required: ['back'] });
 export const homeRuntimeUse = defineUse({ required: ['home'] });
+export function orientationPositionals(step: RuntimeUseStep): readonly string[] {
+  const value = step.positionals?.[0] ?? step.input?.['orientation'];
+  return typeof value === 'string' ? [value] : [];
+}
+
 export const orientationRuntimeUse = defineUse({ required: ['setOrientation'] });
 export const orientationUnlockRuntimeUse = defineUse({ required: ['unlockOrientation'] });
 export const orientationRuntimePlanUses = Object.freeze([
@@ -138,6 +148,7 @@ export const orientationRuntimePlanUses = Object.freeze([
 export const foldRuntimeUse = defineUse({ required: ['setFoldPose'] });
 export const telephonyRuntimeUse = defineUse({ required: ['sendTelephonyEvent'] });
 export const tvRemoteRuntimeUse = defineUse({ required: ['tvRemote'] });
+export const voiceOverRuntimeUse = defineUse({ required: ['voiceOver'] });
 export const keyboardStatusUse = defineUse({ required: ['keyboardStatus'] });
 export const keyboardDismissUse = defineUse({ required: ['keyboardDismiss'] });
 export const keyboardEnterUse = defineUse({ required: ['keyboardEnter'] });
@@ -197,6 +208,7 @@ export const perfNativeCaptureRecoveryUse = defineUse({
   required: ['perfNativeCaptureReattach', 'perfNativeCaptureCleanup'],
 });
 export const perfProfileReportUse = defineUse({ required: ['perfProfileReport'] });
+export const debugCrashesRuntimeUse = defineUse({ required: ['pullDebugCrashes'] });
 export const perfRuntimePlanUses = Object.freeze([
   perfFramesUse,
   perfMemorySampleUse,
@@ -890,7 +902,7 @@ export const settingsRuntimePlanUses = Object.freeze([settingsRuntimeUse, settin
  * because the CLI's eager command-registry closure evaluates this module and not the catalog; the
  * `Record` key type makes a readable setting missing here, or an extra one, a compile error.
  */
-const READABLE_SETTING_SET: Record<ReadableSetting, true> = { 'text-size': true };
+const READABLE_SETTING_SET: Record<ReadableSetting, true> = { 'text-size': true, dnd: true };
 export const READABLE_SETTINGS = Object.keys(READABLE_SETTING_SET) as readonly ReadableSetting[];
 
 /** The leg one `settings` request is on, and the owner fact that leg admits. */
@@ -950,10 +962,7 @@ export const keyboardRuntimePlanUses = Object.freeze([
 export type PlatformRuntimeHost = AppLogRuntimeHost &
   NetworkRuntimeHost &
   Readonly<{
-    /**
-     * The host this runtime's entry point captured. Owners read configuration from it; it is the
-     * same object the runtime's deps carry, never a re-capture.
-     */
+    /** The host this runtime's entry point captured; owners read configuration from it. */
     hostEnvironment: HostEnvironment;
     /** Focused native ports; deployment semantics remain in the owning family packages. */
     appleDeployment: AppleAppDeploymentExecutor;

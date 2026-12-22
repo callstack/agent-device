@@ -161,6 +161,7 @@ test('Android device session exposes semantic ADB capabilities without its raw c
   const removeReverse = vi.fn(async () => undefined);
   const provider: LimrunAdbProvider = {
     exec: adb,
+    route: { androidAdbRoute: true },
     reverse: {
       ensure: vi.fn(async () => undefined),
       remove: removeReverse,

@@ -29,6 +29,7 @@ import { settingsRuntimeOperationFacts } from '@agent-device/contracts/settings-
 import { systemButtonRuntimeOperationFacts } from '@agent-device/contracts/system-button-runtime';
 import { clipboardRuntimeOperationFacts } from '@agent-device/contracts/clipboard-runtime';
 import { keyboardRuntimeOperationFacts } from '@agent-device/contracts/keyboard-runtime';
+import { voiceOverRuntimeOperationFacts } from '@agent-device/contracts/voiceover-runtime';
 import { orientationRuntimeOperationFacts } from '@agent-device/contracts/orientation-runtime';
 import { audioProbeRuntimeOperationFacts } from '@agent-device/contracts/audio-probe-runtime';
 import { perfRuntimeOperationFacts } from '@agent-device/contracts/perf-runtime';
@@ -309,6 +310,10 @@ export function createHarmonyPlatformRuntime(
         setFoldPose: harmonyPlatformLeafUnavailable,
         // HDC has no telephony control to simulate a call or text message.
         sendTelephonyEvent: harmonyPlatformLeafUnavailable,
+        pullDebugCrashes: unavailableFact(
+          PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
+          'debug crashes targets physical iOS devices.',
+        ),
         // HarmonyOS has no trigger-app-event implementation.
         ...appEventRuntimeOperationFacts({ triggerAppEvent: harmonyPlatformLeafUnavailable }),
         ...settingsRuntimeOperationFacts({
@@ -326,6 +331,7 @@ export function createHarmonyPlatformRuntime(
         ...orientationRuntimeOperationFacts({ orientation: harmonyPlatformLeafUnavailable }),
         ...tvRemoteRuntimeOperationFacts({ tvRemote: harmonyPlatformLeafUnavailable }),
         // HDC drives dismissal and the enter key; any other keyboard operation is a leaf gap.
+        ...voiceOverRuntimeOperationFacts(harmonyPlatformLeafUnavailable),
         ...keyboardRuntimeOperationFacts({
           unsupported: harmonyPlatformLeafUnavailable,
           status: harmonyKeyboardStatusUnavailable,

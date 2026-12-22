@@ -1,4 +1,7 @@
-import { AppError } from '@agent-device/kernel/errors';
+import { writeCommandOutput } from './shared.ts';
+import { renderCharge } from '../connection/cloud-session-charge.ts';
+import { AppError, asAppError } from '@agent-device/kernel/errors';
+import { sanitizeErrorCause } from '@agent-device/kernel/redaction';
 import { PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
 import { createAgentDeviceClient } from '@agent-device/client';
@@ -19,6 +22,8 @@ import {
 } from '../connection/cloud-access.ts';
 import {
   readCloudSessionRequest,
+  isSessionId,
+  lookupCloudCharge,
   type CloudSessionRequest,
   type CreatedCloudSession,
 } from '../connection/cloud-session-api.ts';
@@ -50,11 +55,14 @@ import {
   closeHostedGeneration,
   commitHostedGeneration,
   forgetUncommittedGeneration,
+  markUncommittedClosing,
   openHostedGeneration,
+  reserveHostedGeneration,
   releaseCloudConnection,
   releaseUncommittedLease,
   verifyUncommittedGenerationCleanup,
   type CloudConnectionRelease,
+  type HostedCleanupEvidence,
   type HostedGenerationClose,
   type OpenedHostedGeneration,
 } from '../connection/cloud-connect.ts';
@@ -474,16 +482,16 @@ async function closeWithin(
   params: ConnectionCommandParams,
   location: ConnectionLocation,
   access: HostedCloudAccess,
-  proven?: { id: string; active: boolean },
+  evidence?: HostedCleanupEvidence,
 ): Promise<HostedGenerationClose> {
   const abandoned = new AbortController();
   const close = () =>
     closeHostedGeneration(
       location,
       access,
-      () => releaseLease(params, location, abandoned.signal),
+      (record) => releaseLease(params, location, record, abandoned.signal),
       abandoned.signal,
-      proven,
+      evidence,
     );
   const outcome = await settleWithin(close, CLEANUP_TIMEOUT_MS).catch((error: unknown) => ({
     kind: 'failed' as const,
@@ -506,10 +514,12 @@ async function connectCloudProfile(
   },
 ): Promise<boolean> {
   const { access, budget, timings } = options;
+  const pending = reserveHostedGeneration(location, options.request, access, budget);
   try {
     const opened = await timings.measure('create', () =>
-      openHostedGeneration({ location, ...options }),
+      openHostedGeneration({ location, ...options, record: pending.record }),
     );
+    budget.assertOpen('attach');
     const resolved = await timings.measure('attach', () =>
       resolveCloudSessionProfile(
         {
@@ -529,6 +539,7 @@ async function connectCloudProfile(
             params,
             location,
             opened,
+            finishPending: pending.finish,
             candidate,
             access,
             budget,
@@ -543,18 +554,63 @@ async function connectCloudProfile(
     }
   } catch (error) {
     const record = readCloudConnectionQuietly(location);
-    const cleanup = (await timings.measure('cleanup', () => closeWithin(params, location, access)))
-      .kind;
-    if (record && cleanup === 'released') forgetUncommittedGeneration(location, record);
-    if (error instanceof AppError) {
-      error.details = {
-        ...error.details,
-        cleanup,
-        ...(cleanup === 'unconfirmed' ? { hint: unconfirmedCleanupHint(error) } : {}),
-      };
+    const ownsCleanup = pending.finish();
+    if (record && record.generation !== pending.record.generation) {
+      throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
     }
-    throw error;
+    if (record?.phase === 'pending') {
+      closePendingConnect(location, record, {
+        createSettled: pending.record.createSettled,
+        ownsCleanup,
+        error: ownsCleanup ? error : disconnectCancellation(budget, error),
+      });
+    }
+    const cleanup = await timings.measure('cleanup', () => closeWithin(params, location, access));
+    if (record && cleanup.kind === 'released') forgetUncommittedGeneration(location, record);
+    throw withCleanupResult(error, cleanup);
   }
+}
+
+function closePendingConnect(
+  location: ConnectionLocation,
+  record: CloudConnectionRecord,
+  failure: { createSettled?: true; ownsCleanup: boolean; error: unknown },
+): void {
+  try {
+    markUncommittedClosing(location, record, failure.createSettled);
+  } catch (writeError) {
+    const primary = asAppError(failure.error);
+    primary.details = { ...primary.details, cleanupError: sanitizeErrorCause(writeError) };
+    throw failure.ownsCleanup ? withCleanupResult(primary, { kind: 'unconfirmed' }) : primary;
+  }
+  if (!failure.ownsCleanup) throw failure.error;
+}
+
+function withCleanupResult(error: unknown, cleanup: HostedGenerationClose): unknown {
+  if (error instanceof AppError) {
+    error.details = {
+      ...error.details,
+      cleanup: cleanup.kind,
+      ...(cleanup.kind === 'unconfirmed'
+        ? { hint: unconfirmedCleanupHint(error) }
+        : cleanup.charge && { charge: cleanup.charge }),
+    };
+  }
+  return error;
+}
+
+function disconnectCancellation(budget: ConnectBudget, error: unknown): unknown {
+  const stop =
+    error instanceof AppError && error.details?.reason === HOSTED_READINESS_REASONS.cancelled.reason
+      ? error
+      : budget.stopError(undefined, error);
+  if (!stop) return error;
+  stop.details = {
+    ...stop.details,
+    cleanup: 'unconfirmed',
+    hint: 'Check the result of disconnect. If it failed, retry disconnect in the same session.',
+  };
+  return stop;
 }
 
 /**
@@ -565,6 +621,7 @@ async function publishHostedGeneration(options: {
   params: ConnectionCommandParams;
   location: ConnectionLocation;
   opened: OpenedHostedGeneration;
+  finishPending: () => boolean;
   candidate: RemoteConnectionState;
   access: HostedCloudAccess;
   budget: ConnectBudget;
@@ -606,6 +663,7 @@ async function publishHostedGeneration(options: {
     return renewed;
   });
   const ready = await timings.measure('commit', async () => {
+    options.finishPending();
     budget.assertOpen('publish');
     const minted = mintReadyTarget(record, {
       binding: session.binding,
@@ -666,15 +724,15 @@ async function stageHostedAttachment(
 async function releaseLease(
   params: ConnectionCommandParams,
   location: ConnectionLocation,
-  abandoned?: AbortSignal,
+  record: CloudConnectionRecord,
+  abandoned: AbortSignal,
 ): Promise<void> {
-  const record = readCloudConnectionQuietly(location);
   const state = readRemoteConnectionState(location);
-  await releaseUncommittedLease(params.client, location, state, record);
+  await releaseUncommittedLease(params.client, location, state, record, abandoned);
   // A caller that has left the lock gets no late local cleanup.
-  if (abandoned?.aborted) return;
+  if (abandoned.aborted) return;
   const transport = state?.cloudSession?.transport;
-  if (record && transport === 'plugin') {
+  if (transport === 'plugin') {
     await stopHostedPluginDaemon(location, record.generation, params.host);
   }
 }
@@ -734,6 +792,22 @@ function grantedDevice(
     : cloudReceiptDevice({ model: target.name, osVersion: target.osVersion });
 }
 
+function readinessLeaseScope(
+  bound: BoundCloudAttachment,
+  savedState: RemoteConnectionState,
+  platform: 'ios' | 'android',
+) {
+  const flags: CliFlags = { ...bound.flags, session: savedState.session, platform };
+  // As in command dispatch: a saved lease that the generation no longer names is not renewed.
+  const state = reconcileHostedLease(savedState, flags, bound.hostedLease?.id);
+  // Only a new proxy-front lease chooses a device. A plugin attaches to the broker's assignment.
+  if (!bound.proxyFront || state.leaseId) {
+    delete flags.device;
+    delete flags.osVersion;
+  }
+  return { state, flags };
+}
+
 /** Takes or renews the lease within the budget: allocation and heartbeat stop with it. */
 async function acquireReadinessLease(
   client: AgentDeviceClient,
@@ -743,11 +817,7 @@ async function acquireReadinessLease(
   budget: ConnectBudget,
   options: { onRefusedGrant?: (state: RemoteConnectionState) => void } = {},
 ): Promise<{ state: RemoteConnectionState; flags: CliFlags }> {
-  const flags: CliFlags = { ...bound.flags, session: savedState.session, platform };
-  // As in command dispatch: a saved lease that the generation no longer names is not renewed.
-  const state = reconcileHostedLease(savedState, flags, bound.hostedLease?.id);
-  // `--device` and `--os` choose the model of a new lease; a granted lease names its device.
-  if (state.leaseId) Object.assign(flags, { device: undefined, osVersion: undefined });
+  const { state, flags } = readinessLeaseScope(bound, savedState, platform);
   try {
     // Allocates as the first `open` would, without an app: connect never sends `open` itself.
     const acquired = await acquireConnectionLease({
@@ -906,4 +976,20 @@ async function revalidateHostedConnection(
     ...(observed.device ? { device: observed.device } : {}),
     timings: timings.entries(),
   });
+}
+
+export async function hostedSessionCost(
+  { positionals, flags, host }: ConnectionCommandParams,
+  stateDir: string,
+) {
+  const id = positionals[1];
+  if (positionals.length !== 2 || !isSessionId(id))
+    throw new AppError('INVALID_ARGS', 'Use connection cost <cloud-session-id>.');
+  const access = await resolveHostedCloudAccess({ stateDir, env: host.env, interactive: false });
+  const cloudSessionId = id.toLowerCase();
+  const charge = await lookupCloudCharge(access, cloudSessionId);
+  await writeCommandOutput(flags, { cloudSessionId, charge }, () =>
+    renderCharge(cloudSessionId, charge),
+  );
+  return true;
 }

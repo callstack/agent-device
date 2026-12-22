@@ -144,6 +144,7 @@ test('CommandResultMap is seeded only from already-existing contract result type
     | 'clipboard'
     | 'appstate'
     | 'keyboard'
+    | 'voiceover'
     | 'tv-remote'
     | 'telephony'
     | 'shake'

@@ -50,10 +50,12 @@ extension RunnerTests {
     let rawType = privateAXPresentationInt(raw["type"]) ?? 0
     return PrivateAXFields(
       rect: privateAXRect(raw["frame"]),
-      label: privateAXPresentationString(raw["label"]),
-      identifier: privateAXPresentationString(raw["identifier"]),
+      label: trimmedPrivateAXPresentationString(raw["label"]),
+      identifier: trimmedPrivateAXPresentationString(raw["identifier"]),
+      // The value is the one key published verbatim (#5641); the identity keys keep the
+      // trimmed reading every other backend applies.
       value: privateAXPresentationString(raw["value"]),
-      placeholder: privateAXPresentationString(raw["placeholder"]),
+      placeholder: trimmedPrivateAXPresentationString(raw["placeholder"]),
       rawType: rawType,
       elementType: privateAXElementType(rawElementType: rawType),
       enabled: privateAXPresentationBool(raw["enabled"]) ?? true,
@@ -80,10 +82,13 @@ extension RunnerTests {
       actions: fields.actions)
   }
 
+  /// Copies the reported string verbatim; only nil reads as no string here.
   private func privateAXPresentationString(_ value: Any?) -> String {
     guard let value else { return "" }
-    return (value as? String ?? String(describing: value))
-      .trimmingCharacters(in: .whitespacesAndNewlines)
+    return value as? String ?? String(describing: value)
+  }
+  private func trimmedPrivateAXPresentationString(_ value: Any?) -> String {
+    privateAXPresentationString(value).trimmingCharacters(in: .whitespacesAndNewlines)
   }
   private func privateAXPresentationInt(_ value: Any?) -> Int? {
     (value as? Int) ?? (value as? NSNumber)?.intValue

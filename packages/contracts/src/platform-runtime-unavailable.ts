@@ -48,6 +48,7 @@ export type UnavailablePlatformRuntimeFacts = Readonly<{
   telephony: RuntimeOperationUnavailability;
   tvRemote: RuntimeOperationUnavailability;
   keyboard: RuntimeOperationUnavailability;
+  voiceOver: RuntimeOperationUnavailability;
   clipboard: RuntimeOperationUnavailability;
   systemButton: RuntimeOperationUnavailability;
   triggerAppEvent: RuntimeOperationUnavailability;
@@ -60,6 +61,7 @@ export type UnavailablePlatformRuntimeFacts = Readonly<{
   audioProbeCapture: RuntimeOperationUnavailability;
   audioProbeQuery: RuntimeOperationUnavailability;
   perf?: RuntimeOperationUnavailability;
+  debugCrashes?: RuntimeOperationUnavailability;
   readiness?: RuntimeOperationUnavailability;
   shutdown?: RuntimeOperationUnavailability;
   lifecycle: ApplicationLifecycleOperationFacts;
@@ -105,6 +107,7 @@ const UNAVAILABLE_CELLS = {
   telephony: true,
   tvRemote: true,
   keyboard: true,
+  voiceOver: true,
   clipboard: true,
   systemButton: true,
   triggerAppEvent: true,
@@ -116,6 +119,7 @@ const UNAVAILABLE_CELLS = {
   audioProbeCapture: true,
   audioProbeQuery: true,
   perf: true,
+  debugCrashes: true,
   readiness: true,
   shutdown: true,
 } satisfies Record<UnavailableCellKey, true>;
@@ -191,6 +195,7 @@ export function createUnavailablePlatformRuntimeFacts(
       materializeAppSource: frozen.appDeployment,
       deployMaterializedApp: frozen.appDeployment,
       sendPushNotification: frozen.appDeployment,
+      pullAppGroupFile: frozen.appDeployment,
       uninstallApp: frozen.appDeployment,
       appState: frozen.appState,
       accessibilityAudit: frozen.snapshot,
@@ -234,6 +239,7 @@ export function createUnavailablePlatformRuntimeFacts(
       sendTelephonyEvent: frozen.telephony,
       tvRemote: frozen.tvRemote,
       keyboardStatus: frozen.keyboard,
+      voiceOver: frozen.voiceOver,
       keyboardDismiss: frozen.keyboard,
       keyboardEnter: frozen.keyboard,
       keyboardPress: frozen.keyboard,
@@ -275,6 +281,7 @@ export function createUnavailablePlatformRuntimeFacts(
       perfNativeCaptureReattach: frozen.perf,
       perfNativeCaptureCleanup: frozen.perf,
       perfProfileReport: frozen.perf,
+      pullDebugCrashes: frozen.debugCrashes,
       ensureReady: frozen.readiness,
       bootTarget: frozen.readiness,
       bootTargetHeadless: frozen.readiness,

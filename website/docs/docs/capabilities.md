@@ -80,6 +80,7 @@ What a **Yes** does not claim:
 | [Hover and viewport size](/docs/commands#web-automation) | No | No | No | No | No | No |
 | [Read, accept, and dismiss system alerts](/docs/commands#wait-and-alerts) | Yes | Yes | Yes | Yes | No | No |
 | [Keyboard dismiss, enter, status, and shortcuts](/docs/commands#keyboard) | Yes | Yes | Dismiss, enter, and status only | Dismiss, enter, and status only | Dismiss and enter only | Dismiss and enter only |
+| [VoiceOver status and speech](/docs/commands#voiceover) | Yes | Yes | No | No | No | No |
 | [React Native overlay dismissal](/docs/commands#react-native-overlays) | Yes | Yes | Yes | Yes | Yes | Yes |
 
 ### Interact with the app: TV targets
@@ -94,6 +95,7 @@ What a **Yes** does not claim:
 | [Hover and viewport size](/docs/commands#web-automation) | No | No | No | No | No |
 | [Read, accept, and dismiss system alerts](/docs/commands#wait-and-alerts) | Yes | Yes | Yes | No | No |
 | [Keyboard dismiss, enter, status, and shortcuts](/docs/commands#keyboard) | Dismiss, enter, and status only | Dismiss, enter, and status only | No | No | Dismiss only; status, enter, and shortcuts unsupported |
+| [VoiceOver status and speech](/docs/commands#voiceover) | No | No | No | No | No |
 | [React Native overlay dismissal](/docs/commands#react-native-overlays) | Yes | Yes | Yes | Yes | Yes |
 
 ### Interact with the app: desktop and web targets
@@ -108,6 +110,7 @@ What a **Yes** does not claim:
 | [Hover and viewport size](/docs/commands#web-automation) | No | No | No | Yes |
 | [Read, accept, and dismiss system alerts](/docs/commands#wait-and-alerts) | Yes | Yes | No | No |
 | [Keyboard dismiss, enter, status, and shortcuts](/docs/commands#keyboard) | No | No | No | No |
+| [VoiceOver status and speech](/docs/commands#voiceover) | No | No | No | No |
 | [React Native overlay dismissal](/docs/commands#react-native-overlays) | Yes | Yes | Yes | Yes |
 
 ### Interact with the app: hosted provider sessions
@@ -122,6 +125,7 @@ What a **Yes** does not claim:
 | [Hover and viewport size](/docs/commands#web-automation) | No | No | No | No | No | No | No | No | unverified | unverified | unverified | unverified |
 | [Read, accept, and dismiss system alerts](/docs/commands#wait-and-alerts) | No | No | No | No | Yes | Yes | No | No | unverified | unverified | unverified | unverified |
 | [Keyboard dismiss, enter, status, and shortcuts](/docs/commands#keyboard) | Dismiss, enter, and status only | Dismiss only | Dismiss, enter, and status only | Dismiss only | Yes | Dismiss, enter, and status only | No | No | unverified | unverified | unverified | unverified |
+| [VoiceOver status and speech](/docs/commands#voiceover) | No | No | No | No | Yes | No | No | No | unverified | unverified | unverified | unverified |
 | [React Native overlay dismissal](/docs/commands#react-native-overlays) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | unverified | unverified | unverified | unverified |
 
 What a **Yes** does not claim:
@@ -130,6 +134,7 @@ What a **Yes** does not claim:
 - **Type into the focused field**: Revyl enters text only at a point, so it refuses `type`; use `fill` on the field instead.
 - **Gesture plans and swipes**: Multi-touch plans are part of `gesture` where the target runs them; a plan using an operation the target lacks fails at that step.
 - **Keyboard dismiss, enter, status, and shortcuts**: Use `keyboard press` for hardware shortcuts in a foreground iPhone or iPad app on the native Apple runner. For a visible keyboard, the Apple runner uses a recognized accessibility identifier to report the Return action as `returnKey` and the key's localized wording as `returnKeyLabel`. For example, the identifier `Search` gives `returnKey: "search"` even when the label is `"szukaj"`. If the runner cannot identify the action, it reports `unknown`. Only Android can report `none`.
+- **VoiceOver status and speech**: Requires an open full-screen app on iOS or iPadOS 27 or later and an Apple runner built with Swift 6.4 or later.
 - **React Native overlay dismissal**: The command runs wherever tapping runs; it answers `detected: false` on a surface with no React Native overlay. Only iOS and Android apps present dismissable development overlays.
 
 ## Apps and devices
@@ -235,10 +240,10 @@ What a **Yes** does not claim:
 
 | Capability and reference | BrowserStack Android / TestMu AI Android | BrowserStack iOS / TestMu AI iOS | AWS Device Farm Android | AWS Device Farm iOS | Limrun iOS | Limrun Android | Revyl iOS | Revyl Android | ADC | Expo Simulators | run.cloud | Simlock pools |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| [Screen recording](/docs/commands#media-and-logs) | No | No | No | No | Yes | Yes | No | No | unverified | unverified | Refused by its plugin (per plugin docs) | unverified |
-| [App logs](/docs/debugging-profiling#logs) | No | No | No | No | Yes | Yes | No | No | unverified | unverified | Refused by its plugin (per plugin docs) | unverified |
+| [Screen recording](/docs/commands#media-and-logs) | No | No | No | No | Yes | Yes | No | No | No (per plugin docs) | unverified | Refused by its plugin (per plugin docs) | unverified |
+| [App logs](/docs/debugging-profiling#logs) | No | No | No | No | Yes | Yes | No | No | Yes, over the lease connection; stop before disconnect (per plugin docs) | unverified | Refused by its plugin (per plugin docs) | unverified |
 | [HTTP(S) request inspection](/docs/debugging-profiling#network-inspection) | No | No | No | No | Yes | Yes | No | No | unverified | unverified | unverified | unverified |
-| [Performance samples (frames, memory, CPU profiles)](/docs/debugging-profiling#performance-snapshots) | No | No | No | No | No | Frame and memory samples and HPROF heap snapshots; native captures and CPU profiles are unavailable | No | No | unverified | unverified | unverified | unverified |
+| [Performance samples (frames, memory, CPU profiles)](/docs/debugging-profiling#performance-snapshots) | No | No | No | No | Memory footprint samples and memory-report text snapshots; frames, memgraph files, native captures, and CPU profiles are unavailable | Frame and memory samples and HPROF heap snapshots; native captures and CPU profiles are unavailable | No | No | Yes. Frame reads reset the app’s frame counters; an HPROF snapshot needs an app that permits heap dumps; native captures need the device’s `simpleperf` or `perfetto` binary, and a missing binary fails with `UNSUPPORTED_OPERATION` ([requirements](/docs/adc#read-performance-data)) (per plugin docs) | unverified | unverified | unverified |
 | [Audio probe](/docs/debugging-profiling#audio-probes) | No | No | No | No | No | No | No | No | unverified | unverified | unverified | unverified |
 
 What a **Yes** does not claim:
@@ -263,7 +268,8 @@ What a **Yes** does not claim:
 | [Foldable pose](/docs/commands#navigation) | Foldable models only | No | Foldable models only | No | No | No |
 | [TV remote keys](/docs/commands#tv-targets) | No | No | No | No | No | No |
 | [System and app settings helpers](/docs/commands#settings-helpers) | Yes | USB-connected CoreDevice phones: Wi-Fi and Airplane Mode switches; other settings and reads unsupported | Yes | Yes | Clear app state only; other settings and reads unsupported | Clear app state only; other settings and reads unsupported |
-| [Clipboard read and write](/docs/commands#clipboard) | Yes | No | Build-dependent; unavailable on AOSP builds without `cmd clipboard` | Build-dependent; unavailable on AOSP builds without `cmd clipboard` | No | No |
+| [Clipboard read and write](/docs/commands#clipboard) | Yes | No | Read with the test IME, write with `cmd clipboard` | Read with the test IME, write with `cmd clipboard` | No | No |
+| [App Group file pull (iOS)](/docs/commands#app-group-file-pull-ios) | Yes | Yes | No | No | No | No |
 | [Push notification simulation](/docs/commands#push-notification-simulation) | Yes | No | Yes | Yes | No | No |
 | [App event triggers through the app hook](/docs/commands#app-event-triggers-app-hook) | Yes | Yes | Yes | Yes | No | No |
 | [Call and SMS simulation](/docs/commands#navigation) | No | No | Yes | No | No | No |
@@ -282,7 +288,8 @@ What a **Yes** does not claim:
 | [Foldable pose](/docs/commands#navigation) | Foldable models only | No | No | No | No |
 | [TV remote keys](/docs/commands#tv-targets) | Yes | Yes | Yes | Yes | Yes |
 | [System and app settings helpers](/docs/commands#settings-helpers) | Yes | Yes | Set only; no reads | No | No |
-| [Clipboard read and write](/docs/commands#clipboard) | Build-dependent; unavailable on AOSP builds without `cmd clipboard` | Build-dependent; unavailable on AOSP builds without `cmd clipboard` | Yes | No | No |
+| [Clipboard read and write](/docs/commands#clipboard) | Read with the test IME, write with `cmd clipboard` | Read with the test IME, write with `cmd clipboard` | Yes | No | No |
+| [App Group file pull (iOS)](/docs/commands#app-group-file-pull-ios) | No | No | Yes | Yes | No |
 | [Push notification simulation](/docs/commands#push-notification-simulation) | Yes | Yes | Yes | No | No |
 | [App event triggers through the app hook](/docs/commands#app-event-triggers-app-hook) | Yes | Yes | Yes | Yes | No |
 | [Call and SMS simulation](/docs/commands#navigation) | Yes | No | No | No | No |
@@ -302,6 +309,7 @@ What a **Yes** does not claim:
 | [TV remote keys](/docs/commands#tv-targets) | No | No | No | No |
 | [System and app settings helpers](/docs/commands#settings-helpers) | Set only; no reads | No | No | No |
 | [Clipboard read and write](/docs/commands#clipboard) | Yes | No | Yes | No |
+| [App Group file pull (iOS)](/docs/commands#app-group-file-pull-ios) | No | No | No | No |
 | [Push notification simulation](/docs/commands#push-notification-simulation) | No | No | No | No |
 | [App event triggers through the app hook](/docs/commands#app-event-triggers-app-hook) | Yes | Yes | No | No |
 | [Call and SMS simulation](/docs/commands#navigation) | No | No | No | No |
@@ -319,9 +327,10 @@ What a **Yes** does not claim:
 | [Lock screen](/docs/commands#navigation) | No | No | No | No | Yes | No | No | No | unverified | unverified | unverified | unverified |
 | [Foldable pose](/docs/commands#navigation) | No | No | No | No | No | No | No | No | No (per plugin docs) | No (per plugin docs) | No (per plugin docs) | unverified (depends on the pool’s model) |
 | [TV remote keys](/docs/commands#tv-targets) | No | No | No | No | No | No | No | No | unverified | unverified | unverified | unverified |
-| [System and app settings helpers](/docs/commands#settings-helpers) | No | No | No | No | Yes | Yes | Appearance, location coordinates, permission, clear app state, and reset keychain; no reads | Appearance, location coordinates, permission, and clear app state; no reads | No writes (per plugin docs) | unverified | Refused by its plugin (per plugin docs) | unverified |
-| [Clipboard read and write](/docs/commands#clipboard) | Yes | Yes | Yes | Yes | Yes | Yes | No | No | Refused on Android 16 (per plugin docs) | unverified | Yes (per plugin docs) | unverified |
-| [Push notification simulation](/docs/commands#push-notification-simulation) | No | No | No | No | Yes | No | No | No | unverified | unverified | unverified | unverified |
+| [System and app settings helpers](/docs/commands#settings-helpers) | No | No | No | No | As on the iOS Simulator, except time zone and reset keychain | As on the Android Emulator, except the Do Not Disturb read | Appearance, location coordinates, permission, clear app state, and reset keychain; no reads | Appearance, location coordinates, permission, and clear app state; no reads | Location on and off, appearance, locale, and permission for the session app; location coordinates are unavailable (per plugin docs) | unverified | Refused by its plugin (per plugin docs) | unverified |
+| [Clipboard read and write](/docs/commands#clipboard) | Yes | Yes | Yes | Yes | Yes | Write only with `cmd clipboard` | No | No | Refused on Android 16 (per plugin docs) | unverified | Yes (per plugin docs) | unverified |
+| [App Group file pull (iOS)](/docs/commands#app-group-file-pull-ios) | No | No | No | No | Yes | No | No | No | unverified | unverified | unverified | unverified |
+| [Push notification simulation](/docs/commands#push-notification-simulation) | No | No | No | No | Yes | Yes | No | No | unverified | unverified | unverified | unverified |
 | [App event triggers through the app hook](/docs/commands#app-event-triggers-app-hook) | Yes | Yes | Yes | Yes | Yes | Yes | No | No | unverified | unverified | unverified | unverified |
 | [Call and SMS simulation](/docs/commands#navigation) | No | No | No | No | No | No | No | No | unverified | unverified | unverified | unverified |
 
@@ -330,7 +339,7 @@ What a **Yes** does not claim:
 - **Phone hardware buttons**: Each button is a separate operation; a target that answers the row still refuses buttons it does not model.
 - **Lock screen**: Unlock refuses a lock that asks for a PIN, pattern, password, or passcode.
 - **System and app settings helpers**: Each helper admits on its own, and a target may run only a subset of the helpers.
-- **Clipboard read and write**: A **Yes** means the target exposes clipboard automation. Android depends on the build: AOSP clipboard services from `android13-release` through `android16-release` have no `cmd clipboard` implementation, so such a build refuses the commands, and on builds that answer, Android focus rules can still make a read come back blank.
+- **Clipboard read and write**: Android reads require the active agent-device test IME with clipboard support. Writes require a build that implements `cmd clipboard`.
 
 ## Capabilities that are not per-device commands
 
@@ -350,6 +359,6 @@ These come with the tool rather than with a target, so no column above decides t
 | Typed Node.js API | The typed client exposes device and session operations through domain methods and `client.command`. Daemon-backed methods share CLI command semantics and target restrictions; the client does not expose every CLI entry point. | [Typed Node.js API](/docs/client-api#command-methods) |
 | Named sessions, leases, and parallel runs | Sessions and leases are daemon state, so parallel runs come from separate session names, device allowlists, and worktrees rather than from the target. Two worktrees can drive two platforms from one checkout. | [Named sessions, leases, and parallel runs](/docs/sessions#drive-two-platforms-from-one-checkout) |
 | Remote daemon and device host | A `proxy` between the agent machine and the device host forwards the same daemon surface, so the device rows above apply across it. Provider clouds need no proxy. | [Remote daemon and device host](/docs/remote-proxy#what-the-proxy-exposes) |
-| Hosted device providers | BrowserStack, AWS Device Farm, TestMu AI, Limrun, and Revyl appear as their own columns above. Provider artifact lookup after `close` works for the three WebDriver providers; Limrun and Revyl keep no artifacts. | [Hosted device providers](/docs/device-clouds#compare-providers) |
+| Hosted device providers | BrowserStack, AWS Device Farm, TestMu AI, Limrun, and Revyl appear as their own columns above. Provider artifact lookup after `close` works for the three WebDriver providers. For a session `connect revyl` rents on the public Revyl backend, the Revyl lookup returns the session page, live while it runs and with its recording after `close`. Limrun keeps no artifacts. | [Hosted device providers](/docs/device-clouds#compare-providers) |
 | Native, React Native, Expo, and Flutter apps | Native and Flutter apps use the interactions and accessibility data exposed by their target. React Native and Expo development builds can additionally expose React component inspection, render profiling, and Metro CDP tools when their documented prerequisites are met. | [Native, React Native, Expo, and Flutter apps](/docs/introduction#what-you-can-use-it-for) |
 

@@ -17,6 +17,10 @@ const APPLE_COMPACT_LINE =
 // with spaces, which are trimmed after the match for the same reason.
 const ANDROID_TIME_LINE =
   /^(\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+)\s+([VDIWEFA])\/(.*?)\(\s*(\d+)\): ?(.*)$/s;
+// `logcat -v threadtime`, which apksim writes: `<month>-<day> <time> <pid> <tid> <priority> <tag>: <message>`.
+// HarmonyOS `hilog` lines differ only in a `<domain>/` before the tag. They have no parsed format.
+const ANDROID_THREADTIME_LINE =
+  /^(\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+)\s+(\d+)\s+\d+\s+([VDIWEFA]) (?![A-Z][0-9A-Fa-f]{5}\/)(.*?):(?: (.*))?$/s;
 
 const APPLE_LEVELS: Readonly<Record<string, AppLogEntryLevel>> = {
   Db: 'debug',
@@ -60,9 +64,9 @@ export function parseAppLogLine(line: Readonly<{ text: string; clipped?: true }>
       message,
     };
   }
-  const android = ANDROID_TIME_LINE.exec(line.text);
+  const android = readAndroidLine(line.text);
   if (android) {
-    const [, timestamp, nativeLevel = '', tag = '', pid, message] = android;
+    const { timestamp, nativeLevel, tag, pid, message } = android;
     const level = ANDROID_LEVELS[nativeLevel];
     const source = tag.trimEnd();
     return {
@@ -77,4 +81,16 @@ export function parseAppLogLine(line: Readonly<{ text: string; clipped?: true }>
     };
   }
   return { kind: 'raw', ...base };
+}
+
+function readAndroidLine(text: string) {
+  const time = ANDROID_TIME_LINE.exec(text);
+  if (time) {
+    const [, timestamp, nativeLevel = '', tag = '', pid, message] = time;
+    return { timestamp, nativeLevel, tag, pid, message };
+  }
+  const threadtime = ANDROID_THREADTIME_LINE.exec(text);
+  if (!threadtime) return undefined;
+  const [, timestamp, pid, nativeLevel = '', tag = '', message = ''] = threadtime;
+  return { timestamp, nativeLevel, tag, pid, message };
 }

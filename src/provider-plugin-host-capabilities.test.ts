@@ -222,3 +222,56 @@ test('the adb invocation adapters address through the platform builders', async 
   assert.deepEqual(host, androidAdbInvocation(androidAdbHostTarget(), host.command));
   assert.deepEqual(serializeAndroidAdbInvocation(host), ['disconnect', '127.0.0.1:62001']);
 });
+
+test('Limrun Android writes the verified Metro address over the lease ADB route', async () => {
+  const { android } = await limrunRuntimeDependencies({ env: process.env, cwd: process.cwd() });
+  const writes: string[] = [];
+  const commands: (readonly string[])[] = [];
+  const binding = android.bindRuntimeHints?.(
+    {
+      platform: 'android',
+      id: 'limrun:android:lease-a',
+      name: 'Android',
+      kind: 'emulator',
+      target: 'mobile',
+      booted: true,
+    },
+    {
+      exec: async (args, options) => {
+        commands.push(args);
+        if (args.includes('dumpsys'))
+          return { exitCode: 0, stdout: 'Scheme: "exp+demo"', stderr: '' };
+        if (options?.stdin) writes.push(String(options.stdin));
+        return { exitCode: 0, stdout: '', stderr: '' };
+      },
+    },
+  );
+  assert.ok(binding);
+  const launch = await binding.prepare({
+    target: 'com.example.demo',
+    appBundleId: 'com.example.demo',
+    positionals: ['com.example.demo'],
+    surface: 'app',
+    hasExistingSession: true,
+    relaunch: true,
+    prewarmRunnerBeforeOpen: false,
+    enableTestIme: false,
+    stateDir: '/state',
+    execution: {},
+    runtimeHints: {
+      values: { metroHost: 'localhost', metroPort: '8085' },
+      apply: binding.applyRuntimeHints,
+    },
+  });
+  expect(launch.runtimeHints).toBeUndefined();
+  expect(launch.positionals[1]).toContain(
+    'exp+demo://expo-development-client/?url=http%3A%2F%2Flocalhost%3A8085',
+  );
+  expect(commands).toEqual([['shell', 'dumpsys', 'package', 'com.example.demo']]);
+  await binding.applyRuntimeHints({
+    appId: 'com.example.demo',
+    values: { metroHost: 'localhost', metroPort: '8085' },
+  });
+  expect(writes).toHaveLength(2);
+  expect(writes[0]).toContain('<string name="debug_http_host">localhost:8085</string>');
+});

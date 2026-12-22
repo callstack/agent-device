@@ -25,6 +25,7 @@ export type HostedConnectStage =
   | 'readiness'
   | 'lock'
   | 'allocation'
+  | 'attach'
   | 'renewal'
   | 'lease'
   | 'probe'
@@ -54,7 +55,8 @@ export type ConnectBudget = {
   /** Throws the typed stop when the budget is spent or the caller cancelled. */
   assertOpen(stage: HostedConnectStage): void;
   /** The typed stop for an aborted budget, or undefined while it is open. */
-  stopError(stage: HostedConnectStage, cause?: unknown): AppError | undefined;
+  stopError(stage: HostedConnectStage | undefined, cause?: unknown): AppError | undefined;
+  cancel(): void;
   dispose(): void;
 };
 
@@ -86,7 +88,8 @@ export function startConnectBudget(options: {
   else options.cancel?.addEventListener('abort', onCancel, { once: true });
   if (!controller.signal.aborted) schedule();
 
-  const stopError: ConnectBudget['stopError'] = (stage, cause) => {
+  let currentStage: HostedConnectStage = 'allocation';
+  const stopError: ConnectBudget['stopError'] = (stage = currentStage, cause) => {
     if (!controller.signal.aborted && startedAt + totalMs - now() > 0) return undefined;
     stop({ kind: 'deadline' });
     const reason = controller.signal.reason as BudgetStop | undefined;
@@ -124,6 +127,7 @@ export function startConnectBudget(options: {
       schedule();
     },
     assertOpen(stage) {
+      currentStage = stage;
       const error = stopError(stage);
       if (error) {
         stop({ kind: 'deadline' });
@@ -131,6 +135,7 @@ export function startConnectBudget(options: {
       }
     },
     stopError,
+    cancel: onCancel,
     dispose() {
       clearTimeout(timer);
       options.cancel?.removeEventListener('abort', onCancel);

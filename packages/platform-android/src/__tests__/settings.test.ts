@@ -66,6 +66,29 @@ test('setAndroidSetting clear-app-state force stops and clears package data', as
   );
 });
 
+test('canceling the pre-launch force-stop prevents pm clear', async () => {
+  const controller = new AbortController();
+  const { signal } = controller;
+  await withFakeAdb(
+    (args, options) => {
+      assert.equal(options?.signal, signal);
+      if (args.includes('list')) return 'package:com.example.app';
+      if (args.includes('force-stop')) controller.abort();
+      return '';
+    },
+    async ({ calls, device }) => {
+      await assert.rejects(
+        setAndroidSetting(device, 'clear-app-state', 'clear', 'com.example.app', undefined, signal),
+        (error) => error === signal.reason,
+      );
+      assert.deepEqual(
+        calls.map((args) => args[2]),
+        ['list', 'force-stop'],
+      );
+    },
+  );
+});
+
 test('setAndroidSetting clear-app-state refuses an appless session with the published reason', async () => {
   await withFakeAdb(
     (args) => ({ stderr: `unexpected args: ${args.join(' ')}`, exitCode: 1 }),
@@ -464,14 +487,18 @@ test('readAndroidSetting text-size names the nearest rung for a multiplier it ne
 
 test('readAndroidSetting text-size clamps a multiplier beyond both ends of the ladder', async () => {
   await withFakeAdb(fontScaleStore('0.4').script, async ({ device }) => {
-    const result = await readAndroidSetting(device, 'text-size');
-    assert.equal(result.category, 'extra-small');
-    assert.equal(result.platformValue, '0.4');
+    assert.deepEqual(await readAndroidSetting(device, 'text-size'), {
+      setting: 'text-size',
+      category: 'extra-small',
+      platformValue: '0.4',
+    });
   });
   await withFakeAdb(fontScaleStore('9').script, async ({ device }) => {
-    const result = await readAndroidSetting(device, 'text-size');
-    assert.equal(result.category, 'accessibility-extra-extra-extra-large');
-    assert.equal(result.platformValue, '9');
+    assert.deepEqual(await readAndroidSetting(device, 'text-size'), {
+      setting: 'text-size',
+      category: 'accessibility-extra-extra-extra-large',
+      platformValue: '9',
+    });
   });
 });
 
@@ -488,6 +515,82 @@ test('readAndroidSetting text-size fails on a multiplier it cannot order', async
       });
     });
   }
+});
+
+// --- settings dnd: the exact `zen_mode` row read, with no write leg ---
+
+const GET_ZEN_MODE = 'shell settings get global zen_mode';
+
+/** A device whose global `zen_mode` row answers with `reported`. */
+function zenModeAdb(reported: string): FakeAdbScript {
+  return (args) => (args.join(' ') === GET_ZEN_MODE ? reported : { exitCode: 1 });
+}
+
+test('readAndroidSetting dnd reads the exact mode from the zen_mode row and writes nothing', async () => {
+  const ladder: Readonly<Record<string, string>> = {
+    '0': 'off',
+    '1': 'priority',
+    '2': 'no-interruptions',
+    '3': 'alarms',
+  };
+  for (const [row, mode] of Object.entries(ladder)) {
+    await withFakeAdb(zenModeAdb(` ${row} \n`), async ({ calls, device }) => {
+      const result = await readAndroidSetting(device, 'dnd');
+      assert.deepEqual(result, {
+        setting: 'dnd',
+        mode,
+        on: mode !== 'off',
+        platformValue: row,
+      });
+      assert.deepEqual(
+        calls.map((args) => args.join(' ')),
+        [GET_ZEN_MODE],
+      );
+    });
+  }
+});
+
+test('readAndroidSetting dnd keeps missing and unrecognized rows distinct from off', async () => {
+  for (const held of ['null', '7', '-1', '2.5']) {
+    await withFakeAdb(zenModeAdb(held), async ({ device }) => {
+      const result = await readAndroidSetting(device, 'dnd');
+      assert.deepEqual(result, {
+        setting: 'dnd',
+        mode: 'unknown',
+        on: null,
+        platformValue: held,
+      });
+    });
+  }
+});
+
+test('readAndroidSetting dnd does not treat empty output as a mode', async () => {
+  for (const held of ['', '   ']) {
+    await withFakeAdb(
+      (args) => (args.join(' ') === GET_ZEN_MODE ? held : { exitCode: 1 }),
+      async ({ device }) => {
+        await assertRejectsAppError(() => readAndroidSetting(device, 'dnd'), {
+          code: 'COMMAND_FAILED',
+          message: /unusable zen_mode value/,
+        });
+      },
+    );
+  }
+});
+
+test('settings dnd on is refused as a write, so no mode is changed', async () => {
+  // Restoring a prior mode is not established for a mode an automatic rule or DND policy owns,
+  // so the write leg refuses before any device is touched.
+  await withFakeAdb(
+    () => ({ stderr: 'unexpected args', exitCode: 1 }),
+    async ({ calls, device }) => {
+      await assertRejectsAppError(() => setAndroidSetting(device, 'dnd', 'on'), {
+        code: 'INVALID_ARGS',
+        message: /Unsupported setting: dnd/,
+      });
+      assert.deepEqual(calls, []);
+    },
+  );
 });
 
 // --- settings mobile-data: `svc data` with a read-back of the global `mobile_data` row ---

@@ -5,6 +5,8 @@ description: Drive Limrun iOS and watchOS simulators and Android emulators with 
 
 Use Limrun to run agent-device on remote iOS and watchOS simulators and Android emulators. You need a Limrun API key, or the URL and token of an instance someone else created. Limrun does not use local or physical-device selectors such as `--udid`, `--serial`, or `--device`.
 
+For iOS and Android without a Limrun account, [compare hosted providers](https://router.agent-device.dev/providers) and [book through DeviceRouter](/docs/device-clouds#devicerouter).
+
 ## Install the plugin
 
 Install the plugin on the host that runs the daemon.
@@ -129,7 +131,7 @@ agent-device disconnect
 
 Use a selector from your app's snapshot in place of `Continue`.
 
-On Android, agent-device connects to Limrun over an ADB tunnel. Snapshots use the Android snapshot helper, local installs use HTTP delta sync, and port reverse runs over ADB, including the usual reverse setup for a local Metro server.
+On Android, agent-device connects to Limrun over an ADB tunnel. Snapshots use the Android snapshot helper, local installs use HTTP delta sync, and port reverse runs over ADB, including the usual reverse setup for a local Metro server. `push` sends the same broadcast as on a local emulator, with the same payload format.
 
 ## Use an iOS simulator
 
@@ -170,11 +172,24 @@ To drive an existing Watch, set `LIM_IOS_INSTANCE_URL` and `LIM_IOS_INSTANCE_TOK
 
 For an unpublished build, set `AGENT_DEVICE_LIMRUN_WATCHOS_RUNNER_APP` to the watchsimulator XCTest runner `.app` built from the same checkout with Xcode 27. Stable releases with Watch support download the matching Watch runner automatically. In the Node.js SDK, pass `iosModel: 'watch'` when creating your Limrun runtime.
 
-## Connect an iOS app to Metro
+## Connect an app to local Metro
 
-Automatic launch URL discovery for an installed Expo dev client requires an HTTPS Limrun instance URL, one installed owner for its `exp+` scheme, and Metro runtime information. For a plaintext attachment, pass the URL explicitly with `agent-device open <app> --launch-url <url>`. If a launch prompt appears, inspect it with `agent-device alert get` and answer it with `agent-device alert accept --label "<open button>"` or `agent-device alert dismiss --label "<cancel button>"`.
+Start Metro on port 8085 in the project directory. After connecting to Limrun, use the same session for each command.
 
-For a local Metro server, connect with `--provider-network-logs` and include `localhost:8081`, or your Metro port, in `--provider-network-hosts`. While the session is open, the app can reach that port on the machine running agent-device. See [Capture session network traffic](#capture-session-network-traffic) for the network changes this option makes. Otherwise, use a publicly reachable HTTPS Metro endpoint. `port reverse` is Android-only.
+```bash
+agent-device open com.example.app --metro-port 8085
+agent-device metro reload
+agent-device close
+agent-device disconnect
+```
+
+Before launch, agent-device checks that `localhost:8085/status` reports a running Metro and a project root matching this directory or its parent or child. Android uses ADB reverse. It reuses an identical existing mapping and leaves it in place on close. It refuses to overwrite a different mapping. iOS uses the instance’s destination tunnel with only `localhost:8085` and inspection disabled. Neither route needs a public URL or a HAR capture. Close or disconnect releases the route that agent-device created. With `--json`, a successful forward includes `data.metroForwardedPort`. To keep local verification and supply your own route, add `--no-metro-reverse`. To skip Metro verification and forwarding, pass `--metro-host` with the port. Android still creates a reverse for a localhost URL unless `--no-metro-reverse` covers its port.
+
+For an Expo development client, agent-device reads the installed app’s `exp+` scheme on the device. On Android, the selected package supplies the scheme. If the scheme is missing or ambiguous, pass the app’s development URL with `--launch-url`. An explicit `<scheme>://expo-development-client/?url=...` opens without writing Android preferences. Encode the Metro address in the URL, for example `http%3A%2F%2Flocalhost%3A8085`. Bare React Native builds must allow writing their dev-server settings through `adb shell run-as`. The default Limrun Android image refuses `run-as` for every app. On such a device, run Metro on port 8081 and open with `--metro-port 8081`: the app uses its default dev-server port, so `open` writes no setting, forwards `tcp:8081` as usual, and reports `data.metroPreferencesNotWritten` with `reason: "android_run_as_unavailable"`. Any other port fails with `UNSUPPORTED_OPERATION` and that reason.
+
+On iOS, automatic launch URL discovery for an installed Expo dev client requires an HTTPS Limrun instance URL, one installed owner for its `exp+` scheme, and Metro runtime information. For a plaintext attachment, pass the URL explicitly with `agent-device open <app> --launch-url <url>`. If a launch prompt appears, inspect it with `agent-device alert get` and answer it with `agent-device alert accept --label "<open button>"` or `agent-device alert dismiss --label "<cancel button>"`.
+
+Each instance has one destination tunnel. If [network capture](#capture-session-network-traffic) or an [egress route](#route-hosts-through-the-daemon-host) already uses it on iOS, include `localhost:8085` in `--provider-network-hosts` or `--provider-egress-hosts`, and open with `--metro-host localhost --metro-port 8085` to use that route.
 
 ## Read Android performance data
 
@@ -193,6 +208,17 @@ unavailable through the Limrun provider.
 
 Android `get text` also uses the shared live text reader when the selected element supports it.
 
+## Read iOS memory data
+
+On an open iOS session, read the app's memory:
+
+```bash
+agent-device perf memory sample --json
+agent-device perf memory snapshot --kind memory-report --out ./memory-report.txt
+```
+
+A memory sample waits up to five seconds for the next live sample of the session app. It reports the physical footprint and its peak in bytes, the figures Xcode's memory gauge shows. Footprint is not resident memory, so do not compare it with a local simulator sample. A memory report is a text file with the simulator's `leaks`, `heap -s`, and `vmmap --summary` output for the app process. The app must be running, and only apps you installed can be inspected. One report or stack sample runs at a time on an instance. Frame statistics, memgraph files, CPU profiles, and native traces remain unavailable on Limrun iOS.
+
 ## Read iOS app logs
 
 After opening your app, use `logs start` to collect its stdout, stderr, and matching simulator logs. Use `open <app> --launch-console <path>` to capture its initial launch output. Runner logs contain the test results Limrun provides, but native XCTest stdout is unavailable.
@@ -203,11 +229,30 @@ On plaintext attachments, app console logs remain available and simulator logs m
 
 ## Change simulator settings
 
-On iOS, `settings` supports `appearance`, `permission`, `location`, `wifi`, `airplane`, `faceid`, `touchid`, `text-size`, and `clear-app-state`, with the same arguments as a local simulator. You can also read the current text size.
+On iOS, `settings` supports `appearance`, `permission`, `location`, `wifi`, `airplane`, `faceid`, `touchid`, `text-size`, `locale`, and `clear-app-state`, with the same arguments as a local simulator. You can also read the current text size. A new locale applies to an app after you run `open <app> --relaunch`.
 
-Wi-Fi and airplane settings change the status-bar appearance; they do not disconnect the simulator. `clear-app-state` stops your app and removes its data. Use `open` when you are ready to launch it again. `reset-keychain`, `mobile-data`, `locale`, and `timezone` are unavailable on Limrun iOS. On Android, `settings mobile-data on|off`, `settings locale <locale-id|reset>`, and `settings timezone <iana-zone|reset>` work as on a local device. Fold commands are unavailable on Limrun.
+Wi-Fi and airplane settings change the status-bar appearance; they do not disconnect the simulator. `clear-app-state` stops your app and removes its data. Use `open` when you are ready to launch it again. `reset-keychain`, `mobile-data`, and `timezone` are unavailable on Limrun iOS. On Android, `settings mobile-data on|off`, `settings locale <locale-id|reset>`, and `settings timezone <iana-zone|reset>` work as on a local device. Fold commands are unavailable on Limrun.
 
 To drive Limrun only through MCP, see [Use a provider only through MCP](/docs/device-clouds#use-a-provider-only-through-mcp). For Limrun, `artifacts` lists the network capture file only when you connect with `--provider-network-logs`; otherwise there are no provider artifacts to fetch.
+
+## Route hosts through the daemon host
+
+Some backends accept requests only from an allowlisted network. Use `--provider-egress-hosts` to send the device's traffic for those hosts out through the machine that runs the agent-device daemon:
+
+```bash
+agent-device connect limrun --platform android \
+  --provider-egress-hosts "api.example.com,*.internal.example.com"
+agent-device open com.example.app
+```
+
+- Only the listed hosts are routed. Other traffic uses the device's own network.
+- Traffic exits from the machine running the daemon, so servers see that machine's public IP. That machine must stay connected while the session runs.
+- Traffic is not inspected and no HAR file is written, so certificate-pinned hosts and hosts that speak only HTTP/1.1 connect. `artifacts` has no provider artifacts for the route, and `network dump` reads the session app log.
+- Apps that resolve names over DNS-over-HTTPS bypass the route.
+- The list takes exact hosts, wildcards such as `*.example.com`, and `localhost:<port>` routes. It can name at most 64 domains. An empty entry or a 65th domain is refused with `INVALID_ARGS`.
+- You can't combine `--provider-egress-hosts` with `--provider-network-logs`, because an instance has one destination tunnel. To inspect the same hosts, use `--provider-network-logs --provider-network-hosts <hosts>` instead.
+
+If the route can't open, the first device command fails with reason `limrun_egress_route_failed`, or `limrun_egress_invalid_hosts` for an entry the tunnel does not accept, and its lease is released.
 
 ## Capture session network traffic
 

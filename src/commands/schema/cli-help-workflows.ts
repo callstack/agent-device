@@ -59,6 +59,7 @@ Recovery:
   A target that should be gone/disappear: use wait absent <selector>; wait exists ... is rejected in favor of the plain selector wait.
   Keyboard visible over the next target: a tap point under a measured keyboard frame returns tap_keyboard_occludes_target. Press a visible Hide Keyboard key or the app's dismissal control. In apps that support drag dismissal, use gesture pan from inside the scrollable content. Use keyboard enter only to send Return. Missing keyboard nodes never prove absence. A raw coordinate behind the keys taps anyway and reports a warning.
   Target covered by other visible UI: refused with target_covered. When the occlusion scan identified the covering element, error.details.coveredBy and the hint name it (role, label, rect); the cover is diagnosis only -- never target its ref. Follow the hint's recovery: dismiss or close the cover only when it is dismissible (sheet, dialog, alert); under a persistent bar (tab bar, toolbar, navigation bar, bottom navigation) use a different visible target or inspect with snapshot/screenshot before retrying.
+  On iOS 27, a sheet with nested navigation can report two empty floating toolbar containers. A focused editable field in the aligned form remains usable even without a navigation bar. When the snapshot links both containers to the same navigation bar and aligned form, their controls remain usable even without focus. If a sibling scroll view makes ownership ambiguous, those other controls stay blocked. A separate overlay at the target point still blocks the action.
   iOS hit test (iPhone and iPad): a ref or selector press first checks what a touch at its point reaches, so a cover the snapshot missed also refuses with target_covered, not dispatched. The hint names the cover by label or identifier; an unnamed cover has only its rect. target_receiver_unconfirmed means the check could not tell. If an unnamed target is clipped at a scroll edge, scroll it fully into view first. Take a fresh snapshot -i and retry; if it refuses again, inspect with screenshot. A coordinate press skips this check, so use one only at a point the screenshot shows uncovered. find ... click, guarded replay steps and Maestro replay taps also skip it.
   Sparse or recovered accessibility snapshot: use screenshot as visual truth, leave the bad screen if needed, then retry snapshot -i.
   Non-hittable success hint: verify with the settled diff or snapshot; retarget by a better ref/selector if the UI did not change.
@@ -85,6 +86,7 @@ Logs:
   logs clear --restart is the compact command to clear old logs and start a fresh capture; do not split it into logs stop, logs clear, logs start.
   On iOS simulators, logs scope by bundle id and resolved app executable, so use this instead of raw simctl log stream predicates.
   On iOS physical devices, logs start and logs clear --restart relaunch the session app through devicectl process launch --console so stdout/stderr can be captured; logs start reports relaunched: true. logs stop ends the app.
+  On apksim, logs start first writes the lines the running app already logged, then follows the app across relaunches. It mutes the simulator tags that repeat typed text. After the app crashes, commands and logs doctor name the crash report.
   For iOS simulator launch-time stdout/stderr, use --launch-console on the direct app launch:
     agent-device open MyApp --platform ios --relaunch --launch-console ./artifacts/app.console.log
   --launch-console is only for local or Limrun iOS simulator app launches, not URL opens.
@@ -123,6 +125,9 @@ Crash symbolication:
     Use logs when you need the lead-up timeline before a failure.
     Use debug symbols when you have crash.ips/crash.log plus a matching dSYM/build directory and need the failing frame.
     Use Xcode/LLDB when you need live state, breakpoints, variables, memory, or stepping.
+  Use debug crashes to list or pull Apple .ips/.crash reports (including Retired/, JetsamEvent, and cpu_resource reports) from a physical iOS device:
+    agent-device debug crashes --limit 10 --out ./crashes
+    agent-device debug crashes --udid <device-udid> --match JetsamEvent --out ./crashes
   Use debug symbols when you already have an Apple crash artifact and local dSYMs and need the failing code path, not a full log dump:
     agent-device debug symbols --artifact crash.log --dsym MyApp.dSYM --out crash-symbolicated.log
     agent-device debug symbols --artifact crash.ips --search-path ./build --out crash-symbolicated.ips
@@ -147,6 +152,7 @@ Diagnostics and traces:
   "May have reached the device" means the action can already have run. Run snapshot to check the screen before you retry it. "Not dispatched" means a retry is safe. A summary with neither does not prove the action did not run; check the screen before you retry an action.
   The Log line names the failing request's diagnostics file. Use --json to read hint, logPath, and details.dispatched.
   Use --debug for the raw error details and the daemon log tail.
+  Put --json and --debug before the -- separator. After it, the CLI treats them as arguments even when reporting a parse error.
   Use AGENT_DEVICE_EXEC_TRACE=1 when you need host-tool spawn timing without full debug streaming; it flushes the full request diagnostics file on successful requests that spawn host tools.
   Open output includes Session state; JSON also includes runnerLogPath and requestLogPath.
   For open timing under --debug, run open --debug --json and inspect requestLogPath for the open_timing event.
@@ -211,7 +217,7 @@ React Native internals:
 
 export const qaReportHelpTopics = {
   accessibility: {
-    summary: 'Whole-app accessibility review with audit and device-setting checks',
+    summary: 'Whole-app accessibility review with audit and screen-reader checks',
     body: `agent-device help accessibility
 
 Use this when asked for an accessibility review, a11y audit, or a screen-reader or touch-target check of an app.
@@ -219,7 +225,7 @@ Use this when asked for an accessibility review, a11y audit, or a screen-reader 
 Scope:
   Audit findings are advisory heuristics. Audit checks touch-target size, missing accessible names, controls of one role that share one accessible name, and covered controls.
   On Android, audit also prints an estimated TalkBack swipe order. It is an estimate, not observed TalkBack behavior.
-  This tool does not measure color contrast or iOS focus order, and does not give a compliance verdict. Do not claim compliance.
+  Use voiceover to read spoken labels in an iOS 27 or later Apple runner session. Audit gives findings for review. Do not claim compliance.
 
 Loop for each screen:
   1. Open the app: agent-device open <app>. Run mkdir -p ./a11y-output once.
@@ -247,8 +253,12 @@ Additional manual checks:
   Dark mode: first note the current mode from a screenshot. Then run agent-device settings appearance dark, then screenshot each key screen. Look for low-contrast text and icons by eye.
     At the end, set the noted mode again. For example, if the noted mode was light, run agent-device settings appearance light.
   If settings refuses on this device, such as a physical iPhone, list large text and dark mode as not done.
-  Screen reader order and labels: on Android, compare audit's estimated TalkBack order with the visual order. On iOS, read agent-device snapshot (without -i) from top to bottom. The order must match the visual order.
-    Report an order problem as a likely problem to check with the screen reader on a device, not as a confirmed failure.
+  Screen reader order and labels: on Android, compare audit's estimated TalkBack order with the visual order. Check suspected order problems with TalkBack on the device.
+    On iOS 27 or later, run agent-device voiceover --json. If VoiceOver is off, turn it on in Settings > Accessibility > VoiceOver and return to the app.
+    To move forward, run agent-device keyboard press right --modifiers control,option. Use left to move back. Use space to activate only on physical devices.
+    After each step, run agent-device voiceover --json. If speech is missing or stale, repeat the read without sending another key. Compare the speech with the expected order, name, role, and state.
+    If the device cannot run voiceover, use snapshot to check the order of the elements in the tree. Report VoiceOver order as unchecked.
+    Run agent-device close when the test ends. If you changed the VoiceOver setting, restore it on the device. For details, run agent-device help voiceover.
     Audit reports a name that controls of one role share. Check by hand that each label names its target ("Save Lemon Herb Rice", not "Save"), even when it is unique, and that controls of different roles do not share one name. A control must expose its state (selected, checked, disabled).
   Gesture-only actions: every swipe or long-press action needs another way to reach it, such as a visible control or an accessibility action.
     On the iOS simulator, agent-device snapshot -i --actions names the custom actions that a merged element hides.

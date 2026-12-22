@@ -52,6 +52,8 @@ Finish your sessions and restart that daemon, then retry your original command w
 
 For Maestro YAML, install `@agent-device/maestro` on the client and daemon host as well. `replay export` uses the client-side Maestro plugin. See [plugin installation and recovery](./plugins.md).
 
+When `connect cloud` assigns a provider plugin, the session's daemon loads only that package. If it lacks the backend that `replay` or `test` needs, the daemon returns `UNSUPPORTED_OPERATION` with `details.reason` set to `hosted_replay_unavailable`. Installing a separate plugin and restarting that daemon cannot enable replay. Run the script or suite on a daemon that loads the required plugin.
+
 ## How it works
 
 You work in two passes:
@@ -188,12 +190,13 @@ agent-device test ./workflows --record-video --hide-touches
 
 - `test` discovers `.ad` files from files, directories, or globs and runs them serially.
 - Quote globs so `agent-device test` expands them on the machine running the CLI. For example, `agent-device test '@(login|logout).ad'` selects `login.ad` and `logout.ad` in the working directory. Use `agent-device test '~/flows/*.ad'` to select scripts under your home directory. Both directory names are treated literally, even when they contain glob characters such as `[` or `{`. A missing file input without glob characters reports an error.
-- The `context platform=...` header inside each `.ad` file decides which platform that file runs on.
+- The `context platform=...` header inside each `.ad` file decides which platform that file runs on. You can use spaces or tabs after `context` and between fields.
 - `--platform` filters which files run; with a filter, files without a `context platform=` header are skipped. When filtering leaves no runnable sources, the no-match error reports how many sources were skipped for having no `context platform=` header versus how many declared another platform. Add the header to run a file under a filter, or omit `--platform` and let the selected device decide.
 - Set `context timeout=...` and `context retries=...` per script. CLI flags override them. Retries are capped at `3`.
 - Declare each of `platform`, `target`, `timeout` and `retries` at most once in the header. Repeating a key on one `context` line or across lines raises `INVALID_ARGS`. Quoted device names stay literal, so `context device="Pixel timeout=1 Lab" timeout=30000` sets a 30-second timeout.
 - By default, suite artifacts are written under `.agent-device/test-artifacts/<run-id>/...`. Each attempt writes `replay.ad`, `result.txt`, and `replay-timing.ndjson`. Failed attempts also keep copied logs and artifact files when the replay produced them.
 - With remote `test --record-video --json`, `recordingArtifacts` includes verified recordings collected before the suite responds. If the suite fails before returning a result, `error.details.recordingArtifacts` lists any recordings already published by the daemon. Each entry includes the attempt session, file name and `artifactId`. Use the producing lease to download each `artifactId`, even after downloading the suite archive. If cleanup finishes after the response or the suite warns that it could not include a recording, check the daemon host for the recording files.
+- In a remote `.ad` test, `screenshot "shots/01-home.png"` saves `01-home.png` in the attempt directory and lists it in `result.txt`. The client downloads the suite archive without writing a second copy at `shots/01-home.png`. An unnamed screenshot or a file name that cannot be used across platforms keeps the generated name.
 - Copied diagnostic artifacts receive numbered filenames when their names collide with another artifact, a replay source, timing trace, or attempt manifest. `result.txt` lists the retained names in `copiedArtifacts`.
 - `replay-timing.ndjson` records attempt, cleanup, and per-step start/stop events with durations. Upload it from CI even for passing runs when comparing local and CI performance.
 - `--record-video` writes `recording.mp4` in each attempt directory (`recording.webm` for web). On backends with a touch overlay, a macOS daemon host draws touches on the recording the way `record stop` does. Other hosts keep it raw, with gesture telemetry beside it. Add `--hide-touches` to skip that overlay pass and keep the raw recording; `recording.gesture-telemetry.json` still lists the gestures. Without `--record-video`, `--hide-touches` has no effect, and a `hideTouches` default from config or env does not reach `test`; only a typed `--hide-touches` does. Backends without a touch overlay (HarmonyOS, web, Limrun) refuse `--hide-touches` at record start, so `test --record-video --hide-touches` fails there.
@@ -201,6 +204,7 @@ agent-device test ./workflows --record-video --hide-touches
 - The default text reporter streams live progress on stderr while a suite runs, then prints the final summary, failed tests, and passed-on-retry flaky tests. Use `--verbose` to include step traces in completed-test progress output.
 - The default reporter prints a `Warnings:` section after the summary when any test accumulated composable warnings — for example a Maestro step with `optional: true` that was skipped — whether that test passed or failed. A failing `replay` run repeats the warnings it accumulated as `Warning:` lines after the error. `--json` carries the same strings in each test result's `warnings` array.
 - `--reporter` is repeatable. Built-ins are `default` for the console summary and `junit:<path>` for JUnit XML. Passing any explicit reporter list replaces the implicit default reporter, so include `--reporter default` when you also want terminal output. `--report-junit <path>` is an alias for `--reporter junit:<path>`. Both require a non-empty output path. If a variable such as `"$JUNIT_PATH"` expands to an empty string, the CLI reports `INVALID_ARGS` before running the suite.
+- With `--json`, stdout carries a single JSON result. If you also request `--reporter default`, its summary and failure details go to stderr. Custom reporters should use the supplied streams. Both `context.stdout` and `context.stderr` write to stderr in JSON mode. Writing directly to `process.stdout` can break JSON parsing.
 - After an early stop, the JUnit total counts the test cases in the report, including explicit skips. The JSON result retains the planned `total` and counts unstarted tests in `notRun`.
 - JUnit reports preserve legal Unicode and whitespace, and replace characters forbidden by XML 1.0 (such as terminal ESC or NUL) with `U+FFFD` (`�`) so CI parsers can read the report. JSON and other reporters retain the original suite values.
 - When `--fail-fast` and retries are both set, the current test still consumes its retries before the suite stops.
@@ -290,6 +294,8 @@ export default createReporter;
 ```
 
 The CLI loads reporter modules with Node dynamic `import()`. Use `.mjs` or `.js` files at runtime; for TypeScript, compile the reporter to JavaScript before passing it to `--reporter`. Loading `.ts` files directly depends on Node's type-stripping behavior and is not part of the supported reporter contract.
+
+If a live hook throws, the CLI tries to report the error on stderr. Later reporters still receive the event even if the CLI cannot write the diagnostic.
 
 The live hooks `onSuiteStart`, `onTestStart`, `onTestStep`, and `onTestResult` run while the suite is running; reporters do not receive generic command progress. Live hooks run as events arrive and are not awaited, so keep their work synchronous and move anything async to `onSuiteEnd`, which the CLI awaits before exiting. `onSuiteEnd` receives the final suite result. `getExitCode` can only raise the suite exit code, never lower it: the highest reporter-provided code wins and failed tests still exit with `1` when no reporter raises it further, so a reporter cannot mask a failing suite. Return an integer from `0` to `255`, or `undefined` to leave the exit code unchanged. Other values fail with `INVALID_ARGS`; in particular, codes such as `256` are rejected before they can wrap to a successful process exit.
 

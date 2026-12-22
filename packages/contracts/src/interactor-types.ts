@@ -1,6 +1,8 @@
+import type { SnapshotCaptureAnnotations } from './snapshot-capture-annotations.ts';
 import type { ScreenshotScreenMask } from './screenshot.ts';
 import type { AppStateRuntimeResult } from './app-state-runtime.ts';
 import type { KeyboardPress, KeyboardReturnKey } from './keyboard.ts';
+import type { VoiceOverResult } from './voiceover.ts';
 import type { ElementTextTarget } from './element-text-target.ts';
 import type { BackMode } from './back-mode.ts';
 import type { IosSystemSurfaceProvenance } from './ios-system-surface.ts';
@@ -35,6 +37,7 @@ export type RunnerContext = {
   requestId?: string;
   signal?: AbortSignal;
   appBundleId?: string;
+  surface?: SessionSurface;
   verbose?: boolean;
   logPath?: string;
   traceLogPath?: string;
@@ -52,6 +55,7 @@ export type RunnerCallOptions = Pick<
   | 'logPath'
   | 'traceLogPath'
   | 'requestId'
+  | 'surface'
   | 'iosXctestrunFile'
   | 'iosXctestDerivedDataPath'
   | 'iosXctestEnvDir'
@@ -329,9 +333,8 @@ export type SnapshotResult = Omit<InteractorSnapshotCapture, 'backend' | 'nodes'
    * something else held it and an earlier observation described that instead (#2682).
    */
   targetActivation?: IosTargetActivation;
-  /** The app an `attachForegroundOwner` capture proved owned the screen for the whole read. */
-  foregroundOwnerApp?: Readonly<{ bundleId: string }>;
-} & SnapshotProvenance;
+} & SnapshotProvenance &
+  Pick<SnapshotCaptureAnnotations, 'foregroundOwnerApp'>;
 
 export type SnapshotRuntimeAcquiredResult = Readonly<{
   stage: 'acquired';
@@ -379,6 +382,7 @@ export type Interactor = InteractorAppActions & {
       appBundleId?: string;
       launchConsole?: string;
       launchArgs?: string[];
+      metroRoutePort?: number;
       terminateRunningApp?: boolean;
       url?: string;
     },
@@ -554,6 +558,7 @@ export type Interactor = InteractorAppActions & {
   /** Optional: owners with no live keyboard status read leave it undefined. Each owner answers with
    *  its own {@link KeyboardStatusResult} kind. */
   keyboardStatus?(): Promise<KeyboardStatusResult>;
+  voiceOver?(): Promise<VoiceOverResult>;
   /** Optional: platforms with no keyboard-dismiss concept leave it undefined. */
   keyboardDismiss?(): Promise<KeyboardDismissResult>;
   /** Optional: platforms with no keyboard-return concept leave it undefined. */

@@ -53,6 +53,22 @@ test('a refused connect keeps the server hint in front of unconfirmed cleanup gu
   );
 });
 
+test('a rejected --max-minutes prints its typed field and hint', async () => {
+  const env = cloudEnv();
+  const fetchMock = stubCloudApi();
+  fetchMock.mockResolvedValueOnce(
+    Response.json({ error: 'invalid_request', field: 'maxMinutes' }, { status: 400 }),
+  );
+  fetchMock.mockResolvedValueOnce(Response.json({ error: 'not_found' }, { status: 404 }));
+  const refused = await runCliCapture([...connectArgs, '--max-minutes', '2'], { env });
+  expect(JSON.parse(refused.stdout).error).toMatchObject({
+    code: 'INVALID_ARGS',
+    message: 'The cloud session API rejected --max-minutes.',
+    hint: expect.stringContaining('--max-minutes 5'),
+    details: { status: 400, reason: 'invalid_request', field: 'maxMinutes', cleanup: 'released' },
+  });
+});
+
 function stubCatalogOffers(offers: Array<{ vendor: string; platform: string }>) {
   const fetchMock = stubCloudApi();
   const sessions = globalThis.fetch;

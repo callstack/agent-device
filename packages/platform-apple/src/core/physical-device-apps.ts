@@ -10,8 +10,9 @@ import type { IosAppInfo, IosDeviceAppProcesses } from './app-info.ts';
 export async function listCoreDeviceApps(
   device: DeviceInfo,
   filter: AppsFilter,
+  signal?: AbortSignal,
 ): Promise<IosAppInfo[]> {
-  return await listIosDeviceApps(device, filter);
+  return await listIosDeviceApps(device, filter, { signal });
 }
 
 export async function terminateCoreDeviceApp(device: DeviceInfo, bundleId: string): Promise<void> {

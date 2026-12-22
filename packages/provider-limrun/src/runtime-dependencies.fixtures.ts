@@ -55,6 +55,9 @@ export function stubLimrunRuntimeDependencies(): LimrunRuntimeDependencies {
       deviceAdbInvocation: (serial, command) =>
         androidAdbInvocation(androidAdbSerialTarget(serial), command),
       hostAdbInvocation: (command) => androidAdbInvocation(androidAdbHostTarget(), command),
+      createAdbRoute: () => ({ androidAdbRoute: true as const }),
+      closeAdbRoute: async () => {},
+      excludeHostSerial: () => () => {},
       classifyAdbFailure,
       adbError: async (message) => new AppError('COMMAND_FAILED', message),
     },

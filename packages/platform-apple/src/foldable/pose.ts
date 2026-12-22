@@ -310,8 +310,10 @@ async function awaitPoseLitPanel(
   signal: AbortSignal | undefined,
 ): Promise<AppleDeviceDisplay | undefined> {
   const posePanel = (inventory: AppleDisplayInventory) => {
-    const panel = litPanelOf(inventory);
-    return panel?.primary === (pose === 'closed') ? panel : undefined;
+    // Closing lights the primary panel at once, but the inner backlight stays on for seconds while
+    // that panel shows nothing, so the primary panel the table falls back to counts once it is lit.
+    const panel = pose === 'closed' ? inventory.activeDisplay : litPanelOf(inventory);
+    return panel?.power === 'lit' && panel.primary === (pose === 'closed') ? panel : undefined;
   };
   // CONSERVATIVE: The guest switches panel power after the hinge stop, so the first read can name
   // the panel lit before the fold; wait for the pose's panel and omit `screen` at the deadline.

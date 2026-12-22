@@ -153,10 +153,19 @@ test('the settings leg rule names the read leg only for a lone readable setting'
   assert.equal(resolveSettingsRuntimePlan([]).use, settingsRuntimeUse);
 });
 
+test('a lone readable dnd is the read leg and any dnd state is the write leg', () => {
+  const read = resolveSettingsRuntimePlan(['dnd']);
+  assert.equal(read.kind, 'read');
+  assert.equal(read.use, settingReadUse);
+  if (read.kind === 'read') assert.equal(read.setting, 'dnd');
+  // dnd serves no write, so its state lands on the write leg, where the parse refuses it.
+  assert.equal(resolveSettingsRuntimePlan(['dnd', 'on']).use, settingsRuntimeUse);
+});
+
 test('every readable setting is answered by the read use', () => {
   // The list is what both the descriptor's classification and the daemon's admitted operation are
   // built from, so a name that joins it without an owner answering it is caught where it is declared.
-  assert.deepEqual([...READABLE_SETTINGS], ['text-size']);
+  assert.deepEqual([...READABLE_SETTINGS].sort(), ['dnd', 'text-size']);
   for (const setting of READABLE_SETTINGS) {
     assert.equal(resolveSettingsRuntimePlan([setting]).use, settingReadUse);
   }

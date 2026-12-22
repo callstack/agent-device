@@ -162,6 +162,17 @@ public enum SnapshotContentTranslation {
     }
     return CGSize(width: viewportBox.minX, height: viewportBox.minY)
   }
+
+  /// Translates a window content-space frame into the screen's space by the window's screen origin
+  /// (#5798, ADR 0004). A placed iPad window reports its subtree from its own top-left, while the
+  /// live element frame and the tap are in the screen's space, so the window origin is the exact
+  /// vector — applied even to a small nonzero offset, never by a tolerance. A window frame that
+  /// cannot answer translates nothing: an unknown origin is never invented, so the frame is
+  /// returned unchanged.
+  public static func screenSpaceFrame(_ frame: CGRect, windowFrame: CGRect?) -> CGRect {
+    guard let windowFrame, SnapshotGeometry.isPositiveFinite(windowFrame) else { return frame }
+    return frame.offsetBy(dx: windowFrame.minX, dy: windowFrame.minY)
+  }
 }
 
 public enum SnapshotGeometrySpace: Equatable {

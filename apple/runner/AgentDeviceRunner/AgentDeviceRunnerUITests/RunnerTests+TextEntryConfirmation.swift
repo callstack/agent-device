@@ -144,7 +144,8 @@ extension RunnerTests {
   /// The text a request leaves in the field once trailing submit keys are pressed rather than typed.
   static func textEntryRequestWithoutSubmitKeys(_ text: String) -> String {
     var request = text
-    while request.hasSuffix("\n") || request.hasSuffix("\r") {
+    // "\r\n" is one grapheme cluster, so the "\n" and "\r" suffixes never match it.
+    while request.hasSuffix("\r\n") || request.hasSuffix("\n") || request.hasSuffix("\r") {
       request.removeLast()
     }
     return request

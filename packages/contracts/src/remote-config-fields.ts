@@ -57,6 +57,11 @@ export type CloudProviderProfileFields = {
   providerNetworkLogs?: boolean;
   /** With `providerNetworkLogs`: comma-separated tunnel selectors replacing the default capture list. */
   providerNetworkHosts?: string;
+  /**
+   * Comma-separated tunnel selectors whose traffic leaves through the daemon host without inspection
+   * or a HAR. Exclusive with `providerNetworkLogs`.
+   */
+  providerEgressHosts?: string;
   awsProjectArn?: string;
   awsDeviceArn?: string;
   awsAppArn?: string;
@@ -85,6 +90,7 @@ export const PROVIDER_PROFILE_FIELD_FLAGS: Readonly<
   providerNoResignApp: '--provider-no-resign-app',
   providerNetworkLogs: '--provider-network-logs',
   providerNetworkHosts: '--provider-network-hosts',
+  providerEgressHosts: '--provider-egress-hosts',
   awsProjectArn: '--aws-project-arn',
   awsDeviceArn: '--aws-device-arn',
   awsAppArn: '--aws-app-arn',

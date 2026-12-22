@@ -584,6 +584,14 @@
       "types": "./src/viewport-runtime.ts",
       "default": "./src/viewport-runtime.ts"
     },
+    "./voiceover": {
+      "types": "./src/voiceover.ts",
+      "default": "./src/voiceover.ts"
+    },
+    "./voiceover-runtime": {
+      "types": "./src/voiceover-runtime.ts",
+      "default": "./src/voiceover-runtime.ts"
+    },
     "./wait": {
       "types": "./src/wait.ts",
       "default": "./src/wait.ts"

@@ -1,6 +1,9 @@
 import type { DeviceInfo, Platform } from '@agent-device/kernel/device';
 import type { JsonObject, JsonValue } from './json.ts';
-import type { AndroidClipboardShellSupport } from './android-clipboard-support.ts';
+import type {
+  AndroidClipboardReadSupport,
+  AndroidClipboardShellSupport,
+} from './android-clipboard-support.ts';
 
 // The composition root names the runtime host through this contract rather than the kernel
 // substrate directly (R13): one host object is the whole configuration surface a runtime reads.
@@ -135,6 +138,10 @@ export type AndroidToolHost = Readonly<{
     device: DeviceInfo,
     signal?: AbortSignal,
   ): Promise<AndroidClipboardShellSupport>;
+  probeClipboardRead?(
+    device: DeviceInfo,
+    check: 'live' | 'bound',
+  ): Promise<AndroidClipboardReadSupport>;
   runAdb(
     device: DeviceInfo,
     args: readonly string[],

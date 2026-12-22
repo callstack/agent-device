@@ -77,3 +77,38 @@ for (const [label, body, reason] of unreadableInfoPlists) {
     });
   });
 }
+
+test.each(['groups', 'group.', 'group.com.example..bad', 'com.example.app'])(
+  'limrun simulator files reject invalid containerType %s before calling fetch',
+  async (containerType) => {
+    const fetchSpy = vi.fn(async () => new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchSpy);
+    const { simulatorFiles } = createLimrunSimulatorFiles(
+      {
+        apiUrl: 'https://instance.invalid/api',
+        token: 'syntheticInstanceCredential',
+      } as Parameters<typeof createLimrunSimulatorFiles>[0],
+      () => ({}),
+      new AbortController().signal,
+    );
+    await expect(
+      simulatorFiles.openContainer({
+        device: limrunIosSimulator,
+        bundleId: 'com.example.app',
+        containerType,
+        timeoutMs: 1000,
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_ARGS' });
+    await expect(
+      simulatorFiles.copyToHost({
+        device: limrunIosSimulator,
+        bundleId: 'com.example.app',
+        containerType,
+        sourcePath: 'file.bin',
+        destinationPath: '/tmp/unused.bin',
+        timeoutMs: 1000,
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_ARGS' });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  },
+);

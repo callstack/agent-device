@@ -119,9 +119,14 @@ export const STORE_OWNED_SESSION_STATE_FIELDS: ReadonlySet<string> = new Set([
   // #4585: `SessionStore.updateOpenDevice` records the launch identity of the boot above in the
   // same write. Close compares it with the current emulator process before it stops the device.
   'androidLaunchIdentity',
+  // The same lifetime-checked device transition commits the route that teardown releases.
+  'metroForward',
   // #4237: `close` marks a session it keeps through `SessionStore.markCloseEffectsUnconfirmed`.
   'closeEffectsUnconfirmed',
   'createdAt',
+  // #5129: the borrowed-open fact the session publisher stamps into the constructed record; the
+  // repeat-open gate only reads it, and a new lifetime starts unmarked.
+  'borrowedAttemptParent',
   // #2833: the request path reports session activity through `SessionStore.noteSessionActivity`, so
   // the only writer of this field is the store that owns the record.
   'lastActivityAtMs',

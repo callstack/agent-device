@@ -20,7 +20,7 @@ export type AndroidHelperInput =
 
 type AndroidAutomationRequest =
   | { action: 'input'; input: AndroidHelperInput }
-  | { action: 'app'; input: { kind: 'open'; packageName: string } }
+  | { action: 'app'; input: { kind: 'open'; packageName: string }; signal: AbortSignal }
   | { action: 'screenshot' }
   | { action: 'focus' };
 
@@ -81,16 +81,20 @@ export async function runAndroidAutomationHelper(
   true | AndroidHelperAppResult | AndroidHelperScreenshot | AndroidHelperFocus | undefined
 > {
   const { action } = request;
+  const signal = request.action === 'app' ? request.signal : undefined;
+  signal?.throwIfAborted();
   const deviceKey = getAndroidSnapshotHelperSessionDeviceKey(device);
-  if (!(await getLiveAndroidSnapshotHelperSession(deviceKey))?.commands.has(action))
-    return undefined;
+  const session = await getLiveAndroidSnapshotHelperSession(deviceKey);
+  if (!session?.commands.has(action)) return undefined;
   const timeoutMs = action === 'input' ? admitInputTimeoutMs() : ACTION_POLICY[action].timeoutMs;
-  const prepared = await prepareAndroidAutomationHelper(device);
+  const prepared = await prepareAndroidAutomationHelper(device, signal);
   try {
     const headers = await runAndroidSnapshotHelperSessionTouchCommand({
       deviceKey,
+      session,
       action,
       helper: androidAutomationHelperIdentity(prepared.artifact),
+      signal,
       payloadBase64: encodeHelperPayload(request, timeoutMs),
       timeoutMs,
     });
@@ -114,12 +118,8 @@ export async function runAndroidAutomationHelper(
             };
     }
   } catch (error) {
-    if (
-      ACTION_POLICY[action].mutation &&
-      !(error instanceof AppError && error.details?.dispatched === 'no')
-    )
-      throw error;
-    await stopAndroidSnapshotHelperSession(deviceKey);
+    if (shouldRethrowHelperError(request, error)) throw error;
+    await stopAndroidSnapshotHelperSession(session);
     emitDiagnostic({
       level: 'warn',
       phase: `android_helper_${action}_fallback`,
@@ -130,6 +130,25 @@ export async function runAndroidAutomationHelper(
     });
     return undefined;
   }
+}
+
+const FILL_NO_EDITABLE_TARGET_MESSAGE = 'No editable field at the fill point';
+
+function isFinalFillRefusal(request: AndroidAutomationRequest, error: unknown): boolean {
+  return (
+    request.action === 'input' &&
+    request.input.kind === 'fill' &&
+    error instanceof AppError &&
+    error.message === FILL_NO_EDITABLE_TARGET_MESSAGE
+  );
+}
+
+function shouldRethrowHelperError(request: AndroidAutomationRequest, error: unknown): boolean {
+  if (isFinalFillRefusal(request, error)) return true;
+  return (
+    ACTION_POLICY[request.action].mutation &&
+    !(error instanceof AppError && error.details?.dispatched === 'no')
+  );
 }
 
 function decodeHelperDisplays(

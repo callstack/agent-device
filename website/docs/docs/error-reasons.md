@@ -75,6 +75,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 
 | Reason | Meaning |
 | --- | --- |
+| `android-touch-injection-refused` | Android refused to inject one event of a touch gesture after earlier events may have reached the device: `details.dispatched` is `unknown`, `details.injectedEvents` counts the earlier successful injections, and the gesture is not replayed, so inspect the current UI before the next command. |
 | `android-double-tap-helper-unsupported` | The selected helper artifact predates the `doubleTap` plan, so no tap was sent. Recovery: run a release whose helper is API 3 or newer, or refresh the provider's supplied helper artifact. |
 
 ### `clipboard`
@@ -82,6 +83,8 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | Reason | Meaning |
 | --- | --- |
 | `android_clipboard_shell_command_unavailable` | This Android build ships no shell command for the clipboard service. |
+| `android_clipboard_read_no_text` | The Android clipboard contains items but none has explicit text. |
+| `android_clipboard_read_too_large` | The clipboard text exceeds the test IME's single-response limit of 48,000 UTF-8 bytes. |
 
 ### `close`
 
@@ -152,6 +155,12 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `connection_busy` | A connection operation is in progress for the session. |
 | `cloud_session_not_found` | The hosted broker could not find the session for the current credential. |
 
+### `doctor`
+
+| Reason | Meaning |
+| --- | --- |
+| `doctor_inventory_deadline_exceeded` | A platform's device inventory had not answered by the doctor request's result deadline. Doctor stopped that read and reported the other platforms. |
+
 ### `events`
 
 | Reason | Meaning |
@@ -211,13 +220,14 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 
 | Reason | Meaning |
 | --- | --- |
-| `split_view_unavailable` | Split View presets need an iOS simulator with more than one panel and its inner panel lit. |
+| `split_view_unavailable` | Split View presets need an iOS simulator with more than one panel and its inner panel lit. `split-view-exit` also needs its window frame read as a full-height left or right pane, narrower than the lit panel; any other window leaves the divider unproven, so nothing is sent. |
 | `drag_endpoint_is_coordinates` | A gesture drag endpoint is a number or an "x y" point; drag takes a ref or a selector. |
 | `GESTURE_TAP_DUPLICATE_POINT` | Two tap contacts share coordinates, so one contact would press where another already rests. |
 | `GESTURE_PATH_TOO_SHORT` | The gesture path has fewer usable samples than any recognizable motion needs. |
 | `GESTURE_PATH_INVALID_TIMELINE` | The path's sample timeline is not ordered and finite, so no clock can play it back. |
 | `GESTURE_TRAJECTORY_NON_FINITE` | A trajectory sample carries a non-finite coordinate. |
 | `GESTURE_TRAJECTORY_OUT_OF_BOUNDS` | A trajectory sample leaves the viewport, so the contact would press outside the screen, or a two-finger path cannot keep its contacts the minimum span apart inside it. |
+| `android-touch-injection-refused` | Android refused to inject one event of a touch gesture after earlier events may have reached the device: `details.dispatched` is `unknown`, `details.injectedEvents` counts the earlier successful injections, and the gesture is not replayed, so inspect the current UI before the next command. |
 
 ### `home`
 
@@ -262,8 +272,23 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | Reason | Meaning |
 | --- | --- |
 | `app_log_redact_pattern_invalid` | A redaction pattern in `AGENT_DEVICE_APP_LOG_REDACT_PATTERNS` does not compile; `details.patternIndex` names the field and the pattern text is not echoed. |
+| `app_log_redaction_incomplete` | The configured patterns did not finish redacting a window within their deadline, so the window was refused rather than shown. |
 | `APP_LOG_CURSOR_EXPIRED` | The cursor names a position that `logs clear` or rotation removed. `details.earliestCursor` is the oldest position still readable. |
 | `simulator-log-stream-launch-timeout` | The simulator log stream did not start in time. |
+| `simulator-log-scope-unavailable` | The install path of the app could not be read, so the stream cannot be scoped to it. |
+
+### `longpress`
+
+| Reason | Meaning |
+| --- | --- |
+| `android-touch-injection-refused` | Android refused to inject one event of a touch gesture after earlier events may have reached the device: `details.dispatched` is `unknown`, `details.injectedEvents` counts the earlier successful injections, and the gesture is not replayed, so inspect the current UI before the next command. |
+
+### `metro`
+
+| Reason | Meaning |
+| --- | --- |
+| `metro_route_replacement_lost` | A failed open lost the previous Metro tunnel. If the failure already has a reason, metroRouteReason identifies the loss. lostPort and requestedPort name the two ports. |
+| `metro_project_unverified` | A service answered without proving it serves the requested project. |
 
 ### `network`
 
@@ -276,11 +301,15 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | Reason | Meaning |
 | --- | --- |
 | `launch-console-owner-unadmitted` | --launch-console was asked for on an app-launch owner that cannot stream a console. |
+| `android_run_as_unavailable` | `adb shell run-as` cannot drop privileges on this Android device, so no app's dev-server preferences can be written. A forward on the default Metro port 8081 still opens and reports `data.metroPreferencesNotWritten`; any other port refuses with `UNSUPPORTED_OPERATION`. |
 | `boot-owner-unverified` | The session found a stopped device, but its open did not prove it booted the device. |
 | `app-device-scope` | This session drives one macOS app as its own device, so it cannot open or close another app or open a surface other than `app`. Open another app in a separate `--session`. A whole-Mac surface such as `--surface desktop` opens only after the sessions holding app devices on that Mac end. |
+| `metro_route_replacement_lost` | A failed open lost the previous Metro tunnel. If the failure already has a reason, metroRouteReason identifies the loss. lostPort and requestedPort name the two ports. |
 | `claim-lost-during-open` | The device lost the claim this open was made with; close the session and open the device again. |
+| `borrowed-claim-lost-during-open` | A test attempt can no longer prove the parent claim it borrowed: the parent's claim ended or was replaced, or the request carries no suite parent binding. Re-run the attempt from its suite so it borrows a fresh claim. |
 | `runtime-hints-operation-missing` | Runtime hints were requested, but the device runtime admitted no operation to apply or clear them. |
 | `android_port_reverse_rebind_refused` | The endpoint already has a device mapping, which a `--no-rebind` reverse never replaces. |
+| `android_apksim_link_not_opened` | APKSim did not open the link in the app. The app may declare no activity for that link. |
 | `invalid-android-activity-component` | The `--activity` value is not an Android component name. |
 | `android-launch-not-foreground` | The app the helper launched never reached the foreground before the launch budget ran out. |
 | `android-app-close-timeout` | A stop fence ended before the app left the foreground or its killed processes exited. |
@@ -292,6 +321,8 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `invalid-harmony-ability-name` | --activity is not an ability name the module.json5 format can carry. |
 | `launch-arg-not-a-plain-word` | A HarmonyOS --launch-args entry is not a nonempty plain word of letters, digits, and _@%+=:,./-. |
 | `open-not-foreground` | The launch was refused (a locked screen) or the poll answered without the app. |
+| `metro_unreachable` | A local port was requested but no dev server answered. |
+| `metro_project_unverified` | A service answered without proving it serves the requested project. |
 | `android_test_ime_recovery_fence_failed` | The recovery records that keep the IME switch safe could not be persisted, so the switch stays unsafe. |
 
 ### `orientation`
@@ -313,6 +344,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `plugin-unavailable` | The selected plugin cannot supply the requested provider. |
 | `duplicate_provider` | Two plugins claim one provider id, or a plugin claims an id that routing or a built-in provider owns. |
 | `duplicate_replay_backend` | Two plugins claim the same replay backend. |
+| `hosted_replay_unavailable` | The cloud session's provider package does not supply the requested replay backend. |
 | `plugin-registry-closed` | A request tries to load a plugin after the registry closed. |
 | `incompatible_plugin` | The package exports no plugin entry or declares no provider contract this build can load. |
 | `plugin_load_failed` | The plugin's metadata or code could not be read, resolved, or loaded. |
@@ -347,6 +379,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | --- | --- |
 | `sequence-recording-unsupported` | A multi-ref press sequence cannot be recorded; record one press per key, or pass `--no-record`. |
 | `sequence-replay-guard-unsupported` | A multi-ref press sequence cannot carry a replay target guard; re-record one press per key. |
+| `android-touch-injection-refused` | Android refused to inject one event of a touch gesture after earlier events may have reached the device: `details.dispatched` is `unknown`, `details.injectedEvents` counts the earlier successful injections, and the gesture is not replayed, so inspect the current UI before the next command. |
 | `android-double-tap-helper-unsupported` | The selected helper artifact predates the `doubleTap` plan, so no tap was sent. Recovery: run a release whose helper is API 3 or newer, or refresh the provider's supplied helper artifact. |
 
 ### `proxy`
@@ -426,6 +459,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `android-process-probe-unavailable` | `adb pidof` or the resumed-activity read did not answer, so process state is unknown. |
 | `android-kill-process-survived` | `am kill` returned and the process is still running; force-stop it instead. |
 | `android-kill-requires-background-app` | `am kill` only reaps background processes, so it refuses the foreground app. |
+| `hosted_replay_unavailable` | The cloud session's provider package does not supply the requested replay backend. |
 | `timeout` | The cooperative deadline ended the attempt while the abandoned replay may still run. |
 | `timeout_cleanup_pending` | Cleanup of an abandoned replay is still pending, so the suite stops instead of retrying. |
 
@@ -467,6 +501,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `scroll_edge_pass_limit` | `scroll top` or `scroll bottom` reached its pass limit before the edge. |
 | `scroll_edge_no_progress` | The `scroll top` or `scroll bottom` gestures did not move the content. |
 | `scroll_edge_capture_unreadable` | `scroll top` or `scroll bottom` could not read the screen between passes. |
+| `android-touch-injection-refused` | Android refused to inject one event of a touch gesture after earlier events may have reached the device: `details.dispatched` is `unknown`, `details.injectedEvents` counts the earlier successful injections, and the gesture is not replayed, so inspect the current UI before the next command. |
 
 ### `session`
 
@@ -524,6 +559,12 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `observation-unavailable` | The runner answered an observe-only snapshot request without an observe-only snapshot. |
 | `empty-snapshot` | XCTest returned a snapshot with no nodes on an iOS simulator. |
 
+### `swipe`
+
+| Reason | Meaning |
+| --- | --- |
+| `android-touch-injection-refused` | Android refused to inject one event of a touch gesture after earlier events may have reached the device: `details.dispatched` is `unknown`, `details.injectedEvents` counts the earlier successful injections, and the gesture is not replayed, so inspect the current UI before the next command. |
+
 ### `telephony`
 
 | Reason | Meaning |
@@ -539,6 +580,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `android-process-probe-unavailable` | `adb pidof` or the resumed-activity read did not answer, so process state is unknown. |
 | `android-kill-process-survived` | `am kill` returned and the process is still running; force-stop it instead. |
 | `android-kill-requires-background-app` | `am kill` only reaps background processes, so it refuses the foreground app. |
+| `hosted_replay_unavailable` | The cloud session's provider package does not supply the requested replay backend. |
 
 ### `type`
 
@@ -548,6 +590,12 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `android_ime_helper_no_ack` | The test IME helper gave no evidence it attempted the dispatch, so nothing is proven typed. |
 | `android_ime_helper_dispatch_rejected` | The test IME helper answered that it rejected the dispatch, so nothing was typed. |
 | `android_test_ime_rebind_unconfirmed` | The test IME rebind could not be confirmed, so the focused field may have no input session. |
+
+### `voiceover`
+
+| Reason | Meaning |
+| --- | --- |
+| `voiceover_app_not_foreground` | The runner could not verify that the session app was full screen without a system prompt. |
 
 ### `wait`
 
@@ -616,6 +664,8 @@ These reasons can come from more than one command.
 | Reason | Meaning |
 | --- | --- |
 | `android_apksim_control_unavailable` | The named APKSim instance has no available app control socket. |
+| `android_apksim_command_rejected` | APKSim answered a control command with an error. The text is withheld, as it can hold app text. |
+| `android_apksim_app_crashed` | The app crashed on APKSim. `details.crashReportPath` names the report, which can hold typed text. |
 
 ### Android helper install
 
@@ -627,6 +677,12 @@ These reasons can come from more than one command.
 | `mismatched` | The installed helper matches the artifact's versionCode but not its APK checksum. |
 | `unverifiable` | The installed helper's APK checksum could not be read, so its currency stays unproven. |
 
+### Android host serial
+
+| Reason | Meaning |
+| --- | --- |
+| `android-host-serial-held-by-provider` | A managed route published this serial on the host adb server and still owns it. |
+
 ### Android input
 
 | Reason | Meaning |
@@ -637,8 +693,11 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
-| `android-snapshot-helper-not-current` | A current-only check found no current helper: nothing ran, so there is nothing to recover. |
+| `android-snapshot-helper-not-current` | The check could not establish a current build. |
 | `android_snapshot_helper_runtime_occupied` | Another helper process still holds UiAutomation, so nothing can take the runtime. |
+| `android_snapshot_helper_session_not_sent` | The connection failed or closed before the helper proved the session secret. |
+| `android_snapshot_helper_session_exchange_failed` | The command was sent, then the connection failed or closed before the helper answered. |
+| `android_snapshot_helper_session_generation_changed` | The session this command was meant for is no longer the device's ready session. |
 | `android_snapshot_helper_session_request_timeout` | The helper accepted the session request but sent no answer before the command deadline. |
 | `android_snapshot_helper_session_peer_unverified` | The listener could not prove the session secret, so it is not the helper this session launched. |
 | `android_snapshot_helper_session_response_too_large` | The helper answer passed the host byte limit, so the host dropped it. |
@@ -646,11 +705,19 @@ These reasons can come from more than one command.
 | `android_snapshot_helper_session_ready_malformed` | The readiness record the helper sent does not prove this session's protocol, socket, or secret. |
 | `android_snapshot_helper_session_exited_before_ready` | The helper process ended before it reported readiness. |
 
+### Android snapshot helper admission
+
+| Reason | Meaning |
+| --- | --- |
+| `android-snapshot-helper-admission-revoked` | A reset revoked the operation before it could use the helper. |
+| `android-snapshot-helper-route-closed` | The route closed before the operation could use the helper. |
+
 ### Android snapshot helper ownership
 
 | Reason | Meaning |
 | --- | --- |
 | `android-snapshot-helper-ownership-mismatch` | The helper changed or ended before a non-owning read could use its admitted identity. |
+| `android-snapshot-helper-session-unpublished` | The helper process exited before its session could be published. |
 
 ### Android snapshot helper read
 
@@ -698,6 +765,7 @@ These reasons can come from more than one command.
 | `back_swipe_no_change` | The back swipe ran and left the app's screen unchanged. |
 | `back_swipe_unverified` | The back swipe ran, but the screen was already changing or could not be sampled afterwards. |
 | `back_swipe_not_dispatched` | The back swipe was refused before it reached the device. |
+| `voiceover_app_not_foreground` | The runner could not verify that the session app was full screen without a system prompt. |
 | `keyboard_return_unavailable` | A Return on the focused input could not be confirmed; a tap on the field may have landed. |
 | `keyboard_press_unverified` | XCTest could not confirm whether a hardware key reached the app. |
 | `keyboard_press_app_unavailable` | The runner could not confirm the app was in front with no blocking system prompt. |
@@ -1048,6 +1116,7 @@ These reasons can come from more than one command.
 | `device-spec-unsupported` | The request picks a device by OS version, image tag, device mode, baseline, slim simulator features, or class, and nothing on its path honours a spec. |
 | `device-spec-invalid` | A device-spec key was given a value of the wrong type. |
 | `provider-instance-ended` | The device instance behind the lease ended outside the daemon, which ends the lease with it. |
+| `lease-connection-closed` | The provider closed this lease's device connection for good; a later call cannot reach the device. |
 | `LEASE_SESSION_MISMATCH` | The lease scope of the request differs from the lease of its session; `details.field` names the field. |
 | `LEASE_OUTPUT_MISMATCH` | The request does not send the id of the lease that produced the artifact or diagnostics record. |
 | `DEVICE_LEASE_BUSY` | Another lease, or this tenant run, already holds the device; retry after that lease is released or expires. |
@@ -1092,6 +1161,12 @@ These reasons can come from more than one command.
 | --- | --- |
 | `limrun_adb_tunnel_cleaned_up` | The ADB tunnel of this lease was already cleaned up, so nothing can be typed over it. |
 | `limrun_instance_unreachable` | The instance stopped answering, so its app state cannot be read. |
+| `limrun_egress_empty_entry` | The --provider-egress-hosts list has an empty entry, such as a doubled or trailing comma. |
+| `limrun_egress_too_many_domains` | The --provider-egress-hosts list names more than 64 domains, the destination tunnel's limit. |
+| `limrun_egress_with_capture` | Egress routing and network capture were both asked for; an instance has one destination tunnel. |
+| `limrun_egress_hosts_changed` | The lease already routes, or is opening a route for, another --provider-egress-hosts list. |
+| `limrun_egress_invalid_hosts` | The destination tunnel refused an entry of the --provider-egress-hosts list as a host. |
+| `limrun_egress_route_failed` | The destination tunnel for the egress route could not be opened. |
 | `limrun_instance_delete_unconfirmed` | A release could not confirm Limrun deleted the instance, so it may still be billed. |
 | `limrun_lease_released_mid_allocation` | The lease was released while its instance was still being prepared for the allocation. |
 | `limrun_lease_not_live` | The lease holds no live session, so the command that addresses it has nothing to act on. |
@@ -1138,6 +1213,10 @@ These reasons can come from more than one command.
 | `unsupported-device-scope` | The session holds only part of the device, such as one app of a Mac, and the operation needs the whole device. Use a session that holds the whole device. |
 | `unsupported-provider-mode` | The device's provider mode (local, transport-composed or a hosted provider) has no implementation of the operation, or its provider runtime module is missing. |
 | `owner-capability-missing` | The runtime owner lacks a capability the request needs, such as a provider API, an interactor member, an active provider session or a log transport. |
+| `android_clipboard_read_probe_failed` | The Android clipboard read probe could not verify the active input method. |
+| `android_clipboard_read_route_unavailable` | The test IME is inactive, lacks clipboard read support or returned no valid answer. |
+| `android_clipboard_read_denied` | The active test IME could not establish what the clipboard holds: the service was missing, the selected IME was unknown, the device was locked, the READ_CLIPBOARD app-op was denied, or the framework access threw — found before the read or by the revalidation after a negative pair. A read fails closed on this instead of reporting an empty clipboard it could not verify. |
+| `android_clipboard_read_transport_failed` | The clipboard-read broadcast itself failed at the adb transport before the helper could answer: a nonzero exit, a rejected send, or a channel error. Not the clipboard's contents and not a route verdict — the device was reached but did not answer. |
 | `network-capture-post-session` | A hosted provider owns the network path for its session, so a live `network dump` has no source to read. |
 | `provider-session-unavailable` | The provider's session for the device ended, so the runtime has nothing left to serve. |
 | `runtime-contract-invalid` | A platform runtime broke its own contract: an owner advertised an operation it cannot perform, runtime registrations conflict, are missing or do not match the selected device, or a capture runtime returned a durable record for another session or device. Report the device and command. |

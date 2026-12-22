@@ -4,7 +4,11 @@ import { test, expect, vi, beforeEach } from 'vitest';
 import path from 'node:path';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DaemonRequest } from '../../../../core/daemon-request.ts';
-import type { OpenApplicationInput } from '@agent-device/contracts/application-lifecycle-runtime';
+import {
+  OPEN_LAUNCH_ARGUMENTS_SUBJECT,
+  type OpenApplicationInput,
+} from '@agent-device/contracts/application-lifecycle-runtime';
+import { unavailableFact } from '@agent-device/contracts/platform-runtime';
 import { fakeCreateCommandSurface } from '../../../../__tests__/support/command-surface-fake.ts';
 
 const mockResolveTargetDevice = vi.hoisted(() => vi.fn());
@@ -180,23 +184,30 @@ test('open applies stored runtime launchUrl and reports runtime hints', async ()
   }
 });
 
-test('open rejects a false runtime-hints fact before its one implementation bind', async () => {
+const openRefusal = unavailableFact('unsupported-provider-mode', 'Launch without this option.');
+test.each([
+  {
+    feature: 'runtime hints',
+    flags: {},
+    operations: { applyRuntimeHints: openRefusal },
+  },
+  {
+    feature: 'launch arguments',
+    flags: { launchArgs: ['x'], clearAppState: true },
+    operations: {
+      openApplication: {
+        available: true as const,
+        subjects: { [OPEN_LAUNCH_ARGUMENTS_SUBJECT]: openRefusal },
+      },
+    },
+  },
+])('a first open rejects unsupported $feature before binding', async ({ flags, operations }) => {
   const sessionStore = makeSessionStore();
   const device = makeAndroidEmulator();
   mockResolveTargetDevice.mockResolvedValue(device);
   mockInspectDeviceRuntimeFacts.mockImplementationOnce(async (candidate) => {
     const facts = lifecycleRuntimeFacts(candidate);
-    return {
-      ...facts,
-      operations: {
-        ...facts.operations,
-        applyRuntimeHints: {
-          available: false as const,
-          reason: 'unsupported-provider-mode' as const,
-          hint: 'Runtime hints are unavailable for this exact provider-owned cell.',
-        },
-      },
-    };
+    return { ...facts, operations: { ...facts.operations, ...operations } };
   });
 
   const response = await handleSessionCommands({
@@ -208,7 +219,7 @@ test('open rejects a false runtime-hints fact before its one implementation bind
       session: 'runtime-open-false-fact',
       command: 'open',
       positionals: ['Demo'],
-      flags: { platform: 'android' },
+      flags: { platform: 'android', ...flags },
       runtime: { metroHost: '10.0.0.10', metroPort: 8081 },
     },
     sessionName: 'runtime-open-false-fact',
@@ -219,7 +230,12 @@ test('open rejects a false runtime-hints fact before its one implementation bind
 
   expect(response).toMatchObject({
     ok: false,
-    error: { code: 'UNSUPPORTED_OPERATION', message: 'open is not supported on this device' },
+    error: {
+      code: 'UNSUPPORTED_OPERATION',
+      message: 'open is not supported on this device',
+      details: { reason: openRefusal.reason },
+      hint: openRefusal.hint,
+    },
   });
   expect(mockInspectDeviceRuntimeFacts).toHaveBeenCalledTimes(1);
   expect(mockBindDeviceRuntime).not.toHaveBeenCalled();
@@ -287,7 +303,7 @@ test('open applies launch-only flags only to the direct app launch before runtim
   ]);
 });
 
-test('open --metro-port alone defaults the host to 10.0.2.2 on an Android emulator', async () => {
+test('a port without automatic forwarding keeps the emulator loopback alias', async () => {
   const sessionStore = makeSessionStore();
   const sessionName = 'runtime-open-port-only-android';
   const runtimeApplyCalls: Array<{ host?: string; port?: string }> = [];
@@ -355,7 +371,7 @@ test('open --metro-port alone defaults the host to 127.0.0.1 on an iOS simulator
   expect(sessionStore.getRuntimeHints(sessionName)?.hints?.metroHost).toBe('127.0.0.1');
 });
 
-test('open --metro-port alone stays host-ambiguous on a physical Android device', async () => {
+test('a port without automatic forwarding stays host-ambiguous on a physical Android device', async () => {
   const sessionStore = makeSessionStore();
   const sessionName = 'runtime-open-port-only-physical';
   const runtimeApplyCalls: Array<{ host?: string; port?: string }> = [];
@@ -838,6 +854,41 @@ test('a failed launch of another app keeps the replaced hints on the app they we
     appId: 'com.example.metro',
     hints: { metroPort: 8081 },
   });
+});
+
+test('removing unbound transport hints clears the current app before launching another', async () => {
+  const store = makeSessionStore();
+  const session = 'runtime-remove-unbound';
+  mockResolveTargetDevice.mockResolvedValue(makeAndroidEmulator());
+  const open = (app: string, runtime?: DaemonRequest['runtime']) =>
+    runSessionCommand(store, {
+      session,
+      command: 'open',
+      positionals: [app],
+      flags: { platform: 'android' },
+      runtime,
+    });
+  await open('com.example.current');
+  store.setRuntimeHints(session, { platform: 'android', metroPort: 8081 });
+  const effects: string[] = [];
+  mockClearRuntimeHints.mockImplementation(async ({ appId }) => {
+    effects.push(`clear ${appId}`);
+  });
+  mockDispatch.mockImplementation(async (_device, command, positionals) => {
+    effects.push(`${command} ${positionals[0]}`);
+    return {};
+  });
+  const failure = new Error('clear failed');
+  mockClearRuntimeHints.mockRejectedValueOnce(failure);
+  await expect(open('com.example.next', { launchUrl: 'demo://next' })).rejects.toBe(failure);
+  expect(effects).toEqual([]);
+  const result = await open('com.example.next', { launchUrl: 'demo://next' });
+  expect(result.ok).toBe(true);
+  expect(effects).toEqual([
+    'clear com.example.current',
+    'open com.example.next',
+    'open demo://next',
+  ]);
 });
 
 test('an open with new hints clears nothing for replaced hints that no open applied', async () => {

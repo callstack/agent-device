@@ -117,27 +117,53 @@ extension RunnerTests {
     )
   }
 
-  /// The private-AX reader hands over `placeholderValue` beside `value`; the acquisition publishes
-  /// it on the node and reads an empty one as no placeholder, the way every other producer does.
-  func testPrivateAXAcquisitionCarriesTheFieldPlaceholder() {
+  private func privateAXFieldNodes(_ children: [[String: Any]]) -> [RawAXNode] {
     let frame = Self.privateAXFrame
-    let nodes = privateAXNormalizedAcquisition(
+    return privateAXNormalizedAcquisition(
       rawRoot: [
         "type": Int(XCUIElement.ElementType.application.rawValue), "frame": frame(0, 0, 402, 874),
-        "children": [
-          ["type": Int(XCUIElement.ElementType.textField.rawValue), "value": "Type your name",
-            "placeholder": "Type your name", "frame": frame(16, 200, 370, 44), "children": []],
-          ["type": Int(XCUIElement.ElementType.button.rawValue), "label": "Save",
-            "placeholder": "", "frame": frame(16, 300, 370, 44), "children": []]
-        ]
+        "children": children
       ],
       hint: CaptureHint(
         projection: .raw, depth: nil, regularPresentedDepth: nil,
         interactiveOnly: false, customActions: false),
       viewport: CGRect(x: 0, y: 0, width: 402, height: 874),
       interfaceOrientation: RunnerInterfaceOrientation.portrait)
+  }
+
+  /// The private-AX reader hands over `placeholderValue` beside `value`; the acquisition publishes
+  /// it on the node and reads an empty one as no placeholder, the way every other producer does.
+  func testPrivateAXAcquisitionCarriesTheFieldPlaceholder() {
+    let frame = Self.privateAXFrame
+    let nodes = privateAXFieldNodes([
+      ["type": Int(XCUIElement.ElementType.textField.rawValue), "value": "Type your name",
+        "placeholder": "Type your name", "frame": frame(16, 200, 370, 44), "children": []],
+      ["type": Int(XCUIElement.ElementType.button.rawValue), "label": "Save",
+        "placeholder": "", "frame": frame(16, 300, 370, 44), "children": []]
+    ])
 
     XCTAssertEqual(nodes.map(\.placeholder), [nil, "Type your name", nil])
+  }
+
+  /// #5641: the private-AX backend publishes the value the AX server reported, the way the
+  /// simulator AX bridge does: padding is kept and only an empty value reads as no value.
+  /// The identity keys keep their trimmed reading: a padded label, identifier, or placeholder
+  /// arrives trimmed, and a blank one reads as no value.
+  func testPrivateAXAcquisitionPublishesTheReportedValueVerbatim() {
+    let frame = Self.privateAXFrame
+    let nodes = privateAXFieldNodes([
+      ["type": Int(XCUIElement.ElementType.textView.rawValue), "label": "  Bio  ",
+        "value": " Hi there ", "frame": frame(16, 200, 370, 44), "children": []],
+      ["type": Int(XCUIElement.ElementType.textField.rawValue), "identifier": " padded ",
+        "value": " ", "placeholder": " Name ", "frame": frame(16, 260, 370, 44), "children": []],
+      ["type": Int(XCUIElement.ElementType.textField.rawValue), "identifier": "empty",
+        "value": "", "frame": frame(16, 320, 370, 44), "children": []]
+    ])
+
+    XCTAssertEqual(nodes.map(\.value), [nil, " Hi there ", " ", nil])
+    XCTAssertEqual(nodes.compactMap(\.label), ["Bio"])
+    XCTAssertEqual(nodes.compactMap(\.identifier), ["padded", "empty"])
+    XCTAssertEqual(nodes.compactMap(\.placeholder), ["Name"])
   }
 
   func testPrivateAXRegularPresentationProjectsToViewportAndKeepsScrollHint() throws {

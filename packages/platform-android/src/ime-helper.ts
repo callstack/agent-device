@@ -1,5 +1,5 @@
 import { ANDROID_TEXT_CHANNEL_REASONS } from '@agent-device/contracts/command';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { isCommandTimeoutError } from '@agent-device/host-kit/command';
 import { sleep } from '@agent-device/host-kit/retry';
@@ -36,16 +36,20 @@ const ANDROID_IME_HELPER_REGISTRATION_POLL_MS = 100;
 
 const ACTION_INPUT_TEXT_B64 = 'com.callstack.agentdevice.imehelper.ACTION_INPUT_TEXT_B64';
 const ACTION_CLEAR_TEXT = 'com.callstack.agentdevice.imehelper.ACTION_CLEAR_TEXT';
+const ACTION_READ_CLIPBOARD_B64 = 'com.callstack.agentdevice.imehelper.ACTION_READ_CLIPBOARD_B64';
 
 // Finite result-code set mirrored by the helper (TestInputMethodService). All non-zero: the
 // transport prints result=0 when no receiver answered, so 0 is never a valid ack. An ack proves
 // attempted dispatch (and the commitText return), not final field content — fill keeps its single
-// read-back owner. Result data carries codes/lengths only, never user text.
+// read-back owner. Result data carries codes/lengths only, never user text — except the
+// clipboard-read action, whose whole purpose is the copied text, so its ack carries it base64.
 const IME_RESULT_COMMITTED = 1;
 const IME_RESULT_COMMIT_RETURNED_FALSE = 2;
 const IME_RESULT_NO_INPUT_CONNECTION = 3;
 const IME_RESULT_REJECTED_PAYLOAD = 4;
 const IME_RESULT_PROTOCOL_MISMATCH = 5;
+const IME_RESULT_CLIPBOARD_INDETERMINATE = 6;
+const IME_RESULT_CLIPBOARD_IME_CHANGED = 7;
 
 /**
  * Declared per-dispatch payload bound, mirrored by the helper: a base64 extra of at most 64_000
@@ -55,7 +59,7 @@ const IME_RESULT_PROTOCOL_MISMATCH = 5;
  * code-point boundaries; the helper rejects (never truncates) anything above it.
  */
 const IME_HELPER_MAX_BASE64_LENGTH = 64_000;
-const IME_HELPER_MAX_UTF8_BYTES = (IME_HELPER_MAX_BASE64_LENGTH / 4) * 3;
+export const IME_HELPER_MAX_UTF8_BYTES = (IME_HELPER_MAX_BASE64_LENGTH / 4) * 3;
 
 /** What the helper's ordered broadcast acknowledgement reported for one dispatch. */
 export type AndroidImeHelperDispatchOutcome = Readonly<
@@ -64,6 +68,14 @@ export type AndroidImeHelperDispatchOutcome = Readonly<
   | { kind: 'no-input-connection' }
   | { kind: 'rejected-payload'; detail: string }
   | { kind: 'protocol-mismatch' }
+  // The clipboard read's own ack: the helper's primary-clip text, base64 on `data="text=..."`.
+  // A committed ack with no readable text field is `unreadable-ack`, not an empty clipboard.
+  | { kind: 'clipboard-read'; text: string }
+  | { kind: 'clipboard-ime-changed' }
+  // The helper could not establish what the clipboard holds — missing service, unknown IME, a
+  // contradictory presence check, or a thrown access. Distinct from every answered state so the
+  // reader fails closed instead of reporting an empty clipboard it could not verify.
+  | { kind: 'clipboard-indeterminate'; detail: string }
   // `no-receiver`: the broadcast completed and no receiver answered (result=0), as a helper from
   // before the acknowledgement protocol does. `unreadable-ack`: no completion line, or one the
   // host cannot read, which says nothing about the installed helper.
@@ -93,22 +105,34 @@ function readAttemptedUtf16(resultData: string): number | null {
   return match ? Number.parseInt(match[1] ?? '', 10) : null;
 }
 
+function readClipboardReadText(resultData: string): string | null {
+  if (!resultData.startsWith('text=')) return null;
+  const encoded = resultData.slice(5);
+  if (encoded.length > IME_HELPER_MAX_BASE64_LENGTH) return null;
+  const text = Buffer.from(encoded, 'base64').toString('utf8');
+  // Node tolerates malformed base64 and substitutes invalid UTF-8. Require a lossless round trip.
+  return Buffer.from(text, 'utf8').toString('base64') === encoded ? text : null;
+}
+
 function classifyAndroidImeBroadcastResult(
   result: AndroidImeBroadcastResult | null,
+  options: { clipboardRead?: boolean } = {},
 ): AndroidImeHelperDispatchOutcome {
   const unreadable = { kind: 'no-ack', cause: 'unreadable-ack' } as const;
   if (!result) return unreadable;
   if (result.resultCode === 0) return { kind: 'no-ack', cause: 'no-receiver' };
+  if (options.clipboardRead && result.resultCode === IME_RESULT_COMMITTED) {
+    const text = readClipboardReadText(result.resultData);
+    return text === null ? unreadable : { kind: 'clipboard-read', text };
+  }
   switch (result.resultCode) {
-    case IME_RESULT_COMMITTED: {
-      const attemptedUtf16 = readAttemptedUtf16(result.resultData);
-      return attemptedUtf16 === null ? unreadable : { kind: 'committed', attemptedUtf16 };
-    }
+    case IME_RESULT_COMMITTED:
     case IME_RESULT_COMMIT_RETURNED_FALSE: {
       const attemptedUtf16 = readAttemptedUtf16(result.resultData);
-      return attemptedUtf16 === null
-        ? unreadable
-        : { kind: 'commit-returned-false', attemptedUtf16 };
+      if (attemptedUtf16 === null) return unreadable;
+      const kind =
+        result.resultCode === IME_RESULT_COMMITTED ? 'committed' : 'commit-returned-false';
+      return { kind, attemptedUtf16 };
     }
     case IME_RESULT_NO_INPUT_CONNECTION:
       return { kind: 'no-input-connection' };
@@ -116,6 +140,10 @@ function classifyAndroidImeBroadcastResult(
       return { kind: 'rejected-payload', detail: result.resultData || 'rejected' };
     case IME_RESULT_PROTOCOL_MISMATCH:
       return { kind: 'protocol-mismatch' };
+    case IME_RESULT_CLIPBOARD_IME_CHANGED:
+      return options.clipboardRead ? { kind: 'clipboard-ime-changed' } : unreadable;
+    case IME_RESULT_CLIPBOARD_INDETERMINATE:
+      return { kind: 'clipboard-indeterminate', detail: result.resultData || 'indeterminate' };
     default:
       return unreadable;
   }
@@ -187,6 +215,7 @@ function parseAndroidImeHelperManifest(value: unknown): AndroidImeHelperManifest
       ANDROID_IME_HELPER_PROTOCOL,
       MANIFEST_HELPER_LABEL,
     ),
+    clipboardRead: record.clipboardRead === true,
   };
 }
 
@@ -281,6 +310,24 @@ export async function clearAndroidImeHelperText(
 }
 
 /**
+ * Asks the running helper — the active input method service, the one component Android 10+ lets
+ * read the clipboard — for its primary-clip text (#2685). Caller owns the route decision: this
+ * only runs while the helper is already the device's active IME.
+ */
+export async function readAndroidImeHelperClipboard(
+  adb: AndroidAdbExecutor,
+  packageName: string,
+): Promise<AndroidImeHelperDispatchOutcome> {
+  return await sendAndroidImeHelperBroadcast(
+    adb,
+    packageName,
+    ACTION_READ_CLIPBOARD_B64,
+    {},
+    { clipboardRead: true },
+  );
+}
+
+/**
  * Splits text into code-point-safe dispatch chunks, each within the helper's declared per-broadcast
  * byte bound (base64 of the chunk stays under 64_000 chars). Never splits a surrogate pair; the
  * total payload stays unbounded — oversized text is dispatched as ordered chunks, not truncated.
@@ -363,6 +410,7 @@ async function sendAndroidImeHelperBroadcast(
   packageName: string,
   action: string,
   extras: Record<string, string>,
+  classification: { clipboardRead?: boolean } = {},
 ): Promise<AndroidImeHelperDispatchOutcome> {
   const words: ShellWord[] = ['am', 'broadcast', '-p', packageName, '-a', action];
   words.push('--es', 'protocol', ANDROID_IME_HELPER_PROTOCOL);
@@ -380,8 +428,30 @@ async function sendAndroidImeHelperBroadcast(
         packageName,
       });
     }
-    return classifyAndroidImeBroadcastResult(parseAndroidImeBroadcastResult(result.stdout));
+    return classifyAndroidImeBroadcastResult(
+      parseAndroidImeBroadcastResult(result.stdout),
+      classification,
+    );
   } catch (error) {
-    throw discloseAdbInputDispatch(error);
+    // A clipboard read discloses no dispatch: its effect is a device-side read, not editor input,
+    // so a transport failure keeps the failure's own shape.
+    if (!classification.clipboardRead) throw discloseAdbInputDispatch(error);
+    throw await classifyAndroidImeHelperTransportFailure(error);
   }
+}
+
+async function classifyAndroidImeHelperTransportFailure(error: unknown): Promise<unknown> {
+  if (isRequestCanceledError(error)) return error;
+  const failure = error instanceof AppError ? error : undefined;
+  if (failure?.details?.reason !== undefined) return failure;
+  const { PLATFORM_RUNTIME_REASONS } = await import('@agent-device/contracts/platform-runtime');
+  return new AppError(
+    failure?.code ?? 'COMMAND_FAILED',
+    failure?.message ?? 'Android clipboard read broadcast failed.',
+    {
+      ...failure?.details,
+      reason: PLATFORM_RUNTIME_REASONS.androidClipboardReadTransportFailed.reason,
+    },
+    error,
+  );
 }

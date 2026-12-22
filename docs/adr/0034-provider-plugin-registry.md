@@ -106,6 +106,8 @@ A missing replay execution returns `plugin-not-installed` before device binding.
 A package added after daemon startup returns `daemon-plugin-set-stale`.
 The caller finishes sessions and restarts the host.
 A changed plugin set takes effect in the next daemon.
+The [attachment daemon](0042-cloud-sessions-through-installed-plugins.md) is an exception to this recovery rule because it loads only the assigned provider package.
+If that package has no claim for the requested replay backend, the daemon returns `hosted_replay_unavailable` even when a separate replay plugin is installed.
 The inventory lists each plugin claim as `active`, `dormant`, or `failed`.
 The daemon publishes the inventory in `daemon.json` and shows it in `agent-device daemon status`.
 A dormant claim publishes `dormant.reason`; a failed claim publishes `error.reason`.

@@ -1,10 +1,17 @@
-import { beforeEach, expect, test } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
+import { AppError } from '@agent-device/kernel/errors';
 import { attachRefs } from '@agent-device/kernel/snapshot';
 import type {
   AndroidObservationAdapter,
   AndroidObservationHost,
 } from '@agent-device/contracts/android-observation';
 import { createAndroidObservationAdapter } from '@agent-device/platform-android';
+import {
+  clearRequestCanceled,
+  markRequestCanceled,
+  registerRequestAbort,
+  withRequestDeadline,
+} from '@agent-device/host-kit/request';
 import { makeSessionStore } from '../../../__tests__/support/store-factory.ts';
 import { makeAnrDialogObservation } from '../../../__tests__/support/android-anr-observation.ts';
 import { touchCreateCommandSurface } from '../../../__tests__/support/touch-command-surface-fake.ts';
@@ -15,12 +22,6 @@ import {
 } from '../../__tests__/interaction-get-runtime-fixture.ts';
 import { contextFromFlags, makeAndroidSession } from './__tests__/interaction-touch-fixtures.ts';
 import { handleInteractionCommands } from '../index.ts';
-
-// What a full local `press` costs in focus reads. One read before the dispatch. After it, one
-// blocking-dialog read that the escape guard and the after-command dialog check share. When that
-// read shows the app focused with no dialog, it answers both. When it names another package, the
-// escape guard reads the foreground, and the after-command check acts on the shared read. When it
-// names no package, the escape guard reads the foreground, and the after-command check reads again.
 
 const APP = 'com.example.app';
 const LAUNCHER = 'com.google.android.apps.nexuslauncher';
@@ -94,7 +95,7 @@ function focusAnswerObservation(afterDispatch: string): {
   return { observation, focusReads };
 }
 
-async function pressInApp(observation: AndroidObservationAdapter) {
+async function pressInApp(observation: AndroidObservationAdapter, requestId?: string) {
   const sessionStore = makeSessionStore();
   const sessionName = 'android-press-focus-reads';
   const session = makeAndroidSession(sessionName);
@@ -116,7 +117,14 @@ async function pressInApp(observation: AndroidObservationAdapter) {
   sessionStore.publish(sessionName, session);
   return await handleInteractionCommands({
     createCommandSurface: touchCreateCommandSurface,
-    req: { token: 't', session: sessionName, command: 'press', positionals: ['@e1'], flags: {} },
+    req: {
+      token: 't',
+      session: sessionName,
+      command: 'press',
+      positionals: ['@e1'],
+      flags: {},
+      ...(requestId ? { meta: { requestId } } : {}),
+    },
     sessionName,
     sessionStore,
     contextFromFlags,
@@ -125,7 +133,7 @@ async function pressInApp(observation: AndroidObservationAdapter) {
   });
 }
 
-test('a press that keeps the app focused reads one window dump before and one after', async () => {
+test('a press that keeps the app focused reads one window dump before and two after', async () => {
   const { observation, dumps } = dumpsOnlyObservation(focusDump(APP));
 
   const response = await pressInApp(observation);
@@ -133,18 +141,83 @@ test('a press that keeps the app focused reads one window dump before and one af
   expect(response).toMatchObject({ ok: true });
   expect(response?.ok && response.data?.warning).toBeFalsy();
   expect(mockTapPoint).toHaveBeenCalledTimes(1);
-  expect(dumps).toEqual({ pre: 1, post: 1 });
+  expect(dumps).toEqual({ pre: 1, post: 2 });
 });
 
-test('a press that keeps the app focused makes one focus read before and one after on a focus-answering host', async () => {
+test('a press that keeps the app focused makes one shared helper read and one foreground check after dispatch', async () => {
   const { observation, focusReads } = focusAnswerObservation(APP);
 
-  const response = await pressInApp(observation);
+  const readAppState = vi.fn(observation.readAppState);
+  const response = await pressInApp({ ...observation, readAppState });
 
   expect(response).toMatchObject({ ok: true });
   expect(mockTapPoint).toHaveBeenCalledTimes(1);
+  expect(readAppState).toHaveBeenCalledTimes(1);
   expect(focusReads).toEqual({ pre: 1, post: 1 });
 });
+
+test('a switch to Settings after the shared sample refuses the press without replaying it', async () => {
+  const settings = 'com.android.settings';
+  const { observation, focusReads } = focusAnswerObservation(APP);
+  let owner = APP;
+  const readBlockingDialog: AndroidObservationAdapter['readBlockingDialog'] = async (device) => {
+    const sample = await observation.readBlockingDialog(device);
+    if (dispatched) owner = settings;
+    return sample;
+  };
+  const readAppState = vi.fn(async () => ({ package: owner }));
+
+  await expect(
+    pressInApp({ ...observation, readBlockingDialog, readAppState }),
+  ).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    details: { expectedPackage: APP, foregroundPackage: settings },
+  });
+  expect(readAppState).toHaveBeenCalledTimes(1);
+  expect(focusReads).toEqual({ pre: 1, post: 1 });
+  expect(mockTapPoint).toHaveBeenCalledTimes(1);
+});
+
+test.each([0, 50])(
+  'a shared read taking %i ms adds no wait to a 50 ms press budget',
+  async (elapsed) => {
+    vi.useFakeTimers();
+    try {
+      const requestId = 'android-press-deadline';
+      const { observation } = focusAnswerObservation(APP);
+      const readAppState = vi.fn(observation.readAppState);
+      const readBlockingDialog: AndroidObservationAdapter['readBlockingDialog'] = async (
+        device,
+      ) => {
+        const sample = await observation.readBlockingDialog(device);
+        if (dispatched) vi.setSystemTime(Date.now() + elapsed);
+        return sample;
+      };
+      const task = withRequestDeadline(requestId, 50, async () => {
+        const response = await pressInApp(
+          { ...observation, readBlockingDialog, readAppState },
+          requestId,
+        );
+        if (!response) throw new Error('Expected a press response');
+        return response;
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      if (elapsed === 0) {
+        expect(readAppState).toHaveBeenCalledTimes(1);
+        expect(await task).toMatchObject({ ok: true });
+      } else {
+        expect(await task).toMatchObject({
+          ok: false,
+          error: { details: { reason: 'daemon_request_timeout', timeoutMs: 50 } },
+        });
+        expect(readAppState).not.toHaveBeenCalled();
+      }
+      expect(mockTapPoint).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 
 test('an unknown focus after the press reads the blocking dialog again after the escape guard', async () => {
   const { observation, dumps } = dumpsOnlyObservation('');
@@ -249,4 +322,79 @@ test('an app ANR after the press is still recovered and reported', async () => {
     },
   });
   expect(anr.events).toContain(`open ${APP}`);
+});
+
+test.each(['timeout', 'empty'])(
+  'canceling a pending foreground dump stops the press before fallback on %s output',
+  async (outcome) => {
+    const requestId = 'cancel-foreground-dump';
+    const registration = registerRequestAbort(requestId);
+    let started!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let postReads = 0;
+    const aborted = vi.fn();
+    const observation = createAndroidObservationAdapter({
+      runAdb: async (_device, args, options) => {
+        if (!dispatched || ++postReads !== 2) {
+          return { exitCode: 0, stdout: focusDump(APP), stderr: '' };
+        }
+        await new Promise<void>((resolve) => {
+          options?.signal?.addEventListener(
+            'abort',
+            () => {
+              aborted();
+              resolve();
+            },
+            { once: true },
+          );
+          started();
+        });
+        if (outcome === 'timeout') {
+          throw new AppError('COMMAND_FAILED', 'adb timed out', { args, timeoutMs: 10_000 });
+        }
+        return { exitCode: 0, stdout: '', stderr: '' };
+      },
+      readSnapshotNodes: async () => [],
+      openApp: async () => undefined,
+    });
+    try {
+      const press = pressInApp(observation, requestId);
+      await pending;
+      markRequestCanceled(requestId);
+      expect(aborted).toHaveBeenCalledTimes(1);
+      expect(await press).toMatchObject({
+        ok: false,
+        error: { details: { reason: 'request_canceled' } },
+      });
+      expect(postReads).toBe(2);
+      expect(mockTapPoint).toHaveBeenCalledTimes(1);
+    } finally {
+      clearRequestCanceled(requestId, registration);
+    }
+  },
+);
+
+test('a canceled press dispatches its tap once and never replays it', async () => {
+  const requestId = 'android-press-canceled';
+  registerRequestAbort(requestId);
+  try {
+    mockTapPoint.mockImplementation(async () => {
+      dispatched = true;
+      markRequestCanceled(requestId);
+      return { pressed: true };
+    });
+    const { observation } = dumpsOnlyObservation(focusDump(APP));
+
+    const response = await pressInApp(observation, requestId);
+
+    expect(response).toMatchObject({
+      ok: false,
+      error: { details: { reason: 'request_canceled' } },
+    });
+    expect(mockTapPoint).toHaveBeenCalledTimes(1);
+  } finally {
+    clearRequestCanceled(requestId);
+  }
 });

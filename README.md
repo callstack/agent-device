@@ -44,6 +44,16 @@ agent-device help workflow
 
 Run `doctor` yourself before you hand the CLI to an agent. `help workflow` links to the guides for debugging, replay, and profiling.
 
+### Cursor plugin manifest
+
+The [Cursor-format manifest](.cursor-plugin/plugin.json) points to four [skills](skills/): device automation, iOS simulators, Android emulators, and exploratory testing. Install the agent-device CLI separately where the agent runs. Loading the plugin in Cursor and Grok Build is unverified.
+
+With your app installed on a local simulator, try this prompt:
+
+> Use agent-device to open my app on the local iOS simulator. Check the sign-in screen and save a screenshot. If no simulator is available, stop.
+
+Local use needs no DeviceRouter account. For paid hosted sessions, see [Cloud devices with DeviceRouter](#cloud-devices-with-devicerouter).
+
 ### Drive an app from the CLI
 
 Add a contact in the built-in iOS Contacts app:
@@ -157,7 +167,7 @@ The same session and evidence model works at every step: the agent explores the 
 
 **One endpoint. Every simulator.** [DeviceRouter by Callstack](https://agent-device.dev/router) gives AI agents a wide variety of hosted iOS and Android devices from the same CLI.
 
-- **Many providers, one booking:** `connect cloud` picks a provider by price, availability, and capabilities (`--device`, `--os`, `--needs`).
+- **Choose your provider:** Add `--vendor <id>` to `connect cloud` to use only that provider. Otherwise, DeviceRouter tries matching providers from lowest to highest price per minute. Narrow the matches with `--device`, `--os` and `--needs`.
 - **One API key, one prepaid balance:** each session costs the provider's list price per minute, with no markup. [See pricing](https://agent-device.dev/router).
 - **Spending caps built in:** `--max-minutes` limits how long a session runs, and `--max-usd` caps what it can charge.
 - **Virtual devices only:** every device is a simulator or an emulator. Capabilities differ by provider; see [Device clouds](https://agent-device.dev/docs/device-clouds#devicerouter).

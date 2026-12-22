@@ -34,7 +34,7 @@ export function createHostDiagnostics(
     ): Promise<DoctorCheck | undefined> => {
       if (platform === 'android') {
         const { androidToolchainCheck } = await loadAndroidMechanics();
-        return await androidToolchainCheck(env, process.platform);
+        return await androidToolchainCheck(env, process.platform, undefined, context.signal);
       }
       if (platform === 'vega') {
         const { active } = vega ?? {};
@@ -43,17 +43,17 @@ export function createHostDiagnostics(
       }
       if (platform === 'harmonyos') {
         const { active } = harmony ?? {};
-        if (active) return await active.operations.toolchainCheck();
+        if (active) return await active.operations.toolchainCheck(context.signal);
         return await pluginAbsenceCheck('HarmonyOS', harmony);
       }
       if (platform === 'linux') {
         const { active } = linux ?? {};
-        if (active) return await active.operations.toolchainCheck();
+        if (active) return await active.operations.toolchainCheck(context.signal);
         return await pluginAbsenceCheck('Linux', linux);
       }
       if (platform === 'ios' || platform === 'macos' || platform === 'apple') {
         const { appleToolchainCheck } = await import('@agent-device/platform-apple/doctor');
-        return await appleToolchainCheck();
+        return await appleToolchainCheck(context.signal);
       }
       return undefined;
     },
@@ -61,13 +61,19 @@ export function createHostDiagnostics(
       device: DeviceInfo,
       context: HostDiagnosticsContext,
     ): Promise<readonly DoctorCheck[]> => {
+      if (device.platform === 'apple') {
+        const { applePhysicalDeviceReadinessCheck } =
+          await import('@agent-device/platform-apple/doctor');
+        const check = await applePhysicalDeviceReadinessCheck(device, context);
+        return check ? [check] : [];
+      }
       if (device.platform !== 'android') return [];
       const { androidDeviceChecks } = await loadAndroidMechanics();
       return await androidDeviceChecks(device, context);
     },
     ambientChecks: async (context: HostDiagnosticsContext): Promise<readonly DoctorCheck[]> => {
       if (!web?.active) return [];
-      return [await web.active.operations.browserLifecycleCheck(context.stateDir)];
+      return [await web.active.operations.browserLifecycleCheck(context.stateDir, context.signal)];
     },
     warmupCheck: async (
       device: DeviceInfo,

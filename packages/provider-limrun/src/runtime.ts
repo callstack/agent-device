@@ -433,12 +433,20 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
       await this.rejectRefusedProfileFields(context);
     }
     await this.joinCreation(owner, context);
-    // A repeat allocation can ask for the capture, or retry one that could not start. A lease a teardown has
-    // already taken starts nothing: `captures.start` reads the owner's own live session, and what this lease
-    // has is that teardown's to end.
-    if (context?.flags?.providerNetworkLogs === true && owner.capture?.phase !== 'capturing') {
+    // A repeat allocation can ask for the capture or the egress route, or retry one that could not start. A
+    // lease a teardown has already taken starts nothing: `captures.start` reads the owner's own live session,
+    // and what this lease has is that teardown's to end.
+    const flags = context?.flags;
+    if (flags?.providerNetworkLogs === true && owner.capture?.phase !== 'capturing') {
       const captures = await this.captures();
-      await captures.start(owner, context.flags.providerNetworkHosts, context.outputs);
+      await captures.start(owner, {
+        kind: 'capture',
+        hostList: flags.providerNetworkHosts,
+        outputs: context?.outputs,
+      });
+    } else if (typeof flags?.providerEgressHosts === 'string') {
+      const { openLimrunEgressRoute } = await import('./network-egress.ts');
+      await openLimrunEgressRoute(await this.captures(), owner, flags);
     }
     // A release or shutdown that took the lease while this call waited owns the instance the create made, and
     // answers for it. This caller is refused for that teardown, with what it came to, rather than being handed
@@ -769,7 +777,8 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
     const held = this.leases.get(leaseId)?.capture;
     const capture = await captures.list(leaseId, held);
     if (capture) return (await import('./network-har.ts')).networkArtifacts(capture);
-    return held && { provider: LIMRUN_PROVIDER, status: 'pending', cloudArtifacts: [] };
+    if (held === undefined || held.phase === 'routing') return undefined;
+    return { provider: LIMRUN_PROVIDER, status: 'pending', cloudArtifacts: [] };
   }
 
   private async attachSession(
@@ -855,7 +864,7 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
     return this.liveSession(this.leases.get(leaseId));
   }
 
-  private getSessionForDevice(device: DeviceInfo): LimrunRuntimeSession | undefined {
+  getSessionForDevice(device: DeviceInfo): LimrunRuntimeSession | undefined {
     const parsed = parseLimrunDeviceId(device.id);
     if (!parsed) return undefined;
     const session = this.liveSessionForLease(parsed.leaseId);
@@ -906,7 +915,7 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
     if (!session || session.platform === 'android') return session;
     throw unsupported(
       'port reverse',
-      'Direct Limrun iOS sessions cannot reach local host ports; use a bridge public URL.',
+      'For local Metro on Limrun iOS, use open <app> --metro-port <port>. Generic ADB reverse is Android-only.',
     );
   }
 }
@@ -929,6 +938,7 @@ async function loadLimrunPlatformRuntime(
     hasPendingRelease: (device) => runtime.hasPendingRelease(device),
     liveNetworkCaptureEntries: (device) => runtime.liveNetworkCaptureEntries(device),
     getInteractor: (device, runner) => runtime.getInteractor(device, runner),
+    lifecycleSession: (device) => runtime.getSessionForDevice(device),
     getIosRunner: (device) => runtime.getIosRunner(device),
     getDeviceSession: (device) => runtime.getDeviceSession(device),
     resolveAppReference: (device, app) => runtime.resolveAppReference(device, app),

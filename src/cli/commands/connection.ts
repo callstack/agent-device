@@ -2,14 +2,23 @@ import {
   cloudConnectionUnavailable,
   CLOUD_CONNECTION_REASONS,
   readCloudConnection,
-  refuseContendedConnection,
   removeCloudConnection,
   withConnectionLock,
 } from '../connection/cloud-connection-record.ts';
+import {
+  CloudStopPending,
+  renderCharge,
+  pendingCharge,
+} from '../connection/cloud-session-charge.ts';
 import { admitPairedHostedCaller } from '../connection/cloud-access.ts';
-import { forgetCloudConnection, releaseCloudConnection } from '../connection/cloud-connect.ts';
+import {
+  claimCloudDisconnect,
+  forgetCloudConnection,
+  releaseCloudConnection,
+} from '../connection/cloud-connect.ts';
 import {
   connectHostedCloud,
+  hostedSessionCost,
   leaseReleaseWarning,
   type CloudConnection,
   type HostedPublication,
@@ -499,6 +508,7 @@ export const disconnectCommand: ClientCommandHandler = async ({
   client,
   host,
   claimedConnection,
+  claimedCloudGeneration,
   claimedConnectionStateDir,
 }) => {
   if (flags.forget && flags.session === undefined) throw remoteSessionRequiredError(undefined);
@@ -515,6 +525,15 @@ export const disconnectCommand: ClientCommandHandler = async ({
       ? claimRemoteConnectionState({ stateDir, session: flags.session })
       : claimedConnection;
   const location = { stateDir, session: claimed?.session ?? flags.session ?? 'default' };
+  const cloud = flags.forget
+    ? undefined
+    : claimCloudDisconnect(
+        location,
+        claimed,
+        host.env,
+        flags.session !== undefined,
+        claimedCloudGeneration,
+      );
   return await withConnectionLock(
     stateDir,
     location.session,
@@ -523,11 +542,27 @@ export const disconnectCommand: ClientCommandHandler = async ({
         const state = readRemoteConnectionState(location);
         return await disconnectForget({ client, location, state, host }, flags);
       }
-      return await disconnectClaimed({ client, host, location, claimed }, flags);
+      return await disconnectClaimed(
+        { client, host, location, claimed, generation: cloud?.generation },
+        flags,
+      );
     },
-    flags.forget ? undefined : () => refuseContendedConnection(location, 'disconnect', claimed),
+    cloud?.onContention,
   );
 };
+
+function readDisconnectTarget(
+  location: { stateDir: string; session: string },
+  expectedGeneration?: string,
+) {
+  const record = readCloudConnection(location);
+  const current = readRemoteConnectionState(location);
+  const generation = current?.cloudSession?.generation ?? record?.generation;
+  if ((record || current) && generation !== expectedGeneration) {
+    throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
+  }
+  return { record, current };
+}
 
 /** Tears down the claimed connection under its session lock, once it is still the saved one. */
 async function disconnectClaimed(
@@ -536,13 +571,13 @@ async function disconnectClaimed(
     host: HostEnvironment;
     location: { stateDir: string; session: string };
     claimed: RemoteConnectionState | null;
+    generation?: string;
   },
   flags: CliFlags,
 ): Promise<boolean> {
   const { client, host, location, claimed } = connection;
   const { stateDir } = location;
-  const record = readCloudConnection(location);
-  const current = readRemoteConnectionState(location);
+  const { record, current } = readDisconnectTarget(location, connection.generation);
   if (claimed && !claimed.cloudSession) {
     assertRemoteConnectionRecord(location, current, claimed);
   }
@@ -642,25 +677,35 @@ async function disconnectCloud(
   client: ConnectionCommandParams['client'],
 ): Promise<boolean> {
   if (flags.session === undefined) throw remoteSessionRequiredError(undefined);
-  const { cloudSessionId, leaseReleaseError } = await releaseCloudConnection({
-    ...connection,
-    client,
-  });
-  removeCloudConnection(connection.location);
   const { session } = connection.location;
+  const result = await releaseCloudConnection({ ...connection, client, waitForCharge: true }).catch(
+    (error: unknown) => {
+      if (error instanceof CloudStopPending) return error;
+      throw error;
+    },
+  );
+  if (result instanceof CloudStopPending) {
+    const cloudSessionId = result.sessionId;
+    await writeCommandOutput(
+      flags,
+      { session, cloudSessionId, released: false, charge: pendingCharge },
+      () =>
+        `Cloud stop still pending. Retry disconnect.\n${renderCharge(cloudSessionId, pendingCharge)}`,
+    );
+    return true;
+  }
+  removeCloudConnection(connection.location);
+  const { cloudSessionId, leaseReleaseError, charge } = result;
   await writeCommandOutput(
     flags,
-    {
-      connected: false,
-      session,
-      cloudSessionId,
-      released: true,
-      ...(leaseReleaseError ? { leaseReleaseError } : {}),
+    { connected: false, session, cloudSessionId, released: true, charge, leaseReleaseError },
+    () => {
+      const lines = [`Ended cloud session "${session}".`];
+      if (leaseReleaseError) lines[0] += ` ${leaseReleaseWarning(session, leaseReleaseError)}`;
+      if (charge && cloudSessionId) lines.push(renderCharge(cloudSessionId, charge));
+      if (cloudSessionId) lines.push(`Cloud session: ${cloudSessionId}`);
+      return lines.join('\n');
     },
-    () =>
-      leaseReleaseError
-        ? `Ended cloud session "${session}". ${leaseReleaseWarning(session, leaseReleaseError)}`
-        : `Ended cloud session "${session}".`,
   );
   return true;
 }
@@ -715,9 +760,15 @@ async function disconnectProvider(
   return true;
 }
 
-export const connectionCommand: ClientCommandHandler = async ({ positionals, flags, host }) => {
-  if (positionals[0] !== 'status') {
-    throw new AppError('INVALID_ARGS', 'connection accepts only: status');
+export const connectionCommand: ClientCommandHandler = async (input) => {
+  const { positionals, flags, host } = input;
+  if (positionals[0] === 'cost')
+    return hostedSessionCost(input, resolveConnectionStateDir(flags, host));
+  if (positionals[0] !== 'status' || positionals.length !== 1) {
+    throw new AppError(
+      'INVALID_ARGS',
+      'Use connection status or connection cost <cloud-session-id>.',
+    );
   }
   const { session, state, stateDir } = readRequestedConnectionState(flags, host);
   if (!state) {

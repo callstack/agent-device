@@ -17,13 +17,18 @@ import { stripUndefined } from '@agent-device/kernel/record';
 export function maestroOperationDispatchRequest(
   replay: ReplayDispatchRequest,
   operation: MaestroDaemonOperationRequest,
+  resolvedRuntime: ReplayDispatchRequest['runtime'] = replay.runtime,
 ): ReplayDispatchRequest {
   const dispatch = stripUndefined({
     ...replay.dispatch,
+    ...(operation.command === 'open' && replay.runtime === undefined && resolvedRuntime
+      ? { inheritedOpenRuntime: true as const }
+      : {}),
     ...maestroDispatchOptions(operation.dispatch),
   });
   return stripUndefined({
     ...replay,
+    runtime: resolvedRuntime,
     command: operation.command,
     positionals: operation.positionals,
     input: operation.input,

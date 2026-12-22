@@ -31,8 +31,23 @@ test.each([
     expect(operation).toMatchObject({ available: false });
   }
   expect(facts.deployApp).toMatchObject({ reason: 'owner-capability-missing' });
+  expect(facts.sendPushNotification).toMatchObject({ reason: 'owner-capability-missing' });
+});
+
+test('refuses push on a Limrun watchOS simulator while deployment stays available', () => {
+  const watch = { ...limrunIosDevice, appleOs: 'watchos' as const };
+  const facts = limrunAppDeploymentFacts(
+    {
+      host: unusedLimrunRuntimeHost(),
+      ownsDevice: () => true,
+      bindDeployment: async () => ({}),
+    },
+    watch,
+  );
+  expect(facts.deployApp).toEqual({ available: true });
   expect(facts.sendPushNotification).toMatchObject({
-    reason: device.platform === 'apple' ? 'owner-capability-missing' : 'unsupported-provider-mode',
+    available: false,
+    reason: 'unsupported-provider-mode',
   });
 });
 
@@ -87,14 +102,12 @@ test.each([
     for (const fact of [facts.deployApp, facts.materializeAppSource, facts.deployMaterializedApp]) {
       expect(fact).toEqual({ available: true });
     }
-    expect(facts.sendPushNotification).toMatchObject({ available: device.platform === 'apple' });
-    if (device.platform === 'apple') {
-      await operations.sendPushNotification?.({
-        appId: 'com.example.app',
-        payload: { aps: { alert: 'hello' } },
-      });
-      expect(sendPushNotification).toHaveBeenCalledOnce();
-    }
+    expect(facts.sendPushNotification).toEqual({ available: true });
+    await operations.sendPushNotification?.({
+      appId: 'com.example.app',
+      payload: device.platform === 'apple' ? { aps: { alert: 'hello' } } : { extras: { a: 1 } },
+    });
+    expect(sendPushNotification).toHaveBeenCalledOnce();
     await operations.deployApp?.({
       app: 'com.example.app',
       appPath: '/tmp/app',
@@ -172,6 +185,32 @@ test.each([
     await expect(pending).rejects.toBe(abortReason);
   },
 );
+
+test('an admitted Limrun push fails typed when the bound deployment has no push operation', async () => {
+  const operations = createLimrunAppDeploymentOperations(
+    {
+      host: unusedLimrunRuntimeHost(),
+      ownsDevice: () => true,
+      bindDeployment: async () => ({
+        deployApp: async () => ({ packageName: 'com.example.app' }),
+        materializeAppSource: async () => ({
+          installablePath: '/tmp/app.apk',
+          cleanup: async () => {},
+        }),
+        deployMaterializedApp: async () => ({ packageName: 'com.example.app' }),
+        uninstallApp: async () => ({ wasInstalled: false as const }),
+      }),
+    },
+    androidDevice,
+    new AbortController().signal,
+  );
+  await expect(
+    operations.sendPushNotification!({ appId: 'com.example.app', payload: {} }),
+  ).rejects.toMatchObject({
+    code: 'UNSUPPORTED_OPERATION',
+    message: 'Limrun push operation is unavailable',
+  });
+});
 
 async function rejectWhenAborted(signal: AbortSignal | undefined): Promise<never> {
   return await new Promise<never>((_resolve, reject) => {

@@ -242,6 +242,7 @@ function linuxFacts(device: DeviceInfo): RuntimeFacts<PlatformRuntimeOperations>
     acceptAlert: linuxPlatformLeafUnavailable,
     dismissAlert: linuxPlatformLeafUnavailable,
     keyboard: linuxPlatformLeafUnavailable,
+    voiceOver: linuxPlatformLeafUnavailable,
     audioProbeCapture: linuxAudioProbeUnavailable,
     audioProbeQuery: linuxAudioProbeUnavailable,
     perf: linuxPlatformLeafUnavailable,

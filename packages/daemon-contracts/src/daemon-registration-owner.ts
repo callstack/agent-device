@@ -20,7 +20,9 @@ import {
   DAEMON_TEARDOWN_GRACE_MS,
 } from './daemon-process.ts';
 import {
+  hostPlatform,
   readCurrentOwnerIdentity,
+  readProcessIdentityFacts,
   readProcessStartTime,
   type OwnerIdentity,
 } from '@agent-device/host-kit/process';
@@ -91,6 +93,7 @@ export type DaemonRegistrationFields = Readonly<{
   localSocket?: true;
   socketPort?: number;
   httpPort?: number;
+  httpInstanceId?: string;
   token: string;
   version: string;
   codeOrigin: DaemonCodeOrigin;
@@ -292,8 +295,24 @@ export type DaemonStartupLaunch = Readonly<{
    */
   channel?: ExecDetachedChannel;
   readIdentity(): OwnerIdentity;
+  /** Resolves the startup birth before retirement; this is not authorization to signal. */
+  readRetirementIdentity(): Promise<OwnerIdentity>;
+  /**
+   * Ends the launch's Windows birth probe once its result can decide nothing, on a terminal
+   * path that retires or keeps nothing: readiness, or the connect-denied refusal that signals
+   * no daemon. Recorded birth evidence is kept either way; the in-flight CIM query is the one
+   * subprocess the launch owns.
+   */
+  releaseRetirementProbe(): void;
 }>;
-type OwnedStartup = { launch: DaemonStartupLaunch; joined: boolean; startTime?: string };
+type OwnedStartup = {
+  launch: DaemonStartupLaunch;
+  joined: boolean;
+  startTime?: string;
+  pendingBirth?: Promise<void>;
+  /** Cancels the in-flight Windows birth probe; safe once it has settled or never ran. */
+  cancelBirthProbe?: () => void;
+};
 type PrivateReplayState = {
   paths: Readonly<DaemonPaths>;
   startups: OwnedStartup[];
@@ -301,6 +320,16 @@ type PrivateReplayState = {
   retirement?: Promise<DaemonRetirementResult>;
 };
 const privateReplayStates = new WeakMap<OwnedReplayStateDir, PrivateReplayState>();
+/**
+ * The Windows startup birth probe's floor, the bound its read had before #5608. One CIM query
+ * answered in up to 5.83 s on the hosts #5608 measured, so a probe this short always lost the
+ * read and a child that never published registration retired unproven. The probe instead asks
+ * within the client's startup deadline (so a retry inherits the remaining window) and never
+ * beyond eight seconds, the bound on one Windows identity read everywhere in host-kit:
+ * retirement after a stall waits at that bound at most, and readiness never waits for the probe.
+ */
+const STARTUP_BIRTH_PROBE_MIN_TIMEOUT_MS = 2_000;
+const WINDOWS_IDENTITY_BUDGET_MS = 8_000;
 
 /** Creates deletion authority only for a fresh private replay directory. */
 export function createOwnedReplayStateDir(): OwnedReplayStateDir {
@@ -323,6 +352,12 @@ export function launchDaemonProcess(
     /** The daemon's working directory: the one its client resolves relative paths against. */
     cwd: string;
     ownedStateDir?: OwnedReplayStateDir;
+    /**
+     * The absolute readiness deadline this launch's client judges against, as `Date.now()`
+     * epoch milliseconds, shared by every retry of the startup. Windows clamps the remaining
+     * time to 2–8 s for the birth probe, which may outlast readiness.
+     */
+    startupDeadlineMs?: number;
   }>,
 ): DaemonStartupLaunch {
   const owned = input.ownedStateDir && requirePrivateReplayState(input.ownedStateDir, input.paths);
@@ -355,18 +390,70 @@ export function launchDaemonProcess(
           recoverStartupBirth(boundPaths, startup);
           return { pid: monitored.pid, startTime: startup.startTime ?? null };
         },
+        async readRetirementIdentity() {
+          recoverStartupBirth(boundPaths, startup);
+          if (!startup.startTime && !startup.joined && startup.pendingBirth) {
+            await startup.pendingBirth;
+            recoverStartupBirth(boundPaths, startup);
+          }
+          // The identity the retirement acts on is resolved; the CIM query is spent either way.
+          settleBirthProbe(startup);
+          return { pid: monitored.pid, startTime: startup.startTime ?? null };
+        },
+        releaseRetirementProbe() {
+          settleBirthProbe(startup);
+        },
       }),
       joined: false,
     };
     if (owned) owned.startups.push(startup);
     void monitored.exited.then(() => {
       startup.joined = true;
+      // A settled exit leaves the probe nothing to feed; an in-flight CIM query is the one
+      // subprocess this launch still owns. Evidence already recorded stays recorded.
+      settleBirthProbe(startup);
     });
-    startup.startTime = readProcessStartTime(monitored.pid) ?? undefined;
+    // Readiness can use matching records while Windows queries the child off the event loop.
+    if (hostPlatform() === 'win32') {
+      const probe = new AbortController();
+      startup.cancelBirthProbe = () => probe.abort();
+      startup.pendingBirth = readProcessIdentityFacts(monitored.pid, {
+        timeoutMs: windowsStartupBirthProbeBudgetMs(input.startupDeadlineMs),
+        signal: probe.signal,
+      }).then(
+        ({ startTime }) => {
+          if (startup.joined || !startTime) return;
+          recoverStartupBirth(boundPaths, startup);
+          startup.startTime ??= startTime;
+        },
+        () => {},
+      );
+    } else {
+      startup.startTime = readProcessStartTime(monitored.pid) ?? undefined;
+    }
     return startup.launch;
   } finally {
     fs.closeSync(logFd);
   }
+}
+
+/**
+ * The Windows startup birth probe's budget: the startup deadline's remaining window, bounded by
+ * the identity read's own budget so the probe never outlasts the slowest read this codebase
+ * funds. A deadline already past, or none given, keeps the probe's short floor so short-budget
+ * cleanup stays bounded.
+ */
+function windowsStartupBirthProbeBudgetMs(startupDeadlineMs: number | undefined): number {
+  const remaining = startupDeadlineMs === undefined ? 0 : startupDeadlineMs - Date.now();
+  return Math.min(
+    WINDOWS_IDENTITY_BUDGET_MS,
+    Math.max(STARTUP_BIRTH_PROBE_MIN_TIMEOUT_MS, remaining),
+  );
+}
+
+/** Stops the birth probe once its result can decide nothing: recorded evidence is kept. */
+function settleBirthProbe(startup: OwnedStartup): void {
+  startup.cancelBirthProbe?.();
 }
 
 function recoverStartupBirth(paths: DaemonPaths, startup: OwnedStartup): void {
@@ -376,6 +463,8 @@ function recoverStartupBirth(paths: DaemonPaths, startup: OwnedStartup): void {
   const lock = readProcessLock(paths.lockPath);
   if (!processLockHoldsDaemonIdentity(lock, registration)) return;
   startup.startTime = registration.startTime;
+  // Matching records established the birth; the probe can decide nothing more.
+  settleBirthProbe(startup);
 }
 
 function requirePrivateReplayState(
@@ -461,7 +550,7 @@ export async function stopAndRetireDaemon(
     if (input.ownedStateDir) {
       owned = requirePrivateReplayState(input.ownedStateDir, input.paths);
       owned.sealed = true;
-      observed = confirmOwnedStartupIdentity(owned, observed);
+      observed = await confirmOwnedStartupIdentity(owned, observed);
       if (owned.retirement) return await owned.retirement;
     }
   } catch (error) {
@@ -501,19 +590,21 @@ export async function stopAndRetireDaemon(
   return result;
 }
 
-function confirmOwnedStartupIdentity(
+async function confirmOwnedStartupIdentity(
   owned: PrivateReplayState,
   observed: ObservedDaemonIdentity | null,
-): ObservedDaemonIdentity | null {
+): Promise<ObservedDaemonIdentity | null> {
   if (!observed) {
     if (owned.startups.length === 0) return null;
     throw unownedStartupError();
   }
   const startup = owned.startups.find(({ launch }) => launch.pid === observed.pid);
   if (!startup) throw unownedStartupError();
-  const { launch } = startup;
-  const identity = observed.startTime ? observed : { ...observed, ...launch.readIdentity() };
-  if (launch.startTime && launch.startTime === identity.startTime) return identity;
+  const launched = await startup.launch.readRetirementIdentity();
+  // Retirement now holds the evidence the probe existed to deliver; the query is spent.
+  startup.launch.releaseRetirementProbe();
+  const identity = observed.startTime ? observed : { ...observed, ...launched };
+  if (launched.startTime && launched.startTime === identity.startTime) return identity;
   throw unownedStartupError();
 }
 

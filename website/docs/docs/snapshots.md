@@ -204,6 +204,11 @@ when it has one, and its `rect`:
 }
 ```
 
+On TV web apps, the page hit test identifies the element over a control. If both appear in the
+snapshot, `coveredBy.kind` matches the covering element's `kind`. For example, an editable HTML
+input appears as `text-field`. If scope or filtering removes the input, the hit test still describes
+it by its role or tag, such as `input`.
+
 A persistent bar publishes `persistentBar: true`. Its `coveredBy.kind` is `tab-bar`, `toolbar`,
 `navigation-bar`, or `bottom-navigation`. The cover can be identified by its type,
 role, or subrole. Other covers use their presented role. For example, an alert's container may
@@ -326,8 +331,11 @@ gets renumbered along the way, so `details.indexTree` tells you which numbering 
 - `runner-quality-payload` — a quality-only tree no command lists. Match `details.frame` against a
   `snapshot --raw` capture to find that node.
 
-iOS snapshots use XCTest on simulators and physical devices. You can't pick the capture backend. `--raw` switches between two strategies, and each strategy
-decides which backends it tries.
+On a simulator, `snapshotQuality.reasonCode: "bridge-fallback"` means the XCTest runner served a
+healthy capture when the accessibility bridge was unavailable or inapplicable.
+
+You can't pick the capture backend. On simulators and physical devices, `--raw` changes which
+backends the XCTest runner tries.
 
 - Regular (non-`--raw`) capture starts with the XCTest tree. When that comes back **sparse** for a
   screen XCTest cannot read, it retries with a query sweep and then a private accessibility
@@ -380,6 +388,9 @@ decides which backends it tries.
   to conservative behavior there, and `androidSnapshot.occlusionScanUnavailable: true` tells you so.
 - `--raw` returns the tree as captured. It also keeps nodes Android marks invisible and stale
   application windows.
+- With `--raw --json`, Android nodes include `importantForAccessibility` when the snapshot helper
+  reports it. Both `true` and `false` are preserved. The field is absent when the value is unknown.
+  A layout container can report `false` while its children remain accessible to TalkBack.
 - `--raw` nodes carry four interaction facts that default and `-i` snapshots leave out. An absent
   field means the capture could not read it, not `false`:
   - `clickable`: the node accepts a tap.

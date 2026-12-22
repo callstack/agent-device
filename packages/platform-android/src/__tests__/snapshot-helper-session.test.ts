@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'vitest';
 import { captureAndroidSnapshotWithHelperSession } from '../snapshot-helper-session.ts';
-import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
+import {
+  resetAndroidSnapshotHelperSessions,
+  runAndroidHelperOneShot,
+} from '../snapshot-helper-session-lifecycle.ts';
 import { isAndroidSnapshotHelperRuntimeOccupiedError } from '../snapshot-helper-retirement.ts';
 import {
   createSessionProvider,
@@ -11,6 +14,7 @@ import {
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { mkdtempForTest } from './test-utils/tmp-dir.ts';
+import { currentInstallCheck } from './test-utils/android-snapshot-helper.ts';
 import {
   withDiagnosticsScope,
   registerDiagnosticSensitiveValue,
@@ -49,12 +53,15 @@ test('selects supported idle commands and keeps one helper across full, short an
     for (const [captureIndex, idleWait] of (
       [undefined, 'full', 'short', 'none'] as const
     ).entries()) {
-      const output = await captureAndroidSnapshotWithHelperSession({
-        adb: provider.exec,
-        adbProvider: provider,
-        deviceKey: `android:idle-policy-${index}`,
-        idleWait,
-      });
+      const output = await captureAndroidSnapshotWithHelperSession(
+        {
+          adb: provider.exec,
+          adbProvider: provider,
+          deviceKey: `android:idle-policy-${index}`,
+          idleWait,
+        },
+        currentInstallCheck(),
+      );
       assert.match(output?.xml ?? '', /persistent helper snapshot/);
       assert.equal(output?.metadata.sessionReused, captureIndex > 0);
     }
@@ -70,13 +77,16 @@ test('allows a persistent session snapshot to use the helper command budget', as
   const calls: (readonly string[])[] = [];
   const provider = createSessionProvider({ calls, responseDelayMs: 25 });
 
-  const output = await captureAndroidSnapshotWithHelperSession({
-    adb: provider.exec,
-    adbProvider: provider,
-    deviceKey: 'android:emulator-5554',
-    timeoutMs: 10,
-    commandTimeoutMs: 4_000,
-  });
+  const output = await captureAndroidSnapshotWithHelperSession(
+    {
+      adb: provider.exec,
+      adbProvider: provider,
+      deviceKey: 'android:emulator-5554',
+      timeoutMs: 10,
+      commandTimeoutMs: 4_000,
+    },
+    currentInstallCheck(),
+  );
 
   assert.match(output?.xml ?? '', /snapshot 1/);
   assert.equal(output?.metadata.transport, 'persistent-session');
@@ -87,13 +97,16 @@ test('retires a persistent session that exceeds the helper command budget', asyn
   const calls: (readonly string[])[] = [];
   const provider = createSessionProvider({ calls, responseDelayMs: 50 });
 
-  const output = await captureAndroidSnapshotWithHelperSession({
-    adb: provider.exec,
-    adbProvider: provider,
-    deviceKey: 'android:emulator-5554',
-    timeoutMs: 10,
-    commandTimeoutMs: 20,
-  });
+  const output = await captureAndroidSnapshotWithHelperSession(
+    {
+      adb: provider.exec,
+      adbProvider: provider,
+      deviceKey: 'android:emulator-5554',
+      timeoutMs: 10,
+      commandTimeoutMs: 20,
+    },
+    currentInstallCheck(),
+  );
 
   assert.equal(output, undefined);
   assert.equal(
@@ -116,19 +129,22 @@ for (const cancelPoint of ['before the helper is ready', 'while the helper stall
       stalledSnapshots: 1,
       ...(cancelPoint === 'while the helper stalls' ? { onStalledSnapshot: cancel } : {}),
     });
-    const capture = captureAndroidSnapshotWithHelperSession({
-      adb: provider.exec,
-      adbProvider: {
-        ...provider,
-        spawn: (args, options) => {
-          const process = provider.spawn!(args, options);
-          if (cancelPoint === 'before the helper is ready') cancel();
-          return process;
+    const capture = captureAndroidSnapshotWithHelperSession(
+      {
+        adb: provider.exec,
+        adbProvider: {
+          ...provider,
+          spawn: (args, options) => {
+            const process = provider.spawn!(args, options);
+            if (cancelPoint === 'before the helper is ready') cancel();
+            return process;
+          },
         },
+        deviceKey: 'android:emulator-5554',
+        signal: controller.signal,
       },
-      deviceKey: 'android:emulator-5554',
-      signal: controller.signal,
-    });
+      currentInstallCheck(),
+    );
 
     await assert.rejects(capture, /wait deadline exceeded/);
     assert.equal(processes[0]?.killed, true);
@@ -137,11 +153,14 @@ for (const cancelPoint of ['before the helper is ready', 'while the helper stall
       true,
     );
 
-    const next = await captureAndroidSnapshotWithHelperSession({
-      adb: provider.exec,
-      adbProvider: provider,
-      deviceKey: 'android:emulator-5554',
-    });
+    const next = await captureAndroidSnapshotWithHelperSession(
+      {
+        adb: provider.exec,
+        adbProvider: provider,
+        deviceKey: 'android:emulator-5554',
+      },
+      currentInstallCheck(),
+    );
     assert.match(next?.xml ?? '', /snapshot 1/);
     assert.equal(next?.metadata.sessionReused, false);
     assert.equal(processes.length, 2);
@@ -159,12 +178,15 @@ test('canceled capture joins canceled external cleanup before returning', async 
     stalledCleanup: true,
     onStalledSnapshot: () => controller.abort(new Error('wait deadline exceeded')),
   });
-  const capture = captureAndroidSnapshotWithHelperSession({
-    adb: provider.exec,
-    adbProvider: provider,
-    deviceKey: 'android:emulator-5554',
-    signal: controller.signal,
-  });
+  const capture = captureAndroidSnapshotWithHelperSession(
+    {
+      adb: provider.exec,
+      adbProvider: provider,
+      deviceKey: 'android:emulator-5554',
+      signal: controller.signal,
+    },
+    currentInstallCheck(),
+  );
 
   const outcome = await Promise.race([
     capture.then(
@@ -193,18 +215,21 @@ test('release the transport could not confirm falls back instead of failing the 
   });
 
   for (const attempt of [1, 2]) {
-    const output = await captureAndroidSnapshotWithHelperSession({
-      adb: provider.exec,
-      adbProvider: provider,
-      deviceKey: 'android:emulator-5554',
-    });
+    const output = await captureAndroidSnapshotWithHelperSession(
+      {
+        adb: provider.exec,
+        adbProvider: provider,
+        deviceKey: 'android:emulator-5554',
+      },
+      currentInstallCheck(),
+    );
     assert.equal(output, undefined, `attempt ${attempt}`);
   }
   // The malformed answer backs the session off, so the second command goes straight to one-shot.
   assert.equal(processes.length, 1);
 });
 
-test('capture refuses a device the previous teardown found the helper still running', async () => {
+test('the next launch refuses a device the previous teardown found the helper still running', async () => {
   const calls: (readonly string[])[] = [];
   const processes: FakeAndroidProcess[] = [];
   const provider = createSessionProvider({
@@ -215,21 +240,29 @@ test('capture refuses a device the previous teardown found the helper still runn
     runtimeRelease: 'occupied',
   });
 
-  const failed = await captureAndroidSnapshotWithHelperSession({
-    adb: provider.exec,
-    adbProvider: provider,
-    deviceKey: 'android:emulator-5554',
-  });
-  assert.equal(failed, undefined);
-
-  await assert.rejects(
-    captureAndroidSnapshotWithHelperSession({
+  const failed = await captureAndroidSnapshotWithHelperSession(
+    {
       adb: provider.exec,
       adbProvider: provider,
       deviceKey: 'android:emulator-5554',
-    }),
+    },
+    currentInstallCheck(),
+  );
+  assert.equal(failed, undefined);
+
+  // The failed build is backed off, so the one-shot launch that answers instead recovers the
+  // release in its turn, and refuses before it launches anything.
+  let launched = false;
+  await assert.rejects(
+    runAndroidHelperOneShot(
+      { deviceKey: 'android:emulator-5554', adb: provider.exec, command: 'snapshot' },
+      async () => {
+        launched = true;
+      },
+    ),
     isAndroidSnapshotHelperRuntimeOccupiedError,
   );
+  assert.equal(launched, false);
 });
 
 test('allows device retirement beyond host-process grace before falling back', async () => {
@@ -242,11 +275,14 @@ test('allows device retirement beyond host-process grace before falling back', a
     forceStopDelayMs: 300,
   });
 
-  const output = await captureAndroidSnapshotWithHelperSession({
-    adb: provider.exec,
-    adbProvider: provider,
-    deviceKey: 'android:emulator-5554',
-  });
+  const output = await captureAndroidSnapshotWithHelperSession(
+    {
+      adb: provider.exec,
+      adbProvider: provider,
+      deviceKey: 'android:emulator-5554',
+    },
+    currentInstallCheck(),
+  );
 
   assert.equal(output, undefined);
   assert.equal(processes[0]?.killed, true);
@@ -256,11 +292,14 @@ test('invalidates and falls back from the helper session after a malformed respo
   const calls: (readonly string[])[] = [];
   const provider = createSessionProvider({ calls, responseMode: 'malformed' });
 
-  const output = await captureAndroidSnapshotWithHelperSession({
-    adb: provider.exec,
-    adbProvider: provider,
-    deviceKey: 'android:emulator-5554',
-  });
+  const output = await captureAndroidSnapshotWithHelperSession(
+    {
+      adb: provider.exec,
+      adbProvider: provider,
+      deviceKey: 'android:emulator-5554',
+    },
+    currentInstallCheck(),
+  );
 
   assert.equal(output, undefined);
   assert.equal(
@@ -289,11 +328,14 @@ test('the session fallback diagnostic reads the typed timeout reason', async () 
       { debug: true, logPath, session: 'android-test', requestId: 'req-1', command: 'snapshot' },
       async () => {
         registerDiagnosticSensitiveValue('sensitive-device-value');
-        const output = await captureAndroidSnapshotWithHelperSession({
-          adb: provider.exec,
-          adbProvider: provider,
-          deviceKey: 'android:sensitive-device-value',
-        });
+        const output = await captureAndroidSnapshotWithHelperSession(
+          {
+            adb: provider.exec,
+            adbProvider: provider,
+            deviceKey: 'android:sensitive-device-value',
+          },
+          currentInstallCheck(),
+        );
         assert.equal(output, undefined);
       },
     );

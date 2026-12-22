@@ -64,6 +64,8 @@ import {
   appsRuntimeUse,
 } from '@agent-device/contracts/platform-runtime-operations';
 import { ensureAppsRuntimeReady, listAppsFromRuntime } from '../../../execution/apps-runtime.ts';
+import { composeAndroidEmulatorLaunchStop } from '../../android-emulator-launch-stop.ts';
+import { requestCwd } from '../../../core/context.ts';
 import type {
   BindDeviceRuntime,
   InspectDeviceRuntimeFacts,
@@ -88,6 +90,8 @@ export type SessionInventoryCommandInput = Readonly<{
   platformServices: DaemonPlatformServices;
   bindDevice?: BindDeviceRuntime;
   providerAppCatalog?: ProviderAppCatalog;
+  /** This daemon's policy denies `device-shutdown`, so a failed boot's launch stop may not signal. */
+  deviceShutdownDenied?: boolean;
 }>;
 
 export async function handleSessionInventoryCommands(
@@ -112,6 +116,7 @@ export async function handleSessionInventoryCommands(
         platformServices: params.platformServices,
         inspectFacts: params.inspectFacts,
         providerAppCatalog: params.providerAppCatalog,
+        deviceShutdownDenied: params.deviceShutdownDenied,
       });
     default:
       return null;
@@ -254,6 +259,7 @@ function inventoryDeviceQuery(
       env,
     ),
     androidSerialAllowlist: resolveSortedAndroidSerialAllowlist(flags ?? {}, env),
+    ...(allowsHostDevice(req) ? { includeAppSimulators: true as const } : {}),
   };
 }
 
@@ -308,6 +314,16 @@ async function capabilitiesInventoryResponse(params: {
       ...(device.platform === 'android' && commandIsAvailableFromFacts('press', facts)
         ? { targetReadiness: { press: 'bounded-geometry' } }
         : {}),
+      // `clipboard` lists under one command name, but its two halves ride independent routes on
+      // Android (#2685): the write needs the build's `cmd clipboard` shell command and the read
+      // needs the test IME active. A shell-capable device opened without the IME therefore still
+      // lists `clipboard`, and a caller needs these keys to tell a write-only target from a
+      // readable one. Projected from the same facts admission reads, one fact per leg.
+      ...(commandIsAvailableFromFacts('clipboard', facts)
+        ? {
+            clipboardActions: clipboardActionsFromFacts(facts),
+          }
+        : {}),
       availableCommands: listRuntimeFactCommands().filter((command) => {
         // A session that already owns an app identity answers appstate itself, so it stays
         // available even when the sessionless runtime probe cannot see a foreground app. The
@@ -323,6 +339,20 @@ async function capabilitiesInventoryResponse(params: {
       }),
     },
   };
+}
+
+/**
+ * Which `clipboard` halves this device admits, read from the same facts admission reads: the
+ * command stays in `availableCommands` when either leg is admitted, and these keys name the legs
+ * so a caller never has to guess which one a listed `clipboard` can run.
+ */
+function clipboardActionsFromFacts(facts: RuntimeFacts<PlatformRuntimeOperations> | undefined): {
+  read: boolean;
+  write: boolean;
+} {
+  const admitted = (operation: RuntimeOperationKey<PlatformRuntimeOperations>) =>
+    facts?.operations[operation]?.available === true;
+  return { read: admitted('readClipboard'), write: admitted('writeClipboard') };
 }
 
 function ownerRefusesSessionAppState(
@@ -344,23 +374,20 @@ function isSessionOwnedAppStateAvailable(
   if (!session) return false;
   if (!isIosFamily(device) && !isMacOs(device)) return false;
   if (!selectorTargetsSessionDevice(flags, session)) return false;
-  return hasSessionAppIdentity(session) || hasMacSessionSurface(device, session);
+  return hasSessionAppIdentity(session) || hasAppleSessionSurface(device, session);
 }
 
 function hasSessionAppIdentity(session: NonNullable<ReturnType<SessionStore['get']>>): boolean {
   return Boolean(session.appName || session.appBundleId);
 }
 
-function hasMacSessionSurface(
+function hasAppleSessionSurface(
   device: DeviceInfo,
   session: NonNullable<ReturnType<SessionStore['get']>>,
 ): boolean {
-  return Boolean(
-    isMacOs(device) &&
-    session.surface !== undefined &&
-    session.surface !== 'app' &&
-    session.surface !== 'frontmost-app',
-  );
+  if (session.surface === undefined || session.surface === 'app') return false;
+  if (isMacOs(device)) return session.surface !== 'frontmost-app';
+  return isIosFamily(device) && session.surface === 'springboard';
 }
 
 async function handleAppsInventory(params: {
@@ -373,6 +400,7 @@ async function handleAppsInventory(params: {
   platformServices: DaemonPlatformServices;
   providerAppCatalog?: ProviderAppCatalog;
   inspectFacts?: InspectDeviceRuntimeFacts;
+  deviceShutdownDenied?: boolean;
 }): Promise<DaemonResponse> {
   const { req, bindDevice, inspectFacts, platformServices } = params;
   const providerCatalogResponse = await resolveProviderAppCatalogResponse(
@@ -395,7 +423,18 @@ async function handleAppsInventory(params: {
   const runtime = runtimeResolution.runtime;
   const readyDevice = await ensureAppsRuntimeReady(
     runtime,
-    resolveDeviceReadinessInput({ flags: req.flags ?? {}, env: params.env }),
+    resolveDeviceReadinessInput({
+      flags: req.flags ?? {},
+      env: params.env,
+      stopUnownedAndroidEmulatorLaunch: composeAndroidEmulatorLaunchStop({
+        sessionStore: params.sessionStore,
+        sessionName: params.sessionName,
+        workspace: requestCwd(req, params.sessionStore.host),
+        command: req.command,
+        callerCwd: req.meta?.cwd,
+        deviceShutdownDenied: params.deviceShutdownDenied === true,
+      }),
+    }),
   );
   const apps = await listAppsFromRuntime(runtime, readyDevice, appsFilter);
   return appsInventoryResponse(apps);

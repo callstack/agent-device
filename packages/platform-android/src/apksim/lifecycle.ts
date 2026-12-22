@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { runCmdBackground, type ExecBackgroundResult } from '@agent-device/host-kit/command';
 import {
   readCurrentOwnerIdentity,
@@ -5,48 +6,132 @@ import {
 } from '@agent-device/host-kit/process';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
 import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, discloseDispatchAfterSteps } from '@agent-device/kernel/errors';
 import type { OpenApplicationInput } from '@agent-device/contracts/application-lifecycle-runtime';
 import { registerApksimOwner } from './owner.ts';
 import { apksimEnv } from './packages.ts';
-import { instanceRoot, controlUnavailable, type Control } from './control.ts';
+import {
+  commandRejected,
+  instanceRoot,
+  controlUnavailable,
+  isPongReply,
+  socketListens,
+  type Control,
+} from './control.ts';
+import { appCrashed, readCrashReport, type CrashReport } from './crash.ts';
+import { startLink } from './links.ts';
+
+// A Java crash kept the process for 1.9 s while APKSim wrote the report of every thread.
+const CRASH_EXIT_MS = 5000;
 
 type Running = {
   packageName: string;
   child: ExecBackgroundResult['child'];
   exited: Promise<void>;
   registration?: ReturnType<typeof registerApksimOwner>;
+  stopping?: true;
+  /** The report that this run wrote when it crashed. */
+  crash?: CrashReport;
 };
 
-export function launchOptions(input: OpenApplicationInput) {
+export type AppCrash = { path: string; packageName: string };
+
+const INT32_LIMIT = 2 ** 31;
+const intentExtraValues = new Map<string, (value: string) => boolean>([
+  ['--es', () => true],
+  ['--ez', (value) => value === 'true' || value === 'false'],
+  [
+    '--ei',
+    (value) =>
+      /^-?\d+$/.test(value) && Number(value) >= -INT32_LIMIT && Number(value) < INT32_LIMIT,
+  ],
+]);
+
+function splitIntentExtras(launchArgs: readonly string[]) {
+  const options: string[] = [];
+  const extras: string[] = [];
+  for (let index = 0; index < launchArgs.length; index += 1) {
+    const flag = launchArgs[index]!;
+    const accepts = intentExtraValues.get(flag);
+    if (!accepts) {
+      options.push(flag);
+      continue;
+    }
+    const key = launchArgs[index + 1];
+    const value = launchArgs[index + 2];
+    if (!key || value === undefined || !accepts(value) || (key + value).includes('\0')) {
+      throw new AppError(
+        'INVALID_ARGS',
+        'apksim intent extras are --es KEY VALUE, --ez KEY true|false and --ei KEY INT32, without null bytes.',
+        { flag, index },
+      );
+    }
+    extras.push(flag, key, value);
+    index += 2;
+  }
+  return { options, extras };
+}
+
+export function launchOptions(input: OpenApplicationInput, link?: string) {
   const { activity, launchArgs = [], clearAppState } = input.execution;
+  const { options, extras } = splitIntentExtras(launchArgs);
+  // A link launch starts no activity of its own, so it would drop the extras.
+  if (link !== undefined && extras.length > 0)
+    throw new AppError('INVALID_ARGS', 'apksim intent extras cannot be combined with a link.', {
+      dispatched: 'no',
+    });
   if (
-    input.runtimeLaunchUrl ||
-    input.positionals.length > 1 ||
-    launchArgs.some(
+    options.some(
       (arg) =>
         !['--window', '--headless', '--fresh'].includes(arg) && !/^--profile=[a-z-]+$/.test(arg),
     )
   ) {
     throw new AppError(
       'UNSUPPORTED_OPERATION',
-      'apksim accepts --window, --headless, --fresh and --profile=NAME launch arguments.',
+      'apksim accepts --window, --headless, --fresh, --profile=NAME and --es, --ez or --ei KEY VALUE launch arguments.',
     );
   }
   return {
-    fresh: clearAppState || launchArgs.includes('--fresh'),
+    fresh: clearAppState || options.includes('--fresh'),
     args: [
-      ...(launchArgs.includes('--window') ? ['--window'] : ['--headless']),
+      ...(options.includes('--window') ? ['--window'] : ['--headless']),
       ...(activity ? ['--activity', activity] : []),
-      ...launchArgs
+      ...options
         .filter((arg) => arg.startsWith('--profile='))
         .flatMap((arg) => ['--profile', arg.slice(10)]),
+      ...(extras.length > 0 ? ['--', ...extras] : []),
     ],
   };
 }
 
+function systemErrorCode(error: unknown): string | undefined {
+  if (!(error instanceof Error)) return undefined;
+  const { code, errno } = error as NodeJS.ErrnoException;
+  return typeof errno === 'number' ? code : undefined;
+}
+
+function startFailure(error: unknown): AppError {
+  if (error instanceof AppError) {
+    const errno = systemErrorCode(error.cause);
+    return new AppError(error.code, error.message, { cmd: 'android', ...(errno ? { errno } : {}) });
+  }
+  const errno = systemErrorCode(error);
+  return new AppError('COMMAND_FAILED', 'apksim did not start.', {
+    cmd: 'android',
+    ...(errno ? { errno, hint: startHint(errno) } : {}),
+  });
+}
+
+function startHint(errno: string): string {
+  return errno === 'E2BIG'
+    ? 'The launch arguments are too long (E2BIG). Shorten them and retry.'
+    : `The daemon host cannot start android (${errno}). Check the Android CLI installation.`;
+}
+
 export class ApksimProcesses {
   private readonly running = new Map<string, Running>();
+  /** The latest run that opened on each instance. It stays after the exit, to name its crash. */
+  private readonly opened = new Map<string, Running>();
 
   owns(instance: string, name: string): boolean {
     const run = this.running.get(instance);
@@ -54,6 +139,8 @@ export class ApksimProcesses {
   }
 
   async stop(instance: string, target?: string): Promise<void> {
+    // A close ends the crash it would report, also when the crashed run has already exited.
+    if (!target || this.opened.get(instance)?.packageName === target) this.opened.delete(instance);
     const run = this.running.get(instance);
     if (!run) return;
     if (target && target !== run.packageName)
@@ -61,6 +148,7 @@ export class ApksimProcesses {
         'INVALID_ARGS',
         'The requested package does not own this apksim instance.',
       );
+    run.stopping = true;
     if (!run.registration?.current()) {
       await this.terminate(run);
       return;
@@ -84,6 +172,45 @@ export class ApksimProcesses {
     await Promise.all([...this.running.keys()].map(async (name) => await this.stop(name)));
   }
 
+  /** The crash that ended the latest app that opened, optionally only for one package. */
+  async crashReport(
+    instance: string,
+    packageName: string | undefined,
+    signal?: AbortSignal,
+  ): Promise<AppCrash | undefined> {
+    const run = this.opened.get(instance);
+    if (packageName !== undefined && run?.packageName !== packageName) return undefined;
+    return await this.crashOf(instance, run, signal);
+  }
+
+  /** Names the crash when a command gets no answer because the app crashed. */
+  reportCrashes(instance: string, control: Control): Control {
+    return watchCrash(
+      control,
+      async (signal) => await this.crashReport(instance, undefined, signal),
+    );
+  }
+
+  /** An app that is going down but still running gets time to exit and write its report. */
+  private async crashOf(
+    instance: string,
+    run: Running | undefined,
+    signal?: AbortSignal,
+  ): Promise<AppCrash | undefined> {
+    if (!run) return undefined;
+    if (
+      this.running.get(instance) === run &&
+      !(await socketListens(path.join(instanceRoot(instance), 'control.sock'), signal))
+    )
+      await awaitWithSignal(
+        settleWithin(() => run.exited, CRASH_EXIT_MS),
+        signal,
+      );
+    // Another run can replace or remove the report after this run wrote it.
+    if (!run.crash || readCrashReport(instance)?.identity !== run.crash.identity) return undefined;
+    return { path: run.crash.path, packageName: run.packageName };
+  }
+
   async requireStopped(instance: string, control: Control, signal: AbortSignal): Promise<void> {
     try {
       await control('ping', signal);
@@ -97,38 +224,75 @@ export class ApksimProcesses {
   }
 
   async launch(
+    androidCli: string,
     instance: string,
     packageName: string,
     args: string[],
     control: Control,
     signal: AbortSignal,
+    link?: string,
   ): Promise<void> {
     signal.throwIfAborted();
-    const { child, wait } = runCmdBackground(
-      'android',
-      ['apksim', '--', 'run', packageName, '--instance', instance, ...args],
-      {
-        envOverrides: apksimEnv,
-        detached: true,
-        captureOutput: false,
-        allowFailure: true,
-      },
-    );
+    this.opened.delete(instance);
+    const earlierReport = readCrashReport(instance)?.identity;
+    let background: ExecBackgroundResult;
+    try {
+      background = runCmdBackground(
+        androidCli,
+        [
+          'apksim',
+          '--',
+          'run',
+          packageName,
+          '--instance',
+          instance,
+          // The link starts the first activity, so the app launches once.
+          ...(link === undefined ? [] : ['--no-activity']),
+          ...args,
+        ],
+        {
+          envOverrides: apksimEnv,
+          detached: true,
+          captureOutput: false,
+          allowFailure: true,
+        },
+      );
+    } catch (error) {
+      throw startFailure(error);
+    }
+    const { child, wait } = background;
+    const bound = Promise.withResolvers<void>();
     const idle = Promise.withResolvers<void>();
+    // An exit rejects both markers, and a launch awaits only the ones it needs.
+    for (const marker of [bound, idle]) marker.promise.catch(() => undefined);
     for (const stream of [child.stdout, child.stderr]) {
       let previous = '';
       stream?.on('data', (chunk: Buffer) => {
         const text = previous + chunk.toString();
+        if (text.includes('DROIDSIM-RUN bound')) bound.resolve();
         if (text.includes('DROIDSIM-RUN idle')) idle.resolve();
         previous = text.slice(-32);
       });
     }
+    const fail = (error: unknown) => {
+      bound.reject(error);
+      idle.reject(error);
+    };
     const exited = wait
       .then(
-        ({ exitCode }) =>
-          idle.reject(new AppError('COMMAND_FAILED', 'apksim exited during launch.', { exitCode })),
-        idle.reject,
+        ({ exitCode }) => {
+          const report = run.stopping ? undefined : readCrashReport(instance);
+          if (report === undefined || report.identity === earlierReport)
+            throw new AppError('COMMAND_FAILED', 'apksim exited during launch.', { exitCode });
+          run.crash = report;
+          throw appCrashed(report.path, packageName);
+        },
+        (error: unknown) => {
+          throw startFailure(error);
+        },
       )
+      // A launch waits on its markers, so every failure, a report read error too, must reach them.
+      .catch(fail)
       .then(async () => {
         await run.registration?.release();
         if (this.running.get(instance) === run) this.running.delete(instance);
@@ -136,19 +300,44 @@ export class ApksimProcesses {
     const run: Running = { child, packageName, exited };
     this.running.set(instance, run);
     const startup = AbortSignal.any([signal, AbortSignal.timeout(60000)]);
+    const watched = (target: Control) =>
+      watchCrash(target, async (watchSignal) => await this.crashOf(instance, run, watchSignal));
     try {
-      await awaitWithSignal(idle.promise, startup);
+      await awaitWithSignal(link === undefined ? idle.promise : bound.promise, startup);
       startup.throwIfAborted();
-      if ((await control('ping', startup)).toString().trim() !== 'pong') {
+      if (!isPongReply(await watched(control)('ping', startup))) {
         throw new AppError('COMMAND_FAILED', 'Invalid apksim ping response.');
       }
       if (this.running.get(instance) !== run)
         throw new AppError('COMMAND_FAILED', 'apksim exited before registration.');
       run.registration = registerApksimOwner(instanceRoot(instance), readCurrentOwnerIdentity());
+      if (link !== undefined) {
+        await startLink(watched(run.registration.control), packageName, link, startup);
+        await awaitWithSignal(idle.promise, startup);
+      }
+      this.opened.set(instance, run);
     } catch (error) {
       if (this.running.get(instance) === run) await this.stop(instance);
       signal.throwIfAborted();
-      throw error;
+      // The spawn is a completed launch step, so a later failure may follow a changed device.
+      throw discloseDispatchAfterSteps(error, 1);
     }
   }
+}
+
+function watchCrash(
+  control: Control,
+  crash: (signal?: AbortSignal) => Promise<AppCrash | undefined>,
+): Control {
+  return async (command, signal) => {
+    try {
+      return await control(command, signal);
+    } catch (error) {
+      signal?.throwIfAborted();
+      const unanswered =
+        error instanceof AppError && error.code === 'COMMAND_FAILED' && !commandRejected(error);
+      const report = unanswered ? await crash(signal) : undefined;
+      throw report === undefined ? error : appCrashed(report.path, report.packageName, error);
+    }
+  };
 }

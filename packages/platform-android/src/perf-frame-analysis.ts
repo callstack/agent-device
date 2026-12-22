@@ -8,6 +8,7 @@ export type AndroidFrameStatsRow = {
   intendedVsyncNs: number;
   frameCompletedNs: number;
   durationNs: number;
+  frameIntervalNs?: number;
 };
 
 export type AndroidFrameDropWindow = {

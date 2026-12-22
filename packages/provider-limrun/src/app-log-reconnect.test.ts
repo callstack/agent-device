@@ -10,11 +10,15 @@ type FakeAndroidTunnel = {
 };
 
 const androidClient = vi.hoisted(() => ({
-  startAdbTunnel: vi.fn(async (): Promise<FakeAndroidTunnel> => {
-    throw new Error('tunnel failed');
-  }),
   disconnect: vi.fn(),
 }));
+/** The reader raises its ADB tunnel itself and publishes it through the host adb. */
+const adbTunnel = vi.hoisted(() => ({
+  start: vi.fn(async (): Promise<FakeAndroidTunnel> => {
+    throw new Error('tunnel failed');
+  }),
+}));
+vi.mock('@limrun/api/tunnel', () => ({ startTcpTunnel: adbTunnel.start }));
 
 vi.mock('@limrun/api/ios-client', () => ({
   createInstanceClient: vi.fn(async () => iosClient),
@@ -174,7 +178,7 @@ test('addresses app-log adb traffic at the tunnel serial and hands cleanup a com
     options: LimrunAdbCommandOptions | undefined;
   }> = [];
   const closeTunnel = vi.fn();
-  androidClient.startAdbTunnel.mockImplementationOnce(async () => ({
+  adbTunnel.start.mockImplementationOnce(async () => ({
     address: { address: '127.0.0.1', port: 62_001 },
     close: closeTunnel,
   }));
@@ -222,6 +226,9 @@ test('addresses app-log adb traffic at the tunnel serial and hands cleanup a com
           androidAdbInvocation(androidAdbSerialTarget(serial), command),
         hostAdbInvocation: (command: readonly string[]) =>
           androidAdbInvocation(androidAdbHostTarget(), command),
+        createAdbRoute: () => ({ androidAdbRoute: true as const }),
+        closeAdbRoute: async () => {},
+        excludeHostSerial: () => () => {},
         readLogs: async (adb: LimrunAdbExecutor) => {
           await adb(['shell', 'logcat', '-d', '-T', '20']);
           return 'line secret\n';
@@ -235,9 +242,16 @@ test('addresses app-log adb traffic at the tunnel serial and hands cleanup a com
   await expect(
     outcome.reader.readLogs('com.example.app', 20, new AbortController().signal),
   ).resolves.toBe('line [REDACTED]\n');
+  // The reader published its tunnel through the host adb, a server-level command.
+  expect(calls[0]).toEqual({
+    selector: { kind: 'unspecified' },
+    command: ['connect', '127.0.0.1:62001'],
+    argv: ['connect', '127.0.0.1:62001'],
+    options: { timeoutMs: 30_000 },
+  });
   // The tunnel serial is addressing, so the command the reader wrote travels unchanged: no `-s`
   // is stitched back into the payload the provider hands over.
-  expect(calls[0]).toEqual({
+  expect(calls[1]).toEqual({
     selector: { kind: 'serial', serial: '127.0.0.1:62001' },
     command: ['shell', 'logcat', '-d', '-T', '20'],
     argv: ['-s', '127.0.0.1:62001', 'shell', 'logcat', '-d', '-T', '20'],
@@ -247,7 +261,7 @@ test('addresses app-log adb traffic at the tunnel serial and hands cleanup a com
   await outcome.reader[Symbol.asyncDispose]();
   // Ending the tunnel's adb connection is a server-level command, so it addresses no device and
   // names the serial where adb expects it: in the command.
-  expect(calls[1]).toEqual({
+  expect(calls[2]).toEqual({
     selector: { kind: 'unspecified' },
     command: ['disconnect', '127.0.0.1:62001'],
     argv: ['disconnect', '127.0.0.1:62001'],

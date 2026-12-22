@@ -6,9 +6,9 @@ import { pathToFileURL } from 'node:url';
 import { isRecord } from '@agent-device/kernel/record';
 import { canonicalJson } from '@agent-device/kernel/collections';
 import { AppError, normalizeError, type ReasonTable } from '@agent-device/kernel/errors';
-import { runCmd } from '@agent-device/host-kit/command';
+import { executablePaths, runCmd } from '@agent-device/host-kit/command';
 import { acquireProcessLock, publishFileSync, withProcessLock } from '@agent-device/host-kit/file';
-import { resolveUserConfigPath } from '@agent-device/host-kit/path-resolution';
+import { resolveNpmCommand, resolveUserConfigPath } from '@agent-device/host-kit/path-resolution';
 import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
 import type { PluginCandidate } from './registry.ts';
 import type { PluggedClaim } from './validate.ts';
@@ -366,9 +366,9 @@ export async function installInProject(
   // and stops npm when its caller is interrupted.
   automatic?: { signal?: AbortSignal },
 ) {
-  await runCmd(
-    'npm',
-    [
+  const npm = await resolveNpmCommand({
+    env,
+    args: [
       'install',
       '--ignore-scripts',
       '--no-audit',
@@ -384,13 +384,15 @@ export async function installInProject(
       ...(automatic ? ['--logs-max=0', '--timing=false'] : []),
       ...(artifact ? ['--', artifact] : []),
     ],
-    {
-      cwd: project,
-      env,
-      timeoutMs: 120_000,
-      ...(automatic?.signal ? { signal: automatic.signal } : {}),
-    },
-  );
+    hint: 'Could not locate npm-cli.js (or a native npm.exe on PATH). Install npm alongside the active Node runtime or set npm_execpath to npm-cli.js, then retry the plugin installation.',
+    findExecutable: executablePaths,
+  });
+  await runCmd(npm.command, npm.args, {
+    cwd: project,
+    env,
+    timeoutMs: 120_000,
+    ...(automatic?.signal ? { signal: automatic.signal } : {}),
+  });
 }
 
 export type PluginStage = { home: string; installation: string; project: string };
@@ -612,7 +614,9 @@ async function installFailure(
               ? await unpublishedReleaseHint(name, coreVersion)
               : 'Check whether this release and its dependencies are available in your npm registry. Use an explicit selector to choose another release.',
           }
-        : {}),
+        : typeof failure?.details?.hint === 'string'
+          ? { hint: failure.details.hint }
+          : {}),
       ...(npmCode ? { npmCode } : {}),
       package: name,
       ...(version === undefined ? {} : { version }),

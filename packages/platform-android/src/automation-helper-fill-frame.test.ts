@@ -3,12 +3,14 @@ import { beforeEach, expect, test, vi } from 'vitest';
 const SESSION_HELPER = { packageName: 'snapshot-helper', runner: 'runner' };
 
 vi.mock('./snapshot-helper-session-lifecycle.ts', () => ({
+  isCurrentAndroidSnapshotHelperSession: vi.fn(() => true),
   getLiveAndroidSnapshotHelperSession: vi.fn(async () => ({
     helper: SESSION_HELPER,
     port: 1234,
     commands: new Set(['input']),
   })),
   stopAndroidSnapshotHelperSession: vi.fn(),
+  trackAndroidHelperRouteOperation: async <T>(_key: string, run: () => Promise<T>) => await run(),
 }));
 vi.mock('./automation-helper-artifact.ts', () => ({
   prepareAndroidAutomationHelper: vi.fn(async () => ({ artifact: {} })),
@@ -35,7 +37,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(sendAndroidSnapshotHelperSessionCommand).mockImplementation(async (_port, command) => {
     const requestId = command.split(' ')[1];
-    return `agentDeviceProtocol=${ANDROID_SNAPSHOT_HELPER_PROTOCOL}\nrequestId=${requestId}\nok=true\n\n`;
+    return {
+      kind: 'answered',
+      response: `agentDeviceProtocol=${ANDROID_SNAPSHOT_HELPER_PROTOCOL}\nrequestId=${requestId}\nok=true\n\n`,
+    };
   });
 });
 

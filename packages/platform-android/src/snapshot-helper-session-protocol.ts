@@ -70,6 +70,12 @@ export function androidSnapshotHelperSessionLaunchArgs(
  * helper, not one command.
  */
 const SNAPSHOT_HELPER_SESSION_REASONS = {
+  // The connection failed or closed before the helper proved the session secret.
+  notSent: { reason: 'android_snapshot_helper_session_not_sent' },
+  // The command was sent, then the connection failed or closed before the helper answered.
+  exchangeFailed: { reason: 'android_snapshot_helper_session_exchange_failed' },
+  // The session this command was meant for is no longer the device's ready session.
+  generationChanged: { reason: 'android_snapshot_helper_session_generation_changed' },
   // The helper accepted the session request but sent no answer before the command deadline.
   requestTimeout: { reason: 'android_snapshot_helper_session_request_timeout' },
   // The listener could not prove the session secret, so it is not the helper this session launched.
@@ -98,6 +104,31 @@ export function isAndroidSnapshotHelperSessionRequestTimeout(error: unknown): bo
  */
 export type AndroidSnapshotHelperSessionEndpoint = { port: number; secret: Buffer };
 
+/** The session a command was meant for was replaced before the command was sent. */
+export function isAndroidSnapshotHelperSessionGenerationChanged(error: unknown): boolean {
+  return (
+    error instanceof AppError &&
+    error.details?.reason === SNAPSHOT_HELPER_SESSION_REASONS.generationChanged.reason
+  );
+}
+
+/** Refuses a command whose session was replaced; no byte of it reached any helper. */
+export function androidSnapshotHelperSessionGenerationChanged(
+  command: string | undefined,
+  port: number,
+): AppError {
+  return new AppError(
+    'COMMAND_FAILED',
+    'Android snapshot helper session was replaced before the command was sent',
+    {
+      command,
+      port,
+      reason: SNAPSHOT_HELPER_SESSION_REASONS.generationChanged.reason,
+      dispatched: 'no',
+    },
+  );
+}
+
 /**
  * The listener did not prove the session secret, so it is not the helper this session launched
  * (another process can bind a freed abstract name). No command byte was sent to it.
@@ -118,6 +149,39 @@ function sessionProof(secret: Buffer, label: string, first: string, second: stri
 }
 
 /**
+ * The cancellation of a command that was already written: a copy of the caller's cancellation that
+ * keeps its code and typed reason and adds `dispatched: unknown`. The caller's own error is shared
+ * by everything else its signal cancels, so it is not changed.
+ */
+function cancelledAfterSend(cancellation: unknown, command: string | undefined): AppError {
+  if (cancellation instanceof AppError) {
+    return new AppError(
+      cancellation.code,
+      cancellation.message,
+      { ...cancellation.details, command, dispatched: 'unknown' },
+      cancellation,
+    );
+  }
+  return new AppError(
+    'COMMAND_FAILED',
+    'Android snapshot helper session command was cancelled after it was sent',
+    { command, dispatched: 'unknown' },
+    cancellation,
+  );
+}
+
+/**
+ * What one session command did on the wire. `notSent`: no command byte left this host, so the
+ * caller may fall back or relaunch. `sentUnknown`: the command was written after a proven hello and
+ * the exchange then failed, so a mutation may have run. `answered`: the helper's complete answer,
+ * which may still report a failure of its own. A cancellation rejects instead.
+ */
+export type AndroidSnapshotHelperSessionSendOutcome =
+  | { kind: 'answered'; response: string }
+  | { kind: 'notSent'; error: AppError }
+  | { kind: 'sentUnknown'; error: unknown };
+
+/**
  * Sends one command after a mutual proof of the session secret: the host sends a nonce, the helper
  * answers with its nonce and an HMAC over both, and only a matching proof lets the host send its own
  * proof and then the command. A listener that cannot prove the secret gets the nonce and nothing
@@ -128,13 +192,22 @@ export function sendAndroidSnapshotHelperSessionCommand(
   command: string,
   timeoutMs: number,
   signal?: AbortSignal,
-): Promise<string> {
+  /** Checked right before the command is written: a stale session gets nothing. */
+  stillCurrent?: () => boolean,
+): Promise<AndroidSnapshotHelperSessionSendOutcome> {
   const { port, secret } = endpoint;
+  const commandName = command.split(' ', 1)[0];
+  const replaced = (): AndroidSnapshotHelperSessionSendOutcome => ({
+    kind: 'notSent',
+    error: androidSnapshotHelperSessionGenerationChanged(commandName, port),
+  });
+  // A stale generation is refused before it connects, so its closed port never reads as a failure.
+  if (stillCurrent && !stillCurrent()) return Promise.resolve(replaced());
   return new Promise((resolve, reject) => {
     const socket = net.connect({ host: '127.0.0.1', port });
     const clientNonce = randomBytes(32).toString('hex');
     // The peer is unverified only once it answered: a connect or IO failure before its first byte
-    // stays the ordinary transport failure.
+    // is a connection that never reached a helper.
     let phase: 'nonce-sent' | 'proven' | 'refused' = 'nonce-sent';
     let hello = Buffer.alloc(0);
     const chunks: Buffer[] = [];
@@ -142,16 +215,20 @@ export function sendAndroidSnapshotHelperSessionCommand(
     const timer = setTimeout(() => {
       cleanup();
       socket.destroy();
-      reject(
-        new AppError('COMMAND_FAILED', 'Android snapshot helper session request timed out', {
-          command: command.split(' ', 1)[0],
+      const sent = phase === 'proven';
+      const error = new AppError(
+        'COMMAND_FAILED',
+        'Android snapshot helper session request timed out',
+        {
+          command: commandName,
           timeoutMs,
           port,
           reason: SNAPSHOT_HELPER_SESSION_REASONS.requestTimeout.reason,
           // Before a proven hello the command never left this process.
-          ...(phase === 'proven' ? {} : { dispatched: 'no' }),
-        }),
+          ...(sent ? {} : { dispatched: 'no' }),
+        },
       );
+      resolve(sent ? { kind: 'sentUnknown', error } : { kind: 'notSent', error });
     }, timeoutMs);
     const cleanup = () => {
       clearTimeout(timer);
@@ -160,7 +237,11 @@ export function sendAndroidSnapshotHelperSessionCommand(
     const onAbort = () => {
       cleanup();
       socket.destroy();
-      reject(signal?.reason ?? new DOMException('The operation was aborted', 'AbortError'));
+      const cancellation =
+        signal?.reason ?? new DOMException('The operation was aborted', 'AbortError');
+      // Once the command was written, the helper may already have run it: the cancellation still
+      // rejects, but it says so, and a mutation is never replayed.
+      reject(phase === 'proven' ? cancelledAfterSend(cancellation, commandName) : cancellation);
     };
     const refuse = () => {
       if (phase === 'refused') return;
@@ -170,17 +251,40 @@ export function sendAndroidSnapshotHelperSessionCommand(
       emitDiagnostic({
         level: 'warn',
         phase: SNAPSHOT_HELPER_SESSION_REASONS.peerUnverified.reason,
-        data: { port, command: command.split(' ', 1)[0] },
+        data: { port, command: commandName },
       });
-      reject(
-        new AppError('COMMAND_FAILED', 'Android snapshot helper session peer is unverified', {
-          port,
-          reason: SNAPSHOT_HELPER_SESSION_REASONS.peerUnverified.reason,
-          dispatched: 'no',
-          // How much of the unverified answer was kept: never more than one hello line.
-          receivedBytes: hello.length,
-        }),
-      );
+      resolve({
+        kind: 'notSent',
+        error: new AppError(
+          'COMMAND_FAILED',
+          'Android snapshot helper session peer is unverified',
+          {
+            port,
+            reason: SNAPSHOT_HELPER_SESSION_REASONS.peerUnverified.reason,
+            dispatched: 'no',
+            // How much of the unverified answer was kept: never more than one hello line.
+            receivedBytes: hello.length,
+          },
+        ),
+      });
+    };
+    // The connection ended before the helper said anything, so the command never left this host.
+    const notSent = (cause?: unknown) => {
+      cleanup();
+      resolve({
+        kind: 'notSent',
+        error: new AppError(
+          'COMMAND_FAILED',
+          'Android snapshot helper session closed before the helper proved the session secret',
+          {
+            command: commandName,
+            port,
+            reason: SNAPSHOT_HELPER_SESSION_REASONS.notSent.reason,
+            dispatched: 'no',
+          },
+          cause,
+        ),
+      });
     };
     signal?.addEventListener('abort', onAbort, { once: true });
     if (signal?.aborted) {
@@ -198,12 +302,17 @@ export function sendAndroidSnapshotHelperSessionCommand(
         phase = 'refused';
         cleanup();
         socket.destroy();
-        return reject(
-          new AppError('COMMAND_FAILED', 'Android snapshot helper answer exceeds the size limit', {
-            reason: SNAPSHOT_HELPER_SESSION_REASONS.responseTooLarge.reason,
-            limitBytes: ANDROID_SNAPSHOT_HELPER_MAX_OUTPUT_BYTES,
-          }),
-        );
+        return resolve({
+          kind: 'sentUnknown',
+          error: new AppError(
+            'COMMAND_FAILED',
+            'Android snapshot helper answer exceeds the size limit',
+            {
+              reason: SNAPSHOT_HELPER_SESSION_REASONS.responseTooLarge.reason,
+              limitBytes: ANDROID_SNAPSHOT_HELPER_MAX_OUTPUT_BYTES,
+            },
+          ),
+        });
       }
       if (phase === 'refused') return;
       // Keep at most the one hello line, `<64 hex nonce> <64 hex proof>\n`. An honest helper sends
@@ -223,32 +332,61 @@ export function sendAndroidSnapshotHelperSessionCommand(
       const [, serverNonce = '', proof = ''] = fields;
       const expected = Buffer.from(sessionProof(secret, SERVER_LABEL, clientNonce, serverNonce));
       if (!timingSafeEqual(expected, Buffer.from(proof))) return refuse();
+      if (stillCurrent && !stillCurrent()) {
+        phase = 'refused';
+        cleanup();
+        socket.destroy();
+        return resolve(replaced());
+      }
       phase = 'proven';
       socket.write(`${sessionProof(secret, CLIENT_LABEL, serverNonce, clientNonce)}\n${command}\n`);
     });
     // A peer that answered without a complete, valid hello is refused; no command byte has left.
     const answeredWithoutProof = () => phase === 'nonce-sent' && hello.length > 0;
+    // After the command was written, an exchange that ends without an answer leaves its effect unknown.
+    const sentUnknown = (cause?: unknown) => {
+      cleanup();
+      resolve({
+        kind: 'sentUnknown',
+        error: new AppError(
+          'COMMAND_FAILED',
+          'Android snapshot helper session ended before the helper answered the command',
+          {
+            command: commandName,
+            port,
+            reason: SNAPSHOT_HELPER_SESSION_REASONS.exchangeFailed.reason,
+            dispatched: 'unknown',
+          },
+          cause,
+        ),
+      });
+    };
     socket.on('error', (error) => {
       if (phase === 'refused') return;
       if (answeredWithoutProof()) return refuse();
-      cleanup();
-      reject(error);
+      if (phase === 'nonce-sent') return notSent(error);
+      sentUnknown(error);
     });
     socket.on('close', () => {
       if (phase === 'refused') return;
       if (answeredWithoutProof()) return refuse();
+      if (phase === 'nonce-sent') return notSent();
+      if (responseBytes === 0) return sentUnknown();
       cleanup();
-      resolve(Buffer.concat(chunks).toString('utf8'));
+      resolve({ kind: 'answered', response: Buffer.concat(chunks).toString('utf8') });
     });
   });
 }
 
 export async function requestAndroidSnapshotHelperSessionSnapshot(params: {
   endpoint: AndroidSnapshotHelperSessionEndpoint;
+  stillCurrent?: () => boolean;
   commandTimeoutMs: number;
   signal?: AbortSignal;
   idleWait?: AndroidSnapshotHelperCaptureOptions['idleWait'];
   commands: ReadonlySet<string>;
+  /** Called when the exchange failed on the wire, not for a replaced generation or a cancellation. */
+  onWireFailure?: () => void;
 }): Promise<AndroidSnapshotHelperOutput> {
   const requestId = `snapshot-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const requestedCommand = {
@@ -260,13 +398,24 @@ export async function requestAndroidSnapshotHelperSessionSnapshot(params: {
   // The socket waits out the whole command budget the session was given. The device-side
   // `timeoutMs` bounds only the UiAutomation connect wait, not the traversal after it, so a deadline
   // built from that wait plus a fixed overhead cut off slow-but-healthy captures (tester-army/e2e#841).
-  const response = await sendAndroidSnapshotHelperSessionCommand(
+  const outcome = await sendAndroidSnapshotHelperSessionCommand(
     params.endpoint,
     `${command} ${requestId}`,
     params.commandTimeoutMs,
     params.signal,
+    params.stillCurrent,
   );
-  return parseAndroidSnapshotHelperSessionSnapshotResponse(response, requestId);
+  // A capture is a read: whatever the wire did, the caller retires the session and falls back.
+  if (outcome.kind !== 'answered') {
+    if (
+      !isAndroidSnapshotHelperSessionGenerationChanged(outcome.error) &&
+      !params.signal?.aborted
+    ) {
+      params.onWireFailure?.();
+    }
+    throw outcome.error;
+  }
+  return parseAndroidSnapshotHelperSessionSnapshotResponse(outcome.response, requestId);
 }
 
 type ReadinessOutcome =

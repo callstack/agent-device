@@ -2,12 +2,13 @@
 //
 // Each column is one device shape (see targets.ts). For each one this module
 // loads the owning platform runtime against the stub host, gives a cloud column
-// its provider session first, calls the same `inspectFacts(device)` the
+// its provider session first, calls the same `inspectFacts(device, RUNTIME_OPERATION_NAMES)` the
 // `capabilities` command answers from, and keeps the public commands whose
 // required runtime operations are all available. The command list and the
 // command-to-operation requirements both come from the command registry, so the
 // matrix cannot claim a command the registry does not expose.
 
+import { RUNTIME_OPERATION_NAMES } from '@agent-device/contracts/runtime-operation-names';
 import { listRuntimeFactCommands } from '@agent-device/command-registry/registry';
 import { commandIsAvailableFromFacts } from '@agent-device/command-registry/planned-operations';
 import { runtimeModule as appleRuntimeModule } from '@agent-device/platform-apple';
@@ -43,7 +44,12 @@ export type CommandSupport = Readonly<{
   support: ReadonlyMap<string, ReadonlySet<string>>;
   /** Available runtime operations per target id, the finer read the qualified cells use. */
   operations: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Admitted subjects per subject-scoped operation (the settings), per target id. */
+  subjects: ReadonlyMap<string, SubjectSupport>;
 }>;
+
+/** Admitted subjects by operation, for the available operations that list subjects. */
+type SubjectSupport = ReadonlyMap<string, ReadonlySet<string>>;
 
 type LocalRuntimeKey = 'apple' | 'android' | 'web' | 'vega' | 'harmonyos' | 'linux';
 
@@ -93,13 +99,43 @@ function availableOperations(
   return available;
 }
 
-type TargetFacts = Readonly<{ commands: Set<string>; operations: Set<string> }>;
+/**
+ * Subjects each available operation admits. A subject the facts do not list answers with the
+ * operation's `unlisted` refusal, so the listed available subjects are the whole admitted set.
+ */
+function admittedSubjects(
+  facts: Awaited<ReturnType<PlatformRuntimeOwner['inspectFacts']>>,
+): SubjectSupport {
+  const subjects = new Map<string, ReadonlySet<string>>();
+  for (const [operation, fact] of Object.entries(facts.operations)) {
+    if (fact?.available !== true || fact.subjects === undefined) continue;
+    subjects.set(
+      operation,
+      new Set(
+        Object.entries(fact.subjects)
+          .filter(([, subject]) => subject.available)
+          .map(([subject]) => subject),
+      ),
+    );
+  }
+  return subjects;
+}
+
+type TargetFacts = Readonly<{
+  commands: Set<string>;
+  operations: Set<string>;
+  subjects: SubjectSupport;
+}>;
 
 function targetFacts(
   facts: Awaited<ReturnType<PlatformRuntimeOwner['inspectFacts']>>,
   commands: readonly string[],
 ): TargetFacts {
-  return { commands: supportedCommands(facts, commands), operations: availableOperations(facts) };
+  return {
+    commands: supportedCommands(facts, commands),
+    operations: availableOperations(facts),
+    subjects: admittedSubjects(facts),
+  };
 }
 
 type LocalRuntimes = Readonly<Record<LocalRuntimeKey, PlatformRuntimeOwner>>;
@@ -218,6 +254,7 @@ async function limrunSupport(
   const environment = { env: {}, cwd: process.cwd() };
   const capabilities = createProviderHostCapabilities(environment);
   const pluginHost = await createPluginHost(environment, undefined, capabilities);
+  const androidHost = await capabilities.loadAndroid();
   const runtime = createLimrunRuntime(
     {
       instances: {
@@ -231,7 +268,13 @@ async function limrunSupport(
     },
     {
       clientVersion: '0.0.0',
-      android: { createPortReverse: async () => ({}) },
+      // Each provider session takes a route from the Android host capabilities, as at runtime.
+      android: {
+        createPortReverse: async () => ({}),
+        createAdbRoute: () => androidHost.createAdbRoute(),
+        closeAdbRoute: androidHost.closeAdbRoute,
+        excludeHostSerial: androidHost.excludeHostSerial,
+      },
       host: {},
       ios: {
         createRunner: async (session: Parameters<typeof createLimrunIosRunner>[0]) =>
@@ -341,9 +384,11 @@ export async function collectCommandSupport(host: PlatformRuntimeHost): Promise<
   const commands = listRuntimeFactCommands();
   const support = new Map<string, ReadonlySet<string>>();
   const operations = new Map<string, ReadonlySet<string>>();
+  const subjects = new Map<string, SubjectSupport>();
   const record = (id: string, facts: TargetFacts) => {
     support.set(id, facts.commands);
     operations.set(id, facts.operations);
+    subjects.set(id, facts.subjects);
   };
   const locals = await loadLocalRuntimes(host);
 
@@ -351,7 +396,10 @@ export async function collectCommandSupport(host: PlatformRuntimeHost): Promise<
     if (target.kind !== 'local') continue;
     const owner = locals[localRuntimeKey(target.device)];
     await namingTarget(target, async () => {
-      record(target.id, targetFacts(await owner.inspectFacts(target.device), commands));
+      record(
+        target.id,
+        targetFacts(await owner.inspectFacts(target.device, RUNTIME_OPERATION_NAMES), commands),
+      );
     });
   }
 
@@ -377,5 +425,5 @@ export async function collectCommandSupport(host: PlatformRuntimeHost): Promise<
     });
   }
 
-  return { commands, support, operations };
+  return { commands, support, operations, subjects };
 }

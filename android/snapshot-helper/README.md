@@ -66,8 +66,21 @@ an active/focused window is temporarily missing its root; complete captures pay 
 
 Child reads run in batches of up to eight on a shared worker pool. This lets Android serve
 multiple accessibility requests between animation frames on busy apps. XML retains depth-first
-child order and the same depth/node limits. Each capture still clears the accessibility cache;
-results are not reused across captures.
+child order and the same depth/node limits.
+
+Each capture and each `focus` read drops the UiAutomation node cache first, and results are not
+reused across captures. The framework updates that cache only from accessibility events, and the
+events miss real changes:
+
+- Jetpack Compose sends no events unless a listed accessibility service is enabled, and
+  UiAutomation is never listed. An in-place Compose change, such as a Navigation 3 destination
+  swap, leaves the cache stale (issue #1254).
+- Some View changes notify nothing, for example a `ViewPropertyAnimator` move or a `TextView`
+  hint change.
+- An event can still be in transit after a change that the helper did not make.
+
+The drop makes the app rebuild every node on its main thread for each capture. Keep it until a
+signal proves the cache current for all of these cases.
 
 ## One-Shot Modes
 
@@ -190,6 +203,13 @@ landmark wait when the next command requires a destination screen.
 `elapsedMs` for `gesture`, and `x`, `y`, `width`, `height` for `viewport`. `snapshot` responses carry
 the XML body after the header block, as described below. The response protocol literal is always
 `android-snapshot-helper-v1`, regardless of session or one-shot transport.
+
+A `gesture` whose injection the framework refused reports
+`errorType=com.callstack.agentdevice.snapshothelper.InputInjectionRefused` with `injectedEvents`,
+the count of events whose injection returned true before the refusal, and `refusedEvent`, the
+MotionEvent action of the refused event. A false return alone establishes neither why, nor whether
+an earlier contact changed the screen. The plan stops at the refusal and is never replayed. No
+other gesture failure carries these two fields.
 
 When an input method window overlaps the application's vertical swipe path, `viewport` responses
 also include `keyboardX`, `keyboardY`, `keyboardWidth`, and `keyboardHeight`. All four fields are

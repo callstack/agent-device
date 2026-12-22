@@ -70,6 +70,7 @@ test('the navigation runtime binds every catalog operation its facts admit', () 
       name: 'iPhone',
       platform: 'apple',
       appleOs: 'ios',
+      osVersion: '27.0',
       kind: 'simulator',
       target: 'mobile',
       booted: true,
@@ -79,6 +80,7 @@ test('the navigation runtime binds every catalog operation its facts admit', () 
       name: 'iPhone',
       platform: 'apple',
       appleOs: 'ios',
+      osVersion: '27.0',
       kind: 'device',
       target: 'mobile',
       booted: true,
@@ -120,4 +122,32 @@ test('the navigation runtime binds every catalog operation its facts admit', () 
     }
     expect(admitted, device.id).toBeGreaterThan(0);
   }
+});
+
+test.each([
+  [undefined, false],
+  ['', false],
+  ['unknown', false],
+  ['27foo', false],
+  ['26.5', false],
+  ['27.0', true],
+  ['27.2.1', true],
+  ['28', true],
+] as const)('VoiceOver admission on iOS %s', (osVersion, available) => {
+  const facts = appleNavigationFacts({
+    id: 'ios-voiceover',
+    name: 'iPhone',
+    platform: 'apple',
+    appleOs: 'ios',
+    osVersion,
+    kind: 'simulator',
+    target: 'mobile',
+    booted: true,
+  });
+  expect(facts.voiceOver.available).toBe(available);
+  if (!available)
+    expect(facts.voiceOver).toMatchObject({
+      reason: 'unsupported-device-backend',
+      hint: expect.stringContaining('27 or later'),
+    });
 });

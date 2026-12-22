@@ -50,7 +50,7 @@ export async function readCloudJsonResponse<T>(
   return parsed as T;
 }
 
-async function readResponseText(
+export async function readResponseText(
   response: Response,
   maxBytes: number | undefined,
   message: string,

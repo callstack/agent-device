@@ -85,7 +85,10 @@ test('public Metro preparation resolves concurrent runtime files against each ex
   const { readFileSync } = await import('node:fs');
   const { join } = await import('node:path');
   const { mkdtempForTestSync, closeLoopbackServer } = await import('@agent-device/test-kit');
-  const server = createServer((_req, res) => res.end('packager-status:running'));
+  const server = createServer((_req, res) => {
+    res.setHeader('X-React-Native-Project-Root', join(roots[0]!, '..'));
+    res.end('packager-status:running');
+  });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const address = server.address();

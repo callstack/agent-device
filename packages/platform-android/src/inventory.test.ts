@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import type { DeviceInventoryRequest } from '@agent-device/contracts/device';
 import * as hostFiles from '@agent-device/host-kit/host-file';
 import { test, vi } from 'vitest';
 import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
@@ -172,6 +174,72 @@ test.skipIf(process.platform === 'win32')(
     await assert.rejects(inventory.discover({ serial }, scope), { code: 'COMMAND_FAILED' });
   },
 );
+
+test.skipIf(process.platform === 'win32')(
+  'lists app simulators after ADB devices only when the request includes them',
+  async ({ onTestFinished }) => {
+    const home = hostFiles.realHostPathSync(await mkdtempForTest('ad-'));
+    onTestFinished(async () => await hostFiles.removeHostPath(home));
+    for (const name of ['demo', 'other'])
+      hostFiles.ensureHostDirectorySync(path.join(home, '.apksim', 'run', name));
+    const run = async ({ args }: HostCommandRequest) =>
+      result(args[0] === 'devices' ? 'phone device model:Pixel\n' : '');
+    const withHome = (host: DeviceInventoryHostFor<'android'>) => ({
+      ...host,
+      homeDirectory: home,
+    });
+    const ids = async (
+      request: DeviceInventoryRequest,
+      host: DeviceInventoryHostFor<'android'> = withHome(createHost(run)),
+    ) => (await createAndroidInventory(host).discover(request, scope)).map(({ id }) => id);
+    const list = { includeAppSimulators: true } as const;
+
+    assert.deepEqual(await ids({}), ['phone']);
+    assert.deepEqual(await ids({ deviceName: 'demo' }), ['phone']);
+    assert.deepEqual(await ids(list), ['phone', 'apksim:demo', 'apksim:other']);
+    assert.deepEqual(await ids({ ...list, serial: 'phone' }), ['phone']);
+    assert.deepEqual(await ids({ ...list, androidSerialAllowlist: ['phone', 'apksim:other'] }), [
+      'phone',
+      'apksim:other',
+    ]);
+    assert.deepEqual(await ids(list, { ...createHost(run), homeDirectory: undefined }), ['phone']);
+
+    const noAdb = withHome(
+      createHost(async () => {
+        throw new Error('unexpected adb probe');
+      }, {}),
+    );
+    assert.deepEqual(await ids({ ...list, serial: 'apksim:demo' }, noAdb), ['apksim:demo']);
+    assert.deepEqual(await ids({ ...list, serial: 'apksim:missing' }, noAdb), []);
+    const restricted = { ...list, appSimulatorAllowlist: ['apksim:demo'] };
+    assert.deepEqual(await ids(restricted, noAdb), ['apksim:demo']);
+    assert.deepEqual(await ids({ ...restricted, serial: 'apksim:other' }, noAdb), []);
+    assert.deepEqual(await ids(list, noAdb), ['apksim:demo', 'apksim:other']);
+    await assert.rejects(ids({}, noAdb), { code: 'TOOL_MISSING' });
+    await assert.rejects(ids({ ...list, androidSerialAllowlist: ['phone'] }, noAdb), {
+      code: 'TOOL_MISSING',
+    });
+  },
+);
+
+test('an APKSim allowlist does not make a running AVD appear stopped', async () => {
+  const host = createHost(async ({ executable, args }) => {
+    if (executable === 'emulator') return result('Pixel_9_Pro_XL\n');
+    if (args[0] === 'devices') return result('emulator-5554 device model:Pixel_9_Pro_XL\n');
+    const probe = RUNNING_EMULATOR_PROBES.find(([fragment]) => args.join('\0').includes(fragment));
+    if (probe) return result(probe[1]);
+    throw new Error(`Unexpected command: ${executable} ${args.join(' ')}`);
+  });
+  const devices = await createAndroidInventory({ ...host, homeDirectory: undefined }).discover(
+    { includeAppSimulators: true, appSimulatorAllowlist: ['Pixel_9_Pro_XL'] },
+    scope,
+  );
+
+  assert.deepEqual(
+    devices.map(({ id, booted }) => [id, booted]),
+    [['emulator-5554', true]],
+  );
+});
 
 test.each([
   ['include-stopped', true],
@@ -622,3 +690,39 @@ function createHost(
 function result(stdout: string, stderr = '', exitCode = 0) {
   return { stdout, stderr, exitCode };
 }
+
+test('a serial a provider publishes on the host adb stays out of host discovery and selection', async () => {
+  const { excludeAndroidHostSerial } = await import('./adb-failure.ts');
+  const release = excludeAndroidHostSerial('127.0.0.1:62001');
+  const inventory = createAndroidInventory(
+    createHost(async ({ args }) => {
+      if (args[0] === 'devices') {
+        return result(
+          '127.0.0.1:62001 device model:sdk_gphone\nemulator-5586 device model:Pixel\n',
+        );
+      }
+      if (args.includes(PROPS_PROBE))
+        return result(props(['1', 'Pixel', '', 'Pixel', '15', 'phone']));
+      return result('');
+    }),
+  );
+  try {
+    const listed = await inventory.discover({ androidAvdSelection: 'running-only' }, scope);
+    assert.deepEqual(
+      listed.map((device) => device.id),
+      ['emulator-5586'],
+    );
+    await assert.rejects(
+      inventory.discover({ serial: '127.0.0.1:62001', androidAvdSelection: 'running-only' }, scope),
+      (error) =>
+        error instanceof AppError &&
+        error.code === 'DEVICE_IN_USE' &&
+        error.details?.reason === 'android-host-serial-held-by-provider',
+    );
+  } finally {
+    release();
+  }
+  // After the provider's disconnect the serial is the host's again.
+  const after = await inventory.discover({ androidAvdSelection: 'running-only' }, scope);
+  assert.ok(after.some((device) => device.id === '127.0.0.1:62001'));
+});

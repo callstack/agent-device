@@ -88,8 +88,8 @@ export function readAndroidSiblingOrder(node: AndroidNode): AndroidSiblingOrder 
 }
 
 /**
- * Helper-only inputs of the TalkBack order estimate (`screen-reader-order.ts`). They stay off the
- * presented node, like sibling order. Absent on a capture from a helper that predates them.
+ * Helper inputs for the TalkBack order estimate (`screen-reader-order.ts`). Only raw snapshots
+ * publish `important`. Older helpers omit these facts.
  */
 export type AndroidScreenReaderFacts = {
   /** Capture-wide node id that `traversalBefore` and `traversalAfter` refer to. */

@@ -71,3 +71,23 @@ test.each(['fence', 'handle', 'vacant'] as const)(
     expect(context.binding.read()).toBe(replacement);
   },
 );
+
+test('readCurrent answers only for the live lifetime while read keeps its retained resource', () => {
+  const resource = { capture: 'held' };
+  let current: typeof resource | undefined = resource;
+  const binding = createDurableCaptureSessionBinding({
+    address: 'session',
+    sessionDir: '/tmp/session',
+    initialSession: resource,
+    resolveCurrent: () => current,
+    requireCurrent: () => current ?? resource,
+    assertAdmissionOpen: () => {},
+    read: (session) => session.capture as never,
+    write: () => {},
+  });
+  expect(binding.readCurrent()).toBe('held');
+
+  current = undefined;
+  expect(binding.readCurrent()).toBeUndefined();
+  expect(binding.read()).toBe('held');
+});

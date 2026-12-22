@@ -28,8 +28,9 @@ struct SnapshotQuality: Codable {
   /// Why recovery ran (first failure), why the payload is degraded, or why an internal backend
   /// selection was honored.
   let reason: String?
-  /// Machine-readable reason: ax-rejected | sparse-tree | budget | no-nodes | capture-failed |
+  /// Runner reasons: ax-rejected | sparse-tree | budget | no-nodes | capture-failed |
   /// presentation-failed | deferred | requested-backend.
+  /// The host router can add `bridge-fallback` when a healthy verdict has no reason code.
   let reasonCode: String?
   /// Private AX ladder cap when the accepted tree is shallower than requested.
   let effectiveDepth: Int?

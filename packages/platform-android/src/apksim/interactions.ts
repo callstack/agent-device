@@ -14,8 +14,15 @@ import {
 } from '@agent-device/kernel/errors';
 import { containsPoint } from '@agent-device/kernel/rect';
 import { isRecord } from '@agent-device/kernel/record';
+import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
+import { isMaskedFillText } from '../fill-diagnostics.ts';
+import { setApksimAppearance } from './appearance.ts';
 import { parseApksimJson, type Control } from './control.ts';
 import { captureViews, parseViews, readDisplay } from './views.ts';
+
+const EDITOR_UPDATE_TIMEOUT_MS = 2_000;
+/** More UTF-16 units than a field holds. The editor stops at the start and the end of its text. */
+const WHOLE_FIELD = 1_000_000;
 
 function xy(x: number, y: number) {
   return Math.round(x) + ' ' + Math.round(y);
@@ -85,11 +92,41 @@ async function readNode(
   if (!editorOnly)
     return candidates.find((n) => (n.editable || n.label) && matchesTarget(n, point.target));
   const editor = candidates.find((n) => n.editable);
-  if (!editor || !matchesTarget(editor, point.target))
-    throw new AppError('COMMAND_FAILED', 'The expected APKSim editor no longer covers the point.', {
-      dispatched: 'no',
+  return editor && matchesTarget(editor, point.target) ? editor : undefined;
+}
+
+function showsText(editor: RawSnapshotNode, text: string) {
+  if (editor.value === text) return true;
+  // A password field shows one mask character for each UTF-16 unit, so only the length can agree.
+  return isMaskedFillText(editor.value) && editor.value?.length === text.length;
+}
+
+async function waitForEditor(
+  control: Control,
+  signal: AbortSignal,
+  point: TextPoint,
+  settled: (editor: RawSnapshotNode) => boolean,
+) {
+  // Input reaches the focused editor before the app draws it, so wait for that editor to show it.
+  // A probe that gets no answer must not outlast the wait. AbortSignal.timeout ignores fake timers.
+  const budget = new AbortController();
+  const timer = setTimeout(() => budget.abort(), EDITOR_UPDATE_TIMEOUT_MS);
+  const probeSignal = AbortSignal.any([signal, budget.signal]);
+  try {
+    const result = await pollUntilSettled({
+      probe: async () => await readNode(control, probeSignal, point, true),
+      settled: (editor) => editor?.focused === true && settled(editor),
+      intervalMs: 25,
+      deadline: Deadline.fromTimeoutMs(EDITOR_UPDATE_TIMEOUT_MS),
+      signal,
     });
-  return editor;
+    return result.settled;
+  } catch (error) {
+    if (budget.signal.aborted && !signal.aborted) return false;
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function enterText(
@@ -104,21 +141,33 @@ async function enterText(
     await control(line, signal);
     sent++;
   }
-  const field = point ? await readNode(control, signal, point, true) : undefined;
+  const editor = point && { ...point, target: await readNode(control, signal, point, true) };
+  if (editor && !editor.target)
+    throw new AppError('COMMAND_FAILED', 'The expected APKSim editor no longer covers the point.', {
+      dispatched: 'no',
+    });
   try {
-    if (point) {
-      await send('input tap ' + xy(point.x, point.y));
-      const focused = await readNode(control, signal, { ...point, target: field }, true);
-      if (!focused?.focused)
+    if (editor) {
+      await send('input tap ' + xy(editor.x, editor.y));
+      if (!(await waitForEditor(control, signal, editor, () => true)))
         throw new AppError('COMMAND_FAILED', 'APKSim has no focused editor at the target.');
-      await send('input key CTRL+A DEL');
+      // The text that follows uses the same input connection, so it arrives after the delete.
+      await send(`input delete ${WHOLE_FIELD} ${WHOLE_FIELD}`);
+      // A frame from before the delete, or a partial delete, would let the new text look confirmed.
+      if (!(await waitForEditor(control, signal, editor, (e) => !e.value)))
+        throw new AppError('COMMAND_FAILED', 'APKSim did not clear the focused field.');
     }
-    if (text) await sendText(send, signal, text, delay, !point);
-    if (point) {
-      const after = await readNode(control, signal, { ...point, target: field }, true);
-      if (after?.value !== text)
-        throw new AppError('COMMAND_FAILED', 'APKSim did not confirm the requested text.');
-    }
+    if (!text) return;
+    // A delayed fill sends one character at a time, and the app may move focus after any of them.
+    const stillFocused =
+      editor &&
+      (async () => {
+        if (!(await waitForEditor(control, signal, editor, () => true)))
+          throw new AppError('COMMAND_FAILED', 'Focus left the APKSim editor during fill.');
+      });
+    await sendText(send, signal, text, delay, !editor, stillFocused);
+    if (editor && !(await waitForEditor(control, signal, editor, (e) => showsText(e, text))))
+      throw new AppError('COMMAND_FAILED', 'APKSim did not confirm the requested text.');
   } catch (error) {
     throw discloseDispatchAfterSteps(error, sent);
   }
@@ -130,11 +179,15 @@ async function sendText(
   text: string,
   delay: number,
   allowDelete: boolean,
+  beforeNext?: () => Promise<void>,
 ) {
   const deleting = allowDelete && text === '\b'.repeat(text.length);
   const chunks = delay ? Array.from(text) : [text];
   for (const [index, chunk] of chunks.entries()) {
-    if (index) await sleep(delay, signal);
+    if (index) {
+      await sleep(delay, signal);
+      await beforeNext?.();
+    }
     if (!deleting) await send('input text ' + JSON.stringify(chunk));
     else
       for (let i = 0; i < chunk.length; i += 24)
@@ -150,8 +203,9 @@ export function apksimInteractor(control: Control, signal: AbortSignal): Interac
   const swipe = async (x1: number, y1: number, x2: number, y2: number, ms: number) => {
     await send('input swipe ' + xy(x1, y1) + ' ' + xy(x2, y2) + ' ' + Math.round(ms));
   };
+  const unsupported = createUnsupportedInteractor('apksim');
   return {
-    ...createUnsupportedInteractor('apksim'),
+    ...unsupported,
     snapshot: async (options) => await captureViews(control, options?.signal ?? signal),
     screenshot: async (out, options) => {
       if (options?.stabilize || options?.normalizeStatusBar)
@@ -228,5 +282,9 @@ export function apksimInteractor(control: Control, signal: AbortSignal): Interac
       await send('rotate ' + deviceRotationSurfaceDegrees(orientation));
       return { orientation };
     },
+    setSetting: async (setting, state, ...rest) =>
+      setting === 'appearance'
+        ? await setApksimAppearance(control, signal, state)
+        : await unsupported.setSetting(setting, state, ...rest),
   };
 }

@@ -83,6 +83,8 @@ export type PidScopedAppLogRuntimeOptions<
   Descriptor extends PidScopedDescriptorPaths,
 > = Readonly<{
   family: Family;
+  /** The owner its envelopes name for recovery; the local family owner when absent. */
+  owner?: RuntimeOwnerRef;
   backend: LogBackend;
   label: string;
   codec: DurableDescriptorCodec<Descriptor, 'app-log'>;
@@ -98,6 +100,7 @@ export type PidScopedAppLogRuntimeOptions<
     artifacts: AppLogSessionArtifacts;
     lifetimeId: string;
     transport: AppLogProcessTransport;
+    device: DeviceInfo;
   }): Descriptor;
   envelope(input: PidScopedAppLogEnvelopeInput<Descriptor>): DurableResourceEnvelope<'app-log'>;
 }>;
@@ -130,7 +133,7 @@ export function createPidScopedAppLogRuntimeOwner<
   host: AppLogRuntimeHost,
   options: PidScopedAppLogRuntimeOptions<Family, Descriptor>,
 ): DeviceRuntimeOwner<AppLogRuntimeOperations> {
-  const owner = localRuntimeOwner(options.family);
+  const owner = options.owner ?? localRuntimeOwner(options.family);
   return Object.freeze({
     owner,
     ownsDevice: (device) => device.platform === options.family,
@@ -273,6 +276,11 @@ async function startPidScopedAppLogs<
     command: plan.command,
     cleanupFailureMessage: options.cleanupFailureMessage,
   });
-  const descriptor = options.descriptor({ artifacts, lifetimeId: input.lifetimeId, transport });
+  const descriptor = options.descriptor({
+    artifacts,
+    lifetimeId: input.lifetimeId,
+    transport,
+    device,
+  });
   return createAppLogStartResult(handle, options.envelope({ input, device, owner, descriptor }));
 }

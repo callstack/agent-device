@@ -1,3 +1,4 @@
+import { stagePluginTarball } from '../../../scripts/release-package-smoke.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -11,7 +12,10 @@ test('packed managed plugin contains its factory and runs real script children w
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-device-maestro-artifact-'));
   try {
     const pluginTarball = path.join(scratch, 'maestro.tgz');
-    run('pnpm', ['pack', '--out', pluginTarball], path.join(root, 'packages/maestro'));
+    const directory = path.join(root, 'packages/maestro');
+    stagePluginTarball(directory, pluginTarball, () =>
+      run('pnpm', ['pack', '--out', pluginTarball], directory),
+    );
     const store = path.join(scratch, 'store');
     fs.mkdirSync(store);
     fs.writeFileSync(path.join(store, 'package.json'), '{"private":true,"type":"module"}');

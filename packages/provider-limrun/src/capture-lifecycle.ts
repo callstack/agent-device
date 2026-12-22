@@ -1,12 +1,16 @@
 import type {
   LimrunLeaseOwner,
   LimrunOwnerCapture,
+  LimrunOwnerTunnel,
   LimrunRuntimeSession,
+  LimrunTunnelRequest,
+  LimrunTunnelStart,
 } from './lease-ownership.ts';
 import type { LimrunHarCapture, NetworkCapture, SettledNetworkCapture } from './network-har.ts';
 import type { OutputReservation, ProducerOutputs } from '@agent-device/contracts/device';
 import { awaitLimrunWithinBudget } from './lifecycle-budget.ts';
 import { errorMessage } from '@agent-device/kernel/errors';
+import { egressHostsChangedRefused, egressWithCaptureRefused } from './egress-hosts.ts';
 
 /**
  * How long a read or a teardown waits for a destination tunnel that is still being opened. The SDK gives this
@@ -27,10 +31,11 @@ export type LimrunCaptureHost = Readonly<{
 }>;
 
 /**
- * What one lease's network capture goes through: starting it, ending it, and answering what `artifacts` can
- * say about it. The owner is where a capture lives, including a start whose destination tunnel is still being
- * opened, so the allocation that started one, a release that took the lease over, and an artifacts read all
- * look at the same thing and none of them can end up owning a tunnel nobody can close.
+ * What one lease's network capture or egress route goes through: starting it, ending it, and answering what
+ * `artifacts` can say about it. An egress route keeps no record, so `artifacts` lists nothing for it. The
+ * owner is where a capture lives, including a start whose destination tunnel is still being opened, so the
+ * allocation that started one, a release that took the lease over, and an artifacts read all look at the
+ * same thing and none of them can end up owning a tunnel nobody can close.
  */
 export class LimrunCaptureLifecycle {
   /** The capture records this lifecycle settled, which outlive their lease so `artifacts` can still name them. */
@@ -48,53 +53,56 @@ export class LimrunCaptureLifecycle {
    * before anything is awaited, so a repeat allocation cannot open a second destination tunnel whose
    * `already_active` refusal would be reported over the capture that is working, and a teardown that takes the
    * lease meanwhile finds a tunnel that is not there yet and ends it where it lands.
+   *
+   * An instance has one destination tunnel. A lease whose tunnel carries, or is opening for, the other kind or
+   * other egress hosts is refused before anything is joined, and a lease whose tunnel carries this one keeps it.
    */
-  async start(
-    owner: LimrunLeaseOwner,
-    hostList: unknown,
-    outputs: ProducerOutputs | undefined,
-  ): Promise<void> {
+  async start(owner: LimrunLeaseOwner, request: LimrunTunnelRequest): Promise<LimrunTunnelStart> {
     const held = owner.capture;
+    const carried = carriedRequest(held);
+    if (carried !== undefined) refuseOtherTunnel(carried, request);
+    if (held?.phase === 'capturing' || held?.phase === 'routing') return { tunnel: held };
     if (held?.phase === 'starting') {
       // Joining another allocation's destination tunnel is waited for within the budget a read or a teardown
       // gives that same handshake, and its outcome changes nothing here: the start keeps its own owner to
       // publish to, and this lease's teardown is the route that ends whatever tunnel it opens. So a handshake
       // that stops answering costs this caller its wait, and nothing else.
-      await awaitLimrunWithinBudget(held.opening, CAPTURE_OPEN_BUDGET_MS);
-      return;
+      const joined = await awaitLimrunWithinBudget(held.opening, CAPTURE_OPEN_BUDGET_MS);
+      return joined.ok ? joined.value : { tunnel: undefined };
     }
-    // The daemon holds each lease's HAR, so a caller without its output port has nowhere to put one.
-    if (!outputs) {
+    // An egress route writes nothing. The daemon holds each lease's HAR, so a capture without its output port
+    // has nowhere to put one.
+    const open =
+      request.kind === 'egress'
+        ? (client: LimrunRuntimeSession['client']) => openEgressRoute(client, request.hosts)
+        : request.outputs
+          ? openCaptureTo(request.outputs, request.hostList)
+          : undefined;
+    if (!open) {
       owner.capture = { phase: 'unavailable', reason: 'outputs-unavailable' };
-      return;
+      return { tunnel: owner.capture };
     }
     // Only a live lease can capture: a release or a shutdown that took this owner is not a caller a new
     // destination tunnel could be handed to, and nothing here would own it afterwards.
     const session = this.host.liveSessionOf(owner);
-    if (!session) return;
-    const { promise: opening, resolve: reportOpened } = Promise.withResolvers<NetworkCapture>();
-    owner.capture = { phase: 'starting', opening };
-    const hosts = hostsToCapture(hostList);
+    if (!session) return { tunnel: undefined };
+    const { promise: opening, resolve: reportOpened } = Promise.withResolvers<LimrunTunnelStart>();
+    owner.capture = { phase: 'starting', request, opening };
     // Started after the publication above, and nothing between the two lets a second start through. A start
     // that could not be attempted at all is reported the same way, so nothing waits on a tunnel that is never
     // coming, and the outcome is published before the waiting allocation is answered.
-    const publish = (capture: NetworkCapture): void => {
+    const publish = (started: LimrunTunnelStart): void => {
       // A teardown took the capture over, and what this tunnel came to is that teardown's to end: nothing
       // here hands a destination tunnel to a lease that is on its way out.
       const current = owner.capture;
       if (current !== undefined && current.phase === 'starting' && current.opening === opening) {
-        owner.capture = capture;
+        owner.capture = started.tunnel;
       }
-      reportOpened(capture);
+      reportOpened(started);
     };
-    void openCapture(session.client, outputs, hosts).then(publish, (error: unknown) =>
-      publish({
-        phase: 'unavailable',
-        reason: 'tunnel-start-failed',
-        message: errorMessage(error),
-      }),
-    );
-    await opening;
+    const started = await open(session.client);
+    publish(started);
+    return started;
   }
 
   /**
@@ -119,19 +127,26 @@ export class LimrunCaptureLifecycle {
   private async endState(
     leaseId: string,
     state: LimrunOwnerCapture,
-  ): Promise<SettledNetworkCapture> {
+  ): Promise<SettledNetworkCapture | undefined> {
     if (state.phase !== 'starting') return await endCapture(leaseId, state, this.record);
     const opened = await awaitLimrunWithinBudget(state.opening, CAPTURE_OPEN_BUDGET_MS);
-    if (opened.ok) return await endCapture(leaseId, opened.value, this.record);
+    if (opened.ok) {
+      const { tunnel } = opened.value;
+      return tunnel === undefined
+        ? this.settled.get(leaseId)
+        : await endCapture(leaseId, tunnel, this.record);
+    }
     // The teardown stops waiting here, so a tunnel that opens later is closed and publishes nothing. Nobody
-    // is left above this continuation: what it cannot close is kept on the record.
+    // is left above this continuation: what a capture cannot close is kept on its record. An egress route
+    // keeps no record.
+    const discarded = state.opening.then(async (late) => await discardTunnel(late.tunnel));
+    if (state.request.kind === 'egress') return this.settled.get(leaseId);
     const abandoned: SettledNetworkCapture = {
       phase: 'unavailable',
       reason: 'tunnel-start-failed',
       message: 'the tunnel did not open before the lease ended',
     };
-    void state.opening.then(async (late) => {
-      const closeFailure = await discardCapture(late);
+    void discarded.then((closeFailure) => {
       if (closeFailure !== undefined) this.record(leaseId, { ...abandoned, closeFailure });
     });
     return this.record(leaseId, abandoned);
@@ -147,6 +162,7 @@ export class LimrunCaptureLifecycle {
     held: LimrunOwnerCapture | undefined,
   ): Promise<SettledNetworkCapture | undefined> {
     if (held === undefined) return await (this.ending.get(leaseId) ?? this.settled.get(leaseId));
+    if (held.phase === 'routing') return undefined;
     if (held.phase !== 'starting') {
       const { snapshotCapture } = await import('./network-har.ts');
       return await snapshotCapture(held);
@@ -184,13 +200,61 @@ export class LimrunCaptureLifecycle {
     }
   }
 
-  /** The leases whose owners still hold a capture: counted by the record limit and spared by it, one test both. */
+  /**
+   * The leases whose owners still hold a capture: counted by the record limit and spared by it, one test both.
+   * An egress route, live or opening, keeps no record, so it is not counted.
+   */
   private heldCaptures(): Set<string> {
     const leaseIds = new Set<string>();
     for (const owner of this.host.heldOwners()) {
-      if (owner.capture !== undefined) leaseIds.add(owner.lease.leaseId);
+      if (carriedRequest(owner.capture)?.kind !== 'egress' && owner.capture !== undefined) {
+        leaseIds.add(owner.lease.leaseId);
+      }
     }
     return leaseIds;
+  }
+}
+
+/** What a lease's tunnel carries or is opening for, when it has one: settled records carry nothing. */
+function carriedRequest(held: LimrunOwnerCapture | undefined): LimrunTunnelRequest | undefined {
+  if (held?.phase === 'starting') return held.request;
+  if (held?.phase === 'routing') return { kind: 'egress', hosts: held.selectors };
+  if (held?.phase === 'capturing') {
+    return { kind: 'capture', hostList: undefined, outputs: undefined };
+  }
+  return undefined;
+}
+
+/** Refuses a request the lease's one tunnel cannot also carry: the other kind, or other egress hosts. */
+function refuseOtherTunnel(carried: LimrunTunnelRequest, request: LimrunTunnelRequest): void {
+  if (carried.kind !== request.kind) throw egressWithCaptureRefused();
+  if (carried.kind === 'egress' && request.kind === 'egress') {
+    const listed = new Set(request.hosts);
+    const same =
+      carried.hosts.length === listed.size && carried.hosts.every((host) => listed.has(host));
+    if (!same) throw egressHostsChangedRefused();
+  }
+}
+
+/**
+ * Opens one egress route's destination tunnel. A route that could not open leaves the owner nothing and
+ * answers why, because no record of it is kept.
+ */
+async function openEgressRoute(
+  client: LimrunRuntimeSession['client'],
+  hosts: readonly string[],
+): Promise<LimrunTunnelStart> {
+  try {
+    const { startLimrunEgressRoute } = await import('./network-egress.ts');
+    const result = await startLimrunEgressRoute(client, hosts);
+    return result.ok
+      ? { tunnel: result.route }
+      : { tunnel: undefined, refused: { reason: result.reason, message: result.message } };
+  } catch (error) {
+    return {
+      tunnel: undefined,
+      refused: { reason: 'tunnel-start-failed', message: errorMessage(error) },
+    };
   }
 }
 
@@ -216,16 +280,37 @@ async function openCapture(
   return { phase: 'unavailable', reason: result.reason, message: result.message };
 }
 
-/** Closes a capture nobody reads any more and drops its output. Answers with a close failure. */
-async function discardCapture(capture: NetworkCapture): Promise<string | undefined> {
-  if (capture.phase !== 'capturing') return undefined;
-  await capture.output.discard().catch(() => undefined);
-  return closeCapture(capture.capture);
+/** One capture's start on an instance, whose every failure is its `unavailable` record. */
+function openCaptureTo(
+  outputs: ProducerOutputs,
+  hostList: unknown,
+): (client: LimrunRuntimeSession['client']) => Promise<LimrunTunnelStart> {
+  return async (client) => {
+    try {
+      return { tunnel: await openCapture(client, outputs, hostsToCapture(hostList)) };
+    } catch (error) {
+      return {
+        tunnel: {
+          phase: 'unavailable',
+          reason: 'tunnel-start-failed',
+          message: errorMessage(error),
+        },
+      };
+    }
+  };
 }
 
-function closeCapture(capture: LimrunHarCapture): string | undefined {
+/** Closes a tunnel nobody uses any more and drops a capture's output. Answers with a close failure. */
+async function discardTunnel(tunnel: LimrunOwnerTunnel | undefined): Promise<string | undefined> {
+  if (tunnel?.phase === 'routing') return closeTunnel(tunnel);
+  if (tunnel?.phase !== 'capturing') return undefined;
+  await tunnel.output.discard().catch(() => undefined);
+  return closeTunnel(tunnel.capture);
+}
+
+function closeTunnel(tunnel: Pick<LimrunHarCapture, 'close'>): string | undefined {
   try {
-    capture.close();
+    tunnel.close();
     return undefined;
   } catch (error) {
     return errorMessage(error);
@@ -234,19 +319,24 @@ function closeCapture(capture: LimrunHarCapture): string | undefined {
 
 /**
  * Ends one capture: writes its HAR, closes its tunnel, and keeps the record listable. The record is written
- * before the tunnel is closed, because its failure counts are read from the capture that is about to go.
+ * before the tunnel is closed, because its failure counts are read from the capture that is about to go. An
+ * egress route is only closed: it has no HAR and no record.
  */
 async function endCapture(
   leaseId: string,
-  capture: NetworkCapture,
+  capture: LimrunOwnerTunnel,
   record: (leaseId: string, capture: SettledNetworkCapture) => SettledNetworkCapture,
-): Promise<SettledNetworkCapture> {
+): Promise<SettledNetworkCapture | undefined> {
+  if (capture.phase === 'routing') {
+    capture.close();
+    return undefined;
+  }
   const { finalizeCapture } = await import('./network-har.ts');
   const written = await finalizeCapture(capture).then(
     (value) => ({ ok: true, value }) as const,
     (error: unknown) => ({ ok: false, error }) as const,
   );
-  const closeFailure = capture.phase === 'capturing' ? closeCapture(capture.capture) : undefined;
+  const closeFailure = capture.phase === 'capturing' ? closeTunnel(capture.capture) : undefined;
   if (!written.ok) {
     if (closeFailure === undefined) throw written.error;
     throw new Error(`${errorMessage(written.error)}; Capture close failed: ${closeFailure}`, {

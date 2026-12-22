@@ -27,6 +27,8 @@ export function createDaemonPlatformServices(): DaemonPlatformServices {
     launchedDeviceProcess,
     ensureLocalDeviceReady: ensureLocalPlatformDeviceReady,
     resolveRequestedOpenSurface,
+    requireLocalMetro: async (port: number, root: string) =>
+      (await import('@agent-device/react-native')).requireLocalMetro(port, root),
     validateOpenRelaunchTarget,
     resolveSessionAppBundleIdForTarget,
     prepareAppleRunnerCacheWithoutDevice,

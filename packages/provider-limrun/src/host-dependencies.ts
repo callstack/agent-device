@@ -35,6 +35,7 @@ export async function createLimrunRuntimeDependencies(
   return {
     clientVersion: host.clientVersion,
     android: {
+      bindRuntimeHints: android.bindRuntimeHints,
       bindPerformance: android.bindPerformance,
       bindDeployment: android.bindDeployment,
       createInteractor: android.createLeaseInteractor,
@@ -48,6 +49,9 @@ export async function createLimrunRuntimeDependencies(
       forceStopApp: android.forceStopApp,
       deviceAdbInvocation: android.deviceAdbInvocation,
       hostAdbInvocation: android.hostAdbInvocation,
+      createAdbRoute: () => android.createAdbRoute(),
+      closeAdbRoute: android.closeAdbRoute,
+      excludeHostSerial: android.excludeHostSerial,
       classifyAdbFailure: android.classifyAdbFailure,
       adbError: async (message, result, invocation) =>
         android.adbError(message, result, invocation),

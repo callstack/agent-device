@@ -49,7 +49,7 @@ async function stopSessionSnapshotHelper(
   session: SessionState,
   platformCleanup: PlatformResourceCleanup,
 ): Promise<void> {
-  await platformCleanup.stopSnapshotHelper(session.device);
+  await platformCleanup.stopSnapshotHelper(session.device, session.lease ? 'lease' : 'local-claim');
 }
 
 // Shutdown and expiry close the browser here instead of waiting for its idle timer.
@@ -68,21 +68,22 @@ async function stopSessionWebBrowser(params: {
   });
 }
 
-export type SessionCleanupStep = { step: string; run: () => Promise<void> };
-export type SessionCleanupFailure = { step: string; error: unknown };
+type SessionCleanupPolicy = { step: string; retryOnClose?: boolean };
+type SessionCleanupStep = SessionCleanupPolicy & { run: () => Promise<void> };
+export type SessionCleanupFailure = SessionCleanupPolicy & { error: unknown };
 
 // Run every cleanup step, isolating failures so one rejected resource never
 // skips the resources scheduled after it. Callers own lease/session deletion and
 // decide how to surface the returned failures.
-async function runIsolatedSessionCleanup(
+export async function runIsolatedSessionCleanup(
   steps: readonly SessionCleanupStep[],
 ): Promise<SessionCleanupFailure[]> {
   const failures: SessionCleanupFailure[] = [];
-  for (const { step, run } of steps) {
+  for (const { run, ...policy } of steps) {
     try {
       await run();
     } catch (error) {
-      failures.push({ step, error });
+      failures.push({ ...policy, error });
     }
   }
   return failures;
@@ -159,6 +160,14 @@ export function sessionResourceStopSteps(params: {
   ];
   return [
     ...durableCaptureStops.map(settleCommittedRecordStop),
+    {
+      step: 'deferred_metro_forward',
+      retryOnClose: true,
+      run: () => sessionStore.retryMetroCleanup(session.device.id),
+    },
+    ...(session.metroForward
+      ? [{ step: 'metro_forward', retryOnClose: true, run: session.metroForward.close }]
+      : []),
     // The snapshot helper owns no durable record, so its failures stay its own.
     {
       step: 'platform_snapshot_helper',

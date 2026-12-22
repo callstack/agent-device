@@ -11,26 +11,26 @@ final class ElementAttributesFixture: NSObject, XCUIElementSnapshot {
   let children: [XCUIElementSnapshot]
   let identifier: String
   @objc let displayID: NSNumber?
+  let textValue: Any?
 
-  init(_ elementType: XCUIElement.ElementType, _ frame: CGRect, label: String = "", identifier: String = "", children: [XCUIElementSnapshot] = [], displayID: NSNumber? = nil) {
+  init(_ elementType: XCUIElement.ElementType, _ frame: CGRect, label: String = "", identifier: String = "", children: [XCUIElementSnapshot] = [], displayID: NSNumber? = nil, value: Any? = nil) {
     self.elementType = elementType
     self.frame = frame
     self.label = label
     self.children = children
     self.identifier = identifier
     self.displayID = displayID
+    self.textValue = value
   }
 
-  var value: Any? { nil }
+  var value: Any? { textValue }
   var title: String { "" }
   var isEnabled: Bool { true }
   var horizontalSizeClass: XCUIElement.SizeClass { .unspecified }
   var verticalSizeClass: XCUIElement.SizeClass { .unspecified }
   var placeholderValue: String? { nil }
   var isSelected: Bool { false }
-#if !os(macOS)
-  var hasFocus: Bool { false }
-#endif
+  @objc var hasFocus = false
   var dictionaryRepresentation: [XCUIElement.AttributeName: Any] { [:] }
 }
 
@@ -77,6 +77,18 @@ extension RunnerTests {
     XCTAssertTrue(predicate.evaluate(with: ElementAttributesFixture(.button, CGRect(x: 30, y: 800, width: 100, height: 30), label: "Left")))
     XCTAssertTrue(predicate.evaluate(with: ElementAttributesFixture(.staticText, CGRect(x: 10, y: 10, width: 80, height: 20), label: "Home")))
     XCTAssertEqual(matched, ["Left", "Home"], "every accepted element's attributes reach the caller")
+  }
+
+  @MainActor
+  func testCollapsedTabPredicateRequiresNonblankContent() {
+    let item = CGRect(x: 30, y: 800, width: 100, height: 30)
+    var matched: [String] = []
+    let predicate = Self.collapsedTabCandidatePredicate(containerFrames: [Self.containerFrame]) {
+      matched.append($0.value as? String ?? "")
+    }
+    XCTAssertFalse(predicate.evaluate(with: ElementAttributesFixture(.button, item, value: " \n ")))
+    XCTAssertTrue(predicate.evaluate(with: ElementAttributesFixture(.button, item, value: " Home ")))
+    XCTAssertEqual(matched, [" Home "])
   }
 
   @MainActor
@@ -127,6 +139,165 @@ extension RunnerTests {
         Self.collapsedTabRowFits(midpoints: row.midpoints, containerHeight: row.container.height),
         row.expected, row.name
       )
+    }
+  }
+
+  // #5641: the XCTest tree and query backends publish the value the platform reported, the way
+  // the simulator AX bridge does: whitespace-only padding is kept, and only an empty value reads
+  // as no value. Trimming here made a `UITextView` holding " Hi there " unreadable from the runner
+  // while the bridge read it verbatim, so a client mixing the two readers resolved no match.
+  @MainActor
+  func testValueTextPublishesTheReportedValueVerbatimAndNilOnlyWhenEmpty() {
+    XCTAssertEqual(Self.valueText(" Hi there "), " Hi there ")
+    XCTAssertEqual(Self.valueText(" "), " ", "a whitespace-only value is a value, as the bridge reports it")
+    XCTAssertEqual(Self.valueText("ada@example.test"), "ada@example.test")
+    XCTAssertNil(Self.valueText(nil))
+    XCTAssertNil(Self.valueText(""))
+  }
+
+  /// The tree backend's node publication: a text view holding a padded value keeps its padding, an
+  /// empty one publishes no value, and unrelated labels and selection still ride along.
+  @MainActor
+  func testEvaluateSnapshotPublishesThePaddedValueAndKeepsTheNodeFacts() {
+    let frame = CGRect(x: 16, y: 200, width: 370, height: 44)
+    let padded = ElementAttributesFixture(.textView, frame, label: "Bio", value: " Hi there ")
+    let paddedEvaluation = evaluateSnapshot(padded)
+    XCTAssertEqual(paddedEvaluation.valueText, " Hi there ")
+    XCTAssertEqual(paddedEvaluation.label, "Bio")
+    let paddedNode = makeSnapshotNode(
+      snapshot: padded, evaluation: paddedEvaluation, depth: 0, index: 0, parentIndex: nil)
+    XCTAssertEqual(paddedNode.value, " Hi there ")
+    XCTAssertEqual(paddedNode.label, "Bio")
+
+    let empty = ElementAttributesFixture(.textField, frame, label: "Email", identifier: "login.email")
+    let emptyEvaluation = evaluateSnapshot(empty)
+    XCTAssertNil(emptyEvaluation.valueText)
+    let emptyNode = makeSnapshotNode(
+      snapshot: empty, evaluation: emptyEvaluation, depth: 0, index: 0, parentIndex: nil)
+    XCTAssertNil(emptyNode.value)
+    XCTAssertEqual(emptyNode.label, "Email")
+  }
+
+  /// #5641: an unlabelled text input is named by its own label only. Aggregating the value or a
+  /// descendant's label named an empty `UITextView` after its scroll indicator ("Vertical scroll
+  /// bar, 1 page") or its trimmed text, while the bridge reported the same field with no label, so
+  /// a client re-finding the field by role, identifier, label and value found no match.
+  @MainActor
+  func testUnlabelledTextInputsAreNamedByTheirOwnLabelOnlyInTheTreeBackend() {
+    let frame = CGRect(x: 16, y: 200, width: 370, height: 44)
+    // The #5641 shape: an empty, unlabelled text view with scroll-indicator children.
+    let emptyWithScrollChildren = ElementAttributesFixture(
+      .textView,
+      frame,
+      children: [
+        ElementAttributesFixture(.other, frame, label: "Vertical scroll bar, 1 page")
+      ]
+    )
+    let emptyEvaluation = evaluateSnapshot(emptyWithScrollChildren)
+    XCTAssertEqual(emptyEvaluation.label, "", "no own label publishes no label, never a child's")
+    let emptyNode = makeSnapshotNode(
+      snapshot: emptyWithScrollChildren, evaluation: emptyEvaluation, depth: 0, index: 0, parentIndex: nil)
+    XCTAssertNil(emptyNode.label)
+
+    // An unlabelled field holding text is not named by its value.
+    let unlabelledWithValue = ElementAttributesFixture(.textField, frame, value: "typed text")
+    let valueEvaluation = evaluateSnapshot(unlabelledWithValue)
+    XCTAssertEqual(valueEvaluation.label, "")
+    let valueNode = makeSnapshotNode(
+      snapshot: unlabelledWithValue, evaluation: valueEvaluation, depth: 0, index: 0, parentIndex: nil)
+    XCTAssertNil(valueNode.label)
+
+    // A labelled input keeps its own label, trimmed of surrounding whitespace only for emptiness;
+    // selection and focus are unaffected.
+    let labelled = ElementAttributesFixture(.searchField, frame, label: "Search")
+    labelled.hasFocus = true
+    let labelledEvaluation = evaluateSnapshot(labelled)
+    XCTAssertEqual(labelledEvaluation.label, "Search")
+    XCTAssertTrue(labelledEvaluation.focused)
+    XCTAssertFalse(labelledEvaluation.selected)
+  }
+
+  /// Only text entries are named by their own label; every other element keeps the aggregated
+  /// label: its own, else a trimmed value, else a labelled descendant's.
+  @MainActor
+  func testNonTextEntryElementsKeepTheAggregatedLabel() {
+    let frame = CGRect(x: 16, y: 200, width: 370, height: 44)
+    let button = ElementAttributesFixture(
+      .button,
+      frame,
+      children: [
+        ElementAttributesFixture(.staticText, frame, label: "Sign in")
+      ]
+    )
+    XCTAssertEqual(evaluateSnapshot(button).label, "Sign in")
+
+    var nested = ElementAttributesFixture(.staticText, frame, label: "Deep text")
+    for _ in 0..<4 {
+      nested = ElementAttributesFixture(.other, frame, children: [nested])
+    }
+    XCTAssertEqual(evaluateSnapshot(nested).label, "Deep text")
+    let outer = ElementAttributesFixture(.button, frame, children: [nested])
+    XCTAssertEqual(evaluateSnapshot(outer).label, "")
+
+    let valuedCell = ElementAttributesFixture(.cell, frame, value: " 42 ")
+    XCTAssertEqual(evaluateSnapshot(valuedCell).label, "42", "the value fallback is trimmed")
+  }
+
+  @MainActor
+  private func regularTreeFixture(_ window: XCUIElementSnapshot) -> (SnapshotTraversalContext, CaptureHint) {
+    let context = SnapshotTraversalContext(
+      queryRoot: app, rootSnapshot: window, rootReadDuration: 0,
+      viewport: .missing(reason: .notProvided), keyboardBand: nil
+    )
+    let hint = CaptureHint(
+      projection: .regular, depth: nil, regularPresentedDepth: nil, interactiveOnly: false, customActions: false
+    )
+    return (context, hint)
+  }
+
+  /// The unlabelled rule reaches the full regular walk, not just the per-node evaluation: the
+  /// empty text view with its scroll-indicator child survives the fold unnamed and without value.
+  @MainActor
+  func testRegularTreeWalkPublishesUnlabelledTextInputsUnnamed() throws {
+    let frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+    let textView = ElementAttributesFixture(
+      .textView,
+      CGRect(x: 16, y: 200, width: 358, height: 300),
+      children: [
+        ElementAttributesFixture(.other, CGRect(x: 360, y: 200, width: 12, height: 300), label: "Vertical scroll bar, 1 page")
+      ]
+    )
+    let window = ElementAttributesFixture(.window, frame, children: [textView])
+    let (context, hint) = regularTreeFixture(window)
+    let capture = try recursiveTreeSnapshotAcquisition(
+      context: context, policy: .fullBounds, hint: hint, processingDeadline: .distantFuture
+    )
+    let nodes = capture.acquisition.nodes
+    let published = try XCTUnwrap(nodes.first { $0.type == "TextView" })
+    XCTAssertNil(published.label, "an unlabelled text view is not named after its value or a child")
+    XCTAssertNil(published.value)
+    XCTAssertEqual(nodes.compactMap(\.label), ["Vertical scroll bar, 1 page"], "the child keeps its own label")
+  }
+
+  @MainActor
+  func testRegularTraversalForwardsDuplicateFocusOnlyOnTvOSAndReparentsChildren() throws {
+    let frame = CGRect(x: 40, y: 80, width: 80, height: 100)
+    let detail = ElementAttributesFixture(.staticText, frame, label: "Detail")
+    let duplicate = ElementAttributesFixture(.other, frame, label: "Tile", children: [detail])
+    duplicate.hasFocus = true
+    let tile = ElementAttributesFixture(.other, frame, label: "Tile", children: [duplicate])
+    let window = ElementAttributesFixture(.window, frame, label: "Window", children: [tile])
+    let (context, hint) = regularTreeFixture(window)
+    for policy in [RegularSnapshotTree.Policy.tvOS, .fullBounds, .originOnly] {
+      let capture = try recursiveTreeSnapshotAcquisition(
+        context: context, policy: policy, hint: hint, processingDeadline: .distantFuture
+      )
+      let nodes = capture.acquisition.nodes
+      XCTAssertEqual(nodes.compactMap(\.label), ["Window", "Tile", "Detail"], policy.rawValue)
+      let survivor = try XCTUnwrap(nodes.first { $0.label == "Tile" })
+      XCTAssertEqual(survivor.focused == true, policy == .tvOS, policy.rawValue)
+      let child = try XCTUnwrap(nodes.first { $0.label == "Detail" })
+      XCTAssertEqual(child.parentIndex, survivor.index, policy.rawValue)
     }
   }
 }

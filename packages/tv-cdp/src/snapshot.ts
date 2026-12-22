@@ -11,6 +11,8 @@ export const SNAPSHOT_EXPRESSION = `(function () {
   var TEXT_INPUT = { text: 1, search: 1, email: 1, url: 1, tel: 1, password: 1, number: 1 };
   var nodes = [];
   var covers = {};
+  var nodeIndexes = new WeakMap();
+  var hits = [];
   var truncated = false;
   var focused = document.activeElement;
 
@@ -43,7 +45,7 @@ export const SNAPSHOT_EXPRESSION = `(function () {
   }
 
   // A tap lands on whatever the page hit-tests at a node's centre, which can be an element on top.
-  function coverOf(el, rect) {
+  function coverOf(el, rect, index) {
     var x = rect.left + rect.width / 2;
     var y = rect.top + rect.height / 2;
     if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return null;
@@ -52,6 +54,7 @@ export const SNAPSHOT_EXPRESSION = `(function () {
     for (var cover = hit; cover && cover !== document.body; cover = cover.parentElement) {
       var label = labelOf(cover) || ownText(cover);
       if (label || isInteractive(cover)) {
+        hits.push({ target: index, element: cover });
         var r = cover.getBoundingClientRect();
         return {
           type: cover.getAttribute('role') || cover.tagName.toLowerCase(),
@@ -84,6 +87,7 @@ export const SNAPSHOT_EXPRESSION = `(function () {
     var index = parentIndex;
     if (keep) {
       index = nodes.length;
+      nodeIndexes.set(el, index);
       var label = ariaLabel || text ||
         (interactive ? (el.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 120) : '');
       var inputType = el.tagName === 'INPUT' ? (el.getAttribute('type') || 'text').toLowerCase() : '';
@@ -108,7 +112,7 @@ export const SNAPSHOT_EXPRESSION = `(function () {
       if (el.getAttribute('aria-selected') === 'true') node.selected = true;
       if (el.getAttribute('aria-checked') === 'true') node.checked = true;
       if (interactive) {
-        var cover = coverOf(el, rect);
+        var cover = coverOf(el, rect, index);
         if (cover) covers[index] = cover;
       }
       nodes.push(node);
@@ -119,6 +123,11 @@ export const SNAPSHOT_EXPRESSION = `(function () {
   }
 
   if (document.body) walk(document.body, -1, 0, { left: 0, top: 0, right: innerWidth, bottom: innerHeight }, false);
+  // A later sibling can cover an earlier one. Resolve hits after the walk has indexed both.
+  hits.forEach(function (hit) {
+    var index = nodeIndexes.get(hit.element);
+    if (index !== undefined) covers[hit.target].index = index;
+  });
   var visual = window.visualViewport;
   var pageScale = visual && visual.offsetLeft === 0 && visual.offsetTop === 0 ? visual.scale : null;
   return {

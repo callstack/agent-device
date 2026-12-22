@@ -274,10 +274,19 @@ agent-device version, and a configured `iosXctestrunFile` must be too, so no pee
 It is a lifecycle read, so the activation preflight is skipped and the state reported is the one
 the app is in, not the one a repair would leave.
 
-On an iOS Simulator, the `fill` clear of a readable, non-empty, focused field presses Delete on the
-simulator keyboard HID service; an empty field gets no clear key. When the first read after that
-Delete still shows the value before it, the read repeats every `TextEntryTiming.pollInterval` until the
-value changes, for at most `TextEntryTiming.hidClearObservationWindow` (0.25 s) after that first read
+On an iOS Simulator, `fill` chooses how to clear a readable, non-empty field on the first pass.
+If the field reports keyboard focus, the runner prepares the simulator keyboard HID service for Delete.
+If preparation fails before any key is sent, the runner uses XCTest for every pass.
+Both routes require the field to retain focus. If the field disappears or loses focus before the first
+replacement character, the runner returns `TEXT_INPUT_CLEAR_NOT_OBSERVED` and sends no more keys.
+A failed HID dispatch also stops
+the clear without retrying through XCTest. If typing already started, a loss of focus before the next
+post or a stopped append repair returns `TEXT_INPUT_COMMIT_NOT_OBSERVED`.
+Physical devices and simulator fields that did not report
+focus on the first pass use XCTest without this focus requirement. An empty field gets no clear key.
+
+When the first read after a HID Delete still shows the previous value, the read repeats every
+`TextEntryTiming.pollInterval` until the value changes, for at most `TextEntryTiming.hidClearObservationWindow` (0.25 s) after that first read
 returns. The app handles the key 40–70 ms after its dispatch returns on an iPhone 17 simulator (iOS 27.0).
 
 The current command names and per-command traits are defined in:
@@ -348,9 +357,12 @@ prompt, which the runner leaves unanswered. Either can follow a dispatch, so the
 An `alert` request with `action` `accept` or `dismiss` can carry `text`, the exact label of the
 button to activate. Without it, the runner ranks English labels only; the one other choice is the
 close element of a popover marked "dismiss popup", for `dismiss`. With `text`, the runner looks only
-at SpringBoard's own blocking system alert, never at an app's alert, and refuses a modal mirrored
+at the platform's system-modal host's own blocking system alert — SpringBoard on iOS, iPadOS, and
+visionOS, PineBoard on tvOS, and no probe at all where a platform names no host (macOS, watchOS) —
+never at an app's alert, and refuses a modal mirrored
 from a remote host as `ALERT_UNRESOLVED`. It matches the alert's enabled buttons before it checks
-hittability. When no button ranks or carries the label, the runner returns
+hittability. On tvOS the activation presses select only while the chosen button holds focus, and
+refuses otherwise: tvOS has no coordinate tap. When no button ranks or carries the label, the runner returns
 `ALERT_BUTTON_NOT_FOUND`. When several buttons rank equally or carry the label, it returns
 `ALERT_BUTTON_AMBIGUOUS`. Both refusals activate nothing and carry `alertTitle` and `alertButtons`,
 the labels of the alert's enabled buttons. The host publishes them as `details.alertTitle` and
@@ -365,8 +377,12 @@ button, it returns `ALERT_BUTTON_NOT_FOUND` and sends no event. After a tap with
 alert is a success; changed content returns `ALERT_CONFIRMATION_UNAVAILABLE`. The host retries a
 labeled `accept` or `dismiss` only while no alert is found, never after `ALERT_UNRESOLVED`.
 
-An `alert` `get` on SpringBoard's `Open in “<App>”?` launch confirmation returns
-`launchConfirmationPrompt: true`. `open` answers it with `accept` and `launchConfirmationOnly: true`.
+An `alert` `get` marks the system-modal host's `Open in “<App>”?` launch confirmation with
+`launchConfirmationPrompt: true`, and marks it only when the alert's title and both buttons are
+exactly one language's open and cancel wording — an app alert that only resembles it is never
+marked. `open` answers a marked confirmation with `accept` and `launchConfirmationOnly: true` only
+when the launch URL's scheme belongs to the session app; a URL another app owns fails the open and
+leaves the prompt for the caller.
 The runner then presses the confirmation's open button by its label in the simulator's language.
 It reads the alert again just before the tap. When the alert is not the marked confirmation, for
 example a permission prompt that replaced it, it returns `ALERT_NOT_LAUNCH_CONFIRMATION` and taps
@@ -374,21 +390,27 @@ nothing.
 
 `data` is command-specific. Common fields include snapshot nodes, text lookup results, gesture timing, visibility metadata, and screenshot or recording output details.
 
+The runner can set `snapshotQuality.reasonCode` to `ax-rejected`, `sparse-tree`, `budget`,
+`no-nodes`, `capture-failed`, `presentation-failed`, `deferred`, or `requested-backend`.
+The host router adds `bridge-fallback` when it routes a simulator capture to the runner
+because the AX bridge cannot serve it, a system surface is presented, or its host is still present.
+The router adds this code only to a `healthy` verdict without a reason code.
+It leaves the quality state unchanged.
+
 Capture-plan snapshots carry `snapshotViewport`, the acquisition's declared viewport evidence.
 Its shape is `{kind: "reported" | "derived", rect: {x, y, width, height}}` or
 `{kind: "missing", reason: "not-provided" | "invalid"}`.
 `derived` and `missing` establish no screen origin.
 A root box used to validate presented nodes does not upgrade this evidence.
 
-A synthesized tap, long press, scroll, or planned gesture reports how far it got; on iOS the CLI `swipe` is
-a planned fling `gesture` that runs as a synthesized drag, so it reports the same way.
-`SYNTHESIZED_GESTURE_NOT_DISPATCHED` means the iOS event synthesis refused before its event record was
-handed to XCTest, so the command sent nothing. It also covers a planned gesture refused on iOS while
-its window or display is resolved (the window cannot be named, or the sole display cannot be
-measured), before any synthesis. Any other refusal keeps `UNSUPPORTED_OPERATION`. `SYNTHESIZED_GESTURE_OUTCOME_UNKNOWN` means it failed after its event
-record was handed to XCTest. That is not confirmed delivery: the record can still fail before its
-events run. The gesture may have run, so the runner does not repeat it. A synthesized gesture that
-fails refuses: the runner never replaces it with an XCTest coordinate gesture. A sequence long-press step reports the same two codes as the step's `errorCode`. The runner does not
+A synthesized tap, long press, scroll or planned gesture reports how far it got.
+On iOS, the CLI `swipe` runs as a planned fling through a synthesized drag.
+For XCTest, the dispatch boundary is handing the event record to XCTest.
+For simulator HID scrolls, the boundary is touch-down.
+Before that boundary, a synthesis failure, unavailable HID service or unresolved gesture window or display
+reports `SYNTHESIZED_GESTURE_NOT_DISPATCHED`. Other refusals keep `UNSUPPORTED_OPERATION`.
+After that boundary, a failure reports `SYNTHESIZED_GESTURE_OUTCOME_UNKNOWN` because delivery is uncertain.
+The runner never retries a failed HID scroll through XCTest or replaces failed synthesis with a coordinate gesture. A sequence long-press step reports the same two codes as the step's `errorCode`. The runner does not
 report a dispatch for the whole sequence: the daemon derives it from the step code when
 `completedSteps` is 0, and reports `dispatched: unknown` once an earlier step completed.
 

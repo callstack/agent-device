@@ -31,3 +31,36 @@ test('a panned visual viewport reports no page scale', () => {
 test('a browser without visualViewport reports no page scale', () => {
   assert.equal(evaluateOnPage(undefined).pageScale, null);
 });
+
+test('the TV walk links a later hit by element identity even when two inputs look identical', () => {
+  const element = (tagName: string) => ({
+    tagName,
+    children: [],
+    childNodes: [],
+    getBoundingClientRect: () => ({
+      left: 0,
+      top: 0,
+      right: 100,
+      bottom: 40,
+      width: 100,
+      height: 40,
+    }),
+    getAttribute: () => null,
+    contains: () => false,
+  });
+  const hit = element('INPUT');
+  const body = { ...element('BODY'), children: [element('BUTTON'), element('INPUT'), hit] };
+  const page = {
+    window: {},
+    document: { body, elementFromPoint: () => hit },
+    getComputedStyle: () => ({ overflowX: 'visible', overflowY: 'visible' }),
+    innerWidth: 1280,
+    innerHeight: 720,
+  };
+  const capture: SnapshotCapture = runInNewContext(SNAPSHOT_EXPRESSION, page);
+  const cover = capture.covers[0];
+  assert.ok(cover && cover !== true);
+  assert.equal(cover.index, 2);
+  assert.equal(cover.type, 'input');
+  assert.equal(capture.covers[2], undefined);
+});

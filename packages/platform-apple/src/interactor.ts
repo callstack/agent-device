@@ -73,6 +73,10 @@ export function createAppleInteractor(
   const appBackend = isMacOs(device) ? readMacOsAppBackend((name) => env[name]) : 'xctest';
   const helperSurface = (surface: SessionSurface | undefined) =>
     isMacOs(device) ? macOsHelperSurface(surface, appBackend) : undefined;
+  const withSurface = (surface: SessionSurface | undefined): RunnerCallOptions =>
+    surface === undefined || surface === runnerOpts.surface
+      ? runnerOpts
+      : { ...runnerOpts, surface };
   const interactor: Interactor = {
     open: (app, options) =>
       openIosApp(device, app, {
@@ -90,23 +94,23 @@ export function createAppleInteractor(
         device,
         outPath,
         options,
-        runnerOpts,
-        helperSurface(options?.surface),
+        withSurface(options?.surface),
+        helperSurface(options?.surface ?? runnerContext.surface),
         env,
       ),
     snapshot: async (options) =>
       await captureAppleSnapshot(
         device,
         { ...options, appBundleId: options?.appBundleId ?? runnerContext.appBundleId },
-        runnerOpts,
-        helperSurface(options?.surface),
+        withSurface(options?.surface),
+        helperSurface(options?.surface ?? runnerContext.surface),
         env,
       ),
     // The live text at a point: helper for a helper-routed macOS surface, XCTest runner for
     // every other Apple leaf.
     readTextAtPoint: async (point, input) => {
       const options = { ...input, appBundleId: input?.appBundleId ?? runnerContext.appBundleId };
-      const helper = helperSurface(options?.surface);
+      const helper = helperSurface(options?.surface ?? runnerContext.surface);
       return helper
         ? await readMacOsSurfaceTextAtPoint(
             point,
@@ -115,7 +119,7 @@ export function createAppleInteractor(
             options?.signal,
             env,
           )
-        : await readRunnerTextAtPoint(device, point, options, runnerOpts);
+        : await readRunnerTextAtPoint(device, point, options, withSurface(options?.surface));
     },
     // The XCTest runner's own text reading: it observes the live accessibility hierarchy
     // directly, so it answers without the cost — and without the pruning — of a tree capture.
@@ -243,6 +247,25 @@ export function createAppleInteractor(
         runnerOpts,
       );
     },
+    voiceOver: async () => {
+      const result = await runAppleRunnerCommand(
+        device,
+        {
+          command: 'voiceover',
+          appBundleId: runnerContext.appBundleId,
+        },
+        runnerOpts,
+      );
+      const enabled = readRunnerBoolean(result, 'enabled');
+      if (enabled === undefined) {
+        throw new AppError(
+          'COMMAND_FAILED',
+          'The iOS runner returned an invalid VoiceOver result.',
+        );
+      }
+      const speech = readRunnerString(result, 'speech');
+      return enabled && speech ? { enabled, speech } : { enabled };
+    },
     keyboardStatus: async () => {
       const result = await runAppleRunnerCommand(
         device,
@@ -297,21 +320,21 @@ export function createAppleInteractor(
     readAlert: (options) =>
       readAppleAlertStatus(
         device,
-        runnerOpts,
+        withSurface(options?.surface),
         { ...options, appBundleId: options?.appBundleId ?? runnerContext.appBundleId },
         env,
       ),
     awaitAlert: (options) =>
       awaitAppleAlert(
         device,
-        runnerOpts,
+        withSurface(options?.surface),
         { ...options, appBundleId: options?.appBundleId ?? runnerContext.appBundleId },
         env,
       ),
     acceptAlert: (options) =>
       actOnAppleAlert(
         device,
-        runnerOpts,
+        withSurface(options?.surface),
         'accept',
         { ...options, appBundleId: options?.appBundleId ?? runnerContext.appBundleId },
         env,
@@ -319,7 +342,7 @@ export function createAppleInteractor(
     dismissAlert: (options) =>
       actOnAppleAlert(
         device,
-        runnerOpts,
+        withSurface(options?.surface),
         'dismiss',
         { ...options, appBundleId: options?.appBundleId ?? runnerContext.appBundleId },
         env,

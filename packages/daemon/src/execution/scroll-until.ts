@@ -1,3 +1,4 @@
+import type { ScrollContainerTarget } from '@agent-device/contracts/scroll-command';
 import type { SnapshotResult } from '@agent-device/contracts/interactor-types';
 import type { ScrollDirection } from '@agent-device/contracts/scroll-gesture';
 import {
@@ -15,6 +16,7 @@ import { evaluateIsPredicate } from '@agent-device/selectors';
 import { resolveSelectorPipeline } from '@agent-device/selectors/selector-pipeline';
 import { SELECTOR_PIPELINE_POLICIES } from '@agent-device/selectors/selector-pipeline-policy';
 import {
+  SCROLL_GESTURE_HINT,
   readScrollEdgeState,
   runScrollPasses,
   verticalEdgeFor,
@@ -51,7 +53,7 @@ export async function runScrollUntilVisible<TResult>(params: {
   signal?: AbortSignal;
   passLimit?: number;
   capture: () => Promise<SnapshotResult>;
-  scroll: () => Promise<TResult>;
+  scroll: (target?: ScrollContainerTarget) => Promise<TResult>;
 }): Promise<{ passes: number; result?: TResult }> {
   const { selector, direction, platform, capture, scroll } = params;
   const edge = verticalEdgeFor(direction);
@@ -72,7 +74,7 @@ export async function runScrollUntilVisible<TResult>(params: {
         if (await isSelectorVisible(nodes, selector, platform)) return { stop: true };
         // Horizontal scrolling has no edge analyzer and uses only the pass budget.
         if (!edge) return { stop: false };
-        const state = await readScrollEdgeState(nodes, edge);
+        const state = await readScrollEdgeState(nodes, edge, { avoidOverlays: platform === 'ios' });
         const container = state.containerRect && JSON.stringify([state.containerRect, state.scope]);
         if (container !== previousContainer) observedMovement = false;
         if (
@@ -86,7 +88,7 @@ export async function runScrollUntilVisible<TResult>(params: {
         }
         previousContainer = container;
         previousFingerprint = container ? state.fingerprint : undefined;
-        return { stop: false, fingerprint: state.fingerprint };
+        return { stop: false, fingerprint: state.fingerprint, target: state };
       },
       passLimit: params.passLimit ?? DEFAULT_SCROLL_UNTIL_PASSES,
       passLimitError: (passes) => scrollUntilNotFoundError(direction, selector, passes),
@@ -94,9 +96,9 @@ export async function runScrollUntilVisible<TResult>(params: {
         observedMovement
           ? scrollUntilEdgeError(direction, selector, passes)
           : scrollUntilNoProgressError(direction, selector, passes),
-      scroll: async () => {
+      scroll: async (target) => {
         scrolled = true;
-        return await scroll();
+        return await scroll(target);
       },
     });
     return { passes, ...(result === undefined ? {} : { result }) };
@@ -227,7 +229,7 @@ function scrollUntilNoProgressError(
       selector,
       direction,
       passes,
-      hint: 'The content may have ended, or the scroll may not be reaching this container. Check the selector and run snapshot -i to inspect the screen. If a field is focused, dismiss the keyboard; if the container is nested, target it directly. Some lists respond to a raw drag: swipe x1 y1 x2 y2 started inside the list.',
+      hint: `The content may have ended, or the scroll may not be reaching this container. Check the selector and run snapshot -i to inspect the screen. If a field is focused, dismiss the keyboard; if the container is nested, target it directly. ${SCROLL_GESTURE_HINT}`,
     },
   );
 }

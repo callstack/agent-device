@@ -613,3 +613,21 @@ test('normalizeError hands the caller the full hint, not its first 400 character
   );
   assert.equal(normalized.hint, hint);
 });
+
+test('normalizeError keeps a supportedOn list in details and lifts a legacy string', () => {
+  const listed = normalizeError(
+    new AppError('UNSUPPORTED_OPERATION', 'perf is not supported on this device', {
+      reason: 'unsupported-provider-mode',
+      supportedOn: ['local Android', 'Limrun Android'],
+    }),
+  );
+  assert.equal(listed.supportedOn, undefined);
+  assert.deepEqual(listed.details?.supportedOn, ['local Android', 'Limrun Android']);
+  const legacy = normalizeError(
+    new AppError('UNSUPPORTED_PLATFORM', 'Apple tools are only available on macOS', {
+      supportedOn: 'macOS',
+    }),
+  );
+  assert.equal(legacy.supportedOn, 'macOS');
+  assert.equal(legacy.details?.supportedOn, undefined);
+});

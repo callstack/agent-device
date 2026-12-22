@@ -1,6 +1,6 @@
 {
   "name": "@agent-device/adc",
-  "version": "0.22.5-dev",
+  "version": "0.22.10-dev",
   "type": "module",
   "description": "ADC Android phones and TVs for agent-device.",
   "files": [

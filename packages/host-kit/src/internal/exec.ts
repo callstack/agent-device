@@ -238,6 +238,8 @@ function runSpawnedCommand(
   options: ExecStreamOptions = {},
 ): Promise<ExecResult> {
   const executable = normalizeExecutableCommand(cmd);
+  if (options.signal?.aborted)
+    return Promise.reject(createRequestCanceledError({ cmd, args, executable }));
   const execTrace = createExecTraceContext(
     cmd,
     normalizeTimeoutMs(options.timeoutMs),
@@ -402,27 +404,35 @@ function execResult(ended: { signalCode: string | null }, result: ExecResult): E
 }
 
 export async function whichCmd(cmd: string, env: EnvMap): Promise<boolean> {
+  return !(await executablePaths(cmd, env).next()).done;
+}
+
+/** Every executable that `cmd` names on the PATH of the host bound to this command. */
+export function commandExecutablePaths(cmd: string): AsyncGenerator<string, void> {
+  return executablePaths(cmd, commandHostEnvironment().env);
+}
+
+/** Every executable that `cmd` names, in PATH order. An absolute path names only itself. */
+export async function* executablePaths(cmd: string, env: EnvMap): AsyncGenerator<string, void> {
   const candidate = normalizeExecutableLookup(cmd);
-  if (!candidate) return false;
+  if (!candidate) return;
 
   if (path.isAbsolute(candidate)) {
-    return isExecutablePath(candidate);
+    if (await isExecutablePath(candidate)) yield candidate;
+    return;
   }
 
   const pathValue = readPathVariable(env, 'PATH');
-  if (!pathValue) return false;
+  if (!pathValue) return;
   const pathExtensions = resolvePathExtensions(env);
   for (const directory of pathValue.split(path.delimiter)) {
     const trimmedDirectory = directory.trim();
     if (!trimmedDirectory) continue;
     for (const entry of resolveExecutableCandidates(candidate, pathExtensions)) {
-      if (await isExecutablePath(path.join(trimmedDirectory, entry))) {
-        return true;
-      }
+      const executable = path.resolve(trimmedDirectory, entry);
+      if (await isExecutablePath(executable)) yield executable;
     }
   }
-
-  return false;
 }
 
 export async function resolveExecutableOverridePath(

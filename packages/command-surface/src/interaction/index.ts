@@ -40,7 +40,11 @@ import {
   toSelectorSnapshotOptions,
 } from '../command-input.ts';
 import { commonToClientOptions } from '../common-input-fields.ts';
-import { defineCommandFacet, defineCommandFamilyFromFacets } from '../family/types.ts';
+import {
+  defineCommandFacet,
+  defineCommandFamilyFromFacets,
+  defineParameterlessCommandFacet,
+} from '../family/types.ts';
 import { gestureCliReaders, gestureDaemonWriters } from './gesture.ts';
 import { interactionCliReaders, interactionDaemonWriters } from './interactions.ts';
 import {
@@ -318,6 +322,13 @@ const gestureResponseRequired = Object.keys(gestureResponseProperties);
  * validating. The registry adds `settle` to commands with the post-action observation trait.
  */
 export const INTERACTION_COMMAND_OUTPUT_SCHEMAS = {
+  voiceover: objectSchema(
+    {
+      enabled: booleanSchema('Whether VoiceOver is enabled.'),
+      speech: stringSchema('Latest VoiceOver utterance on the device, when available.'),
+    },
+    ['enabled'],
+  ),
   gesture: objectSchema(gestureResponseProperties, gestureResponseRequired),
   swipe: objectSchema(
     {
@@ -376,7 +387,7 @@ export const INTERACTION_COMMAND_OUTPUT_SCHEMAS = {
   ),
 } satisfies Pick<
   Record<keyof CommandResultMap, JsonSchema>,
-  'press' | 'click' | 'fill' | 'longpress' | 'hover' | 'find'
+  'press' | 'click' | 'fill' | 'longpress' | 'hover' | 'find' | 'voiceover'
 > &
   Record<'gesture' | 'swipe', JsonSchema>;
 
@@ -593,7 +604,7 @@ const swipeCommandFacet = defineCommandFacet({
     summary: 'Fling between coordinates',
     searchHint: 'flick slide carousel page',
     cliDetail:
-      'A swipe never pauses on the start point, so it does not engage a hold-to-reorder handle -- use gesture drag @src @dst for a held move. Use --settle to wait for the UI to go quiet after the last repetition and compare with the last observed tree. The first read after a swipe waits for two captures to agree. --no-post-gesture-stabilization skips that wait for a caller whose own polling verifies the screen.',
+      'Use gesture pan <x> <y> <dx> <dy> [durationMs] for a controlled scroll, scroll <direction> --until <selector> for a target, or gesture drag @src @dst for a held move. Use --settle to wait for the UI to go quiet after the last repetition and compare with the last observed tree. The first read after a swipe waits for two captures to agree. --no-post-gesture-stabilization skips that wait for a caller whose own polling verifies the screen.',
   },
   metadata: metadata('swipe'),
   run: (client, input) => client.interactions.swipe(input as SwipeOptions),
@@ -637,7 +648,7 @@ const scrollCommandFacet = defineCommandFacet({
     summary: 'Scroll in a direction or to an edge',
     searchHint: 'swipe list reload',
     cliDetail:
-      'scroll refresh is pull-to-refresh: one slow pull down. Android aims it inside the scroll container; on iOS it runs down the middle of the screen, so a list that does not reach the middle is not pulled. It refuses with reason scroll_refresh_not_at_top when content is hidden above, so run scroll top first. On touch platforms, a directional scroll moves its start out of the outer 20% of its axis, where bottom bars sit, when the edge padding and the container leave room; when an up or down scroll then moves nothing from a start on an element over the list, scroll_no_progress names that element. A caller that verifies the screen by polling can add --no-post-gesture-stabilization. The scroll then returns right after its gesture, with no movement field and no scroll_no_progress refusal, and the next read skips the stabilization wait. With --settle the settle observation already reports the outcome, and the option removes the same wait from its first capture. On watchOS, scroll turns the Digital Crown: up and down only, and the amount is a fraction of the screen height. Use swipe for horizontal pages.',
+      'scroll refresh is pull-to-refresh: one slow pull down. On Android and iOS, it starts inside the scroll container when the current snapshot identifies one. It refuses with reason scroll_refresh_not_at_top when content is hidden above, so run scroll top first. On touch platforms, a directional scroll moves its start out of the outer 20% of its axis, where bottom bars sit, when the edge padding and the container leave room; when an up or down scroll then moves nothing from a start on an element over the list, scroll_no_progress names that element. A caller that verifies the screen by polling can add --no-post-gesture-stabilization. The scroll then returns right after its gesture, with no movement field and no scroll_no_progress refusal, and the next read skips the stabilization wait. With --settle the settle observation already reports the outcome, and the option removes the same wait from its first capture. On watchOS, scroll turns the Digital Crown: up and down only, and the amount is a fraction of the screen height. Use swipe for horizontal pages.',
   },
   metadata: metadata('scroll'),
   run: (client, input) => client.interactions.scroll(input as ScrollOptions),
@@ -692,6 +703,20 @@ const findCommandFacet = defineCommandFacet({
   daemonWriter: selectorDaemonWriters.find,
 });
 
+const voiceOverCommandFacet = defineParameterlessCommandFacet({
+  name: 'voiceover',
+  effect: 'read',
+  description:
+    'Read the VoiceOver state and latest utterance in an open iOS or iPadOS 27 or later session served by the Apple runner.',
+  text: {
+    summary: 'Read VoiceOver state and speech',
+    searchHint: 'accessibility a11y screen reader',
+    cliDetail:
+      'Use an app in the foreground without a system prompt. If VoiceOver is off, enable it in Settings > Accessibility > VoiceOver. To move focus, use keyboard press right or left with --modifiers control,option. On physical devices, use keyboard press space with the same modifiers to activate the focused element. If speech has not caught up, run agent-device voiceover --json again without sending another key.',
+  },
+  run: (client, input) => client.command.voiceover(input),
+});
+
 const gestureCommandFacet = defineCommandFacet({
   name: 'gesture',
   effect: 'destructive',
@@ -734,6 +759,7 @@ export const interactionCommandFamily = defineCommandFamilyFromFacets({
     getCommandFacet,
     isCommandFacet,
     findCommandFacet,
+    voiceOverCommandFacet,
     gestureCommandFacet,
   ],
 });

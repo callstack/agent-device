@@ -59,9 +59,15 @@ export async function resolvePackage(target: string, signal: AbortSignal): Promi
   return name;
 }
 
-async function manage(instance: string, action: string, args: string[], signal: AbortSignal) {
+async function manage(
+  androidCli: string,
+  instance: string,
+  action: string,
+  args: string[],
+  signal: AbortSignal,
+) {
   const result = await runCmd(
-    'android',
+    androidCli,
     ['apksim', '--', action, '--instance', instance, ...args],
     {
       envOverrides: apksimEnv,
@@ -73,8 +79,8 @@ async function manage(instance: string, action: string, args: string[], signal: 
   return result.stdout;
 }
 
-export async function listPackages(instance: string, signal: AbortSignal) {
-  const json = await manage(instance, 'list', ['--json'], signal);
+export async function listPackages(androidCli: string, instance: string, signal: AbortSignal) {
+  const json = await manage(androidCli, instance, 'list', ['--json'], signal);
   return parsePackageList(json);
 }
 
@@ -91,16 +97,20 @@ export function parsePackageList(json: string) {
 }
 
 export async function installPackage(
+  androidCli: string,
   instance: string,
   apk: string,
   name: string,
   signal: AbortSignal,
   replace = false,
 ): Promise<void> {
-  if (replace && (await listPackages(instance, signal)).some((app) => app.id === name)) {
-    await manage(instance, 'uninstall', [name], signal);
+  if (
+    replace &&
+    (await listPackages(androidCli, instance, signal)).some((app) => app.id === name)
+  ) {
+    await manage(androidCli, instance, 'uninstall', [name], signal);
   }
-  await manage(instance, 'install', [apk], signal);
+  await manage(androidCli, instance, 'install', [apk], signal);
   try {
     await prepareNativeLibraries(instanceRoot(instance), name, await readHostCpuArch(), signal);
   } catch (error) {
@@ -134,6 +144,7 @@ async function installDirectory(root: string, name: string) {
 }
 
 export async function prepareInstalledPackage(
+  androidCli: string,
   instance: string,
   name: string,
   signal: AbortSignal,
@@ -148,7 +159,7 @@ export async function prepareInstalledPackage(
   try {
     const apk = path.join(staging, 'base.apk');
     await copyHostFile(path.join(dir, 'base.apk'), apk);
-    await installPackage(instance, apk, name, signal, true);
+    await installPackage(androidCli, instance, apk, name, signal, true);
   } finally {
     await removeHostPath(staging);
   }

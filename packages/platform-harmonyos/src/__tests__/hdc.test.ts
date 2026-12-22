@@ -448,6 +448,7 @@ test.each([
       address: 'one',
       sessionDir,
       read: () => active,
+      readCurrent: () => active,
       assertAdoptable: () => {},
       canPersist: () => true,
       adopt: () => {},

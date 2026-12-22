@@ -110,12 +110,29 @@ function requestRejection(body: Record<string, unknown> | undefined): AppError {
   }
   if (reason !== 'invalid_request') return genericCreateRejection(status, undefined, body);
   const field = body?.field;
-  if (field !== 'device' && field !== 'os') return genericCreateRejection(status, reason, body);
-  return new AppError('INVALID_ARGS', `The cloud session API rejected --${field}.`, {
+  // Server prose about a field this client cannot name stays out of the output.
+  if (!isRequestField(field)) return genericCreateRejection(status, reason);
+  const { flag, hint } = REQUEST_FIELDS[field];
+  return new AppError('INVALID_ARGS', `The cloud session API rejected ${flag}.`, {
     status,
     reason,
     field,
+    hint,
   });
+}
+
+/** The create request fields an `invalid_request` refusal can name, with the flag that sets each. */
+const REQUEST_FIELDS = {
+  device: { flag: '--device', hint: 'Run connect cloud list to see the offered devices.' },
+  os: { flag: '--os', hint: 'Run connect cloud list to see the offered OS versions.' },
+  maxMinutes: {
+    flag: '--max-minutes',
+    hint: 'Pass --max-minutes 5 or more. A bounded cloud session lasts at least 5 minutes.',
+  },
+} as const;
+
+function isRequestField(field: unknown): field is keyof typeof REQUEST_FIELDS {
+  return typeof field === 'string' && Object.hasOwn(REQUEST_FIELDS, field);
 }
 
 function eligibilityRejection(

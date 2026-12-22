@@ -49,8 +49,11 @@ export async function launchRunnerSession(
   } finally {
     signal?.removeEventListener('abort', cancel);
   }
+  // Intentionally the only watch for launcher sessions: the launcher owns its endpoint's health,
+  // so socket listener-loss detection stays exempt and the #5276 loss fold stays socket-only.
   const watch = {
     lost: false,
+    connected: false,
     ready: Promise.resolve(true),
     close() {
       this.lost = true;

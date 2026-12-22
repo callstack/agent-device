@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { lstatIfPresent } from '@agent-device/host-kit/file';
+import { lstatIfPresent, unixSocketPathFits } from '@agent-device/host-kit/file';
 import {
   ensureHostDirectorySync,
   hostHomeDirectoryFromEnv,
@@ -21,8 +21,11 @@ import {
   assertApksimHome,
   endpointControl,
   controlUnavailable,
+  openControlStream,
+  socketListens,
   unavailableControl,
   type Control,
+  type ControlStream,
 } from './control.ts';
 
 function ownerDir(base: string, owner: OwnerIdentity) {
@@ -37,6 +40,11 @@ function endpoint(root: string, owner: OwnerIdentity) {
   return path.join(ownerDir(path.dirname(path.dirname(root)), owner), path.basename(root));
 }
 
+/** The link this daemon registers is longer than the instance's own `control.sock` path. */
+export function ownedEndpointFits(root: string): boolean {
+  return unixSocketPathFits(endpoint(root, readCurrentOwnerIdentity()));
+}
+
 function sameSocket(root: string, link: string) {
   const socket = lstatIfPresent(path.join(root, 'control.sock'));
   const pinned = lstatIfPresent(link);
@@ -47,11 +55,35 @@ export function ownedApksimControl(root: string): Control {
   const link = endpoint(root, readCurrentOwnerIdentity());
   const send = endpointControl(link);
   return async (command, signal) => {
-    if (!lstatIfPresent(path.join(root, 'control.sock'))?.isSocket()) throw unavailableControl();
-    if (!sameSocket(root, link))
-      throw new AppError('DEVICE_IN_USE', 'Another process owns this APKSim instance.');
+    await requireOwnedSocket(root, link, signal);
     return await send(command, signal);
   };
+}
+
+async function requireOwnedSocket(root: string, link: string, signal?: AbortSignal) {
+  const socketPath = path.join(root, 'control.sock');
+  const socket = lstatIfPresent(socketPath);
+  if (!socket?.isSocket()) throw unavailableControl();
+  if (sameSocket(root, link)) return socket;
+  // An app that crashed or was killed leaves its socket file with no listener.
+  if (!(await socketListens(socketPath, signal))) throw unavailableControl();
+  throw new AppError('DEVICE_IN_USE', 'Another process owns this APKSim instance.');
+}
+
+export async function openOwnedApksimStream(
+  root: string,
+  command: string,
+  signal?: AbortSignal,
+): Promise<ControlStream> {
+  const link = endpoint(root, readCurrentOwnerIdentity());
+  await requireOwnedSocket(root, link, signal);
+  return await openControlStream(link, command, signal);
+}
+
+/** Names the listener of the running app. Each launch binds a new one. */
+export async function ownedApksimSocketId(root: string): Promise<string> {
+  const { dev, ino } = await requireOwnedSocket(root, endpoint(root, readCurrentOwnerIdentity()));
+  return `${dev}:${ino}`;
 }
 
 async function release(link: string) {

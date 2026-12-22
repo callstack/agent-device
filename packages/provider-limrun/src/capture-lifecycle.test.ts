@@ -2,10 +2,16 @@ import { test, vi, expect } from 'vitest';
 import assert from 'node:assert/strict';
 import type { DeviceLease, OutputReservation } from '@agent-device/contracts/device';
 import { LimrunCaptureLifecycle, type LimrunCaptureHost } from './capture-lifecycle.ts';
-import type { LimrunLeaseOwner, LimrunRuntimeSession } from './lease-ownership.ts';
+import type {
+  LimrunLeaseOwner,
+  LimrunRuntimeSession,
+  LimrunTunnelStart,
+} from './lease-ownership.ts';
 import type { NetworkCapture } from './network-har.ts';
 import { watchUnhandledRejections } from './lifecycle.fixtures.ts';
 import { recordedProducerOutputs } from './producer-outputs.fixtures.ts';
+
+const CAPTURE_REQUEST = { kind: 'capture', hostList: undefined, outputs: undefined } as const;
 
 /** Longer than the lifecycle's budget for a destination tunnel that is still being opened. */
 const CAPTURE_OPEN_WAIT_MS = 25_000;
@@ -19,9 +25,11 @@ test('a repeat allocation stops waiting on a destination tunnel that never answe
   const lifecycle = new LimrunCaptureLifecycle(captureHost());
   const owner = ownerWithCapture();
   let joined = false;
-  const joining = lifecycle.start(owner, undefined, recordedProducerOutputs()).then(() => {
-    joined = true;
-  });
+  const joining = lifecycle
+    .start(owner, { ...CAPTURE_REQUEST, outputs: recordedProducerOutputs() })
+    .then(() => {
+      joined = true;
+    });
   try {
     // Below the budget the join is still waiting: only its expiry ends it, not an early return.
     await vi.advanceTimersByTimeAsync(19_000);
@@ -68,10 +76,10 @@ test('a tunnel that opens after the teardown gave up is closed without a HAR', a
   const close = vi.fn(() => {
     throw new Error('capture tunnel refused to close');
   });
-  const { promise: opening, resolve: reportOpened } = Promise.withResolvers<NetworkCapture>();
+  const { promise: opening, resolve: reportOpened } = Promise.withResolvers<LimrunTunnelStart>();
   const lifecycle = new LimrunCaptureLifecycle(captureHost());
   const owner = ownerWithCapture();
-  owner.capture = { phase: 'starting', opening };
+  owner.capture = { phase: 'starting', request: CAPTURE_REQUEST, opening };
   const abandoned = {
     phase: 'unavailable',
     reason: 'tunnel-start-failed',
@@ -85,13 +93,15 @@ test('a tunnel that opens after the teardown gave up is closed without a HAR', a
 
     const output = outputs.reserve('network-har', 'late.har');
     reportOpened({
-      phase: 'capturing',
-      output,
-      capture: {
-        entries: () => [],
-        harEntries: () => [],
-        failures: async () => ({ count: 0, truncated: 0 }),
-        close,
+      tunnel: {
+        phase: 'capturing',
+        output,
+        capture: {
+          entries: () => [],
+          harEntries: () => [],
+          failures: async () => ({ count: 0, truncated: 0 }),
+          close,
+        },
       },
     });
     await vi.advanceTimersByTimeAsync(1_000);
@@ -106,6 +116,34 @@ test('a tunnel that opens after the teardown gave up is closed without a HAR', a
       ...abandoned,
       closeFailure: 'capture tunnel refused to close',
     });
+  } finally {
+    vi.useRealTimers();
+    rejections.stop();
+  }
+});
+
+test('an egress route that opens after the teardown gave up is closed without a record', async () => {
+  const rejections = watchUnhandledRejections();
+  const close = vi.fn(() => {
+    throw new Error('egress tunnel refused to close');
+  });
+  const { promise: opening, resolve: reportOpened } = Promise.withResolvers<LimrunTunnelStart>();
+  const lifecycle = new LimrunCaptureLifecycle(captureHost());
+  const owner = ownerWithCapture();
+  const selectors = ['api.example.com'];
+  owner.capture = { phase: 'starting', request: { kind: 'egress', hosts: selectors }, opening };
+  vi.useFakeTimers();
+  try {
+    const ended = lifecycle.end(owner);
+    await vi.advanceTimersByTimeAsync(CAPTURE_OPEN_WAIT_MS);
+    expect(await ended).toBeUndefined();
+
+    reportOpened({ tunnel: { phase: 'routing', selectors, close } });
+    await vi.advanceTimersByTimeAsync(1_000);
+    vi.useRealTimers();
+    await rejections.assertIsSilent();
+    expect(close).toHaveBeenCalledOnce();
+    expect(await lifecycle.list(owner.lease.leaseId, undefined)).toBeUndefined();
   } finally {
     vi.useRealTimers();
     rejections.stop();
@@ -214,7 +252,7 @@ test('a lease without an output port captures nothing and says why', async () =>
   const startTunnel = vi.fn();
   const owner = { ...ownerWithCapture(), capture: undefined };
 
-  await lifecycleWithTunnel(startTunnel).start(owner, undefined, undefined);
+  await lifecycleWithTunnel(startTunnel).start(owner, CAPTURE_REQUEST);
 
   expect(owner.capture).toEqual({ phase: 'unavailable', reason: 'outputs-unavailable' });
   expect(startTunnel).not.toHaveBeenCalled();
@@ -226,7 +264,7 @@ test('a refused reservation is the reason the capture is unavailable, and opens 
   outputs.endLease();
   const owner = { ...ownerWithCapture(), capture: undefined };
 
-  await lifecycleWithTunnel(startTunnel).start(owner, undefined, outputs);
+  await lifecycleWithTunnel(startTunnel).start(owner, { ...CAPTURE_REQUEST, outputs });
 
   expect(owner.capture).toEqual({
     phase: 'unavailable',
@@ -245,7 +283,7 @@ test('a tunnel that does not start gives its reservation back', async () => {
 
   await lifecycleWithTunnel(async () => {
     throw new Error('tunnel refused');
-  }).start(owner, undefined, outputs);
+  }).start(owner, { ...CAPTURE_REQUEST, outputs });
 
   expect(owner.capture).toEqual({
     phase: 'unavailable',
@@ -283,7 +321,7 @@ function ownerWithCapture(leaseId = 'lease-capture-join'): LimrunLeaseOwner {
     heartbeatAt: 1,
     expiresAt: 60_001,
   } satisfies DeviceLease;
-  const opening = new Promise<NetworkCapture>(() => {});
+  const opening = new Promise<LimrunTunnelStart>(() => {});
   return {
     lease,
     platform: 'android',
@@ -291,7 +329,7 @@ function ownerWithCapture(leaseId = 'lease-capture-join'): LimrunLeaseOwner {
     state: { phase: 'live' },
     rentedInstanceId: undefined,
     session: undefined,
-    capture: { phase: 'starting', opening },
+    capture: { phase: 'starting', request: CAPTURE_REQUEST, opening },
     appAlias: undefined,
     deletedInstanceId: undefined,
   } as unknown as LimrunLeaseOwner;

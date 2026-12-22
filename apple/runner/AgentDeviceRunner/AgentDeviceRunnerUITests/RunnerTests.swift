@@ -44,15 +44,6 @@ final class RunnerTests: XCTestCase {
   }
 
   static let springboardBundleId = "com.apple.springboard"
-  // SpringBoard hosts blocking system modals on iOS/visionOS; tvOS (PineBoard/HeadBoard),
-  // watchOS (Carousel), and macOS have no such host, so there is nothing to probe there.
-  static let hasSpringBoardSystemModalHost: Bool = {
-    #if os(tvOS) || os(macOS) || os(watchOS)
-      return false
-    #else
-      return true
-    #endif
-  }()
   static let defaultRecordingFps: Int32 = 15
   var listener: NWListener?
   var listenerToken: RunnerListenerToken?
@@ -64,6 +55,20 @@ final class RunnerTests: XCTestCase {
   let commandExecutionQueue = DispatchQueue(label: "agent-device.runner.commands")
   let app = XCUIApplication()
   lazy var springboard = XCUIApplication(bundleIdentifier: Self.springboardBundleId)
+  /// The platform's blocking-system-modal host, or nil when the platform names none.
+  var systemModalHost: SystemModalHost? { SystemModalHostPolicy.platform }
+  /// The host's application handle. SpringBoard answers with its own handle, so every SpringBoard
+  /// route shares one instance and the alert path's identity check holds; tvOS answers with
+  /// PineBoard's and never constructs SpringBoard's (#1351); a platform that names no host
+  /// constructs and probes none. Cached: the alert path answers an alert by the identity of the
+  /// app that resolved it.
+  lazy var systemModalHostApp: XCUIApplication? = {
+    #if AGENT_DEVICE_RUNNER_UNIT_TESTS
+      if let systemModalHostAppOverrideForTesting { return systemModalHostAppOverrideForTesting }
+    #endif
+    if systemModalHost == .springboard { return springboard }
+    return systemModalHost.map { XCUIApplication(bundleIdentifier: $0.rawValue) }
+  }()
   let mainOwned = RunnerMainOwnedState()
   let litPanelState = RunnerLitPanelState()
   // Set while serving a command that had to re-activate the bound app, and stamped onto that
@@ -234,8 +239,23 @@ final class RunnerTests: XCTestCase {
   var privateAXAcquisitionOverrideForTesting: (() -> SnapshotAcquisition?)?
   var blockingSystemModalPresenceOverrideForTesting: Bool?
   var modalElementsQueryOverrideForTesting: (() -> [XCUIElement])?
+  // Stands in for the platform's blocking-system-modal host application in a unit test: a host
+  // bundle id the macOS host cannot construct. Unset builds `systemModalHostApp`'s own host.
+  // Production never compiles this property.
+  var systemModalHostAppOverrideForTesting: XCUIApplication?
   var alertResolutionOverrideForTesting: (@MainActor (Date) -> AlertResolution)?
   var alertButtonHittabilityProbeOverrideForTesting: (@MainActor (Date) -> Bool)?
+  // Replaces the acquisition's one reported-button read, so a test can drive the choice with
+  // recorded facts — a twin the screen does not carry, a stale frame, a presentation that differs
+  // from the live prompt — while the choice, the handle query and the verification around it stay
+  // production. nil keeps the production read. Production never compiles this property.
+  var alertButtonReportsForTesting: ((XCUIElement, Date) throws -> RunnerTests.ReportedAlertButtons)?
+  // Replaces the candidate identity read the labeled acquisition performs for each handle the
+  // label query answers, so a test can inject a failure at the exact throwing predicate seam
+  // while the report and the query around it stay production. The second argument is the reported
+  // frame normalized into the screen's space. nil keeps the production read. Production never
+  // compiles this property.
+  var alertButtonCandidateReadForTesting: ((XCUIElement, CGRect, Date) throws -> Bool)?
   // Unit-test-only seam for the in-place surface probe (`presentedSystemSurfaceHost`): a registered
   // host is an out-of-process XPC service that only comes up because some app presented it, and
   // `open` refuses to launch one, so the foreground answer for every registered host is supplied
@@ -249,6 +269,10 @@ final class RunnerTests: XCTestCase {
   // Runs before a fill pauses after reading its warmup character back, so a test can change the app's
   // inputs in that pause.
   var textEntryWarmupPauseForTesting: (() -> Void)?
+  // Replaces the keyboard-frame read a successful text entry's keyboard settle makes, so a test can
+  // drive the settle's production loop with recorded frames while the command around it stays real.
+  // nil keeps the production read.
+  var textEntryKeyboardSettleReadForTesting: (() -> CGRect?)?
   #endif
   // Observability for the record(_:) suppression below: how many AX-broken-screen snapshot
   // issues this session muted, so wedge investigations see the volume without grepping logs.

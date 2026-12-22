@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { createAgentDeviceClient } from '@agent-device/client';
+import { createServer } from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { INTERNAL_COMMANDS } from '@agent-device/command-registry/catalog';
-import { test, vi } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { assertRpcError, assertRpcOk } from './assertions.ts';
 import { androidSettingsXml, createAndroidSettingsWorld } from './android-world.ts';
 import { withProviderScenarioResource } from './harness.ts';
@@ -528,3 +530,51 @@ test('ordinary open/close recording works with no replay plugin and replay refus
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('unnamed SDK open, batch and replay share a session while Metro checks the client directory', async () => {
+  await withProviderScenarioResource(createAndroidSettingsWorld, async (world) => {
+    const { daemon, selection } = world;
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'metro-sdk-'));
+    const client = createAgentDeviceClient(
+      { stateDir: daemon.stateDir, daemonTransport: 'http', daemonAuthToken: daemon.token },
+      { host: { cwd, env: process.env } },
+    );
+    const pathName = path.join(cwd, 'open.ad');
+    const server = createServer((_req, res) => {
+      res.setHeader('X-React-Native-Project-Root', process.cwd());
+      res.end('packager-status:running');
+    });
+    await new Promise<void>((resolve) => server.listen(0, 'localhost', resolve));
+    try {
+      const address = server.address();
+      assert(address && typeof address !== 'string');
+      await expect(
+        client.batch.run({
+          steps: [
+            { command: 'open', input: { ...selection, app: 'settings', metroPort: address.port } },
+          ],
+        }),
+      ).rejects.toMatchObject({
+        code: 'COMMAND_FAILED',
+        details: { reason: 'metro_project_unverified', projectRoot: cwd },
+      });
+      assert.equal(await daemon.hasSession(), false);
+      await client.apps.open({ ...selection, app: 'settings', snapshot: false });
+      const batch = await client.batch.run({
+        steps: [{ command: 'press', input: { x: 10, y: 20 } }],
+      });
+      assert.equal(batch.executed, 1);
+      fs.writeFileSync(pathName, 'snapshot -i\n');
+      assert.equal((await client.replay.run({ ...selection, path: pathName })).session, 'default');
+      await client.sessions.close();
+      fs.writeFileSync(pathName, 'open "settings"\n');
+      assert.equal((await client.replay.run({ ...selection, path: pathName })).session, 'default');
+      assert.ok((await client.capture.snapshot({ interactiveOnly: true })).nodes.length);
+      await client.sessions.close();
+      assert.equal(await daemon.hasSession(), false);
+    } finally {
+      server.close();
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+}, 20000);

@@ -11,9 +11,29 @@ final class TouchPlanInjector {
 
   private TouchPlanInjector() {}
 
+  /**
+   * The platform facts one injection run needs: dispatch an event, pace against the clock, and
+   * the framework's double-tap window.
+   */
+  interface Platform {
+    /** Injects one event; false when the framework refused it. */
+    boolean dispatch(
+        int action, long downTime, long eventTime, PointerState pointers, boolean waitForDispatch);
+
+    long now();
+
+    void sleep(long millis);
+
+    int doubleTapTimeoutMs();
+  }
+
   static int inject(UiAutomation automation, TouchPlan plan) {
-    if (TouchPlan.DOUBLE_TAP.equals(plan.kind)) return injectDoubleTap(automation, plan);
-    long downTime = SystemClock.uptimeMillis();
+    return inject(plan, uiAutomationPlatform(automation));
+  }
+
+  static int inject(TouchPlan plan, Platform platform) {
+    if (TouchPlan.DOUBLE_TAP.equals(plan.kind)) return injectDoubleTap(plan, platform);
+    long downTime = platform.now();
     long eventTime = downTime;
     PointerState active = pointerStateAt(plan, 0).firstN(1);
     int count = 0;
@@ -22,46 +42,65 @@ final class TouchPlanInjector {
           PointerEventSchedule.create(plan.pointers.length, sampleOffsets(plan))) {
         active = pointerStateAt(plan, step.sampleIndex).firstN(step.pointerCount);
         eventTime = downTime + step.offsetMs;
-        injectEvent(
-            automation,
-            motionEvent(
-                downTime, eventTime, motionEventAction(step.action, step.pointerCount), active),
-            step.waitForDispatch);
-        count += 1;
+        count = injectEvent(
+            platform,
+            motionEventAction(step.action, step.pointerCount),
+            downTime,
+            eventTime,
+            active,
+            step.waitForDispatch,
+            count);
       }
       return count;
     } catch (RuntimeException error) {
-      if (count > 0) injectCancel(automation, downTime, SystemClock.uptimeMillis(), active);
+      if (count > 0) injectCancel(platform, downTime, platform.now(), active, count);
       throw error;
     }
   }
 
-  private static int injectDoubleTap(UiAutomation automation, TouchPlan plan) {
+  private static int injectDoubleTap(TouchPlan plan, Platform platform) {
     PointerState pointer = pointerStateAt(plan, 0);
-    long firstUp = injectTap(automation, pointer, SystemClock.uptimeMillis(), plan.durationMs, false);
-    // SystemClock.sleep ignores an interrupt and restores the flag, so a canceled request still
-    // lifts the second contact instead of leaving a lone tap behind.
-    sleepUntil(firstUp + DOUBLE_TAP_GAP_MS);
-    long secondDown = SystemClock.uptimeMillis();
-    if (secondDown - firstUp > ViewConfiguration.getDoubleTapTimeout()) {
+    Tap first = injectTap(pointer, platform.now(), plan.durationMs, false, 0, platform);
+    sleepUntil(platform, first.upTimeMs + DOUBLE_TAP_GAP_MS);
+    long secondDown = platform.now();
+    if (secondDown - first.upTimeMs > platform.doubleTapTimeoutMs()) {
       throw new IllegalStateException("The Android double tap window elapsed after the first tap");
     }
-    injectTap(automation, pointer, secondDown, plan.durationMs, true);
-    return 4;
+    // The second tap starts from the counts the first tap actually injected.
+    return injectTap(pointer, secondDown, plan.durationMs, true, first.injectedEvents, platform)
+        .injectedEvents;
   }
 
-  private static long injectTap(
-      UiAutomation automation, PointerState pointer, long downTime, int durationMs,
-      boolean waitForDispatch) {
-    injectEvent(automation, motionEvent(downTime, downTime, MotionEvent.ACTION_DOWN, pointer), false);
+  /** One tap's contact end and the plan count after it. */
+  private static final class Tap {
+    final long upTimeMs;
+    final int injectedEvents;
+
+    Tap(long upTimeMs, int injectedEvents) {
+      this.upTimeMs = upTimeMs;
+      this.injectedEvents = injectedEvents;
+    }
+  }
+
+  private static Tap injectTap(
+      PointerState pointer, long downTime, int durationMs, boolean waitForDispatch,
+      int injectedEvents, Platform platform) {
+    int afterDown = injectEvent(
+        platform, MotionEvent.ACTION_DOWN, downTime, downTime, pointer, false, injectedEvents);
     try {
-      sleepUntil(downTime + durationMs);
-      long upTime = SystemClock.uptimeMillis();
-      injectEvent(automation, motionEvent(downTime, upTime, MotionEvent.ACTION_UP, pointer),
-          waitForDispatch);
-      return upTime;
+      sleepUntil(platform, downTime + durationMs);
+      long upTime = platform.now();
+      injectEvent(
+          platform,
+          MotionEvent.ACTION_UP,
+          downTime,
+          upTime,
+          pointer,
+          waitForDispatch,
+          afterDown);
+      return new Tap(upTime, afterDown + 1);
     } catch (RuntimeException error) {
-      injectCancel(automation, downTime, SystemClock.uptimeMillis(), pointer);
+      injectCancel(platform, downTime, platform.now(), pointer, afterDown);
       throw error;
     }
   }
@@ -106,41 +145,95 @@ final class TouchPlanInjector {
     return new PointerState(x, y);
   }
 
-  private static void injectEvent(
-      UiAutomation automation, MotionEvent event, boolean waitForDispatch) {
-    try {
-      sleepUntil(event.getEventTime());
-      if (!UiAutomationInputDispatcher.inject(automation, event, waitForDispatch)) {
-        throw new IllegalStateException("injectInputEvent returned false");
-      }
-    } finally {
-      event.recycle();
+  /** Injects one event and returns the plan's count after it; a refusal stops the plan un-retried. */
+  private static int injectEvent(
+      Platform platform, int action, long downTime, long eventTime, PointerState pointers,
+      boolean waitForDispatch, int injectedEvents) {
+    sleepUntil(platform, eventTime);
+    if (!platform.dispatch(action, downTime, eventTime, pointers, waitForDispatch)) {
+      throw new InputInjectionRefused(injectedEvents, motionEventActionName(action));
+    }
+    return injectedEvents + 1;
+  }
+
+  /** The wire name of a MotionEvent action, for the refusal's `refusedEvent` evidence. */
+  static String motionEventActionName(int action) {
+    int masked = action & MotionEvent.ACTION_MASK;
+    switch (masked) {
+      case MotionEvent.ACTION_DOWN:
+        return "DOWN";
+      case MotionEvent.ACTION_UP:
+        return "UP";
+      case MotionEvent.ACTION_MOVE:
+        return "MOVE";
+      case MotionEvent.ACTION_CANCEL:
+        return "CANCEL";
+      case MotionEvent.ACTION_POINTER_DOWN:
+        return "POINTER_DOWN";
+      case MotionEvent.ACTION_POINTER_UP:
+        return "POINTER_UP";
+      default:
+        return Integer.toString(masked);
     }
   }
 
-  private static void sleepUntil(long targetUptimeMs) {
-    long delayMs = targetUptimeMs - SystemClock.uptimeMillis();
-    if (delayMs > 0) SystemClock.sleep(delayMs);
+  private static void sleepUntil(Platform platform, long targetUptimeMs) {
+    long delayMs = targetUptimeMs - platform.now();
+    if (delayMs > 0) platform.sleep(delayMs);
   }
 
   private static void injectCancel(
-      UiAutomation automation, long downTime, long eventTime, PointerState pointers) {
+      Platform platform, long downTime, long eventTime, PointerState pointers,
+      int injectedEvents) {
     try {
       injectEvent(
-          automation,
-          motionEvent(downTime, eventTime, MotionEvent.ACTION_CANCEL, pointers),
-          true);
+          platform,
+          MotionEvent.ACTION_CANCEL,
+          downTime,
+          eventTime,
+          pointers,
+          true,
+          injectedEvents);
     } catch (RuntimeException ignored) {
       // Preserve the original injection failure.
     }
   }
 
-  private static MotionEvent motionEvent(
-      long downTime, long eventTime, int action, PointerState pointers) {
-    return TouchEvents.obtain(downTime, eventTime, action, pointers.x, pointers.y, 0);
+  static Platform uiAutomationPlatform(UiAutomation automation) {
+    return new Platform() {
+      @Override
+      public boolean dispatch(
+          int action, long downTime, long eventTime, PointerState pointers,
+          boolean waitForDispatch) {
+        MotionEvent event =
+            TouchEvents.obtain(downTime, eventTime, action, pointers.x, pointers.y, 0);
+        try {
+          return UiAutomationInputDispatcher.inject(automation, event, waitForDispatch);
+        } finally {
+          event.recycle();
+        }
+      }
+
+      @Override
+      public long now() {
+        return SystemClock.uptimeMillis();
+      }
+
+      // SystemClock.sleep ignores an interrupt and restores the flag, so a canceled request still
+      // lifts the second contact instead of leaving a lone tap behind.
+      @Override
+      public void sleep(long millis) {
+        SystemClock.sleep(millis);
+      }
+
+      @Override
+      public int doubleTapTimeoutMs() {
+        return ViewConfiguration.getDoubleTapTimeout();
+      }
+    };
   }
 
-  private static final class PointerState {
+  static final class PointerState {
     final int count;
     final float[] x;
     final float[] y;

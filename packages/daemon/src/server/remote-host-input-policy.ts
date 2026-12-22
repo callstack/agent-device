@@ -35,7 +35,7 @@ const HOST_PATH_FIELDS = [
 /** Remote callers choose client destinations; only the daemon chooses host output paths. */
 export function restrictRemoteHostInputs(request: DaemonRequest): DaemonRequest {
   if (!request.internal?.publicNetworkOnly) return request;
-  const { cwd: _cwd, ...meta } = request.meta ?? {};
+  const { cwd: _cwd, metroProjectRoot: _metroProjectRoot, ...meta } = request.meta ?? {};
   const command = request.command;
   const fields = [request.flags, request.input, request.runtime];
   assertRemoteHostToolingInputs(request, fields);
@@ -45,7 +45,7 @@ export function restrictRemoteHostInputs(request: DaemonRequest): DaemonRequest 
   if (command === 'test') {
     return { ...request, flags, ...(request.input ? { input } : {}), meta };
   }
-  if (!['screenshot', 'record', 'perf', 'trace'].includes(command)) {
+  if (!['screenshot', 'record', 'perf', 'trace', 'pull'].includes(command)) {
     if (fields.some((record) => record && Object.hasOwn(record, 'out'))) {
       throw remoteHostInputDenied('out');
     }
@@ -201,6 +201,7 @@ function remoteCapturePositionals(request: DaemonRequest): string[] {
       return [];
     case 'record':
     case 'trace':
+    case 'pull':
       return positionals.slice(0, 1);
     case 'perf':
       if (positionals[0]?.toLowerCase() === 'cpu') return positionals.slice(0, 5);

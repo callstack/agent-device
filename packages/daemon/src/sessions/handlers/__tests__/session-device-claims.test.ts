@@ -32,7 +32,7 @@ vi.mock('../../../core/device/device-ready.ts', () => ({
 vi.mock('@agent-device/platform-android/mechanics', () => ({
   activateAndroidTestIme: vi.fn(async () => ({ activated: false })),
   restoreAndroidTestIme: vi.fn(async () => ({ restored: false, reason: 'no-record' })),
-  stopAndroidSnapshotHelperSessionForDevice: vi.fn(async () => {}),
+  stopAndroidHostSnapshotHelperSession: vi.fn(async () => {}),
   resolveAndroidPackageForOpen: vi.fn(),
   inferAndroidPackageAfterOpen: vi.fn(
     async (_device, _target, currentAppBundleId) => currentAppBundleId,

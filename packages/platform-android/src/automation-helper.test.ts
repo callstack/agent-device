@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest';
 
 vi.mock('./snapshot-helper-session-lifecycle.ts', () => ({
+  isCurrentAndroidSnapshotHelperSession: vi.fn(() => true),
   getLiveAndroidSnapshotHelperSession: () => ({ commands: new Set(['snapshot']) }),
   stopAndroidSnapshotHelperSession: vi.fn(),
 }));

@@ -50,6 +50,8 @@ export type ScrollCommandOptions = ScrollDistanceOptions & ScrollTimingOptions;
  */
 export type ScrollContainerTarget = {
   containerRect?: Rect;
+  /** Overlapping siblings the runner must avoid at touch-down after measuring the keyboard. */
+  startOccluders?: Rect[];
 };
 
 export type ScrollExecutionOptions = ScrollCommandOptions &

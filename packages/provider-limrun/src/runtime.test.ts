@@ -87,6 +87,14 @@ vi.mock('@limrun/api', () => ({
   },
 }));
 
+// The session raises its ADB tunnel itself and publishes it through the host adb.
+vi.mock('@limrun/api/tunnel', () => ({
+  startTcpTunnel: vi.fn(async () => {
+    state.adbTunnelStarts += 1;
+    await state.tunnelGate;
+    return { address: { address: '127.0.0.1', port: 62_001 }, close: state.tunnelClose };
+  }),
+}));
 vi.mock('@limrun/api/instance-client', () => ({
   createInstanceClient: vi.fn(async () => {
     state.connectCount += 1;
@@ -99,11 +107,6 @@ vi.mock('@limrun/api/instance-client', () => ({
       pressKey: vi.fn(),
       setText: vi.fn(),
       tap: vi.fn(),
-      startAdbTunnel: vi.fn(async () => {
-        state.adbTunnelStarts += 1;
-        await state.tunnelGate;
-        return { address: { address: '127.0.0.1', port: 62_001 }, close: state.tunnelClose };
-      }),
       startTunnel: vi.fn(async (options: { onInspectionEvent: (event: unknown) => void }) => {
         state.captureStarts += 1;
         state.onInspectionEvent = options.onInspectionEvent;
@@ -429,12 +432,11 @@ test('a release stops waiting on a stuck ADB tunnel, deletes the instance and sa
   try {
     const device = await allocateAndroidDevice(runtime, lease.leaseId);
     if (!runtime.getInteractor(device)) throw new Error('Limrun runtime must return an interactor');
-    // A retained interactor raises this session's ADB tunnel, an `adb connect` the SDK starts without a
-    // deadline; it is still stuck when the release arrives.
+    // A retained interactor raises this session's ADB tunnel, which is still stuck when the release arrives.
     const command = heldAdbCommand(['shell', 'echo', 'held']);
     refusedCommand = refusalOf(command);
-    await vi.advanceTimersByTimeAsync(0);
-    assert.equal(state.adbTunnelStarts - adbTunnels, 1);
+    // The tunnel module loads on first use, so the raise is awaited rather than one tick away.
+    await vi.waitFor(() => assert.equal(state.adbTunnelStarts - adbTunnels, 1));
 
     const released = runtime.leaseLifecycle.release?.(lease);
     await vi.advanceTimersByTimeAsync(0);

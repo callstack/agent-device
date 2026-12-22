@@ -7,7 +7,7 @@ import type {
   DeviceInventoryGateway,
   ProviderAwareDeviceInventoryGateway,
 } from '@agent-device/contracts/platform-module';
-import type { DeviceLease } from '@agent-device/contracts/device';
+import type { DeviceInventoryRequest, DeviceLease } from '@agent-device/contracts/device';
 import {
   canonicalDeviceId,
   isAndroidAppSimulator,
@@ -139,18 +139,23 @@ export function restrictDeviceInventoryToDaemonPolicy(
   gateways: ComposedDeviceInventoryGateways,
   policy: DaemonPolicy,
 ): ComposedDeviceInventoryGateways {
-  if (!policy.deviceIds) return gateways;
+  const deviceIds = policy.deviceIds;
+  if (!deviceIds) return gateways;
   const allowed = (devices: readonly DeviceInfo[]) =>
     devices.filter((device) => isDeviceDiscoverableUnderDaemonPolicy(policy, device));
+  // App simulators are files on this host, so discovery must not read an instance the policy hides.
+  const scoped = (request: DeviceInventoryRequest): DeviceInventoryRequest =>
+    request.includeAppSimulators ? { ...request, appSimulatorAllowlist: [...deviceIds] } : request;
   const localOnly: DeviceInventoryGateway = Object.freeze({
-    discover: async (request, scope) => allowed(await gateways.localOnly.discover(request, scope)),
+    discover: async (request, scope) =>
+      allowed(await gateways.localOnly.discover(scoped(request), scope)),
   });
   // A provider that answers with only out-of-scope devices must not hide allowed local devices.
   const discoverWithSource: ProviderAwareDeviceInventoryGateway['discoverWithSource'] = async (
     request,
     scope,
   ) => {
-    const discovery = await gateways.providerFirst.discoverWithSource(request, scope);
+    const discovery = await gateways.providerFirst.discoverWithSource(scoped(request), scope);
     const devices = allowed(discovery.devices);
     if (devices.length > 0 || discovery.source === 'local') return { ...discovery, devices };
     return { devices: await localOnly.discover(request, scope), source: 'local' };

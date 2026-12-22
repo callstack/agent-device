@@ -33,9 +33,11 @@ import {
   DAEMON_RPC_PROTOCOL_VERSION,
 } from '@agent-device/contracts/daemon-http';
 import {
-  carriesUnbackedHostPathInstallSource,
-  hostPathInstallSourceRefusedResponse,
-} from './install-source-admission.ts';
+  createProxyUpstream,
+  INSECURE_UPSTREAM_HINT,
+  normalizeToken,
+  type ProxyUpstreamResolve,
+} from './daemon-proxy-upstream-target.ts';
 
 /**
  * Carries one request to the upstream daemon and resolves with its response. Without `upstreamFetch`
@@ -91,6 +93,10 @@ export type DaemonProxyOptions = {
   upstreamTimeoutMs?: number;
   /** Overrides the transport for every upstream route. See `DaemonProxyUpstreamFetch`. */
   upstreamFetch?: DaemonProxyUpstreamFetch;
+  /** Read-only check for the last bound listener on public health probes. */
+  upstreamIsCurrent?: () => Promise<boolean>;
+  /** Authenticated requests share a resolution. Public probes never start a daemon. */
+  upstreamResolve?: ProxyUpstreamResolve;
 } & (
   | {
       /** Token proxy clients must present as their daemon auth token. */
@@ -121,14 +127,12 @@ export type DaemonProxy = {
 };
 
 type NormalizedProxyOptions = {
-  upstreamBaseUrl: string;
+  upstream: ReturnType<typeof createProxyUpstream>;
   publicOrigin: string | undefined;
-  upstreamToken: string;
   clientToken: string | undefined;
   authenticate: DaemonProxyAuthenticate | undefined;
   maxRpcBodyBytes: number;
   upstreamTimeoutMs: number | undefined;
-  upstreamAdmission: Promise<void> | undefined;
   upstreamFetch: DaemonProxyUpstreamFetch;
   upstreamTransport: (route: string, request: Request) => Promise<Response>;
 };
@@ -142,7 +146,6 @@ const DEFAULT_UPLOAD_CREDENTIAL_HEADERS = Object.keys(buildDaemonHttpAuthHeaders
 const DEFAULT_MAX_RPC_BODY_BYTES = DAEMON_REQUEST_MAX_BYTES;
 /** `/health` answers quickly or not at all; its probe never waits on `upstreamTimeoutMs`. */
 const UPSTREAM_HEALTH_TIMEOUT_MS = 5_000;
-const INSECURE_UPSTREAM_HINT = 'Use https, a loopback upstream, or your own upstreamFetch.';
 const DAEMON_PROXY_PREFIX = `${DAEMON_HTTP_BASE_PATH}/`;
 const FORWARDED_REQUEST_HEADERS = [
   'content-type',
@@ -305,8 +308,12 @@ async function handleDaemonRoute(
   );
   if (staleInstance) return staleInstance;
 
-  if (carriesUnbackedHostPathInstallSource(rpcBody)) {
-    return hostPathInstallSourceRefusedResponse(readJsonRpcId(rpcBody));
+  if (rpcBody !== undefined) {
+    const { carriesUnbackedHostPathInstallSource, hostPathInstallSourceRefusedResponse } =
+      await import('./install-source-admission.ts');
+    if (carriesUnbackedHostPathInstallSource(rpcBody)) {
+      return hostPathInstallSourceRefusedResponse(readJsonRpcId(rpcBody));
+    }
   }
 
   return await forwardProxyRequest({ request, route, options, rpcBody, caller });
@@ -415,19 +422,44 @@ async function readUpstreamHealth(
   request: Request,
   options: NormalizedProxyOptions,
 ): Promise<unknown> {
-  if (options.upstreamAdmission) await options.upstreamAdmission;
-  const response = await options.upstreamFetch(
-    forwardedRequest(request, buildDaemonHttpUrl(options.upstreamBaseUrl, 'health'), {
-      method: 'GET',
-      headers: buildUpstreamHeaders(new Headers(), options.upstreamToken, '/health'),
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(UPSTREAM_HEALTH_TIMEOUT_MS)]),
-    }),
-  );
-  const text = await response.text();
+  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(UPSTREAM_HEALTH_TIMEOUT_MS)]);
+  const managed = options.upstream.managed;
+  const authenticated =
+    managed && options.clientToken && isAuthorized(request, options.clientToken, undefined);
   try {
-    return text ? JSON.parse(text) : { ok: response.ok, status: response.status };
-  } catch {
-    return { ok: response.ok, status: response.status };
+    const { awaitWithSignal } = await import('@agent-device/kernel/await-with-signal');
+    signal.throwIfAborted();
+    const target = await awaitWithSignal(
+      authenticated ? options.upstream.resolve() : options.upstream.current(),
+      signal,
+    );
+    if (
+      !authenticated &&
+      options.upstream.isCurrent &&
+      !(await awaitWithSignal(options.upstream.isCurrent(), signal))
+    )
+      return { ok: false, status: 502 };
+    signal.throwIfAborted();
+    const response = await options.upstreamFetch(
+      forwardedRequest(request, buildDaemonHttpUrl(target.baseUrl, 'health'), {
+        method: 'GET',
+        headers: managed
+          ? new Headers()
+          : buildUpstreamHeaders(new Headers(), target.token, '/health'),
+        ...(managed ? { redirect: 'error' as const } : {}),
+        signal,
+      }),
+    );
+    const text = await response.text();
+    try {
+      return text ? JSON.parse(text) : { ok: response.ok, status: response.status };
+    } catch {
+      return { ok: response.ok, status: response.status };
+    }
+  } catch (error) {
+    // A public probe can report an expired binding without starting a replacement.
+    if (!options.upstream.managed || signal.aborted) throw error;
+    return { ok: false, status: 502 };
   }
 }
 
@@ -439,14 +471,14 @@ async function forwardProxyRequest(params: {
   caller: ProxyCaller;
 }): Promise<Response> {
   const { request, route, options, rpcBody, caller } = params;
-  if (options.upstreamAdmission) await options.upstreamAdmission;
-  const body = resolveUpstreamBody(request, route, rpcBody, options.upstreamToken, caller.tenantId);
+  const target = await options.upstream.resolve();
+  const body = resolveUpstreamBody(request, route, rpcBody, target.token, caller.tenantId);
   const checked = route === DAEMON_HTTP_CHECKED_RPC_ROUTE;
   const upstreamResponse = await options.upstreamTransport(
     route,
-    forwardedRequest(request, buildUpstreamUrl(options.upstreamBaseUrl, route, request.url), {
+    forwardedRequest(request, buildUpstreamUrl(target.baseUrl, route, request.url), {
       method: request.method,
-      headers: buildUpstreamHeaders(request.headers, options.upstreamToken, route, caller.tenantId),
+      headers: buildUpstreamHeaders(request.headers, target.token, route, caller.tenantId),
       signal: upstreamSignal(request, options),
       // A redirect would resend the call with the daemon token, possibly to unchecked `/rpc`.
       ...(checked ? { redirect: 'error' as const } : {}),
@@ -628,34 +660,21 @@ function rewriteUploadDirectUrl(
 }
 
 function normalizeProxyOptions(options: DaemonProxyOptions): NormalizedProxyOptions {
-  const upstreamBaseUrl = normalizeBaseUrl(options.upstreamBaseUrl, 'upstreamBaseUrl');
-  const upstreamToken = normalizeToken(options.upstreamToken, 'upstreamToken');
   const clientToken = options.authenticate
     ? undefined
     : normalizeToken(options.clientToken ?? '', 'clientToken');
   const customUpstreamFetch = options.upstreamFetch;
-  // Judge the default upstream once. Wait for the verdict before building any upstream request.
-  const upstreamAdmission = customUpstreamFetch
-    ? undefined
-    : import('@agent-device/host-kit/credential-admission').then((module) =>
-        // No environment overrides the rule here: an embedder that needs another route owns it.
-        module.admitCredentialDestination(upstreamBaseUrl, {}, INSECURE_UPSTREAM_HINT),
-      );
-  // A refusal reaches every request that waits for the verdict.
-  upstreamAdmission?.catch(() => {});
   const upstreamFetch = customUpstreamFetch ?? ((request: Request) => fetch(request));
   return {
-    upstreamBaseUrl,
+    upstream: createProxyUpstream(options),
     publicOrigin:
       options.publicOrigin === undefined
         ? undefined
         : normalizeDaemonPublicOrigin(options.publicOrigin),
-    upstreamToken,
     clientToken,
     authenticate: options.authenticate,
     maxRpcBodyBytes: options.maxRpcBodyBytes ?? DEFAULT_MAX_RPC_BODY_BYTES,
     upstreamTimeoutMs: options.upstreamTimeoutMs,
-    upstreamAdmission,
     upstreamFetch,
     upstreamTransport: async (route, request) => {
       if (!isTransferRoute(route, request.method)) return upstreamFetch(request);
@@ -670,26 +689,6 @@ function normalizeProxyOptions(options: DaemonProxyOptions): NormalizedProxyOpti
       return createNodeTransferFetch()(request);
     },
   };
-}
-
-function normalizeBaseUrl(value: string, label: string): string {
-  try {
-    const parsed = new URL(value);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      throw new Error('unsupported protocol');
-    }
-    return parsed.toString().replace(/\/+$/, '');
-  } catch (error) {
-    throw new AppError('INVALID_ARGS', `Invalid ${label}`, { [label]: value }, error);
-  }
-}
-
-function normalizeToken(value: string, label: string): string {
-  const token = value.trim();
-  if (!token) {
-    throw new AppError('INVALID_ARGS', `Proxy ${label} is required.`);
-  }
-  return token;
 }
 
 function resolveProxyRoute(requestUrl: string): string {

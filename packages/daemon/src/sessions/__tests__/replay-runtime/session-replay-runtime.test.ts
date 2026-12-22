@@ -271,6 +271,7 @@ test('typed Maestro nested commands receive the runtime hints bound into the pla
   expect(response.ok).toBe(true);
   expect(requests).toHaveLength(1);
   expect(requests[0]).toMatchObject({
+    internal: { inheritedOpenRuntime: true },
     command: 'open',
     flags: {
       platform: 'ios',

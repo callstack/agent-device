@@ -119,6 +119,7 @@ function tvFacts(platform: TvPlatform, device: DeviceInfo, owner: Owner) {
     telephony: refused,
     tvRemote: refused,
     keyboard: refused,
+    voiceOver: refused,
     clipboard: refused,
     systemButton: refused,
     triggerAppEvent: refused,

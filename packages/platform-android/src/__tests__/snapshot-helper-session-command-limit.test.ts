@@ -15,9 +15,11 @@ import {
 import { runAndroidSnapshotHelperSessionTouchCommand } from '../snapshot-helper-session.ts';
 import { mkdtempForTest } from './test-utils/tmp-dir.ts';
 
-vi.mock('../snapshot-helper-session-lifecycle.ts', () => ({
+vi.mock('../snapshot-helper-session-lifecycle.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../snapshot-helper-session-lifecycle.ts')>()),
+  isCurrentAndroidSnapshotHelperSession: vi.fn(() => true),
   getLiveAndroidSnapshotHelperSession: vi.fn(),
-  stopAndroidSnapshotHelperSession: vi.fn(),
+  stopAndroidSnapshotHelperSession: vi.fn(async () => true),
 }));
 
 // The real max-command-bytes constant owns this scenario; only dispatch is doubled.
@@ -36,9 +38,10 @@ function mockLiveHelperSession(): void {
   } as NonNullable<Awaited<ReturnType<typeof getLiveAndroidSnapshotHelperSession>>>);
 }
 
-function runTouchCommand(payloadBase64: string) {
-  return runAndroidSnapshotHelperSessionTouchCommand({
+async function runTouchCommand(payloadBase64: string) {
+  return await runAndroidSnapshotHelperSessionTouchCommand({
     deviceKey: DEVICE_KEY,
+    session: (await getLiveAndroidSnapshotHelperSession(DEVICE_KEY))!,
     action: 'input',
     helper: HELPER,
     payloadBase64,
@@ -63,13 +66,16 @@ test('declining an over-limit frame answers one fitting frame and keeps the sess
   mockLiveHelperSession();
   vi.mocked(sendAndroidSnapshotHelperSessionCommand).mockImplementation(async (_port, command) => {
     const [, requestId = ''] = command.split(' ', 2);
-    return [
-      `agentDeviceProtocol=${ANDROID_SNAPSHOT_HELPER_PROTOCOL}`,
-      `requestId=${requestId}`,
-      'ok=true',
-      '',
-      '',
-    ].join('\n');
+    return {
+      kind: 'answered',
+      response: [
+        `agentDeviceProtocol=${ANDROID_SNAPSHOT_HELPER_PROTOCOL}`,
+        `requestId=${requestId}`,
+        'ok=true',
+        '',
+        '',
+      ].join('\n'),
+    };
   });
 
   await expect(runTouchCommand(OVER_LIMIT_PAYLOAD)).resolves.toBeUndefined();

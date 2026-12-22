@@ -19,6 +19,15 @@ const lease: DeviceLease = {
   heartbeatAt: 1,
 };
 const url = 'wss://adc.test/v2/leases/a0000000-0000-4000-8000-000000000001/adb';
+const PERF_OPERATIONS = [
+  'perfFrames',
+  'perfMemorySample',
+  'perfMemorySnapshot',
+  'perfNativeCaptureStart',
+  'perfNativeCaptureReattach',
+  'perfNativeCaptureCleanup',
+  'perfProfileReport',
+] as const;
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.resetAllMocks();
@@ -42,7 +51,15 @@ it('attaches an Android TV and closes only its local tunnel', async () => {
   const { runtime, platformModule } = createRegistration(
     config,
     {},
-    { createLeaseInteractor: vi.fn(), getForegroundApp: vi.fn(), bindDeployment: vi.fn() },
+    {
+      createLeaseInteractor: vi.fn(),
+      createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
+      closeAdbRoute: vi.fn(async () => {}),
+      getForegroundApp: vi.fn(),
+      bindDeployment: vi.fn(),
+      bindPerformance: vi.fn(),
+      bindAppLogs: vi.fn(),
+    },
   );
   expect(platformModule.owner.provider).toBe('adc');
   const result = await runtime.leaseLifecycle.allocate?.(lease, { flags: { target: 'tv' } });
@@ -97,10 +114,15 @@ it.each([
       close: async () => {},
     });
     const readSetting = vi.fn().mockResolvedValue({});
+    const setSetting = vi.fn().mockResolvedValue(undefined);
     const android = {
-      createLeaseInteractor: vi.fn().mockReturnValue({ readSetting }),
+      createLeaseInteractor: vi.fn().mockReturnValue({ readSetting, setSetting }),
+      createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
+      closeAdbRoute: vi.fn(async () => {}),
       getForegroundApp: vi.fn().mockResolvedValue({ appId: 'com.example.foreground' }),
       bindDeployment: vi.fn(),
+      bindPerformance: vi.fn(),
+      bindAppLogs: vi.fn(),
     };
     const { runtime, platformModule } = createRegistration(config, {}, android);
     try {
@@ -135,7 +157,24 @@ it.each([
       const settings = await owner.bind({ device, intent: { kind: 'ordinary' }, scope });
       await settings.operations.readSetting?.({ setting: 'text-size' });
       expect(readSetting).toHaveBeenCalledWith('text-size');
-      expect(settings.operations.setSetting).toBeUndefined();
+      expect(settings.facts.operations.setSetting).toMatchObject({
+        available: true,
+        subjects: {
+          location: { available: true },
+          appearance: { available: true },
+          locale: { available: true },
+          permission: { available: true },
+          'location-coordinates': { available: false, reason: 'unsupported-device-kind' },
+          'permission-other-app': { available: false, reason: 'unsupported-provider-mode' },
+        },
+        unlisted: { available: false, reason: 'unsupported-provider-mode' },
+      });
+      await settings.operations.setSetting?.({ setting: 'appearance', state: 'dark' });
+      expect(setSetting).toHaveBeenCalledWith('appearance', 'dark', undefined, undefined);
+      // The interactor that wrote the setting is the one built on this lease's ADB connection.
+      const [interactorDevice, interactorAdb] = android.createLeaseInteractor.mock.calls[0]!;
+      expect(interactorDevice).toBe(device);
+      expect(interactorAdb.exec).toBe(exec);
 
       const reading = owner.inspectFacts(device, ['readClipboard']);
       const writing = owner.inspectFacts(device, ['writeClipboard']);
@@ -149,11 +188,16 @@ it.each([
       expect(unknown.operations.readClipboard.available).toBe(false);
       expect(unknown.operations.writeClipboard.available).toBe(false);
       const facts = await owner.inspectFacts(device, ['writeClipboard']);
-      expect(facts.operations.readClipboard.available).toBe(available);
+      // The ADC lease claims no test IME, so the read refuses on its typed route fact however
+      // the shell probe answered (#2685); the write keeps the probe's verdict.
+      expect(facts.operations.readClipboard).toMatchObject({
+        available: false,
+        reason: 'android_clipboard_read_route_unavailable',
+      });
       expect(facts.operations.writeClipboard.available).toBe(available);
       const binding = await owner.bind({ device, intent: { kind: 'ordinary' }, scope });
       expect(binding.facts.operations.readClipboard).toEqual(facts.operations.readClipboard);
-      expect(binding.operations.readClipboard !== undefined).toBe(available);
+      expect(binding.operations.readClipboard).toBeUndefined();
       expect(binding.operations.writeClipboard !== undefined).toBe(available);
       expect(exec).toHaveBeenCalledTimes(2);
     } finally {
@@ -178,7 +222,15 @@ it('releases a direct ADC booking when its tunnel fails', async () => {
   const { runtime, platformModule } = createRegistration(
     config,
     {},
-    { createLeaseInteractor: vi.fn(), getForegroundApp: vi.fn(), bindDeployment: vi.fn() },
+    {
+      createLeaseInteractor: vi.fn(),
+      createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
+      closeAdbRoute: vi.fn(async () => {}),
+      getForegroundApp: vi.fn(),
+      bindDeployment: vi.fn(),
+      bindPerformance: vi.fn(),
+      bindAppLogs: vi.fn(),
+    },
   );
   expect(platformModule.owner.provider).toBe('adc');
   await expect(runtime.leaseLifecycle.allocate?.(lease)).rejects.toThrow('ADB unavailable');
@@ -222,8 +274,12 @@ it('reserves one broker device before dialing and frees it when the endpoint clo
   });
   const host = {
     createLeaseInteractor: vi.fn(),
+    createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
+    closeAdbRoute: vi.fn(async () => {}),
     getForegroundApp: vi.fn(),
     bindDeployment: vi.fn(),
+    bindPerformance: vi.fn(),
+    bindAppLogs: vi.fn(),
   };
   const { runtime } = createRegistration(config, {}, host);
   const first = runtime.leaseLifecycle.allocate!(lease);
@@ -264,8 +320,12 @@ it('keeps an ambiguous create pending and recovers its confirmed ADC booking aft
   const config = credentials({ ADC_API_KEY: 'workspace', ADC_API_URL: 'https://adc.test' });
   const host = {
     createLeaseInteractor: vi.fn(),
+    createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
+    closeAdbRoute: vi.fn(async () => {}),
     getForegroundApp: vi.fn(),
     bindDeployment: vi.fn(),
+    bindPerformance: vi.fn(),
+    bindAppLogs: vi.fn(),
   };
   const { runtime } = createRegistration(config, {}, host);
   const beforeCreate = vi.fn();
@@ -304,8 +364,12 @@ it.each([402, 429])(
     const config = credentials({ ADC_API_KEY: 'workspace', ADC_API_URL: 'https://adc.test' });
     const host = {
       createLeaseInteractor: vi.fn(),
+      createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
+      closeAdbRoute: vi.fn(async () => {}),
       getForegroundApp: vi.fn(),
       bindDeployment: vi.fn(),
+      bindPerformance: vi.fn(),
+      bindAppLogs: vi.fn(),
     };
     const { runtime } = createRegistration(config, {}, host);
     await expect(runtime.leaseLifecycle.allocate!(lease)).rejects.toMatchObject({
@@ -315,3 +379,300 @@ it.each([402, 429])(
     expect(fetch).toHaveBeenCalledOnce();
   },
 );
+
+it('binds every perf operation to the lease ADB', async () => {
+  const exec = vi.fn();
+  const provider = vi.spyOn(adbModule, 'createAdbProvider').mockReturnValue({ exec });
+  vi.mocked(connectAdb).mockResolvedValueOnce({
+    serial: 'localfilesystem:/test-device',
+    socketSpec: 'localfilesystem:/test-server',
+    closed: new AbortController().signal,
+    close: async () => {},
+  });
+  const perf = Object.fromEntries(
+    PERF_OPERATIONS.map((name) => [name, vi.fn().mockResolvedValue({ name })]),
+  );
+  const android = {
+    createLeaseInteractor: vi.fn(),
+    createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
+    closeAdbRoute: vi.fn(async () => {}),
+    getForegroundApp: vi.fn(),
+    bindDeployment: vi.fn(),
+    bindPerformance: vi.fn().mockResolvedValue(perf),
+    bindAppLogs: vi.fn(),
+  };
+  const config = credentials({
+    ADC_LEASE_TOKEN: 'lease',
+    ADC_ADB_WEBSOCKET_URL: url,
+    ADC_API_URL: 'https://adc.test',
+  });
+  const { runtime, platformModule } = createRegistration(config, {}, android);
+  try {
+    await runtime.leaseLifecycle.allocate!(lease, { flags: { target: 'mobile' } });
+    const [device] =
+      (await runtime.deviceInventoryProvider({ leaseProvider: 'adc', leaseId: lease.leaseId })) ??
+      [];
+    if (!device) throw new Error('Expected the leased device.');
+    const perfHost = { android: {} };
+    const host = { perf: perfHost } as unknown as PlatformRuntimeHost;
+    const owner = await platformModule.loadRuntime(host);
+    const facts = await owner.inspectFacts(device, ['perfFrames']);
+    for (const name of PERF_OPERATIONS) {
+      expect(facts.operations[name]).toEqual({ available: true });
+    }
+    const scope = {
+      signal: new AbortController().signal,
+      diagnostics: { emit: vi.fn() },
+      progress: { report: vi.fn() },
+    };
+    const binding = await owner.bind({ device, intent: { kind: 'ordinary' }, scope });
+    expect(android.bindPerformance).not.toHaveBeenCalled();
+    for (const name of PERF_OPERATIONS) {
+      const input = { input: name };
+      const operation = binding.operations[name] as (value: unknown) => Promise<unknown>;
+      await expect(operation(input)).resolves.toEqual({ name });
+      expect(perf[name]).toHaveBeenCalledWith(input);
+    }
+    const [boundDevice, adb, androidPerfHost, boundOwner] = android.bindPerformance.mock.calls[0]!;
+    expect(boundDevice).toBe(device);
+    expect(adb.exec).toBe(exec);
+    expect(androidPerfHost).toBe(perfHost.android);
+    expect(boundOwner).toBe(owner.owner);
+  } finally {
+    provider.mockRestore();
+    await runtime.leaseLifecycle.release!(lease);
+  }
+});
+
+const APP_LOG_OPERATIONS = [
+  'appLogInspect',
+  'appLogDoctor',
+  'appLogStart',
+  'appLogReattach',
+  'appLogCleanup',
+] as const;
+
+it('binds app logs to the lease ADB and keeps screen recording refused', async () => {
+  const exec = vi.fn();
+  const provider = vi.spyOn(adbModule, 'createAdbProvider').mockReturnValue({ exec });
+  vi.mocked(connectAdb).mockResolvedValueOnce({
+    serial: 'localfilesystem:/test-device',
+    socketSpec: 'localfilesystem:/test-server',
+    closed: new AbortController().signal,
+    close: async () => {},
+  });
+  const appLogs = Object.fromEntries(
+    APP_LOG_OPERATIONS.map((name) => [name, vi.fn().mockResolvedValue({ name })]),
+  );
+  const android = {
+    createLeaseInteractor: vi.fn(),
+    createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
+    closeAdbRoute: vi.fn(async () => {}),
+    getForegroundApp: vi.fn(),
+    bindDeployment: vi.fn(),
+    bindPerformance: vi.fn(),
+    bindAppLogs: vi.fn().mockResolvedValue(appLogs),
+  };
+  const config = credentials({
+    ADC_LEASE_TOKEN: 'lease',
+    ADC_ADB_WEBSOCKET_URL: url,
+    ADC_API_URL: 'https://adc.test',
+  });
+  const { runtime, platformModule } = createRegistration(config, {}, android);
+  try {
+    await runtime.leaseLifecycle.allocate!(lease, { flags: { target: 'mobile' } });
+    const [device] =
+      (await runtime.deviceInventoryProvider({ leaseProvider: 'adc', leaseId: lease.leaseId })) ??
+      [];
+    if (!device) throw new Error('Expected the leased device.');
+    const host = {} as PlatformRuntimeHost;
+    const owner = await platformModule.loadRuntime(host);
+    const facts = await owner.inspectFacts(device, ['appLogStart']);
+    for (const name of APP_LOG_OPERATIONS) {
+      expect(facts.operations[name]).toEqual({ available: true });
+    }
+    expect(facts.operations.screenRecordingStart).toEqual({
+      available: false,
+      reason: 'unsupported-provider-mode',
+    });
+    const scope = {
+      signal: new AbortController().signal,
+      diagnostics: { emit: vi.fn() },
+      progress: { report: vi.fn() },
+    };
+    const intent = { kind: 'ordinary' } as const;
+    const binding = await owner.bind({ device, intent, scope });
+    expect(android.bindAppLogs).not.toHaveBeenCalled();
+    expect(binding.operations.screenRecordingStart).toBeUndefined();
+    for (const name of APP_LOG_OPERATIONS) {
+      const input = { input: name };
+      const operation = binding.operations[name] as (value: unknown) => Promise<unknown>;
+      await expect(operation(input)).resolves.toEqual({ name });
+      expect(appLogs[name]).toHaveBeenCalledWith(...(name === 'appLogInspect' ? [] : [input]));
+    }
+    expect(android.bindAppLogs).toHaveBeenCalledOnce();
+    const [adb, boundHost, boundOwner, request] = android.bindAppLogs.mock.calls[0]!;
+    expect(adb.exec).toBe(exec);
+    expect(boundHost).toBe(host);
+    expect(boundOwner).toBe(owner.owner);
+    expect(request).toEqual({ device, intent, scope });
+  } finally {
+    provider.mockRestore();
+    await runtime.leaseLifecycle.release!(lease);
+  }
+});
+
+it('refuses lease ADB calls with a typed closed-connection reason once the tunnel ends', async () => {
+  const provider = vi.spyOn(adbModule, 'createAdbProvider').mockReturnValue({ exec: vi.fn() });
+  const closed = new AbortController();
+  vi.mocked(connectAdb).mockResolvedValueOnce({
+    serial: 'localfilesystem:/test-device',
+    socketSpec: 'localfilesystem:/test-server',
+    closed: closed.signal,
+    close: async () => {},
+  });
+  const config = credentials({
+    ADC_LEASE_TOKEN: 'lease',
+    ADC_ADB_WEBSOCKET_URL: url,
+    ADC_API_URL: 'https://adc.test',
+  });
+  const android = {
+    createLeaseInteractor: vi.fn(),
+    createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
+    closeAdbRoute: vi.fn(async () => {}),
+    getForegroundApp: vi.fn(),
+    bindDeployment: vi.fn(),
+    bindPerformance: vi.fn(),
+    bindAppLogs: vi.fn(),
+  };
+  const { runtime } = createRegistration(config, {}, android);
+  try {
+    await runtime.leaseLifecycle.allocate!(lease, { flags: { target: 'mobile' } });
+    const leaseAdb = provider.mock.calls.find((call) => call[3] !== undefined)!;
+    const teardownAdb = provider.mock.calls.find((call) => call[3] === undefined)!;
+    const socket = leaseAdb[1];
+    expect(socket()).toBe('localfilesystem:/test-server');
+    closed.abort();
+    await vi.waitFor(() => expect(() => socket()).toThrow());
+    expect(() => socket()).toThrow(
+      expect.objectContaining({
+        code: 'DEVICE_NOT_FOUND',
+        details: { reason: 'lease-connection-closed' },
+      }),
+    );
+    // The lease closed its helper route on the way out, through a transport that keeps this
+    // tunnel's own socket after the public one stopped answering.
+    await vi.waitFor(() =>
+      expect(android.closeAdbRoute).toHaveBeenCalledExactlyOnceWith(leaseAdb[3]),
+    );
+    expect(android.createAdbRoute).toHaveBeenCalledExactlyOnceWith({
+      teardown: expect.any(Function),
+    });
+    expect(teardownAdb[1]()).toBe('localfilesystem:/test-server');
+  } finally {
+    provider.mockRestore();
+    await runtime.leaseLifecycle.release!(lease);
+  }
+});
+
+it('keeps a lease ADB call on its own lease after another lease takes the same serial', async () => {
+  const provider = vi.spyOn(adbModule, 'createAdbProvider').mockReturnValue({ exec: vi.fn() });
+  const tunnel = (socketSpec: string) => ({
+    serial: 'localfilesystem:/reused-device',
+    socketSpec,
+    closed: new AbortController().signal,
+    close: async () => {},
+  });
+  vi.mocked(connectAdb)
+    .mockResolvedValueOnce(tunnel('localfilesystem:/first-server'))
+    .mockResolvedValueOnce(tunnel('localfilesystem:/second-server'));
+  const config = credentials({
+    ADC_LEASE_TOKEN: 'lease',
+    ADC_ADB_WEBSOCKET_URL: url,
+    ADC_API_URL: 'https://adc.test',
+  });
+  const android = {
+    createLeaseInteractor: vi.fn(),
+    createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
+    closeAdbRoute: vi.fn(async () => {}),
+    getForegroundApp: vi.fn(),
+    bindDeployment: vi.fn(),
+    bindPerformance: vi.fn(),
+    bindAppLogs: vi.fn(),
+  };
+  const second = { ...lease, leaseId: 'session-two' };
+  const { runtime } = createRegistration(config, {}, android);
+  try {
+    await runtime.leaseLifecycle.allocate!(lease, { flags: { target: 'mobile' } });
+    const firstSocket = provider.mock.calls.find((call) => call[3] !== undefined)![1];
+    await runtime.leaseLifecycle.release!(lease);
+    expect(android.closeAdbRoute).toHaveBeenCalledOnce();
+
+    await runtime.leaseLifecycle.allocate!(second, { flags: { target: 'mobile' } });
+
+    // The first lease's retained executor never reaches the lease that reused its serial.
+    expect(() => firstSocket()).toThrow(
+      expect.objectContaining({ details: { reason: 'lease-connection-closed' } }),
+    );
+    const secondSocket = provider.mock.calls.filter((call) => call[3] !== undefined)[1]![1];
+    expect(secondSocket()).toBe('localfilesystem:/second-server');
+  } finally {
+    provider.mockRestore();
+    await runtime.leaseLifecycle.release!(second);
+  }
+});
+
+it('refuses a binding kept from an ended lease instead of reaching the lease that reuses its serial', async () => {
+  const tunnel = (socketSpec: string) => ({
+    serial: 'localfilesystem:/reused-device',
+    socketSpec,
+    closed: new AbortController().signal,
+    close: async () => {},
+  });
+  vi.mocked(connectAdb)
+    .mockResolvedValueOnce(tunnel('localfilesystem:/first-server'))
+    .mockResolvedValueOnce(tunnel('localfilesystem:/second-server'));
+  const config = credentials({
+    ADC_LEASE_TOKEN: 'lease',
+    ADC_ADB_WEBSOCKET_URL: url,
+    ADC_API_URL: 'https://adc.test',
+  });
+  const readSetting = vi.fn(async () => ({ setting: 'text-size', value: '1.0' }));
+  const android = {
+    createLeaseInteractor: vi.fn().mockReturnValue({ readSetting }),
+    createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
+    closeAdbRoute: vi.fn(async () => {}),
+    getForegroundApp: vi.fn(),
+    bindDeployment: vi.fn(async () => ({})),
+    bindPerformance: vi.fn(),
+    bindAppLogs: vi.fn(),
+  };
+  const second = { ...lease, leaseId: 'session-two' };
+  const { runtime, platformModule } = createRegistration(config, {}, android);
+  const scope = {
+    signal: new AbortController().signal,
+    diagnostics: { emit: vi.fn() },
+    progress: { report: vi.fn() },
+  };
+  try {
+    await runtime.leaseLifecycle.allocate!(lease, { flags: { target: 'mobile' } });
+    const [device] =
+      (await runtime.deviceInventoryProvider({ leaseProvider: 'adc', leaseId: lease.leaseId })) ??
+      [];
+    if (!device) throw new Error('Expected the leased device.');
+    const owner = await platformModule.loadRuntime({} as PlatformRuntimeHost);
+    const retained = await owner.bind({ device, intent: { kind: 'ordinary' }, scope });
+    await runtime.leaseLifecycle.release!(lease);
+    await runtime.leaseLifecycle.allocate!(second, { flags: { target: 'mobile' } });
+
+    await expect(retained.operations.readSetting?.({ setting: 'text-size' })).rejects.toMatchObject(
+      {
+        code: 'DEVICE_NOT_FOUND',
+        details: { reason: 'lease-connection-closed' },
+      },
+    );
+    expect(readSetting).not.toHaveBeenCalled();
+  } finally {
+    await runtime.leaseLifecycle.release!(second);
+  }
+});

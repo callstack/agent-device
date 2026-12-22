@@ -34,6 +34,7 @@ export type LimrunIosSession = {
   device: DeviceInfo;
   syncCache?: LimrunSyncCache;
   client: LimrunIosClient;
+  closeMetroTunnel?: () => void;
   /** Instance bearer token; the recording download the SDK would run inline is done by the host instead. */
   readonly token: string;
   readonly dependencies: Pick<LimrunRuntimeDependencies, 'host' | 'ios'>;
@@ -78,7 +79,7 @@ export async function createLimrunIosSession(
         : undefined;
     const device: DeviceInfo = appleOs
       ? { ...options.device, appleOs, name: model, model, osVersion }
-      : options.device;
+      : { ...options.device, osVersion: osVersion ?? options.device.osVersion };
     const runner = await dependencies.ios.createRunner({ ...options, device, client });
     return { ...options, device, platform: 'ios', client, runner, dependencies };
   } catch (error) {

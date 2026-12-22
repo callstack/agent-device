@@ -22,6 +22,7 @@ const DECLARED_REASON_CODES: Record<NonNullable<SnapshotQualityVerdict['reasonCo
   'presentation-failed': true,
   deferred: true,
   'requested-backend': true,
+  'bridge-fallback': true,
 };
 
 function isDeclared<Key extends string, Value>(

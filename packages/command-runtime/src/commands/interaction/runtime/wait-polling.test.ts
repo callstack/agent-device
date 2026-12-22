@@ -45,6 +45,32 @@ test('poll delay observes both runtime and command cancellation', async () => {
   }
 });
 
+async function capturePastDeadline(
+  polling: ReturnType<typeof createWaitPolling>,
+  remainingMs: number,
+  finishCapture: () => void,
+) {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    let captureSignal: AbortSignal | undefined;
+    const pending = polling.capture(async (signal) => {
+      captureSignal = signal;
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      finishCapture();
+      return 'late';
+    });
+
+    await vi.advanceTimersByTimeAsync(remainingMs - 1);
+    assert.equal(captureSignal?.aborted, false);
+    await vi.advanceTimersByTimeAsync(1);
+    assert.equal(captureSignal?.aborted, true);
+    await vi.advanceTimersByTimeAsync(120 - remainingMs);
+    return await pending;
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 test('failure evidence carries every poll on the wait clock with its typed outcome', async () => {
   let currentMs = 0;
   const runtime = {
@@ -63,11 +89,8 @@ test('failure evidence carries every poll on the wait clock with its typed outco
     currentMs += 10;
     throw unreadable;
   });
-  // The third capture outlives the remaining real-time budget: the deadline cancels it.
-  const last = await polling.capture(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 120));
+  const last = await capturePastDeadline(polling, 30, () => {
     currentMs += 40;
-    return 'late';
   });
 
   assert.equal(last.timedOut, true);
@@ -252,12 +275,8 @@ test('a deadline-cancelled poll after only refusals still reports the refusal wi
     currentMs += 20;
     throw busy;
   });
-  // The last poll outlives the remaining real-time budget, so the deadline cancels it and the wait
-  // ends on `capture-stalled` rather than on an exhausted poll loop.
-  const last = await polling.capture(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 120));
+  const last = await capturePastDeadline(polling, 40, () => {
     currentMs += 40;
-    return 'late';
   });
   assert.equal(last.timedOut, true);
 

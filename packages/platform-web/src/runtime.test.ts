@@ -253,6 +253,7 @@ test('back/home/orientation/tv-remote/keyboard never carried a web capability bu
     'home',
     'setOrientation',
     'tvRemote',
+    'voiceOver',
     'keyboardStatus',
     'keyboardDismiss',
     'keyboardEnter',

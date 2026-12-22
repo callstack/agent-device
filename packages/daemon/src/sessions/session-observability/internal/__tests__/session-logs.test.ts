@@ -3,9 +3,13 @@ import { daemonPlatformServicesFixture } from '../../../../__tests__/support/pla
 import fs from 'node:fs';
 import path from 'node:path';
 import { beforeEach, expect, test, vi } from 'vitest';
-import type { AppLogRuntimeOperations } from '@agent-device/contracts/app-log-runtime';
+import type {
+  AppLogCompletion,
+  AppLogLiveSnapshot,
+  AppLogRuntimeOperations,
+} from '@agent-device/contracts/app-log-runtime';
 import { applicationLifecycleOperationFacts } from '@agent-device/contracts/application-lifecycle-runtime';
-import type { CleanupOutcome } from '@agent-device/contracts/durable-resource';
+import type { CleanupOutcome, FinishOutcome } from '@agent-device/contracts/durable-resource';
 import {
   type DeviceBinding,
   type RuntimeOperationFact,
@@ -321,6 +325,79 @@ test('logs stop uses the adopted handle after the required support bind', async 
   });
 });
 
+test('logs stop reports owed cleanup as retryable, keeps the failed stream, and stops on retry', async () => {
+  runtime = createRuntimeHarness({
+    liveSnapshot: {
+      backend: 'ios-simulator',
+      state: 'failed',
+      startedAt: 1_712_040_000_000,
+      failure: { code: 'COMMAND_FAILED', reason: 'owner-unavailable', message: 'Lease closed.' },
+    },
+  });
+  runtime.finish.mockResolvedValueOnce({
+    status: 'cleanup-pending',
+    reason: 'transport-failed',
+    message: 'cleanup failed',
+  });
+  runtime.forceCleanup.mockResolvedValueOnce({
+    status: 'cleanup-pending',
+    reason: 'transport-failed',
+  });
+  const { sessionStore, sessionName } = openSession();
+  await expectStarted(await runLogs(sessionStore, sessionName, ['start'], {}, runtime.bindDevice));
+  const failure = {
+    state: 'failed',
+    failureCode: 'COMMAND_FAILED',
+    failureReason: 'owner-unavailable',
+    failureMessage: 'Lease closed.',
+  };
+
+  const pending = await runLogs(sessionStore, sessionName, ['stop'], {}, runtime.bindDevice);
+  expect(pending).toMatchObject({
+    ok: false,
+    error: {
+      code: 'COMMAND_FAILED',
+      retriable: true,
+      details: { reason: 'transport-failed', cleanupStatus: 'cleanup-pending', ...failure },
+    },
+  });
+  expect(sessionStore.get(sessionName)?.appLog).toBeDefined();
+
+  const retried = await runLogs(sessionStore, sessionName, ['stop'], {}, runtime.bindDevice);
+  expect(retried).toMatchObject({ ok: true, data: { stopped: true, ...failure } });
+  // The retry repeats only the owed cleanup, not the finish.
+  expect(runtime.finish).toHaveBeenCalledOnce();
+  expect(runtime.forceCleanup).toHaveBeenCalledTimes(2);
+  expect(sessionStore.get(sessionName)?.appLog).toBeUndefined();
+});
+
+test('logs stop judges only its own session when a replacement takes the name during cleanup', async () => {
+  const { sessionStore, sessionName } = openSession();
+  await expectStarted(await runLogs(sessionStore, sessionName, ['start'], {}, runtime.bindDevice));
+  const replacementLog = makeTestAppLogResource(
+    { name: sessionName, device: DEVICE },
+    { backend: 'ios-simulator' },
+  );
+  runtime.finish.mockImplementationOnce(async () => {
+    const stopping = sessionStore.lookup(sessionName)!;
+    sessionStore.retire(stopping);
+    sessionStore.publish(sessionName, {
+      ...makeSession(sessionName, DEVICE),
+      appLog: replacementLog,
+    });
+    return {
+      status: 'completed',
+      result: { backend: 'ios-simulator', outputPath: '/tmp/app.log', completedAt: 1 },
+    };
+  });
+
+  const response = await runLogs(sessionStore, sessionName, ['stop'], {}, runtime.bindDevice);
+
+  expect(response).toMatchObject({ ok: true, data: { stopped: true } });
+  expect(sessionStore.get(sessionName)?.appLog).toBe(replacementLog);
+  expect(replacementLog.handle.inspect().state).toBe('active');
+});
+
 test('logs start persists the durable envelope before adopting the live handle', async () => {
   const { sessionStore, sessionName } = openSession();
   await expectStarted(await runLogs(sessionStore, sessionName, ['start'], {}, runtime.bindDevice));
@@ -469,6 +546,33 @@ test('post-transfer SessionStore failure disposes the transferred handle and pre
   expect(runtime.forceCleanup).toHaveBeenCalledOnce();
 });
 
+// An invalid rule refuses the binding and state-changing logs actions before they run: the
+// same admission the network handler gives, ahead of the first query or file change.
+test('logs start, clear --restart, and mark refuse an invalid redaction rule before binding', async () => {
+  const { sessionStore, sessionName } = openSession();
+  for (const [positionals, flags] of [
+    [['start'], {}],
+    [['mark', 'checkpoint'], {}],
+    [['clear'], { restart: true }],
+  ] as const) {
+    const bindDevice = vi.fn();
+    const response = await runLogs(
+      sessionStore,
+      sessionName,
+      [...positionals],
+      flags,
+      bindDevice as unknown as BindDeviceRuntime,
+      undefined,
+      { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: '(' },
+    );
+    expect(response?.ok).toBe(false);
+    if (response?.ok === false) {
+      expect(response.error.message).toContain('AGENT_DEVICE_APP_LOG_REDACT_PATTERNS');
+    }
+    expect(bindDevice).not.toHaveBeenCalled();
+  }
+});
+
 function openSession(sessionName = 'logs-session') {
   const sessionStore = makeSessionStore();
   sessionStore.publish(sessionName, {
@@ -517,6 +621,7 @@ function createRuntimeHarness(
     inspectAvailable?: boolean;
     inspectFact?: RuntimeOperationFact;
     relaunched?: boolean;
+    liveSnapshot?: AppLogLiveSnapshot;
   } = {},
 ) {
   const owner = localRuntimeOwner('apple');
@@ -526,7 +631,7 @@ function createRuntimeHarness(
     checks: { simulatorLogStream: true },
     notes: [] as string[],
   }));
-  const finish = vi.fn(async () => ({
+  const finish = vi.fn<() => Promise<FinishOutcome<AppLogCompletion>>>(async () => ({
     status: 'completed' as const,
     result: {
       backend: 'ios-simulator' as const,
@@ -539,11 +644,12 @@ function createRuntimeHarness(
   }));
   const start = vi.fn<AppLogRuntimeOperations['appLogStart']>(async (input) => {
     const handle = createTestAppLogLiveHandle({
-      inspect: () => ({
-        backend: 'ios-simulator',
-        state: 'active',
-        startedAt: 1_712_040_000_000,
-      }),
+      inspect: () =>
+        options.liveSnapshot ?? {
+          backend: 'ios-simulator',
+          state: 'active',
+          startedAt: 1_712_040_000_000,
+        },
       finish,
       forceCleanup,
     });

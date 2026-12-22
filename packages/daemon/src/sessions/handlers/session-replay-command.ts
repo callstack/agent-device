@@ -38,6 +38,7 @@ import type {
   ReplaySession,
 } from '@agent-device/replay-port/command-types';
 import { createReplayCoordinator } from '../session-replay-coordinator.ts';
+import { createLaunchArgumentRefusalProbe } from '../replay-launch-argument-capability.ts';
 import { assertSessionSelectorMatches } from '../../core/session-selector.ts';
 import { resolveSessionScope } from '../session-routing.ts';
 import { resolveEffectiveOpenRuntimeHints } from '../session-runtime.ts';
@@ -89,21 +90,35 @@ export const handleReplayCommand: SessionCommandHandler = async ({
   bindDevice,
   platformServices,
   retainDeviceExecutionLock,
-}) =>
-  await runReplayCommand({
+}) => {
+  const replaySession = createReplaySession(sessionName, logPath, sessionStore, {
+    meta: req.meta,
+    inspectFacts,
+    bindDevice,
+    platformServices,
+    isActive: req.internal?.sessionAuthorityActive,
+    retainDeviceExecutionLock,
+  });
+  return await runReplayCommand({
     ...splitReplayCommandRequest(req),
     host,
-    session: createReplaySession(sessionName, logPath, sessionStore, {
-      meta: req.meta,
-      inspectFacts,
-      bindDevice,
-      platformServices,
-      isActive: req.internal?.sessionAuthorityActive,
-      retainDeviceExecutionLock,
-    }),
+    session: replaySession,
     invoke: replayInvokeOverDispatch(invokeReplayAction ?? invoke, req),
     dependencies: replayDaemonDependencies,
+    ...(inspectFacts
+      ? {
+          // A lifetime-bound read of the run's own session view: an earlier step's open names
+          // the device, and a sessionless first launch resolves it from the request.
+          readLaunchArgumentRefusal: createLaunchArgumentRefusalProbe({
+            inspectFacts,
+            req,
+            env: host.env,
+            sessionDevice: () => replaySession.store.get()?.device,
+          }),
+        }
+      : {}),
   });
+};
 
 export const handleReplayTestCommand: SessionCommandHandler = async ({
   host,
@@ -134,6 +149,10 @@ export const handleReplayTestCommand: SessionCommandHandler = async ({
   }
   const coordinator = new SessionCoordinator(sessionStore);
   const attempts = new Map<string, { running: boolean; requestId?: string; ref?: SessionRef }>();
+  // #5129: the parent binding the attempt sessions may borrow, captured against the parent
+  // session's live ref once, here. Nested attempt dispatches carry it on the request's private
+  // half; the claim gates re-verify it is still the live session before borrowing anything.
+  const suiteAttemptParent = coordinator.pin(req, sessionName);
   const isRunning = (name: string) => {
     const attempt = attempts.get(name);
     return attempt?.running === true && !isRequestCanceled(attempt.requestId);
@@ -189,6 +208,19 @@ export const handleReplayTestCommand: SessionCommandHandler = async ({
     ...splitReplayCommandRequest(suiteRequest),
     host,
     session: createReplaySession(sessionName, logPath, sessionStore, capture),
+    ...(inspectFacts
+      ? {
+          // One probe per attempt, bound to the attempt's own session view: a later launch
+          // consults the device the attempt runs on, not the suite session's.
+          createLaunchArgumentRefusal: (session: ReplaySession) =>
+            createLaunchArgumentRefusalProbe({
+              inspectFacts,
+              req,
+              env: host.env,
+              sessionDevice: () => session.store.get()?.device,
+            }),
+        }
+      : {}),
     runAttempt: async (name, requestId, task) =>
       await withSessionExecutionLock(
         name,
@@ -221,6 +253,9 @@ export const handleReplayTestCommand: SessionCommandHandler = async ({
         ...nested,
         internal: {
           ...nested.internal,
+          ...(attempt !== undefined && suiteAttemptParent !== undefined
+            ? { testAttemptParent: suiteAttemptParent }
+            : {}),
           onLifetimePublished: (address, lifetime) => {
             if (attempt && name === address && isRunning(name)) {
               const ref = coordinator.pin(req, name);
@@ -263,6 +298,7 @@ export const handleReplayTestCommand: SessionCommandHandler = async ({
               platformServices,
               platformResourceCleanup,
               deviceShutdownDenied,
+              testAttemptParent: suiteAttemptParent,
             });
           },
           signal,
@@ -438,7 +474,7 @@ export function createReplaySession(
       const ref = lookup();
       return {
         ...bindInternalObservationAuthority({ sessionStore: store, ref, signal, isActive }),
-        capture: async ({ flags, logPath: captureLogPath }) => {
+        capture: async ({ flags, includeRects, logPath: captureLogPath }) => {
           if (!ref) {
             throw new AppError('NO_ACTIVE_SESSION', `Session "${name}" is no longer active.`);
           }
@@ -455,6 +491,7 @@ export function createReplaySession(
             assertCurrent();
             return await captureSnapshot({
               device: session.device,
+              includeRects,
               session,
               flags,
               logPath: captureLogPath,
@@ -470,6 +507,7 @@ export function createReplaySession(
                           meta: capture?.meta,
                           session,
                           snapshotScope: undefined,
+                          includeRects,
                           signal,
                         }),
                       ),
@@ -505,6 +543,12 @@ type ReplayTestSessionCleanupParams = Readonly<{
   bindDevice?: BindDeviceRuntime;
   platformResourceCleanup: PlatformResourceCleanup;
   deviceShutdownDenied?: boolean;
+  /**
+   * #5129: the parent ref the suite captured at start. The close re-resolves it and, only when the
+   * current parent still holds the same admitted lease the attempt inherited, withholds the
+   * attempt's release of that lease.
+   */
+  testAttemptParent?: SessionRef;
 }>;
 
 async function closeReplayTestSession(
@@ -524,6 +568,9 @@ async function closeReplayTestSession(
         meta: req.meta,
         internal: {
           cleanupIntent: 'suite-owned-test-session',
+          ...(params.testAttemptParent === undefined
+            ? {}
+            : { testAttemptParent: params.testAttemptParent }),
         },
       },
       req,

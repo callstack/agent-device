@@ -19,6 +19,7 @@ import {
   LIMRUN_PROVIDER,
   type LimrunPlatform,
 } from './device.ts';
+import { readLimrunEgressHosts } from './egress-hosts.ts';
 
 /** The flags and environment one `connect` call gives the provider. */
 type ConnectContext = Pick<PluginConnectionContext, 'flags' | 'env' | 'stateDir' | 'previousRunId'>;
@@ -48,10 +49,11 @@ export function createLimrunConnection(): LimrunConnection {
   };
 }
 
-/** The transport, lease and capture settings that Limrun adds to the saved profile. */
+/** The transport, lease, capture and egress settings that Limrun adds to the saved profile. */
 function limrunConnectProfile(context: ConnectContext): RemoteConfigProfile {
   const { flags, env, stateDir } = context;
   rejectRefusedProviderProfileFields(flags, LIMRUN_PROFILE_FIELDS);
+  readLimrunEgressHosts(flags);
   const leaseBackend = requireLimrunLeaseBackend(flags);
   const platform = leaseBackend === 'ios-instance' ? 'ios' : 'android';
   requireLimrunConnectAccess(env, platform);
@@ -68,9 +70,10 @@ function limrunConnectProfile(context: ConnectContext): RemoteConfigProfile {
     runId:
       flags.runId ??
       limrunRunId(stateDir, flags.session ?? crypto.randomUUID(), context.previousRunId),
-    // The capture opt-in is read at lease allocation, so it must survive into later commands.
+    // The capture and egress opt-ins are read at lease allocation, so they must survive into later commands.
     providerNetworkLogs: flags.providerNetworkLogs,
     providerNetworkHosts: flags.providerNetworkHosts,
+    providerEgressHosts: flags.providerEgressHosts,
   };
 }
 

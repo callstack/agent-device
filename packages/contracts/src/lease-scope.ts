@@ -284,6 +284,7 @@ const LEASE_ALLOCATE_PROVIDER_FLAG_KEYS = [
   'providerNoResignApp',
   'providerNetworkLogs',
   'providerNetworkHosts',
+  'providerEgressHosts',
   'awsProjectArn',
   'awsDeviceArn',
   'awsAppArn',
@@ -608,6 +609,8 @@ export const LEASE_REASONS = {
   deviceSpecInvalid: { reason: 'device-spec-invalid' },
   // The device instance behind the lease ended outside the daemon, which ends the lease with it.
   instanceEnded: { reason: 'provider-instance-ended' },
+  // The provider closed this lease's device connection for good; a later call cannot reach the device.
+  connectionClosed: { reason: 'lease-connection-closed' },
 } as const satisfies ReasonTable<'leases'>;
 
 /**
@@ -646,6 +649,16 @@ export function isUndispatchedInactiveLeaseRefusal(error: unknown): boolean {
     isInactiveLeaseError(error) &&
     (error as Readonly<{ details?: Readonly<{ dispatched?: unknown }> }>).details?.dispatched ===
       'no'
+  );
+}
+
+/** Whether `error` says the provider closed the lease's device connection for good. */
+export function isLeaseConnectionClosedError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as Readonly<{ details?: Readonly<{ reason?: unknown }> }>).details?.reason ===
+      LEASE_REASONS.connectionClosed.reason
   );
 }
 

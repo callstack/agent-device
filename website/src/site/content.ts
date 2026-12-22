@@ -439,9 +439,8 @@ export const adopters: Adopter[] = [
 
 /**
  * DeviceRouter by Callstack: the hosted router behind `agent-device connect cloud`. Copy comes
- * from the DeviceRouter team. Its site, docs and pricing live behind `/router` (a redirect in
- * vercel.json), so every link uses that URL. It is absolute because the docs link check needs
- * internal links to name a built page. Paid Early Access: say "Join the waitlist". The pricing
+ * from the DeviceRouter team. The homepage uses the /router redirect in vercel.json.
+ * Pricing links go straight to the pricing page. Paid Early Access: say "Join the waitlist". The pricing
  * copy the DeviceRouter team approved is "List prices, no markup" and the per-minute sentence
  * in the quickstart notes; never state a specific price, an SLA, real devices, concurrency
  * numbers, or free use.
@@ -449,30 +448,40 @@ export const adopters: Adopter[] = [
 export const router = {
   name: 'DeviceRouter',
   href: `${site.url}/router`,
-  docs: '/docs/device-clouds#devicerouter',
+  pricing: 'https://router.agent-device.dev/pricing',
+  providers: 'https://router.agent-device.dev/providers',
+  docs: '/docs/device-clouds#capture-an-ios-app-screenshot-for-a-pull-request',
 };
 
 /**
- * The launch ribbon above every landing, docs and /depgraph/ page (src/site/ribbon.ts). It removes
- * itself after `endsAt`, and a dismissal is kept per browser under `id`, so a later ribbon needs
- * a new id.
+ * The ribbon stays on landing, docs and /depgraph/ pages until dismissed in this browser.
+ * Keep the same id when updating the copy so previous dismissals still apply.
  */
 export const ribbon = {
   id: 'devicerouter-launch-2026-12',
-  endsAt: '2026-12-24T23:59:59Z',
-  lead: 'DeviceRouter is in Early Access:',
-  text: 'cloud iOS and Android devices from the CLI',
+  lead: 'Run iOS tests from Linux CI.',
+  text: 'DeviceRouter cloud simulators are in paid Early Access.',
   link: {
-    text: 'Join the waitlist',
-    href: `${router.href}?utm_source=agent-device.dev&utm_medium=ribbon&utm_campaign=launch-2026-12`,
+    text: 'See pricing',
+    href: `${router.pricing}?utm_source=agent-device.dev&utm_medium=ribbon&utm_campaign=cloud-ci-pricing`,
   },
 };
 
+const hostedProviders = [
+  { name: 'Expo Simulators', platforms: 'iOS and Android', needs: 'Works out of the box' },
+  { name: 'Limrun', platforms: 'iOS and Android', needs: '`@agent-device/router`' },
+  { name: 'Revyl', platforms: 'iOS and Android', needs: '`@agent-device/router`' },
+  { name: 'ADC', platforms: 'Android, including Android TV', needs: '`@agent-device/router`' },
+  { name: 'run.cloud', platforms: 'iOS and Android', needs: '`@agent-device/router`' },
+];
+
 /** The /cloud page: DeviceRouter first, then your own provider accounts, then the other paths. */
 export const cloud = {
-  headline: ['One endpoint.', 'Every simulator.'],
-  lede: 'A wide variety of iOS and Android devices for AI agents. We vet providers and pick the best option on price, availability and capabilities. List prices, no markup.',
-  status: 'Paid Early Access: join the waitlist and wait for approval. Business use only.',
+  headline: ['Cloud simulators', 'for agents and CI.'],
+  lede: 'DeviceRouter lets your coding agent or CI job control a cloud iOS simulator or Android emulator from Linux. The iOS simulator runs on a remote Mac.',
+  routerIntro: `Use one account to run iOS simulators and Android emulators across ${new Intl.ListFormat('en').format(hostedProviders.map((provider) => provider.name))}. Your agent or CI job can drive them from Linux. iOS simulators run on remote Macs.`,
+  status:
+    'Compare prices and connect times without signing in. Paid Early Access is for businesses only.',
   poster: {
     src: '/device-router-poster.webp',
     width: 1440,
@@ -482,8 +491,8 @@ export const cloud = {
   values: [
     {
       icon: 'signpost',
-      title: 'Many providers, one booking',
-      body: 'Run `agent-device connect cloud` and the router picks a provider by price, availability and capabilities. Narrow the pick with `--device`, `--os` and `--needs`.',
+      title: 'Choose your provider',
+      body: 'Add `--vendor limrun` to `agent-device connect cloud` to use only Limrun, for example. Without `--vendor`, DeviceRouter tries matching providers at the lowest rate first.',
     },
     {
       icon: 'grid',
@@ -500,30 +509,26 @@ export const cloud = {
       title: 'Spending caps built in',
       body: '`--max-minutes` limits how long a session runs, and `--max-usd` caps what it can charge. Sessions settle on a confirmed `disconnect`.',
     },
-  ] as { icon: IconName; title: string; body: string }[],
+  ] satisfies { icon: IconName; title: string; body: string }[],
   quickstart: {
     file: 'quickstart.sh',
     script: [
       'npm install -g agent-device@latest',
       'agent-device auth login',
-      'agent-device connect cloud --platform ios --max-minutes 10 --max-usd 0.50 --session quickstart',
+      'agent-device connect cloud --platform ios --max-minutes 5 --max-usd 0.50 --session quickstart',
+      'agent-device open com.apple.Preferences --session quickstart',
       'agent-device snapshot -i --session quickstart',
       'agent-device disconnect --session quickstart',
     ].join('\n'),
     notes: [
-      'Always run `disconnect`: a session that isn’t disconnected bills until its time limit. A session settles on a confirmed `disconnect`; an unconfirmed stop can leave it running until the router’s sweep or its deadline ends it, and the charge stays capped by the session’s hold.',
-      'For CI, put an API key (`dr_live_…`) from the dashboard in `AGENT_DEVICE_CLOUD_API_KEY` instead of running `auth login`.',
-      'Each session costs the provider’s list price per minute, with no markup. Prepaid balance. See pricing.',
-      'All devices are simulators and emulators. Metro hot reload works on Limrun Android with a development client and `adb reverse` and, through Expo Go with `expo start --tunnel`, on Expo Simulators iOS.',
+      'Sign in to DeviceRouter and open iOS Settings. You don’t need Xcode or an app build.',
+      'You pay the provider’s rate for up to 5 minutes. $0.50 is the spending cap for the whole session.',
+      'Use a unique session name in place of `quickstart`. If you connect, run `disconnect` even if a command fails.',
     ],
   },
   /** The providers the router picks from today. */
   routes: [
-    { name: 'Expo Simulators', platforms: 'iOS and Android', needs: 'Works out of the box' },
-    { name: 'Limrun', platforms: 'iOS and Android', needs: '`@agent-device/router`' },
-    { name: 'Revyl', platforms: 'iOS and Android', needs: '`@agent-device/router`' },
-    { name: 'ADC', platforms: 'Android, including Android TV', needs: '`@agent-device/router`' },
-    { name: 'run.cloud', platforms: 'iOS and Android', needs: '`@agent-device/router`' },
+    ...hostedProviders,
     {
       name: 'Your own pool',
       platforms: 'Through Simlock',
@@ -531,7 +536,7 @@ export const cloud = {
     },
   ],
   profiles:
-    '30 device profiles: 21 iOS and 9 Android, covering iPhone 15 to 18 Pro Max, iPads, Apple Watch, Pixels and Android TV. Out of the box `connect cloud` routes to providers agent-device supports natively (Expo Simulators). `connect cloud` installs `@agent-device/router`, which adds the Limrun, Revyl, ADC and run.cloud plugins.',
+    'After sign-in, run `agent-device connect cloud list` to see current models and OS versions. Out of the box `connect cloud` routes to providers agent-device supports natively (Expo Simulators). `connect cloud` installs `@agent-device/router`, which adds the Limrun, Revyl, ADC and run.cloud plugins.',
   anywhere: {
     headline: ['Same commands.', 'Any device, anywhere.'],
     lede: 'Your agent keeps the same agent-device workflow when it leaves your laptop: replay in CI, run from Linux against a Mac that hosts the simulators, or drive hosted devices.',
@@ -569,7 +574,14 @@ export const cloud = {
       cmd: 'agent-device connect cloud list --platform ios',
       href: docs.clouds,
     },
-  ] as { icon: IconName; label: string; title: string; body: string; cmd: string; href: string }[],
+  ] satisfies {
+    icon: IconName;
+    label: string;
+    title: string;
+    body: string;
+    cmd: string;
+    href: string;
+  }[],
   byo: {
     headline: ['Your device cloud,', 'same session model.'],
     lede: 'Already pay for a device cloud? Connect it with its provider plugin, and your agent opens, reads and drives its devices with the commands it already uses. Which evidence each provider returns differs; compare them before you pick.',

@@ -154,15 +154,15 @@ export async function startLimrunHarCapture(
       },
     };
   } catch (error) {
-    return {
-      ok: false,
-      reason:
-        error instanceof DestinationTunnelSessionError && error.code === 'already_active'
-          ? 'tunnel-in-use'
-          : 'tunnel-start-failed',
-      message: error instanceof Error ? error.message : String(error),
-    };
+    return { ok: false, reason: limrunTunnelStartFailure(error), message: errorMessage(error) };
   }
+}
+
+/** Classifies why the SDK refused to open a destination tunnel. */
+export function limrunTunnelStartFailure(error: unknown): 'tunnel-in-use' | 'tunnel-start-failed' {
+  return error instanceof DestinationTunnelSessionError && error.code === 'already_active'
+    ? 'tunnel-in-use'
+    : 'tunnel-start-failed';
 }
 
 /** Writes the redacted entries as a HAR 1.2 file that only the daemon's user can read. */

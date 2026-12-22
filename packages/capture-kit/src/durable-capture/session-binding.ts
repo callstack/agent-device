@@ -31,6 +31,10 @@ export function createDurableCaptureSessionBinding<S, K extends string, H extend
       if (current !== undefined) retained = port.read(current);
       return retained;
     },
+    readCurrent: () => {
+      const current = port.resolveCurrent();
+      return current === undefined ? undefined : port.read(current);
+    },
     assertAdoptable,
     canPersist: () => {
       const current = port.resolveCurrent();

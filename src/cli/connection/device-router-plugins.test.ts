@@ -7,7 +7,10 @@ import { hostedPluginAccepts } from './cloud-plugin-attachment.ts';
 import { ensureDeviceRouterPlugins } from './device-router-plugins.ts';
 import { installRouterPackage, hostedVendorSource } from './device-router-plugins.fixtures.ts';
 
-vi.mock('@agent-device/host-kit/command', () => ({ runCmd: vi.fn() }));
+vi.mock('@agent-device/host-kit/command', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@agent-device/host-kit/command')>();
+  return { ...actual, runCmd: vi.fn() };
+});
 afterEach(() => vi.mocked(runCmd).mockReset());
 
 const INSTALLING =

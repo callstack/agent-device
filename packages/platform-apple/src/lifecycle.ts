@@ -30,6 +30,7 @@ import {
   isApplePlatform,
   isHandheldAppleSimulator,
   isIosFamily,
+  isTvOsDevice,
   type DeviceInfo,
 } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
@@ -165,6 +166,17 @@ async function openAppleApplication(
   observation: LaunchObservationPort | undefined,
 ): Promise<OpenApplicationOutcome> {
   const timing: MutableOpenTiming = {};
+  if (isIosFamily(binding.device) && input.surface === 'springboard') {
+    const startedAtMs = Date.now();
+    await invokeApplicationOpen({
+      device: binding.device,
+      interactor: await binding.resolveInteractor(input.execution, undefined),
+      positionals: [],
+      execution: input.execution,
+    });
+    timing.openDispatchDurationMs = elapsed(startedAtMs);
+    return { timing };
+  }
   const localIosSimulator = isIosSimulator(binding.device);
   const runner = createRunnerPrewarm(host, binding, input, timing);
   const policy = resolveRunnerPrewarmPolicy(binding.device, input, host.runnerFreeObservation);
@@ -594,12 +606,13 @@ function isUnawaitedPhysicalIosOpen(device: DeviceInfo, input: OpenApplicationIn
 
 /**
  * How the open dispatches its app and launch URL. `followUpUrl` is how the URL is dispatched;
- * `confirmation` is whether SpringBoard may hold it, so a direct Simulator launch carries both.
- * `confirmation`: the custom-scheme launch URL an iOS Simulator hands to SpringBoard for the
- * session app, which may hold the launch behind an `Open in "<App>"?` confirmation. The app comes
- * from the caller: a named app with `--launch-url` or a URL positional, or for a bare URL the app
- * the session was already bound to. It is never resolved from the URL's scheme owner, which is what
- * the confirmation is checked against.
+ * `confirmation` is whether the shell may hold it, so a direct Simulator launch carries both.
+ * `confirmation`: the custom-scheme launch URL a Simulator hands to its shell for the session
+ * app, which may hold the launch behind an `Open in "<App>"?` confirmation — SpringBoard on an
+ * iOS Simulator; on a tvOS Simulator the presenting shell is inferred, not verified (#4653). The
+ * app comes from the caller: a named app with `--launch-url` or a URL positional, or for a bare
+ * URL the app the session was already bound to. It is never resolved from the URL's scheme owner,
+ * which is what the confirmation is checked against.
  */
 type AppleLaunchPlan = Readonly<{
   positionals: readonly string[];
@@ -648,9 +661,18 @@ function confirmableLaunchUrl(
   appBundleId: string | undefined,
   url: string,
 ): LaunchConfirmationTarget | undefined {
-  if (!isHandheldAppleSimulator(device)) return undefined;
+  if (!isHandheldAppleSimulator(device) && !isTvOsSimulator(device)) return undefined;
   if (appBundleId === undefined || isWebUrl(url)) return undefined;
   return { url, appBundleId };
+}
+
+/**
+ * The tvOS Simulator leaf. Its launches may be held behind the same launch confirmation as the
+ * handheld Simulators' (#4653); the presenting shell there is inferred, not verified. Physical
+ * tvOS and every other leaf keep the confirmation probe off.
+ */
+function isTvOsSimulator(device: DeviceInfo): boolean {
+  return device.kind === 'simulator' && isTvOsDevice(device);
 }
 
 function isDirectAppLaunch(input: OpenApplicationInput): boolean {

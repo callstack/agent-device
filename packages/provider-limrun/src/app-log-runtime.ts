@@ -5,6 +5,7 @@ import {
 } from '@agent-device/capture-kit/provider-interaction';
 import { createLimrunAndroidPerfOperations } from './android-perf-runtime.ts';
 import type { LimrunAndroidPerfOperations } from './android-perf-runtime.ts';
+import { createLimrunIosPerfOperations } from './ios-perf-runtime.ts';
 import type { LimrunIosRunner } from './runtime-dependencies.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { DestinationTunnelHAREntry } from '@limrun/api/destination-tunnel-har';
@@ -74,6 +75,9 @@ export type LimrunPlatformRuntimeOwnerOptions = Omit<
     runtimeInstance: string;
     androidInteractionFacts: ProviderAndroidInteractionFacts;
     ownsDevice(device: DeviceInfo): boolean;
+    lifecycleSession?(
+      device: DeviceInfo,
+    ): import('./lease-ownership.ts').LimrunRuntimeSession | undefined;
     getIosRunner(device: DeviceInfo): LimrunIosRunner | undefined;
     getInteractor(device: DeviceInfo, runner?: RunnerContext): Interactor | undefined;
     getDeviceSession(device: DeviceInfo): LimrunScreenRecordingSession | undefined;
@@ -229,6 +233,7 @@ function bindLimrunAppLogs(
           signal,
           getInteractor: requireLimrunInteractor,
           resolveAppReference: (app) => options.resolveAppReference?.(device, app) ?? app,
+          session: options.lifecycleSession?.(device),
           configurePortReverse: options.configurePortReverse,
         },
         options.getIosRunner(device)?.bindApplicationLifecycle({
@@ -241,8 +246,10 @@ function bindLimrunAppLogs(
     ),
     ...interaction,
     ...runnerOperations,
-    ...whenAdmitted(runtimeFacts.operations.perfFrames, () =>
-      createLimrunAndroidPerfOperations(() => options.bindPerformance(device), signal),
+    ...whenAdmitted(runtimeFacts.operations.perfMemorySample, () =>
+      device.platform === 'android'
+        ? createLimrunAndroidPerfOperations(() => options.bindPerformance(device), signal)
+        : createLimrunIosPerfOperations(() => options.lifecycleSession?.(device), signal),
     ),
     appState: async (input) => {
       const state = await runnerOperations?.appState(input);

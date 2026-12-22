@@ -13,7 +13,13 @@ import { successText, withSuccessText } from '@agent-device/kernel/success-text'
 import { resolveCommandDevice } from '../../../resources/session-device-resolution.ts';
 import { expireRefFrame } from '../../../core/ref-frame.ts';
 import type { LeaseRegistry } from '../../../resources/lease-registry.ts';
-import { beginSessionLeaseEnd, releaseSessionLease } from '../../lease-lifecycle.ts';
+import {
+  beginSessionLeaseEnd,
+  parentLeaseHold,
+  releaseSessionLease,
+  verifiedParentNamesSessionApp,
+  type ParentLeaseHold,
+} from '../../lease-lifecycle.ts';
 import { recordEndedLease } from '../../../core/request-ended-leases.ts';
 import { releaseTargetLease } from '../../target-lease-release.ts';
 import {
@@ -40,12 +46,7 @@ import {
   commitRepairScriptBeforeClose,
   finalizeOrdinaryCloseScript,
 } from './session-close-script.ts';
-import {
-  admitCloseRuntime,
-  type CloseRuntime,
-  type CloseRuntimeWithRuntimeHintClear,
-  type RuntimeHintClearOperation,
-} from './session-close-runtime-admission.ts';
+import { admitCloseRuntime, type CloseRuntime } from './session-close-runtime-admission.ts';
 import { appendResponseWarning } from './session-open-warnings.ts';
 import { closeCleanupError, runSessionCloseTeardown } from './session-close-lifecycle-teardown.ts';
 import type { PlatformResourceCleanup } from '../../../core/platform-resource-cleanup.ts';
@@ -87,11 +88,18 @@ type RepairClosePreparation =
  * the way `close <app>` does (#4684). A web session always dispatches, with no app. A native
  * session that never opened an app has nothing to close.
  */
-function platformCloseTarget(req: DaemonRequest, session: SessionState): string[] | undefined {
+function platformCloseTarget(
+  req: DaemonRequest,
+  session: SessionState,
+  parentNamesSessionApp: boolean,
+): string[] | undefined {
   if (req.positionals && req.positionals.length > 0) return req.positionals;
   if (isWebSession(session)) return [];
   // An attached app was running before the session bound it, so a bare close leaves it running.
   if (session.appProvenance === 'attached') return undefined;
+  // #5774: a verified live parent on this device still names this session's app, so a bare close
+  // leaves it running for the parent's record, the way an attached app stays running.
+  if (parentNamesSessionApp) return undefined;
   return session.appBundleId ? [session.appBundleId] : undefined;
 }
 
@@ -100,18 +108,23 @@ async function prepareRepairClose(params: {
   ref: SessionRef;
   logPath: string;
   sessionStore: SessionStore;
-  lifecycle: CloseRuntime | CloseRuntimeWithRuntimeHintClear;
+  lifecycle: CloseRuntime;
 }): Promise<RepairClosePreparation> {
   const { req, ref, logPath, sessionStore, lifecycle } = params;
   const session = sessionStore.requireCurrent(ref);
   const repairArmed = isRepairArmedSession(session);
-  const closeReceipt = JSON.stringify(platformCloseTarget(req, session) ?? []);
+  // #5774: one resolution feeds the receipt and the dispatch, so both carry the same target.
+  const parentNamesSessionApp = verifiedParentNamesSessionApp({ req, ref, session, sessionStore });
+  const closeReceipt = JSON.stringify(
+    platformCloseTarget(req, session, parentNamesSessionApp) ?? [],
+  );
   if (repairArmed && !hasRepairPlatformCloseReceipt(session, closeReceipt)) {
     const platformCloseError = await dispatchTargetedPlatformClose({
       req,
       session,
       logPath,
       lifecycle,
+      parentNamesSessionApp,
     });
     if (platformCloseError) {
       // Platform-close failure leaves the transaction state unchanged: no receipt is recorded,
@@ -142,10 +155,7 @@ async function prepareRepairClose(params: {
   };
 }
 
-function providerShutdownRequested(
-  req: DaemonRequest,
-  lifecycle: CloseRuntime | CloseRuntimeWithRuntimeHintClear,
-): boolean {
+function providerShutdownRequested(req: DaemonRequest, lifecycle: CloseRuntime): boolean {
   return (
     req.flags?.shutdown === true &&
     lifecycle.operations.shutdownTarget !== undefined &&
@@ -161,7 +171,9 @@ async function releaseProviderLeaseForClose(params: {
   session: SessionState;
   leaseRegistry: LeaseRegistry;
   leaseLifecycleProvider: LeaseLifecycleProvider | undefined;
-  lifecycle: CloseRuntime | CloseRuntimeWithRuntimeHintClear;
+  lifecycle: CloseRuntime;
+  /** #5129: the verified current parent still holds this lease, so the attempt does not release it. */
+  withholdLeaseRelease: boolean;
 }): Promise<{
   endedLeaseId?: string;
   providerData?: Record<string, unknown>;
@@ -169,6 +181,7 @@ async function releaseProviderLeaseForClose(params: {
   response?: DaemonResponse;
 }> {
   try {
+    if (params.withholdLeaseRelease) return {};
     let providerRelease:
       | { endedLeaseId: string; providerData?: Record<string, unknown> }
       | undefined;
@@ -219,10 +232,15 @@ async function dispatchTargetedPlatformClose(params: {
   req: DaemonRequest;
   session: SessionState;
   logPath: string;
-  lifecycle: CloseRuntime | CloseRuntimeWithRuntimeHintClear;
+  lifecycle: CloseRuntime;
+  /**
+   * #5774: the verified live parent still names this session's app on this device. Only the
+   * bare-close target consults it; a close carrying explicit positionals never does.
+   */
+  parentNamesSessionApp: boolean;
 }): Promise<unknown> {
-  const { req, session, logPath, lifecycle } = params;
-  const positionals = platformCloseTarget(req, session);
+  const { req, session, logPath, lifecycle, parentNamesSessionApp } = params;
+  const positionals = platformCloseTarget(req, session, parentNamesSessionApp);
   if (!positionals) return undefined;
   try {
     await lifecycle.operations.closeApplication({
@@ -381,7 +399,6 @@ export async function handleSessionCloseCommands(
       leaseRegistry,
       leaseLifecycleProvider,
       lifecycle: admission.runtime,
-      clearRuntimeHints: admission.clearRuntimeHints,
       repairArmed: repair.repairArmed,
       platformResourceCleanup,
       observeLocalAndroidAdbSerials: params.platformServices.observeLocalAndroidAdbSerials,
@@ -442,6 +459,26 @@ type SessionCloseFinalization =
       shutdownStopUnconfirmed: boolean;
     };
 
+function requireReleasableSession(
+  session: SessionState,
+  sessionName: string,
+  cleanupFailures: SessionCleanupFailure[],
+  platformCloseError: unknown,
+): void {
+  if (!session.deviceClaim && !cleanupFailures.some((failure) => failure.retryOnClose)) return;
+  const cleanupError = closeCleanupError(sessionName, cleanupFailures, { sessionKept: true });
+  const blockingError = platformCloseError ?? cleanupError;
+  if (!blockingError) return;
+  if (session.deviceClaim) {
+    emitDiagnostic({
+      level: 'warn',
+      phase: 'device_claim_close_effects_unconfirmed',
+      data: { deviceKey: session.deviceClaim.deviceKey, session: sessionName },
+    });
+  }
+  throw blockingError;
+}
+
 // Everything between a settled repair decision and a success response:
 // failure-isolated resource teardown, provider lease release, then (only
 // once both are known) the device-claim clear and session delete. A failed
@@ -456,8 +493,7 @@ async function runCloseTeardownAndRelease(params: {
   sessionStore: SessionStore;
   leaseRegistry: LeaseRegistry;
   leaseLifecycleProvider: LeaseLifecycleProvider | undefined;
-  lifecycle: CloseRuntime | CloseRuntimeWithRuntimeHintClear;
-  clearRuntimeHints?: RuntimeHintClearOperation;
+  lifecycle: CloseRuntime;
   repairArmed: boolean;
   platformResourceCleanup: PlatformResourceCleanup;
   observeLocalAndroidAdbSerials: DaemonPlatformServices['observeLocalAndroidAdbSerials'];
@@ -465,18 +501,18 @@ async function runCloseTeardownAndRelease(params: {
   /** The host process this session's `open` launched, as the root-composed owner answers for it. */
   launchedProcess: LaunchedDeviceProcessService;
 }): Promise<SessionCloseFinalization> {
-  const {
-    req,
-    ref,
-    logPath,
-    sessionStore,
-    leaseRegistry,
-    leaseLifecycleProvider,
-    lifecycle,
-    clearRuntimeHints,
-  } = params;
+  const { req, ref, logPath, sessionStore, leaseRegistry, leaseLifecycleProvider, lifecycle } =
+    params;
   const { address: sessionName } = ref;
   const cleanupFailures: SessionCleanupFailure[] = [];
+  // #5129: one parent lease hold per close; the lease-truth, retention veto, release withholding,
+  // and retirement skip all read it below.
+  const hold = parentLeaseHold({
+    req,
+    ref,
+    session: sessionStore.requireCurrent(ref),
+    sessionStore,
+  });
   const {
     platformCloseError: appStopError,
     retainExecutionHost,
@@ -497,13 +533,13 @@ async function runCloseTeardownAndRelease(params: {
     logPath,
     sessionStore,
     lifecycle,
-    clearRuntimeHints,
     cleanupFailures,
     repairArmed: params.repairArmed,
     dispatchTargetedPlatformClose,
     finalizeOrdinaryCloseScript,
     platformResourceCleanup: params.platformResourceCleanup,
     deviceShutdownDenied: params.deviceShutdownDenied,
+    parentLeaseHold: hold,
     launchedProcess: params.launchedProcess,
   });
   const mayRetireAfterAppStopError =
@@ -512,27 +548,7 @@ async function runCloseTeardownAndRelease(params: {
   let session = sessionStore.resolveCurrent(ref);
   if (!session && appStopError) throw appStopError;
   session ??= sessionStore.requireCurrent(ref);
-  // Each cleanup report is built where the session's fate is decided, so its diagnostic and hint
-  // describe what actually happened to the session. It is built even when a platform-close error
-  // takes precedence, so that error never hides the cleanup failures.
-  if (session.deviceClaim) {
-    const cleanupError = closeCleanupError(sessionName, cleanupFailures, { sessionKept: true });
-    const claimBlockingError = platformCloseError ?? cleanupError;
-    if (claimBlockingError) {
-      emitDiagnostic({
-        level: 'warn',
-        phase: 'device_claim_close_effects_unconfirmed',
-        data: {
-          deviceKey: session.deviceClaim.deviceKey,
-          session: sessionName,
-        },
-      });
-      // The withheld claim names a live owner, so `--stale` cannot reclaim it. Retiring the
-      // session would leave nothing able to release it; keeping it, and its lease, lets a retried
-      // close rerun the teardown.
-      throw claimBlockingError;
-    }
-  }
+  requireReleasableSession(session, sessionName, cleanupFailures, platformCloseError);
   const leaseRelease = await releaseProviderLeaseForClose({
     req,
     session,
@@ -542,6 +558,7 @@ async function runCloseTeardownAndRelease(params: {
     shutdownPrepared,
     cleanupFailures,
     sessionName,
+    withholdLeaseRelease: hold !== 'none',
   });
   if (leaseRelease.response) return { kind: 'response', response: leaseRelease.response };
   session = sessionStore.resolveCurrent(ref) ?? session;
@@ -555,6 +572,7 @@ async function runCloseTeardownAndRelease(params: {
     sessionStore,
     leaseRegistry,
     retainExecutionHost,
+    parentLeaseHold: hold,
     closeError,
     endedLeaseId: leaseRelease.endedLeaseId,
   });
@@ -586,7 +604,7 @@ async function isAndroidCloseSerialAbsent(
     req: DaemonRequest;
     ref: SessionRef;
     sessionStore: SessionStore;
-    lifecycle: CloseRuntime | CloseRuntimeWithRuntimeHintClear;
+    lifecycle: CloseRuntime;
     observeLocalAndroidAdbSerials: DaemonPlatformServices['observeLocalAndroidAdbSerials'];
   },
 ): Promise<boolean> {
@@ -626,6 +644,8 @@ async function retireClosedSession(params: {
   sessionStore: SessionStore;
   leaseRegistry: LeaseRegistry;
   retainExecutionHost: boolean;
+  /** #5129: the parent lease hold computed once for this close. */
+  parentLeaseHold: ParentLeaseHold;
   closeError: unknown;
   endedLeaseId?: string;
 }): Promise<void> {
@@ -637,6 +657,7 @@ async function retireClosedSession(params: {
     sessionStore,
     leaseRegistry,
     retainExecutionHost,
+    parentLeaseHold,
     closeError,
     endedLeaseId,
   } = params;
@@ -650,7 +671,14 @@ async function retireClosedSession(params: {
       throw leaseRegistry.leaseEndRefusal(leaseId) ?? error;
     }
   } else if (!closeError) await clearDeviceClaim(session.deviceClaim, env);
-  sessionStore.retire(ref, { retainExecutionHost });
+  // #5129: a verified live parent still holds this lease on this device: the runner stays for
+  // the parent through finalization, but the child's retirement registers no sessionless host —
+  // that registration would block the parent's own lease-end confirmation. A parent on another
+  // device (a shard-moved attempt) does not suppress: this device's runner settles with the
+  // session.
+  sessionStore.retire(ref, {
+    retainExecutionHost: retainExecutionHost && parentLeaseHold !== 'same-device',
+  });
   if (
     leaseId &&
     sessionStore.leasedSessionRefs(leaseId).length === 0 &&
@@ -763,7 +791,7 @@ async function closeAppWithoutEndingSession(params: {
   req: DaemonRequest;
   session: SessionState;
   logPath: string;
-  lifecycle: CloseRuntime | CloseRuntimeWithRuntimeHintClear;
+  lifecycle: CloseRuntime;
   app: string;
 }): Promise<DaemonResponse> {
   const { req, session, logPath, lifecycle, app } = params;
@@ -772,6 +800,9 @@ async function closeAppWithoutEndingSession(params: {
     session,
     logPath,
     lifecycle,
+    // The app-only close always carries an explicit app positional, which the hold never
+    // consults, so it answers the required field with the bare-close default: no hold.
+    parentNamesSessionApp: false,
   });
   if (platformCloseError) throw platformCloseError;
   return {

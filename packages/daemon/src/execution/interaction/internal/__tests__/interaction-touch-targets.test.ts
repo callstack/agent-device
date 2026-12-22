@@ -365,3 +365,15 @@ test('parseTouchTarget refuses a retired pin inside a ref sequence', () => {
   if (parsed.ok || parsed.response.ok) return;
   expect(parsed.response.error.message).toContain('"~s" is retired');
 });
+
+test('touch and long press targets reject a blank coordinate', () => {
+  for (const positionals of [
+    ['100', ''],
+    ['', '200'],
+    ['100', '   '],
+  ]) {
+    const refused = { ok: false, response: { ok: false, error: { code: 'INVALID_ARGS' } } };
+    expect(parseTouchTarget(positionals, 'press')).toMatchObject(refused);
+    expect(parseLongPressTarget(positionals)).toMatchObject(refused);
+  }
+});
