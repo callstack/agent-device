@@ -1,4 +1,4 @@
-import { promises as fs } from 'node:fs';
+import nodeFs, { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { mkdtempForTest } from '@agent-device/test-kit';
@@ -325,5 +325,67 @@ test.each(['groups', 'group.', 'group.com.example..bad', 'com.example.app'])(
       ).rejects.toMatchObject({ code: 'INVALID_ARGS' });
       expect(run).not.toHaveBeenCalled();
     });
+  },
+);
+
+async function pullFixture(prefix: string, contents: Buffer | string) {
+  const directory = await mkdtempForTest(prefix);
+  const container = path.join(directory, 'container');
+  const out = path.join(directory, 'out');
+  await fs.mkdir(container);
+  await fs.mkdir(out);
+  await fs.writeFile(path.join(container, 'state.bin'), contents);
+  const run = async () => ({ stdout: container, stderr: '', exitCode: 0 });
+  const pull = async (destinationPath: string, signal?: AbortSignal) =>
+    await withAppleToolProvider(createLocalAppleToolProvider({ simctl: { run } }), async () => {
+      await copySimulatorFileToHost({
+        device: { platform: 'apple', kind: 'simulator', id: directory, name: 'Simulator' },
+        bundleId: 'com.example.app',
+        containerType: 'data',
+        sourcePath: 'state.bin',
+        destinationPath,
+        timeoutMs: 1000,
+        signal,
+      });
+    });
+  return { out, pull };
+}
+
+test('a cancelled container copy leaves the destination as it was', async () => {
+  const { out, pull } = await pullFixture('simulator-files-cancel-', Buffer.alloc(4 << 20, 1));
+  await fs.writeFile(path.join(out, 'existing.bin'), 'previous');
+  const createWriteStream = nodeFs.createWriteStream;
+  const spy = vi.spyOn(nodeFs, 'createWriteStream');
+  try {
+    for (const name of ['existing.bin', 'new.bin']) {
+      const controller = new AbortController();
+      spy.mockImplementation((...args) =>
+        createWriteStream(...args).once('drain', () => controller.abort()),
+      );
+      await expect(pull(path.join(out, name), controller.signal)).rejects.toMatchObject({
+        name: 'AbortError',
+      });
+    }
+  } finally {
+    spy.mockRestore();
+  }
+  expect(await fs.readdir(out)).toEqual(['existing.bin']);
+  expect(await fs.readFile(path.join(out, 'existing.bin'), 'utf8')).toBe('previous');
+});
+
+test.skipIf(process.platform === 'win32')(
+  'a container copy keeps a linked destination and its private mode',
+  async () => {
+    const { out, pull } = await pullFixture('simulator-files-link-', 'pulled');
+    const target = path.join(out, 'target.bin');
+    const link = path.join(out, 'link.bin');
+    await fs.writeFile(target, 'previous', { mode: 0o600 });
+    await fs.symlink(target, link);
+
+    await pull(link);
+
+    expect((await fs.lstat(link)).isSymbolicLink()).toBe(true);
+    expect(await fs.readFile(target, 'utf8')).toBe('pulled');
+    expect((await fs.stat(target)).mode & 0o777).toBe(0o600);
   },
 );
