@@ -5,6 +5,19 @@ import { emitDiagnostic } from './diagnostics.ts';
 
 export type AtomicPublishMode = 'replace' | 'link-exclusive';
 
+/** Windows reports a volume without hard links, such as exFAT, as `EISDIR`. */
+const HARD_LINK_REFUSED_CODES: ReadonlySet<string> = new Set([
+  'ENOTSUP',
+  'EXDEV',
+  'EPERM',
+  'EISDIR',
+]);
+
+/** Whether a `link` error says the file cannot be linked here, however often the caller retries. */
+export function isHardLinkRefusal(error: unknown): boolean {
+  return HARD_LINK_REFUSED_CODES.has((error as NodeJS.ErrnoException).code ?? '');
+}
+
 /**
  * Publishes a complete file from a same-directory temporary sibling. Contents are text or bytes: an
  * encoding is passed only for text, so a PNG or a video chunk reaches the disk as the caller built it.

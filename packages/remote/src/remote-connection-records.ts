@@ -3,7 +3,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { publishFileSync, withProcessGuardSync } from '@agent-device/host-kit/file';
+import {
+  isHardLinkRefusal,
+  publishFileSync,
+  withProcessGuardSync,
+} from '@agent-device/host-kit/file';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 
 const REMOTE_CONNECTION_STATE_REASONS = {
@@ -23,9 +27,6 @@ const REMOTE_CONNECTION_STATE_REASONS = {
   // permissions refuse the hard link that moves it. The older file is kept.
   migrationUnsupported: { reason: 'connection_record_migration_unsupported' },
 } as const satisfies ReasonTable<'remote connections'>;
-
-/** The `link` errors that say this file cannot be linked here, however often the command runs. */
-const HARD_LINK_REFUSED_CODES: ReadonlySet<string> = new Set(['ENOTSUP', 'EXDEV', 'EPERM']);
 
 /** The pointer to the machine-wide active session. It is not a session record and never names one. */
 const ACTIVE_SESSION_FILE_NAME = '.active-session.json';
@@ -257,7 +258,7 @@ export function migrateLegacyRemoteConnectionState(options: {
     fs.linkSync(options.source, target);
   } catch (error) {
     const failure = error as NodeJS.ErrnoException;
-    if (HARD_LINK_REFUSED_CODES.has(failure.code ?? '')) {
+    if (isHardLinkRefusal(failure)) {
       throw migrationUnsupportedError(file.session, options.source, target, failure);
     }
     if (failure.code !== 'EEXIST') throw error;

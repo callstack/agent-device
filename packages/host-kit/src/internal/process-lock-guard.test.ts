@@ -132,6 +132,31 @@ test('only one contender may reap a dead holder guard', async () => {
   assert.equal(fs.readFileSync(mutexPath, 'utf8'), JSON.stringify(DEAD_GUARD_HOLDER));
 });
 
+test.each(['ENOTSUP', 'EXDEV', 'EPERM', 'EISDIR'])(
+  'a volume that refuses hard links with %s still takes the guard and honors a standing one',
+  async (code) => {
+    const lockDirPath = path.join(tmpDir, 'no-link.lock');
+    const mutexPath = path.join(tmpDir, 'no-link.reclaim.lock');
+    vi.spyOn(fs, 'linkSync').mockImplementation(() => {
+      throw Object.assign(new Error(`${code}: link refused`), { code });
+    });
+    try {
+      fs.writeFileSync(mutexPath, 'standing');
+      const refused = tryAcquireProcessLock({ lockDirPath, owner: currentProcessOwner() });
+      assert.notEqual(refused.status, 'acquired');
+      assert.equal(fs.readFileSync(mutexPath, 'utf8'), 'standing');
+      fs.rmSync(mutexPath);
+
+      const attempt = tryAcquireProcessLock({ lockDirPath, owner: currentProcessOwner() });
+      assert.equal(attempt.status, 'acquired');
+      if (attempt.status === 'acquired') await attempt.acquisition.release();
+    } finally {
+      vi.restoreAllMocks();
+    }
+    assert.deepEqual(listReclaimSiblings(tmpDir), []);
+  },
+);
+
 test('a guard this process takes names its holder and is never visible without one', async () => {
   const lockDirPath = path.join(tmpDir, 'named-guard.lock');
   const mutexPath = path.join(tmpDir, 'named-guard.reclaim.lock');
