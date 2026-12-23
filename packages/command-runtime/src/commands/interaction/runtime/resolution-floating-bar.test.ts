@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
-import { expect, test } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { test } from 'vitest';
 import type { Point, RawSnapshotNode, Rect } from '@agent-device/kernel/snapshot';
-import { presentIosRunnerSnapshot } from '@agent-device/capture-kit/ios-snapshot-engine';
+import {
+  presentIosRunnerSnapshot,
+  presentIosSnapshot,
+} from '@agent-device/capture-kit/ios-snapshot-engine';
 import {
   buildIosSnapshotPresentationKey,
   createIosSnapshotRequest,
+  deriveIosCaptureHint,
 } from '@agent-device/capture-kit/ios-snapshot-planning';
 import { makeSnapshotState } from '@agent-device/selectors/snapshot-geometry-fixtures';
 import { createInteractionDevice } from './__tests__/test-utils/index.ts';
@@ -56,26 +61,78 @@ const FLOATING_SEARCH: readonly Shape[] = [
   },
 ];
 
-function pressDevice(tree: RawSnapshotNode[], interactiveOnly = true) {
-  const request = createIosSnapshotRequest({ interactiveOnly });
-  const { nodes } = presentIosRunnerSnapshot(
+/** The runner's answer to a snapshot request: a scoped one carries the unscoped tree beside it. */
+function runnerSnapshot(tree: RawSnapshotNode[], options: { scope?: string; full?: boolean } = {}) {
+  const request = createIosSnapshotRequest({
+    interactiveOnly: options.full !== true,
+    scope: options.scope,
+  });
+  const nodes = options.scope === undefined ? tree : scopedNodes(tree, options.scope);
+  return presentIosRunnerSnapshot(
     {
       stage: 'presented',
       presentation: {
         producer: 'apple-runner',
         intent: 'full',
-        payload: { nodes: tree, truncated: false },
+        payload: { nodes, truncated: false },
+        ...(options.scope === undefined
+          ? {}
+          : { qualityPayload: { nodes: tree, truncated: false, scope: null } }),
       },
       validation: {
         presentationKey: buildIosSnapshotPresentationKey(request),
-        viewport: { kind: 'reported', rect: SCREEN },
+        viewport: { kind: 'reported', rect: tree[0]!.rect! },
         hittability: { kind: 'available' },
         lineage: { targetId: 'phone' },
         residue: [],
       },
     },
     request,
-  );
+  ).nodes;
+}
+
+function simulatorSnapshot(
+  tree: RawSnapshotNode[],
+  limits: { scope?: string; depth?: number } = {},
+) {
+  const request = createIosSnapshotRequest({ interactiveOnly: true, ...limits });
+  return presentIosSnapshot(
+    {
+      stage: 'acquired',
+      acquisition: {
+        producer: 'simulator-ax-bridge',
+        intent: 'full',
+        nodes: tree,
+        truncated: false,
+        viewport: { kind: 'reported', rect: tree[0]!.rect! },
+        hint: { ...deriveIosCaptureHint(request), acquisitionIntent: 'full' },
+        lineage: { targetId: 'simulator' },
+        residue: [],
+      },
+    },
+    request,
+  ).nodes;
+}
+
+function scopedNodes(tree: RawSnapshotNode[], label: string): RawSnapshotNode[] {
+  const start = tree.findIndex((node) => node.label === label);
+  const kept = new Map([[start, 0]]);
+  for (const node of tree.slice(start + 1)) {
+    if (node.parentIndex !== undefined && kept.has(node.parentIndex))
+      kept.set(node.index, kept.size);
+  }
+  return [...kept].map(([from, index]) => {
+    const { parentIndex, ...node } = tree[from]!;
+    return {
+      ...node,
+      index,
+      depth: node.depth! - tree[start]!.depth!,
+      ...(index === 0 ? {} : { parentIndex: kept.get(parentIndex!) }),
+    };
+  });
+}
+
+function pressDevice(nodes: RawSnapshotNode[]) {
   const taps: Point[] = [];
   const snapshot = makeSnapshotState(nodes);
   const device = createInteractionDevice(snapshot, {
@@ -87,63 +144,131 @@ function pressDevice(tree: RawSnapshotNode[], interactiveOnly = true) {
   return { device, nodes: snapshot.nodes, taps };
 }
 
-async function pressedPoint(tree: RawSnapshotNode[], label = 'General'): Promise<Point> {
-  const { device, taps } = pressDevice(tree);
-  await device.interactions.press(selector(`label="${label}"`), { session: 'default' });
+async function press(nodes: RawSnapshotNode[], label = 'General', jitterPx?: number) {
+  const { device, taps } = pressDevice(nodes);
+  const { warningReason, warning } = await device.interactions.press(selector(`label="${label}"`), {
+    session: 'default',
+    jitterPx,
+  });
   assert.equal(taps.length, 1);
-  return taps[0]!;
+  assert.equal(warning !== undefined, warningReason !== undefined);
+  return { point: taps[0]!, warningReason };
 }
 
+const BESIDE_BAR = 'floating_bar_may_take_touch';
+const CLEAR_OF_BAR = { point: { x: 201, y: 767 }, warningReason: undefined };
+const CENTER = { point: { x: 201, y: 781 }, warningReason: undefined };
+
 test('a row over a floating search bar is pressed clear of the bar, whose container compaction drops', async () => {
-  const { device, nodes, taps } = pressDevice(listTree(ROW, FLOATING_SEARCH));
+  const nodes = runnerSnapshot(listTree(ROW, FLOATING_SEARCH));
   assert.equal(
     nodes.some((node) => node.type === 'Toolbar' || node.rect?.height === SEARCH_BAR.height),
     false,
   );
-
-  await device.interactions.press(selector('label="General"'), { session: 'default' });
-  const row = nodes.find((node) => node.label === 'General')!;
-  await device.interactions.press(ref(`@${row.ref}`), { session: 'default' });
-
-  assert.deepEqual(taps, [
-    { x: 201, y: 774 },
-    { x: 201, y: 774 },
-  ]);
+  assert.deepEqual(await press(nodes), CLEAR_OF_BAR);
+  assert.deepEqual(
+    await press(runnerSnapshot(listTree(ROW, FLOATING_SEARCH), { full: true })),
+    CLEAR_OF_BAR,
+  );
 });
 
-test('the full tree gives the same point as the compacted one', async () => {
-  const { device, taps } = pressDevice(listTree(ROW, FLOATING_SEARCH), false);
-  await device.interactions.press(selector('label="General"'), { session: 'default' });
-  assert.deepEqual(taps, [{ x: 201, y: 774 }]);
+test.each(['List', 'General'])(
+  'a ref from a snapshot scoped to %s keeps clear of the bar',
+  async (scope) => {
+    const { device, nodes, taps } = pressDevice(
+      runnerSnapshot(listTree(ROW, FLOATING_SEARCH), { scope }),
+    );
+    assert.equal(
+      nodes.some((node) => node.type === 'SearchField'),
+      false,
+    );
+    const row = nodes.find((node) => node.label === 'General')!;
+    await device.interactions.press(ref(`@${row.ref}`), { session: 'default' });
+    assert.deepEqual(taps, [CLEAR_OF_BAR.point]);
+  },
+);
+
+test('a simulator capture keeps the bar under a scope and a depth limit', async () => {
+  const tree = listTree(ROW, FLOATING_SEARCH);
+  for (const limits of [{}, { scope: 'List' }, { depth: 3 }]) {
+    assert.deepEqual(await press(simulatorSnapshot(tree, limits)), CLEAR_OF_BAR);
+  }
 });
 
 test('a row clear of the floating bar keeps its center', async () => {
   const row = { ...ROW, y: 616 };
-  assert.deepEqual(await pressedPoint(listTree(row, FLOATING_SEARCH)), { x: 201, y: 642 });
+  assert.deepEqual(await press(runnerSnapshot(listTree(row, FLOATING_SEARCH))), {
+    point: { x: 201, y: 642 },
+    warningReason: undefined,
+  });
 });
 
-test('a row with no point clear of the floating bar refuses and says to scroll', async () => {
-  const { device, taps } = pressDevice(listTree({ ...ROW, y: 776, height: 20 }, FLOATING_SEARCH));
-
-  await expect(
-    device.interactions.press(selector('label="General"'), { session: 'default' }),
-  ).rejects.toMatchObject({
-    code: 'COMMAND_FAILED',
-    details: {
-      reason: 'target_covered',
-      dispatched: 'no',
-      coveredBy: { kind: 'toolbar', rect: SEARCH_BAR, persistentBar: true },
-      hint: expect.stringContaining('Scroll the target clear of it'),
-    },
+test('a row with no point clear of the floating bar is pressed at its center with a warning', async () => {
+  const row = { ...ROW, y: 776, height: 20 };
+  assert.deepEqual(await press(runnerSnapshot(listTree(row, FLOATING_SEARCH))), {
+    point: { x: 201, y: 786 },
+    warningReason: BESIDE_BAR,
   });
-  assert.deepEqual(taps, []);
+});
+
+test('jitter that can reach the bar area is disclosed', async () => {
+  const nodes = runnerSnapshot(listTree(ROW, FLOATING_SEARCH));
+  assert.deepEqual(await press(nodes, 'General', 20), {
+    ...CLEAR_OF_BAR,
+    warningReason: BESIDE_BAR,
+  });
+  const clearRow = runnerSnapshot(listTree({ ...ROW, y: 616 }, FLOATING_SEARCH));
+  assert.equal((await press(clearRow, 'General', 20)).warningReason, undefined);
 });
 
 test('the search field in the floating bar keeps its center', async () => {
-  assert.deepEqual(await pressedPoint(listTree(ROW, FLOATING_SEARCH), 'Search'), {
-    x: 201,
-    y: 822,
+  assert.deepEqual(await press(runnerSnapshot(listTree(ROW, FLOATING_SEARCH)), 'Search'), {
+    point: { x: 201, y: 822 },
+    warningReason: undefined,
   });
+});
+
+test('a bar button that the navigation bar lists too is pressed as before', async () => {
+  const sheet = new URL(
+    '../../../../../../apple/snapshot-presentation/Tests/AlertSurfaceCorpus/iphone-duo-folded-settings-clear-history-sheet.json',
+    import.meta.url,
+  );
+  const captured: Shape[] = JSON.parse(readFileSync(sheet, 'utf8')).plain.map(
+    ({ type, label, rect, parentIndex }: RawSnapshotNode) => ({
+      type,
+      label,
+      rect,
+      parent: parentIndex,
+    }),
+  );
+  const { device, nodes, taps } = pressDevice(simulatorSnapshot(runnerTree(captured)));
+  const close = nodes.filter((node) => node.label === 'close');
+  assert.ok(close.length > 0);
+  for (const { ref: id } of close) {
+    const result = await device.interactions.press(ref(`@${id}`), { session: 'default' });
+    assert.equal(result.warningReason, undefined);
+  }
+  assert.deepEqual(
+    taps,
+    close.map(() => ({ x: 418, y: 186 })),
+  );
+});
+
+test('a bar in a short pane, or in one toolbar host with the list, still counts', async () => {
+  const pane = { x: 0, y: 694, width: 402, height: 180 };
+  const inPane = FLOATING_SEARCH.map((shape, index) =>
+    index === 0 ? { ...shape, rect: pane } : shape,
+  );
+  assert.deepEqual(await press(runnerSnapshot(listTree(ROW, inPane))), CLEAR_OF_BAR);
+
+  const shared = runnerTree([
+    { type: 'Application', label: 'Settings', rect: SCREEN },
+    { type: 'Toolbar', label: 'Toolbar', rect: SCREEN, parent: 0 },
+    { type: 'CollectionView', label: 'List', rect: SCREEN, parent: 1 },
+    { type: 'Cell', label: 'General', rect: ROW, parent: 2 },
+    { type: 'Other', label: 'Search', rect: SEARCH_BAR, parent: 1 },
+  ]);
+  assert.deepEqual(await press(runnerSnapshot(shared)), CLEAR_OF_BAR);
 });
 
 test.each<{ name: string; bar: readonly Shape[] }>([
@@ -174,6 +299,24 @@ test.each<{ name: string; bar: readonly Shape[] }>([
     ],
   },
   {
+    name: 'a fixed toolbar with a scroller of its own',
+    bar: [
+      {
+        type: 'Toolbar',
+        label: 'Toolbar',
+        rect: { x: 0, y: 798, width: 402, height: 76 },
+        parent: 1,
+      },
+      {
+        type: 'ScrollView',
+        label: 'Tools',
+        rect: { x: 0, y: 798, width: 402, height: 44 },
+        parent: 4,
+      },
+      { type: 'Button', label: 'Edit', rect: { x: 28, y: 803, width: 67, height: 38 }, parent: 5 },
+    ],
+  },
+  {
     name: 'a toolbar that does not float',
     bar: [
       {
@@ -186,7 +329,7 @@ test.each<{ name: string; bar: readonly Shape[] }>([
     ],
   },
 ])('a row next to $name keeps its center', async ({ bar }) => {
-  assert.deepEqual(await pressedPoint(listTree(ROW, bar)), { x: 201, y: 781 });
+  assert.deepEqual(await press(runnerSnapshot(listTree(ROW, bar))), CENTER);
 });
 
 test('only the controls of a floating toolbar claim touches, not the gap between them', async () => {
@@ -199,19 +342,10 @@ test('only the controls of a floating toolbar claim touches, not the gap between
     ...button('Alpha', 28, 5),
     ...button('Beta', 297, 7),
   ];
-  assert.deepEqual(await pressedPoint(listTree(ROW, bar)), { x: 201, y: 781 });
+  assert.deepEqual(await press(runnerSnapshot(listTree(ROW, bar))), CENTER);
   const underAlpha = { x: 16, y: 755, width: 100, height: 52 };
-  assert.deepEqual(await pressedPoint(listTree(underAlpha, bar)), { x: 66, y: 774 });
-});
-
-test('a row drawn after a floating bar, as in a sheet over it, keeps its center', async () => {
-  const sheet: Shape[] = [
-    ...FLOATING_SEARCH,
-    { type: 'Table', label: 'Sheet', rect: { x: 0, y: 400, width: 402, height: 474 }, parent: 1 },
-    { type: 'Cell', label: 'Sheet row', rect: ROW, parent: 9 },
-  ];
-  assert.deepEqual(await pressedPoint(listTree({ ...ROW, y: 100 }, sheet), 'Sheet row'), {
-    x: 201,
-    y: 781,
+  assert.deepEqual(await press(runnerSnapshot(listTree(underAlpha, bar))), {
+    point: { x: 66, y: 767 },
+    warningReason: undefined,
   });
 });

@@ -8,6 +8,7 @@ import type {
   ResolvedTarget,
 } from '@agent-device/contracts/interaction';
 import { AppError } from '@agent-device/kernel/errors';
+import { describeTapBesideFloatingBar } from '@agent-device/selectors/interaction-targeting';
 import { SELECTOR_PIPELINE_POLICIES } from '@agent-device/selectors/selector-pipeline-policy';
 import type { Point } from '@agent-device/kernel/snapshot';
 import type { AgentDeviceRuntime, CommandContext } from '@agent-device/contracts/runtime-contract';
@@ -204,6 +205,7 @@ async function tapCommand(
     atRest,
     {
       ...atRest,
+      ...describeTapBesideFloatingBar([atRest], options.jitterPx),
       ...(formattedBackendResult ? { backendResult: formattedBackendResult } : {}),
     },
     observation,
@@ -325,6 +327,10 @@ async function tapRefPlanCommand(
     finalTarget,
     {
       ...finalTarget,
+      ...describeTapBesideFloatingBar(
+        members.map((member) => member.atRest),
+        options.jitterPx,
+      ),
       ...(formattedBackendResult ? { backendResult: formattedBackendResult } : {}),
     },
     observation,

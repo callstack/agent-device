@@ -1,9 +1,13 @@
 import type { Rect, RawSnapshotNode, SnapshotQualityNote } from '@agent-device/kernel/snapshot';
 import {
+  intersectRects,
   isGeometricallyActionable,
   isPositiveFiniteRect,
-  rectContains,
 } from '@agent-device/kernel/rect';
+import {
+  areRectsApproximatelyEqual,
+  attachSnapshotNodeFloatingBarAreas,
+} from '@agent-device/kernel/rect-center';
 import { normalizeType } from '@agent-device/contracts/snapshot';
 import { validateIosSnapshotGraph } from './graph.ts';
 import {
@@ -234,65 +238,65 @@ function sameRect(left: Rect, right: Rect): boolean {
   );
 }
 
-/** A bar is at most this share of its host's height; a taller descendant is another layout container. */
-const MAX_BAR_HEIGHT_SHARE = 0.25;
+/** A toolbar taller than any bar hosts floating bars over content; its frame is not a bar's frame. */
+const MAX_BAR_HEIGHT = 100;
+/**
+ * How far outside its frame a floating toolbar takes touches. Measured with one tap per launch: a
+ * simulator tap missed at 29 pt and landed at 30 pt (iPhone 17, iOS 27.0), and a physical iPhone tap
+ * missed at 19 pt and landed at 20 pt (iPhone 17 Pro, iOS 27.3). The distance follows how the touch
+ * is sent. The touch's contact size is the likely reason, which is not proven.
+ */
+const FLOATING_BAR_TOUCH_REACH = 30;
+
+type FloatingBar = { index: number; area: Rect; frames: Rect[] };
 
 /**
- * Records `floatingBarRect` on every node a floating toolbar draws. UIKit hosts a floating toolbar in
- * a container that spans the content behind it, so the toolbar's own frame says nothing about where
- * the bar is: the outermost bar-sized descendant does. Compaction drops that descendant for a search
- * bar, so this runs on the tree the capture delivered.
- *
- * A toolbar that encloses no scroll container is an ordinary bar, and a tab bar is not a toolbar's
- * control even when the same host presents it.
+ * Marks each node with the areas over it where a floating toolbar takes touches. `complete` is the
+ * whole tree, which scoping or compaction may have reduced to `nodes`. A node that shares a frame
+ * with something the bar draws is that bar's own control, wherever the tree lists it. Tree order is
+ * drawing order, so a bar listed before a node is beneath it; a scoped tree is renumbered and cannot
+ * tell. A tab bar is not marked: it takes no touches outside its frame.
  */
-export function annotateIosFloatingBars(nodes: readonly RawSnapshotNode[]): RawSnapshotNode[] {
-  const hosts = nodes.filter((node) => isFloatingToolbarHost(node, nodes));
-  if (hosts.length === 0) return [...nodes];
-  const hostRects = new Map(hosts.map((host) => [host.index, host.rect!]));
-  const byIndex = new Map(nodes.map((node) => [node.index, node]));
+export function markIosFloatingBarAreas(
+  nodes: readonly RawSnapshotNode[],
+  complete: readonly RawSnapshotNode[] = nodes,
+): RawSnapshotNode[] {
+  const bars = collectFloatingBars(complete);
   return nodes.map((node) => {
-    const floatingBarRect = floatingBarRectOf(node, byIndex, hostRects);
-    return floatingBarRect ? { ...node, floatingBarRect } : node;
+    const { rect } = node;
+    if (!isPositiveFiniteRect(rect)) return node;
+    const areas = bars
+      .filter((bar) => complete !== nodes || bar.index > node.index)
+      .filter(({ frames }) => !frames.some((frame) => areRectsApproximatelyEqual(frame, rect)))
+      .filter(({ area }) => intersectRects(area, rect))
+      .map(({ area }) => area);
+    return areas.length > 0 ? attachSnapshotNodeFloatingBarAreas({ ...node }, areas) : node;
   });
 }
 
-function isFloatingToolbarHost(node: RawSnapshotNode, nodes: readonly RawSnapshotNode[]): boolean {
-  if (normalizeType(node.type ?? '') !== 'toolbar') return false;
-  const rect = node.rect;
-  if (!isPositiveFiniteRect(rect)) return false;
-  return nodes.some(
-    (other) =>
-      isScrollableSnapshotType(other.type) &&
-      isPositiveFiniteRect(other.rect) &&
-      rectContains(rect, other.rect),
-  );
-}
-
-function floatingBarRectOf(
-  node: RawSnapshotNode,
-  byIndex: ReadonlyMap<number, RawSnapshotNode>,
-  hostRects: ReadonlyMap<number, Rect>,
-): Rect | undefined {
-  const path: RawSnapshotNode[] = [];
-  const visited = new Set<number>();
-  let current: RawSnapshotNode | undefined = node;
-  while (current && !visited.has(current.index)) {
-    visited.add(current.index);
-    const hostRect = hostRects.get(current.index);
-    if (hostRect) return outermostBarRect(path, hostRect);
-    if (normalizeType(current.type ?? '') === 'tabbar') return undefined;
-    path.push(current);
-    current = current.parentIndex === undefined ? undefined : byIndex.get(current.parentIndex);
+/** Each outermost bar-sized node a toolbar host draws outside its scroll and tab content. */
+function collectFloatingBars(nodes: readonly RawSnapshotNode[]): FloatingBar[] {
+  const hosts = new Set<number | undefined>();
+  const barByIndex = new Map<number | undefined, FloatingBar>();
+  for (const { index, parentIndex, type, rect } of nodes) {
+    const frame = isPositiveFiniteRect(rect) ? rect : undefined;
+    const parentBar = barByIndex.get(parentIndex);
+    if (parentBar) {
+      barByIndex.set(index, parentBar);
+      if (frame) parentBar.frames.push(frame);
+      continue;
+    }
+    const kind = normalizeType(type ?? '');
+    const isBarSized = frame !== undefined && frame.height <= MAX_BAR_HEIGHT;
+    if (kind === 'toolbar' && frame && !isBarSized) hosts.add(index);
+    if (!hosts.has(parentIndex) || kind === 'tabbar' || isScrollableSnapshotType(type)) continue;
+    if (isBarSized) barByIndex.set(index, { index, area: touchReachOf(frame), frames: [frame] });
+    else hosts.add(index);
   }
-  return undefined;
+  return [...new Set(barByIndex.values())];
 }
 
-function outermostBarRect(path: readonly RawSnapshotNode[], hostRect: Rect): Rect | undefined {
-  return path
-    .filter(
-      ({ rect }) =>
-        isPositiveFiniteRect(rect) && rect.height <= hostRect.height * MAX_BAR_HEIGHT_SHARE,
-    )
-    .at(-1)?.rect;
+function touchReachOf({ x, y, width, height }: Rect): Rect {
+  const reach = FLOATING_BAR_TOUCH_REACH;
+  return { x: x - reach, y: y - reach, width: width + 2 * reach, height: height + 2 * reach };
 }

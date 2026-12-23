@@ -9,7 +9,7 @@ import {
   isScrollableNodeLike,
 } from '@agent-device/contracts/snapshot';
 import type { Platform } from '@agent-device/kernel/device';
-import { floatingBarInteractionDetails, INTERACTION_ERROR_REASONS } from './interaction-error.ts';
+import { INTERACTION_ERROR_REASONS } from './interaction-error.ts';
 import { isDescendantOf, resolveInteractionTouchPoint } from './interaction-touch-point.ts';
 
 export type FocusTarget =
@@ -180,16 +180,6 @@ export function resolveNodeTouchPoint(
         ...bareTargetDetails(failure.blockedTargetDetails),
         ...scrollContainerRecovery(node, nodes, failure.shellQuotedSelector),
       }),
-      'no',
-    );
-  }
-  if (resolution.kind === 'floating-bar') {
-    throw discloseDispatch(
-      new AppError(
-        'COMMAND_FAILED',
-        `${failure.blockedTargetLabel} has no touch point clear of a floating toolbar`,
-        { ...failure.blockedTargetDetails, ...floatingBarInteractionDetails(resolution.barRect) },
-      ),
       'no',
     );
   }

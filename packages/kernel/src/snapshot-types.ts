@@ -245,11 +245,6 @@ type SnapshotNodeFields = {
    * Unlike `keyboardOwned`, it never marks app controls the keyboard hosts. */
   inputMethodWindow?: true;
   /**
-   * iOS: the frame of the floating toolbar that draws this node, read before compaction can drop the
-   * bar. Absent for a toolbar that does not float and for a tab bar.
-   */
-  floatingBarRect?: Rect;
-  /**
    * Content above the visible area that scrolling can reveal. Vertical axis by construction: no
    * producer publishes it for a horizontal-only scroller.
    */

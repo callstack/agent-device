@@ -107,7 +107,11 @@ export function interiorCoordinate(origin: number, size: number): number {
 }
 
 const nodeInteractionBounds = Symbol('snapshotNodeInteractionBounds');
-type NodeWithInteractionBounds = RawSnapshotNode & { [nodeInteractionBounds]?: Rect };
+const nodeFloatingBarAreas = Symbol('snapshotNodeFloatingBarAreas');
+type NodeWithInteractionBounds = RawSnapshotNode & {
+  [nodeInteractionBounds]?: Rect;
+  [nodeFloatingBarAreas]?: readonly Rect[];
+};
 
 /** Enumerable symbols survive node spreads while staying outside JSON snapshot output. */
 export function attachSnapshotNodeInteractionBounds<T extends RawSnapshotNode>(
@@ -122,6 +126,19 @@ export function readSnapshotNodeInteractionBounds(node: RawSnapshotNode): Rect |
   return (node as NodeWithInteractionBounds)[nodeInteractionBounds];
 }
 
+/** The areas over this node where a floating bar takes touches, kept the same way as its bounds. */
+export function attachSnapshotNodeFloatingBarAreas<T extends RawSnapshotNode>(
+  node: T,
+  areas: readonly Rect[],
+): T {
+  Object.defineProperty(node, nodeFloatingBarAreas, { value: areas, enumerable: true });
+  return node;
+}
+
+export function readSnapshotNodeFloatingBarAreas(node: RawSnapshotNode): readonly Rect[] {
+  return (node as NodeWithInteractionBounds)[nodeFloatingBarAreas] ?? [];
+}
+
 /** structuredClone omits symbol properties, so cloned session nodes need their input authority restored. */
 export function copySnapshotNodeInteractionBounds(
   source: readonly RawSnapshotNode[],
@@ -131,5 +148,7 @@ export function copySnapshotNodeInteractionBounds(
     const bounds = readSnapshotNodeInteractionBounds(node);
     const copy = target[index];
     if (bounds && copy) attachSnapshotNodeInteractionBounds(copy, bounds);
+    const areas = readSnapshotNodeFloatingBarAreas(node);
+    if (areas.length > 0 && copy) attachSnapshotNodeFloatingBarAreas(copy, areas);
   }
 }

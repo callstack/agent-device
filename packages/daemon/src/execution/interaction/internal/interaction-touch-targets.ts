@@ -295,7 +295,8 @@ export function interactionResultExtra(
   const evidence = 'evidence' in result ? result.evidence : undefined;
   const settle = result.settle;
   const sequence = 'sequence' in result ? result.sequence : undefined;
-  const shared = sequence ? { sequence } : {};
+  const warningReason = 'warningReason' in result ? result.warningReason : undefined;
+  const shared = { ...(sequence ? { sequence } : {}), ...(warningReason ? { warningReason } : {}) };
   if (result.kind === 'ref') {
     return {
       ref: stripAtPrefix(result.target.ref),

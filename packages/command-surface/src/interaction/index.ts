@@ -198,6 +198,10 @@ function interactionResponseDataSchema(extra: InteractionExtra = {}): JsonSchema
       targetHittable: booleanSchema(),
       hint: stringSchema(),
       warning: stringSchema(),
+      warningReason: enumSchema(
+        ['floating_bar_may_take_touch'],
+        'Why a delivered touch may have missed its target.',
+      ),
       message: stringSchema(),
       evidence: interactionEvidenceSchema,
       resolution: resolutionDisclosureSchema,

@@ -13,6 +13,7 @@ import {
 } from '@agent-device/gestures/gesture-plan';
 import { AppError } from '@agent-device/kernel/errors';
 import { recordedSelectorExpression } from '@agent-device/selectors';
+import { describeTapBesideFloatingBar } from '@agent-device/selectors/interaction-targeting';
 import { SELECTOR_PIPELINE_POLICIES } from '@agent-device/selectors/selector-pipeline-policy';
 import type { Point, Rect, SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { AgentDeviceRuntime, CommandContext } from '@agent-device/contracts/runtime-contract';
@@ -137,6 +138,7 @@ export const longPressCommand: RuntimeCommand<
     resolved,
     {
       ...resolved,
+      ...describeTapBesideFloatingBar([resolved]),
       ...(durationMs !== undefined ? { durationMs } : {}),
       ...(formattedBackendResult ? { backendResult: formattedBackendResult } : {}),
       ...successText(`Long pressed (${point.x}, ${point.y})`),

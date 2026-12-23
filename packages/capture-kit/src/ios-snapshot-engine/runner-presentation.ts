@@ -1,7 +1,7 @@
 import { buildIosSnapshotPresentationKey } from '../ios-snapshot-planning.ts';
 import type { IosSnapshotInput, IosSnapshotRequest } from '@agent-device/contracts/ios-snapshot';
 import type { Rect, RawSnapshotNode } from '@agent-device/kernel/snapshot';
-import { annotateIosFloatingBars } from './geometry.ts';
+import { markIosFloatingBarAreas } from './geometry.ts';
 import { buildIosInteractiveSnapshotPresentation } from './semantic-index.ts';
 import { resolveViewportEvidence, validateIosPayload } from './invariants.ts';
 import type { IosSnapshotEnginePresentation, IosSnapshotFoldPolicy } from './types.ts';
@@ -25,7 +25,11 @@ export function presentIosRunnerSnapshot(
     hittabilityAvailable,
   );
   const compacted = compactRunnerPayload(
-    annotateIosFloatingBars(input.presentation.payload.nodes),
+    // The runner applies scope and depth itself and sends the whole tree as the quality payload.
+    markIosFloatingBarAreas(
+      input.presentation.payload.nodes,
+      input.presentation.qualityPayload?.nodes,
+    ),
     projection,
     request,
   );

@@ -336,6 +336,9 @@ export type SettleObservation = {
   hint?: string;
 };
 
+/** Why a delivered touch may have missed its target. `warning` says what to do about it. */
+export type TouchWarningReason = 'floating_bar_may_take_touch';
+
 /**
  * Press, click, fill, and long press identify the target with `targetKind` and the corresponding
  * `ref`, `selector`, `x`, or `y` fields.
@@ -343,6 +346,7 @@ export type SettleObservation = {
 type TouchResponseDataBase = {
   message?: string;
   warning?: string;
+  warningReason?: TouchWarningReason;
   x?: number;
   y?: number;
   referenceWidth?: number;
@@ -460,6 +464,7 @@ export type PressCommandResult = ResolvedInteractionTarget & {
   backendResult?: Record<string, unknown>;
   message?: string;
   warning?: string;
+  warningReason?: TouchWarningReason;
   evidence?: InteractionEvidence;
   settle?: SettleObservation;
   sequence?: PressSequenceSummary;
@@ -487,6 +492,7 @@ export type LongPressCommandResult = ResolvedInteractionTarget & {
   backendResult?: Record<string, unknown>;
   message?: string;
   warning?: string;
+  warningReason?: TouchWarningReason;
   settle?: SettleObservation;
 };
 

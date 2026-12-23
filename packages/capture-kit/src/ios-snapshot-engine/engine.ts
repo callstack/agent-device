@@ -16,7 +16,7 @@ import {
 } from '@agent-device/kernel/snapshot';
 import { buildIosInteractiveSnapshotPresentation } from './semantic-index.ts';
 import { validateIosSnapshotGraph } from './graph.ts';
-import { annotateIosFloatingBars, foldIosSnapshot } from './geometry.ts';
+import { foldIosSnapshot, markIosFloatingBarAreas } from './geometry.ts';
 import { collectPresentedSurface, type PresentedSurfaceCompleteness } from './geometry-policy.ts';
 import { resolveIosViewport, validateIosPayload } from './invariants.ts';
 import { projectIosQualitySnapshot, projectIosSnapshot } from './projection.ts';
@@ -95,10 +95,10 @@ function presentAcquiredSnapshot(
   request: IosSnapshotRequest,
   foldPolicy: IosSnapshotFoldPolicy,
 ): IosSnapshotEnginePresentation {
-  // Both facts are proven on the complete tree, before folding or scoping can drop the owner.
+  // Both facts are read on the complete tree, before folding or scoping can drop the owner.
   const acquisition = {
     ...acquired,
-    nodes: annotateIosFloatingBars(annotateIosTabOwnership(acquired.nodes)),
+    nodes: markIosFloatingBarAreas(annotateIosTabOwnership(acquired.nodes)),
   };
   const expectedHint = deriveIosCaptureHint(request);
   assertCaptureHintMatches(acquisition, expectedHint);
@@ -168,7 +168,7 @@ function presentAcquiredSnapshot(
     hittabilityAvailable,
   );
   const qualityNodes =
-    request.scope === null
+    request.scope === null && request.depth === null
       ? undefined
       : projectIosQualitySnapshot({
           nodes: folded.nodes,
