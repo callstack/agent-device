@@ -272,6 +272,33 @@ test('daemon entrypoint prints the recovery of a startup its reclaim guard refus
   );
 });
 
+test('daemon entrypoint omits the removal hint when its guard release fails', async () => {
+  const stateDir = mkdtempForTestSync('agent-device-daemon-guard-release-');
+  const script = `
+    import fs from 'node:fs';
+    import path from 'node:path';
+    const guard = path.join(process.env.AGENT_DEVICE_STATE_DIR, 'daemon.reclaim.lock');
+    const unlink = fs.unlinkSync;
+    fs.unlinkSync = (file) => {
+      if (file === guard) throw Object.assign(new Error('unlink refused'), { code: 'EPERM' });
+      unlink(file);
+    };
+    await import('./src/daemon.ts');
+  `;
+  const daemon = runCmdBackground(
+    process.execPath,
+    ['--experimental-strip-types', '--input-type=module', '--eval', script],
+    { env: { ...process.env, AGENT_DEVICE_STATE_DIR: stateDir }, allowFailure: true },
+  );
+  const { exitCode, stderr } = await daemon.wait;
+
+  assert.equal(exitCode, 1);
+  assert.equal(
+    stderr.trim(),
+    'Daemon error: Process lock mutation guard release could not be confirmed.',
+  );
+});
+
 test('daemon entrypoint reaps itself when idle: exits cleanly, releases its registration and writes nothing unfinished', async () => {
   const stateDir = mkdtempForTestSync('agent-device-daemon-entrypoint-idle-');
   const paths = resolveDaemonPaths(stateDir);

@@ -70,7 +70,12 @@ async function runDaemon(): Promise<void> {
 
 runDaemon().catch((error) => {
   const { message, details } = asAppError(error);
-  const hint = typeof details?.hint === 'string' ? `${details.hint}\n` : '';
+  const hint =
+    details?.reason === 'daemon_registration_refused' &&
+    details.status === 'busy' &&
+    typeof details.hint === 'string'
+      ? `${details.hint}\n`
+      : '';
   process.stderr.write(`Daemon error: ${message}\n${hint}`);
   process.exit(daemonStartupExitCode(error));
 });
