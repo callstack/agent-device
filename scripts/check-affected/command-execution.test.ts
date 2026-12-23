@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 import { runCmdBackground } from '@agent-device/host-kit/command';
-import { announceFileSource } from '../lib/announce-file.fixtures.ts';
+import { announceFileSource, waitForFile } from '../lib/announce-file.fixtures.ts';
 import { entry, fixture, run } from './execution.fixtures.ts';
 import type { ExecutionReceipt } from './execution.ts';
 
@@ -30,9 +30,7 @@ test(
       },
     );
     try {
-      const deadline = Date.now() + 5000;
-      while (!fs.existsSync(ready) && Date.now() < deadline) await setTimeout(20);
-      assert.ok(fs.existsSync(ready), 'command must actually start');
+      await waitForFile(ready, 5_000);
       const commandPid = JSON.parse(fs.readFileSync(ready, 'utf8')) as number;
       child.kill('SIGTERM');
       const result = await wait;
@@ -71,9 +69,7 @@ test(
     let commandPid: number | undefined;
     let waiter: ReturnType<typeof runCmdBackground> | undefined;
     try {
-      const deadline = Date.now() + 5000;
-      while (!fs.existsSync(ready) && Date.now() < deadline) await setTimeout(20);
-      assert.ok(fs.existsSync(ready));
+      await waitForFile(ready, 5_000);
       commandPid = readRecordedCommandPid(cwd);
       assert.ok(commandPid, 'the validation parent must record its command group');
       parent.child.kill('SIGKILL');

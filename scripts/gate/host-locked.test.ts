@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { CHECK_CATALOG } from '../check-affected/checks.ts';
 import { acquireValidationLock, VALIDATION_PARENT_ENV } from '../check-affected/host-lock.ts';
+import { announceFileSource } from '../lib/announce-file.fixtures.ts';
 import { executeGate, requiresHostLock } from './host-locked.ts';
 
 const skip = process.platform === 'win32';
@@ -226,7 +227,7 @@ test(
         command: [
           process.execPath,
           '-e',
-          `require('node:fs').writeFileSync(${JSON.stringify(marker)}, String(process.pid)); setInterval(() => {}, 1000)`,
+          `${announceFileSource(marker, 'process.pid')} setInterval(() => {}, 1000)`,
         ],
         cwd: process.cwd(),
         env: cleanEnv(),
@@ -234,7 +235,7 @@ test(
       });
       await new Promise<void>((resolve) => {
         const poll = setInterval(() => {
-          if (fs.existsSync(marker) && fs.readFileSync(marker, 'utf8')) {
+          if (fs.existsSync(marker)) {
             clearInterval(poll);
             resolve();
           }

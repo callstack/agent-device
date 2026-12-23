@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runCmd, runCmdBackground } from '@agent-device/host-kit/command';
-import { announceFileSource } from './lib/announce-file.fixtures.ts';
+import { announceFileSource, waitForFile } from './lib/announce-file.fixtures.ts';
 
 const REPOSITORY_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const WRAPPER = path.join(REPOSITORY_ROOT, 'scripts', 'swift-toolchain-tmpdir.ts');
@@ -89,7 +89,7 @@ setInterval(() => {}, 1_000);
       },
     );
 
-    await waitForFile(readyPath);
+    await waitForFile(readyPath, 1_000);
     childTmpDir = (JSON.parse(fs.readFileSync(readyPath, 'utf8')) as { tmpdir: string }).tmpdir;
     background.child.kill('SIGTERM');
 
@@ -151,7 +151,7 @@ setInterval(() => {}, 1_000);
         },
       );
 
-      await waitForFile(readyPath);
+      await waitForFile(readyPath, 1_000);
       const ready = JSON.parse(fs.readFileSync(readyPath, 'utf8')) as {
         pid: number;
         tmpdir: string;
@@ -163,7 +163,7 @@ setInterval(() => {}, 1_000);
       const result = await background.wait;
       assert.equal(result.exitCode, 143);
       if (!fs.existsSync(shutdownPath)) process.kill(descendantPid, 'SIGTERM');
-      await waitForFile(shutdownPath);
+      await waitForFile(shutdownPath, 1_000);
       assert.equal(
         (JSON.parse(fs.readFileSync(shutdownPath, 'utf8')) as { tmpdirExisted: boolean })
           .tmpdirExisted,
@@ -200,11 +200,3 @@ test('Apple build lanes route toolchain commands through the cleanup wrapper', (
   );
   assert.match(xcodeBuildScript, /swift-toolchain-tmpdir\.ts xcodebuild build-for-testing/);
 });
-
-async function waitForFile(filePath: string): Promise<void> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    if (fs.existsSync(filePath)) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error(`Timed out waiting for ${filePath}`);
-}
