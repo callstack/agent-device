@@ -31,21 +31,40 @@ const CONTRACT_DEVICE_ID = PROVIDER_SCENARIO_IOS_SIMULATOR.id;
 // Each scenario's conversation with the runner follows, exactly as scripted.
 const SETTLING_CAPTURE_READS = 1;
 
-// The first daemon in a file also loads the daemon, open and capture modules, which can take most of
-// a scenario's time limit. Loading them here keeps that cost out of the first scenario. A SpringBoard
-// open loads the same modules as an app open and has no launch to wait for.
+// The first daemon in a file also loads the daemon, open, capture and interaction modules, which can
+// take most of a scenario's time limit. Loading them here keeps that cost out of the first scenario.
+// `find … click` takes both the find and the press route.
 beforeAll(async () => {
-  const transcript = createProviderTranscript([runnerSnapshotEntry(FIRST_SCREEN_NODES)]);
+  const transcript = createProviderTranscript([
+    runnerSnapshotEntry(FIRST_SCREEN_NODES),
+    runnerSnapshotEntry(FIRST_SCREEN_NODES),
+    runnerTapEntry({}),
+  ]);
   await withProviderScenarioResource(
     async () => await createContractDaemon(transcript),
     async (daemon) => {
-      const target = { platform: 'ios', udid: CONTRACT_DEVICE_ID, snapshot: false } as const;
-      assertRpcOk(await daemon.callCommand('open', [], { ...target, surface: 'springboard' }));
-      assertRpcOk(await daemon.callCommand('snapshot'));
+      await openContractApp(daemon);
+      assertRpcOk(await daemon.callCommand('find', ['label', 'Row 0', 'click']));
       transcript.assertComplete();
     },
   );
 }, PROVIDER_SCENARIO_SETUP_TIMEOUT_MS);
+
+async function openContractApp(
+  daemon: Pick<ProviderScenarioHarness, 'callCommand'>,
+  options: { saveScript?: boolean | string } = {},
+): Promise<void> {
+  const open = await daemon.callCommand('open', [CONTRACT_APP], {
+    platform: 'ios',
+    udid: CONTRACT_DEVICE_ID,
+    // The transcript scripts its own snapshot next; the open composes none.
+    snapshot: false,
+    postGestureStabilization: false,
+    ...(options.saveScript !== undefined ? { saveScript: options.saveScript } : {}),
+  });
+  assertRpcOk(open);
+  assertRpcOk(await daemon.callCommand('snapshot'));
+}
 
 async function createContractDaemon(
   transcript: ProviderScenarioTranscript,
@@ -135,16 +154,7 @@ export async function withIosContractDaemon(
       };
     },
     async (daemon) => {
-      const open = await daemon.callCommand('open', [CONTRACT_APP], {
-        platform: 'ios',
-        udid: CONTRACT_DEVICE_ID,
-        // The transcript scripts its own snapshot next; the open composes none.
-        snapshot: false,
-        postGestureStabilization: false,
-        ...(options.saveScript !== undefined ? { saveScript: options.saveScript } : {}),
-      });
-      assertRpcOk(open);
-      assertRpcOk(await daemon.callCommand('snapshot'));
+      await openContractApp(daemon, options);
       enter('scenario');
       await run(daemon, scenarioTranscript);
       transcript.assertComplete();
