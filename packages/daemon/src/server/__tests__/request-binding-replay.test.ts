@@ -199,4 +199,16 @@ test('resolveRequestExecutionLockPlan isolates record stop to the recording lane
     keys: ['session:qa-ios'],
     deviceId: undefined,
   });
+  expect(
+    await resolveRequestExecutionLockPlan({
+      req: { token: 't', session: 'qa-ios', command: 'record', positionals: ['stop'] },
+      sessionName: 'qa-ios',
+      existingDevice,
+      existingRecordOnlySession: true,
+      env: {},
+    }),
+  ).toEqual({
+    keys: ['session:qa-ios', 'device:SIM-001', 'recording:qa-ios'],
+    deviceId: 'SIM-001',
+  });
 });

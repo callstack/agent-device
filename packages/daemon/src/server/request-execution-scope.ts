@@ -533,6 +533,7 @@ export async function createRequestExecutionScope(params: {
               req: scopedReq,
               sessionName,
               existingDevice: detachedObservationDevice ?? observed?.session.device,
+              existingRecordOnlySession: observed?.session.recordOnlySession,
               env: sessionStore.host.env,
             });
       const lockPlan = plan instanceof Promise ? await plan : plan;

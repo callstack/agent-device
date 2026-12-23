@@ -122,8 +122,8 @@ export function existingSessionExecutionLockKeys(
 
 /**
  * Lock set for session teardown and recording mutations (`record start`, `close`, `open`, and
- * expiry/lease teardown). Adds the per-session recording lane between `session:` and `device:` so
- * an out-of-band `record stop` never queues behind read-only session work while still serializing
+ * expiry/lease teardown). Uses the canonical order `session:` → `device:` → `recording:` so an
+ * out-of-band `record stop` never queues behind read-only session work while still serializing
  * against recording starts and session retirement.
  */
 export function sessionRecordingExecutionLockKeys(
@@ -160,13 +160,21 @@ export function resolveRequestExecutionLockPlan(params: {
   sessionName: string;
   /** The device the addressed session is bound to, which the request runs on. */
   existingDevice?: DeviceInfo;
+  /** Whether the addressed session was created solely to own a recording and may retire on stop. */
+  existingRecordOnlySession?: boolean;
   env: EnvMap;
 }): RequestExecutionLockPlan | Promise<RequestExecutionLockPlan> {
-  const { req, sessionName, existingDevice, env } = params;
+  const { req, sessionName, existingDevice, existingRecordOnlySession, env } = params;
   if (isRecordingStopRequest(req)) {
-    return existingDevice !== undefined
-      ? { keys: [recordingExecutionLockKey(sessionName)], deviceId: existingDevice.id }
-      : { keys: [sessionExecutionLockKey(sessionName)], deviceId: undefined };
+    if (existingDevice === undefined) {
+      return { keys: [sessionExecutionLockKey(sessionName)], deviceId: undefined };
+    }
+    return existingRecordOnlySession
+      ? {
+          keys: sessionRecordingExecutionLockKeys(sessionName, existingDevice.id),
+          deviceId: existingDevice.id,
+        }
+      : { keys: [recordingExecutionLockKey(sessionName)], deviceId: existingDevice.id };
   }
   const locksRecording = RECORDING_LIFECYCLE_COMMANDS.has(req.command);
   if (existingDevice !== undefined) {
@@ -336,7 +344,7 @@ export function sessionExecutionLockKey(sessionName: string): RequestExecutionLo
   return `session:${sessionName}`;
 }
 
-export function recordingExecutionLockKey(sessionName: string): RequestExecutionLockKey {
+function recordingExecutionLockKey(sessionName: string): RequestExecutionLockKey {
   return `recording:${sessionName}`;
 }
 

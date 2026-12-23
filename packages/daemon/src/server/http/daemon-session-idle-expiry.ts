@@ -274,11 +274,12 @@ async function expireIdleSession(
     params.retryNotBeforeMs.set(address, params.now() + params.idleExpiryMs);
     return;
   }
-  // The device this expiry fences is read inside the lock pair rather than from the swept reference:
-  // a session can only change device while its own session lock is free, which this pair holds first.
-  // The pair comes from the same planner a command on this session uses, so the device key is what
-  // stops an expiry releasing a device another session's command still holds, and the order is what
-  // stops it deadlocking against a request holding the other one.
+  // The device this expiry fences is read inside the three-key lock set (`session:`, `device:`,
+  // `recording:`) rather than from the swept reference: a session can only change device while its
+  // own session lock is free, which this set holds first. It comes from the same helper teardown
+  // commands use, so the device key stops an expiry releasing a device another session's command
+  // still holds, the recording key serializes against an out-of-band `record stop`, and the
+  // canonical order stops it deadlocking against a request holding another key in the set.
   const lockKeys = sessionRecordingExecutionLockKeys(address, params.ref.session.device.id);
   const expiry = settleIdleSessionUnderLock({ ...params, lockKeys });
   const budgetMs = params.settleBudgetMs?.(params.ref.session);
