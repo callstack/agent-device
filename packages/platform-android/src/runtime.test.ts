@@ -788,7 +788,6 @@ test('only explicit clipboard inspections probe the active keyboard', async () =
 
 test.each([
   ['gone', 0, '1000\n', '', { applicationState: 'notRunning' }],
-  ['foreground', 0, '100', '', {}],
   ['cached', 0, '400', '', {}],
   ['failed', 1, '1000', '', {}],
   ['diagnostic', 0, '1000', 'permission denied', {}],

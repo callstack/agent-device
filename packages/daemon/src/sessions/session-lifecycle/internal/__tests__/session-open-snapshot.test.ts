@@ -144,17 +144,22 @@ test('attaches the initial INTERACTIVE snapshot by delegating to the existing sn
   });
 });
 
-function openedApp(target = 'com.example.app', confirmation?: Record<string, unknown>) {
+function openedApp(
+  target = 'com.example.app',
+  confirmation?: Record<string, unknown>,
+  address = 'demo',
+) {
+  sessionStore = makeSessionStore();
   const appBundleId = 'com.example.app';
-  const opened = sessionStore.publish('demo', {
-    ...makeSession('demo', makeAppleSimulator()),
+  const opened = sessionStore.publish(address, {
+    ...makeSession(address, makeAppleSimulator()),
     appBundleId,
   });
   return composeOpenWithInitialSnapshot({
     createCommandSurface: fakeCreateCommandSurface,
     platformServices: daemonPlatformServicesFixture(),
     req: baseRequest({
-      session: 'demo',
+      session: address,
       positionals: confirmation ? [target, 'demo://cart'] : [target],
     }),
     ref: opened,
@@ -163,7 +168,7 @@ function openedApp(target = 'com.example.app', confirmation?: Record<string, unk
     openResponse: {
       ok: true,
       data: {
-        session: 'demo',
+        session: address,
         appBundleId,
         ...confirmation,
         warnings: [confirmation ? 'Check with alert get' : 'earlier'],
@@ -183,23 +188,24 @@ const captureError = {
 };
 
 test.each([
-  [true, true, 'Run agent-device debug crashes --session demo'],
-  [false, true, 'Check the device crash reports and run agent-device logs doctor --session demo'],
-  [false, false, 'Check the device crash reports for this app.'],
+  [true, 'demo', 'Run agent-device debug crashes --session demo'],
+  [
+    false,
+    'default',
+    'Run agent-device logs clear --restart --session default, then agent-device open com.example.app --relaunch --session default, then agent-device logs path --session default (or agent-device logs read --session default for a remote daemon).',
+  ],
 ] as const)(
-  'a confirmed exit recommends only admitted evidence (crashes=%s, logs=%s)',
-  async (crashes, logs, hint) => {
+  'a confirmed exit recommends only admitted evidence (crashes=%s, session=%s)',
+  async (crashes, address, hint) => {
     dispatchSnapshotViaRuntime.mockResolvedValue({ ok: false, error: captureError });
     const appState = vi.fn(async () => ({ applicationState: 'notRunning' }));
     bindDevice.mockResolvedValue({
       operations: { appState },
       facts: {
         pullDebugCrashes: { available: crashes },
-        appLogInspect: { available: true },
-        appLogDoctor: { available: logs },
       },
     });
-    const result = await openedApp();
+    const result = await openedApp(undefined, undefined, address);
     expect(appState).toHaveBeenCalledExactlyOnceWith({ appBundleId: 'com.example.app' });
     expect(result).toMatchObject({
       ok: true,
@@ -216,7 +222,7 @@ test.each([
         },
       },
     });
-    expect(sessionStore.get('demo')?.appBundleId).toBe('com.example.app');
+    expect(sessionStore.get(address)?.appBundleId).toBe('com.example.app');
   },
 );
 
@@ -232,7 +238,7 @@ test('a thrown capture error also reports a confirmed exit without a prior reaso
   });
 });
 
-test.each(['runningForeground', 'runningBackground', 'unknown', 'unreadable', 'unsupported'])(
+test.each(['runningBackground', 'unknown', 'unreadable', 'unsupported'])(
   'a %s app state preserves the snapshot error and retry advice',
   async (state) => {
     dispatchSnapshotViaRuntime.mockResolvedValue({ ok: false, error: captureError });

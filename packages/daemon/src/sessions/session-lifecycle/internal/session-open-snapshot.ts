@@ -91,42 +91,45 @@ export async function composeOpenWithInitialSnapshot(
 }
 
 async function confirmedExitHint(
-  { ref, sessionStore, req, bindDevice }: OpenSnapshotParams,
+  { ref, req, bindDevice }: OpenSnapshotParams,
   data: Record<string, unknown> | undefined,
 ): Promise<string | undefined> {
-  const session = sessionStore.resolveCurrent(ref);
-  if (!session?.appBundleId || !data || session.appBundleId !== data.appBundleId) return;
-  const { appBundleId } = session;
-  // A URL may still be awaiting confirmation or may have opened an app other than the session app.
-  if (
-    data.launchConfirmation === 'unanswered' ||
-    data.launchConfirmationProbeFailure ||
-    session.appProvenance ||
-    (session.surface && session.surface !== 'app') ||
-    isDeepLinkTarget(req.positionals?.[0] ?? '')
-  )
-    return;
+  const session = ref.session;
+  if (!session.appBundleId || !data || session.appBundleId !== data.appBundleId) return;
+  if (hasUnresolvedAppTarget(ref, req, data)) return;
   try {
     const { operations, facts } = await bindDevice(session.device, openSnapshotFailureUse);
-    const state = await operations.appState?.({ appBundleId });
-    if (
-      state?.applicationState !== 'notRunning' ||
-      sessionStore.resolveCurrent(ref)?.appBundleId !== appBundleId
-    )
-      return;
-
-    const target =
-      typeof data.session === 'string' && data.session !== 'default'
-        ? ` --session ${shellQuoteIfNeeded(data.session)}`
-        : '';
-    if (facts.pullDebugCrashes.available) return `Run agent-device debug crashes${target}`;
-    if (facts.appLogInspect.available && facts.appLogDoctor.available)
-      return `Check the device crash reports and run agent-device logs doctor${target}`;
-    return 'Check the device crash reports for this app.';
+    const state = await operations.appState?.({ appBundleId: session.appBundleId });
+    if (state?.applicationState === 'notRunning') {
+      return exitEvidenceHint(ref.address, session.appBundleId, facts.pullDebugCrashes.available);
+    }
   } catch {
     // State reads are best effort. A lost runner cannot establish that the app exited.
     return;
   }
+}
+
+// A URL may still be awaiting confirmation or may have opened an app other than the session app.
+function hasUnresolvedAppTarget(
+  ref: SessionRef,
+  req: DaemonRequest,
+  data: Record<string, unknown>,
+): boolean {
+  const session = ref.session;
+  return Boolean(
+    data.launchConfirmation === 'unanswered' ||
+    data.launchConfirmationProbeFailure ||
+    session.appProvenance ||
+    (session.surface && session.surface !== 'app') ||
+    isDeepLinkTarget(req.positionals?.[0] ?? ''),
+  );
+}
+
+function exitEvidenceHint(address: string, appBundleId: string, canPullCrashes: boolean): string {
+  const target = ` --session ${shellQuoteIfNeeded(address)}`;
+  if (canPullCrashes) return `Run agent-device debug crashes${target}`;
+  const app = shellQuoteIfNeeded(appBundleId);
+  return `Run agent-device logs clear --restart${target}, then agent-device open ${app} --relaunch${target}, then agent-device logs path${target} (or agent-device logs read${target} for a remote daemon).`;
 }
 
 function openWithInitialSnapshotFailure(

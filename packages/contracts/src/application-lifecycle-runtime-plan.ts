@@ -30,7 +30,7 @@ export function resolveOpenApplicationRuntimeUse(input: {
 /** Only a failed initial capture can need a live state read and recovery guidance. */
 export const openSnapshotFailureUse = defineUse({
   required: [],
-  conditional: ['appState', 'pullDebugCrashes', 'appLogInspect', 'appLogDoctor'],
+  conditional: ['appState', 'pullDebugCrashes'],
 });
 
 export const openApplicationRuntimePlanUses = Object.freeze([
