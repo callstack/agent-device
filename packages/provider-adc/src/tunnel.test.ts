@@ -90,6 +90,7 @@ it.skipIf(process.platform === 'win32')(
       const first = tunnel.close();
       expect(tunnel.close()).toBe(first);
       await expect(first).rejects.toThrow('temporary cleanup failure');
+      expect(tunnel.closed.aborted).toBe(true);
       await tunnel.close();
       tunnel = undefined;
       await expect(stat(directory)).rejects.toMatchObject({ code: 'ENOENT' });

@@ -24,7 +24,7 @@ import { formFactor } from './target.ts';
 type Direct = { kind: 'direct'; client: ReturnType<typeof adcClient>; submitted: Set<string> };
 type Attached = { kind: 'attached'; access: Attach; owner?: string };
 type LeaseConnection = {
-  kind: 'open' | 'ended';
+  kind: 'open' | 'closing' | 'ended';
   tunnel: Awaited<ReturnType<typeof connectAdb>>;
   route?: AndroidAdbRoute;
 };
@@ -136,6 +136,8 @@ export function createRegistration(
         target: tv ? 'tv' : 'mobile',
       };
       const terminal = () => {
+        // The supervisor also exits during intentional teardown.
+        if (connection.kind === 'closing') return;
         connection.kind = 'ended';
         void table.release(leaseId).catch(() => {});
       };
@@ -163,6 +165,7 @@ export function createRegistration(
     async stop(handle) {
       const { leaseId, adcId } = handle;
       const connection = connections.get(leaseId);
+      if (connection?.kind === 'open') connection.kind = 'closing';
       // Retire the helper once, while the tunnel is live, even if ending the booking needs a retry.
       if (connection?.route) {
         const { route } = connection;
@@ -177,7 +180,7 @@ export function createRegistration(
       } finally {
         if (connection) {
           await connection.tunnel.close();
-          if (connection.kind === 'open') connections.delete(leaseId);
+          if (connection.kind === 'closing') connections.delete(leaseId);
         }
         if (source.kind === 'attached' && source.owner === leaseId) delete source.owner;
       }

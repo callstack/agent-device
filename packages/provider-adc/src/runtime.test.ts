@@ -427,6 +427,7 @@ it('closes the direct tunnel and booking when route setup throws', async () => {
   await expect(runtime.leaseLifecycle.allocate!(lease)).rejects.toThrow('route failed');
   expect(android.closeAdbRoute).not.toHaveBeenCalled();
   expect(close).toHaveBeenCalledOnce();
+  await expect(runtime.leaseLifecycle.heartbeat!(lease)).resolves.toBeUndefined();
   expect(requests.slice(2)).toEqual(['DELETE /v2/leases/a0000000-0000-4000-8000-000000000001']);
 });
 
