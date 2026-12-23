@@ -129,7 +129,7 @@ Each owner decides its transitions exhaustively in code. Race tests with control
 - `registerDownloadableArtifacts` still registers output from the response for families that are not converted. When the output carries no recorded producer, it falls back to the owner of the responding request (#4970).
 - Provider artifacts keep a bounded lookup by tenant after close, until a producer receipt exists ([#4950](https://github.com/callstack/agent-device/issues/4950)).
 - The start cleanup covers reserved outputs only. Recordings, traces and perf captures stay in the session directory of the daemon host. A finished recording there can be the only copy, and a file name does not prove that the daemon made the file.
-- The start cleanup does not cover a host without `process.getuid`, a changed or linked temporary directory, or outputs of versions that did not name the state directory. It cannot tell a reserved file from a file that replaced it.
+- The start cleanup does not cover a host without `process.getuid`, a changed temporary directory, a temporary directory that is a link a user made, or outputs of versions that did not name the state directory. It cannot tell a reserved file from a file that replaced it.
 - A retained CPU profile source has no expiry. Only its download expires.
 
 ## Rejected alternatives

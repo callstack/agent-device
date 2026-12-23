@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readDaemonStatus } from '@agent-device/daemon-contracts/daemon-registration';
+import { readDaemonStopIdentity } from '@agent-device/daemon-contracts/daemon-registration';
 import type { DaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import type { ResourceDiagnostic } from '@agent-device/host-kit/diagnostics';
+import { classifyOwnerLiveness } from '@agent-device/host-kit/process';
 import { errorMessage } from '@agent-device/kernel/errors';
 import { attributeReservedOutputs } from '../../resources/artifact-tracking.ts';
 
@@ -28,9 +29,16 @@ export function sweepReservedOutputs(
     const generated = new RegExp(`^${attributeReservedOutputs(paths.baseDir)}[A-Za-z0-9]{6}$`);
     const uid = process.getuid?.();
     if (uid === undefined) return;
-    const { state } = readDaemonStatus(paths);
-    if (state !== 'stopped') throw new Error(`Another daemon can own the outputs: ${state}.`);
-    if (fs.lstatSync(root).isSymbolicLink()) throw new Error('The temporary directory is a link.');
+    const { ownership, identity } = readDaemonStopIdentity(paths.infoPath);
+    const owner = identity ? classifyOwnerLiveness({ owner: identity }) : ownership;
+    if (!['absent', 'owner-process-dead', 'owner-process-reused'].includes(owner)) {
+      throw new Error(`Another daemon can own the outputs: ${owner}.`);
+    }
+    // Only the system makes a root-owned link, such as /tmp on macOS.
+    const stat = fs.lstatSync(root);
+    if (stat.isSymbolicLink() && stat.uid !== 0) {
+      throw new Error('The temporary directory is a link that a user made.');
+    }
     for (const name of fs.readdirSync(root).filter((entry) => generated.test(entry))) {
       const directory = path.join(root, name);
       attempt(directory, () => removeReservation(directory, uid));

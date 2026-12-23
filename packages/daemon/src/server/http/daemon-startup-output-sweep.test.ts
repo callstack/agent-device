@@ -1,9 +1,15 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import type { ResourceDiagnostic } from '@agent-device/host-kit/diagnostics';
-import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
+import {
+  isProcessZombie,
+  readCurrentOwnerIdentity,
+  readProcessStartTime,
+} from '@agent-device/host-kit/process';
 import { createRuntimeStateHandle } from '@agent-device/host-kit/runtime-slots';
 import {
   createTestHostEnvironment,
@@ -30,9 +36,21 @@ vi.mock('./server-startup.ts', async (importOriginal) => {
 afterEach(() => {
   listening.observe = () => {};
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 
 const producer = { lifetimeId: 'lifetime', tenantId: undefined, leaseVerifier: null };
+
+/** A killed daemon that its parent has not reaped. */
+async function readZombieIdentity() {
+  const parent = spawn('/bin/sh', ['-c', 'true & echo $!; exec sleep 30']);
+  onTestFinished(() => void parent.kill('SIGKILL'));
+  const pid = Number(String((await once(parent.stdout, 'data'))[0]));
+  await vi.waitFor(() => expect(isProcessZombie(pid)).toBe(true));
+  const startTime = readProcessStartTime(pid);
+  expect(startTime).not.toBeNull();
+  return { pid, startTime };
+}
 
 /** One daemon's state directory. A second `start` is the next daemon after a kill: no cleanup ran. */
 function daemonState() {
@@ -122,27 +140,36 @@ test.skipIf(process.platform === 'win32')(
   },
 );
 
-test.skipIf(process.platform === 'win32')('a linked temporary directory is not swept', () => {
+test.skipIf(process.platform === 'win32').each([
+  ['the system', 0, false],
+  ['a user', 501, true],
+])('when %s (uid %i) linked the temporary directory, outputs kept: %s', (_name, uid, kept) => {
   const state = daemonState();
   const volume = mkdtempForTestSync('daemon-output-volume-');
   const link = path.join(state.stateDir, 'tmp');
   fs.symlinkSync(volume, link);
   vi.stubEnv('TMPDIR', link);
+  const lstat = fs.lstatSync;
+  vi.spyOn(fs, 'lstatSync').mockImplementation(((file: string) =>
+    file === link ? Object.assign(lstat(file), { uid }) : lstat(file)) as typeof fs.lstatSync);
   const unread = state.start().reserve();
 
-  expect(state.start().diagnostics).toMatchObject([
-    { phase: 'daemon_output_sweep_failed', resourcePath: link },
-  ]);
-  expect(fs.existsSync(unread)).toBe(true);
+  expect(state.start().diagnostics).toMatchObject(
+    kept ? [{ phase: 'daemon_output_sweep_failed', resourcePath: link }] : [],
+  );
+  expect(fs.existsSync(unread)).toBe(kept);
 });
 
 test.skipIf(process.platform === 'win32').each([
   ['names a live daemon', () => readCurrentOwnerIdentity(), true],
+  ['names a live daemon without a start time', () => ({ pid: process.pid, startTime: null }), true],
   ['names a daemon that ended', () => ({ pid: 999_999_999, startTime: 'ended' }), false],
-])('when daemon.json %s, outputs kept: %s', (_name, owner, kept) => {
+  ['names a killed daemon that is a zombie', readZombieIdentity, false],
+])('a start judges the owner when daemon.json %s', async (_name, readOwner, kept) => {
   const state = daemonState();
   const unread = state.start().reserve();
-  publishDaemonRegistration(state.stateDir, owner());
+  const owner = await readOwner();
+  publishDaemonRegistration(state.stateDir, owner);
 
   expect(state.start().diagnostics).toHaveLength(kept ? 1 : 0);
   expect(fs.existsSync(unread)).toBe(kept);
