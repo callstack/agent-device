@@ -44,8 +44,8 @@ export type RevylFixtureOptions = Readonly<{
   preciseOrientation?: boolean;
   /** The body every `hierarchy` answer carries: iOS JSON or Android XML. */
   hierarchy?: string;
-  /** The fields a device session read reports beside the session id, or null for a null body. */
-  deviceSession?: Record<string, unknown> | null;
+  /** The fields a device session read reports beside the session id. */
+  deviceSession?: Record<string, unknown>;
   /** The start response body; a run id is generated when absent. */
   startResponse?: Record<string, unknown>;
   /**
@@ -210,10 +210,7 @@ export async function startRevylFixtureBackend(
           };
         },
         'device-session': () => ({
-          body:
-            options.deviceSession === null
-              ? null
-              : { session_id: lastPathSegment(url), ...options.deviceSession },
+          body: { session_id: lastPathSegment(url), ...options.deviceSession },
         }),
         // Every device-proxy action: Revyl answers a working action with success in a 200 body.
         action: () => ({ body: { success: true, action: lastPathSegment(url) } }),

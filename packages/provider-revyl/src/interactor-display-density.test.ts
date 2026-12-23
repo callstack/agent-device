@@ -46,7 +46,7 @@ const sessionReads = (fixture: RevylFixtureBackend) =>
   fixture.paths().filter((request) => request.includes('/device-sessions/'));
 
 /** A live Android session whose device session read gets this one answer. */
-const androidAnswering = (answer: RevylFixtureResponse) =>
+const androidAnswering = (answer: RevylFixtureResponse | (() => RevylFixtureResponse)) =>
   liveInteractor('android', {
     respond: {
       [`GET /api/v1/execution/device-sessions/${revylSessionIdForLease('lease-1')}`]: answer,
@@ -65,7 +65,6 @@ test.each([
   { deviceSession: { device_scale_factor: 0 }, pixelDensity: undefined },
   { deviceSession: { device_scale_factor: -2 }, pixelDensity: undefined },
   { deviceSession: { device_scale_factor: '2.625' }, pixelDensity: undefined },
-  { deviceSession: null, pixelDensity: undefined },
 ])(
   'an Android session answering $deviceSession reads $pixelDensity',
   async ({ deviceSession, pixelDensity }) => {
@@ -78,6 +77,13 @@ test.each([
   },
 );
 
+test('an Android session answering a null body reads no density', async () => {
+  const { fixture, readDisplayDensity } = await androidAnswering({ body: null });
+
+  assert.equal(await readDisplayDensity(), undefined);
+  assert.equal(sessionReads(fixture).length, 1);
+});
+
 test('each density read asks the device session again', async () => {
   const { fixture, readDisplayDensity } = await liveInteractor('android', {
     deviceSession: { device_scale_factor: 2.625 },
@@ -88,16 +94,21 @@ test('each density read asks the device session again', async () => {
   assert.equal(sessionReads(fixture).length, 2);
 });
 
-test('a density read Revyl leaves unanswered times out after 5 s', async () => {
-  const { readDisplayDensity } = await liveInteractor('android', {});
-  const timeout = vi
-    .spyOn(AbortSignal, 'timeout')
-    .mockReturnValue(AbortSignal.abort(new DOMException('timed out', 'TimeoutError')));
+test('a density read gets a 5 s budget and reports request_timeout when the budget ends', async () => {
+  const budget = new AbortController();
+  const request = new AbortController();
+  const { fixture, readDisplayDensity } = await androidAnswering(() => {
+    budget.abort(new DOMException('timed out', 'TimeoutError'));
+    return { delayMs: 3_000, body: { device_scale_factor: 2.625 } };
+  });
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(budget.signal);
 
-  await expect(readDisplayDensity()).rejects.toMatchObject({
+  await expect(readDisplayDensity({ signal: request.signal })).rejects.toMatchObject({
     details: { reason: 'request_timeout' },
   });
   assert.deepEqual(timeout.mock.calls, [[5_000]]);
+  assert.equal(request.signal.aborted, false);
+  assert.equal(sessionReads(fixture).length, 1);
 });
 
 test('a density read Revyl answers with a transient failure is not resent', async () => {
@@ -110,17 +121,20 @@ test('a density read Revyl answers with a transient failure is not resent', asyn
   assert.equal(sessionReads(fixture).length, 1);
 });
 
-test('the request signal cancels a density read in flight', async () => {
-  const { fixture, readDisplayDensity } = await androidAnswering({
-    delayMs: 300,
-    body: { device_scale_factor: 2.625 },
-  });
+test('the request signal cancels a density read in flight before its budget ends', async () => {
+  const budget = new AbortController();
   const request = new AbortController();
-  const read = readDisplayDensity({ signal: request.signal });
-  await vi.waitFor(() => assert.equal(sessionReads(fixture).length, 1), { interval: 5 });
-  request.abort();
+  const { fixture, readDisplayDensity } = await androidAnswering(() => {
+    request.abort();
+    return { delayMs: 3_000, body: { device_scale_factor: 2.625 } };
+  });
+  vi.spyOn(AbortSignal, 'timeout').mockReturnValue(budget.signal);
 
-  await expect(read).rejects.toMatchObject({ details: { reason: 'request_canceled' } });
+  await expect(readDisplayDensity({ signal: request.signal })).rejects.toMatchObject({
+    details: { reason: 'request_canceled' },
+  });
+  assert.equal(budget.signal.aborted, false);
+  assert.equal(sessionReads(fixture).length, 1);
 });
 
 test('an iOS session reads no density and asks Revyl nothing', async () => {
