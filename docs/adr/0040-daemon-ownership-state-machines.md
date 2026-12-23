@@ -2,21 +2,21 @@
 
 ## Status
 
-Accepted. Implementation and mixed-version validation are pending.
+Accepted. Implementation is partial. Producer-owned output ([#4970](https://github.com/callstack/agent-device/issues/4970)) and scoped session access for every route ([#4971](https://github.com/callstack/agent-device/issues/4971)) are open.
 
 ## Rules at a glance
 
 - Prove authority over the exact session lifetime before a request reads or changes session state, probes resources, or writes the session journal.
 - Bind the lease at session creation. Refuse a cross-owner reopen before launch.
 - For an expired lifetime, use one daemon-owned `settleExpiredLifetime(lifetimeId)` job. Await it outside execution locks. Only `open` with its own valid lease can replace the expired lifetime.
-- Give remote outputs daemon-chosen destinations and IDs. Retain producer proof with each output. Use one visibility rule for session names.
-- Keep one transition table as data for each machine. Derive or check the exhaustive switch, per-row tests, and ADR tables against that data. Log each transition with actor, event, old state, and new state.
+- Give remote outputs daemon-chosen destinations and IDs. The artifact tracker owns every downloadable output and keeps its producer's proof. Use one visibility rule for session names.
+- Decide each transition exhaustively at its owner. Prove the decisions with race tests.
 
 ## Context
 
 The lease ID is the bearer credential. Tenant, run, backend, client, device, and provider labels constrain it. An address can refer to several session lifetimes in succession. Authority must survive that distinction, including in retained outputs and visible session names.
 
-The store exposes reads and journals by address. Replay uses address-based operations. After unlock, script finalization can resolve the replacement lifetime. An `open` can attach a first lease to a live session. Lease expiry can race provider release, and finalization can infer the wrong output owner. The [baseline evidence](../evidence/daemon-session-authority-0.22.md) records the paths and raw-read count. Keep the regression coverage from [#4944](https://github.com/callstack/agent-device/pull/4944) and [#4945](https://github.com/callstack/agent-device/pull/4945).
+At the 0.22 baseline, the store exposed reads and journals by address, and script finalization could resolve a replacement lifetime. An `open` could attach a first lease to a live session. Lease expiry could race provider release, and finalization could infer the wrong output owner. The [baseline evidence](../evidence/daemon-session-authority-0.22.md) records the paths and raw-read count. Keep the regression coverage from [#4944](https://github.com/callstack/agent-device/pull/4944) and [#4945](https://github.com/callstack/agent-device/pull/4945).
 
 ## Decision
 
@@ -93,76 +93,43 @@ If a request detects expiry, confirm under lock before session effects. Refuse m
 
 Check expiry before taking the outer locks of `batch`, `replay`, or another composite. Under those locks, each step checks inherited scope and its actual lifetime. A step must never re-enter a held lock or await settlement with outer locks held. If expiry or a lock conflict requires that wait, fail through the step contract and unwind. Preserve completed progress and replay source. After unwind, the daemon job can proceed.
 
-### Output — `OutputRegistry`
+### Output — artifact tracker
 
-| State | Event and guard | Next state and effect |
-| --- | --- | --- |
-| Absent | Producer reserves an output | Reserved. Mint a unique ID and destination. Bind immutable producer proof. |
-| Reserved | File or provider reference passes validation | Available. Commit the output before delivery. |
-| Reserved | Producer aborts | Discarded or Recovery pending. Grant no download access. |
-| Recovery pending | Authorized recovery verifies the original reservation | Available or Discarded. Use the original producer proof. |
-| Available | Reader satisfies retained-output admission | Available or Consumed. Apply the kind's retention rule. Stream the same file descriptor that was verified. |
-| Available | Retention deadline | Expired. Refuse reads. |
-| Consumed, Expired, or Discarded | Cleanup or repeat cleanup | Same state. Clean only that reservation's storage and identity. |
+The artifact tracker in `packages/daemon/src/resources/artifact-tracking.ts` is the one owner of downloadable output.
 
-Retained leased output requires canonical scope and the producing lease verifier, including after close. Keep the bounded tenant lookup for provider artifacts after close until a producer receipt exists ([#4950](https://github.com/callstack/agent-device/issues/4950)). For refusal diagnostics, use a detached opaque record ID with the presented lease verifier or an explicit unleased marker. Use daemon destinations for remote output. Keep `--out` client-local and host paths on the trusted local lane. Commit script revisions under lock. Stream committed bytes after unlock.
+- The daemon chooses the destination of remote output. Keep `--out` client-local and host paths on the trusted local lane.
+- Before the write, record the producer's tenant, its lease verifier or an explicit unleased marker, and its session lifetime if it has one. Never infer the owner from the request that returns the output.
+- Validate and commit the bytes before delivery. A failed write leaves no download.
+- Listing and reading check the producer's tenant and lease, also after the lease ends. Stream the same file descriptor that was verified.
+- Give every downloadable output a finite retention and exact cleanup, including after a daemon restart. Cleanup touches only that output's storage and identity.
+- Recover an output only after its record is verified against the original producer proof.
+- A new output family uses the tracker. It gets no port, state machine, or lifetime rule of its own without a real case that the tracker cannot serve.
+
+For refusal diagnostics, use a detached opaque record ID with the presented lease verifier or an explicit unleased marker. Commit script revisions under lock. Stream committed bytes after unlock.
 
 ### Code shape and enforcement
 
-`SessionCoordinator` keeps `SessionStore` private and uses `SessionRef` internally. It alone constructs both types with private brands inside the admitted callback. Operations check revocation and lifetime at runtime if a reference escapes. Routes receive only the domain operations they declare.
+`SessionCoordinator` keeps `SessionStore` private and uses `SessionRef` internally. It alone constructs session and open-slot capabilities, with private brands, inside the admitted callback. Operations check revocation and lifetime at runtime if a reference escapes. Routes receive only the domain operations they declare.
 
-```ts
-declare const sessionAuthority: unique symbol;
-declare const openAuthority: unique symbol;
+Use generated lifetime IDs for journals. Pass committed output IDs and typed receipts to finalization. In CI, report the raw `sessionStore` reads outside owners on every PR and fail on an increase. Start from the [0.22 baseline](../evidence/daemon-session-authority-0.22.md). The final R75 owner rule checks resolved imports and re-exports and removes store-shaped handler ports.
 
-interface AuthorizedSession {
-  readonly [sessionAuthority]: true;
-  view(): SessionView;
-  readonly journal: BoundJournal;
-}
-
-interface AuthorizedOpenSlot {
-  readonly [openAuthority]: true;
-  publish(ready: ReadySession): AuthorizedSession;
-}
-
-type BoundTarget =
-  | { kind: 'detached' }
-  | { kind: 'existing'; session: AuthorizedSession }
-  | { kind: 'create'; slot: AuthorizedOpenSlot };
-
-type Admission =
-  | { kind: 'admitted'; scope: AdmittedScope }
-  | { kind: 'replan'; plan: LockPlan }
-  | { kind: 'need-settlement'; lifetimeId: LifetimeId }
-  | { kind: 'refused'; error: AppError };
-
-interface ProducerOutputs {
-  reserve(kind: OutputKind, suggestedName?: string): OutputReservation;
-}
-
-interface OutputReservation {
-  readonly sink:
-    | { kind: 'file'; destination: DaemonDestination }
-    | { kind: 'provider'; key: ProviderSessionKey };
-  commit(): Promise<CommittedOutput>;
-  discard(): Promise<void>;
-}
-```
-
-Use generated lifetime IDs for journals. Pass committed output IDs and typed receipts to finalization. In CI, report the raw `sessionStore` reads outside owners on every PR and fail on an increase. Start from the [0.22 baseline](../evidence/daemon-session-authority-0.22.md). The final owner rule checks resolved imports and re-exports and removes store-shaped handler ports.
+Each owner decides its transitions exhaustively in code. Race tests with controlled ordering prove the guards. Add a diagnostic where it helps to explain a failure. The tables in this record describe the decisions. They are not data that the code must match, and a transition needs no log entry.
 
 ## Consequences
 
-- A command that lacks an admitted capability cannot use a session port. A stale capability cannot act on a replacement. A stale cleanup cannot release its claim. A finalizer cannot register a response path or infer a producer.
+- A command that lacks an admitted capability cannot use a session port. A stale capability cannot act on a replacement. A stale cleanup cannot release its claim.
 - An RPC or SDK caller that used to attach a first lease to an open session must close it and open again. Active recording, trace, and profile work cannot span that ownership change. Same-owner reopen, same-owner capture then open, and retained close then fresh open remain available.
 - Remote RPC callers that supplied host destinations must download by output ID. Clients keep local placement, script revision delivery, and recording sidecars. Remote reads of owner-unknown legacy diagnostic logs and recording exports are refused. Keep local recovery and exact-owner recorder cleanup. A committed recording can be served again if the producer proves ownership and the bytes survive. Restore output eligibility after restart only when retention was already durable and the record is verified.
 - Restart begins with an empty live session store. The rental journal covers new provider allocations from reservation through confirmed release. Legacy live and pending journals still recover through the same lease end owner. Restart retains host-global device claim records. Provider runtimes without restart reconciliation leave a fenced rental for the operator. Client saved-connection records ([#4925](https://github.com/callstack/agent-device/pull/4925)) follow separately.
 - Before you roll back to a daemon that predates the rental journal, settle all journaled rentals and verify that the journal is empty. Older daemons read the legacy files and cannot reconstruct these reservations.
 
-### Wire compatibility
+- Until the old paths retire, cover 0.22.x and the first release series with producer-owned output in both client/daemon directions. Accept the supported legacy request shape without trusting its paths. Keep trace and perf destinations on the client across start and stop. Retire peer-echoed paths and the remote placeholder exchange only after those combinations pass and the release notes state the supported window. [ADR 0006](0006-daemon-rpc-protocol-version.md) owns the protocol rules.
 
-For the path cutover, cover 0.22.x and the first release series with the new output contract in both client/daemon directions. Within this window, accept the supported legacy request shape without trusting its paths. Keep trace and perf destinations on the client across start and stop. Give new clients a safe mixed-version path to download. Retire peer-echoed paths and the remote placeholder exchange only after those combinations pass and the release notes state the supported window. Under [ADR 0006](0006-daemon-rpc-protocol-version.md), add `compatibleChanges` acknowledgments for compatible declaration changes. If a declaration is removed or a supported pairing cannot communicate safely, apply the protocol increment rule.
+### Open gaps
+
+- `registerDownloadableArtifacts` still registers output from the response for families that are not converted. When the output carries no recorded producer, it falls back to the owner of the responding request (#4970).
+- Provider artifacts keep a bounded lookup by tenant after close, until a producer receipt exists ([#4950](https://github.com/callstack/agent-device/issues/4950)).
+- The tracker's index is in memory, and an orderly shutdown cleans it. A daemon that is killed leaves reserved output files in the system temporary directory. No startup step removes them.
 
 ## Rejected alternatives
 
@@ -171,21 +138,9 @@ For the path cutover, cover 0.22.x and the first release series with the new out
 - Add authorization at each store lookup. A late lookup can still choose a different lifetime.
 - Let the request or sweep tear down expiry independently. They can duplicate cleanup or race the next allocation.
 - Infer an output owner from the reply. Teardown and restart can outlive the request that caused publication.
+- Add a separate output registry with its own state machine. The tracker already enforces these rules for screenshots and recordings. A second owner duplicates sequencing and lifetime rules.
+- Check the code against one transition table as data for each machine, and log every transition. A logged old state does not prove that admission checked it.
 - Keep a second command classification or use a state machine framework. Descriptor predicates and exhaustive tagged transitions cover the needed decisions.
-
-## Migration order
-
-Land this ADR first. Use PRs of about 150 production lines where practical. Keep each step runnable.
-
-| Step | Delete | Prove |
-| --- | --- | --- |
-| 1. Bind authority to one lifetime. Start with script publication. | Late address rereads and in-place lease attachment. | First publication, same-owner reopen, early cross-owner refusal, and gated replay cleanup under interleaved close and reopen. |
-| 2. Bind the journal to one lifetime. | Address-derived lookup for new records. | Case variants and reopen get separate journals. Refusals get detached records. |
-| 3. Share the visibility rule. | Separate response name filter. | Shared-token, tenant, and local recovery cases agree across listing, progress, and contention. |
-| 4. Settle expiry once. | Inline expiry, successor takeover, and early successor renewal. | Sweep and close races, wait and cancellation, hold drain, and step unwind share one settlement. |
-| 5. Fence unresolved provider allocations. | Registry-forget paths for failed and late allocations. | Failed release blocks overlap. Restart resumes only provable recovery. |
-| 6. Commit output at the producer. | Each converted family's response-time registration and implicit path authority. | Producer proof before and after close, path replacement safety, retention and recovery, and mixed-version delivery. |
-| 7. Require the scoped ports. | Remaining raw store ports and old scope finalizer. | The owner rule rejects new raw edges in handlers and replay. The final dispatcher passes real-path gates. |
 
 ## Amendments
 
@@ -196,3 +151,7 @@ Land this ADR first. Use PRs of about 150 production lines where practical. Keep
 | [0022](0022-daemon-platform-runtime-coupling.md) | Extend the R75 handler ratchet with counted reads outside owners and then a raw-store owner rule. |
 | [0024 §2.5](0024-screen-recording-provable-signal.md#25-recovery) | Require the original producer's proof for remote export admission, including exports finished by teardown. Keep recorder recovery fenced by exact identity. |
 | [0036](0036-bounded-composite-resource-admission.md) | Prove authority before resource probes. Refuse and unwind a step that would re-enter a lock or await settlement under outer locks. |
+
+## Decision history
+
+2026-12-23: The separate `OutputRegistry`, its producer port, and the table-as-data and log-every-transition requirements are removed. The artifact tracker already serves the converted output families, and a second mechanism would repeat its rules.
