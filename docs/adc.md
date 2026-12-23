@@ -73,7 +73,7 @@ ADC can close one shell stream and keep the lease. `perf frames` then reads the 
 
 The device must provide the `simpleperf` or `perfetto` binary; otherwise start fails with `UNSUPPORTED_OPERATION`. Simpleperf records only debuggable or profileable apps, in the app's own context with `--app`, whatever the device's perf hardening. For any other app, start fails with `COMMAND_FAILED` and a hint to use a debuggable or profileable build. Perfetto needs the device's trace service.
 
-Stop a capture before you disconnect. Disconnect stops the profiler and deletes its device file before it releases the lease. Like other session resources, a cleaned capture adds nothing to the close output: close reports only the cleanup steps that failed. If the lease connection ended first, that cleanup cannot reach the device. When the app close fails too, as it does without the connection, the close error names that failure, for example reason `android-process-probe-unavailable`; the lease is still released. The capture record stays `cleanup-pending` with reason `cleanup-unconfirmed`. A daemon restart ends the lease connection too; the daemon keeps the capture record but cannot clean the device. In both cases the profiler stops by itself after one hour, and its file stays on the device.
+Stop a capture before you disconnect. Disconnect stops the profiler and deletes its device file before it releases the lease. Like other session resources, a cleaned capture adds nothing to the close output: close reports only the cleanup steps that failed. If the lease connection ended first, that cleanup cannot reach the device. Without the connection, a session-ending `close` skips the app stop, reports only the cleanup steps that failed, ends the session and releases the lease. An app-only stop or kill cannot succeed without a live connection. The capture record stays `cleanup-pending` with reason `cleanup-unconfirmed`. A daemon restart ends the lease connection too; the daemon keeps the capture record but cannot clean the device. In both cases the profiler stops by itself after one hour, and its file stays on the device.
 
 ### Stream app logs
 
@@ -85,7 +85,13 @@ agent-device logs read --session phone
 agent-device logs stop --session phone
 ```
 
-`logs` streams `logcat` for the session's app over the lease's ADB connection, including the process lookups after an app restart and the stop in a later command. The stream starts at the device time of `logs start`, read to the millisecond or finer, so lines an earlier session left in the device buffer are not included. Each line starts with its device time, which `logs read --json` reports as `timestamp`. `logs start` fails with `COMMAND_FAILED` when the device cannot report that time or does not answer. When the lease's device connection closes, the reason is `owner-unavailable`. A running stream then ends in the `failed` state, and `logs path` and `logs stop` report `failureReason: owner-unavailable`. An adb refusal, such as an unauthorized or missing device, does not end a running stream: it keeps polling until the app process answers again. If `logs stop` cannot confirm its cleanup, it fails with `cleanup-pending`; run it again. When the lease ends, the session ends with it: `logs read` reports reason `provider-instance-ended`, and a new `logs start` fails with `SESSION_NOT_FOUND`.
+`logs` streams `logcat` for the session's app over the lease's ADB connection, including the process lookups after an app restart and the stop in a later command. The stream starts at the device time of `logs start`, read to the millisecond or finer, so lines an earlier session left in the device buffer are not included. Each line starts with its device time, which `logs read --json` reports as `timestamp`. `logs start` fails with `COMMAND_FAILED` when the device cannot report that time or does not answer.
+
+If ADB reports an unauthorized or missing device, a running stream keeps polling until the app process answers again. If `logs stop` fails with `cleanup-pending`, run it again.
+
+If the ADB tunnel drops, a running stream enters the `failed` state with reason `owner-unavailable`. While the session is still open, new `logs` commands fail without probing local ADB. This includes `logs path` and `logs stop`.
+
+When the lease ends, the session ends with it. `logs read` reports reason `provider-instance-ended`, and a new `logs start` fails with `SESSION_NOT_FOUND`. Reconnect to ADC and open the app again before starting a new stream.
 
 Stop a log stream before you disconnect. A daemon restart also ends the lease connection. The lines written before the connection ended stay in the session's `app.log`.
 
