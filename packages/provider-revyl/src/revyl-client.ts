@@ -40,6 +40,7 @@ const REVYL_ATTRIBUTION = 'agent-device';
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 /** How long `start_device` may take to answer: Revyl assigns a worker and boots the device in it. */
 export const REVYL_START_DEVICE_TIMEOUT_MS = 120_000;
+const DEVICE_SESSION_READ_TIMEOUT_MS = 5_000;
 const RETRY_DELAYS_MS = [500, 1_500] as const;
 
 /** Device-proxy actions Revyl answers to a GET; every other action is a POST. */
@@ -160,7 +161,7 @@ export type RevylClient = Readonly<{
     body?: unknown,
     signal?: AbortSignal,
   ): Promise<RevylWorkerActionResponse>;
-  getDeviceSession(sessionId: string, signal?: AbortSignal): Promise<RevylDeviceSession>;
+  getDeviceSession(sessionId: string, signal?: AbortSignal): Promise<RevylDeviceSession | null>;
   stopDeviceSession(sessionId: string): Promise<RevylDeviceSessionStopResponse>;
   /** Presigned URLs for one build the session installs. */
   createSessionArtifactUpload(
@@ -357,12 +358,15 @@ function createRoutedClient(options: RevylRouteOptions): RevylClient {
       return response;
     },
     getDeviceSession(sessionId, signal) {
-      return json<RevylDeviceSession>({
+      return json<RevylDeviceSession | null>({
         method: 'GET',
         path:
           attached?.sessionPath ??
           `/api/v1/execution/device-sessions/${encodeURIComponent(sessionId)}`,
         route: 'session',
+        // One budget with no resends, so a stalled route cannot hold the request that reads it.
+        timeoutMs: DEVICE_SESSION_READ_TIMEOUT_MS,
+        retry: false,
         ...(signal === undefined ? {} : { signal }),
       });
     },

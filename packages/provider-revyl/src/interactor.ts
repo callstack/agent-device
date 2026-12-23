@@ -376,10 +376,11 @@ class RevylInteractor implements Interactor {
    */
   async readDisplayDensity(options?: { signal?: AbortSignal }): Promise<number | undefined> {
     if (this.session.platform !== 'android') return undefined;
-    const { device_scale_factor: scale } = await this.session.client.getDeviceSession(
+    const deviceSession = await this.session.client.getDeviceSession(
       this.session.sessionId,
       options?.signal ?? this.signal,
     );
+    const scale = deviceSession?.device_scale_factor;
     return typeof scale === 'number' && Number.isFinite(scale) && scale > 0 ? scale : undefined;
   }
 

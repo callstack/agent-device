@@ -281,6 +281,7 @@ export function bindRevylInteractionOperations(
 ) {
   const { device, signal } = params;
   const resolveInteractor = (runner: RunnerContext) => params.getInteractor(device, runner);
+  const facts = revylInteractionOperationFacts(device);
   const snapshots = bindProviderSnapshotInteractor({
     device,
     signal,
@@ -307,14 +308,14 @@ export function bindRevylInteractionOperations(
       device,
       signal,
       resolveInteractor,
-      facts: revylInteractionOperationFacts(device),
+      facts,
       pause: async (milliseconds: number) => await sleep(milliseconds, undefined, { signal }),
     }),
     ...bindProviderGestureInteractor({
       device,
       signal,
       resolveInteractor,
-      facts: revylInteractionOperationFacts(device),
+      facts,
     }),
     ...bindProviderScrollInteractor({ device, signal, resolveInteractor }),
   });
