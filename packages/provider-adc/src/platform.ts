@@ -83,15 +83,21 @@ export async function createPlatformOwner(
   ]);
   const ownsDevice = runtime.ownsDevice;
   async function probeClipboard(session: AdcSession) {
+    if (session.clipboard.kind === 'known') return;
+    if (session.clipboard.kind === 'probing') {
+      await session.clipboard.pending;
+      return;
+    }
+    const pending = clipboardSupport.probeAndroidClipboardShellSupport(
+      session.adb.exec,
+      AbortSignal.timeout(5_000),
+    );
+    session.clipboard = { kind: 'probing', pending };
     try {
-      const signal = AbortSignal.timeout(5_000);
-      const support = await clipboardSupport.probeAndroidClipboardShellSupport(
-        session.adb.exec,
-        signal,
-      );
-      if (support !== 'probe-failed') session.clipboardSupport = support;
+      const support = await pending;
+      if (support !== 'probe-failed') session.clipboard = { kind: 'known', support };
     } finally {
-      delete session.clipboardProbe;
+      if (session.clipboard.kind === 'probing') session.clipboard = { kind: 'unprobed' };
     }
   }
 
@@ -99,7 +105,7 @@ export async function createPlatformOwner(
     const base = createUnavailablePlatformRuntimeFacts(device, owner, unavailable);
     if (!ownsDevice(device)) return base;
     const session = sessionFor(device);
-    const support = session.clipboardSupport ?? 'probe-failed';
+    const support = session.clipboard.kind === 'known' ? session.clipboard.support : 'probe-failed';
     const clipboardWrite = clipboardSupport.androidClipboardRuntimeFact(support);
     return {
       device: base.device,
@@ -164,11 +170,7 @@ export async function createPlatformOwner(
       // Only the write leg consults the shell probe: the read has no route on this lease
       // (#2685), so a read-only inspection must not pay for a probe its fact never reads.
       if (ownsDevice(device) && requested?.includes('writeClipboard')) {
-        const session = sessionFor(device);
-        if (session.clipboardSupport === undefined) {
-          session.clipboardProbe ??= probeClipboard(session);
-          await session.clipboardProbe;
-        }
+        await probeClipboard(sessionFor(device));
       }
       return factsFor(device);
     },

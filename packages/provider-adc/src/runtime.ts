@@ -27,8 +27,10 @@ export type AdcSession = {
   socketSpec: string;
   device: DeviceInfo;
   adb: AndroidAdbProvider;
-  clipboardSupport?: Exclude<AndroidClipboardShellSupport, 'probe-failed'>;
-  clipboardProbe?: Promise<void>;
+  clipboard:
+    | { kind: 'unprobed' }
+    | { kind: 'probing'; pending: Promise<AndroidClipboardShellSupport> }
+    | { kind: 'known'; support: Exclude<AndroidClipboardShellSupport, 'probe-failed'> };
 };
 type Allocation = { tv: boolean; rental?: LeaseLifecycleContext['rental'] };
 
@@ -146,7 +148,13 @@ export function createRegistration(
       });
       routes.set(leaseId, route);
       const adb = createAdbProvider(device.id, () => liveSocketSpec(leaseId), env, route);
-      const session = { leaseId, socketSpec: tunnel.socketSpec, device, adb };
+      const session: AdcSession = {
+        leaseId,
+        socketSpec: tunnel.socketSpec,
+        device,
+        adb,
+        clipboard: { kind: 'unprobed' },
+      };
       return { status: 'ready', session, handle };
     },
     async stop(handle) {

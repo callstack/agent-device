@@ -295,13 +295,15 @@ it.each([
 
       const reading = owner.inspectFacts(device, ['readClipboard']);
       const writing = owner.inspectFacts(device, ['writeClipboard']);
+      const concurrent = owner.inspectFacts(device, ['writeClipboard']);
       const pending = await inspectAndRunAppState();
       expect(pending?.package).toBe('com.example.foreground');
       expect(exec).toHaveBeenCalledTimes(1);
 
       failProbe(new Error('device offline'));
-      const [unknown, joined] = await Promise.all([reading, writing]);
-      expect(joined.operations.writeClipboard.available).toBe(false);
+      const [unknown, first, joined] = await Promise.all([reading, writing, concurrent]);
+      expect(first.operations.writeClipboard.available).toBe(false);
+      expect(joined.operations.writeClipboard).toEqual(first.operations.writeClipboard);
       expect(unknown.operations.readClipboard.available).toBe(false);
       expect(unknown.operations.writeClipboard.available).toBe(false);
       const facts = await owner.inspectFacts(device, ['writeClipboard']);
@@ -316,6 +318,8 @@ it.each([
       expect(binding.facts.operations.readClipboard).toEqual(facts.operations.readClipboard);
       expect(binding.operations.readClipboard).toBeUndefined();
       expect(binding.operations.writeClipboard !== undefined).toBe(available);
+      const cached = await owner.inspectFacts(device, ['writeClipboard']);
+      expect(cached.operations.writeClipboard).toEqual(facts.operations.writeClipboard);
       expect(exec).toHaveBeenCalledTimes(2);
     } finally {
       provider.mockRestore();
