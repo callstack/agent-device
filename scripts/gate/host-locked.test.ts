@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { CHECK_CATALOG } from '../check-affected/checks.ts';
 import { acquireValidationLock, VALIDATION_PARENT_ENV } from '../check-affected/host-lock.ts';
-import { announceFileSource } from '../lib/announce-file.fixtures.ts';
+import { announceFileSource, waitForFile } from '../lib/announce-file.fixtures.ts';
 import { executeGate, requiresHostLock } from './host-locked.ts';
 
 const skip = process.platform === 'win32';
@@ -233,20 +233,18 @@ test(
         env: cleanEnv(),
         lockDirPath,
       });
-      await new Promise<void>((resolve) => {
-        const poll = setInterval(() => {
-          if (fs.existsSync(marker)) {
-            clearInterval(poll);
-            resolve();
-          }
-        }, 20);
-      });
-      assert.ok(
-        fs.existsSync(`${lockDirPath}.active.json`),
-        'ownership is published while running',
-      );
-      process.emit('SIGTERM');
-      assert.equal(await running, 143);
+      let exitCode: number;
+      try {
+        await waitForFile(marker, 5_000);
+        assert.ok(
+          fs.existsSync(`${lockDirPath}.active.json`),
+          'ownership is published while running',
+        );
+      } finally {
+        process.emit('SIGTERM');
+        exitCode = await running;
+      }
+      assert.equal(exitCode, 143);
       assert.throws(() => process.kill(Number(fs.readFileSync(marker, 'utf8')), 0), /ESRCH/);
       assert.equal(fs.existsSync(lockDirPath), false, 'gate must release the lock');
       assert.equal(fs.existsSync(`${lockDirPath}.active.json`), false);

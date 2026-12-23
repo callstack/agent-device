@@ -10,13 +10,12 @@ export function announceFileSource(file: string, valueSource: string): string {
   return `{ const fs = require('node:fs'); fs.writeFileSync(${partial}, JSON.stringify(${valueSource})); fs.renameSync(${partial}, ${JSON.stringify(file)}); }`;
 }
 
-const POLL_INTERVAL_MS = 10;
-
-/** Waits for at least `timeoutMs` until `file` exists, then fails. */
+/** Waits until `file` exists, and throws when `timeoutMs` is up. */
 export async function waitForFile(file: string, timeoutMs: number): Promise<void> {
-  for (let waitedMs = 0; waitedMs < timeoutMs; waitedMs += POLL_INTERVAL_MS) {
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
     if (fs.existsSync(file)) return;
-    await setTimeout(POLL_INTERVAL_MS);
+    if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${file}`);
+    await setTimeout(10);
   }
-  throw new Error(`Timed out waiting for ${file}`);
 }
