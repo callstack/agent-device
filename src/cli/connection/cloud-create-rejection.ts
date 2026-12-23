@@ -4,7 +4,11 @@
 
 import { AppError, CLOUD_ATTACHMENT_REASONS } from '@agent-device/kernel/errors';
 import { isCanonicalPackageName } from '@agent-device/contracts/hosted-attachment';
-import { readCloudServerText, recordCloudServerProse } from '../cloud-response.ts';
+import {
+  cloudRejectionCode,
+  readCloudServerText,
+  recordCloudServerProse,
+} from '../cloud-response.ts';
 import { CLOUD_SESSION_API_REASONS } from './cloud-session-api-reasons.ts';
 import { hostedPluginRequiredError } from './cloud-plugin-attachment.ts';
 import { clientUpgradeRequired, isClientUpgradeRequired } from './cloud-client-upgrade.ts';
@@ -71,7 +75,7 @@ export function genericCreateRejection(
   reason?: 'invalid_request',
   body?: Record<string, unknown>,
 ): AppError {
-  const code = status === 401 || status === 403 ? 'UNAUTHORIZED' : 'COMMAND_FAILED';
+  const code = cloudRejectionCode(status);
   const prose = readCloudServerText(body?.message) ?? readCloudServerText(body?.detail);
   const fallback = code === 'UNAUTHORIZED' && !prose ? body?.error : undefined;
   const explanation = prose ?? readCloudServerText(fallback);

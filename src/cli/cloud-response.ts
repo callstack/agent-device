@@ -84,9 +84,12 @@ export async function readBoundedCloudJson(response: Response, maxBytes: number)
   }
 }
 
+export function cloudRejectionCode(status: number): 'UNAUTHORIZED' | 'COMMAND_FAILED' {
+  return status === 401 || status === 403 ? 'UNAUTHORIZED' : 'COMMAND_FAILED';
+}
+
 function rejectedCloudRequest(status: number, message: string): AppError {
-  const code = status === 401 || status === 403 ? 'UNAUTHORIZED' : 'COMMAND_FAILED';
-  return new AppError(code, message, {
+  return new AppError(cloudRejectionCode(status), message, {
     status,
     ...(status === 429 || status >= 500
       ? { retriable: true, hint: 'Retry the request later. Do not sign in again.' }
