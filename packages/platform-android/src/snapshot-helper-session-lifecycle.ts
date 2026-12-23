@@ -444,13 +444,6 @@ async function borrowSession(params: AndroidSnapshotHelperSessionStart) {
 async function resolveAndroidSnapshotHelperSession(
   params: AndroidSnapshotHelperSessionStart,
 ): Promise<AndroidSnapshotHelperSession | undefined> {
-  if (isAndroidSnapshotHelperSessionBackedOff(params.identity)) {
-    emitDiagnostic({
-      phase: 'android_snapshot_helper_session_acquisition',
-      data: { outcome: 'backed-off' },
-    });
-    return undefined;
-  }
   return await inSessionTransition(
     params.deviceKey,
     async () => {

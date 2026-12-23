@@ -20,6 +20,7 @@ import {
   androidSnapshotHelperSessionGenerationChanged,
   isAndroidSnapshotHelperSessionGenerationChanged,
   isAndroidSnapshotHelperSessionPeerUnverified,
+  isAndroidSnapshotHelperSessionUnreached,
   sendAndroidSnapshotHelperSessionCommand,
   type AndroidSnapshotHelperSessionSendOutcome,
 } from './snapshot-helper-session-protocol.ts';
@@ -92,15 +93,20 @@ async function captureFromHeldSession(
     // Read before the retirement below, which ends the process: a process that is still running
     // has no cause of its own to report, and the retirement never waits for one.
     const instrumentation = session.processRecord.current();
-    await retireFailedAndroidSnapshotHelperSession({
-      session,
-      command: 'snapshot',
-      failedAfterMs: Date.now() - requestedAtMs,
-      fallbackBudgetMs: resolveAndroidSnapshotHelperCaptureOptions(options).commandTimeoutMs,
-      reusedSessionTimedOut: reused && isAndroidSnapshotHelperSessionRequestTimeout(error),
-      signal: options.signal,
-      cause: error,
-    });
+    // A new session that was never reached would fail the same way on every start, so it backs off.
+    if (reused && isAndroidSnapshotHelperSessionUnreached(error)) {
+      await stopGoneSession(session, 'snapshot', error, options.signal);
+    } else {
+      await retireFailedAndroidSnapshotHelperSession({
+        session,
+        command: 'snapshot',
+        failedAfterMs: Date.now() - requestedAtMs,
+        fallbackBudgetMs: resolveAndroidSnapshotHelperCaptureOptions(options).commandTimeoutMs,
+        reusedSessionTimedOut: reused && isAndroidSnapshotHelperSessionRequestTimeout(error),
+        signal: options.signal,
+        cause: error,
+      });
+    }
     options.signal?.throwIfAborted();
     emitDiagnostic({
       level: 'warn',
@@ -368,14 +374,19 @@ async function retireUnreachedSession(
     });
     return;
   }
-  const stopped = await stopAndroidSnapshotHelperSession(session, {
-    signal: params.signal,
-    cause: error,
-  });
-  if (!stopped) {
-    params.signal?.throwIfAborted();
-    throw androidSnapshotHelperSessionGenerationChanged(params.action, session.port);
-  }
+  await stopGoneSession(session, params.action, error, params.signal);
+}
+
+/** Stops a session whose helper is gone, with no backoff, so the next command may start anew. */
+async function stopGoneSession(
+  session: AndroidSnapshotHelperSession,
+  command: string,
+  cause: unknown,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (await stopAndroidSnapshotHelperSession(session, { signal, cause })) return;
+  signal?.throwIfAborted();
+  throw androidSnapshotHelperSessionGenerationChanged(command, session.port);
 }
 
 /**
