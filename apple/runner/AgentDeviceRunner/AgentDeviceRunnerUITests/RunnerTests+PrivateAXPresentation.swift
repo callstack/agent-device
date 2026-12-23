@@ -14,6 +14,7 @@ struct PrivateAXFields {
   let enabled: Bool
   let focused: Bool?
   let selected: Bool?
+  let isRemote: Bool
   let actions: [String]?
   let children: [[String: Any]]
 }
@@ -61,6 +62,7 @@ extension RunnerTests {
       enabled: privateAXPresentationBool(raw["enabled"]) ?? true,
       focused: privateAXPresentationBool(raw["focused"]) == true ? true : nil,
       selected: privateAXPresentationBool(raw["selected"]) == true ? true : nil,
+      isRemote: privateAXPresentationBool(raw["isRemote"]) == true,
       actions: raw["actions"] as? [String],
       children: raw["children"] as? [[String: Any]] ?? []
     )
@@ -79,7 +81,7 @@ extension RunnerTests {
       focused: fields.focused, selected: fields.selected,
       hittable: false,
       depth: depth, parentIndex: parentIndex, hiddenContentAbove: nil, hiddenContentBelow: nil,
-      actions: fields.actions)
+      actions: fields.actions, isRemote: fields.isRemote)
   }
 
   /// Copies the reported string verbatim; only nil reads as no string here.
