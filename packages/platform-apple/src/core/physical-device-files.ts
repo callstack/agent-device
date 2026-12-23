@@ -2,12 +2,15 @@ import path from 'node:path';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import { AppError } from '@agent-device/kernel/errors';
-import { type ExecResult, isCommandTimeoutError } from '@agent-device/host-kit/command';
+import { isCommandTimeoutError } from '@agent-device/host-kit/command';
 import { ensureHostDirectory } from '@agent-device/host-kit/host-file';
 import { Deadline } from '@agent-device/host-kit/retry';
 import { IOS_RUNNER_SCREENSHOT_COPY_TIMEOUT_MS } from './config.ts';
-import { resolveIosDevicectlHint } from './devicectl.ts';
-import { runXcrun } from './tool-provider.ts';
+import {
+  type IosDevicectlJsonOutcome,
+  resolveIosDevicectlHint,
+  runIosDevicectlJsonRequest,
+} from './devicectl.ts';
 
 const IOS_COPY_UNLOCK_HINT =
   'Unlock the device and retry; file copy can stall or fail while an iOS device is locked.';
@@ -44,10 +47,11 @@ export async function copyCoreDeviceRunnerFile(
     await ensureHostDirectory(path.dirname(outPath));
     options?.signal?.throwIfAborted();
   }
-  const failures: ExecResult[] = [];
+  const failures: Extract<IosDevicectlJsonOutcome, { ok: false }>[] = [];
   for (const domainIdentifier of identifiers) {
-    const copyResult = await runXcrun(
-      [
+    const outcome = await runIosDevicectlJsonRequest({
+      jsonPrefix: 'agent-device-ios-file-copy',
+      args: [
         'devicectl',
         'device',
         'copy',
@@ -63,12 +67,9 @@ export async function copyCoreDeviceRunnerFile(
         '--domain-identifier',
         domainIdentifier,
       ],
-      {
-        allowFailure: true,
-        timeoutMs: resolveCopyTimeoutMs(deadline, timeoutMs),
-        signal: options?.signal,
-      },
-    ).catch((error: unknown) => {
+      timeoutMs: resolveCopyTimeoutMs(deadline, timeoutMs),
+      signal: options?.signal,
+    }).catch((error: unknown) => {
       if (isCommandTimeoutError(error) && error instanceof AppError) {
         throw new AppError(
           error.code,
@@ -79,22 +80,23 @@ export async function copyCoreDeviceRunnerFile(
       }
       throw error;
     });
-    if (copyResult.exitCode === 0) return;
-    failures.push(copyResult);
+    // A copy that exited 0 without readable JSON is still on disk.
+    if (outcome.ok || outcome.reason === 'unreadable-json') return;
+    failures.push(outcome);
   }
 
   const failure =
     failures.find(
-      ({ stdout, stderr }) => !`${stderr}\n${stdout}`.includes(MISSING_CONTAINER_TEXT),
+      ({ result }) => !`${result.stderr}\n${result.stdout}`.includes(MISSING_CONTAINER_TEXT),
     ) ?? failures.at(-1);
-  const { stdout = '', stderr = '', exitCode = 1 } = failure ?? {};
+  const { stdout = '', stderr = '', exitCode = 1 } = failure?.result ?? {};
   const copyError = stderr.trim() || stdout.trim() || `devicectl exited with code ${exitCode}`;
   throw new AppError(
     'COMMAND_FAILED',
     `Failed to copy ${isAppGroup ? 'App Group' : 'runner'} file from iOS device: ${copyError}`,
     {
       hint:
-        resolveIosDevicectlHint(stdout, stderr) ??
+        resolveIosDevicectlHint(stdout, stderr, failure?.payload) ??
         (isAppGroup ? APP_GROUP_COPY_HINT : IOS_COPY_UNLOCK_HINT),
     },
   );

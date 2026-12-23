@@ -160,24 +160,17 @@ test('resolveIosDevicectlHint explains how to pair an unpaired device', () => {
   assert.match(String(hint), /passcode/);
 });
 
-test('resolveIosDevicectlHint says a missing file does not exist, whatever its name contains', () => {
-  // Captured from devicectl on a physical iPhone, with the report name replaced.
-  const hint = resolveIosDevicectlHint(
-    '',
-    'ERROR: Failed to retrieve the file node for Retired/PasscodeDemo.ips (com.apple.dt.CoreDeviceError error 7000 (0x1B58))',
-  );
+test('resolveIosDevicectlHint reads error 7000 from the typed payload, whatever the path contains', () => {
+  // Domain, code and text captured from devicectl on a physical iPhone, with the name replaced.
+  const stderr =
+    'ERROR: Failed to retrieve the file node for Retired/PasscodeDemo.ips (com.apple.dt.CoreDeviceError error 7000 (0x1B58))';
+  const hintFor = (domain: string, code: number) =>
+    String(resolveIosDevicectlHint('', stderr, { error: { domain, code } }));
 
-  assert.match(String(hint), /does not exist/);
-  assert.doesNotMatch(String(hint), /unlock/i);
-});
-
-test('resolveIosDevicectlHint reads only the complete error number 7000 as a missing file', () => {
-  const hint = resolveIosDevicectlHint(
-    '',
-    'The device is locked. (com.apple.dt.CoreDeviceError error 70001)',
-  );
-
-  assert.match(String(hint), /^Unlock the device/);
+  assert.match(hintFor('com.apple.dt.CoreDeviceError', 7000), /may not exist/);
+  assert.doesNotMatch(hintFor('com.apple.dt.CoreDeviceError', 7000), /unlock/i);
+  assert.doesNotMatch(hintFor('com.apple.dt.CoreDeviceError', 70001), /may not exist/);
+  assert.doesNotMatch(hintFor('NSPOSIXErrorDomain', 7000), /may not exist/);
 });
 
 test('resolveIosDevicectlHint suggests unlocking on locked-device and CoreDevice timeout errors', () => {

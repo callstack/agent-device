@@ -36,6 +36,8 @@ type IosDeviceProcessesPayload = {
 
 type IosDevicectlErrorPayload = {
   error?: {
+    code?: unknown;
+    domain?: unknown;
     userInfo?: {
       NSUnderlyingError?: {
         error?: {
@@ -50,29 +52,38 @@ type IosDevicectlErrorPayload = {
 export async function runIosDevicectl(
   args: string[],
   context: { action: string; deviceId: string },
-  options: {
-    signal?: AbortSignal;
-    timeoutMs?: number;
-  } = {},
 ): Promise<void> {
   const fullArgs: ['devicectl', ...string[]] = ['devicectl', ...args];
   const result = await runXcrun(fullArgs, {
     allowFailure: true,
-    signal: options.signal,
-    timeoutMs: options.timeoutMs ?? IOS_DEVICECTL_TIMEOUT_MS,
+    timeoutMs: IOS_DEVICECTL_TIMEOUT_MS,
   });
   if (result.exitCode === 0) return;
+  throw createIosDevicectlFailure(`Failed to ${context.action}`, context.deviceId, {
+    args: fullArgs,
+    result,
+  });
+}
+
+/** The error of a devicectl command that exited non-zero, with the hint its answer supports. */
+export function createIosDevicectlFailure(
+  message: string,
+  deviceId: string,
+  failure: Readonly<{ args: string[]; result: ExecResult; payload?: unknown }>,
+  fallbackHint: string = IOS_DEVICECTL_DEFAULT_HINT,
+): AppError {
+  const { args, result, payload } = failure;
   const { stdout, stderr } = result;
-  throw new AppError(
+  return new AppError(
     'COMMAND_FAILED',
-    `Failed to ${context.action}`,
+    message,
     execFailureDetails(result, {
       cmd: 'xcrun',
-      args: fullArgs,
+      args,
       stdout,
       stderr,
-      deviceId: context.deviceId,
-      hint: resolveIosDevicectlHint(stdout, stderr) ?? IOS_DEVICECTL_DEFAULT_HINT,
+      deviceId,
+      hint: resolveIosDevicectlHint(stdout, stderr, payload) ?? fallbackHint,
     }),
   );
 }
@@ -346,21 +357,11 @@ export async function runIosDevicectlJsonCommand(
   if (outcome.ok) return outcome.payload;
 
   if (outcome.reason === 'command-failed') {
-    const { stdout, stderr } = outcome.result;
-    throw new AppError(
-      'COMMAND_FAILED',
+    throw createIosDevicectlFailure(
       options.failureMessage,
-      execFailureDetails(outcome.result, {
-        cmd: 'xcrun',
-        args: outcome.args,
-        stdout,
-        stderr,
-        deviceId: device.id,
-        hint:
-          resolveIosDevicectlHint(stdout, stderr) ??
-          options.fallbackHint ??
-          IOS_DEVICECTL_DEFAULT_HINT,
-      }),
+      device.id,
+      outcome,
+      options.fallbackHint,
     );
   }
   throw new AppError('COMMAND_FAILED', options.parseFailureMessage, {
@@ -455,13 +456,19 @@ export const IOS_DEVICE_DEVELOPER_DISK_IMAGE_HINT =
 export const IOS_DEVICE_UNREACHABLE_HINT =
   'CoreDevice cannot reach the device. Connect it by cable or to the same network as this Mac, unlock it, and wait until Xcode Devices lists it as available, then retry.';
 
-export function resolveIosDevicectlHint(stdout: string, stderr: string): string | null {
-  const text = `${stdout}\n${stderr}`.toLowerCase();
-  // First, because this line quotes the path, and a name such as `PasscodeDemo.ips` must not read as
-  // a locked device.
-  if (/coredeviceerror error 7000\b/.test(text)) {
-    return 'That file does not exist on the iOS device. Check the path or list the current files, then retry.';
+/** `payload` is the JSON that a command run with `--json-output` wrote when it failed. */
+export function resolveIosDevicectlHint(
+  stdout: string,
+  stderr: string,
+  payload?: unknown,
+): string | null {
+  const error = (payload as IosDevicectlErrorPayload | null | undefined)?.error;
+  // First, because the text quotes the path, and a name such as `PasscodeDemo.ips` must not read as a
+  // locked device. The code alone does not tell a missing file from a failed transfer.
+  if (error?.domain === 'com.apple.dt.CoreDeviceError' && error.code === 7000) {
+    return 'That file may not exist on the iOS device, or its transfer failed. Check the path or list the current files, then retry.';
   }
+  const text = `${stdout}\n${stderr}`.toLowerCase();
   if (text.includes('device is busy') && text.includes('connecting')) {
     return 'iOS device is still connecting. Keep it unlocked and connected by cable until it is fully available in Xcode Devices, then retry.';
   }

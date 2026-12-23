@@ -12,7 +12,11 @@ import { isCommandTimeoutError } from '@agent-device/host-kit/command';
 import { ensureHostDirectory } from '@agent-device/host-kit/host-file';
 import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
 import { IOS_DEVICECTL_TIMEOUT_MS } from './config.ts';
-import { runIosDevicectl, runIosDevicectlJsonCommand } from './devicectl.ts';
+import {
+  createIosDevicectlFailure,
+  runIosDevicectlJsonCommand,
+  runIosDevicectlJsonRequest,
+} from './devicectl.ts';
 
 const DEFAULT_CRASH_LIMIT = 20;
 const MAX_CRASH_LIMIT = 200;
@@ -234,8 +238,10 @@ async function copySelectedCrashReports(
     const localPath = path.join(outDir, ...file.relativePath.split('/'));
     try {
       await ensureHostDirectory(path.dirname(localPath));
-      await runIosDevicectl(
-        [
+      const outcome = await runIosDevicectlJsonRequest({
+        jsonPrefix: 'agent-device-ios-crash-copy',
+        args: [
+          'devicectl',
           'device',
           'copy',
           'from',
@@ -248,9 +254,14 @@ async function copySelectedCrashReports(
           '--destination',
           localPath,
         ],
-        { action: `copy crash log ${file.relativePath}`, deviceId },
-        { timeoutMs: remainingDevicectlTimeoutMs(deadlineAtMs), signal },
-      );
+        timeoutMs: remainingDevicectlTimeoutMs(deadlineAtMs),
+        signal,
+      });
+      // A copy that exited 0 without readable JSON is still on disk.
+      if (!outcome.ok && outcome.reason === 'command-failed') {
+        const message = `Failed to copy crash log ${file.relativePath}`;
+        throw createIosDevicectlFailure(message, deviceId, outcome);
+      }
       reports.push({ ...file, outcome: 'pulled', localPath });
     } catch (copyError) {
       if (isRequestCanceledError(copyError)) throw copyError;
