@@ -1,11 +1,9 @@
-import { AppError } from '@agent-device/kernel/errors';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { DeviceBindingRequest } from '@agent-device/contracts/platform-runtime';
 import type { DeviceLease } from '@agent-device/contracts/device';
-import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
 import {
   PLATFORM_RUNTIME_REASONS,
   providerRuntimeOwner,
@@ -43,6 +41,7 @@ import {
   daemonRuntimeDepsFixture,
 } from '../../__tests__/support/daemon-runtime-deps-fixture.ts';
 import { createLifecycleDeviceRuntimeGatewaySpies } from '../../__tests__/support/test-device-runtime-gateway.ts';
+import { applicationLifecycleRuntimeFixture } from '../../__tests__/support/application-lifecycle-runtime-fixture.ts';
 import { makeAndroidSession, makeIosSession } from '../../__tests__/support/session-factories.ts';
 import type { DaemonRuntimeDeps } from './daemon-runtime-deps.ts';
 import type { RpcBody } from './http-server-session-lease-touch.fixtures.ts';
@@ -102,20 +101,6 @@ async function startProviderDaemon(deps: Partial<DaemonRuntimeDeps>, inheritedLe
   return { runtime, registry: leaseProbe.registries[0], store: leaseProbe.store, stateDir };
 }
 
-async function heartbeatEnded(
-  runtime: Awaited<ReturnType<typeof startProviderDaemon>>['runtime'],
-  leaseId: string,
-) {
-  const result = await leaseRpc(runtime, 'heartbeat', { leaseId });
-  expect(result.error?.data?.details?.reason).toBe(LEASE_REASONS.instanceEnded.reason);
-}
-
-function endedInstance(): AppError {
-  return new AppError('COMMAND_FAILED', 'Provider instance ended', {
-    reason: LEASE_REASONS.instanceEnded.reason,
-  });
-}
-
 async function closeProviderDaemon(
   runtime: Awaited<ReturnType<typeof startProviderDaemon>>['runtime'],
 ) {
@@ -150,14 +135,9 @@ async function leaseRpc(
   return (await response.json()) as RpcBody;
 }
 
-test.each([
-  ['heartbeat', false],
-  ['heartbeat', true],
-  ['expiry', false],
-  ['expiry', true],
-] as const)(
-  '%s retires a disconnected provider session without rebinding its device (stored hints=%s)',
-  async (trigger, storedHints) => {
+test.each([false, true])(
+  'expiry retires a disconnected provider session without rebinding its device (stored hints=%s)',
+  async (storedHints) => {
     const release = vi.fn(async (_lease: DeviceLease) => ({ release: 'confirmed' as const }));
     const { gateway, bind } = createLifecycleDeviceRuntimeGatewaySpies();
     const { runtime, registry, store } = await startProviderDaemon({
@@ -172,9 +152,6 @@ test.each([
           ),
       },
       leaseLifecycleProvider: {
-        heartbeat: async () => {
-          throw endedInstance();
-        },
         release,
       },
     });
@@ -186,8 +163,7 @@ test.each([
     });
     if (storedHints) store.setRuntimeHints('leased', { metroHost: 'dev.example' });
     try {
-      if (trigger === 'heartbeat') await heartbeatEnded(runtime, lease.leaseId);
-      await vi.advanceTimersByTimeAsync(trigger === 'heartbeat' ? 0 : 1_000);
+      await vi.advanceTimersByTimeAsync(1_000);
       expect(store.get('leased')).toBeUndefined();
       expect(bind).not.toHaveBeenCalled();
       expect(release.mock.calls.map(([entry]) => entry.leaseId)).toEqual([lease.leaseId]);
@@ -199,6 +175,52 @@ test.each([
     }
   },
 );
+
+test('expiry clears the hints for the app they were set for once across cleanup retries', async () => {
+  const release = vi.fn(async (_lease: DeviceLease) => ({ release: 'confirmed' as const }));
+  const clearRuntimeHints = vi.fn(async () => {});
+  const { gateway, bind } = createLifecycleDeviceRuntimeGatewaySpies(async (device, signal) => ({
+    ...(await applicationLifecycleRuntimeFixture(device, signal)),
+    clearRuntimeHints,
+  }));
+  const bindRuntime = bind.getMockImplementation()!;
+  bind.mockImplementationOnce(async (input) => ({
+    ...(await bindRuntime(input)),
+    [Symbol.asyncDispose]: async () => {
+      throw new Error('binding disposal failed');
+    },
+  }));
+  const { runtime, registry, store } = await startProviderDaemon({
+    deviceRuntimeGateway: {
+      ...gateway,
+      applicationLifecycle: applicationLifecycleResourceFixture(),
+    },
+    leaseLifecycleProvider: { release },
+  });
+  const lease = registry.allocateLease(providerLease);
+  store.publish('leased', {
+    ...makeIosSession('leased'),
+    appBundleId: 'com.example.active',
+    lease,
+  });
+  store.setRuntimeHints(
+    'leased',
+    { metroHost: 'scoped.example', metroPort: 8082 },
+    'com.example.bound',
+  );
+  try {
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(release).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(release.mock.calls.map(([entry]) => entry.leaseId)).toEqual([lease.leaseId]);
+    expect(clearRuntimeHints).toHaveBeenCalledExactlyOnceWith({
+      appId: 'com.example.bound',
+      values: { metroHost: 'scoped.example', metroPort: '8082' },
+    });
+  } finally {
+    await closeProviderDaemon(runtime);
+  }
+});
 
 test('close retires a disconnected ADC lease through release-only facts without binding local Android', async () => {
   const owner = providerRuntimeOwner('adc', 'fixture');
