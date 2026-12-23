@@ -210,7 +210,7 @@ describe.skipIf(process.platform === 'win32')('an app that another process launc
     expect(app.changes()).toEqual(['input tap 1 1']);
   });
 
-  test('an open waits for the owner to restart the app, and then attaches again', async () => {
+  test('an open refuses while the attached app is stopped, and attaches again after its owner restarts it', async () => {
     const first = await startForeignApp();
     const session = await bound();
     await session.open(input);

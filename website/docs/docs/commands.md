@@ -177,8 +177,8 @@ agent-device open dev.example --platform android --serial apksim:demo --session 
 
 Use `open <package> <url>` to open a link. After the app is open, `open <url>` is enough.
 A running app that Agent Device launched or attached to receives the link without a restart. If no app
-runs on the instance, `open <package> <url>` starts it. If an attached app is stopped, wait for its owner
-to restart it, then attach again.
+runs on the instance and the session is not attached, `open <package> <url>` starts it. If an attached app
+is stopped, wait for its owner to restart it, then attach again.
 Agent Device opens the link only in that app, never in a browser on your Mac.
 If the app has no activity for the link, `open` fails with reason `android_apksim_link_not_opened`.
 Intent extras cannot be combined with a link, and `open` returns `INVALID_ARGS` for them.
