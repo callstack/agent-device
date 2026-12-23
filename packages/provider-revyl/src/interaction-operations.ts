@@ -140,8 +140,9 @@ export const REVYL_TELEPHONY_UNAVAILABLE = unavailableFact(
 
 /**
  * The interactor-backed interaction cells a live Revyl session serves. Everything available here
- * rides the session's device-proxy actions and a live session always has them, so the cells are
- * available together. The display density comes from the device session, on Android only.
+ * except the display density rides the session's device-proxy actions and a live session always has
+ * them, so the cells are available together. The display density comes from the device session, on
+ * Android only.
  */
 export function revylInteractionOperationFacts(
   device: Pick<DeviceInfo, 'platform'>,
