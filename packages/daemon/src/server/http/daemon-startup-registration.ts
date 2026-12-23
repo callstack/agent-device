@@ -21,6 +21,14 @@ const DAEMON_REGISTRATION_REASONS = {
   refused: { reason: 'daemon_registration_refused' },
 } as const satisfies ReasonTable<'daemon lifecycle'>;
 
+export function daemonRegistrationRefusalHint(details: AppError['details']): string | undefined {
+  return details?.reason === DAEMON_REGISTRATION_REASONS.refused.reason &&
+    details.status === 'busy' &&
+    typeof details.hint === 'string'
+    ? details.hint
+    : undefined;
+}
+
 export async function acquireDaemonStartupRegistration(options: {
   paths: DaemonPaths;
   rollback: StartupRollback;

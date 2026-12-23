@@ -1,5 +1,10 @@
 import { asAppError } from '@agent-device/kernel/errors';
-import { daemonStartupExitCode, reportDaemonClose, startDaemonRuntime } from '@agent-device/daemon';
+import {
+  daemonRegistrationRefusalHint,
+  daemonStartupExitCode,
+  reportDaemonClose,
+  startDaemonRuntime,
+} from '@agent-device/daemon';
 import {
   isStandaloneDaemon,
   openDaemonStartupProgress,
@@ -70,12 +75,7 @@ async function runDaemon(): Promise<void> {
 
 runDaemon().catch((error) => {
   const { message, details } = asAppError(error);
-  const hint =
-    details?.reason === 'daemon_registration_refused' &&
-    details.status === 'busy' &&
-    typeof details.hint === 'string'
-      ? `${details.hint}\n`
-      : '';
-  process.stderr.write(`Daemon error: ${message}\n${hint}`);
+  const hint = daemonRegistrationRefusalHint(details);
+  process.stderr.write(`Daemon error: ${message}\n${hint === undefined ? '' : `${hint}\n`}`);
   process.exit(daemonStartupExitCode(error));
 });
