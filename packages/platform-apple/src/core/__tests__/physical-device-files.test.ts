@@ -15,7 +15,10 @@ import { mkdtempForTest } from '../../__tests__/tmp-dir.ts';
  * candidate bundle ids in order. The shapes below pin the retry boundary (one success stops the
  * loop) and each source of the reported message.
  */
-const missingContainer = (bundleId: string) => `ERROR: No container for bundle with ID ${bundleId}`;
+/** devicectl's own text; the bundle id is appended so that a test can tell the candidates apart. */
+const missingContainer = (bundleId: string) =>
+  `ERROR: An unknown error occurred. (com.apple.dt.CoreDeviceError error -1 (0xFFFFFFFF))
+           The operation couldn’t be completed. (ContainerLookupErrorDomain error -1.) ${bundleId}`;
 
 bindTestCommandHost();
 

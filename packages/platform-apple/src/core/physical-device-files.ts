@@ -15,8 +15,8 @@ const IOS_COPY_UNLOCK_HINT =
 const APP_GROUP_COPY_HINT =
   'Check that the remote path names an existing file in the App Group container and that the device is still connected, then retry.';
 
-/** Only chooses which failure to report: this CoreDevice text is not confirmed on a phone. */
-const MISSING_CONTAINER_TEXT = 'No container for bundle with ID';
+/** Only chooses which failure to report. Captured from devicectl 651.13.5 on an iPhone. */
+const MISSING_CONTAINER_TEXT = 'ContainerLookupErrorDomain error -1';
 
 export async function copyCoreDeviceRunnerFile(
   device: DeviceInfo,
