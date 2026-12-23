@@ -3,7 +3,6 @@ import {
   intersectRects,
   isGeometricallyActionable,
   isPositiveFiniteRect,
-  rectContains,
 } from '@agent-device/kernel/rect';
 import {
   areRectsApproximatelyEqual,
@@ -18,7 +17,11 @@ import {
   type BranchState,
   type GeometryDecision,
 } from './geometry-policy.ts';
-import { isScrollableSnapshotType } from './tree.ts';
+import {
+  collectChildrenByParent,
+  collectSubtreeByParentLinks,
+  isScrollableSnapshotType,
+} from './tree.ts';
 import type {
   IosSnapshotFoldOptions,
   IosSnapshotFoldPolicy,
@@ -263,6 +266,8 @@ export function markIosFloatingBarAreas(
   complete: readonly RawSnapshotNode[] = nodes,
 ): RawSnapshotNode[] {
   const bars = collectFloatingBars(complete);
+  if (bars.length === 0) return [...nodes];
+  const childrenByParent = collectChildrenByParent(complete);
   return nodes.map((node) => {
     const { rect } = node;
     if (!isPositiveFiniteRect(rect)) return node;
@@ -272,14 +277,29 @@ export function markIosFloatingBarAreas(
       .filter(({ area }) => intersectRects(area, rect))
       .map(({ area }) => area);
     if (areas.length === 0) return node;
-    const inner = complete.filter(
-      ({ rect: held }) =>
-        isPositiveFiniteRect(held) &&
-        rectContains(rect, held) &&
-        !areRectsApproximatelyEqual(rect, held),
-    );
+    const inner = complete
+      .filter((candidate) =>
+        complete === nodes ? candidate === node : isSameNode(candidate, node),
+      )
+      .flatMap((owner) => collectSubtreeByParentLinks(owner, childrenByParent))
+      .flatMap((held) => {
+        if (!isPositiveFiniteRect(held.rect) || areRectsApproximatelyEqual(rect, held.rect))
+          return [];
+        const clipped = intersectRects(rect, held.rect);
+        return clipped ? [{ ...held, rect: clipped }] : [];
+      });
     return attachSnapshotNodeFloatingBars({ ...node }, { areas, inner });
   });
+}
+
+/** A scoped or depth-limited tree is renumbered, so its nodes are found again by what they say. */
+function isSameNode(left: RawSnapshotNode, right: RawSnapshotNode): boolean {
+  return (
+    left.type === right.type &&
+    left.label === right.label &&
+    left.identifier === right.identifier &&
+    areRectsApproximatelyEqual(left.rect, right.rect)
+  );
 }
 
 /** Each outermost bar-sized node a toolbar host draws outside its scroll and tab content. */

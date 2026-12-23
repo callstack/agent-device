@@ -61,13 +61,18 @@ const FLOATING_SEARCH: readonly Shape[] = [
   },
 ];
 
-/** The runner's answer to a snapshot request: a scoped one carries the unscoped tree beside it. */
-function runnerSnapshot(tree: RawSnapshotNode[], options: { scope?: string; full?: boolean } = {}) {
+/** The runner's answer to a snapshot request: a cut one carries the whole tree beside it. */
+function runnerSnapshot(
+  tree: RawSnapshotNode[],
+  options: { scope?: string; depth?: number; full?: boolean } = {},
+) {
   const request = createIosSnapshotRequest({
     interactiveOnly: options.full !== true,
     scope: options.scope,
+    depth: options.depth,
   });
-  const nodes = options.scope === undefined ? tree : scopedNodes(tree, options.scope);
+  const isWhole = options.scope === undefined && options.depth === undefined;
+  const nodes = isWhole ? tree : cutNodes(tree, options);
   return presentIosRunnerSnapshot(
     {
       stage: 'presented',
@@ -75,9 +80,7 @@ function runnerSnapshot(tree: RawSnapshotNode[], options: { scope?: string; full
         producer: 'apple-runner',
         intent: 'full',
         payload: { nodes, truncated: false },
-        ...(options.scope === undefined
-          ? {}
-          : { qualityPayload: { nodes: tree, truncated: false, scope: null } }),
+        ...(isWhole ? {} : { qualityPayload: { nodes: tree, truncated: false, scope: null } }),
       },
       validation: {
         presentationKey: buildIosSnapshotPresentationKey(request),
@@ -114,11 +117,14 @@ function simulatorSnapshot(
   ).nodes;
 }
 
-function scopedNodes(tree: RawSnapshotNode[], label: string): RawSnapshotNode[] {
-  const start = tree.findIndex((node) => node.label === label);
+function cutNodes(
+  tree: RawSnapshotNode[],
+  { scope, depth = Infinity }: { scope?: string; depth?: number },
+): RawSnapshotNode[] {
+  const start = scope === undefined ? 0 : tree.findIndex((node) => node.label === scope);
   const kept = new Map([[start, 0]]);
   for (const node of tree.slice(start + 1)) {
-    if (node.parentIndex !== undefined && kept.has(node.parentIndex))
+    if (kept.has(node.parentIndex!) && node.depth! - tree[start]!.depth! <= depth)
       kept.set(node.index, kept.size);
   }
   return [...kept].map(([from, index]) => {
@@ -211,22 +217,21 @@ test('a row with no point clear of the floating bar is pressed at its center wit
   });
 });
 
-test('a press never steps onto a child control that a depth limit removed', async () => {
-  const child = { x: 181, y: 756, width: 40, height: 12 };
+test.each([
+  { name: 'inside the row', child: { x: 181, y: 756, width: 40, height: 12 } },
+  { name: 'past the row edge', child: { x: 181, y: 754, width: 40, height: 14 } },
+])('a press never steps onto a child control $name', async ({ child }) => {
   const [host, ...bar] = FLOATING_SEARCH;
   const tree = listTree(ROW, [
     { type: 'Button', label: 'Info', rect: child, parent: 3 },
     host!,
     ...bar.map((shape) => ({ ...shape, parent: shape.parent! + 1 })),
   ]);
-  for (const depth of [3, undefined]) {
-    const nodes = simulatorSnapshot(tree, { depth });
-    assert.equal(
-      nodes.some((node) => node.label === 'Info'),
-      depth === undefined,
-    );
-    assert.deepEqual(await press(nodes), { ...CENTER, warningReason: BESIDE_BAR });
-  }
+  const expected = { ...CENTER, warningReason: BESIDE_BAR };
+  assert.deepEqual(await press(runnerSnapshot(tree)), expected);
+  assert.deepEqual(await press(runnerSnapshot(tree, { depth: 3 })), expected);
+  assert.deepEqual(await press(simulatorSnapshot(tree)), expected);
+  assert.deepEqual(await press(simulatorSnapshot(tree, { depth: 3 })), expected);
 });
 
 test('fill beside the bar keeps both of its warnings', async () => {
