@@ -53,11 +53,6 @@ export async function runIosDevicectl(
   options: {
     signal?: AbortSignal;
     timeoutMs?: number;
-    /**
-     * Treat a non-zero exit as success when its output matches — e.g. an
-     * uninstall of an app that is already gone.
-     */
-    tolerateOutput?: (stdout: string, stderr: string) => boolean;
   } = {},
 ): Promise<void> {
   const fullArgs: ['devicectl', ...string[]] = ['devicectl', ...args];
@@ -68,7 +63,6 @@ export async function runIosDevicectl(
   });
   if (result.exitCode === 0) return;
   const { stdout, stderr } = result;
-  if (options.tolerateOutput?.(stdout, stderr)) return;
   throw new AppError(
     'COMMAND_FAILED',
     `Failed to ${context.action}`,
@@ -465,8 +459,8 @@ export function resolveIosDevicectlHint(stdout: string, stderr: string): string 
   const text = `${stdout}\n${stderr}`.toLowerCase();
   // First, because this line quotes the path, and a name such as `PasscodeDemo.ips` must not read as
   // a locked device.
-  if (text.includes('coredeviceerror error 7000')) {
-    return 'The file or crash report no longer exists on the iOS device. Check the path, or run debug crashes again to list the current reports.';
+  if (/coredeviceerror error 7000\b/.test(text)) {
+    return 'That file does not exist on the iOS device. Check the path or list the current files, then retry.';
   }
   if (text.includes('device is busy') && text.includes('connecting')) {
     return 'iOS device is still connecting. Keep it unlocked and connected by cable until it is fully available in Xcode Devices, then retry.';
