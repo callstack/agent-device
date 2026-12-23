@@ -19,7 +19,7 @@ import { captureAndroidUiHierarchy } from '../snapshot.ts';
 import { executeAndroidTouchHelperDoubleTap } from '../touch-helper.ts';
 import {
   createPersistentSnapshotHelperProvider,
-  type FakeAndroidProcess,
+  FakeAndroidProcess,
 } from './snapshot-helper-session.fixtures.ts';
 import { androidTouchHelperResultRecord } from './touch-helper.fixtures.ts';
 
@@ -50,6 +50,7 @@ async function warmRoute() {
     snapshotHelperArtifact: artifact,
     exec: async (args, options) => {
       calls.push(args.join(' '));
+      if (args.join(' ').startsWith('shell input ')) return { exitCode: 0, stdout: '', stderr: '' };
       if (args[0] === 'install') return { exitCode: 0, stdout: 'Success', stderr: '' };
       if (args.includes('instrument')) {
         return {
@@ -117,12 +118,10 @@ test('a gesture the session never received checks the install before its one-sho
 test('a ready session of another build does not vouch for the selected one', async () => {
   const route = await warmRoute();
 
-  await route.run(
-    async () => {
-      await prepareAndroidAutomationHelper(device, undefined, 'live-session');
-    },
-    { ...route.provider, snapshotHelperArtifact: newerHelper },
-  );
+  const newer = { ...route.provider, snapshotHelperArtifact: newerHelper };
+  await route.run(() => pressAndroid(device, 10, 20), newer);
+  assert.equal(route.inputs.length, 0);
+  await route.run(route.capture, newer).catch(() => undefined);
 
   assert.ok(route.calls.some((call) => call.startsWith('install ')));
 });
@@ -144,4 +143,60 @@ test('a capture the session never received leaves the next capture free to start
   await route.run(route.capture).catch(() => undefined);
 
   assert.equal(route.spawnArgs.length, 2);
+});
+
+test('a new session whose first capture is refused backs off instead of starting again', async () => {
+  const servers: net.Server[] = [];
+  const spawnArgs: (readonly string[])[] = [];
+  const base = createPersistentSnapshotHelperProvider({
+    calls: [],
+    spawnArgs,
+    processes: [],
+    servers,
+  });
+  const provider: AndroidAdbProvider = {
+    ...base,
+    snapshotHelperArtifact: artifact,
+    exec: async (args, options) =>
+      trustedInstalledSnapshotHelperResult(args) ?? (await base.exec(args, options)),
+    // The helper reports ready, but nothing listens on this host, as with a remote adb server.
+    spawn: (args, options) => {
+      const child = base.spawn!(args, options);
+      const server = servers.at(-1)!;
+      server.once('listening', () => server.close());
+      return child;
+    },
+  };
+  const capture = () =>
+    withAndroidAdbProvider(provider, { serial: device.id }, () =>
+      captureAndroidUiHierarchy(device, { helperSessionScope: 'daemon-session' }),
+    );
+
+  await capture().catch(() => undefined);
+  assert.equal(spawnArgs.length, 1);
+  await capture().catch(() => undefined);
+
+  assert.equal(spawnArgs.length, 1);
+});
+
+test('a build in its start backoff replaces the ready session of another build one-shot', async () => {
+  const route = await warmRoute();
+  const newer = { ...route.provider, snapshotHelperArtifact: newerHelper };
+  const failing: AndroidAdbProvider = {
+    ...newer,
+    spawn: () => {
+      const child = new FakeAndroidProcess();
+      setImmediate(() => child.emitExit(1, null));
+      return child;
+    },
+  };
+  await route.run(route.capture, failing).catch(() => undefined);
+  await route.run(route.capture);
+  const starts = route.spawnArgs.length;
+  route.calls.length = 0;
+
+  await route.run(route.capture, newer).catch(() => undefined);
+
+  assert.equal(route.spawnArgs.length, starts);
+  assert.ok(route.calls.some((call) => call.includes('am instrument')));
 });

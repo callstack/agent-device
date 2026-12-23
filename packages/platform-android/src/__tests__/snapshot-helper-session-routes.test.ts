@@ -223,7 +223,7 @@ test.each([false, true])('install stops only its route session, canceled %s', as
     await assert.rejects(
       recoverAndroidSnapshotHelperRetirement({ deviceKey: a.key(), adb: a.provider.exec }),
       (error: { details?: { cause?: string } }) =>
-        error.details?.cause === 'The helper package was replaced.',
+        error.details?.cause === controller.signal.reason.message,
     );
 });
 

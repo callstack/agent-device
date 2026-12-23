@@ -28,10 +28,7 @@ import {
   ANDROID_SNAPSHOT_HELPER_WAIT_FOR_IDLE_QUIET_MS,
   ANDROID_SNAPSHOT_HELPER_WAIT_FOR_IDLE_TIMEOUT_MS,
 } from './snapshot-helper-types.ts';
-import type {
-  AndroidSnapshotHelperSessionHelperIdentity,
-  AndroidSnapshotHelperSessionLaunch,
-} from './snapshot-helper-session-protocol.ts';
+import type { AndroidSnapshotHelperSessionLaunch } from './snapshot-helper-session-protocol.ts';
 import type {
   AndroidAdbExecutor,
   AndroidSnapshotHelperArtifact,
@@ -42,6 +39,7 @@ import type {
 import type { AndroidAdbProvider } from './adb-executor.ts';
 import type { AndroidSnapshotHelperInstallCheck } from './snapshot-helper-install.ts';
 import { retireCanceledAndroidSnapshotHelperCommand } from './snapshot-helper-retirement.ts';
+import type { AndroidSnapshotHelperSessionHelperIdentity } from './snapshot-helper-session-lifecycle.ts';
 
 type AndroidSnapshotHelperChunk = {
   index: number | undefined;

@@ -3,12 +3,9 @@ import { emitDiagnostic, withDiagnosticTimer } from '@agent-device/host-kit/diag
 import {
   bindAndroidHelperAdmission,
   isAndroidHelperBorrowed,
-  isCurrentAndroidSnapshotHelperSession,
   operationEpoch,
   prepareAndroidHelperInstall,
-  type AndroidSnapshotHelperSession,
 } from './snapshot-helper-session-lifecycle.ts';
-import { matchesSessionHelperIdentity } from './snapshot-helper-session-protocol.ts';
 import { androidAdbExecutorSource } from './adb-provider-normalization.ts';
 import { isAndroidHelperStateShared } from './snapshot-helper-retirement.ts';
 import {
@@ -219,53 +216,12 @@ export function createAndroidHelperInstallStep(
     return install;
   };
   const check = createAndroidSnapshotHelperInstallCheck(runCheck, cacheKey, verification);
-  const prepare = async (use: 'live-session' | 'package' = 'package') => {
-    const install = await prepareAndroidHelperInstall(
-      deviceKey,
-      async (session) =>
-        (use === 'live-session' && session
-          ? installProvenBySession(session, artifact)
-          : undefined) ?? (await check.ensure()),
-      signal,
-    );
-    firstReason ??= install.reason;
-    return install;
-  };
+  const prepare = () => prepareAndroidHelperInstall(deviceKey, check, signal);
   return {
     ...check,
     prepare,
-    // A route-less command can only launch one-shot. Verify inside that turn, once per launch.
-    prepareForLaunch: () => (cacheKey ? prepare('live-session') : undefined),
-    firstReason: () => firstReason,
-  };
-}
-
-// Android ends the helper process when its package is replaced or removed, so a ready session of the
-// selected build on this route already proves the install. The command's check stays unrun, so a
-// later launch of the same command still verifies for itself.
-function installProvenBySession(
-  session: AndroidSnapshotHelperSession,
-  { manifest }: AndroidSnapshotHelperArtifact,
-): AndroidSnapshotHelperInstallResult | undefined {
-  const { packageName, versionCode, sha256 } = manifest;
-  const selected = {
-    packageName,
-    runner: manifest.instrumentationRunner,
-    helperVersionCode: versionCode,
-    sha256,
-  };
-  if (
-    !isCurrentAndroidSnapshotHelperSession(session) ||
-    !matchesSessionHelperIdentity(session.helper, selected)
-  )
-    return undefined;
-  return {
-    packageName,
-    versionCode,
-    installedVersionCode: versionCode,
-    installedSha256: sha256,
-    installed: false,
-    reason: 'current',
+    /** `current` when no launch needed the check: a ready session served the command. */
+    firstReason: () => firstReason ?? 'current',
   };
 }
 

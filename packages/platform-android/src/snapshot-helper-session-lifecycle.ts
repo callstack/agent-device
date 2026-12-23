@@ -65,7 +65,6 @@ import {
   allocateAndroidSnapshotHelperSessionPort,
   androidSnapshotHelperSessionGenerationChanged,
   androidSnapshotHelperSessionLaunchArgs,
-  type AndroidSnapshotHelperSessionHelperIdentity,
   waitForAndroidSnapshotHelperSessionReady,
 } from './snapshot-helper-session-protocol.ts';
 
@@ -84,6 +83,14 @@ const SNAPSHOT_HELPER_OWNERSHIP_REASONS = {
   // The helper process exited before its session could be published.
   unpublished: { reason: 'android-snapshot-helper-session-unpublished' },
 } as const satisfies ReasonTable<'android snapshot helper ownership'>;
+
+export type AndroidSnapshotHelperSessionHelperIdentity = {
+  packageName: string;
+  runner: string;
+  helperVersion?: string;
+  helperVersionCode?: number;
+  sha256?: string;
+};
 
 export type AndroidSnapshotHelperSession = {
   identity: string;
@@ -437,13 +444,6 @@ async function borrowSession(params: AndroidSnapshotHelperSessionStart) {
 async function resolveAndroidSnapshotHelperSession(
   params: AndroidSnapshotHelperSessionStart,
 ): Promise<AndroidSnapshotHelperSession | undefined> {
-  if (isAndroidSnapshotHelperSessionBackedOff(params.identity)) {
-    emitDiagnostic({
-      phase: 'android_snapshot_helper_session_acquisition',
-      data: { outcome: 'backed-off' },
-    });
-    return undefined;
-  }
   return await inSessionTransition(
     params.deviceKey,
     async () => {
@@ -794,9 +794,7 @@ export async function stopAndroidSnapshotHelperSession(
 /** Initial preparation takes a turn. Launches already in a turn call the same check directly. */
 export async function prepareAndroidHelperInstall(
   deviceKey: string,
-  check: (
-    session?: AndroidSnapshotHelperSession,
-  ) => ReturnType<AndroidSnapshotHelperInstallCheck['ensure']>,
+  check: AndroidSnapshotHelperInstallCheck,
   signal?: AbortSignal,
 ) {
   const checkAdmission = bindAndroidHelperAdmission(deviceKey);
@@ -805,7 +803,7 @@ export async function prepareAndroidHelperInstall(
     async () => {
       checkAdmission();
       const session = sessions().get(deviceKey);
-      const install = await check(session);
+      const install = await check.ensure();
       const cause = 'The helper package was replaced.';
       if (session && install.installed) await stopRegisteredSession(deviceKey, session, { cause });
       checkAdmission();

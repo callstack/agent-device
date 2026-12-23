@@ -15,7 +15,6 @@ import type { AndroidSnapshotHelperInstallCheck } from './snapshot-helper-instal
 import {
   ANDROID_SNAPSHOT_HELPER_SESSION_MAX_COMMAND_BYTES,
   isAndroidSnapshotHelperSessionRequestTimeout,
-  matchesSessionHelperIdentity,
   parseAndroidSnapshotHelperSessionTouchResponse,
   requestAndroidSnapshotHelperSessionSnapshot,
   androidSnapshotHelperSessionGenerationChanged,
@@ -23,7 +22,6 @@ import {
   isAndroidSnapshotHelperSessionPeerUnverified,
   isAndroidSnapshotHelperSessionUnreached,
   sendAndroidSnapshotHelperSessionCommand,
-  type AndroidSnapshotHelperSessionHelperIdentity,
   type AndroidSnapshotHelperSessionSendOutcome,
 } from './snapshot-helper-session-protocol.ts';
 import {
@@ -39,6 +37,7 @@ import {
   trackAndroidHelperRouteOperation,
   type AndroidSnapshotHelperSession,
   type AndroidSnapshotHelperSessionAcquisition,
+  type AndroidSnapshotHelperSessionHelperIdentity,
 } from './snapshot-helper-session-lifecycle.ts';
 
 export async function captureAndroidSnapshotWithHelperSession(
@@ -94,7 +93,8 @@ async function captureFromHeldSession(
     // Read before the retirement below, which ends the process: a process that is still running
     // has no cause of its own to report, and the retirement never waits for one.
     const instrumentation = session.processRecord.current();
-    if (isAndroidSnapshotHelperSessionUnreached(error)) {
+    // A new session that was never reached would fail the same way on every start, so it backs off.
+    if (reused && isAndroidSnapshotHelperSessionUnreached(error)) {
       await stopGoneSession(session, 'snapshot', error, options.signal);
     } else {
       await retireFailedAndroidSnapshotHelperSession({
@@ -431,4 +431,21 @@ function sessionTouchFailure(
   return action === 'input' && headers.injected === 'false'
     ? discloseDispatch(failure, 'no')
     : discloseHelperTouchDispatch(action, failure);
+}
+
+/**
+ * A session serves a command only when it runs exactly the build the command selected: the same
+ * package, runner, versionCode and APK digest. `helperVersion` is the release label of that build,
+ * so it adds nothing to the match.
+ */
+function matchesSessionHelperIdentity(
+  session: AndroidSnapshotHelperSessionHelperIdentity,
+  requested: AndroidSnapshotHelperSessionHelperIdentity,
+): boolean {
+  return (
+    session.packageName === requested.packageName &&
+    session.runner === requested.runner &&
+    session.helperVersionCode === requested.helperVersionCode &&
+    session.sha256 === requested.sha256
+  );
 }

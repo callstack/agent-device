@@ -98,31 +98,6 @@ export function isAndroidSnapshotHelperSessionRequestTimeout(error: unknown): bo
   );
 }
 
-export type AndroidSnapshotHelperSessionHelperIdentity = {
-  packageName: string;
-  runner: string;
-  helperVersion?: string;
-  helperVersionCode?: number;
-  sha256?: string;
-};
-
-/**
- * A session serves a command only when it runs exactly the build the command selected: the same
- * package, runner, versionCode and APK digest. `helperVersion` is the release label of that build,
- * so it adds nothing to the match.
- */
-export function matchesSessionHelperIdentity(
-  session: AndroidSnapshotHelperSessionHelperIdentity,
-  requested: AndroidSnapshotHelperSessionHelperIdentity,
-): boolean {
-  return (
-    session.packageName === requested.packageName &&
-    session.runner === requested.runner &&
-    session.helperVersionCode === requested.helperVersionCode &&
-    session.sha256 === requested.sha256
-  );
-}
-
 /** The connection ended before the helper said anything: its process is gone, not slow or untrusted. */
 export function isAndroidSnapshotHelperSessionUnreached(error: unknown): boolean {
   return (

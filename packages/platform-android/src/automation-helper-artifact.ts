@@ -43,10 +43,9 @@ export function androidAutomationHelperIdentity(artifact: AndroidSnapshotHelperA
 export async function prepareAndroidAutomationHelper(
   device: DeviceInfo,
   signal?: AbortSignal,
-  use: 'live-session' | 'package' = 'package',
 ): Promise<PreparedAndroidAutomationHelper> {
   const plan = await planAndroidAutomationHelper(bindAndroidHelperRoute(device, signal), signal);
-  const install = await plan.installCheck.prepare(use);
+  const install = await plan.installCheck.prepare();
   signal?.throwIfAborted();
   return { ...plan, install };
 }
