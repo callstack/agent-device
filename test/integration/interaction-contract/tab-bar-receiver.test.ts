@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
+import { aroundEach, describe, test } from 'vitest';
 import { assertRpcOk } from '../provider-scenarios/assertions.ts';
+import {
+  PROVIDER_SCENARIO_SETUP_TIMEOUT_MS,
+  type ProviderScenarioHarness,
+} from '../provider-scenarios/harness.ts';
+import type { ProviderScenarioTranscript } from '../provider-scenarios/transcript.ts';
 import { runnerSnapshotEntry, runnerTapEntry, withIosContractDaemon } from './daemon-harness.ts';
 
 const SCREEN_RECT = { x: 0, y: 0, width: 402, height: 874 };
@@ -118,39 +123,49 @@ for (const [scenario, receiverChain, admitted] of [
     false,
   ],
 ] as const) {
-  test(`UITabBar receiver admission: ${scenario}`, async () => {
-    await withIosContractDaemon(
-      [
-        runnerSnapshotEntry(NODES),
-        {
-          command: 'ios.runner.touchReceiver',
-          result: {
-            receiverRead: 'measured',
-            receiverChain,
+  describe(`UITabBar receiver admission: ${scenario}`, () => {
+    let daemon: ProviderScenarioHarness;
+    let transcript: ProviderScenarioTranscript;
+    aroundEach(async (runTest) => {
+      await withIosContractDaemon(
+        [
+          runnerSnapshotEntry(NODES),
+          {
+            command: 'ios.runner.touchReceiver',
+            result: {
+              receiverRead: 'measured',
+              receiverChain,
+            },
           },
+          ...(admitted ? [runnerTapEntry({ x: 166, y: 822 })] : []),
+        ],
+        async (session, script) => {
+          daemon = session;
+          transcript = script;
+          await runTest();
         },
-        ...(admitted ? [runnerTapEntry({ x: 166, y: 822 })] : []),
-      ],
-      async (daemon, transcript) => {
-        const snapshot = assertRpcOk<{ nodes: Array<{ ref?: string; label?: string }> }>(
-          await daemon.callCommand('snapshot', [], { snapshotInteractiveOnly: true }),
-        );
-        const calendar = snapshot.nodes.find((candidate) => candidate.label === 'Calendar');
-        assert.ok(calendar?.ref, 'expected Calendar tab ref in snapshot');
+      );
+    }, PROVIDER_SCENARIO_SETUP_TIMEOUT_MS);
 
-        const result = await daemon.callCommand('press', [`@${calendar.ref}`]);
-        if (admitted) {
-          assertRpcOk(result);
-        } else {
-          const details = result.json?.error?.data?.details;
-          assert.equal(details?.reason, 'target_covered', JSON.stringify(result.json));
-          assert.equal(details?.dispatched, 'no');
-        }
-        assert.equal(
-          transcript.calls.filter((call) => call.command === 'ios.runner.tap').length,
-          Number(admitted),
-        );
-      },
-    );
+    test('dispatches only to an admitted receiver', async () => {
+      const snapshot = assertRpcOk<{ nodes: Array<{ ref?: string; label?: string }> }>(
+        await daemon.callCommand('snapshot', [], { snapshotInteractiveOnly: true }),
+      );
+      const calendar = snapshot.nodes.find((candidate) => candidate.label === 'Calendar');
+      assert.ok(calendar?.ref, 'expected Calendar tab ref in snapshot');
+
+      const result = await daemon.callCommand('press', [`@${calendar.ref}`]);
+      if (admitted) {
+        assertRpcOk(result);
+      } else {
+        const details = result.json?.error?.data?.details;
+        assert.equal(details?.reason, 'target_covered', JSON.stringify(result.json));
+        assert.equal(details?.dispatched, 'no');
+      }
+      assert.equal(
+        transcript.calls.filter((call) => call.command === 'ios.runner.tap').length,
+        Number(admitted),
+      );
+    });
   });
 }
