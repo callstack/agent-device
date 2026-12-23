@@ -8,6 +8,7 @@ import {
   prepareAndroidHelperInstall,
   type AndroidSnapshotHelperSession,
 } from './snapshot-helper-session-lifecycle.ts';
+import { matchesSessionHelperIdentity } from './snapshot-helper-session-protocol.ts';
 import { androidAdbExecutorSource } from './adb-provider-normalization.ts';
 import { isAndroidHelperStateShared } from './snapshot-helper-retirement.ts';
 import {
@@ -218,12 +219,13 @@ export function createAndroidHelperInstallStep(
     return install;
   };
   const check = createAndroidSnapshotHelperInstallCheck(runCheck, cacheKey, verification);
-  const prepare = () => prepareAndroidHelperInstall(deviceKey, () => check.ensure(), signal);
-  const prepareForSession = async () => {
+  const prepare = async (use: 'live-session' | 'package' = 'package') => {
     const install = await prepareAndroidHelperInstall(
       deviceKey,
       async (session) =>
-        (session && installProvenBySession(session, artifact)) ?? (await check.ensure()),
+        (use === 'live-session' && session
+          ? installProvenBySession(session, artifact)
+          : undefined) ?? (await check.ensure()),
       signal,
     );
     firstReason ??= install.reason;
@@ -233,8 +235,7 @@ export function createAndroidHelperInstallStep(
     ...check,
     prepare,
     // A route-less command can only launch one-shot. Verify inside that turn, once per launch.
-    prepareForLaunch: () => (cacheKey ? prepareForSession() : undefined),
-    prepareForSession,
+    prepareForLaunch: () => (cacheKey ? prepare('live-session') : undefined),
     firstReason: () => firstReason,
   };
 }
@@ -246,14 +247,16 @@ function installProvenBySession(
   session: AndroidSnapshotHelperSession,
   { manifest }: AndroidSnapshotHelperArtifact,
 ): AndroidSnapshotHelperInstallResult | undefined {
-  const { helper } = session;
   const { packageName, versionCode, sha256 } = manifest;
+  const selected = {
+    packageName,
+    runner: manifest.instrumentationRunner,
+    helperVersionCode: versionCode,
+    sha256,
+  };
   if (
     !isCurrentAndroidSnapshotHelperSession(session) ||
-    helper.packageName !== packageName ||
-    helper.runner !== manifest.instrumentationRunner ||
-    helper.helperVersionCode !== versionCode ||
-    helper.sha256 !== sha256
+    !matchesSessionHelperIdentity(session.helper, selected)
   )
     return undefined;
   return {

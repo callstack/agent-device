@@ -65,6 +65,7 @@ import {
   allocateAndroidSnapshotHelperSessionPort,
   androidSnapshotHelperSessionGenerationChanged,
   androidSnapshotHelperSessionLaunchArgs,
+  type AndroidSnapshotHelperSessionHelperIdentity,
   waitForAndroidSnapshotHelperSessionReady,
 } from './snapshot-helper-session-protocol.ts';
 
@@ -83,14 +84,6 @@ const SNAPSHOT_HELPER_OWNERSHIP_REASONS = {
   // The helper process exited before its session could be published.
   unpublished: { reason: 'android-snapshot-helper-session-unpublished' },
 } as const satisfies ReasonTable<'android snapshot helper ownership'>;
-
-export type AndroidSnapshotHelperSessionHelperIdentity = {
-  packageName: string;
-  runner: string;
-  helperVersion?: string;
-  helperVersionCode?: number;
-  sha256?: string;
-};
 
 export type AndroidSnapshotHelperSession = {
   identity: string;

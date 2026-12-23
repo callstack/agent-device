@@ -134,3 +134,14 @@ test('a command that runs the package itself checks it even while a session is r
 
   assert.ok(checks(route.calls) >= 1);
 });
+
+test('a capture the session never received leaves the next capture free to start a session', async () => {
+  const route = await warmRoute();
+  // The helper is gone, and the host has not seen its process exit yet.
+  await new Promise((resolve) => route.servers[0]!.close(resolve));
+
+  await route.run(route.capture).catch(() => undefined);
+  await route.run(route.capture).catch(() => undefined);
+
+  assert.equal(route.spawnArgs.length, 2);
+});

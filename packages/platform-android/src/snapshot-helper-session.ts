@@ -15,12 +15,15 @@ import type { AndroidSnapshotHelperInstallCheck } from './snapshot-helper-instal
 import {
   ANDROID_SNAPSHOT_HELPER_SESSION_MAX_COMMAND_BYTES,
   isAndroidSnapshotHelperSessionRequestTimeout,
+  matchesSessionHelperIdentity,
   parseAndroidSnapshotHelperSessionTouchResponse,
   requestAndroidSnapshotHelperSessionSnapshot,
   androidSnapshotHelperSessionGenerationChanged,
   isAndroidSnapshotHelperSessionGenerationChanged,
   isAndroidSnapshotHelperSessionPeerUnverified,
+  isAndroidSnapshotHelperSessionUnreached,
   sendAndroidSnapshotHelperSessionCommand,
+  type AndroidSnapshotHelperSessionHelperIdentity,
   type AndroidSnapshotHelperSessionSendOutcome,
 } from './snapshot-helper-session-protocol.ts';
 import {
@@ -36,7 +39,6 @@ import {
   trackAndroidHelperRouteOperation,
   type AndroidSnapshotHelperSession,
   type AndroidSnapshotHelperSessionAcquisition,
-  type AndroidSnapshotHelperSessionHelperIdentity,
 } from './snapshot-helper-session-lifecycle.ts';
 
 export async function captureAndroidSnapshotWithHelperSession(
@@ -92,15 +94,19 @@ async function captureFromHeldSession(
     // Read before the retirement below, which ends the process: a process that is still running
     // has no cause of its own to report, and the retirement never waits for one.
     const instrumentation = session.processRecord.current();
-    await retireFailedAndroidSnapshotHelperSession({
-      session,
-      command: 'snapshot',
-      failedAfterMs: Date.now() - requestedAtMs,
-      fallbackBudgetMs: resolveAndroidSnapshotHelperCaptureOptions(options).commandTimeoutMs,
-      reusedSessionTimedOut: reused && isAndroidSnapshotHelperSessionRequestTimeout(error),
-      signal: options.signal,
-      cause: error,
-    });
+    if (isAndroidSnapshotHelperSessionUnreached(error)) {
+      await stopGoneSession(session, 'snapshot', error, options.signal);
+    } else {
+      await retireFailedAndroidSnapshotHelperSession({
+        session,
+        command: 'snapshot',
+        failedAfterMs: Date.now() - requestedAtMs,
+        fallbackBudgetMs: resolveAndroidSnapshotHelperCaptureOptions(options).commandTimeoutMs,
+        reusedSessionTimedOut: reused && isAndroidSnapshotHelperSessionRequestTimeout(error),
+        signal: options.signal,
+        cause: error,
+      });
+    }
     options.signal?.throwIfAborted();
     emitDiagnostic({
       level: 'warn',
@@ -368,14 +374,19 @@ async function retireUnreachedSession(
     });
     return;
   }
-  const stopped = await stopAndroidSnapshotHelperSession(session, {
-    signal: params.signal,
-    cause: error,
-  });
-  if (!stopped) {
-    params.signal?.throwIfAborted();
-    throw androidSnapshotHelperSessionGenerationChanged(params.action, session.port);
-  }
+  await stopGoneSession(session, params.action, error, params.signal);
+}
+
+/** Stops a session whose helper is gone, with no backoff, so the next command may start anew. */
+async function stopGoneSession(
+  session: AndroidSnapshotHelperSession,
+  command: string,
+  cause: unknown,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (await stopAndroidSnapshotHelperSession(session, { signal, cause })) return;
+  signal?.throwIfAborted();
+  throw androidSnapshotHelperSessionGenerationChanged(command, session.port);
 }
 
 /**
@@ -420,21 +431,4 @@ function sessionTouchFailure(
   return action === 'input' && headers.injected === 'false'
     ? discloseDispatch(failure, 'no')
     : discloseHelperTouchDispatch(action, failure);
-}
-
-/**
- * A session serves a command only when it runs exactly the build the command selected: the same
- * package, runner, versionCode and APK digest. `helperVersion` is the release label of that build,
- * so it adds nothing to the match.
- */
-function matchesSessionHelperIdentity(
-  session: AndroidSnapshotHelperSessionHelperIdentity,
-  requested: AndroidSnapshotHelperSessionHelperIdentity,
-): boolean {
-  return (
-    session.packageName === requested.packageName &&
-    session.runner === requested.runner &&
-    session.helperVersionCode === requested.helperVersionCode &&
-    session.sha256 === requested.sha256
-  );
 }

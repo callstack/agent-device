@@ -46,10 +46,7 @@ export async function prepareAndroidAutomationHelper(
   use: 'live-session' | 'package' = 'package',
 ): Promise<PreparedAndroidAutomationHelper> {
   const plan = await planAndroidAutomationHelper(bindAndroidHelperRoute(device, signal), signal);
-  const install =
-    use === 'live-session'
-      ? await plan.installCheck.prepareForSession()
-      : await plan.installCheck.prepare();
+  const install = await plan.installCheck.prepare(use);
   signal?.throwIfAborted();
   return { ...plan, install };
 }
