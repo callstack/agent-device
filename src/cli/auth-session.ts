@@ -6,8 +6,7 @@ import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { type EnvMap } from '@agent-device/kernel/source-value';
 import { parseCliSessionRecord, type CliSessionRecord } from './cli-session-format.ts';
-import { readDeviceAuthApproval } from './device-auth-approval.ts';
-import { asCloudRecord, isCloudText as hasToken } from './cloud-response.ts';
+import { readDeviceAuthApproval, type DeviceAuthPollResponse } from './device-auth-approval.ts';
 import { writeStderrBestEffort } from '@agent-device/host-kit/stderr';
 
 // The transport loads when a request is made, so a command that reads no cloud auth stays off it.
@@ -56,6 +55,20 @@ type DeviceAuthStartResponse = {
   verificationUriComplete?: string;
   expiresIn?: number;
   interval?: number;
+};
+
+type CliSessionRefreshResponse = {
+  accessToken?: string;
+  /** A replacement for the stored credential, when the cloud rotates it on refresh. */
+  refreshCredential?: string;
+  /** The access token's expiry. Not the session's: read `cliSession.expiresAt` for that. */
+  expiresAt?: string;
+  cliSession?: {
+    /** The session expiry, which a cloud may slide with use. */
+    expiresAt?: string;
+  };
+  status?: string;
+  error?: string;
 };
 
 export type AuthIo = {
@@ -161,7 +174,7 @@ export async function loginWithDeviceAuth(options: {
   const { admitCredentialDestination } =
     await import('@agent-device/host-kit/credential-admission');
   admitCredentialDestination(cloudBaseUrl, env);
-  const startBody = await postCloudAuthJson({
+  const start = await postCloudAuthJson<DeviceAuthStartResponse>({
     baseUrl: cloudBaseUrl,
     pathName: DEVICE_AUTH_START_PATH,
     body: {
@@ -173,7 +186,7 @@ export async function loginWithDeviceAuth(options: {
     },
     fetchImpl: options.io?.fetch,
   });
-  const start = await readDeviceAuthStart(startBody);
+  await assertDeviceAuthStart(start);
 
   await presentVerificationUrl(start, authMode === 'local-browser', options.io);
 
@@ -706,7 +719,7 @@ async function refreshAgentToken(options: {
   sessionExpiresAt?: string;
 }> {
   // The refresh goes to the URL stored with the session, never to an override.
-  const body = await postCloudAuthJson({
+  const response = await postCloudAuthJson<CliSessionRefreshResponse>({
     baseUrl: await resolveCloudBaseUrl({}, options.session.cloudBaseUrl),
     pathName: CLI_SESSION_REFRESH_PATH,
     body: {
@@ -725,18 +738,18 @@ async function refreshAgentToken(options: {
   // Revocation is answered before the tokens: a response that reports it is refused even when it
   // also carries credentials. The refusal names only its own reason: `status` and `error` are
   // response-supplied text and can echo a credential back into the command's output.
-  const response = asCloudRecord(body) ?? {};
   const revoked = readCliSessionRevocation(response);
   if (revoked) throw revoked;
   if (hasToken(response.accessToken)) {
-    const sessionExpiresAt = asCloudRecord(response.cliSession)?.expiresAt;
     return {
       accessToken: response.accessToken.trim(),
-      expiresAt: typeof response.expiresAt === 'string' ? response.expiresAt : undefined,
+      expiresAt: response.expiresAt,
       ...(hasToken(response.refreshCredential)
         ? { refreshCredential: response.refreshCredential }
         : {}),
-      ...(hasToken(sessionExpiresAt) ? { sessionExpiresAt } : {}),
+      ...(hasToken(response.cliSession?.expiresAt)
+        ? { sessionExpiresAt: response.cliSession.expiresAt }
+        : {}),
     };
   }
   throw new AppError('UNAUTHORIZED', 'Failed to refresh CLI session.', {
@@ -752,7 +765,8 @@ async function refreshAgentToken(options: {
  * own text is never copied: a hostile value under those keys can echo a credential into output.
  */
 function readCliSessionRevocation(parsed: unknown): AppError | undefined {
-  const { status, error } = asCloudRecord(parsed) ?? {};
+  if (typeof parsed !== 'object' || parsed === null) return undefined;
+  const { status, error } = parsed as { status?: unknown; error?: unknown };
   if (status !== 'revoked' && error !== 'revoked') return undefined;
   return new AppError('UNAUTHORIZED', 'Stored cloud CLI session was revoked.', {
     hint: 'Run agent-device auth login again, or set AGENT_DEVICE_DAEMON_AUTH_TOKEN.',
@@ -774,7 +788,7 @@ async function pollDeviceAuth(options: {
   // device-auth-poll helper as fetchImpl.
   fetchImpl?: typeof fetch;
   now?: () => number;
-}): Promise<Record<string, unknown>> {
+}): Promise<DeviceAuthPollResponse> {
   const now = options.now ?? Date.now;
   const timeoutMs = Math.min((options.expiresIn ?? 600) * 1000, DEVICE_POLL_TIMEOUT_MS);
   const deadline = now() + timeoutMs;
@@ -783,13 +797,12 @@ async function pollDeviceAuth(options: {
     (options.interval ?? DEFAULT_POLL_INTERVAL_MS / 1000) * 1000,
   );
   while (now() < deadline) {
-    const body = await postCloudAuthJson({
+    const response = await postCloudAuthJson<DeviceAuthPollResponse>({
       baseUrl: options.cloudBaseUrl,
       pathName: DEVICE_AUTH_POLL_PATH,
       body: { deviceCode: options.deviceCode },
       fetchImpl: options.fetchImpl,
     });
-    const response = asCloudRecord(body) ?? {};
     if (isDeviceAuthApproved(response)) {
       return response;
     }
@@ -804,7 +817,7 @@ async function pollDeviceAuth(options: {
   throw new AppError('TIMEOUT', 'Device authorization expired before approval.');
 }
 
-function isDeviceAuthApproved({ status, error, accessToken }: Record<string, unknown>): boolean {
+function isDeviceAuthApproved({ status, error, accessToken }: DeviceAuthPollResponse): boolean {
   if (status === 'approved') return error === undefined || error === null || error === '';
   return status === undefined && error === undefined && hasToken(accessToken);
 }
@@ -819,8 +832,7 @@ type UnusableDeviceAuthStartField =
  * Both verification URIs are printed and one of them is launched, so the start response is checked
  * as it arrives rather than at each use.
  */
-async function readDeviceAuthStart(body: unknown): Promise<DeviceAuthStartResponse> {
-  const response = asCloudRecord(body) ?? {};
+async function assertDeviceAuthStart(response: DeviceAuthStartResponse): Promise<void> {
   if (!hasToken(response.deviceCode)) {
     throw unusableDeviceAuthStartResponse('deviceCode');
   }
@@ -840,16 +852,6 @@ async function readDeviceAuthStart(body: unknown): Promise<DeviceAuthStartRespon
   ) {
     throw unusableDeviceAuthStartResponse('verificationUriComplete');
   }
-  return {
-    deviceCode: response.deviceCode,
-    userCode: response.userCode,
-    verificationUri: response.verificationUri,
-    verificationUriComplete: hasToken(response.verificationUriComplete)
-      ? response.verificationUriComplete
-      : undefined,
-    expiresIn: typeof response.expiresIn === 'number' ? response.expiresIn : undefined,
-    interval: typeof response.interval === 'number' ? response.interval : undefined,
-  };
 }
 
 function unusableDeviceAuthStartResponse(field: UnusableDeviceAuthStartField): AppError {
@@ -972,6 +974,10 @@ function isExpired(expiresAt: string | undefined, now: (() => number) | undefine
   const timestamp = Date.parse(expiresAt);
   if (!Number.isFinite(timestamp)) return true;
   return timestamp <= (now?.() ?? Date.now());
+}
+
+function hasToken(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
 }
 
 async function sleep(ms: number): Promise<void> {

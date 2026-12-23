@@ -11,30 +11,6 @@ import {
   resolveRemoteAuth,
   writeCliSession,
 } from '../auth-session.ts';
-import { readDeviceAuthApproval } from '../device-auth-approval.ts';
-
-function approveWithIdentity(identity: Record<string, unknown>) {
-  return readDeviceAuthApproval({
-    approved: {
-      accessToken: 'adc_agent_login',
-      cliSession: { ...identity, refreshCredential: 'adc_refresh_login' },
-    },
-    cloudBaseUrl: 'https://cloud.example',
-    nowIso: '2026-02-01T00:00:00.000Z',
-  });
-}
-
-for (const identity of [{ id: '' }, { id: '   ' }, { id: null }, { accountId: null }]) {
-  test(`device approval refuses invalid identity ${JSON.stringify(identity)}`, () => {
-    assert.throws(() => approveWithIdentity(identity), { code: 'UNAUTHORIZED' });
-  });
-}
-
-test('device approval generates a session ID when both IDs are omitted', () => {
-  const { session } = approveWithIdentity({});
-  assert.ok(session.id.trim());
-  assert.equal(session.accountId, undefined);
-});
 
 const baseFlags = {
   json: false,

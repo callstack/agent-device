@@ -65,7 +65,7 @@ const answer: Route = {
 
 const BODY = { deviceCode: 'device-secret' };
 const post = (origin: string) =>
-  postCloudAuthJson({ baseUrl: origin, pathName: '/start', body: BODY });
+  postCloudAuthJson<{ accessToken: string }>({ baseUrl: origin, pathName: '/start', body: BODY });
 const posted = (path: string) => ({
   method: 'POST',
   path,
