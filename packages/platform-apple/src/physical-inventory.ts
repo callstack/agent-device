@@ -3,22 +3,17 @@ import type {
   PlatformRequestScope,
 } from '@agent-device/contracts/platform-runtime-host';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { completeDevicectlSections } from './core/devicectl-device.ts';
+import { isRecord } from '@agent-device/kernel/record';
 import {
   mapDevicectlAppleDevice,
   resolveAppleOs,
   resolveAppleTargetFromLabel,
-  type DevicectlAppleDevice,
 } from './inventory-classification.ts';
 
 const IOS_DEVICECTL_LIST_TIMEOUT_MS = 8_000;
 const XCTRACE_SECTION_HEADER_PATTERN = /^==\s*(.+?)\s*==$/;
 const XCTRACE_DEVICE_LINE_PATTERN =
   /^(?<name>.+?)\s+(?:\[(?<idBracket>[^[\]]+)\]|\((?<osVersion>[^)]+)\)\s+\((?<idParen>[^)]+)\))\s*$/;
-
-type DevicectlListDevicesPayload = {
-  result?: { devices?: DevicectlAppleDevice[] };
-};
 
 export function parseXctracePhysicalAppleDevices(output: string): DeviceInfo[] {
   const devices: DeviceInfo[] = [];
@@ -120,15 +115,18 @@ async function listPhysicalDevicesFromDevicectl(
       scope.signal,
     );
     if (result.exitCode !== 0) return { devices, complete: false };
-    const payload = JSON.parse(await temporaryFile.readText()) as DevicectlListDevicesPayload;
-    const records = payload.result?.devices;
-    let complete = Array.isArray(records);
-    for (const record of records ?? []) {
+    const payload: unknown = JSON.parse(await temporaryFile.readText());
+    const list = isRecord(payload) ? payload.result : undefined;
+    const records: unknown = isRecord(list) ? list.devices : undefined;
+    if (!Array.isArray(records)) return { devices, complete: false };
+    let complete = true;
+    for (const record of records) {
       try {
-        const device = mapDevicectlAppleDevice(record);
-        if (device) devices.push(device);
-        else complete &&= Boolean(completeDevicectlSections(record).hardwareProperties?.platform);
+        const mapped = isRecord(record) ? mapDevicectlAppleDevice(record) : undefined;
+        if (mapped?.kind === 'device') devices.push(mapped.device);
+        else complete &&= mapped?.kind === 'other';
       } catch {
+        // A mistyped value makes the record unreadable.
         complete = false;
       }
     }

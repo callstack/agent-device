@@ -120,27 +120,38 @@ export function isSupportedAppleDevicectlDevice(device: DevicectlAppleDevice): b
   return devicectlLabels(device).some(isAppleTvLabel);
 }
 
-export function mapDevicectlAppleDevice(record: DevicectlAppleDevice): DeviceInfo | null {
+/** `other` is a device discovery leaves out on purpose; `unknown` may be a phone it cannot read. */
+type DevicectlRecordResult =
+  | { kind: 'device'; device: DeviceInfo }
+  | { kind: 'other' }
+  | { kind: 'unknown' };
+
+export function mapDevicectlAppleDevice(record: DevicectlAppleDevice): DevicectlRecordResult {
   const device = completeDevicectlSections(record);
   // devicectl lists simulators too. An unknown reality still counts as a physical device.
-  if (device.hardwareProperties?.reality === 'simulated') return null;
-  if (!isSupportedAppleDevicectlDevice(device)) return null;
+  const simulated = device.hardwareProperties?.reality === 'simulated';
+  if (simulated || !isSupportedAppleDevicectlDevice(device)) {
+    return { kind: device.hardwareProperties?.platform ? 'other' : 'unknown' };
+  }
   const id = device.hardwareProperties?.udid ?? device.identifier ?? '';
   const name = device.name ?? device.deviceProperties?.name ?? id;
-  if (!id || typeof id !== 'string') throw new TypeError('devicectl record names no device');
+  if (!id || typeof id !== 'string') return { kind: 'unknown' };
   const target = resolveAppleTargetFromDevicectlDevice(device);
   const model = device.hardwareProperties?.marketingName?.trim();
   const osVersion = device.deviceProperties?.osVersionNumber?.trim();
   return {
-    platform: 'apple',
-    id,
-    name,
     kind: 'device',
-    target,
-    appleOs: resolveAppleOs(target, [devicectlProductType(device), ...devicectlLabels(device)]),
-    ...(model ? { model } : {}),
-    ...(osVersion ? { osVersion } : {}),
-    iosPhysicalDeviceBackend: 'coredevice',
-    booted: isCoreDeviceReachable(device.connectionProperties?.tunnelState),
+    device: {
+      platform: 'apple',
+      id,
+      name,
+      kind: 'device',
+      target,
+      appleOs: resolveAppleOs(target, [devicectlProductType(device), ...devicectlLabels(device)]),
+      ...(model ? { model } : {}),
+      ...(osVersion ? { osVersion } : {}),
+      iosPhysicalDeviceBackend: 'coredevice',
+      booted: isCoreDeviceReachable(device.connectionProperties?.tunnelState),
+    },
   };
 }
