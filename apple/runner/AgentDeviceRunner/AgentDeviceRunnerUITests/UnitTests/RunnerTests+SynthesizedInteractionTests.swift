@@ -1030,6 +1030,84 @@ extension RunnerTests {
     }
   }
 
+#if targetEnvironment(simulator)
+  /// #5804: when the undersized report falls back to an admitted landscape window, simulator HID
+  /// normalization divides by that window's portrait box rather than the rejected screen cache.
+  @MainActor
+  func testUndersizedReportFallbackKeepsSimulatorHIDNormalizationInBounds() throws {
+    try XCTSkipUnless(XCUIScreen.screens.count == 1, "a multi-screen host keeps its panel's window box")
+    try XCTSkipUnless(
+      soleScreenRouteIsOpen(for: app),
+      "an app not proven full-screen refuses instead of falling back to window bounds"
+    )
+    let cached = mainOwned.soleDisplayPortraitSize
+    let cachedMeasurement = mainOwned.soleDisplayMeasurement
+    defer {
+      mainOwned.soleDisplayPortraitSize = cached
+      mainOwned.soleDisplayMeasurement = cachedMeasurement
+    }
+    let restoreDisplay = try overrideSoleScreenValues([
+      "bounds": NSValue(cgRect: CGRect(x: 0, y: 0, width: 640, height: 1136)),
+      "scale": NSNumber(value: 2),
+    ])
+    defer { restoreDisplay() }
+    mainOwned.soleDisplayPortraitSize = nil
+
+    let window = CGRect(x: 0, y: 0, width: 844, height: 390)
+    let surface = SurfaceGeometry(
+      windowOnScreen: SurfaceRect(window),
+      panelNativeSize: nil,
+      orientation: RunnerInterfaceOrientation.landscapeLeft
+    )
+    let geometry = try XCTUnwrap(digitizerGeometry(app: app, surface: surface))
+    XCTAssertNil(geometry.panelNativeSize)
+    XCTAssertEqual(geometry.digitizerBasis.rect, window)
+    XCTAssertEqual(mainOwned.soleDisplayPortraitSize, CGSize(width: 320, height: 568))
+
+    let fallback = try XCTUnwrap(fallbackDisplayPortraitSize(for: geometry))
+    XCTAssertEqual(fallback, CGSize(width: 390, height: 844))
+    let touchDisplaySize = try XCTUnwrap(simulatorTouchDisplayPortraitSize(
+      interfaceOrientation: geometry.orientation,
+      fallbackPortraitSize: fallback
+    ))
+    XCTAssertEqual(touchDisplaySize, CGSize(width: 390, height: 844))
+
+    let topLeftNative = geometry.digitizerPoint(from: SurfacePoint(.zero)).point
+    XCTAssertEqual(topLeftNative, CGPoint(x: 0, y: 844))
+    XCTAssertEqual(topLeftNative.x / touchDisplaySize.width, 0, accuracy: 1e-9)
+    XCTAssertEqual(topLeftNative.y / touchDisplaySize.height, 1.0, accuracy: 1e-9)
+
+    let bottomRightNative = geometry.digitizerPoint(from: SurfacePoint(CGPoint(x: 844, y: 390))).point
+    XCTAssertEqual(bottomRightNative, CGPoint(x: 390, y: 0))
+    XCTAssertEqual(bottomRightNative.x / touchDisplaySize.width, 1.0, accuracy: 1e-9)
+    XCTAssertEqual(bottomRightNative.y / touchDisplaySize.height, 0, accuracy: 1e-9)
+
+    let context = try XCTUnwrap(SynthesizedCoordinateContext(
+      validating: surface,
+      windowSource: .soleScreen,
+      accessibilityHealth: .healthy
+    ))
+    RunnerRecordedHIDTouch.taps = []
+    let restorePrepare = try replaceSimulatorTouchPreparation { _, _, _, _, _ in
+      RunnerRecordedHIDTouch()
+    }
+    defer {
+      restorePrepare()
+      RunnerRecordedHIDTouch.taps = []
+    }
+    let outcome = try synthesizedTapAt(app: app, x: 0, y: 0, context: context)
+    guard case .performed? = outcome else {
+      return XCTFail("expected .performed, got \(String(describing: outcome))")
+    }
+    XCTAssertEqual(RunnerRecordedHIDTouch.taps.count, 1)
+    let recorded = try XCTUnwrap(RunnerRecordedHIDTouch.taps.first)
+    XCTAssertEqual(recorded.point, CGPoint(x: 0, y: 844))
+    XCTAssertEqual(recorded.screenSize, CGSize(width: 390, height: 844))
+    XCTAssertEqual(recorded.point.y / recorded.screenSize.height, 1.0, accuracy: 1e-9)
+    XCTAssertEqual(mainOwned.soleDisplayPortraitSize, CGSize(width: 320, height: 568))
+  }
+#endif
+
   /// #5804: when the reported display cannot contain the window and the sole-screen route does not
   /// admit the app, the placed window must not become the rotation basis.
   @MainActor

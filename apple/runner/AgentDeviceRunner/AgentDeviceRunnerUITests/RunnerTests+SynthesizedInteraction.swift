@@ -106,7 +106,13 @@ extension RunnerTests {
       context: context,
       gesture: .tap
     )
-    guard case .target(let point, let resolvedWindow, let referenceFrame, let orientation) = resolution else {
+    guard case .target(
+      let point,
+      let resolvedWindow,
+      let referenceFrame,
+      let orientation,
+      let fallbackDisplayPortraitSize
+    ) = resolution else {
       return resolution.refusal
     }
     logSynthesizedDispatch(
@@ -122,6 +128,7 @@ extension RunnerTests {
       point: point,
       resolvedWindow: resolvedWindow,
       interfaceOrientation: orientation,
+      fallbackPortraitSize: fallbackDisplayPortraitSize,
       deadline: deadline,
       continuesSeries: continuesSeries
     )
@@ -179,7 +186,7 @@ extension RunnerTests {
       context: context,
       gesture: .longpress
     )
-    guard case .target(let point, let resolvedWindow, let referenceFrame, let orientation) = resolution else {
+    guard case .target(let point, let resolvedWindow, let referenceFrame, let orientation, _) = resolution else {
       return resolution.refusal
     }
     logSynthesizedDispatch(
@@ -591,6 +598,27 @@ extension RunnerTests {
     return routeAdmits ? surface : nil
   }
 
+  /// Portrait size matching a window-based rotation fallback after rejecting an undersized display
+  /// report, so simulator HID normalization divides by the same display box `digitizerGeometry`
+  /// rotated against (#5804). An unreadable sole display keeps its HID refusal (#4091).
+  @MainActor
+  func fallbackDisplayPortraitSize(for geometry: SurfaceGeometry) -> CGSize? {
+    guard geometry.panelNativeSize == nil,
+      XCUIScreen.screens.count == 1,
+      mainOwned.soleDisplayPortraitSize != nil
+    else { return nil }
+    let size = geometry.windowOnScreen.rect.size
+    guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return nil }
+    switch geometry.orientation {
+    case RunnerInterfaceOrientation.landscapeLeft, RunnerInterfaceOrientation.landscapeRight:
+      return CGSize(width: size.height, height: size.width)
+    case RunnerInterfaceOrientation.portraitUpsideDown:
+      return CGSize(width: size.width, height: size.height)
+    default:
+      return nil
+    }
+  }
+
   /// Physical iPhones can report a test-host display smaller than the app window (#5804).
   static func panelContainsWindow(
     portraitSize: CGSize,
@@ -645,7 +673,13 @@ extension RunnerTests {
 
   private enum PointGestureResolution {
     /// A nil `resolvedWindow` routes the record to the sole screen.
-    case target(point: CGPoint, resolvedWindow: XCUIElement?, referenceFrame: CGRect, orientation: Int)
+    case target(
+      point: CGPoint,
+      resolvedWindow: XCUIElement?,
+      referenceFrame: CGRect,
+      orientation: Int,
+      fallbackDisplayPortraitSize: CGSize?
+    )
     case refused(RunnerInteractionOutcome)
 
     /// Read only on the branch that is not a target, so its `.performed` answer is never returned.
@@ -669,6 +703,7 @@ extension RunnerTests {
     point: CGPoint,
     resolvedWindow: XCUIElement?,
     interfaceOrientation: Int,
+    fallbackPortraitSize: CGSize?,
     deadline: Date?,
     continuesSeries: Bool
   ) throws -> RunnerInteractionOutcome? {
@@ -678,7 +713,10 @@ extension RunnerTests {
     // selection for a contact that is never sent. A resolved window can still carry its own routed
     // box, which only prepare knows, so its refusal waits for the measurement below.
     if resolvedWindow == nil,
-      simulatorTouchDisplayPortraitSize(interfaceOrientation: interfaceOrientation) == nil {
+      simulatorTouchDisplayPortraitSize(
+        interfaceOrientation: interfaceOrientation,
+        fallbackPortraitSize: fallbackPortraitSize
+      ) == nil {
       let reason = "the display size could not be read"
       NSLog("AGENT_DEVICE_RUNNER_SIMULATOR_HID_TAP outcome=unavailable reason=%@", reason)
       throw Self.simulatorHIDTapRefusal(reason: reason)
@@ -697,7 +735,8 @@ extension RunnerTests {
     }
     guard let screenSize = simulatorTouchDisplayPortraitSize(
       routedScreen: routedScreen,
-      interfaceOrientation: interfaceOrientation
+      interfaceOrientation: interfaceOrientation,
+      fallbackPortraitSize: fallbackPortraitSize
     )
     else {
       let reason = "the display size could not be read"
@@ -761,11 +800,23 @@ extension RunnerTests {
         return .refused(Self.unmeasuredSoleDisplayOutcome(gesture: gesture.rawValue))
       }
       let point = geometry.digitizerPoint(from: SurfacePoint(CGPoint(x: x, y: y))).point
-      return .target(point: point, resolvedWindow: context.dispatchWindow, referenceFrame: context.geometry.windowOnScreen.rect, orientation: geometry.orientation)
+      return .target(
+        point: point,
+        resolvedWindow: context.dispatchWindow,
+        referenceFrame: context.geometry.windowOnScreen.rect,
+        orientation: geometry.orientation,
+        fallbackDisplayPortraitSize: fallbackDisplayPortraitSize(for: geometry)
+      )
     }
     let orientation = Int(RunnerSynthesizedGesture.interfaceOrientation(forApplication: app))
     if let unrotated = unrotatedSoleScreenPoint(app: app, x: x, y: y, interfaceOrientation: orientation) {
-      return .target(point: unrotated, resolvedWindow: nil, referenceFrame: .null, orientation: orientation)
+      return .target(
+        point: unrotated,
+        resolvedWindow: nil,
+        referenceFrame: .null,
+        orientation: orientation,
+        fallbackDisplayPortraitSize: nil
+      )
     }
     return .refused(
       .unsupported(
@@ -1007,6 +1058,7 @@ extension RunnerTests {
     let context: SynthesizedCoordinateContext
     let orientation: Int
     let pointerSamples: [[[String: NSNumber]]]
+    let fallbackDisplayPortraitSize: CGSize?
   }
 
   enum NativePlannedGestureResolution {
@@ -1042,7 +1094,10 @@ extension RunnerTests {
       }
     }
     return .resolved(NativePlannedGesture(
-      context: context, orientation: geometry.orientation, pointerSamples: pointerSamples
+      context: context,
+      orientation: geometry.orientation,
+      pointerSamples: pointerSamples,
+      fallbackDisplayPortraitSize: fallbackDisplayPortraitSize(for: geometry)
     ))
   }
 #endif
