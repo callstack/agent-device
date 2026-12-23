@@ -252,3 +252,25 @@ test('serializeCloseResult preserves warnings and omits an empty warning channel
   });
   assert.deepEqual(serializeCloseResult(result), { session: 'qa', message: 'Closed: qa' });
 });
+
+test('serializeCloseResult prints the daemon artifact id a remote client downloads by', () => {
+  const network = { provider: 'limrun', kind: 'network', availability: 'ready' } as const;
+  const { message } = serializeCloseResult({
+    session: 'qa',
+    identifiers: { session: 'qa' },
+    provider: {
+      cloudArtifacts: {
+        provider: 'limrun',
+        status: 'ready',
+        cloudArtifacts: [
+          { ...network, name: 'HAR', url: '/state/outputs/a.har', artifactId: 'artifact-1' },
+          { ...network, name: 'Video', url: 'https://provider.example/video' },
+        ],
+      },
+    },
+  });
+  assert.equal(
+    message,
+    'Closed: qa\nHAR: /state/outputs/a.har id=artifact-1\nVideo: https://provider.example/video',
+  );
+});

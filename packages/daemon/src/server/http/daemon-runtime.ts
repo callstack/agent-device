@@ -20,7 +20,7 @@ import {
   resolveDaemonServerMode,
   type DaemonRuntimeOwnership,
 } from '@agent-device/daemon-contracts/daemon-resolution';
-import { trackDownloadableArtifact } from '../../resources/artifact-tracking.ts';
+import { endLeaseOutputs, trackDownloadableArtifact } from '../../resources/artifact-tracking.ts';
 import { installProviderDeviceAdmission } from '../../core/provider-device-admission.ts';
 import {
   loadDaemonPolicy,
@@ -375,6 +375,7 @@ async function startDaemonRuntimeOnHost(
         )
         .finally(finishProvider);
     },
+    onLeaseEnding: endLeaseOutputs,
     onProviderReleaseConfirmed: expiredProviderLeaseReleaser.confirmRelease,
     onProviderLeasesChanged: (leases) => expiredProviderLeaseReleaser.recordLiveLeases(leases),
   });
@@ -414,6 +415,7 @@ async function startDaemonRuntimeOnHost(
     screenRecordingAdmissionLedger,
     daemonPolicy,
     trackDownloadableArtifact,
+    stateDir: baseDir,
     // The facts the deps declare at the top level, offered to the router from that one place.
     deviceRuntimeGateway,
     claimRecoveryGateway: deps.claimRecoveryGateway,

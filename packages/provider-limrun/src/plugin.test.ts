@@ -197,7 +197,6 @@ test('setup builds the runtime over the credentials, host and HAR directory it w
         iosModel: 'ipad',
         keepAlive: true,
         instances: undefined,
-        networkHarDir: path.join(stateDir, 'network-har'),
       },
       mode: { includePlatformModule: true },
     },
@@ -218,7 +217,7 @@ test('setup refuses a host that supplies no device capabilities', async () => {
   );
 });
 
-test('setup with only an attached instance builds a runtime without an API key or HAR directory', async () => {
+test('setup with only an attached instance builds a runtime without an API key', async () => {
   await providerOf(limrunPlugin({ createDependencies: () => stubDependencies() })).setup(
     pluginHost({ LIM_IOS_INSTANCE_URL: 'https://x/api', LIM_IOS_INSTANCE_TOKEN: 'token' }),
   );
@@ -228,7 +227,6 @@ test('setup with only an attached instance builds a runtime without an API key o
     ios: { apiUrl: 'https://x/api', token: 'token' },
     android: undefined,
   });
-  assert.equal('networkHarDir' in (options ?? {}), false);
 });
 
 test('setup reports a dormant claim when the host has no Limrun credentials', async () => {

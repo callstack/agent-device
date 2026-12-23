@@ -103,7 +103,7 @@ const PROVIDER_FLAG_SPECS: Record<ProviderProfileField, ProviderFlagSpec> = {
   providerNetworkLogs: {
     type: 'boolean',
     usageDescription:
-      'Limrun: capture session network traffic; artifacts and close write it as a HAR file on the daemon host and print its path and any capture failures. Pass --provider-network-hosts with your app API hosts. Captured traffic exits through the daemon host, the HAR holds raw headers and bodies, certificate-pinned hosts and HTTPS hosts without HTTP/2 fail to connect, and DNS-over-HTTPS bypasses the capture',
+      'Limrun: capture session network traffic; artifacts and close write it as a HAR file on the daemon host and print its path, its download id, and any capture failures. Pass --provider-network-hosts with your app API hosts. Captured traffic exits through the daemon host, the HAR holds headers and bodies with recognized credentials hidden, certificate-pinned hosts and HTTPS hosts without HTTP/2 fail to connect, and DNS-over-HTTPS bypasses the capture',
   },
   providerNetworkHosts: {
     type: 'string',

@@ -119,6 +119,7 @@ export class LeaseRegistry {
     lease: DeviceLease,
     reason?: 'PROVIDER_INSTANCE_ENDED' | 'LEASE_RELEASED',
   ) => void;
+  private readonly onLeaseEnding: LeaseRegistryOptions['onLeaseEnding'];
   private readonly onProviderReleaseConfirmed: LeaseRegistryOptions['onProviderReleaseConfirmed'];
   private readonly onProviderLeasesChanged?: (leases: readonly DeviceLease[]) => void;
   private readonly providerRentals: LeaseRegistryOptions['providerRentals'];
@@ -131,6 +132,7 @@ export class LeaseRegistry {
     this.resolveLeaseTtlMs = createLeaseTtlResolver(options);
     this.now = options.now ?? (() => Date.now());
     this.onLeaseExpired = options.onLeaseExpired;
+    this.onLeaseEnding = options.onLeaseEnding;
     this.onProviderLeasesChanged = options.onProviderLeasesChanged;
     this.onProviderReleaseConfirmed = options.onProviderReleaseConfirmed;
     this.providerRentals = options.providerRentals;
@@ -344,6 +346,7 @@ export class LeaseRegistry {
       return false;
     this.ending.set(leaseId, { ...options, lease: active ?? lease });
     this.issuedLeaseIds.add(leaseId);
+    this.onLeaseEnding?.(leaseId);
     if (active) {
       this.leases.delete(leaseId);
       this.unbindLease(active, options.releasedAt);
@@ -498,6 +501,14 @@ export class LeaseRegistry {
     const id = normalizeLeaseId(leaseId);
     const lease = id ? this.leases.get(id) : undefined;
     return lease && !this.wouldConsumeExpiredLease(lease, this.now()) ? { ...lease } : undefined;
+  }
+
+  /** A provider lease that ended while this daemon ran: the proof a late `artifacts` lookup is checked against. */
+  inspectEndedProviderLease(leaseId: string): DeviceLease | undefined {
+    this.cleanupExpiredLeases();
+    const id = normalizeLeaseId(leaseId);
+    const lease = id ? this.providerSessionOwnership.endedLease(id) : undefined;
+    return lease && { ...lease };
   }
 
   /**
@@ -885,6 +896,7 @@ export class LeaseRegistry {
       this.deviceBindings.delete(deviceBindingKey);
     }
     this.providerSessionOwnership.markLeaseReleased(lease, releasedAt);
+    this.providerSessionOwnership.recordEndedLease(lease);
   }
 
   markLeaseReleaseUnknown(leaseId: string, reason: ReleaseUnknownReason): void {

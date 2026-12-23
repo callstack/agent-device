@@ -48,6 +48,8 @@ export type LeaseRegistryOptions = {
     lease: DeviceLease,
     reason?: 'PROVIDER_INSTANCE_ENDED' | 'LEASE_RELEASED',
   ) => void;
+  /** Called once, the moment a lease starts to end, whichever route ends it. */
+  onLeaseEnding?: (leaseId: string) => void;
   onProviderReleaseConfirmed?: (lease: DeviceLease) => void;
   /**
    * Called with every live provider lease after a provider lease is issued or leaves the registry, so

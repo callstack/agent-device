@@ -1,6 +1,8 @@
 import type { DeviceLease } from '@agent-device/contracts/device';
 
 const DEFAULT_PROVIDER_SESSION_RETENTION_MS = 5 * 60_000;
+/** How many ended leases stay provable. A provider can finish its files long after a release, so no age applies. */
+const ENDED_LEASE_LIMIT = 10_000;
 
 export type ProviderSessionOwnership = Readonly<{
   provider: string;
@@ -24,6 +26,7 @@ export function providerSessionIdFromData(
 
 export class ProviderSessionOwnershipRegistry {
   private readonly records = new Map<string, ProviderSessionRecord>();
+  private readonly endedLeases = new Map<string, DeviceLease>();
   private readonly now: () => number;
   private readonly retentionMs: number;
 
@@ -60,6 +63,20 @@ export class ProviderSessionOwnershipRegistry {
       if (record.provider !== provider || record.leaseId !== lease.leaseId) continue;
       this.records.set(key, { ...record, retainedUntil });
     }
+  }
+
+  /** Keeps the proof of an ended provider lease while this daemon runs, forgetting the oldest past the limit. */
+  recordEndedLease(lease: DeviceLease): void {
+    if (!lease.leaseProvider) return;
+    this.endedLeases.set(lease.leaseId, lease);
+    const [oldest] = this.endedLeases.keys();
+    if (oldest !== undefined && this.endedLeases.size > ENDED_LEASE_LIMIT) {
+      this.endedLeases.delete(oldest);
+    }
+  }
+
+  endedLease(leaseId: string): DeviceLease | undefined {
+    return this.endedLeases.get(leaseId);
   }
 
   resolve(params: {

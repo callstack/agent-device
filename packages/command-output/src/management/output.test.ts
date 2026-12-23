@@ -272,7 +272,8 @@ describe('artifactsCliOutput', () => {
             provider: 'limrun',
             kind: 'network',
             name: 'Network traffic',
-            url: '/tmp/state/network-har/i1.har',
+            url: '/tmp/state/outputs/c1.har',
+            artifactId: 'artifact-1',
             availability: 'ready',
           },
         ],
@@ -281,7 +282,7 @@ describe('artifactsCliOutput', () => {
 
     expect(output.text).toBe(
       [
-        'network: Network traffic ready /tmp/state/network-har/i1.har',
+        'network: Network traffic ready /tmp/state/outputs/c1.har id=artifact-1',
         'Network capture failures: 1 (request-failed 1).',
       ].join('\n'),
     );
@@ -338,6 +339,31 @@ describe('artifactsCliOutput', () => {
       source: 'daemon',
       artifacts: [{ id: 'artifact-1', artifactType: 'screenshot', filename: 'screenshot.png' }],
     });
+  });
+
+  test('names the daemon artifacts whose download ended', () => {
+    const output = managementCliOutputFormatters.artifacts({
+      env: process.env,
+      stderrIsTTY: false,
+      input: {},
+      result: {
+        source: 'daemon',
+        status: 'ready',
+        artifacts: [],
+        expired: [
+          {
+            id: 'artifact-1',
+            filename: 'network.har',
+            reason: 'har-expired',
+            expiredAt: '2026-07-02T12:15:00.000Z',
+          },
+        ],
+      },
+    });
+
+    expect(output.text).toBe(
+      'No daemon artifacts available.\nnetwork.har: expired (har-expired) id=artifact-1',
+    );
   });
 });
 

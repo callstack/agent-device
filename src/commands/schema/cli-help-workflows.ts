@@ -98,7 +98,7 @@ Network:
     agent-device network dump --include headers
     agent-device network dump 20 --include all
   Use this instead of logs path when the question is request/response metadata.
-  On iOS, network dump reads what the app writes to Unified Logging, which holds no response bodies unless the app logs them. To see the response a React Native screen received, read the screen's props and state: help react-devtools.
+  On iOS without a live Limrun capture, network dump reads what the app writes to Unified Logging, which holds no response bodies unless the app logs them. To see the response a React Native screen received, read the screen's props and state: help react-devtools.
   network log is a supported alias, but network dump --include headers is the clearest plan form. Do not write network log headers.
 
 Events:

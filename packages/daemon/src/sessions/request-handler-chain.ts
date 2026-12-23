@@ -51,6 +51,7 @@ type RequestHandlerChainParams = {
   providerCredentials?: DaemonProviderCredentials;
   leaseLifecycleProvider?: LeaseLifecycleProvider;
   cloudArtifactProvider?: CloudArtifactProvider;
+  stateDir?: string;
   endSessionsForLease?: (leaseId: string, reason?: LeaseEndReason) => Promise<void>;
   providerAppCatalog?: ProviderAppCatalog;
   invoke: DaemonInvokeFn;
@@ -178,6 +179,7 @@ async function runLeaseHandler(
       leaseLifecycleProvider: params.leaseLifecycleProvider,
       cloudArtifactProvider: params.cloudArtifactProvider,
       endSessionsForLease: params.endSessionsForLease,
+      stateDir: params.stateDir,
       resolveSessionRef: params.resolveSessionRef,
     }),
   );

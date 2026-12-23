@@ -1,4 +1,4 @@
-import type { DeviceLease } from '@agent-device/contracts/device';
+import type { DeviceLease, ProducerOutputs } from '@agent-device/contracts/device';
 import type { LimrunPlatform } from './device.ts';
 import type { LimrunAndroidSession } from './android.ts';
 import type { LimrunIosSession } from './ios.ts';
@@ -87,11 +87,11 @@ export type LimrunAppAlias = Readonly<{ assetName: string; installedAppId: strin
 export type LimrunOwnerTunnel = NetworkCapture | LimrunEgressRoute;
 
 /**
- * What one lease's destination tunnel is asked to carry: a capture of the hosts in `hostList`, or a
- * routing-only egress route for exactly the canonical selectors in `hosts`.
+ * What one lease's destination tunnel is asked to carry: a capture of the hosts in `hostList` whose HAR goes
+ * to `outputs`, or a routing-only egress route for exactly the canonical selectors in `hosts`.
  */
 export type LimrunTunnelRequest =
-  | Readonly<{ kind: 'capture'; hostList: unknown }>
+  | Readonly<{ kind: 'capture'; hostList: unknown; outputs: ProducerOutputs | undefined }>
   | Readonly<{ kind: 'egress'; hosts: readonly string[] }>;
 
 /**

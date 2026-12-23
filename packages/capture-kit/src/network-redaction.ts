@@ -2,7 +2,7 @@ import type { NetworkIncludeMode } from '@agent-device/kernel/contracts';
 import type { NetworkProviderEntry } from '@agent-device/contracts/network-runtime';
 import { matchSecretTokens } from '@agent-device/kernel/redaction';
 
-const REDACTED = '[REDACTED]';
+export const REDACTED = '[REDACTED]';
 const TRUNCATION_SUFFIX = '...<truncated>';
 /**
  * How far past the payload cap a field is redacted before it is cut, so a secret that straddles the cut is
@@ -11,9 +11,11 @@ const TRUNCATION_SUFFIX = '...<truncated>';
 const REDACTION_MARGIN_CHARS = 512;
 
 /** The secret words `@agent-device/kernel/redaction` names, and the ones network traffic adds. */
-const SECRET_WORD = String.raw`authorization|cookie|token|secret|password|passwd|credential|signature|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|user[-_ ]?code|device[-_ ]?code|code[-_]?verifier|pwd|passphrase|passcode|session[-_]?id|subscription[-_]?key|functions[-_]?key`;
-/** A field name that holds a secret: one containing a secret word, or the bare `key` and `sig` of signed URLs. */
-const SECRET_KEY = new RegExp(String.raw`(?:${SECRET_WORD})|^(?:key|sig)$`, 'i');
+const SECRET_WORD = String.raw`authorization|cookie|token|secret|password|passwd|credential|signature|api[-_ ]?key|auth[-_ ]?key|access[-_ ]?key|private[-_ ]?key|user[-_ ]?code|device[-_ ]?code|code[-_]?verifier|pwd|passphrase|passcode|session[-_]?id|subscription[-_]?key|functions[-_]?key`;
+/** Names that are secret only as a whole: `key` and `sig` of signed URLs, and headers such as `X-Auth`, not `author`. */
+const WHOLE_SECRET_NAME = String.raw`(?:key|sig|authentication|x[-_](?:auth|csrf|session))`;
+/** A field name that holds a secret: one containing a secret word, or one that is secret as a whole. */
+const SECRET_KEY = new RegExp(String.raw`(?:${SECRET_WORD})|^${WHOLE_SECRET_NAME}$`, 'i');
 /** A short secret word that is a whole part of a name, as in `db_pass`, `userPin` or `otpCode`, not in `passed`. */
 const SHORT_SECRET_PART =
   /(?<![A-Za-z0-9])(?:otp|pass|pin)(?![a-z0-9])|(?<![A-Z])(?:Otp|Pass|Pin)(?![a-z0-9])|(?<![A-Z0-9])(?:OTP|PASS|PIN)(?![A-Z0-9](?![a-z]))/;
@@ -22,8 +24,13 @@ const FIELD_SEPARATOR = /(?<!\s)\s*[:=]|\r?\n[ \t]*\r?\n/g;
 /** A secret name written with a space, up to its end. */
 const SPACED_SECRET_NAME = /(?:api|access|private|user|device) (?:key|code)$/i;
 const SPACED_SECRET_NAME_CHARS = 'private code'.length;
-/** A quoted name that is only `key` or `sig`. */
-const QUOTED_BARE_SECRET_NAME = /(?:^|[^A-Za-z0-9_-])(?:key|sig)[\\"']*$/i;
+/** A quoted name that is secret as a whole. */
+const QUOTED_WHOLE_SECRET_NAME = new RegExp(
+  String.raw`(?:^|[^A-Za-z0-9_-])${WHOLE_SECRET_NAME}[\\"'\x60]*$`,
+  'i',
+);
+/** What can enclose a field name. SQL puts a column name in backticks. */
+const QUOTES: readonly string[] = ['"', "'", '`'];
 const NAME_CHAR = /[A-Za-z0-9_$.[\]-]/;
 const NAME_PART_BREAK = /[$.[\]]/;
 /** The start of an unquoted value on the line of its name. Any other value may run over more lines. */
@@ -95,7 +102,7 @@ const BYTE_ORDER_MARK = String.fromCodePoint(0xfe_ff);
 /** How deep a parsed payload is walked; anything deeper is cut, so a hostile nesting cannot exhaust the stack. */
 const MAX_JSON_DEPTH = 64;
 /** The longest payload parsed as JSON; a longer one is redacted as text from its head. */
-const MAX_PARSED_PAYLOAD_CHARS = 256 * 1024;
+export const MAX_PARSED_PAYLOAD_CHARS = 256 * 1024;
 
 /**
  * A credential and the words that introduce it: `start` is where those words start, and `hidden` to `end` is
@@ -249,10 +256,9 @@ function* secretNames(
     const bareHost = match[0] === ':' && endsInHost(before, text, start, cut);
     if (bareHost || ports.has(match.index)) continue;
     from = start;
-    const quoted = match[0].endsWith('\n') || !endsInSecretName(before);
-    if (!quoted || holdsQuotedSecretName(before) || isSecretName(quotedName(text, match.index))) {
-      yield { start, quoted };
-    }
+    const quoted = holdsQuotedSecretName(before) || isSecretName(quotedName(text, match.index));
+    const blankLine = match[0].endsWith('\n');
+    if (quoted || (!blankLine && endsInSecretName(before))) yield { start, quoted };
   }
 }
 
@@ -311,9 +317,12 @@ function endsInSecretName(text: string): boolean {
 
 /** Whether text holds a secret word before a quote, whichever quote that is and whatever it opens or closes. */
 function holdsQuotedSecretName(text: string): boolean {
-  const quote = Math.max(text.lastIndexOf('"'), text.lastIndexOf("'"));
-  if (quote === -1) return false;
-  return isSecretName(text.slice(0, quote)) || QUOTED_BARE_SECRET_NAME.test(text);
+  const quotes = QUOTES.map((mark) => text.lastIndexOf(mark)).filter((index) => index !== -1);
+  if (quotes.length === 0) return false;
+  return (
+    quotes.some((quote) => isSecretName(text.slice(0, quote))) ||
+    QUOTED_WHOLE_SECRET_NAME.test(text)
+  );
 }
 
 /**
@@ -322,7 +331,7 @@ function holdsQuotedSecretName(text: string): boolean {
  */
 function quotedName(text: string, end: number): string {
   const quote = text[end - 1];
-  if (quote !== '"' && quote !== "'") return '';
+  if (quote === undefined || !QUOTES.includes(quote)) return '';
   const escapes = backslashesBefore(text, end - 1);
   let open = end - 1;
   do {
@@ -338,7 +347,7 @@ function backslashesBefore(text: string, index: number): number {
 }
 
 /** Whether a name, or text that holds one, names a secret. */
-function isSecretName(name: string): boolean {
+export function isSecretName(name: string): boolean {
   return SECRET_KEY.test(name) || SHORT_SECRET_PART.test(name);
 }
 
@@ -488,7 +497,7 @@ export function projectNetworkProviderEntry(
 }
 
 /** A field that is one URL, so its query is hidden whole even where it holds a space. */
-function redactUrlField(url: string, cut: boolean): string {
+export function redactUrlField(url: string, cut: boolean): string {
   const masks = textMasks(url, cut);
   const query = queryStart(url);
   if (query === undefined) return applyMasks(url, masks);
@@ -584,7 +593,7 @@ function definedFields(fields: NetworkProviderEntry): NetworkProviderEntry {
  * Redacts the head of a value that reaches past the cap and cuts the result to the cap. Only that head is
  * ever read, and the suffix marks any value the cap shortened.
  */
-function capRedacted(
+export function capRedacted(
   value: string,
   max: number,
   redact: (head: string, cut: boolean) => string,
@@ -600,7 +609,12 @@ function capRedacted(
  * A payload that parses as JSON is redacted field by field, so a secret key hides its whole value however
  * long the payload is. Any other payload is read from its head: the JSON values it starts with, then text.
  */
-function redactNetworkPayload(whole: string, head: string, max: number, cut: boolean): string {
+export function redactNetworkPayload(
+  whole: string,
+  head: string,
+  max: number,
+  cut: boolean,
+): string {
   if (whole.length <= MAX_PARSED_PAYLOAD_CHARS) {
     try {
       const parsed: unknown = JSON.parse(

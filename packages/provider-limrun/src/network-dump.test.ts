@@ -142,6 +142,21 @@ test('selects the requests that started last, whatever order they completed in',
   ]);
 });
 
+test('requests that started at once keep their completion order', () => {
+  const { startedDateTime } = harEntry(1);
+  const completedFirst = harEntry(2, { startedDateTime });
+  const completedLast = harEntry(1, { startedDateTime });
+  const result = limrunTunnelNetworkDump([completedFirst, completedLast], {
+    maxEntries: 2,
+    include: 'summary',
+    maxPayloadChars: MAX_PAYLOAD_CHARS,
+  });
+  expect(result.entries.map((entry) => entry.url)).toEqual([
+    'https://api.example.test/items/1?REDACTED',
+    'https://api.example.test/items/2?REDACTED',
+  ]);
+});
+
 test('a body the capture cut is marked as cut', () => {
   const cut = harEntry(1, {
     _limrun: { ...harEntry(1)._limrun, requestBodyTruncated: true, responseBodyTruncated: true },

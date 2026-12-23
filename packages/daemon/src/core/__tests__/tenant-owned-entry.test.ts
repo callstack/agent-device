@@ -1,9 +1,11 @@
-import { test } from 'vitest';
+import { afterEach, test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import { AppError } from '@agent-device/kernel/errors';
 import {
+  ExpiredOutputReceipts,
   expiredTenantOwnedEntryError,
   requireTenantOwnedEntry,
+  type ArtifactOwner,
   type TenantOwnedResourceKind,
 } from '../tenant-owned-entry.ts';
 
@@ -74,4 +76,35 @@ test('expiredTenantOwnedEntryError builds the same shape as the missing-entry th
   assert.equal(err.message, 'Artifact not found or expired: abc');
   assert.equal(err.details?.reason, 'RESOURCE_EXPIRED');
   assert.equal(err.details?.hint, RESOURCE.expiredHint);
+});
+
+const RECEIPT_LIFETIME_MS = 15 * 60_000;
+const RECEIPTS_PER_OWNER = 32;
+const OWNER: ArtifactOwner = { tenantId: 'tenant-a', leaseVerifier: 'lease-1' };
+const OTHER_LEASE: ArtifactOwner = { ...OWNER, leaseVerifier: 'lease-2' };
+
+afterEach(() => vi.useRealTimers());
+
+const idsOf = (receipts: ExpiredOutputReceipts, owner: ArtifactOwner) =>
+  receipts.list(({ leaseVerifier }) => leaseVerifier === owner.leaseVerifier).map(({ id }) => id);
+
+test('a receipt is kept for its lifetime and no longer', () => {
+  vi.useFakeTimers();
+  const receipts = new ExpiredOutputReceipts();
+  receipts.add(OWNER, 'har-1', 'network.har');
+
+  vi.advanceTimersByTime(RECEIPT_LIFETIME_MS - 1);
+  assert.deepEqual(idsOf(receipts, OWNER), ['har-1']);
+  vi.advanceTimersByTime(1);
+  assert.deepEqual(idsOf(receipts, OWNER), []);
+});
+
+test('each owner keeps its newest receipts, and no other owner pays for them', () => {
+  const receipts = new ExpiredOutputReceipts();
+  receipts.add(OTHER_LEASE, 'other', 'network.har');
+  const ids = Array.from({ length: RECEIPTS_PER_OWNER + 1 }, (_, index) => `har-${index}`);
+  for (const id of ids) receipts.add(OWNER, id, 'network.har');
+
+  assert.deepEqual(idsOf(receipts, OWNER), ids.slice(1));
+  assert.deepEqual(idsOf(receipts, OTHER_LEASE), ['other']);
 });

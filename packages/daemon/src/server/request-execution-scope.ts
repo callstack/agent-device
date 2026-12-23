@@ -826,7 +826,7 @@ export async function prepareLockedRequestScope(params: {
   // Recovery uses the admitted store address carried by existingRef.
   const existingRef = binding.existingRef;
   const existingSession = existingRef?.session;
-  updateDiagnosticsScope(output.requestTraceDiagnostics(lockedReq, existingRef, sessionStore));
+  updateDiagnosticsScope(requestTraceDiagnostics(lockedReq, existingRef, sessionStore));
   const finalize = (handled: DaemonResponse): DaemonResponse => {
     const finalized = finalizeDaemonResponse(lockedReq, handled, trackDownloadableArtifact);
     scope.recordFinished(lockedReq, finalized);
@@ -930,4 +930,33 @@ export function getLeaseRegistryExecutionLocks(
     leaseRegistryExecutionLocks.set(leaseRegistry, locks);
   }
   return locks;
+}
+
+export function requestTraceDiagnostics(
+  req: DaemonRequest,
+  ref: SessionRef | undefined,
+  store: Pick<SessionStore, 'resolveCurrent'>,
+) {
+  const trace = ref?.session.trace;
+  const reader = output.requestArtifactOwner(req);
+  if (
+    !ref ||
+    !trace ||
+    trace.owner.tenantId !== reader.tenantId ||
+    trace.owner.leaseVerifier !== reader.leaseVerifier
+  ) {
+    return {
+      traceLogPath: undefined,
+      traceLogWritable: undefined,
+      runnerTraceLogWritable: undefined,
+    };
+  }
+  const unleasedCallerTrace =
+    trace.outPath !== undefined && trace.owner.leaseVerifier === null && !ref.session.lease;
+  const traceLogWritable = () => store.resolveCurrent(ref)?.trace === trace;
+  return {
+    traceLogPath: trace.remoteCaptureOutputPath ?? trace.outPath,
+    traceLogWritable,
+    runnerTraceLogWritable: unleasedCallerTrace ? traceLogWritable : undefined,
+  };
 }

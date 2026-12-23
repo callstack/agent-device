@@ -229,7 +229,10 @@ export function serializeCloseResult(
   };
 }
 
-/** The ready provider artifacts a released session left behind, and the provider's note on them. */
+/**
+ * The ready provider artifacts a released session left behind, and the provider's note on them. A remote
+ * client cannot open a path on the daemon host, so the daemon artifact id is printed beside it.
+ */
 export function formatDeliveredArtifactLines(
   cloudArtifacts: CloudArtifactsResult | undefined,
 ): string[] {
@@ -237,7 +240,9 @@ export function formatDeliveredArtifactLines(
     ...(cloudArtifacts?.cloudArtifacts ?? [])
       .filter((artifact) => (artifact.availability ?? 'ready') === 'ready' && artifact.url)
       .slice(0, 3)
-      .map((artifact) => `${artifact.name}: ${artifact.url}`),
+      .map(
+        ({ name, url, artifactId }) => `${name}: ${url}${artifactId ? ` id=${artifactId}` : ''}`,
+      ),
     ...(cloudArtifacts?.message ? [cloudArtifacts.message] : []),
   ];
 }
