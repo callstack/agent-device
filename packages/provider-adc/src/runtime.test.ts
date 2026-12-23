@@ -138,10 +138,6 @@ it('forwards Metro through the attached ADC lease and returns its cleanup', asyn
     const { operations, facts } = await owner.bind({ device, intent: { kind: 'ordinary' }, scope });
     expect(facts.operations.applyRuntimeHints.available).toBe(true);
     expect(facts.operations.clearRuntimeHints.available).toBe(true);
-    expect(android.bindRuntimeHints).toHaveBeenCalledWith(
-      device,
-      android.createLeaseInteractor.mock.calls[0]![1],
-    );
     const app = 'com.example.demo';
     const prepared = await operations.prepareApplicationOpen!({
       target: app,
@@ -168,6 +164,10 @@ it('forwards Metro through the attached ADC lease and returns its cleanup', asyn
       runtimeHints: { values, apply: operations.applyRuntimeHints! },
     };
     await operations.openApplication!(input);
+    expect(android.bindRuntimeHints).toHaveBeenCalledWith(
+      device,
+      android.createLeaseInteractor.mock.calls[0]![1],
+    );
     expect(hints.prepare).toHaveBeenCalledWith(input);
     expect(hints.prepare).toHaveBeenCalledBefore(hints.applyRuntimeHints);
     expect(hints.applyRuntimeHints).toHaveBeenCalledWith({ appId: app, values });
@@ -347,6 +347,7 @@ it('passes each request signal and app identity to the leased interactor', async
       bindAppLogs: vi.fn(),
       getForegroundApp: vi.fn(),
       bindDeployment: vi.fn(),
+      bindRuntimeHints: vi.fn().mockReturnValue({}),
       bindPerformance: vi.fn(),
     },
   );
