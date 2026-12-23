@@ -128,7 +128,7 @@ With a local daemon and a Limrun device, start Metro in your project and run `ag
 - **Limrun iOS:** verified live. `--metro-port` forwards `localhost:<port>` through the instance's destination tunnel with network inspection off. Network capture uses the same tunnel, so a session that already captures traffic must route Metro through it. See [local Metro on Limrun](/docs/limrun#connect-an-app-to-local-metro).
 - **Expo Simulators iOS:** verified live. Run the app in Expo Go and start Metro with `expo start --tunnel`.
 - **Expo Simulators Android:** use a development APK that accepts a Metro URL. Start a [public Metro tunnel](https://docs.expo.dev/eas/simulators/how-to/iterate-on-your-code/) with `npx expo start --tunnel` before booking. Install the APK and open the development client link in the app. For example, run `agent-device open <package> "<scheme>://expo-development-client/?url=<encoded-public-metro-url>" --session <name>` with your app’s registered scheme and URL-encoded tunnel URL. Keep the custom scheme when naming a package. A plain HTTP URL can fail if the app has no matching handler. With no package, `agent-device open "http://localhost:8081" --session <name>` can open the browser instead. The emulator’s `10.0.2.2` reaches its remote host, so `--metro-port` alone cannot reach your CI container.
-- **ADC Android:** the plugin does not forward Metro. See [ADC installation constraints](/docs/adc#android-builds).
+- **ADC Android:** with a local daemon, `open --metro-port` forwards Metro through the lease’s private ADB server. See [local Metro on ADC](/docs/adc#connect-a-development-build-to-local-metro).
 
 ## Bring your own account
 

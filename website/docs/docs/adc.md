@@ -19,7 +19,7 @@ agent-device plugins add /tmp/agent-device-adc-0.22.0-dev.2.tgz
 
 Include `arm64-v8a` libraries for ARM64-only images. An x86_64-only APK cannot run on those images. The plugin gives `adb install` 120 seconds, including transfer. The largest APK that fits depends on upload speed. For large development builds, remove unused ABIs or use a smaller test APK.
 
-The lease uses a private ADB server. The device may be absent from your default `adb devices` list. The plugin does not support `open --metro-port`. For a private Metro connection on hosted Android, use [Limrun](/docs/device-clouds#metro-hot-reload).
+The lease uses a private ADB server. The device may be absent from your default `adb devices` list.
 
 ### Rent a device
 
