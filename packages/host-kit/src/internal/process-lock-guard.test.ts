@@ -138,7 +138,7 @@ test.each(['ENOTSUP', 'EXDEV', 'EPERM', 'EISDIR'])(
     const lockDirPath = path.join(tmpDir, 'no-link.lock');
     const mutexPath = path.join(tmpDir, 'no-link.reclaim.lock');
     vi.spyOn(fs, 'linkSync').mockImplementation(() => {
-      throw Object.assign(new Error(`${code}: link refused`), { code });
+      throw Object.assign(new Error(`${code}: link refused`), { code, syscall: 'link' });
     });
     try {
       fs.writeFileSync(mutexPath, 'standing');
@@ -156,6 +156,24 @@ test.each(['ENOTSUP', 'EXDEV', 'EPERM', 'EISDIR'])(
     assert.deepEqual(listReclaimSiblings(tmpDir), []);
   },
 );
+
+test('a chmod EPERM while publishing the guard propagates instead of falling back to in-place create', () => {
+  const lockDirPath = path.join(tmpDir, 'chmod-eperm.lock');
+  const mutexPath = path.join(tmpDir, 'chmod-eperm.reclaim.lock');
+  vi.spyOn(fs, 'chmodSync').mockImplementationOnce(() => {
+    throw Object.assign(new Error('EPERM: chmod refused'), { code: 'EPERM', syscall: 'chmod' });
+  });
+  try {
+    assert.throws(
+      () => tryAcquireProcessLock({ lockDirPath, owner: currentProcessOwner() }),
+      (error: NodeJS.ErrnoException) => error.code === 'EPERM' && error.syscall === 'chmod',
+    );
+  } finally {
+    vi.restoreAllMocks();
+  }
+  assert.equal(fs.existsSync(mutexPath), false);
+  assert.deepEqual(listReclaimSiblings(tmpDir), []);
+});
 
 test('a guard this process takes names its holder and is never visible without one', async () => {
   const lockDirPath = path.join(tmpDir, 'named-guard.lock');

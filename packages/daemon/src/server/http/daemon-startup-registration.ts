@@ -7,7 +7,10 @@ import {
   type DaemonRegistrationOwner,
 } from '@agent-device/daemon-contracts/daemon-registration-owner';
 import { processLockHoldsDaemonIdentity } from '@agent-device/daemon-contracts/daemon-registration';
-import type { DaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
+import {
+  reclaimGuardRecoveryHint,
+  type DaemonPaths,
+} from '@agent-device/daemon-contracts/daemon-resolution';
 import type { DaemonStartupProgress } from '@agent-device/daemon-contracts/daemon-startup-phases';
 import type { StartupRollback } from './server-shutdown.ts';
 import { finishDaemonRegistration } from './daemon-startup-diagnostics.ts';
@@ -26,7 +29,7 @@ export async function acquireDaemonStartupRegistration(options: {
 }): Promise<DaemonRegistrationOwner> {
   const { paths, rollback, progress, requireProcessIdentity } = options;
   const acquisition = await tryAcquireDaemonRegistration(paths);
-  if (acquisition.status !== 'acquired') throw registrationRefused(acquisition.status);
+  if (acquisition.status !== 'acquired') throw registrationRefused(acquisition.status, paths);
   const registration = acquisition.owner;
   rollback.onRollback(async () => {
     await finishDaemonRegistration({
@@ -45,10 +48,18 @@ export async function acquireDaemonStartupRegistration(options: {
   return registration;
 }
 
-function registrationRefused(status: keyof typeof DAEMON_STARTUP_EXIT_CODES): AppError {
+function registrationRefused(
+  status: keyof typeof DAEMON_STARTUP_EXIT_CODES,
+  paths?: DaemonPaths,
+): AppError {
+  const hint =
+    paths && inspectProcessLock(paths.lockPath).state === 'publishing'
+      ? reclaimGuardRecoveryHint(paths.baseDir)
+      : undefined;
   return new AppError('COMMAND_FAILED', `Daemon registration ${status}.`, {
     reason: DAEMON_REGISTRATION_REASONS.refused.reason,
     status,
     exitCode: DAEMON_STARTUP_EXIT_CODES[status],
+    ...(hint ? { hint } : {}),
   });
 }

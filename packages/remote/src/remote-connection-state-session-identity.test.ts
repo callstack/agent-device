@@ -300,7 +300,7 @@ test.each(['ENOTSUP', 'EXDEV', 'EPERM'])(
       updatedAt: null,
     });
     const link = vi.spyOn(fs, 'linkSync').mockImplementation(() => {
-      throw Object.assign(new Error(`${code}: link refused`), { code });
+      throw Object.assign(new Error(`${code}: link refused`), { code, syscall: 'link' });
     });
     try {
       for (const run of [
@@ -627,7 +627,7 @@ test.each([
     const stateDir = mkdtempForTestSync('agent-device-remote-identity-read-only-code-');
     writeRecordFile(stateDir, ACTIVE_SESSION_FILE, recordFor('.active-session'));
     const unreadable = writeRecordFile(stateDir, 'demo.json', '{"session":');
-    const refusal = Object.assign(new Error(`${code}: refused`), { code });
+    const refusal = Object.assign(new Error(`${code}: refused`), { code, syscall: 'link' });
     const linkSync = fs.linkSync;
     const spy = vi.spyOn(fs, 'linkSync').mockImplementation((source, target) => {
       const isGuard = String(target).endsWith('.records.reclaim.lock');
@@ -655,7 +655,7 @@ test.each(['EROFS', 'EACCES'])(
     const linkSync = fs.linkSync;
     const link = vi.spyOn(fs, 'linkSync').mockImplementation((source, target) => {
       if (String(target).endsWith('.records.reclaim.lock')) return linkSync(source, target);
-      throw Object.assign(new Error(`${code}: refused`), { code });
+      throw Object.assign(new Error(`${code}: refused`), { code, syscall: 'link' });
     });
     try {
       assert.throws(() => removeRemoteConnectionState({ stateDir, session: 'Demo' }), { code });

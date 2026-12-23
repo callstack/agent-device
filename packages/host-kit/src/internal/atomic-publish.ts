@@ -15,7 +15,8 @@ const HARD_LINK_REFUSED_CODES: ReadonlySet<string> = new Set([
 
 /** Whether a `link` error says the file cannot be linked here, however often the caller retries. */
 export function isHardLinkRefusal(error: unknown): boolean {
-  return HARD_LINK_REFUSED_CODES.has((error as NodeJS.ErrnoException).code ?? '');
+  const err = error as NodeJS.ErrnoException;
+  return err?.syscall === 'link' && HARD_LINK_REFUSED_CODES.has(err?.code ?? '');
 }
 
 /**
