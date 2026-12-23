@@ -801,7 +801,9 @@ export async function stopAndroidSnapshotHelperSession(
 /** Initial preparation takes a turn. Launches already in a turn call the same check directly. */
 export async function prepareAndroidHelperInstall(
   deviceKey: string,
-  check: AndroidSnapshotHelperInstallCheck,
+  check: (
+    session?: AndroidSnapshotHelperSession,
+  ) => ReturnType<AndroidSnapshotHelperInstallCheck['ensure']>,
   signal?: AbortSignal,
 ) {
   const checkAdmission = bindAndroidHelperAdmission(deviceKey);
@@ -810,7 +812,7 @@ export async function prepareAndroidHelperInstall(
     async () => {
       checkAdmission();
       const session = sessions().get(deviceKey);
-      const install = await check.ensure();
+      const install = await check(session);
       const cause = 'The helper package was replaced.';
       if (session && install.installed) await stopRegisteredSession(deviceKey, session, { cause });
       checkAdmission();

@@ -9,6 +9,7 @@ import { ANDROID_EMULATOR as device } from './test-utils/device-fixtures.ts';
 import { createAndroidFileHost } from './test-utils/android-file-host.ts';
 import {
   ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT as artifact,
+  newerHelper,
   trustedInstalledSnapshotHelperResult,
 } from './test-utils/android-snapshot-helper.ts';
 import {
@@ -184,7 +185,7 @@ test.each([false, true])('install stops only its route session, canceled %s', as
   }
   await startSession(a);
   await startSession(b);
-  // Route A's helper was replaced on its device: a new path, and nothing this host verified.
+  // The next command on route A selects a newer build than its live session runs.
   let replaced = true;
   const replacedExec: AndroidAdbExecutor = async (args, options) => {
     if (replaced && args.join(' ') === `shell pm path ${artifact.manifest.packageName}`) {
@@ -200,7 +201,7 @@ test.each([false, true])('install stops only its route session, canceled %s', as
   };
 
   const run = withAndroidAdbProvider(
-    { ...a.provider, exec: replacedExec },
+    { ...a.provider, exec: replacedExec, snapshotHelperArtifact: newerHelper },
     { serial: device.id },
     async () => {
       await captureAndroidUiHierarchy(device, {

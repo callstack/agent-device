@@ -87,7 +87,7 @@ export async function runAndroidAutomationHelper(
   const session = await getLiveAndroidSnapshotHelperSession(deviceKey);
   if (!session?.commands.has(action)) return undefined;
   const timeoutMs = action === 'input' ? admitInputTimeoutMs() : ACTION_POLICY[action].timeoutMs;
-  const prepared = await prepareAndroidAutomationHelper(device, signal);
+  const prepared = await prepareAndroidAutomationHelper(device, signal, 'live-session');
   try {
     const headers = await runAndroidSnapshotHelperSessionTouchCommand({
       deviceKey,

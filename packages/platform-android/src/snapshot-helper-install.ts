@@ -3,8 +3,10 @@ import { emitDiagnostic, withDiagnosticTimer } from '@agent-device/host-kit/diag
 import {
   bindAndroidHelperAdmission,
   isAndroidHelperBorrowed,
+  isCurrentAndroidSnapshotHelperSession,
   operationEpoch,
   prepareAndroidHelperInstall,
+  type AndroidSnapshotHelperSession,
 } from './snapshot-helper-session-lifecycle.ts';
 import { androidAdbExecutorSource } from './adb-provider-normalization.ts';
 import { isAndroidHelperStateShared } from './snapshot-helper-retirement.ts';
@@ -216,13 +218,51 @@ export function createAndroidHelperInstallStep(
     return install;
   };
   const check = createAndroidSnapshotHelperInstallCheck(runCheck, cacheKey, verification);
-  const prepare = () => prepareAndroidHelperInstall(deviceKey, check, signal);
+  const prepare = () => prepareAndroidHelperInstall(deviceKey, () => check.ensure(), signal);
+  const prepareForSession = async () => {
+    const install = await prepareAndroidHelperInstall(
+      deviceKey,
+      async (session) =>
+        (session && installProvenBySession(session, artifact)) ?? (await check.ensure()),
+      signal,
+    );
+    firstReason ??= install.reason;
+    return install;
+  };
   return {
     ...check,
     prepare,
     // A route-less command can only launch one-shot. Verify inside that turn, once per launch.
-    prepareForLaunch: () => (cacheKey ? prepare() : undefined),
+    prepareForLaunch: () => (cacheKey ? prepareForSession() : undefined),
+    prepareForSession,
     firstReason: () => firstReason,
+  };
+}
+
+// Android ends the helper process when its package is replaced or removed, so a ready session of the
+// selected build on this route already proves the install. The command's check stays unrun, so a
+// later launch of the same command still verifies for itself.
+function installProvenBySession(
+  session: AndroidSnapshotHelperSession,
+  { manifest }: AndroidSnapshotHelperArtifact,
+): AndroidSnapshotHelperInstallResult | undefined {
+  const { helper } = session;
+  const { packageName, versionCode, sha256 } = manifest;
+  if (
+    !isCurrentAndroidSnapshotHelperSession(session) ||
+    helper.packageName !== packageName ||
+    helper.runner !== manifest.instrumentationRunner ||
+    helper.helperVersionCode !== versionCode ||
+    helper.sha256 !== sha256
+  )
+    return undefined;
+  return {
+    packageName,
+    versionCode,
+    installedVersionCode: versionCode,
+    installedSha256: sha256,
+    installed: false,
+    reason: 'current',
   };
 }
 
