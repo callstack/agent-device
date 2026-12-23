@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { AppError } from '@agent-device/kernel/errors';
 import { CLI_SESSION_FORMAT_VERSION, type CliSessionRecord } from './cli-session-format.ts';
-import { containsCloudCredential } from './cloud-response.ts';
+import { containsCloudCredential, isCloudText } from './cloud-response.ts';
 
 export type DeviceAuthPollResponse = {
   status?: string;
@@ -31,7 +31,7 @@ export function readDeviceAuthApproval(options: {
   const { approved } = options;
   const cliSession = approved.cliSession ?? {};
   const refreshCredential = cliSession.refreshCredential ?? cliSession.refreshToken;
-  if (!hasToken(approved.accessToken) || !hasToken(refreshCredential)) {
+  if (!isCloudText(approved.accessToken) || !isCloudText(refreshCredential)) {
     throw new AppError('UNAUTHORIZED', 'Device authorization did not return CLI credentials.');
   }
   const accessToken = approved.accessToken.trim();
@@ -47,7 +47,7 @@ export function readDeviceAuthApproval(options: {
     expiresAt: cliSession.expiresAt,
   };
   if (
-    !hasToken(session.id) ||
+    !isCloudText(session.id) ||
     containsCloudCredential([session.id, session.accountId], [accessToken, refreshCredential])
   ) {
     throw new AppError('UNAUTHORIZED', 'The hosted login did not return a valid identity.');
@@ -58,11 +58,7 @@ export function readDeviceAuthApproval(options: {
   // expired, so the login exchanges it instead of handing back a token of unknown age.
   return {
     accessToken,
-    ...(hasToken(approved.expiresAt) ? { expiresAt: approved.expiresAt } : {}),
+    ...(isCloudText(approved.expiresAt) ? { expiresAt: approved.expiresAt } : {}),
     session,
   };
-}
-
-function hasToken(value: unknown): value is string {
-  return typeof value === 'string' && value.trim().length > 0;
 }
