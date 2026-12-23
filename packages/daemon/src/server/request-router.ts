@@ -419,6 +419,32 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
       : response;
   }
 
+  async function runWithProviderScope<T>(
+    req: DaemonRequest,
+    existingSession: SessionState | undefined,
+    inheritedProviderScope: RequestPlatformProviderScope | undefined,
+    runTask: (providerScope: RequestPlatformProviderScope) => Promise<T>,
+  ): Promise<T> {
+    const runScoped = async (providerScope: RequestPlatformProviderScope) =>
+      providerDeviceRuntimeScope
+        ? await providerDeviceRuntimeScope(() => runTask(providerScope))
+        : await runTask(providerScope);
+    if (inheritedProviderScope) return await runScoped(inheritedProviderScope);
+    const useDefaultWebProvider =
+      (existingSession !== undefined && isWebSession(existingSession)) ||
+      req.flags?.platform === 'web';
+    if (!requestPlatformProviders.hasConfiguredResolvers && !useDefaultWebProvider) {
+      return await runScoped({});
+    }
+    const context = await resolvePlatformProviderRequestContext({
+      req,
+      existingSession,
+      env: host.env,
+      useDefaultWebProvider,
+    });
+    return context ? await requestPlatformProviders.run(context, runScoped) : await runScoped({});
+  }
+
   async function maybeRunOutOfBandRecordStop(
     scope: RequestExecutionScope,
     inheritedProviderScope?: RequestPlatformProviderScope,
@@ -442,14 +468,20 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
     }
     const { tryStopLiveRecordingOutOfBand } =
       await import('../sessions/handlers/record-runtime.ts');
-    const fastResponse = await tryStopLiveRecordingOutOfBand({
-      req: scope.req,
-      sessionName: scope.sessionName,
-      sessionStore,
-      ref: authorizedRef,
-      requestScope: createPlatformRequestScope(scope.req),
-      withSessionExecutionLock,
-    });
+    const fastResponse = await runWithProviderScope(
+      scope.req,
+      authorizedRef.session,
+      undefined,
+      async () =>
+        await tryStopLiveRecordingOutOfBand({
+          req: scope.req,
+          sessionName: scope.sessionName,
+          sessionStore,
+          ref: authorizedRef,
+          requestScope: createPlatformRequestScope(scope.req),
+          withSessionExecutionLock,
+        }),
+    );
     if (fastResponse) scope.recordFinished(scope.req, fastResponse);
     return fastResponse;
   }
@@ -468,32 +500,17 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
       });
       if (locked.type === 'response') return locked.response;
       const lockedScope = locked.scope;
-      const executeLocked = async (providerScope: RequestPlatformProviderScope) => {
-        const runLockedRequest = async () =>
+      return await runWithProviderScope(
+        lockedScope.req,
+        lockedScope.existingSession,
+        inheritedProviderScope,
+        async (providerScope) =>
           await executeLockedRequest({
             lockedScope,
             providerScope,
             allowReplayActions: inheritedProviderScope === undefined,
-          });
-        return providerDeviceRuntimeScope
-          ? await providerDeviceRuntimeScope(runLockedRequest)
-          : await runLockedRequest();
-      };
-
-      if (inheritedProviderScope) return await executeLocked(inheritedProviderScope);
-      const useDefaultWebProvider = shouldUseDefaultWebProvider(lockedScope);
-      if (!requestPlatformProviders.hasConfiguredResolvers && !useDefaultWebProvider) {
-        return await executeLocked({});
-      }
-      const context = await resolvePlatformProviderRequestContext({
-        req: lockedScope.req,
-        existingSession: lockedScope.existingSession,
-        env: host.env,
-        useDefaultWebProvider,
-      });
-      return context
-        ? await requestPlatformProviders.run(context, executeLocked)
-        : await executeLocked({});
+          }),
+      );
     };
 
     return inheritedProviderScope ? await scope.runAdmitted(run) : await scope.runLocked(run);
@@ -637,13 +654,6 @@ const EMPTY_REQUEST_PLATFORM_PROVIDERS: RequestPlatformProviders = Object.freeze
   hasConfiguredResolvers: false,
   run: async (_context, task) => await task({}),
 });
-
-function shouldUseDefaultWebProvider(scope: LockedRequestScope): boolean {
-  return (
-    (scope.existingSession !== undefined && isWebSession(scope.existingSession)) ||
-    scope.req.flags?.platform === 'web'
-  );
-}
 
 function unauthorizedResponse(): DaemonResponse {
   return {
