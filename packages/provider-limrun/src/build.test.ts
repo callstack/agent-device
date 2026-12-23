@@ -3,12 +3,14 @@ import path from 'node:path';
 import { mkdtempForTest } from '@agent-device/test-kit';
 import assert from 'node:assert/strict';
 import { afterEach, expect, test, vi } from 'vitest';
+import type { ClientOptions, Limrun } from '@limrun/api';
 import type { BuildContext, BuildRequest } from 'agent-device/plugins';
 import type { AppError } from '@agent-device/kernel/errors';
 import { limrunPlugin } from './plugin.ts';
 
 const sdk = vi.hoisted(() => ({
   connect: vi.fn(),
+  fetch: vi.fn(),
   xcodeInstances: {
     list: vi.fn(),
     create: vi.fn(),
@@ -19,19 +21,23 @@ const sdk = vi.hoisted(() => ({
   assets: { getOrCreate: vi.fn(), delete: vi.fn() },
   download: vi.fn(),
 }));
-vi.mock('@limrun/api', () => ({
-  default: class {
-    constructor(options: unknown) {
-      sdk.connect(options);
-    }
-    xcodeInstances = sdk.xcodeInstances;
-    assets = sdk.assets;
-  },
-}));
+vi.mock('@limrun/api', async (importOriginal) => {
+  const { default: Client } = await importOriginal<typeof import('@limrun/api')>();
+  return {
+    default: class extends Client {
+      constructor(options: ClientOptions) {
+        super({ ...options, fetch: sdk.fetch });
+        Object.assign(this, { xcodeInstances: sdk.xcodeInstances, assets: sdk.assets });
+        sdk.connect(this);
+      }
+    },
+  };
+});
 vi.mock('./download-file.ts', () => ({ downloadLimrunFile: sdk.download }));
 afterEach(() => vi.resetAllMocks().unstubAllEnvs());
 
 function setup() {
+  vi.stubEnv('LIMRUN_CUSTOM_HEADERS', undefined);
   const request: BuildRequest = {
     buildId: 'unique',
     sourceDir: '/staged',
@@ -80,11 +86,13 @@ function setup() {
 test('creates one cold, labelled, time-limited machine, syncs every staged path and deletes both resources', async () => {
   const { run, api, context, sync, xcodebuild } = setup();
   const output = await run();
-  expect(sdk.connect).toHaveBeenCalledWith({
-    apiKey: 'fixture',
-    baseURL: 'https://api.limrun.com',
-    logLevel: 'off',
-  });
+  expect(sdk.connect).toHaveBeenCalledWith(
+    expect.objectContaining({
+      apiKey: 'fixture',
+      baseURL: 'https://api.limrun.com',
+      logLevel: 'off',
+    }),
+  );
   expect(api.create).toHaveBeenCalledWith(
     {
       wait: false,
@@ -223,15 +231,26 @@ test('shortens a pending delete on cancel and clears its timers', async () => {
   }
 });
 
-test('refuses custom headers before connecting without disclosing them', async () => {
-  const { run } = setup();
-  vi.stubEnv('LIMRUN_CUSTOM_HEADERS', 'Authorization: private-value');
-  await expect(run()).rejects.toMatchObject({
-    message: 'Unset LIMRUN_CUSTOM_HEADERS before building.',
-    details: { reason: 'limrun_build_custom_headers', dispatched: 'no' },
-  });
-  expect(sdk.connect).not.toHaveBeenCalled();
-});
+test.each(['Authorization', 'X-Account', 'missing options', 'wrong key', 'wrong address'])(
+  'refuses an unverified SDK client before sending anything (%s)',
+  async (scenario) => {
+    const { run, api } = setup();
+    if (scenario === 'Authorization' || scenario === 'X-Account')
+      vi.stubEnv('LIMRUN_CUSTOM_HEADERS', `${scenario}: private-value`);
+    else
+      sdk.connect.mockImplementationOnce((client: Limrun) => {
+        if (scenario === 'missing options') Reflect.deleteProperty(client, '_options');
+        if (scenario === 'wrong key') client.apiKey = 'other';
+        if (scenario === 'wrong address') client.baseURL = 'https://example.test';
+      });
+    await expect(run()).rejects.toMatchObject({
+      message: 'Cannot verify the build account. Unset LIMRUN_CUSTOM_HEADERS before building.',
+      details: { reason: 'limrun_build_custom_headers', dispatched: 'no' },
+    });
+    expect(api.create).not.toHaveBeenCalled();
+    expect(sdk.fetch).not.toHaveBeenCalled();
+  },
+);
 
 const responses = [400, 401, 402, 403, 404, 422, 429, 408, 499, 500];
 test.each(responses)('classifies a create response of %i', async (status) => {

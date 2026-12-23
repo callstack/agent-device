@@ -19,6 +19,7 @@ import {
 import { buildInput } from './build-input.ts';
 import { downloadLimrunFile } from './download-file.ts';
 import { createInstanceStreamScrubber, safeTerminationReason } from './error-text.ts';
+import { limrunHeaderOptions } from './runtime-instance.ts';
 
 const BUILD = {
   // Clear LIMRUN_CUSTOM_HEADERS so the SDK cannot override the selected build account.
@@ -206,6 +207,28 @@ function createFailure(error: unknown, key: string) {
   });
 }
 
+async function buildClient(apiKey: string) {
+  const baseURL = 'https://api.limrun.com';
+  const api = new Limrun({ apiKey, baseURL, ...LIMRUN_ORG_CLIENT_LOGGING });
+  const options = await limrunHeaderOptions(api);
+  if (options && options.defaultHeaders === undefined) {
+    const probe = await api.buildRequest({ method: 'get', path: '/' }).catch(() => undefined);
+    if (
+      probe?.url === baseURL + '/' &&
+      probe.req.headers.get('authorization') === `Bearer ${apiKey}`
+    )
+      return api;
+  }
+  throw new AppError(
+    'INVALID_ARGS',
+    'Cannot verify the build account. Unset LIMRUN_CUSTOM_HEADERS before building.',
+    {
+      ...BUILD.headers,
+      dispatched: 'no',
+    },
+  );
+}
+
 export async function runLimrunBuild(request: BuildRequest, context: BuildContext) {
   const { buildId, maxMinutes, outDir } = request;
   const apiKey = context.env.AGENT_DEVICE_BUILD_KEY;
@@ -215,16 +238,7 @@ export async function runLimrunBuild(request: BuildRequest, context: BuildContex
       dispatched: 'no',
     });
   const input = await buildInput(request);
-  if (process.env.LIMRUN_CUSTOM_HEADERS)
-    throw new AppError('INVALID_ARGS', 'Unset LIMRUN_CUSTOM_HEADERS before building.', {
-      ...BUILD.headers,
-      dispatched: 'no',
-    });
-  const api = new Limrun({
-    apiKey,
-    baseURL: 'https://api.limrun.com',
-    ...LIMRUN_ORG_CLIENT_LOGGING,
-  });
+  const api = await buildClient(apiKey);
   const { signal } = context;
   if (signal.aborted) throw discloseDispatch(createRequestCanceledError(), 'no');
   context.log('Xcode machine requested.');
