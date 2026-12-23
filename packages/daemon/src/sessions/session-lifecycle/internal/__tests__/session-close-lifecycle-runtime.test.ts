@@ -118,6 +118,56 @@ test('an app-only close without a target fails before admission or ref-frame exp
   expect(sessionStore.get(sessionName)).toBe(session);
 });
 
+test.each([false, true])(
+  'app-only close refuses release-only facts before binding or ending the session (kill=%s)',
+  async (killApp) => {
+    const sessionStore = makeSessionStore();
+    const sessionName = 'disconnected-provider-app-only-close';
+    const session = makeSession(sessionName, {
+      platform: 'android',
+      id: 'adc-fixture',
+      name: 'ADC fixture',
+      kind: 'device',
+      target: 'mobile',
+    });
+    session.appBundleId = 'com.example.app';
+    activateCompleteRefFrame(session);
+    sessionStore.publish(sessionName, session);
+    mockInspectDeviceRuntimeFacts.mockImplementationOnce(async (candidate) => {
+      const facts = lifecycleRuntimeFacts(candidate);
+      return {
+        ...facts,
+        operations: {
+          ...facts.operations,
+          closeApplication: { available: true as const },
+          finalizeApplicationClose: { available: true as const },
+          resolveOpenTarget: {
+            available: false as const,
+            reason: 'provider-session-unavailable' as const,
+          },
+        },
+      };
+    });
+
+    const response = await close({
+      sessionName,
+      sessionStore,
+      positionals: ['com.example.app'],
+      internal: { closeAppOnly: true, ...(killApp ? { killApp: true } : {}) },
+    });
+
+    expect(response).toMatchObject({
+      ok: false,
+      error: { code: 'UNSUPPORTED_OPERATION', details: { reason: 'provider-session-unavailable' } },
+    });
+    expect(mockInspectDeviceRuntimeFacts).toHaveBeenCalledOnce();
+    expect(mockBindDeviceRuntime).not.toHaveBeenCalled();
+    expect(mockDispatch).not.toHaveBeenCalled();
+    expect(refFrameState(session)).toBe('active');
+    expect(sessionStore.get(sessionName)).toBe(session);
+  },
+);
+
 test('close rejects a false close-target fact before its one implementation bind', async () => {
   const sessionStore = makeSessionStore();
   const sessionName = 'close-false-fact';

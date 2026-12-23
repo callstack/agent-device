@@ -509,6 +509,20 @@ it('reserves one broker device and keeps its identity after tunnel loss until re
     diagnostics: { emit: vi.fn() },
     progress: { report: vi.fn() },
   };
+  await expect(
+    owner.bind({
+      device,
+      intent: {
+        kind: 'exact-owner',
+        owner: owner.owner,
+        fence: { token: 'fixture', generation: 1 },
+      },
+      scope,
+    }),
+  ).rejects.toMatchObject({
+    code: 'DEVICE_NOT_FOUND',
+    details: { reason: LEASE_REASONS.connectionClosed.reason },
+  });
   const cleanup = await owner.bind({ device, intent: { kind: 'ordinary' }, scope });
   expect(Object.keys(cleanup.operations).sort()).toEqual([
     'clearRuntimeHints',

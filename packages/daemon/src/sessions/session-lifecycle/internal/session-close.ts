@@ -362,6 +362,7 @@ export async function handleSessionCloseCommands(
   const platformResourceCleanup = params.platformResourceCleanup;
   const admission = await admitCloseRuntime({
     device: session.device,
+    appOnly: req.internal?.closeAppOnly === true,
     clearRuntimeHints:
       req.internal?.closeAppOnly !== true &&
       requiresRuntimeHintsClear(

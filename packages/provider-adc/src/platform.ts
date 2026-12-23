@@ -202,7 +202,7 @@ export async function createPlatformOwner(
       const facts = factsFor(device);
       const signal = scope.signal;
       const issued = issuedLease(device);
-      if (issued !== undefined && !liveSessionFor(device)) {
+      if (intent.kind === 'ordinary' && issued !== undefined && !liveSessionFor(device)) {
         // The tunnel is gone. Only the original lease can finish teardown; no native
         // operations or local ADB are available on a release-only binding.
         return {
