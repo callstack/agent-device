@@ -174,6 +174,47 @@ public enum SnapshotContentTranslation {
     return frame.offsetBy(dx: windowFrame.minX, dy: windowFrame.minY)
   }
 
+  /// Matches a local `(0, 0)` remote subtree root against a non-remote host frame, preserving any
+  /// finite nonzero host origin (matching `screenSpaceFrame`).
+  public static func remoteHostOffset(reportedBox: CGRect, hostBox: CGRect) -> CGSize? {
+    let tolerance = SnapshotGeometrySpace.quarterTurnTolerance
+    func near(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) <= tolerance }
+    guard SnapshotGeometry.isPositiveFinite(reportedBox), SnapshotGeometry.isPositiveFinite(hostBox),
+      near(reportedBox.minX, 0), near(reportedBox.minY, 0),
+      hostBox.minX != 0 || hostBox.minY != 0,
+      near(reportedBox.width, hostBox.width), near(reportedBox.height, hostBox.height)
+    else {
+      return nil
+    }
+    return CGSize(width: hostBox.minX, height: hostBox.minY)
+  }
+
+  /// True when a remote subtree's descendants already report screen-space coordinates anchored at
+  /// `hostBox` rather than `reportedBox`'s local `(0, 0)` space (for example `WKWebView` content
+  /// whose wrapper is `(0, 0, w, h)` while its child frame already equals the host's screen rect).
+  public static func remoteSubtreeAlreadyInHostSpace(
+    childFrames: [CGRect],
+    reportedBox: CGRect,
+    hostBox: CGRect
+  ) -> Bool {
+    guard SnapshotGeometry.isPositiveFinite(reportedBox), SnapshotGeometry.isPositiveFinite(hostBox)
+    else {
+      return false
+    }
+    let tolerance = SnapshotGeometrySpace.quarterTurnTolerance
+    func near(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) <= tolerance }
+    let expandedReported = reportedBox.insetBy(dx: -tolerance, dy: -tolerance)
+    let expandedHost = hostBox.insetBy(dx: -tolerance, dy: -tolerance)
+    return childFrames.contains { frame in
+      guard SnapshotGeometry.isPositiveFinite(frame) else { return false }
+      let matchesHostBox =
+        near(frame.minX, hostBox.minX) && near(frame.minY, hostBox.minY)
+        && near(frame.width, hostBox.width) && near(frame.height, hostBox.height)
+      if matchesHostBox { return true }
+      return !expandedReported.intersects(frame) && expandedHost.contains(frame)
+    }
+  }
+
   /// Deepest non-remote host frame whose origin explains a local `(0, 0)` remote subtree root.
   public static func remoteHostRect(
     forReportedFrame frame: CGRect,
@@ -183,7 +224,7 @@ public enum SnapshotContentTranslation {
   ) -> SnapshotRect? {
     guard isRemote, !inheritedRemote else { return nil }
     return hostFrames.reversed()
-      .first { offset(reportedBox: frame, viewportBox: $0) != nil }
+      .first { remoteHostOffset(reportedBox: frame, hostBox: $0) != nil }
       .map(SnapshotRect.init)
   }
 
@@ -193,8 +234,7 @@ public enum SnapshotContentTranslation {
     to hostFrames: [CGRect]
   ) -> [CGRect] {
     guard !isRemote, SnapshotGeometry.isPositiveFinite(frame),
-      abs(frame.minX) > SnapshotGeometrySpace.quarterTurnTolerance
-        || abs(frame.minY) > SnapshotGeometrySpace.quarterTurnTolerance
+      frame.minX != 0 || frame.minY != 0
     else {
       return hostFrames
     }
@@ -300,12 +340,26 @@ extension SnapshotGeometrySpace {
         let parentIsRemote = parentIndex.map { nodes[$0].isRemote } ?? false
         if parentIsRemote {
           nodeSpace = parentSpace
-        } else if let hostRect = node.remoteHostRect?.cgRect,
-          let offset = SnapshotContentTranslation.offset(
+        } else if let hostRect = node.remoteHostRect?.cgRect {
+          let orientedHost = parentSpace.orientedFrame(of: hostRect)
+          let childFrames = nodes.dropFirst(position + 1)
+            .prefix { $0.isRemote && ($0.parentIndex ?? -1) >= position }
+            .filter { $0.parentIndex == position }
+            .map { $0.rect.cgRect }
+          if let offset = SnapshotContentTranslation.remoteHostOffset(
             reportedBox: node.rect.cgRect,
-            viewportBox: parentSpace.orientedFrame(of: hostRect)
-          ) {
-          nodeSpace = .windowContent(offset: offset)
+            hostBox: orientedHost
+          ),
+            !SnapshotContentTranslation.remoteSubtreeAlreadyInHostSpace(
+              childFrames: childFrames,
+              reportedBox: node.rect.cgRect,
+              hostBox: orientedHost
+            )
+          {
+            nodeSpace = .windowContent(offset: offset)
+          } else {
+            nodeSpace = parentSpace
+          }
         } else {
           nodeSpace = parentSpace
         }

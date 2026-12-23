@@ -333,6 +333,18 @@ extension RunnerTests {
     let capture = try recursiveTreeSnapshotAcquisition(
       context: context, policy: .fullBounds, hint: hint, processingDeadline: .distantFuture
     )
+    let sheetNode = try XCTUnwrap(
+      capture.acquisition.nodes.first { $0.rect == SnapshotRect(sheetHost) }
+    )
+    let rawSearch = try XCTUnwrap(capture.acquisition.nodes.first { $0.type == "SearchField" })
+    let remoteRootNode = try XCTUnwrap(
+      capture.acquisition.nodes.first { $0.index == rawSearch.parentIndex }
+    )
+    XCTAssertEqual(
+      remoteRootNode.parentIndex,
+      sheetNode.index,
+      "remote root must be reparented directly to sheet after deduplicating the bridge"
+    )
     let normalized = SnapshotGeometrySpace.normalized(
       nodes: capture.acquisition.nodes,
       viewport: capture.acquisition.viewport

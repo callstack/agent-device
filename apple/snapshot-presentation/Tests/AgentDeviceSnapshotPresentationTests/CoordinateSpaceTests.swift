@@ -593,6 +593,53 @@ final class CoordinateSpaceTests: XCTestCase {
     XCTAssertEqual(normalized[8].rect, SnapshotRect(x: 16, y: 155, width: 44, height: 44))
   }
 
+  func testNormalizedPreservesFractionalRemoteHostOriginAndSkipsScreenSpaceWebViewSubtree() {
+    let screen = CGRect(x: 0, y: 0, width: 402, height: 874)
+    let fractionalHost = CGRect(x: 0, y: 0.5, width: 402, height: 873.5)
+    let fractionalLocal = CGRect(x: 0, y: 0, width: 402, height: 873.5)
+    let fractionalCandidates = SnapshotContentTranslation.appendingRemoteHostCandidate(
+      fractionalHost, isRemote: false, to: []
+    )
+    let fractionalHostRect = SnapshotContentTranslation.remoteHostRect(
+      forReportedFrame: fractionalLocal,
+      isRemote: true,
+      inheritedRemote: false,
+      hostFrames: fractionalCandidates
+    )
+    XCTAssertEqual(fractionalHostRect, SnapshotRect(fractionalHost))
+    let fractionalNormalized = SnapshotGeometrySpace.normalized(
+      nodes: [
+        RawAXNode(index: 0, type: "Other", label: nil, identifier: nil, value: nil, rect: SnapshotRect(fractionalHost), enabled: true, focused: nil, selected: nil, hittable: false, depth: 0, parentIndex: nil, hiddenContentAbove: nil, hiddenContentBelow: nil),
+        RawAXNode(index: 1, type: "Other", label: nil, identifier: nil, value: nil, rect: SnapshotRect(fractionalLocal), enabled: true, focused: nil, selected: nil, hittable: false, depth: 1, parentIndex: 0, hiddenContentAbove: nil, hiddenContentBelow: nil, isRemote: true, remoteHostRect: fractionalHostRect),
+        RawAXNode(index: 2, type: "Button", label: "Save", identifier: nil, value: nil, rect: SnapshotRect(x: 16, y: 100, width: 80, height: 44), enabled: true, focused: nil, selected: nil, hittable: false, depth: 2, parentIndex: 1, hiddenContentAbove: nil, hiddenContentBelow: nil, isRemote: true),
+      ],
+      viewport: .reported(box: screen, interfaceOrientation: RunnerInterfaceOrientation.portrait)
+    )
+    XCTAssertEqual(fractionalNormalized[2].rect, SnapshotRect(x: 16, y: 100.5, width: 80, height: 44))
+
+    // WKWebView reports a local (0, 0, w, h) remote root whose child is already in screen space.
+    let webViewHost = CGRect(x: 0, y: 557.66, width: 402, height: 316.33)
+    let webViewLocal = CGRect(x: 0, y: 0, width: 402, height: 317)
+    let webViewHostRect = SnapshotContentTranslation.remoteHostRect(
+      forReportedFrame: webViewLocal,
+      isRemote: true,
+      inheritedRemote: false,
+      hostFrames: [webViewHost]
+    )
+    let webViewNormalized = SnapshotGeometrySpace.normalized(
+      nodes: [
+        RawAXNode(index: 0, type: "Application", label: "App", identifier: nil, value: nil, rect: SnapshotRect(screen), enabled: true, focused: nil, selected: nil, hittable: false, depth: 0, parentIndex: nil, hiddenContentAbove: nil, hiddenContentBelow: nil),
+        RawAXNode(index: 1, type: "WebView", label: "Fixture", identifier: nil, value: nil, rect: SnapshotRect(webViewHost), enabled: true, focused: nil, selected: nil, hittable: false, depth: 1, parentIndex: 0, hiddenContentAbove: nil, hiddenContentBelow: nil),
+        RawAXNode(index: 2, type: "Other", label: nil, identifier: nil, value: nil, rect: SnapshotRect(webViewLocal), enabled: true, focused: nil, selected: nil, hittable: false, depth: 2, parentIndex: 1, hiddenContentAbove: nil, hiddenContentBelow: nil, isRemote: true, remoteHostRect: webViewHostRect),
+        RawAXNode(index: 3, type: "Other", label: nil, identifier: nil, value: nil, rect: SnapshotRect(webViewHost), enabled: true, focused: nil, selected: nil, hittable: false, depth: 3, parentIndex: 2, hiddenContentAbove: nil, hiddenContentBelow: nil, isRemote: true),
+        RawAXNode(index: 4, type: "Link", label: "Page Link", identifier: nil, value: nil, rect: SnapshotRect(x: 16, y: 590, width: 120, height: 24), enabled: true, focused: nil, selected: nil, hittable: false, depth: 4, parentIndex: 3, hiddenContentAbove: nil, hiddenContentBelow: nil, isRemote: true),
+      ],
+      viewport: .reported(box: screen, interfaceOrientation: RunnerInterfaceOrientation.portrait)
+    )
+    XCTAssertEqual(webViewNormalized[3].rect, SnapshotRect(webViewHost))
+    XCTAssertEqual(webViewNormalized[4].rect, SnapshotRect(x: 16, y: 590, width: 120, height: 24))
+  }
+
   func testNormalizedOfAnEmptyArrayIsEmpty() {
     XCTAssertEqual(
       SnapshotGeometrySpace.normalized(
