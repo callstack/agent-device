@@ -160,6 +160,9 @@ agent-device replay ~/.agent-device/sessions/e2e-2026-02-09T12-00-00-000Z.ad --s
   needs time to load, add an explicit wait before the interaction, such as
   `wait 'label="Continue"' 5000`.
   Covered, off-screen, and ambiguous targets fail as they do in live commands.
+- Keep each recorded `target-v1` or `targets-v1` comment on the line immediately before its action.
+  Replay treats Unicode line and paragraph separators (U+2028 and U+2029) inside a target ID as part
+  of that ID. This also applies to both ends of a drag.
 - When the target is missing, replay stops with `REPLAY_DIVERGENCE`.
   For a step recorded with a target annotation (the `# agent-device:target-v1`
   line above it), `error.details.divergence.kind` is `selector-miss` and the step is never sent.
