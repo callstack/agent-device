@@ -164,7 +164,17 @@ extension RunnerTests {
 
   @MainActor
   func testSimulatorFillChecksFocusAfterKeyboardObservationBeforeSelecting() throws {
-    let field = try launchTextEntryWitness(prefilled: true, extra: ["--agent-device-text-entry-moves-on-focus"])
+    try assertFillStopsWhenFocusMovesBeforeSelection(extra: [])
+  }
+
+  @MainActor
+  func testUnnamedFieldLosingFocusBeforeClearDoesNotRetapOrEdit() throws {
+    try assertFillStopsWhenFocusMovesBeforeSelection(extra: ["--agent-device-text-entry-unnamed-input"])
+  }
+
+  @MainActor
+  private func assertFillStopsWhenFocusMovesBeforeSelection(extra: [String]) throws {
+    let field = try launchTextEntryWitness(prefilled: true, extra: ["--agent-device-text-entry-moves-on-focus"] + extra)
     defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
     let neighbour = app.textFields["agent-device-text-entry-neighbour"]
     textEntryKeyboardSettleReadForTesting = {
@@ -176,7 +186,10 @@ extension RunnerTests {
     let response = try executeWitnessEntry(field, text: "replacement")
 
     XCTAssertEqual(response.error?.code, TextEntryFailure.clearNotObserved.wireCode)
-    XCTAssertEqual(try textEntryWitnessCounts().selections, 0)
+    let counts = try textEntryWitnessCounts()
+    XCTAssertEqual(counts.taps, 1)
+    XCTAssertEqual(counts.selections, 0)
+    XCTAssertTrue(keyboardFocusConfirmed(app: app, element: neighbour))
     XCTAssertEqual(field.value as? String, "stale")
     XCTAssertEqual(neighbour.value as? String, "neighbour")
   }
