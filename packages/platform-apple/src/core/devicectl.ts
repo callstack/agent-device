@@ -340,6 +340,44 @@ async function readIosDevicectlJsonPayload(
   }
 }
 
+export type IosDevicectlFailedCopy = Extract<IosDevicectlJsonOutcome, { ok: false }>;
+
+/**
+ * Copies one file from an iOS device. Returns the failure, or undefined once the file is copied: a
+ * copy that exits 0 is on disk, even when its JSON is not readable.
+ */
+export async function copyFileFromIosDevice(copy: {
+  deviceId: string;
+  source: string;
+  destination: string;
+  domain: 'appDataContainer' | 'appGroupDataContainer' | 'systemCrashLogs';
+  domainIdentifier?: string;
+  timeoutMs: number;
+  signal: AbortSignal | undefined;
+}): Promise<IosDevicectlFailedCopy | undefined> {
+  const outcome = await runIosDevicectlJsonRequest({
+    jsonPrefix: 'agent-device-ios-file-copy',
+    args: [
+      'devicectl',
+      'device',
+      'copy',
+      'from',
+      '--device',
+      copy.deviceId,
+      '--source',
+      copy.source,
+      '--destination',
+      copy.destination,
+      '--domain-type',
+      copy.domain,
+      ...(copy.domainIdentifier ? ['--domain-identifier', copy.domainIdentifier] : []),
+    ],
+    timeoutMs: copy.timeoutMs,
+    signal: copy.signal,
+  });
+  return outcome.ok || outcome.reason === 'unreadable-json' ? undefined : outcome;
+}
+
 export async function runIosDevicectlJsonCommand(
   device: DeviceInfo,
   options: {

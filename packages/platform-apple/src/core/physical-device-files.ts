@@ -7,9 +7,9 @@ import { ensureHostDirectory } from '@agent-device/host-kit/host-file';
 import { Deadline } from '@agent-device/host-kit/retry';
 import { IOS_RUNNER_SCREENSHOT_COPY_TIMEOUT_MS } from './config.ts';
 import {
-  type IosDevicectlJsonOutcome,
+  copyFileFromIosDevice,
+  type IosDevicectlFailedCopy,
   resolveIosDevicectlHint,
-  runIosDevicectlJsonRequest,
 } from './devicectl.ts';
 
 const IOS_COPY_UNLOCK_HINT =
@@ -47,26 +47,14 @@ export async function copyCoreDeviceRunnerFile(
     await ensureHostDirectory(path.dirname(outPath));
     options?.signal?.throwIfAborted();
   }
-  const failures: Extract<IosDevicectlJsonOutcome, { ok: false }>[] = [];
+  const failures: IosDevicectlFailedCopy[] = [];
   for (const domainIdentifier of identifiers) {
-    const outcome = await runIosDevicectlJsonRequest({
-      jsonPrefix: 'agent-device-ios-file-copy',
-      args: [
-        'devicectl',
-        'device',
-        'copy',
-        'from',
-        '--device',
-        device.id,
-        '--source',
-        remotePath,
-        '--destination',
-        outPath,
-        '--domain-type',
-        domain,
-        '--domain-identifier',
-        domainIdentifier,
-      ],
+    const failed = await copyFileFromIosDevice({
+      deviceId: device.id,
+      source: remotePath,
+      destination: outPath,
+      domain,
+      domainIdentifier,
       timeoutMs: resolveCopyTimeoutMs(deadline, timeoutMs),
       signal: options?.signal,
     }).catch((error: unknown) => {
@@ -80,9 +68,8 @@ export async function copyCoreDeviceRunnerFile(
       }
       throw error;
     });
-    // A copy that exited 0 without readable JSON is still on disk.
-    if (outcome.ok || outcome.reason === 'unreadable-json') return;
-    failures.push(outcome);
+    if (!failed) return;
+    failures.push(failed);
   }
 
   const failure =

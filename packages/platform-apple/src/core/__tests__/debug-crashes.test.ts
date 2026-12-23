@@ -228,12 +228,12 @@ test('pullPhysicalIosCrashArtifacts lists, filters with match/limit, and copies 
         'from',
         '--device',
         'DEVICE-UDID-1',
-        '--domain-type',
-        'systemCrashLogs',
         '--source',
         'DemoApp-crash.ips',
         '--destination',
         path.join(outDir, 'DemoApp-crash.ips'),
+        '--domain-type',
+        'systemCrashLogs',
       ],
       [
         'devicectl',
@@ -242,12 +242,12 @@ test('pullPhysicalIosCrashArtifacts lists, filters with match/limit, and copies 
         'from',
         '--device',
         'DEVICE-UDID-1',
-        '--domain-type',
-        'systemCrashLogs',
         '--source',
         'Retired/JetsamEvent-mem.ips',
         '--destination',
         path.join(outDir, 'Retired', 'JetsamEvent-mem.ips'),
+        '--domain-type',
+        'systemCrashLogs',
       ],
     ],
   );
@@ -295,7 +295,9 @@ test('a report that fails alone leaves the others pulled and on disk', async () 
   assert.deepEqual((await fs.readdir(outDir)).sort(), ['A.ips', 'C.ips']);
   assert.equal(result.pulledCount, 2);
   assert.equal(result.message, `Pulled 2 of 3 crash reports -> ${outDir} (1 failed)`);
-  assert.match(result.warnings?.join() ?? '', /^That file may not exist/);
+  assert.deepEqual(result.warnings, [
+    'That file may not exist on the iOS device, or its transfer failed. Check the path or list the current files, then retry.',
+  ]);
 });
 
 test('one deadline bounds every copy and leaves the rest not attempted', async () => {
