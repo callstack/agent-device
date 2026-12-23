@@ -1,4 +1,4 @@
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { AppError } from '@agent-device/kernel/errors';
 import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
 import { inspectProcessLock, type ProcessLockAttempt } from '@agent-device/host-kit/file';
 import {
@@ -14,20 +14,7 @@ import {
 import type { DaemonStartupProgress } from '@agent-device/daemon-contracts/daemon-startup-phases';
 import type { StartupRollback } from './server-shutdown.ts';
 import { finishDaemonRegistration } from './daemon-startup-diagnostics.ts';
-
-const DAEMON_REGISTRATION_REASONS = {
-  // Another daemon holds this state directory, or its registration could not be proven free, so
-  // this daemon did not start; `details.status` says which.
-  refused: { reason: 'daemon_registration_refused' },
-} as const satisfies ReasonTable<'daemon lifecycle'>;
-
-export function daemonRegistrationRefusalHint(details: AppError['details']): string | undefined {
-  return details?.reason === DAEMON_REGISTRATION_REASONS.refused.reason &&
-    details.status === 'busy' &&
-    typeof details.hint === 'string'
-    ? details.hint
-    : undefined;
-}
+import { DAEMON_REGISTRATION_REASONS } from './server-lifecycle.ts';
 
 export async function acquireDaemonStartupRegistration(options: {
   paths: DaemonPaths;

@@ -7,10 +7,7 @@ import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolu
 import type { DaemonStartupPhase } from '@agent-device/daemon-contracts/daemon-startup-phases';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 import { createStartupRollback } from './server-shutdown.ts';
-import {
-  acquireDaemonStartupRegistration,
-  daemonRegistrationRefusalHint,
-} from './daemon-startup-registration.ts';
+import { acquireDaemonStartupRegistration } from './daemon-startup-registration.ts';
 
 function startupFixture() {
   const stateDir = mkdtempForTestSync('agent-device-startup-reclaim-guard-');
@@ -59,16 +56,4 @@ test('a refusal by a live owner that then starts its release never names the gua
 
   assert.equal((await refusalDetails(refused)).hint, undefined);
   assert.deepEqual(reported, []);
-});
-
-test('only a busy registration refusal can supply a daemon startup hint', () => {
-  const refusal = { reason: 'daemon_registration_refused', status: 'busy' };
-  const hint = 'Remove the guard after stopping all users.';
-  assert.equal(daemonRegistrationRefusalHint({ ...refusal, hint }), hint);
-  assert.equal(daemonRegistrationRefusalHint(refusal), undefined);
-  assert.equal(daemonRegistrationRefusalHint({ ...refusal, status: 'unproven', hint }), undefined);
-  assert.equal(
-    daemonRegistrationRefusalHint({ reason: 'process_lock_guard_release_failed', hint }),
-    undefined,
-  );
 });
