@@ -2,8 +2,17 @@ import {
   createTestDeviceInventoryGateways,
   createTestDeviceInventoryGatewaysFromProvider,
 } from '@agent-device/device-selection/inventory-gateways-fixtures';
+import { screenRecordingResourceStore } from '@agent-device/capture-kit/screen-recording-resource-store';
+import {
+  createDurableResourceEnvelope,
+  createScreenRecordingLiveHandle,
+} from '@agent-device/capture-kit';
+import { PendingTransferGuard } from '@agent-device/contracts/async-lifecycle';
+import { localRuntimeOwner } from '@agent-device/contracts/platform-runtime';
+import { deviceIdentity } from '@agent-device/kernel/device';
 import { test, expect, vi, beforeEach } from 'vitest';
 import { legacyDispatchCapture } from '../../__tests__/support/legacy-snapshot-capture-fixture.ts';
+import fs from 'node:fs';
 import path from 'node:path';
 import { forwardingCreateCommandSurface as testCreateCommandSurface } from '../../__tests__/support/command-surface-fake.ts';
 
@@ -22,6 +31,11 @@ import {
   lifecycleDeviceRuntimeGateway,
   systemRuntimeSpies,
 } from '../../__tests__/support/test-device-runtime-gateway.ts';
+import {
+  snapshotRuntimeOperationFacts,
+  type SnapshotResult,
+} from '@agent-device/contracts/snapshot-runtime';
+import { unavailableBinding } from '../../__tests__/support/unavailable-device-runtime-gateway.ts';
 import { snapshotRuntimeFixture } from '../../__tests__/support/snapshot-runtime-fixture.ts';
 import type { SessionState } from '../../core/session-state.ts';
 import { LeaseRegistry } from '../../resources/lease-registry.ts';
@@ -45,6 +59,57 @@ function snapshotDeviceRuntimeGateway(): DeviceRuntimeGateway<PlatformRuntimeOpe
       return {
         ...binding,
         facts,
+        [Symbol.asyncDispose]: async () => {},
+      };
+    },
+    shutdown: async () => {},
+  };
+}
+
+function activeAppSnapshotGateway(): DeviceRuntimeGateway<PlatformRuntimeOperations> {
+  const available = { available: true } as const;
+  const unsupported = { available: false, reason: 'unsupported-platform-leaf' as const } as const;
+  return {
+    inspectFacts: async (device) => {
+      const base = await unavailableBinding(device);
+      return {
+        ...base.facts,
+        operations: {
+          ...base.facts.operations,
+          ...snapshotRuntimeOperationFacts({
+            capture: available,
+            customActions: unsupported,
+            withoutActiveApp: unsupported,
+          }),
+        },
+      };
+    },
+    bind: async ({ device }) => {
+      const base = await unavailableBinding(device);
+      return {
+        ...base,
+        facts: {
+          ...base.facts,
+          operations: {
+            ...base.facts.operations,
+            ...snapshotRuntimeOperationFacts({
+              capture: available,
+              customActions: unsupported,
+              withoutActiveApp: unsupported,
+            }),
+          },
+        },
+        operations: {
+          ...base.operations,
+          captureSnapshot: async (input) =>
+            (await legacyDispatchCapture(
+              device,
+              'snapshot',
+              [],
+              undefined,
+              input.execution,
+            )) as SnapshotResult,
+        },
         [Symbol.asyncDispose]: async () => {},
       };
     },
@@ -631,4 +696,290 @@ test('batch preserves tenant-scoped session names across nested requests', async
   expect(response.ok).toBe(true);
   expect(systemRuntimeSpies.appSwitcher).toHaveBeenCalledTimes(1);
   expect(sessionStore.get('tenant-a:default')?.actions.at(-1)?.command).toBe('app-switcher');
+});
+
+function makeIosAppSession(name: string, physical = false): SessionState {
+  const base = makeIosSession(name);
+  return {
+    ...base,
+    appBundleId: 'com.example.app',
+    device: physical
+      ? {
+          platform: 'apple',
+          appleOs: 'ios',
+          target: 'mobile',
+          id: 'IOS-PHYSICAL-1',
+          name: 'iPhone Physical',
+          kind: 'device',
+        }
+      : { ...base.device, appleOs: 'ios' },
+  };
+}
+
+function makeTestRecordingHandle(outPath: string, onFinish?: () => Promise<void>) {
+  return createScreenRecordingLiveHandle(
+    {
+      backend: 'iOS USB screen capture',
+      outPath,
+      startedAt: 1_000,
+      scope: 'app',
+      showTouches: true,
+      recordOnlySession: false,
+      gestureEvents: [],
+    },
+    {
+      finish: async (snapshot) => {
+        await onFinish?.();
+        return {
+          status: 'completed',
+          result: {
+            backend: snapshot.backend,
+            outPath: snapshot.outPath,
+            startedAt: snapshot.startedAt,
+            completedAt: snapshot.startedAt + 10,
+            scope: snapshot.scope,
+            showTouches: snapshot.showTouches,
+            recordOnlySession: snapshot.recordOnlySession,
+          },
+        };
+      },
+      forceCleanup: async () => ({ status: 'cleaned' }),
+    },
+  );
+}
+
+function makeRecordingTestHandler(
+  sessionStore: ReturnType<typeof makeSessionStore>,
+  session: SessionState,
+  deviceRuntimeGateway: DeviceRuntimeGateway<PlatformRuntimeOperations>,
+) {
+  return createRequestHandler({
+    host: createTestHostEnvironment(),
+    createCommandSurface: testCreateCommandSurface,
+    logPath: path.join(mkdtempForTestSync('daemon'), 'daemon.log'),
+    token: 'test-token',
+    sessionStore,
+    leaseRegistry: new LeaseRegistry(),
+    deviceInventoryGateways: createTestDeviceInventoryGatewaysFromProvider(async () => [
+      session.device,
+    ]),
+    deviceRuntimeGateway,
+    trackDownloadableArtifact: () => 'artifact-id',
+  });
+}
+
+function attachActiveTestRecording(
+  sessionStore: ReturnType<typeof makeSessionStore>,
+  sessionName: string,
+  outPath: string,
+  onFinish?: () => Promise<void>,
+) {
+  const ref = sessionStore.lookup(sessionName)!;
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  fs.writeFileSync(outPath, 'mp4');
+  const envelope = createDurableResourceEnvelope({
+    resourceKind: 'screen-recording',
+    sessionId: sessionName,
+    device: deviceIdentity(ref.session.device),
+    owner: localRuntimeOwner(ref.session.device.platform),
+    fence: { token: 'test-screen-recording', generation: 1 },
+    lifecycle: 'open',
+    descriptor: { version: 1, body: { backend: 'usb-capture', outputPath: outPath } },
+    metadata: { phase: 'active' },
+  });
+  screenRecordingResourceStore.write(
+    screenRecordingResourceStore.resolvePath(sessionStore.resolveSessionDir(sessionName)),
+    envelope,
+  );
+  sessionStore.update(ref, {
+    screenRecording: { handle: makeTestRecordingHandle(outPath, onFinish), envelope },
+  });
+}
+
+function makeStartableRecordingGateway(
+  onStart: () => Promise<void>,
+): DeviceRuntimeGateway<PlatformRuntimeOperations> {
+  const recordingFacts = {
+    screenRecordingStart: { available: true as const },
+    screenRecordingReattach: { available: true as const },
+    screenRecordingCleanup: { available: true as const },
+  };
+  return {
+    inspectFacts: async (device) => {
+      const facts = await lifecycleDeviceRuntimeGateway.inspectFacts(device);
+      return { ...facts, operations: { ...facts.operations, ...recordingFacts } };
+    },
+    bind: async (request) => {
+      const bound = await lifecycleDeviceRuntimeGateway.bind(request);
+      return {
+        ...bound,
+        facts: { ...bound.facts, operations: { ...bound.facts.operations, ...recordingFacts } },
+        operations: {
+          ...bound.operations,
+          screenRecordingStart: async (input) => {
+            await onStart();
+            return {
+              pendingHandle: new PendingTransferGuard(makeTestRecordingHandle(input.outputPath)),
+              envelope: createDurableResourceEnvelope({
+                resourceKind: 'screen-recording',
+                sessionId: input.sessionId,
+                device: deviceIdentity(bound.device),
+                owner: bound.owner,
+                fence: input.fence,
+                lifecycle: 'open',
+                descriptor: { version: 1, body: {} },
+                metadata: {},
+              }),
+            };
+          },
+          screenRecordingReattach: async () => ({ status: 'missing' as const }),
+          screenRecordingCleanup: async () => ({ status: 'already-missing' as const }),
+        },
+      };
+    },
+    shutdown: lifecycleDeviceRuntimeGateway.shutdown,
+  };
+}
+
+test('record stop completes out-of-band while an in-flight snapshot on the same session is wedged', async () => {
+  const sessionStore = makeSessionStore('agent-device-router-record-stop-oob-');
+  const outPath = path.join(mkdtempForTestSync('record-stop-oob-out-'), 'capture.mp4');
+  const session = makeIosAppSession('qa-ios', true);
+  sessionStore.publish('qa-ios', session);
+  attachActiveTestRecording(sessionStore, 'qa-ios', outPath);
+  const dispatchGate = installGatedDispatch();
+  const handler = makeRecordingTestHandler(sessionStore, session, activeAppSnapshotGateway());
+
+  const snapshotPromise = handler({
+    token: 'test-token',
+    session: 'qa-ios',
+    command: 'snapshot',
+    positionals: [],
+  });
+  await vi.waitFor(() => expect(dispatchGate.order).toEqual(['start-snapshot-IOS-PHYSICAL-1']), {
+    timeout: 5_000,
+  });
+
+  let stopSettled = false;
+  const stopPromise = handler({
+    token: 'test-token',
+    session: 'qa-ios',
+    command: 'record',
+    positionals: ['stop'],
+  }).then((res) => {
+    stopSettled = true;
+    return res;
+  });
+
+  // Must resolve promptly before the wedged snapshot unblocks or hits its timeout.
+  await vi.waitFor(() => expect(stopSettled).toBe(true), { timeout: 250 });
+  expect(await stopPromise).toMatchObject({ ok: true, data: { recording: 'stopped', outPath } });
+  expect(sessionStore.get('qa-ios')?.screenRecording).toBeUndefined();
+
+  dispatchGate.releaseNext();
+  expect((await snapshotPromise).ok).toBe(true);
+});
+
+test('record stop still serializes against concurrent record start and close on the same session', async () => {
+  const sessionStore = makeSessionStore('agent-device-router-record-stop-conflicts-');
+  const outPath = path.join(mkdtempForTestSync('record-stop-conflicts-out-'), 'capture.mp4');
+  const session = makeIosAppSession('qa-ios');
+  sessionStore.publish('qa-ios', session);
+  const events: string[] = [];
+  let releaseStopFinish: (() => void) | undefined;
+  let stopFinishEntered = false;
+  attachActiveTestRecording(sessionStore, 'qa-ios', outPath, async () => {
+    events.push('stop-finish-start');
+    stopFinishEntered = true;
+    await new Promise<void>((resolve) => {
+      releaseStopFinish = resolve;
+    });
+    events.push('stop-finish-end');
+  });
+  const startSpy = vi.fn(async () => {
+    events.push('record-start-entered');
+  });
+  const handler = makeRecordingTestHandler(
+    sessionStore,
+    session,
+    makeStartableRecordingGateway(startSpy),
+  );
+
+  const stopPromise = handler({
+    token: 'test-token',
+    session: 'qa-ios',
+    command: 'record',
+    positionals: ['stop'],
+  });
+  await vi.waitFor(() => expect(stopFinishEntered).toBe(true));
+
+  const startPromise = handler({
+    token: 'test-token',
+    session: 'qa-ios',
+    command: 'record',
+    positionals: ['start', path.join(mkdtempForTestSync('record-start-next-'), 'next.mp4')],
+  });
+  const closePromise = handler({
+    token: 'test-token',
+    session: 'qa-ios',
+    command: 'close',
+    positionals: [],
+  });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  expect(startSpy).not.toHaveBeenCalled();
+  expect(sessionStore.get('qa-ios')).toBeDefined();
+
+  releaseStopFinish?.();
+  const [stopRes, startRes, closeRes] = await Promise.all([
+    stopPromise,
+    startPromise,
+    closePromise,
+  ]);
+  expect(stopRes).toMatchObject({ ok: true, data: { recording: 'stopped' } });
+  expect(startRes).toMatchObject({ ok: true, data: { recording: 'started' } });
+  expect(closeRes.ok).toBe(true);
+  expect(events.indexOf('stop-finish-end')).toBeLessThan(events.indexOf('record-start-entered'));
+  expect(sessionStore.get('qa-ios')).toBeUndefined();
+});
+
+test('record stop waits for an in-flight close and replays completed export after close retires the session', async () => {
+  const sessionStore = makeSessionStore('agent-device-router-close-then-stop-');
+  const outPath = path.join(mkdtempForTestSync('close-then-stop-out-'), 'capture.mp4');
+  const session = makeIosAppSession('qa-ios');
+  sessionStore.publish('qa-ios', session);
+  let releaseCloseFinish: (() => void) | undefined;
+  let closeFinishEntered = false;
+  attachActiveTestRecording(sessionStore, 'qa-ios', outPath, async () => {
+    closeFinishEntered = true;
+    await new Promise<void>((resolve) => {
+      releaseCloseFinish = resolve;
+    });
+  });
+  const handler = makeRecordingTestHandler(sessionStore, session, lifecycleDeviceRuntimeGateway);
+
+  const closePromise = handler({
+    token: 'test-token',
+    session: 'qa-ios',
+    command: 'close',
+    positionals: [],
+  });
+  await vi.waitFor(() => expect(closeFinishEntered).toBe(true));
+
+  let stopSettled = false;
+  const stopPromise = handler({
+    token: 'test-token',
+    session: 'qa-ios',
+    command: 'record',
+    positionals: ['stop'],
+  }).then((res) => {
+    stopSettled = true;
+    return res;
+  });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  expect(stopSettled).toBe(false);
+
+  releaseCloseFinish?.();
+  const [closeRes, stopRes] = await Promise.all([closePromise, stopPromise]);
+  expect(closeRes.ok).toBe(true);
+  expect(stopRes).toMatchObject({ ok: true, data: { recording: 'stopped', outPath } });
 });

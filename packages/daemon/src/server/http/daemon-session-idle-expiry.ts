@@ -5,7 +5,7 @@ import {
   clearDeviceClaim,
   type DeviceClaimClearOutcome,
 } from '@agent-device/daemon-contracts/device-claims';
-import { existingSessionExecutionLockKeys } from '../request-binding.ts';
+import { sessionRecordingExecutionLockKeys } from '../request-binding.ts';
 import { withRequestExecutionLockKeys } from '../request-execution-locks.ts';
 import type { RequestExecutionLockKey } from '../request-binding.ts';
 import {
@@ -279,7 +279,7 @@ async function expireIdleSession(
   // The pair comes from the same planner a command on this session uses, so the device key is what
   // stops an expiry releasing a device another session's command still holds, and the order is what
   // stops it deadlocking against a request holding the other one.
-  const lockKeys = existingSessionExecutionLockKeys(address, params.ref.session.device.id);
+  const lockKeys = sessionRecordingExecutionLockKeys(address, params.ref.session.device.id);
   const expiry = settleIdleSessionUnderLock({ ...params, lockKeys });
   const budgetMs = params.settleBudgetMs?.(params.ref.session);
   if (budgetMs === undefined) return void (await expiry);

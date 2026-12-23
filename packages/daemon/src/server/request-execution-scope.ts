@@ -504,9 +504,10 @@ export async function createRequestExecutionScope(params: {
       if (expiryProbe) return { kind: 'replan' };
       if (
         attachesToSession &&
-        current &&
-        current.session.device.id !== lockPlan.deviceId &&
-        !hasOuterLocks
+        !hasOuterLocks &&
+        (current
+          ? current.session.device.id !== lockPlan.deviceId
+          : !lockPlan.keys.includes(sessionKey))
       )
         return { kind: 'replan' };
 
