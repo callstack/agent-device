@@ -69,6 +69,8 @@ agent-device perf trace stop --kind perfetto --out ./app.perfetto-trace --sessio
 
 These commands run over the lease's ADB connection, including a stop or cleanup in a later command. Artifacts download to the daemon host. A heap snapshot needs an app that permits heap dumps. Reading frame statistics resets the app's frame counters, as it does locally.
 
+ADC can close one shell stream and keep the lease. `perf frames` then reads the frame statistics once more. Other commands fail with `COMMAND_FAILED`, `adbFailure: connection_dropped` and `retriable: true`, because the command may already have run on the device.
+
 `stop` ends the capture, downloads its artifact and deletes the device file. If the deletion cannot be confirmed, `stop` fails with reason `cleanup-unconfirmed`. Run `stop` again with the same output path: it repeats only the device file deletion, never stops the profiler twice, and returns the first stop's result. The download is yours once `stop` has pulled it. `perf cpu profile report` then summarizes the stopped Simpleperf profile on the same lease device; keep the profile at its stop path until the report runs. If the lease no longer holds that device, the report fails with `DEVICE_NOT_FOUND`.
 
 The device must provide the `simpleperf` or `perfetto` binary; otherwise start fails with `UNSUPPORTED_OPERATION`. Simpleperf records only debuggable or profileable apps, in the app's own context with `--app`, whatever the device's perf hardening. For any other app, start fails with `COMMAND_FAILED` and a hint to use a debuggable or profileable build. Perfetto needs the device's trace service.

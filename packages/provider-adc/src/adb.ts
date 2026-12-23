@@ -8,13 +8,32 @@ import {
 } from '@agent-device/host-kit/command';
 import { AppError } from '@agent-device/kernel/errors';
 import {
+  attachAdbFailureHint,
   parseAndroidAdbArgv,
   requireManagedAndroidAdbCommand,
   requireManagedAndroidAdbSerial,
   serializeAndroidAdbInvocation,
+  type AndroidAdbFailureClassification,
   type AndroidAdbProvider,
   type AndroidAdbRoute,
 } from '@agent-device/platform-android/mechanics';
+
+const DEVICE_SHELL_COMMANDS = new Set(['shell', 'exec-out']);
+
+/**
+ * The adb client exits 255 with no stderr when a shell v2 stream closes before the device sends
+ * the command's exit status. ADC can close one stream and keep the lease connection, and it sends
+ * no other signal for it. A device command that itself exits 255 without stderr looks the same.
+ */
+const STREAM_CLOSED: AndroidAdbFailureClassification = {
+  reason: 'connection_dropped',
+  hint: 'The shell stream to the leased device closed before the device reported an exit status. The command may have run: check the device state before you repeat a command that changes it.',
+  retriable: true,
+};
+
+function endedWithoutExitStatus(result: { exitCode?: unknown; stderr?: unknown }) {
+  return result.exitCode === 255 && result.stderr === '';
+}
 
 export function adbExecutable(env: NodeJS.ProcessEnv) {
   const sdk = env.ANDROID_HOME || env.ANDROID_SDK_ROOT;
@@ -66,9 +85,13 @@ export function createAdbProvider(
       const { argv, command } = route(args, options?.serverPort);
       const run = () => runCmd(adb, argv, { ...options, env: childEnv });
       const terminal = () => withoutCommandExecutorOverride(run);
+      const shell = DEVICE_SHELL_COMMANDS.has(command[0] ?? '');
       try {
-        return await withCommandHost(scope, terminal);
+        const result = await withCommandHost(scope, terminal);
+        return shell && endedWithoutExitStatus(result) ? { ...result, failure: STREAM_CLOSED } : result;
       } catch (error) {
+        if (shell && error instanceof AppError && endedWithoutExitStatus(error.details ?? {}))
+          throw attachAdbFailureHint(error, STREAM_CLOSED);
         if (isCommandTimeoutError(error) && command[0] === 'install') {
           error.details = {
             ...error.details,
