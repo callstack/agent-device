@@ -29,6 +29,18 @@ export const ANDROID_FOCUS_MARKERS = [
   'mResumedActivity:',
   'ResumedActivity:',
 ] as const;
+
+/**
+ * The dumps that say which window has the focus and which activity is resumed. Never plain
+ * `dumpsys window` or `dumpsys activity`: after an ANR, both print the state saved at that ANR
+ * (`LAST ANR`) before the live one, so their first focus line names the app that hung.
+ */
+export const ANDROID_WINDOW_FOCUS_DUMPS = [
+  ['dumpsys', 'window', 'windows'],
+  ['dumpsys', 'window', 'displays'],
+] as const;
+export const ANDROID_RESUMED_ACTIVITY_DUMPS = [['dumpsys', 'activity', 'activities']] as const;
+
 /** A process name keeps its `:suffix`: `android:process=":worker"` runs as `<package>:worker`. */
 const ANDROID_ANR_TITLE_PATTERN = /\bApplication Not Responding:\s*([A-Za-z0-9_.:]+)/i;
 const ANDROID_PROCESS_PATTERN = /\b([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+(?::[A-Za-z0-9_.]+)?)/;

@@ -301,7 +301,6 @@ test('bounds every dump read the foreground question makes', async () => {
     'shell dumpsys window windows',
     'shell dumpsys window displays',
     'shell dumpsys activity activities',
-    'shell dumpsys activity',
   ]);
   for (const timeoutMs of timeouts) expect(Number.isFinite(timeoutMs) && timeoutMs > 0).toBe(true);
 });

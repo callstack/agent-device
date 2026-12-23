@@ -5,7 +5,9 @@ import { runAndroidShell } from './adb.ts';
 import {
   ANDROID_FOCUSED_WINDOW_MARKER,
   ANDROID_FOCUS_MARKERS,
+  ANDROID_RESUMED_ACTIVITY_DUMPS,
   ANDROID_RESUMED_ACTIVITY_MARKERS,
+  ANDROID_WINDOW_FOCUS_DUMPS,
   clearAndroidBlockingDialogObservation,
   parseAndroidComponent,
   parseAndroidResumedActivity,
@@ -20,22 +22,6 @@ export type { AndroidBlockingDialogObservation };
  * of the same `dumpsys` text, so the dump sequence is owned here once instead of being repeated
  * per question.
  */
-
-// What WMS says owns the focus. Ranked ahead of the activity dumps because that is what the user
-// is actually looking at: an escaped press leaves the app resumed while another package owns the
-// focused window (#592).
-// `displays`, not plain `dumpsys window`: after an ANR the full dump opens with the window state
-// saved at that ANR (`WINDOW MANAGER LAST ANR`), so its first focus line names the app that hung.
-const ANDROID_WINDOW_FOCUS_DUMPS = [
-  ['dumpsys', 'window', 'windows'],
-  ['dumpsys', 'window', 'displays'],
-] as const;
-// What AMS says is resumed. The fallback for a foreground question no window dump answered — a
-// system window (the notification shade, say) owns the focus but not the foreground app.
-const ANDROID_RESUMED_ACTIVITY_DUMPS = [
-  ['dumpsys', 'activity', 'activities'],
-  ['dumpsys', 'activity'],
-] as const;
 
 type AndroidWindowDumpTier = readonly (readonly string[])[];
 
@@ -53,7 +39,11 @@ type AndroidWindowQuestion = {
 };
 
 const ANDROID_WINDOW_QUESTIONS = {
-  // Which app is in the foreground: any focus marker names a component to read it from.
+  // Which app is in the foreground: any focus marker names a component to read it from. What WMS
+  // says owns the focus ranks ahead of the activity dump, because that is what the user is
+  // actually looking at: an escaped press leaves the app resumed while another package owns the
+  // focused window (#592). What AMS says is resumed is the fallback for a question no window dump
+  // answered: a system window (the notification shade, say) owns the focus but not the foreground.
   foreground: {
     tiers: [ANDROID_WINDOW_FOCUS_DUMPS, ANDROID_RESUMED_ACTIVITY_DUMPS],
     section: markerSectionPattern(ANDROID_FOCUS_MARKERS),

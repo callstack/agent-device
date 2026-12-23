@@ -324,3 +324,28 @@ test('the foreground app is the one in front, not the one saved at the last ANR'
 
   assert.equal(state.package, 'com.example.front');
 });
+
+test('no app is in front behind a system chooser, even when a dump saved at an ANR names one', async () => {
+  // The parser accepts no app from `android/…ResolverActivity`, so every live dump is asked. Plain
+  // `dumpsys activity` would answer with the app that hung: it prints the saved state first.
+  const chooser = 'android/com.android.internal.app.ResolverActivity';
+  const liveWindow = `  mCurrentFocus=Window{a1b2c3 u0 ${chooser}}`;
+  const liveActivity = `  ResumedActivity: ActivityRecord{d4e5f6 u0 ${chooser} t42}`;
+  const dumps: Record<string, string> = {
+    [dumpsysWindowWindows]: 'WINDOW MANAGER WINDOWS (dumpsys window windows)',
+    [dumpsysWindowDisplays]: liveWindow,
+    [dumpsysActivityActivities]: liveActivity,
+    'shell dumpsys activity': [
+      'ACTIVITY MANAGER LAST ANR (dumpsys activity lastanr)',
+      '  ResumedActivity: ActivityRecord{112233 u0 com.example.hung/.MainActivity t41}',
+      liveActivity,
+    ].join('\n'),
+  };
+
+  const state = await withFakeAdb(
+    (args) => dumps[args.join(' ')] ?? '',
+    async ({ device }) => await getAndroidAppState(device),
+  );
+
+  assert.deepEqual(state, {});
+});

@@ -707,8 +707,7 @@ function androidForegroundReadAdbResult(
   if (
     key === 'shell dumpsys window windows' ||
     key === 'shell dumpsys window displays' ||
-    key === 'shell dumpsys activity activities' ||
-    key === 'shell dumpsys activity'
+    key === 'shell dumpsys activity activities'
   ) {
     return {
       stdout: dumpsysWindow?.() ?? 'mCurrentFocus=Window{42 u0 com.android.settings/.Settings}\n',

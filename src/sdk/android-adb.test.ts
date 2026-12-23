@@ -34,7 +34,6 @@ test('getAndroidAppStateWithAdb falls back to activity focus and settles empty',
     ['shell', 'dumpsys', 'window', 'windows'],
     ['shell', 'dumpsys', 'window', 'displays'],
     ['shell', 'dumpsys', 'activity', 'activities'],
-    ['shell', 'dumpsys', 'activity'],
   ]);
 });
 
