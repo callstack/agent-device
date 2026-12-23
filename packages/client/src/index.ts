@@ -628,7 +628,12 @@ export function createAgentDeviceClient(
           metadataFlags,
         );
         const { artifacts: _artifacts, crashReport: _crashReport, ...result } = data;
-        return result as unknown as DebugCrashesResult;
+        const crashes = result as unknown as DebugCrashesResult;
+        // A 0.22.10 or older daemon sends no outcome. A path is there only for a pulled report.
+        const reports = crashes.reports.map((report) =>
+          Object.assign({ outcome: 'localPath' in report ? 'pulled' : 'listed' }, report),
+        );
+        return { ...crashes, reports };
       },
     },
     recording: {

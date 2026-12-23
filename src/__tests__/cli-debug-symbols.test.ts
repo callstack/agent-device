@@ -108,6 +108,7 @@ test('debug crashes routes to the daemon and formats crash reports', async () =>
               relativePath: 'Retired/JetsamEvent-2026.ips',
               category: 'jetsam',
               modifiedAt: '2026-12-20T12:00:00Z',
+              outcome: 'pulled',
               localPath: path.join(outDir, 'Retired', 'JetsamEvent-2026.ips'),
             },
           ],
@@ -130,6 +131,67 @@ test('debug crashes routes to the daemon and formats crash reports', async () =>
   assert.equal(payload.data.deviceId, 'DEVICE-1');
   assert.equal(payload.data.pulledCount, 1);
   assert.equal(payload.data.reports[0].relativePath, 'Retired/JetsamEvent-2026.ips');
+});
+
+test('debug crashes text names every report that was not copied', async () => {
+  const report = (name: string, outcome: Record<string, string>) => ({
+    name,
+    relativePath: name,
+    category: 'crash',
+    modifiedAt: '2026-12-20T12:00:00Z',
+    ...outcome,
+  });
+  const result = await runCliCapture(['debug', 'crashes', '--out', '/out'], {
+    sendToDaemon: async () => ({
+      ok: true,
+      data: {
+        kind: 'debugCrashes',
+        platform: 'apple',
+        deviceId: 'DEVICE-1',
+        outDir: '/out',
+        matchedCount: 3,
+        pulledCount: 1,
+        reports: [
+          report('A.ips', { outcome: 'pulled', localPath: '/out/A.ips' }),
+          report('B.ips', { outcome: 'failed', reason: 'copy-failed' }),
+          report('C.ips', { outcome: 'not-attempted', reason: 'deadline' }),
+        ],
+        warnings: ['Unlock the device and retry.'],
+        message: 'Pulled 1 of 3 crash reports -> /out (1 failed, 1 not attempted)',
+      },
+    }),
+  });
+
+  assert.equal(result.code, null);
+  assert.equal(
+    result.stdout.trimEnd(),
+    [
+      'Pulled 1 of 3 crash reports -> /out (1 failed, 1 not attempted)',
+      'crash  2026-12-20T12:00:00Z  A.ips -> /out/A.ips',
+      'crash  2026-12-20T12:00:00Z  B.ips  failed: copy-failed',
+      'crash  2026-12-20T12:00:00Z  C.ips  not attempted: deadline',
+      'Warning: Unlock the device and retry.',
+    ].join('\n'),
+  );
+});
+
+test('debug crashes gives reports from an older daemon an outcome and keeps their paths', async () => {
+  const report = { name: 'A.ips', relativePath: 'A.ips', category: 'crash' };
+  const result = await runCliCapture(['debug', 'crashes', '--out', '/out', '--json'], {
+    sendToDaemon: async () => ({
+      ok: true,
+      data: {
+        kind: 'debugCrashes',
+        reports: [{ ...report, localPath: '/out/A.ips' }, report],
+        message: 'Pulled 1 crash report -> /out',
+      },
+    }),
+  });
+
+  assert.deepEqual(JSON.parse(result.stdout).data.reports, [
+    { ...report, outcome: 'pulled', localPath: '/out/A.ips' },
+    { ...report, outcome: 'listed' },
+  ]);
 });
 
 test('debug rejects catch-all diagnostics subcommands', async () => {

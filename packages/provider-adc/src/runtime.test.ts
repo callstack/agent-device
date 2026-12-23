@@ -11,6 +11,26 @@ import { createRegistration } from './runtime.ts';
 import { connectAdb } from './tunnel.ts';
 
 vi.mock('./tunnel.ts', () => ({ connectAdb: vi.fn() }));
+
+type AndroidHost = Parameters<typeof createRegistration>[2];
+
+function androidHostDefaults() {
+  return {
+    createLeaseInteractor: vi.fn(),
+    createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
+    closeAdbRoute: vi.fn(async () => {}),
+    getForegroundApp: vi.fn(),
+    bindRuntimeHints: vi.fn().mockReturnValue({}),
+    bindDeployment: vi.fn(),
+    bindPerformance: vi.fn(),
+    bindAppLogs: vi.fn(),
+  } satisfies AndroidHost;
+}
+
+function fakeAndroidHost(overrides: Partial<ReturnType<typeof androidHostDefaults>> = {}) {
+  return { ...androidHostDefaults(), ...overrides };
+}
+
 const lease: DeviceLease = {
   leaseId: 'session-one',
   tenantId: 'tenant',
@@ -51,20 +71,7 @@ it('attaches an Android TV and closes only its local tunnel', async () => {
     ADC_LEASE_TOKEN: 'lease-token',
     ADC_ADB_WEBSOCKET_URL: url,
   });
-  const { runtime, platformModule } = createRegistration(
-    config,
-    {},
-    {
-      createLeaseInteractor: vi.fn(),
-      createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
-      closeAdbRoute: vi.fn(async () => {}),
-      getForegroundApp: vi.fn(),
-      bindRuntimeHints: vi.fn().mockReturnValue({}),
-      bindDeployment: vi.fn(),
-      bindPerformance: vi.fn(),
-      bindAppLogs: vi.fn(),
-    },
-  );
+  const { runtime, platformModule } = createRegistration(config, {}, fakeAndroidHost());
   expect(platformModule.owner.provider).toBe('adc');
   const result = await runtime.leaseLifecycle.allocate?.(lease, { flags: { target: 'tv' } });
   expect(result).toMatchObject({
@@ -113,16 +120,10 @@ it('forwards Metro through the attached ADC lease and returns its cleanup', asyn
     clearRuntimeHints: vi.fn(),
   };
   const open = vi.fn();
-  const android = {
+  const android = fakeAndroidHost({
     createLeaseInteractor: vi.fn().mockReturnValue({ open }),
-    createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
-    closeAdbRoute: vi.fn(async () => {}),
-    getForegroundApp: vi.fn(),
-    bindDeployment: vi.fn(),
     bindRuntimeHints: vi.fn().mockReturnValue(hints),
-    bindPerformance: vi.fn(),
-    bindAppLogs: vi.fn(),
-  };
+  });
   const { runtime, platformModule } = createRegistration(config, {}, android);
   try {
     await runtime.leaseLifecycle.allocate!(lease, { flags: { target: 'mobile' } });
@@ -231,16 +232,10 @@ it.each([
     });
     const readSetting = vi.fn().mockResolvedValue({});
     const setSetting = vi.fn().mockResolvedValue(undefined);
-    const android = {
+    const android = fakeAndroidHost({
       createLeaseInteractor: vi.fn().mockReturnValue({ readSetting, setSetting }),
-      createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
-      closeAdbRoute: vi.fn(async () => {}),
       getForegroundApp: vi.fn().mockResolvedValue({ appId: 'com.example.foreground' }),
-      bindRuntimeHints: vi.fn().mockReturnValue({}),
-      bindDeployment: vi.fn(),
-      bindPerformance: vi.fn(),
-      bindAppLogs: vi.fn(),
-    };
+    });
     const { runtime, platformModule } = createRegistration(config, {}, android);
     try {
       await runtime.leaseLifecycle.allocate!(lease, { flags: { target } });
@@ -345,16 +340,9 @@ it('passes each request signal and app identity to the leased interactor', async
   const { runtime, platformModule } = createRegistration(
     config,
     {},
-    {
+    fakeAndroidHost({
       createLeaseInteractor,
-      createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
-      closeAdbRoute: vi.fn(async () => {}),
-      bindAppLogs: vi.fn(),
-      getForegroundApp: vi.fn(),
-      bindDeployment: vi.fn(),
-      bindRuntimeHints: vi.fn().mockReturnValue({}),
-      bindPerformance: vi.fn(),
-    },
+    }),
   );
   try {
     await runtime.leaseLifecycle.allocate!(lease);
@@ -400,20 +388,7 @@ it('releases a direct ADC booking when its tunnel fails', async () => {
   });
   vi.mocked(connectAdb).mockRejectedValue(new Error('ADB unavailable'));
   const config = credentials({ ADC_API_KEY: 'workspace', ADC_API_URL: 'https://adc.test' });
-  const { runtime, platformModule } = createRegistration(
-    config,
-    {},
-    {
-      createLeaseInteractor: vi.fn(),
-      createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
-      closeAdbRoute: vi.fn(async () => {}),
-      getForegroundApp: vi.fn(),
-      bindRuntimeHints: vi.fn().mockReturnValue({}),
-      bindDeployment: vi.fn(),
-      bindPerformance: vi.fn(),
-      bindAppLogs: vi.fn(),
-    },
-  );
+  const { runtime, platformModule } = createRegistration(config, {}, fakeAndroidHost());
   expect(platformModule.owner.provider).toBe('adc');
   await expect(runtime.leaseLifecycle.allocate?.(lease)).rejects.toThrow('ADB unavailable');
   expect(requests).toEqual([
@@ -454,16 +429,7 @@ it('reserves one broker device and keeps its identity after tunnel loss until re
     ADC_ADB_WEBSOCKET_URL: url,
     ADC_LEASE_TOKEN: 'scoped',
   });
-  const host = {
-    createLeaseInteractor: vi.fn(),
-    createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
-    closeAdbRoute: vi.fn(async () => {}),
-    getForegroundApp: vi.fn(),
-    bindRuntimeHints: vi.fn().mockReturnValue({}),
-    bindDeployment: vi.fn(),
-    bindPerformance: vi.fn(),
-    bindAppLogs: vi.fn(),
-  };
+  const host = fakeAndroidHost();
   const { runtime, platformModule } = createRegistration(config, {}, host);
   const first = runtime.leaseLifecycle.allocate!(lease);
   const other = { ...lease, leaseId: 'other-session' };
@@ -589,16 +555,7 @@ it('keeps an ambiguous create pending and recovers its confirmed ADC booking aft
   vi.stubGlobal('fetch', fetch);
   const id = 'a0000000-0000-4000-8000-000000000001';
   const config = credentials({ ADC_API_KEY: 'workspace', ADC_API_URL: 'https://adc.test' });
-  const host = {
-    createLeaseInteractor: vi.fn(),
-    createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
-    closeAdbRoute: vi.fn(async () => {}),
-    getForegroundApp: vi.fn(),
-    bindRuntimeHints: vi.fn().mockReturnValue({}),
-    bindDeployment: vi.fn(),
-    bindPerformance: vi.fn(),
-    bindAppLogs: vi.fn(),
-  };
+  const host = fakeAndroidHost();
   const { runtime } = createRegistration(config, {}, host);
   const beforeCreate = vi.fn();
   const rented = vi.fn();
@@ -634,16 +591,7 @@ it.each([402, 429])(
     const fetch = vi.fn().mockResolvedValue(new Response(null, { status }));
     vi.stubGlobal('fetch', fetch);
     const config = credentials({ ADC_API_KEY: 'workspace', ADC_API_URL: 'https://adc.test' });
-    const host = {
-      createLeaseInteractor: vi.fn(),
-      createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
-      closeAdbRoute: vi.fn(async () => {}),
-      getForegroundApp: vi.fn(),
-      bindRuntimeHints: vi.fn().mockReturnValue({}),
-      bindDeployment: vi.fn(),
-      bindPerformance: vi.fn(),
-      bindAppLogs: vi.fn(),
-    };
+    const host = fakeAndroidHost();
     const { runtime } = createRegistration(config, {}, host);
     await expect(runtime.leaseLifecycle.allocate!(lease)).rejects.toMatchObject({
       details: { httpStatus: status },
@@ -665,16 +613,9 @@ it('binds every perf operation to the lease ADB', async () => {
   const perf = Object.fromEntries(
     PERF_OPERATIONS.map((name) => [name, vi.fn().mockResolvedValue({ name })]),
   );
-  const android = {
-    createLeaseInteractor: vi.fn(),
-    createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
-    closeAdbRoute: vi.fn(async () => {}),
-    getForegroundApp: vi.fn(),
-    bindRuntimeHints: vi.fn().mockReturnValue({}),
-    bindDeployment: vi.fn(),
+  const android = fakeAndroidHost({
     bindPerformance: vi.fn().mockResolvedValue(perf),
-    bindAppLogs: vi.fn(),
-  };
+  });
   const config = credentials({
     ADC_LEASE_TOKEN: 'lease',
     ADC_ADB_WEBSOCKET_URL: url,
@@ -738,16 +679,9 @@ it('binds app logs to the lease ADB and keeps screen recording refused', async (
   const appLogs = Object.fromEntries(
     APP_LOG_OPERATIONS.map((name) => [name, vi.fn().mockResolvedValue({ name })]),
   );
-  const android = {
-    createLeaseInteractor: vi.fn(),
-    createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
-    closeAdbRoute: vi.fn(async () => {}),
-    getForegroundApp: vi.fn(),
-    bindRuntimeHints: vi.fn().mockReturnValue({}),
-    bindDeployment: vi.fn(),
-    bindPerformance: vi.fn(),
+  const android = fakeAndroidHost({
     bindAppLogs: vi.fn().mockResolvedValue(appLogs),
-  };
+  });
   const config = credentials({
     ADC_LEASE_TOKEN: 'lease',
     ADC_ADB_WEBSOCKET_URL: url,
@@ -815,16 +749,9 @@ it('refuses lease ADB calls with a typed closed-connection reason once the tunne
     ADC_ADB_WEBSOCKET_URL: url,
     ADC_API_URL: 'https://adc.test',
   });
-  const android = {
+  const android = fakeAndroidHost({
     createLeaseInteractor: vi.fn().mockReturnValue({ screenshot: vi.fn() }),
-    createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
-    closeAdbRoute: vi.fn(async () => {}),
-    getForegroundApp: vi.fn(),
-    bindRuntimeHints: vi.fn().mockReturnValue({}),
-    bindDeployment: vi.fn(),
-    bindPerformance: vi.fn(),
-    bindAppLogs: vi.fn(),
-  };
+  });
   const { runtime, platformModule } = createRegistration(config, {}, android);
   try {
     await runtime.leaseLifecycle.allocate!(lease, { flags: { target: 'mobile' } });
@@ -904,16 +831,7 @@ it('keeps a lease ADB call on its own lease after another lease takes the same s
     ADC_ADB_WEBSOCKET_URL: url,
     ADC_API_URL: 'https://adc.test',
   });
-  const android = {
-    createLeaseInteractor: vi.fn(),
-    createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
-    closeAdbRoute: vi.fn(async () => {}),
-    getForegroundApp: vi.fn(),
-    bindRuntimeHints: vi.fn().mockReturnValue({}),
-    bindDeployment: vi.fn(),
-    bindPerformance: vi.fn(),
-    bindAppLogs: vi.fn(),
-  };
+  const android = fakeAndroidHost();
   const second = { ...lease, leaseId: 'session-two' };
   const { runtime } = createRegistration(config, {}, android);
   try {
@@ -952,16 +870,10 @@ it('refuses a binding kept from an ended lease instead of reaching the lease tha
     ADC_API_URL: 'https://adc.test',
   });
   const readSetting = vi.fn(async () => ({ setting: 'text-size', value: '1.0' }));
-  const android = {
+  const android = fakeAndroidHost({
     createLeaseInteractor: vi.fn().mockReturnValue({ readSetting }),
-    createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
-    closeAdbRoute: vi.fn(async () => {}),
-    getForegroundApp: vi.fn(),
-    bindRuntimeHints: vi.fn().mockReturnValue({}),
     bindDeployment: vi.fn(async () => ({})),
-    bindPerformance: vi.fn(),
-    bindAppLogs: vi.fn(),
-  };
+  });
   const second = { ...lease, leaseId: 'session-two' };
   const { runtime, platformModule } = createRegistration(config, {}, android);
   const scope = {

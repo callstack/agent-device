@@ -55,7 +55,8 @@ export function createRegistration(
     | 'closeAdbRoute'
   >,
 ) {
-  const client = config.kind === 'direct' ? adcClient(config) : undefined;
+  const source =
+    config.kind === 'direct' ? { kind: 'direct' as const, client: adcClient(config) } : config;
   const tunnels = new Map<string, Awaited<ReturnType<typeof connectAdb>>>();
   const routes = new Map<string, AndroidAdbRoute>();
   const issuedDevices = new Map<string, { leaseId: string; target: DeviceInfo['target'] }>();
@@ -63,13 +64,13 @@ export function createRegistration(
   const endedTunnels = new Map<string, string>();
   const submitted = new Set<string>();
   async function rent(
+    client: ReturnType<typeof adcClient>,
     handle: Handle,
     tv: boolean,
     rental: Allocation['rental'],
     control: ProviderLeaseStartControl<Handle>,
   ) {
     const { signal } = control;
-    if (!client) throw new Error('Missing ADC client');
     const key = reconciliationKey(handle.leaseId);
     rental?.beforeCreate(key);
     submitted.add(handle.leaseId);
@@ -105,16 +106,16 @@ export function createRegistration(
       const { signal } = control;
       const handle: Handle = { leaseId };
       let access;
-      if (config.kind === 'attached') {
+      if (source.kind === 'attached') {
         if (attachedOwner !== undefined && attachedOwner !== leaseId)
           throw new AppError('DEVICE_IN_USE', 'This attached ADC lease already has a session.');
         attachedOwner = leaseId;
         control.rented(handle);
         const key = reconciliationKey(leaseId);
         rental?.beforeCreate(key);
-        access = config.access;
+        access = source.access;
       } else {
-        access = await rent(handle, tv, rental, control);
+        access = await rent(source.client, handle, tv, rental, control);
       }
       const tunnel = await connectAdb(access, env, signal);
       if (signal.aborted) {
@@ -164,7 +165,7 @@ export function createRegistration(
       // device reports the release as uncertain and the lease still ends.
       if (route) await android.closeAdbRoute(route).catch(() => {});
       try {
-        if (client && handle.adcId) await client.end(handle.adcId);
+        if (source.kind === 'direct' && handle.adcId) await source.client.end(handle.adcId);
       } finally {
         if (tunnel) {
           await tunnel.close();
@@ -176,9 +177,9 @@ export function createRegistration(
     },
     handleKey: (handle) => handle.leaseId,
     async findByLease({ leaseId }) {
-      if (!client || !submitted.has(leaseId)) return { leaseId };
+      if (source.kind === 'attached' || !submitted.has(leaseId)) return { leaseId };
       const key = reconciliationKey(leaseId);
-      const adcId = await client.find(key);
+      const adcId = await source.client.find(key);
       if (!adcId)
         throw new AppError('COMMAND_FAILED', 'ADC has not confirmed the booking outcome.');
       return { leaseId, adcId };
@@ -258,15 +259,15 @@ export function createRegistration(
       },
       async recoverRental(lease, identity, recordInstance) {
         if (lease.leaseProvider !== 'adc') return false;
-        if (!client) return true;
+        if (source.kind === 'attached') return true;
         let id = identity.instanceId;
         if (!id) {
           if (!identity.reconciliationKey) return false;
-          id = await client.find(identity.reconciliationKey);
+          id = await source.client.find(identity.reconciliationKey);
           if (!id) return false;
           recordInstance(id);
         }
-        await client.end(id);
+        await source.client.end(id);
         return true;
       },
       async heartbeat(lease) {
