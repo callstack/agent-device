@@ -61,7 +61,7 @@ function sourceChanged(file: string): never {
 
 async function git(host: HostEnvironment, signal: AbortSignal, args: string[], stdin?: string) {
   const { PATH, HOME, USERPROFILE, XDG_CONFIG_HOME } = host.env;
-  const config = Object.entries(host.env).filter(([name]) => name.startsWith('GIT_CONFIG'));
+  const config = Object.entries(host.env).filter(([name]) => /^GIT_CONFIG/i.test(name));
   const env = { PATH, HOME, USERPROFILE, XDG_CONFIG_HOME, ...Object.fromEntries(config) };
   try {
     const { stdout } = await runCmd('git', ['-c', 'core.fsmonitor=false', ...args], {
