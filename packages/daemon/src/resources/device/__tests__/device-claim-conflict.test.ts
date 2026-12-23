@@ -191,3 +191,18 @@ test('unreadable unknown claim conflict surfaces path and read error without man
   assert.ok(String(response.error.hint).includes(filePath));
   assert.ok(String(response.error.hint).includes(readError));
 });
+
+test('names the working recovery for a claim that no session holds', () => {
+  const abandoned = conflict('live');
+  abandoned.claim!.abandonedAtMs = 2;
+  const response = buildDeviceClaimConflictError(device, abandoned, () => true);
+  assert.equal(response.ok, false);
+  if (response.ok) return;
+  const target = '--session release-device --state-dir /state/checkout';
+  assert.equal(
+    response.error.hint,
+    'No session holds this device because an earlier operation did not finish. Reopen it through the owning daemon, then close it: ' +
+      `agent-device open <app> --platform android --serial emulator-5554 ${target} && agent-device close ${target}. ` +
+      "Or stop that daemon: agent-device daemon stop --state-dir /state/checkout, which also ends that daemon's other sessions.",
+  );
+});

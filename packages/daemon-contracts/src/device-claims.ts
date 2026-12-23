@@ -57,8 +57,10 @@ export {
   claimFileNameMatchesDeviceSelector,
 } from './device-claim-paths.ts';
 export { withDeviceClaimLockHeld } from './device-claim-store.ts';
+export { isAbandonedDeviceClaim } from './device-claim-settlement.ts';
 export {
   INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE,
+  abandonedDeviceClaimRecovery,
   deviceClaimOwnerCannotRelease,
   deviceClaimRefusalReason,
   deviceClaimRequiresStaleInspection,
@@ -655,6 +657,7 @@ export type DeviceClaimStaleReleaseOutcome = {
   session?: string;
   workspace?: string;
   stateDir?: string;
+  abandoned?: true;
 };
 
 /**
@@ -693,6 +696,7 @@ async function releaseInspectedStaleClaim(
           session: claim.session,
           workspace: claim.workspace,
           stateDir: claim.stateDir,
+          ...(isAbandonedDeviceClaim(claim) ? { abandoned: true as const } : {}),
         }
       : {}),
   };

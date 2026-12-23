@@ -5,7 +5,10 @@ import {
   canonicalDeviceId,
   devicesOverlap,
   hostDeviceIdOf,
+  isApplePlatform,
+  isSerialAddressablePlatform,
   matchesPlatformSelector,
+  publicPlatformString,
   type PlatformSelector,
 } from '@agent-device/kernel/device';
 import {
@@ -23,6 +26,37 @@ import { decodeStoredDeviceClaimResult, type DeviceClaim } from './device-claim-
 
 export const INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE =
   'No supported automatic repair; inspect or move this file only after all users stopped.';
+
+/** How to free a device whose live daemon holds it for no session, so `close` finds nothing. */
+export function abandonedDeviceClaimRecovery(
+  claim: { device?: DeviceClaim['device']; stateDir: string },
+  quoteWord: (value: string) => string,
+): string {
+  const stateDir = `--state-dir ${quoteWord(claim.stateDir)}`;
+  const stop = `agent-device daemon stop ${stateDir}, which also ends that daemon's other sessions`;
+  const selector = claim.device ? reopenSelector(claim.device, quoteWord) : undefined;
+  const cause = 'No session holds this device because an earlier operation did not finish.';
+  if (!selector) return `${cause} Stop the owning daemon: ${stop}.`;
+  // A named session keeps `close` from finding the caller's other sessions in that daemon.
+  const target = `--session release-device ${stateDir}`;
+  return `${cause} Reopen it through the owning daemon, then close it: agent-device open <app> ${selector} ${target} && agent-device close ${target}. Or stop that daemon: ${stop}.`;
+}
+
+/** Undefined for a host app, web session or desktop, whose claim id no device selector accepts. */
+function reopenSelector(
+  device: DeviceClaim['device'],
+  quoteWord: (value: string) => string,
+): string | undefined {
+  if (hostDeviceIdOf(device.id) !== device.id || device.appleOs === 'macos') return undefined;
+  const flag = isApplePlatform(device.family)
+    ? '--udid'
+    : isSerialAddressablePlatform(device.family)
+      ? '--serial'
+      : undefined;
+  if (!flag) return undefined;
+  const platform = publicPlatformString({ platform: device.family, appleOs: device.appleOs });
+  return `--platform ${quoteWord(platform)} ${flag} ${quoteWord(device.id)}`;
+}
 
 export type DeviceClaimClassification = OwnerLiveness | 'inconsistent' | 'owner-daemon-superseded';
 

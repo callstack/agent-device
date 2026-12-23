@@ -9,6 +9,8 @@ import { AppError } from '@agent-device/kernel/errors';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import {
   INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE,
+  abandonedDeviceClaimRecovery,
+  isAbandonedDeviceClaim,
   claimFileNameMatchesDeviceSelector,
   deviceClaimOwnerCannotRelease,
   deviceClaimRequiresStaleInspection,
@@ -90,7 +92,7 @@ export function deviceClaimConflictError(
       : {}),
     ...buildDeviceClaimDiagnosticDetails(conflict),
     recovery: { command: recoveryCommand },
-    hint: buildDeviceClaimConflictHint(conflict, recoveryCommand),
+    hint: buildDeviceClaimConflictHint(conflict, recoveryCommand, owner),
     retriable: false,
     dispatched: 'no',
   });
@@ -135,6 +137,7 @@ function buildDeviceClaimDiagnosticDetails(
 function buildDeviceClaimConflictHint(
   conflict: InspectedDeviceClaim,
   recoveryCommand: string,
+  owner: DeviceClaim | undefined,
 ): string {
   if (deviceClaimOwnerCannotRelease(conflict.classification)) {
     return `The recorded owner can no longer release this device; settle its resources and release the claim with: ${recoveryCommand}`;
@@ -157,6 +160,9 @@ function buildDeviceClaimConflictHint(
     ]
       .filter((part): part is string => Boolean(part))
       .join(' ');
+  }
+  if (conflict.classification === 'live' && owner && isAbandonedDeviceClaim(owner)) {
+    return abandonedDeviceClaimRecovery(owner, shellQuoteIfNeeded);
   }
   return `Inspect the owner with: ${recoveryCommand}`;
 }

@@ -34,6 +34,7 @@ function writeClaim(
     ownerPid: number;
     ownerStartTime: string | null;
     stateDir: string;
+    abandonedAtMs?: number;
   },
 ): void {
   fs.writeFileSync(
@@ -50,6 +51,7 @@ function writeClaim(
       ownerToken: `${params.session}-token`,
       createdAtMs: 1,
       updatedAtMs: 1,
+      abandonedAtMs: params.abandonedAtMs,
     }),
   );
 }
@@ -131,6 +133,37 @@ test('device status --stale offers the exact release command for reclaimable own
     assert.match(
       result.stdout,
       /Release reclaimable owners with: agent-device device release --stale/,
+    );
+  } finally {
+    fs.rmSync(claimsDir, { recursive: true, force: true });
+  }
+});
+
+test('device release --stale does not suggest close for a live claim that no session holds', async () => {
+  const claimsDir = mkdtempForTestSync('agent-device-cli-release-');
+  const owner = readCurrentOwnerIdentity();
+  try {
+    writeClaim(claimsDir, {
+      deviceKey: 'local:android:none:emulator-5554',
+      id: 'emulator-5554',
+      name: 'Abandoned Pixel',
+      session: 'failed-open',
+      ownerPid: owner.pid,
+      ownerStartTime: owner.startTime,
+      stateDir: process.cwd(),
+      abandonedAtMs: 1,
+    });
+
+    const result = await runCliCapture(['device', 'release', '--stale'], {
+      env: { AGENT_DEVICE_CLAIMS_DIR: claimsDir },
+    });
+    assert.match(result.stdout, /refused android Abandoned Pixel[^\n]*live-owner/);
+    assert.match(result.stdout, /No session holds this device/);
+    assert.match(result.stdout, /agent-device daemon stop --state-dir/);
+    assert.doesNotMatch(result.stdout, /close the owning session/);
+    assert.equal(
+      fs.existsSync(hashedClaimPath(claimsDir, 'local:android:none:emulator-5554')),
+      true,
     );
   } finally {
     fs.rmSync(claimsDir, { recursive: true, force: true });

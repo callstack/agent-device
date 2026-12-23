@@ -3,6 +3,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import { publicPlatformString, type DeviceInfo } from '@agent-device/kernel/device';
 import {
   INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE,
+  abandonedDeviceClaimRecovery,
   deviceClaimOwnerCannotRelease,
   deviceClaimRefusalReason,
   deviceClaimRequiresStaleInspection,
@@ -228,6 +229,12 @@ function renderOutcomeOwner(outcome: DeviceClaimStaleReleaseOutcome): string {
 }
 
 function releaseRefusalHint(outcome: DeviceClaimStaleReleaseOutcome): string {
+  if (outcome.classification === 'live' && outcome.abandoned && outcome.stateDir) {
+    return abandonedDeviceClaimRecovery(
+      { device: outcome.device, stateDir: outcome.stateDir },
+      shellQuoteIfNeeded,
+    );
+  }
   if (outcome.classification === 'live' || outcome.classification === 'owner-state-dir-gone') {
     return outcome.stateDir
       ? `close the owning session from its workspace, or stop its daemon: agent-device daemon stop --state-dir ${shellQuoteIfNeeded(outcome.stateDir)}`
