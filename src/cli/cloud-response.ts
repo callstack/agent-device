@@ -11,7 +11,7 @@ const CLOUD_RESPONSE_REASONS = {
   },
 } as const satisfies ReasonTable<'cloud sessions'>;
 
-export async function readCloudJsonResponse<T>(
+export async function readCloudJsonResponse(
   response: Response,
   options: {
     // The origin that answered. A successful response that is not JSON is reported against it.
@@ -24,7 +24,7 @@ export async function readCloudJsonResponse<T>(
     // Refuses a body larger than this many bytes while it streams, before any of it is parsed.
     maxBytes?: number;
   },
-): Promise<T> {
+): Promise<unknown> {
   const text = await readResponseText(response, options.maxBytes, options.rejectedMessage);
   const status = response.status;
   let parsed: unknown = {};
@@ -47,7 +47,7 @@ export async function readCloudJsonResponse<T>(
       rejectedCloudRequest(status, options.rejectedMessage)
     );
   }
-  return parsed as T;
+  return parsed;
 }
 
 export async function readResponseText(
