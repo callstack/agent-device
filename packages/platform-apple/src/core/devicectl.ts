@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
@@ -252,14 +253,28 @@ export async function resolveIosDeviceAppProcesses(
   }
 
   const appBundleUrl = app.url.replace(/\/+$/, '');
-  // CoreDevice reports app URLs and process executables in the same file-URL form.
+  // CoreDevice reports app URLs and process executables as file URLs whose percent-encoding can
+  // differ (`My%20App.app` vs `My App.app`), so match on the decoded paths.
   // The app executable sits directly in the bundle; nested ones (PlugIns/*.appex) are extensions.
-  const bundlePrefix = `${appBundleUrl}/`;
-  const processes = (await listIosDeviceProcesses(device)).filter(
-    ({ executable }) =>
-      executable.startsWith(bundlePrefix) && !executable.slice(bundlePrefix.length).includes('/'),
-  );
+  const bundlePath = decodedFileUrlPath(appBundleUrl);
+  const bundlePrefix = `${bundlePath}/`;
+  const processes = (await listIosDeviceProcesses(device)).filter(({ executable }) => {
+    const executablePath = decodedFileUrlPath(executable);
+    return (
+      bundlePath !== undefined &&
+      executablePath?.startsWith(bundlePrefix) === true &&
+      !executablePath.slice(bundlePrefix.length).includes('/')
+    );
+  });
   return { appBundleUrl, processes };
+}
+
+function decodedFileUrlPath(url: string): string | undefined {
+  try {
+    return fileURLToPath(url);
+  } catch {
+    return undefined;
+  }
 }
 
 /**

@@ -65,6 +65,53 @@ test('closeIosApp terminates a physical iOS app by its resolved process ID', asy
   assert.equal(terminateCall?.includes(APP_BUNDLE_ID), false);
 });
 
+test('closeIosApp matches a process whose executable URL encodes the bundle path differently', async () => {
+  const containers = 'file:///private/var/containers/Bundle/Application/ABC123';
+  const calls: string[][] = [];
+  const provider = createLocalAppleToolProvider({
+    devicectl: {
+      run: async (args) => {
+        calls.push(args);
+        if (args.slice(0, 4).join(' ') === 'device info apps --device') {
+          await writeJsonOutput(args, {
+            result: {
+              apps: [
+                {
+                  bundleIdentifier: APP_BUNDLE_ID,
+                  name: 'My Demo+',
+                  url: `${containers}/My%20Demo%2B.app/`,
+                },
+              ],
+            },
+          });
+        } else if (args.slice(0, 4).join(' ') === 'device info processes --device') {
+          await writeJsonOutput(args, {
+            result: {
+              runningProcesses: [
+                {
+                  executable: `${containers}/My Demo%2b.app/PlugIns/Share.appex/Share`,
+                  processIdentifier: 422,
+                },
+                { executable: `${containers}/My Demo%2b.app/My Demo+`, processIdentifier: 421 },
+              ],
+            },
+          });
+        } else if (args.includes('terminate')) {
+          await writeJsonOutput(args, { info: { outcome: 'success' } });
+        }
+        return { exitCode: 0, stdout: '', stderr: '' };
+      },
+    },
+  });
+
+  await withAppleToolProvider(provider, async () => {
+    await closeIosApp(IOS_DEVICE, APP_BUNDLE_ID, undefined, process.env);
+  });
+
+  const terminateCall = calls.find((args) => args.includes('terminate'));
+  assert.equal(terminateCall?.[terminateCall.indexOf('--pid') + 1], '421');
+});
+
 test('closeIosApp tolerates the process exiting after PID resolution', async () => {
   await withAppleToolProvider(createTerminateFailureProvider(3), async () => {
     await closeIosApp(IOS_DEVICE, APP_BUNDLE_ID, undefined, process.env);
