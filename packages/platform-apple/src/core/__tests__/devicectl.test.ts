@@ -160,6 +160,17 @@ test('resolveIosDevicectlHint explains how to pair an unpaired device', () => {
   assert.match(String(hint), /passcode/);
 });
 
+test('resolveIosDevicectlHint says a missing file is gone, whatever its name contains', () => {
+  // Captured from devicectl on a physical iPhone, with the report name replaced.
+  const hint = resolveIosDevicectlHint(
+    '',
+    'ERROR: Failed to retrieve the file node for Retired/PasscodeDemo.ips (com.apple.dt.CoreDeviceError error 7000 (0x1B58))',
+  );
+
+  assert.match(String(hint), /no longer exists/);
+  assert.doesNotMatch(String(hint), /unlock/i);
+});
+
 test('resolveIosDevicectlHint suggests unlocking on locked-device and CoreDevice timeout errors', () => {
   assert.match(String(resolveIosDevicectlHint('', 'The device is locked.')), /Unlock the device/);
   assert.match(

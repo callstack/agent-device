@@ -463,6 +463,11 @@ export const IOS_DEVICE_UNREACHABLE_HINT =
 
 export function resolveIosDevicectlHint(stdout: string, stderr: string): string | null {
   const text = `${stdout}\n${stderr}`.toLowerCase();
+  // First, because this line quotes the path, and a name such as `PasscodeDemo.ips` must not read as
+  // a locked device.
+  if (text.includes('coredeviceerror error 7000')) {
+    return 'The file or crash report no longer exists on the iOS device. Check the path, or run debug crashes again to list the current reports.';
+  }
   if (text.includes('device is busy') && text.includes('connecting')) {
     return 'iOS device is still connecting. Keep it unlocked and connected by cable until it is fully available in Xcode Devices, then retry.';
   }
