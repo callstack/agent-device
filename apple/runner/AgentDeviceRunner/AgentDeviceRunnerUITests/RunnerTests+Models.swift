@@ -670,6 +670,11 @@ struct TouchReceiverVirtualContainerPayload: Codable, Equatable {
   let identifier: String
   let rect: SnapshotRect
 
+  init(identifier: String, rect: SnapshotRect) {
+    self.identifier = identifier
+    self.rect = rect
+  }
+
   init?(_ entry: [String: Any]) {
     guard let identifier = entry["identifier"] as? String,
       !identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -686,6 +691,18 @@ struct TouchReceiverElementPayload: Codable, Equatable {
   let label: String?
   let rect: SnapshotRect
   let virtualContainer: TouchReceiverVirtualContainerPayload?
+
+  init(
+    identifier: String?,
+    label: String?,
+    rect: SnapshotRect,
+    virtualContainer: TouchReceiverVirtualContainerPayload? = nil
+  ) {
+    self.identifier = identifier
+    self.label = label
+    self.rect = rect
+    self.virtualContainer = virtualContainer
+  }
 
   init?(_ entry: [String: Any]) {
     guard let rect = decodeTouchReceiverRect(entry["rect"]) else { return nil }

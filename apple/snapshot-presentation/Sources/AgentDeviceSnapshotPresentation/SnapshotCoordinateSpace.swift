@@ -268,29 +268,28 @@ extension SnapshotGeometrySpace {
     let carriers = SnapshotVisibilityFold.visibilityExemptCarrierTypes
     for (position, node) in nodes.enumerated() {
       let parentIndex = node.parentIndex.flatMap { $0 >= 0 && $0 < position ? $0 : nil }
+      let parentType = parentIndex.map { nodes[$0].type }
       let parentSpace = parentIndex.map { spaces[$0] } ?? .appOrientation
       let baseSpace = space(
         reportedType: node.type,
-        parentType: parentIndex.map { nodes[$0].type },
+        parentType: parentType,
         reportedFrame: node.rect.cgRect,
         inheritedFrom: parentSpace,
         viewport: viewport
       )
-      let ancestors = node.isRemote ? structuralAncestors(of: position, in: nodes) : []
-      let immediateParent = ancestors.first
-      let structuralIsSurfaceHost = isSurfaceHost(
+      let nodeIsSurfaceHost = isSurfaceHost(
         isWindow: carriers.contains(node.type),
-        parentIsWindow: immediateParent.map { carriers.contains(nodes[$0].type) } ?? false
+        parentIsWindow: parentType.map { carriers.contains($0) } ?? false
       )
       let nodeSpace: SnapshotGeometrySpace
       if node.isRemote,
-        let immediateParent,
-        !nodes[immediateParent].isRemote,
-        !structuralIsSurfaceHost,
-        !ancestors.contains(where: { nodes[$0].type == "WebView" }),
+        let parentIndex,
+        !nodes[parentIndex].isRemote,
+        !nodeIsSurfaceHost,
+        !hasWebViewAncestor(from: parentIndex, in: nodes),
         let offset = remoteHostOffset(
           for: node.rect.cgRect,
-          ancestors: ancestors,
+          startingAt: parentIndex,
           in: nodes,
           spaces: spaces
         )
@@ -317,38 +316,32 @@ extension SnapshotGeometrySpace {
     return result
   }
 
-  /// Collects this node's own ancestor chain from bottom to top: each dropped twin (own box and type
-  /// only — never the twin's ancestors, which may live on another branch) followed by the published
-  /// `parentIndex`, repeated up to the root.
-  private static func structuralAncestors(of nodeIndex: Int, in nodes: [RawAXNode]) -> [Int] {
-    var result: [Int] = []
-    var current: Int? = nodeIndex
+  private static func hasWebViewAncestor(from startIndex: Int, in nodes: [RawAXNode]) -> Bool {
+    var current: Int? = startIndex
     while let index = current {
-      let node = nodes[index]
-      for dropped in node.droppedParentIndices where dropped >= 0 && dropped < nodeIndex {
-        result.append(dropped)
-      }
-      guard let parent = node.parentIndex, parent >= 0 && parent < index else { break }
-      result.append(parent)
-      current = parent
+      if nodes[index].type == "WebView" { return true }
+      current = nodes[index].parentIndex.flatMap { $0 >= 0 && $0 < index ? $0 : nil }
     }
-    return result
+    return false
   }
 
   private static func remoteHostOffset(
     for reportedBox: CGRect,
-    ancestors: [Int],
+    startingAt startIndex: Int,
     in nodes: [RawAXNode],
     spaces: [SnapshotGeometrySpace]
   ) -> CGSize? {
-    for index in ancestors {
-      let orientedBox = spaces[index].orientedFrame(of: nodes[index].rect.cgRect)
+    var current: Int? = startIndex
+    while let index = current {
+      let ancestor = nodes[index]
+      let orientedBox = spaces[index].orientedFrame(of: ancestor.rect.cgRect)
       if let offset = SnapshotContentTranslation.offset(
         reportedBox: reportedBox,
         viewportBox: orientedBox
       ) {
         return offset
       }
+      current = ancestor.parentIndex.flatMap { $0 >= 0 && $0 < index ? $0 : nil }
     }
     return nil
   }

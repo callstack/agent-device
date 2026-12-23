@@ -796,6 +796,7 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
 
 + (nullable NSArray<NSDictionary<NSString *, id> *> *)touchReceiverChainAtPoint:(CGPoint)point
                                                                     targetFrame:(CGRect)targetFrame
+                                                                   appProcessID:(NSInteger)appProcessID
 {
   NSString *identifierKey = @"XC_kAXXCAttributeIdentifier";
   NSString *labelKey = @"XC_kAXXCAttributeLabel";
@@ -819,6 +820,8 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
       stage = deadline.timeIntervalSinceNow <= 0 ? @"timeout" : @"read";
       break;
     }
+    NSInteger elementProcessID = [self integerFrom:current selectorName:@"processIdentifier"];
+    BOOL isRemote = appProcessID > 0 && elementProcessID > 0 && elementProcessID != appProcessID;
     NSMutableDictionary<NSString *, id> *entry = [NSMutableDictionary dictionary];
     entry[@"rect"] = @{
       @"x": @(CGRectGetMinX(frame)),
@@ -836,6 +839,12 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     }
     id parent = values[parentKey];
     id elementType = values[elementTypeKey];
+    if ([elementType isKindOfClass:NSString.class] && [elementType length] > 0) {
+      entry[@"type"] = elementType;
+    }
+    if (isRemote) {
+      entry[@"isRemote"] = @YES;
+    }
     // Metal-backed virtual accessibility trees (such as PHPickerViewController's grid canvas)
     // hit-test to an unnamed MTKView whose AX parent is the identified UIAccessibilityElement
     // container holding the virtual targets. Record that container so admission can confirm
@@ -855,10 +864,11 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
           [parentIdentifier isKindOfClass:NSString.class] &&
           [parentIdentifier length] > 0 &&
           [self readFrame:parentValues[frameKey] into:&parentFrame] &&
-          CGRectContainsRect(
-            CGRectInset(parentFrame, -RunnerAXTouchReceiverFrameTolerance,
-                        -RunnerAXTouchReceiverFrameTolerance),
-            targetFrame)) {
+          (isRemote ||
+           CGRectContainsRect(
+             CGRectInset(parentFrame, -RunnerAXTouchReceiverFrameTolerance,
+                         -RunnerAXTouchReceiverFrameTolerance),
+             targetFrame))) {
         entry[@"virtualContainer"] = @{
           @"identifier": parentIdentifier,
           @"rect": @{
@@ -871,9 +881,9 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
       }
     }
     [chain addObject:entry];
-    // The walk stops at the first element larger than the target that holds it: no ancestor
-    // past it can be the target.
-    if ([self frame:frame holdsLargerThanTargetFrame:targetFrame] || nil == parent ||
+    // Remote elements can report frames local to their host container, so keep walking up to the
+    // hosting process before deciding whether an element holds `targetFrame`.
+    if ((!isRemote && [self frame:frame holdsLargerThanTargetFrame:targetFrame]) || nil == parent ||
         [parent isKindOfClass:NSNull.class]) {
       return chain;
     }

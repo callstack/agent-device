@@ -52,9 +52,6 @@ public struct RawAXNode: Equatable {
   public var roleContext: SnapshotRoleContext?
   public var actions: [String]?
   public var isRemote: Bool
-  /// Surviving duplicate indices for consecutive dropped ancestors above this node, nearest first,
-  /// so `normalized()` reads each dropped node's own box/type without altering `parentIndex`.
-  public var droppedParentIndices: [Int]
 
   public init(
     index: Int,
@@ -73,8 +70,7 @@ public struct RawAXNode: Equatable {
     hiddenContentAbove: Bool?,
     hiddenContentBelow: Bool?,
     actions: [String]? = nil,
-    isRemote: Bool = false,
-    droppedParentIndices: [Int] = []
+    isRemote: Bool = false
   ) {
     self.index = index
     self.type = type
@@ -93,7 +89,6 @@ public struct RawAXNode: Equatable {
     self.hiddenContentBelow = hiddenContentBelow
     self.actions = actions
     self.isRemote = isRemote
-    self.droppedParentIndices = droppedParentIndices
   }
 
   func replacing(rect: SnapshotRect, hittable: Bool?) -> RawAXNode {
