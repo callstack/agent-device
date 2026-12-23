@@ -146,6 +146,12 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `probe_unsupported` | The hosted daemon cannot answer the readiness read for this platform. |
 | `probe_invalid_reply` | The hosted daemon answered the readiness read with an invalid reply. |
 
+### `debug`
+
+| Reason | Meaning |
+| --- | --- |
+| `debug_crashes_none_copied` | `debug crashes --out` selected reports but saved none. `details.reports` gives the outcome and reason of each one. |
+
 ### `disconnect`
 
 | Reason | Meaning |

@@ -9,14 +9,25 @@ export type DebugCrashesOptions = DeviceCommandBaseOptions & {
   out?: string;
 };
 
-export type DebugCrashArtifact = {
+export type DebugCrashFile = {
   name: string;
   relativePath: string;
   modifiedAt?: string;
   sizeBytes?: number;
   category: DebugCrashCategory;
-  localPath?: string;
 };
+
+export type DebugCrashOutcome =
+  | { outcome: 'listed' }
+  | { outcome: 'pulled'; localPath: string }
+  | {
+      outcome: 'failed';
+      /** `not-delivered`: the report left the device, but the caller did not get it. */
+      reason: 'copy-failed' | 'copy-timed-out' | 'not-delivered';
+    }
+  | { outcome: 'not-attempted'; reason: 'deadline' };
+
+export type DebugCrashArtifact = DebugCrashFile & DebugCrashOutcome;
 
 export type DebugCrashesResult = {
   kind: 'debugCrashes';
@@ -34,6 +45,8 @@ export type PullDebugCrashesRuntimeInput = Readonly<{
   match?: string;
   limit?: number;
   outDir?: string;
+  /** Epoch milliseconds by which the pull must have its result. */
+  deadlineAtMs?: number;
 }>;
 
 export type DebugCrashesRuntimeOperations = {

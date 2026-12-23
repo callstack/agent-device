@@ -1,5 +1,9 @@
 import type { CommandName } from '@agent-device/command-surface';
-import type { DebugCrashesResult, DebugSymbolsResult } from '@agent-device/contracts/observability';
+import type {
+  DebugCrashArtifact,
+  DebugCrashesResult,
+  DebugSymbolsResult,
+} from '@agent-device/contracts/observability';
 import { resultOutput, type CliOutputFormatter, type CliOutput } from '../output-common.ts';
 
 function debugCliOutput(result: DebugSymbolsResult | DebugCrashesResult): CliOutput {
@@ -13,10 +17,24 @@ function debugCrashesCliOutput(result: DebugCrashesResult): CliOutput {
   const lines = [result.message];
   for (const report of result.reports) {
     const timestamp = report.modifiedAt ?? 'unknown';
-    const destination = report.localPath ? ` -> ${report.localPath}` : '';
-    lines.push(`${report.category}  ${timestamp}  ${report.relativePath}${destination}`);
+    lines.push(
+      `${report.category}  ${timestamp}  ${report.relativePath}${formatCrashOutcome(report)}`,
+    );
   }
   return { data: result, text: lines.join('\n') };
+}
+
+function formatCrashOutcome(report: DebugCrashArtifact): string {
+  switch (report.outcome) {
+    case 'pulled':
+      return ` -> ${report.localPath}`;
+    case 'failed':
+      return `  failed: ${report.reason}`;
+    case 'not-attempted':
+      return `  not attempted: ${report.reason}`;
+    default:
+      return '';
+  }
 }
 
 function debugSymbolsCliOutput(result: DebugSymbolsResult): CliOutput {
