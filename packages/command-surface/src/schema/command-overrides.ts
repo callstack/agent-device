@@ -48,9 +48,9 @@ const SCHEMA_ONLY_CLI_COMMAND_SCHEMAS = {
     text: {
       summary: 'Preview build source files locally',
       description:
-        'Stage tracked working files from the Git repository, including edits and tracked files that match ignore rules. Show staged paths, sizes, edits and tracked omissions. Count omitted untracked files that Git does not ignore. Use --json to list their paths. Nothing is uploaded or billed.',
+        'Stage tracked working files from the Git repository, including edits and tracked files that match ignore rules. Show edited and explicitly included files, tracked omissions, the count of omitted nonignored untracked files and totals. Use --json for the full list. Nothing is uploaded or billed.',
       cliDetail:
-        'Git can hide local changes with --skip-worktree or --assume-unchanged. The preview omits these files (hidden-edits) or marks them edited if included. Use --send-file once per hidden, untracked or sensitive file to include it. Paths start at the repository root. Sensitive names include .env, .env.*, .envrc, *.env, credentials.json, .npmrc, .netrc, id_rsa, id_ecdsa, id_ed25519 and files ending in .pem, .key, .p8, .p12, .pfx, .mobileprovision, .keystore or .jks. A link needs a staged target. External links, submodules and Git LFS pointers stop the preview.',
+        'Git filters other than lfs, --skip-worktree and --assume-unchanged can hide local changes. The preview omits these files (hidden-edits) or marks them edited if included. Use --send-file once per hidden, untracked or sensitive file to include it. Paths start at the repository root. Sensitive names include .env, .env.*, .envrc, *.env, credentials.json, .npmrc, .netrc, id_rsa, id_ecdsa, id_ed25519 and files ending in .pem, .key, .p8, .p12, .pfx, .mobileprovision, .keystore or .jks. A link needs a staged target. External links, submodules and Git LFS pointers stop the preview.',
     },
     allowedFlags: ['sendFile'],
     explicitOnlyFlags: ['sendFile'],

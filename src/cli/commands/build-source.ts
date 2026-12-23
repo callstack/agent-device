@@ -10,6 +10,7 @@ import {
   type ReasonTable,
 } from '@agent-device/kernel/errors';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
+import { writeStderr } from '../process-exit.ts';
 
 const BUILD_REASONS = {
   // Git could not list the working tree or the index has unresolved conflicts.
@@ -22,7 +23,9 @@ const BUILD_REASONS = {
   escape: { reason: 'build_link_escape' },
   // The working file is a Git LFS pointer. Run git lfs pull.
   pointer: { reason: 'build_lfs_pointer' },
-  // The working files could not be staged or removed.
+  // A source file changed during staging. Retry after saving your work.
+  changed: { reason: 'build_source_changed' },
+  // The working files could not be staged.
   staging: { reason: 'build_staging_failed' },
 } as const satisfies ReasonTable<'build'>;
 
@@ -53,11 +56,12 @@ function refuse(kind: keyof typeof BUILD_REASONS, message: string, file: string)
   });
 }
 
-async function git(host: HostEnvironment, signal: AbortSignal, ...args: string[]) {
+async function git(host: HostEnvironment, signal: AbortSignal, args: string[], stdin?: string) {
   const { PATH, HOME, USERPROFILE } = host.env;
   try {
     const { stdout } = await runCmd('git', ['-c', 'core.fsmonitor=false', ...args], {
       cwd: host.cwd,
+      stdin,
       signal,
       env: { PATH, HOME, USERPROFILE, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' },
     });
@@ -69,14 +73,7 @@ async function git(host: HostEnvironment, signal: AbortSignal, ...args: string[]
   }
 }
 
-async function sourceIndex(host: HostEnvironment, signal: AbortSignal, named: Set<string>) {
-  const root = (await git(host, signal, 'rev-parse', '--show-toplevel')).replace(/\r?\n$/, '');
-  const repo = { ...host, cwd: root };
-  const statusFlags = ['--porcelain=v1', '-z', '--no-renames', '--untracked-files=all'];
-  const [index, status] = await Promise.all([
-    git(repo, signal, 'ls-files', '--stage', '-v', '-z'),
-    git(repo, signal, '--no-optional-locks', 'status', '--ignore-submodules=all', ...statusFlags),
-  ]);
+function parseIndex(index: string) {
   const tracked = new Set<string>();
   const hidden = new Set<string>();
   for (const row of index.split('\0').filter(Boolean)) {
@@ -89,6 +86,25 @@ async function sourceIndex(host: HostEnvironment, signal: AbortSignal, named: Se
     if (/^[Sa-z] /.test(row)) hidden.add(file);
     tracked.add(file);
   }
+  return { tracked, hidden };
+}
+
+async function sourceIndex(host: HostEnvironment, signal: AbortSignal, named: Set<string>) {
+  const top = await git(host, signal, ['rev-parse', '--show-toplevel']);
+  const root = top.replace(process.platform === 'win32' ? /\r?\n$/ : /\n$/, '');
+  const repo = { ...host, cwd: root };
+  const statusFlags = ['--porcelain=v1', '-z', '--no-renames', '--untracked-files=all'];
+  const started = Date.now();
+  const [index, status] = await Promise.all([
+    git(repo, signal, ['ls-files', '--stage', '-v', '-z']),
+    git(repo, signal, ['--no-optional-locks', 'status', '--ignore-submodules=all', ...statusFlags]),
+  ]);
+  const { tracked, hidden } = parseIndex(index);
+  const attrs = ['check-attr', '-z', '--stdin', 'filter'];
+  const fields = (await git(repo, signal, attrs, [...tracked, ''].join('\0'))).split('\0');
+  for (let i = 0; i < fields.length - 1; i += 3) {
+    if (!['unspecified', 'unset', 'lfs'].includes(fields[i + 2]!)) hidden.add(fields[i]!);
+  }
   const changed = new Set<string>();
   const untracked: string[] = [];
   for (const row of status.split('\0').filter(Boolean)) {
@@ -96,7 +112,7 @@ async function sourceIndex(host: HostEnvironment, signal: AbortSignal, named: Se
     if (tracked.has(file)) changed.add(file);
     else if (row.startsWith('?? ') && !named.has(file)) untracked.push(file);
   }
-  return { root, tracked, changed, hidden, untracked };
+  return { root, tracked, changed, hidden, untracked, started };
 }
 
 function inspect(root: string, file: string) {
@@ -127,8 +143,13 @@ async function copy(root: string, dest: string, file: string, stat: Stats, signa
   const input = await fs.open(path.join(root, file), readFlags);
   try {
     const opened = await input.stat();
-    if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino)
-      refuse('path', 'Source changed during staging:', file);
+    if (
+      !opened.isFile() ||
+      opened.dev !== stat.dev ||
+      opened.ino !== stat.ino ||
+      opened.ctimeMs !== stat.ctimeMs
+    )
+      refuse('changed', 'Source changed during staging:', file);
     await pipeline(
       input.createReadStream({ autoClose: false }),
       createWriteStream(dest, { flags: 'wx', mode: stat.mode & 0o755 }),
@@ -136,7 +157,7 @@ async function copy(root: string, dest: string, file: string, stat: Stats, signa
     );
     const after = await input.stat();
     if (opened.ctimeMs !== after.ctimeMs || opened.size !== after.size)
-      refuse('path', 'Source changed during staging:', file);
+      refuse('changed', 'Source changed during staging:', file);
   } finally {
     await input.close();
   }
@@ -205,24 +226,30 @@ async function stageSources(
   sourceDir: string,
   signal: AbortSignal,
 ) {
-  const { root, tracked, changed, hidden, untracked } = await sourceIndex(host, signal, named);
+  const { root, tracked, changed, hidden, untracked, started } = await sourceIndex(
+    host,
+    signal,
+    named,
+  );
   const projectDir = path.relative(root, await fs.realpath(host.cwd)) || '.';
   const preview: Preview = { projectDir, files: [], omitted: [], untracked };
   const links = new Set<Link>();
   for (const file of new Set([...tracked, ...named])) {
     signal.throwIfAborted();
     const stat = inspect(root, file);
-    const target = stat?.isSymbolicLink() && (await readLink(root, file));
     const reason = omissionReason(file, stat, hidden.has(file));
     if (reason && !named.has(file)) {
       preview.omitted.push({ path: file, reason });
       continue;
     }
     if (!stat) refuse('path', 'Expected a working file:', file);
+    const edited = changed.has(file) || hidden.has(file);
+    if (!edited && stat.ctimeMs > started)
+      refuse('changed', 'Source changed during staging:', file);
     const dest = path.join(sourceDir, file);
     await fs.mkdir(path.dirname(dest), { recursive: true });
-    const edited = changed.has(file) || hidden.has(file);
-    if (target) {
+    if (stat.isSymbolicLink()) {
+      const target = await readLink(root, file);
       links.add({ path: file, target, bytes: Buffer.byteLength(target), edited });
     } else {
       const bytes = await copy(root, dest, file, stat, signal);
@@ -251,6 +278,8 @@ export async function withBuildSource<T>(
     if (signal.aborted) throw createRequestCanceledError();
     return await consume(preview, dir);
   } finally {
-    await fs.rm(dir, { recursive: true, force: true }).catch(stagingError);
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => {
+      writeStderr(`Warning: Could not remove temporary build folder ${JSON.stringify(dir)}.\n`);
+    });
   }
 }

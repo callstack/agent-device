@@ -80,7 +80,8 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `build_invalid_path` | A source path is unsafe or an explicit file is missing. |
 | `build_link_escape` | A symbolic link leaves the source tree. |
 | `build_lfs_pointer` | The working file is a Git LFS pointer. Run git lfs pull. |
-| `build_staging_failed` | The working files could not be staged or removed. |
+| `build_source_changed` | A source file changed during staging. Retry after saving your work. |
+| `build_staging_failed` | The working files could not be staged. |
 
 ### `click`
 

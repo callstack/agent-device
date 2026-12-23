@@ -21,10 +21,11 @@ export async function previewBuild(host: HostEnvironment, flags: CliFlags) {
       const npm = secrets.filter((f) => path.basename(f.path).toLowerCase() === '.npmrc');
       await writeCommandOutput(flags, { ...preview, bytes }, () =>
         [
-          ...preview.files.map(({ path, target, bytes, edited }) => {
-            const link = target ? ` -> ${JSON.stringify(target)}` : '';
-            return `${JSON.stringify(path)}${link} (${size(bytes)})${edited ? ' [edited]' : ''}`;
-          }),
+          ...preview.files
+            .filter((f) => f.edited || flags.sendFile?.includes(f.path))
+            .map(
+              (f) => `${JSON.stringify(f.path)} (${size(f.bytes)})${f.edited ? ' [edited]' : ''}`,
+            ),
           ...preview.omitted.map((f) => `Omitted ${JSON.stringify(f.path)} (${f.reason})`),
           ...npm.map(
             (f) =>
@@ -33,10 +34,10 @@ export async function previewBuild(host: HostEnvironment, flags: CliFlags) {
           secrets.length > npm.length &&
             'Review sensitive files first. Use --send-file <path> for each one you need.',
           preview.omitted.some((f) => f.reason === 'hidden-edits') &&
-            'Git can hide local edits with --skip-worktree or --assume-unchanged. Use --send-file <path> to include a reviewed file.',
+            'Git filters, --skip-worktree and --assume-unchanged can hide local edits. Use --send-file <path> to include a reviewed file.',
           preview.untracked.length > 0 &&
             `Untracked files omitted: ${preview.untracked.length}. Use --send-file <path> to include one.`,
-          `${preview.files.length} file${preview.files.length === 1 ? '' : 's'}, ${size(bytes)}. Nothing sent or billed.`,
+          `${preview.files.length} file${preview.files.length === 1 ? '' : 's'}, ${size(bytes)}. Use --json for the full list. Nothing sent or billed.`,
         ]
           .filter(Boolean)
           .join('\n'),

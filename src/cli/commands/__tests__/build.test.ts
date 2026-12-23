@@ -3,7 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 import { runCmdSync } from '@agent-device/host-kit/command';
-import { mkdtempForTestSync, withCapturedStdoutAsync } from '@agent-device/test-kit';
+import {
+  mkdtempForTestSync,
+  withCapturedStderrAsync,
+  withCapturedStdoutAsync,
+} from '@agent-device/test-kit';
 import { runCli } from '../../../cli.ts';
 import { withBuildSource } from '../build-source.ts';
 
@@ -27,6 +31,16 @@ function checkout(files: Record<string, string> = {}) {
   return { host, git, write, preview, controller, cwd };
 }
 
+test.skipIf(process.platform === 'win32')(
+  'keeps a trailing carriage return in the Git root',
+  async () => {
+    const { host, git, preview } = checkout();
+    git('init', '-q', 'nested\r');
+    host.cwd = path.join(host.cwd, 'nested\r');
+    assert.equal((await preview()).projectDir, '.');
+  },
+);
+
 test('keeps ignored tracked Xcode settings without marking clean CRLF conversions edited', async () => {
   const { git, preview } = checkout({
     '.gitignore': '*.xcconfig\n',
@@ -46,17 +60,26 @@ test('excludes tracked secrets but keeps Google app configuration', async () => 
   assert.deepEqual(names, Object.keys(config));
 });
 
-test.each(['--skip-worktree', '--assume-unchanged'])('omits edits hidden by %s', async (flag) => {
-  const { git, host, write, controller, preview } = checkout({ 'config.js': 'default' });
-  write('config.js', 'fake local key');
-  git('update-index', flag, 'config.js');
-  await withBuildSource(host, [], controller.signal, async ({ omitted }, dir) => {
-    assert.deepEqual(fs.readdirSync(dir), []);
-    assert.deepEqual(omitted, [{ path: 'config.js', reason: 'hidden-edits' }]);
-  });
-  const { files } = await preview(['config.js']);
-  assert.deepEqual(files, [{ path: 'config.js', bytes: 14, edited: true }]);
-});
+test.each(['--skip-worktree', '--assume-unchanged', 'clean filter'])(
+  'omits edits hidden by %s',
+  async (flag) => {
+    const { git, host, write, controller, preview } = checkout({ 'config.js': 'default\n' });
+    const value = 'default\nfake local key\n';
+    write('config.js', value);
+    if (flag === 'clean filter') {
+      write('.git/info/attributes', 'config.js filter=local\n');
+      git('config', 'filter.local.clean', 'sed "/^fake local key$/d"');
+      git('add', 'config.js');
+    } else git('update-index', flag, 'config.js');
+    assert.equal(git('status', '--porcelain').stdout, '');
+    await withBuildSource(host, [], controller.signal, async ({ omitted }, dir) => {
+      assert.deepEqual(fs.readdirSync(dir), []);
+      assert.deepEqual(omitted, [{ path: 'config.js', reason: 'hidden-edits' }]);
+    });
+    const { files } = await preview(['config.js']);
+    assert.deepEqual(files, [{ path: 'config.js', bytes: value.length, edited: true }]);
+  },
+);
 
 test('lists all tracked omissions and accepts only explicit overrides through the offline CLI', async () => {
   const tracked = {
@@ -65,6 +88,8 @@ test('lists all tracked omissions and accepts only explicit overrides through th
     gone: 'x',
     cached: 'c',
     local: 'l',
+    clean: 'c',
+    edited: 'e',
   };
   const { host, cwd, write, git, preview } = checkout(tracked);
   git('rm', '--cached', 'cached');
@@ -74,12 +99,16 @@ test('lists all tracked omissions and accepts only explicit overrides through th
   write('ignored', 'i');
   fs.unlinkSync(path.join(cwd, 'gone'));
   write('extra', 'x');
+  write('edited', 'new');
   const sendToDaemon = vi.fn();
   const env = { ...host.env, AGENT_DEVICE_SEND_FILE: '.env.test', GIT_DIR: 'wrong' };
   const run = (...args: string[]) =>
     withCapturedStdoutAsync(() => runCli(['build', ...args], { sendToDaemon }, { cwd, env }));
   const { data } = JSON.parse(await run('--json'));
-  assert.deepEqual(data.files, []);
+  assert.deepEqual(
+    data.files.map((f: { path: string }) => f.path),
+    ['clean', 'edited'],
+  );
   assert.deepEqual(data.untracked, ['cached', 'extra']);
   assert.deepEqual(data.omitted, [
     { path: '.env.test', reason: 'secret' },
@@ -88,10 +117,13 @@ test('lists all tracked omissions and accepts only explicit overrides through th
     { path: 'local', reason: 'hidden-edits' },
   ]);
   const summary = await run();
+  assert.doesNotMatch(summary, /"clean"/);
+  assert.match(summary, /"edited".*\[edited\]/);
+  assert.match(summary, /2 files, 4 bytes.*--json/);
   assert.match(summary, /Untracked files omitted: 2/);
   assert.match(summary, /registry token.*node-linker.*--send-file \.npmrc/);
   assert.match(summary, /sensitive files.*--send-file/);
-  assert.match(summary, /skip-worktree.*assume-unchanged.*--send-file/);
+  assert.match(summary, /filter.*skip-worktree.*assume-unchanged.*--send-file/);
   const text = await run('--send-file', '.env.test', '--send-file', 'ignored');
   assert.ok(text.includes('"ignored" (1 byte)'));
   assert.deepEqual((await preview(['extra'])).untracked, ['cached']);
@@ -107,6 +139,7 @@ test('stages internal links and omits links to excluded files', async () => {
   const { host, cwd, git, controller } = checkout({ app: 'a', 'sign.key': 'fixture' });
   for (const dir of ['nested', 'empty']) fs.mkdirSync(path.join(cwd, dir));
   const links = {
+    '.env': '../outside',
     chain: 'nested/a',
     'nested/a': '../app',
     alias: 'empty',
@@ -119,6 +152,7 @@ test('stages internal links and omits links to excluded files', async () => {
     assert.equal(fs.readlinkSync(path.join(dir, 'nested/a')), '../app');
     assert.equal(fs.readFileSync(path.join(dir, 'chain'), 'utf8'), 'a');
     assert.deepEqual(omitted, [
+      { path: '.env', reason: 'secret' },
       { path: 'sign.key', reason: 'secret' },
       { path: 'empty/x', reason: 'target-omitted', target: '../sign.key' },
       { path: 'loop', reason: 'target-omitted', target: 'loop' },
@@ -146,6 +180,37 @@ test('rejects a submodule before copying', async () => {
   await assert.rejects(preview(), { details: { reason: 'build_submodule', path: 'library' } });
 });
 
+test('refuses a clean file saved after Git status and before its copy', async () => {
+  const { write, preview } = checkout({ a: 'first', b: 'old' });
+  const mkdir = fs.promises.mkdir;
+  vi.spyOn(fs.promises, 'mkdir').mockImplementation(async (dir, options) => {
+    if (!fs.existsSync(path.join(String(dir), 'a'))) write('b', 'new');
+    return mkdir(dir, options);
+  });
+  await assert.rejects(preview(), { details: { reason: 'build_source_changed', path: 'b' } });
+});
+
+test.each([true, false])(
+  'warns without replacing the callback outcome (success=%s)',
+  async (success) => {
+    const { host, controller } = checkout();
+    const failure = new Error('consumer failed');
+    let staged = '';
+    const warning = await withCapturedStderrAsync(async () => {
+      const result = withBuildSource(host, [], controller.signal, async (_, dir) => {
+        staged = dir;
+        vi.spyOn(fs.promises, 'rm').mockRejectedValueOnce(new Error('cleanup failed'));
+        if (!success) throw failure;
+        return 'done';
+      });
+      if (success) assert.equal(await result, 'done');
+      else await expect(result).rejects.toBe(failure);
+    });
+    fs.rmSync(staged, { recursive: true });
+    assert.ok(warning.includes(staged));
+  },
+);
+
 test('the preview describes staged bytes even when a working file changes during staging', async () => {
   const { host, cwd, git, write, controller } = checkout({ a: 'old', b: 'other' });
   write('a', 'new');
@@ -171,10 +236,11 @@ test('the preview describes staged bytes even when a working file changes during
 });
 
 test.each(['failure', 'cancel'])('cleans the staging directory after %s', async (outcome) => {
-  const { preview, controller } = checkout({
+  const { preview, controller, write } = checkout({
     asset:
       'version https://git-lfs.github.com/spec/v1\noid sha256:' + '1'.repeat(64) + '\nsize 100\n',
   });
+  write('.git/info/attributes', 'asset filter=lfs\n');
   const create = fs.promises.mkdtemp;
   let staged = '';
   vi.spyOn(fs.promises, 'mkdtemp').mockImplementation(async (prefix) => {
