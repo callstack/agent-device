@@ -36,6 +36,7 @@ import {
   loadAndroidClipboardSupport,
 } from '@agent-device/platform-android/mechanics';
 
+import { adcInstaller } from './install.ts';
 import type { AdcSession } from './runtime.ts';
 
 const available = { available: true } as const;
@@ -211,16 +212,7 @@ export async function createPlatformOwner(
       const deployment = await android.bindDeployment(device, adb, {
         host,
         signal,
-        async install(artifact, installSignal) {
-          if (artifact.installablePath.toLowerCase().endsWith('.aab')) {
-            throw new AppError('UNSUPPORTED_OPERATION', 'Install an APK on the ADC device.');
-          }
-          await adb.exec(['install', '-r', artifact.installablePath], {
-            signal: installSignal,
-            timeoutMs: 120_000,
-          });
-          return { packageName: artifact.packageName };
-        },
+        install: adcInstaller(adb),
       });
       return {
         owner,
