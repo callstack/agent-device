@@ -366,7 +366,7 @@ extension RunnerTests {
     private static let remoteSheetOptionsTarget = CGRect(x: 120.67, y: 468.5, width: 94.33, height: 36)
 
     private static func touchReceiverEntry(
-      type: String,
+      automationType: XCUIElement.ElementType,
       x: Double,
       y: Double,
       width: Double,
@@ -377,7 +377,7 @@ extension RunnerTests {
       virtualContainer: [String: Any]? = nil
     ) -> [String: Any] {
       var entry: [String: Any] = [
-        "type": type,
+        "automationType": NSNumber(value: automationType.rawValue),
         "rect": ["x": x, "y": y, "width": width, "height": height],
       ]
       if let identifier { entry["identifier"] = identifier }
@@ -392,9 +392,9 @@ extension RunnerTests {
       targetFrame: CGRect = remoteSheetOptionsTarget
     ) -> [TouchReceiverElementPayload]? {
       let ancestors: [[String: Any]] = [
-        touchReceiverEntry(type: "NavigationBar", x: 0, y: 0, width: 410, height: 130, identifier: "Example Domain", isRemote: true),
-        touchReceiverEntry(type: "Other", x: 0, y: 0, width: 410, height: 526.33, isRemote: true),
-        touchReceiverEntry(type: "Other", x: 9, y: 390.67, width: 410, height: 526.33, identifier: "ShareSheet.RemoteContainerView"),
+        touchReceiverEntry(automationType: .navigationBar, x: 0, y: 0, width: 410, height: 130, identifier: "Example Domain", isRemote: true),
+        touchReceiverEntry(automationType: .other, x: 0, y: 0, width: 410, height: 526.33, isRemote: true),
+        touchReceiverEntry(automationType: .other, x: 9, y: 390.67, width: 410, height: 526.33, identifier: "ShareSheet.RemoteContainerView"),
       ]
       return normalizedTouchReceiverChain(
         leading + ancestors,
@@ -409,8 +409,8 @@ extension RunnerTests {
     func testTouchReceiverChainTranslatesChildOfTargetInRemoteSheet() throws {
       let normalized = try XCTUnwrap(
         Self.normalizedRemoteSheetChain([
-          Self.touchReceiverEntry(type: "StaticText", x: 123.67, y: 85.5, width: 70.33, height: 20.33, label: "Options", isRemote: true),
-          Self.touchReceiverEntry(type: "Button", x: 111.67, y: 77.83, width: 94.33, height: 36, label: "Options", isRemote: true),
+          Self.touchReceiverEntry(automationType: .staticText, x: 123.67, y: 85.5, width: 70.33, height: 20.33, label: "Options", isRemote: true),
+          Self.touchReceiverEntry(automationType: .button, x: 111.67, y: 77.83, width: 94.33, height: 36, label: "Options", isRemote: true),
         ])
       )
       XCTAssertEqual(normalized.count, 3)
@@ -429,7 +429,7 @@ extension RunnerTests {
     func testTouchReceiverChainPreservesCoveringElementInTranslatedSheet() throws {
       let normalized = try XCTUnwrap(
         Self.normalizedRemoteSheetChain([
-          Self.touchReceiverEntry(type: "Other", x: 110, y: 70, width: 120, height: 48, identifier: "toast-cover", label: "Copied", isRemote: true),
+          Self.touchReceiverEntry(automationType: .other, x: 110, y: 70, width: 120, height: 48, identifier: "toast-cover", label: "Copied", isRemote: true),
         ])
       )
       XCTAssertEqual(normalized.count, 1)
@@ -438,13 +438,56 @@ extension RunnerTests {
       XCTAssertEqual(normalized[0].rect, SnapshotRect(x: 119, y: 460.67, width: 120, height: 48))
     }
 
+    /// Remote web content under a `WebView` ancestor (identified via `automationType`, matching
+    /// the snapshot's published type table) stays in screen coordinates instead of shifting twice.
+    func testTouchReceiverChainDoesNotTranslateUnderWebViewAncestor() throws {
+      let viewport = SnapshotViewport.reported(
+        box: CGRect(x: 0, y: 0, width: 402, height: 874),
+        interfaceOrientation: RunnerInterfaceOrientation.portrait
+      )
+      let targetFrame = CGRect(x: 20, y: 640, width: 120, height: 24)
+      let chain: [[String: Any]] = [
+        Self.touchReceiverEntry(automationType: .link, x: 20, y: 640, width: 120, height: 24, label: "Learn more", isRemote: true),
+        Self.touchReceiverEntry(automationType: .other, x: 0, y: 0, width: 402, height: 317, isRemote: true),
+        Self.touchReceiverEntry(automationType: .webView, x: 0, y: 557.67, width: 402, height: 316.33),
+        Self.touchReceiverEntry(automationType: .window, x: 0, y: 0, width: 402, height: 874),
+      ]
+      let normalized = try XCTUnwrap(
+        Self.normalizedTouchReceiverChain(chain, targetFrame: targetFrame, viewport: viewport)
+      )
+      XCTAssertEqual(normalized[0].label, "Learn more")
+      XCTAssertEqual(normalized[0].rect, SnapshotRect(x: 20, y: 640, width: 120, height: 24))
+    }
+
+    /// When a full-screen in-process bridge separates the remote root from its host container,
+    /// keeping the full ancestor chain translates the field to the host's screen position.
+    func testTouchReceiverChainTranslatesAcrossFullScreenBridgeToHost() throws {
+      let viewport = SnapshotViewport.reported(
+        box: CGRect(x: 0, y: 0, width: 430, height: 932),
+        interfaceOrientation: RunnerInterfaceOrientation.portrait
+      )
+      let targetFrame = CGRect(x: 16, y: 840, width: 398, height: 44)
+      let chain: [[String: Any]] = [
+        Self.touchReceiverEntry(automationType: .searchField, x: 16, y: 705, width: 398, height: 44, label: "Search", isRemote: true),
+        Self.touchReceiverEntry(automationType: .other, x: 0, y: 0, width: 430, height: 797, isRemote: true),
+        Self.touchReceiverEntry(automationType: .other, x: 0, y: 0, width: 430, height: 932),
+        Self.touchReceiverEntry(automationType: .other, x: 0, y: 135, width: 430, height: 797, identifier: "Sheet.Host"),
+        Self.touchReceiverEntry(automationType: .window, x: 0, y: 0, width: 430, height: 932),
+      ]
+      let normalized = try XCTUnwrap(
+        Self.normalizedTouchReceiverChain(chain, targetFrame: targetFrame, viewport: viewport)
+      )
+      XCTAssertEqual(normalized[0].label, "Search")
+      XCTAssertEqual(normalized[0].rect, SnapshotRect(x: 16, y: 840, width: 398, height: 44))
+    }
+
     /// A Metal canvas `virtualContainer` inside a remote sheet shifts by the same delta and is
     /// kept only when the translated container holds `targetFrame`.
     func testTouchReceiverChainShiftsVirtualContainerInRemoteSheet() throws {
       let targetFrame = CGRect(x: 20, y: 420, width: 100, height: 100)
       let chain: [[String: Any]] = [
         Self.touchReceiverEntry(
-          type: "MTKView",
+          automationType: .other,
           x: 0,
           y: 0,
           width: 410,
@@ -455,7 +498,7 @@ extension RunnerTests {
             "rect": ["x": 0, "y": 0, "width": 410, "height": 500],
           ]
         ),
-        Self.touchReceiverEntry(type: "Other", x: 9, y: 390, width: 410, height: 500, identifier: "PHPicker.Host"),
+        Self.touchReceiverEntry(automationType: .other, x: 9, y: 390, width: 410, height: 500, identifier: "PHPicker.Host"),
       ]
 
       let normalized = try XCTUnwrap(

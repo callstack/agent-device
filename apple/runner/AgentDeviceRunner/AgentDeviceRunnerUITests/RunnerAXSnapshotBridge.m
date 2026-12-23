@@ -803,12 +803,21 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
   NSString *frameKey = @"XC_kAXXCAttributeFrame";
   NSString *parentKey = @"XC_kAXXCAttributeParent";
   NSString *elementTypeKey = @"XC_kAXXCAttributeElementType";
+  NSString *automationTypeKey = @"XC_kAXXCAttributeAutomationType";
   NSString *elementBaseTypeKey = @"XC_kAXXCAttributeElementBaseType";
-  NSArray *attributes = @[ identifierKey, labelKey, frameKey, parentKey, elementTypeKey ];
+  NSArray *attributes = @[
+    identifierKey,
+    labelKey,
+    frameKey,
+    parentKey,
+    elementTypeKey,
+    automationTypeKey,
+  ];
   // One deadline bounds the hit test and every read of the walk.
   NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:RunnerAXTouchReceiverTimeout];
   NSMutableArray<NSDictionary<NSString *, id> *> *chain = [NSMutableArray array];
   NSString *stage = @"limit";
+  BOOL seenRemote = NO;
   id current = [self elementAtPoint:point before:deadline];
   if (nil == current) {
     stage = @"hit-test";
@@ -822,6 +831,7 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     }
     NSInteger elementProcessID = [self integerFrom:current selectorName:@"processIdentifier"];
     BOOL isRemote = appProcessID > 0 && elementProcessID > 0 && elementProcessID != appProcessID;
+    seenRemote = seenRemote || isRemote;
     NSMutableDictionary<NSString *, id> *entry = [NSMutableDictionary dictionary];
     entry[@"rect"] = @{
       @"x": @(CGRectGetMinX(frame)),
@@ -839,8 +849,9 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     }
     id parent = values[parentKey];
     id elementType = values[elementTypeKey];
-    if ([elementType isKindOfClass:NSString.class] && [elementType length] > 0) {
-      entry[@"type"] = elementType;
+    id automationType = values[automationTypeKey];
+    if ([automationType isKindOfClass:NSNumber.class]) {
+      entry[@"automationType"] = automationType;
     }
     if (isRemote) {
       entry[@"isRemote"] = @YES;
@@ -881,9 +892,10 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
       }
     }
     [chain addObject:entry];
-    // Remote elements can report frames local to their host container, so keep walking up to the
-    // hosting process before deciding whether an element holds `targetFrame`.
-    if ((!isRemote && [self frame:frame holdsLargerThanTargetFrame:targetFrame]) || nil == parent ||
+    // While no remote element has been seen, stop at the first element larger than `targetFrame`
+    // that holds it. Once a remote element is seen, keep walking up through in-process ancestors
+    // so the snapshot rule sees any non-fullscreen host behind a full-screen bridge.
+    if ((!seenRemote && [self frame:frame holdsLargerThanTargetFrame:targetFrame]) || nil == parent ||
         [parent isKindOfClass:NSNull.class]) {
       return chain;
     }

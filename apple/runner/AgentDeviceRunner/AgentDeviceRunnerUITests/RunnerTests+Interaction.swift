@@ -585,9 +585,12 @@ extension RunnerTests {
     guard decoded.count == chain.count else { return nil }
     let rawNodes = chain.reversed().enumerated().map { position, entry -> RawAXNode in
       let element = decoded[decoded.count - 1 - position]
+      let publishedType = (entry["automationType"] as? NSNumber).map {
+        Self.elementTypeNamesByRawValue[$0.uintValue] ?? "Element(\($0.uintValue))"
+      } ?? ""
       return RawAXNode(
         index: position,
-        type: entry["type"] as? String ?? "",
+        type: publishedType,
         label: element.label,
         identifier: element.identifier,
         value: nil,
