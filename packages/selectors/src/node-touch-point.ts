@@ -217,7 +217,7 @@ export function describeTapBesideFloatingBar(
     warningReason: 'floating_bar_may_take_touch',
     warning:
       'A floating toolbar takes touches just outside its frame and may have taken this one. ' +
-      'Check the result with snapshot -i. If nothing changed, scroll the target clear of the toolbar and retry.',
+      'If nothing changed, scroll the target clear of the toolbar, take a fresh snapshot -i, and retry.',
   };
 }
 

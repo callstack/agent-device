@@ -9,7 +9,7 @@ import {
   areRectsApproximatelyEqual,
   normalizeRect,
   pointInsideRect,
-  readSnapshotNodeFloatingBarAreas,
+  readSnapshotNodeFloatingBars,
   readSnapshotNodeInteractionBounds,
 } from '@agent-device/kernel/rect-center';
 import { isSemanticTouchTarget } from './touch-semantics.ts';
@@ -46,13 +46,14 @@ export function resolveInteractionTouchPoint(
 ): InteractionTouchPointResolution {
   const usual = resolveUsualTouchPoint(nodes, node, options);
   if (usual.kind !== 'resolved' || !isPointBesideFloatingBar(node, usual.point)) return usual;
-  const point = stepClearOfFloatingBars(nodes, node, usual.point, options);
+  const point = stepClearOfFloatingBars(node, usual.point, options);
   return point ? { kind: 'resolved', point, strategy: 'beside-bar' } : usual;
 }
 
 /** Whether a touch within `spread` of the point can land where a floating bar takes touches. */
 export function isPointBesideFloatingBar(node: SnapshotNode, point: Point, spread = 0): boolean {
-  return readSnapshotNodeFloatingBarAreas(node).some(
+  const areas = readSnapshotNodeFloatingBars(node)?.areas ?? [];
+  return areas.some(
     ({ x, y, width, height }) =>
       point.x >= x - spread &&
       point.x <= x + width + spread &&
@@ -62,15 +63,17 @@ export function isPointBesideFloatingBar(node: SnapshotNode, point: Point, sprea
 }
 
 function stepClearOfFloatingBars(
-  nodes: readonly SnapshotNode[],
   node: SnapshotNode,
   from: Point,
   options: TouchPointOptions,
 ): Point | undefined {
   const targetRect = normalizeRect(node.rect);
-  if (!targetRect) return undefined;
-  const competitors = collectInteractiveDescendantRects(nodes, node, targetRect);
-  return readSnapshotNodeFloatingBarAreas(node)
+  const bars = readSnapshotNodeFloatingBars(node);
+  if (!targetRect || !bars) return undefined;
+  const controls = bars.inner
+    .filter(isSemanticTouchTarget)
+    .flatMap(({ rect }) => (rect ? [{ rect }] : []));
+  return bars.areas
     .flatMap(({ x, y, width, height }) => [
       { x: from.x, y: Math.ceil(y) - 1 },
       { x: from.x, y: Math.floor(y + height) + 1 },
@@ -83,7 +86,7 @@ function stepClearOfFloatingBars(
     )
     .flatMap(
       (point) =>
-        rankParentOwnedPoint(point, targetRect, from, competitors, BAR_STEP_EDGE_CLEARANCE) ?? [],
+        rankParentOwnedPoint(point, targetRect, from, controls, BAR_STEP_EDGE_CLEARANCE) ?? [],
     )
     .sort(compareRankedPoints)[0]?.point;
 }
@@ -224,7 +227,7 @@ function rankParentOwnedPoint(
   point: Point,
   targetRect: Rect,
   center: Point,
-  competitors: readonly InteractiveDescendantRect[],
+  competitors: readonly { rect: Rect }[],
   parentEdgeClearance: number,
 ): RankedPoint | null {
   const clearance = pointClearance(point, targetRect, competitors);
@@ -276,7 +279,7 @@ function candidateAxisCoordinates(
 function pointClearance(
   point: Point,
   targetRect: Rect,
-  competitors: readonly InteractiveDescendantRect[],
+  competitors: readonly { rect: Rect }[],
 ): PointClearance {
   const parentEdge = Math.min(
     point.x - targetRect.x,

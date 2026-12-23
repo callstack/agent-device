@@ -211,6 +211,39 @@ test('a row with no point clear of the floating bar is pressed at its center wit
   });
 });
 
+test('a press never steps onto a child control that a depth limit removed', async () => {
+  const child = { x: 181, y: 756, width: 40, height: 12 };
+  const [host, ...bar] = FLOATING_SEARCH;
+  const tree = listTree(ROW, [
+    { type: 'Button', label: 'Info', rect: child, parent: 3 },
+    host!,
+    ...bar.map((shape) => ({ ...shape, parent: shape.parent! + 1 })),
+  ]);
+  for (const depth of [3, undefined]) {
+    const nodes = simulatorSnapshot(tree, { depth });
+    assert.equal(
+      nodes.some((node) => node.label === 'Info'),
+      depth === undefined,
+    );
+    assert.deepEqual(await press(nodes), { ...CENTER, warningReason: BESIDE_BAR });
+  }
+});
+
+test('fill beside the bar keeps both of its warnings', async () => {
+  const snapshot = makeSnapshotState(
+    runnerSnapshot(listTree({ ...ROW, y: 776, height: 20 }, FLOATING_SEARCH)),
+  );
+  const device = createInteractionDevice(snapshot, { fill: async () => ({ ok: true }) });
+  const result = await device.interactions.fill(selector('label="General"'), 'text', {
+    session: 'default',
+  });
+  assert.equal(result.warningReason, BESIDE_BAR);
+  assert.match(
+    result.warning ?? '',
+    /attempting fill anyway\. A floating toolbar .*fresh snapshot -i/,
+  );
+});
+
 test('jitter that can reach the bar area is disclosed', async () => {
   const nodes = runnerSnapshot(listTree(ROW, FLOATING_SEARCH));
   assert.deepEqual(await press(nodes, 'General', 20), {

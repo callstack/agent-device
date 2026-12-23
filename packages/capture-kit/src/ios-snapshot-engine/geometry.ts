@@ -3,10 +3,11 @@ import {
   intersectRects,
   isGeometricallyActionable,
   isPositiveFiniteRect,
+  rectContains,
 } from '@agent-device/kernel/rect';
 import {
   areRectsApproximatelyEqual,
-  attachSnapshotNodeFloatingBarAreas,
+  attachSnapshotNodeFloatingBars,
 } from '@agent-device/kernel/rect-center';
 import { normalizeType } from '@agent-device/contracts/snapshot';
 import { validateIosSnapshotGraph } from './graph.ts';
@@ -270,7 +271,14 @@ export function markIosFloatingBarAreas(
       .filter(({ frames }) => !frames.some((frame) => areRectsApproximatelyEqual(frame, rect)))
       .filter(({ area }) => intersectRects(area, rect))
       .map(({ area }) => area);
-    return areas.length > 0 ? attachSnapshotNodeFloatingBarAreas({ ...node }, areas) : node;
+    if (areas.length === 0) return node;
+    const inner = complete.filter(
+      ({ rect: held }) =>
+        isPositiveFiniteRect(held) &&
+        rectContains(rect, held) &&
+        !areRectsApproximatelyEqual(rect, held),
+    );
+    return attachSnapshotNodeFloatingBars({ ...node }, { areas, inner });
   });
 }
 

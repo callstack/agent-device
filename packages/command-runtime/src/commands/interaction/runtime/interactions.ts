@@ -131,10 +131,15 @@ export const fillCommand: RuntimeCommand<FillCommandOptions, FillCommandResult> 
     },
   );
   const formattedBackendResult = toBackendResult(backendResult);
-  const warning =
-    nodeType && !isResolvedTextInput
-      ? `fill target ${formatTargetForWarning(resolved)} resolved to "${nodeType}", attempting fill anyway.`
-      : undefined;
+  const besideBar = describeTapBesideFloatingBar([resolved]);
+  const warnings = [
+    ...(nodeType && !isResolvedTextInput
+      ? [
+          `fill target ${formatTargetForWarning(resolved)} resolved to "${nodeType}", attempting fill anyway.`,
+        ]
+      : []),
+    ...(besideBar.warning ? [besideBar.warning] : []),
+  ];
   return await applyPostActionObservation(
     runtime,
     options,
@@ -142,7 +147,8 @@ export const fillCommand: RuntimeCommand<FillCommandOptions, FillCommandResult> 
     {
       ...resolved,
       text: options.text,
-      ...(warning ? { warning } : {}),
+      ...besideBar,
+      ...(warnings.length > 0 ? { warning: warnings.join(' ') } : {}),
       ...(formattedBackendResult ? { backendResult: formattedBackendResult } : {}),
     },
     observation,

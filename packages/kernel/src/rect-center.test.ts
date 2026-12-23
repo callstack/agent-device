@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { expect, test } from 'vitest';
 import {
   areCapturedRectsAtSamePosition,
-  attachSnapshotNodeFloatingBarAreas,
+  attachSnapshotNodeFloatingBars,
   attachSnapshotNodeInteractionBounds,
-  readSnapshotNodeFloatingBarAreas,
+  readSnapshotNodeFloatingBars,
   readSnapshotNodeInteractionBounds,
   copySnapshotNodeInteractionBounds,
   interiorCoordinate,
@@ -87,21 +87,21 @@ test('the comparison is symmetric', () => {
 
 test('input bounds and bar areas survive node spreads and explicit clone restoration without changing JSON', () => {
   const bounds = { x: 0, y: 0, width: 100, height: 80 };
-  const areas = [{ x: 0, y: 60, width: 100, height: 20 }];
+  const bars = { areas: [{ x: 0, y: 60, width: 100, height: 20 }], inner: [] };
   const source = [
-    attachSnapshotNodeFloatingBarAreas(
+    attachSnapshotNodeFloatingBars(
       attachSnapshotNodeInteractionBounds(
         { index: 0, rect: { x: 0, y: 70, width: 100, height: 30 } },
         bounds,
       ),
-      areas,
+      bars,
     ),
   ];
   assert.deepEqual(readSnapshotNodeInteractionBounds({ ...source[0]! }), bounds);
   const cloned = structuredClone(source);
   copySnapshotNodeInteractionBounds(source, cloned);
   assert.deepEqual(readSnapshotNodeInteractionBounds(cloned[0]!), bounds);
-  assert.deepEqual(readSnapshotNodeFloatingBarAreas(cloned[0]!), areas);
+  assert.deepEqual(readSnapshotNodeFloatingBars(cloned[0]!), bars);
   assert.deepEqual(JSON.parse(JSON.stringify(source)), [
     { index: 0, rect: { x: 0, y: 70, width: 100, height: 30 } },
   ]);

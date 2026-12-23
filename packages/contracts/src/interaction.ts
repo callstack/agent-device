@@ -477,6 +477,7 @@ export type PressCommandResult = ResolvedInteractionTarget & {
 export type FillCommandResult = ResolvedInteractionTarget & {
   text: string;
   warning?: string;
+  warningReason?: TouchWarningReason;
   backendResult?: Record<string, unknown>;
   message?: string;
   evidence?: InteractionEvidence;
@@ -529,6 +530,8 @@ export type FindCommandResponseData = {
   x?: number;
   y?: number;
   message?: string;
+  warning?: string;
+  warningReason?: TouchWarningReason;
   targetHittable?: boolean;
   hint?: string;
   settle?: SettleObservation;

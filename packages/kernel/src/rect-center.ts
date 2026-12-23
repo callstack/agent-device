@@ -107,10 +107,10 @@ export function interiorCoordinate(origin: number, size: number): number {
 }
 
 const nodeInteractionBounds = Symbol('snapshotNodeInteractionBounds');
-const nodeFloatingBarAreas = Symbol('snapshotNodeFloatingBarAreas');
+const nodeFloatingBars = Symbol('snapshotNodeFloatingBars');
 type NodeWithInteractionBounds = RawSnapshotNode & {
   [nodeInteractionBounds]?: Rect;
-  [nodeFloatingBarAreas]?: readonly Rect[];
+  [nodeFloatingBars]?: SnapshotNodeFloatingBars;
 };
 
 /** Enumerable symbols survive node spreads while staying outside JSON snapshot output. */
@@ -126,17 +126,26 @@ export function readSnapshotNodeInteractionBounds(node: RawSnapshotNode): Rect |
   return (node as NodeWithInteractionBounds)[nodeInteractionBounds];
 }
 
-/** The areas over this node where a floating bar takes touches, kept the same way as its bounds. */
-export function attachSnapshotNodeFloatingBarAreas<T extends RawSnapshotNode>(
+/** What a floating bar means for one node, kept the same way as its input bounds. */
+export type SnapshotNodeFloatingBars = Readonly<{
+  /** Where over this node a bar takes touches. */
+  areas: readonly Rect[];
+  /** What the complete tree holds inside this node, which the presented tree may have dropped. */
+  inner: readonly RawSnapshotNode[];
+}>;
+
+export function attachSnapshotNodeFloatingBars<T extends RawSnapshotNode>(
   node: T,
-  areas: readonly Rect[],
+  bars: SnapshotNodeFloatingBars,
 ): T {
-  Object.defineProperty(node, nodeFloatingBarAreas, { value: areas, enumerable: true });
+  Object.defineProperty(node, nodeFloatingBars, { value: bars, enumerable: true });
   return node;
 }
 
-export function readSnapshotNodeFloatingBarAreas(node: RawSnapshotNode): readonly Rect[] {
-  return (node as NodeWithInteractionBounds)[nodeFloatingBarAreas] ?? [];
+export function readSnapshotNodeFloatingBars(
+  node: RawSnapshotNode,
+): SnapshotNodeFloatingBars | undefined {
+  return (node as NodeWithInteractionBounds)[nodeFloatingBars];
 }
 
 /** structuredClone omits symbol properties, so cloned session nodes need their input authority restored. */
@@ -148,7 +157,7 @@ export function copySnapshotNodeInteractionBounds(
     const bounds = readSnapshotNodeInteractionBounds(node);
     const copy = target[index];
     if (bounds && copy) attachSnapshotNodeInteractionBounds(copy, bounds);
-    const areas = readSnapshotNodeFloatingBarAreas(node);
-    if (areas.length > 0 && copy) attachSnapshotNodeFloatingBarAreas(copy, areas);
+    const bars = readSnapshotNodeFloatingBars(node);
+    if (bars && copy) attachSnapshotNodeFloatingBars(copy, bars);
   }
 }
