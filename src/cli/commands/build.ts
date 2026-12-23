@@ -3,7 +3,7 @@ import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import type { CliFlags } from '@agent-device/contracts/command';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
-import { approvedBuild } from './build-run.ts';
+import { approvedBuild, checkBuildPlatform } from './build-run.ts';
 import { withBuildSource } from './build-source.ts';
 import { writeCommandOutput } from './shared.ts';
 
@@ -16,6 +16,7 @@ export async function runBuild(
   flags: CliFlags,
   client: AgentDeviceClient | null,
 ) {
+  checkBuildPlatform(flags);
   const controller = new AbortController();
   const { signal } = controller;
   const extra = flags.sendFile ?? [];
@@ -23,7 +24,7 @@ export async function runBuild(
   process.once('SIGINT', cancel);
   process.once('SIGTERM', cancel);
   try {
-    await withBuildSource(host, extra, signal, async (preview, sourceDir) => {
+    await withBuildSource(host, extra, signal, async (preview, sourceDir, cleanup) => {
       const bytes = preview.files.reduce((sum, file) => sum + file.bytes, 0);
       const warning = 'The secret check looks at file names only.';
       const destination = flags.builder ? ` to ${flags.builder}` : '';
@@ -37,6 +38,7 @@ export async function runBuild(
           signal,
           client,
           `Approved ${total}${destination}. ${warning}`,
+          cleanup,
         );
         return writeCommandOutput(
           flags,

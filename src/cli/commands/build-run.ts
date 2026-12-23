@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { registerDiagnosticSensitiveValue } from '@agent-device/host-kit/diagnostics';
-import { makeHostTemporaryDirectory, removeHostPath } from '@agent-device/host-kit/host-file';
+import { makeHostTemporaryDirectory } from '@agent-device/host-kit/host-file';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
 import { AppError, errorMessage, type ReasonTable } from '@agent-device/kernel/errors';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
@@ -9,7 +9,7 @@ import { prepareVerification } from './build-verify.ts';
 import { pluginBuilder } from '@agent-device/plugins/connection';
 import type { BuildContext, BuildSupport } from '@agent-device/plugins/contract';
 import { writeStderr } from '../process-exit.ts';
-import type { Preview } from './build-source.ts';
+import { removeBuildFolder, type BuildCleanup, type Preview } from './build-source.ts';
 
 const BUILD_JOB_REASONS = {
   // Specify --send-source, a builder, iOS and a positive vendor time limit.
@@ -20,6 +20,8 @@ const BUILD_JOB_REASONS = {
   provider: { reason: 'build_provider_unavailable' },
   // The selected plugin could not load. Check pluginReason.
   load: { reason: 'build_plugin_load_failed' },
+  // The provider refused the request before starting a job. Check pluginReason.
+  refused: { reason: 'build_not_started' },
   // The provider did not confirm the end of compute. Check the build and job IDs.
   uncertain: { reason: 'build_end_unconfirmed' },
   // The client could not prepare a private download directory.
@@ -32,7 +34,11 @@ const BUILD_JOB_REASONS = {
 
 type Job = { state: 'not-started' } | { state: 'running' | 'ended'; id: string; url?: string };
 
-async function waitForBuild(signal: AbortSignal, run: () => ReturnType<BuildSupport['run']>) {
+async function waitForBuild(
+  signal: AbortSignal,
+  cleanup: BuildCleanup,
+  run: () => ReturnType<BuildSupport['run']>,
+) {
   const { promise, resolve, reject } = Promise.withResolvers<
     Awaited<ReturnType<typeof run>> | undefined
   >();
@@ -43,7 +49,7 @@ async function waitForBuild(signal: AbortSignal, run: () => ReturnType<BuildSupp
     void work.then(resolve, reject);
     const output = await promise;
     if (output) return output;
-    await settleWithin(() => work, 3000);
+    if ((await settleWithin(() => work, 3000)).kind === 'deadline') cleanup.pending = work;
     throw signal.reason;
   } finally {
     signal.removeEventListener('abort', cancel);
@@ -51,7 +57,7 @@ async function waitForBuild(signal: AbortSignal, run: () => ReturnType<BuildSupp
 }
 
 function pluginFailure(error: unknown, key: string) {
-  const clean = (text: string) => text.replaceAll(key, '[redacted]').slice(0, 500);
+  const clean = (text: string) => text.replaceAll(key, '[redacted]').slice(0, 4096);
   const message = clean(errorMessage(error));
   const reason = error instanceof AppError ? error.details?.reason : undefined;
   const cause =
@@ -95,6 +101,15 @@ function accountKey(env: NodeJS.ProcessEnv, buildKeyEnv?: string) {
   return key;
 }
 
+export function checkBuildPlatform(flags: CliFlags) {
+  if (flags.platform && flags.platform !== 'ios')
+    throw new AppError(
+      'INVALID_ARGS',
+      'Build supports --platform ios only.',
+      BUILD_JOB_REASONS.options,
+    );
+}
+
 export async function approvedBuild(
   flags: CliFlags,
   env: NodeJS.ProcessEnv,
@@ -103,6 +118,7 @@ export async function approvedBuild(
   signal: AbortSignal,
   client: AgentDeviceClient | null,
   approval: string,
+  cleanup: BuildCleanup,
 ) {
   const { builder, platform, maxBuildMinutes: maxMinutes, buildKeyEnv } = flags;
   if (!flags.sendSource || !builder || platform !== 'ios' || !maxMinutes)
@@ -157,18 +173,22 @@ export async function approvedBuild(
       outDir,
     } as const;
     const context = { ...callbacks, env: { AGENT_DEVICE_BUILD_KEY: key }, signal };
-    const output = await waitForBuild(signal, () => build.run(request, context)).catch(
+    const output = await waitForBuild(signal, cleanup, () => build.run(request, context)).catch(
       (error: unknown) => {
         const failure = pluginFailure(error, key);
         if (
           current().state === 'not-started' &&
           error instanceof AppError &&
-          error.code === 'INVALID_ARGS'
+          error.details?.dispatched === 'no'
         )
           throw new AppError(
-            'INVALID_ARGS',
-            failure.message,
-            { ...BUILD_JOB_REASONS.options, pluginReason: failure.pluginReason },
+            error.code,
+            `No build was started. ${failure.message}`,
+            {
+              ...BUILD_JOB_REASONS.refused,
+              pluginReason: failure.pluginReason,
+              dispatched: 'no',
+            },
             failure.cause,
           );
         throw jobFailure(current(), buildId, signal.aborted, preview, failure);
@@ -182,9 +202,7 @@ export async function approvedBuild(
     const result = await verify(output.artifactPath, outDir, { buildId, job, warning });
     return { buildId, job, warning, ...result };
   } finally {
-    await removeHostPath(outDir).catch(() =>
-      writeStderr(`Warning: Could not remove ${JSON.stringify(outDir)}.\n`),
-    );
+    await removeBuildFolder(outDir, cleanup);
   }
 }
 

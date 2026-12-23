@@ -1,7 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { AppError } from '@agent-device/kernel/errors';
-import { extractArchiveSafely, type ArchiveManifestEntry } from '@agent-device/host-kit/archive';
+import {
+  extractArchiveSafely,
+  hasGzipSignature,
+  type ArchiveManifestEntry,
+} from '@agent-device/host-kit/archive';
 
 export async function extractTarInstallableArtifact(params: {
   archivePath: string;
@@ -13,9 +17,7 @@ export async function extractTarInstallableArtifact(params: {
   params.signal?.throwIfAborted();
   const outputRoot = path.join(params.tempDir, 'extracted');
   let rootName = '';
-  // The signature read does not accept a signal. Check the owner before and after it.
-  const type = await detectTarArchiveType(params.archivePath);
-  params.signal?.throwIfAborted();
+  const type = (await hasGzipSignature(params.archivePath, params.signal)) ? 'tgz' : 'tar';
   await extractArchiveSafely({
     archivePath: params.archivePath,
     outputRoot,
@@ -37,19 +39,6 @@ export async function extractTarInstallableArtifact(params: {
     );
   }
   return installablePath;
-}
-
-async function detectTarArchiveType(archivePath: string): Promise<'tar' | 'tgz'> {
-  const handle = await fs.promises.open(archivePath, 'r');
-  try {
-    const signature = Buffer.alloc(2);
-    const { bytesRead } = await handle.read(signature, 0, signature.length, 0);
-    return bytesRead === signature.length && signature[0] === 0x1f && signature[1] === 0x8b
-      ? 'tgz'
-      : 'tar';
-  } finally {
-    await handle.close();
-  }
 }
 
 function resolveArchiveRootName(

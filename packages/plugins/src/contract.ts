@@ -185,7 +185,10 @@ export type BuildContext = Readonly<{
 }>;
 
 export type BuildSupport = Readonly<{
-  /** Refuse unsupported fields before contacting the vendor. Send only sourceDir and write the download under outDir. */
+  /**
+   * Refuse unsupported fields before contacting the vendor. Send only sourceDir and write the download under outDir.
+   * Only a definite refusal before a job starts may set AppError.details.dispatched to 'no'.
+   */
   run(request: BuildRequest, context: BuildContext): Promise<Readonly<{ artifactPath: string }>>;
 }>;
 

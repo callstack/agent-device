@@ -1,0 +1,70 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import type { BuildRequest } from 'agent-device/plugins';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+
+const INPUT = {
+  // Specify an iOS scheme and select one workspace, Xcode project or Expo app in a subfolder.
+  options: { reason: 'limrun_build_unsupported' },
+} as const satisfies ReasonTable<'limrun'>;
+
+function refuse(message: string): never {
+  throw new AppError('INVALID_ARGS', message, { ...INPUT.options, dispatched: 'no' });
+}
+
+async function nativeProject(root: string, dir: string) {
+  const entries = await fs.readdir(path.join(root, dir), { withFileTypes: true });
+  for (const suffix of ['.xcworkspace', '.xcodeproj']) {
+    const matches = entries.filter((entry) => entry.isDirectory() && entry.name.endsWith(suffix));
+    if (matches.length > 1)
+      refuse(
+        `Multiple ${suffix} directories in ${dir}. Select a folder with one workspace or project.`,
+      );
+    const match = matches[0];
+    if (match) {
+      const file = path.posix.join(dir, match.name);
+      return suffix === '.xcworkspace' ? { workspace: file } : { project: file };
+    }
+  }
+}
+
+type BuildInput = { project?: string; workspace?: string; expoAppDir?: string };
+
+export async function buildInput(request: BuildRequest): Promise<BuildInput> {
+  const { platform, target, configuration, maxMinutes, sourceDir, projectDir } = request;
+  if (
+    platform !== 'ios' ||
+    !target?.trim() ||
+    !Number.isSafeInteger(maxMinutes) ||
+    maxMinutes < 1 ||
+    (configuration !== undefined && configuration !== 'debug' && configuration !== 'release')
+  )
+    refuse(
+      'Limrun requires an iOS scheme and a positive time limit. Use debug or release for --configuration.',
+    );
+  if (projectDir === '.') return {};
+  const dir = projectDir.split(path.sep).join('/');
+  if (path.isAbsolute(dir) || dir.split('/').includes('..'))
+    refuse('Select a folder inside the staged repository.');
+  return selectProject(sourceDir, dir);
+}
+
+async function selectProject(sourceDir: string, dir: string): Promise<BuildInput> {
+  try {
+    const project = await nativeProject(sourceDir, dir);
+    if (project) return project;
+    const manifest = await fs
+      .readFile(path.join(sourceDir, dir, 'package.json'), 'utf8')
+      .catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+    if (manifest && JSON.parse(manifest)?.dependencies?.expo) return { expoAppDir: dir };
+    const native = await nativeProject(sourceDir, path.posix.join(dir, 'ios'));
+    if (native) return native;
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+  }
+  refuse(
+    'Run from the Git root, an Expo app folder, or a folder with a staged .xcworkspace or .xcodeproj here or under ios/.',
+  );
+}

@@ -157,7 +157,7 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
         registerDiagnosticSensitiveValue(ctx.effectiveFlags.daemonAuthToken);
       let logTailStopper: (() => void) | null = null;
       try {
-        if (command === 'build' && !parsed.flags.sendSource) {
+        if (isBuildPreview(command, parsed.flags)) {
           const { runBuild } = await import('./cli/commands/build.ts');
           return await runBuild(host, parsed.flags, null);
         }
@@ -368,6 +368,10 @@ type CliRunContext = {
   devicePin: DevicePin | undefined;
 };
 
+function isBuildPreview(command: string, flags: CliFlags) {
+  return command === 'build' && !flags.sendSource;
+}
+
 async function resolveRunContextOrExit(
   parsed: ReturnType<typeof resolveCliOptions>,
   base: {
@@ -383,8 +387,7 @@ async function resolveRunContextOrExit(
     const { resolveCommandConnection, selectCommandSession } =
       await import('./cli/connection/command-connection.ts');
     const usesSessions =
-      (base.command !== 'build' || parsed.flags.sendSource === true) &&
-      runsOnRemoteConnection(base.command);
+      !isBuildPreview(base.command, parsed.flags) && runsOnRemoteConnection(base.command);
     const session = selectCommandSession({
       ...base,
       flags: parsed.flags,
@@ -418,7 +421,7 @@ async function resolveRunContextOrExit(
       session,
       flags,
       explicitFlagKeys,
-      readDefaults: base.command !== 'connect' && base.command !== 'connection' && usesSessions,
+      readDefaults: usesSessions && !['connect', 'connection'].includes(base.command),
       materializes: usesSessions && shouldMaterializeRemoteConnection(base.command),
       command: base.command,
     });

@@ -5,14 +5,17 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
-import { runCmdSync } from '@agent-device/host-kit/command';
+import { runCmd, runCmdSync } from '@agent-device/host-kit/command';
 import {
   mkdtempForTestSync,
+  pluginSource,
+  selectPlugin,
   withCapturedStderrAsync,
   withCapturedStdoutAsync,
 } from '@agent-device/test-kit';
 import * as store from '@agent-device/plugins/store';
 import type { BuildSupport } from '@agent-device/plugins/contract';
+import { AppError } from '@agent-device/kernel/errors';
 import { approvedBuild } from '../build-run.ts';
 import { runBuild } from '../build.ts';
 import { parseArgs } from '../../parser/args.ts';
@@ -207,6 +210,21 @@ const device = {
   booted: true,
 };
 
+function openReply(scenario: string) {
+  return {
+    ...device,
+    device: device.name,
+    appBundleId: id,
+    snapshot:
+      scenario === 'missing snapshot'
+        ? undefined
+        : { nodes: [], targetActivation: scenario === 'activation' || undefined },
+    initialSnapshotError:
+      scenario === 'capture' ? { code: 'COMMAND_FAILED', message: 'capture' } : undefined,
+    targetActivation: scenario === 'top activation' || undefined,
+  };
+}
+
 function fakeDevice(scenario = '') {
   const calls: string[] = [];
   const sendToDaemon = vi.fn(
@@ -250,18 +268,7 @@ function fakeDevice(scenario = '') {
       }
       if (command === 'open') {
         assert.equal(positionals?.[0], id);
-        return ok({
-          ...device,
-          device: device.name,
-          appBundleId: id,
-          snapshot:
-            scenario === 'missing snapshot'
-              ? undefined
-              : { nodes: [], targetActivation: scenario === 'activation' || undefined },
-          initialSnapshotError:
-            scenario === 'capture' ? { code: 'COMMAND_FAILED', message: 'capture' } : undefined,
-          targetActivation: scenario === 'top activation' || undefined,
-        });
+        return ok(openReply(scenario));
       }
       assert.equal(command, 'appstate');
       return ok({
@@ -370,7 +377,7 @@ test.each(['lost', 'download', 'duplicate start', 'early end'])(
       ctx.started({ id: 'remote' });
       if (scenario === 'duplicate start') ctx.started({ id: 'other' });
       ctx.ended();
-      throw new Error('download fixture-value' + 'x'.repeat(1000));
+      throw new Error('download fixture-value' + 'x'.repeat(9000));
     });
     const { client, calls } = fakeDevice();
     const log = await withCapturedStderrAsync(async () => {
@@ -380,7 +387,7 @@ test.each(['lost', 'download', 'duplicate start', 'early end'])(
             ? expect.stringMatching(/download \[redacted\].*\.env/)
             : expect.stringContaining('.env'),
         ...(scenario === 'download' && {
-          cause: { message: expect.stringMatching(/^download \[redacted\]x{1,500}$/) },
+          cause: { message: expect.stringMatching(/^download \[redacted\]x{4000,4096}$/) },
         }),
         details: {
           reason: scenario === 'download' ? 'build_run_failed' : 'build_end_unconfirmed',
@@ -417,26 +424,52 @@ test('reports the load error for a broken plugin', async () => {
   });
 });
 
-test('bounds cancellation when a builder never settles', async () => {
+test('refuses another platform before reading the working tree', async () => {
+  await expect(
+    runBuild({ cwd: 'nonexistent', env: {} }, { ...approval, platform: 'android' }, null),
+  ).rejects.toHaveProperty('details.reason', 'build_invalid_options');
+});
+
+test('reports definite refusal separately from a lost reply', async () => {
+  const host = fakeBuilder(async () => {
+    throw new AppError('COMMAND_FAILED', 'Quota exceeded for fixture-value.', {
+      reason: 'fixture_quota',
+      dispatched: 'no',
+    });
+  });
+  await withCapturedStderrAsync(async () => {
+    await expect(runBuild(host, approval, fakeDevice().client)).rejects.toMatchObject({
+      message: 'No build was started. Quota exceeded for [redacted].',
+      details: { reason: 'build_not_started', pluginReason: 'fixture_quota', dispatched: 'no' },
+    });
+  });
+});
+
+test('bounds cancellation but keeps both directories until the builder settles', async () => {
   const controller = new AbortController();
-  const host = fakeBuilder(async (_, ctx) => {
+  const pending = Promise.withResolvers<never>();
+  let dirs: string[] = [];
+  const host = fakeBuilder(async (request, ctx) => {
+    dirs = [request.sourceDir, request.outDir];
     ctx.started({ id: 'stuck' });
     controller.abort();
-    return new Promise<never>(() => {});
+    return pending.promise;
   });
-  const preview = { projectDir: '.', files: [], omitted: [], untracked: [] };
-  await withCapturedStderrAsync(async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    try {
-      const result = approvedBuild(
+  const log = await withCapturedStderrAsync(async () => {
+    const result = withBuildSource(host, [], controller.signal, async (preview, dir, cleanup) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      return approvedBuild(
         approval,
         host.env,
         preview,
-        host.cwd,
+        dir,
         controller.signal,
         fakeDevice().client,
         'approved',
+        cleanup,
       );
+    });
+    try {
       const checked = expect(result).rejects.toMatchObject({
         message: expect.stringContaining('stuck may still be running'),
         details: { reason: 'build_end_unconfirmed', job: { state: 'running', id: 'stuck' } },
@@ -448,7 +481,51 @@ test('bounds cancellation when a builder never settles', async () => {
       vi.useRealTimers();
     }
   });
+  for (const dir of dirs) assert.ok(fs.existsSync(dir) && log.includes(dir));
+  pending.reject(new Error('stopped'));
+  await vi.waitFor(() => assert.ok(dirs.every((dir) => !fs.existsSync(dir))));
 });
+
+test.each(['cancel', 'failure'])(
+  'CLI exits on %s with an open builder timer',
+  async (scenario) => {
+    const { host } = checkout({ app: 'source' });
+    const extra = `build: {async run(request, context) {
+    context.started({id:'job'});
+    setInterval(()=>{},60000);
+    if (${JSON.stringify(scenario)} === 'cancel') process.emit('SIGINT');
+    context.ended();
+    throw new Error('compiler failure');
+  }},`;
+    selectPlugin(host.env.AGENT_DEVICE_HOME, 'fake', pluginSource('fake', { extra }));
+    const cli = new URL('../../../cli.ts', import.meta.url).href;
+    const script = `import {runCli} from ${JSON.stringify(cli)};
+    await runCli(${JSON.stringify([...approvalArgs, '--json'])},{
+      sendToDaemon:async()=>({ok:true,data:{device:${JSON.stringify(device)},availableCommands:['install']}})
+    });`;
+    const result = await runCmd(
+      process.execPath,
+      ['--experimental-strip-types', '--input-type=module', '-e', script],
+      {
+        cwd: host.cwd,
+        env: {
+          ...host.env,
+          FIXTURE: 'fixture-value',
+          AGENT_DEVICE_NO_UPDATE_NOTIFIER: '1',
+        },
+        allowFailure: true,
+        timeoutMs: 10000,
+      },
+    );
+    assert.equal(result.exitCode, 1);
+    assert.match(
+      result.stdout,
+      scenario === 'cancel' ? /build_canceled/ : /build_run_failed/,
+      result.stderr,
+    );
+  },
+  15000,
+);
 
 test.each(['missing', 'physical', 'stopped', 'unsupported', 'account'])(
   'refuses %s before starting a job',

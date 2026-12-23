@@ -79,6 +79,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `build_key_required` | Name an environment variable that holds the build account key. |
 | `build_provider_unavailable` | The selected provider has no installed builder. |
 | `build_plugin_load_failed` | The selected plugin could not load. Check pluginReason. |
+| `build_not_started` | The provider refused the request before starting a job. Check pluginReason. |
 | `build_end_unconfirmed` | The provider did not confirm the end of compute. Check the build and job IDs. |
 | `build_output_unavailable` | The client could not prepare a private download directory. |
 | `build_run_failed` | Compute ended but the build or download failed. |
@@ -1168,7 +1169,7 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
-| `limrun_build_unsupported` | Specify a scheme and run the iOS build from the Git root. |
+| `limrun_build_unsupported` | Specify an iOS scheme and select one workspace, Xcode project or Expo app in a subfolder. |
 | `limrun_build_stopped` | The Xcode instance stopped before it became ready. |
 | `limrun_build_failed` | The Xcode workspace could not sync or compile the project. |
 | `limrun_build_asset_unavailable` | The build account needs permission to upload and download the app. |

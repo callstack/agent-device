@@ -1,21 +1,26 @@
 import path from 'node:path';
 import Limrun from '@limrun/api';
 import type { BuildContext, BuildRequest } from 'agent-device/plugins';
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  createRequestCanceledError,
+  discloseDispatch,
+  type ReasonTable,
+} from '@agent-device/kernel/errors';
 import { sleep } from '@agent-device/host-kit/retry';
 import {
   fromLimrunOrgApi,
   isLimrunApiNotFound,
+  limrunOrgApiError,
   LIMRUN_INSTANCE_CLIENT_LOGGING,
   LIMRUN_ORG_CLIENT_LOGGING,
   LIMRUN_SINGLE_ATTEMPT,
 } from './client-options.ts';
+import { buildInput } from './build-input.ts';
 import { downloadLimrunFile } from './download-file.ts';
-import { safeInstanceErrorText } from './error-text.ts';
+import { createInstanceStreamScrubber, safeTerminationReason } from './error-text.ts';
 
 const BUILD = {
-  // Specify a scheme and run the iOS build from the Git root.
-  options: { reason: 'limrun_build_unsupported' },
   // The Xcode instance stopped before it became ready.
   stopped: { reason: 'limrun_build_stopped' },
   // The Xcode workspace could not sync or compile the project.
@@ -27,7 +32,15 @@ const BUILD = {
 type Instance = Awaited<ReturnType<Limrun['xcodeInstances']['get']>>;
 
 async function terminate(api: Limrun, id: string, context: BuildContext) {
-  const signal = AbortSignal.timeout(2500);
+  const deadline = new AbortController();
+  const { signal } = deadline;
+  const expire = () => deadline.abort();
+  let timer = setTimeout(expire, context.signal.aborted ? 2500 : 30000);
+  const shorten = () => {
+    clearTimeout(timer);
+    timer = setTimeout(expire, 2500);
+  };
+  context.signal.addEventListener('abort', shorten, { once: true });
   try {
     await api.xcodeInstances.delete(id, { signal });
     while ((await api.xcodeInstances.get(id, { signal })).status.state !== 'terminated') {
@@ -39,19 +52,58 @@ async function terminate(api: Limrun, id: string, context: BuildContext) {
       context.log(`Warning: Limrun may still store the source on ${id}.`);
       return;
     }
+  } finally {
+    clearTimeout(timer);
+    context.signal.removeEventListener('abort', shorten);
   }
   context.ended();
+}
+
+function buildDiagnostics(secrets: (string | undefined)[]) {
+  const errors = new Set<string>();
+  let tail = '';
+  let remaining = 4000;
+  function collect(line: string) {
+    if (remaining <= 0 || errors.size >= 20 || !/error:/i.test(line)) return;
+    const message = line.trim();
+    if (errors.has(message)) return;
+    errors.add(message.slice(0, remaining));
+    remaining -= message.length + 1;
+  }
+  const streams = [createInstanceStreamScrubber(secrets), createInstanceStreamScrubber(secrets)];
+  const pending = ['', ''];
+  function append(index: number, chunk: string) {
+    tail = (tail + chunk).slice(-8192);
+    const lines = (pending[index] + chunk).split(/[\r\n]/);
+    pending[index] = lines.pop()!.slice(0, 8192);
+    for (const line of lines) collect(line);
+  }
+  return {
+    stdout: (chunk: string) => append(0, streams[0]!.push(chunk)),
+    stderr: (chunk: string) => append(1, streams[1]!.push(chunk)),
+    failure() {
+      streams.forEach((stream, index) => append(index, stream.flush()));
+      pending.forEach(collect);
+      const message = errors.size ? [...errors].join('\n') : tail.slice(-4000);
+      return new AppError('COMMAND_FAILED', `Xcode build failed. ${message}`, BUILD.compile);
+    },
+  };
 }
 
 async function compile(
   api: Limrun,
   instance: Instance,
   request: BuildRequest,
-  signal: AbortSignal,
+  context: BuildContext,
   signedUploadUrl: string,
+  input: Awaited<ReturnType<typeof buildInput>>,
 ) {
-  const secrets = [instance.status.token, signedUploadUrl];
-  let tail = '';
+  const { signal, log } = context;
+  const diagnostics = buildDiagnostics([
+    instance.status.token,
+    signedUploadUrl,
+    context.env.AGENT_DEVICE_BUILD_KEY,
+  ]);
   try {
     const xcode = await api.xcodeInstances.createClient({
       instance,
@@ -66,48 +118,57 @@ async function compile(
       basisCacheDir: path.join(request.outDir, 'sync'),
     });
     signal.throwIfAborted();
+    log('Source sent.');
+    const { expoAppDir, ...project } = input;
     const configuration =
       request.configuration === 'debug' ? 'Debug' : request.configuration && 'Release';
+    log('Compiling app.');
     const build = xcode.xcodebuild(
-      { scheme: request.target, sdk: 'iphonesimulator', configuration },
-      { upload: { signedUploadUrl } },
+      { scheme: request.target, sdk: 'iphonesimulator', configuration, ...project },
+      { upload: { signedUploadUrl }, ...(expoAppDir && { reactNative: { expoAppDir } }) },
     );
-    const append = (chunk: string) => {
-      tail = (tail + chunk).slice(-4096);
+    const kill = () => {
+      void build.kill().catch(() => {});
     };
-    build.stderr.on('data', append);
-    build.stdout.on('data', append);
-    const result = await build;
-    if (result.status === 'SUCCEEDED' && result.exitCode === 0) return;
+    signal.addEventListener('abort', kill, { once: true });
+    try {
+      build.stderr.on('data', diagnostics.stderr);
+      build.stdout.on('data', diagnostics.stdout);
+      const result = await build;
+      if (result.status === 'SUCCEEDED' && result.exitCode === 0) return;
+    } finally {
+      signal.removeEventListener('abort', kill);
+    }
   } catch (error) {
     signal.throwIfAborted();
-    if (error instanceof Error) tail += ' ' + error.message;
+    if (error instanceof Error) diagnostics.stderr('\n' + error.message);
   }
-  throw new AppError(
-    'COMMAND_FAILED',
-    `Xcode build failed. ${safeInstanceErrorText(tail, secrets).slice(-450)}`,
-    BUILD.compile,
-  );
+  throw diagnostics.failure();
+}
+
+function createFailure(error: unknown, key: string): never {
+  const failure = limrunOrgApiError(error);
+  if (!(failure instanceof AppError)) throw failure;
+  const status = failure.details?.status;
+  if (typeof status !== 'number' || status < 400 || status >= 500 || status === 408) throw failure;
+  const message = (error as { error?: { message?: unknown } }).error?.message;
+  const reason =
+    typeof message === 'string' ? safeTerminationReason(message, [key]) : failure.details?.reason;
+  throw new AppError(failure.code, `${failure.message} ${reason}`, {
+    ...failure.details,
+    dispatched: 'no',
+  });
 }
 
 export async function runLimrunBuild(request: BuildRequest, context: BuildContext) {
-  const { buildId, maxMinutes, target, configuration, outDir } = request;
+  const { buildId, maxMinutes, outDir } = request;
   const apiKey = context.env.AGENT_DEVICE_BUILD_KEY;
-  if (
-    !apiKey ||
-    request.platform !== 'ios' ||
-    request.projectDir !== '.' ||
-    !target?.trim() ||
-    !Number.isSafeInteger(maxMinutes) ||
-    maxMinutes < 1 ||
-    (configuration !== undefined && configuration !== 'debug' && configuration !== 'release')
-  )
-    throw new AppError(
-      'INVALID_ARGS',
-      'Limrun requires an iOS scheme, a build account and a positive time limit. Run from the Git root.',
-      BUILD.options,
-    );
-
+  if (!apiKey)
+    throw new AppError('INVALID_ARGS', 'Select a build account.', {
+      ...BUILD.asset,
+      dispatched: 'no',
+    });
+  const input = await buildInput(request);
   const api = new Limrun({
     apiKey,
     baseURL: 'https://api.limrun.com',
@@ -115,9 +176,10 @@ export async function runLimrunBuild(request: BuildRequest, context: BuildContex
     ...LIMRUN_ORG_CLIENT_LOGGING,
   });
   const { signal } = context;
-  signal.throwIfAborted();
-  let instance = await fromLimrunOrgApi(
-    api.xcodeInstances.create(
+  if (signal.aborted) throw discloseDispatch(createRequestCanceledError(), 'no');
+  context.log('Xcode machine requested.');
+  let instance = await api.xcodeInstances
+    .create(
       {
         wait: false,
         reuseIfExists: false,
@@ -125,8 +187,8 @@ export async function runLimrunBuild(request: BuildRequest, context: BuildContex
         spec: { hardTimeout: `${maxMinutes}m`, role: { permissions: [] } },
       },
       { signal },
-    ),
-  );
+    )
+    .catch((error: unknown) => createFailure(error, apiKey));
   const id = instance.metadata.id;
   let stopping: Promise<void> | undefined;
   const stop = () => (stopping ??= terminate(api, id, context));
@@ -157,6 +219,7 @@ export async function runLimrunBuild(request: BuildRequest, context: BuildContex
       instance = await fromLimrunOrgApi(api.xcodeInstances.get(id, { signal }));
     }
     signal.throwIfAborted();
+    context.log('Xcode machine ready.');
     const asset = await fromLimrunOrgApi(
       api.assets.getOrCreate(
         {
@@ -176,8 +239,9 @@ export async function runLimrunBuild(request: BuildRequest, context: BuildContex
         BUILD.asset,
       );
     signal.throwIfAborted();
-    await compile(api, instance, request, signal, asset.signedUploadUrl);
+    await compile(api, instance, request, context, asset.signedUploadUrl, input);
     await stop();
+    signal.throwIfAborted();
     const artifactPath = path.join(outDir, 'download');
     await downloadLimrunFile({
       url: asset.signedDownloadUrl,
@@ -185,6 +249,7 @@ export async function runLimrunBuild(request: BuildRequest, context: BuildContex
       timeoutMs: 120000,
       signal,
     });
+    context.log('App downloaded.');
     return { artifactPath };
   } finally {
     signal.removeEventListener('abort', cancel);

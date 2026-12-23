@@ -1,3 +1,6 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { mkdtempForTest } from '@agent-device/test-kit';
 import assert from 'node:assert/strict';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { BuildContext, BuildRequest } from 'agent-device/plugins';
@@ -79,6 +82,17 @@ test('creates one cold, labelled, time-limited machine, syncs every staged path 
     },
     { signal: context.signal },
   );
+  const [create] = api.create.mock.calls[0]!;
+  expect(create.reuseIfExists).toBe(false);
+  expect(create.spec).not.toHaveProperty('snapshot');
+  expect(create.spec).not.toHaveProperty('cache');
+  expect(context.log.mock.calls.flat()).toEqual([
+    'Xcode machine requested.',
+    'Xcode machine ready.',
+    'Source sent.',
+    'Compiling app.',
+    'App downloaded.',
+  ]);
   expect(context.started).toHaveBeenCalledWith({ id: 'machine' });
   expect(sync).toHaveBeenCalledWith(
     '/staged',
@@ -113,6 +127,10 @@ test('reports the machine while queued and waits for termination after delete', 
     await vi.advanceTimersByTimeAsync(1000);
     expect(api.delete).toHaveBeenCalled();
     expect(context.ended).not.toHaveBeenCalled();
+    api.get.mockResolvedValue({ status: { state: 'terminating' } });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(sdk.download).not.toHaveBeenCalled();
+    api.get.mockResolvedValue({ status: { state: 'terminated' } });
     await vi.advanceTimersByTimeAsync(200);
     await result;
     expect(context.ended).toHaveBeenCalledOnce();
@@ -168,4 +186,125 @@ test('never retries a lost create or reports a known job', async () => {
   expect(api.create).toHaveBeenCalledTimes(1);
   expect(context.started).not.toHaveBeenCalled();
   expect(context.ended).not.toHaveBeenCalled();
+});
+
+test('shortens a pending delete on cancel and clears its timers', async () => {
+  const { run, controller, api, context } = setup();
+  api.get.mockResolvedValue({ status: { state: 'terminating' } });
+  vi.useFakeTimers();
+  try {
+    const result = expect(run()).rejects.toHaveProperty('name', 'AbortError');
+    await vi.advanceTimersByTimeAsync(3200);
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(2600);
+    await result;
+    expect(context.ended).not.toHaveBeenCalled();
+    expect(sdk.download).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test.each([400, 401, 403, 429, 408, 500])('classifies a create response of %i', async (status) => {
+  const { run, api, context } = setup();
+  api.create.mockRejectedValue({ status, error: { message: 'Quota exceeded for fixture' } });
+  await assert.rejects(run(), (error) => {
+    const { details, message } = error as {
+      details: { status: number; dispatched?: string };
+      message: string;
+    };
+    assert.equal(details.dispatched, status === 408 || status >= 500 ? undefined : 'no');
+    assert.equal(details.status, status);
+    assert.ok(message.includes(String(status)));
+    assert.doesNotMatch(message, /fixture/);
+    if (details.dispatched === 'no') assert.match(message, /Quota exceeded for \[REDACTED\]/);
+    return true;
+  });
+  expect(context.started).not.toHaveBeenCalled();
+  expect(api.delete).not.toHaveBeenCalled();
+});
+
+test('keeps the first 20 distinct compiler errors across chunks without streaming the log', async () => {
+  const { run, xcodebuild, context } = setup();
+  const stderr = {
+    on(_: string, append: (text: string) => void) {
+      append('Demo.swift:1: err');
+      append(
+        'or: bad instance-value fixture upload\nDemo.swift:1: error: bad instance-value fixture upload\n',
+      );
+    },
+  };
+  const stdout = {
+    on(_: string, append: (text: string) => void) {
+      for (let i = 2; i <= 21; i++) append('error: issue ' + i + '\n');
+      append('noise'.repeat(3000));
+    },
+  };
+  xcodebuild.mockReturnValue({ stdout, stderr, exitCode: 1, status: 'FAILED' });
+  await assert.rejects(run(), (error: Error) => {
+    assert.match(
+      error.message,
+      /Demo.swift:1: error: bad \[REDACTED\] \[REDACTED\] \[REDACTED\]\nerror: issue 2\n/,
+    );
+    assert.match(error.message, /issue 20$/);
+    assert.doesNotMatch(error.message, /noise|issue 21|fixture|instance-value|upload/);
+    return true;
+  });
+  expect(context.log.mock.calls.flat().join(' ')).not.toMatch(/error|noise/);
+});
+
+test.each([
+  ['Demo.xcworkspace', { workspace: 'apps/demo/Demo.xcworkspace' }, {}],
+  ['ios/Demo.xcodeproj', { project: 'apps/demo/ios/Demo.xcodeproj' }, {}],
+  ['package.json', {}, { reactNative: { expoAppDir: 'apps/demo' } }],
+] as const)(
+  'builds a nested %s while syncing the entire staged repo',
+  async (file, settings, options) => {
+    const { run, sync, xcodebuild } = setup();
+    const sourceDir = await mkdtempForTest('build-input-');
+    const projectDir = 'apps/demo';
+    const dir = path.join(sourceDir, projectDir);
+    await fs.mkdir(dir, { recursive: true });
+    if (file === 'package.json')
+      await fs.writeFile(path.join(dir, file), '{"dependencies":{"expo":"*"}}');
+    else await fs.mkdir(path.join(dir, file), { recursive: true });
+    await run({ sourceDir, projectDir });
+    expect(sync).toHaveBeenCalledWith(sourceDir, expect.anything());
+    expect(xcodebuild).toHaveBeenCalledWith(
+      expect.objectContaining(settings),
+      expect.objectContaining(options),
+    );
+  },
+);
+
+test('refuses ambiguous staged projects before connecting', async () => {
+  const { run } = setup();
+  const sourceDir = await mkdtempForTest('build-input-');
+  for (const name of ['One', 'Two'])
+    await fs.mkdir(path.join(sourceDir, 'demo', name + '.xcodeproj'), { recursive: true });
+  await expect(run({ sourceDir, projectDir: 'demo' })).rejects.toMatchObject({
+    details: { dispatched: 'no', reason: 'limrun_build_unsupported' },
+  });
+  expect(sdk.connect).not.toHaveBeenCalled();
+});
+
+test('reports cancellation before create without sending a request', async () => {
+  const { run, controller, api } = setup();
+  controller.abort();
+  await expect(run()).rejects.toHaveProperty('details.dispatched', 'no');
+  expect(api.create).not.toHaveBeenCalled();
+});
+
+test('cancels the compile stream and releases the machine once', async () => {
+  const { run, controller, api, context, xcodebuild, stream } = setup();
+  const work = Promise.withResolvers<never>();
+  const kill = vi.fn(async () => work.reject(controller.signal.reason));
+  xcodebuild.mockReturnValue(Object.assign(work.promise, { stdout: stream, stderr: stream, kill }));
+  stream.on.mockImplementationOnce(() => controller.abort());
+  await expect(run()).rejects.toHaveProperty('name', 'AbortError');
+  expect(kill).toHaveBeenCalledOnce();
+  expect(api.delete).toHaveBeenCalledOnce();
+  expect(context.ended).toHaveBeenCalledOnce();
+  expect(sdk.download).not.toHaveBeenCalled();
 });

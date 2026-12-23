@@ -250,11 +250,25 @@ async function stageSources(
   return preview;
 }
 
+export type BuildCleanup = { pending?: Promise<unknown> };
+
+export function removeBuildFolder(dir: string, { pending }: BuildCleanup) {
+  const remove = () =>
+    fs.rm(dir, { recursive: true, force: true }).catch(() => {
+      writeStderr(`Warning: Could not remove temporary build folder ${JSON.stringify(dir)}.\n`);
+    });
+  if (!pending) return remove();
+  writeStderr(
+    `Warning: Builder still using ${JSON.stringify(dir)}. Remove it after the builder exits.\n`,
+  );
+  void pending.then(remove, remove);
+}
+
 export async function withBuildSource<T>(
   host: HostEnvironment,
   extra: string[],
   signal: AbortSignal,
-  consume: (preview: Preview, sourceDir: string) => Promise<T>,
+  consume: (preview: Preview, sourceDir: string, cleanup: BuildCleanup) => Promise<T>,
 ) {
   function stagingError(error: unknown): never {
     if (signal.aborted) throw createRequestCanceledError();
@@ -262,14 +276,13 @@ export async function withBuildSource<T>(
     const message = 'Could not stage build source.';
     throw new AppError('COMMAND_FAILED', message, BUILD_REASONS.staging, error);
   }
+  const cleanup: BuildCleanup = {};
   const dir = await makeHostTemporaryDirectory('agent-device-build-').catch(stagingError);
   try {
     const preview = await stageSources(host, new Set(extra), dir, signal).catch(stagingError);
     if (signal.aborted) throw createRequestCanceledError();
-    return await consume(preview, dir);
+    return await consume(preview, dir, cleanup);
   } finally {
-    await fs.rm(dir, { recursive: true, force: true }).catch(() => {
-      writeStderr(`Warning: Could not remove temporary build folder ${JSON.stringify(dir)}.\n`);
-    });
+    await removeBuildFolder(dir, cleanup);
   }
 }

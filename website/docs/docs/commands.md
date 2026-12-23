@@ -1756,13 +1756,13 @@ Exact behavior: `agent-device help build`.
 
 Run `agent-device build --builder limrun --platform ios --scheme Demo --max-build-minutes 15` to preview the files and destination offline. The secret check looks at file names only.
 
-For a paid build, install the Limrun plugin and run from the Git root. Set an environment variable for your build account key. Pass its name with `--build-key-env`. Device credentials do not select the build account. Select a booted iOS simulator with `--session`, `--device` or `--udid`. The command checks install support before upload and never books a simulator.
+For a paid build, install the Limrun plugin. At the Git root, Limrun detects the project. In a subfolder, the builder looks for one staged Xcode workspace or project, an Expo dependency in `package.json`, then a workspace or project under `ios/`. A workspace takes precedence over a project in the same folder. It sends the staged repository so the app can use shared files. Set an environment variable for your build account key. Pass its name with `--build-key-env`. Device credentials do not select the build account. Select a booted iOS simulator with `--session`, `--device` or `--udid`. The command checks install support before upload and never books a simulator.
 
 ```bash
 agent-device build --builder limrun --platform ios --scheme Demo --max-build-minutes 15 --session demo --build-key-env MY_BUILD_KEY --send-source
 ```
 
-With `--send-source`, the command stages the current working files again and sends that copy. Limrun creates a fresh Xcode machine with snapshots off and a hard time limit. The command requests machine deletion after compilation and app deletion after download. If termination is uncertain, check the printed build and job IDs before retrying. A lost create reply can leave only the build ID. Warnings about stored files are separate from compute status.
+With `--send-source`, the command stages the current working files again and sends that copy. Limrun creates a fresh Xcode machine with snapshots off and a hard time limit. The command requests machine deletion after compilation and app deletion after download. If termination is uncertain, check the printed build and job IDs before retrying. A lost create reply can leave only the build ID. A definite refusal reports `build_not_started` and the provider reason. Compiler failures show up to 20 distinct error lines or the end of the log when no error lines were found. If cancellation leaves the builder using local folders, a warning names them for cleanup. Warnings about stored files are separate from compute status.
 
 The command checks the gzip archive and simulator bundle, then runs install, open and appstate in the same session. Only an independent first snapshot and a runner report of `runningForeground` for the installed bundle confirm success. An unconfirmed result names the last verified stage. With `--json`, read `data.stage` or `error.details.stage`. A confirmed app can still have a job warning.
 

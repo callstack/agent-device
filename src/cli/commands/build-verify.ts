@@ -1,8 +1,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
+import type { AppOpenResult } from '@agent-device/contracts/client';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { AppError, errorMessage, type ReasonTable } from '@agent-device/kernel/errors';
+import { hasGzipSignature } from '@agent-device/host-kit/archive';
 import { parseApplePlist } from '@agent-device/platform-apple/plist';
 import { materializeInstallablePath } from '@agent-device/provision-kit/install-source';
 import { writeStderr } from '../process-exit.ts';
@@ -19,19 +21,6 @@ const VERIFICATION = {
   // The runner did not confirm the same app in the foreground.
   foreground: { reason: 'build_foreground_unconfirmed' },
 } as const satisfies ReasonTable<'build'>;
-
-async function hasGzipSignature(archivePath: string, signal?: AbortSignal): Promise<boolean> {
-  signal?.throwIfAborted();
-  const handle = await fs.open(archivePath, 'r');
-  try {
-    const signature = Buffer.alloc(2);
-    const { bytesRead } = await handle.read(signature, 0, signature.length, 0);
-    signal?.throwIfAborted();
-    return bytesRead === signature.length && signature[0] === 0x1f && signature[1] === 0x8b;
-  } finally {
-    await handle.close();
-  }
-}
 
 async function unpack(file: string, outDir: string, signal: AbortSignal) {
   if (
@@ -119,23 +108,14 @@ export async function prepareVerification(
       const installed = await client.apps.install({ ...scope, appPath: app.installablePath });
       if (
         installed.platform !== 'ios' ||
+        (session && installed.identifiers.session !== session) ||
         installed.bundleId !== bundleId ||
         installed.launchTarget !== bundleId
       )
         throw new Error('Install did not identify the checked bundle.');
       step = 'open';
       const opened = await client.apps.open({ ...scope, app: bundleId, snapshot: true });
-      if (
-        opened.session !== installed.identifiers.session ||
-        (session && opened.session !== session) ||
-        opened.device?.id !== selected.id ||
-        opened.appBundleId !== bundleId ||
-        opened.initialSnapshotError ||
-        !Array.isArray(opened.snapshot?.nodes) ||
-        opened.targetActivation ||
-        opened.snapshot?.targetActivation
-      )
-        throw new Error('No independent first snapshot of the installed app.');
+      checkOpen(opened, bundleId, selected.id, installed.identifiers.session);
       step = 'foreground';
       const state = await client.command.appState(scope);
       if (
@@ -163,4 +143,17 @@ export async function prepareVerification(
         );
     }
   };
+}
+
+function checkOpen(opened: AppOpenResult, bundleId: string, udid: string, session?: string) {
+  if (
+    opened.session !== session ||
+    opened.device?.id !== udid ||
+    opened.appBundleId !== bundleId ||
+    opened.initialSnapshotError ||
+    !Array.isArray(opened.snapshot?.nodes) ||
+    opened.targetActivation ||
+    opened.snapshot?.targetActivation
+  )
+    throw new Error('No independent first snapshot of the installed app.');
 }
