@@ -222,6 +222,8 @@ async function saveConnectProfile(
     previousLeaseNotice,
     env: host.env,
     fallbackFrom: cloud?.fallbackFrom,
+    cheaperOffers: cloud?.cheaperOffers,
+    metroMechanism: cloud?.metroMechanism,
     hostedReadiness,
     verbose: connectFlags.verbose,
   };
