@@ -549,6 +549,50 @@ final class CoordinateSpaceTests: XCTestCase {
     XCTAssertEqual(normalized(viewport: reportedRoot).map(\.rect.cgRect), reported, "a window at the screen origin is unchanged")
   }
 
+  func testNormalizedTranslatesRemoteSubtreeByHostOriginWithoutShiftingScreenSpaceKeyboardOrAlreadyTranslatedRemote() {
+    let screen = CGRect(x: 0, y: 0, width: 430, height: 932)
+    let sheetHost = CGRect(x: 0, y: 135, width: 430, height: 797)
+    let remoteLocal = CGRect(x: 0, y: 0, width: 430, height: 797)
+    let remoteRootHost = SnapshotContentTranslation.remoteHostRect(
+      forReportedFrame: remoteLocal,
+      isRemote: true,
+      inheritedRemote: false,
+      hostFrames: [sheetHost]
+    )
+    let keyboardHost = SnapshotContentTranslation.remoteHostRect(
+      forReportedFrame: screen,
+      isRemote: true,
+      inheritedRemote: false,
+      hostFrames: [sheetHost]
+    )
+    let alreadyScreenHost = SnapshotContentTranslation.remoteHostRect(
+      forReportedFrame: sheetHost,
+      isRemote: true,
+      inheritedRemote: false,
+      hostFrames: [sheetHost]
+    )
+    let acquired = [
+      RawAXNode(index: 0, type: "Application", label: "App", identifier: nil, value: nil, rect: SnapshotRect(screen), enabled: true, focused: nil, selected: nil, hittable: false, depth: 0, parentIndex: nil, hiddenContentAbove: nil, hiddenContentBelow: nil),
+      RawAXNode(index: 1, type: "Other", label: nil, identifier: nil, value: nil, rect: SnapshotRect(sheetHost), enabled: true, focused: nil, selected: nil, hittable: false, depth: 1, parentIndex: 0, hiddenContentAbove: nil, hiddenContentBelow: nil),
+      RawAXNode(index: 2, type: "Other", label: nil, identifier: nil, value: nil, rect: SnapshotRect(screen), enabled: true, focused: nil, selected: nil, hittable: false, depth: 2, parentIndex: 1, hiddenContentAbove: nil, hiddenContentBelow: nil),
+      RawAXNode(index: 3, type: "Other", label: nil, identifier: nil, value: nil, rect: SnapshotRect(remoteLocal), enabled: true, focused: nil, selected: nil, hittable: false, depth: 3, parentIndex: 2, hiddenContentAbove: nil, hiddenContentBelow: nil, isRemote: true, remoteHostRect: remoteRootHost),
+      RawAXNode(index: 4, type: "SearchField", label: "Search", identifier: nil, value: nil, rect: SnapshotRect(x: 16, y: 705, width: 398, height: 44), enabled: true, focused: nil, selected: nil, hittable: false, depth: 4, parentIndex: 3, hiddenContentAbove: nil, hiddenContentBelow: nil, isRemote: true),
+      RawAXNode(index: 5, type: "Window", label: nil, identifier: nil, value: nil, rect: SnapshotRect(screen), enabled: true, focused: nil, selected: nil, hittable: false, depth: 3, parentIndex: 2, hiddenContentAbove: nil, hiddenContentBelow: nil, isRemote: true, remoteHostRect: keyboardHost),
+      RawAXNode(index: 6, type: "Key", label: "A", identifier: nil, value: nil, rect: SnapshotRect(x: 20, y: 650, width: 39, height: 54), enabled: true, focused: nil, selected: nil, hittable: false, depth: 4, parentIndex: 5, hiddenContentAbove: nil, hiddenContentBelow: nil, isRemote: true),
+      RawAXNode(index: 7, type: "Other", label: nil, identifier: nil, value: nil, rect: SnapshotRect(sheetHost), enabled: true, focused: nil, selected: nil, hittable: false, depth: 3, parentIndex: 2, hiddenContentAbove: nil, hiddenContentBelow: nil, isRemote: true, remoteHostRect: alreadyScreenHost),
+      RawAXNode(index: 8, type: "Button", label: "Cancel", identifier: nil, value: nil, rect: SnapshotRect(x: 16, y: 155, width: 44, height: 44), enabled: true, focused: nil, selected: nil, hittable: false, depth: 4, parentIndex: 7, hiddenContentAbove: nil, hiddenContentBelow: nil, isRemote: true),
+    ]
+
+    let normalized = SnapshotGeometrySpace.normalized(
+      nodes: acquired,
+      viewport: .reported(box: screen, interfaceOrientation: RunnerInterfaceOrientation.portrait)
+    )
+    XCTAssertEqual(normalized[4].rect, SnapshotRect(x: 16, y: 840, width: 398, height: 44))
+    XCTAssertEqual(normalized[4].hittable, true)
+    XCTAssertEqual(normalized[6].rect, SnapshotRect(x: 20, y: 650, width: 39, height: 54))
+    XCTAssertEqual(normalized[8].rect, SnapshotRect(x: 16, y: 155, width: 44, height: 44))
+  }
+
   func testNormalizedOfAnEmptyArrayIsEmpty() {
     XCTAssertEqual(
       SnapshotGeometrySpace.normalized(

@@ -173,6 +173,33 @@ public enum SnapshotContentTranslation {
     guard let windowFrame, SnapshotGeometry.isPositiveFinite(windowFrame) else { return frame }
     return frame.offsetBy(dx: windowFrame.minX, dy: windowFrame.minY)
   }
+
+  /// Deepest non-remote host frame whose origin explains a local `(0, 0)` remote subtree root.
+  public static func remoteHostRect(
+    forReportedFrame frame: CGRect,
+    isRemote: Bool,
+    inheritedRemote: Bool,
+    hostFrames: [CGRect]
+  ) -> SnapshotRect? {
+    guard isRemote, !inheritedRemote else { return nil }
+    return hostFrames.reversed()
+      .first { offset(reportedBox: frame, viewportBox: $0) != nil }
+      .map(SnapshotRect.init)
+  }
+
+  public static func appendingRemoteHostCandidate(
+    _ frame: CGRect,
+    isRemote: Bool,
+    to hostFrames: [CGRect]
+  ) -> [CGRect] {
+    guard !isRemote, SnapshotGeometry.isPositiveFinite(frame),
+      abs(frame.minX) > SnapshotGeometrySpace.quarterTurnTolerance
+        || abs(frame.minY) > SnapshotGeometrySpace.quarterTurnTolerance
+    else {
+      return hostFrames
+    }
+    return hostFrames + [frame]
+  }
 }
 
 public enum SnapshotGeometrySpace: Equatable {
@@ -267,13 +294,30 @@ extension SnapshotGeometrySpace {
     result.reserveCapacity(nodes.count)
     for (position, node) in nodes.enumerated() {
       let parentIndex = node.parentIndex.flatMap { $0 >= 0 && $0 < position ? $0 : nil }
-      let nodeSpace = space(
-        reportedType: node.type,
-        parentType: parentIndex.map { nodes[$0].type },
-        reportedFrame: node.rect.cgRect,
-        inheritedFrom: parentIndex.map { spaces[$0] } ?? .appOrientation,
-        viewport: viewport
-      )
+      let parentSpace = parentIndex.map { spaces[$0] } ?? .appOrientation
+      let nodeSpace: SnapshotGeometrySpace
+      if node.isRemote {
+        let parentIsRemote = parentIndex.map { nodes[$0].isRemote } ?? false
+        if parentIsRemote {
+          nodeSpace = parentSpace
+        } else if let hostRect = node.remoteHostRect?.cgRect,
+          let offset = SnapshotContentTranslation.offset(
+            reportedBox: node.rect.cgRect,
+            viewportBox: parentSpace.orientedFrame(of: hostRect)
+          ) {
+          nodeSpace = .windowContent(offset: offset)
+        } else {
+          nodeSpace = parentSpace
+        }
+      } else {
+        nodeSpace = space(
+          reportedType: node.type,
+          parentType: parentIndex.map { nodes[$0].type },
+          reportedFrame: node.rect.cgRect,
+          inheritedFrom: parentSpace,
+          viewport: viewport
+        )
+      }
       spaces[position] = nodeSpace
       let frame = nodeSpace.orientedFrame(of: node.rect.cgRect)
       result.append(

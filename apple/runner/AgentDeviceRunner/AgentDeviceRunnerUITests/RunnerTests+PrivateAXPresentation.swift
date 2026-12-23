@@ -14,6 +14,7 @@ struct PrivateAXFields {
   let enabled: Bool
   let focused: Bool?
   let selected: Bool?
+  let isRemote: Bool
   let actions: [String]?
   let children: [[String: Any]]
 }
@@ -30,19 +31,54 @@ extension RunnerTests {
     hint: CaptureHint
   ) -> [RawAXNode] {
     var nodes: [RawAXNode] = []
-    appendPrivateAXNode(rawRoot, to: &nodes, hint: hint, depth: 0, parentIndex: nil)
+    appendPrivateAXNode(
+      rawRoot,
+      to: &nodes,
+      hint: hint,
+      depth: 0,
+      parentIndex: nil,
+      inheritedRemote: false,
+      hostFrames: []
+    )
     return nodes
   }
 
   private func appendPrivateAXNode(_ raw: [String: Any], to nodes: inout [RawAXNode],
-    hint: CaptureHint, depth: Int, parentIndex: Int?)
+    hint: CaptureHint, depth: Int, parentIndex: Int?, inheritedRemote: Bool, hostFrames: [CGRect])
   {
     if let limit = hint.rawTraversalDepth, depth > limit { return }
     let fields = privateAXFields(raw)
+    let isRemote = inheritedRemote || fields.isRemote
+    let remoteHostRect = SnapshotContentTranslation.remoteHostRect(
+      forReportedFrame: fields.rect,
+      isRemote: isRemote,
+      inheritedRemote: inheritedRemote,
+      hostFrames: hostFrames
+    )
     let index = nodes.count
-    nodes.append(privateAXNode(fields, index: index, depth: depth, parentIndex: parentIndex))
+    nodes.append(privateAXNode(
+      fields,
+      index: index,
+      depth: depth,
+      parentIndex: parentIndex,
+      isRemote: isRemote,
+      remoteHostRect: remoteHostRect
+    ))
+    let nextHostFrames = SnapshotContentTranslation.appendingRemoteHostCandidate(
+      fields.rect,
+      isRemote: isRemote,
+      to: hostFrames
+    )
     for child in fields.children {
-      appendPrivateAXNode(child, to: &nodes, hint: hint, depth: depth + 1, parentIndex: index)
+      appendPrivateAXNode(
+        child,
+        to: &nodes,
+        hint: hint,
+        depth: depth + 1,
+        parentIndex: index,
+        inheritedRemote: isRemote,
+        hostFrames: nextHostFrames
+      )
     }
   }
 
@@ -61,13 +97,14 @@ extension RunnerTests {
       enabled: privateAXPresentationBool(raw["enabled"]) ?? true,
       focused: privateAXPresentationBool(raw["focused"]) == true ? true : nil,
       selected: privateAXPresentationBool(raw["selected"]) == true ? true : nil,
+      isRemote: privateAXPresentationBool(raw["isRemote"]) == true,
       actions: raw["actions"] as? [String],
       children: raw["children"] as? [[String: Any]] ?? []
     )
   }
 
   private func privateAXNode(_ fields: PrivateAXFields, index: Int, depth: Int,
-    parentIndex: Int?) -> RawAXNode
+    parentIndex: Int?, isRemote: Bool, remoteHostRect: SnapshotRect?) -> RawAXNode
   {
     return RawAXNode(index: index,
       type: fields.elementType.map(elementTypeName) ?? "Element(\(fields.rawType))",
@@ -79,7 +116,7 @@ extension RunnerTests {
       focused: fields.focused, selected: fields.selected,
       hittable: false,
       depth: depth, parentIndex: parentIndex, hiddenContentAbove: nil, hiddenContentBelow: nil,
-      actions: fields.actions)
+      actions: fields.actions, isRemote: isRemote, remoteHostRect: remoteHostRect)
   }
 
   /// Copies the reported string verbatim; only nil reads as no string here.

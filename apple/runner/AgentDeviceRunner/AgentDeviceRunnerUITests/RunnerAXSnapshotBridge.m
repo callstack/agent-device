@@ -142,7 +142,8 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
                                                       nodeCount:&nodeCount
                                                       truncated:&truncated
                                                       frontiers:candidates
-                                                    mergedLeaves:merged];
+                                                    mergedLeaves:merged
+                                                 inheritedRemote:NO];
     if (nil == rootNode) {
       return [self failure:@"AX snapshot root could not be serialized"];
     }
@@ -246,6 +247,7 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     NSInteger before = *nodeCount;
     NSMutableArray<RunnerAXSnapshotFrontier *> *subCandidates = [NSMutableArray array];
     NSMutableArray *children = [NSMutableArray array];
+    BOOL inheritedRemote = [frontier.node[@"isRemote"] boolValue];
     for (id child in [self childrenForSnapshot:subRoot]) {
       NSMutableDictionary *childNode = [self dictionaryForSnapshot:child
                                                              depth:1
@@ -254,7 +256,8 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
                                                          nodeCount:nodeCount
                                                          truncated:truncated
                                                          frontiers:subCandidates
-                                                      mergedLeaves:mergedLeaves];
+                                                      mergedLeaves:mergedLeaves
+                                                   inheritedRemote:inheritedRemote];
       if (nil != childNode) {
         [children addObject:childNode];
       }
@@ -938,6 +941,7 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
                                               truncated:(BOOL *)truncated
                                               frontiers:(NSMutableArray<RunnerAXSnapshotFrontier *> *)frontiers
                                            mergedLeaves:(NSMutableArray<RunnerAXSnapshotFrontier *> *)mergedLeaves
+                                        inheritedRemote:(BOOL)inheritedRemote
 {
   if (nil == snapshot || *nodeCount >= maxNodes) {
     *truncated = YES;
@@ -957,6 +961,11 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
   BOOL keyboardFocused = [[self boolNumberForKey:@"hasKeyboardFocus" snapshot:snapshot defaultValue:NO] boolValue];
   BOOL engineFocused = [[self boolNumberForKey:@"hasFocus" snapshot:snapshot defaultValue:NO] boolValue];
   result[@"focused"] = @(keyboardFocused || engineFocused);
+  BOOL isRemote = inheritedRemote
+      || [[self boolNumberForKey:@"isRemote" snapshot:snapshot defaultValue:NO] boolValue];
+  if (isRemote) {
+    result[@"isRemote"] = @YES;
+  }
 
   NSMutableArray *children = [NSMutableArray array];
   if (depth < maxDepth) {
@@ -968,7 +977,8 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
                                                          nodeCount:nodeCount
                                                          truncated:truncated
                                                          frontiers:frontiers
-                                                      mergedLeaves:mergedLeaves];
+                                                      mergedLeaves:mergedLeaves
+                                                   inheritedRemote:isRemote];
       if (nil != childNode) {
         [children addObject:childNode];
       }
