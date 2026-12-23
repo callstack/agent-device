@@ -5,6 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runCmd, runCmdBackground } from '@agent-device/host-kit/command';
+import { announceFileSource } from './lib/announce-file.fixtures.ts';
 
 const REPOSITORY_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const WRAPPER = path.join(REPOSITORY_ROOT, 'scripts', 'swift-toolchain-tmpdir.ts');
@@ -70,13 +71,10 @@ test('the Swift toolchain wrapper keeps TMPDIR until a signaled child exits', as
   try {
     const probe = `
 const fs = require('node:fs');
-fs.writeFileSync(${JSON.stringify(readyPath)}, JSON.stringify({ tmpdir: process.env.TMPDIR }));
+${announceFileSource(readyPath, '{ tmpdir: process.env.TMPDIR }')}
 process.on('SIGTERM', () => {
   setTimeout(() => {
-    fs.writeFileSync(
-      ${JSON.stringify(shutdownPath)},
-      JSON.stringify({ tmpdirExisted: fs.existsSync(process.env.TMPDIR) }),
-    );
+    ${announceFileSource(shutdownPath, '{ tmpdirExisted: fs.existsSync(process.env.TMPDIR) }')}
     process.exit(0);
   }, 200);
 });
@@ -125,16 +123,10 @@ test(
     try {
       const descendantProbe = `
 const fs = require('node:fs');
-fs.writeFileSync(
-  ${JSON.stringify(readyPath)},
-  JSON.stringify({ pid: process.pid, tmpdir: process.env.TMPDIR }),
-);
+${announceFileSource(readyPath, '{ pid: process.pid, tmpdir: process.env.TMPDIR }')}
 process.on('SIGTERM', () => {
   setTimeout(() => {
-    fs.writeFileSync(
-      ${JSON.stringify(shutdownPath)},
-      JSON.stringify({ tmpdirExisted: fs.existsSync(process.env.TMPDIR) }),
-    );
+    ${announceFileSource(shutdownPath, '{ tmpdirExisted: fs.existsSync(process.env.TMPDIR) }')}
     process.exit(0);
   }, 200);
 });
