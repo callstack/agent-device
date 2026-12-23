@@ -834,8 +834,12 @@ test('device login refuses blank session IDs before saving and keeps the nullish
         await assert.rejects(login, { code: 'UNAUTHORIZED' });
         assert.equal(fs.existsSync(resolveCliSessionPath(stateDir)), false);
       } else {
-        await login;
-        assert.ok(readCliSession({ stateDir })?.id.trim());
+        const { session } = await login;
+        assert.match(
+          session.id,
+          /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+        );
+        assert.equal(readCliSession({ stateDir })?.id, session.id);
       }
     } finally {
       fs.rmSync(stateDir, { recursive: true, force: true });
