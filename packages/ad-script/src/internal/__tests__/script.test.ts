@@ -862,6 +862,35 @@ test('a targets-v1 annotation binds both drag endpoints to one action', () => {
   assert.equal(action?.targetEvidence, undefined);
 });
 
+test('a recorded click retains a Unicode line separator in its target ID', () => {
+  const targetEvidence = { ...SAVE_EVIDENCE, id: 'save\u2028now' };
+  const script = formatReplayScriptForTest([
+    { ts: 0, command: 'click', positionals: ['@e12'], flags: {}, targetEvidence },
+  ]);
+  const { actions, actionLines } = parseReplayScriptDetailed(script);
+  assert.deepEqual(actions[0]?.targetEvidence, targetEvidence);
+  assert.deepEqual(actionLines, [2]);
+});
+
+test('a recorded drag retains both targets when an ID contains a paragraph separator', () => {
+  const targetEvidences = {
+    source: SAVE_EVIDENCE,
+    destination: { ...SAVE_EVIDENCE, id: 'save\u2029later' },
+  };
+  const script = formatReplayScriptForTest([
+    {
+      ts: 0,
+      command: 'gesture',
+      positionals: ['drag', '@e1', '@e2', '800', '500', '0'],
+      flags: {},
+      targetEvidences,
+    },
+  ]);
+  const { actions, actionLines } = parseReplayScriptDetailed(script);
+  assert.deepEqual(actions[0]?.targetEvidences, targetEvidences);
+  assert.deepEqual(actionLines, [2]);
+});
+
 test('a target-v1 annotation followed by a blank line before the action is rejected as INVALID_ARGS', () => {
   const script = [SAVE_EVIDENCE_LINE, '', 'click @e12 "Save"'].join('\n');
   assert.throws(
