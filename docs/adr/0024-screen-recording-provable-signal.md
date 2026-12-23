@@ -322,7 +322,7 @@ They do this only after the manifest records that no recoverable export is lost.
 A remote recording reserves a daemon path and records its producing lifetime, tenant, and lease.
 A live producer records the file identities in the same manifest write as the completed recording.
 Startup recovery can settle a completed native recording without granting download access.
-If teardown cannot record file identities, it completes the recording and leaves the files on the host. The next daemon start removes them (ADR 0040).
+If teardown cannot record file identities, it completes the recording and leaves the files on the host.
 
 The daemon registers verified outputs when an authorized stop or teardown finishes.
 Only a request with the producing lease ID can list or download leased output (ADR 0007).
@@ -334,8 +334,8 @@ A remote test suite copies verified recording files into its archive before it p
 The suite result includes IDs for recordings collected before the suite responds.
 Detached cleanup settles the recording and leaves its files on the daemon host.
 The suite owns stop and publication for its recordings.
-After a daemon restart, startup recovery settles the recorder. The files stay on the daemon host until a daemon start finds the record completed (ADR 0040).
-The archive holds its own copies, so its files stay fixed.
+After a daemon restart, startup recovery settles the recorder and leaves its files on the daemon host.
+This keeps the files in a published archive fixed.
 If recording collection fails, the attempt reports a warning and keeps its outcome.
 The archive and the recording files have separate download lifetimes.
 

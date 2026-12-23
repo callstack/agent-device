@@ -690,9 +690,9 @@ async function startDaemonRuntimeOnHost(
   });
   const { openDaemonServers, reconcileDeviceClaimsForDaemonStartup } =
     await import('./server-startup.ts');
-  const { sweepDaemonOutputs } = await import('./daemon-startup-output-sweep.ts');
+  const { sweepReservedOutputs } = await import('./daemon-startup-output-sweep.ts');
   registration.assertHeld();
-  sweepDaemonOutputs(baseDir, sessionsDir, (diagnostic) => startupDiagnostics.push(diagnostic));
+  sweepReservedOutputs(daemonPaths, (diagnostic) => startupDiagnostics.push(diagnostic));
   options.startupProgress?.report('recovery-finished');
   const { servers, socketPort, httpPort, localSocket } = await openDaemonServers(
     daemonServerMode,

@@ -101,7 +101,7 @@ The artifact tracker in `packages/daemon/src/resources/artifact-tracking.ts` is 
 - Before the write, record the producer's tenant, its lease verifier or an explicit unleased marker, and its session lifetime if it has one. Never infer the owner from the request that returns the output.
 - Validate and commit the bytes before delivery. A failed write leaves no download.
 - Listing and reading check the producer's tenant and lease, also after the lease ends. Stream the same file descriptor that was verified.
-- Give every downloadable output a finite retention and exact cleanup, including after a daemon restart. Cleanup touches only that output's storage and identity. While it holds its registration and before it accepts requests, a starting daemon removes the private outputs that a killed daemon of the same state directory left. It removes only files that it can attribute to that state directory by a name the daemon chose. It keeps the files of unfinished captures, and it keeps every capture file when it cannot judge a session.
+- Give every downloadable output a finite retention and exact cleanup, including after a daemon restart. Cleanup touches only that output's storage and identity. While it holds its registration and before it accepts requests, a starting daemon removes the reserved outputs that a killed daemon of the same state directory left. The name of a reserved output directory carries a digest of its state directory.
 - Recover an output only after its record is verified against the original producer proof.
 - A new output family uses the tracker. It gets no port, state machine, or lifetime rule of its own without a real case that the tracker cannot serve.
 
@@ -128,9 +128,9 @@ Each owner decides its transitions exhaustively in code. Race tests with control
 
 - `registerDownloadableArtifacts` still registers output from the response for families that are not converted. When the output carries no recorded producer, it falls back to the owner of the responding request (#4970).
 - Provider artifacts keep a bounded lookup by tenant after close, until a producer receipt exists ([#4950](https://github.com/callstack/agent-device/issues/4950)).
-- The start cleanup does not cover outputs without a daemon-chosen random name, such as memory snapshots and CPU reports, the staging directories of a command that was running, or reserved outputs of versions that did not name the state directory.
-- A capture that was unfinished at a kill keeps its files until a start after its record is completed.
-- Until the next start, a retained CPU profile source has no expiry; only its download expires. The same applies to the file of a trace or perf capture that its session never stopped.
+- The start cleanup covers reserved outputs only. Recordings, traces and perf captures stay in the session directory of the daemon host. A finished recording there can be the only copy, and a file name does not prove that the daemon made the file.
+- The start cleanup does not cover a host without `process.getuid`, a changed or linked temporary directory, or outputs of versions that did not name the state directory. It cannot tell a reserved file from a file that replaced it.
+- A retained CPU profile source has no expiry. Only its download expires.
 
 ## Rejected alternatives
 

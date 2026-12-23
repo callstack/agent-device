@@ -261,7 +261,9 @@ const artifactTracking = (): ArtifactTrackingState =>
   );
 
 /** Names this state directory in every reserved output, so its next daemon can find what is left. */
-export function attributeReservedOutputs(digest: string): string {
+export function attributeReservedOutputs(stateDir: string): string {
+  const identity = `${fs.realpathSync(stateDir)}:${fs.statSync(stateDir).ino}`;
+  const digest = crypto.createHash('sha256').update(identity).digest('hex').slice(0, 12);
   return (artifactTracking().outputPrefix = `agent-device-output-${digest}-`);
 }
 
@@ -867,11 +869,8 @@ function canReadArtifact(entry: ArtifactEntry, reader: DownloadableArtifactReade
 
 function safeArtifactFilename(fileName: string | undefined, fallback: string): string {
   const cleaned = fileName?.trim();
-  return cleaned && !hasUnsafeFilenameCharacter(cleaned) ? cleaned : fallback;
-}
-
-function hasUnsafeFilenameCharacter(fileName: string): boolean {
-  return ['/', '\\', '\0', '\r', '\n'].some((character) => fileName.includes(character));
+  const unsafe = ['/', '\\', '\0', '\r', '\n'].some((character) => cleaned?.includes(character));
+  return cleaned && !unsafe ? cleaned : fallback;
 }
 
 export function cleanupDownloadableArtifact(artifactId: string): void {
