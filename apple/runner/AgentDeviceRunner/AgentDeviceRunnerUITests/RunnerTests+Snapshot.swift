@@ -409,13 +409,20 @@ extension RunnerTests {
       }
       return blocking
     }
-    return try runSnapshotCapturePlan(
+    var payload = try runSnapshotCapturePlan(
       plan,
       target: target,
       options: options,
       terminal: terminal,
       deadline: deadline
     )
+    if target.checksSpringboardOverlay,
+      payload.runnerFatal != true,
+      detectSpringboardOverlayCovering(target: target, snapshotViewport: payload.snapshotViewport)
+    {
+      payload.springboardOverlay = true
+    }
+    return payload
   }
 
   /// Runs the pre-plan SpringBoard system-modal probe as a bounded capture tier sharing the plan

@@ -888,7 +888,18 @@ extension RunnerTests {
     guard CGRect(origin: .zero, size: screen).contains(point)
       || CGRect(x: 0, y: 0, width: screen.height, height: screen.width).contains(point)
     else { return false }
-    guard let springboardPid = Self.processIdentifier(of: springboard) else { return false }
+    return springboardOwns(point: point)
+#else
+    return false
+#endif
+  }
+
+  @MainActor
+  func springboardOwns(point: CGPoint) -> Bool {
+#if os(iOS)
+    guard let springboardPid = Self.processIdentifier(of: springboard), springboardPid > 0 else {
+      return false
+    }
     return RunnerAXSnapshotBridge.processIdentifierOfElement(at: point) == springboardPid
 #else
     return false
