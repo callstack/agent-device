@@ -6,6 +6,8 @@ import {
   extractArchiveSafely,
   archiveTypeFromPath,
   ArchiveBudget,
+  hasGzipSignature,
+  type SupportedArchiveType,
 } from '@agent-device/host-kit/archive';
 
 const MAX_INSTALL_SOURCE_SEARCH_DEPTH = 5;
@@ -15,23 +17,21 @@ type InstallableMatcher = (
   stat: { isFile(): boolean; isDirectory(): boolean },
 ) => boolean;
 
-type ResolvedInstallableCandidate = {
+export type ResolvedInstallableCandidate = {
   /** The outermost archive the source arrived as. */
   archivePath?: string;
   /** The innermost archive, the one the installable was extracted from directly. */
-  containingArchivePath?: string;
+  containingArchive?: { path: string; type: SupportedArchiveType };
   installablePath: string;
 };
 
 function resolvedCandidate(
   installablePath: string,
-  params: { archivePath: string | undefined; containingArchivePath?: string },
+  params: Pick<ResolvedInstallableCandidate, 'archivePath' | 'containingArchive'>,
 ): ResolvedInstallableCandidate {
   return {
     archivePath: params.archivePath,
-    ...(params.containingArchivePath
-      ? { containingArchivePath: params.containingArchivePath }
-      : {}),
+    ...(params.containingArchive ? { containingArchive: params.containingArchive } : {}),
     installablePath,
   };
 }
@@ -40,7 +40,8 @@ export async function resolveInstallableCandidate(
   candidatePath: string,
   params: {
     archivePath: string | undefined;
-    containingArchivePath?: string;
+    containingArchive?: ResolvedInstallableCandidate['containingArchive'];
+    detectGzipTar?: boolean;
     isInstallablePath: InstallableMatcher;
     installableLabel: string;
     registerCleanup: (cleanup: () => Promise<void>) => void;
@@ -54,12 +55,19 @@ export async function resolveInstallableCandidate(
   params.signal?.throwIfAborted();
   const stat = await fs.stat(candidatePath).catch(() => null);
   if (!stat) throw new AppError('INVALID_ARGS', `App source not found: ${candidatePath}`);
+  const archiveType = stat.isFile() ? archiveTypeFromPath(candidatePath) : undefined;
+  if (
+    params.detectGzipTar &&
+    stat.isFile() &&
+    archiveType !== 'tgz' &&
+    (await hasGzipSignature(candidatePath, params.signal))
+  ) {
+    return await resolveExtractedArchive(candidatePath, params, 'tgz');
+  }
   if (params.isInstallablePath(candidatePath, stat)) {
     return resolvedCandidate(candidatePath, params);
   }
-  if (stat.isFile() && isArchivePath(candidatePath)) {
-    return await resolveExtractedArchive(candidatePath, params);
-  }
+  if (archiveType) return await resolveExtractedArchive(candidatePath, params, archiveType);
   if (stat.isDirectory()) {
     const installables = await collectMatchingPaths(candidatePath, params.isInstallablePath);
     if (installables.length === 1) {
@@ -95,9 +103,12 @@ export async function resolveInstallableCandidate(
 async function resolveExtractedArchive(
   archivePath: string,
   params: Parameters<typeof resolveInstallableCandidate>[1],
+  type = archiveTypeFromPath(archivePath),
 ): ReturnType<typeof resolveInstallableCandidate> {
+  if (!type) throw new AppError('INVALID_ARGS', `Unsupported archive: ${archivePath}`);
   const extracted = await extractArchive(
     archivePath,
+    type,
     params.budget,
     params.archiveDepth + 1,
     params.signal,
@@ -107,19 +118,18 @@ async function resolveExtractedArchive(
   return await resolveInstallableCandidate(extracted.outputPath, {
     ...params,
     archivePath: params.archivePath ?? archivePath,
-    containingArchivePath: archivePath,
+    containingArchive: { path: archivePath, type },
     archiveDepth: params.archiveDepth + 1,
   });
 }
 
 async function extractArchive(
   archivePath: string,
+  type: SupportedArchiveType,
   budget: ArchiveBudget,
   depth: number,
   signal?: AbortSignal,
 ): Promise<{ outputPath: string; cleanup: () => Promise<void> }> {
-  const type = archiveTypeFromPath(archivePath);
-  if (!type) throw new AppError('INVALID_ARGS', `Unsupported archive: ${archivePath}`);
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-device-archive-'));
   const outputPath = path.join(tempDir, 'extracted');
   try {

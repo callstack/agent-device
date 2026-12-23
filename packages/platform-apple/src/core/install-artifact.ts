@@ -2,11 +2,7 @@ import path from 'node:path';
 import type { DaemonInstallSource } from '@agent-device/kernel/contracts';
 import { readIosBundleInfo } from './bundle-info.ts';
 import { AppError } from '@agent-device/kernel/errors';
-import {
-  archiveTypeFromPath,
-  extractArchiveSafely,
-  ArchiveBudget,
-} from '@agent-device/host-kit/archive';
+import { extractArchiveSafely, ArchiveBudget } from '@agent-device/host-kit/archive';
 
 import {
   installArtifactArchiveBudget,
@@ -14,7 +10,10 @@ import {
   noteInstallArtifactArchiveDepth,
   withInstallArtifactArchiveScope,
 } from '@agent-device/provision-kit/install-artifact-archive-context';
-import { materializeInstallablePath } from '@agent-device/provision-kit/install-source';
+import {
+  materializeInstallablePath,
+  type MaterializedInstallable,
+} from '@agent-device/provision-kit/install-source';
 import {
   makeHostTemporaryDirectory,
   readHostDirectory,
@@ -61,6 +60,7 @@ async function prepareIosInstallArtifactInScope(
 ): Promise<PreparedIosInstallArtifact> {
   const materialized = await materializeInstallablePath({
     source,
+    detectGzipTar: true,
     isInstallablePath: (candidatePath, stat) =>
       (stat.isDirectory() && candidatePath.toLowerCase().endsWith('.app')) ||
       (stat.isFile() && candidatePath.toLowerCase().endsWith('.ipa')),
@@ -112,17 +112,12 @@ export { readIosBundleInfo } from './bundle-info.ts';
  * that carries it is the `.ipa` it was unpacked from, or the zip the `.app` was extracted from
  * directly; an outer archive that merely wrapped either is never it.
  */
-function iosUploadPath(materialized: {
-  containingArchivePath?: string;
-  installablePath: string;
-}): string | undefined {
+function iosUploadPath(materialized: MaterializedInstallable): string | undefined {
   if (materialized.installablePath.toLowerCase().endsWith('.ipa')) {
     return materialized.installablePath;
   }
-  const { containingArchivePath } = materialized;
-  return containingArchivePath && archiveTypeFromPath(containingArchivePath) === 'zip'
-    ? containingArchivePath
-    : undefined;
+  const { containingArchive } = materialized;
+  return containingArchive?.type === 'zip' ? containingArchive.path : undefined;
 }
 
 async function resolveIosInstallablePath(

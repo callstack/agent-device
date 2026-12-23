@@ -10,7 +10,10 @@ import {
 import { ArchiveBudget } from '@agent-device/host-kit/archive';
 import { expandUserHomePath } from '@agent-device/host-kit/path-resolution';
 
-import { resolveInstallableCandidate } from './install-source-archive.ts';
+import {
+  resolveInstallableCandidate,
+  type ResolvedInstallableCandidate,
+} from './install-source-archive.ts';
 import {
   installArtifactArchiveBudget,
   noteInstallArtifactArchiveDepth,
@@ -25,6 +28,8 @@ export type MaterializeInstallableOptions = {
     stat: { isFile(): boolean; isDirectory(): boolean },
   ) => boolean;
   installableLabel: string;
+  /** Recognize a gzip tar by its signature before matching the source filename. */
+  detectGzipTar?: boolean;
   /** Request cancellation. The materialization deadline is a separate, self-armed timer. */
   signal?: AbortSignal;
   /**
@@ -37,11 +42,7 @@ export type MaterializeInstallableOptions = {
   environment: NodeJS.ProcessEnv;
 };
 
-export type MaterializedInstallable = {
-  archivePath?: string;
-  /** The archive the installable was extracted from directly, when it came out of one. */
-  containingArchivePath?: string;
-  installablePath: string;
+export type MaterializedInstallable = ResolvedInstallableCandidate & {
   cleanup: () => Promise<void>;
 };
 
@@ -160,6 +161,7 @@ export async function materializeInstallablePath(
     const resolved = await resolveInstallableCandidate(localPath, {
       archivePath: undefined,
       isInstallablePath: options.isInstallablePath,
+      detectGzipTar: options.detectGzipTar,
       installableLabel: options.installableLabel,
       registerCleanup,
       budget: (installArtifactArchiveBudget() as ArchiveBudget | undefined) ?? new ArchiveBudget(),
@@ -170,11 +172,7 @@ export async function materializeInstallablePath(
     signal.throwIfAborted();
     if (performance.now() >= deadlineAt) throw deadline.deadlineError();
     return {
-      archivePath: resolved.archivePath,
-      ...(resolved.containingArchivePath
-        ? { containingArchivePath: resolved.containingArchivePath }
-        : {}),
-      installablePath: resolved.installablePath,
+      ...resolved,
       cleanup: async () => {
         await runCleanupTasks(cleanupTasks);
       },

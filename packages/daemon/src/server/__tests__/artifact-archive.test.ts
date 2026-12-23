@@ -17,6 +17,7 @@ async function extractWithoutExpectedRoot(
   rootNames: string[],
   entries: Record<string, string>,
   platform: 'ios' | 'android',
+  flags = 'cf',
 ): Promise<string> {
   const tempRoot = mkdtempForTestSync('agent-device-artifact-archive-');
   const sourceRoot = path.join(tempRoot, 'src');
@@ -27,21 +28,25 @@ async function extractWithoutExpectedRoot(
     fs.writeFileSync(filePath, contents);
   }
   const archivePath = path.join(tempRoot, 'artifact.tar');
-  runCmdSync('tar', ['cf', archivePath, '-C', sourceRoot, ...rootNames], { env: TAR_ENV });
+  runCmdSync('tar', [flags, archivePath, '-C', sourceRoot, ...rootNames], { env: TAR_ENV });
   const extractDir = path.join(tempRoot, 'out');
   fs.mkdirSync(extractDir);
   return await extractTarInstallableArtifact({ archivePath, tempDir: extractDir, platform });
 }
 
-test('an iOS tar infers the single top-level .app directory as the installable root', async () => {
-  const artifactPath = await extractWithoutExpectedRoot(
-    ['Sample.app'],
-    { 'Sample.app/payload.txt': 'payload' },
-    'ios',
-  );
-  assert.equal(path.basename(artifactPath), 'Sample.app');
-  assert.equal(fs.readFileSync(path.join(artifactPath, 'payload.txt'), 'utf8'), 'payload');
-});
+test.each(['cf', 'czf'])(
+  'an iOS tar (%s) infers the single top-level .app regardless of the archive extension',
+  async (flags) => {
+    const artifactPath = await extractWithoutExpectedRoot(
+      ['Sample.app'],
+      { 'Sample.app/payload.txt': 'payload' },
+      'ios',
+      flags,
+    );
+    assert.equal(path.basename(artifactPath), 'Sample.app');
+    assert.equal(fs.readFileSync(path.join(artifactPath, 'payload.txt'), 'utf8'), 'payload');
+  },
+);
 
 test('an iOS tar with no top-level .app directory is refused, not installed under a wrong root', async () => {
   await assert.rejects(

@@ -1763,6 +1763,7 @@ agent-device install ./build/entry-default-signed.hap --platform harmonyos
 - `install <app> <path>` installs without uninstalling first and keeps app data where the platform allows. Use it for upgrade flows.
 - It supports Android devices and emulators, iOS simulators, CoreDevice iOS devices, and HarmonyOS devices. On xctrace-only devices, install the app with Xcode before you open it by bundle ID.
 - Formats: Android `.apk`/`.aab`, iOS `.app`/`.ipa`, HarmonyOS `.hap`. For an `.ipa` with several app bundles, `<app>` picks one by bundle id or name.
+- On iOS, you can pass a gzip tar archive containing one `.app` even if the build service named it `.zip` or gave it no extension. The installer leaves the original file in place.
 - `.aab` needs `bundletool` in `PATH`, or `AGENT_DEVICE_BUNDLETOOL_JAR=<absolute-path-to-bundletool-all.jar>` with `java` in `PATH`.
 - Remote daemons upload local app files for you. Prefix the path with `remote:` to use a path on the daemon host. A public remote daemon refuses host paths with `REMOTE_HOST_INPUT_DENIED`.
 
@@ -1860,6 +1861,7 @@ agent-device install-from-source https://example.com/builds/app.aab --platform a
 
 - `install-from-source <url>` installs an artifact that the daemon can reach at a URL. Use `install` or `reinstall` for local files. Device coverage matches `install`.
 - A URL may point to an Android `.apk` or `.aab`, or to an archive with one `.apk`, `.aab`, `.ipa`, or iOS `.app`.
+- For an iOS gzip tar archive, the download URL and the server’s filename can omit the archive extension. The installer checks the downloaded bytes.
 - Sensitive `--header` values are not forwarded to other origins.
 - `--retain-paths` keeps the downloaded and extracted files for a while, so you can inspect them.
 - For a network failure during the download, `--json` reports `COMMAND_FAILED` with the system code in `error.details.networkErrorCode` when available. A phase timeout reports `connect-timeout`, `header-timeout`, or `body-timeout` in the same field. A caller cancellation has its own error reason.

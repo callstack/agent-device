@@ -52,6 +52,22 @@ export async function extractArchiveSafely(options: ExtractArchiveOptions): Prom
   }
 }
 
+export async function hasGzipSignature(
+  archivePath: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  signal?.throwIfAborted();
+  const handle = await fs.open(archivePath, 'r');
+  try {
+    const signature = Buffer.alloc(2);
+    const { bytesRead } = await handle.read(signature, 0, signature.length, 0);
+    signal?.throwIfAborted();
+    return bytesRead === signature.length && signature[0] === 0x1f && signature[1] === 0x8b;
+  } finally {
+    await handle.close();
+  }
+}
+
 export function archiveTypeFromPath(archivePath: string): SupportedArchiveType | undefined {
   const lower = archivePath.toLowerCase();
   if (lower.endsWith('.tar.gz') || lower.endsWith('.tgz')) return 'tgz';

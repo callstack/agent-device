@@ -2,7 +2,12 @@ import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { writeZipFixture } from '@agent-device/host-kit/archive-fixtures';
+import { gzipSync } from 'node:zlib';
+import {
+  writeTarFixture,
+  writeZipFixture,
+  type TarFixtureEntry,
+} from '@agent-device/host-kit/archive-fixtures';
 import { AppError } from '@agent-device/kernel/errors';
 import { createLocalAppleToolProvider, withAppleToolProvider } from '../tool-provider.ts';
 import { prepareIosInstallArtifact } from '../install-artifact.ts';
@@ -147,3 +152,97 @@ async function withMultiPayloadIpa(
     await fs.rm(root, { recursive: true, force: true });
   }
 }
+
+function prepareBuild(artifactPath: string) {
+  const provider = createLocalAppleToolProvider({
+    plist: { readJson: async () => ({ CFBundleIdentifier: 'com.example.demo' }) },
+  });
+  return withAppleToolProvider(provider, () =>
+    prepareIosInstallArtifact({ kind: 'path', path: artifactPath }, { environment: {} }),
+  );
+}
+
+async function withFakeBuild(
+  fileName: string,
+  entries: TarFixtureEntry[],
+  run: (artifactPath: string) => Promise<void>,
+): Promise<void> {
+  const root = await mkdtempForTest('agent-device-ios-build-');
+  try {
+    const artifactPath = path.join(root, fileName);
+    await writeTarFixture(artifactPath, entries);
+    await fs.writeFile(artifactPath, gzipSync(await fs.readFile(artifactPath)));
+    await run(artifactPath);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+}
+
+const demoFile = { header: { name: 'Demo.app/Demo' }, data: 'built executable' };
+
+test.each(['artifact', 'Demo.zip', 'Demo.ipa'])(
+  'prepares a gzip tar build named %s without offering it as a ZIP upload',
+  async (name) => {
+    await withFakeBuild(name, [demoFile], async (artifactPath) => {
+      const prepared = await prepareBuild(artifactPath);
+      try {
+        assert.equal(prepared.bundleId, 'com.example.demo');
+        assert.equal(prepared.archivePath, artifactPath);
+        assert.equal(prepared.uploadPath, undefined);
+        assert.equal(
+          await fs.readFile(path.join(prepared.installablePath, 'Demo'), 'utf8'),
+          demoFile.data,
+        );
+      } finally {
+        await prepared.cleanup();
+      }
+      await assert.rejects(fs.stat(prepared.installablePath), { code: 'ENOENT' });
+      assert.ok((await fs.stat(artifactPath)).isFile());
+    });
+  },
+);
+
+test('rejects a link in a gzip tar build with a ZIP name', async () => {
+  await withFakeBuild(
+    'Demo.zip',
+    [demoFile, { header: { name: 'Demo.app/link', type: 'symlink', linkname: '../outside' } }],
+    async (artifactPath) => {
+      await assert.rejects(prepareBuild(artifactPath), {
+        details: { reason: 'ARCHIVE_UNSAFE_ENTRY' },
+      });
+    },
+  );
+});
+
+test('rejects an opaque build with two app bundles', async () => {
+  await withFakeBuild(
+    'artifact',
+    [demoFile, { header: { name: 'Other.app/Other' } }],
+    async (artifactPath) => {
+      await assert.rejects(
+        prepareBuild(artifactPath),
+        (error: unknown) =>
+          error instanceof AppError &&
+          error.code === 'INVALID_ARGS' &&
+          Array.isArray(error.details?.matches) &&
+          error.details.matches.length === 2,
+      );
+    },
+  );
+});
+
+test('keeps the original upload for a genuine ZIP build', async () => {
+  const root = await mkdtempForTest('agent-device-ios-zip-');
+  try {
+    const archivePath = path.join(root, 'Demo.zip');
+    await writeZipFixture(archivePath, [{ name: 'Demo.app/Demo', mode: ZIP_FILE_MODE }]);
+    const prepared = await prepareBuild(archivePath);
+    try {
+      assert.equal(prepared.uploadPath, archivePath);
+    } finally {
+      await prepared.cleanup();
+    }
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});

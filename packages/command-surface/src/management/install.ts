@@ -25,9 +25,12 @@ import type { CliReader, DaemonWriter } from '../cli-grammar/types.ts';
 import { defineCommandFacet } from '../family/types.ts';
 import { defineFieldCommandMetadata } from '../field-command-contract.ts';
 
+const iosArchiveHelp =
+  'On iOS, the installer recognizes a gzip tar archive containing one .app even without a .tar.gz extension.';
+
 const installCommandMetadata = defineFieldCommandMetadata(
   'install',
-  'Install an app binary from a local path. An app identifier alongside the path selects the app explicitly when required by the target. Local Android and iOS install steps time out after 120s; the command allows 480s including device startup.',
+  `Install an app binary from a local path. An app identifier alongside the path selects the app explicitly when required by the target. ${iosArchiveHelp} Local Android and iOS install steps time out after 120s; the command allows 480s including device startup.`,
   {
     app: stringField('Optional app identifier hint.'),
     appPath: requiredField(stringField('Path to app binary.')),
@@ -37,7 +40,7 @@ const installCommandMetadata = defineFieldCommandMetadata(
 
 const reinstallCommandMetadata = defineFieldCommandMetadata(
   'reinstall',
-  'Replace an installed app with a binary from a local path. This preserves the app identity while installing a new build on the selected device. Local Android and iOS install steps time out after 120s; the command allows 480s including device startup and uninstall. On iOS, a corrupt .ipa that cannot be unpacked leaves the installed app in place. On Android, an archive that cannot be unpacked or contains no .apk or .aab also leaves it in place. An invalid app bundle, corrupt APK or another install failure after uninstall can still leave the app removed.',
+  `Replace an installed app with a binary from a local path. This preserves the app identity while installing a new build on the selected device. ${iosArchiveHelp} Local Android and iOS install steps time out after 120s; the command allows 480s including device startup and uninstall. On iOS, a corrupt .ipa that cannot be unpacked leaves the installed app in place. On Android, an archive that cannot be unpacked or contains no .apk or .aab also leaves it in place. An invalid app bundle, corrupt APK or another install failure after uninstall can still leave the app removed.`,
   {
     app: requiredField(stringField()),
     appPath: requiredField(stringField('Path to app binary.')),
@@ -56,7 +59,7 @@ const uninstallCommandMetadata = defineFieldCommandMetadata(
 
 const installFromSourceCommandMetadata = defineFieldCommandMetadata(
   'install-from-source',
-  'Install app builds from URLs, including signed CI artifact download URLs. The command allows 600s, including up to 120s for the download; local Android and iOS install steps time out after 120s.',
+  `Install app builds from URLs, including signed CI artifact download URLs. ${iosArchiveHelp} The command allows 600s, including up to 120s for the download; local Android and iOS install steps time out after 120s.`,
   {
     source: requiredField(
       jsonSchemaField<DaemonInstallSource>(looseObjectSchema('Install source object.')),
