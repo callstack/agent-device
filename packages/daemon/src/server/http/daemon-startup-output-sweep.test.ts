@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, onTestFinished, test } from 'vitest';
+import { expect, onTestFinished, test, vi } from 'vitest';
 import { perfCaptureResourceStore } from '@agent-device/capture-kit/perf-capture-resource-store';
 import { screenRecordingResourceStore } from '@agent-device/capture-kit/screen-recording-resource-store';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
@@ -12,7 +12,19 @@ import { daemonRuntimeDepsFixture } from '../../__tests__/support/daemon-runtime
 import { makeTestScreenRecordingResource } from '../../__tests__/support/screen-recording-live-handle.ts';
 import { reserveFileOutput } from '../../resources/artifact-tracking.ts';
 import { startDaemonRuntime } from './daemon-runtime.ts';
-import { sweepDaemonOutputsAtStartup } from './daemon-startup-output-sweep.ts';
+import { sweepDaemonOutputs } from './daemon-startup-output-sweep.ts';
+
+const listening = vi.hoisted(() => ({ observe: () => {} }));
+vi.mock('./server-startup.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./server-startup.ts')>();
+  return {
+    ...actual,
+    openDaemonServers: async (...args: Parameters<typeof actual.openDaemonServers>) => {
+      listening.observe();
+      return await actual.openDaemonServers(...args);
+    },
+  };
+});
 
 const device = { platform: 'android', id: 'device-1', name: 'Pixel', kind: 'emulator' } as const;
 const producer = { lifetimeId: 'lifetime', tenantId: undefined, leaseVerifier: null };
@@ -20,156 +32,175 @@ const producer = { lifetimeId: 'lifetime', tenantId: undefined, leaseVerifier: n
 /** One daemon's state directory. A second `start` is the next daemon after a kill: no cleanup ran. */
 function daemonState() {
   const stateDir = mkdtempForTestSync('daemon-output-sweep-');
-  const outputs = path.join(stateDir, 'outputs');
   const sessionsDir = path.join(stateDir, 'sessions');
-  const write = (file: string, contents = 'content') => {
+  const write = (session: string, name: string, contents = 'content') => {
+    const file = path.join(sessionsDir, session, name);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, contents);
     return file;
   };
   return {
-    outputs,
-    record: path.join(stateDir, 'reserved-output-root'),
     stateDir,
+    sessionsDir,
     write,
-    capture: (name: string) => write(path.join(outputs, name)),
     start: () => {
       const runtime = createRuntimeStateHandle();
       onTestFinished(() => runtime.dispose());
       const diagnostics: ResourceDiagnostic[] = [];
-      runtime.run(() =>
-        sweepDaemonOutputsAtStartup(stateDir, sessionsDir, (entry) => diagnostics.push(entry)),
-      );
-      return {
-        diagnostics,
-        reserve: () =>
-          write(runtime.run(() => reserveFileOutput('screenshot', 'a.png', producer)).path),
+      runtime.run(() => sweepDaemonOutputs(stateDir, sessionsDir, (it) => diagnostics.push(it)));
+      const reserve = () => {
+        const { path: file } = runtime.run(() =>
+          reserveFileOutput('screenshot', 'a.png', producer),
+        );
+        fs.writeFileSync(file, 'image');
+        return file;
       };
+      return { diagnostics, reserve };
     },
-    manifest: (
+    record: (
       store: typeof screenRecordingResourceStore | typeof perfCaptureResourceStore,
       session: string,
-      file: string,
       lifecycle: 'open' | 'completed',
+      paths: Record<string, string>,
     ) => {
       const { envelope } = makeTestScreenRecordingResource({ name: session, device });
-      const metadata = { ...envelope.metadata, remoteCapturePath: file };
+      const metadata = { ...envelope.metadata, ...paths };
       const { resourceKind } = store;
-      write(
-        store.resolvePath(path.join(sessionsDir, session)),
-        JSON.stringify({ ...envelope, resourceKind, lifecycle, metadata }),
-      );
+      const contents = JSON.stringify({ ...envelope, resourceKind, lifecycle, metadata });
+      write(session, path.basename(store.resolvePath('.')), contents);
     },
   };
 }
 
-test('a start removes every private output that a killed daemon of the same state directory left', () => {
+const present = (files: string[]) => files.filter((file) => fs.existsSync(file));
+
+test('a start removes each output kind that a killed daemon of the same state directory left', () => {
   const state = daemonState();
   const other = daemonState();
+  const id = randomUUID;
   const left = [
     state.start().reserve(),
-    state.capture(`recording-${randomUUID()}.mp4`),
-    state.capture(`${randomUUID()}-cpu.perf.data`),
-    state.capture(`trace-${randomUUID()}.log`),
-    state.write(path.join(state.outputs, `${randomUUID()}.trace`, 'bundle', 'data')),
+    ...[
+      `recording-${id()}.mp4`,
+      `recording-${id()}.part-002.webm`,
+      `recording-${id()}.gesture-telemetry.json`,
+      `trace-${id()}.log`,
+      `${id()}-perf-cpu-profile.trace/bundle`,
+      `${id()}-perf-trace.trace/bundle`,
+      `${id()}-app.perfetto-trace`,
+      `${id()}-cpu.perf.data`,
+      `${id()}.trace/bundle`,
+    ].map((name) => state.write('done', name)),
   ];
-  state.manifest(screenRecordingResourceStore, 'done', left[1]!, 'completed');
-  const session = path.join(state.stateDir, 'sessions', 'done');
+  state.record(screenRecordingResourceStore, 'done', 'completed', { remoteCapturePath: left[1]! });
   const kept = [
     other.start().reserve(),
-    other.capture(`recording-${randomUUID()}.mp4`),
-    state.capture('placed-by-hand.mp4'),
-    state.write(path.join(session, 'recording-1.mp4')),
-    state.write(path.join(session, `recording-${randomUUID()}.mp4`)),
-    state.write(path.join(session, 'trace.log')),
-    state.write(path.join(session, 'flow.ad')),
-    state.write(path.join(state.stateDir, 'network-har', 'lease.har')),
+    other.write('done', `recording-${id()}.mp4`),
+    ...[
+      'recording-1.mp4',
+      'trace.log',
+      'flow.ad',
+      `my-recording-${id()}.mp4`,
+      `recording-${id()}.mp4.bak`,
+      `${id()}.har`,
+      `artifacts/recording-${id()}.mp4`,
+    ].map((name) => state.write('done', name)),
   ];
 
   expect(state.start().diagnostics).toEqual([]);
-
-  expect(left.filter((file) => fs.existsSync(file))).toEqual([]);
-  expect(kept.filter((file) => !fs.existsSync(file))).toEqual([]);
-  expect(fs.existsSync(state.record)).toBe(false);
+  expect(present(left)).toEqual([]);
+  expect(present(kept)).toEqual(kept);
 });
 
 test('an unfinished capture keeps its files until it completes', () => {
   const state = daemonState();
   const id = randomUUID();
-  const recording = [
-    state.capture(`recording-${id}.mp4`),
-    state.capture(`recording-${id}.part-002.mp4`),
-    state.capture(`recording-${id}.gesture-telemetry.json`),
-  ];
-  const profile = state.capture(`${randomUUID()}-cpu.perf.data`);
-  const earlier = state.capture(`recording-${randomUUID()}.mp4`);
-  state.manifest(screenRecordingResourceStore, 'one', recording[0]!, 'open');
-  state.manifest(perfCaptureResourceStore, 'two', profile, 'open');
-
+  const recording = ['.mp4', '.part-002.mp4', '.gesture-telemetry.json'].map((suffix) =>
+    state.write('one', `recording-${id}${suffix}`),
+  );
+  const earlier = state.write('one', `recording-${randomUUID()}.mp4`);
+  const profile = state.write('two', `${randomUUID()}-cpu.perf.data`);
+  const unnamed = state.write('three', `${randomUUID()}-cpu.perf.data`);
+  const settle = (lifecycle: 'open' | 'completed') => {
+    state.record(screenRecordingResourceStore, 'one', lifecycle, {
+      remoteCapturePath: recording[0]!,
+    });
+    state.record(perfCaptureResourceStore, 'two', lifecycle, { remoteCaptureOutputPath: profile });
+    state.record(perfCaptureResourceStore, 'three', lifecycle, {});
+  };
+  settle('open');
   expect(state.start().diagnostics).toEqual([]);
-  expect([...recording, profile].every((file) => fs.existsSync(file))).toBe(true);
-  expect(fs.existsSync(earlier)).toBe(false);
+  expect(present([...recording, earlier, profile, unnamed])).toEqual([
+    ...recording,
+    profile,
+    unnamed,
+  ]);
 
-  state.manifest(screenRecordingResourceStore, 'one', recording[0]!, 'completed');
-  state.manifest(perfCaptureResourceStore, 'two', profile, 'completed');
+  settle('completed');
   state.start();
-  expect(fs.readdirSync(state.outputs)).toEqual([]);
+  expect(present([...recording, profile, unnamed])).toEqual([]);
 });
 
-test('an unreadable capture record keeps every capture file and says so', () => {
+test.skipIf(process.platform === 'win32').each([
+  [
+    'links elsewhere',
+    (state: ReturnType<typeof daemonState>) =>
+      fs.symlinkSync(state.stateDir, path.join(state.sessionsDir, 'linked')),
+  ],
+  [
+    'has an unreadable record',
+    (state: ReturnType<typeof daemonState>) =>
+      state.write('broken', 'screen-recording.resource.json', '{'),
+  ],
+  [
+    'cannot be listed',
+    (state: ReturnType<typeof daemonState>) => {
+      state.write('closed', 'file');
+      fs.chmodSync(path.join(state.sessionsDir, 'closed'), 0o000);
+      onTestFinished(() => fs.chmodSync(path.join(state.sessionsDir, 'closed'), 0o700));
+    },
+  ],
+])('a session entry that %s keeps every capture file and is reported', (_name, damage) => {
   const state = daemonState();
-  const recording = state.capture(`recording-${randomUUID()}.mp4`);
-  const record = screenRecordingResourceStore.resolvePath(path.join(state.stateDir, 'sessions/x'));
-  state.write(record, '{');
+  const reserved = state.start().reserve();
+  const recording = state.write('done', `recording-${randomUUID()}.mp4`);
+  damage(state);
 
   expect(state.start().diagnostics).toMatchObject([
-    { phase: 'daemon_output_sweep_failed', resourcePath: state.outputs },
+    { phase: 'daemon_output_sweep_failed', resourcePath: state.sessionsDir },
   ]);
-  expect(fs.existsSync(recording)).toBe(true);
+  expect(present([recording, reserved])).toEqual([recording]);
 });
 
 test.skipIf(process.platform === 'win32')(
-  'a tampered or foreign recorded path deletes nothing and is cleared',
+  'a linked sessions root is swept without following links',
   () => {
     const state = daemonState();
-    const user = path.dirname(state.write(path.join(state.stateDir, 'user', 'keep')));
-    const unprefixed = mkdtempForTestSync('someone-else-');
-    const temporary = path.dirname(unprefixed);
-    const link = path.join(temporary, `agent-device-outputs-${randomUUID()}`);
+    const volume = mkdtempForTestSync('daemon-output-volume-');
+    fs.symlinkSync(volume, state.sessionsDir);
+    const recording = state.write('done', `recording-${randomUUID()}.mp4`);
+    const user = path.join(state.stateDir, 'user.mp4');
+    fs.writeFileSync(user, 'user');
+    const link = path.join(state.sessionsDir, 'done', `${randomUUID()}.trace`);
     fs.symlinkSync(user, link);
-    onTestFinished(() => fs.unlinkSync(link));
+    const reserved = path.dirname(state.start().reserve());
+    fs.symlinkSync(state.stateDir, `${reserved}-link`);
+    onTestFinished(() => fs.unlinkSync(`${reserved}-link`));
 
-    for (const recorded of [user, link, unprefixed, temporary]) {
-      fs.writeFileSync(state.record, recorded);
-      expect(state.start().diagnostics, recorded).toMatchObject([
-        { phase: 'daemon_output_sweep_failed', resourcePath: state.record },
-      ]);
-      expect(fs.existsSync(recorded)).toBe(true);
-      expect(fs.existsSync(path.join(user, 'keep'))).toBe(true);
-      expect(fs.existsSync(state.record)).toBe(false);
-    }
+    expect(state.start().diagnostics).toEqual([]);
+    expect(present([recording, link, reserved])).toEqual([]);
+    expect(present([user, `${reserved}-link`])).toHaveLength(2);
   },
 );
 
-test.skipIf(process.platform === 'win32')('the sweep never follows a link', () => {
-  const state = daemonState();
-  const target = state.write(path.join(state.stateDir, 'user', `recording-${randomUUID()}.mp4`));
-  fs.symlinkSync(path.dirname(target), state.outputs);
-  expect(state.start().diagnostics).toHaveLength(1);
-  expect(fs.existsSync(target)).toBe(true);
-
-  fs.unlinkSync(state.outputs);
-  fs.mkdirSync(state.outputs);
-  fs.symlinkSync(path.dirname(target), path.join(state.outputs, `${randomUUID()}.trace`));
-  expect(state.start().diagnostics).toEqual([]);
-  expect(fs.readdirSync(state.outputs)).toEqual([]);
-  expect(fs.existsSync(target)).toBe(true);
-});
-
 test('a daemon sweeps before it listens, and starts when the sweep fails', async () => {
   const state = daemonState();
-  const recording = state.capture(`recording-${randomUUID()}.mp4`);
+  const recording = state.write('done', `recording-${randomUUID()}.mp4`);
   const start = async () => {
+    let atListening: string[] | undefined;
+    listening.observe = () => {
+      atListening = present([recording]);
+    };
     const runtime = await startDaemonRuntime({
       host: createTestHostEnvironment({
         env: {
@@ -185,13 +216,13 @@ test('a daemon sweeps before it listens, and starts when the sweep fails', async
     });
     expect(runtime.httpPort).toBeTypeOf('number');
     await runtime.close();
+    return atListening;
   };
-  await start();
-  expect(fs.existsSync(recording)).toBe(false);
+  expect(await start()).toEqual([]);
 
-  fs.rmdirSync(state.outputs);
-  fs.writeFileSync(state.outputs, 'not a directory');
-  await start();
+  fs.writeFileSync(recording, 'content');
+  state.write('broken', 'screen-recording.resource.json', '{');
+  expect(await start()).toEqual([recording]);
   expect(fs.readFileSync(resolveDaemonPaths(state.stateDir).logPath, 'utf8')).toContain(
     'daemon_output_sweep_failed',
   );

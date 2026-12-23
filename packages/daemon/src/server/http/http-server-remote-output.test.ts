@@ -271,7 +271,7 @@ async function handleRecordingRequest(
   return response;
 }
 
-test('remote recording without client metadata stays in the daemon outputs and downloads by ID', async () => {
+test('remote recording without client metadata stays in its session and downloads by ID', async () => {
   const harness = makeRecordRuntimeHarness('remote-record-output-');
   const root = mkdtempForTestSync('remote-record-victim-');
   const victim = path.join(root, 'protected.mp4');
@@ -292,7 +292,7 @@ test('remote recording without client metadata stays in the daemon outputs and d
       expect(started.result?.ok).toBe(true);
       const source = harness.runtime.start.mock.calls[0]![0].outputPath;
       expect(path.dirname(source)).toBe(
-        path.join(harness.sessionStore.resolveDaemonStateDir(), 'outputs'),
+        harness.sessionStore.resolveSessionDir(harness.sessionName),
       );
       expect(started.result?.data?.outPath).toBe(path.basename(source));
       expect(started.result?.data?.sessionStateDir).toBeUndefined();

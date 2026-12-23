@@ -83,7 +83,7 @@ test('record start without a path records a remote caller default on the daemon 
   });
   const [input] = harness.runtime.start.mock.calls[0]!;
   expect(path.dirname(input.outputPath)).toBe(
-    path.join(harness.sessionStore.resolveDaemonStateDir(), 'outputs'),
+    harness.sessionStore.resolveSessionDir(harness.sessionName),
   );
   expect(path.basename(input.outputPath)).toMatch(/^recording-[a-f0-9-]{36}\.mp4$/);
   expect(input.clientOutputPath).toBe('/client/project/recording-1.mp4');

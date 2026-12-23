@@ -650,10 +650,6 @@ async function startDaemonRuntimeOnHost(
     stopMetadataLossWatch();
   });
   const startupDiagnostics: ResourceDiagnostic[] = [];
-  const { sweepDaemonOutputsAtStartup } = await import('./daemon-startup-output-sweep.ts');
-  sweepDaemonOutputsAtStartup(baseDir, sessionsDir, (diagnostic) =>
-    startupDiagnostics.push(diagnostic),
-  );
   await deps.ownerLifecycle.configureForDaemonLock({
     stateDir: baseDir,
     hasDeviceClaimAuthority: (device) => processOwnsActiveDeviceClaim(device, env),
@@ -694,6 +690,9 @@ async function startDaemonRuntimeOnHost(
   });
   const { openDaemonServers, reconcileDeviceClaimsForDaemonStartup } =
     await import('./server-startup.ts');
+  const { sweepDaemonOutputs } = await import('./daemon-startup-output-sweep.ts');
+  registration.assertHeld();
+  sweepDaemonOutputs(baseDir, sessionsDir, (diagnostic) => startupDiagnostics.push(diagnostic));
   options.startupProgress?.report('recovery-finished');
   const { servers, socketPort, httpPort, localSocket } = await openDaemonServers(
     daemonServerMode,

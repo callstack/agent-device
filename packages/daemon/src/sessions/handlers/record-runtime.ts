@@ -345,7 +345,8 @@ function prepareRecordingStart(params: RecordRuntimeHandlerParams, session: Sess
     outputPaths: resolveRecordingStartPaths(
       params.req,
       session.device.platform,
-      params.sessionStore,
+      params.sessionStore.host.cwd,
+      params.sessionStore.ensureSessionDir(params.sessionName),
       params.suiteRecording,
     ),
   };
@@ -357,10 +358,10 @@ type RecordingStartPaths = RecordingOutputPaths &
 function resolveRecordingStartPaths(
   req: DaemonRequest,
   platform: Platform,
-  sessionStore: SessionStore,
+  hostCwd: string,
+  sessionDir: string,
   suiteRecording?: true,
 ): RecordingStartPaths {
-  const hostCwd = sessionStore.host.cwd;
   const requestedPath = req.positionals?.[1];
   const clientOutputPath = req.meta?.clientArtifactPaths?.outPath;
   const remotePlaceholder =
@@ -374,10 +375,7 @@ function resolveRecordingStartPaths(
     const extension = recordingExtensionForPlatform(platform);
     return {
       ...resolveRecordingOutputPaths({
-        requestedPath: path.join(
-          sessionStore.ensureCaptureOutputDir(),
-          `recording-${randomUUID()}${extension}`,
-        ),
+        requestedPath: path.join(sessionDir, `recording-${randomUUID()}${extension}`),
         platform,
         cwd: hostCwd,
       }),

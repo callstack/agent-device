@@ -1,8 +1,4 @@
 import fs, { type Stats } from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { publishDurableFileSync } from './internal/atomic-publish.ts';
-import { openVerifiedFileForRead } from './internal/verified-file.ts';
 import { untrustedAncestryExposure } from './internal/script-destination.ts';
 
 export {
@@ -100,49 +96,4 @@ export function isOwnerControlledDirectoryPath(directory: string): boolean {
     current += '/';
   }
   return isOwnerControlledDirectory(stat);
-}
-
-/**
- * One private directory in the system temporary directory whose path the file `record` keeps, so a
- * later process can prove which one is its own. `open` creates it on first use and again after the
- * host cleaned it. `removeRecorded` deletes only a real directory of this user with `prefix` directly
- * in the temporary directory, refuses any other recorded path, and clears the record either way.
- */
-export function privateTemporaryRoot(prefix: string, record: string) {
-  const parent = path.resolve(os.tmpdir());
-  let current: string | undefined;
-  const isOwn = (root: string): boolean => {
-    const stat = fs.lstatSync(root, { throwIfNoEntry: false });
-    return (
-      path.dirname(root) === parent &&
-      path.basename(root).startsWith(prefix) &&
-      stat?.isDirectory() === true &&
-      stat.uid === (process.getuid?.() ?? stat.uid)
-    );
-  };
-  return {
-    open(): string {
-      if (current && isOwn(current)) return current;
-      const root = fs.mkdtempSync(path.join(parent, prefix));
-      publishDurableFileSync({ destination: record, contents: root });
-      return (current = root);
-    },
-    remove(): void {
-      if (current && isOwn(current)) fs.rmSync(current, { recursive: true, force: true });
-    },
-    removeRecorded(): void {
-      const descriptor = openVerifiedFileForRead(record);
-      if (descriptor === undefined) return;
-      try {
-        const root = fs.readFileSync(descriptor, 'utf8');
-        if (isOwn(root)) fs.rmSync(root, { recursive: true });
-        else if (fs.lstatSync(root, { throwIfNoEntry: false })) {
-          throw new Error(`The recorded path is not a private temporary directory: ${root}`);
-        }
-      } finally {
-        fs.closeSync(descriptor);
-        fs.rmSync(record);
-      }
-    },
-  };
 }
