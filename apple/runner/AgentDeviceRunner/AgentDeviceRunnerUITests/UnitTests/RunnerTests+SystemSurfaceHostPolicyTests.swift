@@ -33,17 +33,55 @@ extension RunnerTests {
   }
 
   func testSpringboardOverlayPolicyDetectsFullScreenOverlayAndAvoidsFalsePositives() {
-    let portraitFrame = CGRect(x: 0, y: 0, width: 390, height: 844)
+    let portraitSize = CGSize(width: 390, height: 844)
+    let portraitFrame = CGRect(origin: .zero, size: portraitSize)
     let landscapeFrame = CGRect(x: 0, y: 0, width: 844, height: 390)
     let appPid = 410
     let sbPid = 55
+
+    // Only a `reported` viewport filling the display at origin produces a reference frame.
+    XCTAssertEqual(
+      SystemOverlayOwnershipPolicy.reportedFullScreenFrame(
+        viewportKind: "reported",
+        viewportRect: portraitFrame,
+        portraitSize: portraitSize
+      ),
+      portraitFrame
+    )
+    XCTAssertEqual(
+      SystemOverlayOwnershipPolicy.reportedFullScreenFrame(
+        viewportKind: "reported",
+        viewportRect: landscapeFrame,
+        portraitSize: portraitSize
+      ),
+      landscapeFrame
+    )
+    XCTAssertNil(
+      SystemOverlayOwnershipPolicy.reportedFullScreenFrame(
+        viewportKind: "derived",
+        viewportRect: portraitFrame,
+        portraitSize: portraitSize
+      )
+    )
+    XCTAssertNil(
+      SystemOverlayOwnershipPolicy.reportedFullScreenFrame(
+        viewportKind: "missing",
+        viewportRect: nil,
+        portraitSize: portraitSize
+      )
+    )
+    XCTAssertNil(
+      SystemOverlayOwnershipPolicy.reportedFullScreenFrame(
+        viewportKind: "reported",
+        viewportRect: CGRect(x: 40, y: 40, width: 600, height: 800),
+        portraitSize: CGSize(width: 1024, height: 1366)
+      )
+    )
 
     // Portrait full-screen overlay probes exact center and upper-center points.
     var probedPoints: [CGPoint] = []
     let coveredPortrait = SystemOverlayOwnershipPolicy.isSpringboardOverlayCoveringTarget(
       referenceFrame: portraitFrame,
-      isWindowedOrNonPrimary: false,
-      appFillsReferenceFrame: true,
       targetBundleId: "com.example.app",
       targetProcessId: appPid,
       springboardProcessId: sbPid
@@ -54,12 +92,10 @@ extension RunnerTests {
     XCTAssertTrue(coveredPortrait)
     XCTAssertEqual(probedPoints, [CGPoint(x: 195, y: 422), CGPoint(x: 195, y: 253.2)])
 
-    // Landscape uses the oriented reference frame so both probes stay on screen.
+    // Landscape uses the reported oriented frame so both probes stay on screen.
     probedPoints.removeAll()
     let coveredLandscape = SystemOverlayOwnershipPolicy.isSpringboardOverlayCoveringTarget(
       referenceFrame: landscapeFrame,
-      isWindowedOrNonPrimary: false,
-      appFillsReferenceFrame: true,
       targetBundleId: "com.example.app",
       targetProcessId: appPid,
       springboardProcessId: sbPid
@@ -70,12 +106,10 @@ extension RunnerTests {
     XCTAssertTrue(coveredLandscape)
     XCTAssertEqual(probedPoints, [CGPoint(x: 422, y: 195), CGPoint(x: 422, y: 117)])
 
-    // Unknown orientation / missing reference frame skips probing entirely.
+    // Missing reference frame skips probing entirely.
     probedPoints.removeAll()
-    let unknownOrientation = SystemOverlayOwnershipPolicy.isSpringboardOverlayCoveringTarget(
+    let missingFrame = SystemOverlayOwnershipPolicy.isSpringboardOverlayCoveringTarget(
       referenceFrame: nil,
-      isWindowedOrNonPrimary: false,
-      appFillsReferenceFrame: true,
       targetBundleId: "com.example.app",
       targetProcessId: appPid,
       springboardProcessId: sbPid
@@ -83,59 +117,13 @@ extension RunnerTests {
       probedPoints.append(point)
       return true
     }
-    XCTAssertFalse(unknownOrientation)
-    XCTAssertTrue(probedPoints.isEmpty)
-
-    // Windowed or non-primary iPad multitasking layouts never probe.
-    probedPoints.removeAll()
-    let windowed = SystemOverlayOwnershipPolicy.isSpringboardOverlayCoveringTarget(
-      referenceFrame: portraitFrame,
-      isWindowedOrNonPrimary: true,
-      appFillsReferenceFrame: true,
-      targetBundleId: "com.example.app",
-      targetProcessId: appPid,
-      springboardProcessId: sbPid
-    ) { point in
-      probedPoints.append(point)
-      return true
-    }
-    XCTAssertFalse(windowed)
-    XCTAssertTrue(probedPoints.isEmpty)
-
-    // Off-center or partial-screen app frame fails the full-screen check before probing.
-    XCTAssertFalse(
-      SystemOverlayOwnershipPolicy.appFillsReferenceFrame(
-        CGRect(x: 40, y: 40, width: 600, height: 800),
-        referenceFrame: CGRect(x: 0, y: 0, width: 1024, height: 1366)
-      )
-    )
-    XCTAssertTrue(
-      SystemOverlayOwnershipPolicy.appFillsReferenceFrame(
-        landscapeFrame,
-        referenceFrame: landscapeFrame
-      )
-    )
-    probedPoints.removeAll()
-    let partialApp = SystemOverlayOwnershipPolicy.isSpringboardOverlayCoveringTarget(
-      referenceFrame: portraitFrame,
-      isWindowedOrNonPrimary: false,
-      appFillsReferenceFrame: false,
-      targetBundleId: "com.example.app",
-      targetProcessId: appPid,
-      springboardProcessId: sbPid
-    ) { point in
-      probedPoints.append(point)
-      return true
-    }
-    XCTAssertFalse(partialApp)
+    XCTAssertFalse(missingFrame)
     XCTAssertTrue(probedPoints.isEmpty)
 
     // Normal visible app: short-circuits on the first probe without extra IPC.
     probedPoints.removeAll()
     let normal = SystemOverlayOwnershipPolicy.isSpringboardOverlayCoveringTarget(
       referenceFrame: portraitFrame,
-      isWindowedOrNonPrimary: false,
-      appFillsReferenceFrame: true,
       targetBundleId: "com.example.app",
       targetProcessId: appPid,
       springboardProcessId: sbPid
@@ -149,8 +137,6 @@ extension RunnerTests {
     // Partial overlay covering only center or only upper band must not trigger.
     let partial = SystemOverlayOwnershipPolicy.isSpringboardOverlayCoveringTarget(
       referenceFrame: portraitFrame,
-      isWindowedOrNonPrimary: false,
-      appFillsReferenceFrame: true,
       targetBundleId: "com.example.app",
       targetProcessId: appPid,
       springboardProcessId: sbPid
@@ -162,8 +148,6 @@ extension RunnerTests {
     // Explicit SpringBoard target must never trigger the overlay warning.
     let explicitSpringboard = SystemOverlayOwnershipPolicy.isSpringboardOverlayCoveringTarget(
       referenceFrame: portraitFrame,
-      isWindowedOrNonPrimary: false,
-      appFillsReferenceFrame: true,
       targetBundleId: "com.apple.springboard",
       targetProcessId: sbPid,
       springboardProcessId: sbPid

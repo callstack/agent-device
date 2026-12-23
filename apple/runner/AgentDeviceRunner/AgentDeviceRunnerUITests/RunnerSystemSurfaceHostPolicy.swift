@@ -45,28 +45,37 @@ enum SystemOverlayOwnershipPolicy {
     ]
   }
 
-  /// True when an app frame fills the oriented screen reference frame (exact origin and size),
-  /// matching the physical-device fallback used when AXRuntime omits the primary application.
-  static func appFillsReferenceFrame(_ appFrame: CGRect, referenceFrame: CGRect) -> Bool {
-    guard !appFrame.isNull, !appFrame.isEmpty, !referenceFrame.isNull, !referenceFrame.isEmpty else {
-      return false
-    }
-    return appFrame.origin == referenceFrame.origin && appFrame.size == referenceFrame.size
+  /// Returns the screen reference frame when the finished capture already carries a `reported`
+  /// viewport that fills the sole display at origin in either portrait or landscape orientation.
+  /// Avoids any extra live `app.frame` or orientation read after capture.
+  static func reportedFullScreenFrame(
+    viewportKind: String?,
+    viewportRect: CGRect?,
+    portraitSize: CGSize
+  ) -> CGRect? {
+    guard viewportKind == "reported",
+      let frame = viewportRect,
+      !frame.isNull,
+      !frame.isEmpty,
+      portraitSize.width > 0,
+      portraitSize.height > 0,
+      frame.origin == .zero,
+      frame.size == portraitSize
+        || frame.size == CGSize(width: portraitSize.height, height: portraitSize.width)
+    else { return nil }
+    return frame
   }
 
-  /// True when SpringBoard owns every central probe point over a full-screen, non-windowed,
-  /// non-SpringBoard target in a known interface orientation. Short-circuits on the first miss.
+  /// True when SpringBoard owns every central probe point over a non-SpringBoard target inside a
+  /// proven full-screen `reported` viewport. Short-circuits on the first miss.
   static func isSpringboardOverlayCoveringTarget(
     referenceFrame: CGRect?,
-    isWindowedOrNonPrimary: Bool,
-    appFillsReferenceFrame: Bool,
     targetBundleId: String?,
     targetProcessId: Int?,
     springboardProcessId: Int?,
     springboardOwnsPoint: (CGPoint) -> Bool
   ) -> Bool {
-    guard !isWindowedOrNonPrimary, appFillsReferenceFrame,
-      let referenceFrame,
+    guard let referenceFrame,
       let springboardPid = springboardProcessId, springboardPid > 0
     else { return false }
     if targetBundleId == springboardBundleId { return false }

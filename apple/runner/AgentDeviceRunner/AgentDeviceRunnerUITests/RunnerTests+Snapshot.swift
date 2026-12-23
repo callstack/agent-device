@@ -416,7 +416,7 @@ extension RunnerTests {
     )
     if target.checksSpringboardOverlay,
       payload.runnerFatal != true,
-      detectSpringboardOverlayCovering(target: target)
+      detectSpringboardOverlayCovering(target: target, snapshotViewport: payload.snapshotViewport)
     {
       payload.springboardOverlay = true
     }
