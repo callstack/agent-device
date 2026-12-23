@@ -123,7 +123,7 @@ Device Router shows waived amounts separately. It charges $0 for device pools an
 
 ### Metro hot reload
 
-To book an ADC Android phone for Metro, use version 0.22.11 or later of both `agent-device` and `@agent-device/adc`. Replace `metro-phone` with a unique session name for each job.
+To book an ADC Android phone for Metro, use version 0.22.11 or later of both `agent-device` and `@agent-device/adc`. Without `--vendor adc`, DeviceRouter sends a `metro-tunnel` request to another provider even if you name the device. Replace `metro-phone` with a unique session name for each job.
 
 ```bash
 agent-device connect cloud --platform android --max-minutes 10 --max-usd 0.50 --vendor adc --needs metro-tunnel --session metro-phone
