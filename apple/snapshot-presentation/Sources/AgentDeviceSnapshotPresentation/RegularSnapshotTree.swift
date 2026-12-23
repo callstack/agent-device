@@ -36,6 +36,15 @@ public struct RegularSnapshotTree {
 
   /// Appends an admitted node. Children of a rejected duplicate retain the duplicate's parent.
   public mutating func append(_ node: RawAXNode, elementType: String, to nodes: inout [RawAXNode]) -> Bool {
+    appendResolvingDuplicate(node, elementType: elementType, to: &nodes) == nil
+  }
+
+  /// Appends an admitted node, returning `nil` when kept or the surviving duplicate's index when dropped.
+  public mutating func appendResolvingDuplicate(
+    _ node: RawAXNode,
+    elementType: String,
+    to nodes: inout [RawAXNode]
+  ) -> Int? {
     let identity = policy.identity(
       elementType: elementType,
       label: node.label ?? "",
@@ -54,10 +63,10 @@ public struct RegularSnapshotTree {
       {
         nodes[firstIndex].focused = true
       }
-      return false
+      return firstIndex
     }
     firstIndexByIdentity[identity] = node.index
     nodes.append(node)
-    return true
+    return nil
   }
 }

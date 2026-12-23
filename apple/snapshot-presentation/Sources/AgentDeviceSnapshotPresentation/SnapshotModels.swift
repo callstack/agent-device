@@ -52,6 +52,9 @@ public struct RawAXNode: Equatable {
   public var roleContext: SnapshotRoleContext?
   public var actions: [String]?
   public var isRemote: Bool
+  /// When deduplication drops this node's immediate parent, the surviving twin's index so
+  /// `SnapshotGeometrySpace.normalized` still sees the dropped host without altering `parentIndex`.
+  public var droppedParentIndex: Int?
 
   public init(
     index: Int,
@@ -70,7 +73,8 @@ public struct RawAXNode: Equatable {
     hiddenContentAbove: Bool?,
     hiddenContentBelow: Bool?,
     actions: [String]? = nil,
-    isRemote: Bool = false
+    isRemote: Bool = false,
+    droppedParentIndex: Int? = nil
   ) {
     self.index = index
     self.type = type
@@ -89,6 +93,7 @@ public struct RawAXNode: Equatable {
     self.hiddenContentBelow = hiddenContentBelow
     self.actions = actions
     self.isRemote = isRemote
+    self.droppedParentIndex = droppedParentIndex
   }
 
   func replacing(rect: SnapshotRect, hittable: Bool?) -> RawAXNode {

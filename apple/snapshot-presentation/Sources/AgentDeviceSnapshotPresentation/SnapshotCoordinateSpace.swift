@@ -268,31 +268,40 @@ extension SnapshotGeometrySpace {
     let carriers = SnapshotVisibilityFold.visibilityExemptCarrierTypes
     for (position, node) in nodes.enumerated() {
       let parentIndex = node.parentIndex.flatMap { $0 >= 0 && $0 < position ? $0 : nil }
-      let parentType = parentIndex.map { nodes[$0].type }
+      let structuralIndex = structuralParentIndex(of: node, at: position)
       let parentSpace = parentIndex.map { spaces[$0] } ?? .appOrientation
       let baseSpace = space(
         reportedType: node.type,
-        parentType: parentType,
+        parentType: parentIndex.map { nodes[$0].type },
         reportedFrame: node.rect.cgRect,
         inheritedFrom: parentSpace,
         viewport: viewport
       )
-      let nodeIsSurfaceHost = isSurfaceHost(
+      let structuralType = structuralIndex.map { nodes[$0].type }
+      let structuralIsSurfaceHost = isSurfaceHost(
         isWindow: carriers.contains(node.type),
-        parentIsWindow: parentType.map { carriers.contains($0) } ?? false
+        parentIsWindow: structuralType.map { carriers.contains($0) } ?? false
       )
       let nodeSpace: SnapshotGeometrySpace
       if node.isRemote,
-        let parentIndex,
-        !nodes[parentIndex].isRemote,
-        !nodeIsSurfaceHost,
-        !hasWebViewAncestor(from: parentIndex, in: nodes),
+        let structuralIndex,
+        !nodes[structuralIndex].isRemote,
+        !structuralIsSurfaceHost,
+        !hasWebViewAncestor(from: structuralIndex, in: nodes),
+        !(parentIndex.map { hasWebViewAncestor(from: $0, in: nodes) } ?? false),
         let offset = remoteHostOffset(
           for: node.rect.cgRect,
-          startingAt: parentIndex,
+          startingAt: structuralIndex,
           in: nodes,
           spaces: spaces
-        )
+        ) ?? parentIndex.flatMap({
+          remoteHostOffset(
+            for: node.rect.cgRect,
+            startingAt: $0,
+            in: nodes,
+            spaces: spaces
+          )
+        })
       {
         nodeSpace = .windowContent(offset: offset)
       } else {
@@ -316,11 +325,16 @@ extension SnapshotGeometrySpace {
     return result
   }
 
+  private static func structuralParentIndex(of node: RawAXNode, at index: Int) -> Int? {
+    let candidate = node.droppedParentIndex ?? node.parentIndex
+    return candidate.flatMap { $0 >= 0 && $0 < index ? $0 : nil }
+  }
+
   private static func hasWebViewAncestor(from startIndex: Int, in nodes: [RawAXNode]) -> Bool {
     var current: Int? = startIndex
     while let index = current {
       if nodes[index].type == "WebView" { return true }
-      current = nodes[index].parentIndex.flatMap { $0 >= 0 && $0 < index ? $0 : nil }
+      current = structuralParentIndex(of: nodes[index], at: index)
     }
     return false
   }
@@ -341,7 +355,7 @@ extension SnapshotGeometrySpace {
       ) {
         return offset
       }
-      current = ancestor.parentIndex.flatMap { $0 >= 0 && $0 < index ? $0 : nil }
+      current = structuralParentIndex(of: ancestor, at: index)
     }
     return nil
   }

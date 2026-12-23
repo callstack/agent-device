@@ -48,6 +48,7 @@ extension RunnerTests {
     let snapshot: XCUIElementSnapshot
     let depth: Int
     let parentIndex: Int?
+    let droppedParentIndex: Int?
   }
 
   /// The acquisition work bound for a tree walk: raw traversal depth only. A regular capture carries
@@ -291,7 +292,7 @@ extension RunnerTests {
     var stack: [SnapshotTraversalEntry] = []
     if Self.canDescendAtRawDepth(0, hint: hint) {
       stack = rootChildren.map {
-        SnapshotTraversalEntry(snapshot: $0, depth: 1, parentIndex: 0)
+        SnapshotTraversalEntry(snapshot: $0, depth: 1, parentIndex: 0, droppedParentIndex: nil)
       }
     }
 
@@ -307,13 +308,25 @@ extension RunnerTests {
         depth: depth,
         index: nodes.count,
         parentIndex: entry.parentIndex,
-        isRemote: snapshotIsRemote(snapshot)
+        isRemote: snapshotIsRemote(snapshot),
+        droppedParentIndex: entry.droppedParentIndex
       )
-      let included = regularTree.append(node, elementType: String(describing: snapshot.elementType), to: &nodes)
+      let duplicateIndex = regularTree.appendResolvingDuplicate(
+        node,
+        elementType: String(describing: snapshot.elementType),
+        to: &nodes
+      )
+      let included = duplicateIndex == nil
       let currentIndex = included ? node.index : entry.parentIndex
+      let nextDroppedParentIndex = duplicateIndex
       for child in snapshot.children.reversed() {
         stack.append(
-          SnapshotTraversalEntry(snapshot: child, depth: depth + 1, parentIndex: currentIndex)
+          SnapshotTraversalEntry(
+            snapshot: child,
+            depth: depth + 1,
+            parentIndex: currentIndex,
+            droppedParentIndex: nextDroppedParentIndex
+          )
         )
       }
 
