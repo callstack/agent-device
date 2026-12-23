@@ -275,42 +275,56 @@ async function refuseUnreachedTarget(
       }),
     'deadline',
   );
-  switch (verdict.kind) {
-    case 'target':
-    case 'inapplicable':
-      return;
-    case 'other': {
-      const nodes = resolved.preAction?.nodes;
-      if (nodes && isVirtualContainerHost(nodes, node, verdict.receiver)) {
-        return;
-      }
-      if (nodes && isNonOverlappingTabBarSibling(nodes, node, point, verdict.receiver)) {
-        return;
-      }
-      if (!nodes || !isNestedTouchControl(nodes, node)) {
-        throw coveredRefusal(resolved, node, action, verdict.receiver);
-      }
-      throw targetRefusal(
-        resolved,
-        node,
-        INTERACTION_ERROR_REASONS.targetNotHittable.reason,
-        'is not hittable: a tap would land on another element.',
-        'Reveal the control (for example swipe its row), then take a fresh snapshot -i.',
-      );
-    }
-    case 'unknown': {
-      const recovery = unnamedTargetAtScrollEdge(resolved)
-        ? 'If the target is clipped, scroll it fully into view, then take a fresh snapshot -i and retry.'
-        : 'Take a fresh snapshot -i and retry.';
-      throw targetRefusal(
-        resolved,
-        node,
-        INTERACTION_ERROR_REASONS.targetReceiverUnconfirmed.reason,
-        'could not be confirmed as the element a tap would reach.',
-        `${recovery} If it refuses again, inspect with screenshot. A coordinate press skips this check, so use one only at a point the screenshot shows uncovered.`,
-      );
-    }
+  if (verdict.kind === 'target' || verdict.kind === 'inapplicable') return;
+  if (verdict.kind === 'other') {
+    const error = otherReceiverRefusal(resolved, node, point, action, verdict.receiver);
+    if (error) throw error;
+    return;
   }
+  throw unconfirmedReceiverRefusal(resolved, node);
+}
+
+function otherReceiverRefusal(
+  resolved: ResolvedElementTarget,
+  node: NonNullable<ResolvedElementTarget['node']>,
+  point: Point,
+  action: ResolveInteractionTargetParams['action'],
+  receiver: TouchReceiverElement,
+): AppError | undefined {
+  const nodes = resolved.preAction?.nodes;
+  if (
+    nodes &&
+    (isVirtualContainerHost(nodes, node, receiver) ||
+      isNonOverlappingTabBarSibling(nodes, node, point, receiver))
+  ) {
+    return undefined;
+  }
+  if (!nodes || !isNestedTouchControl(nodes, node)) {
+    return coveredRefusal(resolved, node, action, receiver);
+  }
+  return targetRefusal(
+    resolved,
+    node,
+    INTERACTION_ERROR_REASONS.targetNotHittable.reason,
+    'is not hittable: a tap would land on another element.',
+    'Reveal the control (for example swipe its row), then take a fresh snapshot -i.',
+  );
+}
+
+function unconfirmedReceiverRefusal(
+  resolved: ResolvedElementTarget,
+  node: NonNullable<ResolvedElementTarget['node']>,
+): AppError {
+  const recovery = unnamedTargetAtScrollEdge(resolved)
+    ? 'If the target is clipped, scroll it fully into view, then take a fresh snapshot -i and retry.'
+    : 'Take a fresh snapshot -i and retry.';
+  return targetRefusal(
+    resolved,
+    node,
+    INTERACTION_ERROR_REASONS.targetReceiverUnconfirmed.reason,
+    'could not be confirmed as the element a tap would reach.',
+    `${recovery} If it refuses again, inspect with screenshot. A coordinate press skips this check, so use one only at a point the screenshot shows uncovered.`,
+  );
 }
 
 function isVirtualContainerHost(
