@@ -43,6 +43,9 @@ import type { AdcSession } from './runtime.ts';
 const available = { available: true } as const;
 const unsupported = unavailableFact(PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason);
 const unavailable = createFullyUnavailablePlatformRuntimeFacts(unsupported);
+const disconnected = createFullyUnavailablePlatformRuntimeFacts(
+  unavailableFact(PLATFORM_RUNTIME_REASONS.providerSessionUnavailable.reason),
+);
 const locationCoordinatesUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedDeviceKind.reason,
   'ADC devices are physical. Use an Android emulator to set location coordinates.',
@@ -103,8 +106,11 @@ export async function createPlatformOwner(
   }
 
   function factsFor(device: DeviceInfo) {
-    const base = createUnavailablePlatformRuntimeFacts(device, owner, unavailable);
     const session = liveSessionFor(device);
+    if (!session && ownsDevice(device)) {
+      return createUnavailablePlatformRuntimeFacts(device, owner, disconnected);
+    }
+    const base = createUnavailablePlatformRuntimeFacts(device, owner, unavailable);
     if (!session) return base;
     const support = session.clipboard.kind === 'known' ? session.clipboard.support : 'probe-failed';
     const clipboardWrite = clipboardSupport.androidClipboardRuntimeFact(support);

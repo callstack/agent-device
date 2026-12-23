@@ -3,6 +3,7 @@ import type { StartMetroForward } from '@agent-device/contracts/application-life
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import * as adbModule from './adb.ts';
 import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
+import { PLATFORM_RUNTIME_REASONS } from '@agent-device/contracts/platform-runtime';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { DeviceLease } from '@agent-device/contracts/device';
 import { adcClient, credentials } from './client.ts';
@@ -490,6 +491,9 @@ it('reserves one broker device and keeps its identity after tunnel loss until re
   expect(runtime.ownsDevice({ ...device, platform: 'apple' })).toBe(false);
   const facts = await owner.inspectFacts(device, ['appLogDoctor', 'writeClipboard']);
   expect(Object.values(facts.operations).every((fact) => !fact.available)).toBe(true);
+  expect(facts.operations.finalizeApplicationClose).toMatchObject({
+    reason: PLATFORM_RUNTIME_REASONS.providerSessionUnavailable.reason,
+  });
   const scope = {
     signal: new AbortController().signal,
     diagnostics: { emit: vi.fn() },

@@ -8,6 +8,7 @@ import {
   type DeviceRuntimeGateway,
   type RuntimeFacts,
   type RuntimeOperationKey,
+  PLATFORM_RUNTIME_REASONS,
   narrowDeviceBinding,
 } from '@agent-device/contracts/platform-runtime';
 import type { PlatformRequestScope } from '@agent-device/contracts/platform-runtime-host';
@@ -38,7 +39,18 @@ async function finalizeSessionApplicationLifecycle(params: SessionFinalization):
   };
   if (!requiresRuntimeHintsClear(runtimeHints)) {
     const use = finalizeApplicationCloseRuntimeUse;
-    assertLifecycleFacts(await inspectFacts(session.device), use.required, session);
+    const facts = await inspectFacts(session.device);
+    const close = facts.operations.finalizeApplicationClose;
+    // An ended provider session has no application left to finalize. Rebinding it would
+    // keep the daemon retrying teardown and prevent release of the lease.
+    if (
+      session.lease?.leaseProvider &&
+      facts.device.providerMode === 'provider-runtime' &&
+      !close.available &&
+      close.reason === PLATFORM_RUNTIME_REASONS.providerSessionUnavailable.reason
+    )
+      return;
+    assertLifecycleFacts(facts, use.required, session);
     await (await bind(session.device, use)).operations.finalizeApplicationClose(input);
     return;
   }
