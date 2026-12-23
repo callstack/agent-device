@@ -130,7 +130,7 @@ Error (AMBIGUOUS_MATCH): find matched 3 elements for text "Follow". Use a more s
 // exact producer; the hint is defaultHintForCode('APP_NOT_INSTALLED').
 export const APP_NOT_INSTALLED_SAMPLE = {
   command: 'agent-device open Shoply --platform ios',
-  output: `Error (APP_NOT_INSTALLED): No app found matching "Shoply". Next: Run apps to discover the exact installed package or bundle id, or install the app before open.`,
+  output: `Error (APP_NOT_INSTALLED): No app found matching "Shoply". Not dispatched. Next: Run apps to discover the exact installed package or bundle id, or install the app before open.`,
 };
 
 // Successful BrowserStack connect output from renderConnectSuccess. The

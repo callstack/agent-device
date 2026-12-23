@@ -257,9 +257,11 @@ To free a device:
 
 - If the owner is still running and not reclaimable, close its session from its own workspace, or
   stop its daemon with `agent-device daemon stop --state-dir <owner state dir>`.
-- If a failed `open` left the claim, no session holds it and `close` returns `SESSION_NOT_FOUND`.
-  The `DEVICE_IN_USE` hint gives the commands that free the device: reopen and close it through the
-  owning daemon where the platform allows that, or stop that daemon.
+- If a failed `open` left the claim, no session holds it and its classification is `abandoned`. Run
+  the `agent-device close --session <recorded session> --state-dir <owner state dir>` command that
+  `DEVICE_IN_USE` and `device release --stale` print. Only the owning daemon releases the claim. An
+  `open` that provably never reached the device, such as one for an app Android reports as not
+  installed, leaves no claim.
 - If the owner is reclaimable (its process exited, or a newer daemon replaced it, even if the
   replaced daemon still runs), run `agent-device device release --stale`. It settles the durable
   resources that owner left behind, then clears the claim; if those resources don't settle, the

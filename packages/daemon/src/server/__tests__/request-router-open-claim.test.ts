@@ -53,9 +53,13 @@ import {
   lifecycleDeviceRuntimeGateway,
 } from '../../__tests__/support/test-device-runtime-gateway.ts';
 import { LeaseRegistry } from '../../resources/lease-registry.ts';
-import { awaitFixtureReadiness } from '../../__tests__/support/application-lifecycle-runtime-fixture.ts';
+import {
+  awaitFixtureReadiness,
+  dispatchApplicationLifecycleEffect,
+} from '../../__tests__/support/application-lifecycle-runtime-fixture.ts';
 import { ensureDeviceReady } from '../../core/device/device-ready.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import { buildAppNotInstalledError } from '@agent-device/platform-apple/app-resolution';
 import { makeSessionStore } from '../../__tests__/support/store-factory.ts';
 import { inspectDeviceClaims } from '@agent-device/daemon-contracts/device-claims';
 import { makeIosDevice, openRequest, storedClaimUpdatedAt } from './request-router-open-harness.ts';
@@ -245,5 +249,35 @@ test('an owner reopen that lost the device mid-flight reports the loss instead o
     else process.env.AGENT_DEVICE_CLAIMS_DIR = previousClaimsDir;
     fs.rmSync(claimsDir, { recursive: true, force: true });
     fs.rmSync(foreignStateDir, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  ['proves nothing reached the device', () => buildAppNotInstalledError('FixtureApp'), []],
+  ['proves nothing', () => new Error('lost'), ['abandoned']],
+] as const)('a routed open whose failure %s', async (_label, failure, claims) => {
+  const sessionStore = makeSessionStore('agent-device-router-open-failed-');
+  const device = makeIosDevice('SIM-FAILED');
+  mockResolveTargetDevice.mockResolvedValue(device);
+  vi.stubEnv('AGENT_DEVICE_CLAIMS_DIR', mkdtempForTestSync('agent-device-router-open-failed-'));
+  vi.mocked(dispatchApplicationLifecycleEffect).mockRejectedValueOnce(failure());
+  try {
+    const handler = createOpenHandler(sessionStore);
+    const opened = await handler(
+      openRequest('failed', { platform: 'ios' }, 'req-open-failed', {}, ['FixtureApp']),
+    );
+    expect(opened.ok).toBe(false);
+    const classifications = () =>
+      inspectDeviceClaims({}, process.env).map(({ classification }) => classification);
+    expect(classifications()).toEqual(claims);
+
+    const closed = await handler({
+      ...openRequest('failed', {}, 'req-close-failed', { sessionExplicit: true }),
+      command: 'close',
+    });
+    expect(closed.ok).toBe(claims.length > 0);
+    expect(classifications()).toEqual([]);
+  } finally {
+    vi.unstubAllEnvs();
   }
 });

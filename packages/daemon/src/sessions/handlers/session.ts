@@ -65,6 +65,7 @@ const handleSessionCloseCommandGroup: SessionCommandHandler = (params) =>
     bindDevice: params.bindDevice,
     platformResourceCleanup: params.platformResourceCleanup,
     deviceShutdownDenied: params.deviceShutdownDenied,
+    retainDeviceExecutionLock: params.retainDeviceExecutionLock,
   } satisfies SessionCloseCommandInput);
 
 const handleSessionObservabilityCommandGroup: SessionCommandHandler = async ({

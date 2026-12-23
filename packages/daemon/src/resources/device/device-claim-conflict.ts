@@ -9,8 +9,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import {
   INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE,
-  abandonedDeviceClaimRecovery,
-  isAbandonedDeviceClaim,
+  abandonedDeviceClaimReleaseCommand,
   claimFileNameMatchesDeviceSelector,
   deviceClaimOwnerCannotRelease,
   deviceClaimRequiresStaleInspection,
@@ -70,14 +69,17 @@ export function deviceClaimConflictError(
 ): AppError {
   const held = conflict.claim;
   const owner = held && canNameOwner(held) ? held : undefined;
-  // A provably dead owner has an exact recovery: settle its resources and
-  // release the claim. Everything else gets inspection, never a mutation.
-  const recoveryCommand = buildDeviceClaimInspectionCommand(
-    device,
-    conflict,
-    deviceClaimOwnerCannotRelease(conflict.classification) ? 'release' : 'status',
-  );
-  return new AppError('DEVICE_IN_USE', buildDeviceClaimConflictMessage(device, owner, held), {
+  // A provably dead owner and an abandoned claim have an exact recovery. Everything else gets
+  // inspection, never a mutation.
+  const recoveryCommand =
+    conflict.classification === 'abandoned' && owner
+      ? abandonedDeviceClaimReleaseCommand(owner, shellQuoteIfNeeded)
+      : buildDeviceClaimInspectionCommand(
+          device,
+          conflict,
+          deviceClaimOwnerCannotRelease(conflict.classification) ? 'release' : 'status',
+        );
+  return new AppError('DEVICE_IN_USE', buildDeviceClaimConflictMessage(device, conflict, owner), {
     reason: conflictReason(conflict.classification),
     classification: conflict.classification,
     deviceKey: conflict.deviceKey,
@@ -92,7 +94,7 @@ export function deviceClaimConflictError(
       : {}),
     ...buildDeviceClaimDiagnosticDetails(conflict),
     recovery: { command: recoveryCommand },
-    hint: buildDeviceClaimConflictHint(conflict, recoveryCommand, owner),
+    hint: buildDeviceClaimConflictHint(conflict, recoveryCommand, owner !== undefined),
     retriable: false,
     dispatched: 'no',
   });
@@ -100,17 +102,19 @@ export function deviceClaimConflictError(
 
 function buildDeviceClaimConflictMessage(
   device: DeviceInfo,
+  conflict: InspectedDeviceClaim,
   owner: DeviceClaim | undefined,
-  held: DeviceClaim | undefined,
 ): string {
   if (owner) {
     const publicPlatform = publicPlatformString({
       platform: owner.device.family,
       appleOs: owner.device.appleOs,
     });
+    if (conflict.classification === 'abandoned')
+      return `${publicPlatform} device ${owner.device.id} is still claimed after an operation of session "${owner.session}" in workspace "${owner.workspace}" failed. No session holds it.`;
     return `${publicPlatform} device ${owner.device.id} is owned by session "${owner.session}" in workspace "${owner.workspace}".`;
   }
-  return held
+  return conflict.claim
     ? GENERIC_IN_USE_MESSAGE
     : `${device.name} has an ownership claim that could not be verified.`;
 }
@@ -137,7 +141,7 @@ function buildDeviceClaimDiagnosticDetails(
 function buildDeviceClaimConflictHint(
   conflict: InspectedDeviceClaim,
   recoveryCommand: string,
-  owner: DeviceClaim | undefined,
+  ownerVisible: boolean,
 ): string {
   if (deviceClaimOwnerCannotRelease(conflict.classification)) {
     return `The recorded owner can no longer release this device; settle its resources and release the claim with: ${recoveryCommand}`;
@@ -161,8 +165,8 @@ function buildDeviceClaimConflictHint(
       .filter((part): part is string => Boolean(part))
       .join(' ');
   }
-  if (conflict.classification === 'live' && owner && isAbandonedDeviceClaim(owner)) {
-    return abandonedDeviceClaimRecovery(owner, shellQuoteIfNeeded);
+  if (conflict.classification === 'abandoned' && ownerVisible) {
+    return `Release the claim with: ${recoveryCommand}`;
   }
   return `Inspect the owner with: ${recoveryCommand}`;
 }
@@ -183,6 +187,7 @@ function claimRefusalResponse(error: AppError): DaemonResponse {
 function conflictReason(classification: DeviceClaimClassification): DeviceClaimConflictReason {
   switch (classification) {
     case 'live':
+    case 'abandoned':
       return DEVICE_CLAIM_CONFLICT_REASONS.liveOwner.reason;
     case 'owner-process-dead':
     case 'owner-daemon-superseded':

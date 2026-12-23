@@ -3,7 +3,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import { publicPlatformString, type DeviceInfo } from '@agent-device/kernel/device';
 import {
   INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE,
-  abandonedDeviceClaimRecovery,
+  abandonedDeviceClaimReleaseCommand,
   deviceClaimOwnerCannotRelease,
   deviceClaimRefusalReason,
   deviceClaimRequiresStaleInspection,
@@ -228,37 +228,43 @@ function renderOutcomeOwner(outcome: DeviceClaimStaleReleaseOutcome): string {
   return outcome.session ? ` session=${outcome.session} workspace=${outcome.workspace}` : '';
 }
 
+const NOTHING_RELEASED_NOTE = 'only reclaimable owners are released; nothing was changed.';
+
 function releaseRefusalHint(outcome: DeviceClaimStaleReleaseOutcome): string {
-  if (outcome.classification === 'live' && outcome.abandoned && outcome.stateDir) {
-    return abandonedDeviceClaimRecovery(
-      { device: outcome.device, stateDir: outcome.stateDir },
-      shellQuoteIfNeeded,
-    );
+  switch (outcome.classification) {
+    case 'abandoned':
+      return abandonedRefusalHint(outcome);
+    case 'live':
+    case 'owner-state-dir-gone':
+      return outcome.stateDir
+        ? `close the owning session from its workspace, or stop its daemon: agent-device daemon stop --state-dir ${shellQuoteIfNeeded(outcome.stateDir)}`
+        : 'close the owning session from its workspace first.';
+    case 'inconsistent':
+      return claimFileHint(outcome, INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE);
+    case 'unknown':
+      return outcome.error ? claimFileHint(outcome, NOTHING_RELEASED_NOTE) : NOTHING_RELEASED_NOTE;
+    case 'owner-process-dead':
+    case 'owner-process-reused':
+    case 'owner-daemon-superseded':
+      return NOTHING_RELEASED_NOTE;
   }
-  if (outcome.classification === 'live' || outcome.classification === 'owner-state-dir-gone') {
-    return outcome.stateDir
-      ? `close the owning session from its workspace, or stop its daemon: agent-device daemon stop --state-dir ${shellQuoteIfNeeded(outcome.stateDir)}`
-      : 'close the owning session from its workspace first.';
-  }
-  if (outcome.classification === 'inconsistent') {
-    return [
-      outcome.filePath ? `path=${outcome.filePath}` : null,
-      outcome.error ? `error=${outcome.error}` : null,
-      INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE,
-    ]
-      .filter((part): part is string => Boolean(part))
-      .join('; ');
-  }
-  if (outcome.classification === 'unknown' && outcome.error) {
-    return [
-      outcome.filePath ? `path=${outcome.filePath}` : null,
-      `error=${outcome.error}`,
-      'only reclaimable owners are released; nothing was changed.',
-    ]
-      .filter((part): part is string => Boolean(part))
-      .join('; ');
-  }
-  return 'only reclaimable owners are released; nothing was changed.';
+}
+
+function abandonedRefusalHint(outcome: DeviceClaimStaleReleaseOutcome): string {
+  const { session, stateDir, unleasedLocal } = outcome;
+  if (!unleasedLocal || session === undefined || stateDir === undefined)
+    return 'no session holds it, but it was not claimed by a local caller without a lease, so close cannot release it; nothing was changed.';
+  return `no session holds it; release it with: ${abandonedDeviceClaimReleaseCommand({ session, stateDir }, shellQuoteIfNeeded)}`;
+}
+
+function claimFileHint(outcome: DeviceClaimStaleReleaseOutcome, note: string): string {
+  return [
+    outcome.filePath ? `path=${outcome.filePath}` : null,
+    outcome.error ? `error=${outcome.error}` : null,
+    note,
+  ]
+    .filter((part): part is string => Boolean(part))
+    .join('; ');
 }
 
 function serializeClaim(entry: InspectedDeviceClaim): Record<string, unknown> {

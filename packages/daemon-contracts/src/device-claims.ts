@@ -34,13 +34,13 @@ import { resolveDeviceClaimRoot } from '@agent-device/host-kit/path-resolution';
 import { canonicalLocalDeviceKey, resolveDeviceClaimPath } from './device-claim-paths.ts';
 import {
   DEVICE_CLAIM_SCHEMA_VERSION,
+  isAbandonedDeviceClaim,
   ownershipFromClaim,
   transientDeviceClaimSession,
   type DeviceClaim,
   type DeviceClaimSessionOwnership,
 } from './device-claim-record.ts';
 import {
-  isAbandonedDeviceClaim,
   isAbandonedClaimOfThisDaemon,
   isClaimOwnedByThisDaemon,
   inspectExistingClaimSettlement,
@@ -57,10 +57,9 @@ export {
   claimFileNameMatchesDeviceSelector,
 } from './device-claim-paths.ts';
 export { withDeviceClaimLockHeld } from './device-claim-store.ts';
-export { isAbandonedDeviceClaim } from './device-claim-settlement.ts';
 export {
   INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE,
-  abandonedDeviceClaimRecovery,
+  abandonedDeviceClaimReleaseCommand,
   deviceClaimOwnerCannotRelease,
   deviceClaimRefusalReason,
   deviceClaimRequiresStaleInspection,
@@ -73,6 +72,7 @@ export type {
   DeviceClaimSelectors,
   InspectedDeviceClaim,
 } from './device-claim-inspection.ts';
+export { ownershipFromClaim } from './device-claim-record.ts';
 export type { DeviceClaim } from './device-claim-record.ts';
 export type { TakenOverDeviceClaim } from './device-claim-reboot.ts';
 export type { DeviceClaimReconciler } from './device-claim-settlement.ts';
@@ -657,7 +657,8 @@ export type DeviceClaimStaleReleaseOutcome = {
   session?: string;
   workspace?: string;
   stateDir?: string;
-  abandoned?: true;
+  /** The claim was taken without a lease or tenant, so any local caller may release it. */
+  unleasedLocal?: true;
 };
 
 /**
@@ -696,7 +697,7 @@ async function releaseInspectedStaleClaim(
           session: claim.session,
           workspace: claim.workspace,
           stateDir: claim.stateDir,
-          ...(isAbandonedDeviceClaim(claim) ? { abandoned: true as const } : {}),
+          ...(claim.unleasedLocal ? { unleasedLocal: true as const } : {}),
         }
       : {}),
   };
@@ -805,6 +806,21 @@ export async function abandonDeviceClaim(
       return 'abandoned';
     },
     (conflict) => (conflict ? 'ownership-changed' : 'absent'),
+  );
+}
+
+/** The claims this daemon abandoned under one session address, which its `close` may clear. */
+export function findAbandonedDeviceClaims(params: {
+  session: string;
+  stateDir: string;
+  selectors: DeviceClaimSelectors;
+  env: EnvMap;
+}): DeviceClaim[] {
+  const owner = readCurrentOwnerIdentity();
+  return readDeviceClaimEntries(params.selectors, params.env).flatMap(({ claim }) =>
+    claim?.session === params.session && isAbandonedClaimOfThisDaemon(claim, params.stateDir, owner)
+      ? [claim]
+      : [],
   );
 }
 

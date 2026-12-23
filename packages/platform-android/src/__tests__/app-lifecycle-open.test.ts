@@ -650,6 +650,30 @@ test('openAndroidApp normalizes missing package launch failures into APP_NOT_INS
   );
 });
 
+test.each([
+  ['Android refused to start it', 'Error: Activity not started, unable to resolve Intent', 'no'],
+  ['the launch failed for a reason Android did not name', 'Broken pipe', undefined],
+] as const)('a missing package after %s', async (_label, stderr, dispatched) => {
+  await withFakeAdb(
+    (args) => {
+      if (args[0] !== 'shell') return undefined;
+      if (args[1] === 'am' && args[2] === 'start') return { stderr, exitCode: 1 };
+      if (args[1] === 'pm' && args[2] === 'path') return { stderr: '', exitCode: 1 };
+      if (args[1] === 'cmd') return { stdout: 'No activity found', exitCode: 0 };
+      return undefined;
+    },
+    async ({ device }) => {
+      await assert.rejects(
+        openAndroidApp(device, 'com.example.missing', { launchArgs: ['--ez', 'x', 'true'] }),
+        (error: unknown) =>
+          error instanceof AppError &&
+          error.code === 'APP_NOT_INSTALLED' &&
+          error.details?.dispatched === dispatched,
+      );
+    },
+  );
+});
+
 test('openAndroidApp uses LEANBACK category for Android TV targets', async () => {
   await withFakeAdb(
     androidOpenFakeAdb,

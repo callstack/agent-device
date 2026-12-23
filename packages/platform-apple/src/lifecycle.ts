@@ -12,6 +12,7 @@ import {
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import {
   bindLocalApplicationLifecycleInteractor,
+  disclosingCompletedOpenSteps,
   invokeApplicationClose,
   invokeApplicationOpen,
 } from '@agent-device/contracts/application-lifecycle-interaction';
@@ -135,7 +136,11 @@ export function bindAppleApplicationLifecycleWithServices(
       adoptReadiedDevice(readied);
     },
     openApplication: async (input) =>
-      await openAppleApplication(params.host, binding, input, params.observation),
+      await disclosingCompletedOpenSteps<MutableOpenTiming, OpenApplicationOutcome>(
+        {},
+        async (timing) =>
+          await openAppleApplication(params.host, binding, input, params.observation, timing),
+      ),
     applyRuntimeHints: async (input) =>
       await params.host.appleApplications.applyRuntimeHints(device, input),
     clearRuntimeHints: async (input) =>
@@ -164,8 +169,8 @@ async function openAppleApplication(
   binding: BoundAppleInteractor,
   input: OpenApplicationInput,
   observation: LaunchObservationPort | undefined,
+  timing: MutableOpenTiming,
 ): Promise<OpenApplicationOutcome> {
-  const timing: MutableOpenTiming = {};
   if (isIosFamily(binding.device) && input.surface === 'springboard') {
     const startedAtMs = Date.now();
     await invokeApplicationOpen({
