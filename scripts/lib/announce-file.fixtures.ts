@@ -14,8 +14,9 @@ export function announceFileSource(file: string, valueSource: string): string {
 export async function waitForFile(file: string, timeoutMs: number): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (true) {
+    const expired = Date.now() >= deadline;
     if (fs.existsSync(file)) return;
-    if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${file}`);
+    if (expired) throw new Error(`Timed out waiting for ${file}`);
     await setTimeout(10);
   }
 }
