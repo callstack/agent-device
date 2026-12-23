@@ -665,6 +665,8 @@ These reasons can come from more than one command.
 | --- | --- |
 | `android_apksim_control_unavailable` | The named APKSim instance has no available app control socket. |
 | `android_apksim_command_rejected` | APKSim answered a control command with an error. The text is withheld, as it can hold app text. |
+| `android_apksim_attachment_stale` | The attachment to the app ended, for example because its owner restarted it. Open the package again. |
+| `android_apksim_attached_app_stopped` | The attached app is not running. Its owner can be restarting it, so nothing launched a copy. |
 | `android_apksim_app_crashed` | The app crashed on APKSim. `details.crashReportPath` names the report, which can hold typed text. |
 
 ### Android helper install

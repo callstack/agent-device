@@ -300,6 +300,8 @@ type OpenApplicationOutcomeBase = Readonly<{
    * foreground before its dispatch; an unreadable read claims nothing.
    */
   alreadyForeground?: true;
+  /** Publishes what the owner withholds until the daemon has published the session of this open. */
+  commit?: () => void;
   timing: OpenApplicationTiming;
 }>;
 
@@ -334,6 +336,11 @@ export type CloseApplicationFinalizationInput = Readonly<{
   surface: SessionSurface;
   retainRunner: boolean;
   stateDir: string;
+  /**
+   * The running app must keep running: a parent session still names it, or the platform refused a
+   * close that named an app. A failed close without an app does not set it.
+   */
+  keepsApp?: boolean;
   /** Daemon shutdown defers runner termination to the gateway's single final phase. */
   daemonShutdown?: boolean;
   /** `close --shutdown` is an admitted close finalization effect, never a daemon fallback. */

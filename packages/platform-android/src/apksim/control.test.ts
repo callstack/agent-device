@@ -2,9 +2,9 @@ import { once } from 'node:events';
 import net from 'node:net';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { mkdtempForTest } from '../__tests__/test-utils/tmp-dir.ts';
-import { apksimControl, apksimInstance } from './control.ts';
+import { apksimControl, apksimInstance, instanceRoot } from './control.ts';
 
 async function exchange(chunks: Array<string | Buffer>) {
   const root = await mkdtempForTest('ad-sock-');
@@ -83,3 +83,29 @@ test('rejects path traversal and multiple commands before connecting', async () 
     code: 'INVALID_ARGS',
   });
 });
+
+test.skipIf(process.platform === 'win32')(
+  'an instance has one name on a case-insensitive volume',
+  async () => {
+    const home = await fs.realpath(await mkdtempForTest('ad-'));
+    vi.stubEnv('HOME', home);
+    try {
+      const root = path.join(home, '.apksim', 'run', 'demo');
+      expect(instanceRoot('demo')).toBe(root);
+      await fs.mkdir(root, { recursive: true });
+      expect(instanceRoot('demo')).toBe(root);
+      const alias = path.join(path.dirname(root), 'Demo');
+      if (await fs.stat(alias).catch(() => undefined))
+        expect(() => instanceRoot('Demo')).toThrow(
+          expect.objectContaining({
+            code: 'INVALID_ARGS',
+            details: expect.objectContaining({ dispatched: 'no' }),
+          }),
+        );
+      else expect(instanceRoot('Demo')).toBe(alias);
+    } finally {
+      vi.unstubAllEnvs();
+      await fs.rm(home, { recursive: true, force: true });
+    }
+  },
+);

@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { withProcessLock } from '@agent-device/host-kit/file';
 import { runCmdBackground, type ExecBackgroundResult } from '@agent-device/host-kit/command';
 import {
   readCurrentOwnerIdentity,
@@ -7,10 +8,17 @@ import {
 import { settleWithin } from '@agent-device/host-kit/settle-within';
 import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
 import { AppError, discloseDispatchAfterSteps } from '@agent-device/kernel/errors';
+import { runtimeSlot } from '@agent-device/host-kit/runtime-slots';
 import type { OpenApplicationInput } from '@agent-device/contracts/application-lifecycle-runtime';
-import { registerApksimOwner } from './owner.ts';
+import {
+  pinForeignApksim,
+  registerApksimOwner,
+  reserveApksim,
+  type ApksimRegistration,
+} from './owner.ts';
 import { apksimEnv } from './packages.ts';
 import {
+  attachedAppStopped,
   commandRejected,
   instanceRoot,
   controlUnavailable,
@@ -24,15 +32,24 @@ import { startLink } from './links.ts';
 // A Java crash kept the process for 1.9 s while APKSim wrote the report of every thread.
 const CRASH_EXIT_MS = 5000;
 
-type Running = {
+type Launched = {
+  kind: 'launched';
   packageName: string;
   child: ExecBackgroundResult['child'];
   exited: Promise<void>;
-  registration?: ReturnType<typeof registerApksimOwner>;
+  registration?: ApksimRegistration;
   stopping?: true;
   /** The report that this run wrote when it crashed. */
   crash?: CrashReport;
 };
+
+/** An app that another process launched. This daemon never ends it. */
+type Attached = { kind: 'attached'; packageName: string; registration: ApksimRegistration };
+
+/** What a session close leaves behind, so that a retry can finish while the app runs. */
+type Detached = { kind: 'detached' };
+
+type Running = Launched | Attached | Detached;
 
 export type AppCrash = { path: string; packageName: string };
 
@@ -130,19 +147,52 @@ function startHint(errno: string): string {
 
 export class ApksimProcesses {
   private readonly running = new Map<string, Running>();
+  private pins = 0;
   /** The latest run that opened on each instance. It stays after the exit, to name its crash. */
-  private readonly opened = new Map<string, Running>();
+  private readonly opened = new Map<string, Launched>();
 
   owns(instance: string, name: string): boolean {
-    const run = this.running.get(instance);
-    return run?.packageName === name && run.registration?.current() === true;
+    const app = this.running.get(instance);
+    if (!app || app.kind === 'detached' || app.packageName !== name) return false;
+    return app.registration?.current() === true;
+  }
+
+  attachment(instance: string): ApksimRegistration | undefined {
+    const app = this.running.get(instance);
+    return app?.kind === 'attached' ? app.registration : undefined;
+  }
+
+  /** Whether the record names an app that another process launched. */
+  isForeign(instance: string): boolean {
+    const kind = this.running.get(instance)?.kind;
+    return kind === 'attached' || kind === 'detached';
+  }
+
+  /** Pins a foreign app. No command reaches it, and the earlier record stays, until the commit. */
+  async attach(instance: string, packageName: string, signal: AbortSignal) {
+    if (this.running.get(instance)?.kind === 'launched') return undefined;
+    const root = instanceRoot(instance);
+    const registration = await pinForeignApksim(root, this.pins++, packageName, signal);
+    if (!registration) return undefined;
+    const commit = () => {
+      const earlier = this.attachment(instance);
+      this.running.set(instance, { kind: 'attached', packageName, registration });
+      this.opened.delete(instance);
+      void earlier?.release();
+    };
+    return { commit, discard: registration.release };
   }
 
   async stop(instance: string, target?: string): Promise<void> {
     // A close ends the crash it would report, also when the crashed run has already exited.
     if (!target || this.opened.get(instance)?.packageName === target) this.opened.delete(instance);
     const run = this.running.get(instance);
-    if (!run) return;
+    if (!run || run.kind === 'detached') return;
+    if (run.kind === 'attached') {
+      this.running.set(instance, { kind: 'detached' });
+      await run.registration.release();
+      return;
+    }
     if (target && target !== run.packageName)
       throw new AppError(
         'INVALID_ARGS',
@@ -161,7 +211,7 @@ export class ApksimProcesses {
     await this.terminate(run);
   }
 
-  private async terminate(run: Running) {
+  private async terminate(run: Launched) {
     if (run.child.pid) signalProcessGroupBestEffort(run.child.pid, 'SIGKILL');
     if ((await settleWithin(() => run.exited, 2000)).kind === 'deadline') {
       throw new AppError('COMMAND_FAILED', 'apksim did not exit after SIGKILL.');
@@ -194,14 +244,11 @@ export class ApksimProcesses {
   /** An app that is going down but still running gets time to exit and write its report. */
   private async crashOf(
     instance: string,
-    run: Running | undefined,
+    run: Launched | undefined,
     signal?: AbortSignal,
   ): Promise<AppCrash | undefined> {
     if (!run) return undefined;
-    if (
-      this.running.get(instance) === run &&
-      !(await socketListens(path.join(instanceRoot(instance), 'control.sock'), signal))
-    )
+    if (this.running.get(instance) === run && !(await instanceListens(instance, signal)))
       await awaitWithSignal(
         settleWithin(() => run.exited, CRASH_EXIT_MS),
         signal,
@@ -211,6 +258,44 @@ export class ApksimProcesses {
     return { path: run.crash.path, packageName: run.packageName };
   }
 
+  /** A killed app leaves its socket file, so the attachment alone does not prove that it runs. */
+  async requireAttachedAppRuns(instance: string, signal: AbortSignal): Promise<void> {
+    if (this.attachment(instance) && !(await instanceListens(instance, signal)))
+      throw attachedAppStopped();
+  }
+
+  /**
+   * Changes the instance while no other daemon launches, installs or attaches. A run that `work`
+   * started ends when the reservation cannot be given back, because the open then fails.
+   */
+  async reserved(instance: string, work: () => Promise<void>): Promise<void> {
+    let run = undefined as Running | undefined;
+    try {
+      await withProcessLock({
+        acquire: async () => reserveApksim(instanceRoot(instance)),
+        task: async () => {
+          await work();
+          run = this.running.get(instance);
+        },
+      });
+    } catch (error) {
+      if (run && this.running.get(instance) === run) await this.stop(instance);
+      throw error;
+    }
+  }
+
+  /** Makes room for a launch or an install. It never ends or replaces an attached app. */
+  async vacate(instance: string, control: Control, signal: AbortSignal): Promise<void> {
+    if (
+      this.running.get(instance)?.kind !== 'launched' &&
+      (await instanceListens(instance, signal))
+    )
+      throw instanceInUse(instance, { dispatched: 'no' });
+    if (this.attachment(instance)) throw attachedAppStopped();
+    await this.stop(instance);
+    await this.requireStopped(instance, control, signal);
+  }
+
   async requireStopped(instance: string, control: Control, signal: AbortSignal): Promise<void> {
     try {
       await control('ping', signal);
@@ -218,9 +303,7 @@ export class ApksimProcesses {
       if (controlUnavailable(error)) return;
       throw error;
     }
-    throw new AppError('DEVICE_IN_USE', 'Another process owns this apksim instance.', {
-      hint: `If the instance is orphaned, run ANDROID_CLI_APKSIM=1 android apksim -- ctl ${instance} quit.`,
-    });
+    throw instanceInUse(instance);
   }
 
   async launch(
@@ -232,6 +315,7 @@ export class ApksimProcesses {
     signal: AbortSignal,
     link?: string,
   ): Promise<void> {
+    if (await instanceListens(instance, signal)) throw instanceInUse(instance);
     signal.throwIfAborted();
     this.opened.delete(instance);
     const earlierReport = readCrashReport(instance)?.identity;
@@ -297,7 +381,7 @@ export class ApksimProcesses {
         await run.registration?.release();
         if (this.running.get(instance) === run) this.running.delete(instance);
       });
-    const run: Running = { child, packageName, exited };
+    const run: Launched = { kind: 'launched', child, packageName, exited };
     this.running.set(instance, run);
     const startup = AbortSignal.any([signal, AbortSignal.timeout(60000)]);
     const watched = (target: Control) =>
@@ -323,6 +407,24 @@ export class ApksimProcesses {
       throw discloseDispatchAfterSteps(error, 1);
     }
   }
+}
+
+const processesSlot = Symbol('apksim-processes');
+
+/** The apps of this daemon runtime. Observation reads them outside the runtime that opens them. */
+export function apksimProcesses(): ApksimProcesses {
+  return runtimeSlot(processesSlot, () => new ApksimProcesses());
+}
+
+async function instanceListens(instance: string, signal?: AbortSignal): Promise<boolean> {
+  return await socketListens(path.join(instanceRoot(instance), 'control.sock'), signal);
+}
+
+function instanceInUse(instance: string, details?: { dispatched: 'no' }): AppError {
+  return new AppError('DEVICE_IN_USE', 'Another process owns this apksim instance.', {
+    ...details,
+    hint: `To attach to an app that Agent Device did not launch, run a plain open with the package it runs, without a link, a relaunch or launch options. If the instance is orphaned, run ANDROID_CLI_APKSIM=1 android apksim -- ctl ${instance} quit.`,
+  });
 }
 
 function watchCrash(

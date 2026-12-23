@@ -17,6 +17,10 @@ vi.mock(import('./control.ts'), async (original) => ({
   ...(await original()),
   instanceRoot: (name: string) => '/test/apksim/' + name,
 }));
+vi.mock(import('./owner.ts'), async (original) => ({
+  ...(await original()),
+  reserveApksim: () => async () => {},
+}));
 
 test('a canceled request reports its cancellation before it looks for the Android CLI', async () => {
   const runtime = createAndroidPlatformRuntime(androidRuntimeHost());
@@ -136,6 +140,13 @@ test('request disposal preserves the owned instance and relaunch checks for a fo
         const first = await bindOrdinary(runtime, device);
         expect(await first.operations.openApplication?.(input)).toMatchObject({
           alreadyForeground: true,
+        });
+        await first.operations.finalizeApplicationClose?.({
+          appBundleId: name,
+          surface: 'app',
+          retainRunner: false,
+          stateDir: '/state',
+          keepsApp: true,
         });
         await first[Symbol.asyncDispose]();
         expect(owns).toHaveBeenCalledWith('trial', name);

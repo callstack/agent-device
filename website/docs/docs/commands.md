@@ -147,6 +147,18 @@ its process at `open`. Plain `close` stops the process this daemon launched. If 
 has exited and left an orphaned instance, use `daemon stop --clean` to quit its owned instances. For manual recovery, run `ANDROID_CLI_APKSIM=1 android apksim -- ctl demo quit`
 with your instance name.
 
+If another process already runs the app on the instance, a plain `open <package>` attaches to it
+without a restart. Then `open <url>` and `open <package> <url>` deliver links to it. Before that,
+`open <package> <url>` fails with `DEVICE_IN_USE` and sends nothing. A URL alone cannot attach.
+`close` of that session and `daemon stop` leave the app running. While attached, `install`,
+`reinstall`, `--relaunch`, launch arguments and other packages fail with `DEVICE_IN_USE`.
+If its owner restarts the app, interactions that use the old attachment fail with reason
+`android_apksim_attachment_stale`. Run `open <package>` again to attach to the restarted app. While the app is stopped, `open` fails with the retriable reason
+`android_apksim_attached_app_stopped` and starts no second copy. To launch the app with Agent Device
+instead, `close` the session first.
+An app that another agent-device daemon launched, or is launching, stays with that daemon, so `open`
+fails with `DEVICE_IN_USE`.
+
 Use `install` with a local APK, then `open` with its package name. To reset one app, use
 `reinstall <package> <apk>` or add `--launch-args=--fresh` to `open`. Launches default to
 headless. Add `--launch-args=--window` for a window or `--launch-args=--profile=tablet`
@@ -164,7 +176,9 @@ agent-device open dev.example --platform android --serial apksim:demo --session 
 ```
 
 Use `open <package> <url>` to open a link. After the app is open, `open <url>` is enough.
-A running app receives the link without a restart. If the app is not running, the link starts it.
+A running app that Agent Device launched or attached to receives the link without a restart. If no app
+runs on the instance and the session is not attached, `open <package> <url>` starts it. If an attached app
+is stopped, wait for its owner to restart it, then attach again.
 Agent Device opens the link only in that app, never in a browser on your Mac.
 If the app has no activity for the link, `open` fails with reason `android_apksim_link_not_opened`.
 Intent extras cannot be combined with a link, and `open` returns `INVALID_ARGS` for them.
@@ -181,7 +195,8 @@ Use `settings appearance light|dark|toggle` to change the color mode.
 The command waits up to two seconds for the app to redraw.
 If the app is still redrawing then, the command succeeds with the message `The app has not finished redrawing.`
 Take a snapshot after it to check the screen.
-The mode returns to the default whenever the app process restarts: after `close`, `open --relaunch`, or `open` with `--launch-args` or `--activity`.
+The mode returns to the default whenever the app process restarts. For an app that Agent Device launched, that is after `close`, `open --relaunch`, or `open` with `--launch-args` or `--activity`.
+An attached app keeps the mode after `close`, until its owner restarts it.
 An app that sets its own theme ignores it.
 Other settings return `UNSUPPORTED_OPERATION`. Device features such as fingerprint simulation and screen recording
 return `UNSUPPORTED_OPERATION`.
@@ -193,13 +208,15 @@ Agent Device leaves out the two simulator log tags, `droidsim-ctl` and `droidsim
 The app can still log that text itself.
 `network dump` is not available on apksim.
 
-After the app crashes, commands fail with reason `android_apksim_app_crashed`.
+After an app that Agent Device launched crashes, commands fail with reason `android_apksim_app_crashed`.
 The hint and `details.crashReportPath` name the crash report, and `logs doctor` shows the same path.
 Later commands name only the crash of the app that the last successful `open` started.
 If an `open` fails because the app crashed, only that `open` names the report.
 The report holds stack traces and the last log lines, which can include text you typed.
 If `logs start` ran before the crash, `logs read` also shows the stack trace of a Java crash.
 Run `open <package>` to start the app again.
+After an attached app crashes, interactions fail with reason `android_apksim_control_unavailable`.
+Agent Device does not name a crash report for that app.
 
 Device claims and the daemon:
 
