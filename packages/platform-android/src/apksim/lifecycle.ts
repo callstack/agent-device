@@ -187,15 +187,15 @@ export class ApksimProcesses {
     // A close ends the crash it would report, also when the crashed run has already exited.
     if (!target || this.opened.get(instance)?.packageName === target) this.opened.delete(instance);
     const run = this.running.get(instance);
-    if (!run) return;
+    if (!run || run.kind === 'detached') return;
     if (target && target !== run.packageName)
       throw new AppError(
         'INVALID_ARGS',
         'The requested package does not own this apksim instance.',
       );
-    if (run.kind !== 'launched') {
+    if (run.kind === 'attached') {
       this.running.set(instance, { kind: 'detached', packageName: run.packageName });
-      if (run.kind === 'attached') await run.registration.release();
+      await run.registration.release();
       return;
     }
     run.stopping = true;

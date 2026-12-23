@@ -298,7 +298,9 @@ export async function runSessionCloseTeardown(params: {
         retainRunner: retainExecutionHost,
         stateDir: sessionStore.resolveDaemonStateDir(),
         shutdownTarget: stopOwed && lifecycle.owner.kind === 'local-family',
-        keepsApp: parentNamesSessionApp || platformCloseError !== undefined,
+        keepsApp:
+          parentNamesSessionApp ||
+          (platformCloseError !== undefined && Boolean(req.positionals?.length)),
       })) ?? {},
   );
   // The platform has asked the emulator it owns to shut down; this is where this session checks the

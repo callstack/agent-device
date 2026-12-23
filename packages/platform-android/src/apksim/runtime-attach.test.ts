@@ -2,11 +2,13 @@ import { once } from 'node:events';
 import { promises as fs } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { withCommandHost } from '@agent-device/host-kit/command';
+import { PassThrough } from 'node:stream';
+import { type ExecBackgroundResult, withCommandHost } from '@agent-device/host-kit/command';
 import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
 import { createTestHostEnvironment } from '@agent-device/test-kit';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { mkdtempForTest } from '../__tests__/test-utils/tmp-dir.ts';
+import { buildStoredZipArchive } from '../manifest.fixtures.ts';
 import { androidRuntimeHost } from '../runtime.fixtures.ts';
 import { createAndroidPlatformRuntime } from '../runtime.ts';
 import * as androidCli from './android-cli.ts';
@@ -17,8 +19,14 @@ import {
   registerApksimOwner,
   reserveApksim,
 } from './owner.ts';
+import * as packages from './packages.ts';
 
 const state = vi.hoisted(() => ({ root: '', releaseFails: false }));
+const launched = vi.hoisted(() => vi.fn<() => ExecBackgroundResult>());
+vi.mock(import('@agent-device/host-kit/command'), async (original) => ({
+  ...(await original()),
+  runCmdBackground: launched,
+}));
 vi.mock(import('./control.ts'), async (original) => ({
   ...(await original()),
   instanceRoot: () => state.root,
@@ -112,6 +120,7 @@ async function startForeignApp(packageName = name) {
     am: `Status: ok\nActivity: ${activity}\n`,
   };
   const sockets = new Set<net.Socket>();
+  const quit = Promise.withResolvers<void>();
   const server = net.createServer({ allowHalfOpen: true }, (socket) => {
     sockets.add(socket);
     socket.on('close', () => sockets.delete(socket));
@@ -119,6 +128,7 @@ async function startForeignApp(packageName = name) {
     socket.on('data', (data) => {
       const command = data.toString().trim();
       commands.push(command);
+      if (command === 'quit') quit.resolve();
       const reply = replies[command.split(' ')[0]!] ?? 'ok';
       socket.end(`OK ${reply.length}\n${reply}`);
     });
@@ -126,6 +136,7 @@ async function startForeignApp(packageName = name) {
   server.listen(path.join(state.root, 'control.sock'));
   await once(server, 'listening');
   const app = {
+    quit: quit.promise,
     /** Commands that change the app or end it. */
     changes: () => commands.filter((command) => !['ping', 'windows'].includes(command)),
     stop: async () => {
@@ -166,6 +177,10 @@ async function bound() {
       commit?.();
       return outcome;
     },
+    install: async (appPath: string) =>
+      await run(
+        async () => await operations.deployApp!({ app: name, appPath, replaceExisting: false }),
+      ),
     tap: async () => await operations.tapPoint!(tap),
     close: async (request: Parameters<NonNullable<Operations['closeApplication']>>[0]) =>
       await run(async () => await operations.closeApplication!(request)),
@@ -367,6 +382,39 @@ describe.skipIf(process.platform === 'win32')('an app that another process launc
     expect(app.changes()).toEqual([]);
   });
 
+  test.each(['launched', 'attached'])(
+    'a session that names an earlier app can close after a switch to an app that is %s',
+    async (kind) => {
+      const other = 'dev.other';
+      const foreign = kind === 'attached';
+      let app = foreign ? await startForeignApp(other) : undefined;
+      vi.spyOn(packages, 'prepareInstalledPackage').mockResolvedValue();
+      launched.mockImplementationOnce(() => {
+        const stdout = new PassThrough();
+        const wait = (async () => {
+          app = await startForeignApp(other);
+          stdout.write('DROIDSIM-RUN idle');
+          await app.quit;
+          await app.stop();
+          return { exitCode: 0, stdout: '', stderr: '' };
+        })();
+        const child = { stdout, stderr: new PassThrough() };
+        return { child: child as unknown as ExecBackgroundResult['child'], wait };
+      });
+      const session = await bound();
+      await session.open({ ...input, target: other, positionals: [other], appBundleId: other });
+
+      // The daemon passes the app of the session, and finalizes a refused close without `keepsApp`.
+      const bare = { ...close, positionals: [name] };
+      await expect(session.close(bare)).rejects.toMatchObject({ code: 'INVALID_ARGS' });
+      await session.finalize();
+      expect(await held()).toEqual([]);
+      await session.close(bare);
+      await session.finalize();
+      expect(app!.changes()).toEqual(foreign ? [] : ['quit']);
+    },
+  );
+
   test('a launch or an install changes nothing while another daemon holds the instance', async () => {
     const vacate = vi.spyOn(ApksimProcesses.prototype, 'vacate');
     const session = await bound();
@@ -375,8 +423,19 @@ describe.skipIf(process.platform === 'win32')('an app that another process launc
       ...inUse,
       details: { retriable: true, dispatched: 'no' },
     });
+    const appPath = path.join(home, 'app.apk');
+    const manifest = Buffer.from(`<manifest package="${name}"/>`);
+    await fs.writeFile(
+      appPath,
+      buildStoredZipArchive(new Map([['AndroidManifest.xml', manifest]])),
+    );
+    await expect(session.install(appPath)).rejects.toMatchObject({
+      ...inUse,
+      details: { retriable: true, dispatched: 'no' },
+    });
     expect(vacate).not.toHaveBeenCalled();
     await release();
+    await session.dispose();
 
     const processes = new ApksimProcesses();
     await processes.reserved('d', async () => {
