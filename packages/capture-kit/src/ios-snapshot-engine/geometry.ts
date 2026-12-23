@@ -278,22 +278,32 @@ export function markIosFloatingBarAreas(
 function collectFloatingBars(nodes: readonly RawSnapshotNode[]): FloatingBar[] {
   const hosts = new Set<number | undefined>();
   const barByIndex = new Map<number | undefined, FloatingBar>();
-  for (const { index, parentIndex, type, rect } of nodes) {
-    const frame = isPositiveFiniteRect(rect) ? rect : undefined;
+  for (const node of nodes) {
+    const { index, parentIndex } = node;
+    const frame = isPositiveFiniteRect(node.rect) ? node.rect : undefined;
     const parentBar = barByIndex.get(parentIndex);
     if (parentBar) {
       barByIndex.set(index, parentBar);
       if (frame) parentBar.frames.push(frame);
-      continue;
+    } else if (hostsFloatingBars(node.type, frame, hosts.has(parentIndex))) {
+      hosts.add(index);
+    } else if (frame && hosts.has(parentIndex) && !isBarContent(node.type)) {
+      barByIndex.set(index, { index, area: touchReachOf(frame), frames: [frame] });
     }
-    const kind = normalizeType(type ?? '');
-    const isBarSized = frame !== undefined && frame.height <= MAX_BAR_HEIGHT;
-    if (kind === 'toolbar' && frame && !isBarSized) hosts.add(index);
-    if (!hosts.has(parentIndex) || kind === 'tabbar' || isScrollableSnapshotType(type)) continue;
-    if (isBarSized) barByIndex.set(index, { index, area: touchReachOf(frame), frames: [frame] });
-    else hosts.add(index);
   }
   return [...new Set(barByIndex.values())];
+}
+
+/** A toolbar host, or a layout wrapper inside one, which can report no frame at all. */
+function hostsFloatingBars(type: string | undefined, frame: Rect | undefined, inHost: boolean) {
+  if (frame && frame.height <= MAX_BAR_HEIGHT) return false;
+  if (inHost) return !isBarContent(type);
+  return frame !== undefined && normalizeType(type ?? '') === 'toolbar';
+}
+
+/** What a toolbar host can present that is not one of its bars. */
+function isBarContent(type: string | undefined): boolean {
+  return normalizeType(type ?? '') === 'tabbar' || isScrollableSnapshotType(type);
 }
 
 function touchReachOf({ x, y, width, height }: Rect): Rect {

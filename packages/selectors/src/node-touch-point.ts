@@ -10,7 +10,12 @@ import {
 } from '@agent-device/contracts/snapshot';
 import type { Platform } from '@agent-device/kernel/device';
 import { INTERACTION_ERROR_REASONS } from './interaction-error.ts';
-import { isDescendantOf, resolveInteractionTouchPoint } from './interaction-touch-point.ts';
+import {
+  isDescendantOf,
+  isPointBesideFloatingBar,
+  resolveInteractionTouchPoint,
+} from './interaction-touch-point.ts';
+import type { TouchWarningReason } from '@agent-device/contracts/interaction';
 
 export type FocusTarget =
   | { kind: 'target'; node: SnapshotAddressableNode }
@@ -197,6 +202,23 @@ export function resolveNodeTouchPoint(
     ),
     'no',
   );
+}
+
+/** The disclosure of a tap that no point of its target could keep clear of a floating bar. */
+export function describeTapBesideFloatingBar(
+  targets: readonly { node?: SnapshotNode; point?: Point }[],
+  jitterPx = 0,
+): { warningReason?: TouchWarningReason; warning?: string } {
+  const beside = targets.some(
+    ({ node, point }) => node && point && isPointBesideFloatingBar(node, point, jitterPx),
+  );
+  if (!beside) return {};
+  return {
+    warningReason: 'floating_bar_may_take_touch',
+    warning:
+      'A floating toolbar takes touches just outside its frame and may have taken this one. ' +
+      'Check the result with snapshot -i. If nothing changed, scroll the target clear of the toolbar and retry.',
+  };
 }
 
 /** `details.ref` is the bare ref body on every reason; the blocked-target label keeps its `@`. */

@@ -8,7 +8,7 @@ import type {
   ResolvedTarget,
 } from '@agent-device/contracts/interaction';
 import { AppError } from '@agent-device/kernel/errors';
-import { describeTapBesideFloatingBar } from '@agent-device/selectors/interaction-targeting';
+import { describeTapBesideFloatingBar } from '@agent-device/selectors/node-touch-point';
 import { SELECTOR_PIPELINE_POLICIES } from '@agent-device/selectors/selector-pipeline-policy';
 import type { Point } from '@agent-device/kernel/snapshot';
 import type { AgentDeviceRuntime, CommandContext } from '@agent-device/contracts/runtime-contract';

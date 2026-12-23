@@ -1,10 +1,4 @@
-import type { TouchWarningReason } from '@agent-device/contracts/interaction';
-import {
-  centerOfRect,
-  type Point,
-  type Rect,
-  type SnapshotNode,
-} from '@agent-device/kernel/snapshot';
+import { centerOfRect, type Rect, type SnapshotNode } from '@agent-device/kernel/snapshot';
 import {
   findNearestAncestor,
   findSnapshotAncestor,
@@ -19,7 +13,6 @@ import {
   resolveRectCenter,
 } from '@agent-device/kernel/rect-center';
 import { intersectArea } from '@agent-device/kernel/screenshot-geometry';
-import { isPointBesideFloatingBar } from './interaction-touch-point.ts';
 import { isSemanticTouchTarget } from './touch-semantics.ts';
 import type { InteractionAction } from './interaction-action.ts';
 
@@ -478,23 +471,6 @@ export function describeNonHittableTarget(
   return {
     targetHittable: false,
     hint: `The resolved element reports hittable: false, so this ${action} may have had no visible effect. Verify with a snapshot, or prefer a @ref or a longer/more specific selector to target the intended element.`,
-  };
-}
-
-/** The disclosure of a tap that no point of its target could keep clear of a floating bar. */
-export function describeTapBesideFloatingBar(
-  targets: readonly { node?: SnapshotNode; point?: Point }[],
-  jitterPx = 0,
-): { warningReason?: TouchWarningReason; warning?: string } {
-  const beside = targets.some(
-    ({ node, point }) => node && point && isPointBesideFloatingBar(node, point, jitterPx),
-  );
-  if (!beside) return {};
-  return {
-    warningReason: 'floating_bar_may_take_touch',
-    warning:
-      'A floating toolbar takes touches just outside its frame and may have taken this one. ' +
-      'Check the result with snapshot -i. If nothing changed, scroll the target clear of the toolbar and retry.',
   };
 }
 
