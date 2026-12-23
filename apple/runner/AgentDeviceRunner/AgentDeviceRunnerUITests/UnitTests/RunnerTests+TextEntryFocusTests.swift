@@ -108,6 +108,26 @@ extension RunnerTests {
   }
 
   @MainActor
+  func testInterruptedCaretTapStopsBeforeSelectionAndDoesNotRetry() throws {
+    let field = try launchTextEntryWitness(prefilled: true, extra: ["--agent-device-text-entry-unnamed-input"])
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    field.tap()
+    var contacts = 0
+    let restore = try replaceSimulatorTouchPreparation { _, _, _, _, _ in
+      contacts += 1
+      return InterruptedTapSimulatorTouch()
+    }
+    defer { restore() }
+
+    let response = try executeWitnessEntry(field, text: "replacement", prepared: true)
+
+    XCTAssertEqual(response.error?.code, RunnerWireErrorCode.synthesizedGestureOutcomeUnknown)
+    XCTAssertEqual(contacts, 1)
+    XCTAssertEqual(try textEntryWitnessCounts().selections, 0)
+    XCTAssertEqual(field.value as? String, "seedvalue")
+  }
+
+  @MainActor
   func testCaretContactRequiresTheFocusedFieldBeforeDeleting() throws {
     let field = try launchTextEntryWitness(prefilled: true, extra: ["--agent-device-text-entry-unnamed-input"])
     defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }

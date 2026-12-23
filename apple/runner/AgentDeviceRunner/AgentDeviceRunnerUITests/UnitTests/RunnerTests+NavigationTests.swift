@@ -4,26 +4,6 @@ import XCTest
 import ObjectiveC.runtime
 #endif
 
-#if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(iOS) && targetEnvironment(simulator)
-/// Stands in for a prepared `RunnerSimulatorTouch` whose tap contact goes down and then fails. It
-/// counts the edge swipes sent through it.
-private final class InterruptedTapSimulatorTouch: RunnerSimulatorTouchDouble {
-  var swipes = 0
-
-  override func tap(at point: CGPoint, touchDown: UnsafeMutablePointer<ObjCBool>) -> NSString? {
-    touchDown.pointee = true
-    return "contact interrupted by the test"
-  }
-
-  @objc(dispatchSamples:screenSize:touchDown:)
-  func dispatch(samples: NSArray, screenSize: CGSize, touchDown: UnsafeMutablePointer<ObjCBool>) -> NSString? {
-    swipes += 1
-    touchDown.pointee = true
-    return nil
-  }
-}
-#endif
-
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS
 extension RunnerTests {
 #if os(iOS)
