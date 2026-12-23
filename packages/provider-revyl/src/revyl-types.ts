@@ -49,6 +49,14 @@ export type RevylWorkerHealth = Readonly<{
   supports_precise_orientation?: boolean;
 }>;
 
+/** One device session as Revyl's execution API reports it; the screen is in physical pixels. */
+export type RevylDeviceSession = Readonly<{
+  screen_width?: number;
+  screen_height?: number;
+  /** Physical pixels per dp on Android, the display's dpi over 160. */
+  device_scale_factor?: number;
+}>;
+
 export type RevylDeviceSessionStopResponse = Readonly<{
   success?: boolean;
   request_accepted?: boolean;

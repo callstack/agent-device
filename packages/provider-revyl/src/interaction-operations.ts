@@ -141,9 +141,12 @@ export const REVYL_TELEPHONY_UNAVAILABLE = unavailableFact(
 /**
  * The interactor-backed interaction cells a live Revyl session serves. Everything available here
  * rides the session's device-proxy actions and a live session always has them, so the cells are
- * available together.
+ * available together. The display density comes from the device session, on Android only.
  */
-export function revylInteractionOperationFacts(liveSession?: RuntimeOperationUnavailability) {
+export function revylInteractionOperationFacts(
+  device: Pick<DeviceInfo, 'platform'>,
+  liveSession?: RuntimeOperationUnavailability,
+) {
   const cell = liveSession ?? available;
   return Object.freeze({
     ...focusRuntimeOperationFacts({ focus: cell }),
@@ -167,6 +170,8 @@ export function revylInteractionOperationFacts(liveSession?: RuntimeOperationUna
       unsupported: liveSession ?? gestureUnavailable,
       plan: cell,
       directionalFling: cell,
+      // An iOS session works in points, so it has no dp to convert to.
+      ...(device.platform === 'android' ? { displayDensity: cell } : {}),
     }),
     // A scroll is one drag of the planned finger path, so it needs no gesture execution.
     ...scrollRuntimeOperationFacts({ scroll: cell }),
@@ -302,14 +307,14 @@ export function bindRevylInteractionOperations(
       device,
       signal,
       resolveInteractor,
-      facts: revylInteractionOperationFacts(),
+      facts: revylInteractionOperationFacts(device),
       pause: async (milliseconds: number) => await sleep(milliseconds, undefined, { signal }),
     }),
     ...bindProviderGestureInteractor({
       device,
       signal,
       resolveInteractor,
-      facts: revylInteractionOperationFacts(),
+      facts: revylInteractionOperationFacts(device),
     }),
     ...bindProviderScrollInteractor({ device, signal, resolveInteractor }),
   });

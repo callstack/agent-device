@@ -370,6 +370,19 @@ class RevylInteractor implements Interactor {
     return { backend: 'revyl-device-proxy', ...drag, durationMs: plan.durationMs };
   }
 
+  /**
+   * Revyl's device session reports the Android display's physical pixels per dp as
+   * `device_scale_factor`. A session that answers without a finite positive one has none.
+   */
+  async readDisplayDensity(options?: { signal?: AbortSignal }): Promise<number | undefined> {
+    if (this.session.platform !== 'android') return undefined;
+    const { device_scale_factor: scale } = await this.session.client.getDeviceSession(
+      this.session.sessionId,
+      options?.signal ?? this.signal,
+    );
+    return typeof scale === 'number' && Number.isFinite(scale) && scale > 0 ? scale : undefined;
+  }
+
   /** Refuses a drag duration this worker cannot honor; Revyl's `duration_ms` starts at 1. */
   private requireDragDuration(durationMs: number): void {
     if (!this.session.dragDuration) {

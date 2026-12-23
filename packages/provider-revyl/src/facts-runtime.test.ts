@@ -190,6 +190,20 @@ test('back is an Android button; iOS refuses it with the substitute', () => {
   assert.match(ios.available ? '' : (ios.hint ?? ''), /only on Android/);
 });
 
+test('the display density is read on Android; iOS works in points and refuses it', () => {
+  const android: DeviceInfo = {
+    ...IOS_DEVICE,
+    platform: 'android',
+    appleOs: undefined,
+    id: 'revyl:android:lease-1',
+    kind: 'emulator',
+  };
+  assert.deepEqual(revylFacts(android).operations.readDisplayDensity, { available: true });
+  const ios = revylFacts(IOS_DEVICE).operations.readDisplayDensity;
+  assert.equal(ios.available, false);
+  assert.equal(ios.reason, 'unsupported-provider-mode');
+});
+
 test('settings admit what the worker has actions for, and the keychain only on iOS', () => {
   const android: DeviceInfo = {
     ...IOS_DEVICE,

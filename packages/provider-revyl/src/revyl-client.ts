@@ -19,6 +19,7 @@ import {
 } from './credentials.ts';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type {
+  RevylDeviceSession,
   RevylDeviceSessionStopResponse,
   RevylInstallAccepted,
   RevylInstallStatus,
@@ -159,6 +160,7 @@ export type RevylClient = Readonly<{
     body?: unknown,
     signal?: AbortSignal,
   ): Promise<RevylWorkerActionResponse>;
+  getDeviceSession(sessionId: string, signal?: AbortSignal): Promise<RevylDeviceSession>;
   stopDeviceSession(sessionId: string): Promise<RevylDeviceSessionStopResponse>;
   /** Presigned URLs for one build the session installs. */
   createSessionArtifactUpload(
@@ -218,6 +220,7 @@ export function createRevylActionClient(
     getWorkerHierarchy: client.getWorkerHierarchy,
     captureWorkerScreenshot: client.captureWorkerScreenshot,
     workerAction: client.workerAction,
+    getDeviceSession: client.getDeviceSession,
     createSessionArtifactUpload: client.createSessionArtifactUpload,
     uploadSessionArtifact: client.uploadSessionArtifact,
     startInstall: client.startInstall,
@@ -352,6 +355,16 @@ function createRoutedClient(options: RevylRouteOptions): RevylClient {
       });
       assertWorkerActionSuccess(request, response, errorText);
       return response;
+    },
+    getDeviceSession(sessionId, signal) {
+      return json<RevylDeviceSession>({
+        method: 'GET',
+        path:
+          attached?.sessionPath ??
+          `/api/v1/execution/device-sessions/${encodeURIComponent(sessionId)}`,
+        route: 'session',
+        ...(signal === undefined ? {} : { signal }),
+      });
     },
     async stopDeviceSession(sessionId) {
       const response = await json<RevylDeviceSessionStopResponse>({
@@ -910,11 +923,12 @@ export function isRevylSessionGone(error: unknown): boolean {
 }
 
 /**
- * The paths an attached session's client calls: device actions under one base, and its upload URL
- * on Revyl, or the Router's routes when the attachment names them.
+ * The paths an attached session's client calls: device actions under one base, its session and
+ * upload URL on Revyl, or the Router's routes when the attachment names them.
  */
 type AttachedPaths = Readonly<{
   actionBase: string;
+  sessionPath: string;
   uploadUrlPath: string;
   router: RevylRouterRoute | undefined;
 }>;
@@ -934,9 +948,11 @@ function resolveRevylRoute(options: RevylRouteOptions): {
   }
   const route = options.attached;
   // The plugin admitted both URLs only on the Revyl origin, so their paths alone address them.
+  const sessionPath = new URL(route.deviceSessionUrl).pathname;
   const attached = {
     actionBase: new URL(route.deviceProxyUrl).pathname,
-    uploadUrlPath: `${new URL(route.deviceSessionUrl).pathname}/artifacts/upload-url`,
+    sessionPath,
+    uploadUrlPath: `${sessionPath}/artifacts/upload-url`,
     router: route.router,
   };
   return { attached, backendUrl: REVYL_DEFAULT_BACKEND_URL, bearer: route.token };
