@@ -22,7 +22,7 @@ const BUILD_JOB_REASONS = {
   load: { reason: 'build_plugin_load_failed' },
   // The provider refused the request before starting a job. Check pluginReason.
   refused: { reason: 'build_not_started' },
-  // The provider did not confirm the end of compute. Check the build and job IDs.
+  // The provider did not confirm the end of compute. Check the build and job IDs. The vendor still enforces the time limit.
   uncertain: { reason: 'build_end_unconfirmed' },
   // The client could not prepare a private download directory.
   output: { reason: 'build_output_unavailable' },
@@ -191,13 +191,14 @@ export async function approvedBuild(
             },
             failure.cause,
           );
-        throw jobFailure(current(), buildId, signal.aborted, preview, failure);
+        throw jobFailure(current(), buildId, maxMinutes, signal.aborted, preview, failure);
       },
     );
     const job = current();
     if (signal.aborted)
-      throw jobFailure(job, buildId, true, preview, pluginFailure(signal.reason, key));
-    const warning = job.state === 'ended' ? undefined : `Build ${buildId}. ${jobStatus(job)}`;
+      throw jobFailure(job, buildId, maxMinutes, true, preview, pluginFailure(signal.reason, key));
+    const warning =
+      job.state === 'ended' ? undefined : `Build ${buildId}. ${jobStatus(job, maxMinutes)}`;
     if (warning) callbacks.log(warning);
     const result = await verify(output.artifactPath, outDir, { buildId, job, warning });
     return { buildId, job, warning, ...result };
@@ -206,14 +207,19 @@ export async function approvedBuild(
   }
 }
 
-function jobStatus(job: Job) {
-  if (job.state === 'not-started') return 'A job may exist and still be running.';
-  return `Job ${job.id} ${job.state === 'running' ? 'may still be running' : 'ended'}.`;
+function jobStatus(job: Job, maxMinutes: number) {
+  if (job.state === 'ended') return `Job ${job.id} ended.`;
+  const status =
+    job.state === 'not-started'
+      ? 'A job may exist and still be running.'
+      : `Job ${job.id} may still be running.`;
+  return `${status} It stops after at most ${maxMinutes} minute${maxMinutes === 1 ? '' : 's'}.`;
 }
 
 function jobFailure(
   job: Job,
   buildId: string,
+  maxMinutes: number,
   canceled: boolean,
   preview: Preview,
   failure: ReturnType<typeof pluginFailure>,
@@ -223,7 +229,7 @@ function jobFailure(
   const files = omitted.length ? ' Omitted tracked files: ' + JSON.stringify(omitted) : '';
   return new AppError(
     'COMMAND_FAILED',
-    `Build ${buildId} ${canceled ? 'canceled' : 'failed'}. ${jobStatus(job)} ${failure.message}${files}`,
+    `Build ${buildId} ${canceled ? 'canceled' : 'failed'}. ${jobStatus(job, maxMinutes)} ${failure.message}${files}`,
     { ...BUILD_JOB_REASONS[status], buildId, job, omitted, pluginReason: failure.pluginReason },
     failure.cause,
   );

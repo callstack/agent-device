@@ -6,6 +6,8 @@ import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 const INPUT = {
   // Specify an iOS scheme and select one workspace, Xcode project or Expo app in a subfolder.
   options: { reason: 'limrun_build_unsupported' },
+  // Check that the staged project is readable and its package.json is valid JSON.
+  read: { reason: 'limrun_build_input_unreadable' },
 } as const satisfies ReasonTable<'limrun'>;
 
 function refuse(message: string): never {
@@ -58,11 +60,21 @@ async function selectProject(sourceDir: string, dir: string): Promise<BuildInput
       .catch((error: NodeJS.ErrnoException) => {
         if (error.code !== 'ENOENT') throw error;
       });
-    if (manifest && JSON.parse(manifest)?.dependencies?.expo) return { expoAppDir: dir };
+    if (manifest !== undefined && JSON.parse(manifest)?.dependencies?.expo)
+      return { expoAppDir: dir };
     const native = await nativeProject(sourceDir, path.posix.join(dir, 'ios'));
     if (native) return native;
   } catch (error) {
     if (error instanceof AppError) throw error;
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+      throw new AppError(
+        'INVALID_ARGS',
+        error instanceof SyntaxError
+          ? `Invalid JSON in ${dir}/package.json.`
+          : `Could not read the staged project in ${dir}.`,
+        { ...INPUT.read, dispatched: 'no' },
+        error,
+      );
   }
   refuse(
     'Run from the Git root, an Expo app folder, or a folder with a staged .xcworkspace or .xcodeproj here or under ios/.',

@@ -21,7 +21,11 @@ import { downloadLimrunFile } from './download-file.ts';
 import { createInstanceStreamScrubber, safeTerminationReason } from './error-text.ts';
 
 const BUILD = {
-  // The Xcode instance stopped before it became ready.
+  // Limrun returned no usable machine ID. Check the build ID before retrying.
+  id: { reason: 'limrun_build_missing_id' },
+  // The Xcode machine reached the hard time limit. Increase --max-build-minutes to retry.
+  limit: { reason: 'limrun_build_time_limit' },
+  // The Xcode machine stopped before the build finished.
   stopped: { reason: 'limrun_build_stopped' },
   // The Xcode workspace could not sync or compile the project.
   compile: { reason: 'limrun_build_failed' },
@@ -90,6 +94,21 @@ function buildDiagnostics(secrets: (string | undefined)[]) {
   };
 }
 
+function stopped(status: Instance['status'], minutes: number) {
+  if (status.state !== 'terminated' && status.state !== 'terminating') return;
+  if (status.terminationReason === 'HardTimeout')
+    throw new AppError('COMMAND_FAILED', `The build hit the ${minutes}-minute limit.`, BUILD.limit);
+  const hint =
+    !status.terminationReason || status.terminationReason === 'Unknown'
+      ? ` The ${minutes}-minute limit may have been reached.`
+      : '';
+  throw new AppError(
+    'COMMAND_FAILED',
+    `The machine stopped before the build finished.${hint}`,
+    BUILD.stopped,
+  );
+}
+
 async function compile(
   api: Limrun,
   instance: Instance,
@@ -143,18 +162,36 @@ async function compile(
     signal.throwIfAborted();
     if (error instanceof Error) diagnostics.stderr('\n' + error.message);
   }
+  signal.throwIfAborted();
+  const current = await api.xcodeInstances
+    .get(instance.metadata.id, { signal, timeout: 2000 })
+    .catch((error: unknown) =>
+      isLimrunApiNotFound(error) ? { status: { state: 'terminated' as const } } : undefined,
+    );
+  if (current) stopped(current.status, request.maxMinutes);
   throw diagnostics.failure();
 }
 
-function createFailure(error: unknown, key: string): never {
+async function recoverCreate(api: Limrun, buildId: string, context: BuildContext) {
+  const page = await api.xcodeInstances
+    .list({ labelSelector: `buildId=${buildId}` }, { timeout: context.signal.aborted ? 400 : 2000 })
+    .catch(() => undefined);
+  const match = page?.items.find((item) => item.metadata.labels?.buildId === buildId);
+  if (!match?.metadata.id?.trim()) return;
+  const { id } = match.metadata;
+  context.started({ id });
+  await terminate(api, id, context);
+}
+
+function createFailure(error: unknown, key: string) {
   const failure = limrunOrgApiError(error);
-  if (!(failure instanceof AppError)) throw failure;
+  if (!(failure instanceof AppError)) return failure;
   const status = failure.details?.status;
-  if (typeof status !== 'number' || status < 400 || status >= 500 || status === 408) throw failure;
+  if (typeof status !== 'number' || status < 400 || status >= 500 || status === 408) return failure;
   const message = (error as { error?: { message?: unknown } }).error?.message;
   const reason =
     typeof message === 'string' ? safeTerminationReason(message, [key]) : failure.details?.reason;
-  throw new AppError(failure.code, `${failure.message} ${reason}`, {
+  return new AppError(failure.code, `${failure.message} ${reason}`, {
     ...failure.details,
     dispatched: 'no',
   });
@@ -188,8 +225,17 @@ export async function runLimrunBuild(request: BuildRequest, context: BuildContex
       },
       { signal },
     )
-    .catch((error: unknown) => createFailure(error, apiKey));
+    .catch(async (error: unknown) => {
+      const failure = createFailure(error, apiKey);
+      if (!(failure instanceof AppError && failure.details?.dispatched === 'no'))
+        await recoverCreate(api, buildId, context);
+      throw failure;
+    });
   const id = instance.metadata.id;
+  if (!id?.trim()) {
+    await recoverCreate(api, buildId, context);
+    throw new AppError('COMMAND_FAILED', 'Limrun returned no machine ID.', BUILD.id);
+  }
   let stopping: Promise<void> | undefined;
   const stop = () => (stopping ??= terminate(api, id, context));
   let assetId: string | undefined;
@@ -208,12 +254,7 @@ export async function runLimrunBuild(request: BuildRequest, context: BuildContex
     context.started({ id });
     signal.addEventListener('abort', cancel, { once: true });
     while (instance.status.state !== 'ready') {
-      if (['terminated', 'terminating'].includes(instance.status.state))
-        throw new AppError(
-          'COMMAND_FAILED',
-          'Limrun stopped before Xcode was ready.',
-          BUILD.stopped,
-        );
+      stopped(instance.status, maxMinutes);
       await sleep(1000, signal);
       signal.throwIfAborted();
       instance = await fromLimrunOrgApi(api.xcodeInstances.get(id, { signal }));

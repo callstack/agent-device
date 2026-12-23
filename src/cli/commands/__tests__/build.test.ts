@@ -15,13 +15,21 @@ import {
 } from '@agent-device/test-kit';
 import * as store from '@agent-device/plugins/store';
 import type { BuildSupport } from '@agent-device/plugins/contract';
-import { AppError } from '@agent-device/kernel/errors';
+import type { AppError } from '@agent-device/kernel/errors';
+import limrun from '@agent-device/limrun';
 import { approvedBuild } from '../build-run.ts';
 import { runBuild } from '../build.ts';
 import { parseArgs } from '../../parser/args.ts';
 import { runCli } from '../../../cli.ts';
 import { withBuildSource } from '../build-source.ts';
 
+vi.mock('@limrun/api', () => ({
+  default: class {
+    constructor() {
+      assert.fail('unexpected vendor client');
+    }
+  },
+}));
 afterEach(() => vi.restoreAllMocks());
 
 function checkout(files: Record<string, string> = {}) {
@@ -225,6 +233,18 @@ function openReply(scenario: string) {
   };
 }
 
+function capabilitiesReply(scenario: string) {
+  if (scenario === 'missing') throw new Error('device missing');
+  return {
+    device: {
+      ...device,
+      booted: scenario !== 'stopped',
+      kind: scenario === 'physical' ? 'device' : 'simulator',
+    },
+    availableCommands: scenario === 'unsupported' ? [] : ['install'],
+  };
+}
+
 function fakeDevice(scenario = '') {
   const calls: string[] = [];
   const sendToDaemon = vi.fn(
@@ -243,17 +263,7 @@ function fakeDevice(scenario = '') {
       assert.equal(session, 'demo');
       assert.equal(flags?.udid, 'sim');
       const ok = (data: Record<string, unknown>) => ({ ok: true as const, data });
-      if (command === 'capabilities') {
-        if (scenario === 'missing') throw new Error('device missing');
-        return ok({
-          device: {
-            ...device,
-            booted: scenario !== 'stopped',
-            kind: scenario === 'physical' ? 'device' : 'simulator',
-          },
-          availableCommands: scenario === 'unsupported' ? [] : ['install'],
-        });
-      }
+      if (command === 'capabilities') return ok(capabilitiesReply(scenario));
       if (command === 'install') {
         if (scenario === 'install') throw new Error('could not install');
         const appPath = positionals?.at(-1);
@@ -297,12 +307,26 @@ async function artifact(outDir: string, scenario = '') {
   return { artifactPath: file };
 }
 
+function captureArchive() {
+  const rename = fs.promises.rename;
+  let archive = '';
+  vi.spyOn(fs.promises, 'rename').mockImplementation(async (from, to) => {
+    if (path.basename(String(to)) === 'app.tar.gz') archive = String(to);
+    return rename(from, to);
+  });
+  return () => {
+    assert.ok(archive);
+    return archive;
+  };
+}
+
 test.each([
   [true, true],
   [false, true],
   [false, false],
 ])('runs the approved CLI on the selected simulator (ended=%s, json=%s)', async (ended, json) => {
   const { calls, sendToDaemon } = fakeDevice();
+  const archive = captureArchive();
   const host = fakeBuilder(async (request, ctx) => {
     assert.deepEqual(calls, ['capabilities']);
     assert.equal(request.target, undefined);
@@ -327,13 +351,17 @@ test.each([
       job: { id: 'queued', state: ended ? 'ended' : 'running' },
     });
     if (!ended)
-      assert.equal(data.warning, `Build ${data.buildId}. Job queued may still be running.`);
+      assert.equal(
+        data.warning,
+        `Build ${data.buildId}. Job queued may still be running. It stops after at most 5 minutes.`,
+      );
     assert.doesNotMatch(text, /failed|fixture-value/);
   });
   assert.match(log, /file names only.*\nBuild .*\nJob queued\nretained app \[redacted\]/);
   if (!ended) assert.match(log, /Build .* Job queued may still be running/);
   assert.doesNotMatch(log, /fixture-value|failed/);
   assert.deepEqual(calls, ['capabilities', 'install', 'open', 'appstate']);
+  assert.ok(!fs.existsSync(path.dirname(archive())));
 });
 
 test.each([
@@ -355,17 +383,42 @@ test.each([
   ]),
 ])('stops at the last verified step for %s', async (scenario, reason, stage) => {
   const { calls, client } = fakeDevice(scenario);
+  const archive = captureArchive();
+  let output = '';
   const host = fakeBuilder(async (request, ctx) => {
     ctx.started({ id: 'job' });
     ctx.ended();
-    return artifact(request.outDir, scenario);
+    output = request.outDir;
+    fs.mkdirSync(path.join(output, 'sync'));
+    return artifact(output, scenario);
   });
   await withCapturedStderrAsync(async () => {
-    await expect(runBuild(host, approval, client)).rejects.toMatchObject({
-      details: { reason, stage },
+    await assert.rejects(runBuild(host, approval, client), (error: AppError) => {
+      expect(error.details).toMatchObject({ reason, stage });
+      if (reason === 'build_invalid_artifact') {
+        assert.equal(error.details?.artifactPath, undefined);
+        assert.doesNotMatch(error.message, /agent-device install/);
+        assert.deepEqual(calls, ['capabilities']);
+        if (scenario === 'iphone') assert.ok(!fs.existsSync(path.dirname(archive())));
+      } else {
+        const file = archive();
+        const dir = path.dirname(file);
+        try {
+          assert.equal(error.details?.artifactPath, file);
+          assert.deepEqual(fs.readdirSync(dir), ['app.tar.gz']);
+          assert.ok(error.message.includes(file));
+          assert.equal(
+            error.details?.hint,
+            `agent-device install ${file} --platform ios --udid sim --session demo`,
+          );
+        } finally {
+          fs.rmSync(dir, { recursive: true });
+        }
+      }
+      return true;
     });
   });
-  if (reason === 'build_invalid_artifact') assert.deepEqual(calls, ['capabilities']);
+  assert.ok(!fs.existsSync(output));
 });
 
 test.each(['lost', 'download', 'duplicate start', 'early end'])(
@@ -385,7 +438,7 @@ test.each(['lost', 'download', 'duplicate start', 'early end'])(
         message:
           scenario === 'download'
             ? expect.stringMatching(/download \[redacted\].*\.env/)
-            : expect.stringContaining('.env'),
+            : expect.stringMatching(/It stops after at most 5 minutes\..*\.env/),
         ...(scenario === 'download' && {
           cause: { message: expect.stringMatching(/^download \[redacted\]x{4000,4096}$/) },
         }),
@@ -431,16 +484,15 @@ test('refuses another platform before reading the working tree', async () => {
 });
 
 test('reports definite refusal separately from a lost reply', async () => {
-  const host = fakeBuilder(async () => {
-    throw new AppError('COMMAND_FAILED', 'Quota exceeded for fixture-value.', {
-      reason: 'fixture_quota',
-      dispatched: 'no',
-    });
-  });
+  const host = fakeBuilder(limrun().contributes[0]!.build!.run);
   await withCapturedStderrAsync(async () => {
     await expect(runBuild(host, approval, fakeDevice().client)).rejects.toMatchObject({
-      message: 'No build was started. Quota exceeded for [redacted].',
-      details: { reason: 'build_not_started', pluginReason: 'fixture_quota', dispatched: 'no' },
+      message: expect.stringMatching(/^No build was started. Limrun requires an iOS scheme/),
+      details: {
+        reason: 'build_not_started',
+        pluginReason: 'limrun_build_unsupported',
+        dispatched: 'no',
+      },
     });
   });
 });

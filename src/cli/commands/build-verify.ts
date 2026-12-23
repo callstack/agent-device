@@ -4,9 +4,12 @@ import type { AgentDeviceClient } from '@agent-device/command-surface';
 import type { AppOpenResult } from '@agent-device/contracts/client';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { AppError, errorMessage, type ReasonTable } from '@agent-device/kernel/errors';
+import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
+import { makeHostTemporaryDirectory } from '@agent-device/host-kit/host-file';
 import { hasGzipSignature } from '@agent-device/host-kit/archive';
 import { parseApplePlist } from '@agent-device/platform-apple/plist';
 import { materializeInstallablePath } from '@agent-device/provision-kit/install-source';
+import { removeBuildFolder } from './build-source.ts';
 import { writeStderr } from '../process-exit.ts';
 
 const VERIFICATION = {
@@ -14,22 +17,21 @@ const VERIFICATION = {
   device: { reason: 'build_device_unavailable' },
   // The download was unsafe, ambiguous or did not contain an iOS simulator app.
   artifact: { reason: 'build_invalid_artifact' },
-  // Install did not return the checked bundle on the selected session.
+  // Install did not return the checked bundle on the selected session. Retry install with artifactPath.
   install: { reason: 'build_install_failed' },
-  // Open did not capture the installed app without activating the target.
+  // Open did not capture the installed app without activating the target. The archive is at artifactPath.
   open: { reason: 'build_open_unconfirmed' },
-  // The runner did not confirm the same app in the foreground.
+  // The runner did not confirm the same app in the foreground. The archive is at artifactPath.
   foreground: { reason: 'build_foreground_unconfirmed' },
 } as const satisfies ReasonTable<'build'>;
 
-async function unpack(file: string, outDir: string, signal: AbortSignal) {
+async function unpack(file: string, outDir: string, archive: string, signal: AbortSignal) {
   if (
     path.dirname(path.resolve(file)) !== outDir ||
     !(await fs.lstat(file)).isFile() ||
     !(await hasGzipSignature(file, signal))
   )
     throw new Error('Expected a downloaded gzip archive in the private output directory.');
-  const archive = path.join(outDir, 'app.tar.gz');
   await fs.rename(file, archive);
   return materializeInstallablePath({
     source: { kind: 'path', path: archive },
@@ -97,13 +99,24 @@ export async function prepareVerification(
       VERIFICATION.device,
     );
   const scope = { ...selection, device: undefined, udid: selected.id };
+  function retry(archive: string) {
+    const args = ['agent-device', 'install', archive, '--platform', 'ios', '--udid', selected.id];
+    if (session) args.push('--session', session);
+    if (iosSimulatorDeviceSet) args.push('--ios-simulator-device-set', iosSimulatorDeviceSet);
+    return args.map(shellQuoteIfNeeded).join(' ');
+  }
   return async (file: string, outDir: string, build: Record<string, unknown>) => {
     let step: keyof typeof VERIFICATION = 'artifact';
     let bundleId: string | undefined;
     let app: Awaited<ReturnType<typeof unpack>> | undefined;
+    let archiveDir: string | undefined;
+    let artifactPath: string | undefined;
     try {
-      app = await unpack(file, outDir, signal);
+      archiveDir = await makeHostTemporaryDirectory('agent-device-app-');
+      const archive = path.join(archiveDir, 'app.tar.gz');
+      app = await unpack(file, outDir, archive, signal);
       bundleId = await simulatorBundle(app.installablePath, signal);
+      artifactPath = archive;
       step = 'install';
       const installed = await client.apps.install({ ...scope, appPath: app.installablePath });
       if (
@@ -118,24 +131,25 @@ export async function prepareVerification(
       checkOpen(opened, bundleId, selected.id, installed.identifiers.session);
       step = 'foreground';
       const state = await client.command.appState(scope);
-      if (
-        state.platform !== 'ios' ||
-        state.appBundleId !== bundleId ||
-        state.source !== 'runner' ||
-        state.state !== 'runningForeground' ||
-        (state.device_udid && state.device_udid !== selected.id)
-      )
-        throw new Error('The runner did not confirm the installed app in the foreground.');
+      checkForeground(state, bundleId, selected.id);
+      artifactPath = undefined;
       return { stage: 'confirmed', bundleId, session: opened.session, udid: selected.id };
     } catch (error) {
       const stage = step === 'artifact' || step === 'install' ? 'built' : 'installed';
       throw new AppError(
         'COMMAND_FAILED',
-        `App ${stage}, not confirmed. ${errorMessage(error)}`,
-        { ...build, ...VERIFICATION[step], stage, bundleId },
+        `App ${stage}, not confirmed. ${errorMessage(error)}${artifactPath ? ` Kept ${artifactPath}` : ''}`,
+        {
+          ...build,
+          ...VERIFICATION[step],
+          stage,
+          bundleId,
+          ...(artifactPath && { artifactPath, hint: retry(artifactPath) }),
+        },
         error,
       );
     } finally {
+      if (archiveDir && !artifactPath) await removeBuildFolder(archiveDir, {});
       await app
         ?.cleanup()
         .catch(() =>
@@ -156,4 +170,19 @@ function checkOpen(opened: AppOpenResult, bundleId: string, udid: string, sessio
     opened.snapshot?.targetActivation
   )
     throw new Error('No independent first snapshot of the installed app.');
+}
+
+function checkForeground(
+  state: Awaited<ReturnType<AgentDeviceClient['command']['appState']>>,
+  bundleId: string,
+  udid: string,
+) {
+  if (
+    state.platform !== 'ios' ||
+    state.appBundleId !== bundleId ||
+    state.source !== 'runner' ||
+    state.state !== 'runningForeground' ||
+    (state.device_udid && state.device_udid !== udid)
+  )
+    throw new Error('The runner did not confirm the installed app in the foreground.');
 }

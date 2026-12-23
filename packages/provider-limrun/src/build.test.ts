@@ -8,7 +8,13 @@ import { limrunPlugin } from './plugin.ts';
 
 const sdk = vi.hoisted(() => ({
   connect: vi.fn(),
-  xcodeInstances: { create: vi.fn(), get: vi.fn(), delete: vi.fn(), createClient: vi.fn() },
+  xcodeInstances: {
+    list: vi.fn(),
+    create: vi.fn(),
+    get: vi.fn(),
+    delete: vi.fn(),
+    createClient: vi.fn(),
+  },
   assets: { getOrCreate: vi.fn(), delete: vi.fn() },
   download: vi.fn(),
 }));
@@ -51,7 +57,10 @@ function setup() {
     status: { state: 'ready', token: 'instance-value' },
   });
   api.delete.mockResolvedValue(undefined);
-  api.get.mockResolvedValue({ status: { state: 'terminated' } });
+  api.list.mockResolvedValue({ items: [] });
+  api.get.mockImplementation(async () => ({
+    status: { state: api.delete.mock.calls.length ? 'terminated' : 'ready' },
+  }));
   const sync = vi.fn().mockResolvedValue({});
   const stream = { on: vi.fn() };
   const xcodebuild = vi
@@ -184,6 +193,10 @@ test('never retries a lost create or reports a known job', async () => {
   api.create.mockRejectedValue(new Error('lost'));
   await expect(run()).rejects.toHaveProperty('details.reason', 'limrun_api_failed');
   expect(api.create).toHaveBeenCalledTimes(1);
+  expect(api.list).toHaveBeenCalledExactlyOnceWith(
+    { labelSelector: 'buildId=unique' },
+    { timeout: 2000 },
+  );
   expect(context.started).not.toHaveBeenCalled();
   expect(context.ended).not.toHaveBeenCalled();
 });
@@ -223,6 +236,7 @@ test.each([400, 401, 403, 429, 408, 500])('classifies a create response of %i', 
   });
   expect(context.started).not.toHaveBeenCalled();
   expect(api.delete).not.toHaveBeenCalled();
+  expect(api.list).toHaveBeenCalledTimes(status === 408 || status >= 500 ? 1 : 0);
 });
 
 test('keeps the first 20 distinct compiler errors across chunks without streaming the log', async () => {
@@ -307,4 +321,76 @@ test('cancels the compile stream and releases the machine once', async () => {
   expect(api.delete).toHaveBeenCalledOnce();
   expect(context.ended).toHaveBeenCalledOnce();
   expect(sdk.download).not.toHaveBeenCalled();
+});
+
+test.each(['found', 'delete failed', 'lookup failed', 'empty id'])(
+  'recovers a lost create once (%s)',
+  async (scenario) => {
+    const { run, api, context } = setup();
+    if (scenario === 'empty id') api.create.mockResolvedValue({ metadata: { id: ' ' } });
+    else api.create.mockRejectedValue(new Error('lost'));
+    if (scenario === 'lookup failed') api.list.mockRejectedValue(new Error('lookup'));
+    else
+      api.list.mockResolvedValue({
+        items: [
+          { metadata: { id: 'other', labels: { buildId: 'other' } } },
+          { metadata: { id: 'recovered', labels: { buildId: 'unique' } } },
+        ],
+      });
+    if (scenario === 'delete failed') api.delete.mockRejectedValue(new Error('lost delete'));
+    await expect(run()).rejects.toHaveProperty(
+      'details.reason',
+      scenario === 'empty id' ? 'limrun_build_missing_id' : 'limrun_api_failed',
+    );
+    expect(api.list).toHaveBeenCalledOnce();
+    expect(api.createClient).not.toHaveBeenCalled();
+    if (scenario === 'lookup failed') {
+      expect(context.started).not.toHaveBeenCalled();
+      expect(api.delete).not.toHaveBeenCalled();
+    } else {
+      expect(context.started).toHaveBeenCalledExactlyOnceWith({ id: 'recovered' });
+      expect(api.delete).toHaveBeenCalledExactlyOnceWith('recovered', expect.anything());
+      expect(context.started).toHaveBeenCalledBefore(api.delete);
+    }
+    expect(context.ended).toHaveBeenCalledTimes(
+      scenario === 'found' || scenario === 'empty id' ? 1 : 0,
+    );
+  },
+);
+
+test.each(['HardTimeout', 'Unknown', 'gone'])(
+  'distinguishes an interrupted compile from a compiler error (%s)',
+  async (reason) => {
+    const { run, api, context, xcodebuild } = setup();
+    xcodebuild.mockImplementation(() => {
+      throw new Error('stream dropped');
+    });
+    if (reason === 'gone') api.get.mockRejectedValueOnce({ status: 404 });
+    else
+      api.get.mockResolvedValueOnce({
+        status: { state: 'terminating', terminationReason: reason },
+      });
+    const timedOut = reason === 'HardTimeout';
+    await expect(run()).rejects.toMatchObject({
+      message: timedOut
+        ? 'The build hit the 9-minute limit.'
+        : 'The machine stopped before the build finished. The 9-minute limit may have been reached.',
+      details: { reason: timedOut ? 'limrun_build_time_limit' : 'limrun_build_stopped' },
+    });
+    expect(api.get).toHaveBeenCalledBefore(api.delete);
+    expect(context.ended).toHaveBeenCalledOnce();
+  },
+);
+
+test('reports invalid project metadata before connecting', async () => {
+  const { run } = setup();
+  const sourceDir = await mkdtempForTest('build-input-');
+  await fs.mkdir(path.join(sourceDir, 'demo'));
+  await fs.writeFile(path.join(sourceDir, 'demo', 'package.json'), '{');
+  await expect(run({ sourceDir, projectDir: 'demo' })).rejects.toMatchObject({
+    message: 'Invalid JSON in demo/package.json.',
+    details: { reason: 'limrun_build_input_unreadable', dispatched: 'no' },
+    cause: expect.any(SyntaxError),
+  });
+  expect(sdk.connect).not.toHaveBeenCalled();
 });

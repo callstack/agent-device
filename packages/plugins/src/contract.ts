@@ -168,6 +168,7 @@ export type BuildRequest = Readonly<{
   platform: 'ios' | 'android';
   target?: string;
   configuration?: 'debug' | 'release';
+  /** The vendor must enforce this hard limit even if the client loses contact. */
   maxMinutes: number;
   outDir: string;
 }>;

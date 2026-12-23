@@ -372,6 +372,10 @@ function isBuildPreview(command: string, flags: CliFlags) {
   return command === 'build' && !flags.sendSource;
 }
 
+function readsConnectionDefaults(command: string) {
+  return command !== 'connect' && command !== 'connection';
+}
+
 async function resolveRunContextOrExit(
   parsed: ReturnType<typeof resolveCliOptions>,
   base: {
@@ -421,7 +425,7 @@ async function resolveRunContextOrExit(
       session,
       flags,
       explicitFlagKeys,
-      readDefaults: usesSessions && !['connect', 'connection'].includes(base.command),
+      readDefaults: usesSessions && readsConnectionDefaults(base.command),
       materializes: usesSessions && shouldMaterializeRemoteConnection(base.command),
       command: base.command,
     });
