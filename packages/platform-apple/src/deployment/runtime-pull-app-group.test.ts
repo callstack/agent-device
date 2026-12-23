@@ -152,7 +152,11 @@ test('pullAppGroupFile verifies App Group membership on physical iOS devices bef
 });
 
 test.each([
-  ['of a missing file names the path', 'The file could not be opened.', /path/],
+  [
+    'of a missing file names the path',
+    'ERROR: Failed to retrieve the file node for Library/missing.json (com.apple.dt.CoreDeviceError error 7000 (0x1B58))',
+    /^(?!.*debug crashes).*path/,
+  ],
   ['from a locked phone says to unlock it', 'The device is locked.', /^Unlock/],
 ])('a failed App Group pull %s', async (_name, stderr, hint) => {
   const tempDir = await mkdtempForTest('apple-pull-missing-');
