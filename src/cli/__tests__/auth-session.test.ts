@@ -814,14 +814,46 @@ function deviceAuthStartBody(overrides: Record<string, unknown>): Record<string,
   };
 }
 
-function deviceAuthFetch(startOverrides: Record<string, unknown>): typeof fetch {
+test('device login refuses blank session IDs before saving and keeps the nullish fallback', async () => {
+  for (const id of ['', '   ', null, undefined]) {
+    const stateDir = mkdtempForTestSync('agent-device-login-id-');
+    try {
+      const login = loginWithDeviceAuth({
+        stateDir,
+        flags: baseFlags,
+        env: { AGENT_DEVICE_CLOUD_BASE_URL: 'https://cloud.example' },
+        io: {
+          stdinIsTTY: true,
+          stdoutIsTTY: true,
+          stderr: { write: () => true },
+          openBrowser: async () => {},
+          fetch: deviceAuthFetch({}, typeof id === 'string' ? { id } : { id, accountId: null }),
+        },
+      });
+      if (typeof id === 'string') {
+        await assert.rejects(login, { code: 'UNAUTHORIZED' });
+        assert.equal(fs.existsSync(resolveCliSessionPath(stateDir)), false);
+      } else {
+        await login;
+        assert.ok(readCliSession({ stateDir })?.id.trim());
+      }
+    } finally {
+      fs.rmSync(stateDir, { recursive: true, force: true });
+    }
+  }
+});
+
+function deviceAuthFetch(
+  startOverrides: Record<string, unknown>,
+  identity: Record<string, unknown> = { id: 'session-4' },
+): typeof fetch {
   return async (url) =>
     String(url).endsWith('/api/control-plane/device-auth/start')
       ? jsonResponse(deviceAuthStartBody(startOverrides))
       : jsonResponse({
           status: 'approved',
           accessToken: 'adc_agent_login',
-          cliSession: { id: 'session-4', refreshCredential: 'adc_refresh_login' },
+          cliSession: { ...identity, refreshCredential: 'adc_refresh_login' },
         });
 }
 

@@ -46,7 +46,10 @@ export function readDeviceAuthApproval(options: {
     createdAt: options.nowIso,
     expiresAt: cliSession.expiresAt,
   };
-  if (containsCloudCredential([session.id, session.accountId], [accessToken, refreshCredential])) {
+  if (
+    !hasToken(session.id) ||
+    containsCloudCredential([session.id, session.accountId], [accessToken, refreshCredential])
+  ) {
     throw new AppError('UNAUTHORIZED', 'The hosted login did not return a valid identity.');
   }
   // Only a nonempty string counts as the approval's access-token expiry, so it is omitted for any
