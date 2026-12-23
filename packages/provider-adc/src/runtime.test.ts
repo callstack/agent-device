@@ -13,7 +13,7 @@ vi.mock('./tunnel.ts', () => ({ connectAdb: vi.fn() }));
 
 type AndroidHost = Parameters<typeof createRegistration>[2];
 
-function fakeAndroidHost<T extends Partial<AndroidHost>>(overrides?: T) {
+function androidHostDefaults() {
   return {
     createLeaseInteractor: vi.fn(),
     createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
@@ -23,8 +23,11 @@ function fakeAndroidHost<T extends Partial<AndroidHost>>(overrides?: T) {
     bindDeployment: vi.fn(),
     bindPerformance: vi.fn(),
     bindAppLogs: vi.fn(),
-    ...overrides,
   } satisfies AndroidHost;
+}
+
+function fakeAndroidHost(overrides: Partial<ReturnType<typeof androidHostDefaults>> = {}) {
+  return { ...androidHostDefaults(), ...overrides };
 }
 
 const lease: DeviceLease = {
