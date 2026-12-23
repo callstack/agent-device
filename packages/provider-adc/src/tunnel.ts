@@ -1,7 +1,7 @@
 import { execFile, fork, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { renameSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtempSync, renameSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { createConnection, createServer, type Server, type Socket } from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -13,13 +13,13 @@ import type { Attach } from './client.ts';
 
 const exec = promisify(execFile);
 
-export async function prepareAdb(access: Attach, env: NodeJS.ProcessEnv, signal: AbortSignal) {
+export function prepareAdb(access: Attach, env: NodeJS.ProcessEnv, signal: AbortSignal) {
   if (process.platform === 'win32')
     throw new AppError('UNSUPPORTED_OPERATION', 'ADC requires Unix domain sockets.');
   signal.throwIfAborted();
   const adb = adbExecutable(env);
   const childEnv = adbEnvironment(env);
-  const directory = await mkdtemp('/tmp/agent-device-adc-');
+  const directory = mkdtempSync('/tmp/agent-device-adc-');
   const devicePath = path.join(directory, 'device');
   const serverPath = path.join(directory, 'server');
   const clientPath = path.join(directory, 'client');
@@ -127,19 +127,24 @@ export async function prepareAdb(access: Attach, env: NodeJS.ProcessEnv, signal:
       execArgv: [],
     });
     const group = supervisor.pid;
-    stopped = once(supervisor, 'exit').then(([, termination]) => {
-      // An unexpectedly killed supervisor cannot reap its foreground adb. Both belong to this group.
-      if (termination && group) {
-        try {
-          process.kill(-group, 'SIGKILL');
-        } catch (error) {
-          // macOS can report EPERM for a group whose processes have already exited.
-          const { code } = error as NodeJS.ErrnoException;
-          if (code !== 'ESRCH' && !(process.platform === 'darwin' && code === 'EPERM')) throw error;
-        }
-      }
-      fault();
-    });
+    // Failed spawns emit error without exit. There is no process to reap.
+    stopped =
+      group === undefined
+        ? once(supervisor, 'error').then(fault)
+        : once(supervisor, 'exit').then(([, termination]) => {
+            // An unexpectedly killed supervisor cannot reap its foreground adb. Both belong to this group.
+            if (termination) {
+              try {
+                process.kill(-group, 'SIGKILL');
+              } catch (error) {
+                // macOS can report EPERM for a group whose processes have already exited.
+                const { code } = error as NodeJS.ErrnoException;
+                if (code !== 'ESRCH' && !(process.platform === 'darwin' && code === 'EPERM'))
+                  throw error;
+              }
+            }
+            fault();
+          });
     const budget = AbortSignal.any([signal, closed.signal, AbortSignal.timeout(45_000)]);
     try {
       await once(supervisor, 'message', { signal: budget });
@@ -150,8 +155,13 @@ export async function prepareAdb(access: Attach, env: NodeJS.ProcessEnv, signal:
       const result = await run(['-s', serial, 'get-state']);
       if (result.stdout.trim() !== 'device') fault();
       budget.throwIfAborted();
-    } catch {
-      throw new AppError('COMMAND_FAILED', 'The leased ADC device did not become ready over ADB.');
+    } catch (cause) {
+      throw new AppError(
+        'COMMAND_FAILED',
+        'The leased ADC device did not become ready over ADB.',
+        undefined,
+        cause,
+      );
     }
   }
   return { serial, socketSpec, closed: closed.signal, connect, close };

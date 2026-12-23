@@ -28,7 +28,9 @@ function directBooking(deleteStatuses = [204]) {
 }
 
 it('releases a direct ADC booking when its tunnel fails', async () => {
-  vi.mocked(prepareAdb).mockRejectedValue(new Error('ADB unavailable'));
+  vi.mocked(prepareAdb).mockImplementationOnce(() => {
+    throw new Error('ADB unavailable');
+  });
   const { runtime, platformModule, requests } = directBooking();
   expect(platformModule.owner.provider).toBe('adc');
   await expect(runtime.leaseLifecycle.allocate?.(lease)).rejects.toThrow('ADB unavailable');
@@ -42,7 +44,7 @@ it('releases a direct ADC booking when its tunnel fails', async () => {
 function mockTunnel(connect: () => Promise<void> = async () => {}) {
   const closed = new AbortController();
   const close = vi.fn(async () => closed.abort());
-  vi.mocked(prepareAdb).mockResolvedValueOnce({
+  vi.mocked(prepareAdb).mockReturnValueOnce({
     serial: 'localfilesystem:/test-device',
     socketSpec: 'localfilesystem:/test-server',
     connect,
@@ -54,27 +56,14 @@ function mockTunnel(connect: () => Promise<void> = async () => {}) {
   return close;
 }
 
-async function finishLateTunnel(
-  pending: PromiseWithResolvers<Awaited<ReturnType<typeof prepareAdb>>>,
-) {
-  const close = vi.fn(async () => {}).mockRejectedValueOnce(new Error('cleanup failed'));
-  pending.resolve({
-    serial: 'localfilesystem:/test-device',
-    socketSpec: 'localfilesystem:/test-server',
-    connect: async () => {},
-    closed: new AbortController().signal,
-    close,
-  });
-  await vi.advanceTimersByTimeAsync(1);
-  expect(close).toHaveBeenCalledTimes(2);
-}
-
-it('keeps cleanup owed when tunnel preparation outlasts the start deadline', async () => {
+it('keeps cleanup owed when connect outlasts the start deadline', async () => {
   vi.useFakeTimers();
   try {
     const { runtime, requests } = directBooking();
-    const pending = Promise.withResolvers<Awaited<ReturnType<typeof prepareAdb>>>();
-    vi.mocked(prepareAdb).mockReturnValueOnce(pending.promise);
+    const pending = Promise.withResolvers<void>();
+    const close = mockTunnel(() => pending.promise).mockRejectedValueOnce(
+      new Error('cleanup failed'),
+    );
     const allocation = expect(runtime.leaseLifecycle.allocate!(lease)).rejects.toMatchObject({
       code: 'COMMAND_FAILED',
     });
@@ -82,7 +71,10 @@ it('keeps cleanup owed when tunnel preparation outlasts the start deadline', asy
     await allocation;
     expect(prepareAdb).toHaveBeenCalledOnce();
     expect(requests.at(-1)).toMatch(/^DELETE /);
-    await finishLateTunnel(pending);
+    expect(close).toHaveBeenCalledOnce();
+    pending.resolve();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(close).toHaveBeenCalledTimes(2);
     expect(requests).toHaveLength(3);
   } finally {
     vi.useRealTimers();
@@ -100,8 +92,10 @@ it('frees the attached owner after a late tunnel is cleaned up', async () => {
     const {
       runtime: { leaseLifecycle },
     } = createRegistration(config, {}, fakeAndroidHost());
-    const pending = Promise.withResolvers<Awaited<ReturnType<typeof prepareAdb>>>();
-    vi.mocked(prepareAdb).mockReturnValueOnce(pending.promise);
+    const pending = Promise.withResolvers<void>();
+    const close = mockTunnel(() => pending.promise).mockRejectedValueOnce(
+      new Error('cleanup failed'),
+    );
     const allocation = expect(leaseLifecycle.allocate!(lease)).rejects.toMatchObject({
       code: 'COMMAND_FAILED',
     });
@@ -113,7 +107,10 @@ it('frees the attached owner after a late tunnel is cleaned up', async () => {
     await expect(release).resolves.toMatchObject({ release: 'unknown' });
     const next = { ...lease, leaseId: 'session-two' };
     await expect(leaseLifecycle.allocate!(next)).rejects.toMatchObject({ code: 'DEVICE_IN_USE' });
-    await finishLateTunnel(pending);
+    expect(close).toHaveBeenCalledOnce();
+    pending.resolve();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(close).toHaveBeenCalledTimes(2);
     mockTunnel();
     await expect(leaseLifecycle.allocate!(next)).resolves.toHaveProperty('device');
     await expect(leaseLifecycle.release!(next)).resolves.toEqual({ release: 'confirmed' });

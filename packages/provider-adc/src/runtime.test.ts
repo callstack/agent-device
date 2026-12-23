@@ -21,6 +21,27 @@ const PERF_OPERATIONS = [
   'perfNativeCaptureCleanup',
   'perfProfileReport',
 ] as const;
+function fakeTunnel(
+  overrides: Partial<ReturnType<typeof prepareAdb>> = {},
+): ReturnType<typeof prepareAdb> {
+  return {
+    serial: 'localfilesystem:/test-device',
+    socketSpec: 'localfilesystem:/test-server',
+    connect: async () => {},
+    closed: new AbortController().signal,
+    close: async () => {},
+    ...overrides,
+  };
+}
+
+function mockReusedSerial() {
+  for (const socketSpec of ['localfilesystem:/first-server', 'localfilesystem:/second-server']) {
+    vi.mocked(prepareAdb).mockReturnValueOnce(
+      fakeTunnel({ serial: 'localfilesystem:/reused-device', socketSpec }),
+    );
+  }
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.resetAllMocks();
@@ -30,13 +51,9 @@ it('attaches an Android TV and closes only its local tunnel', async () => {
   const fetch = vi.fn();
   vi.stubGlobal('fetch', fetch);
   const close = vi.fn(async () => {});
-  vi.mocked(prepareAdb).mockResolvedValue({
-    serial: '127.0.0.1:1234',
-    connect: async () => {},
-    closed: new AbortController().signal,
-    socketSpec: 'localfilesystem:/test',
-    close,
-  });
+  vi.mocked(prepareAdb).mockReturnValue(
+    fakeTunnel({ serial: '127.0.0.1:1234', socketSpec: 'localfilesystem:/test', close }),
+  );
   const config = credentials({
     ADC_API_URL: 'https://adc.test',
     ADC_LEASE_TOKEN: 'lease-token',
@@ -72,13 +89,9 @@ it('attaches an Android TV and closes only its local tunnel', async () => {
 it('forwards Metro through the attached ADC lease and returns its cleanup', async () => {
   const closed = new AbortController();
   const serial = 'localfilesystem:/metro-device';
-  vi.mocked(prepareAdb).mockResolvedValueOnce({
-    serial,
-    socketSpec: 'localfilesystem:/metro-server',
-    connect: async () => {},
-    closed: closed.signal,
-    close: async () => {},
-  });
+  vi.mocked(prepareAdb).mockReturnValueOnce(
+    fakeTunnel({ serial, socketSpec: 'localfilesystem:/metro-server', closed: closed.signal }),
+  );
   const config = credentials({
     ADC_LEASE_TOKEN: 'lease',
     ADC_ADB_WEBSOCKET_URL: url,
@@ -196,13 +209,7 @@ it.each([
       ADC_ADB_WEBSOCKET_URL: url,
       ADC_API_URL: 'https://adc.test',
     });
-    vi.mocked(prepareAdb).mockResolvedValueOnce({
-      serial: 'localfilesystem:/test-device',
-      socketSpec: 'localfilesystem:/test-server',
-      connect: async () => {},
-      closed: new AbortController().signal,
-      close: async () => {},
-    });
+    vi.mocked(prepareAdb).mockReturnValueOnce(fakeTunnel());
     const readSetting = vi.fn().mockResolvedValue({});
     const setSetting = vi.fn().mockResolvedValue(undefined);
     const android = fakeAndroidHost({
@@ -298,13 +305,7 @@ it.each([
 );
 
 it('passes each request signal and app identity to the leased interactor', async () => {
-  vi.mocked(prepareAdb).mockResolvedValueOnce({
-    serial: 'localfilesystem:/test-device',
-    socketSpec: 'localfilesystem:/test-server',
-    connect: async () => {},
-    closed: new AbortController().signal,
-    close: async () => {},
-  });
+  vi.mocked(prepareAdb).mockReturnValueOnce(fakeTunnel());
   const config = credentials({
     ADC_LEASE_TOKEN: 'lease',
     ADC_ADB_WEBSOCKET_URL: url,
@@ -370,12 +371,10 @@ it('only recovers a booking that echoes the requested idempotency key', async ()
 it('reserves one broker device and keeps its identity after tunnel loss until release', async () => {
   const closed = new AbortController();
   const close = vi.fn(async () => {});
-  type Tunnel = Awaited<ReturnType<typeof prepareAdb>>;
-  let finish!: (tunnel: Tunnel) => void;
-  const pending = new Promise<Tunnel>((resolve) => {
-    finish = resolve;
-  });
-  vi.mocked(prepareAdb).mockReturnValueOnce(pending);
+  const pending = Promise.withResolvers<void>();
+  vi.mocked(prepareAdb).mockReturnValueOnce(
+    fakeTunnel({ closed: closed.signal, close, connect: () => pending.promise }),
+  );
   const config = credentials({
     ADC_API_URL: 'https://adc.test',
     ADC_ADB_WEBSOCKET_URL: url,
@@ -389,13 +388,7 @@ it('reserves one broker device and keeps its identity after tunnel loss until re
     code: 'DEVICE_IN_USE',
   });
   expect(prepareAdb).toHaveBeenCalledOnce();
-  finish({
-    serial: 'localfilesystem:/test-device',
-    socketSpec: 'localfilesystem:/test-server',
-    connect: async () => {},
-    closed: closed.signal,
-    close,
-  });
+  pending.resolve();
   const ready = await first;
   expect(ready).not.toHaveProperty('providerSessionId');
   const request = { leaseProvider: 'adc', leaseId: lease.leaseId };
@@ -557,13 +550,7 @@ it.each([402, 429])(
 it('binds every perf operation to the lease ADB', async () => {
   const exec = vi.fn();
   const provider = vi.spyOn(adbModule, 'createAdbProvider').mockReturnValue({ exec });
-  vi.mocked(prepareAdb).mockResolvedValueOnce({
-    serial: 'localfilesystem:/test-device',
-    socketSpec: 'localfilesystem:/test-server',
-    connect: async () => {},
-    closed: new AbortController().signal,
-    close: async () => {},
-  });
+  vi.mocked(prepareAdb).mockReturnValueOnce(fakeTunnel());
   const perf = Object.fromEntries(
     PERF_OPERATIONS.map((name) => [name, vi.fn().mockResolvedValue({ name })]),
   );
@@ -624,13 +611,7 @@ const APP_LOG_OPERATIONS = [
 it('binds app logs to the lease ADB and keeps screen recording refused', async () => {
   const exec = vi.fn();
   const provider = vi.spyOn(adbModule, 'createAdbProvider').mockReturnValue({ exec });
-  vi.mocked(prepareAdb).mockResolvedValueOnce({
-    serial: 'localfilesystem:/test-device',
-    socketSpec: 'localfilesystem:/test-server',
-    connect: async () => {},
-    closed: new AbortController().signal,
-    close: async () => {},
-  });
+  vi.mocked(prepareAdb).mockReturnValueOnce(fakeTunnel());
   const appLogs = Object.fromEntries(
     APP_LOG_OPERATIONS.map((name) => [name, vi.fn().mockResolvedValue({ name })]),
   );
@@ -689,16 +670,9 @@ it('binds app logs to the lease ADB and keeps screen recording refused', async (
 it('refuses lease ADB calls with a typed closed-connection reason once the tunnel ends', async () => {
   const provider = vi.spyOn(adbModule, 'createAdbProvider').mockReturnValue({ exec: vi.fn() });
   const closed = new AbortController();
-  const tunnel = {
-    serial: 'localfilesystem:/test-device',
-    socketSpec: 'localfilesystem:/test-server',
-    connect: async () => {},
-    closed: closed.signal,
-    close: async () => {},
-  };
   vi.mocked(prepareAdb)
-    .mockResolvedValueOnce(tunnel)
-    .mockResolvedValueOnce({ ...tunnel, closed: new AbortController().signal });
+    .mockReturnValueOnce(fakeTunnel({ closed: closed.signal }))
+    .mockReturnValueOnce(fakeTunnel());
   const second = { ...lease, leaseId: 'session-two' };
   const config = credentials({
     ADC_LEASE_TOKEN: 'lease',
@@ -773,16 +747,7 @@ it('refuses lease ADB calls with a typed closed-connection reason once the tunne
 
 it('keeps a lease ADB call on its own lease after another lease takes the same serial', async () => {
   const provider = vi.spyOn(adbModule, 'createAdbProvider').mockReturnValue({ exec: vi.fn() });
-  const tunnel = (socketSpec: string) => ({
-    serial: 'localfilesystem:/reused-device',
-    socketSpec,
-    connect: async () => {},
-    closed: new AbortController().signal,
-    close: async () => {},
-  });
-  vi.mocked(prepareAdb)
-    .mockResolvedValueOnce(tunnel('localfilesystem:/first-server'))
-    .mockResolvedValueOnce(tunnel('localfilesystem:/second-server'));
+  mockReusedSerial();
   const config = credentials({
     ADC_LEASE_TOKEN: 'lease',
     ADC_ADB_WEBSOCKET_URL: url,
@@ -812,16 +777,7 @@ it('keeps a lease ADB call on its own lease after another lease takes the same s
 });
 
 it('refuses a binding kept from an ended lease instead of reaching the lease that reuses its serial', async () => {
-  const tunnel = (socketSpec: string) => ({
-    serial: 'localfilesystem:/reused-device',
-    socketSpec,
-    connect: async () => {},
-    closed: new AbortController().signal,
-    close: async () => {},
-  });
-  vi.mocked(prepareAdb)
-    .mockResolvedValueOnce(tunnel('localfilesystem:/first-server'))
-    .mockResolvedValueOnce(tunnel('localfilesystem:/second-server'));
+  mockReusedSerial();
   const config = credentials({
     ADC_LEASE_TOKEN: 'lease',
     ADC_ADB_WEBSOCKET_URL: url,

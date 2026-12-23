@@ -25,10 +25,10 @@ type Direct = { kind: 'direct'; client: ReturnType<typeof adcClient>; submitted:
 type Attached = { kind: 'attached'; access: Attach; owner?: string };
 type LeaseConnection = {
   kind: 'open' | 'closing' | 'ended';
-  tunnel: Awaited<ReturnType<typeof prepareAdb>>;
+  tunnel: ReturnType<typeof prepareAdb>;
   route?: AndroidAdbRoute;
 };
-type Handle = { leaseId: string; adcId?: string; preparing?: boolean };
+type Handle = { leaseId: string; adcId?: string };
 export type AdcSession = {
   leaseId: string;
   socketSpec: string;
@@ -120,15 +120,7 @@ export function createRegistration(
       } else {
         access = await rent(source, handle, allocation, control);
       }
-      // A stop can run before a slow directory allocation answers. Keep cleanup owed until
-      // the tunnel is registered or preparation has failed without creating one.
-      handle.preparing = true;
-      let tunnel: LeaseConnection['tunnel'];
-      try {
-        tunnel = await prepareAdb(access, env, signal);
-      } finally {
-        delete handle.preparing;
-      }
+      const tunnel = prepareAdb(access, env, signal);
       const connection: LeaseConnection = { kind: 'open', tunnel };
       connections.set(leaseId, connection);
       try {
@@ -175,7 +167,7 @@ export function createRegistration(
       return { status: 'ready', session, handle };
     },
     async stop(handle) {
-      const { leaseId, adcId, preparing } = handle;
+      const { leaseId, adcId } = handle;
       const connection = connections.get(leaseId);
       if (connection?.kind === 'open') connection.kind = 'closing';
       // Retire the helper once, while the tunnel is live, even if ending the booking needs a retry.
@@ -194,10 +186,8 @@ export function createRegistration(
           await connection.tunnel.close();
           if (connection.kind === 'closing') connections.delete(leaseId);
         }
-        if (!preparing && source.kind === 'attached' && source.owner === leaseId)
-          delete source.owner;
+        if (source.kind === 'attached' && source.owner === leaseId) delete source.owner;
       }
-      if (preparing) throw new AppError('COMMAND_FAILED', 'ADC tunnel setup is pending.');
       if (source.kind === 'direct') source.submitted.delete(leaseId);
     },
     handleKey: ({ leaseId }) => leaseId,
