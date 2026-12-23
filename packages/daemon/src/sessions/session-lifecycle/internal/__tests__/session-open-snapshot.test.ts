@@ -144,7 +144,7 @@ test('attaches the initial INTERACTIVE snapshot by delegating to the existing sn
   });
 });
 
-function openedApp(target = 'com.example.app') {
+function openedApp(target = 'com.example.app', confirmation?: Record<string, unknown>) {
   const appBundleId = 'com.example.app';
   const opened = sessionStore.publish('demo', {
     ...makeSession('demo', makeAppleSimulator()),
@@ -153,11 +153,22 @@ function openedApp(target = 'com.example.app') {
   return composeOpenWithInitialSnapshot({
     createCommandSurface: fakeCreateCommandSurface,
     platformServices: daemonPlatformServicesFixture(),
-    req: baseRequest({ session: 'demo', positionals: [target] }),
+    req: baseRequest({
+      session: 'demo',
+      positionals: confirmation ? [target, 'demo://cart'] : [target],
+    }),
     ref: opened,
     logPath: '/tmp/daemon.log',
     sessionStore,
-    openResponse: { ok: true, data: { session: 'demo', appBundleId, warnings: ['earlier'] } },
+    openResponse: {
+      ok: true,
+      data: {
+        session: 'demo',
+        appBundleId,
+        ...confirmation,
+        warnings: [confirmation ? 'Check with alert get' : 'earlier'],
+      },
+    },
     inspectFacts,
     bindDevice,
   });
@@ -241,6 +252,26 @@ test.each(['runningForeground', 'runningBackground', 'unknown', 'unreadable', 'u
       },
     });
     expect(appState).toHaveBeenCalledTimes(state === 'unsupported' ? 0 : 1);
+  },
+);
+
+test.each([{ launchConfirmation: 'unanswered' }, { launchConfirmationProbeFailure: 'runner' }])(
+  'a launch URL awaiting confirmation keeps the prompt advice (%o)',
+  async (confirmation) => {
+    dispatchSnapshotViaRuntime.mockResolvedValue({ ok: false, error: captureError });
+    bindDevice.mockResolvedValue({
+      operations: { appState: async () => ({ applicationState: 'notRunning' }) },
+      facts: { pullDebugCrashes: { available: true } },
+    });
+    expect(await openedApp('com.example.app', confirmation)).toMatchObject({
+      ok: true,
+      data: {
+        ...confirmation,
+        initialSnapshotError: captureError,
+        warnings: ['Check with alert get', expect.stringContaining('agent-device snapshot -i')],
+      },
+    });
+    expect(bindDevice).not.toHaveBeenCalled();
   },
 );
 

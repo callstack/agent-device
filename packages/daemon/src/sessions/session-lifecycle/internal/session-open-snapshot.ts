@@ -97,8 +97,10 @@ async function confirmedExitHint(
   const session = sessionStore.resolveCurrent(ref);
   if (!session?.appBundleId || !data || session.appBundleId !== data.appBundleId) return;
   const { appBundleId } = session;
-  // A URL can be handled by another app while the session keeps its earlier bundle ID.
+  // A URL may still be awaiting confirmation or may have opened an app other than the session app.
   if (
+    data.launchConfirmation === 'unanswered' ||
+    data.launchConfirmationProbeFailure ||
     session.appProvenance ||
     (session.surface && session.surface !== 'app') ||
     isDeepLinkTarget(req.positionals?.[0] ?? '')
