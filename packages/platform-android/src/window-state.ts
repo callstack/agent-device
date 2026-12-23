@@ -24,9 +24,11 @@ export type { AndroidBlockingDialogObservation };
 // What WMS says owns the focus. Ranked ahead of the activity dumps because that is what the user
 // is actually looking at: an escaped press leaves the app resumed while another package owns the
 // focused window (#592).
+// `displays`, not plain `dumpsys window`: after an ANR the full dump opens with the window state
+// saved at that ANR (`WINDOW MANAGER LAST ANR`), so its first focus line names the app that hung.
 const ANDROID_WINDOW_FOCUS_DUMPS = [
   ['dumpsys', 'window', 'windows'],
-  ['dumpsys', 'window'],
+  ['dumpsys', 'window', 'displays'],
 ] as const;
 // What AMS says is resumed. The fallback for a foreground question no window dump answered — a
 // system window (the notification shade, say) owns the focus but not the foreground app.
@@ -84,8 +86,8 @@ const ANDROID_FOCUS_LINE = new RegExp(
 /**
  * Per serial and per question, whether each dump variant has EVER been seen to print the section
  * that answers it. On Android 16 `dumpsys window windows` has no `mCurrentFocus`: that section
- * moved into the display dump plain `dumpsys window` prints. Asking the silent variant first
- * therefore costs a ~50 KB transfer that structurally cannot answer, on every readiness check.
+ * moved into the display dump. Asking the silent variant first therefore costs a ~50 KB transfer
+ * that structurally cannot answer, on every readiness check.
  *
  * Per QUESTION, not per dump, because the two questions read different sections: a dump that names
  * the focused app token answers "which app is foreground" and can never answer "is a dialog

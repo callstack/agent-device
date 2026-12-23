@@ -26,9 +26,11 @@ import {
   resolveAndroidProcessOwner,
 } from './app-parsers.ts';
 
+// `displays`, not plain `dumpsys window`: after an ANR the full dump opens with the window state
+// saved at that ANR (`WINDOW MANAGER LAST ANR`), so its first focus line names the app that hung.
 const WINDOW_DUMPS: readonly (readonly string[])[] = [
   ['dumpsys', 'window', 'windows'],
-  ['dumpsys', 'window'],
+  ['dumpsys', 'window', 'displays'],
 ];
 const ACTIVITY_DUMPS: readonly (readonly string[])[] = [
   ['dumpsys', 'activity', 'activities'],

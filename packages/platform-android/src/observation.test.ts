@@ -299,7 +299,7 @@ test('bounds every dump read the foreground question makes', async () => {
 
   expect(vi.mocked(host.runAdb).mock.calls.map(([, args]) => args.join(' '))).toEqual([
     'shell dumpsys window windows',
-    'shell dumpsys window',
+    'shell dumpsys window displays',
     'shell dumpsys activity activities',
     'shell dumpsys activity',
   ]);

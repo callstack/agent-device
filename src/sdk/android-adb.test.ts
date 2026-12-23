@@ -32,7 +32,7 @@ test('getAndroidAppStateWithAdb falls back to activity focus and settles empty',
   assert.deepEqual(state, {});
   assert.deepEqual(calls, [
     ['shell', 'dumpsys', 'window', 'windows'],
-    ['shell', 'dumpsys', 'window'],
+    ['shell', 'dumpsys', 'window', 'displays'],
     ['shell', 'dumpsys', 'activity', 'activities'],
     ['shell', 'dumpsys', 'activity'],
   ]);

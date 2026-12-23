@@ -706,7 +706,7 @@ function androidForegroundReadAdbResult(
 ): AndroidAdbResult | undefined {
   if (
     key === 'shell dumpsys window windows' ||
-    key === 'shell dumpsys window' ||
+    key === 'shell dumpsys window displays' ||
     key === 'shell dumpsys activity activities' ||
     key === 'shell dumpsys activity'
   ) {

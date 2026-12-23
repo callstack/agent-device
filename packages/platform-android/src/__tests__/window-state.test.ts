@@ -29,7 +29,7 @@ const ANR_FOCUS_DUMP =
   '  mCurrentFocus=Window{ffeedd u0 Application Not Responding: com.agentdevice.tester}';
 
 const dumpsysWindowWindows = ['shell', 'dumpsys', 'window', 'windows'].join(' ');
-const dumpsysWindow = ['shell', 'dumpsys', 'window'].join(' ');
+const dumpsysWindowDisplays = ['shell', 'dumpsys', 'window', 'displays'].join(' ');
 const dumpsysActivityActivities = ['shell', 'dumpsys', 'activity', 'activities'].join(' ');
 
 function dialogProcess(observation: AndroidBlockingDialogObservation): string | undefined {
@@ -71,7 +71,7 @@ test('a dump that names only the focused app token does not answer the blocking-
   assert.equal(dialogProcess(observation), 'com.agentdevice.tester');
   assert.deepEqual(
     calls.map((args) => args.join(' ')),
-    [dumpsysWindowWindows, dumpsysWindow],
+    [dumpsysWindowWindows, dumpsysWindowDisplays],
   );
 });
 
@@ -87,13 +87,13 @@ test('a dump nothing answered is reported as unknown, never as a clear screen', 
   assert.equal(observation.status, 'unknown');
   assert.deepEqual(
     calls.map((args) => args.join(' ')),
-    [dumpsysWindowWindows, dumpsysWindow],
+    [dumpsysWindowWindows, dumpsysWindowDisplays],
   );
 });
 
 test('the second dumpsys variant still runs when the first dump shows no focused window', async () => {
   const { calls, observation } = await withFakeAdb(
-    (args) => (args.join(' ') === dumpsysWindow ? ANR_FOCUS_DUMP : ''),
+    (args) => (args.join(' ') === dumpsysWindowDisplays ? ANR_FOCUS_DUMP : ''),
     async ({ calls, device }) => ({
       calls,
       observation: await getAndroidBlockingDialogObservation(device),
@@ -103,7 +103,7 @@ test('the second dumpsys variant still runs when the first dump shows no focused
   assert.equal(dialogProcess(observation), 'com.agentdevice.tester');
   assert.deepEqual(
     calls.map((args) => args.join(' ')),
-    [dumpsysWindowWindows, dumpsysWindow],
+    [dumpsysWindowWindows, dumpsysWindowDisplays],
   );
 });
 
@@ -164,7 +164,7 @@ test('foreground resolution still falls through to the activity dumps behind a s
   });
   assert.deepEqual(
     calls.map((args) => args.join(' ')),
-    [dumpsysWindowWindows, dumpsysWindow, dumpsysActivityActivities],
+    [dumpsysWindowWindows, dumpsysWindowDisplays, dumpsysActivityActivities],
   );
 });
 
@@ -182,7 +182,7 @@ test('a silent window transition never lets an activity dump answer the foregrou
   const { calls, state } = await withFakeAdb(
     (args) => {
       const command = args.join(' ');
-      if (command === dumpsysWindowWindows || command === dumpsysWindow) {
+      if (command === dumpsysWindowWindows || command === dumpsysWindowDisplays) {
         return transition ? 'WINDOW MANAGER DISPLAY CONTENTS' : SETTINGS_FOCUS_DUMP;
       }
       return RESUMED_APP_DUMP;
@@ -200,7 +200,7 @@ test('a silent window transition never lets an activity dump answer the foregrou
   });
   assert.deepEqual(
     calls.map((args) => args.join(' ')),
-    [dumpsysWindowWindows, dumpsysWindow, dumpsysActivityActivities, dumpsysWindowWindows],
+    [dumpsysWindowWindows, dumpsysWindowDisplays, dumpsysActivityActivities, dumpsysWindowWindows],
   );
 });
 
@@ -208,7 +208,9 @@ test('a variant observed to print no focus section stops being asked first', asy
   // Android 16: `dumpsys window windows` has no `mCurrentFocus`, so asking it first buys nothing
   // on every later check.
   const script = (args: string[]) =>
-    args.join(' ') === dumpsysWindow ? NORMAL_FOCUS_DUMP : 'WINDOW MANAGER WINDOWS\n  Window #0';
+    args.join(' ') === dumpsysWindowDisplays
+      ? NORMAL_FOCUS_DUMP
+      : 'WINDOW MANAGER WINDOWS\n  Window #0';
 
   const { calls } = await withFakeAdb(script, async ({ calls, device }) => {
     await getAndroidBlockingDialogObservation(device);
@@ -219,7 +221,7 @@ test('a variant observed to print no focus section stops being asked first', asy
 
   assert.deepEqual(
     calls.map((args) => args.join(' ')),
-    [dumpsysWindowWindows, dumpsysWindow, dumpsysWindow, dumpsysWindow],
+    [dumpsysWindowWindows, dumpsysWindowDisplays, dumpsysWindowDisplays, dumpsysWindowDisplays],
   );
 });
 
@@ -238,7 +240,7 @@ test('a variant that answers only the foreground question is still demoted for t
 
   assert.deepEqual(
     calls.map((args) => args.join(' ')),
-    [dumpsysWindowWindows, dumpsysWindow, dumpsysWindow],
+    [dumpsysWindowWindows, dumpsysWindowDisplays, dumpsysWindowDisplays],
   );
 });
 
@@ -261,7 +263,7 @@ test('a demoted variant is still asked when nothing ahead of it answers', async 
   assert.equal(dialogProcess(observation), 'com.agentdevice.tester');
   assert.deepEqual(
     calls.map((args) => args.join(' ')),
-    [dumpsysWindowWindows, dumpsysWindow, dumpsysWindow, dumpsysWindowWindows],
+    [dumpsysWindowWindows, dumpsysWindowDisplays, dumpsysWindowDisplays, dumpsysWindowWindows],
   );
 });
 
@@ -284,9 +286,41 @@ test('a variant that has answered once is not demoted by a silent window transit
   );
 
   // The transition read asks both variants because neither answered, but it must not cost
-  // `dumpsys window` its promotion for every later check.
+  // `dumpsys window displays` its promotion for every later check.
   assert.deepEqual(
     calls.map((args) => args.join(' ')),
-    [dumpsysWindowWindows, dumpsysWindow, dumpsysWindow, dumpsysWindowWindows, dumpsysWindow],
+    [
+      dumpsysWindowWindows,
+      dumpsysWindowDisplays,
+      dumpsysWindowDisplays,
+      dumpsysWindowWindows,
+      dumpsysWindowDisplays,
+    ],
   );
+});
+
+test('the foreground app is the one in front, not the one saved at the last ANR', async () => {
+  // Samsung One UI, Android 13: `dumpsys window windows` prints no focus line, and the full dump
+  // opens with the state saved at the last ANR, long after the app that hung is gone.
+  const display = (component: string) =>
+    [
+      'WINDOW MANAGER DISPLAY CONTENTS (dumpsys window displays)',
+      `  mCurrentFocus=Window{a1b2c3 u0 ${component}}`,
+    ].join('\n');
+  const live = display('com.example.front/com.example.front.MainActivity');
+  const saved = display('com.example.hung/com.example.hung.MainActivity');
+  const dumps: Record<string, string> = {
+    [dumpsysWindowWindows]: 'WINDOW MANAGER WINDOWS (dumpsys window windows)',
+    [dumpsysWindowDisplays]: live,
+    'shell dumpsys window': ['WINDOW MANAGER LAST ANR (dumpsys window lastanr)', saved, live].join(
+      '\n',
+    ),
+  };
+
+  const state = await withFakeAdb(
+    (args) => dumps[args.join(' ')] ?? '',
+    async ({ device }) => await getAndroidAppState(device),
+  );
+
+  assert.equal(state.package, 'com.example.front');
 });

@@ -2,9 +2,11 @@ import type { AppStateRuntimeResult } from '@agent-device/contracts/app-state-ru
 import { deviceShellArgv, type ShellWord } from '@agent-device/kernel/device-shell';
 import { parseAndroidComponent, parseAndroidFocusSegment } from './app-parsers.ts';
 
+// `displays`, not plain `dumpsys window`: after an ANR the full dump opens with the window state
+// saved at that ANR (`WINDOW MANAGER LAST ANR`), so its first focus line names the app that hung.
 const FOCUS_COMMANDS = [
   ['dumpsys', 'window', 'windows'],
-  ['dumpsys', 'window'],
+  ['dumpsys', 'window', 'displays'],
 ] as const;
 const ACTIVITY_COMMANDS = [
   ['dumpsys', 'activity', 'activities'],
