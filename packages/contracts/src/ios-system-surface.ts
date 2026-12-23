@@ -8,11 +8,17 @@
  * Swift `SystemSurfaceHostRegistry` both mirror it, each guarded by a parity test.
  */
 
+/** Registered view-service hosts served in place when foreground. */
+export type IosSystemSurfaceHostKind = 'web-auth' | 'payment';
+
 /** Why a system surface is served in place; carried at snapshot-response level as provenance. */
-export type IosSystemSurfaceKind = 'web-auth' | 'payment' | 'system-overlay';
+export type IosSystemSurfaceKind = IosSystemSurfaceHostKind | 'system-overlay';
 
 /** SpringBoard bundle id stamped when a full-screen system overlay covers the session app. */
-export const IOS_SYSTEM_OVERLAY_BUNDLE_ID = 'com.apple.springboard';
+const IOS_SYSTEM_OVERLAY_BUNDLE_ID = 'com.apple.springboard';
+
+/** Apple OSes whose system overlay host is SpringBoard (tvOS uses PineBoard). */
+const SPRINGBOARD_OVERLAY_OSES: ReadonlySet<string> = new Set(['ios', 'ipados', 'visionos']);
 
 /**
  * How a capture of ordinary app content names its surface in a `PostActionSurfaceChange`
@@ -23,7 +29,7 @@ export const APP_SURFACE = 'app';
 
 export type IosSystemSurfaceHost = Readonly<{
   bundleId: string;
-  kind: IosSystemSurfaceKind;
+  kind: IosSystemSurfaceHostKind;
   /**
    * Simulator app-binary path suffix the snapshot bridge guest matches against the end of each
    * process's executable path, at a path component. Only a matched process's environment is then read, to confirm the process
@@ -59,15 +65,21 @@ export function iosSystemSurfaceHost(
 
 /**
  * Validates wire system-surface provenance. Registered view-service hosts take their kind from
- * the registry; SpringBoard is accepted only as a `system-overlay`. Everything else is dropped.
+ * the registry; SpringBoard is accepted only as a `system-overlay` on iOS/iPadOS/visionOS.
+ * Everything else is dropped.
  */
 export function iosSystemSurfaceProvenance(
   bundleId: string | undefined,
   kind?: string,
+  appleOs?: string,
 ): IosSystemSurfaceProvenance | undefined {
   const host = iosSystemSurfaceHost(bundleId);
   if (host) return { bundleId: host.bundleId, kind: host.kind };
-  if (bundleId === IOS_SYSTEM_OVERLAY_BUNDLE_ID && kind === 'system-overlay') {
+  if (
+    bundleId === IOS_SYSTEM_OVERLAY_BUNDLE_ID &&
+    kind === 'system-overlay' &&
+    (appleOs === undefined || SPRINGBOARD_OVERLAY_OSES.has(appleOs))
+  ) {
     return { bundleId, kind };
   }
   return undefined;

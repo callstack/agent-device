@@ -49,7 +49,13 @@ extension RunnerTests {
       return sbPid
     }
     XCTAssertTrue(covered)
-    XCTAssertEqual(probedPoints.count, 2)
+    XCTAssertEqual(
+      probedPoints,
+      [
+        CGPoint(x: screen.width * 0.5, y: screen.height * 0.5),
+        CGPoint(x: screen.width * 0.5, y: screen.height * 0.3),
+      ]
+    )
 
     // Normal visible app: short-circuits on the first probe without extra IPC.
     probedPoints.removeAll()

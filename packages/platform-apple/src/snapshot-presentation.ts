@@ -78,7 +78,7 @@ export function readAppleSnapshotResult(
   result: Record<string, unknown>,
   device: Pick<DeviceInfo, 'platform' | 'appleOs' | 'target'>,
 ): AppleRunnerSnapshotResult {
-  const systemSurface = readSystemSurfaceProvenance(result.systemSurface);
+  const systemSurface = readSystemSurfaceProvenance(result.systemSurface, device.appleOs);
   const presentedSurface = readPresentedSurfaceFact(result);
   const keyboard = readSnapshotKeyboardBandFact(result.keyboard);
   const observation = readSnapshotObservation(result.observation);
@@ -135,11 +135,15 @@ function readRunnerViewportEvidence(value: unknown): IosViewportEvidence {
   return { kind: 'missing', reason: 'invalid' };
 }
 
-function readSystemSurfaceProvenance(value: unknown): IosSystemSurfaceProvenance | undefined {
+function readSystemSurfaceProvenance(
+  value: unknown,
+  appleOs?: DeviceInfo['appleOs'],
+): IosSystemSurfaceProvenance | undefined {
   if (!isRecord(value) || typeof value.bundleId !== 'string') return undefined;
   return iosSystemSurfaceProvenance(
     value.bundleId,
     typeof value.kind === 'string' ? value.kind : undefined,
+    appleOs,
   );
 }
 
