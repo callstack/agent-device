@@ -238,6 +238,19 @@ agent-device connect mobilebox
 
 For the devices, app installation, and supported commands, see the plugin's [README](https://github.com/mobilebox-dev/mobilebox/tree/main/packages/agent-device#readme). Report plugin problems in [its repository](https://github.com/mobilebox-dev/mobilebox/issues).
 
+## Mulator
+
+[Mulator](https://mulator.dev) runs hosted iOS Simulators and Android emulators. Its provider is the [`@mulator/agent-device`](https://github.com/mulator-dot-dev/agent-device-plugin) plugin, which Mulator maintains. Install the plugin, then connect with a Mulator API key:
+
+```bash
+agent-device plugins add @mulator/agent-device
+export MULATOR_API_KEY=...
+export AGENT_DEVICE_SESSION=checkout-ios
+agent-device connect mulator --platform ios
+```
+
+Use `--platform android` for an Android emulator. For the devices, app installation, and supported commands, see the plugin's [README](https://github.com/mulator-dot-dev/agent-device-plugin#readme). Report plugin problems in [its repository](https://github.com/mulator-dot-dev/agent-device-plugin/issues).
+
 ## Expo Simulators
 
 [Expo Simulators](https://docs.expo.dev/preview/simulators/introduction/) runs Android Emulators and iOS Simulators on EAS. It is not a provider you connect with your own Expo account: `agent-device connect` reaches it only through [DeviceRouter](#devicerouter). Separately, an Expo Simulators session provisions its own `agent-device` daemon, and you run the same commands inside the session through `eas simulator:exec`:
