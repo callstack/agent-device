@@ -374,3 +374,19 @@ test.each([
   });
   expect(start.mock.calls).toEqual([[8081]]);
 });
+
+test('stored hints alone do not prove a default forward', async () => {
+  const { params } = await setup();
+  const next = await planMetroForward({
+    ...params,
+    replace: false,
+    runtime: localMetro(8081),
+    metroReverse: undefined,
+  });
+  const refusal = Object.assign(new Error('run-as failed'), { details: { reason: runAsReason } });
+  const apply = next.skipDefaultPortPreferences(async () => {
+    throw refusal;
+  });
+  await expect(apply?.({ values: {} })).rejects.toBe(refusal);
+  await params.previous?.close();
+});

@@ -271,7 +271,8 @@ extension RunnerTests {
       evaluation: evaluateSnapshot(context.rootSnapshot),
       depth: 0,
       index: 0,
-      parentIndex: nil
+      parentIndex: nil,
+      isRemote: snapshotIsRemote(context.rootSnapshot)
     )
     Self.publishLitPanelRoot(&root, surface: context.litPanelSurface)
     let rootChildren = try Self.litPanelRootChildren(context.rootSnapshot, surface: context.litPanelSurface)
@@ -305,7 +306,8 @@ extension RunnerTests {
         evaluation: evaluation,
         depth: depth,
         index: nodes.count,
-        parentIndex: entry.parentIndex
+        parentIndex: entry.parentIndex,
+        isRemote: snapshotIsRemote(snapshot)
       )
       let included = regularTree.append(node, elementType: String(describing: snapshot.elementType), to: &nodes)
       let currentIndex = included ? node.index : entry.parentIndex
@@ -524,7 +526,8 @@ extension RunnerTests {
           evaluation: evaluation,
           depth: depth,
           index: currentIndex,
-          parentIndex: parentIndex
+          parentIndex: parentIndex,
+          isRemote: snapshotIsRemote(snapshot)
         )
       )
 

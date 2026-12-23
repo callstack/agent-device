@@ -15,6 +15,12 @@ pnpm --filter @agent-device/adc pack --pack-destination /tmp
 agent-device plugins add /tmp/agent-device-adc-0.22.0-dev.2.tgz
 ```
 
+### Android builds
+
+Include `arm64-v8a` libraries for ARM64-only images. An x86_64-only APK cannot run on those images. The plugin gives `adb install` 120 seconds, including transfer. The largest APK that fits depends on upload speed. For large development builds, remove unused ABIs or use a smaller test APK.
+
+The lease uses a private ADB server. The device may be absent from your default `adb devices` list. The plugin does not support `open --metro-port`. For a private Metro connection on hosted Android, use [Limrun](/docs/device-clouds#metro-hot-reload).
+
 ### Rent a device
 
 For Android phones without an ADC account, [compare hosted providers](https://router.agent-device.dev/providers) and [book through DeviceRouter](/docs/device-clouds#devicerouter).
@@ -35,6 +41,16 @@ Use `--target mobile` for a phone. The provider verifies the workspace key at co
 The lease owner creates a lease with its ADC workspace key and calls `POST /v2/leases/{id}/access` when the lease becomes active. Give the client the returned `websocket_url` as `ADC_ADB_WEBSOCKET_URL` and the lease's `token` as `ADC_LEASE_TOKEN`. Use a daemon environment containing only these scoped credentials for ADC. Start a separate daemon state directory for each attached lease.
 
 Run the same connect, open and disconnect commands with the leased form factor. Disconnect closes your local ADB tunnel. The lease owner handles release and billing.
+
+### Connect a development build to local Metro
+
+With a local daemon, start Metro in your app’s project directory. Install the Android development build on the ADC session. From the same directory, open the app with your package name, port and session name.
+
+```bash
+agent-device open com.example.app --metro-port 8081 --session phone
+```
+
+The client verifies the Metro project. The ADC plugin forwards the port through the lease’s private ADB server. Close the app session or disconnect to remove the forwarding. You don’t need a public tunnel or a separate `adb reverse` command.
 
 ### Read performance data
 

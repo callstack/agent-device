@@ -21,7 +21,7 @@ import {
   PLATFORM_RUNTIME_REASONS,
 } from '@agent-device/contracts/platform-runtime';
 import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, discloseDispatchAfterSteps } from '@agent-device/kernel/errors';
 import { requireExecSuccess } from '@agent-device/host-kit/command';
 import { isMissingAppErrorOutput } from '../core/physical-device-apps.ts';
 import {
@@ -123,8 +123,12 @@ async function deployAppleApp(
       );
       try {
         await uninstallAppleApp(host, device, bundleId, signal);
-        if (install) await install(artifact, signal);
-        else await installAppleApp(host, device, artifact.installablePath, signal);
+        try {
+          if (install) await install(artifact, signal);
+          else await installAppleApp(host, device, artifact.installablePath, signal);
+        } catch (error) {
+          throw discloseDispatchAfterSteps(error, 1);
+        }
         return { bundleId, launchTarget: bundleId };
       } finally {
         await artifact.cleanup();

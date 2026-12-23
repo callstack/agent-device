@@ -832,3 +832,46 @@ test.each([
     expect(run).not.toHaveBeenCalled();
   },
 );
+
+test('a phone lost between uninstall and install does not report an undispatched reinstall', async () => {
+  const executor = {
+    prepareArtifact: vi.fn(async () => ({
+      installablePath: '/tmp/App.app',
+      cleanup: async () => {},
+    })),
+    resolveAppBundleId: vi.fn(async () => 'com.example.app'),
+    withInvalidatedAppResolutionCache: withoutInvalidatingAppResolutionCache,
+  } as unknown as AppleAppDeploymentExecutor;
+  const refusal = () =>
+    new AppError('COMMAND_FAILED', 'iOS device is not ready for automation', { dispatched: 'no' });
+  const run = xcrunLikeRun(() => ({ stdout: '', stderr: '', exitCode: 0 }));
+  const reinstall = async (ensureConnected: () => Promise<void>) => {
+    const host = deploymentHost(executor, run);
+    const operations = createAppleAppDeploymentOperations({
+      host: {
+        ...host,
+        deviceReadiness: { ...host.deviceReadiness, applePhysical: { ensureConnected } },
+      },
+      device: appleDevice({ kind: 'device', iosPhysicalDeviceBackend: 'coredevice' }),
+      signal: new AbortController().signal,
+    });
+    await operations.deployApp?.({
+      app: 'com.example.app',
+      appPath: '/tmp/App.app',
+      replaceExisting: true,
+    });
+  };
+
+  await assertRejectsAppError(() => reinstall(vi.fn().mockRejectedValue(refusal())), {
+    code: 'COMMAND_FAILED',
+    dispatched: 'no',
+  });
+  expect(run).not.toHaveBeenCalled();
+  await assertRejectsAppError(
+    () => reinstall(vi.fn().mockResolvedValueOnce(undefined).mockRejectedValue(refusal())),
+    { code: 'COMMAND_FAILED', dispatched: 'unknown' },
+  );
+  expect(run.mock.calls.map(([request]) => request.args.slice(0, 2))).toEqual([
+    ['device', 'uninstall'],
+  ]);
+});

@@ -1,5 +1,5 @@
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { AppError, discloseDispatch, type ReasonTable } from '@agent-device/kernel/errors';
 import { execFailureDetails, type ExecResult } from '@agent-device/host-kit/command';
 import type {
   IosDeveloperDiskImageState,
@@ -7,10 +7,16 @@ import type {
   IosDeviceReadiness,
   IosDeviceReadinessRemedies,
 } from '@agent-device/apple-runner';
-import { IOS_DEVICECTL_MIN_TIMEOUT_SECONDS } from './config.ts';
+import {
+  IOS_DEVICE_READY_COMMAND_TIMEOUT_BUFFER_MS,
+  IOS_DEVICE_READY_TIMEOUT_MS,
+  IOS_DEVICECTL_MIN_TIMEOUT_SECONDS,
+} from './config.ts';
+import { completeDevicectlSections, isCoreDeviceReachable } from './devicectl-device.ts';
 import {
   IOS_DEVICE_DEVELOPER_DISK_IMAGE_HINT,
   IOS_DEVICE_DEVELOPER_MODE_OFF_HINT,
+  IOS_DEVICE_UNREACHABLE_HINT,
   IOS_DEVICECTL_DEFAULT_HINT,
   resolveIosDevicectlHint,
   runIosDevicectl,
@@ -24,12 +30,6 @@ const IOS_RADIO_CONNECTION_REASONS = {
     commands: ['settings'],
   },
 } as const satisfies ReasonTable<'settings'>;
-
-import {
-  IOS_DEVICE_READY_COMMAND_TIMEOUT_BUFFER_MS,
-  IOS_DEVICE_READY_TIMEOUT_MS,
-  isCoreDeviceReachable,
-} from './physical-device-constants.ts';
 
 const IOS_RUNNER_DEVICE_INFO_TIMEOUT_MS = 10_000;
 const IOS_DEVICE_LOCK_STATE_TIMEOUT_MS = 5_000;
@@ -88,7 +88,7 @@ export async function ensureCoreDeviceReady(
           kind: 'not_ready',
           deviceId: device.id,
           tunnelState,
-          hint: 'CoreDevice cannot reach the device. Connect it by cable or to the same network as this Mac, unlock it, and wait until Xcode Devices lists it as available, then retry.',
+          hint: IOS_DEVICE_UNREACHABLE_HINT,
         });
       }
       return;
@@ -104,7 +104,7 @@ export async function ensureCoreDeviceReady(
       }),
     );
   } catch (error) {
-    throw normalizeCoreDeviceReadyError(device.id, error);
+    throw discloseDispatch(normalizeCoreDeviceReadyError(device.id, error), 'no');
   }
 }
 
@@ -293,6 +293,7 @@ export type IosDeviceDetails = {
 type ReportedSections = {
   connectionProperties?: Record<string, unknown>;
   deviceProperties?: Record<string, unknown>;
+  properties?: unknown;
 };
 
 function readReportedSections(result: object): ReportedSections {
@@ -300,6 +301,7 @@ function readReportedSections(result: object): ReportedSections {
     device?: unknown;
     connectionProperties?: unknown;
     deviceProperties?: unknown;
+    properties?: unknown;
   };
   const nested = asRecord(source.device);
   return {
@@ -311,6 +313,7 @@ function readReportedSections(result: object): ReportedSections {
       asRecord(source.deviceProperties),
       asRecord(nested?.deviceProperties),
     ),
+    properties: source.properties ?? nested?.properties,
   };
 }
 
@@ -335,7 +338,9 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 export function parseIosDeviceDetailsPayload(payload: unknown): IosDeviceDetails {
   const result = asRecord((payload as { result?: unknown } | undefined)?.result);
   if (!result) return {};
-  const { connectionProperties, deviceProperties } = readReportedSections(result);
+  const { connectionProperties, deviceProperties } = completeDevicectlSections(
+    readReportedSections(result),
+  );
   return {
     ...withValue(
       'outcome',

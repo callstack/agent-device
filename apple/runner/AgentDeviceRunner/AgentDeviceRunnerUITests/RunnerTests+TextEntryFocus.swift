@@ -147,7 +147,9 @@ extension RunnerTests {
       return TextEntryTarget(element: focused, refreshPoint: nil, prefersFocusedElement: true, contentTranslation: contentTranslation)
     }
 
-    let candidates = try textInputCandidatesAt(app: app, point: CGPoint(x: x, y: y), contentTranslation: contentTranslation)
+    let candidates = try textInputCandidatesAt(
+      app: app, point: CGPoint(x: x, y: y), contentTranslation: contentTranslation, forFill: reusingFocusedInput
+    )
     let input = candidates.first
     let requestedPoint = CGPoint(x: x, y: y)
 #if os(iOS)

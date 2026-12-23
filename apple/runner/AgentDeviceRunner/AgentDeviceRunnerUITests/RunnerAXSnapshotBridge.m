@@ -32,7 +32,7 @@ static const NSTimeInterval RunnerAXElementAtPointTimeout = 1.0;
 // Bounds the whole touch receiver walk: the hit test and every read of every element it visits.
 static const NSTimeInterval RunnerAXTouchReceiverTimeout = 1.0;
 // The walk visits the hit element and at most this many ancestors in all.
-static const NSUInteger RunnerAXTouchReceiverMaxElements = 32;
+static const NSUInteger RunnerAXTouchReceiverMaxElements = 128;
 // Points by which an element's frame may miss the target's and still hold it.
 static const CGFloat RunnerAXTouchReceiverFrameTolerance = 1.0;
 
@@ -142,7 +142,8 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
                                                       nodeCount:&nodeCount
                                                       truncated:&truncated
                                                       frontiers:candidates
-                                                    mergedLeaves:merged];
+                                                    mergedLeaves:merged
+                                                 inheritedRemote:NO];
     if (nil == rootNode) {
       return [self failure:@"AX snapshot root could not be serialized"];
     }
@@ -246,6 +247,7 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     NSInteger before = *nodeCount;
     NSMutableArray<RunnerAXSnapshotFrontier *> *subCandidates = [NSMutableArray array];
     NSMutableArray *children = [NSMutableArray array];
+    BOOL inheritedRemote = [frontier.node[@"isRemote"] boolValue];
     for (id child in [self childrenForSnapshot:subRoot]) {
       NSMutableDictionary *childNode = [self dictionaryForSnapshot:child
                                                              depth:1
@@ -254,7 +256,8 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
                                                          nodeCount:nodeCount
                                                          truncated:truncated
                                                          frontiers:subCandidates
-                                                      mergedLeaves:mergedLeaves];
+                                                      mergedLeaves:mergedLeaves
+                                                   inheritedRemote:inheritedRemote];
       if (nil != childNode) {
         [children addObject:childNode];
       }
@@ -793,18 +796,28 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
 
 + (nullable NSArray<NSDictionary<NSString *, id> *> *)touchReceiverChainAtPoint:(CGPoint)point
                                                                     targetFrame:(CGRect)targetFrame
+                                                                   appProcessID:(NSInteger)appProcessID
 {
   NSString *identifierKey = @"XC_kAXXCAttributeIdentifier";
   NSString *labelKey = @"XC_kAXXCAttributeLabel";
   NSString *frameKey = @"XC_kAXXCAttributeFrame";
   NSString *parentKey = @"XC_kAXXCAttributeParent";
   NSString *elementTypeKey = @"XC_kAXXCAttributeElementType";
+  NSString *automationTypeKey = @"XC_kAXXCAttributeAutomationType";
   NSString *elementBaseTypeKey = @"XC_kAXXCAttributeElementBaseType";
-  NSArray *attributes = @[ identifierKey, labelKey, frameKey, parentKey, elementTypeKey ];
+  NSArray *attributes = @[
+    identifierKey,
+    labelKey,
+    frameKey,
+    parentKey,
+    elementTypeKey,
+    automationTypeKey,
+  ];
   // One deadline bounds the hit test and every read of the walk.
   NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:RunnerAXTouchReceiverTimeout];
   NSMutableArray<NSDictionary<NSString *, id> *> *chain = [NSMutableArray array];
   NSString *stage = @"limit";
+  BOOL seenRemote = NO;
   id current = [self elementAtPoint:point before:deadline];
   if (nil == current) {
     stage = @"hit-test";
@@ -816,6 +829,9 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
       stage = deadline.timeIntervalSinceNow <= 0 ? @"timeout" : @"read";
       break;
     }
+    NSInteger elementProcessID = [self integerFrom:current selectorName:@"processIdentifier"];
+    BOOL isRemote = appProcessID > 0 && elementProcessID > 0 && elementProcessID != appProcessID;
+    seenRemote = seenRemote || isRemote;
     NSMutableDictionary<NSString *, id> *entry = [NSMutableDictionary dictionary];
     entry[@"rect"] = @{
       @"x": @(CGRectGetMinX(frame)),
@@ -833,6 +849,13 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     }
     id parent = values[parentKey];
     id elementType = values[elementTypeKey];
+    id automationType = values[automationTypeKey];
+    if ([automationType isKindOfClass:NSNumber.class]) {
+      entry[@"automationType"] = automationType;
+    }
+    if (isRemote) {
+      entry[@"isRemote"] = @YES;
+    }
     // Metal-backed virtual accessibility trees (such as PHPickerViewController's grid canvas)
     // hit-test to an unnamed MTKView whose AX parent is the identified UIAccessibilityElement
     // container holding the virtual targets. Record that container so admission can confirm
@@ -852,10 +875,11 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
           [parentIdentifier isKindOfClass:NSString.class] &&
           [parentIdentifier length] > 0 &&
           [self readFrame:parentValues[frameKey] into:&parentFrame] &&
-          CGRectContainsRect(
-            CGRectInset(parentFrame, -RunnerAXTouchReceiverFrameTolerance,
-                        -RunnerAXTouchReceiverFrameTolerance),
-            targetFrame)) {
+          (isRemote ||
+           CGRectContainsRect(
+             CGRectInset(parentFrame, -RunnerAXTouchReceiverFrameTolerance,
+                         -RunnerAXTouchReceiverFrameTolerance),
+             targetFrame))) {
         entry[@"virtualContainer"] = @{
           @"identifier": parentIdentifier,
           @"rect": @{
@@ -868,9 +892,10 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
       }
     }
     [chain addObject:entry];
-    // The walk stops at the first element larger than the target that holds it: no ancestor
-    // past it can be the target.
-    if ([self frame:frame holdsLargerThanTargetFrame:targetFrame] || nil == parent ||
+    // While no remote element has been seen, stop at the first element larger than `targetFrame`
+    // that holds it. Once a remote element is seen, keep walking up through in-process ancestors
+    // so the snapshot rule sees any non-fullscreen host behind a full-screen bridge.
+    if ((!seenRemote && [self frame:frame holdsLargerThanTargetFrame:targetFrame]) || nil == parent ||
         [parent isKindOfClass:NSNull.class]) {
       return chain;
     }
@@ -938,6 +963,7 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
                                               truncated:(BOOL *)truncated
                                               frontiers:(NSMutableArray<RunnerAXSnapshotFrontier *> *)frontiers
                                            mergedLeaves:(NSMutableArray<RunnerAXSnapshotFrontier *> *)mergedLeaves
+                                        inheritedRemote:(BOOL)inheritedRemote
 {
   if (nil == snapshot || *nodeCount >= maxNodes) {
     *truncated = YES;
@@ -957,6 +983,11 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
   BOOL keyboardFocused = [[self boolNumberForKey:@"hasKeyboardFocus" snapshot:snapshot defaultValue:NO] boolValue];
   BOOL engineFocused = [[self boolNumberForKey:@"hasFocus" snapshot:snapshot defaultValue:NO] boolValue];
   result[@"focused"] = @(keyboardFocused || engineFocused);
+  BOOL isRemote = inheritedRemote
+      || [[self boolNumberForKey:@"isRemote" snapshot:snapshot defaultValue:NO] boolValue];
+  if (isRemote) {
+    result[@"isRemote"] = @YES;
+  }
 
   NSMutableArray *children = [NSMutableArray array];
   if (depth < maxDepth) {
@@ -968,7 +999,8 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
                                                          nodeCount:nodeCount
                                                          truncated:truncated
                                                          frontiers:frontiers
-                                                      mergedLeaves:mergedLeaves];
+                                                      mergedLeaves:mergedLeaves
+                                                   inheritedRemote:isRemote];
       if (nil != childNode) {
         [children addObject:childNode];
       }

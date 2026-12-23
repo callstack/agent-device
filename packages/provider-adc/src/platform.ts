@@ -36,6 +36,7 @@ import {
   loadAndroidClipboardSupport,
 } from '@agent-device/platform-android/mechanics';
 
+import { adcInstaller } from './install.ts';
 import type { AdcSession } from './runtime.ts';
 
 const available = { available: true } as const;
@@ -50,13 +51,28 @@ const permissionOtherAppUnavailable = unavailableFact(
   'ADC changes permissions only for the session app. Open the app first, and name no other app.',
 );
 
+function releaseMetroOnLease(release: () => Promise<void>) {
+  return async () => {
+    try {
+      await release();
+    } catch (error) {
+      // The reverse transport dies with the private ADB server. Other failures need a retry.
+      if (
+        !(error instanceof AppError) ||
+        error.details?.reason !== LEASE_REASONS.connectionClosed.reason
+      )
+        throw error;
+    }
+  };
+}
+
 export async function createPlatformOwner(
   owner: RuntimeOwnerRef,
   runtime: ProviderDeviceRuntime,
   host: PlatformRuntimeHost,
   android: Pick<
     ProviderAndroidHost,
-    'getForegroundApp' | 'bindDeployment' | 'bindPerformance' | 'bindAppLogs'
+    'getForegroundApp' | 'bindRuntimeHints' | 'bindDeployment' | 'bindPerformance' | 'bindAppLogs'
   >,
   sessionFor: (device: DeviceInfo) => AdcSession,
 ): Promise<PlatformRuntimeOwner> {
@@ -123,6 +139,8 @@ export async function createPlatformOwner(
         resolveOpenTarget: available,
         prepareApplicationOpen: available,
         openApplication: available,
+        applyRuntimeHints: available,
+        clearRuntimeHints: available,
         closeApplication: available,
         finalizeApplicationClose: available,
         listApps: available,
@@ -197,25 +215,31 @@ export async function createPlatformOwner(
             bound = undefined;
             throw error;
           }));
-      const lifecycle = bindDirectApplicationLifecycle({
+      const direct = bindDirectApplicationLifecycle({
         binding,
         owner: 'ADC',
         openTargetIdentity: 'bundle-id',
         closeBeforeRelaunch: true,
       });
+      const metro = android.bindRuntimeHints(device, adb);
+      const lifecycle: typeof direct = {
+        ...direct,
+        applyRuntimeHints: metro.applyRuntimeHints,
+        clearRuntimeHints: metro.clearRuntimeHints,
+        prepareApplicationOpen: async (input) => {
+          await direct.prepareApplicationOpen(input);
+          return {
+            startMetroForward: async (port: number) =>
+              releaseMetroOnLease(await metro.forward(port)),
+          };
+        },
+        openApplication: async (input) =>
+          await direct.openApplication(input.runtimeHints ? await metro.prepare(input) : input),
+      };
       const deployment = await android.bindDeployment(device, adb, {
         host,
         signal,
-        async install(artifact, installSignal) {
-          if (artifact.installablePath.toLowerCase().endsWith('.aab')) {
-            throw new AppError('UNSUPPORTED_OPERATION', 'Install an APK on the ADC device.');
-          }
-          await adb.exec(['install', '-r', artifact.installablePath], {
-            signal: installSignal,
-            timeoutMs: 120_000,
-          });
-          return { packageName: artifact.packageName };
-        },
+        install: adcInstaller(adb),
       });
       return {
         owner,

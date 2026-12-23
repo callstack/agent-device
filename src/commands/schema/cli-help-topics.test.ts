@@ -496,7 +496,10 @@ test('usageForCommand resolves physical-device help topic', async () => {
   assert.match(help, /AGENT_DEVICE_IOS_TEAM_ID=ABCDE12345/);
   assert.match(help, /AGENT_DEVICE_IOS_BUNDLE_ID=com\.yourname\.agentdevice\.runner/);
   assert.match(help, /profile name\/specifier, not a file path/);
-  assert.match(help, /Older devices visible only to xctrace use the XCTest backend automatically/);
+  assert.match(
+    help,
+    /Older devices that devicectl does not return use the XCTest backend automatically/,
+  );
   assert.match(help, /runner commands travel through macOS usbmuxd/);
   assert.match(
     help,

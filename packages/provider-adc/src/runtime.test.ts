@@ -1,3 +1,5 @@
+import type { AndroidAdbProvider } from '@agent-device/platform-android/mechanics';
+import type { StartMetroForward } from '@agent-device/contracts/application-lifecycle-runtime';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import * as adbModule from './adb.ts';
 import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
@@ -56,6 +58,7 @@ it('attaches an Android TV and closes only its local tunnel', async () => {
       createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
       closeAdbRoute: vi.fn(async () => {}),
       getForegroundApp: vi.fn(),
+      bindRuntimeHints: vi.fn().mockReturnValue({}),
       bindDeployment: vi.fn(),
       bindPerformance: vi.fn(),
       bindAppLogs: vi.fn(),
@@ -85,6 +88,118 @@ it('attaches an Android TV and closes only its local tunnel', async () => {
   expect(afterRelease).toEqual([]);
   expect(close).toHaveBeenCalledOnce();
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it('forwards Metro through the attached ADC lease and returns its cleanup', async () => {
+  const closed = new AbortController();
+  const serial = 'localfilesystem:/metro-device';
+  vi.mocked(connectAdb).mockResolvedValueOnce({
+    serial,
+    socketSpec: 'localfilesystem:/metro-server',
+    closed: closed.signal,
+    close: async () => {},
+  });
+  const config = credentials({
+    ADC_LEASE_TOKEN: 'lease',
+    ADC_ADB_WEBSOCKET_URL: url,
+    ADC_API_URL: 'https://adc.test',
+  });
+  const release = vi.fn(async () => {});
+  const hints = {
+    forward: vi.fn<StartMetroForward>().mockResolvedValue(release),
+    prepare: vi.fn(async (input) => input),
+    applyRuntimeHints: vi.fn(),
+    clearRuntimeHints: vi.fn(),
+  };
+  const open = vi.fn();
+  const android = {
+    createLeaseInteractor: vi.fn().mockReturnValue({ open }),
+    createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
+    closeAdbRoute: vi.fn(async () => {}),
+    getForegroundApp: vi.fn(),
+    bindDeployment: vi.fn(),
+    bindRuntimeHints: vi.fn().mockReturnValue(hints),
+    bindPerformance: vi.fn(),
+    bindAppLogs: vi.fn(),
+  };
+  const { runtime, platformModule } = createRegistration(config, {}, android);
+  try {
+    await runtime.leaseLifecycle.allocate!(lease, { flags: { target: 'mobile' } });
+    const [device] =
+      (await runtime.deviceInventoryProvider({ leaseProvider: 'adc', leaseId: lease.leaseId })) ??
+      [];
+    if (!device) throw new Error('Expected the leased device.');
+    const owner = await platformModule.loadRuntime({} as PlatformRuntimeHost);
+    const scope = {
+      signal: new AbortController().signal,
+      diagnostics: { emit: vi.fn() },
+      progress: { report: vi.fn() },
+    };
+    const { operations, facts } = await owner.bind({ device, intent: { kind: 'ordinary' }, scope });
+    expect(facts.operations.applyRuntimeHints.available).toBe(true);
+    expect(facts.operations.clearRuntimeHints.available).toBe(true);
+    expect(android.bindRuntimeHints).toHaveBeenCalledWith(
+      device,
+      android.createLeaseInteractor.mock.calls[0]![1],
+    );
+    const app = 'com.example.demo';
+    const prepared = await operations.prepareApplicationOpen!({
+      target: app,
+      surface: 'app',
+      hasExistingSession: true,
+      prewarmRunnerOnColdBoot: false,
+      execution: {},
+    });
+    if (!prepared) throw new Error('Expected Metro forwarding.');
+    const cleanup = await prepared.startMetroForward(8085);
+    expect(hints.forward).toHaveBeenCalledWith(8085);
+    const values = { metroHost: 'localhost', metroPort: '8085' };
+    const input = {
+      target: app,
+      appBundleId: app,
+      positionals: [app],
+      surface: 'app' as const,
+      hasExistingSession: true,
+      relaunch: false,
+      prewarmRunnerBeforeOpen: false,
+      enableTestIme: false,
+      stateDir: '/state',
+      execution: {},
+      runtimeHints: { values, apply: operations.applyRuntimeHints! },
+    };
+    await operations.openApplication!(input);
+    expect(hints.prepare).toHaveBeenCalledWith(input);
+    expect(hints.prepare).toHaveBeenCalledBefore(hints.applyRuntimeHints);
+    expect(hints.applyRuntimeHints).toHaveBeenCalledWith({ appId: app, values });
+    expect(open).toHaveBeenCalledOnce();
+    await operations.clearRuntimeHints!({ appId: app, values });
+    expect(hints.clearRuntimeHints).toHaveBeenCalledOnce();
+    const adb: AndroidAdbProvider = android.bindRuntimeHints.mock.calls[0]![1];
+    // A refused server override is a lease ADB error, but the lease is still live.
+    release.mockImplementationOnce(async () => {
+      await adb.exec(['reverse', '--list'], { serverPort: 5037 });
+    });
+    await expect(cleanup()).rejects.toMatchObject({ code: 'INVALID_ARGS' });
+    const transient = new Error('Could not inspect reverse mappings.');
+    release.mockRejectedValueOnce(transient);
+    await expect(cleanup()).rejects.toBe(transient);
+    await cleanup();
+    expect(release).toHaveBeenCalledTimes(3);
+
+    const inspect = async () => {
+      await adb.exec(['reverse', '--list']);
+    };
+    hints.forward.mockResolvedValueOnce(inspect);
+    const cleanupAfterLoss = await prepared.startMetroForward(8081);
+    closed.abort();
+    await vi.waitFor(() => expect(android.closeAdbRoute).toHaveBeenCalledOnce());
+    await expect(inspect()).rejects.toMatchObject({
+      details: { reason: LEASE_REASONS.connectionClosed.reason },
+    });
+    await expect(cleanupAfterLoss()).resolves.toBeUndefined();
+  } finally {
+    await runtime.leaseLifecycle.release!(lease);
+  }
 });
 
 it.each([
@@ -120,6 +235,7 @@ it.each([
       createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
       closeAdbRoute: vi.fn(async () => {}),
       getForegroundApp: vi.fn().mockResolvedValue({ appId: 'com.example.foreground' }),
+      bindRuntimeHints: vi.fn().mockReturnValue({}),
       bindDeployment: vi.fn(),
       bindPerformance: vi.fn(),
       bindAppLogs: vi.fn(),
@@ -155,6 +271,7 @@ it.each([
       expect(cold?.package).toBe('com.example.foreground');
       expect(exec).not.toHaveBeenCalled();
       const settings = await owner.bind({ device, intent: { kind: 'ordinary' }, scope });
+      expect(settings.facts.operations.openApplication.available).toBe(true);
       await settings.operations.readSetting?.({ setting: 'text-size' });
       expect(readSetting).toHaveBeenCalledWith('text-size');
       expect(settings.facts.operations.setSetting).toMatchObject({
@@ -227,6 +344,7 @@ it('releases a direct ADC booking when its tunnel fails', async () => {
       createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
       closeAdbRoute: vi.fn(async () => {}),
       getForegroundApp: vi.fn(),
+      bindRuntimeHints: vi.fn().mockReturnValue({}),
       bindDeployment: vi.fn(),
       bindPerformance: vi.fn(),
       bindAppLogs: vi.fn(),
@@ -277,6 +395,7 @@ it('reserves one broker device before dialing and frees it when the endpoint clo
     createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
     closeAdbRoute: vi.fn(async () => {}),
     getForegroundApp: vi.fn(),
+    bindRuntimeHints: vi.fn().mockReturnValue({}),
     bindDeployment: vi.fn(),
     bindPerformance: vi.fn(),
     bindAppLogs: vi.fn(),
@@ -323,6 +442,7 @@ it('keeps an ambiguous create pending and recovers its confirmed ADC booking aft
     createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
     closeAdbRoute: vi.fn(async () => {}),
     getForegroundApp: vi.fn(),
+    bindRuntimeHints: vi.fn().mockReturnValue({}),
     bindDeployment: vi.fn(),
     bindPerformance: vi.fn(),
     bindAppLogs: vi.fn(),
@@ -367,6 +487,7 @@ it.each([402, 429])(
       createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
       closeAdbRoute: vi.fn(async () => {}),
       getForegroundApp: vi.fn(),
+      bindRuntimeHints: vi.fn().mockReturnValue({}),
       bindDeployment: vi.fn(),
       bindPerformance: vi.fn(),
       bindAppLogs: vi.fn(),
@@ -397,6 +518,7 @@ it('binds every perf operation to the lease ADB', async () => {
     createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
     closeAdbRoute: vi.fn(async () => {}),
     getForegroundApp: vi.fn(),
+    bindRuntimeHints: vi.fn().mockReturnValue({}),
     bindDeployment: vi.fn(),
     bindPerformance: vi.fn().mockResolvedValue(perf),
     bindAppLogs: vi.fn(),
@@ -469,6 +591,7 @@ it('binds app logs to the lease ADB and keeps screen recording refused', async (
     createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
     closeAdbRoute: vi.fn(async () => {}),
     getForegroundApp: vi.fn(),
+    bindRuntimeHints: vi.fn().mockReturnValue({}),
     bindDeployment: vi.fn(),
     bindPerformance: vi.fn(),
     bindAppLogs: vi.fn().mockResolvedValue(appLogs),
@@ -541,6 +664,7 @@ it('refuses lease ADB calls with a typed closed-connection reason once the tunne
     createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
     closeAdbRoute: vi.fn(async () => {}),
     getForegroundApp: vi.fn(),
+    bindRuntimeHints: vi.fn().mockReturnValue({}),
     bindDeployment: vi.fn(),
     bindPerformance: vi.fn(),
     bindAppLogs: vi.fn(),
@@ -596,6 +720,7 @@ it('keeps a lease ADB call on its own lease after another lease takes the same s
     createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
     closeAdbRoute: vi.fn(async () => {}),
     getForegroundApp: vi.fn(),
+    bindRuntimeHints: vi.fn().mockReturnValue({}),
     bindDeployment: vi.fn(),
     bindPerformance: vi.fn(),
     bindAppLogs: vi.fn(),
@@ -643,6 +768,7 @@ it('refuses a binding kept from an ended lease instead of reaching the lease tha
     createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
     closeAdbRoute: vi.fn(async () => {}),
     getForegroundApp: vi.fn(),
+    bindRuntimeHints: vi.fn().mockReturnValue({}),
     bindDeployment: vi.fn(async () => ({})),
     bindPerformance: vi.fn(),
     bindAppLogs: vi.fn(),

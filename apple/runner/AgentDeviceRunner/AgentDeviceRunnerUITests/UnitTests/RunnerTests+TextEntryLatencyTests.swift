@@ -91,6 +91,35 @@ extension RunnerTests {
     XCTAssertEqual(resolutionReads, lookupReads)
   }
 
+#if targetEnvironment(simulator)
+  @MainActor
+  func testFillHandleKeepsItsTypeWhenFocusInsertsATextView() throws {
+    app.launchArguments = ["--agent-device-text-entry-regression", "--agent-device-insert-text-view-on-focus"]
+    app.launch()
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    let field = app.textFields["agent-device-hardware-keyboard-input"]
+    XCTAssertTrue(field.waitForFixtureExistence(timeout: appExistenceTimeout))
+    let point = CGPoint(x: field.frame.midX, y: field.frame.midY)
+    textInputListingsForTesting = 0
+    _ = try textInputCandidatesAt(app: app, point: point, contentTranslation: .none)
+    let ordinaryListings = textInputListingsForTesting
+    let absentTypes = [app.secureTextFields, app.searchFields, app.textViews].filter { !$0.firstMatch.exists }.count
+    textInputListingsForTesting = 0
+    let inputs = try textInputCandidatesAt(app: app, point: point, contentTranslation: .none, forFill: true)
+    XCTAssertEqual(
+      textInputListingsForTesting, ordinaryListings + 1 - absentTypes,
+      "Fill adds one discovery listing and skips one listing per absent input type"
+    )
+    let handle = try XCTUnwrap(inputs.first?.element)
+    field.tap()
+    let mixed = app.descendants(matching: .any).matching(NSPredicate(
+      format: "elementType IN %@", [XCUIElement.ElementType.textField.rawValue, XCUIElement.ElementType.textView.rawValue]
+    ))
+    XCTAssertEqual(mixed.element(boundBy: 0).identifier, "inserted-text-view")
+    XCTAssertEqual(try handle.snapshot().identifier, "agent-device-hardware-keyboard-input")
+  }
+#endif
+
   /// After a focus tap raises the software keyboard, stabilization takes focus from the tapped
   /// input's own read before it asks for the keyboard. While the keyboard is presented, the keyboard
   /// query blocks and then finds none. The keyboard is already up here, so asking it first confirms

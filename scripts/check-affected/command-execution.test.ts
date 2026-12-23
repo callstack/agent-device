@@ -4,6 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 import { runCmdBackground } from '@agent-device/host-kit/command';
+import { announceFileSource } from '../lib/announce-file.fixtures.ts';
 import { entry, fixture, run } from './execution.fixtures.ts';
 import type { ExecutionReceipt } from './execution.ts';
 
@@ -16,7 +17,7 @@ test(
     const source = `
     import { runValidation } from ${JSON.stringify(entry)};
     const code = await runValidation(${JSON.stringify(cwd)}, { base: 'HEAD', head: 'HEAD', json: true }, async ({execute}) => {
-      return execute([process.execPath, '-e', ${JSON.stringify(`require('node:fs').writeFileSync(${JSON.stringify(ready)}, JSON.stringify(process.pid)); setInterval(() => {}, 1000);`)}], ${JSON.stringify(cwd)}, 'sleep');
+      return execute([process.execPath, '-e', ${JSON.stringify(announceReadySource(ready))}], ${JSON.stringify(cwd)}, 'sleep');
     }); process.exitCode = code;
   `;
     const { child, wait } = runCmdBackground(
@@ -59,7 +60,7 @@ test(
     const env = { ...process.env, HOME: cwd, USERPROFILE: cwd, AGENT_DEVICE_VALIDATION_PARENT: '' };
     const source = `
     import { runValidation } from ${JSON.stringify(entry)};
-    const code = await runValidation(${JSON.stringify(cwd)}, { base: 'HEAD', head: 'HEAD', json: true }, async ({execute}) => execute([process.execPath, '-e', ${JSON.stringify(`require('node:fs').writeFileSync(${JSON.stringify(ready)}, JSON.stringify(process.pid)); setInterval(() => {}, 1000);`)}], ${JSON.stringify(cwd)}, 'orphan'));
+    const code = await runValidation(${JSON.stringify(cwd)}, { base: 'HEAD', head: 'HEAD', json: true }, async ({execute}) => execute([process.execPath, '-e', ${JSON.stringify(announceReadySource(ready))}], ${JSON.stringify(cwd)}, 'orphan'));
     process.exitCode = code;
   `;
     const parent = runCmdBackground(
@@ -111,6 +112,10 @@ test(
     }
   },
 );
+
+function announceReadySource(ready: string): string {
+  return `${announceFileSource(ready, 'process.pid')} setInterval(() => {}, 1000);`;
+}
 
 // The command group runs detached from the validation parent, so a test that fails before it
 // learns the group's pid must still find it here; otherwise the group outlives the run.

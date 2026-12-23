@@ -178,6 +178,7 @@ final class RunnerTests: XCTestCase {
   // `xctestRecordedFailureResponse` and target invalidation fire byte-for-byte
   // like a field failure. Production builds compile none of this.
   var textInputProbeIssueForTesting: XCTIssue?
+  var textInputListingsForTesting = 0
 
   /// Simulates an app tree read that returns no descendants without an issue or exception.
   var textInputProbeBlindForTesting = false
