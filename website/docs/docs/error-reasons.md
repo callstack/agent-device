@@ -256,7 +256,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `keyboard_press_unverified` | XCTest could not confirm whether a hardware key reached the app. |
 | `keyboard_press_app_unavailable` | The runner could not confirm the app was in front with no blocking system prompt. |
 | `keyboard_press_app_session_required` | The session does not identify an app to receive the key. |
-| `keyboard_dismiss_unavailable` | The keyboard stayed up: the Apple runner leaves a visible keyboard alone and presses nothing, or the Android IME stayed visible after Escape key events, which may have reached the app. `details.dispatched` says which. |
+| `keyboard_dismiss_unavailable` | The keyboard stayed up: the Apple runner leaves a visible keyboard alone and presses nothing, or the Android IME stayed visible after one Escape key event, which may have reached the app. `details.dispatched` says which. |
 
 ### `lock-screen`
 
