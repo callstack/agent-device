@@ -252,6 +252,7 @@ async function dispatchTargetedPlatformClose(params: {
       outPath: req.flags?.out,
       appBundleId: session.appBundleId,
       surface: session.surface ?? 'app',
+      ...(req.internal?.closeAppOnly ? {} : { endingSession: true as const }),
       ...(req.internal?.killApp === true ? { mode: 'kill' as const } : {}),
       execution: applicationLifecycleExecutionFromRequest(req, logPath, session.trace?.outPath),
     });
@@ -362,6 +363,7 @@ export async function handleSessionCloseCommands(
   const platformResourceCleanup = params.platformResourceCleanup;
   const admission = await admitCloseRuntime({
     device: session.device,
+    appOnly: req.internal?.closeAppOnly === true,
     clearRuntimeHints:
       req.internal?.closeAppOnly !== true &&
       requiresRuntimeHintsClear(
