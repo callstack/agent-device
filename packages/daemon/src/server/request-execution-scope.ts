@@ -410,7 +410,6 @@ export async function createRequestExecutionScope(params: {
     };
     let requestExecutionLocks: ReturnType<typeof createRequestExecutionLocks> | undefined;
     const dispatchLedger = requestDispatchLedger(scopedReq);
-    scopedReq = { ...scopedReq, internal: { ...scopedReq.internal, dispatchLedger } };
     const claimConflictError: Parameters<
       typeof createDeviceClaimAdmission
     >[0]['claimConflictError'] = (device, conflict) =>

@@ -7,7 +7,6 @@ import {
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import {
   bindLocalApplicationLifecycleInteractor,
-  disclosingCompletedOpenSteps,
   followUpRuntimeLaunchUrl,
   invokeApplicationClose,
   invokeApplicationOpen,
@@ -72,11 +71,7 @@ export function bindAndroidApplicationLifecycle(
           (await import('./metro-forward.ts')).forwardAndroidMetro(device, port),
       };
     },
-    openApplication: async (input) =>
-      await disclosingCompletedOpenSteps<MutableOpenTiming, OpenApplicationOutcome>(
-        {},
-        async (timing) => await openAndroidApplication(host, binding, input, timing),
-      ),
+    openApplication: async (input) => await openAndroidApplication(host, binding, input),
     applyRuntimeHints: async (input) =>
       await host.androidApplications.applyRuntimeHints(device, input),
     clearRuntimeHints: async (input) =>
@@ -121,7 +116,6 @@ async function openAndroidApplication(
   host: AndroidLifecycleHost,
   binding: ReturnType<typeof bindLocalApplicationLifecycleInteractor>,
   input: OpenApplicationInput,
-  timing: MutableOpenTiming,
 ): Promise<OpenApplicationOutcome> {
   // A transport result deadline need not have a daemon execution timer. Bind each
   // launch to that same absolute deadline, leaving post-launch observation alone.
@@ -161,6 +155,7 @@ async function openAndroidApplication(
     const { prepareAndroidMetro } = await import('./metro-forward.ts');
     input = await prepareAndroidMetro(binding.device, input);
   }
+  const timing: MutableOpenTiming = {};
   const relaunching = input.relaunch && Boolean(input.target);
   const relaunchOwner = relaunching ? input.appBundleId : undefined;
   if (relaunchOwner) {

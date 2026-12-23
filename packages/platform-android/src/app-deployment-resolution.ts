@@ -104,7 +104,6 @@ export async function resolveAndroidApp(
 function androidAppNotInstalledError(app: string): AppError {
   return new AppError('APP_NOT_INSTALLED', `No package found matching "${app}"`, {
     hint: androidAppsDiscoveryHint,
-    dispatched: 'no',
   });
 }
 

@@ -657,8 +657,8 @@ export type DeviceClaimStaleReleaseOutcome = {
   session?: string;
   workspace?: string;
   stateDir?: string;
-  /** The claim was taken without a lease or tenant, so any local caller may release it. */
-  unleasedLocal?: true;
+  /** The refused claim, for a caller that names its recovery. */
+  claim?: DeviceClaim;
 };
 
 /**
@@ -697,7 +697,7 @@ async function releaseInspectedStaleClaim(
           session: claim.session,
           workspace: claim.workspace,
           stateDir: claim.stateDir,
-          ...(claim.unleasedLocal ? { unleasedLocal: true as const } : {}),
+          claim,
         }
       : {}),
   };

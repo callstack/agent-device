@@ -252,31 +252,47 @@ test('an owner reopen that lost the device mid-flight reports the loss instead o
   }
 });
 
-test.each([
-  ['proves nothing reached the device', () => buildAppNotInstalledError('FixtureApp'), []],
-  ['proves nothing', () => new Error('lost'), ['abandoned']],
-] as const)('a routed open whose failure %s', async (_label, failure, claims) => {
+test('a close never ends the session that reused the name of an abandoned claim', async () => {
   const sessionStore = makeSessionStore('agent-device-router-open-failed-');
-  const device = makeIosDevice('SIM-FAILED');
-  mockResolveTargetDevice.mockResolvedValue(device);
+  const abandoned = makeIosDevice('SIM-ABANDONED');
+  const live = makeIosDevice('SIM-LIVE');
   vi.stubEnv('AGENT_DEVICE_CLAIMS_DIR', mkdtempForTestSync('agent-device-router-open-failed-'));
-  vi.mocked(dispatchApplicationLifecycleEffect).mockRejectedValueOnce(failure());
+  const classifications = () =>
+    Object.fromEntries(
+      inspectDeviceClaims({}, process.env).map((entry) => [
+        entry.claim?.device.id,
+        entry.classification,
+      ]),
+    );
   try {
     const handler = createOpenHandler(sessionStore);
-    const opened = await handler(
-      openRequest('failed', { platform: 'ios' }, 'req-open-failed', {}, ['FixtureApp']),
+    const run = async (command: string, requestId: string, flags: Record<string, unknown>) =>
+      await handler({
+        ...openRequest('reused', flags, requestId, { sessionExplicit: true }),
+        command,
+        positionals: command === 'open' ? ['FixtureApp'] : [],
+      });
+    mockResolveTargetDevice.mockResolvedValue(abandoned);
+    vi.mocked(dispatchApplicationLifecycleEffect).mockRejectedValueOnce(
+      buildAppNotInstalledError('FixtureApp'),
     );
-    expect(opened.ok).toBe(false);
-    const classifications = () =>
-      inspectDeviceClaims({}, process.env).map(({ classification }) => classification);
-    expect(classifications()).toEqual(claims);
-
-    const closed = await handler({
-      ...openRequest('failed', {}, 'req-close-failed', { sessionExplicit: true }),
-      command: 'close',
+    expect(await run('open', 'req-failed', { platform: 'ios' })).toMatchObject({
+      error: { code: 'APP_NOT_INSTALLED' },
     });
-    expect(closed.ok).toBe(claims.length > 0);
-    expect(classifications()).toEqual([]);
+    mockResolveTargetDevice.mockResolvedValue(live);
+    expect(await run('open', 'req-live', { platform: 'ios' })).toMatchObject({ ok: true });
+    const both = { [abandoned.id]: 'abandoned', [live.id]: 'live' };
+    expect(classifications()).toEqual(both);
+
+    expect(await run('close', 'req-refused', { udid: abandoned.id })).toMatchObject({ ok: false });
+    expect(sessionStore.get('reused')?.device.id).toBe(live.id);
+    expect(classifications()).toEqual(both);
+
+    expect(await run('close', 'req-close-live', { udid: live.id })).toMatchObject({ ok: true });
+    expect(await run('close', 'req-close-abandoned', { udid: abandoned.id })).toMatchObject({
+      ok: true,
+    });
+    expect(classifications()).toEqual({});
   } finally {
     vi.unstubAllEnvs();
   }

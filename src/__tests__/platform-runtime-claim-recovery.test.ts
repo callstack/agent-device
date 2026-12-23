@@ -149,8 +149,16 @@ test('device status --stale offers the exact release command for reclaimable own
 });
 
 test.each([
-  ['a local caller', true, /agent-device close --session failed-open --state-dir/],
-  ['a leased or unrecorded caller', false, /close cannot release it/],
+  [
+    'a local caller',
+    true,
+    /agent-device close --serial emulator-5554 --session failed-open --state-dir/,
+  ],
+  [
+    'a leased or unrecorded caller',
+    false,
+    /close cannot release it; stop its daemon: agent-device daemon stop --state-dir/,
+  ],
 ] as const)(
   'device release --stale over a claim abandoned by %s',
   async (_label, unleasedLocal, hint) => {
@@ -174,7 +182,6 @@ test.each([
       });
       assert.match(result.stdout, /refused android Abandoned Pixel[^\n]*live-owner/);
       assert.match(result.stdout, hint);
-      assert.doesNotMatch(result.stdout, /daemon stop/);
       assert.equal(
         fs.existsSync(hashedClaimPath(claimsDir, 'local:android:none:emulator-5554')),
         true,

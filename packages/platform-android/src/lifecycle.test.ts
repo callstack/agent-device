@@ -780,18 +780,3 @@ test('a completed launch keeps its original signal for post-open observation', a
   );
   expect(result.timing.postOpenObservation).toBe('observable');
 });
-
-test.each([
-  ['a relaunch close completed', { relaunch: true }, 'unknown'],
-  ['nothing completed', {}, 'no'],
-] as const)('a launch that sent nothing, after %s', async (_label, overrides, dispatched) => {
-  const { lifecycle } = createLifecycle({
-    close: async () => {},
-    open: async () => {
-      throw new AppError('APP_NOT_INSTALLED', 'missing', { dispatched: 'no' });
-    },
-  });
-  await expect(lifecycle.openApplication(openInput(overrides))).rejects.toMatchObject({
-    details: { dispatched },
-  });
-});

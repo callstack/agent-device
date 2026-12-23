@@ -5,6 +5,8 @@ import {
   canonicalDeviceId,
   devicesOverlap,
   hostDeviceIdOf,
+  isApplePlatform,
+  isSerialAddressablePlatform,
   matchesPlatformSelector,
   type PlatformSelector,
 } from '@agent-device/kernel/device';
@@ -16,7 +18,7 @@ import {
   readHostProcessIdentityObservationsAsync,
 } from '@agent-device/host-kit/process';
 
-import { isSupersededDaemonOwner } from './daemon-registration.ts';
+import { isDaemonOwnerReachable, isSupersededDaemonOwner } from './daemon-registration.ts';
 import { resolveDeviceClaimRoot } from '@agent-device/host-kit/path-resolution';
 import { claimFileNameMatchesDeviceSelector } from './device-claim-paths.ts';
 import {
@@ -28,12 +30,37 @@ import {
 export const INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE =
   'No supported automatic repair; inspect or move this file only after all users stopped.';
 
-/** Releases an abandoned claim: `close`, addressed to the recorded session in the owning daemon. */
+/**
+ * The `close` that releases an abandoned claim, addressed to its recorded session and device in the
+ * owning daemon. Undefined where that daemon would refuse it, or where no client can reach it.
+ */
 export function abandonedDeviceClaimReleaseCommand(
-  claim: { session: string; stateDir: string },
+  claim: DeviceClaim,
   quoteWord: (value: string) => string,
-): string {
-  return `agent-device close --session ${quoteWord(claim.session)} --state-dir ${quoteWord(claim.stateDir)}`;
+): string | undefined {
+  const owner = {
+    pid: claim.ownerPid,
+    startTime: claim.ownerStartTime,
+    stateDir: claim.stateDir,
+  };
+  if (!claim.unleasedLocal || !isDaemonOwnerReachable(owner)) return undefined;
+  return [
+    'agent-device close',
+    ...deviceIdentityFlag(claim.device, quoteWord),
+    `--session ${quoteWord(claim.session)}`,
+    `--state-dir ${quoteWord(claim.stateDir)}`,
+  ].join(' ');
+}
+
+/** Empty for a host app, web session or desktop, whose claim id no device selector accepts. */
+function deviceIdentityFlag(
+  device: DeviceClaim['device'],
+  quoteWord: (value: string) => string,
+): string[] {
+  if (hostDeviceIdOf(device.id) !== device.id || device.appleOs === 'macos') return [];
+  if (isApplePlatform(device.family)) return [`--udid ${quoteWord(device.id)}`];
+  if (isSerialAddressablePlatform(device.family)) return [`--serial ${quoteWord(device.id)}`];
+  return [];
 }
 
 /**

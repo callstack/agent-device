@@ -1,4 +1,4 @@
-import { AppError, discloseDispatch, type ReasonTable } from '@agent-device/kernel/errors';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { AppStateRuntimeResult } from '@agent-device/contracts/app-state-runtime';
 import { Deadline, sleep } from '@agent-device/host-kit/retry';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
@@ -308,7 +308,7 @@ async function tryAndroidHelperLaunch(
     result.kind === 'component-unavailable' &&
     !(await isAndroidPackageInstalled(device, packageName, options.signal))
   )
-    throw discloseDispatch(buildAndroidPackageNotInstalledError(packageName), 'no');
+    throw buildAndroidPackageNotInstalledError(packageName);
   const stdout = result.kind === 'launched' ? result.output : '';
   const launch = { stdout, stderr: '', exitCode: 0 };
   if (/^Status: ok\r?$/m.test(stdout)) return launch;
@@ -487,11 +487,7 @@ async function openAndroidPackage(
   );
   if (!resolvedComponent) {
     if (!(await isAndroidPackageInstalled(device, packageName, options.signal))) {
-      const notInstalled = buildAndroidPackageNotInstalledError(packageName);
-      // Only Android's own refusal proves that `am start` launched nothing.
-      throw isAmStartError(primaryResult.stdout, primaryResult.stderr)
-        ? discloseDispatch(notInstalled, 'no')
-        : notInstalled;
+      throw buildAndroidPackageNotInstalledError(packageName);
     }
     throw androidAdbResultError(`Failed to launch ${packageName}`, primaryResult);
   }

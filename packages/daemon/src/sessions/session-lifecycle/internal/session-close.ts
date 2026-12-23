@@ -336,10 +336,8 @@ export async function handleSessionCloseCommands(
 ): Promise<DaemonResponse> {
   const { req, sessionName, logPath, sessionStore, leaseRegistry, leaseLifecycleProvider } = params;
   const ref = params.sessionRef ?? sessionStore.lookup(sessionName);
-  // A later open can hold another device under the same address, so a live session is no reason to
-  // keep what an earlier one abandoned.
-  const released = await releaseAbandonedClaimsOfSession({ ...params, env: params.host.env });
   if (!ref) {
+    const released = await releaseAbandonedClaimsOfSession({ ...params, env: params.host.env });
     if (released) return released;
     return await closeWithoutSession({
       req,
@@ -811,7 +809,8 @@ async function releaseAbandonedClaimsOfSession(params: {
 }): Promise<DaemonResponse | undefined> {
   const { req, sessionName, env, sessionStore, retainDeviceExecutionLock } = params;
   if (!retainDeviceExecutionLock || !namesSessionExplicitly(req)) return undefined;
-  if (req.positionals?.length || req.flags?.shutdown) return undefined;
+  // A script or a shutdown needs the session this address no longer has.
+  if (req.positionals?.length || req.flags?.shutdown || req.flags?.saveScript) return undefined;
   const { platform, device, udid, serial } = req.flags ?? {};
   const claims = findAbandonedDeviceClaims({
     session: sessionName,

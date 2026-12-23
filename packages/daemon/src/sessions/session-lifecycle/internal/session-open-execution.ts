@@ -871,12 +871,8 @@ export async function openNewSessionWithDeviceClaim(params: {
     borrowedAttemptParent,
   } = claimDecision;
   const effects: NewSessionOpenEffects = { mayHaveStarted: false };
-  const rollbackClaim = async (failure: Record<string, unknown> | undefined) =>
+  const rollbackClaim = async () =>
     await rollbackNewSessionClaim({
-      // A step that returned before the failure may have reached the device (#2105).
-      nothingReachedDevice:
-        readDispatchDisclosure(failure) === 'no' &&
-        req.internal?.dispatchLedger?.dispatchedSteps === 0,
       ownership: deviceClaim,
       effects,
       sessionName,
@@ -934,33 +930,28 @@ export async function openNewSessionWithDeviceClaim(params: {
       selection,
       androidLaunchIdentity: params.androidLaunchIdentity,
     });
-    if (!response.response.ok) await rollbackClaim(response.response.error.details);
+    if (!response.response.ok) await rollbackClaim();
     return response;
   } catch (error) {
-    await rollbackClaim(error instanceof AppError ? error.details : undefined);
+    await rollbackClaim();
     throw error;
   }
 }
 
 async function rollbackNewSessionClaim(params: {
-  nothingReachedDevice: boolean;
   ownership: DeviceClaimSessionOwnership | undefined;
   effects: NewSessionOpenEffects;
   sessionName: string;
   sessionStore: SessionStore;
   env: HostEnvironment['env'];
 }): Promise<void> {
-  const { nothingReachedDevice, ownership, effects, sessionName, sessionStore, env } = params;
+  const { ownership, effects, sessionName, sessionStore, env } = params;
   if (!ownership) return;
   if (!effects.mayHaveStarted) {
     await clearDeviceClaim(ownership, env);
     return;
   }
   if (sessionStore.get(sessionName)?.deviceClaim?.ownerToken === ownership.ownerToken) return;
-  if (nothingReachedDevice) {
-    await clearDeviceClaim(ownership, env);
-    return;
-  }
   const outcome = await abandonDeviceClaim(ownership, env);
   emitDiagnostic({
     level: 'warn',

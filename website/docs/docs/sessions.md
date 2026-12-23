@@ -255,13 +255,14 @@ directory is gone, and pending resource cleanup, each still block the device.
 
 To free a device:
 
-- If the owner is still running and not reclaimable, close its session from its own workspace, or
+- If a session of a running owner holds the device, close that session from its own workspace, or
   stop its daemon with `agent-device daemon stop --state-dir <owner state dir>`.
 - If a failed `open` left the claim, no session holds it and its classification is `abandoned`. Run
-  the `agent-device close --session <recorded session> --state-dir <owner state dir>` command that
-  `DEVICE_IN_USE` and `device release --stale` print. Only the owning daemon releases the claim. An
-  `open` that provably never reached the device, such as one for an app Android reports as not
-  installed, leaves no claim.
+  the `agent-device close` command that `DEVICE_IN_USE` and `device release --stale` print. It names
+  the recorded session, the owner's state directory and, where the platform has one, the device's
+  `--serial` or `--udid`. Only the owning daemon releases the claim, and only while no session has
+  that name. When a lease or tenant took the claim, or the owner's daemon can't be reached,
+  `device release --stale` prints `agent-device daemon stop --state-dir <owner state dir>` instead.
 - If the owner is reclaimable (its process exited, or a newer daemon replaced it, even if the
   replaced daemon still runs), run `agent-device device release --stale`. It settles the durable
   resources that owner left behind, then clears the claim; if those resources don't settle, the

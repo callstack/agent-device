@@ -7,7 +7,6 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { isIosFamily } from '@agent-device/kernel/device';
 import {
   AppError,
-  discloseDispatchAfterSteps,
   INTERACTOR_BINDING_REFUSAL_REASONS,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
@@ -18,7 +17,6 @@ import type {
   ApplicationLifecycleRuntimeOperations,
   OpenApplicationInput,
   OpenApplicationOutcome,
-  OpenApplicationTiming,
   OpenTargetResolution,
   OpenTargetResolutionInput,
 } from './application-lifecycle-runtime.ts';
@@ -426,28 +424,6 @@ async function resolveAlreadyForeground(
     );
   } catch {
     return false;
-  }
-}
-
-/**
- * Runs an open that sends more than once: a relaunch close, runtime hints, the launch, a follow-up
- * URL. A later step's `dispatched: 'no'` speaks for that step alone, so once an earlier one
- * completed the failure discloses `unknown`. The timing records which steps completed.
- */
-export async function disclosingCompletedOpenSteps<Timing extends OpenApplicationTiming, Outcome>(
-  timing: Timing,
-  open: (timing: Timing) => Promise<Outcome>,
-): Promise<Outcome> {
-  try {
-    return await open(timing);
-  } catch (error) {
-    if (!(error instanceof AppError) || error.details?.dispatched !== 'no') throw error;
-    const completed = [
-      timing.relaunchCloseDurationMs,
-      timing.runtimeHintsDurationMs,
-      timing.openDispatchDurationMs,
-    ].filter((durationMs) => durationMs !== undefined).length;
-    throw completed === 0 ? error : discloseDispatchAfterSteps(error, completed);
   }
 }
 

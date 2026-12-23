@@ -71,14 +71,17 @@ export function deviceClaimConflictError(
   const owner = held && canNameOwner(held) ? held : undefined;
   // A provably dead owner and an abandoned claim have an exact recovery. Everything else gets
   // inspection, never a mutation.
-  const recoveryCommand =
+  const releaseCommand =
     conflict.classification === 'abandoned' && owner
       ? abandonedDeviceClaimReleaseCommand(owner, shellQuoteIfNeeded)
-      : buildDeviceClaimInspectionCommand(
-          device,
-          conflict,
-          deviceClaimOwnerCannotRelease(conflict.classification) ? 'release' : 'status',
-        );
+      : undefined;
+  const recoveryCommand =
+    releaseCommand ??
+    buildDeviceClaimInspectionCommand(
+      device,
+      conflict,
+      deviceClaimOwnerCannotRelease(conflict.classification) ? 'release' : 'status',
+    );
   return new AppError('DEVICE_IN_USE', buildDeviceClaimConflictMessage(device, conflict, owner), {
     reason: conflictReason(conflict.classification),
     classification: conflict.classification,
@@ -94,7 +97,9 @@ export function deviceClaimConflictError(
       : {}),
     ...buildDeviceClaimDiagnosticDetails(conflict),
     recovery: { command: recoveryCommand },
-    hint: buildDeviceClaimConflictHint(conflict, recoveryCommand, owner !== undefined),
+    hint: releaseCommand
+      ? `Release the claim with: ${releaseCommand}`
+      : buildDeviceClaimConflictHint(conflict, recoveryCommand),
     retriable: false,
     dispatched: 'no',
   });
@@ -141,7 +146,6 @@ function buildDeviceClaimDiagnosticDetails(
 function buildDeviceClaimConflictHint(
   conflict: InspectedDeviceClaim,
   recoveryCommand: string,
-  ownerVisible: boolean,
 ): string {
   if (deviceClaimOwnerCannotRelease(conflict.classification)) {
     return `The recorded owner can no longer release this device; settle its resources and release the claim with: ${recoveryCommand}`;
@@ -164,9 +168,6 @@ function buildDeviceClaimConflictHint(
     ]
       .filter((part): part is string => Boolean(part))
       .join(' ');
-  }
-  if (conflict.classification === 'abandoned' && ownerVisible) {
-    return `Release the claim with: ${recoveryCommand}`;
   }
   return `Inspect the owner with: ${recoveryCommand}`;
 }

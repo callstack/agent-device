@@ -192,7 +192,8 @@ async function runDeviceRelease(flags: CliFlags, host: HostEnvironment): Promise
 }
 
 function serializeOutcome(outcome: DeviceClaimStaleReleaseOutcome): Record<string, unknown> {
-  const { device, ...rest } = outcome;
+  // The claim carries its release token, which output never shows.
+  const { device, claim: _claim, ...rest } = outcome;
   return {
     ...rest,
     ...(device ? { device: serializeClaimDevice(device) } : {}),
@@ -250,11 +251,12 @@ function releaseRefusalHint(outcome: DeviceClaimStaleReleaseOutcome): string {
   }
 }
 
-function abandonedRefusalHint(outcome: DeviceClaimStaleReleaseOutcome): string {
-  const { session, stateDir, unleasedLocal } = outcome;
-  if (!unleasedLocal || session === undefined || stateDir === undefined)
-    return 'no session holds it, but it was not claimed by a local caller without a lease, so close cannot release it; nothing was changed.';
-  return `no session holds it; release it with: ${abandonedDeviceClaimReleaseCommand({ session, stateDir }, shellQuoteIfNeeded)}`;
+function abandonedRefusalHint({ claim }: DeviceClaimStaleReleaseOutcome): string {
+  if (!claim) return NOTHING_RELEASED_NOTE;
+  const close = abandonedDeviceClaimReleaseCommand(claim, shellQuoteIfNeeded);
+  return close
+    ? `no session holds it; release it with: ${close}`
+    : `no session holds it and close cannot release it; stop its daemon: agent-device daemon stop --state-dir ${shellQuoteIfNeeded(claim.stateDir)}`;
 }
 
 function claimFileHint(outcome: DeviceClaimStaleReleaseOutcome, note: string): string {
