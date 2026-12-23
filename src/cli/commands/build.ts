@@ -18,7 +18,7 @@ export async function previewBuild(host: HostEnvironment, flags: CliFlags) {
     const extra = flags.sendFile ?? [];
     const preview = await withBuildSource(host, extra, controller.signal, async (data) => data);
     const bytes = preview.files.reduce((sum, file) => sum + file.bytes, 0);
-    const groups: Record<string, string[]> = {};
+    const groups: Partial<Record<(typeof preview.omitted)[number]['reason'], string[]>> = {};
     for (const f of preview.omitted) (groups[f.reason] ??= []).push(f.path);
     const npm = groups.secret?.find((f) => path.basename(f).toLowerCase() === '.npmrc');
     await writeCommandOutput(flags, { ...preview, bytes }, () =>

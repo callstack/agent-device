@@ -50,21 +50,25 @@ function omissionReason(file: string, stat: Stats | undefined, hidden: boolean) 
 
 function refuse(kind: keyof typeof BUILD_REASONS, message: string, file: string): never {
   const details = { ...BUILD_REASONS[kind], path: file };
-  const text = message + ' ' + JSON.stringify(file);
-  if (kind === 'changed')
-    throw new AppError('COMMAND_FAILED', text, { ...details, retriable: true });
-  throw new AppError('INVALID_ARGS', text, details);
+  throw new AppError('INVALID_ARGS', message + ' ' + JSON.stringify(file), details);
+}
+
+function sourceChanged(file: string): never {
+  const details = { ...BUILD_REASONS.changed, path: file, retriable: true };
+  const message = 'Source changed during staging: ' + JSON.stringify(file);
+  throw new AppError('COMMAND_FAILED', message, details);
 }
 
 async function git(host: HostEnvironment, signal: AbortSignal, args: string[], stdin?: string) {
-  const { PATH, HOME, USERPROFILE, XDG_CONFIG_HOME, GIT_CONFIG_GLOBAL } = host.env;
-  const config = { PATH, HOME, USERPROFILE, XDG_CONFIG_HOME, GIT_CONFIG_GLOBAL };
+  const { PATH, HOME, USERPROFILE, XDG_CONFIG_HOME } = host.env;
+  const config = Object.entries(host.env).filter(([name]) => name.startsWith('GIT_CONFIG'));
+  const env = { PATH, HOME, USERPROFILE, XDG_CONFIG_HOME, ...Object.fromEntries(config) };
   try {
     const { stdout } = await runCmd('git', ['-c', 'core.fsmonitor=false', ...args], {
       cwd: host.cwd,
       stdin,
       signal,
-      env: { ...config, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' },
+      env: { ...env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' },
     });
     if (stdout.includes('\uFFFD')) throw new Error('Expected UTF-8 filenames.');
     return stdout;
@@ -92,7 +96,7 @@ function parseIndex(index: string) {
 
 async function sourceIndex(host: HostEnvironment, signal: AbortSignal, named: Set<string>) {
   const top = await git(host, signal, ['rev-parse', '--show-toplevel']);
-  const root = top.replace(/\r?\n$/, '');
+  const root = top.replace(process.platform === 'win32' ? /\r?\n$/ : /\n$/, '');
   const repo = { ...host, cwd: root };
   const statusFlags = ['--porcelain=v1', '-z', '--no-renames', '--untracked-files=all'];
   const started = Date.now();
@@ -142,16 +146,9 @@ function inspect(root: string, file: string) {
 
 async function copy(root: string, dest: string, file: string, stat: Stats) {
   const source = path.join(root, file);
-  try {
-    await fs.copyFile(source, dest, constants.COPYFILE_EXCL);
-    const after = await fs.lstat(source);
-    if (stat.ctimeMs !== after.ctimeMs || stat.size !== after.size)
-      refuse('changed', 'Source changed during staging:', file);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT')
-      refuse('changed', 'Source changed during staging:', file);
-    throw error;
-  }
+  await fs.copyFile(source, dest, constants.COPYFILE_EXCL);
+  const after = await fs.lstat(source);
+  if (stat.ctimeMs !== after.ctimeMs || stat.size !== after.size) sourceChanged(file);
   const pointer = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\r?\n/;
   if (stat.size <= 1024 && pointer.test(await fs.readFile(dest, 'utf8')))
     refuse('pointer', 'Run git lfs pull to replace the Git LFS pointer in', file);
@@ -231,16 +228,20 @@ async function stageSources(
     }
     if (!stat) refuse('path', 'Expected a working file:', file);
     const edited = changed.has(file) || hidden.has(file);
-    if (!edited && stat.ctimeMs > started)
-      refuse('changed', 'Source changed during staging:', file);
+    if (!edited && stat.ctimeMs > started) sourceChanged(file);
     const dest = path.join(sourceDir, file);
     await fs.mkdir(path.dirname(dest), { recursive: true });
-    if (stat.isSymbolicLink()) {
-      const target = await readLink(root, file);
-      links.add({ path: file, target, bytes: Buffer.byteLength(target), edited });
-    } else {
-      const bytes = await copy(root, dest, file, stat);
-      preview.files.push({ path: file, bytes, edited });
+    try {
+      if (stat.isSymbolicLink()) {
+        const target = await readLink(root, file);
+        links.add({ path: file, target, bytes: Buffer.byteLength(target), edited });
+      } else {
+        const bytes = await copy(root, dest, file, stat);
+        preview.files.push({ path: file, bytes, edited });
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') sourceChanged(file);
+      throw error;
     }
   }
   await stageLinks(preview, links, sourceDir, signal);

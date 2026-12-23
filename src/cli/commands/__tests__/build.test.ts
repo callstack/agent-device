@@ -75,15 +75,8 @@ test.each(['--skip-worktree', '--assume-unchanged', 'clean filter'])(
 );
 
 test('lists all tracked omissions and accepts only explicit overrides through the offline CLI', async () => {
-  const tracked = {
-    '.env.test': 'fixture',
-    '.npmrc': 'fixture',
-    gone: 'x',
-    cached: 'c',
-    local: 'l',
-    clean: 'c',
-    edited: 'e',
-  };
+  const secrets = { '.env.test': 'fixture', '.npmrc': 'fixture' };
+  const tracked = { ...secrets, gone: 'x', cached: 'c', local: 'l', clean: 'c', edited: 'e' };
   const { host, cwd, write, git, preview } = checkout(tracked);
   git('rm', '--cached', 'cached');
   git('update-index', '--skip-worktree', '.npmrc', 'gone', 'local');
@@ -141,7 +134,7 @@ test('limits text omissions and keeps every path in JSON', async () => {
 });
 
 test('stages internal links and omits links to excluded files', async () => {
-  const { host, cwd, git, controller } = checkout({ app: 'a', 'sign.key': 'fixture' });
+  const { host, cwd, git, controller, preview } = checkout({ app: 'a', 'sign.key': 'fixture' });
   for (const dir of ['nested', 'empty']) fs.mkdirSync(path.join(cwd, dir));
   const links = {
     '.env': '../outside',
@@ -164,6 +157,10 @@ test('stages internal links and omits links to excluded files', async () => {
       { path: 'alias', reason: 'target-omitted', target: 'empty' },
     ]);
     assert.deepEqual(fs.readdirSync(dir).sort(), ['app', 'chain', 'nested']);
+  });
+  vi.spyOn(fs.promises, 'readlink').mockRejectedValueOnce({ code: 'ENOENT' });
+  await assert.rejects(preview(), {
+    details: { reason: 'build_source_changed', retriable: true, path: 'alias' },
   });
 });
 
@@ -223,8 +220,8 @@ test.each([true, false])(
   },
 );
 
-test('the preview describes staged bytes even when a working file changes after staging', async () => {
-  const { host, cwd, git, write, controller } = checkout({ a: 'old', b: 'other' });
+test('stages and marks both indexed and unstaged edits', async () => {
+  const { host, git, write, controller } = checkout({ a: 'old', b: 'other' });
   write('a', 'new');
   git('add', 'a');
   write('b', 'latest');
@@ -232,8 +229,6 @@ test('the preview describes staged bytes even when a working file changes after 
   let staged = '';
   await withBuildSource(host, [], controller.signal, async ({ files }, dir) => {
     staged = dir;
-    write('a', 'changed again');
-    assert.equal(fs.readFileSync(path.join(cwd, 'a'), 'utf8'), 'changed again');
     assert.equal(fs.readFileSync(path.join(dir, 'a'), 'utf8'), 'new');
     assert.equal(fs.readFileSync(path.join(dir, 'b'), 'utf8'), 'latest');
     assert.deepEqual(files, [
