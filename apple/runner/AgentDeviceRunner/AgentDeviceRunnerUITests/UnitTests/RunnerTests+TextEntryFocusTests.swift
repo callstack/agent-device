@@ -108,6 +108,30 @@ extension RunnerTests {
   }
 
   @MainActor
+  func testCaretContactRequiresTheFocusedFieldBeforeDeleting() throws {
+    let field = try launchTextEntryWitness(prefilled: true, extra: ["--agent-device-text-entry-unnamed-input"])
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    field.tap()
+    let initial = try XCTUnwrap(ResolvedTextEntryInput(reading: field, contentTranslation: .none))
+    let target = TextEntryTarget(
+      element: field, refreshPoint: nil, prefersFocusedElement: false, contentTranslation: .none,
+      postFocusRead: initial
+    )
+    var contacts = 0
+    let restore = try replaceSimulatorTouchPreparation { _, _, _, _, _ in
+      contacts += 1
+      return RunnerSimulatorTouchDouble()
+    }
+    defer { restore() }
+    var reader = TextEntryReader(target: target) { _ in nil }
+    let failure = try clearTextInput(app: app, reader: &reader)
+    XCTAssertEqual(failure?.wireCode, TextEntryFailure.clearNotObserved.wireCode)
+    XCTAssertEqual(contacts, 1)
+    XCTAssertEqual(field.value as? String, "seedvalue")
+    XCTAssertEqual(try textEntryWitnessCounts().selections, 0)
+  }
+
+  @MainActor
   func testConfirmedEmptyClearNeedsNoFocusRecheck() throws {
     let field = try launchTextEntryWitness()
     defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }

@@ -829,6 +829,13 @@ extension RunnerTests {
     guard context.treeUnreadable else {
       return try performCoordinateTap(app: app, x: x, y: y, treeProven: true)
     }
+    return try requireSynthesizedTap(app: app, x: x, y: y, context: context)
+  }
+
+  @MainActor
+  func requireSynthesizedTap(
+    app: XCUIApplication, x: Double, y: Double, context: SynthesizedCoordinateContext? = nil
+  ) throws -> RunnerInteractionOutcome {
     switch try performSynthesizedTapGesture(app: app, x: x, y: y, context: context) {
     case .performed:
       return .performed
