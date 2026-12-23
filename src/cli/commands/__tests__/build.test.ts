@@ -8,6 +8,11 @@ import {
   withCapturedStderrAsync,
   withCapturedStdoutAsync,
 } from '@agent-device/test-kit';
+import * as store from '@agent-device/plugins/store';
+import type { BuildSupport } from '@agent-device/plugins/contract';
+import { approvedBuild } from '../build-run.ts';
+import { runBuild } from '../build.ts';
+import { parseArgs } from '../../parser/args.ts';
 import { runCli } from '../../../cli.ts';
 import { withBuildSource } from '../build-source.ts';
 
@@ -87,7 +92,12 @@ test('lists all tracked omissions and accepts only explicit overrides through th
   write('extra', 'x');
   write('edited', 'new');
   const sendToDaemon = vi.fn();
-  const env = { ...host.env, AGENT_DEVICE_SEND_FILE: '.env.test', GIT_DIR: 'wrong' };
+  const env = {
+    ...host.env,
+    AGENT_DEVICE_SEND_FILE: '.env.test',
+    AGENT_DEVICE_SEND_SOURCE: 'true',
+    GIT_DIR: 'wrong',
+  };
   const run = (...args: string[]) =>
     withCapturedStdoutAsync(() => runCli(['build', ...args], { sendToDaemon }, { cwd, env }));
   const { data } = JSON.parse(await run('--json'));
@@ -102,7 +112,18 @@ test('lists all tracked omissions and accepts only explicit overrides through th
     { path: 'gone', reason: 'missing' },
     { path: 'local', reason: 'hidden-edits' },
   ]);
-  const summary = await run();
+  const summary = await run(
+    '--builder',
+    'fake',
+    '--platform',
+    'ios',
+    '--scheme',
+    'Demo',
+    '--max-build-minutes',
+    '5',
+  );
+  assert.match(summary, /Would send 2 files, 4 bytes to fake/);
+  assert.match(summary, /file names only/);
   assert.doesNotMatch(summary, /"clean"|"gone"/);
   assert.match(summary, /Omitted 1 \(missing\)/);
   assert.match(summary, /"edited".*\[edited\]/);
@@ -131,6 +152,139 @@ test('limits text omissions and keeps every path in JSON', async () => {
   );
   assert.equal(text.match(/\.pem/g)?.length, 20);
   assert.equal((await preview()).omitted.length, 25);
+});
+
+const approval = parseArgs([
+  'build',
+  '--builder',
+  'fake',
+  '--platform',
+  'ios',
+  '--max-build-minutes',
+  '5',
+  '--build-key-env',
+  'FIXTURE',
+  '--send-source',
+]).flags;
+
+function fakeBuilder(run: BuildSupport['run']) {
+  vi.spyOn(store, 'storePluginCandidates').mockResolvedValue([
+    {
+      source: 'store',
+      load: () => ({
+        apiVersion: 3,
+        contributes: [
+          {
+            kind: 'provider',
+            provider: 'fake',
+            credentials: { variables: [] },
+            build: { run },
+            setup: () => assert.fail('device setup'),
+          },
+        ],
+      }),
+    },
+  ]);
+  const { host } = checkout({ app: 'source', '.env': 'omitted' });
+  return { ...host, env: { ...host.env, FIXTURE: 'fixture-value', DEVICE: 'unrelated' } };
+}
+
+test('queued build without a target gets only the staged source and selected credential', async () => {
+  const host = fakeBuilder(async (request, ctx) => {
+    assert.equal(request.target, undefined);
+    assert.equal(request.maxMinutes, 5);
+    assert.deepEqual(ctx.env, { AGENT_DEVICE_BUILD_KEY: 'fixture-value' });
+    assert.deepEqual(fs.readdirSync(request.sourceDir), ['app']);
+    ctx.started({ id: 'queued' });
+    ctx.log('retained app ' + ctx.env.AGENT_DEVICE_BUILD_KEY);
+    await Promise.resolve();
+    ctx.ended();
+    return { artifactPath: path.join(request.outDir, 'app') };
+  });
+  const verify = vi.fn(async () => {});
+  const log = await withCapturedStderrAsync(async () => {
+    const text = await withCapturedStdoutAsync(() => runBuild(host, approval, verify));
+    assert.match(text, /verified/);
+  });
+  assert.match(log, /file names only.*\nBuild .*\nJob queued\nretained app \[redacted\]/);
+  assert.doesNotMatch(log, /fixture-value/);
+  assert.equal(verify.mock.calls.length, 1);
+});
+
+test.each(['lost', 'missing end', 'download', 'duplicate start', 'early end'])(
+  'reports %s and omitted paths',
+  async (scenario) => {
+    const host = fakeBuilder(async (request, ctx) => {
+      if (scenario === 'lost') throw new Error('lost');
+      if (scenario === 'early end') ctx.ended();
+      ctx.started({ id: 'remote' });
+      if (scenario === 'duplicate start') ctx.started({ id: 'other' });
+      if (scenario === 'download') {
+        ctx.ended();
+        throw new Error('fixture-value');
+      }
+      return { artifactPath: request.outDir };
+    });
+    const verify = vi.fn(async () => {});
+    const log = await withCapturedStderrAsync(async () => {
+      await expect(runBuild(host, approval, verify)).rejects.toMatchObject({
+        message: expect.stringContaining('.env'),
+        details: {
+          reason: scenario === 'download' ? 'build_run_failed' : 'build_end_unconfirmed',
+          buildId: expect.any(String),
+        },
+      });
+    });
+    assert.match(log, /Build /);
+    assert.doesNotMatch(log, /fixture-value/);
+    assert.equal(verify.mock.calls.length, 0);
+  },
+);
+
+test('bounds cancellation when a builder never settles', async () => {
+  const controller = new AbortController();
+  const host = fakeBuilder(async (_, ctx) => {
+    ctx.started({ id: 'stuck' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      controller.abort();
+      vi.advanceTimersByTime(3100);
+    } finally {
+      vi.useRealTimers();
+    }
+    return new Promise<never>(() => {});
+  });
+  const preview = { projectDir: '.', files: [], omitted: [], untracked: [] };
+  await withCapturedStderrAsync(async () => {
+    const result = approvedBuild(
+      approval,
+      host.env,
+      preview,
+      host.cwd,
+      controller.signal,
+      async () => {},
+    );
+    await expect(result).rejects.toMatchObject({
+      message: expect.stringContaining('stuck may still be running'),
+      details: { reason: 'build_end_unconfirmed', job: { state: 'running', id: 'stuck' } },
+    });
+  });
+});
+
+test('refuses missing account selection or verifier before starting a job', async () => {
+  const run = vi.fn(async () => ({ artifactPath: 'unused' }));
+  const host = fakeBuilder(run);
+  await withCapturedStderrAsync(async () => {
+    await expect(runBuild(host, { ...approval, buildKeyEnv: undefined })).rejects.toHaveProperty(
+      'details.reason',
+      'build_key_required',
+    );
+    await expect(runBuild(host, approval)).rejects.toHaveProperty(
+      'details.reason',
+      'build_verifier_unavailable',
+    );
+  });
+  assert.equal(run.mock.calls.length, 0);
 });
 
 test('stages internal links and omits links to excluded files', async () => {

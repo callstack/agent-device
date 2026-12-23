@@ -1733,19 +1733,30 @@ See [Batching](/docs/batching) for payload format, response shape, and usage gui
 
 <!-- generated:command build -->
 
-Preview build source files locally.
+Preview sources or request an iOS build.
 
 ```bash
-agent-device build [--send-file <path>]
+agent-device build [--platform apple|android|harmonyos|vega|linux|web|ios|macos] [--builder <id>] [--scheme <name>] [--configuration debug|release] [--max-build-minutes <n>] [--build-key-env <name>] [--send-source] [--send-file <path>]
 ```
 
 | Option | What it does |
 | --- | --- |
+| `--platform apple\|android\|harmonyos\|vega\|linux\|web\|ios\|macos` | Platform to target (`apple` aliases the Apple automation backend) |
+| `--builder <id>` | build: select an installed provider by id |
+| `--scheme <name>` | build: Xcode scheme |
+| `--configuration debug\|release` | build: choose a configuration when the project needs one |
+| `--max-build-minutes <n>` | build: require a vendor-enforced time limit in minutes |
+| `--build-key-env <name>` | build: name the environment variable holding the build account key |
+| `--send-source` | build: approve uploading the staged source and starting a billable build |
 | `--send-file <path>` | build: include one exact repository-relative path, even if ignored or sensitive (repeatable) |
 
 Exact behavior: `agent-device help build`.
 
 <!-- /generated -->
+
+Run `agent-device build --builder <id> --platform ios --scheme Demo --max-build-minutes 15` to preview the files and destination offline. The secret check looks at file names only.
+
+Submission requires explicit `--send-source` and `--build-key-env <name>`. Give the name of the environment variable that holds your build account key. Device credentials do not select the account. The time limit applies to build minutes. This CLI has no app verifier and refuses submission before uploading source or starting a job.
 
 Run `build` inside a Git working tree. For example, use `agent-device build --send-file ios/LocalSettings.plist --send-file assets/local.png --json` to include two local files. The preview shows edited files, files you name with `--send-file`, omissions and totals. Text shows a count for missing files and up to 20 paths per other omission reason. Explicitly included untracked files count as edited. Use `--json` for the full list. If the preview cannot remove its temporary copy, a warning names the folder. The preview runs locally. It uploads nothing and incurs no charges.
 

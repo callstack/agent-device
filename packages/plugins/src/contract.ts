@@ -161,6 +161,34 @@ export type HostedAttachmentSupport = Readonly<{
   ): Promise<PluginRuntimeSetup> | PluginRuntimeSetup;
 }>;
 
+export type BuildRequest = Readonly<{
+  buildId: string;
+  sourceDir: string;
+  projectDir: string;
+  platform: 'ios' | 'android';
+  target?: string;
+  configuration?: 'debug' | 'release';
+  maxMinutes: number;
+  outDir: string;
+}>;
+
+export type BuildContext = Readonly<{
+  /** Only the explicitly selected account key, under AGENT_DEVICE_BUILD_KEY. */
+  env: NodeJS.ProcessEnv;
+  signal: AbortSignal;
+  /** Report progress and retained files separately from compute. Never log credentials. */
+  log(line: string): void;
+  /** Report the vendor identity once, including while queued. */
+  started(job: Readonly<{ id: string; url?: string }>): void;
+  /** Confirm that compute and billing have stopped, including on cancellation. */
+  ended(): void;
+}>;
+
+export type BuildSupport = Readonly<{
+  /** Refuse unsupported fields before contacting the vendor. Send only sourceDir and write the download under outDir. */
+  run(request: BuildRequest, context: BuildContext): Promise<Readonly<{ artifactPath: string }>>;
+}>;
+
 /** A `provider` contribution declares an id and builds a runtime with a provider host. */
 export type ProviderContribution = Readonly<{
   kind: 'provider';
@@ -168,6 +196,7 @@ export type ProviderContribution = Readonly<{
   provider: string;
   credentials: PluginCredentials;
   connection?: PluginConnection;
+  build?: BuildSupport;
   /** Lets core drive a cloud-booked session through this provider. */
   hostedAttachment?: HostedAttachmentSupport;
   /** Builds the runtime or reports an absent prerequisite. Keep it free of network I/O and device allocation. */

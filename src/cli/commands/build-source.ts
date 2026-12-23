@@ -30,7 +30,7 @@ const BUILD_REASONS = {
 
 type FileEntry = { path: string; bytes: number; edited: boolean; target?: string };
 type Link = FileEntry & { target: string };
-type Preview = {
+export type Preview = {
   projectDir: string;
   files: FileEntry[];
   untracked: string[];

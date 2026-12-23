@@ -42,6 +42,11 @@ The current registry is in `packages/plugins/src/registry.ts`.
 
 Each contribution has one kind and a narrow host type for that kind.
 A `provider` declares its provider id, credentials, optional connection, and setup with a provider host.
+This extends the provider claim with optional `build.run(request, context)`.
+The CLI selects the provider by id without device setup because the build account is independent of the session.
+A separate plugin kind would duplicate claim selection.
+The builder must honor the staged source, build id and vendor time limit or refuse before contacting the vendor.
+Only `ended()` confirms that compute and billing stopped. Report retained files separately.
 Provider setup builds its runtime and returns `{ runtime, platformModule, dispose? }`.
 If a required credential is absent, provider setup can return `{ dormant: { reason, message, hint? } }`.
 A dormant result holds the provider claim without registering a runtime or disposer.
