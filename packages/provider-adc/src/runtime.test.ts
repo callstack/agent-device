@@ -405,12 +405,15 @@ it('releases a direct ADC booking when its tunnel fails', async () => {
 });
 
 function directTunnel() {
-  const close = vi.fn(async () => {});
+  const closed = new AbortController();
+  const close = vi.fn(async () => closed.abort());
   vi.mocked(connectAdb).mockResolvedValueOnce({
     serial: 'localfilesystem:/test-device',
     socketSpec: 'localfilesystem:/test-server',
-    closed: new AbortController().signal,
-    close,
+    closed: closed.signal,
+    close: async () => {
+      if (!closed.signal.aborted) await close();
+    },
   });
   return close;
 }

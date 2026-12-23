@@ -132,7 +132,9 @@ export async function connectAdb(access: Attach, env: NodeJS.ProcessEnv, signal:
         try {
           process.kill(-group, 'SIGKILL');
         } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+          // macOS can report EPERM for a group whose processes have already exited.
+          const { code } = error as NodeJS.ErrnoException;
+          if (code !== 'ESRCH' && !(process.platform === 'darwin' && code === 'EPERM')) throw error;
         }
       }
       fault();
