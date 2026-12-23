@@ -25,7 +25,7 @@ const BUILD = {
   id: { reason: 'limrun_build_missing_id' },
   // The Xcode machine reached the hard time limit. Increase --max-build-minutes to retry.
   limit: { reason: 'limrun_build_time_limit' },
-  // The Xcode machine stopped before the build finished.
+  // The machine stopped or the SDK stopped receiving build results.
   stopped: { reason: 'limrun_build_stopped' },
   // The Xcode workspace could not sync or compile the project.
   compile: { reason: 'limrun_build_failed' },
@@ -118,11 +118,9 @@ async function compile(
   input: Awaited<ReturnType<typeof buildInput>>,
 ) {
   const { signal, log } = context;
-  const diagnostics = buildDiagnostics([
-    instance.status.token,
-    signedUploadUrl,
-    context.env.AGENT_DEVICE_BUILD_KEY,
-  ]);
+  const secrets = [instance.status.token, signedUploadUrl, context.env.AGENT_DEVICE_BUILD_KEY];
+  const diagnostics = buildDiagnostics(secrets);
+  let interrupted: string | undefined;
   try {
     const xcode = await api.xcodeInstances.createClient({
       instance,
@@ -154,7 +152,12 @@ async function compile(
       build.stderr.on('data', diagnostics.stderr);
       build.stdout.on('data', diagnostics.stdout);
       const result = await build;
-      if (result.status === 'SUCCEEDED' && result.exitCode === 0) return;
+      if (result.incomplete || result.timedOut)
+        interrupted = safeTerminationReason(
+          result.incomplete?.message ?? 'The SDK timed out waiting for the build.',
+          secrets,
+        );
+      else if (result.status === 'SUCCEEDED' && result.exitCode === 0) return;
     } finally {
       signal.removeEventListener('abort', kill);
     }
@@ -163,11 +166,13 @@ async function compile(
     if (error instanceof Error) diagnostics.stderr('\n' + error.message);
   }
   signal.throwIfAborted();
-  const current = await api.xcodeInstances
+  const current: Pick<Instance, 'status'> | undefined = await api.xcodeInstances
     .get(instance.metadata.id, { signal, timeout: 2000 })
     .catch((error: unknown) =>
       isLimrunApiNotFound(error) ? { status: { state: 'terminated' as const } } : undefined,
     );
+  if (interrupted && current?.status.terminationReason !== 'HardTimeout')
+    throw new AppError('COMMAND_FAILED', interrupted, BUILD.stopped);
   if (current) stopped(current.status, request.maxMinutes);
   throw diagnostics.failure();
 }
@@ -283,7 +288,7 @@ export async function runLimrunBuild(request: BuildRequest, context: BuildContex
     await compile(api, instance, request, context, asset.signedUploadUrl, input);
     await stop();
     signal.throwIfAborted();
-    const artifactPath = path.join(outDir, 'download');
+    const artifactPath = path.join(outDir, 'app.tar.gz');
     await downloadLimrunFile({
       url: asset.signedDownloadUrl,
       destinationPath: artifactPath,

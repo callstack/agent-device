@@ -5,19 +5,16 @@ import type { AppOpenResult } from '@agent-device/contracts/client';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { AppError, errorMessage, type ReasonTable } from '@agent-device/kernel/errors';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
-import { makeHostTemporaryDirectory } from '@agent-device/host-kit/host-file';
-import { hasGzipSignature } from '@agent-device/host-kit/archive';
-import { parseApplePlist } from '@agent-device/platform-apple/plist';
-import { materializeInstallablePath } from '@agent-device/provision-kit/install-source';
-import { removeBuildFolder } from './build-source.ts';
-import { writeStderr } from '../process-exit.ts';
+import type { BuildCleanup } from './build-source.ts';
 
-const VERIFICATION = {
+export const VERIFICATION = {
+  // The builder must return a regular file directly inside its private output directory.
+  output: { reason: 'build_output_unavailable' },
+  // The caller canceled the build. After download, use artifactPath to retry install.
+  canceled: { reason: 'build_canceled' },
   // Select a booted iOS simulator that accepts install before starting a build.
   device: { reason: 'build_device_unavailable' },
-  // The download was unsafe, ambiguous or did not contain an iOS simulator app.
-  artifact: { reason: 'build_invalid_artifact' },
-  // Install did not return the checked bundle on the selected session. Retry install with artifactPath.
+  // Install failed or did not identify an iOS bundle in the selected session. Retry install with artifactPath.
   install: { reason: 'build_install_failed' },
   // Open did not capture the installed app without activating the target. The archive is at artifactPath.
   open: { reason: 'build_open_unconfirmed' },
@@ -25,35 +22,21 @@ const VERIFICATION = {
   foreground: { reason: 'build_foreground_unconfirmed' },
 } as const satisfies ReasonTable<'build'>;
 
-async function unpack(file: string, outDir: string, archive: string, signal: AbortSignal) {
-  if (
-    path.dirname(path.resolve(file)) !== outDir ||
-    !(await fs.lstat(file)).isFile() ||
-    !(await hasGzipSignature(file, signal))
-  )
-    throw new Error('Expected a downloaded gzip archive in the private output directory.');
-  await fs.rename(file, archive);
-  return materializeInstallablePath({
-    source: { kind: 'path', path: archive },
-    environment: {},
-    signal,
-    isInstallablePath: (candidate, stat) => stat.isDirectory() && candidate.endsWith('.app'),
-    installableLabel: 'iOS simulator app',
-  });
-}
-
-async function simulatorBundle(app: string, signal: AbortSignal) {
-  const file = path.join(app, 'Info.plist');
-  if ((await fs.stat(file)).size > 8 * 1024 * 1024) throw new Error('Info.plist exceeds 8 MiB.');
-  const plist = parseApplePlist(await fs.readFile(file, { signal }));
-  const id = plist?.CFBundleIdentifier;
-  if (
-    typeof id !== 'string' ||
-    !/^[a-z0-9][a-z0-9.-]*$/i.test(id) ||
-    plist?.DTPlatformName !== 'iphonesimulator'
-  )
-    throw new Error('Expected an iOS simulator bundle with an identifier.');
-  return id;
+async function keepDownload(file: string, outDir: string, build: Record<string, unknown>) {
+  try {
+    if (path.dirname(file) !== outDir || !(await fs.lstat(file)).isFile())
+      throw new Error('Expected a regular file in the build output directory.');
+    const kept = path.join(path.dirname(outDir), path.basename(file));
+    await fs.rename(file, kept);
+    return kept;
+  } catch (error) {
+    throw new AppError(
+      'COMMAND_FAILED',
+      'Build finished. Could not retain the downloaded app.',
+      { ...build, ...VERIFICATION.output, stage: 'built' },
+      error,
+    );
+  }
 }
 
 export async function prepareVerification(
@@ -103,58 +86,59 @@ export async function prepareVerification(
     const args = ['agent-device', 'install', archive, '--platform', 'ios', '--udid', selected.id];
     if (session) args.push('--session', session);
     if (iosSimulatorDeviceSet) args.push('--ios-simulator-device-set', iosSimulatorDeviceSet);
+    if (flags.stateDir) args.push('--state-dir', flags.stateDir);
+    if (flags.remoteConfig) args.push('--remote-config', flags.remoteConfig);
+    if (flags.daemonBaseUrl) args.push('--daemon-base-url', flags.daemonBaseUrl);
     return args.map(shellQuoteIfNeeded).join(' ');
   }
-  return async (file: string, outDir: string, build: Record<string, unknown>) => {
-    let step: keyof typeof VERIFICATION = 'artifact';
+  return async (file: string, cleanup: BuildCleanup, build: Record<string, unknown>) => {
+    const artifactPath = await keepDownload(file, cleanup.outDir, build);
+    let step: 'install' | 'open' | 'foreground' = 'install';
     let bundleId: string | undefined;
-    let app: Awaited<ReturnType<typeof unpack>> | undefined;
-    let archiveDir: string | undefined;
-    let artifactPath: string | undefined;
     try {
-      archiveDir = await makeHostTemporaryDirectory('agent-device-app-');
-      const archive = path.join(archiveDir, 'app.tar.gz');
-      app = await unpack(file, outDir, archive, signal);
-      bundleId = await simulatorBundle(app.installablePath, signal);
-      artifactPath = archive;
-      step = 'install';
-      const installed = await client.apps.install({ ...scope, appPath: app.installablePath });
+      const installed = await client.apps.install({ ...scope, appPath: artifactPath });
+      bundleId = installed.bundleId;
       if (
+        !bundleId ||
         installed.platform !== 'ios' ||
-        (session && installed.identifiers.session !== session) ||
-        installed.bundleId !== bundleId ||
-        installed.launchTarget !== bundleId
+        (session && installed.identifiers.session !== session)
       )
-        throw new Error('Install did not identify the checked bundle.');
+        throw new Error('Install did not identify an iOS bundle in the selected session.');
       step = 'open';
-      const opened = await client.apps.open({ ...scope, app: bundleId, snapshot: true });
+      signal.throwIfAborted();
+      const opened = await client.apps.open({
+        ...scope,
+        app: bundleId,
+        snapshot: true,
+        postGestureStabilization: false,
+      });
       checkOpen(opened, bundleId, selected.id, installed.identifiers.session);
       step = 'foreground';
+      signal.throwIfAborted();
+      await client.command.prepare({ ...scope, action: 'ios-runner' });
+      signal.throwIfAborted();
       const state = await client.command.appState(scope);
       checkForeground(state, bundleId, selected.id);
-      artifactPath = undefined;
       return { stage: 'confirmed', bundleId, session: opened.session, udid: selected.id };
     } catch (error) {
-      const stage = step === 'artifact' || step === 'install' ? 'built' : 'installed';
+      cleanup.keep = true;
+      const stage = step === 'install' ? 'built' : 'installed';
+      const progress =
+        step === 'install' ? 'Build finished. Install failed.' : 'App installed, not confirmed.';
+      const message = signal.aborted ? `Build verification canceled during ${step}.` : progress;
       throw new AppError(
         'COMMAND_FAILED',
-        `App ${stage}, not confirmed. ${errorMessage(error)}${artifactPath ? ` Kept ${artifactPath}` : ''}`,
+        `${message} ${errorMessage(error)} Kept ${artifactPath}`,
         {
           ...build,
-          ...VERIFICATION[step],
+          ...VERIFICATION[signal.aborted ? 'canceled' : step],
           stage,
           bundleId,
-          ...(artifactPath && { artifactPath, hint: retry(artifactPath) }),
+          artifactPath,
+          hint: retry(artifactPath),
         },
         error,
       );
-    } finally {
-      if (archiveDir && !artifactPath) await removeBuildFolder(archiveDir, {});
-      await app
-        ?.cleanup()
-        .catch(() =>
-          writeStderr(`Warning: Could not remove ${JSON.stringify(app?.installablePath)}.\n`),
-        );
     }
   };
 }
@@ -166,8 +150,8 @@ function checkOpen(opened: AppOpenResult, bundleId: string, udid: string, sessio
     opened.appBundleId !== bundleId ||
     opened.initialSnapshotError ||
     !Array.isArray(opened.snapshot?.nodes) ||
-    opened.targetActivation ||
-    opened.snapshot?.targetActivation
+    opened.snapshot.appBundleId !== bundleId ||
+    opened.snapshot.targetActivation
   )
     throw new Error('No independent first snapshot of the installed app.');
 }

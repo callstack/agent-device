@@ -1,6 +1,4 @@
-import { gzipSync } from 'node:zlib';
 import { createAgentDeviceClient } from '@agent-device/client';
-import { writeTarFixture } from '@agent-device/host-kit/archive-fixtures';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,6 +12,7 @@ import {
   withCapturedStdoutAsync,
 } from '@agent-device/test-kit';
 import * as store from '@agent-device/plugins/store';
+import type { AgentDeviceDaemonTransport } from '@agent-device/contracts/client';
 import type { BuildSupport } from '@agent-device/plugins/contract';
 import type { AppError } from '@agent-device/kernel/errors';
 import limrun from '@agent-device/limrun';
@@ -222,14 +221,17 @@ function openReply(scenario: string) {
   return {
     ...device,
     device: device.name,
-    appBundleId: id,
+    appBundleId: scenario === 'wrong open' ? 'other' : id,
     snapshot:
       scenario === 'missing snapshot'
         ? undefined
-        : { nodes: [], targetActivation: scenario === 'activation' || undefined },
+        : {
+            nodes: [],
+            appBundleId: scenario === 'wrong snapshot' ? 'other' : id,
+            targetActivation: scenario === 'activation' || undefined,
+          },
     initialSnapshotError:
       scenario === 'capture' ? { code: 'COMMAND_FAILED', message: 'capture' } : undefined,
-    targetActivation: scenario === 'top activation' || undefined,
   };
 }
 
@@ -245,79 +247,57 @@ function capabilitiesReply(scenario: string) {
   };
 }
 
-function fakeDevice(scenario = '') {
+function stateReply(scenario: string, prepared: boolean) {
+  return {
+    platform: 'ios',
+    appBundleId: scenario === 'other app' ? 'other' : id,
+    source: prepared && scenario !== 'session' ? 'runner' : 'session',
+    state: scenario === 'background' ? 'runningBackground' : 'runningForeground',
+  };
+}
+
+function fakeDevice(scenario = '', controller = new AbortController()) {
   const calls: string[] = [];
-  const sendToDaemon = vi.fn(
-    async ({
-      command,
-      positionals,
-      session,
-      flags,
-    }: {
-      command: string;
-      positionals?: string[];
-      session?: string;
-      flags?: { udid?: string };
-    }) => {
-      calls.push(command);
-      assert.equal(session, 'demo');
-      assert.equal(flags?.udid, 'sim');
-      const ok = (data: Record<string, unknown>) => ({ ok: true as const, data });
-      if (command === 'capabilities') return ok(capabilitiesReply(scenario));
-      if (command === 'install') {
-        if (scenario === 'install') throw new Error('could not install');
-        const appPath = positionals?.at(-1);
-        assert.ok(appPath?.endsWith('Demo.app') && fs.existsSync(path.join(appPath, 'Info.plist')));
-        return ok({
-          platform: 'ios',
-          app: id,
-          appPath,
-          bundleId: id,
-          launchTarget: scenario === 'wrong install' ? 'other' : id,
-        });
-      }
-      if (command === 'open') {
-        assert.equal(positionals?.[0], id);
-        return ok(openReply(scenario));
-      }
-      assert.equal(command, 'appstate');
-      return ok({
-        platform: 'ios',
-        appBundleId: scenario === 'other app' ? 'other' : id,
-        source: scenario === 'session' ? 'session' : 'runner',
-        state: scenario === 'background' ? 'runningBackground' : 'runningForeground',
-      });
-    },
-  );
+  const sendToDaemon: AgentDeviceDaemonTransport = async ({
+    command,
+    positionals,
+    session,
+    flags,
+  }) => {
+    calls.push(command);
+    assert.equal(session, 'demo');
+    assert.equal(flags?.udid, 'sim');
+    const ok = (data: Record<string, unknown>) => ({ ok: true as const, data });
+    if (command === 'capabilities') return ok(capabilitiesReply(scenario));
+    if (scenario === `cancel ${command}`) {
+      controller.abort();
+      throw controller.signal.reason;
+    }
+    if (command === 'install') {
+      const appPath = positionals?.at(-1);
+      assert.equal(fs.readFileSync(appPath!, 'utf8'), 'download');
+      if (scenario === 'install') throw new Error('install refused');
+      return ok({ platform: 'ios', app: id, appPath, bundleId: id });
+    }
+    if (command === 'open') {
+      assert.equal(positionals?.[0], id);
+      assert.equal(flags?.postGestureStabilization, false);
+      return ok(openReply(scenario));
+    }
+    if (command === 'prepare') {
+      assert.equal(positionals?.[0], 'ios-runner');
+      return ok({ action: 'ios-runner', deviceId: device.id });
+    }
+    assert.equal(command, 'appstate');
+    return ok(stateReply(scenario, calls.includes('prepare')));
+  };
   return { calls, sendToDaemon, client: createAgentDeviceClient({}, { transport: sendToDaemon }) };
 }
 
-async function artifact(outDir: string, scenario = '') {
-  const file = path.join(outDir, 'wrong.zip');
-  const platform = scenario === 'iphone' ? 'iphoneos' : 'iphonesimulator';
-  const data = `<plist><dict><key>CFBundleIdentifier</key><string>${id}</string><key>DTPlatformName</key><string>${platform}</string></dict></plist>`;
-  const names = ['Demo.app/Info.plist'];
-  if (scenario === 'unsafe') names.push('../outside');
-  if (scenario === 'ambiguous') names.push('Other.app/Info.plist');
-  await writeTarFixture(
-    file,
-    names.map((name) => ({ header: { name }, data })),
-  );
-  if (scenario !== 'wrong format') fs.writeFileSync(file, gzipSync(fs.readFileSync(file)));
-  return { artifactPath: file };
-}
-
-function captureArchive() {
-  const rename = fs.promises.rename;
-  let archive = '';
-  vi.spyOn(fs.promises, 'rename').mockImplementation(async (from, to) => {
-    if (path.basename(String(to)) === 'app.tar.gz') archive = String(to);
-    return rename(from, to);
-  });
-  return () => {
-    assert.ok(archive);
-    return archive;
-  };
+function artifact(outDir: string) {
+  const artifactPath = path.join(outDir, 'app.tar.gz');
+  fs.writeFileSync(artifactPath, 'download');
+  return { artifactPath };
 }
 
 test.each([
@@ -326,8 +306,10 @@ test.each([
   [false, false],
 ])('runs the approved CLI on the selected simulator (ended=%s, json=%s)', async (ended, json) => {
   const { calls, sendToDaemon } = fakeDevice();
-  const archive = captureArchive();
+  let root = '';
   const host = fakeBuilder(async (request, ctx) => {
+    root = path.dirname(request.sourceDir);
+    assert.equal(request.outDir, path.join(root, 'output'));
     assert.deepEqual(calls, ['capabilities']);
     assert.equal(request.target, undefined);
     assert.equal(request.maxMinutes, 5);
@@ -360,18 +342,15 @@ test.each([
   assert.match(log, /file names only.*\nBuild .*\nJob queued\nretained app \[redacted\]/);
   if (!ended) assert.match(log, /Build .* Job queued may still be running/);
   assert.doesNotMatch(log, /fixture-value|failed/);
-  assert.deepEqual(calls, ['capabilities', 'install', 'open', 'appstate']);
-  assert.ok(!fs.existsSync(path.dirname(archive())));
+  assert.deepEqual(calls, ['capabilities', 'install', 'open', 'prepare', 'appstate']);
+  assert.ok(!fs.existsSync(root));
 });
 
 test.each([
-  ...['unsafe', 'ambiguous', 'iphone', 'wrong format'].map((name) => [
-    name,
-    'build_invalid_artifact',
-    'built',
-  ]),
-  ...['install', 'wrong install'].map((name) => [name, 'build_install_failed', 'built']),
-  ...['capture', 'missing snapshot', 'activation', 'top activation'].map((name) => [
+  ['install', 'build_install_failed', 'built'],
+  ['cancel install', 'build_canceled', 'built'],
+  ['cancel open', 'build_canceled', 'installed'],
+  ...['capture', 'missing snapshot', 'activation', 'wrong open', 'wrong snapshot'].map((name) => [
     name,
     'build_open_unconfirmed',
     'installed',
@@ -381,44 +360,60 @@ test.each([
     'build_foreground_unconfirmed',
     'installed',
   ]),
-])('stops at the last verified step for %s', async (scenario, reason, stage) => {
-  const { calls, client } = fakeDevice(scenario);
-  const archive = captureArchive();
-  let output = '';
+])('keeps only the download after %s', async (scenario, reason, stage) => {
+  const controller = new AbortController();
+  const { client } = fakeDevice(scenario, controller);
+  let root = '';
   const host = fakeBuilder(async (request, ctx) => {
+    root = path.dirname(request.outDir);
     ctx.started({ id: 'job' });
     ctx.ended();
-    output = request.outDir;
-    fs.mkdirSync(path.join(output, 'sync'));
-    return artifact(output, scenario);
+    fs.mkdirSync(path.join(request.outDir, 'sync'));
+    return artifact(request.outDir);
   });
+  const flags = {
+    ...approval,
+    stateDir: 'a b',
+    remoteConfig: 'profile',
+    daemonBaseUrl: 'https://example.test',
+  };
   await withCapturedStderrAsync(async () => {
-    await assert.rejects(runBuild(host, approval, client), (error: AppError) => {
-      expect(error.details).toMatchObject({ reason, stage });
-      if (reason === 'build_invalid_artifact') {
-        assert.equal(error.details?.artifactPath, undefined);
-        assert.doesNotMatch(error.message, /agent-device install/);
-        assert.deepEqual(calls, ['capabilities']);
-        if (scenario === 'iphone') assert.ok(!fs.existsSync(path.dirname(archive())));
-      } else {
-        const file = archive();
-        const dir = path.dirname(file);
-        try {
-          assert.equal(error.details?.artifactPath, file);
-          assert.deepEqual(fs.readdirSync(dir), ['app.tar.gz']);
-          assert.ok(error.message.includes(file));
-          assert.equal(
-            error.details?.hint,
-            `agent-device install ${file} --platform ios --udid sim --session demo`,
-          );
-        } finally {
-          fs.rmSync(dir, { recursive: true });
-        }
-      }
+    const result = withBuildSource(host, [], controller.signal, async (preview, dir, cleanup) =>
+      approvedBuild(flags, host.env, preview, dir, controller.signal, client, 'approved', cleanup),
+    );
+    await assert.rejects(result, (error: AppError) => {
+      const file = path.join(root, 'app.tar.gz');
+      expect(error.details).toMatchObject({ reason, stage, artifactPath: file });
+      assert.ok(error.message.includes(file));
+      if (scenario === 'install') assert.match(error.message, /Build finished. Install failed/);
+      assert.equal(
+        error.details?.hint,
+        `agent-device install ${file} --platform ios --udid sim --session demo --state-dir 'a b' --remote-config profile --daemon-base-url https://example.test`,
+      );
+      assert.deepEqual(fs.readdirSync(root), ['app.tar.gz']);
+      fs.rmSync(root, { recursive: true });
       return true;
     });
   });
-  assert.ok(!fs.existsSync(output));
+});
+
+test.each(['link', 'outside'])('rejects a builder output %s before install', async (scenario) => {
+  const { client, calls } = fakeDevice();
+  const host = fakeBuilder(async ({ outDir, sourceDir }, ctx) => {
+    ctx.started({ id: 'job' });
+    ctx.ended();
+    const file = path.join(sourceDir, 'app');
+    const link = path.join(outDir, 'link');
+    fs.symlinkSync(file, link);
+    return { artifactPath: scenario === 'link' ? link : file };
+  });
+  await withCapturedStderrAsync(async () => {
+    await expect(runBuild(host, approval, client)).rejects.toHaveProperty(
+      'details.reason',
+      'build_output_unavailable',
+    );
+  });
+  assert.deepEqual(calls, ['capabilities']);
 });
 
 test.each(['lost', 'download', 'duplicate start', 'early end'])(
@@ -453,6 +448,21 @@ test.each(['lost', 'download', 'duplicate start', 'early end'])(
     assert.deepEqual(calls, ['capabilities']);
   },
 );
+
+test('names the install command for a missing builder plugin', async () => {
+  const { host } = checkout();
+  await expect(
+    runBuild(
+      { ...host, env: { ...host.env, FIXTURE: 'fixture-value' } },
+      { ...approval, builder: 'limrun' },
+      null,
+    ),
+  ).rejects.toMatchObject({
+    details: {
+      installCommand: expect.stringMatching(/^agent-device plugins add @agent-device\/limrun/),
+    },
+  });
+});
 
 test('reports the load error for a broken plugin', async () => {
   const { host } = checkout();
@@ -490,6 +500,7 @@ test('reports definite refusal separately from a lost reply', async () => {
       message: expect.stringMatching(/^No build was started. Limrun requires an iOS scheme/),
       details: {
         reason: 'build_not_started',
+        job: { state: 'not-started' },
         pluginReason: 'limrun_build_unsupported',
         dispatched: 'no',
       },
@@ -508,18 +519,11 @@ test('bounds cancellation but keeps both directories until the builder settles',
     return pending.promise;
   });
   const log = await withCapturedStderrAsync(async () => {
-    const result = withBuildSource(host, [], controller.signal, async (preview, dir, cleanup) => {
+    const { signal } = controller;
+    const { client } = fakeDevice();
+    const result = withBuildSource(host, [], signal, async (preview, dir, cleanup) => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-      return approvedBuild(
-        approval,
-        host.env,
-        preview,
-        dir,
-        controller.signal,
-        fakeDevice().client,
-        'approved',
-        cleanup,
-      );
+      return approvedBuild(approval, host.env, preview, dir, signal, client, 'ok', cleanup);
     });
     try {
       const checked = expect(result).rejects.toMatchObject({
@@ -533,16 +537,17 @@ test('bounds cancellation but keeps both directories until the builder settles',
       vi.useRealTimers();
     }
   });
-  for (const dir of dirs) assert.ok(fs.existsSync(dir) && log.includes(dir));
+  for (const dir of dirs) assert.ok(fs.existsSync(dir) && log.includes(path.dirname(dir)));
   pending.reject(new Error('stopped'));
   await vi.waitFor(() => assert.ok(dirs.every((dir) => !fs.existsSync(dir))));
 });
 
-test.each(['cancel', 'failure'])(
+test.each(['cancel', 'failure', 'lost'])(
   'CLI exits on %s with an open builder timer',
   async (scenario) => {
     const { host } = checkout({ app: 'source' });
     const extra = `build: {async run(request, context) {
+    if (${JSON.stringify(scenario)} === 'lost') throw new Error('lost');
     context.started({id:'job'});
     setInterval(()=>{},60000);
     if (${JSON.stringify(scenario)} === 'cancel') process.emit('SIGINT');
@@ -570,6 +575,8 @@ test.each(['cancel', 'failure'])(
       },
     );
     assert.equal(result.exitCode, 1);
+    if (scenario === 'lost')
+      return assert.deepEqual(JSON.parse(result.stdout).error.details.job, { state: 'unknown' });
     assert.match(
       result.stdout,
       scenario === 'cancel' ? /build_canceled/ : /build_run_failed/,
@@ -681,8 +688,10 @@ test.each([true, false])(
       if (success) assert.equal(await result, 'done');
       else await expect(result).rejects.toBe(failure);
     });
-    fs.rmSync(staged, { recursive: true });
-    assert.ok(warning.includes(staged));
+    const root = path.dirname(staged);
+    assert.equal(path.basename(staged), 'source');
+    fs.rmSync(root, { recursive: true });
+    assert.ok(warning.includes(root));
   },
 );
 

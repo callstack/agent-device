@@ -186,7 +186,7 @@ export function providerRouteForConnection(options: {
     : 'drives-connection';
 }
 
-function unavailableConnectPluginError(
+export function unavailableConnectPluginError(
   provider: string,
   env: NodeJS.ProcessEnv,
 ): AppError | undefined {

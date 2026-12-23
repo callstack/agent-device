@@ -68,7 +68,6 @@ export type AppDeployResult = {
   appPath: string;
   platform: PublicPlatform;
   appId?: string;
-  launchTarget?: string;
   bundleId?: string;
   package?: string;
   identifiers: AgentDeviceIdentifiers;
@@ -158,7 +157,6 @@ type AppOpenResultBase = {
    * a `warnings` entry says so and points at `snapshot -i`.
    */
   initialSnapshotError?: DaemonError;
-  targetActivation?: unknown;
   identifiers: AgentDeviceIdentifiers;
 };
 

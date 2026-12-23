@@ -225,7 +225,12 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
             });
             if (command === 'build') {
               const { runBuild } = await import('./cli/commands/build.ts');
-              return await runBuild(host, ctx.effectiveFlags, client);
+              const { stateDir, remoteConfig, daemonBaseUrl } = parsed.flags;
+              return await runBuild(
+                host,
+                { ...ctx.effectiveFlags, stateDir, remoteConfig, daemonBaseUrl },
+                client,
+              );
             }
             await dispatchCliCommand(ctx, client, replayTestReporterRuntime, commandProgress, {
               clientFor: (config, clientHost, attachment) => {

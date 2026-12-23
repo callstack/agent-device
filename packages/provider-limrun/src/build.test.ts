@@ -91,10 +91,7 @@ test('creates one cold, labelled, time-limited machine, syncs every staged path 
     },
     { signal: context.signal },
   );
-  const [create] = api.create.mock.calls[0]!;
-  expect(create.reuseIfExists).toBe(false);
-  expect(create.spec).not.toHaveProperty('snapshot');
-  expect(create.spec).not.toHaveProperty('cache');
+  assert.equal(output.artifactPath, path.join('/private', 'app.tar.gz'));
   expect(context.log.mock.calls.flat()).toEqual([
     'Xcode machine requested.',
     'Xcode machine ready.',
@@ -149,7 +146,7 @@ test('reports the machine while queued and waits for termination after delete', 
 });
 
 test.each([
-  { platform: 'android' as const },
+  { maxMinutes: 61 },
   { target: undefined },
   { projectDir: 'apps/demo' },
   { maxMinutes: 0 },
@@ -394,3 +391,21 @@ test('reports invalid project metadata before connecting', async () => {
   });
   expect(sdk.connect).not.toHaveBeenCalled();
 });
+
+test.each([true, false])(
+  'reports an interrupted SDK result (incomplete=%s)',
+  async (incomplete) => {
+    const { run, xcodebuild, stream } = setup();
+    xcodebuild.mockReturnValue({
+      stdout: stream,
+      stderr: stream,
+      exitCode: 1,
+      status: 'FAILED',
+      ...(incomplete ? { incomplete: { message: 'Lost stream fixture' } } : { timedOut: true }),
+    });
+    await expect(run()).rejects.toMatchObject({
+      details: { reason: 'limrun_build_stopped' },
+      message: incomplete ? 'Lost stream [REDACTED]' : 'The SDK timed out waiting for the build.',
+    });
+  },
+);

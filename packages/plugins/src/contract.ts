@@ -165,7 +165,7 @@ export type BuildRequest = Readonly<{
   buildId: string;
   sourceDir: string;
   projectDir: string;
-  platform: 'ios' | 'android';
+  platform: 'ios';
   target?: string;
   configuration?: 'debug' | 'release';
   /** The vendor must enforce this hard limit even if the client loses contact. */
@@ -180,14 +180,15 @@ export type BuildContext = Readonly<{
   /** Report progress and retained files separately from compute. Never log credentials. */
   log(line: string): void;
   /** Report the vendor identity once, including while queued. */
-  started(job: Readonly<{ id: string; url?: string }>): void;
+  started(job: Readonly<{ id: string }>): void;
   /** Confirm that compute and billing have stopped, including on cancellation. */
   ended(): void;
 }>;
 
 export type BuildSupport = Readonly<{
   /**
-   * Refuse unsupported fields before contacting the vendor. Send only sourceDir and write the download under outDir.
+   * Refuse unsupported fields before contacting the vendor. Send only sourceDir.
+   * Return a regular file directly inside outDir with a file extension that matches its contents.
    * Only a definite refusal before a job starts may set AppError.details.dispatched to 'no'.
    */
   run(request: BuildRequest, context: BuildContext): Promise<Readonly<{ artifactPath: string }>>;

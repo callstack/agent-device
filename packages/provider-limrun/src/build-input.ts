@@ -33,17 +33,11 @@ async function nativeProject(root: string, dir: string) {
 type BuildInput = { project?: string; workspace?: string; expoAppDir?: string };
 
 export async function buildInput(request: BuildRequest): Promise<BuildInput> {
-  const { platform, target, configuration, maxMinutes, sourceDir, projectDir } = request;
-  if (
-    platform !== 'ios' ||
-    !target?.trim() ||
-    !Number.isSafeInteger(maxMinutes) ||
-    maxMinutes < 1 ||
-    (configuration !== undefined && configuration !== 'debug' && configuration !== 'release')
-  )
-    refuse(
-      'Limrun requires an iOS scheme and a positive time limit. Use debug or release for --configuration.',
-    );
+  const { target, maxMinutes, sourceDir, projectDir } = request;
+  if (!target?.trim() || !Number.isSafeInteger(maxMinutes) || maxMinutes < 1)
+    refuse('Limrun requires an iOS scheme and a positive time limit.');
+  if (maxMinutes > 60)
+    refuse('The Limrun SDK waits at most one hour. Set --max-build-minutes to 60 or less.');
   if (projectDir === '.') return {};
   const dir = projectDir.split(path.sep).join('/');
   if (path.isAbsolute(dir) || dir.split('/').includes('..'))

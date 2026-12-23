@@ -1,17 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { registerDiagnosticSensitiveValue } from '@agent-device/host-kit/diagnostics';
-import { makeHostTemporaryDirectory } from '@agent-device/host-kit/host-file';
+import { unavailableConnectPluginError } from '../connection/provider-policy.ts';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
 import { AppError, errorMessage, type ReasonTable } from '@agent-device/kernel/errors';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
-import { prepareVerification } from './build-verify.ts';
+import { prepareVerification, VERIFICATION } from './build-verify.ts';
 import { pluginBuilder } from '@agent-device/plugins/connection';
 import type { BuildContext, BuildSupport } from '@agent-device/plugins/contract';
 import { writeStderr } from '../process-exit.ts';
-import { removeBuildFolder, type BuildCleanup, type Preview } from './build-source.ts';
+import type { BuildCleanup, Preview } from './build-source.ts';
 
-const BUILD_JOB_REASONS = {
+const JOB = {
   // Specify --send-source, a builder, iOS and a positive vendor time limit.
   options: { reason: 'build_invalid_options' },
   // Name an environment variable that holds the build account key.
@@ -24,15 +24,11 @@ const BUILD_JOB_REASONS = {
   refused: { reason: 'build_not_started' },
   // The provider did not confirm the end of compute. Check the build and job IDs. The vendor still enforces the time limit.
   uncertain: { reason: 'build_end_unconfirmed' },
-  // The client could not prepare a private download directory.
-  output: { reason: 'build_output_unavailable' },
   // Compute ended but the build or download failed.
   failed: { reason: 'build_run_failed' },
-  // The caller canceled before submission or after compute stopped.
-  canceled: { reason: 'build_canceled' },
 } as const satisfies ReasonTable<'build'>;
 
-type Job = { state: 'not-started' } | { state: 'running' | 'ended'; id: string; url?: string };
+type Job = { state: 'unknown' } | { state: 'running' | 'ended'; id: string };
 
 async function waitForBuild(
   signal: AbortSignal,
@@ -68,14 +64,14 @@ function pluginFailure(error: unknown, key: string) {
 }
 
 function jobProgress(key: string) {
-  let job: Job = { state: 'not-started' };
+  let job: Job = { state: 'unknown' };
   const clean = (line: string) => line.replaceAll(key, '[redacted]');
   const log = (line: string) => writeStderr(clean(line) + '\n');
   const callbacks: Pick<BuildContext, 'log' | 'started' | 'ended'> = {
     log,
-    started({ id, url }) {
-      if (job.state !== 'not-started' || !id.trim()) throw new Error('Invalid build start');
-      job = { state: 'running', id: clean(id), url: url && clean(url) };
+    started({ id }) {
+      if (job.state !== 'unknown' || !id.trim()) throw new Error('Invalid build start');
+      job = { state: 'running', id: clean(id) };
       log(`Job ${job.id}`);
     },
     ended() {
@@ -95,7 +91,7 @@ function accountKey(env: NodeJS.ProcessEnv, buildKeyEnv?: string) {
     throw new AppError(
       'INVALID_ARGS',
       'Name the build account key with --build-key-env <name>.',
-      BUILD_JOB_REASONS.key,
+      JOB.key,
     );
   registerDiagnosticSensitiveValue(key);
   return key;
@@ -103,11 +99,7 @@ function accountKey(env: NodeJS.ProcessEnv, buildKeyEnv?: string) {
 
 export function checkBuildPlatform(flags: CliFlags) {
   if (flags.platform && flags.platform !== 'ios')
-    throw new AppError(
-      'INVALID_ARGS',
-      'Build supports --platform ios only.',
-      BUILD_JOB_REASONS.options,
-    );
+    throw new AppError('INVALID_ARGS', 'Build supports --platform ios only.', JOB.options);
 }
 
 export async function approvedBuild(
@@ -125,7 +117,7 @@ export async function approvedBuild(
     throw new AppError(
       'INVALID_ARGS',
       'Specify --builder, --platform ios, --max-build-minutes and --send-source.',
-      BUILD_JOB_REASONS.options,
+      JOB.options,
     );
   const key = accountKey(env, buildKeyEnv);
   const build = await pluginBuilder(builder, env).catch((error: unknown) => {
@@ -133,84 +125,73 @@ export async function approvedBuild(
     throw new AppError(
       'COMMAND_FAILED',
       `Could not load builder ${builder}. ${message}`,
-      { ...BUILD_JOB_REASONS.load, pluginReason },
+      { ...JOB.load, pluginReason },
       cause,
     );
   });
   if (!build)
-    throw new AppError(
-      'INVALID_ARGS',
-      'No installed builder for this provider.',
-      BUILD_JOB_REASONS.provider,
+    throw (
+      unavailableConnectPluginError(builder, env) ??
+      new AppError('INVALID_ARGS', 'No installed builder for this provider.', JOB.provider)
     );
   const verify = await prepareVerification(client, flags, signal);
   const buildId = randomUUID();
   const { callbacks, current } = jobProgress(key);
-  const outDir = await makeHostTemporaryDirectory('agent-device-output-').catch(() => {
+  if (signal.aborted)
     throw new AppError(
       'COMMAND_FAILED',
-      'Could not create the private output directory.',
-      BUILD_JOB_REASONS.output,
+      'Build canceled before submission.',
+      VERIFICATION.canceled,
     );
-  });
-  try {
-    if (signal.aborted)
-      throw new AppError(
-        'COMMAND_FAILED',
-        'Build canceled before submission.',
-        BUILD_JOB_REASONS.canceled,
-      );
-    callbacks.log(approval);
-    callbacks.log(`Build ${buildId}`);
-    const request = {
-      buildId,
-      sourceDir,
-      projectDir: preview.projectDir,
-      platform,
-      maxMinutes,
-      target: flags.scheme,
-      configuration: flags.configuration,
-      outDir,
-    } as const;
-    const context = { ...callbacks, env: { AGENT_DEVICE_BUILD_KEY: key }, signal };
-    const output = await waitForBuild(signal, cleanup, () => build.run(request, context)).catch(
-      (error: unknown) => {
-        const failure = pluginFailure(error, key);
-        if (
-          current().state === 'not-started' &&
-          error instanceof AppError &&
-          error.details?.dispatched === 'no'
-        )
-          throw new AppError(
-            error.code,
-            `No build was started. ${failure.message}`,
-            {
-              ...BUILD_JOB_REASONS.refused,
-              pluginReason: failure.pluginReason,
-              dispatched: 'no',
-            },
-            failure.cause,
-          );
-        throw jobFailure(current(), buildId, maxMinutes, signal.aborted, preview, failure);
-      },
-    );
-    const job = current();
-    if (signal.aborted)
-      throw jobFailure(job, buildId, maxMinutes, true, preview, pluginFailure(signal.reason, key));
-    const warning =
-      job.state === 'ended' ? undefined : `Build ${buildId}. ${jobStatus(job, maxMinutes)}`;
-    if (warning) callbacks.log(warning);
-    const result = await verify(output.artifactPath, outDir, { buildId, job, warning });
-    return { buildId, job, warning, ...result };
-  } finally {
-    await removeBuildFolder(outDir, cleanup);
-  }
+  callbacks.log(approval);
+  callbacks.log(`Build ${buildId}`);
+  const request = {
+    buildId,
+    sourceDir,
+    projectDir: preview.projectDir,
+    platform,
+    maxMinutes,
+    target: flags.scheme,
+    configuration: flags.configuration,
+    outDir: cleanup.outDir,
+  } as const;
+  const context = { ...callbacks, env: { AGENT_DEVICE_BUILD_KEY: key }, signal };
+  const output = await waitForBuild(signal, cleanup, () => build.run(request, context)).catch(
+    (error: unknown) => {
+      const failure = pluginFailure(error, key);
+      if (
+        current().state === 'unknown' &&
+        error instanceof AppError &&
+        error.details?.dispatched === 'no'
+      )
+        throw new AppError(
+          error.code,
+          `No build was started. ${failure.message}`,
+          {
+            ...JOB.refused,
+            job: { state: 'not-started' },
+            pluginReason: failure.pluginReason,
+            dispatched: 'no',
+          },
+          failure.cause,
+        );
+      throw jobFailure(current(), buildId, maxMinutes, signal.aborted, preview, failure);
+    },
+  );
+  const job = current();
+  if (signal.aborted)
+    throw jobFailure(job, buildId, maxMinutes, true, preview, pluginFailure(signal.reason, key));
+  const warning =
+    job.state === 'ended' ? undefined : `Build ${buildId}. ${jobStatus(job, maxMinutes)}`;
+  if (warning) callbacks.log(warning);
+  const result = await verify(output.artifactPath, cleanup, { buildId, job, warning });
+  return { buildId, job, warning, ...result };
 }
 
 function jobStatus(job: Job, maxMinutes: number) {
   if (job.state === 'ended') return `Job ${job.id} ended.`;
   const status =
-    job.state === 'not-started'
+    job.state === 'unknown'
       ? 'A job may exist and still be running.'
       : `Job ${job.id} may still be running.`;
   return `${status} It stops after at most ${maxMinutes} minute${maxMinutes === 1 ? '' : 's'}.`;
@@ -225,12 +206,19 @@ function jobFailure(
   failure: ReturnType<typeof pluginFailure>,
 ) {
   const omitted = preview.omitted.map((f) => f.path);
-  const status = job.state === 'ended' ? (canceled ? 'canceled' : 'failed') : 'uncertain';
+  const reason =
+    job.state !== 'ended' ? JOB.uncertain : canceled ? VERIFICATION.canceled : JOB.failed;
   const files = omitted.length ? ' Omitted tracked files: ' + JSON.stringify(omitted) : '';
   return new AppError(
     'COMMAND_FAILED',
     `Build ${buildId} ${canceled ? 'canceled' : 'failed'}. ${jobStatus(job, maxMinutes)} ${failure.message}${files}`,
-    { ...BUILD_JOB_REASONS[status], buildId, job, omitted, pluginReason: failure.pluginReason },
+    {
+      ...reason,
+      buildId,
+      job,
+      omitted,
+      pluginReason: failure.pluginReason,
+    },
     failure.cause,
   );
 }
