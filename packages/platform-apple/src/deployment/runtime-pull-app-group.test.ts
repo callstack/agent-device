@@ -151,6 +151,44 @@ test('pullAppGroupFile verifies App Group membership on physical iOS devices bef
   expect(validCalls[1]).toContain('group.com.example.shared');
 });
 
+test.each([
+  ['of a missing file names the path', 'The file could not be opened.', /path/],
+  ['from a locked phone says to unlock it', 'The device is locked.', /^Unlock/],
+])('a failed App Group pull %s', async (_name, stderr, hint) => {
+  const tempDir = await mkdtempForTest('apple-pull-missing-');
+  const operations = createAppleAppDeploymentOperations({
+    host: makeHost(),
+    device: appleDevice({ kind: 'device', iosPhysicalDeviceBackend: 'coredevice' }),
+    signal: new AbortController().signal,
+  });
+  const app = {
+    bundleIdentifier: 'com.example.a',
+    containerAccessible: true,
+    appGroupIdentifiers: ['group.com.example.shared'],
+  };
+  const runCommand = async (_cmd: string, args: readonly string[]) => {
+    if (args.includes('copy')) return { stdout: '', stderr, exitCode: 1 };
+    const payload = JSON.stringify({ result: { apps: [app] } });
+    await writeFile(args[args.indexOf('--json-output') + 1]!, payload);
+    return { stdout: '', stderr: '', exitCode: 0 };
+  };
+
+  await withAppleToolProvider(createLocalAppleToolProvider({ runCommand }), async () => {
+    await expect(
+      operations.pullAppGroupFile!({
+        appGroup: 'group.com.example.shared',
+        remotePath: 'Library/missing.json',
+        outPath: path.join(tempDir, 'missing.json'),
+        appBundleId: 'com.example.a',
+      }),
+    ).rejects.toMatchObject({
+      code: 'COMMAND_FAILED',
+      message: expect.stringContaining(stderr),
+      details: { hint: expect.stringMatching(hint) },
+    });
+  });
+});
+
 test.each(['app', 'data', 'groups', 'group.', 'group.com.example..bad', 'com.example.app'])(
   'pullAppGroupFile rejects non-App-Group identifier %s on simulator and physical device',
   async (appGroup) => {
