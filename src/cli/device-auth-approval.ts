@@ -22,7 +22,7 @@ export function readDeviceAuthApproval(options: {
   const id = cliSession.id ?? randomUUID();
   const accountId = cliSession.accountId ?? undefined;
   if (
-    typeof id !== 'string' ||
+    !isCloudText(id) ||
     (accountId !== undefined && typeof accountId !== 'string') ||
     containsCloudCredential([id, accountId], [accessToken, refreshCredential])
   ) {

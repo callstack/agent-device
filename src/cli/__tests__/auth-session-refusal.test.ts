@@ -11,6 +11,24 @@ import {
   resolveRemoteAuth,
   writeCliSession,
 } from '../auth-session.ts';
+import { readDeviceAuthApproval } from '../device-auth-approval.ts';
+
+test('device approval refuses a blank session ID before saving an unreadable session', () => {
+  for (const id of ['', '   ']) {
+    assert.throws(
+      () =>
+        readDeviceAuthApproval({
+          approved: {
+            accessToken: 'adc_agent_login',
+            cliSession: { id, refreshCredential: 'adc_refresh_login' },
+          },
+          cloudBaseUrl: 'https://cloud.example',
+          nowIso: '2026-02-01T00:00:00.000Z',
+        }),
+      { code: 'UNAUTHORIZED' },
+    );
+  }
+});
 
 const baseFlags = {
   json: false,
