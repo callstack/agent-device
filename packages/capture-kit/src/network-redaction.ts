@@ -102,7 +102,7 @@ const BYTE_ORDER_MARK = String.fromCodePoint(0xfe_ff);
 /** How deep a parsed payload is walked; anything deeper is cut, so a hostile nesting cannot exhaust the stack. */
 const MAX_JSON_DEPTH = 64;
 /** The longest payload parsed as JSON; a longer one is redacted as text from its head. */
-const MAX_PARSED_PAYLOAD_CHARS = 256 * 1024;
+export const MAX_PARSED_PAYLOAD_CHARS = 256 * 1024;
 
 /**
  * A credential and the words that introduce it: `start` is where those words start, and `hidden` to `end` is

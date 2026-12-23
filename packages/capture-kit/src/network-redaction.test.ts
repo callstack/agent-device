@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import type { NetworkProviderEntry } from '@agent-device/contracts/network-runtime';
 import {
+  MAX_PARSED_PAYLOAD_CHARS,
   foldNetworkHeaders,
   projectNetworkProviderEntry,
   redactNetworkLogText,
@@ -188,8 +189,6 @@ const ADVERSARIAL_BUDGET_MS = 1_000;
 const LARGEST_PAYLOAD_CHARS = 16_384;
 /** Enough hostile entries that a quadratic key read overruns the budget. */
 const HOSTILE_ENTRIES = 4;
-/** The longest payload the projection parses as JSON; a longer one is redacted as text. */
-const MAX_PARSED_PAYLOAD_CHARS = 256 * 1024;
 
 test(
   'redaction cost stays linear on a 64 KiB run of word boundaries or backslashes',
