@@ -1,7 +1,6 @@
-import { constants, createWriteStream, lstatSync, type Stats } from 'node:fs';
+import { constants, lstatSync, type Stats } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { pipeline } from 'node:stream/promises';
 import { runCmd } from '@agent-device/host-kit/command';
 import { makeHostTemporaryDirectory } from '@agent-device/host-kit/host-file';
 import {
@@ -50,20 +49,22 @@ function omissionReason(file: string, stat: Stats | undefined, hidden: boolean) 
 }
 
 function refuse(kind: keyof typeof BUILD_REASONS, message: string, file: string): never {
-  throw new AppError('INVALID_ARGS', message + ' ' + JSON.stringify(file), {
-    ...BUILD_REASONS[kind],
-    path: file,
-  });
+  const details = { ...BUILD_REASONS[kind], path: file };
+  const text = message + ' ' + JSON.stringify(file);
+  if (kind === 'changed')
+    throw new AppError('COMMAND_FAILED', text, { ...details, retriable: true });
+  throw new AppError('INVALID_ARGS', text, details);
 }
 
 async function git(host: HostEnvironment, signal: AbortSignal, args: string[], stdin?: string) {
-  const { PATH, HOME, USERPROFILE } = host.env;
+  const { PATH, HOME, USERPROFILE, XDG_CONFIG_HOME, GIT_CONFIG_GLOBAL } = host.env;
+  const config = { PATH, HOME, USERPROFILE, XDG_CONFIG_HOME, GIT_CONFIG_GLOBAL };
   try {
     const { stdout } = await runCmd('git', ['-c', 'core.fsmonitor=false', ...args], {
       cwd: host.cwd,
       stdin,
       signal,
-      env: { PATH, HOME, USERPROFILE, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' },
+      env: { ...config, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' },
     });
     if (stdout.includes('\uFFFD')) throw new Error('Expected UTF-8 filenames.');
     return stdout;
@@ -91,7 +92,7 @@ function parseIndex(index: string) {
 
 async function sourceIndex(host: HostEnvironment, signal: AbortSignal, named: Set<string>) {
   const top = await git(host, signal, ['rev-parse', '--show-toplevel']);
-  const root = top.replace(process.platform === 'win32' ? /\r?\n$/ : /\n$/, '');
+  const root = top.replace(/\r?\n$/, '');
   const repo = { ...host, cwd: root };
   const statusFlags = ['--porcelain=v1', '-z', '--no-renames', '--untracked-files=all'];
   const started = Date.now();
@@ -100,12 +101,14 @@ async function sourceIndex(host: HostEnvironment, signal: AbortSignal, named: Se
     git(repo, signal, ['--no-optional-locks', 'status', '--ignore-submodules=all', ...statusFlags]),
   ]);
   const { tracked, hidden } = parseIndex(index);
-  const attrs = ['check-attr', '-z', '--stdin', 'filter'];
+  const attrs = ['check-attr', '-z', '--stdin', 'filter', 'ident'];
   const fields = (await git(repo, signal, attrs, [...tracked, ''].join('\0'))).split('\0');
   for (let i = 0; i < fields.length - 1; i += 3) {
-    if (!['unspecified', 'unset', 'lfs'].includes(fields[i + 2]!)) hidden.add(fields[i]!);
+    const value = fields[i + 2];
+    if (value === 'unset' || value === 'unspecified') continue;
+    if (fields[i + 1] !== 'filter' || value !== 'lfs') hidden.add(fields[i]!);
   }
-  const changed = new Set<string>();
+  const changed = new Set([...named].filter((file) => !tracked.has(file)));
   const untracked: string[] = [];
   for (const row of status.split('\0').filter(Boolean)) {
     const file = row.slice(3);
@@ -137,35 +140,22 @@ function inspect(root: string, file: string) {
   return stat;
 }
 
-const readFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
-
-async function copy(root: string, dest: string, file: string, stat: Stats, signal: AbortSignal) {
-  const input = await fs.open(path.join(root, file), readFlags);
+async function copy(root: string, dest: string, file: string, stat: Stats) {
+  const source = path.join(root, file);
   try {
-    const opened = await input.stat();
-    if (
-      !opened.isFile() ||
-      opened.dev !== stat.dev ||
-      opened.ino !== stat.ino ||
-      opened.ctimeMs !== stat.ctimeMs
-    )
+    await fs.copyFile(source, dest, constants.COPYFILE_EXCL);
+    const after = await fs.lstat(source);
+    if (stat.ctimeMs !== after.ctimeMs || stat.size !== after.size)
       refuse('changed', 'Source changed during staging:', file);
-    await pipeline(
-      input.createReadStream({ autoClose: false }),
-      createWriteStream(dest, { flags: 'wx', mode: stat.mode & 0o755 }),
-      { signal },
-    );
-    const after = await input.stat();
-    if (opened.ctimeMs !== after.ctimeMs || opened.size !== after.size)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT')
       refuse('changed', 'Source changed during staging:', file);
-  } finally {
-    await input.close();
+    throw error;
   }
-  const { size: bytes } = await fs.stat(dest);
   const pointer = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\r?\n/;
-  if (bytes <= 1024 && pointer.test(await fs.readFile(dest, 'utf8')))
+  if (stat.size <= 1024 && pointer.test(await fs.readFile(dest, 'utf8')))
     refuse('pointer', 'Run git lfs pull to replace the Git LFS pointer in', file);
-  return bytes;
+  return stat.size;
 }
 
 function checkTarget(root: string, resolved: string, file: string) {
@@ -226,11 +216,8 @@ async function stageSources(
   sourceDir: string,
   signal: AbortSignal,
 ) {
-  const { root, tracked, changed, hidden, untracked, started } = await sourceIndex(
-    host,
-    signal,
-    named,
-  );
+  const index = await sourceIndex(host, signal, named);
+  const { root, tracked, changed, hidden, untracked, started } = index;
   const projectDir = path.relative(root, await fs.realpath(host.cwd)) || '.';
   const preview: Preview = { projectDir, files: [], omitted: [], untracked };
   const links = new Set<Link>();
@@ -252,7 +239,7 @@ async function stageSources(
       const target = await readLink(root, file);
       links.add({ path: file, target, bytes: Buffer.byteLength(target), edited });
     } else {
-      const bytes = await copy(root, dest, file, stat, signal);
+      const bytes = await copy(root, dest, file, stat);
       preview.files.push({ path: file, bytes, edited });
     }
   }

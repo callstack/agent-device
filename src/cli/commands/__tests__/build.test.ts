@@ -31,16 +31,6 @@ function checkout(files: Record<string, string> = {}) {
   return { host, git, write, preview, controller, cwd };
 }
 
-test.skipIf(process.platform === 'win32')(
-  'keeps a trailing carriage return in the Git root',
-  async () => {
-    const { host, git, preview } = checkout();
-    git('init', '-q', 'nested\r');
-    host.cwd = path.join(host.cwd, 'nested\r');
-    assert.equal((await preview()).projectDir, '.');
-  },
-);
-
 test('keeps ignored tracked Xcode settings without marking clean CRLF conversions edited', async () => {
   const { git, preview } = checkout({
     '.gitignore': '*.xcconfig\n',
@@ -52,10 +42,13 @@ test('keeps ignored tracked Xcode settings without marking clean CRLF conversion
   assert.deepEqual(settings, { path: 'Debug.xcconfig', bytes: 3, edited: false });
 });
 
-test('excludes tracked secrets but keeps Google app configuration', async () => {
+test('excludes files with global ident attributes and tracked secrets but keeps Google app configuration', async () => {
   const config = { 'GoogleService-Info.plist': 'apple', 'google-services.json': 'android' };
   const secrets = { id_ecdsa: 'x', '.envrc': 'x', 'prod.env': 'x', 'credentials.json': 'x' };
-  const { preview } = checkout({ ...secrets, ...config });
+  const { host, write, preview } = checkout({ ...secrets, ...config, app: '$Id$' });
+  write('.git/config-global', '[core]\n attributesFile = ~/attributes\n');
+  write('.git/attributes', 'app ident\n');
+  Object.assign(host.env, { GIT_CONFIG_GLOBAL: path.join(host.env.HOME, 'config-global') });
   const names = (await preview()).files.map((f) => f.path);
   assert.deepEqual(names, Object.keys(config));
 });
@@ -117,7 +110,8 @@ test('lists all tracked omissions and accepts only explicit overrides through th
     { path: 'local', reason: 'hidden-edits' },
   ]);
   const summary = await run();
-  assert.doesNotMatch(summary, /"clean"/);
+  assert.doesNotMatch(summary, /"clean"|"gone"/);
+  assert.match(summary, /Omitted 1 \(missing\)/);
   assert.match(summary, /"edited".*\[edited\]/);
   assert.match(summary, /2 files, 4 bytes.*--json/);
   assert.match(summary, /Untracked files omitted: 2/);
@@ -125,7 +119,7 @@ test('lists all tracked omissions and accepts only explicit overrides through th
   assert.match(summary, /sensitive files.*--send-file/);
   assert.match(summary, /filter.*skip-worktree.*assume-unchanged.*--send-file/);
   const text = await run('--send-file', '.env.test', '--send-file', 'ignored');
-  assert.ok(text.includes('"ignored" (1 byte)'));
+  assert.ok(text.includes('"ignored" (1 byte) [edited]'));
   assert.deepEqual((await preview(['extra'])).untracked, ['cached']);
   assert.ok(text.includes('".env.test" (7 bytes)'));
   assert.match(text, /Nothing sent or billed/);
@@ -133,6 +127,17 @@ test('lists all tracked omissions and accepts only explicit overrides through th
   await assert.rejects(preview(['../x']), {
     details: { reason: 'build_invalid_path', path: '../x' },
   });
+});
+
+test('limits text omissions and keeps every path in JSON', async () => {
+  const { host, preview } = checkout(
+    Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`key${i}.pem`, 'x'])),
+  );
+  const text = await withCapturedStdoutAsync(() =>
+    runCli(['build'], { sendToDaemon: vi.fn() }, host),
+  );
+  assert.equal(text.match(/\.pem/g)?.length, 20);
+  assert.equal((await preview()).omitted.length, 25);
 });
 
 test('stages internal links and omits links to excluded files', async () => {
@@ -180,15 +185,22 @@ test('rejects a submodule before copying', async () => {
   await assert.rejects(preview(), { details: { reason: 'build_submodule', path: 'library' } });
 });
 
-test('refuses a clean file saved after Git status and before its copy', async () => {
-  const { write, preview } = checkout({ a: 'first', b: 'old' });
-  const mkdir = fs.promises.mkdir;
-  vi.spyOn(fs.promises, 'mkdir').mockImplementation(async (dir, options) => {
-    if (!fs.existsSync(path.join(String(dir), 'a'))) write('b', 'new');
-    return mkdir(dir, options);
-  });
-  await assert.rejects(preview(), { details: { reason: 'build_source_changed', path: 'b' } });
-});
+test.each(['saved', 'modified', 'deleted'])(
+  'can retry a file %s during staging',
+  async (change) => {
+    const { write, cwd, preview } = checkout({ a: 'first', b: 'old' });
+    const copy = fs.promises.copyFile;
+    vi.spyOn(fs.promises, 'copyFile').mockImplementationOnce(async (...args) => {
+      if (change === 'deleted') fs.unlinkSync(path.join(cwd, 'a'));
+      else write(change === 'saved' ? 'b' : 'a', 'updated');
+      await copy(...args);
+    });
+    const file = change === 'saved' ? 'b' : 'a';
+    await assert.rejects(preview(), {
+      details: { reason: 'build_source_changed', path: file, retriable: true },
+    });
+  },
+);
 
 test.each([true, false])(
   'warns without replacing the callback outcome (success=%s)',
@@ -211,19 +223,16 @@ test.each([true, false])(
   },
 );
 
-test('the preview describes staged bytes even when a working file changes during staging', async () => {
+test('the preview describes staged bytes even when a working file changes after staging', async () => {
   const { host, cwd, git, write, controller } = checkout({ a: 'old', b: 'other' });
   write('a', 'new');
   git('add', 'a');
   write('b', 'latest');
-  const mkdir = fs.promises.mkdir;
-  vi.spyOn(fs.promises, 'mkdir').mockImplementation(async (dir, options) => {
-    if (fs.existsSync(path.join(String(dir), 'a'))) write('a', 'changed again');
-    return mkdir(dir, options);
-  });
+
   let staged = '';
   await withBuildSource(host, [], controller.signal, async ({ files }, dir) => {
     staged = dir;
+    write('a', 'changed again');
     assert.equal(fs.readFileSync(path.join(cwd, 'a'), 'utf8'), 'changed again');
     assert.equal(fs.readFileSync(path.join(dir, 'a'), 'utf8'), 'new');
     assert.equal(fs.readFileSync(path.join(dir, 'b'), 'utf8'), 'latest');

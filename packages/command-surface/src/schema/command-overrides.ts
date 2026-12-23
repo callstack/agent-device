@@ -50,7 +50,7 @@ const SCHEMA_ONLY_CLI_COMMAND_SCHEMAS = {
       description:
         'Stage tracked working files from the Git repository, including edits and tracked files that match ignore rules. Show edited and explicitly included files, tracked omissions, the count of omitted nonignored untracked files and totals. Use --json for the full list. Nothing is uploaded or billed.',
       cliDetail:
-        'Git filters other than lfs, --skip-worktree and --assume-unchanged can hide local changes. The preview omits these files (hidden-edits) or marks them edited if included. Use --send-file once per hidden, untracked or sensitive file to include it. Paths start at the repository root. Sensitive names include .env, .env.*, .envrc, *.env, credentials.json, .npmrc, .netrc, id_rsa, id_ecdsa, id_ed25519 and files ending in .pem, .key, .p8, .p12, .pfx, .mobileprovision, .keystore or .jks. A link needs a staged target. External links, submodules and Git LFS pointers stop the preview.',
+        'Git filters other than lfs, ident, --skip-worktree and --assume-unchanged can hide local changes. The preview omits these files (hidden-edits) or marks them edited if included. Use --send-file once per hidden, untracked or sensitive file to include it. Paths start at the repository root. Sensitive names include .env, .env.*, .envrc, *.env, credentials.json, .npmrc, .netrc, id_rsa, id_ecdsa, id_ed25519 and files ending in .pem, .key, .p8, .p12, .pfx, .mobileprovision, .keystore or .jks. A link needs a staged target. External links, submodules and Git LFS pointers stop the preview.',
     },
     allowedFlags: ['sendFile'],
     explicitOnlyFlags: ['sendFile'],
