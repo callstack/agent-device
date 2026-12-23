@@ -47,7 +47,7 @@ function startTrace(
   if (session.trace) return errorResponse('INVALID_ARGS', 'trace already in progress');
   const daemonOwned = req.internal?.publicNetworkOnly === true;
   const outPath = daemonOwned
-    ? path.join(sessionStore.ensureSessionDir(ref.address), `trace-${randomUUID()}.log`)
+    ? path.join(sessionStore.ensureCaptureOutputDir(), `trace-${randomUUID()}.log`)
     : expandSessionPath(
         req.positionals?.[1] ?? sessionStore.defaultTracePath(session),
         requestCwd(req, host),

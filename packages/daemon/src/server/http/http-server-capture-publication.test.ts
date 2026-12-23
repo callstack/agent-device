@@ -337,7 +337,7 @@ test('direct HTTP recording replay requires known remote output provenance', asy
   const capturePath = capture.outputPath;
   expect(path.extname(capturePath)).toBe('.mp4');
   expect(path.dirname(capturePath)).toBe(
-    harness.sessionStore.resolveSessionDir(harness.sessionName),
+    path.join(harness.sessionStore.resolveDaemonStateDir(), 'outputs'),
   );
   expect(fs.existsSync(placeholder)).toBe(false);
   expect((await harness.run(['stop'])).ok).toBe(true);
@@ -413,7 +413,7 @@ test('direct HTTP recording replay requires known remote output provenance', asy
   );
 });
 
-test('batch recording keeps remote origin and generates a session-owned destination', async () => {
+test('batch recording keeps remote origin and generates a daemon-owned destination', async () => {
   const harness = makeRecordRuntimeHarness('remote-batch-record-');
   const start = harness.runtime.start.getMockImplementation()!;
   harness.runtime.start.mockImplementation(async (input) => {
@@ -437,7 +437,9 @@ test('batch recording keeps remote origin and generates a session-owned destinat
   if (!response.ok) throw new Error(response.error.message);
   const results = response.data?.results as Array<{ data: { outPath: string } }>;
   const source = harness.runtime.start.mock.calls[0]![0].outputPath;
-  expect(path.dirname(source)).toBe(harness.sessionStore.resolveSessionDir(harness.sessionName));
+  expect(path.dirname(source)).toBe(
+    path.join(harness.sessionStore.resolveDaemonStateDir(), 'outputs'),
+  );
   expect(results[0]!.data.outPath).toBe(path.basename(source));
   const stopped = await harness.run(['stop']);
   if (!stopped.ok) throw new Error(stopped.error.message);

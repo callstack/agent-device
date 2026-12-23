@@ -116,6 +116,7 @@ export class SessionStore {
   private readonly sessions = new Map<string, SessionEntry>();
   private readonly journalRemovals = new Map<SessionRef['lifetime'], Promise<void>>();
   private readonly retainedExecutionHosts = new Map<string, RetainedExecutionHost>();
+  private readonly retirements = new Map<string, Array<() => void>>();
   private acceptingSessions = true;
   private readonly committedSuiteRecordings = new Set<string>();
   private readonly runtimeHints = new Map<string, StoredRuntimeHints>();
@@ -299,8 +300,16 @@ export class SessionStore {
       removeEmptySessionDirectory(this.sessionsDir);
     }
     this.sessions.delete(ref.address);
+    for (const release of this.retirements.get(ref.lifetime.journalId) ?? []) release();
+    this.retirements.delete(ref.lifetime.journalId);
     this.removeRetiredJournal(ref);
     return true;
+  }
+
+  /** Runs `release` when this session lifetime ends, however it ends. */
+  releaseAtRetirement(ref: SessionRef, release: () => void): void {
+    const { journalId } = ref.lifetime;
+    this.retirements.set(journalId, [...(this.retirements.get(journalId) ?? []), release]);
   }
 
   listRetainedExecutionHosts(leaseId: string): RetainedExecutionHost[] {
@@ -664,6 +673,13 @@ export class SessionStore {
   // Daemon state dir (parent of the `sessions/` dir), matching daemonPaths.baseDir.
   resolveDaemonStateDir(): string {
     return path.dirname(this.sessionsDir);
+  }
+
+  /** Holds the capture files whose names the daemon chooses. A starting daemon sweeps it. */
+  ensureCaptureOutputDir(): string {
+    const directory = path.join(this.resolveDaemonStateDir(), 'outputs');
+    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+    return directory;
   }
 
   ensureSessionDir(sessionName: string): string {

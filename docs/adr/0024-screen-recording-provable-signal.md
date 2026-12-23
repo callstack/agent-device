@@ -322,7 +322,7 @@ They do this only after the manifest records that no recoverable export is lost.
 A remote recording reserves a daemon path and records its producing lifetime, tenant, and lease.
 A live producer records the file identities in the same manifest write as the completed recording.
 Startup recovery can settle a completed native recording without granting download access.
-If teardown cannot record file identities, it completes the recording and leaves the files on the host.
+If teardown cannot record file identities, it completes the recording and leaves the files on the host until the next daemon start.
 
 The daemon registers verified outputs when an authorized stop or teardown finishes.
 Only a request with the producing lease ID can list or download leased output (ADR 0007).

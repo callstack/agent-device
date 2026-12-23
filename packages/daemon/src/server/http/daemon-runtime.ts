@@ -650,6 +650,10 @@ async function startDaemonRuntimeOnHost(
     stopMetadataLossWatch();
   });
   const startupDiagnostics: ResourceDiagnostic[] = [];
+  const { sweepDaemonOutputsAtStartup } = await import('./daemon-startup-output-sweep.ts');
+  sweepDaemonOutputsAtStartup(baseDir, sessionsDir, (diagnostic) =>
+    startupDiagnostics.push(diagnostic),
+  );
   await deps.ownerLifecycle.configureForDaemonLock({
     stateDir: baseDir,
     hasDeviceClaimAuthority: (device) => processOwnsActiveDeviceClaim(device, env),

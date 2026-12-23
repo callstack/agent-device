@@ -376,7 +376,9 @@ test.each([undefined, '/client/downloads/checkout.mp4'])(
     );
     expect(started.ok).toBe(true);
     const output = harness.runtime.start.mock.calls[0]![0].outputPath;
-    expect(path.dirname(output)).toBe(harness.sessionStore.resolveSessionDir(ADDRESS));
+    expect(path.dirname(output)).toBe(
+      path.join(harness.sessionStore.resolveDaemonStateDir(), 'outputs'),
+    );
 
     await teardown(harness.sessionStore);
 

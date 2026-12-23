@@ -48,10 +48,12 @@ import { bindSessionPerfCapture } from '../../../core/session-capture-binding.ts
 import { withCaptureOutputOwnership } from '../../../core/capture-output-ownership.ts';
 import {
   assertRequestOwnsCapture,
-  assertTrackedPerformanceSourceLease,
   requestArtifactOwner,
-  retainPerfReportSource,
 } from '../../../resources/artifact-tracking.ts';
+import {
+  assertTrackedPerformanceSourceLease,
+  retainPerfReportSource,
+} from '../../../resources/perf-report-sources.ts';
 import type { ArtifactOwner } from '../../../core/tenant-owned-entry.ts';
 import { recordSessionAction } from '../../../core/session-action-recorder.ts';
 import {
@@ -362,10 +364,7 @@ async function startPerfCapture(
         ? 'app.perfetto-trace'
         : 'cpu.perf.data';
   const outPath = params.req.internal?.publicNetworkOnly
-    ? path.join(
-        params.sessionStore.ensureSessionDir(params.sessionName),
-        `${randomUUID()}-${fallback}`,
-      )
+    ? path.join(params.sessionStore.ensureCaptureOutputDir(), `${randomUUID()}-${fallback}`)
     : resolveNativeOutPath(params, request.outPath, fallback);
   const resourcePath = perfCaptureDurableResource.store.resolvePath(
     params.sessionStore.resolveSessionDir(params.sessionName),
@@ -498,7 +497,10 @@ function retainStoppedProfile(
   artifact: Readonly<{ owner: ArtifactOwner; daemonOwned: boolean }>,
 ): void {
   const profile = readProfileHandoff(completion);
-  if (artifact.daemonOwned) retainPerfReportSource(profile.outPath, artifact.owner);
+  if (artifact.daemonOwned) {
+    const release = retainPerfReportSource(profile.outPath, artifact.owner);
+    params.sessionStore.releaseAtRetirement(params.ref, release);
+  }
   const { owner: runtimeOwner, fence } = envelope;
   params.sessionStore.update(params.ref, {
     lastPerfProfile: {

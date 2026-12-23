@@ -101,7 +101,7 @@ The artifact tracker in `packages/daemon/src/resources/artifact-tracking.ts` is 
 - Before the write, record the producer's tenant, its lease verifier or an explicit unleased marker, and its session lifetime if it has one. Never infer the owner from the request that returns the output.
 - Validate and commit the bytes before delivery. A failed write leaves no download.
 - Listing and reading check the producer's tenant and lease, also after the lease ends. Stream the same file descriptor that was verified.
-- Give every downloadable output a finite retention and exact cleanup, including after a daemon restart. Cleanup touches only that output's storage and identity.
+- Give every downloadable output a finite retention and exact cleanup, including after a daemon restart. Cleanup touches only that output's storage and identity. A starting daemon removes the private outputs of its own state directory after it registers and before it accepts requests. It deletes nothing that it cannot attribute to that state directory, and it keeps the files of unfinished captures.
 - Recover an output only after its record is verified against the original producer proof.
 - A new output family uses the tracker. It gets no port, state machine, or lifetime rule of its own without a real case that the tracker cannot serve.
 
@@ -128,8 +128,12 @@ Each owner decides its transitions exhaustively in code. Race tests with control
 
 - `registerDownloadableArtifacts` still registers output from the response for families that are not converted. When the output carries no recorded producer, it falls back to the owner of the responding request (#4970).
 - Provider artifacts keep a bounded lookup by tenant after close, until a producer receipt exists ([#4950](https://github.com/callstack/agent-device/issues/4950)).
-- The tracker's index is in memory, and an orderly shutdown cleans up the outputs in it. A killed daemon leaves its output files behind: reserved files in the system temporary directory, and session directory files such as recording exports. No startup step removes them.
-- A retained CPU profile source has no expiry. Only its download expires.
+- The startup cleanup does not cover these files:
+  - Outputs of older versions, because nothing attributes them to a state directory.
+  - Outputs without a daemon-chosen random name, such as memory snapshots and CPU reports, and the staging directories of a command that was running.
+  - A reserved output root that it cannot remove, or that a daemon with another temporary directory recorded.
+- A capture that was unfinished at a kill keeps its files until the first start after its recovery. A trace or perf capture that its session never stopped keeps its file until the next start.
+- A retained CPU profile source lives until its session ends. A session without an idle timeout can stay open without limit.
 
 ## Rejected alternatives
 

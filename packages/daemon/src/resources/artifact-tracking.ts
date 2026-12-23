@@ -1,4 +1,4 @@
-import { outputFileIdentity } from '@agent-device/host-kit/file';
+import { outputFileIdentity, privateTemporaryRoot } from '@agent-device/host-kit/file';
 import { runtimeSlot } from '@agent-device/host-kit/runtime-slots';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -229,10 +229,7 @@ type ArtifactTrackingState = {
   artifacts: Map<string, ArtifactEntry>;
   reservations: Set<() => void>;
   uploads: Map<string, UploadEntry>;
-  retainedPerformanceSources: Map<
-    string,
-    { output: string; owner: ArtifactOwner; birthtimeMs: number }
-  >;
+  reservedRoot?: ReturnType<typeof privateTemporaryRoot>;
 };
 
 const ARTIFACT_TRACKING_SLOT = Symbol('artifactTracking');
@@ -243,7 +240,6 @@ const artifactTracking = (): ArtifactTrackingState =>
       artifacts: new Map(),
       reservations: new Set(),
       uploads: new Map(),
-      retainedPerformanceSources: new Map(),
     }),
     (state) => {
       for (const discard of state.reservations) discard();
@@ -255,8 +251,19 @@ const artifactTracking = (): ArtifactTrackingState =>
         clearTimeout(entry.timer);
         removeBestEffort(entry.tempDir);
       }
+      state.reservedRoot?.remove();
     },
   );
+
+/**
+ * Reserves outputs under one temporary root that `record` names, so the next daemon of this state
+ * directory can remove them. They stay out of the state directory: `simctl` cannot write to one on an
+ * external volume.
+ */
+export function reserveOutputsUnder(record: string): ReturnType<typeof privateTemporaryRoot> {
+  return (artifactTracking().reservedRoot = privateTemporaryRoot('agent-device-outputs-', record));
+}
+
 const pendingArtifacts = () => artifactTracking().artifacts;
 const pendingUploads = () => artifactTracking().uploads;
 const committedFileOutputDeliveries = new WeakMap<DaemonArtifact, (delivered: boolean) => void>();
@@ -304,9 +311,11 @@ export function reserveFileOutput(
   filename: string,
   producer: FileOutputProducer,
 ) {
-  const { artifacts, reservations } = artifactTracking();
+  const { artifacts, reservations, reservedRoot } = artifactTracking();
   const id = crypto.randomUUID();
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-device-output-'));
+  const directory = fs.mkdtempSync(
+    path.join(reservedRoot?.open() ?? os.tmpdir(), 'agent-device-output-'),
+  );
   const artifactPath = path.join(directory, path.basename(filename));
   const { lifetimeId, tenantId, leaseVerifier } = producer;
   const discard = () => {
@@ -510,42 +519,26 @@ function readOutputIdentity(artifactPath: string, noFollow = false): string | un
   }
 }
 
-/** Keeps the report source owner independently of the downloadable copy and latest handoff. */
-export function retainPerfReportSource(source: string, owner: ArtifactOwner): void {
-  const canonical = fs.realpathSync(source);
-  const stat = fs.statSync(canonical);
-  artifactTracking().retainedPerformanceSources.set(canonical, {
-    output: outputFileIdentity(stat),
-    birthtimeMs: stat.birthtimeMs,
-    owner,
-  });
-}
-
-/** Checks both resolved paths and source identities, including renamed or aliased sources. */
-export function assertTrackedPerformanceSourceLease(
-  canonical: string,
-  source: fs.Stats,
+/** Checks a performance capture that is still downloadable against its producer. */
+export function assertDownloadablePerformanceOwner(
+  output: string,
   req: Pick<DaemonRequest, 'internal' | 'meta' | 'flags'>,
 ): void {
-  const identity = outputFileIdentity(source);
-  const state = artifactTracking();
-  for (const [retainedPath, entry] of state.retainedPerformanceSources) {
-    if (
-      canonical === retainedPath ||
-      (identity === entry.output && source.birthtimeMs === entry.birthtimeMs)
-    ) {
-      assertRequestOwnsCapture(entry.owner, req, 'Performance capture');
-    }
+  for (const entry of pendingArtifacts().values()) {
+    if (entry.artifactType !== 'performance' || entry.output !== output) continue;
+    assertRequestOwnsCapture(
+      { tenantId: entry.tenantId, leaseVerifier: entry.leaseVerifier ?? null },
+      req,
+      'Performance capture',
+    );
   }
-  for (const entry of state.artifacts.values()) {
-    if (entry.artifactType === 'performance' && entry.output === identity) {
-      assertRequestOwnsCapture(
-        { tenantId: entry.tenantId, leaseVerifier: entry.leaseVerifier ?? null },
-        req,
-        'Performance capture',
-      );
-    }
-  }
+}
+
+/** Removes a daemon-owned file its session no longer needs, or lets its last download id remove it. */
+export function releaseDaemonFile(file: string): void {
+  const served = [...pendingArtifacts().values()].filter((entry) => entry.artifactPath === file);
+  for (const { sourceCleanup } of served) sourceCleanup.deleteAfterDownload = true;
+  if (served.length === 0) removeBestEffort(file);
 }
 
 export async function openDownloadableArtifact(
