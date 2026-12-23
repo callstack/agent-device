@@ -4,6 +4,7 @@ import { mkdtempForTest } from '@agent-device/test-kit';
 import assert from 'node:assert/strict';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { BuildContext, BuildRequest } from 'agent-device/plugins';
+import type { AppError } from '@agent-device/kernel/errors';
 import { limrunPlugin } from './plugin.ts';
 
 const sdk = vi.hoisted(() => ({
@@ -28,7 +29,7 @@ vi.mock('@limrun/api', () => ({
   },
 }));
 vi.mock('./download-file.ts', () => ({ downloadLimrunFile: sdk.download }));
-afterEach(() => vi.resetAllMocks());
+afterEach(() => vi.resetAllMocks().unstubAllEnvs());
 
 function setup() {
   const request: BuildRequest = {
@@ -79,9 +80,11 @@ function setup() {
 test('creates one cold, labelled, time-limited machine, syncs every staged path and deletes both resources', async () => {
   const { run, api, context, sync, xcodebuild } = setup();
   const output = await run();
-  expect(sdk.connect).toHaveBeenCalledWith(
-    expect.objectContaining({ apiKey: 'fixture', maxRetries: 0, logLevel: 'off' }),
-  );
+  expect(sdk.connect).toHaveBeenCalledWith({
+    apiKey: 'fixture',
+    baseURL: 'https://api.limrun.com',
+    logLevel: 'off',
+  });
   expect(api.create).toHaveBeenCalledWith(
     {
       wait: false,
@@ -89,7 +92,7 @@ test('creates one cold, labelled, time-limited machine, syncs every staged path 
       metadata: { labels: { buildId: 'unique' } },
       spec: { hardTimeout: '9m', role: { permissions: [] } },
     },
-    { signal: context.signal },
+    { signal: context.signal, maxRetries: 0 },
   );
   assert.equal(output.artifactPath, path.join('/private', 'app.tar.gz'));
   expect(context.log.mock.calls.flat()).toEqual([
@@ -196,7 +199,7 @@ test('never retries a lost create or reports a known job', async () => {
   expect(api.create).toHaveBeenCalledTimes(1);
   expect(api.list).toHaveBeenCalledExactlyOnceWith(
     { labelSelector: 'buildId=unique' },
-    { timeout: 2000 },
+    { signal: expect.any(AbortSignal) },
   );
   expect(context.started).not.toHaveBeenCalled();
   expect(context.ended).not.toHaveBeenCalled();
@@ -220,15 +223,24 @@ test('shortens a pending delete on cancel and clears its timers', async () => {
   }
 });
 
-test.each([400, 401, 403, 429, 408, 500])('classifies a create response of %i', async (status) => {
+test('refuses custom headers before connecting without disclosing them', async () => {
+  const { run } = setup();
+  vi.stubEnv('LIMRUN_CUSTOM_HEADERS', 'Authorization: private-value');
+  await expect(run()).rejects.toMatchObject({
+    message: 'Unset LIMRUN_CUSTOM_HEADERS before building.',
+    details: { reason: 'limrun_build_custom_headers', dispatched: 'no' },
+  });
+  expect(sdk.connect).not.toHaveBeenCalled();
+});
+
+const responses = [400, 401, 402, 403, 404, 422, 429, 408, 499, 500];
+test.each(responses)('classifies a create response of %i', async (status) => {
   const { run, api, context } = setup();
+  const uncertain = [408, 499, 500].includes(status);
   api.create.mockRejectedValue({ status, error: { message: 'Quota exceeded for fixture' } });
-  await assert.rejects(run(), (error) => {
-    const { details, message } = error as {
-      details: { status: number; dispatched?: string };
-      message: string;
-    };
-    assert.equal(details.dispatched, status === 408 || status >= 500 ? undefined : 'no');
+  await assert.rejects(run(), ({ details, message }: AppError) => {
+    assert.ok(details);
+    assert.equal(details.dispatched, uncertain ? undefined : 'no');
     assert.equal(details.status, status);
     assert.ok(message.includes(String(status)));
     assert.doesNotMatch(message, /fixture/);
@@ -237,7 +249,7 @@ test.each([400, 401, 403, 429, 408, 500])('classifies a create response of %i', 
   });
   expect(context.started).not.toHaveBeenCalled();
   expect(api.delete).not.toHaveBeenCalled();
-  expect(api.list).toHaveBeenCalledTimes(status === 408 || status >= 500 ? 1 : 0);
+  expect(api.list).toHaveBeenCalledTimes(uncertain ? 1 : 0);
 });
 
 test('keeps the first 20 distinct compiler errors across chunks without streaming the log', async () => {

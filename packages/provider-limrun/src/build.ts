@@ -21,6 +21,8 @@ import { downloadLimrunFile } from './download-file.ts';
 import { createInstanceStreamScrubber, safeTerminationReason } from './error-text.ts';
 
 const BUILD = {
+  // Clear LIMRUN_CUSTOM_HEADERS so the SDK cannot override the selected build account.
+  headers: { reason: 'limrun_build_custom_headers' },
   // Limrun returned no usable machine ID. Check the build ID before retrying.
   id: { reason: 'limrun_build_missing_id' },
   // The Xcode machine reached the hard time limit. Increase --max-build-minutes to retry.
@@ -178,8 +180,9 @@ async function compile(
 }
 
 async function recoverCreate(api: Limrun, buildId: string, context: BuildContext) {
+  const signal = AbortSignal.timeout(context.signal.aborted ? 400 : 2000);
   const page = await api.xcodeInstances
-    .list({ labelSelector: `buildId=${buildId}` }, { timeout: context.signal.aborted ? 400 : 2000 })
+    .list({ labelSelector: `buildId=${buildId}` }, { signal })
     .catch(() => undefined);
   const match = page?.items.find((item) => item.metadata.labels?.buildId === buildId);
   if (!match?.metadata.id?.trim()) return;
@@ -192,7 +195,8 @@ function createFailure(error: unknown, key: string) {
   const failure = limrunOrgApiError(error);
   if (!(failure instanceof AppError)) return failure;
   const status = failure.details?.status;
-  if (typeof status !== 'number' || status < 400 || status >= 500 || status === 408) return failure;
+  if (typeof status !== 'number' || ![400, 401, 402, 403, 404, 422, 429].includes(status))
+    return failure;
   const message = (error as { error?: { message?: unknown } }).error?.message;
   const reason =
     typeof message === 'string' ? safeTerminationReason(message, [key]) : failure.details?.reason;
@@ -211,10 +215,14 @@ export async function runLimrunBuild(request: BuildRequest, context: BuildContex
       dispatched: 'no',
     });
   const input = await buildInput(request);
+  if (process.env.LIMRUN_CUSTOM_HEADERS)
+    throw new AppError('INVALID_ARGS', 'Unset LIMRUN_CUSTOM_HEADERS before building.', {
+      ...BUILD.headers,
+      dispatched: 'no',
+    });
   const api = new Limrun({
     apiKey,
     baseURL: 'https://api.limrun.com',
-    ...LIMRUN_SINGLE_ATTEMPT,
     ...LIMRUN_ORG_CLIENT_LOGGING,
   });
   const { signal } = context;
@@ -228,7 +236,7 @@ export async function runLimrunBuild(request: BuildRequest, context: BuildContex
         metadata: { labels: { buildId } },
         spec: { hardTimeout: `${maxMinutes}m`, role: { permissions: [] } },
       },
-      { signal },
+      { signal, ...LIMRUN_SINGLE_ATTEMPT },
     )
     .catch(async (error: unknown) => {
       const failure = createFailure(error, apiKey);

@@ -59,12 +59,7 @@ export async function pluginBuilder(provider: string, env: NodeJS.ProcessEnv) {
   await primePluginConnections(env);
   const build = primed.get(resolveUserConfigPath(env))?.builders.get(provider);
   if (build) return build;
-  const { getProviderPluginDeclaration } =
-    await import('@agent-device/contracts/provider-plugin-catalog');
-  const name = getProviderPluginDeclaration(provider)?.package;
-  const failed = pluginLoadFailures(env).find(
-    (f) => f.provider === provider || (name && f.package === name),
-  );
+  const failed = pluginLoadFailures(env).find((f) => f.provider === provider);
   if (failed)
     throw new AppError(
       'COMMAND_FAILED',

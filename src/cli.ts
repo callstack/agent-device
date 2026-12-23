@@ -158,8 +158,8 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
       let logTailStopper: (() => void) | null = null;
       try {
         if (isBuildPreview(command, parsed.flags)) {
-          const { runBuild } = await import('./cli/commands/build.ts');
-          return await runBuild(host, parsed.flags, null);
+          const { previewBuild } = await import('./cli/commands/build.ts');
+          return await previewBuild(host, parsed.flags);
         }
         if (command === 'react-devtools') {
           if (ctx.cloudSession) {
@@ -224,9 +224,9 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
               }),
             });
             if (command === 'build') {
-              const { runBuild } = await import('./cli/commands/build.ts');
+              const { sendBuild } = await import('./cli/commands/build.ts');
               const { stateDir, remoteConfig, daemonBaseUrl } = parsed.flags;
-              return await runBuild(
+              return await sendBuild(
                 host,
                 { ...ctx.effectiveFlags, stateDir, remoteConfig, daemonBaseUrl },
                 client,

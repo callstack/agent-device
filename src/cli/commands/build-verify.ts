@@ -12,7 +12,7 @@ export const VERIFICATION = {
   output: { reason: 'build_output_unavailable' },
   // The caller canceled the build. After download, use artifactPath to retry install.
   canceled: { reason: 'build_canceled' },
-  // Select a booted iOS simulator that accepts install before starting a build.
+  // Select a booted iOS simulator that supports install and prepare before starting a build.
   device: { reason: 'build_device_unavailable' },
   // Install failed or did not identify an iOS bundle in the selected session. Retry install with artifactPath.
   install: { reason: 'build_install_failed' },
@@ -40,11 +40,10 @@ async function keepDownload(file: string, outDir: string, build: Record<string, 
 }
 
 export async function prepareVerification(
-  client: AgentDeviceClient | null,
+  client: AgentDeviceClient,
   flags: CliFlags,
   signal: AbortSignal,
 ) {
-  if (!client) throw new AppError('COMMAND_FAILED', 'Select a simulator.', VERIFICATION.device);
   const { session, device, udid, target, iosSimulatorDeviceSet } = flags;
   const selection = {
     session,
@@ -59,12 +58,11 @@ export async function prepareVerification(
     signal,
   } as const;
   const ready = await client.devices.capabilities(selection).catch((error: unknown) => {
-    throw new AppError(
-      'COMMAND_FAILED',
-      `Cannot select the build device. ${errorMessage(error)}`,
-      VERIFICATION.device,
-      error,
-    );
+    const message = signal.aborted
+      ? 'Build canceled during device selection.'
+      : `Cannot select the build device. ${errorMessage(error)}`;
+    const reason = signal.aborted ? VERIFICATION.canceled : VERIFICATION.device;
+    throw new AppError('COMMAND_FAILED', message, reason, error);
   });
   const selected = ready.device;
   if (
@@ -74,11 +72,12 @@ export async function prepareVerification(
     (udid && selected.id !== udid) ||
     selected.target !== 'mobile' ||
     !selected.booted ||
-    !ready.availableCommands.includes('install')
+    !ready.availableCommands.includes('install') ||
+    !ready.availableCommands.includes('prepare')
   )
     throw new AppError(
       'COMMAND_FAILED',
-      'Select a booted iOS simulator that supports install.',
+      'Select a booted iOS simulator that supports install and prepare.',
       VERIFICATION.device,
     );
   const scope = { ...selection, device: undefined, udid: selected.id };
@@ -150,7 +149,6 @@ function checkOpen(opened: AppOpenResult, bundleId: string, udid: string, sessio
     opened.appBundleId !== bundleId ||
     opened.initialSnapshotError ||
     !Array.isArray(opened.snapshot?.nodes) ||
-    opened.snapshot.appBundleId !== bundleId ||
     opened.snapshot.targetActivation
   )
     throw new Error('No independent first snapshot of the installed app.');

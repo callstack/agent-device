@@ -4,43 +4,57 @@ import type { CliFlags } from '@agent-device/contracts/command';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
 import { approvedBuild, checkBuildPlatform } from './build-run.ts';
-import { withBuildSource } from './build-source.ts';
+import { type Preview, withBuildSource } from './build-source.ts';
 import { writeCommandOutput } from './shared.ts';
 
 function size(bytes: number) {
   return `${bytes} byte${bytes === 1 ? '' : 's'}`;
 }
 
-export async function runBuild(
-  host: HostEnvironment,
-  flags: CliFlags,
-  client: AgentDeviceClient | null,
-) {
-  checkBuildPlatform(flags);
+const warning = 'The secret check looks at file names only.';
+
+function summary({ files }: Preview, builder?: string) {
+  const bytes = files.reduce((sum, file) => sum + file.bytes, 0);
+  const total = `${files.length} file${files.length === 1 ? '' : 's'}, ${size(bytes)}`;
+  return { bytes, total: builder ? `${total} to ${builder}` : total };
+}
+
+async function withBuildSignal(work: (signal: AbortSignal) => Promise<void>) {
   const controller = new AbortController();
-  const { signal } = controller;
   const cancel = () => controller.abort();
   process.once('SIGINT', cancel);
   process.once('SIGTERM', cancel);
   try {
+    await work(controller.signal);
+  } finally {
+    process.off('SIGINT', cancel);
+    process.off('SIGTERM', cancel);
+  }
+}
+
+export function sendBuild(host: HostEnvironment, flags: CliFlags, client: AgentDeviceClient) {
+  return withBuildSignal(async (signal) => {
     const extra = flags.sendFile ?? [];
-    const warning = 'The secret check looks at file names only.';
-    const destination = flags.builder ? ` to ${flags.builder}` : '';
-    const data = await withBuildSource(host, extra, signal, async (preview, dir, cleanup) => {
-      const bytes = preview.files.reduce((sum, file) => sum + file.bytes, 0);
-      const total = `${preview.files.length} file${preview.files.length === 1 ? '' : 's'}, ${size(bytes)}${destination}`;
-      if (!flags.sendSource) return { preview, bytes, total };
-      const message = `Approved ${total}. ${warning}`;
+    const data = await withBuildSource(host, extra, signal, (preview, dir, cleanup) => {
+      const message = `Approved ${summary(preview, flags.builder).total}. ${warning}`;
       return approvedBuild(flags, host.env, preview, dir, signal, client, message, cleanup);
     });
-    if ('buildId' in data)
-      return writeCommandOutput(
-        flags,
-        data,
-        () => `Build ${data.buildId} confirmed ${data.bundleId} in ${data.session}.`,
-      );
-    const { preview, bytes, total } = data;
-    const groups: Record<string, string[]> = {};
+    const { buildId, bundleId, session } = data;
+    await writeCommandOutput(
+      flags,
+      data,
+      () => `Build ${buildId} confirmed ${bundleId} in ${session}.`,
+    );
+  });
+}
+
+export async function previewBuild(host: HostEnvironment, flags: CliFlags) {
+  checkBuildPlatform(flags);
+  return withBuildSignal(async (signal) => {
+    const extra = flags.sendFile ?? [];
+    const preview = await withBuildSource(host, extra, signal, async (data) => data);
+    const { bytes, total } = summary(preview, flags.builder);
+    const groups: Partial<Record<(typeof preview.omitted)[number]['reason'], string[]>> = {};
     for (const f of preview.omitted) (groups[f.reason] ??= []).push(f.path);
     const npm = groups.secret?.find((f) => path.basename(f).toLowerCase() === '.npmrc');
     await writeCommandOutput(flags, { ...preview, bytes, builder: flags.builder, warning }, () =>
@@ -66,8 +80,5 @@ export async function runBuild(
         .filter(Boolean)
         .join('\n'),
     );
-  } finally {
-    process.off('SIGINT', cancel);
-    process.off('SIGTERM', cancel);
-  }
+  });
 }

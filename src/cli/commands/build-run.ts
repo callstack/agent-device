@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { registerDiagnosticSensitiveValue } from '@agent-device/host-kit/diagnostics';
-import { unavailableConnectPluginError } from '../connection/provider-policy.ts';
+import { unavailableProviderPluginError } from '../connection/provider-policy.ts';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
 import { AppError, errorMessage, type ReasonTable } from '@agent-device/kernel/errors';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
@@ -108,41 +108,35 @@ export async function approvedBuild(
   preview: Preview,
   sourceDir: string,
   signal: AbortSignal,
-  client: AgentDeviceClient | null,
+  client: AgentDeviceClient,
   approval: string,
   cleanup: BuildCleanup,
 ) {
   const { builder, platform, maxBuildMinutes: maxMinutes, buildKeyEnv } = flags;
-  if (!flags.sendSource || !builder || platform !== 'ios' || !maxMinutes)
+  if (!builder || platform !== 'ios' || !maxMinutes)
     throw new AppError(
       'INVALID_ARGS',
       'Specify --builder, --platform ios, --max-build-minutes and --send-source.',
       JOB.options,
     );
   const key = accountKey(env, buildKeyEnv);
+  let loadError: AppError | undefined;
   const build = await pluginBuilder(builder, env).catch((error: unknown) => {
     const { message, cause, pluginReason } = pluginFailure(error, key);
-    throw new AppError(
-      'COMMAND_FAILED',
-      `Could not load builder ${builder}. ${message}`,
-      { ...JOB.load, pluginReason },
-      cause,
-    );
+    const text = `Could not load builder ${builder}. ${message}`;
+    loadError = new AppError('COMMAND_FAILED', text, { ...JOB.load, pluginReason }, cause);
   });
   if (!build)
     throw (
-      unavailableConnectPluginError(builder, env) ??
+      unavailableProviderPluginError(builder, env) ??
+      loadError ??
       new AppError('INVALID_ARGS', 'No installed builder for this provider.', JOB.provider)
     );
   const verify = await prepareVerification(client, flags, signal);
   const buildId = randomUUID();
   const { callbacks, current } = jobProgress(key);
   if (signal.aborted)
-    throw new AppError(
-      'COMMAND_FAILED',
-      'Build canceled before submission.',
-      VERIFICATION.canceled,
-    );
+    throw new AppError('COMMAND_FAILED', 'Build canceled.', VERIFICATION.canceled);
   callbacks.log(approval);
   callbacks.log(`Build ${buildId}`);
   const request = {

@@ -91,7 +91,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `build_staging_failed` | The working files could not be staged. |
 | `build_output_unavailable` | The builder must return a regular file directly inside its private output directory. |
 | `build_canceled` | The caller canceled the build. After download, use artifactPath to retry install. |
-| `build_device_unavailable` | Select a booted iOS simulator that accepts install before starting a build. |
+| `build_device_unavailable` | Select a booted iOS simulator that supports install and prepare before starting a build. |
 | `build_install_failed` | Install failed or did not identify an iOS bundle in the selected session. Retry install with artifactPath. |
 | `build_open_unconfirmed` | Open did not capture the installed app without activating the target. The archive is at artifactPath. |
 | `build_foreground_unconfirmed` | The runner did not confirm the same app in the foreground. The archive is at artifactPath. |
@@ -1170,6 +1170,7 @@ These reasons can come from more than one command.
 | --- | --- |
 | `limrun_build_unsupported` | Specify an iOS scheme and select one workspace, Xcode project or Expo app in a subfolder. |
 | `limrun_build_input_unreadable` | Check that the staged project is readable and its package.json is valid JSON. |
+| `limrun_build_custom_headers` | Clear LIMRUN_CUSTOM_HEADERS so the SDK cannot override the selected build account. |
 | `limrun_build_missing_id` | Limrun returned no usable machine ID. Check the build ID before retrying. |
 | `limrun_build_time_limit` | The Xcode machine reached the hard time limit. Increase --max-build-minutes to retry. |
 | `limrun_build_stopped` | The machine stopped or the SDK stopped receiving build results. |
