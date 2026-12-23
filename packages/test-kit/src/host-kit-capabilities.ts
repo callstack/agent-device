@@ -26,6 +26,7 @@ export async function loadRealHostKitCapabilities() {
     isCommandTimeoutError: command.isCommandTimeoutError,
     commandDeveloperDir: command.commandDeveloperDir,
     captureDiagnosticTraceWriter: diagnostics.captureDiagnosticTraceWriter,
+    getDiagnosticsMeta: diagnostics.getDiagnosticsMeta,
     emitDiagnostic: diagnostics.emitDiagnostic,
     withDiagnosticsScope: diagnostics.withDiagnosticsScope,
     withDiagnosticTimer: diagnostics.withDiagnosticTimer,
