@@ -365,26 +365,51 @@ extension RunnerTests {
     XCTAssertEqual(captured.search.rect, SnapshotRect(x: 16, y: 840, width: 398, height: 44))
   }
 
-  /// When sibling containers have identical unlabelled sheet hosts, deduplication drops the second
-  /// container and host and reparents the remote root directly onto `Window`. `droppedParentIndex`
-  /// keeps the surviving host box visible to `normalized()` without altering the published parent.
+  /// When sibling containers have identical unlabelled sheet hosts AND a dropped full-screen bridge,
+  /// `droppedParentIndices` preserves every dropped twin nearest-first without altering `parentIndex`.
   @MainActor
   func testRegularTreeWalkTranslatesRemoteRootUnderDeduplicatedSiblingSheetHost() throws {
     let captured = try captureRemoteSheetNodes { remoteRoot in
       let hostA = ElementAttributesFixture(.other, Self.remoteSheetHostFrame)
-      let containerA = ElementAttributesFixture(.other, Self.remoteSheetHostFrame, children: [hostA])
-      let hostB = ElementAttributesFixture(.other, Self.remoteSheetHostFrame, children: [remoteRoot])
-      let containerB = ElementAttributesFixture(.other, Self.remoteSheetHostFrame, children: [hostB])
+      let containerA = ElementAttributesFixture(.other, Self.remoteSheetScreen, children: [hostA])
+      let bridgeB = ElementAttributesFixture(.other, Self.remoteSheetScreen, children: [remoteRoot])
+      let hostB = ElementAttributesFixture(.other, Self.remoteSheetHostFrame, children: [bridgeB])
+      let containerB = ElementAttributesFixture(.other, Self.remoteSheetScreen, children: [hostB])
       return [containerA, containerB]
     }
     let windowNode = try XCTUnwrap(captured.nodes.first { $0.type == "Window" })
+    let containerANode = try XCTUnwrap(
+      captured.nodes.first { $0.rect == SnapshotRect(Self.remoteSheetScreen) && $0.type == "Other" }
+    )
     let hostANode = try XCTUnwrap(
       captured.nodes.first { $0.rect == SnapshotRect(Self.remoteSheetHostFrame) && $0.type == "Other" }
     )
     XCTAssertEqual(captured.remoteRoot.parentIndex, windowNode.index)
-    XCTAssertEqual(captured.remoteRoot.droppedParentIndex, hostANode.index)
+    XCTAssertEqual(captured.remoteRoot.droppedParentIndices, [containerANode.index, hostANode.index, containerANode.index])
     XCTAssertEqual(captured.search.rect, SnapshotRect(x: 16, y: 840, width: 398, height: 44))
     XCTAssertEqual(captured.search.hittable, true)
+  }
+
+  /// A dropped bridge whose twin lives under a different branch must never import the twin's
+  /// ancestors (host A's origin must not leak into content presented under host B).
+  @MainActor
+  func testDroppedBridgeTwinDoesNotImportAnotherBranchsHostOrigin() throws {
+    let screen = CGRect(x: 0, y: 0, width: 800, height: 900)
+    let hostA = CGRect(x: 100, y: 200, width: 400, height: 500)
+    let hostB = CGRect(x: 300, y: 300, width: 400, height: 500)
+    let nodes = [
+      RawAXNode(index: 0, type: "Window", label: nil, identifier: nil, value: nil, rect: SnapshotRect(screen), enabled: true, focused: nil, selected: nil, hittable: false, depth: 0, parentIndex: nil, hiddenContentAbove: nil, hiddenContentBelow: nil),
+      RawAXNode(index: 1, type: "Other", label: nil, identifier: nil, value: nil, rect: SnapshotRect(hostA), enabled: true, focused: nil, selected: nil, hittable: false, depth: 1, parentIndex: 0, hiddenContentAbove: nil, hiddenContentBelow: nil),
+      RawAXNode(index: 2, type: "Other", label: nil, identifier: nil, value: nil, rect: SnapshotRect(screen), enabled: true, focused: nil, selected: nil, hittable: false, depth: 2, parentIndex: 1, hiddenContentAbove: nil, hiddenContentBelow: nil),
+      RawAXNode(index: 3, type: "Other", label: nil, identifier: nil, value: nil, rect: SnapshotRect(hostB), enabled: true, focused: nil, selected: nil, hittable: false, depth: 1, parentIndex: 0, hiddenContentAbove: nil, hiddenContentBelow: nil),
+      RawAXNode(index: 4, type: "Other", label: nil, identifier: nil, value: nil, rect: SnapshotRect(x: 0, y: 0, width: 400, height: 500), enabled: true, focused: nil, selected: nil, hittable: false, depth: 2, parentIndex: 3, hiddenContentAbove: nil, hiddenContentBelow: nil, isRemote: true, droppedParentIndices: [2]),
+      RawAXNode(index: 5, type: "TextField", label: "Field", identifier: nil, value: nil, rect: SnapshotRect(x: 16, y: 405, width: 200, height: 40), enabled: true, focused: nil, selected: nil, hittable: false, depth: 3, parentIndex: 4, hiddenContentAbove: nil, hiddenContentBelow: nil, isRemote: true),
+    ]
+    let normalized = SnapshotGeometrySpace.normalized(
+      nodes: nodes,
+      viewport: .reported(box: screen, interfaceOrientation: RunnerInterfaceOrientation.portrait)
+    )
+    XCTAssertEqual(normalized[5].rect, SnapshotRect(x: 316, y: 705, width: 200, height: 40))
   }
 }
 

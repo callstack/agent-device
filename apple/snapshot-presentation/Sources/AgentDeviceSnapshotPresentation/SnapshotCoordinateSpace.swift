@@ -268,7 +268,6 @@ extension SnapshotGeometrySpace {
     let carriers = SnapshotVisibilityFold.visibilityExemptCarrierTypes
     for (position, node) in nodes.enumerated() {
       let parentIndex = node.parentIndex.flatMap { $0 >= 0 && $0 < position ? $0 : nil }
-      let structuralIndex = structuralParentIndex(of: node, at: position)
       let parentSpace = parentIndex.map { spaces[$0] } ?? .appOrientation
       let baseSpace = space(
         reportedType: node.type,
@@ -277,31 +276,24 @@ extension SnapshotGeometrySpace {
         inheritedFrom: parentSpace,
         viewport: viewport
       )
-      let structuralType = structuralIndex.map { nodes[$0].type }
+      let ancestors = node.isRemote ? structuralAncestors(of: position, in: nodes) : []
+      let immediateParent = ancestors.first
       let structuralIsSurfaceHost = isSurfaceHost(
         isWindow: carriers.contains(node.type),
-        parentIsWindow: structuralType.map { carriers.contains($0) } ?? false
+        parentIsWindow: immediateParent.map { carriers.contains(nodes[$0].type) } ?? false
       )
       let nodeSpace: SnapshotGeometrySpace
       if node.isRemote,
-        let structuralIndex,
-        !nodes[structuralIndex].isRemote,
+        let immediateParent,
+        !nodes[immediateParent].isRemote,
         !structuralIsSurfaceHost,
-        !hasWebViewAncestor(from: structuralIndex, in: nodes),
-        !(parentIndex.map { hasWebViewAncestor(from: $0, in: nodes) } ?? false),
+        !ancestors.contains(where: { nodes[$0].type == "WebView" }),
         let offset = remoteHostOffset(
           for: node.rect.cgRect,
-          startingAt: structuralIndex,
+          ancestors: ancestors,
           in: nodes,
           spaces: spaces
-        ) ?? parentIndex.flatMap({
-          remoteHostOffset(
-            for: node.rect.cgRect,
-            startingAt: $0,
-            in: nodes,
-            spaces: spaces
-          )
-        })
+        )
       {
         nodeSpace = .windowContent(offset: offset)
       } else {
@@ -325,37 +317,38 @@ extension SnapshotGeometrySpace {
     return result
   }
 
-  private static func structuralParentIndex(of node: RawAXNode, at index: Int) -> Int? {
-    let candidate = node.droppedParentIndex ?? node.parentIndex
-    return candidate.flatMap { $0 >= 0 && $0 < index ? $0 : nil }
-  }
-
-  private static func hasWebViewAncestor(from startIndex: Int, in nodes: [RawAXNode]) -> Bool {
-    var current: Int? = startIndex
+  /// Collects this node's own ancestor chain from bottom to top: each dropped twin (own box and type
+  /// only — never the twin's ancestors, which may live on another branch) followed by the published
+  /// `parentIndex`, repeated up to the root.
+  private static func structuralAncestors(of nodeIndex: Int, in nodes: [RawAXNode]) -> [Int] {
+    var result: [Int] = []
+    var current: Int? = nodeIndex
     while let index = current {
-      if nodes[index].type == "WebView" { return true }
-      current = structuralParentIndex(of: nodes[index], at: index)
+      let node = nodes[index]
+      for dropped in node.droppedParentIndices where dropped >= 0 && dropped < nodeIndex {
+        result.append(dropped)
+      }
+      guard let parent = node.parentIndex, parent >= 0 && parent < index else { break }
+      result.append(parent)
+      current = parent
     }
-    return false
+    return result
   }
 
   private static func remoteHostOffset(
     for reportedBox: CGRect,
-    startingAt startIndex: Int,
+    ancestors: [Int],
     in nodes: [RawAXNode],
     spaces: [SnapshotGeometrySpace]
   ) -> CGSize? {
-    var current: Int? = startIndex
-    while let index = current {
-      let ancestor = nodes[index]
-      let orientedBox = spaces[index].orientedFrame(of: ancestor.rect.cgRect)
+    for index in ancestors {
+      let orientedBox = spaces[index].orientedFrame(of: nodes[index].rect.cgRect)
       if let offset = SnapshotContentTranslation.offset(
         reportedBox: reportedBox,
         viewportBox: orientedBox
       ) {
         return offset
       }
-      current = structuralParentIndex(of: ancestor, at: index)
     }
     return nil
   }

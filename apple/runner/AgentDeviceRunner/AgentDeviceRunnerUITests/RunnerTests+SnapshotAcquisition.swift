@@ -246,7 +246,7 @@ extension RunnerTests {
     index: Int,
     parentIndex: Int?,
     isRemote: Bool = false,
-    droppedParentIndex: Int? = nil
+    droppedParentIndices: [Int] = []
   ) -> RawAXNode {
     // Acquisition carries the frame the platform reported; `SnapshotGeometrySpace.normalized` turns
     // it into the app's orientation space and recomputes `hittable` from that one pass (#2661).
@@ -267,7 +267,7 @@ extension RunnerTests {
       hiddenContentAbove: nil,
       hiddenContentBelow: nil,
       isRemote: isRemote,
-      droppedParentIndex: droppedParentIndex
+      droppedParentIndices: droppedParentIndices
     )
   }
 
