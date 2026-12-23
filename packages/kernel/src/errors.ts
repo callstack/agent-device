@@ -461,7 +461,7 @@ export const INTERACTOR_BINDING_REFUSAL_REASONS = {
  */
 export const KEYBOARD_DISMISS_REASONS = {
   // The keyboard stayed up: the Apple runner leaves a visible keyboard alone and presses nothing, or
-  // the Android IME stayed visible after Escape key events, which may have reached the app.
+  // the Android IME stayed visible after one Escape key event, which may have reached the app.
   // `details.dispatched` says which.
   unavailable: { reason: 'keyboard_dismiss_unavailable' },
 } as const satisfies ReasonTable<'keyboard'>;

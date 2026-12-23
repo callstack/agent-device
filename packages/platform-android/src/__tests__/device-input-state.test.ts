@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, describe, test } from 'vitest';
+import { afterEach, beforeEach, describe, test, vi } from 'vitest';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 
 import { createAndroidPlatformRuntime } from '../runtime.ts';
@@ -526,6 +526,63 @@ test('dismissAndroidKeyboard sends escape keyevent and confirms hidden state', a
   );
 });
 
+test('dismissAndroidKeyboard sends one escape while the keyboard is still hiding', async () => {
+  let escapes = 0;
+  let readsAfterEscape = 0;
+  await withFakeAdb(
+    (args) => {
+      const flat = args.join(' ');
+      if (flat === 'shell dumpsys input_method') {
+        if (escapes > 0) readsAfterEscape += 1;
+        return readsAfterEscape > 3 ? 'mWindowVisible=false' : 'mWindowVisible=true';
+      }
+      if (flat === 'shell input keyevent 111') {
+        escapes += 1;
+        return '';
+      }
+      return { stderr: `unexpected args: ${flat}`, exitCode: 1 };
+    },
+    async ({ device }) => {
+      const result = await dismissAndroidKeyboard(device);
+      assert.equal(result.dismissed, true);
+      assert.equal(result.attempts, 1);
+      assert.equal(escapes, 1);
+    },
+  );
+});
+
+test('dismissAndroidKeyboard reads again after a slow read that began while the keyboard was hiding', async () => {
+  let escapes = 0;
+  let readsAfterEscape = 0;
+  let clock = Date.now();
+  const now = vi.spyOn(Date, 'now').mockImplementation(() => clock);
+  try {
+    await withFakeAdb(
+      (args) => {
+        const flat = args.join(' ');
+        if (flat === 'shell dumpsys input_method') {
+          if (escapes === 0) return 'mWindowVisible=true';
+          readsAfterEscape += 1;
+          clock += 5_000;
+          return readsAfterEscape > 1 ? 'mWindowVisible=false' : 'mWindowVisible=true';
+        }
+        if (flat === 'shell input keyevent 111') {
+          escapes += 1;
+          return '';
+        }
+        return { stderr: `unexpected args: ${flat}`, exitCode: 1 };
+      },
+      async ({ device }) => {
+        const result = await dismissAndroidKeyboard(device);
+        assert.equal(result.dismissed, true);
+        assert.equal(escapes, 1);
+      },
+    );
+  } finally {
+    now.mockRestore();
+  }
+});
+
 test('dismissAndroidKeyboard fails explicitly when non-navigation dismiss does not hide the keyboard', async () => {
   await withFakeAdb(
     (args) => {
@@ -547,7 +604,7 @@ test('dismissAndroidKeyboard fails explicitly when non-navigation dismiss does n
       });
 
       const flat = calls.map((args) => args.join(' '));
-      assert.ok(flat.includes('shell input keyevent 111'), flat.join('; '));
+      assert.equal(flat.filter((call) => call === 'shell input keyevent 111').length, 1);
       assert.equal(
         flat.some((call) => call === 'shell input keyevent 4'),
         false,
