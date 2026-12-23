@@ -374,7 +374,7 @@ function summarizeProviderScenarioFlagExclusions() {
     },
     {
       name: 'parser/client-only command flags',
-      owner: 'args, CLI, debug-symbols, debug-crashes, screenshot-diff, and batch tests',
+      owner: 'args, CLI, build, debug-symbols, debug-crashes, screenshot-diff, and batch tests',
       keys: [
         'artifact',
         'dsym',
