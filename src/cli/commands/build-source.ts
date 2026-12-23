@@ -207,6 +207,16 @@ async function stageLinks(preview: Preview, links: Set<Link>, dir: string, signa
   for (const link of links) preview.files.push(link);
 }
 
+async function stageEntry(root: string, dest: string, file: string, stat: Stats) {
+  try {
+    if (stat.isSymbolicLink()) return await readLink(root, file);
+    return await copy(root, dest, file, stat);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') sourceChanged(file);
+    throw error;
+  }
+}
+
 async function stageSources(
   host: HostEnvironment,
   named: Set<string>,
@@ -231,18 +241,10 @@ async function stageSources(
     if (!edited && stat.ctimeMs > started) sourceChanged(file);
     const dest = path.join(sourceDir, file);
     await fs.mkdir(path.dirname(dest), { recursive: true });
-    try {
-      if (stat.isSymbolicLink()) {
-        const target = await readLink(root, file);
-        links.add({ path: file, target, bytes: Buffer.byteLength(target), edited });
-      } else {
-        const bytes = await copy(root, dest, file, stat);
-        preview.files.push({ path: file, bytes, edited });
-      }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') sourceChanged(file);
-      throw error;
-    }
+    const value = await stageEntry(root, dest, file, stat);
+    if (typeof value === 'string')
+      links.add({ path: file, target: value, bytes: Buffer.byteLength(value), edited });
+    else preview.files.push({ path: file, bytes: value, edited });
   }
   await stageLinks(preview, links, sourceDir, signal);
   return preview;
