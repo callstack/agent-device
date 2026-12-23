@@ -520,7 +520,7 @@ extension RunnerTests {
     // The tap also focuses the field, which a clear can reach with focus unconfirmed.
 #if !os(tvOS)
     if !defersCaretTap {
-      try positionCaretBeforeClear(app: app, clear: clear, reader: &reader)
+      try reader.dispatch { try moveCaretToEnd(app: app, input: input) }
     }
 #endif
     // An input that stops answering once focused (#3060) cannot be read back, so it gets one burst.
@@ -872,40 +872,31 @@ extension RunnerTests {
     return focusedTextInput(app: app).flatMap(read)
   }
 
-  private func positionCaretBeforeClear(app: XCUIApplication, clear: ClearInput, reader: inout TextEntryReader) throws {
-    let input = clear.input
-#if os(iOS) && targetEnvironment(simulator)
-    if case .text = clear.value, let snapshot = input.snapshot, snapshotHasKeyboardFocus(snapshot),
-       let point = caretPoint(input) {
-      try reader.dispatch {
-        try runOnMainActor {
-          _ = try self.requireSynthesizedTap(app: app, x: point.x, y: point.y)
-        }.get()
-      }
-      // A HID contact does not wait for XCTest to resolve the anchor. Never send
-      // delete keys if the field disappeared, changed, or lost focus during the tap.
-      guard let fresh = try reader.input(), let after = fresh.snapshot,
-            snapshotHasKeyboardFocus(after), fresh.identity == input.identity,
-            fresh.frameOnScreen == input.frameOnScreen, textValueForClear(after) == clear.value
-      else { throw ClearFocusLost() }
+  private func moveCaretToEnd(app: XCUIApplication, input: ResolvedTextEntryInput) throws {
+#if os(tvOS)
+    return
+#else
+    // Both the point AND its dispatch must stay off the handle: this runs AFTER the command's own
+    // focus tap, and an input that stopped answering its resolving query on focus (#3060) makes
+    // every post-focus handle touch a recorder — `element.frame` records directly, and an
+    // element-anchored `coordinate(...).tap()` re-runs that same query to resolve its anchor when
+    // the action executes. The input's snapshot, read with nothing dispatched since, proves the handle
+    // answered moments earlier, not that it still answers at tap-dispatch time. So the point comes
+    // from the snapshot frame and
+    // goes out app-relative through `tapAt`, which resolves no element at all — the shape
+    // `waitForTextEntryReadinessAfterTap` settled on in #3237. With no trustworthy frame, or a
+    // zero-size one (how a departed handle reads), there is no point to dispatch — an edge-tap
+    // from a frame the field moved after records a failure or navigates away, the shape
+    // `clearTextInput`'s comment refuses — so degrade to the caller's point-free delete burst.
+    guard let frame = input.frameOnScreen, !frame.isEmpty else {
       return
     }
+    _ = try tapAt(
+      app: app,
+      x: frame.minX + max(2, frame.width - 4),
+      y: frame.minY + max(2, frame.height / 2)
+    )
 #endif
-    try reader.dispatch { try moveCaretToEnd(app: app, input: input) }
-  }
-
-  private func moveCaretToEnd(app: XCUIApplication, input: ResolvedTextEntryInput) throws {
-#if !os(tvOS)
-    guard let point = caretPoint(input) else { return }
-    _ = try tapAt(app: app, x: point.x, y: point.y)
-#endif
-  }
-
-  private func caretPoint(_ input: ResolvedTextEntryInput) -> CGPoint? {
-    // A field can stop answering on focus (#3060). Resolving its handle again
-    // for the tap can end the runner, so use only the snapshot's screen box.
-    guard let frame = input.frameOnScreen, !frame.isEmpty else { return nil }
-    return CGPoint(x: frame.minX + max(2, frame.width - 4), y: frame.minY + max(2, frame.height / 2))
   }
 
   private func normalizedElementText(_ value: Any?) -> String {
