@@ -130,8 +130,11 @@ export function readSnapshotNodeInteractionBounds(node: RawSnapshotNode): Rect |
 export type SnapshotNodeFloatingBars = Readonly<{
   /** Where over this node a bar takes touches. */
   areas: readonly Rect[];
-  /** This node's descendants in the complete tree, clipped to it. The presented tree may lack them. */
-  inner: readonly RawSnapshotNode[];
+  /**
+   * What the complete tree holds under every node with this frame, clipped to it. The presented tree
+   * may lack them. Absent when no node there has this frame, so nothing is known about its children.
+   */
+  inner?: readonly RawSnapshotNode[];
 }>;
 
 export function attachSnapshotNodeFloatingBars<T extends RawSnapshotNode>(

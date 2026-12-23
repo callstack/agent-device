@@ -234,6 +234,22 @@ test.each([
   assert.deepEqual(await press(simulatorSnapshot(tree, { depth: 3 })), expected);
 });
 
+test('a press never steps onto the sibling of a same-frame button it was promoted to', async () => {
+  const cell = { x: 16, y: 729, width: 370, height: 88 };
+  const [host, ...bar] = FLOATING_SEARCH;
+  const tree = listTree(cell, [
+    { type: 'Button', label: 'Open', rect: cell, parent: 3 },
+    { type: 'Button', label: 'Info', rect: { x: 181, y: 731, width: 40, height: 38 }, parent: 3 },
+    host!,
+    ...bar.map((shape) => ({ ...shape, parent: shape.parent! + 2 })),
+  ]);
+  const expected = { point: { x: 201, y: 773 }, warningReason: BESIDE_BAR };
+  assert.deepEqual(await press(runnerSnapshot(tree)), expected);
+  assert.deepEqual(await press(runnerSnapshot(tree, { scope: 'List' })), expected);
+  assert.deepEqual(await press(simulatorSnapshot(tree)), expected);
+  assert.deepEqual(await press(simulatorSnapshot(tree, { scope: 'List' })), expected);
+});
+
 test('fill beside the bar keeps both of its warnings', async () => {
   const snapshot = makeSnapshotState(
     runnerSnapshot(listTree({ ...ROW, y: 776, height: 20 }, FLOATING_SEARCH)),

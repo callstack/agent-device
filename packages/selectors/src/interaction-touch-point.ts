@@ -69,7 +69,7 @@ function stepClearOfFloatingBars(
 ): Point | undefined {
   const targetRect = normalizeRect(node.rect);
   const bars = readSnapshotNodeFloatingBars(node);
-  if (!targetRect || !bars) return undefined;
+  if (!targetRect || !bars?.inner) return undefined;
   const controls = bars.inner
     .filter(isSemanticTouchTarget)
     .flatMap(({ rect }) => (rect ? [{ rect }] : []));
