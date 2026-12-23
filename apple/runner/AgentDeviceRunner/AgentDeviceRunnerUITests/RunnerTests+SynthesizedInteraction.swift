@@ -27,11 +27,7 @@ extension RunnerTests {
         hint: "Retry after the app is foregrounded, or use a plain screenshot to choose coordinates."
       )
     }
-    guard let geometry = digitizerGeometry(
-      app: app,
-      surface: context.geometry,
-      fromResolvedWindow: context.resolvedWindow != nil
-    ) else {
+    guard let geometry = digitizerGeometry(app: app, surface: context.geometry) else {
       let unmeasured = Self.unmeasuredSoleDisplayOutcome(gesture: "drag").refusalText
       return .notDispatched(
         message: unmeasured?.message ?? "drag could not measure the display",
@@ -461,13 +457,6 @@ extension RunnerTests {
       return context
     }
     if let resolved = resolveRunnerWindowElement(app: app) {
-      let currentBinding = TargetAppBinding(
-        bundleId: mainOwned.bundleId,
-        processIdentifier: mainOwned.processIdentifier
-      )
-      if mainOwned.windowValidationFailedBinding == currentBinding {
-        mainOwned.windowValidationFailedBinding = nil
-      }
       geometry = surfaceGeometry(windowFrame: resolved.frame, app: app)
       let soleScreen = soleScreenGeometry(app: app, phoneOnly: true, orientation: geometry.orientation)
       windowSource = .resolved(
@@ -483,13 +472,8 @@ extension RunnerTests {
       guard let soleScreen else { return nil }
       geometry = soleScreen
       // The windows query just failed on this tree, so this gesture's keyboard probes would fail on
-      // it too, after XCTest's own retries. Retain the failure for this app binding so subsequent
-      // rotated taps stay on the AX-free deferred route instead of re-entering window retries (#5804).
+      // it too, after XCTest's own retries.
       health = .unavailable
-      mainOwned.windowValidationFailedBinding = TargetAppBinding(
-        bundleId: mainOwned.bundleId,
-        processIdentifier: mainOwned.processIdentifier
-      )
       windowSource = .soleScreen
     }
     return SynthesizedCoordinateContext(
@@ -509,26 +493,7 @@ extension RunnerTests {
   @MainActor
   func deferredWindowTapContext(app: XCUIApplication) -> SynthesizedCoordinateContext? {
 #if os(iOS)
-    guard requestLitPanel == nil,
-      let geometry = soleScreenGeometry(app: app, phoneOnly: true)
-    else { return nil }
-    let isPortrait = geometry.orientation == RunnerInterfaceOrientation.portrait
-    let isConfirmed = mainOwned.soleDisplayPortraitSize.map { size in
-      mainOwned.confirmedSoleDisplaySize == ConfirmedSoleDisplaySize(
-        portraitSize: size,
-        bundleId: mainOwned.bundleId,
-        processIdentifier: mainOwned.processIdentifier
-      )
-    } ?? false
-    let currentBinding = TargetAppBinding(
-      bundleId: mainOwned.bundleId,
-      processIdentifier: mainOwned.processIdentifier
-    )
-    let axChannelUnavailable =
-      mainOwned.accessibilityHealth == .unavailable
-      || mainOwned.windowValidationFailedBinding == currentBinding
-      || isSnapshotXCTestChannelPenalized(bundleId: mainOwned.bundleId)
-    guard isPortrait || isConfirmed || axChannelUnavailable else { return nil }
+    guard requestLitPanel == nil, let geometry = soleScreenGeometry(app: app, phoneOnly: true) else { return nil }
     return SynthesizedCoordinateContext(
       validating: geometry,
       windowSource: .deferred,
@@ -576,11 +541,7 @@ extension RunnerTests {
   }
 
   @MainActor
-  func digitizerGeometry(
-    app: XCUIApplication,
-    surface: SurfaceGeometry,
-    fromResolvedWindow: Bool = false
-  ) -> SurfaceGeometry? {
+  func digitizerGeometry(app: XCUIApplication, surface: SurfaceGeometry) -> SurfaceGeometry? {
     if surface.panelNativeSize != nil { return surface }
     guard XCUIScreen.screens.count == 1 else { return surface }
     switch surface.orientation {
@@ -590,40 +551,43 @@ extension RunnerTests {
     default:
       return surface
     }
+    let window = surface.windowOnScreen.rect
     let portraitSize = soleDisplayPortraitSize()
     if let portraitSize, Self.panelContainsWindow(
       portraitSize: portraitSize,
-      window: surface.windowOnScreen.rect,
+      window: window,
       orientation: surface.orientation
-    ) {
-      if fromResolvedWindow {
-        mainOwned.confirmedSoleDisplaySize = ConfirmedSoleDisplaySize(
-          portraitSize: portraitSize,
-          bundleId: mainOwned.bundleId,
-          processIdentifier: mainOwned.processIdentifier
-        )
-      }
-      return SurfaceGeometry(windowOnScreen: surface.windowOnScreen,
-                             panelNativeSize: portraitSize, orientation: surface.orientation)
-    }
-    if fromResolvedWindow, let portraitSize,
-      mainOwned.confirmedSoleDisplaySize?.portraitSize == portraitSize
-    {
-      mainOwned.confirmedSoleDisplaySize = nil
-    }
-    if let portraitSize, Self.panelCoversWindowSize(
+    ) || Self.panelCoversWindowSize(
       portraitSize: portraitSize,
-      window: surface.windowOnScreen.rect,
+      window: window,
       orientation: surface.orientation
     ) {
       return SurfaceGeometry(windowOnScreen: surface.windowOnScreen,
                              panelNativeSize: portraitSize, orientation: surface.orientation)
     }
     let routeAdmits = soleScreenRouteAdmits(app)
-    NSLog(
-      "AGENT_DEVICE_RUNNER_APP_SCREEN_UNRESOLVED stage=rotation-basis basis=%@",
-      routeAdmits ? "window" : "refused"
-    )
+    let basis = routeAdmits ? "window" : "refused"
+    if let portraitSize {
+      if let raw = mainOwned.soleDisplayMeasurement {
+        NSLog(
+          "AGENT_DEVICE_RUNNER_APP_SCREEN_UNRESOLVED stage=rotation-basis basis=%@ bounds=(%g,%g %gx%g) scale=%g points=(%gx%g) window=(%g,%g %gx%g)",
+          basis,
+          raw.bounds.origin.x, raw.bounds.origin.y, raw.bounds.size.width, raw.bounds.size.height,
+          raw.scale,
+          raw.points.width, raw.points.height,
+          window.origin.x, window.origin.y, window.size.width, window.size.height
+        )
+      } else {
+        NSLog(
+          "AGENT_DEVICE_RUNNER_APP_SCREEN_UNRESOLVED stage=rotation-basis basis=%@ bounds=unknown scale=unknown points=(%gx%g) window=(%g,%g %gx%g)",
+          basis,
+          portraitSize.width, portraitSize.height,
+          window.origin.x, window.origin.y, window.size.width, window.size.height
+        )
+      }
+    } else {
+      NSLog("AGENT_DEVICE_RUNNER_APP_SCREEN_UNRESOLVED stage=rotation-basis basis=%@", basis)
+    }
     return routeAdmits ? surface : nil
   }
 
@@ -793,11 +757,7 @@ extension RunnerTests {
     gesture: SynthesizedPointGesture
   ) -> PointGestureResolution {
     if let context {
-      guard let geometry = digitizerGeometry(
-        app: app,
-        surface: context.geometry,
-        fromResolvedWindow: context.resolvedWindow != nil
-      ) else {
+      guard let geometry = digitizerGeometry(app: app, surface: context.geometry) else {
         return .refused(Self.unmeasuredSoleDisplayOutcome(gesture: gesture.rawValue))
       }
       let point = geometry.digitizerPoint(from: SurfacePoint(CGPoint(x: x, y: y))).point
@@ -839,10 +799,12 @@ extension RunnerTests {
   @MainActor
   func soleDisplayPortraitSize() -> CGSize? {
     if let cached = mainOwned.soleDisplayPortraitSize { return cached }
-    let screen = RunnerSoleScreenSize()
+    let measurement = RunnerSoleScreenMeasurement()
+    let screen = measurement.points
     guard screen.width > 0, screen.height > 0 else { return nil }
     let size = CGSize(width: min(screen.width, screen.height), height: max(screen.width, screen.height))
     mainOwned.soleDisplayPortraitSize = size
+    mainOwned.soleDisplayMeasurement = measurement
     return size
   }
 
@@ -1062,11 +1024,7 @@ extension RunnerTests {
     guard let context = try synthesizedCoordinateContext(app: app) else {
       return .refused(.notDispatched(message: "\(gesture) could not resolve a surface", hint: nil))
     }
-    guard let geometry = digitizerGeometry(
-      app: app,
-      surface: context.geometry,
-      fromResolvedWindow: context.resolvedWindow != nil
-    ) else {
+    guard let geometry = digitizerGeometry(app: app, surface: context.geometry) else {
       let unmeasured = Self.unmeasuredSoleDisplayOutcome(gesture: gesture).refusalText
       return .refused(.notDispatched(
         message: unmeasured?.message ?? "\(gesture) could not measure the display",

@@ -994,12 +994,18 @@ extension RunnerTests {
       "an app not proven full-screen must refuse instead of using window bounds; the placed-window test covers it"
     )
     let cached = mainOwned.soleDisplayPortraitSize
-    let cachedConfirmation = mainOwned.confirmedSoleDisplaySize
+    let cachedMeasurement = mainOwned.soleDisplayMeasurement
     defer {
       mainOwned.soleDisplayPortraitSize = cached
-      mainOwned.confirmedSoleDisplaySize = cachedConfirmation
+      mainOwned.soleDisplayMeasurement = cachedMeasurement
     }
-    mainOwned.soleDisplayPortraitSize = CGSize(width: 320, height: 568)
+    let restoreDisplay = try overrideSoleScreenValues([
+      "bounds": NSValue(cgRect: CGRect(x: 0, y: 0, width: 640, height: 1136)),
+      "scale": NSNumber(value: 2),
+    ])
+    defer { restoreDisplay() }
+    mainOwned.soleDisplayPortraitSize = nil
+    XCTAssertNil(mainOwned.soleDisplayMeasurement)
 
     let window = CGRect(x: 0, y: 0, width: 844, height: 390)
     let tap = SurfacePoint<InterfaceScreenSpace>(CGPoint(x: 652, y: 330))
@@ -1017,6 +1023,10 @@ extension RunnerTests {
       XCTAssertNil(geometry.panelNativeSize)
       XCTAssertEqual(geometry.digitizerBasis.rect, window)
       XCTAssertEqual(geometry.digitizerPoint(from: tap).point, expectedPoint)
+      let raw = try XCTUnwrap(mainOwned.soleDisplayMeasurement)
+      XCTAssertEqual(raw.bounds, CGRect(x: 0, y: 0, width: 640, height: 1136))
+      XCTAssertEqual(raw.scale, 2)
+      XCTAssertEqual(raw.points, CGSize(width: 320, height: 568))
     }
   }
 
@@ -1030,12 +1040,17 @@ extension RunnerTests {
       "an app proven full-screen turns about its window; the full-screen test covers it"
     )
     let cached = mainOwned.soleDisplayPortraitSize
-    let cachedConfirmation = mainOwned.confirmedSoleDisplaySize
+    let cachedMeasurement = mainOwned.soleDisplayMeasurement
     defer {
       mainOwned.soleDisplayPortraitSize = cached
-      mainOwned.confirmedSoleDisplaySize = cachedConfirmation
+      mainOwned.soleDisplayMeasurement = cachedMeasurement
     }
-    mainOwned.soleDisplayPortraitSize = CGSize(width: 320, height: 568)
+    let restoreDisplay = try overrideSoleScreenValues([
+      "bounds": NSValue(cgRect: CGRect(x: 0, y: 0, width: 640, height: 1136)),
+      "scale": NSNumber(value: 2),
+    ])
+    defer { restoreDisplay() }
+    mainOwned.soleDisplayPortraitSize = nil
 
     let window = CGRect(x: 0, y: 0, width: 844, height: 390)
     for orientation in [RunnerInterfaceOrientation.landscapeRight, RunnerInterfaceOrientation.landscapeLeft] {
@@ -1160,11 +1175,7 @@ extension RunnerTests {
       "an app proven full-screen uses containment before falling back to window bounds"
     )
     let cached = mainOwned.soleDisplayPortraitSize
-    let cachedConfirmation = mainOwned.confirmedSoleDisplaySize
-    defer {
-      mainOwned.soleDisplayPortraitSize = cached
-      mainOwned.confirmedSoleDisplaySize = cachedConfirmation
-    }
+    defer { mainOwned.soleDisplayPortraitSize = cached }
     let ipadPortrait = CGSize(width: 1024, height: 1366)
     mainOwned.soleDisplayPortraitSize = ipadPortrait
 
@@ -1188,8 +1199,7 @@ extension RunnerTests {
   }
 
   /// #5804: a partially off-screen auxiliary window on an admitted full-screen iPhone whose
-  /// dimensions fit the reported display preserves that valid panel as its rotation basis without
-  /// confirming the deferred route.
+  /// dimensions fit the reported display preserves that valid panel as its rotation basis.
   @MainActor
   func testPartiallyOffScreenAuxiliaryWindowOnPhonePreservesValidPanelGeometry() throws {
     try XCTSkipUnless(XCUIScreen.screens.count == 1, "a multi-screen host keeps its panel's window box")
@@ -1198,14 +1208,9 @@ extension RunnerTests {
       "non-admitted placed windows are covered by testPartiallyOffScreenPlacedWindowPreservesValidPanelGeometry"
     )
     let cached = mainOwned.soleDisplayPortraitSize
-    let cachedConfirmation = mainOwned.confirmedSoleDisplaySize
-    defer {
-      mainOwned.soleDisplayPortraitSize = cached
-      mainOwned.confirmedSoleDisplaySize = cachedConfirmation
-    }
+    defer { mainOwned.soleDisplayPortraitSize = cached }
     let phonePortrait = CGSize(width: 390, height: 844)
     mainOwned.soleDisplayPortraitSize = phonePortrait
-    mainOwned.confirmedSoleDisplaySize = nil
 
     let auxiliaryWindow = CGRect(x: 700, y: 50, width: 200, height: 300)
     let tap = SurfacePoint<InterfaceScreenSpace>(CGPoint(x: 750, y: 100))
@@ -1214,376 +1219,11 @@ extension RunnerTests {
       panelNativeSize: nil,
       orientation: RunnerInterfaceOrientation.landscapeLeft
     )
-    let geometry = try XCTUnwrap(digitizerGeometry(app: app, surface: surface, fromResolvedWindow: true))
+    let geometry = try XCTUnwrap(digitizerGeometry(app: app, surface: surface))
     XCTAssertEqual(geometry.panelNativeSize, phonePortrait)
     XCTAssertEqual(geometry.digitizerBasis.rect, CGRect(x: 0, y: 0, width: 844, height: 390))
     XCTAssertEqual(geometry.digitizerPoint(from: tap).point, CGPoint(x: 100, y: 94))
-    XCTAssertNil(
-      mainOwned.confirmedSoleDisplaySize,
-      "a window that is not 4-edge contained must not confirm the deferred route"
-    )
   }
-
-#if targetEnvironment(simulator)
-  /// #5804: a plain coordinate tap command in landscape must not take the deferred route while the
-  /// reported display size is unconfirmed by a resolved window. When the screen reports 320x568 and
-  /// the resolved window is 844x390, tap (652, 330) must rotate against the resolved window
-  /// ((60, 652) in landscapeRight and (330, 192) in landscapeLeft), never (-10, 652) or (330, -84).
-  @MainActor
-  func testCoordinateTapCommandWithUndersizedDisplayAndLandscapeWindowDoesNotLandOffTarget() throws {
-    try XCTSkipUnless(XCUIScreen.screens.count == 1, "a multi-screen host keeps its panel's window box")
-    try XCTSkipUnless(
-      soleScreenRouteIsOpen(for: app),
-      "an app not proven full-screen refuses instead of using window bounds"
-    )
-    let cached = mainOwned.soleDisplayPortraitSize
-    let cachedConfirmation = mainOwned.confirmedSoleDisplaySize
-    defer {
-      mainOwned.soleDisplayPortraitSize = cached
-      mainOwned.confirmedSoleDisplaySize = cachedConfirmation
-    }
-
-    let restoreDisplay = try overrideSoleScreenValues([
-      "bounds": NSValue(cgRect: CGRect(x: 0, y: 0, width: 320, height: 568)),
-      "scale": NSNumber(value: 1),
-    ])
-    defer { restoreDisplay() }
-
-    let querySelector = #selector(getter: XCUIElementQuery.allElementsBoundByIndex)
-    let queryMethod = try XCTUnwrap(class_getInstanceMethod(XCUIElementQuery.self, querySelector))
-    let originalQuery = method_getImplementation(queryMethod)
-    let stubbedWindow = app.children(matching: .window).firstMatch
-    let queryBlock: @convention(block) (AnyObject) -> NSArray = { _ in [stubbedWindow] }
-    let queryImp = imp_implementationWithBlock(queryBlock)
-    method_setImplementation(queryMethod, queryImp)
-    defer {
-      method_setImplementation(queryMethod, originalQuery)
-      imp_removeBlock(queryImp)
-    }
-
-    let existsSelector = #selector(getter: XCUIElement.exists)
-    let existsMethod = try XCTUnwrap(class_getInstanceMethod(XCUIElement.self, existsSelector))
-    let originalExists = method_getImplementation(existsMethod)
-    let existsBlock: @convention(block) (AnyObject) -> Bool = { _ in true }
-    let existsImp = imp_implementationWithBlock(existsBlock)
-    method_setImplementation(existsMethod, existsImp)
-    defer {
-      method_setImplementation(existsMethod, originalExists)
-      imp_removeBlock(existsImp)
-    }
-
-    let frameSelector = #selector(getter: XCUIElement.frame)
-    let frameMethod = try XCTUnwrap(class_getInstanceMethod(XCUIElement.self, frameSelector))
-    let originalFrame = method_getImplementation(frameMethod)
-    let frameBlock: @convention(block) (AnyObject) -> CGRect = { _ in CGRect(x: 0, y: 0, width: 844, height: 390) }
-    let frameImp = imp_implementationWithBlock(frameBlock)
-    method_setImplementation(frameMethod, frameImp)
-    defer {
-      method_setImplementation(frameMethod, originalFrame)
-      imp_removeBlock(frameImp)
-    }
-
-    var stubbedOrientation = RunnerInterfaceOrientation.landscapeRight
-    let orientationSelector = #selector(RunnerSynthesizedGesture.interfaceOrientation(forApplication:))
-    let orientationMethod = try XCTUnwrap(class_getClassMethod(RunnerSynthesizedGesture.self, orientationSelector))
-    let originalOrientation = method_getImplementation(orientationMethod)
-    let orientationBlock: @convention(block) (AnyObject, AnyObject) -> Int = { _, _ in stubbedOrientation }
-    let orientationImp = imp_implementationWithBlock(orientationBlock)
-    method_setImplementation(orientationMethod, orientationImp)
-    defer {
-      method_setImplementation(orientationMethod, originalOrientation)
-      imp_removeBlock(orientationImp)
-    }
-
-    let restoreTouch = try replaceSimulatorTouchPreparation { _, _, _, _, _ in RunnerRecordedHIDTouch() }
-    defer {
-      RunnerRecordedHIDTouch.taps.removeAll()
-      restoreTouch()
-    }
-
-    mainOwned.app = app
-    mainOwned.bundleId = "com.callstack.agentdevice.runner"
-    clearSnapshotXCTestChannelPenalty(reason: "fresh-runner")
-
-    let resolvedWindow = try XCTUnwrap(resolveRunnerWindowElement(app: app))
-    XCTAssertEqual(resolvedWindow.frame, CGRect(x: 0, y: 0, width: 844, height: 390))
-
-    let expectations = [
-      (RunnerInterfaceOrientation.landscapeRight, CGPoint(x: 60, y: 652)),
-      (RunnerInterfaceOrientation.landscapeLeft, CGPoint(x: 330, y: 192)),
-    ]
-    for (orientation, expectedPoint) in expectations {
-      stubbedOrientation = orientation
-      RunnerRecordedHIDTouch.taps.removeAll()
-      mainOwned.soleDisplayPortraitSize = nil
-
-      XCTAssertNil(
-        deferredWindowTapContext(app: app),
-        "landscape tap must not defer window resolution before a resolved window confirms the display size"
-      )
-
-      let tap = try runnerCommandFixture(
-        #"{"appBundleId":"com.callstack.agentdevice.runner","command":"tap","commandId":"tap-undersized-\#(orientation)","x":652,"y":330,"synthesized":true,"coordinateTapTextInputEvidence":{"targetBundleId":"com.callstack.agentdevice.runner","point":{"x":652,"y":330},"textInputRects":[]}}"#
-      )
-      let response = try executeOnMainPrepared(command: tap, activeApp: app, activeAppBundleId: "com.callstack.agentdevice.runner")
-      XCTAssertTrue(response.ok, String(describing: response.error))
-      XCTAssertEqual(RunnerRecordedHIDTouch.taps.count, 1)
-      XCTAssertEqual(RunnerRecordedHIDTouch.taps.first?.point, expectedPoint)
-      XCTAssertNil(
-        mainOwned.confirmedSoleDisplaySize,
-        "an undersized reported display must not be confirmed by a larger resolved window"
-      )
-    }
-  }
-
-  /// #5804: a display size confirmed by a resolved window survives the per-command
-  /// `soleDisplayPortraitSize` reset so subsequent rotated taps keep the zero-query deferred route,
-  /// and is invalidated when the reported screen size or target binding changes.
-  @MainActor
-  func testConfirmedDisplaySizePersistsAcrossCommandResetAndInvalidatesOnChange() throws {
-    try XCTSkipUnless(XCUIScreen.screens.count == 1, "a multi-screen host keeps its panel's window box")
-    try XCTSkipUnless(
-      soleScreenRouteIsOpen(for: app),
-      "deferred taps only apply to sole-screen phones"
-    )
-    let cached = mainOwned.soleDisplayPortraitSize
-    let cachedConfirmation = mainOwned.confirmedSoleDisplaySize
-    let cachedBundleId = mainOwned.bundleId
-    let cachedPid = mainOwned.processIdentifier
-    let cachedHealth = mainOwned.accessibilityHealth
-    defer {
-      mainOwned.soleDisplayPortraitSize = cached
-      mainOwned.confirmedSoleDisplaySize = cachedConfirmation
-      mainOwned.bundleId = cachedBundleId
-      mainOwned.processIdentifier = cachedPid
-      mainOwned.accessibilityHealth = cachedHealth
-      clearSnapshotXCTestChannelPenalty(reason: "unit_test_cleanup")
-    }
-
-    var reportedBounds = CGRect(x: 0, y: 0, width: 390, height: 844)
-    let selector = #selector(NSObject.value(forKey:))
-    let inherited = try XCTUnwrap(class_getInstanceMethod(XCUIScreen.self, selector))
-    class_addMethod(XCUIScreen.self, selector, method_getImplementation(inherited), method_getTypeEncoding(inherited))
-    let target = try XCTUnwrap(class_getInstanceMethod(XCUIScreen.self, selector))
-    let original = method_getImplementation(target)
-    typealias ReadValue = @convention(c) (AnyObject, Selector, NSString) -> AnyObject?
-    let readValue = unsafeBitCast(original, to: ReadValue.self)
-    let read: @convention(block) (AnyObject, NSString) -> AnyObject? = { screen, key in
-      switch key as String {
-      case "bounds": return NSValue(cgRect: reportedBounds)
-      case "scale": return NSNumber(value: 1)
-      default: return readValue(screen, selector, key)
-      }
-    }
-    let readImp = imp_implementationWithBlock(read)
-    method_setImplementation(target, readImp)
-    defer {
-      method_setImplementation(target, original)
-      imp_removeBlock(readImp)
-    }
-
-    let orientationSelector = #selector(RunnerSynthesizedGesture.interfaceOrientation(forApplication:))
-    let orientationMethod = try XCTUnwrap(class_getClassMethod(RunnerSynthesizedGesture.self, orientationSelector))
-    let originalOrientation = method_getImplementation(orientationMethod)
-    let orientationBlock: @convention(block) (AnyObject, AnyObject) -> Int = { _, _ in
-      RunnerInterfaceOrientation.landscapeRight
-    }
-    let orientationImp = imp_implementationWithBlock(orientationBlock)
-    method_setImplementation(orientationMethod, orientationImp)
-    defer {
-      method_setImplementation(orientationMethod, originalOrientation)
-      imp_removeBlock(orientationImp)
-    }
-
-    mainOwned.bundleId = "com.example.confirmed"
-    mainOwned.processIdentifier = 1234
-    mainOwned.accessibilityHealth = .healthy
-    clearSnapshotXCTestChannelPenalty(reason: "test-setup")
-    mainOwned.soleDisplayPortraitSize = nil
-    mainOwned.confirmedSoleDisplaySize = nil
-
-    XCTAssertNil(deferredWindowTapContext(app: app), "unconfirmed rotated tap must resolve a window first")
-
-    let matchingSurface = SurfaceGeometry(
-      windowOnScreen: SurfaceRect(CGRect(x: 0, y: 0, width: 844, height: 390)),
-      panelNativeSize: nil,
-      orientation: RunnerInterfaceOrientation.landscapeRight
-    )
-    XCTAssertNotNil(digitizerGeometry(app: app, surface: matchingSurface, fromResolvedWindow: true))
-    XCTAssertEqual(
-      mainOwned.confirmedSoleDisplaySize,
-      ConfirmedSoleDisplaySize(
-        portraitSize: CGSize(width: 390, height: 844),
-        bundleId: "com.example.confirmed",
-        processIdentifier: 1234
-      )
-    )
-
-    // Simulate executePrepared resetting the per-command size cache on the next command.
-    mainOwned.soleDisplayPortraitSize = nil
-    let nextContext = try XCTUnwrap(deferredWindowTapContext(app: app))
-    guard case .deferred = nextContext.windowSource else {
-      return XCTFail("expected confirmed display size to keep the next rotated tap deferred")
-    }
-
-    // Changing the reported display size invalidates confirmation.
-    reportedBounds = CGRect(x: 0, y: 0, width: 320, height: 568)
-    mainOwned.soleDisplayPortraitSize = nil
-    XCTAssertNil(deferredWindowTapContext(app: app), "changed reported size must require window re-confirmation")
-
-    // Restoring the size for a different target binding also invalidates confirmation.
-    reportedBounds = CGRect(x: 0, y: 0, width: 390, height: 844)
-    mainOwned.soleDisplayPortraitSize = nil
-    mainOwned.bundleId = "com.example.other"
-    XCTAssertNil(deferredWindowTapContext(app: app), "changed target bundleId must require window re-confirmation")
-    mainOwned.bundleId = "com.example.confirmed"
-    mainOwned.processIdentifier = 5678
-    XCTAssertNil(deferredWindowTapContext(app: app), "changed processIdentifier must require window re-confirmation")
-  }
-
-  /// #5804: when the XCTest AX channel is already penalized or unavailable, rotated taps keep the
-  /// AX-free deferred route instead of falling back to blocking window queries.
-  @MainActor
-  func testPenalizedOrUnavailableAXChannelKeepsRotatedTapOnDeferredRoute() throws {
-    try XCTSkipUnless(XCUIScreen.screens.count == 1, "a multi-screen host keeps its panel's window box")
-    try XCTSkipUnless(
-      soleScreenRouteIsOpen(for: app),
-      "deferred taps only apply to sole-screen phones"
-    )
-    let cached = mainOwned.soleDisplayPortraitSize
-    let cachedConfirmation = mainOwned.confirmedSoleDisplaySize
-    let cachedBundleId = mainOwned.bundleId
-    let cachedHealth = mainOwned.accessibilityHealth
-    defer {
-      mainOwned.soleDisplayPortraitSize = cached
-      mainOwned.confirmedSoleDisplaySize = cachedConfirmation
-      mainOwned.bundleId = cachedBundleId
-      mainOwned.accessibilityHealth = cachedHealth
-      clearSnapshotXCTestChannelPenalty(reason: "unit_test_cleanup")
-    }
-
-    let orientationSelector = #selector(RunnerSynthesizedGesture.interfaceOrientation(forApplication:))
-    let orientationMethod = try XCTUnwrap(class_getClassMethod(RunnerSynthesizedGesture.self, orientationSelector))
-    let originalOrientation = method_getImplementation(orientationMethod)
-    let orientationBlock: @convention(block) (AnyObject, AnyObject) -> Int = { _, _ in
-      RunnerInterfaceOrientation.landscapeRight
-    }
-    let orientationImp = imp_implementationWithBlock(orientationBlock)
-    method_setImplementation(orientationMethod, orientationImp)
-    defer {
-      method_setImplementation(orientationMethod, originalOrientation)
-      imp_removeBlock(orientationImp)
-    }
-
-    mainOwned.bundleId = "com.example.penalized"
-    mainOwned.soleDisplayPortraitSize = CGSize(width: 390, height: 844)
-    mainOwned.confirmedSoleDisplaySize = nil
-    clearSnapshotXCTestChannelPenalty(reason: "test-setup")
-
-    mainOwned.accessibilityHealth = .healthy
-    XCTAssertNil(deferredWindowTapContext(app: app), "healthy unconfirmed channel resolves a window")
-
-    mainOwned.accessibilityHealth = .unavailable
-    let unavailableContext = try XCTUnwrap(deferredWindowTapContext(app: app))
-    guard case .deferred = unavailableContext.windowSource else {
-      return XCTFail("unavailable AX channel must keep rotated taps deferred")
-    }
-
-    mainOwned.accessibilityHealth = .healthy
-    penalizeSnapshotXCTestChannel(bundleId: "com.example.penalized", reason: "unit_test")
-    let penalizedContext = try XCTUnwrap(deferredWindowTapContext(app: app))
-    guard case .deferred = penalizedContext.windowSource else {
-      return XCTFail("penalized AX channel must keep rotated taps deferred")
-    }
-  }
-
-  /// #5804: when rotated-tap window validation hits an AX rejection on a bridge-only app whose
-  /// `accessibilityHealth` is `.unknown` with no penalty, the failure is retained for that app
-  /// binding so subsequent rotated taps take the AX-free deferred route without re-querying windows.
-  @MainActor
-  func testWindowValidationAXRejectionIsRetainedForAppBinding() throws {
-    try XCTSkipUnless(XCUIScreen.screens.count == 1, "a multi-screen host keeps its panel's window box")
-    try XCTSkipUnless(
-      soleScreenRouteIsOpen(for: app),
-      "deferred taps only apply to sole-screen phones"
-    )
-    let cached = mainOwned.soleDisplayPortraitSize
-    let cachedConfirmation = mainOwned.confirmedSoleDisplaySize
-    let cachedFailedBinding = mainOwned.windowValidationFailedBinding
-    let cachedBundleId = mainOwned.bundleId
-    let cachedPid = mainOwned.processIdentifier
-    let cachedHealth = mainOwned.accessibilityHealth
-    defer {
-      mainOwned.soleDisplayPortraitSize = cached
-      mainOwned.confirmedSoleDisplaySize = cachedConfirmation
-      mainOwned.windowValidationFailedBinding = cachedFailedBinding
-      mainOwned.bundleId = cachedBundleId
-      mainOwned.processIdentifier = cachedPid
-      mainOwned.accessibilityHealth = cachedHealth
-      clearSnapshotXCTestChannelPenalty(reason: "unit_test_cleanup")
-    }
-
-    let orientationSelector = #selector(RunnerSynthesizedGesture.interfaceOrientation(forApplication:))
-    let orientationMethod = try XCTUnwrap(class_getClassMethod(RunnerSynthesizedGesture.self, orientationSelector))
-    let originalOrientation = method_getImplementation(orientationMethod)
-    let orientationBlock: @convention(block) (AnyObject, AnyObject) -> Int = { _, _ in
-      RunnerInterfaceOrientation.landscapeRight
-    }
-    let orientationImp = imp_implementationWithBlock(orientationBlock)
-    method_setImplementation(orientationMethod, orientationImp)
-    defer {
-      method_setImplementation(orientationMethod, originalOrientation)
-      imp_removeBlock(orientationImp)
-    }
-
-    var queryCount = 0
-    let querySelector = #selector(getter: XCUIElementQuery.allElementsBoundByIndex)
-    let queryMethod = try XCTUnwrap(class_getInstanceMethod(XCUIElementQuery.self, querySelector))
-    let originalQuery = method_getImplementation(queryMethod)
-    let queryBlock: @convention(block) (AnyObject) -> NSArray = { _ in
-      queryCount += 1
-      return []
-    }
-    let queryImp = imp_implementationWithBlock(queryBlock)
-    method_setImplementation(queryMethod, queryImp)
-    defer {
-      method_setImplementation(queryMethod, originalQuery)
-      imp_removeBlock(queryImp)
-    }
-
-    mainOwned.bundleId = "com.example.bridge-only"
-    mainOwned.processIdentifier = 2468
-    mainOwned.accessibilityHealth = .unknown
-    mainOwned.soleDisplayPortraitSize = CGSize(width: 390, height: 844)
-    mainOwned.confirmedSoleDisplaySize = nil
-    mainOwned.windowValidationFailedBinding = nil
-    clearSnapshotXCTestChannelPenalty(reason: "test-setup")
-
-    // First tap: unconfirmed + unknown AX health -> must try window validation, which rejects.
-    XCTAssertNil(deferredWindowTapContext(app: app))
-    let firstContext = try XCTUnwrap(try synthesizedCoordinateContext(app: app))
-    XCTAssertEqual(firstContext.accessibilityHealth, .unavailable)
-    XCTAssertEqual(queryCount, 1)
-    XCTAssertEqual(
-      mainOwned.windowValidationFailedBinding,
-      TargetAppBinding(bundleId: "com.example.bridge-only", processIdentifier: 2468)
-    )
-
-    // Second tap on the same binding: uses AX-free deferred route without querying windows again.
-    let secondContext = try XCTUnwrap(deferredWindowTapContext(app: app))
-    guard case .deferred = secondContext.windowSource else {
-      return XCTFail("subsequent rotated tap must stay on the deferred route after AX validation rejection")
-    }
-    XCTAssertEqual(queryCount, 1)
-
-    // Changing the app binding resets the bypass so the new binding validates again.
-    mainOwned.processIdentifier = 9999
-    XCTAssertNil(deferredWindowTapContext(app: app))
-    mainOwned.processIdentifier = 2468
-    mainOwned.bundleId = "com.example.other-app"
-    XCTAssertNil(deferredWindowTapContext(app: app))
-  }
-#endif
 
 #if targetEnvironment(simulator)
   /// #4091: a portrait turn leaves the point as it is, so an unreadable display box does not refuse

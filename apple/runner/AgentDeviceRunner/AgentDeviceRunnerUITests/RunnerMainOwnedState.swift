@@ -1,20 +1,5 @@
 import XCTest
 
-/// Identity of the target app binding used to scope per-target runner observations.
-struct TargetAppBinding: Equatable {
-  let bundleId: String?
-  let processIdentifier: Int?
-}
-
-/// Display size confirmed by a resolved window for one app target binding. Persists across the
-/// per-command `soleDisplayPortraitSize` reset so rotated taps can keep taking the zero-query
-/// deferred route while the screen size and target binding match (#5804).
-struct ConfirmedSoleDisplaySize: Equatable {
-  let portraitSize: CGSize
-  let bundleId: String?
-  let processIdentifier: Int?
-}
-
 /// Runner state only the main thread reads or writes. Off-main code reads target identity from a
 /// `SnapshotCaptureTarget` taken on main and writes through `applyMainOwnedSnapshotState`.
 @MainActor
@@ -31,11 +16,18 @@ final class RunnerMainOwnedState {
   /// The device's only screen in portrait points, kept for the rest of the command after its first
   /// successful read. Each command reads it again, because display scaling can change it while the
   /// runner runs; orientation is applied per gesture.
-  var soleDisplayPortraitSize: CGSize?
-  /// Last `soleDisplayPortraitSize` confirmed by a resolved window for the current app binding.
-  var confirmedSoleDisplaySize: ConfirmedSoleDisplaySize?
-  /// Target app binding whose window validation failed with an AX rejection (#5804).
-  var windowValidationFailedBinding: TargetAppBinding?
+  var soleDisplayPortraitSize: CGSize? {
+    didSet {
+#if os(iOS)
+      soleDisplayMeasurement = nil
+#endif
+    }
+  }
+#if os(iOS)
+  /// Raw `bounds`, `scale`, and `points` for the current `soleDisplayPortraitSize` read, logged
+  /// only when the reported panel fails window containment (#5804).
+  var soleDisplayMeasurement: RunnerScreenMeasurement?
+#endif
 
   nonisolated init() {}
 }
