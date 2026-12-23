@@ -59,13 +59,13 @@ const SCHEMA_ONLY_CLI_COMMAND_SCHEMAS = {
     text: {
       summary: 'Preview sources or request an iOS build',
       description:
-        'Stage tracked working files from the Git repository, including edits and tracked files that match ignore rules. Show edited and explicitly included files, tracked omissions, the count of omitted nonignored untracked files and totals. Use --json for the full list. Without --send-source the preview stays offline. To approve a paid build, specify --builder, --platform ios, --max-build-minutes, --build-key-env and --send-source. The secret check uses file names only. This CLI refuses submission when it cannot verify the app.',
+        'Stage tracked working files from the Git repository, including edits and tracked files that match ignore rules. Show edited and explicitly included files, tracked omissions, the count of omitted nonignored untracked files and totals. Use --json for the full list. Without --send-source the preview stays offline. To approve a paid build, specify --builder, --platform ios, --max-build-minutes, --build-key-env and --send-source. The secret check uses file names only. Limrun requires a scheme and the Git root. Select a booted iOS simulator. After install, the first snapshot and foreground app state must confirm the same app.',
       cliDetail:
         'Git filters other than lfs, ident, --skip-worktree and --assume-unchanged can hide local changes. The preview omits these files (hidden-edits) or marks them edited if included. Use --send-file once per hidden, untracked or sensitive file to include it. Paths start at the repository root. Sensitive names include .env, .env.*, .envrc, *.env, credentials.json, .npmrc, .netrc, id_rsa, id_ecdsa, id_ed25519 and files ending in .pem, .key, .p8, .p12, .pfx, .mobileprovision, .keystore or .jks. A link needs a staged target. External links, submodules and Git LFS pointers stop the preview.',
     },
     allowedFlags: BUILD_FLAGS,
     explicitOnlyFlags: BUILD_FLAGS,
-    supportedFlags: [],
+    supportedFlags: COMMON_COMMAND_SUPPORTED_FLAG_KEYS,
   },
   plugins: {
     text: {

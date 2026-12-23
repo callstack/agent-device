@@ -11,6 +11,7 @@ import { resolveProxyLeaseState, type ResolvedLeaseState } from './proxy-lease-d
 
 const leaseDeferredCommands = new Set([
   'artifacts',
+  'build',
   'connect',
   'connection',
   'close',

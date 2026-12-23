@@ -2,48 +2,63 @@ import { randomUUID } from 'node:crypto';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { registerDiagnosticSensitiveValue } from '@agent-device/host-kit/diagnostics';
 import { makeHostTemporaryDirectory, removeHostPath } from '@agent-device/host-kit/host-file';
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { settleWithin } from '@agent-device/host-kit/settle-within';
+import { AppError, errorMessage, type ReasonTable } from '@agent-device/kernel/errors';
+import type { AgentDeviceClient } from '@agent-device/command-surface';
+import { prepareVerification } from './build-verify.ts';
 import { pluginBuilder } from '@agent-device/plugins/connection';
 import type { BuildContext, BuildSupport } from '@agent-device/plugins/contract';
 import { writeStderr } from '../process-exit.ts';
 import type { Preview } from './build-source.ts';
 
 const BUILD_JOB_REASONS = {
-  // Specify the builder, iOS platform and a positive vendor time limit.
+  // Specify --send-source, a builder, iOS and a positive vendor time limit.
   options: { reason: 'build_invalid_options' },
   // Name an environment variable that holds the build account key.
   key: { reason: 'build_key_required' },
-  // The installed provider does not supply a builder.
+  // The selected provider has no installed builder.
   provider: { reason: 'build_provider_unavailable' },
-  // The client cannot verify the result. No build was requested.
-  verifier: { reason: 'build_verifier_unavailable' },
+  // The selected plugin could not load. Check pluginReason.
+  load: { reason: 'build_plugin_load_failed' },
   // The provider did not confirm the end of compute. Check the build and job IDs.
   uncertain: { reason: 'build_end_unconfirmed' },
   // The client could not prepare a private download directory.
   output: { reason: 'build_output_unavailable' },
   // Compute ended but the build or download failed.
   failed: { reason: 'build_run_failed' },
-  // The caller canceled the build and the provider confirmed the end of compute.
+  // The caller canceled before submission or after compute stopped.
   canceled: { reason: 'build_canceled' },
 } as const satisfies ReasonTable<'build'>;
 
 type Job = { state: 'not-started' } | { state: 'running' | 'ended'; id: string; url?: string };
-export type VerifyBuild = (path: string, outDir: string, signal: AbortSignal) => Promise<void>;
 
 async function waitForBuild(signal: AbortSignal, run: () => ReturnType<BuildSupport['run']>) {
-  let timer: NodeJS.Timeout | undefined;
-  const { promise, reject } = Promise.withResolvers<never>();
-  const cancel = () => {
-    timer = setTimeout(reject, 3000);
-  };
-  signal.throwIfAborted();
+  const { promise, resolve, reject } = Promise.withResolvers<
+    Awaited<ReturnType<typeof run>> | undefined
+  >();
+  const cancel = () => resolve(undefined);
   signal.addEventListener('abort', cancel, { once: true });
   try {
-    return await Promise.race([run(), promise]);
+    const work = run();
+    void work.then(resolve, reject);
+    const output = await promise;
+    if (output) return output;
+    await settleWithin(() => work, 3000);
+    throw signal.reason;
   } finally {
     signal.removeEventListener('abort', cancel);
-    clearTimeout(timer);
   }
+}
+
+function pluginFailure(error: unknown, key: string) {
+  const clean = (text: string) => text.replaceAll(key, '[redacted]').slice(0, 500);
+  const message = clean(errorMessage(error));
+  const reason = error instanceof AppError ? error.details?.reason : undefined;
+  const cause =
+    error instanceof Error && error.message === message
+      ? error
+      : new Error(message, { cause: error });
+  return { message, cause, pluginReason: typeof reason === 'string' ? clean(reason) : undefined };
 }
 
 function jobProgress(key: string) {
@@ -86,7 +101,8 @@ export async function approvedBuild(
   preview: Preview,
   sourceDir: string,
   signal: AbortSignal,
-  verify?: VerifyBuild,
+  client: AgentDeviceClient | null,
+  approval: string,
 ) {
   const { builder, platform, maxBuildMinutes: maxMinutes, buildKeyEnv } = flags;
   if (!flags.sendSource || !builder || platform !== 'ios' || !maxMinutes)
@@ -96,19 +112,22 @@ export async function approvedBuild(
       BUILD_JOB_REASONS.options,
     );
   const key = accountKey(env, buildKeyEnv);
-  const build = await pluginBuilder(builder, env).catch(() => undefined);
+  const build = await pluginBuilder(builder, env).catch((error: unknown) => {
+    const { message, cause, pluginReason } = pluginFailure(error, key);
+    throw new AppError(
+      'COMMAND_FAILED',
+      `Could not load builder ${builder}. ${message}`,
+      { ...BUILD_JOB_REASONS.load, pluginReason },
+      cause,
+    );
+  });
   if (!build)
     throw new AppError(
       'INVALID_ARGS',
       'No installed builder for this provider.',
       BUILD_JOB_REASONS.provider,
     );
-  if (!verify)
-    throw new AppError(
-      'UNSUPPORTED_OPERATION',
-      'App verification unavailable. Nothing sent.',
-      BUILD_JOB_REASONS.verifier,
-    );
+  const verify = await prepareVerification(client, flags, signal);
   const buildId = randomUUID();
   const { callbacks, current } = jobProgress(key);
   const outDir = await makeHostTemporaryDirectory('agent-device-output-').catch(() => {
@@ -119,6 +138,13 @@ export async function approvedBuild(
     );
   });
   try {
+    if (signal.aborted)
+      throw new AppError(
+        'COMMAND_FAILED',
+        'Build canceled before submission.',
+        BUILD_JOB_REASONS.canceled,
+      );
+    callbacks.log(approval);
     callbacks.log(`Build ${buildId}`);
     const request = {
       buildId,
@@ -132,13 +158,29 @@ export async function approvedBuild(
     } as const;
     const context = { ...callbacks, env: { AGENT_DEVICE_BUILD_KEY: key }, signal };
     const output = await waitForBuild(signal, () => build.run(request, context)).catch(
-      () => undefined,
+      (error: unknown) => {
+        const failure = pluginFailure(error, key);
+        if (
+          current().state === 'not-started' &&
+          error instanceof AppError &&
+          error.code === 'INVALID_ARGS'
+        )
+          throw new AppError(
+            'INVALID_ARGS',
+            failure.message,
+            { ...BUILD_JOB_REASONS.options, pluginReason: failure.pluginReason },
+            failure.cause,
+          );
+        throw jobFailure(current(), buildId, signal.aborted, preview, failure);
+      },
     );
     const job = current();
-    if (!output || job.state !== 'ended' || signal.aborted)
-      throw jobFailure(job, buildId, signal.aborted, preview);
-    await verify(output.artifactPath, outDir, signal);
-    return { buildId, job };
+    if (signal.aborted)
+      throw jobFailure(job, buildId, true, preview, pluginFailure(signal.reason, key));
+    const warning = job.state === 'ended' ? undefined : `Build ${buildId}. ${jobStatus(job)}`;
+    if (warning) callbacks.log(warning);
+    const result = await verify(output.artifactPath, outDir, { buildId, job, warning });
+    return { buildId, job, warning, ...result };
   } finally {
     await removeHostPath(outDir).catch(() =>
       writeStderr(`Warning: Could not remove ${JSON.stringify(outDir)}.\n`),
@@ -146,19 +188,25 @@ export async function approvedBuild(
   }
 }
 
-function jobFailure(job: Job, buildId: string, canceled: boolean, preview: Preview) {
+function jobStatus(job: Job) {
+  if (job.state === 'not-started') return 'A job may exist and still be running.';
+  return `Job ${job.id} ${job.state === 'running' ? 'may still be running' : 'ended'}.`;
+}
+
+function jobFailure(
+  job: Job,
+  buildId: string,
+  canceled: boolean,
+  preview: Preview,
+  failure: ReturnType<typeof pluginFailure>,
+) {
   const omitted = preview.omitted.map((f) => f.path);
   const status = job.state === 'ended' ? (canceled ? 'canceled' : 'failed') : 'uncertain';
-  const warning =
-    job.state === 'not-started'
-      ? 'A job may exist and still be running.'
-      : job.state === 'running'
-        ? `Job ${job.id} may still be running.`
-        : `Job ${job.id} ended.`;
   const files = omitted.length ? ' Omitted tracked files: ' + JSON.stringify(omitted) : '';
   return new AppError(
     'COMMAND_FAILED',
-    `Build ${buildId} ${canceled ? 'canceled' : 'failed'}. ${warning}${files}`,
-    { ...BUILD_JOB_REASONS[status], buildId, job, omitted },
+    `Build ${buildId} ${canceled ? 'canceled' : 'failed'}. ${jobStatus(job)} ${failure.message}${files}`,
+    { ...BUILD_JOB_REASONS[status], buildId, job, omitted, pluginReason: failure.pluginReason },
+    failure.cause,
   );
 }

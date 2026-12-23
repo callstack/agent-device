@@ -2,8 +2,8 @@ import path from 'node:path';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import type { CliFlags } from '@agent-device/contracts/command';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
-import { writeStderr } from '../process-exit.ts';
-import { approvedBuild, type VerifyBuild } from './build-run.ts';
+import type { AgentDeviceClient } from '@agent-device/command-surface';
+import { approvedBuild } from './build-run.ts';
 import { withBuildSource } from './build-source.ts';
 import { writeCommandOutput } from './shared.ts';
 
@@ -11,7 +11,11 @@ function size(bytes: number) {
   return `${bytes} byte${bytes === 1 ? '' : 's'}`;
 }
 
-export async function runBuild(host: HostEnvironment, flags: CliFlags, verify?: VerifyBuild) {
+export async function runBuild(
+  host: HostEnvironment,
+  flags: CliFlags,
+  client: AgentDeviceClient | null,
+) {
   const controller = new AbortController();
   const { signal } = controller;
   const extra = flags.sendFile ?? [];
@@ -25,9 +29,20 @@ export async function runBuild(host: HostEnvironment, flags: CliFlags, verify?: 
       const destination = flags.builder ? ` to ${flags.builder}` : '';
       const total = `${preview.files.length} file${preview.files.length === 1 ? '' : 's'}, ${size(bytes)}`;
       if (flags.sendSource) {
-        writeStderr(`Approved ${total}${destination}. ${warning}\n`);
-        const result = await approvedBuild(flags, host.env, preview, sourceDir, signal, verify);
-        return writeCommandOutput(flags, result, () => `Build ${result.buildId} verified.`);
+        const result = await approvedBuild(
+          flags,
+          host.env,
+          preview,
+          sourceDir,
+          signal,
+          client,
+          `Approved ${total}${destination}. ${warning}`,
+        );
+        return writeCommandOutput(
+          flags,
+          result,
+          () => `Build ${result.buildId} confirmed ${result.bundleId} in ${result.session}.`,
+        );
       }
       const secrets = preview.omitted.filter((f) => f.reason === 'secret');
       const npm = secrets.filter((f) => path.basename(f.path).toLowerCase() === '.npmrc');

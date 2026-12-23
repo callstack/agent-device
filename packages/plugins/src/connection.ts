@@ -1,3 +1,5 @@
+import { getProviderPluginDeclaration } from '@agent-device/contracts/provider-plugin-catalog';
+import { AppError } from '@agent-device/kernel/errors';
 import type { ConnectionProviderCapabilities } from '@agent-device/contracts/remote';
 import { resolveUserConfigPath } from '@agent-device/host-kit/path-resolution';
 import type { PluginInventoryEntry } from '@agent-device/contracts/plugin-inventory';
@@ -56,7 +58,19 @@ export async function primePluginConnections(
 
 export async function pluginBuilder(provider: string, env: NodeJS.ProcessEnv) {
   await primePluginConnections(env);
-  return primed.get(resolveUserConfigPath(env))?.builders.get(provider);
+  const build = primed.get(resolveUserConfigPath(env))?.builders.get(provider);
+  const name = getProviderPluginDeclaration(provider)?.package;
+  const failed = pluginLoadFailures(env).find(
+    (f) => f.provider === provider || (name && f.package === name),
+  );
+  if (!build && failed)
+    throw new AppError(
+      'COMMAND_FAILED',
+      failed.error.message,
+      { reason: failed.error.reason },
+      failed.error,
+    );
+  return build;
 }
 
 /** Drops the primed store, so the next prime reads a plugin set that this process changed. */

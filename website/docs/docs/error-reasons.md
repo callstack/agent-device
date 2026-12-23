@@ -75,14 +75,14 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 
 | Reason | Meaning |
 | --- | --- |
-| `build_invalid_options` | Specify the builder, iOS platform and a positive vendor time limit. |
+| `build_invalid_options` | Specify --send-source, a builder, iOS and a positive vendor time limit. |
 | `build_key_required` | Name an environment variable that holds the build account key. |
-| `build_provider_unavailable` | The installed provider does not supply a builder. |
-| `build_verifier_unavailable` | The client cannot verify the result. No build was requested. |
+| `build_provider_unavailable` | The selected provider has no installed builder. |
+| `build_plugin_load_failed` | The selected plugin could not load. Check pluginReason. |
 | `build_end_unconfirmed` | The provider did not confirm the end of compute. Check the build and job IDs. |
 | `build_output_unavailable` | The client could not prepare a private download directory. |
 | `build_run_failed` | Compute ended but the build or download failed. |
-| `build_canceled` | The caller canceled the build and the provider confirmed the end of compute. |
+| `build_canceled` | The caller canceled before submission or after compute stopped. |
 | `build_git_unavailable` | Git could not list the working tree or the index has unresolved conflicts. |
 | `build_submodule` | A tracked submodule requires a separate checkout. |
 | `build_invalid_path` | A source path is unsafe or an explicit file is missing. |
@@ -90,6 +90,11 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `build_lfs_pointer` | The working file is a Git LFS pointer. Run git lfs pull. |
 | `build_source_changed` | A source file changed during staging. Retry after saving your work. |
 | `build_staging_failed` | The working files could not be staged. |
+| `build_device_unavailable` | Select a booted iOS simulator that accepts install before starting a build. |
+| `build_invalid_artifact` | The download was unsafe, ambiguous or did not contain an iOS simulator app. |
+| `build_install_failed` | Install did not return the checked bundle on the selected session. |
+| `build_open_unconfirmed` | Open did not capture the installed app without activating the target. |
+| `build_foreground_unconfirmed` | The runner did not confirm the same app in the foreground. |
 
 ### `click`
 
@@ -1163,6 +1168,10 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
+| `limrun_build_unsupported` | Specify a scheme and run the iOS build from the Git root. |
+| `limrun_build_stopped` | The Xcode instance stopped before it became ready. |
+| `limrun_build_failed` | The Xcode workspace could not sync or compile the project. |
+| `limrun_build_asset_unavailable` | The build account needs permission to upload and download the app. |
 | `limrun_api_unauthorized` | The account key was refused or lacks access to what was asked for. |
 | `limrun_api_not_found` | The account API has nothing under the identifier the request named. |
 | `limrun_api_rate_limited` | The account API is taking this key's requests too fast to answer them. |

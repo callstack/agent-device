@@ -1729,7 +1729,7 @@ agent-device batch --steps '[{"command":"open","input":{"app":"settings"}}]'
 
 See [Batching](/docs/batching) for payload format, response shape, and usage guidelines.
 
-## Preview build sources
+## Build and verify an iOS app
 
 <!-- generated:command build -->
 
@@ -1754,9 +1754,17 @@ Exact behavior: `agent-device help build`.
 
 <!-- /generated -->
 
-Run `agent-device build --builder <id> --platform ios --scheme Demo --max-build-minutes 15` to preview the files and destination offline. The secret check looks at file names only.
+Run `agent-device build --builder limrun --platform ios --scheme Demo --max-build-minutes 15` to preview the files and destination offline. The secret check looks at file names only.
 
-Submission requires explicit `--send-source` and `--build-key-env <name>`. Give the name of the environment variable that holds your build account key. Device credentials do not select the account. The time limit applies to build minutes. This CLI has no app verifier and refuses submission before uploading source or starting a job.
+For a paid build, install the Limrun plugin and run from the Git root. Set an environment variable for your build account key. Pass its name with `--build-key-env`. Device credentials do not select the build account. Select a booted iOS simulator with `--session`, `--device` or `--udid`. The command checks install support before upload and never books a simulator.
+
+```bash
+agent-device build --builder limrun --platform ios --scheme Demo --max-build-minutes 15 --session demo --build-key-env MY_BUILD_KEY --send-source
+```
+
+With `--send-source`, the command stages the current working files again and sends that copy. Limrun creates a fresh Xcode machine with snapshots off and a hard time limit. The command requests machine deletion after compilation and app deletion after download. If termination is uncertain, check the printed build and job IDs before retrying. A lost create reply can leave only the build ID. Warnings about stored files are separate from compute status.
+
+The command checks the gzip archive and simulator bundle, then runs install, open and appstate in the same session. Only an independent first snapshot and a runner report of `runningForeground` for the installed bundle confirm success. An unconfirmed result names the last verified stage. With `--json`, read `data.stage` or `error.details.stage`. A confirmed app can still have a job warning.
 
 Run `build` inside a Git working tree. For example, use `agent-device build --send-file ios/LocalSettings.plist --send-file assets/local.png --json` to include two local files. The preview shows edited files, files you name with `--send-file`, omissions and totals. Text shows a count for missing files and up to 20 paths per other omission reason. Explicitly included untracked files count as edited. Use `--json` for the full list. If the preview cannot remove its temporary copy, a warning names the folder. The preview runs locally. It uploads nothing and incurs no charges.
 

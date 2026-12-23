@@ -69,6 +69,7 @@ export function normalizeDeployResult(
     appPath: readRequiredString(data, 'appPath'),
     platform: readRequiredPlatform(data, 'platform'),
     appId: bundleId ?? pkg,
+    ...(typeof data.launchTarget === 'string' ? { launchTarget: data.launchTarget } : {}),
     bundleId,
     package: pkg,
     identifiers: buildAppIdentifiers({ session, bundleId, packageName: pkg }),
@@ -402,16 +403,16 @@ function normalizeDaemonErrorCause(value: unknown): Pick<DaemonError, 'cause'> |
  * error (never a code+message truncation) when open succeeded and the
  * composed snapshot did not — the session is open and usable either way.
  */
-export function normalizeOpenSnapshotComposition(data: Record<string, unknown>): {
-  snapshot?: Record<string, unknown>;
-  initialSnapshotError?: DaemonError;
-} {
+export function normalizeOpenSnapshotComposition(
+  data: Record<string, unknown>,
+): Pick<AppOpenResult, 'snapshot' | 'initialSnapshotError' | 'targetActivation'> {
   const initialSnapshotError = normalizeDaemonError(data.initialSnapshotError);
   return {
     ...(data.snapshot && typeof data.snapshot === 'object'
       ? { snapshot: data.snapshot as Record<string, unknown> }
       : {}),
     ...(initialSnapshotError ? { initialSnapshotError } : {}),
+    ...(data.targetActivation ? { targetActivation: data.targetActivation } : {}),
   };
 }
 
