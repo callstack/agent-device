@@ -154,6 +154,26 @@ test('WebDriver iOS facts do not fill absent provider attributes', () => {
   assert.equal('hittable' in (node ?? {}), false);
 });
 
+test('WebDriver iOS facts read selection from the Appium Selected trait', () => {
+  const [home, settings, search, profile] = parseWebDriverSourceFacts(
+    '<AppiumAUT>' +
+      '<XCUIElementTypeButton name="Home" value="1" traits="Selected, Button" />' +
+      '<XCUIElementTypeButton name="Settings" traits="Button" />' +
+      '<XCUIElementTypeButton name="Search" traits="NotSelected, Button" />' +
+      '<XCUIElementTypeButton name="Profile" selected="false" traits="Selected, Button" />' +
+      '</AppiumAUT>',
+  ).nodes;
+
+  assert.deepEqual(
+    [home, settings, search, profile].map((node) => node?.label),
+    ['Home', 'Settings', 'Search', 'Profile'],
+  );
+  assert.equal(home?.selected, true);
+  assert.equal('selected' in settings!, false);
+  assert.equal('selected' in search!, false);
+  assert.equal(profile?.selected, false);
+});
+
 test('WebDriver iOS facts preserve explicitly reported hittability', () => {
   const node = parseWebDriverSourceFacts(
     '<AppiumAUT><XCUIElementTypeButton name="Continue" hittable="true" /></AppiumAUT>',
