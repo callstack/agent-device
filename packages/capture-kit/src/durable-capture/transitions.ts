@@ -34,6 +34,7 @@ export async function finishLiveDurableCapture<
     intent: DurableCaptureFinishIntent;
     confirmedMissing?: () => boolean;
     signal?: AbortSignal;
+    deferBindingClear?: boolean;
     onCompletionCommitted?(): void;
   },
   resourcePath: string,
@@ -55,12 +56,13 @@ export async function finishLiveDurableCapture<
         cleanupPending = true;
       },
     });
-    if (!cleanupPending) params.binding.clear(active);
+    if (!cleanupPending && !params.deferBindingClear) params.binding.clear(active);
     return result;
   } catch (error) {
     const record = definition.store.read(resourcePath);
     if (
       !cleanupPending &&
+      !params.deferBindingClear &&
       record.status === 'decoded' &&
       record.envelope.lifecycle === 'completed'
     ) {

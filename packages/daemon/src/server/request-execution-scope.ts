@@ -504,10 +504,9 @@ export async function createRequestExecutionScope(params: {
       if (expiryProbe) return { kind: 'replan' };
       if (
         attachesToSession &&
-        !hasOuterLocks &&
-        (current
-          ? current.session.device.id !== lockPlan.deviceId
-          : !lockPlan.keys.includes(sessionKey))
+        current &&
+        current.session.device.id !== lockPlan.deviceId &&
+        !hasOuterLocks
       )
         return { kind: 'replan' };
 
@@ -533,7 +532,6 @@ export async function createRequestExecutionScope(params: {
               req: scopedReq,
               sessionName,
               existingDevice: detachedObservationDevice ?? observed?.session.device,
-              existingRecordOnlySession: observed?.session.recordOnlySession,
               env: sessionStore.host.env,
             });
       const lockPlan = plan instanceof Promise ? await plan : plan;

@@ -7,7 +7,6 @@ import {
   createDurableResourceEnvelope,
   createScreenRecordingLiveHandle,
 } from '@agent-device/capture-kit';
-import { PendingTransferGuard } from '@agent-device/contracts/async-lifecycle';
 import { localRuntimeOwner } from '@agent-device/contracts/platform-runtime';
 import { deviceIdentity } from '@agent-device/kernel/device';
 import { test, expect, vi, beforeEach } from 'vitest';
@@ -66,9 +65,12 @@ function snapshotDeviceRuntimeGateway(): DeviceRuntimeGateway<PlatformRuntimeOpe
   };
 }
 
-function activeAppSnapshotGateway(): DeviceRuntimeGateway<PlatformRuntimeOperations> {
+function activeAppSnapshotGateway(
+  allowWithoutActiveApp = false,
+): DeviceRuntimeGateway<PlatformRuntimeOperations> {
   const available = { available: true } as const;
   const unsupported = { available: false, reason: 'unsupported-platform-leaf' as const } as const;
+  const withoutActiveApp = allowWithoutActiveApp ? available : unsupported;
   return {
     inspectFacts: async (device) => {
       const base = await unavailableBinding(device);
@@ -79,7 +81,7 @@ function activeAppSnapshotGateway(): DeviceRuntimeGateway<PlatformRuntimeOperati
           ...snapshotRuntimeOperationFacts({
             capture: available,
             customActions: unsupported,
-            withoutActiveApp: unsupported,
+            withoutActiveApp,
           }),
         },
       };
@@ -95,7 +97,7 @@ function activeAppSnapshotGateway(): DeviceRuntimeGateway<PlatformRuntimeOperati
             ...snapshotRuntimeOperationFacts({
               capture: available,
               customActions: unsupported,
-              withoutActiveApp: unsupported,
+              withoutActiveApp,
             }),
           },
         },
@@ -796,51 +798,6 @@ function attachActiveTestRecording(
   });
 }
 
-function makeStartableRecordingGateway(
-  onStart: () => Promise<void>,
-): DeviceRuntimeGateway<PlatformRuntimeOperations> {
-  const recordingFacts = {
-    screenRecordingStart: { available: true as const },
-    screenRecordingReattach: { available: true as const },
-    screenRecordingCleanup: { available: true as const },
-  };
-  return {
-    inspectFacts: async (device) => {
-      const facts = await lifecycleDeviceRuntimeGateway.inspectFacts(device);
-      return { ...facts, operations: { ...facts.operations, ...recordingFacts } };
-    },
-    bind: async (request) => {
-      const bound = await lifecycleDeviceRuntimeGateway.bind(request);
-      return {
-        ...bound,
-        facts: { ...bound.facts, operations: { ...bound.facts.operations, ...recordingFacts } },
-        operations: {
-          ...bound.operations,
-          screenRecordingStart: async (input) => {
-            await onStart();
-            return {
-              pendingHandle: new PendingTransferGuard(makeTestRecordingHandle(input.outputPath)),
-              envelope: createDurableResourceEnvelope({
-                resourceKind: 'screen-recording',
-                sessionId: input.sessionId,
-                device: deviceIdentity(bound.device),
-                owner: bound.owner,
-                fence: input.fence,
-                lifecycle: 'open',
-                descriptor: { version: 1, body: {} },
-                metadata: {},
-              }),
-            };
-          },
-          screenRecordingReattach: async () => ({ status: 'missing' as const }),
-          screenRecordingCleanup: async () => ({ status: 'already-missing' as const }),
-        },
-      };
-    },
-    shutdown: lifecycleDeviceRuntimeGateway.shutdown,
-  };
-}
-
 test('record stop completes out-of-band while an in-flight snapshot on the same session is wedged', async () => {
   const sessionStore = makeSessionStore('agent-device-router-record-stop-oob-');
   const outPath = path.join(mkdtempForTestSync('record-stop-oob-out-'), 'capture.mp4');
@@ -874,72 +831,116 @@ test('record stop completes out-of-band while an in-flight snapshot on the same 
   // Must resolve promptly before the wedged snapshot unblocks or hits its timeout.
   await vi.waitFor(() => expect(stopSettled).toBe(true), { timeout: 250 });
   expect(await stopPromise).toMatchObject({ ok: true, data: { recording: 'stopped', outPath } });
-  expect(sessionStore.get('qa-ios')?.screenRecording).toBeUndefined();
+  // Phase 2 waits for the snapshot's session lock so concurrent session writes are never lost.
+  expect(sessionStore.get('qa-ios')?.screenRecording).toBeDefined();
 
   dispatchGate.releaseNext();
   expect((await snapshotPromise).ok).toBe(true);
+  await vi.waitFor(() => expect(sessionStore.get('qa-ios')?.screenRecording).toBeUndefined(), {
+    timeout: 2_000,
+  });
 });
 
-test('record stop still serializes against concurrent record start and close on the same session', async () => {
-  const sessionStore = makeSessionStore('agent-device-router-record-stop-conflicts-');
-  const outPath = path.join(mkdtempForTestSync('record-stop-conflicts-out-'), 'capture.mp4');
-  const session = makeIosAppSession('qa-ios');
+test('two-phase record stop preserves record-only session when open holds session lock', async () => {
+  const sessionStore = makeSessionStore('agent-device-router-record-only-open-');
+  const outPath = path.join(mkdtempForTestSync('record-only-open-out-'), 'capture.mp4');
+  const session: SessionState = {
+    ...makeIosAppSession('qa-ios', true),
+    recordOnlySession: true,
+    appBundleId: undefined,
+  };
   sessionStore.publish('qa-ios', session);
-  const events: string[] = [];
-  let releaseStopFinish: (() => void) | undefined;
-  let stopFinishEntered = false;
-  attachActiveTestRecording(sessionStore, 'qa-ios', outPath, async () => {
-    events.push('stop-finish-start');
-    stopFinishEntered = true;
-    await new Promise<void>((resolve) => {
-      releaseStopFinish = resolve;
-    });
-    events.push('stop-finish-end');
-  });
-  const startSpy = vi.fn(async () => {
-    events.push('record-start-entered');
-  });
-  const handler = makeRecordingTestHandler(
+  attachActiveTestRecording(sessionStore, 'qa-ios', outPath);
+  const leaseRegistry = new LeaseRegistry();
+  const handler = createRequestHandler({
+    host: createTestHostEnvironment(),
+    createCommandSurface: testCreateCommandSurface,
+    logPath: path.join(mkdtempForTestSync('daemon'), 'daemon.log'),
+    token: 'test-token',
     sessionStore,
-    session,
-    makeStartableRecordingGateway(startSpy),
-  );
+    leaseRegistry,
+    deviceInventoryGateways: createTestDeviceInventoryGatewaysFromProvider(async () => [
+      session.device,
+    ]),
+    deviceRuntimeGateway: activeAppSnapshotGateway(),
+    trackDownloadableArtifact: () => 'artifact-id',
+  });
+  const { getLeaseRegistryExecutionLocks } = await import('../request-execution-scope.ts');
+  const { withRequestExecutionLockKeys } = await import('../request-execution-locks.ts');
 
-  const stopPromise = handler({
+  // Hold the session lock like an in-flight `open` attaching an app on the record-only session.
+  let releaseOpen: (() => void) | undefined;
+  let openEntered = false;
+  const openPromise = withRequestExecutionLockKeys(
+    getLeaseRegistryExecutionLocks(leaseRegistry),
+    ['session:qa-ios'],
+    async () => {
+      openEntered = true;
+      await new Promise<void>((resolve) => {
+        releaseOpen = resolve;
+      });
+      const ref = sessionStore.lookup('qa-ios')!;
+      sessionStore.update(ref, { appBundleId: 'com.example.app' });
+    },
+  );
+  await vi.waitFor(() => expect(openEntered).toBe(true));
+
+  const stopRes = await handler({
     token: 'test-token',
     session: 'qa-ios',
     command: 'record',
     positionals: ['stop'],
   });
-  await vi.waitFor(() => expect(stopFinishEntered).toBe(true));
+  expect(stopRes).toMatchObject({ ok: true, data: { recording: 'stopped', outPath } });
+  // Session must still exist while the concurrent command holds the session lock.
+  expect(sessionStore.get('qa-ios')).toBeDefined();
 
-  const startPromise = handler({
+  releaseOpen?.();
+  await openPromise;
+
+  await vi.waitFor(() => expect(sessionStore.get('qa-ios')?.screenRecording).toBeUndefined(), {
+    timeout: 2_000,
+  });
+  expect(sessionStore.get('qa-ios')?.appBundleId).toBe('com.example.app');
+});
+
+test('two-phase record stop pinned to recording A never clears replacement recording B', async () => {
+  const sessionStore = makeSessionStore('agent-device-router-record-stop-pinned-');
+  const outPathA = path.join(mkdtempForTestSync('record-stop-pinned-a-'), 'a.mp4');
+  const outPathB = path.join(mkdtempForTestSync('record-stop-pinned-b-'), 'b.mp4');
+  const session = makeIosAppSession('qa-ios', true);
+  sessionStore.publish('qa-ios', session);
+  let releaseStopA: (() => void) | undefined;
+  let stopAEntered = false;
+  attachActiveTestRecording(sessionStore, 'qa-ios', outPathA, async () => {
+    stopAEntered = true;
+    await new Promise<void>((resolve) => {
+      releaseStopA = resolve;
+    });
+  });
+  const handler = makeRecordingTestHandler(sessionStore, session, lifecycleDeviceRuntimeGateway);
+
+  const stopAPromise = handler({
     token: 'test-token',
     session: 'qa-ios',
     command: 'record',
-    positionals: ['start', path.join(mkdtempForTestSync('record-start-next-'), 'next.mp4')],
+    positionals: ['stop'],
   });
-  const closePromise = handler({
-    token: 'test-token',
-    session: 'qa-ios',
-    command: 'close',
-    positionals: [],
-  });
-  await new Promise((resolve) => setTimeout(resolve, 40));
-  expect(startSpy).not.toHaveBeenCalled();
-  expect(sessionStore.get('qa-ios')).toBeDefined();
+  await vi.waitFor(() => expect(stopAEntered).toBe(true));
 
-  releaseStopFinish?.();
-  const [stopRes, startRes, closeRes] = await Promise.all([
-    stopPromise,
-    startPromise,
-    closePromise,
-  ]);
-  expect(stopRes).toMatchObject({ ok: true, data: { recording: 'stopped' } });
-  expect(startRes).toMatchObject({ ok: true, data: { recording: 'started' } });
-  expect(closeRes.ok).toBe(true);
-  expect(events.indexOf('stop-finish-end')).toBeLessThan(events.indexOf('record-start-entered'));
-  expect(sessionStore.get('qa-ios')).toBeUndefined();
+  // Replace the session lifetime and attach recording B while A is still exporting.
+  const oldRef = sessionStore.lookup('qa-ios')!;
+  sessionStore.retire(oldRef);
+  sessionStore.publish('qa-ios', makeIosAppSession('qa-ios', true));
+  attachActiveTestRecording(sessionStore, 'qa-ios', outPathB);
+  const replacementB = sessionStore.get('qa-ios')?.screenRecording;
+  expect(replacementB).toBeDefined();
+
+  releaseStopA?.();
+  const stopARes = await stopAPromise;
+  expect(stopARes).toMatchObject({ ok: true, data: { recording: 'stopped', outPath: outPathA } });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  expect(sessionStore.get('qa-ios')?.screenRecording).toBe(replacementB);
 });
 
 test('record stop waits for an in-flight close and replays completed export after close retires the session', async () => {

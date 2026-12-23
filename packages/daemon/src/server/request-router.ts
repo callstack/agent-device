@@ -60,9 +60,11 @@ import {
   loadGenericRequestHandlerModule,
   runRequestHandlerChain,
 } from '../sessions/request-handler-chain.ts';
+import { heldKeyedLockKeys } from '@agent-device/kernel/keyed-lock';
 import {
   createRequestExecutionScope,
   finalizeRequestExecutionScope,
+  getLeaseRegistryExecutionLocks,
   leaseRegistrySessionExecutionLock,
   type LockedRequestScope,
   prepareLockedRequestScope,
@@ -91,7 +93,7 @@ import {
   parameterizeSensitiveString,
   redactFillFailureReadBack,
 } from '@agent-device/selectors/parameterized-recorded-fill';
-import { isConfinedToAppLease } from '../sessions/request-admission.ts';
+import { isConfinedToAppLease, resolveRequestSessionRef } from '../sessions/request-admission.ts';
 import {
   enrichDaemonError,
   finalizeDaemonResponse,
@@ -392,6 +394,9 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
     return redactForMacOsAppLease(req, scope, await finalizeRequestBindingCleanup(scope, response));
   }
 
+  const lookupScopeSessionRef = (targetScope: RequestExecutionScope) =>
+    sessionStore.lookup(targetScope.sessionName);
+
   // Not covered, by choice: a request refused before its scope exists that names no lease in its
   // own metadata and relies on its session's lease. Leased remote clients always send the lease.
   function redactForMacOsAppLease(
@@ -407,17 +412,54 @@ export function createRequestHandler(deps: RequestRouterDeps): DaemonInvokeFn {
       !scope.detachedObservation &&
       scope.req.internal?.snapshotObservation === undefined
     ) {
-      session = sessionStore.lookup(scope.sessionName)?.session;
+      session = lookupScopeSessionRef(scope)?.session;
     }
     return isConfinedToAppLease(scope?.req ?? req, leaseRegistry, session, daemonPolicy)
       ? redactMacOsAppLeaseResponse(req.command, response)
       : response;
   }
 
+  async function maybeRunOutOfBandRecordStop(
+    scope: RequestExecutionScope,
+    inheritedProviderScope?: RequestPlatformProviderScope,
+  ): Promise<DaemonResponse | null> {
+    if (
+      inheritedProviderScope ||
+      scope.detachedObservation ||
+      scope.command !== 'record' ||
+      (scope.req.positionals?.[0] ?? '').toLowerCase() !== 'stop' ||
+      heldKeyedLockKeys(getLeaseRegistryExecutionLocks(leaseRegistry)).length > 0
+    ) {
+      return null;
+    }
+    const ref = lookupScopeSessionRef(scope);
+    if (!ref?.session.screenRecording) return null;
+    let authorizedRef = ref;
+    try {
+      authorizedRef = resolveRequestSessionRef(scope.req, ref, leaseRegistry) ?? ref;
+    } catch {
+      return null;
+    }
+    const { tryStopLiveRecordingOutOfBand } =
+      await import('../sessions/handlers/record-runtime.ts');
+    const fastResponse = await tryStopLiveRecordingOutOfBand({
+      req: scope.req,
+      sessionName: scope.sessionName,
+      sessionStore,
+      ref: authorizedRef,
+      requestScope: createPlatformRequestScope(scope.req),
+      withSessionExecutionLock,
+    });
+    if (fastResponse) scope.recordFinished(scope.req, fastResponse);
+    return fastResponse;
+  }
+
   async function executeRequestScope(
     scope: RequestExecutionScope,
     inheritedProviderScope?: RequestPlatformProviderScope,
   ): Promise<DaemonResponse> {
+    const fastResponse = await maybeRunOutOfBandRecordStop(scope, inheritedProviderScope);
+    if (fastResponse) return fastResponse;
     const run = async (): Promise<DaemonResponse> => {
       const locked = await prepareLockedRequestScope({
         scope,

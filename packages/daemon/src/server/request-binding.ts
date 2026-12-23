@@ -93,16 +93,7 @@ export async function resolveDetachedObservationDevice(
   return undefined;
 }
 
-export type RequestExecutionLockKey =
-  | `session:${string}`
-  | `recording:${string}`
-  | `device:${string}`;
-
-const RECORDING_LIFECYCLE_COMMANDS = new Set(['record', 'close']);
-
-function isRecordingStopRequest(req: DaemonRequest): boolean {
-  return req.command === 'record' && (req.positionals?.[0] ?? '').toLowerCase() === 'stop';
-}
+export type RequestExecutionLockKey = `session:${string}` | `device:${string}`;
 
 /**
  * The lock pair an already-bound session's commands take, in acquisition order. The #2833
@@ -116,23 +107,6 @@ export function existingSessionExecutionLockKeys(
 ): RequestExecutionLockKey[] {
   return orderRequestExecutionLockKeys([
     sessionExecutionLockKey(sessionName),
-    deviceExecutionLockKey(deviceId),
-  ]);
-}
-
-/**
- * Lock set for session teardown and recording mutations (`record start`, `close`, `open`, and
- * expiry/lease teardown). Uses the canonical order `session:` → `device:` → `recording:` so an
- * out-of-band `record stop` never queues behind read-only session work while still serializing
- * against recording starts and session retirement.
- */
-export function sessionRecordingExecutionLockKeys(
-  sessionName: string,
-  deviceId: string,
-): RequestExecutionLockKey[] {
-  return orderRequestExecutionLockKeys([
-    sessionExecutionLockKey(sessionName),
-    recordingExecutionLockKey(sessionName),
     deviceExecutionLockKey(deviceId),
   ]);
 }
@@ -160,28 +134,12 @@ export function resolveRequestExecutionLockPlan(params: {
   sessionName: string;
   /** The device the addressed session is bound to, which the request runs on. */
   existingDevice?: DeviceInfo;
-  /** Whether the addressed session was created solely to own a recording and may retire on stop. */
-  existingRecordOnlySession?: boolean;
   env: EnvMap;
 }): RequestExecutionLockPlan | Promise<RequestExecutionLockPlan> {
-  const { req, sessionName, existingDevice, existingRecordOnlySession, env } = params;
-  if (isRecordingStopRequest(req)) {
-    if (existingDevice === undefined) {
-      return { keys: [sessionExecutionLockKey(sessionName)], deviceId: undefined };
-    }
-    return existingRecordOnlySession
-      ? {
-          keys: sessionRecordingExecutionLockKeys(sessionName, existingDevice.id),
-          deviceId: existingDevice.id,
-        }
-      : { keys: [recordingExecutionLockKey(sessionName)], deviceId: existingDevice.id };
-  }
-  const locksRecording = RECORDING_LIFECYCLE_COMMANDS.has(req.command);
+  const { req, sessionName, existingDevice, env } = params;
   if (existingDevice !== undefined) {
     const plan = {
-      keys: locksRecording
-        ? sessionRecordingExecutionLockKeys(sessionName, existingDevice.id)
-        : existingSessionExecutionLockKeys(sessionName, existingDevice.id),
+      keys: existingSessionExecutionLockKeys(sessionName, existingDevice.id),
       deviceId: existingDevice.id,
     };
     if (req.command !== 'replay') return plan;
@@ -197,7 +155,6 @@ export function resolveRequestExecutionLockPlan(params: {
 
   return resolveFreshSessionDevice(req, env).then((device) => {
     const keys = new Set<RequestExecutionLockKey>([sessionExecutionLockKey(sessionName)]);
-    if (locksRecording) keys.add(recordingExecutionLockKey(sessionName));
     // A fresh app open also locks its host (ADR 0035). A composite locks only its device.
     const ids = !device ? [] : req.command === 'open' ? hostAndDeviceIds(device) : [device.id];
     for (const id of ids) keys.add(deviceExecutionLockKey(id));
@@ -344,10 +301,6 @@ export function sessionExecutionLockKey(sessionName: string): RequestExecutionLo
   return `session:${sessionName}`;
 }
 
-function recordingExecutionLockKey(sessionName: string): RequestExecutionLockKey {
-  return `recording:${sessionName}`;
-}
-
 function deviceExecutionLockKey(deviceId: string): RequestExecutionLockKey {
   return `device:${deviceId}`;
 }
@@ -363,9 +316,7 @@ function orderRequestExecutionLockKeys(
 }
 
 function lockKeyCategoryOrder(key: RequestExecutionLockKey): number {
-  if (key.startsWith('session:')) return 0;
-  if (key.startsWith('device:')) return 1;
-  return 2;
+  return key.startsWith('session:') ? 0 : 1;
 }
 
 export async function withSessionScriptPublication(

@@ -94,6 +94,8 @@ export function finishLiveScreenRecording(params: {
   confirmedMissing?: () => boolean;
   /** The stop request's signal; it cancels only the reboot proof, never the export. */
   signal?: AbortSignal;
+  /** Leaves clearing the session slot to the caller so a lock-free stop can finalize under lock. */
+  deferBindingClear?: boolean;
   onCompletionCommitted?(): void;
 }): Promise<ScreenRecordingCompletion | DurableCaptureEnded> {
   return screenRecordingDurableResource.finishLiveOrEnded(params);

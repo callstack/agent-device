@@ -12,10 +12,7 @@ import {
   type LeaseEndReason,
   type SessionTeardown,
 } from '../sessions/lease-lifecycle.ts';
-import {
-  existingSessionExecutionLockKeys,
-  sessionRecordingExecutionLockKeys,
-} from './request-binding.ts';
+import { existingSessionExecutionLockKeys } from './request-binding.ts';
 import { withRequestExecutionLockKeys } from './request-execution-locks.ts';
 
 export type ExpirySettlement = {
@@ -169,7 +166,7 @@ export function createLeaseSessionEnd(params: {
         async (ref) =>
           await withRequestExecutionLockKeys(
             executionLocks,
-            sessionRecordingExecutionLockKeys(ref.address, ref.session.device.id),
+            existingSessionExecutionLockKeys(ref.address, ref.session.device.id),
             async () => {
               if (closing) return;
               const current = sessionStore.resolveCurrent(ref);

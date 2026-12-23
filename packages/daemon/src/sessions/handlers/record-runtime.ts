@@ -15,7 +15,8 @@ import {
   screenRecordingStartUse,
 } from '@agent-device/contracts/screen-recording-runtime-plan';
 import { isWholeScreenRecordingScope } from '@agent-device/contracts/recording';
-import { AppError, normalizeError } from '@agent-device/kernel/errors';
+import { AppError, errorMessage, normalizeError } from '@agent-device/kernel/errors';
+import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { namesSessionExplicitly } from '@agent-device/kernel/record';
 import {
   deviceIdentityFlag,
@@ -41,7 +42,11 @@ import {
   screenRecordingManifestIsTerminal,
 } from '@agent-device/capture-kit/screen-recording-stop-recovery';
 import { resolveSessionScope } from '../session-routing.ts';
-import { type SessionStore, SessionCoordinator } from '../../core/session-store.ts';
+import {
+  type SessionStore,
+  SessionCoordinator,
+  type WithSessionExecutionLock,
+} from '../../core/session-store.ts';
 import type {
   BindDeviceRuntime,
   BindExactDeviceRuntime,
@@ -116,6 +121,125 @@ export async function handleRecordCommand(
   } catch (error) {
     return { ok: false, error: normalizeError(error) };
   }
+}
+
+/**
+ * Two-phase standalone `record stop` against an existing non-suite live recording (ADR 0040).
+ * Phase 1 pins the observed session lifetime and recording fence, authorizes the stop, finishes
+ * the export through the durable manifest fence without holding execution locks, and returns.
+ * Phase 2 queues slot clear, stop-action logging, and record-only retirement under the normal
+ * `session:` and `device:` locks so concurrent commands never lose session writes.
+ * Returns `null` when the request must fall through to the standard locked path.
+ */
+export async function tryStopLiveRecordingOutOfBand(params: {
+  req: DaemonRequest;
+  sessionName: string;
+  sessionStore: SessionStore;
+  ref: SessionRef;
+  requestScope: PlatformRequestScope;
+  withSessionExecutionLock: WithSessionExecutionLock;
+}): Promise<DaemonResponse | null> {
+  const { req, sessionName, sessionStore, ref, requestScope, withSessionExecutionLock } = params;
+  const active = ref.session.screenRecording;
+  if (!active) return null;
+  const stopParams = { req, sessionName, sessionStore } as RecordRuntimeHandlerParams;
+  let storedEnvelope: DurableResourceEnvelope<'screen-recording'> | undefined;
+  try {
+    storedEnvelope = readStopEnvelope(stopParams);
+    if (!storedEnvelope || !sameRecordingFence(active.envelope, storedEnvelope)) return null;
+    if (storedEnvelope.metadata?.suiteRecordingArchivePath) return null;
+    assertRequestMayStopRecording(stopParams, storedEnvelope, ref);
+  } catch {
+    return null;
+  }
+
+  const binding = bindSessionScreenRecording(sessionStore, ref);
+  let committed = false;
+  let finalizedAction: Record<string, unknown> | undefined;
+  let recordsSessionAction = false;
+  const schedulePhase2 = (): void => {
+    void withSessionExecutionLock(
+      ref.address,
+      async (retainDevice) => {
+        const latest = binding.readCurrent();
+        if (!latest || !sameRecordingFence(latest.envelope, active.envelope)) return;
+        await retainDevice(ref.session.device.id);
+        const rechecked = binding.readCurrent();
+        if (!rechecked || !sameRecordingFence(rechecked.envelope, active.envelope)) return;
+        if (!screenRecordingManifestIsTerminal(stopParams)) return;
+        binding.clear(rechecked);
+        if (recordsSessionAction && finalizedAction) {
+          recordSessionAction(sessionStore, ref, req, req.command, finalizedAction);
+        }
+        retireRecordOnlySession(sessionStore, ref);
+      },
+      undefined,
+    ).catch((error) => {
+      emitDiagnostic({
+        level: 'warn',
+        phase: 'record_stop_finalize_failed',
+        data: { session: ref.address, error: errorMessage(error) },
+      });
+    });
+  };
+
+  try {
+    await finishLiveScreenRecording({
+      intent: 'capture',
+      binding,
+      signal: requestScope.signal,
+      deferBindingClear: true,
+      onCompletionCommitted: () => {
+        committed = true;
+      },
+    });
+    const envelope = requireFinishedEnvelope(stopParams, active.envelope, ref);
+    const completion = readStoredCompletion(envelope.metadata);
+    recordsSessionAction = true;
+    if (!completion) {
+      const cause = readDurableCaptureEndedCause(envelope);
+      if (!cause) throw leasedOutputRefusal('Recording');
+      finalizedAction = { action: 'stop' };
+      return buildRecordingEndedStopResponse(cause);
+    }
+    finalizedAction = {
+      action: 'stop',
+      outPath: completion.outPath,
+      ...(completion.clientOutPath
+        ? { requestedFileName: path.basename(completion.clientOutPath) }
+        : {}),
+      showTouches: completion.showTouches,
+    };
+    const response = await finalizeStopResponse(stopParams, envelope, completion, committed);
+    return response;
+  } catch (error) {
+    return { ok: false, error: normalizeError(error) };
+  } finally {
+    schedulePhase2();
+  }
+}
+
+async function finalizeStopResponse(
+  params: RecordRuntimeHandlerParams,
+  envelope: DurableResourceEnvelope<'screen-recording'>,
+  completion: NonNullable<ReturnType<typeof readStoredCompletion>>,
+  publishesOutputs: boolean,
+): Promise<DaemonResponse> {
+  const remote =
+    isRemoteRecordingRequest(params) || envelope.metadata?.remoteCaptureOutput === true;
+  const artifacts = remote
+    ? (await import('../recording-outputs.ts')).commitRecordingOutputs(envelope, publishesOutputs)
+    : undefined;
+  const response = buildRecordingStopResponse(completion, artifacts, remote);
+  return !remote && response.ok && response.data
+    ? {
+        ...response,
+        data: withCaptureOutputOwnership(response.data, 'caller', {
+          tenantId: normalizeTenantId(envelope.metadata?.remoteCaptureTenantId),
+          leaseVerifier: recordingOutputLeaseVerifier(envelope.metadata) ?? null,
+        }),
+      }
+    : response;
 }
 
 async function handleRecordCommandUnsafe(
@@ -470,24 +594,7 @@ async function stopRecording(
       params.sessionStore.noteSuiteRecordingCommitted(envelope.fence.token);
     return { ok: true, data: { recording: 'stopped' } };
   }
-  const remote =
-    isRemoteRecordingRequest(params) || envelope.metadata?.remoteCaptureOutput === true;
-  const artifacts = remote
-    ? (await import('../recording-outputs.ts')).commitRecordingOutputs(
-        envelope,
-        stopped.publishesOutputs,
-      )
-    : undefined;
-  const response = buildRecordingStopResponse(completion, artifacts, remote);
-  return !remote && response.ok && response.data
-    ? {
-        ...response,
-        data: withCaptureOutputOwnership(response.data, 'caller', {
-          tenantId: normalizeTenantId(envelope.metadata?.remoteCaptureTenantId),
-          leaseVerifier: recordingOutputLeaseVerifier(envelope.metadata) ?? null,
-        }),
-      }
-    : response;
+  return await finalizeStopResponse(params, envelope, completion, stopped.publishesOutputs);
 }
 
 /**
