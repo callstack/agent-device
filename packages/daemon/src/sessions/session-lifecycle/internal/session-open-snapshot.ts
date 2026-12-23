@@ -1,6 +1,13 @@
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DaemonPlatformServices } from '../../../core/platform-services.ts';
-import { normalizeError, type NormalizedError } from '@agent-device/kernel/errors';
+import {
+  normalizeError,
+  type NormalizedError,
+  type ReasonTable,
+} from '@agent-device/kernel/errors';
+import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
+import { isDeepLinkTarget } from '@agent-device/contracts/command';
+import { openSnapshotFailureUse } from '@agent-device/contracts/application-lifecycle-runtime-plan';
 import type { CreateDaemonCommandSurface } from '@agent-device/contracts/daemon-command-surface';
 import { dispatchSnapshotViaRuntime } from '../../snapshot-runtime.ts';
 import type { SessionRef } from '../../../core/session-state.ts';
@@ -13,6 +20,11 @@ import type {
 import { isTvOsDevice } from '@agent-device/kernel/device';
 import { readResponseWarnings } from '@agent-device/kernel/success-text';
 
+const OPEN_SNAPSHOT_REASONS = {
+  // The initial snapshot failed and the platform confirmed the app is no longer running. The session remains open.
+  exited: { reason: 'app_exited_after_launch' },
+} as const satisfies ReasonTable<'open'>;
+
 /**
  * Whether an open returns its first interactive snapshot. An open that names an app, a URL, a
  * surface, or a relaunch of the session app produces a screen the caller acts on next. An open with
@@ -24,21 +36,7 @@ export function openComposesInitialSnapshot(req: DaemonRequest): boolean {
   return Boolean(req.positionals?.[0] || req.flags?.surface || req.flags?.relaunch);
 }
 
-/**
- * Once `handleOpenCommand` has opened the session, attach an initial
- * interactive snapshot by delegating to the EXISTING `snapshot` runtime dispatch
- * (`dispatchSnapshotViaRuntime`) — the same ref-issuing, session-store-updating path
- * `agent-device snapshot -i` uses. This is deliberately composition, not a new capture
- * pipeline: refs, snapshot lineage, and ref-frame activation all come from the one
- * capture path already trusted for `snapshot`.
- *
- * #1670 P1: a capture failure must never mask the successful open — the session exists
- * either way, and returning the capture error made a retry of the open fail
- * with "close the current session first". Open success + snapshot failure returns
- * `ok: true` with an explicit `initialSnapshotError` detail and a rendered warning
- * telling the caller the session IS open and how to capture manually.
- */
-export async function composeOpenWithInitialSnapshot(params: {
+type OpenSnapshotParams = {
   createCommandSurface: CreateDaemonCommandSurface;
   req: DaemonRequest;
   ref: SessionRef;
@@ -48,7 +46,12 @@ export async function composeOpenWithInitialSnapshot(params: {
   inspectFacts: InspectDeviceRuntimeFacts;
   platformServices: DaemonPlatformServices;
   bindDevice: BindDeviceRuntime;
-}): Promise<DaemonResponse> {
+};
+
+/** Use the same ref-issuing path as snapshot -i. A failed capture must preserve the open session (#1670). */
+export async function composeOpenWithInitialSnapshot(
+  params: OpenSnapshotParams,
+): Promise<DaemonResponse> {
   const { req, ref, logPath, sessionStore, openResponse } = params;
   if (!openResponse.ok) return openResponse;
   // A snapshot can launch the stopped target without its URL while PineBoard is still presenting.
@@ -56,6 +59,7 @@ export async function composeOpenWithInitialSnapshot(params: {
     return openResponse;
   }
 
+  let failure: NormalizedError;
   try {
     const snapshotResponse = await dispatchSnapshotViaRuntime({
       createCommandSurface: params.createCommandSurface,
@@ -76,38 +80,80 @@ export async function composeOpenWithInitialSnapshot(params: {
       platformServices: params.platformServices,
       bindDevice: params.bindDevice,
     });
-    if (!snapshotResponse.ok)
-      return openWithInitialSnapshotFailure(openResponse.data, snapshotResponse.error);
-    return {
-      ok: true,
-      data: { ...openResponse.data, snapshot: snapshotResponse.data },
-    };
+    if (snapshotResponse.ok)
+      return { ok: true, data: { ...openResponse.data, snapshot: snapshotResponse.data } };
+    failure = snapshotResponse.error;
   } catch (error) {
-    // The dispatch can also THROW (capture/runner exceptions are rethrown after
-    // the runtime's own handling). An escaped rejection would fail the whole
-    // open after the session was created — the exact masking this composition
-    // exists to prevent — so a thrown capture failure gets the same
-    // successful-open contract as a returned one.
-    return openWithInitialSnapshotFailure(openResponse.data, normalizeError(error));
+    failure = normalizeError(error);
+  }
+  const hint = await confirmedExitHint(params, openResponse.data);
+  return openWithInitialSnapshotFailure(openResponse.data, failure, hint);
+}
+
+async function confirmedExitHint(
+  { ref, sessionStore, req, bindDevice }: OpenSnapshotParams,
+  data: Record<string, unknown> | undefined,
+): Promise<string | undefined> {
+  const session = sessionStore.resolveCurrent(ref);
+  if (!session?.appBundleId || !data || session.appBundleId !== data.appBundleId) return;
+  const { appBundleId } = session;
+  // A URL can be handled by another app while the session keeps its earlier bundle ID.
+  if (
+    session.appProvenance ||
+    (session.surface && session.surface !== 'app') ||
+    isDeepLinkTarget(req.positionals?.[0] ?? '')
+  )
+    return;
+  try {
+    const { operations, facts } = await bindDevice(session.device, openSnapshotFailureUse);
+    const state = await operations.appState?.({ appBundleId });
+    if (
+      state?.applicationState !== 'notRunning' ||
+      sessionStore.resolveCurrent(ref)?.appBundleId !== appBundleId
+    )
+      return;
+
+    const target =
+      typeof data.session === 'string' && data.session !== 'default'
+        ? ` --session ${shellQuoteIfNeeded(data.session)}`
+        : '';
+    if (facts.pullDebugCrashes.available) return `Run agent-device debug crashes${target}`;
+    if (facts.appLogInspect.available && facts.appLogDoctor.available)
+      return `Check the device crash reports and run agent-device logs doctor${target}`;
+    return 'Check the device crash reports for this app.';
+  } catch {
+    // State reads are best effort. A lost runner cannot establish that the app exited.
+    return;
   }
 }
 
 function openWithInitialSnapshotFailure(
   openData: Record<string, unknown> | undefined,
   error: NormalizedError,
+  exitHint: string | undefined,
 ): DaemonResponse {
+  const initialSnapshotError = exitHint
+    ? {
+        ...error,
+        hint: exitHint,
+        details: {
+          ...error.details,
+          ...(error.details?.reason ? { snapshotReason: error.details.reason } : {}),
+          reason: OPEN_SNAPSHOT_REASONS.exited.reason,
+        },
+      }
+    : error;
   return {
     ok: true,
     data: {
       ...openData,
       warnings: [
         ...readResponseWarnings(openData),
-        `The session is open, but the initial interactive snapshot failed (${error.code}: ${error.message}). Run: agent-device snapshot -i`,
+        exitHint
+          ? `The session is open, but the app exited after launch. ${exitHint}`
+          : `The session is open, but the initial interactive snapshot failed (${error.code}: ${error.message}). Run: agent-device snapshot -i`,
       ],
-      // The FULL error shape (hint/details/diagnosticId/logPath), not a
-      // code+message truncation — recovery guidance must survive to the
-      // public Node/CLI JSON surfaces.
-      initialSnapshotError: error,
+      initialSnapshotError,
     },
   };
 }

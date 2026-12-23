@@ -27,11 +27,18 @@ export function resolveOpenApplicationRuntimeUse(input: {
     : openApplicationRuntimeUse;
 }
 
+/** Only a failed initial capture can need a live state read and recovery guidance. */
+export const openSnapshotFailureUse = defineUse({
+  required: [],
+  conditional: ['appState', 'pullDebugCrashes', 'appLogInspect', 'appLogDoctor'],
+});
+
 export const openApplicationRuntimePlanUses = Object.freeze([
   openApplicationRuntimeUse,
   openApplicationWithRuntimeHintApplyUse,
   openApplicationWithRuntimeHintClearUse,
   openApplicationWithRuntimeHintApplyAndClearUse,
+  openSnapshotFailureUse,
 ] as const);
 
 /** The normal lifecycle binding used by close when no native runtime-hint cleanup is pending. */

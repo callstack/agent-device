@@ -786,6 +786,38 @@ test('only explicit clipboard inspections probe the active keyboard', async () =
   expect(probeClipboardRead.mock.calls).toEqual([[ANDROID_EMULATOR, 'live']]);
 });
 
+test.each([
+  ['gone', 0, '1000\n', '', { applicationState: 'notRunning' }],
+  ['foreground', 0, '100', '', {}],
+  ['cached', 0, '400', '', {}],
+  ['failed', 1, '1000', '', {}],
+  ['diagnostic', 0, '1000', 'permission denied', {}],
+  ['malformed', 0, '1000 extra', '', {}],
+] as const)(
+  'reads the named package state without inferring exit from focus (%s)',
+  async (_, exitCode, stdout, stderr, expected) => {
+    const execAdb = vi.fn(async () => ({ exitCode, stdout, stderr }));
+    bindAndroidAdbHostStub({ execAdb });
+    const binding = await bindOrdinary(
+      createAndroidPlatformRuntime(androidRuntimeHost()),
+      ANDROID_EMULATOR,
+    );
+    await expect(
+      binding.operations.appState?.({ appBundleId: 'com.example.app' }),
+    ).resolves.toEqual(expected);
+    expect(execAdb).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        command: ['shell', 'am', 'package-importance', 'com.example.app'],
+      }),
+      expect.objectContaining({
+        allowFailure: true,
+        signal: expect.any(AbortSignal),
+        timeoutMs: 3000,
+      }),
+    );
+  },
+);
+
 test('a missing IME artifact leaves unrelated operations available without blaming adb', async () => {
   const host = androidNavigationHost();
   const runtime = createAndroidPlatformRuntime({

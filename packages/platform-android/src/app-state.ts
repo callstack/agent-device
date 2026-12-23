@@ -12,13 +12,27 @@ const ACTIVITY_COMMANDS = [
 ] as const;
 export type AndroidCommandExecutor = (
   args: readonly string[],
-  options: { allowFailure: boolean },
+  options: { allowFailure: boolean; timeoutMs?: number },
 ) => Promise<{ exitCode: number; stdout?: string; stderr?: string }>;
 
 export async function readAndroidAppStateWithExecutor(
   run: AndroidCommandExecutor,
   signal?: AbortSignal,
+  appBundleId?: string,
 ): Promise<AppStateRuntimeResult> {
+  if (appBundleId) {
+    signal?.throwIfAborted();
+    const result = await run(
+      deviceShellArgv('adb', 'shell', ['am', 'package-importance', appBundleId]),
+      { allowFailure: true, timeoutMs: 3000 },
+    );
+    signal?.throwIfAborted();
+    // ActivityManager.RunningAppProcessInfo.IMPORTANCE_GONE covers all the package's processes.
+    return result.exitCode === 0 && !result.stderr?.trim() && result.stdout?.trim() === '1000'
+      ? { applicationState: 'notRunning' }
+      : {};
+  }
+
   const windowFocus = await readAndroidFocusWithExecutor(run, FOCUS_COMMANDS, signal);
   if (windowFocus) return windowFocus;
 

@@ -14,6 +14,7 @@ import {
   makeSessionStore,
   makeSession,
   makeAndroidEmulator,
+  makeAppleSimulator,
 } from './session-open-runtime.fixtures.ts';
 import { AppError } from '@agent-device/kernel/errors';
 import type { DaemonRequest } from '../../../../core/daemon-request.ts';
@@ -141,6 +142,118 @@ test('attaches the initial INTERACTIVE snapshot by delegating to the existing sn
     ok: true,
     data: { session: 'default', snapshot: { nodes: [], truncated: false } },
   });
+});
+
+function openedApp(target = 'com.example.app') {
+  const appBundleId = 'com.example.app';
+  const opened = sessionStore.publish('demo', {
+    ...makeSession('demo', makeAppleSimulator()),
+    appBundleId,
+  });
+  return composeOpenWithInitialSnapshot({
+    createCommandSurface: fakeCreateCommandSurface,
+    platformServices: daemonPlatformServicesFixture(),
+    req: baseRequest({ session: 'demo', positionals: [target] }),
+    ref: opened,
+    logPath: '/tmp/daemon.log',
+    sessionStore,
+    openResponse: { ok: true, data: { session: 'demo', appBundleId, warnings: ['earlier'] } },
+    inspectFacts,
+    bindDevice,
+  });
+}
+
+const captureError = {
+  code: 'COMMAND_FAILED',
+  message: 'capture failed',
+  hint: 'Retry snapshot -i',
+  diagnosticId: 'diag-1',
+  details: { reason: 'runner_unavailable', phase: 'capture' },
+};
+
+test.each([
+  [true, true, 'Run agent-device debug crashes --session demo'],
+  [false, true, 'Check the device crash reports and run agent-device logs doctor --session demo'],
+  [false, false, 'Check the device crash reports for this app.'],
+] as const)(
+  'a confirmed exit recommends only admitted evidence (crashes=%s, logs=%s)',
+  async (crashes, logs, hint) => {
+    dispatchSnapshotViaRuntime.mockResolvedValue({ ok: false, error: captureError });
+    const appState = vi.fn(async () => ({ applicationState: 'notRunning' }));
+    bindDevice.mockResolvedValue({
+      operations: { appState },
+      facts: {
+        pullDebugCrashes: { available: crashes },
+        appLogInspect: { available: true },
+        appLogDoctor: { available: logs },
+      },
+    });
+    const result = await openedApp();
+    expect(appState).toHaveBeenCalledExactlyOnceWith({ appBundleId: 'com.example.app' });
+    expect(result).toMatchObject({
+      ok: true,
+      data: {
+        warnings: ['earlier', `The session is open, but the app exited after launch. ${hint}`],
+        initialSnapshotError: {
+          ...captureError,
+          hint,
+          details: {
+            phase: 'capture',
+            reason: 'app_exited_after_launch',
+            snapshotReason: 'runner_unavailable',
+          },
+        },
+      },
+    });
+    expect(sessionStore.get('demo')?.appBundleId).toBe('com.example.app');
+  },
+);
+
+test('a thrown capture error also reports a confirmed exit without a prior reason', async () => {
+  dispatchSnapshotViaRuntime.mockRejectedValue(new AppError('COMMAND_FAILED', 'capture failed'));
+  bindDevice.mockResolvedValue({
+    operations: { appState: async () => ({ applicationState: 'notRunning' }) },
+    facts: { pullDebugCrashes: { available: true } },
+  });
+  expect(await openedApp()).toMatchObject({
+    ok: true,
+    data: { initialSnapshotError: { details: { reason: 'app_exited_after_launch' } } },
+  });
+});
+
+test.each(['runningForeground', 'runningBackground', 'unknown', 'unreadable', 'unsupported'])(
+  'a %s app state preserves the snapshot error and retry advice',
+  async (state) => {
+    dispatchSnapshotViaRuntime.mockResolvedValue({ ok: false, error: captureError });
+    const appState = vi.fn(async () => {
+      if (state === 'unreadable') throw new Error('runner lost');
+      return { applicationState: state };
+    });
+    bindDevice.mockResolvedValue({
+      operations: state === 'unsupported' ? {} : { appState },
+      facts: { pullDebugCrashes: { available: true } },
+    });
+    expect(await openedApp()).toMatchObject({
+      ok: true,
+      data: {
+        initialSnapshotError: captureError,
+        warnings: ['earlier', expect.stringContaining('agent-device snapshot -i')],
+      },
+    });
+    expect(appState).toHaveBeenCalledTimes(state === 'unsupported' ? 0 : 1);
+  },
+);
+
+test('a successful snapshot never probes the session app', async () => {
+  dispatchSnapshotViaRuntime.mockResolvedValueOnce({ ok: true, data: { nodes: [] } });
+  await openedApp();
+  expect(bindDevice).not.toHaveBeenCalled();
+});
+
+test('a bare URL never probes the previously opened app', async () => {
+  dispatchSnapshotViaRuntime.mockResolvedValueOnce({ ok: false, error: captureError });
+  await openedApp('example://checkout');
+  expect(bindDevice).not.toHaveBeenCalled();
 });
 
 test('a snapshot-capture failure never masks the successful open', async () => {

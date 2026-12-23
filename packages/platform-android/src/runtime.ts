@@ -3,6 +3,7 @@ import { apksimInstance } from './apksim/control.ts';
 import { apksimProcesses } from './apksim/lifecycle.ts';
 import { apksimFacts, bindApksim } from './apksim/runtime.ts';
 import type { EnsureReadyInput } from '@agent-device/contracts/device-readiness-runtime';
+import type { AppStateRuntimeInput } from '@agent-device/contracts/app-state-runtime';
 import type { NetworkDumpInput } from '@agent-device/contracts/network-runtime';
 import {
   type DeviceBinding,
@@ -529,7 +530,7 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
           }),
           ...(facts.operations.appState.available
             ? {
-                appState: async () => {
+                appState: async (input?: AppStateRuntimeInput) => {
                   request.scope.signal.throwIfAborted();
                   const { runAndroidAdb } = await import('./adb.ts');
                   return await readAndroidAppStateWithExecutor(
@@ -539,6 +540,7 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
                         signal: request.scope.signal,
                       }),
                     request.scope.signal,
+                    input?.appBundleId,
                   );
                 },
               }
