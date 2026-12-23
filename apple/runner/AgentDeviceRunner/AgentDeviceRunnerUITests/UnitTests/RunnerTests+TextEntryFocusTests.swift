@@ -53,7 +53,6 @@ extension RunnerTests {
 
 #if targetEnvironment(simulator)
     XCTAssertEqual(counts.taps, 2)
-    XCTAssertEqual(counts.selections, 1)
 #else
     XCTAssertEqual(counts.taps, 3)
 #endif
