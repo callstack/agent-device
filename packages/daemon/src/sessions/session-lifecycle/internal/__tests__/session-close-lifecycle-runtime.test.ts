@@ -259,6 +259,7 @@ test('an app-only kill close carries mode kill while a stop close carries none',
       operations: {
         ...binding.operations,
         closeApplication: async (input: CloseApplicationInput) => {
+          expect(input.endingSession).toBeUndefined();
           seenModes.push(input.mode);
         },
       },

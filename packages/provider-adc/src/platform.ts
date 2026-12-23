@@ -211,7 +211,12 @@ export async function createPlatformOwner(
           facts,
           operations: {
             async closeApplication(input) {
-              if (input.ensureReady || input.positionals.some((app) => app !== input.appBundleId)) {
+              if (
+                !input.endingSession ||
+                input.ensureReady ||
+                input.mode === 'kill' ||
+                input.positionals.some((app) => app !== input.appBundleId)
+              ) {
                 throw new AppError('DEVICE_NOT_FOUND', 'ADC lease is closed.', {
                   reason: LEASE_REASONS.connectionClosed.reason,
                 });

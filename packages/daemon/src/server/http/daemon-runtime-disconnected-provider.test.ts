@@ -290,6 +290,9 @@ test('close retires a disconnected ADC lease through release-only facts without 
     expect(result.result?.ok, JSON.stringify(result)).toBe(true);
     expect(store.get('leased')).toBeUndefined();
     expect(release.mock.calls.map(([entry]) => entry.leaseId)).toEqual([lease.leaseId]);
+    expect(closeApplication).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ endingSession: true }),
+    );
     expect(localBind).not.toHaveBeenCalled();
     expect(bind).toHaveBeenCalled();
   } finally {

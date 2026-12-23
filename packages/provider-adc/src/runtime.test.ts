@@ -530,12 +530,26 @@ it('reserves one broker device and keeps its identity after tunnel loss until re
     'finalizeApplicationClose',
     'shutdownTarget',
   ]);
-  await cleanup.operations.closeApplication?.({
+  const closeInput = {
     positionals: ['com.example.fixture'],
     appBundleId: 'com.example.fixture',
     surface: 'app',
     execution: {},
-  });
+  } as const;
+  const teardown = { ...closeInput, endingSession: true } as const;
+  for (const input of [
+    closeInput,
+    { ...closeInput, mode: 'kill' as const },
+    { ...teardown, mode: 'kill' as const },
+    { ...teardown, ensureReady: true },
+    { ...teardown, positionals: ['com.example.other'] },
+  ]) {
+    await expect(cleanup.operations.closeApplication?.(input)).rejects.toMatchObject({
+      code: 'DEVICE_NOT_FOUND',
+      details: { reason: LEASE_REASONS.connectionClosed.reason },
+    });
+  }
+  await cleanup.operations.closeApplication?.(teardown);
   await cleanup.operations.finalizeApplicationClose?.({
     appBundleId: 'com.example.fixture',
     surface: 'app',
