@@ -11,6 +11,7 @@ function systemSurfaceBundleId(surface: SnapshotSystemSurface | undefined): stri
       return undefined;
     case 'web-auth':
     case 'payment':
+    case 'system-overlay':
       return surface.bundleId;
   }
 }

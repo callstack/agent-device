@@ -9,7 +9,10 @@
  */
 
 /** Why a system surface is served in place; carried at snapshot-response level as provenance. */
-export type IosSystemSurfaceKind = 'web-auth' | 'payment';
+export type IosSystemSurfaceKind = 'web-auth' | 'payment' | 'system-overlay';
+
+/** SpringBoard bundle id stamped when a full-screen system overlay covers the session app. */
+export const IOS_SYSTEM_OVERLAY_BUNDLE_ID = 'com.apple.springboard';
 
 /**
  * How a capture of ordinary app content names its surface in a `PostActionSurfaceChange`
@@ -55,6 +58,22 @@ export function iosSystemSurfaceHost(
 }
 
 /**
+ * Validates wire system-surface provenance. Registered view-service hosts take their kind from
+ * the registry; SpringBoard is accepted only as a `system-overlay`. Everything else is dropped.
+ */
+export function iosSystemSurfaceProvenance(
+  bundleId: string | undefined,
+  kind?: string,
+): IosSystemSurfaceProvenance | undefined {
+  const host = iosSystemSurfaceHost(bundleId);
+  if (host) return { bundleId: host.bundleId, kind: host.kind };
+  if (bundleId === IOS_SYSTEM_OVERLAY_BUNDLE_ID && kind === 'system-overlay') {
+    return { bundleId, kind };
+  }
+  return undefined;
+}
+
+/**
  * Whole-snapshot provenance: the capture describes a system surface presented over the session app,
  * not the app itself. Carried at response level (it applies to the entire snapshot) and folded into
  * iOS snapshot lineage so `--verify`/`--settle` never compare an app baseline against a sheet
@@ -72,6 +91,7 @@ export type IosSystemSurfaceProvenance = Readonly<{
 const SURFACE_NOUN: Readonly<Record<IosSystemSurfaceKind, string>> = Object.freeze({
   'web-auth': 'a system web sign-in sheet',
   payment: 'the system Apple Pay sheet',
+  'system-overlay': 'a full-screen system overlay',
 });
 
 /**
@@ -80,6 +100,7 @@ const SURFACE_NOUN: Readonly<Record<IosSystemSurfaceKind, string>> = Object.free
  * programming error, not a state to describe.
  */
 function surfaceNoun(bundleId: string): string {
+  if (bundleId === IOS_SYSTEM_OVERLAY_BUNDLE_ID) return SURFACE_NOUN['system-overlay'];
   const host = HOST_BY_BUNDLE_ID.get(bundleId);
   if (!host) throw new Error(`${bundleId} is not a registered iOS system surface host`);
   return SURFACE_NOUN[host.kind];

@@ -113,6 +113,7 @@ export function systemSurfaceBundleId(
       return undefined;
     case 'web-auth':
     case 'payment':
+    case 'system-overlay':
       return surface.bundleId;
   }
 }

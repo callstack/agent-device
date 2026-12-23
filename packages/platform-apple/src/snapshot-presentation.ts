@@ -42,7 +42,7 @@ import type {
   IosSnapshotObservation,
 } from '@agent-device/kernel/snapshot';
 import {
-  iosSystemSurfaceHost,
+  iosSystemSurfaceProvenance,
   type IosSystemSurfaceProvenance,
 } from '@agent-device/contracts/ios-system-surface';
 import { TARGET_ACTIVATION_WIRE_KEY, readTargetActivationFact } from './target-activation.ts';
@@ -137,11 +137,10 @@ function readRunnerViewportEvidence(value: unknown): IosViewportEvidence {
 
 function readSystemSurfaceProvenance(value: unknown): IosSystemSurfaceProvenance | undefined {
   if (!isRecord(value) || typeof value.bundleId !== 'string') return undefined;
-  // The shared registry is the authority for both fields: an unknown bundle id is dropped rather
-  // than surfaced, mirroring the wire-reader discipline elsewhere in this module, and the kind is
-  // read from the registry rather than trusted from the wire.
-  const host = iosSystemSurfaceHost(value.bundleId);
-  return host && { bundleId: host.bundleId, kind: host.kind };
+  return iosSystemSurfaceProvenance(
+    value.bundleId,
+    typeof value.kind === 'string' ? value.kind : undefined,
+  );
 }
 
 /**

@@ -48,9 +48,24 @@ extension RunnerTests {
         if self.requestLitPanel == nil {
           target.soleScreenSize = self.commandSoleScreenSize()
         }
+        var systemSurface = context.systemSurface
+        if systemSurface == nil,
+          context.observation == nil,
+          !context.servesSpringboard,
+          self.requestLitPanel == nil,
+          let overlay = self.presentedSpringboardSystemOverlay(for: target)
+        {
+          target = SnapshotCaptureTarget(
+            app: overlay.app,
+            bundleId: overlay.host.bundleId,
+            processIdentifier: overlay.processIdentifier,
+            soleScreenSize: target.soleScreenSize
+          )
+          systemSurface = overlay.host
+        }
         return .capture(
           target,
-          systemSurface: context.systemSurface,
+          systemSurface: systemSurface,
           observation: context.observation
         )
       }
@@ -212,5 +227,35 @@ extension RunnerTests {
     applyMainOwnedSnapshotState("target_invalidation") {
       self.invalidateCachedTarget(reason: "ax_snapshot_failure")
     }
+  }
+
+  /// Detects a full-screen SpringBoard overlay covering a non-SpringBoard target via system-wide
+  /// AX hit-testing so snapshots observe the visible overlay instead of looking through into (or
+  /// wedging on) the obscured app underneath.
+  @MainActor
+  func presentedSpringboardSystemOverlay(
+    for target: SnapshotCaptureTarget,
+    ownerAtPoint: ((CGPoint) -> Int)? = nil
+  ) -> (host: SystemSurfaceHost, app: XCUIApplication, processIdentifier: Int)? {
+#if os(iOS)
+    guard let springboardPid = Self.processIdentifier(of: springboard), springboardPid > 0 else {
+      return nil
+    }
+    let probe = ownerAtPoint ?? { point in
+      Int(RunnerAXSnapshotBridge.processIdentifierOfElement(at: point))
+    }
+    guard SystemOverlayOwnershipPolicy.isSpringboardOverlayCoveringTarget(
+      screenSize: target.soleScreenSize,
+      targetBundleId: target.bundleId,
+      targetProcessId: target.processIdentifier,
+      springboardProcessId: springboardPid,
+      ownerAtPoint: probe
+    ) else {
+      return nil
+    }
+    return (SystemSurfaceHostRegistry.springboardOverlay, springboard, springboardPid)
+#else
+    return nil
+#endif
   }
 }

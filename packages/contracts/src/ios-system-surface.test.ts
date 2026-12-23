@@ -91,4 +91,10 @@ test('the transition disclosure says the sheet is gone only when it left', () =>
   expect(iosSystemSurfaceTransitionDisclosure({ from: PAYMENT_HOST, to: APP_SURFACE })).toContain(
     'Apple Pay',
   );
+  expect(iosSystemSurfaceDisclosure('com.apple.springboard')).toContain(
+    'a full-screen system overlay',
+  );
+  expect(
+    iosSystemSurfaceTransitionDisclosure({ from: 'com.apple.springboard', to: APP_SURFACE }),
+  ).toContain('full-screen system overlay');
 });

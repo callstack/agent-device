@@ -320,6 +320,27 @@ test('readAppleSnapshotResult keeps registry-known system surface provenance onl
     IOS_SIMULATOR,
   );
   assert.equal(unknown.systemSurface, undefined);
+
+  const springboardOverlay = readAppleSnapshotResult(
+    {
+      nodes: [],
+      systemSurface: { bundleId: 'com.apple.springboard', kind: 'system-overlay' },
+    },
+    IOS_SIMULATOR,
+  );
+  assert.deepEqual(springboardOverlay.systemSurface, {
+    bundleId: 'com.apple.springboard',
+    kind: 'system-overlay',
+  });
+
+  const springboardWrongKind = readAppleSnapshotResult(
+    {
+      nodes: [],
+      systemSurface: { bundleId: 'com.apple.springboard', kind: 'payment' },
+    },
+    IOS_SIMULATOR,
+  );
+  assert.equal(springboardWrongKind.systemSurface, undefined);
 });
 
 test('a healthy payload with valid viewport roots still presents', () => {
