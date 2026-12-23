@@ -238,30 +238,8 @@ async function copySelectedCrashReports(
     const localPath = path.join(outDir, ...file.relativePath.split('/'));
     try {
       await ensureHostDirectory(path.dirname(localPath));
-      const outcome = await runIosDevicectlJsonRequest({
-        jsonPrefix: 'agent-device-ios-crash-copy',
-        args: [
-          'devicectl',
-          'device',
-          'copy',
-          'from',
-          '--device',
-          deviceId,
-          '--domain-type',
-          CRASH_LOG_DOMAIN,
-          '--source',
-          file.relativePath,
-          '--destination',
-          localPath,
-        ],
-        timeoutMs: remainingDevicectlTimeoutMs(deadlineAtMs),
-        signal,
-      });
-      // A copy that exited 0 without readable JSON is still on disk.
-      if (!outcome.ok && outcome.reason === 'command-failed') {
-        const message = `Failed to copy crash log ${file.relativePath}`;
-        throw createIosDevicectlFailure(message, deviceId, outcome);
-      }
+      const timeoutMs = remainingDevicectlTimeoutMs(deadlineAtMs);
+      await copyCrashReport(deviceId, file.relativePath, localPath, { timeoutMs, signal });
       reports.push({ ...file, outcome: 'pulled', localPath });
     } catch (copyError) {
       if (isRequestCanceledError(copyError)) throw copyError;
@@ -277,6 +255,35 @@ async function copySelectedCrashReports(
   }
   signal?.throwIfAborted();
   return { reports, error, hint };
+}
+
+async function copyCrashReport(
+  deviceId: string,
+  relativePath: string,
+  localPath: string,
+  options: { timeoutMs: number; signal: AbortSignal | undefined },
+): Promise<void> {
+  const outcome = await runIosDevicectlJsonRequest({
+    jsonPrefix: 'agent-device-ios-crash-copy',
+    args: [
+      'devicectl',
+      'device',
+      'copy',
+      'from',
+      '--device',
+      deviceId,
+      '--domain-type',
+      CRASH_LOG_DOMAIN,
+      '--source',
+      relativePath,
+      '--destination',
+      localPath,
+    ],
+    ...options,
+  });
+  // A copy that exited 0 without readable JSON is still on disk.
+  if (outcome.ok || outcome.reason === 'unreadable-json') return;
+  throw createIosDevicectlFailure(`Failed to copy crash log ${relativePath}`, deviceId, outcome);
 }
 
 function remainingDevicectlTimeoutMs(deadlineAtMs: number): number {
