@@ -8,7 +8,7 @@ Accepted. Implementation is partial. Producer-owned output ([#4970](https://gith
 
 - Prove authority over the exact session lifetime before a request reads or changes session state, probes resources, or writes the session journal.
 - Bind the lease at session creation. Refuse a cross-owner reopen before launch.
-- For an expired lifetime, use one daemon-owned `settleExpiredLifetime(lifetimeId)` job. Await it outside execution locks. Only `open` with its own valid lease can replace the expired lifetime.
+- For an expired lifetime, use one daemon-owned settlement job per lifetime. Await it outside execution locks. Only `open` with its own valid lease can replace the expired lifetime.
 - Give remote outputs daemon-chosen destinations and IDs. The artifact tracker owns every downloadable output and keeps its producer's proof. Use one visibility rule for session names.
 - Decide each transition exhaustively at its owner. Prove the decisions with race tests.
 
@@ -59,7 +59,7 @@ Register pending holds and admit mutations through one synchronous decision, inc
 
 Bind the lease or explicit unleased state when any command creates a session. This includes recording-only and snapshot-only creation. Before relaunch, refuse a live cross-owner reopen with a typed error. The old owner can close, then the new owner can open a fresh lifetime.
 
-Publish one `settleExpiredLifetime(lifetimeId)` job before its first asynchronous operation. The sweep, owner request, and valid successor `open` await that job. Use daemon bindings and diagnostics. Under session and device locks, verify lifetime, lease generation, and claim token. Finish owned captures. Settle runtime effects before clearing the exact claim. If export fails after stop, preserve retry material. If stop is unconfirmed, keep the resource fenced. If expiry wins, return `LEASE_NOT_FOUND` to the owner. An owner `close` can report the confirmed end within its budget without dispatching a second close.
+Publish one settlement job for the expired lifetime before its first asynchronous operation. The sweep, owner request, and valid successor `open` await that job. Use daemon bindings and diagnostics. Under session and device locks, verify lifetime, lease generation, and claim token. Finish owned captures. Settle runtime effects before clearing the exact claim. If export fails after stop, preserve retry material. If stop is unconfirmed, keep the resource fenced. If expiry wins, return `LEASE_NOT_FOUND` to the owner. An owner `close` can report the confirmed end within its budget without dispatching a second close.
 
 ### Device claim — host-global claim owner
 
@@ -113,7 +113,7 @@ For refusal diagnostics, use a detached opaque record ID with the presented leas
 
 Use generated lifetime IDs for journals. Pass committed output IDs and typed receipts to finalization. In CI, report the raw `sessionStore` reads outside owners on every PR and fail on an increase. Start from the [0.22 baseline](../evidence/daemon-session-authority-0.22.md). The final R75 owner rule checks resolved imports and re-exports and removes store-shaped handler ports.
 
-Each owner decides its transitions exhaustively in code. Race tests with controlled ordering prove the guards. Add a diagnostic where it helps to explain a failure. The tables in this record describe the decisions. They are not data that the code must match, and a transition needs no log entry.
+Each owner decides its transitions exhaustively in code. Race tests with controlled ordering prove the guards. Add a diagnostic where it helps to explain a failure. The tables in this record are the binding decisions. The code does not have to hold them as data, and a transition needs no log entry.
 
 ## Consequences
 
@@ -122,14 +122,14 @@ Each owner decides its transitions exhaustively in code. Race tests with control
 - Remote RPC callers that supplied host destinations must download by output ID. Clients keep local placement, script revision delivery, and recording sidecars. Remote reads of owner-unknown legacy diagnostic logs and recording exports are refused. Keep local recovery and exact-owner recorder cleanup. A committed recording can be served again if the producer proves ownership and the bytes survive. Restore output eligibility after restart only when retention was already durable and the record is verified.
 - Restart begins with an empty live session store. The rental journal covers new provider allocations from reservation through confirmed release. Legacy live and pending journals still recover through the same lease end owner. Restart retains host-global device claim records. Provider runtimes without restart reconciliation leave a fenced rental for the operator. Client saved-connection records ([#4925](https://github.com/callstack/agent-device/pull/4925)) follow separately.
 - Before you roll back to a daemon that predates the rental journal, settle all journaled rentals and verify that the journal is empty. Older daemons read the legacy files and cannot reconstruct these reservations.
-
 - Until the old paths retire, cover 0.22.x and the first release series with producer-owned output in both client/daemon directions. Accept the supported legacy request shape without trusting its paths. Keep trace and perf destinations on the client across start and stop. Retire peer-echoed paths and the remote placeholder exchange only after those combinations pass and the release notes state the supported window. [ADR 0006](0006-daemon-rpc-protocol-version.md) owns the protocol rules.
 
 ### Open gaps
 
 - `registerDownloadableArtifacts` still registers output from the response for families that are not converted. When the output carries no recorded producer, it falls back to the owner of the responding request (#4970).
 - Provider artifacts keep a bounded lookup by tenant after close, until a producer receipt exists ([#4950](https://github.com/callstack/agent-device/issues/4950)).
-- The tracker's index is in memory, and an orderly shutdown cleans it. A daemon that is killed leaves reserved output files in the system temporary directory. No startup step removes them.
+- The tracker's index is in memory, and an orderly shutdown cleans up the outputs in it. A killed daemon leaves its output files behind: reserved files in the system temporary directory, and session directory files such as recording exports. No startup step removes them.
+- A retained CPU profile source has no expiry. Only its download expires.
 
 ## Rejected alternatives
 
@@ -138,7 +138,7 @@ Each owner decides its transitions exhaustively in code. Race tests with control
 - Add authorization at each store lookup. A late lookup can still choose a different lifetime.
 - Let the request or sweep tear down expiry independently. They can duplicate cleanup or race the next allocation.
 - Infer an output owner from the reply. Teardown and restart can outlive the request that caused publication.
-- Add a separate output registry with its own state machine. The tracker already enforces these rules for screenshots and recordings. A second owner duplicates sequencing and lifetime rules.
+- Add a separate output registry with its own state machine. The tracker already enforces the ownership, commit, and access rules for screenshots and recordings. A second owner duplicates sequencing and lifetime rules.
 - Check the code against one transition table as data for each machine, and log every transition. A logged old state does not prove that admission checked it.
 - Keep a second command classification or use a state machine framework. Descriptor predicates and exhaustive tagged transitions cover the needed decisions.
 
