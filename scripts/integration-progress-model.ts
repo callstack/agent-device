@@ -391,6 +391,7 @@ function summarizeProviderScenarioFlagExclusions() {
         'shardAll',
         'shardSplit',
         'searchPath',
+        'sendFile',
         'stepsFile',
         'textStdin',
         'proxyHost',
