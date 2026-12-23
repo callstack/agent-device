@@ -155,12 +155,12 @@ export function prepareAdb(access: Attach, env: NodeJS.ProcessEnv, signal: Abort
       const result = await run(['-s', serial, 'get-state']);
       if (result.stdout.trim() !== 'device') fault();
       budget.throwIfAborted();
-    } catch (cause) {
+    } catch (error) {
       throw new AppError(
         'COMMAND_FAILED',
         'The leased ADC device did not become ready over ADB.',
         undefined,
-        cause,
+        error,
       );
     }
   }
