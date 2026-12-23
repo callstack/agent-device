@@ -187,7 +187,8 @@ export type BuildContext = Readonly<{
 
 export type BuildSupport = Readonly<{
   /**
-   * Refuse unsupported fields before contacting the vendor. Send only sourceDir.
+   * Later CLI versions may add platforms and values. Before contacting the vendor,
+   * refuse any platform, field or value the builder does not support. Send only sourceDir.
    * Return a regular file directly inside outDir with a file extension that matches its contents.
    * Only a definite refusal before a job starts may set AppError.details.dispatched to 'no'.
    */

@@ -33,7 +33,10 @@ async function nativeProject(root: string, dir: string) {
 type BuildInput = { project?: string; workspace?: string; expoAppDir?: string };
 
 export async function buildInput(request: BuildRequest): Promise<BuildInput> {
-  const { target, maxMinutes, sourceDir, projectDir } = request;
+  const { target, maxMinutes, sourceDir, projectDir, configuration } = request;
+  if (request.platform !== 'ios') refuse('Limrun builds support only iOS.');
+  if (configuration !== undefined && !['debug', 'release'].includes(configuration))
+    refuse('Limrun builds support only debug and release configurations.');
   if (!target?.trim() || !Number.isSafeInteger(maxMinutes) || maxMinutes < 1)
     refuse('Limrun requires an iOS scheme and a positive time limit.');
   if (maxMinutes > 60)

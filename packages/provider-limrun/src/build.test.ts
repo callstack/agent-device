@@ -146,13 +146,17 @@ test('reports the machine while queued and waits for termination after delete', 
 });
 
 test.each([
+  { platform: 'android' as BuildRequest['platform'] },
+  { configuration: 'profile' as BuildRequest['configuration'] },
   { maxMinutes: 61 },
   { target: undefined },
   { projectDir: 'apps/demo' },
   { maxMinutes: 0 },
 ])('rejects unsupported fields before connecting %o', async (options) => {
   const { run } = setup();
-  await expect(run(options)).rejects.toHaveProperty('details.reason', 'limrun_build_unsupported');
+  await expect(run(options)).rejects.toMatchObject({
+    details: { reason: 'limrun_build_unsupported', dispatched: 'no' },
+  });
   expect(sdk.connect).not.toHaveBeenCalled();
 });
 
