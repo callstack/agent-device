@@ -76,6 +76,7 @@ export async function createPlatformOwner(
     'getForegroundApp' | 'bindRuntimeHints' | 'bindDeployment' | 'bindPerformance' | 'bindAppLogs'
   >,
   sessionFor: (device: DeviceInfo) => AdcSession,
+  liveSessionFor: (device: DeviceInfo) => AdcSession | undefined,
 ): Promise<PlatformRuntimeOwner> {
   const [providerAndroidInteractionFacts, clipboardSupport] = await Promise.all([
     loadProviderAndroidInteractionFacts(),
@@ -103,8 +104,8 @@ export async function createPlatformOwner(
 
   function factsFor(device: DeviceInfo) {
     const base = createUnavailablePlatformRuntimeFacts(device, owner, unavailable);
-    if (!ownsDevice(device)) return base;
-    const session = sessionFor(device);
+    const session = liveSessionFor(device);
+    if (!session) return base;
     const support = session.clipboard.kind === 'known' ? session.clipboard.support : 'probe-failed';
     const clipboardWrite = clipboardSupport.androidClipboardRuntimeFact(support);
     return {
@@ -169,8 +170,9 @@ export async function createPlatformOwner(
     async inspectFacts(device, requested) {
       // Only the write leg consults the shell probe: the read has no route on this lease
       // (#2685), so a read-only inspection must not pay for a probe its fact never reads.
-      if (ownsDevice(device) && requested?.includes('writeClipboard')) {
-        await probeClipboard(sessionFor(device));
+      if (requested?.includes('writeClipboard')) {
+        const session = liveSessionFor(device);
+        if (session) await probeClipboard(session);
       }
       return factsFor(device);
     },

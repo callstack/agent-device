@@ -439,7 +439,7 @@ it('only recovers a booking that echoes the requested idempotency key', async ()
   await expect(client.find('mine')).resolves.toBe('a0000000-0000-4000-8000-000000000001');
 });
 
-it('reserves one broker device before dialing and frees it when the endpoint closes', async () => {
+it('reserves one broker device and keeps its identity after tunnel loss until release', async () => {
   const closed = new AbortController();
   const close = vi.fn(async () => {});
   type Tunnel = Awaited<ReturnType<typeof connectAdb>>;
@@ -463,7 +463,7 @@ it('reserves one broker device before dialing and frees it when the endpoint clo
     bindPerformance: vi.fn(),
     bindAppLogs: vi.fn(),
   };
-  const { runtime } = createRegistration(config, {}, host);
+  const { runtime, platformModule } = createRegistration(config, {}, host);
   const first = runtime.leaseLifecycle.allocate!(lease);
   const other = { ...lease, leaseId: 'other-session' };
   await expect(runtime.leaseLifecycle.allocate!(other)).rejects.toMatchObject({
@@ -478,12 +478,33 @@ it('reserves one broker device before dialing and frees it when the endpoint clo
   });
   const ready = await first;
   expect(ready).not.toHaveProperty('providerSessionId');
+  const request = { leaseProvider: 'adc', leaseId: lease.leaseId };
+  const device = (await runtime.deviceInventoryProvider(request))?.[0];
+  if (!device) throw new Error('Expected the leased device.');
   closed.abort();
-  const devices = await runtime.deviceInventoryProvider({
-    leaseProvider: 'adc',
-    leaseId: lease.leaseId,
+  expect(runtime.ownsDevice(device)).toBe(true);
+  expect(await runtime.deviceInventoryProvider(request)).toEqual([]);
+  const owner = await platformModule.loadRuntime({} as PlatformRuntimeHost);
+  expect(owner.ownsDevice(device)).toBe(true);
+  expect(runtime.ownsDevice({ ...device, target: 'tv' })).toBe(false);
+  expect(runtime.ownsDevice({ ...device, platform: 'ios' })).toBe(false);
+  const facts = await owner.inspectFacts(device, ['appLogDoctor', 'writeClipboard']);
+  expect(Object.values(facts.operations).every((fact) => !fact.available)).toBe(true);
+  const scope = {
+    signal: new AbortController().signal,
+    diagnostics: { emit: vi.fn() },
+    progress: { report: vi.fn() },
+  };
+  await expect(owner.bind({ device, intent: { kind: 'ordinary' }, scope })).rejects.toMatchObject({
+    code: 'DEVICE_NOT_FOUND',
+    details: { reason: LEASE_REASONS.connectionClosed.reason },
   });
-  expect(devices).toEqual([]);
+  expect(host.bindDeployment).not.toHaveBeenCalled();
+  expect(host.bindAppLogs).not.toHaveBeenCalled();
+  expect(() => runtime.getInteractor(device)).toThrow(
+    expect.objectContaining({ code: 'DEVICE_NOT_FOUND' }),
+  );
+  expect(host.createLeaseInteractor).not.toHaveBeenCalled();
   await expect(runtime.leaseLifecycle.allocate!(lease)).rejects.toMatchObject({
     details: { reason: LEASE_REASONS.instanceEnded.reason },
   });
@@ -491,7 +512,9 @@ it('reserves one broker device before dialing and frees it when the endpoint clo
   await expect(runtime.leaseLifecycle.heartbeat!(lease)).rejects.toMatchObject({
     details: { reason: LEASE_REASONS.instanceEnded.reason },
   });
+  expect(runtime.ownsDevice(device)).toBe(true);
   await runtime.leaseLifecycle.release!(lease);
+  expect(runtime.ownsDevice(device)).toBe(false);
   expect(close).toHaveBeenCalledOnce();
 });
 
