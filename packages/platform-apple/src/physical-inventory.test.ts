@@ -109,6 +109,10 @@ test.each<[string, Scenario]>([
     'devicectl also returns a device of another family',
     { records: [PHONE_RECORD, { hardwareProperties: { platform: 'watchOS' } }] },
   ],
+  [
+    'devicectl names that family only in `properties`',
+    { records: [PHONE_RECORD, { properties: { hardware: { platform: 'watchOS' } } }] },
+  ],
 ])('physical inventory does not start xctrace when %s', async (_name, scenario) => {
   const found = await discover(scenario);
   assert.deepEqual(found, { devices: ['phone-1 coredevice'], launches: SKIPPED, reports: [] });

@@ -3,6 +3,7 @@ import type {
   PlatformRequestScope,
 } from '@agent-device/contracts/platform-runtime-host';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import { completeDevicectlSections } from './core/devicectl-device.ts';
 import {
   mapDevicectlAppleDevice,
   resolveAppleOs,
@@ -126,7 +127,7 @@ async function listPhysicalDevicesFromDevicectl(
       try {
         const device = mapDevicectlAppleDevice(record);
         if (device) devices.push(device);
-        else complete &&= Boolean(record.hardwareProperties?.platform);
+        else complete &&= Boolean(completeDevicectlSections(record).hardwareProperties?.platform);
       } catch {
         complete = false;
       }
