@@ -1,10 +1,11 @@
 import type { DeviceLease } from '@agent-device/contracts/device';
-import { vi } from 'vitest';
+import { type Mock, vi } from 'vitest';
 import type { createRegistration } from '../runtime.ts';
 
 type AndroidHost = Parameters<typeof createRegistration>[2];
+type FakeAndroidHost = { [K in keyof AndroidHost]: Mock<AndroidHost[K]> };
 
-function androidHostDefaults() {
+export function fakeAndroidHost(overrides: Partial<FakeAndroidHost> = {}): FakeAndroidHost {
   return {
     createLeaseInteractor: vi.fn(),
     createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
@@ -14,11 +15,8 @@ function androidHostDefaults() {
     bindDeployment: vi.fn(),
     bindPerformance: vi.fn(),
     bindAppLogs: vi.fn(),
-  } satisfies AndroidHost;
-}
-
-export function fakeAndroidHost(overrides: Partial<ReturnType<typeof androidHostDefaults>> = {}) {
-  return { ...androidHostDefaults(), ...overrides };
+    ...overrides,
+  };
 }
 
 export const lease: DeviceLease = {
