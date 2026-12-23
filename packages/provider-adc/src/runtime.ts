@@ -140,8 +140,8 @@ export function createRegistration(
         throw new AppError('DEVICE_NOT_FOUND', 'ADC tunnel closed.', {
           reason: LEASE_REASONS.connectionClosed.reason,
         });
-      // Teardown outlives the table entry, so it needs this tunnel's socket. Public calls
-      // must still check the lease even if another device reuses its serial.
+      // The table stops answering for a lease before the driver stops it, so teardown needs
+      // this tunnel's own socket. Public calls still check the lease even if the serial is reused.
       const route = android.createAdbRoute({
         teardown: createAdbProvider(device.id, () => tunnel.socketSpec, env).exec,
       });
