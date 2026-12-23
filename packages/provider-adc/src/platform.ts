@@ -190,12 +190,16 @@ export async function createPlatformOwner(
       const { adb } = session;
       function requireInteractor(runner?: RunnerContext) {
         const interactor =
-          sessionFor(device) === session ? runtime.getInteractor(device, runner) : undefined;
+          liveSessionFor(device) === session ? runtime.getInteractor(device, runner) : undefined;
         if (!interactor)
           throw new AppError('DEVICE_NOT_FOUND', 'ADC lease is closed.', {
             reason: LEASE_REASONS.connectionClosed.reason,
           });
         return interactor;
+      }
+      async function readyDevice() {
+        requireInteractor();
+        return device;
       }
       const interaction = bindProviderInteractionOperations({
         pause: (milliseconds) => sleep(milliseconds, undefined, { signal }),
@@ -278,8 +282,8 @@ export async function createPlatformOwner(
           appLogStart: async (input) => await (await appLogs()).appLogStart(input),
           appLogReattach: async (input) => await (await appLogs()).appLogReattach(input),
           appLogCleanup: async (input) => await (await appLogs()).appLogCleanup(input),
-          ensureReady: async () => device,
-          bootTarget: async () => device,
+          ensureReady: readyDevice,
+          bootTarget: readyDevice,
           shutdownTarget: async ({ releaseLease }) => await releaseLease(session.leaseId),
           async listApps({ filter }) {
             const apps = await listAndroidAppsWithAdb(adb.exec, {

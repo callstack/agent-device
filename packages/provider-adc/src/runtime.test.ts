@@ -734,19 +734,23 @@ it('binds app logs to the lease ADB and keeps screen recording refused', async (
 it('refuses lease ADB calls with a typed closed-connection reason once the tunnel ends', async () => {
   const provider = vi.spyOn(adbModule, 'createAdbProvider').mockReturnValue({ exec: vi.fn() });
   const closed = new AbortController();
-  vi.mocked(connectAdb).mockResolvedValueOnce({
+  const tunnel = {
     serial: 'localfilesystem:/test-device',
     socketSpec: 'localfilesystem:/test-server',
     closed: closed.signal,
     close: async () => {},
-  });
+  };
+  vi.mocked(connectAdb)
+    .mockResolvedValueOnce(tunnel)
+    .mockResolvedValueOnce({ ...tunnel, closed: new AbortController().signal });
+  const second = { ...lease, leaseId: 'session-two' };
   const config = credentials({
     ADC_LEASE_TOKEN: 'lease',
     ADC_ADB_WEBSOCKET_URL: url,
     ADC_API_URL: 'https://adc.test',
   });
   const android = {
-    createLeaseInteractor: vi.fn(),
+    createLeaseInteractor: vi.fn().mockReturnValue({ screenshot: vi.fn() }),
     createAdbRoute: vi.fn(() => ({ androidAdbRoute: true as const })),
     closeAdbRoute: vi.fn(async () => {}),
     getForegroundApp: vi.fn(),
@@ -755,21 +759,40 @@ it('refuses lease ADB calls with a typed closed-connection reason once the tunne
     bindPerformance: vi.fn(),
     bindAppLogs: vi.fn(),
   };
-  const { runtime } = createRegistration(config, {}, android);
+  const { runtime, platformModule } = createRegistration(config, {}, android);
   try {
     await runtime.leaseLifecycle.allocate!(lease, { flags: { target: 'mobile' } });
+    const request = { leaseProvider: 'adc', leaseId: lease.leaseId };
+    const device = (await runtime.deviceInventoryProvider(request))?.[0];
+    if (!device) throw new Error('Expected the leased device.');
+    const owner = await platformModule.loadRuntime({} as PlatformRuntimeHost);
+    const binding = await owner.bind({
+      device,
+      intent: { kind: 'ordinary' },
+      scope: {
+        signal: new AbortController().signal,
+        diagnostics: { emit: vi.fn() },
+        progress: { report: vi.fn() },
+      },
+    });
+    await expect(binding.operations.ensureReady?.({})).resolves.toBe(device);
+    await expect(binding.operations.bootTarget?.({})).resolves.toBe(device);
     const leaseAdb = provider.mock.calls.find((call) => call[3] !== undefined)!;
     const teardownAdb = provider.mock.calls.find((call) => call[3] === undefined)!;
     const socket = leaseAdb[1];
     expect(socket()).toBe('localfilesystem:/test-server');
     closed.abort();
     await vi.waitFor(() => expect(() => socket()).toThrow());
-    expect(() => socket()).toThrow(
-      expect.objectContaining({
-        code: 'DEVICE_NOT_FOUND',
-        details: { reason: 'lease-connection-closed' },
-      }),
-    );
+    const ended = expect.objectContaining({
+      code: 'DEVICE_NOT_FOUND',
+      details: { reason: LEASE_REASONS.connectionClosed.reason },
+    });
+    expect(() => socket()).toThrow(ended);
+    await expect(binding.operations.ensureReady?.({})).rejects.toEqual(ended);
+    await expect(binding.operations.bootTarget?.({})).rejects.toEqual(ended);
+    await expect(
+      binding.operations.captureScreenshot?.({ outPath: 'capture.png' }),
+    ).rejects.toEqual(ended);
     // The lease closed its helper route on the way out, through a transport that keeps this
     // tunnel's own socket after the public one stopped answering.
     await vi.waitFor(() =>
@@ -779,9 +802,23 @@ it('refuses lease ADB calls with a typed closed-connection reason once the tunne
       teardown: expect.any(Function),
     });
     expect(teardownAdb[1]()).toBe('localfilesystem:/test-server');
+
+    // The old lease can retire after its serial has already been issued again.
+    await expect(runtime.leaseLifecycle.heartbeat!(lease)).rejects.toMatchObject({
+      details: { reason: LEASE_REASONS.instanceEnded.reason },
+    });
+    await runtime.leaseLifecycle.allocate!(second, { flags: { target: 'mobile' } });
+    await runtime.leaseLifecycle.release!(lease);
+    expect(runtime.ownsDevice(device)).toBe(true);
+    expect(await runtime.deviceInventoryProvider({ ...request, leaseId: second.leaseId })).toEqual([
+      device,
+    ]);
+    await expect(binding.operations.ensureReady?.({})).rejects.toEqual(ended);
+    expect(() => socket()).toThrow(ended);
   } finally {
     provider.mockRestore();
     await runtime.leaseLifecycle.release!(lease);
+    await runtime.leaseLifecycle.release!(second);
   }
 });
 
