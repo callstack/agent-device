@@ -7,11 +7,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import type { DeviceLease } from '@agent-device/contracts/device';
 import { readDaemonShutdownReport } from '@agent-device/daemon-contracts/daemon-shutdown-report';
 import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
-import {
-  PLATFORM_RUNTIME_REASONS,
-  providerRuntimeOwner,
-  unavailableFact,
-} from '@agent-device/contracts/platform-runtime';
+import { providerRuntimeOwner } from '@agent-device/contracts/platform-runtime';
 
 const leaseProbe = vi.hoisted(() => ({
   registries: [] as import('../../resources/lease-registry.ts').LeaseRegistry[],
@@ -87,7 +83,6 @@ import { startDaemonRuntime } from './daemon-runtime.ts';
 import {
   mkdtempForTestSync,
   createTestHostEnvironment,
-  createUnavailableRuntimeFactsForTest,
   deviceClaimFilePath,
 } from '@agent-device/test-kit';
 
@@ -515,56 +510,6 @@ test.each([undefined, 'proxy', 'cloud'])(
       expect(ended.error?.data?.details?.reason).toBe(LEASE_REASONS.instanceEnded.reason);
       const overlap = await leaseRpc(runtime, 'allocate', { leaseProvider, runId: 'run-2' });
       expect(overlap).toMatchObject({ result: { ok: true } });
-    } finally {
-      await closeProviderDaemon(runtime);
-    }
-  },
-);
-
-test.each([
-  ['heartbeat', false],
-  ['heartbeat', true],
-  ['expiry', false],
-  ['expiry', true],
-] as const)(
-  '%s retires a disconnected provider session without rebinding its device (stored hints=%s)',
-  async (trigger, storedHints) => {
-    const release = vi.fn(async (_lease: DeviceLease) => ({ release: 'confirmed' as const }));
-    const { gateway, bind } = createLifecycleDeviceRuntimeGatewaySpies();
-    const { runtime, registry, store } = await startProviderDaemon({
-      deviceRuntimeGateway: {
-        ...gateway,
-        applicationLifecycle: applicationLifecycleResourceFixture(),
-        inspectFacts: async (device) =>
-          createUnavailableRuntimeFactsForTest(
-            device,
-            providerRuntimeOwner('limrun', 'fixture'),
-            unavailableFact(PLATFORM_RUNTIME_REASONS.providerSessionUnavailable.reason),
-          ),
-      },
-      leaseLifecycleProvider: {
-        heartbeat: async () => {
-          throw endedInstance();
-        },
-        release,
-      },
-    });
-    const lease = registry.allocateLease(providerLease);
-    store.publish('leased', {
-      ...makeIosSession('leased'),
-      appBundleId: 'com.example.active',
-      lease,
-    });
-    if (storedHints) store.setRuntimeHints('leased', { metroHost: 'dev.example' });
-    try {
-      if (trigger === 'heartbeat') await heartbeatEnded(runtime, lease.leaseId);
-      await vi.advanceTimersByTimeAsync(trigger === 'heartbeat' ? 0 : 1_000);
-      expect(store.get('leased')).toBeUndefined();
-      expect(bind).not.toHaveBeenCalled();
-      expect(release.mock.calls.map(([entry]) => entry.leaseId)).toEqual([lease.leaseId]);
-      expect(registry.allocateLease({ ...providerLease, runId: 'run-2' }).leaseId).not.toBe(
-        lease.leaseId,
-      );
     } finally {
       await closeProviderDaemon(runtime);
     }

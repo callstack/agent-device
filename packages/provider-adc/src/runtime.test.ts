@@ -490,8 +490,18 @@ it('reserves one broker device and keeps its identity after tunnel loss until re
   expect(runtime.ownsDevice({ ...device, target: 'tv' })).toBe(false);
   expect(runtime.ownsDevice({ ...device, platform: 'apple' })).toBe(false);
   const facts = await owner.inspectFacts(device, ['appLogDoctor', 'writeClipboard']);
-  expect(Object.values(facts.operations).every((fact) => !fact.available)).toBe(true);
-  expect(facts.operations.finalizeApplicationClose).toMatchObject({
+  expect(
+    Object.entries(facts.operations)
+      .filter(([, fact]) => fact.available)
+      .map(([name]) => name)
+      .sort(),
+  ).toEqual([
+    'clearRuntimeHints',
+    'closeApplication',
+    'finalizeApplicationClose',
+    'shutdownTarget',
+  ]);
+  expect(facts.operations.appLogDoctor).toMatchObject({
     reason: PLATFORM_RUNTIME_REASONS.providerSessionUnavailable.reason,
   });
   const scope = {
@@ -499,10 +509,34 @@ it('reserves one broker device and keeps its identity after tunnel loss until re
     diagnostics: { emit: vi.fn() },
     progress: { report: vi.fn() },
   };
-  await expect(owner.bind({ device, intent: { kind: 'ordinary' }, scope })).rejects.toMatchObject({
-    code: 'DEVICE_NOT_FOUND',
-    details: { reason: LEASE_REASONS.connectionClosed.reason },
+  const cleanup = await owner.bind({ device, intent: { kind: 'ordinary' }, scope });
+  expect(Object.keys(cleanup.operations).sort()).toEqual([
+    'clearRuntimeHints',
+    'closeApplication',
+    'finalizeApplicationClose',
+    'shutdownTarget',
+  ]);
+  await cleanup.operations.closeApplication?.({
+    positionals: ['com.example.fixture'],
+    appBundleId: 'com.example.fixture',
+    surface: 'app',
+    execution: {},
   });
+  await cleanup.operations.finalizeApplicationClose?.({
+    appBundleId: 'com.example.fixture',
+    surface: 'app',
+    retainRunner: false,
+    stateDir: '/test',
+  });
+  const releaseTarget = vi.fn(async (_leaseId: string) => ({
+    success: true,
+    exitCode: 0,
+    stdout: '',
+    stderr: '',
+  }));
+  await cleanup.operations.shutdownTarget?.({ releaseLease: releaseTarget });
+  expect(releaseTarget).toHaveBeenCalledExactlyOnceWith(lease.leaseId);
+  await cleanup[Symbol.asyncDispose]();
   expect(host.bindDeployment).not.toHaveBeenCalled();
   expect(host.bindAppLogs).not.toHaveBeenCalled();
   expect(() => runtime.getInteractor(device)).toThrow(

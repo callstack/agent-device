@@ -80,6 +80,7 @@ export async function createPlatformOwner(
   >,
   sessionFor: (device: DeviceInfo) => AdcSession,
   liveSessionFor: (device: DeviceInfo) => AdcSession | undefined,
+  issuedLease: (device: DeviceInfo) => string | undefined,
 ): Promise<PlatformRuntimeOwner> {
   const [providerAndroidInteractionFacts, clipboardSupport] = await Promise.all([
     loadProviderAndroidInteractionFacts(),
@@ -108,7 +109,17 @@ export async function createPlatformOwner(
   function factsFor(device: DeviceInfo) {
     const session = liveSessionFor(device);
     if (!session && ownsDevice(device)) {
-      return createUnavailablePlatformRuntimeFacts(device, owner, disconnected);
+      const facts = createUnavailablePlatformRuntimeFacts(device, owner, disconnected);
+      return {
+        ...facts,
+        operations: {
+          ...facts.operations,
+          closeApplication: available,
+          finalizeApplicationClose: available,
+          clearRuntimeHints: available,
+          shutdownTarget: available,
+        },
+      };
     }
     const base = createUnavailablePlatformRuntimeFacts(device, owner, unavailable);
     if (!session) return base;
@@ -190,6 +201,29 @@ export async function createPlatformOwner(
         throw new AppError('DEVICE_NOT_FOUND', 'No active ADC lease owns this device.');
       const facts = factsFor(device);
       const signal = scope.signal;
+      const issued = issuedLease(device);
+      if (issued !== undefined && !liveSessionFor(device)) {
+        // The tunnel is gone. Only the original lease can finish teardown; no native
+        // operations or local ADB are available on a release-only binding.
+        return {
+          owner,
+          device,
+          facts,
+          operations: {
+            async closeApplication(input) {
+              if (input.ensureReady || input.positionals.some((app) => app !== input.appBundleId)) {
+                throw new AppError('DEVICE_NOT_FOUND', 'ADC lease is closed.', {
+                  reason: LEASE_REASONS.connectionClosed.reason,
+                });
+              }
+            },
+            finalizeApplicationClose: async () => {},
+            clearRuntimeHints: async () => {},
+            shutdownTarget: async ({ releaseLease }) => await releaseLease(issued),
+          },
+          [Symbol.asyncDispose]: async () => {},
+        };
+      }
       // The binding keeps the lease it was made for. A later lease that reuses the serial is not
       // this binding's, so a call after the lease ends is refused rather than resolved again.
       const session = sessionFor(device);

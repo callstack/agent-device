@@ -313,7 +313,15 @@ export function createRegistration(
       owner,
       async loadRuntime(host: PlatformRuntimeHost) {
         const { createPlatformOwner } = await import('./platform.ts');
-        return createPlatformOwner(owner, runtime, host, android, sessionFor, liveSessionFor);
+        return createPlatformOwner(
+          owner,
+          runtime,
+          host,
+          android,
+          sessionFor,
+          liveSessionFor,
+          issuedLease,
+        );
       },
     },
   };
