@@ -44,13 +44,9 @@ export function resolveInteractionTouchPoint(
   node: SnapshotNode,
   options: { parentOwnedBounds?: readonly Rect[] } = {},
 ): InteractionTouchPointResolution {
-  const targetRect = normalizeRect(node.rect);
-  if (!targetRect || !hasArea(targetRect)) return { kind: 'invalid' };
-  const inputBounds = readSnapshotNodeInteractionBounds(node);
-  const inputRect = inputBounds ? intersectRects(targetRect, inputBounds) : targetRect;
-  if (!inputRect || !hasArea(inputRect)) return { kind: 'invalid' };
-  const center = pointInsideRect(inputRect);
-  if (!Number.isFinite(center.x) || !Number.isFinite(center.y)) return { kind: 'invalid' };
+  const area = resolveTouchArea(node);
+  if (!area) return { kind: 'invalid' };
+  const { targetRect, inputRect, center } = area;
 
   const competitors = collectInteractiveDescendantRects(nodes, node, targetRect);
   const bars = collectFloatingBars(nodes, node);
@@ -76,6 +72,20 @@ export function resolveInteractionTouchPoint(
     };
   }
   return { kind: 'resolved', point, strategy: 'parent-owned' };
+}
+
+type TouchArea = { targetRect: Rect; inputRect: Rect; center: Point };
+
+/** The part of the target that takes input, with its center. Null when the target has no usable one. */
+function resolveTouchArea(node: SnapshotNode): TouchArea | null {
+  const targetRect = normalizeRect(node.rect);
+  if (!targetRect || !hasArea(targetRect)) return null;
+  const inputBounds = readSnapshotNodeInteractionBounds(node);
+  const inputRect = inputBounds ? intersectRects(targetRect, inputBounds) : targetRect;
+  if (!inputRect || !hasArea(inputRect)) return null;
+  const center = pointInsideRect(inputRect);
+  if (!Number.isFinite(center.x) || !Number.isFinite(center.y)) return null;
+  return { targetRect, inputRect, center };
 }
 
 function hasArea(rect: Rect): boolean {

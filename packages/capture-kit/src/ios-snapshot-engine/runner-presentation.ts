@@ -1,7 +1,7 @@
 import { buildIosSnapshotPresentationKey } from '../ios-snapshot-planning.ts';
 import type { IosSnapshotInput, IosSnapshotRequest } from '@agent-device/contracts/ios-snapshot';
 import type { Rect, RawSnapshotNode } from '@agent-device/kernel/snapshot';
-import { annotateIosFloatingBars } from './floating-bar.ts';
+import { annotateIosFloatingBars } from './geometry.ts';
 import { buildIosInteractiveSnapshotPresentation } from './semantic-index.ts';
 import { resolveViewportEvidence, validateIosPayload } from './invariants.ts';
 import type { IosSnapshotEnginePresentation, IosSnapshotFoldPolicy } from './types.ts';

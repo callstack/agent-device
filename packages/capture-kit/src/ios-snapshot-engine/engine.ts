@@ -15,9 +15,8 @@ import {
   type RawSnapshotNode,
 } from '@agent-device/kernel/snapshot';
 import { buildIosInteractiveSnapshotPresentation } from './semantic-index.ts';
-import { annotateIosFloatingBars } from './floating-bar.ts';
 import { validateIosSnapshotGraph } from './graph.ts';
-import { foldIosSnapshot } from './geometry.ts';
+import { annotateIosFloatingBars, foldIosSnapshot } from './geometry.ts';
 import { collectPresentedSurface, type PresentedSurfaceCompleteness } from './geometry-policy.ts';
 import { resolveIosViewport, validateIosPayload } from './invariants.ts';
 import { projectIosQualitySnapshot, projectIosSnapshot } from './projection.ts';

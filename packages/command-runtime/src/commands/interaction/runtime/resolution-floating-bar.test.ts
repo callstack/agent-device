@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
-import { AppError } from '@agent-device/kernel/errors';
+import { expect, test } from 'vitest';
 import type { Point, RawSnapshotNode, Rect } from '@agent-device/kernel/snapshot';
 import { presentIosRunnerSnapshot } from '@agent-device/capture-kit/ios-snapshot-engine';
 import {
@@ -126,22 +125,17 @@ test('a row clear of the floating bar keeps its center', async () => {
 test('a row with no point clear of the floating bar refuses and says to scroll', async () => {
   const { device, taps } = pressDevice(listTree({ ...ROW, y: 776, height: 20 }, FLOATING_SEARCH));
 
-  await assert.rejects(
-    () => device.interactions.press(selector('label="General"'), { session: 'default' }),
-    (error: unknown) => {
-      assert.ok(error instanceof AppError);
-      assert.equal(error.code, 'COMMAND_FAILED');
-      assert.equal(error.details?.reason, 'target_covered');
-      assert.equal(error.details?.dispatched, 'no');
-      assert.deepEqual(error.details?.coveredBy, {
-        kind: 'toolbar',
-        rect: SEARCH_BAR,
-        persistentBar: true,
-      });
-      assert.match(String(error.details?.hint), /Scroll the target clear of it/);
-      return true;
+  await expect(
+    device.interactions.press(selector('label="General"'), { session: 'default' }),
+  ).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    details: {
+      reason: 'target_covered',
+      dispatched: 'no',
+      coveredBy: { kind: 'toolbar', rect: SEARCH_BAR, persistentBar: true },
+      hint: expect.stringContaining('Scroll the target clear of it'),
     },
-  );
+  });
   assert.deepEqual(taps, []);
 });
 
