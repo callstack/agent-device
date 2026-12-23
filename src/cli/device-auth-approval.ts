@@ -19,8 +19,7 @@ export function readDeviceAuthApproval(options: {
     throw new AppError('UNAUTHORIZED', 'Device authorization did not return CLI credentials.');
   }
   const accessToken = approved.accessToken.trim();
-  const id = cliSession.id ?? randomUUID();
-  const accountId = cliSession.accountId ?? undefined;
+  const { id = randomUUID(), accountId } = cliSession;
   if (
     !isCloudText(id) ||
     (accountId !== undefined && typeof accountId !== 'string') ||
