@@ -13,7 +13,7 @@ import type { Attach } from './client.ts';
 
 const exec = promisify(execFile);
 
-export async function connectAdb(access: Attach, env: NodeJS.ProcessEnv, signal: AbortSignal) {
+export async function prepareAdb(access: Attach, env: NodeJS.ProcessEnv, signal: AbortSignal) {
   if (process.platform === 'win32')
     throw new AppError('UNSUPPORTED_OPERATION', 'ADC requires Unix domain sockets.');
   signal.throwIfAborted();
@@ -115,7 +115,8 @@ export async function connectAdb(access: Attach, env: NodeJS.ProcessEnv, signal:
     server.listen(address);
     await listening;
   }
-  try {
+  async function connect() {
+    signal.throwIfAborted();
     await listen(relay, devicePath);
     await listen(control, clientPath);
     const helper = new URL('./adb-server.mjs', import.meta.url);
@@ -152,9 +153,6 @@ export async function connectAdb(access: Attach, env: NodeJS.ProcessEnv, signal:
     } catch {
       throw new AppError('COMMAND_FAILED', 'The leased ADC device did not become ready over ADB.');
     }
-    return { serial, socketSpec, closed: closed.signal, close };
-  } catch (error) {
-    await close();
-    throw error;
   }
+  return { serial, socketSpec, closed: closed.signal, connect, close };
 }

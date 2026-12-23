@@ -18,17 +18,17 @@ import {
   type ProviderLeaseStartControl,
 } from '@agent-device/provision-kit/provider-lease-table';
 import { adcClient, type Attach, type Credentials } from './client.ts';
-import { connectAdb } from './tunnel.ts';
+import { prepareAdb } from './tunnel.ts';
 import { formFactor } from './target.ts';
 
 type Direct = { kind: 'direct'; client: ReturnType<typeof adcClient>; submitted: Set<string> };
 type Attached = { kind: 'attached'; access: Attach; owner?: string };
 type LeaseConnection = {
   kind: 'open' | 'closing' | 'ended';
-  tunnel: Awaited<ReturnType<typeof connectAdb>>;
+  tunnel: Awaited<ReturnType<typeof prepareAdb>>;
   route?: AndroidAdbRoute;
 };
-type Handle = { leaseId: string; adcId?: string };
+type Handle = { leaseId: string; adcId?: string; preparing?: boolean };
 export type AdcSession = {
   leaseId: string;
   socketSpec: string;
@@ -120,13 +120,25 @@ export function createRegistration(
       } else {
         access = await rent(source, handle, allocation, control);
       }
-      const tunnel = await connectAdb(access, env, signal);
-      if (signal.aborted) {
-        await tunnel.close();
-        signal.throwIfAborted();
+      // A stop can run before a slow directory allocation answers. Keep cleanup owed until
+      // the tunnel is registered or preparation has failed without creating one.
+      handle.preparing = true;
+      let tunnel: LeaseConnection['tunnel'];
+      try {
+        tunnel = await prepareAdb(access, env, signal);
+      } finally {
+        delete handle.preparing;
       }
       const connection: LeaseConnection = { kind: 'open', tunnel };
       connections.set(leaseId, connection);
+      try {
+        await tunnel.connect();
+        signal.throwIfAborted();
+      } catch (error) {
+        // Keep the original error. The lease table retries any unfinished close in stop().
+        await tunnel.close().catch(() => {});
+        throw error;
+      }
       const device: DeviceInfo = {
         platform: 'android',
         kind: 'device',
@@ -163,7 +175,7 @@ export function createRegistration(
       return { status: 'ready', session, handle };
     },
     async stop(handle) {
-      const { leaseId, adcId } = handle;
+      const { leaseId, adcId, preparing } = handle;
       const connection = connections.get(leaseId);
       if (connection?.kind === 'open') connection.kind = 'closing';
       // Retire the helper once, while the tunnel is live, even if ending the booking needs a retry.
@@ -182,8 +194,10 @@ export function createRegistration(
           await connection.tunnel.close();
           if (connection.kind === 'closing') connections.delete(leaseId);
         }
-        if (source.kind === 'attached' && source.owner === leaseId) delete source.owner;
+        if (!preparing && source.kind === 'attached' && source.owner === leaseId)
+          delete source.owner;
       }
+      if (preparing) throw new AppError('COMMAND_FAILED', 'ADC tunnel setup is pending.');
       if (source.kind === 'direct') source.submitted.delete(leaseId);
     },
     handleKey: ({ leaseId }) => leaseId,
@@ -197,7 +211,8 @@ export function createRegistration(
     shuttingDown: () => new AppError('COMMAND_FAILED', 'ADC is shutting down.'),
     releasing: () => new AppError('COMMAND_FAILED', 'ADC lease is being released.'),
     gaveUp: () => new AppError('COMMAND_FAILED', 'ADC allocation was canceled or timed out.'),
-    cleanupPending: () => new AppError('COMMAND_FAILED', 'ADC lease cleanup is still pending.'),
+    cleanupPending: (_owed, _scope, cause) =>
+      new AppError('COMMAND_FAILED', 'ADC lease cleanup is still pending.', undefined, cause),
   });
   const instance = providerRuntimeInstance('adc', [
     ['credential', config.kind === 'direct' ? config.key : config.access.token],
