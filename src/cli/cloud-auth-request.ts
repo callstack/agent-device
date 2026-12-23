@@ -24,7 +24,7 @@ const CLOUD_AUTH_REQUEST_REASONS = {
  * at most three times, and never to a target with a username or password. A 307 or 308 keeps the
  * POST and its body. A 301, 302 or 303 continues the chain as a GET without the body.
  */
-export async function postCloudAuthJson<T>(options: {
+export async function postCloudAuthJson(options: {
   baseUrl: string;
   pathName: string;
   body: Record<string, unknown>;
@@ -34,7 +34,7 @@ export async function postCloudAuthJson<T>(options: {
   refuseRedirects?: boolean;
   // Passed to the response reader, which calls it on a status it would otherwise reject generically.
   classifyRejectedBody?: (parsed: unknown) => AppError | undefined;
-}): Promise<T> {
+}): Promise<unknown> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const requestUrl = new URL(options.pathName, options.baseUrl);
   const post: RequestInit = {
@@ -49,7 +49,7 @@ export async function postCloudAuthJson<T>(options: {
   for (let redirects = 0; ; redirects += 1) {
     const response = await fetchImpl(url, { ...init, redirect: 'manual', signal });
     if (!REDIRECT_STATUSES.has(response.status)) {
-      return await readCloudJsonResponse<T>(response, {
+      return await readCloudJsonResponse(response, {
         origin: requestUrl.origin,
         rejectedMessage: 'Cloud auth endpoint rejected the request.',
         classifyRejectedBody: options.classifyRejectedBody,
