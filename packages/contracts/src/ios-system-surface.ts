@@ -8,17 +8,8 @@
  * Swift `SystemSurfaceHostRegistry` both mirror it, each guarded by a parity test.
  */
 
-/** Registered view-service hosts served in place when foreground. */
-export type IosSystemSurfaceHostKind = 'web-auth' | 'payment';
-
 /** Why a system surface is served in place; carried at snapshot-response level as provenance. */
-export type IosSystemSurfaceKind = IosSystemSurfaceHostKind | 'system-overlay';
-
-/** SpringBoard bundle id stamped when a full-screen system overlay covers the session app. */
-const IOS_SYSTEM_OVERLAY_BUNDLE_ID = 'com.apple.springboard';
-
-/** Apple OSes whose system overlay host is SpringBoard (tvOS uses PineBoard). */
-const SPRINGBOARD_OVERLAY_OSES: ReadonlySet<string> = new Set(['ios', 'ipados', 'visionos']);
+export type IosSystemSurfaceKind = 'web-auth' | 'payment';
 
 /**
  * How a capture of ordinary app content names its surface in a `PostActionSurfaceChange`
@@ -29,7 +20,7 @@ export const APP_SURFACE = 'app';
 
 export type IosSystemSurfaceHost = Readonly<{
   bundleId: string;
-  kind: IosSystemSurfaceHostKind;
+  kind: IosSystemSurfaceKind;
   /**
    * Simulator app-binary path suffix the snapshot bridge guest matches against the end of each
    * process's executable path, at a path component. Only a matched process's environment is then read, to confirm the process
@@ -64,28 +55,6 @@ export function iosSystemSurfaceHost(
 }
 
 /**
- * Validates wire system-surface provenance. Registered view-service hosts take their kind from
- * the registry; SpringBoard is accepted only as a `system-overlay` on iOS/iPadOS/visionOS.
- * Everything else is dropped.
- */
-export function iosSystemSurfaceProvenance(
-  bundleId: string | undefined,
-  kind?: string,
-  appleOs?: string,
-): IosSystemSurfaceProvenance | undefined {
-  const host = iosSystemSurfaceHost(bundleId);
-  if (host) return { bundleId: host.bundleId, kind: host.kind };
-  if (
-    bundleId === IOS_SYSTEM_OVERLAY_BUNDLE_ID &&
-    kind === 'system-overlay' &&
-    (appleOs === undefined || SPRINGBOARD_OVERLAY_OSES.has(appleOs))
-  ) {
-    return { bundleId, kind };
-  }
-  return undefined;
-}
-
-/**
  * Whole-snapshot provenance: the capture describes a system surface presented over the session app,
  * not the app itself. Carried at response level (it applies to the entire snapshot) and folded into
  * iOS snapshot lineage so `--verify`/`--settle` never compare an app baseline against a sheet
@@ -103,7 +72,6 @@ export type IosSystemSurfaceProvenance = Readonly<{
 const SURFACE_NOUN: Readonly<Record<IosSystemSurfaceKind, string>> = Object.freeze({
   'web-auth': 'a system web sign-in sheet',
   payment: 'the system Apple Pay sheet',
-  'system-overlay': 'a full-screen system overlay',
 });
 
 /**
@@ -112,7 +80,6 @@ const SURFACE_NOUN: Readonly<Record<IosSystemSurfaceKind, string>> = Object.free
  * programming error, not a state to describe.
  */
 function surfaceNoun(bundleId: string): string {
-  if (bundleId === IOS_SYSTEM_OVERLAY_BUNDLE_ID) return SURFACE_NOUN['system-overlay'];
   const host = HOST_BY_BUNDLE_ID.get(bundleId);
   if (!host) throw new Error(`${bundleId} is not a registered iOS system surface host`);
   return SURFACE_NOUN[host.kind];

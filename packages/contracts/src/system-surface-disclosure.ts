@@ -22,7 +22,6 @@ export function systemSurfaceDisclosure(
       return ANDROID_SYSTEM_SURFACE_DISCLOSURE;
     case 'web-auth':
     case 'payment':
-    case 'system-overlay':
       return iosSystemSurfaceDisclosure(surface.bundleId);
   }
 }

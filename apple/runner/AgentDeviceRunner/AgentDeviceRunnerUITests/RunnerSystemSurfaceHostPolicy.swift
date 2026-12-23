@@ -9,7 +9,6 @@ import Foundation
 enum SystemSurfaceHostKind: String {
   case webAuth = "web-auth"
   case payment = "payment"
-  case systemOverlay = "system-overlay"
 }
 
 struct SystemSurfaceHost: Equatable {
@@ -22,42 +21,59 @@ enum SystemSurfaceHostRegistry {
     SystemSurfaceHost(bundleId: "com.apple.SafariViewService", kind: .webAuth),
     SystemSurfaceHost(bundleId: "com.apple.PassbookUIService", kind: .payment),
   ]
-
-  /// Provenance stamped when a full-screen SpringBoard overlay (Control Center, Notification Center,
-  /// system restriction/shield surface, or full-screen remote alert) covers the session app. Not a
-  /// member of `hosts` because SpringBoard is always running and must never match `state == .runningForeground`.
-  static let springboardOverlay = SystemSurfaceHost(
-    bundleId: "com.apple.springboard",
-    kind: .systemOverlay
-  )
 }
 
 enum SystemOverlayOwnershipPolicy {
-  /// Probe points along the horizontal center that avoid top chrome (status bar, Dynamic Island,
-  /// transient banners) and bottom chrome (home indicator, software keyboard).
-  static func probePoints(in screenSize: CGSize) -> [CGPoint] {
-    guard screenSize.width > 0, screenSize.height > 0 else { return [] }
+  static let springboardBundleId = "com.apple.springboard"
+
+  /// Probe points along the horizontal center of the oriented screen reference frame, avoiding
+  /// top chrome (status bar, Dynamic Island, transient banners) and bottom chrome (home indicator,
+  /// software keyboard).
+  static func probePoints(in referenceFrame: CGRect) -> [CGPoint] {
+    guard !referenceFrame.isNull, !referenceFrame.isEmpty,
+      referenceFrame.width > 0, referenceFrame.height > 0
+    else { return [] }
     return [
-      CGPoint(x: screenSize.width * 0.5, y: screenSize.height * 0.5),
-      CGPoint(x: screenSize.width * 0.5, y: screenSize.height * 0.3),
+      CGPoint(
+        x: referenceFrame.minX + referenceFrame.width * 0.5,
+        y: referenceFrame.minY + referenceFrame.height * 0.5
+      ),
+      CGPoint(
+        x: referenceFrame.minX + referenceFrame.width * 0.5,
+        y: referenceFrame.minY + referenceFrame.height * 0.3
+      ),
     ]
   }
 
-  /// True when SpringBoard owns every central probe point over a non-SpringBoard target, proving a
-  /// full-screen system overlay covers the session app. Short-circuits on the first mismatch.
+  /// True when an app frame fills the oriented screen reference frame (exact origin and size),
+  /// matching the physical-device fallback used when AXRuntime omits the primary application.
+  static func appFillsReferenceFrame(_ appFrame: CGRect, referenceFrame: CGRect) -> Bool {
+    guard !appFrame.isNull, !appFrame.isEmpty, !referenceFrame.isNull, !referenceFrame.isEmpty else {
+      return false
+    }
+    return appFrame.origin == referenceFrame.origin && appFrame.size == referenceFrame.size
+  }
+
+  /// True when SpringBoard owns every central probe point over a full-screen, non-windowed,
+  /// non-SpringBoard target in a known interface orientation. Short-circuits on the first miss.
   static func isSpringboardOverlayCoveringTarget(
-    screenSize: CGSize,
+    referenceFrame: CGRect?,
+    isWindowedOrNonPrimary: Bool,
+    appFillsReferenceFrame: Bool,
     targetBundleId: String?,
     targetProcessId: Int?,
     springboardProcessId: Int?,
-    ownerAtPoint: (CGPoint) -> Int
+    springboardOwnsPoint: (CGPoint) -> Bool
   ) -> Bool {
-    guard let springboardPid = springboardProcessId, springboardPid > 0 else { return false }
-    if targetBundleId == SystemSurfaceHostRegistry.springboardOverlay.bundleId { return false }
+    guard !isWindowedOrNonPrimary, appFillsReferenceFrame,
+      let referenceFrame,
+      let springboardPid = springboardProcessId, springboardPid > 0
+    else { return false }
+    if targetBundleId == springboardBundleId { return false }
     if let targetPid = targetProcessId, targetPid == springboardPid { return false }
-    let points = probePoints(in: screenSize)
+    let points = probePoints(in: referenceFrame)
     guard !points.isEmpty else { return false }
-    for point in points where ownerAtPoint(point) != springboardPid {
+    for point in points where !springboardOwnsPoint(point) {
       return false
     }
     return true

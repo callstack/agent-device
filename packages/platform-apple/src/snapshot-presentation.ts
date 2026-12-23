@@ -42,7 +42,7 @@ import type {
   IosSnapshotObservation,
 } from '@agent-device/kernel/snapshot';
 import {
-  iosSystemSurfaceProvenance,
+  iosSystemSurfaceHost,
   type IosSystemSurfaceProvenance,
 } from '@agent-device/contracts/ios-system-surface';
 import { TARGET_ACTIVATION_WIRE_KEY, readTargetActivationFact } from './target-activation.ts';
@@ -72,13 +72,15 @@ export type AppleRunnerSnapshotResult = Readonly<{
   targetActivation?: IosTargetActivation;
   observation?: IosSnapshotObservation;
   viewportEvidence?: IosViewportEvidence;
+  /** Physical iOS probe saw SpringBoard covering the app; disclosure only, tree stays the app's. */
+  springboardOverlay?: true;
 }>;
 
 export function readAppleSnapshotResult(
   result: Record<string, unknown>,
   device: Pick<DeviceInfo, 'platform' | 'appleOs' | 'target'>,
 ): AppleRunnerSnapshotResult {
-  const systemSurface = readSystemSurfaceProvenance(result.systemSurface, device.appleOs);
+  const systemSurface = readSystemSurfaceProvenance(result.systemSurface);
   const presentedSurface = readPresentedSurfaceFact(result);
   const keyboard = readSnapshotKeyboardBandFact(result.keyboard);
   const observation = readSnapshotObservation(result.observation);
@@ -107,6 +109,7 @@ export function readAppleSnapshotResult(
     ...(presentedSurface ? { presentedSurface } : {}),
     ...(targetActivation ? { targetActivation } : {}),
     ...(observation ? { observation } : {}),
+    ...(result.springboardOverlay === true ? { springboardOverlay: true as const } : {}),
     ...(result.snapshotViewport === undefined
       ? {}
       : { viewportEvidence: readRunnerViewportEvidence(result.snapshotViewport) }),
@@ -135,16 +138,13 @@ function readRunnerViewportEvidence(value: unknown): IosViewportEvidence {
   return { kind: 'missing', reason: 'invalid' };
 }
 
-function readSystemSurfaceProvenance(
-  value: unknown,
-  appleOs?: DeviceInfo['appleOs'],
-): IosSystemSurfaceProvenance | undefined {
+function readSystemSurfaceProvenance(value: unknown): IosSystemSurfaceProvenance | undefined {
   if (!isRecord(value) || typeof value.bundleId !== 'string') return undefined;
-  return iosSystemSurfaceProvenance(
-    value.bundleId,
-    typeof value.kind === 'string' ? value.kind : undefined,
-    appleOs,
-  );
+  // The shared registry is the authority for both fields: an unknown bundle id is dropped rather
+  // than surfaced, mirroring the wire-reader discipline elsewhere in this module, and the kind is
+  // read from the registry rather than trusted from the wire.
+  const host = iosSystemSurfaceHost(value.bundleId);
+  return host && { bundleId: host.bundleId, kind: host.kind };
 }
 
 /**

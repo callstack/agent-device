@@ -478,6 +478,11 @@ function runnerSnapshotWarnings(result: AppleRunnerSnapshotResult): string[] {
   if (!result.quality && result.message) warnings.push(result.message);
   if (result.targetActivation)
     warnings.push(iosTargetActivationDisclosure(result.targetActivation));
+  if (result.springboardOverlay) {
+    warnings.push(
+      'SpringBoard covers the session app (such as Control Center, Notification Center, or a full-screen overlay), so this snapshot shows the app behind it. Run `open --surface springboard`, then snapshot to inspect or interact with the overlay.',
+    );
+  }
   return warnings;
 }
 

@@ -7,7 +7,6 @@ import {
   iosSystemSurfaceDisclosure,
   iosSystemSurfaceHost,
   iosSystemSurfaceOpenRefusal,
-  iosSystemSurfaceProvenance,
   iosSystemSurfaceTransitionDisclosure,
 } from './ios-system-surface.ts';
 
@@ -92,35 +91,4 @@ test('the transition disclosure says the sheet is gone only when it left', () =>
   expect(iosSystemSurfaceTransitionDisclosure({ from: PAYMENT_HOST, to: APP_SURFACE })).toContain(
     'Apple Pay',
   );
-  expect(iosSystemSurfaceDisclosure('com.apple.springboard')).toContain(
-    'a full-screen system overlay',
-  );
-  expect(
-    iosSystemSurfaceTransitionDisclosure({ from: 'com.apple.springboard', to: APP_SURFACE }),
-  ).toContain('full-screen system overlay');
-});
-
-test('iosSystemSurfaceProvenance gates SpringBoard overlays to SpringBoard OSes', () => {
-  expect(iosSystemSurfaceProvenance('com.apple.springboard', 'system-overlay', 'ios')).toEqual({
-    bundleId: 'com.apple.springboard',
-    kind: 'system-overlay',
-  });
-  expect(iosSystemSurfaceProvenance('com.apple.springboard', 'system-overlay', 'ipados')).toEqual({
-    bundleId: 'com.apple.springboard',
-    kind: 'system-overlay',
-  });
-  expect(iosSystemSurfaceProvenance('com.apple.springboard', 'system-overlay', 'visionos')).toEqual(
-    {
-      bundleId: 'com.apple.springboard',
-      kind: 'system-overlay',
-    },
-  );
-  expect(
-    iosSystemSurfaceProvenance('com.apple.springboard', 'system-overlay', 'tvos'),
-  ).toBeUndefined();
-  expect(iosSystemSurfaceProvenance('com.apple.springboard', 'web-auth', 'ios')).toBeUndefined();
-  expect(iosSystemSurfaceProvenance(WEB_AUTH_HOST, 'system-overlay', 'ios')).toEqual({
-    bundleId: WEB_AUTH_HOST,
-    kind: 'web-auth',
-  });
 });

@@ -48,24 +48,14 @@ extension RunnerTests {
         if self.requestLitPanel == nil {
           target.soleScreenSize = self.commandSoleScreenSize()
         }
-        var systemSurface = context.systemSurface
-        if systemSurface == nil,
-          context.observation == nil,
-          !context.servesSpringboard,
-          self.requestLitPanel == nil,
-          let overlay = self.presentedSpringboardSystemOverlay(for: target)
-        {
-          target = SnapshotCaptureTarget(
-            app: overlay.app,
-            bundleId: overlay.host.bundleId,
-            processIdentifier: overlay.processIdentifier,
-            soleScreenSize: target.soleScreenSize
-          )
-          systemSurface = overlay.host
-        }
+        target.checksSpringboardOverlay =
+          context.systemSurface == nil
+          && context.observation == nil
+          && !context.servesSpringboard
+          && self.requestLitPanel == nil
         return .capture(
           target,
-          systemSurface: systemSurface,
+          systemSurface: context.systemSurface,
           observation: context.observation
         )
       }
@@ -229,33 +219,65 @@ extension RunnerTests {
     }
   }
 
-  /// Detects a full-screen SpringBoard overlay covering a non-SpringBoard target via system-wide
-  /// AX hit-testing so snapshots observe the visible overlay instead of looking through into (or
-  /// wedging on) the obscured app underneath.
+  /// Checks on physical iOS devices whether a full-screen SpringBoard overlay covers the session
+  /// app so the host can disclose it while keeping the app tree intact. Skips simulators,
+  /// windowed/non-primary multitasking layouts, and unknown orientations.
+  func detectSpringboardOverlayCovering(target: SnapshotCaptureTarget) -> Bool {
+#if os(iOS) && !targetEnvironment(simulator)
+    guard !hasAbandonedMainThreadWork() else { return false }
+    do {
+      return try runMainThreadWork(
+        "springboard_overlay_probe",
+        timeout: 1,
+        timeoutError: Self.mainThreadExecutionTimeoutError
+      ) {
+        self.springboardOverlayCoversApp(target: target)
+      }
+    } catch {
+      NSLog("AGENT_DEVICE_RUNNER_SPRINGBOARD_OVERLAY_PROBE_FAILED=%@", String(describing: error))
+      return false
+    }
+#else
+    return false
+#endif
+  }
+
   @MainActor
-  func presentedSpringboardSystemOverlay(
-    for target: SnapshotCaptureTarget,
-    ownerAtPoint: ((CGPoint) -> Int)? = nil
-  ) -> (host: SystemSurfaceHost, app: XCUIApplication, processIdentifier: Int)? {
-#if os(iOS)
+  func springboardOverlayCoversApp(target: SnapshotCaptureTarget) -> Bool {
+#if os(iOS) && !targetEnvironment(simulator)
     guard let springboardPid = Self.processIdentifier(of: springboard), springboardPid > 0 else {
-      return nil
+      return false
     }
-    let probe = ownerAtPoint ?? { point in
-      Int(RunnerAXSnapshotBridge.processIdentifierOfElement(at: point))
+    var evidence = RunnerFullScreenEvidence.unknown
+    _ = Self.fullScreenFrame(of: target.app, soleScreenSize: { .zero }, evidence: &evidence)
+    let isWindowedOrNonPrimary = evidence == .windowed || evidence == .notPrimaryApp
+    guard !isWindowedOrNonPrimary else { return false }
+    let referenceFrame = Self.soleScreenReferenceFrame(
+      portraitSize: target.soleScreenSize,
+      interfaceOrientation: self.capturedInterfaceOrientation(app: target.app)
+    )
+    let appFillsReferenceFrame: Bool
+    if evidence == .fillsScreen {
+      appFillsReferenceFrame = true
+    } else if let referenceFrame, let appFrame = self.heldAppFrame(app: target.app) {
+      appFillsReferenceFrame = SystemOverlayOwnershipPolicy.appFillsReferenceFrame(
+        appFrame,
+        referenceFrame: referenceFrame
+      )
+    } else {
+      appFillsReferenceFrame = false
     }
-    guard SystemOverlayOwnershipPolicy.isSpringboardOverlayCoveringTarget(
-      screenSize: target.soleScreenSize,
+    return SystemOverlayOwnershipPolicy.isSpringboardOverlayCoveringTarget(
+      referenceFrame: referenceFrame,
+      isWindowedOrNonPrimary: isWindowedOrNonPrimary,
+      appFillsReferenceFrame: appFillsReferenceFrame,
       targetBundleId: target.bundleId,
       targetProcessId: target.processIdentifier,
       springboardProcessId: springboardPid,
-      ownerAtPoint: probe
-    ) else {
-      return nil
-    }
-    return (SystemSurfaceHostRegistry.springboardOverlay, springboard, springboardPid)
+      springboardOwnsPoint: { self.springboardOwns(point: $0) }
+    )
 #else
-    return nil
+    return false
 #endif
   }
 }
