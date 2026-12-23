@@ -47,7 +47,7 @@ type Launched = {
 type Attached = { kind: 'attached'; packageName: string; registration: ApksimRegistration };
 
 /** What a session close leaves behind, so that a retry can finish while the app runs. */
-type Detached = { kind: 'detached'; packageName: string };
+type Detached = { kind: 'detached' };
 
 type Running = Launched | Attached | Detached;
 
@@ -153,7 +153,7 @@ export class ApksimProcesses {
 
   owns(instance: string, name: string): boolean {
     const app = this.running.get(instance);
-    if (app?.packageName !== name || app.kind === 'detached') return false;
+    if (!app || app.kind === 'detached' || app.packageName !== name) return false;
     return app.registration?.current() === true;
   }
 
@@ -188,16 +188,16 @@ export class ApksimProcesses {
     if (!target || this.opened.get(instance)?.packageName === target) this.opened.delete(instance);
     const run = this.running.get(instance);
     if (!run || run.kind === 'detached') return;
+    if (run.kind === 'attached') {
+      this.running.set(instance, { kind: 'detached' });
+      await run.registration.release();
+      return;
+    }
     if (target && target !== run.packageName)
       throw new AppError(
         'INVALID_ARGS',
         'The requested package does not own this apksim instance.',
       );
-    if (run.kind === 'attached') {
-      this.running.set(instance, { kind: 'detached', packageName: run.packageName });
-      await run.registration.release();
-      return;
-    }
     run.stopping = true;
     if (!run.registration?.current()) {
       await this.terminate(run);

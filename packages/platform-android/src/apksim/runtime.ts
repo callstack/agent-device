@@ -262,11 +262,11 @@ export function bindApksim(
     },
     closeApplication: async (input) => {
       const target = input.positionals[0] ?? input.appBundleId;
-      const foreign = processes.isForeign(instance);
-      // Only a close of a session names its app here. A selector alone cannot let go of the app.
-      const detaches = foreign && input.appBundleId !== undefined;
-      if (detaches || !foreign) await processes.stop(instance, target);
-      if (!detaches) await processes.requireStopped(instance, startup, signal);
+      if (!processes.isForeign(instance)) await processes.stop(instance, target);
+      // A session lets go of its own app. Any other close succeeds only when nothing runs.
+      else if (target !== undefined && target === input.appBundleId)
+        return await processes.stop(instance);
+      await processes.requireStopped(instance, startup, signal);
     },
     finalizeApplicationClose: async ({ keepsApp }) => {
       if (!keepsApp) await processes.stop(instance);

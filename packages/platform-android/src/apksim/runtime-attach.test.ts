@@ -49,6 +49,8 @@ vi.mock(import('@agent-device/host-kit/file'), async (original) => {
 
 const device = { platform: 'android', kind: 'simulator', id: 'apksim:d', name: 'd' } as const;
 const name = 'dev.example';
+const other = 'dev.other';
+type Kind = 'none' | 'launched' | 'attached' | 'detached';
 const url = 'example://item';
 const input = {
   target: name,
@@ -85,6 +87,7 @@ const tap = {
 } as const;
 
 const inUse = { code: 'DEVICE_IN_USE' };
+const notOwned = { code: 'INVALID_ARGS' };
 const refusedOpen = { ...inUse, details: { dispatched: 'no' } };
 const stale = {
   code: 'DEVICE_IN_USE',
@@ -190,6 +193,33 @@ async function bound() {
   };
 }
 
+/** Opens an app. A close leaves a detached record of a foreign app and no record of a launched one. */
+async function startRecorded(
+  session: Awaited<ReturnType<typeof bound>>,
+  kind: Kind,
+  packageName = name,
+) {
+  const foreign = kind === 'attached' || kind === 'detached';
+  let app = foreign ? await startForeignApp(packageName) : undefined;
+  vi.spyOn(packages, 'prepareInstalledPackage').mockResolvedValue();
+  launched.mockImplementation(() => {
+    const stdout = new PassThrough();
+    const wait = (async () => {
+      app = await startForeignApp(packageName);
+      stdout.write('DROIDSIM-RUN idle');
+      await app.quit;
+      await app.stop();
+      return { exitCode: 0, stdout: '', stderr: '' };
+    })();
+    const child = { stdout, stderr: new PassThrough() };
+    return { child: child as unknown as ExecBackgroundResult['child'], wait };
+  });
+  const opened = { target: packageName, positionals: [packageName], appBundleId: packageName };
+  await session.open({ ...input, ...opened });
+  if (kind === 'none' || kind === 'detached') await session.close({ ...close, ...opened });
+  return app;
+}
+
 describe.skipIf(process.platform === 'win32')('an app that another process launched', () => {
   test('a plain open attaches, and only a close with a session app detaches', async () => {
     const app = await startForeignApp();
@@ -205,9 +235,9 @@ describe.skipIf(process.platform === 'win32')('an app that another process launc
     expect(app.changes()).toEqual(['input tap 1 1', expect.stringContaining(url)]);
 
     await expect(session.close(selectorClose)).rejects.toMatchObject(inUse);
-    await expect(session.close({ ...close, positionals: ['dev.other'] })).rejects.toMatchObject({
-      code: 'INVALID_ARGS',
-    });
+    await expect(session.close({ ...close, positionals: ['dev.other'] })).rejects.toMatchObject(
+      inUse,
+    );
     await session.finalize(true);
     await session.tap();
 
@@ -382,38 +412,63 @@ describe.skipIf(process.platform === 'win32')('an app that another process launc
     expect(app.changes()).toEqual([]);
   });
 
-  test.each(['launched', 'attached'])(
-    'a session that names an earlier app can close after a switch to an app that is %s',
-    async (kind) => {
-      const other = 'dev.other';
-      const foreign = kind === 'attached';
-      let app = foreign ? await startForeignApp(other) : undefined;
-      vi.spyOn(packages, 'prepareInstalledPackage').mockResolvedValue();
-      launched.mockImplementationOnce(() => {
-        const stdout = new PassThrough();
-        const wait = (async () => {
-          app = await startForeignApp(other);
-          stdout.write('DROIDSIM-RUN idle');
-          await app.quit;
-          await app.stop();
-          return { exitCode: 0, stdout: '', stderr: '' };
-        })();
-        const child = { stdout, stderr: new PassThrough() };
-        return { child: child as unknown as ExecBackgroundResult['child'], wait };
-      });
+  test.each<[Kind, string | undefined, string | undefined, string, object | undefined]>([
+    // record, its app, the app that runs now, the app to close, refusal
+    ['none', undefined, undefined, name, undefined],
+    ['none', undefined, name, name, inUse],
+    ['none', undefined, other, other, inUse],
+    ['launched', name, name, name, undefined],
+    ['launched', name, name, other, notOwned],
+    ['launched', other, other, name, notOwned],
+    ['attached', name, name, name, undefined],
+    ['attached', name, other, name, undefined],
+    ['attached', other, other, name, undefined],
+    ['attached', name, name, other, inUse],
+    ['attached', name, other, other, inUse],
+    ['attached', other, other, other, inUse],
+    ['attached', name, undefined, other, undefined],
+    ['detached', name, name, name, undefined],
+    ['detached', name, other, name, undefined],
+    ['detached', other, other, name, undefined],
+    ['detached', name, name, other, inUse],
+    ['detached', name, other, other, inUse],
+    ['detached', name, undefined, other, undefined],
+  ])(
+    'with a record that is %s (%s) while %s runs, a session of dev.example closes %s',
+    async (kind, recorded, running, target, refusal) => {
       const session = await bound();
-      await session.open({ ...input, target: other, positionals: [other], appBundleId: other });
-
-      // The daemon passes the app of the session, and finalizes a refused close without `keepsApp`.
-      const bare = { ...close, positionals: [name] };
-      await expect(session.close(bare)).rejects.toMatchObject({ code: 'INVALID_ARGS' });
-      await session.finalize();
-      expect(await held()).toEqual([]);
-      await session.close(bare);
-      await session.finalize();
-      expect(app!.changes()).toEqual(foreign ? [] : ['quit']);
+      let app = await startRecorded(session, kind, recorded);
+      if (kind === 'none' || running !== recorded) {
+        await app?.stop();
+        app = running === undefined ? undefined : await startForeignApp(running);
+      }
+      const closing = session.close({ ...close, positionals: [target] });
+      if (refusal) await expect(closing).rejects.toMatchObject(refusal);
+      else await closing;
+      expect(app?.changes() ?? []).toEqual(kind === 'launched' && !refusal ? ['quit'] : []);
     },
   );
+
+  test('a session closes on the retry after a canceled switch to a launched app', async () => {
+    const session = await bound();
+    const app = await startRecorded(session, 'launched', other);
+    // The daemon passes the app of the session, and finalizes a refused bare close without `keepsApp`.
+    const bare = { ...close, positionals: [name] };
+    await expect(session.close(bare)).rejects.toMatchObject(notOwned);
+    await session.finalize();
+    expect(app!.changes()).toEqual(['quit']);
+    await session.close(bare);
+  });
+
+  test('stopping the app of a session does not let a later stop claim another running app', async () => {
+    const session = await bound();
+    await (await startRecorded(session, 'attached', name))!.stop();
+    const later = await startForeignApp(other);
+    await session.close({ ...close, positionals: [name] });
+    await expect(session.close({ ...close, positionals: [other] })).rejects.toMatchObject(inUse);
+    await session.close({ ...close, positionals: [name] });
+    expect(later.changes()).toEqual([]);
+  });
 
   test('a launch or an install changes nothing while another daemon holds the instance', async () => {
     const vacate = vi.spyOn(ApksimProcesses.prototype, 'vacate');
