@@ -541,7 +541,7 @@ test('snapshot warns about a SpringBoard overlay without replacing the app tree'
     }),
   });
   const snap = presentedSnapshot(await interactor.snapshot());
-  assert.equal(snap.nodes[0]?.label, 'App');
+  assert.equal(snap.nodes?.[0]?.label, 'App');
   assert.equal(snap.systemSurface, undefined);
   assert.equal(
     snap.warnings?.some((warning) => warning.includes('open --surface springboard')),
