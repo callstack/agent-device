@@ -23,7 +23,10 @@ import { formFactor } from './target.ts';
 
 type Direct = { kind: 'direct'; client: ReturnType<typeof adcClient>; submitted: Set<string> };
 type Attached = { kind: 'attached'; access: Attach; owner?: string };
-type Tunnel = Awaited<ReturnType<typeof connectAdb>>;
+type Connection = { tunnel: Awaited<ReturnType<typeof connectAdb>>; route?: AndroidAdbRoute };
+type LeaseConnection =
+  | { kind: 'open'; connection: Connection }
+  | { kind: 'ended'; serial: string; connection?: Connection };
 type Handle = { leaseId: string; adcId?: string };
 export type AdcSession = {
   leaseId: string;
@@ -62,9 +65,8 @@ export function createRegistration(
     config.kind === 'direct'
       ? { kind: 'direct', client: adcClient(config), submitted: new Set() }
       : { ...config };
-  const connections = new Map<string, { tunnel: Tunnel; route?: AndroidAdbRoute }>();
+  const connections = new Map<string, LeaseConnection>();
   const issuedDevices = new Map<string, { leaseId: string; target: DeviceInfo['target'] }>();
-  const endedTunnels = new Map<string, string>();
   async function rent(
     { client, submitted }: Direct,
     handle: Handle,
@@ -122,7 +124,8 @@ export function createRegistration(
         await tunnel.close();
         signal.throwIfAborted();
       }
-      connections.set(leaseId, { tunnel });
+      const connection: Connection = { tunnel };
+      connections.set(leaseId, { kind: 'open', connection });
       const device: DeviceInfo = {
         platform: 'android',
         kind: 'device',
@@ -132,7 +135,8 @@ export function createRegistration(
         target: tv ? 'tv' : 'mobile',
       };
       const terminal = () => {
-        endedTunnels.set(leaseId, tunnel.serial);
+        if (connections.get(leaseId)?.connection !== connection) return;
+        connections.set(leaseId, { kind: 'ended', serial: tunnel.serial, connection });
         void table.release(leaseId).catch(() => {});
       };
       tunnel.closed.addEventListener('abort', terminal, { once: true });
@@ -145,7 +149,7 @@ export function createRegistration(
       const route = android.createAdbRoute({
         teardown: createAdbProvider(device.id, () => tunnel.socketSpec, env).exec,
       });
-      connections.set(leaseId, { tunnel, route });
+      connection.route = route;
       const adb = createAdbProvider(device.id, () => liveSocketSpec(leaseId), env, route);
       const session: AdcSession = {
         leaseId,
@@ -156,8 +160,9 @@ export function createRegistration(
       };
       return { status: 'ready', session, handle };
     },
-    async stop({ leaseId, adcId }) {
-      const connection = connections.get(leaseId);
+    async stop(handle) {
+      const { leaseId, adcId } = handle;
+      const connection = connections.get(leaseId)?.connection;
       // Retire the helper once, while the tunnel is live, even if ending the booking needs a retry.
       if (connection?.route) {
         const { route } = connection;
@@ -165,11 +170,16 @@ export function createRegistration(
         await android.closeAdbRoute(route).catch(() => {});
       }
       try {
-        if (source.kind === 'direct' && adcId) await source.client.end(adcId);
+        if (source.kind === 'direct' && adcId) {
+          await source.client.end(adcId);
+          delete handle.adcId;
+        }
       } finally {
         if (connection) {
           await connection.tunnel.close();
-          connections.delete(leaseId);
+          const state = connections.get(leaseId);
+          if (state?.kind === 'ended') delete state.connection;
+          else connections.delete(leaseId);
         }
         if (source.kind === 'attached' && source.owner === leaseId) delete source.owner;
       }
@@ -231,7 +241,8 @@ export function createRegistration(
     leaseLifecycle: {
       async allocate(lease, context) {
         if (lease.leaseProvider !== 'adc' || lease.backend !== 'android-instance') return undefined;
-        if (endedTunnels.has(lease.leaseId)) return await reportClosedTunnel(lease.leaseId);
+        if (connections.get(lease.leaseId)?.kind === 'ended')
+          return await reportClosedTunnel(lease.leaseId);
         const tv = formFactor(context?.flags) === 'tv';
         const session = await table.allocate(
           lease,
@@ -268,18 +279,21 @@ export function createRegistration(
         return true;
       },
       async heartbeat(lease) {
-        if (lease.leaseProvider !== 'adc' || !endedTunnels.has(lease.leaseId)) return undefined;
+        if (lease.leaseProvider !== 'adc' || connections.get(lease.leaseId)?.kind !== 'ended')
+          return undefined;
         return await reportClosedTunnel(lease.leaseId);
       },
       async release(lease) {
         if (lease.leaseProvider !== 'adc') return undefined;
         try {
           const released = await table.release(lease.leaseId);
-          const serial = released?.session?.device.id ?? endedTunnels.get(lease.leaseId);
+          const state = connections.get(lease.leaseId);
+          const serial =
+            released?.session?.device.id ?? (state?.kind === 'ended' ? state.serial : undefined);
           if (serial !== undefined && issuedDevices.get(serial)?.leaseId === lease.leaseId) {
             issuedDevices.delete(serial);
           }
-          endedTunnels.delete(lease.leaseId);
+          if (state?.kind === 'ended') connections.delete(lease.leaseId);
           return { release: 'confirmed' };
         } catch (error) {
           return { release: 'unknown', error };
@@ -302,7 +316,7 @@ export function createRegistration(
     async shutdown() {
       await table.shutdown();
       issuedDevices.clear();
-      endedTunnels.clear();
+      connections.clear();
     },
   };
   return {

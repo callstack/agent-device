@@ -82,20 +82,27 @@ export async function connectAdb(access: Attach, env: NodeJS.ProcessEnv, signal:
   let stopped: Promise<unknown> | undefined;
   let closing: Promise<void> | undefined;
   function close() {
-    closing ??= teardown();
+    closing ??= teardown().catch((error) => {
+      closing = undefined;
+      throw error;
+    });
     return closing;
   }
+  let retired = false;
   async function teardown() {
-    try {
+    if (!retired) {
       // The supervisor can already have retired the paths after losing its parent.
       try {
         renameSync(directory, directory + '-closed');
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       }
-      const listeners = [control, relay].map(
-        (server) => new Promise<void>((resolve) => server.close(() => resolve())),
-      );
+      retired = true;
+    }
+    try {
+      const listeners = [control, relay]
+        .filter((server) => server.listening)
+        .map((server) => new Promise<void>((resolve) => server.close(() => resolve())));
       for (const socket of sockets) socket.destroy();
       if (supervisor?.connected) supervisor.disconnect();
       await Promise.all([...listeners, stopped]);
