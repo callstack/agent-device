@@ -69,6 +69,8 @@ async function runDaemon(): Promise<void> {
 }
 
 runDaemon().catch((error) => {
-  process.stderr.write(`Daemon error: ${asAppError(error).message}\n`);
+  const { message, details } = asAppError(error);
+  const hint = typeof details?.hint === 'string' ? `${details.hint}\n` : '';
+  process.stderr.write(`Daemon error: ${message}\n${hint}`);
   process.exit(daemonStartupExitCode(error));
 });

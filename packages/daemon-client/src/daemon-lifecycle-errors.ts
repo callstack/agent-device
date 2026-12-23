@@ -1,16 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { EnvMap } from '@agent-device/kernel/source-value';
-import {
-  inspectProcessLock,
-  readProcessLock,
-  type ProcessLockReading,
-} from '@agent-device/host-kit/file';
+import { readProcessLock, type ProcessLockReading } from '@agent-device/host-kit/file';
 import type { DaemonIdentity } from '@agent-device/contracts/client';
 import {
   DAEMON_LIFECYCLE_REASONS,
   embeddedCloseHint,
-  reclaimGuardRecoveryHint,
   DAEMON_RETIREMENT_REASONS,
   type DaemonLifecycleCensus,
   type DaemonPaths,
@@ -385,24 +380,19 @@ export function daemonNotRetirableError(params: {
 type DaemonMetadataState = {
   hasInfo: boolean;
   hasLock: boolean;
-  isPublishingGuard?: boolean;
 };
 
 export function getDaemonMetadataState(paths: DaemonPaths): DaemonMetadataState {
   return {
     hasInfo: fs.existsSync(paths.infoPath),
     hasLock: fs.existsSync(paths.lockPath),
-    isPublishingGuard: inspectProcessLock(paths.lockPath).state === 'publishing',
   };
 }
 
 export function resolveDaemonStartupHint(
-  state: { hasInfo: boolean; hasLock: boolean; isPublishingGuard?: boolean },
+  state: { hasInfo: boolean; hasLock: boolean },
   paths: Pick<DaemonPaths, 'infoPath' | 'lockPath'>,
 ): string {
-  if (!state.hasLock && state.isPublishingGuard) {
-    return reclaimGuardRecoveryHint(path.dirname(paths.lockPath));
-  }
   const artifacts = [state.hasInfo ? paths.infoPath : null, state.hasLock ? paths.lockPath : null]
     .filter(Boolean)
     .join(' and ');

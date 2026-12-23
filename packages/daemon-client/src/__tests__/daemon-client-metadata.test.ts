@@ -12,11 +12,7 @@ import {
   readRegisteredDaemon,
   type DaemonInfo,
 } from '../daemon-client-metadata.ts';
-import {
-  daemonRegistrationUnprovenError,
-  getDaemonMetadataState,
-  resolveDaemonStartupHint,
-} from '../daemon-lifecycle-errors.ts';
+import { daemonRegistrationUnprovenError } from '../daemon-lifecycle-errors.ts';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 
 const processTools = vi.hoisted(() => [] as string[]);
@@ -155,16 +151,14 @@ test('an unproven lock directory without an owner keeps the generic startup hint
   });
 });
 
-test('an empty reclaim guard with no lock directory yields a startup hint naming daemon.reclaim.lock', () => {
+test('an ownership refusal beside a standing reclaim guard keeps the generic hint', () => {
   const [stateDir] = scratchStateDir();
   const paths = resolveDaemonPaths(stateDir);
   fs.writeFileSync(path.join(stateDir, 'daemon.reclaim.lock'), '');
 
-  const hint = resolveDaemonStartupHint(getDaemonMetadataState(paths), paths);
-  assert.ok(hint.includes('daemon.reclaim.lock'));
-  assert.ok(hint.includes(stateDir));
-  assert.match(hint, /stop every/i);
-  assert.match(hint, /remove/i);
+  const hint = String(daemonRegistrationUnprovenError(paths).details?.hint);
+  assert.match(hint, /^Daemon startup did not establish a reachable owner\./);
+  assert.doesNotMatch(hint, /daemon\.reclaim\.lock/);
 });
 
 test('the startup path inspects a legacy lock when no inspection is supplied', () => {

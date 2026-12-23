@@ -1,6 +1,6 @@
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
-import { inspectProcessLock } from '@agent-device/host-kit/file';
+import { inspectProcessLock, type ProcessLockAttempt } from '@agent-device/host-kit/file';
 import {
   DAEMON_STARTUP_EXIT_CODES,
   tryAcquireDaemonRegistration,
@@ -29,7 +29,11 @@ export async function acquireDaemonStartupRegistration(options: {
 }): Promise<DaemonRegistrationOwner> {
   const { paths, rollback, progress, requireProcessIdentity } = options;
   const acquisition = await tryAcquireDaemonRegistration(paths);
-  if (acquisition.status !== 'acquired') throw registrationRefused(acquisition.status, paths);
+  if (acquisition.status !== 'acquired') {
+    const guardHint = guardRefusalHint(acquisition, paths);
+    if (guardHint) progress?.report('guard-refused');
+    throw registrationRefused(acquisition.status, guardHint);
+  }
   const registration = acquisition.owner;
   rollback.onRollback(async () => {
     await finishDaemonRegistration({
@@ -48,14 +52,23 @@ export async function acquireDaemonStartupRegistration(options: {
   return registration;
 }
 
+/**
+ * Judged on the inspection the refused attempt carries. A later read can meet another owner's release
+ * and take its guard for a standing one.
+ */
+function guardRefusalHint(
+  attempt: Exclude<ProcessLockAttempt, { status: 'acquired' }>,
+  { baseDir }: DaemonPaths,
+): string | undefined {
+  return attempt.status === 'busy' && attempt.inspection.state === 'publishing'
+    ? reclaimGuardRecoveryHint(baseDir)
+    : undefined;
+}
+
 function registrationRefused(
   status: keyof typeof DAEMON_STARTUP_EXIT_CODES,
-  paths?: DaemonPaths,
+  hint?: string,
 ): AppError {
-  const hint =
-    paths && inspectProcessLock(paths.lockPath).state === 'publishing'
-      ? reclaimGuardRecoveryHint(paths.baseDir)
-      : undefined;
   return new AppError('COMMAND_FAILED', `Daemon registration ${status}.`, {
     reason: DAEMON_REGISTRATION_REASONS.refused.reason,
     status,

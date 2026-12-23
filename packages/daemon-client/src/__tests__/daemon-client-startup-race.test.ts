@@ -390,6 +390,47 @@ test('a client-held claim is waited out before a fresh daemon attempt', async (t
   }
 });
 
+async function hintBesideStandingGuard(launch: typeof runCmdDetachedMonitored): Promise<string> {
+  const paths = resolveDaemonPaths(mkdtempForTestSync('daemon-start-standing-guard-'));
+  fs.writeFileSync(path.join(paths.baseDir, 'daemon.reclaim.lock'), '');
+  let now = Date.now();
+  vi.spyOn(Date, 'now').mockImplementation(() => now);
+  pause.mockImplementation(async () => {
+    now += 10_000;
+  });
+  spawn.mockImplementation(launch);
+  let hint = '';
+  await assert.rejects(sendToDaemon(request(paths)), (error: unknown) => {
+    if (!(error instanceof AppError)) return false;
+    hint = String(error.details?.hint);
+    return error.details?.reason === 'startup-exited';
+  });
+  return hint;
+}
+
+test.each([
+  { launch: 'its guard refused', exitCode: 75, phase: 'guard-refused', named: true },
+  { launch: 'a live owner refused', exitCode: 75, phase: 'modules-loaded', named: false },
+  { launch: 'that never registered', exitCode: 1, phase: 'modules-loaded', named: false },
+])('a launch $launch names the standing reclaim guard: $named', async (row) => {
+  const pid = 999_998;
+  const hint = await hintBesideStandingGuard(() => ({
+    pid,
+    exited: Promise.resolve({ pid, exitCode: row.exitCode }),
+    channel: {
+      onMessage: (listener) => listener({ type: 'daemon-startup-phase', phase: row.phase }),
+    },
+  }));
+  assert.match(hint, row.named ? /standing daemon\.reclaim\.lock/ : /^Daemon startup did not/);
+});
+
+test('a launch that throws beside a standing reclaim guard keeps the generic hint', async () => {
+  const hint = await hintBesideStandingGuard(() => {
+    throw new Error('spawn refused');
+  });
+  assert.match(hint, /^Daemon startup did not/);
+});
+
 for (const exit of [
   { exitCode: 0 },
   { exitCode: 1 },

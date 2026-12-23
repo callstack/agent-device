@@ -52,7 +52,7 @@ test('daemon startup configures the Apple runner owner after acquiring the lock,
   );
   const runnerOwnerConfigured = source.indexOf('await deps.ownerLifecycle.configureForDaemonLock(');
   const lockFailureExit = registration.indexOf(
-    "if (acquisition.status !== 'acquired') throw registrationRefused(acquisition.status, paths);",
+    'throw registrationRefused(acquisition.status, guardHint);',
   );
 
   expect(lockFailureExit).toBeGreaterThanOrEqual(0);
