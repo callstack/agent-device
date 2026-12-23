@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { afterEach, test, vi } from 'vitest';
 
 vi.mock('../core/runner-client.ts', () => ({ runAppleRunnerCommand: vi.fn() }));
-vi.mock('../os/macos/helper.ts', () => ({ runMacOsAlertAction: vi.fn() }));
+vi.mock('../core/macos-desktop.ts', () => {
+  const operations = { runAlertAction: vi.fn() };
+  return { macOsDesktop: () => operations };
+});
 
 import {
   ALERT_MIN_READ_BUDGET_MS,
@@ -15,7 +18,7 @@ import {
 import { AppError } from '@agent-device/kernel/errors';
 import { IOS_SIMULATOR, MACOS_DEVICE } from './device-fixtures.ts';
 import { runAppleRunnerCommand } from '../core/runner-client.ts';
-import { runMacOsAlertAction } from '../os/macos/helper.ts';
+import { macOsDesktop } from '../core/macos-desktop.ts';
 import {
   actOnAppleAlert,
   alertIfPresent,
@@ -25,7 +28,7 @@ import {
 } from '../alert.ts';
 
 const mockRunner = vi.mocked(runAppleRunnerCommand);
-const mockHelper = vi.mocked(runMacOsAlertAction);
+const mockHelper = vi.mocked(macOsDesktop().runAlertAction);
 const runnerOptions = {};
 
 /**
@@ -719,3 +722,16 @@ test.each(['accept', 'dismiss'] as const)(
     );
   },
 );
+
+// A named button belongs to the alert the runner saw: once it saw one it could not read, a retry
+// could find a replacement carrying the same label, so a labeled action reports it at once.
+test('a labeled accept does not retry an unreadable prompt', async () => {
+  mockRunner.mockRejectedValue(runnerUnresolved());
+
+  await assert.rejects(
+    actOnAppleAlert(IOS_SIMULATOR, runnerOptions, 'accept', { label: 'Allow' }, process.env),
+    (error: unknown) =>
+      error instanceof AppError && error.details?.runnerErrorCode === ALERT_UNRESOLVED_RUNNER_CODE,
+  );
+  assert.equal(mockRunner.mock.calls.length, 1);
+});

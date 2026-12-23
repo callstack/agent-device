@@ -16,7 +16,7 @@ export function createAppleSessionObservation(
         ? { alive: snapshot.liveness !== 'gone', sessionId: snapshot.sessionId }
         : undefined;
     },
-    async resolveSoleForegroundApp(options = {}) {
+    async resolveSoleForegroundApp(options) {
       try {
         const booted = await host.listLocalDevices({
           platform: 'ios',
@@ -24,8 +24,7 @@ export function createAppleSessionObservation(
           kind: 'simulator',
           booted: true,
         });
-        if (booted.length !== 1) return undefined;
-        const [device] = booted;
+        const device = booted.find((candidate) => candidate.id === options.deviceId);
         if (!device) return undefined;
 
         const { detectSoleRunningIosSimulatorApp } = await import('./core/app-resolution.ts');

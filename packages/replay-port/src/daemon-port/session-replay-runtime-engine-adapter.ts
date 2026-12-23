@@ -21,7 +21,10 @@ import type { SnapshotTimingSample } from '@agent-device/contracts/capture';
 import { withReplayFailureDiagnostics } from './session-replay-runtime-failure.ts';
 
 import { invokeReplayAction } from './session-replay-action-runtime.ts';
-import type { AdReplayStepFailure, AdReplayStepRuntime } from '@agent-device/ad-replay';
+import type {
+  AdReplayStepFailure,
+  AdReplayStepRuntime,
+} from '@agent-device/contracts/ad-replay-execution';
 import { collectReplayActionArtifactPaths } from '@agent-device/replay-port/session-replay-runtime-artifacts';
 import {
   applyReplayDispatchGuard,
@@ -40,7 +43,7 @@ import {
   resolveTargetVerificationEntry,
   type TargetBindingDivergenceContext,
 } from './session-replay-target-verification.ts';
-import type { ReplayTestAttemptStepSink } from '@agent-device/replay-test';
+import type { ReplayTestAttemptStepSink } from '@agent-device/contracts/replay-test-execution';
 
 /**
  * #1555 P5 (decomposition): the daemon's `AdReplayStepRuntime` adapter — extracted verbatim out
@@ -112,10 +115,11 @@ export function createAdReplayStepRuntime(params: {
    * the artifacts collected up to that point.
    */
   artifactPaths: Set<string>;
+  warnings: string[];
   onStep: ReplayTestAttemptStepSink | undefined;
   armSaveScript: () => void;
 }): { runtime: AdReplayStepRuntime; readLastResponse: () => DaemonResponse | undefined } {
-  const { ctx, req, artifactPaths, onStep, armSaveScript } = params;
+  const { ctx, req, artifactPaths, warnings, onStep, armSaveScript } = params;
   let lastResponse: DaemonResponse | undefined;
   let lastObservation: DivergenceObservation | undefined;
 
@@ -243,7 +247,11 @@ export function createAdReplayStepRuntime(params: {
       // `createAdReplayStepRuntime`'s `artifactPaths` parameter.
       collectReplayActionArtifactPaths(response).forEach((entry) => artifactPaths.add(entry));
       const ledger = [...artifactPaths];
-      if (response.ok) return { status: 'ok', artifactPaths: ledger };
+      if (response.ok) {
+        const { readResponseWarnings } = await import('@agent-device/kernel/success-text');
+        warnings.push(...readResponseWarnings(response.data));
+        return { status: 'ok', artifactPaths: ledger };
+      }
       return classifyReplayDispatchFailure(response, guard, ledger);
     },
 

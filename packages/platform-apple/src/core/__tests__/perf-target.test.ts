@@ -1,8 +1,12 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
-import { IOS_DEVICE } from '../../__tests__/device-fixtures.ts';
-import { parseApplePsOutput, resolveIosDevicePerfTarget } from '../perf-target.ts';
+import { IOS_DEVICE, MACOS_DEVICE } from '../../__tests__/device-fixtures.ts';
+import {
+  parseApplePsOutput,
+  readAppleProcessSamples,
+  resolveIosDevicePerfTarget,
+} from '../perf-target.ts';
 import { createLocalAppleToolProvider, withAppleToolProvider } from '../tool-provider.ts';
 
 test('parseApplePsOutput reads pid cpu rss and command columns', () => {
@@ -26,6 +30,43 @@ test('parseApplePsOutput reads pid cpu rss and command columns', () => {
       command: 'Test',
     },
   ]);
+});
+
+test('parseApplePsOutput accepts a comma decimal separator', () => {
+  const rows = parseApplePsOutput('123 12,5 45678 /Applications/Test.app/Contents/MacOS/Test');
+
+  assert.deepEqual(rows, [
+    {
+      pid: 123,
+      cpuPercent: 12.5,
+      rssKb: 45678,
+      command: '/Applications/Test.app/Contents/MacOS/Test',
+    },
+  ]);
+});
+
+test('readAppleProcessSamples pins the C locale for the macOS ps read', async () => {
+  let psEnv: NodeJS.ProcessEnv | undefined;
+  const provider = createLocalAppleToolProvider({
+    runCommand: async (cmd, _args, options) => {
+      if (cmd === 'ps') psEnv = options?.envOverrides;
+      return {
+        exitCode: 0,
+        stdout: '123 3.5 2048 /Applications/Test.app/Contents/MacOS/Test\n',
+        stderr: '',
+      };
+    },
+  });
+
+  const samples = await withAppleToolProvider(provider, () =>
+    readAppleProcessSamples(MACOS_DEVICE, {
+      executableName: 'Test',
+      executablePath: '/Applications/Test.app/Contents/MacOS/Test',
+    }),
+  );
+
+  assert.equal(psEnv?.LC_ALL, 'C.UTF-8');
+  assert.equal(samples.length, 1);
 });
 
 test('resolveIosDevicePerfTarget skips nested extensions and other installed copies', async () => {

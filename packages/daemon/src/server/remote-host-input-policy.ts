@@ -1,15 +1,22 @@
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import {
+  assertHostDevice,
+  allowsHostDevice,
+  REMOTE_HOST_INPUT_REASONS,
+} from '../core/daemon-policy.ts';
+import type { DeviceInfo } from '@agent-device/kernel/device';
+import { AppError } from '@agent-device/kernel/errors';
 import { INTERNAL_COMMANDS } from '@agent-device/command-registry/catalog';
 import { validateAndNormalizeBatchSteps } from '@agent-device/command-registry/batch';
 import { DEFAULT_BATCH_MAX_STEPS } from '@agent-device/contracts/command';
 import type { DaemonRequest } from '../core/daemon-request.ts';
+import type { SessionState } from '../core/session-state.ts';
+import { listSessionSelectorConflicts } from '../core/session-selector.ts';
+import { hasExplicitDeviceSelector } from '../core/device/device-selector-intent.ts';
+import {
+  isDetachedFromSessionDevice,
+  shouldPreferExplicitDeviceOverExistingSession,
+} from '../core/daemon-command-registry.ts';
 import { remoteScriptOpen } from '../core/session-script-publication-capability.ts';
-
-const REMOTE_HOST_INPUT_REASONS = {
-  // A remote request supplied a host path or other host input (`details.field`), which a remote
-  // daemon refuses.
-  denied: { reason: 'REMOTE_HOST_INPUT_DENIED' },
-} as const satisfies ReasonTable<'remote daemon'>;
 
 const HOST_PATH_FIELDS = [
   'sessionSaveScript',
@@ -28,7 +35,7 @@ const HOST_PATH_FIELDS = [
 /** Remote callers choose client destinations; only the daemon chooses host output paths. */
 export function restrictRemoteHostInputs(request: DaemonRequest): DaemonRequest {
   if (!request.internal?.publicNetworkOnly) return request;
-  const { cwd: _cwd, ...meta } = request.meta ?? {};
+  const { cwd: _cwd, metroProjectRoot: _metroProjectRoot, ...meta } = request.meta ?? {};
   const command = request.command;
   const fields = [request.flags, request.input, request.runtime];
   assertRemoteHostToolingInputs(request, fields);
@@ -38,7 +45,7 @@ export function restrictRemoteHostInputs(request: DaemonRequest): DaemonRequest 
   if (command === 'test') {
     return { ...request, flags, ...(request.input ? { input } : {}), meta };
   }
-  if (!['screenshot', 'record', 'perf', 'trace'].includes(command)) {
+  if (!['screenshot', 'record', 'perf', 'trace', 'pull'].includes(command)) {
     if (fields.some((record) => record && Object.hasOwn(record, 'out'))) {
       throw remoteHostInputDenied('out');
     }
@@ -194,6 +201,7 @@ function remoteCapturePositionals(request: DaemonRequest): string[] {
       return [];
     case 'record':
     case 'trace':
+    case 'pull':
       return positionals.slice(0, 1);
     case 'perf':
       if (positionals[0]?.toLowerCase() === 'cpu') return positionals.slice(0, 5);
@@ -214,4 +222,35 @@ function remoteHostInputDenied(field: string, hint = REMOTE_HOST_INPUT_HINT): Ap
     retriable: false,
     hint,
   });
+}
+
+function assertRemoteDeviceAdmitted(request: DaemonRequest, device: DeviceInfo): void {
+  assertHostDevice(request, device);
+  if (!request.internal?.publicNetworkOnly) return;
+  if (request.command === 'close' || device.platform !== 'web') return;
+  throw new AppError(
+    'UNSUPPORTED_OPERATION',
+    'The managed web browser cannot enforce public-network-only access for remote requests.',
+    { reason: REMOTE_HOST_INPUT_REASONS.webPublicNetworkUnenforced.reason, retriable: false },
+  );
+}
+
+export function assertRemoteSessionAdmitted(req: DaemonRequest, session?: SessionState): void {
+  if (!session || allowsHostDevice(req) || isDetachedFromSessionDevice(req)) return;
+  const selectsOtherDevice =
+    shouldPreferExplicitDeviceOverExistingSession(req) &&
+    hasExplicitDeviceSelector(req.flags) &&
+    listSessionSelectorConflicts(session, req.flags).length > 0;
+  if (!selectsOtherDevice) assertRemoteDeviceAdmitted(req, session.device);
+}
+
+export function withRemoteDeviceAdmission(
+  request: DaemonRequest,
+  admitPin: ((device: DeviceInfo) => void) | undefined,
+): ((device: DeviceInfo) => void) | undefined {
+  if (allowsHostDevice(request)) return admitPin;
+  return (device) => {
+    assertRemoteDeviceAdmitted(request, device);
+    admitPin?.(device);
+  };
 }

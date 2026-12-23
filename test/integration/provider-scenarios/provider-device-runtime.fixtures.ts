@@ -71,6 +71,7 @@ export type FakeProviderCall = {
     | 'open'
     | 'close'
     | 'tap'
+    | 'keyboardPress'
     | 'snapshot'
     | 'portReverse.ensure';
   [key: string]: unknown;
@@ -269,12 +270,17 @@ function providerScenarioRuntimeFacts(
       setFoldPose: fakeProviderUnavailable,
       // A provider device exposes no emulator console on the daemon host.
       sendTelephonyEvent: fakeProviderUnavailable,
+      voiceOver:
+        isHandheldAppleDevice(device) && Number(device.osVersion?.split('.')[0]) >= 27
+          ? fakeProviderAvailable
+          : fakeProviderUnavailable,
       // Provider-owned iOS keyboard actions ride the same runner transport the shared interactor
       // does (#1297): a fixture scenario that can drive the interactor at all can drive these.
       ...keyboardRuntimeOperationFacts({
         unsupported: fakeProviderUnavailable,
         dismiss: fakeProviderAvailable,
         enter: fakeProviderAvailable,
+        press: isHandheldAppleDevice(device) ? fakeProviderAvailable : fakeProviderUnavailable,
       }),
       ...touchRuntimeOperationFacts({
         unsupported: fakeProviderUnavailable,
@@ -346,7 +352,7 @@ export class FakeProviderDeviceRuntime implements ProviderDeviceRuntime {
         leaseId: lease.leaseId,
         provider: lease.leaseProvider,
       });
-      return { provider: this.provider };
+      return { release: 'confirmed', provider: { provider: this.provider } };
     },
   };
 
@@ -438,6 +444,9 @@ function createFakeProviderInteractor(device: DeviceInfo, calls: FakeProviderCal
       tap: async (x, y) => {
         calls.push({ type: 'tap', deviceId: device.id, x, y });
         return { backend: 'fake-provider', x, y };
+      },
+      keyboardPress: async ({ key, modifiers }) => {
+        calls.push({ type: 'keyboardPress', deviceId: device.id, key, modifiers });
       },
       snapshot: async (options): Promise<SnapshotResult> => {
         calls.push({

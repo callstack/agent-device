@@ -1,3 +1,10 @@
+import {
+  registerRequestAbort,
+  clearRequestAbortRegistration,
+} from '@agent-device/host-kit/request';
+import { withDiagnosticsScope } from '@agent-device/host-kit/diagnostics';
+import * as owner from './apksim/owner.ts';
+import * as apkControl from './apksim/control.ts';
 import { expect, test, vi } from 'vitest';
 import type { AndroidObservationHost } from '@agent-device/contracts/android-observation';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -410,4 +417,36 @@ test('a read that starts with the budget nearly spent never passes a non-positiv
 
   expect(timeouts.length).toBeGreaterThan(1);
   for (const timeoutMs of timeouts) expect(timeoutMs).toBeGreaterThan(0);
+});
+
+test('APKSim observation cancels in-flight control reads with the active request', async () => {
+  const observer = createAndroidObservationAdapter(hostFor(new Map()));
+  const simulator = { ...device, kind: 'simulator', id: 'apksim:demo' } as const;
+  const requestId = 'apk-observation';
+  const registration = registerRequestAbort(requestId)!;
+  const root = vi.spyOn(apkControl, 'instanceRoot').mockReturnValue('/unused');
+  const control = vi.spyOn(owner, 'ownedApksimControl').mockReturnValue(async (_line, signal) => {
+    return await new Promise<Buffer>((_, reject) =>
+      signal?.addEventListener('abort', () => reject(signal.reason), { once: true }),
+    );
+  });
+  try {
+    await withDiagnosticsScope(
+      { session: 'demo', requestId, command: 'snapshot', debug: false },
+      async () => {
+        const pending = [
+          observer.readSnapshotNodes(simulator),
+          observer.readAppState(simulator),
+          observer.readAppFocus(simulator, 'dev.example'),
+        ];
+        const reason = new Error('observation cancelled');
+        registration.controller.abort(reason);
+        for (const read of pending) await expect(read).rejects.toBe(reason);
+      },
+    );
+  } finally {
+    control.mockRestore();
+    root.mockRestore();
+    clearRequestAbortRegistration(registration);
+  }
 });

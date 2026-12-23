@@ -33,7 +33,7 @@ import {
 import { ensureBootedSimulator } from './simulator.ts';
 import { runXcrun, type ScopedSimctlCommand } from './tool-provider.ts';
 import type { EnvMap } from '@agent-device/kernel/source-value';
-import { closeMacOsApp, openMacOsApp } from '../os/macos/apps.ts';
+import { macOsDesktop } from './macos-desktop.ts';
 import { resolveIosApp } from './app-resolution.ts';
 import { buildSimctlArgsForDevice } from './simctl.ts';
 
@@ -53,7 +53,7 @@ export const APP_LAUNCH_REASONS = {
  * the operator's only notice that a retry can duplicate the deep link.
  */
 export const IOS_SIMULATOR_OPENURL_TIMEOUT_HINT =
-  'The Simulator may still have received the URL; CoreSimulator is slow to answer. Retry the open, or answer any "Open in" prompt with alert accept.';
+  'The Simulator may still have received the URL; CoreSimulator is slow to answer. Retry the open, or read any "Open in" prompt with alert get and answer it with alert accept --label "<open button>" or alert dismiss --label "<cancel button>".';
 
 // fallow-ignore-next-line complexity
 export async function openIosApp(
@@ -80,7 +80,7 @@ export async function openIosApp(
         '--launch-args is not supported on macOS; launch arguments are currently iOS-only.',
       );
     }
-    await openMacOsApp(device, app, options);
+    await macOsDesktop().openApp(device, app, options);
     return;
   }
   const explicitUrl = options?.url?.trim();
@@ -229,7 +229,7 @@ export async function closeIosApp(
   env: Readonly<EnvMap>,
 ): Promise<void> {
   if (isMacOs(device)) {
-    await closeMacOsApp(device, app, env);
+    await macOsDesktop().closeApp(device, app, env);
     return;
   }
   const bundleId = await resolveIosApp(device, app);

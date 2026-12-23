@@ -398,40 +398,47 @@ test('a close with persisted native hints fails closed when the distinct cleanup
   expect(sessionStore.get(sessionName)).toMatchObject({ name: sessionName });
 });
 
-test('a supported Android close clears admitted runtime hints exactly once', async () => {
-  const sessionStore = makeSessionStore();
-  const sessionName = 'android-close-runtime-hints';
-  const device = {
-    platform: 'android' as const,
-    id: 'emulator-5554',
-    name: 'Pixel',
-    kind: 'emulator' as const,
-    target: 'mobile' as const,
-    booted: true,
-  };
-  const session = makeSession(sessionName, device);
-  session.appBundleId = 'com.example.app';
-  sessionStore.publish(sessionName, session);
-  sessionStore.setRuntimeHints(sessionName, {
-    platform: 'android',
-    metroHost: '10.0.2.2',
-    metroPort: 8081,
-  });
+test.each([undefined, 'com.example.bound'])(
+  'Android close clears admitted hints once for the bound or current app (%s)',
+  async (boundApp) => {
+    const sessionStore = makeSessionStore();
+    const sessionName = 'android-close-runtime-hints';
+    const device = {
+      platform: 'android' as const,
+      id: 'emulator-5554',
+      name: 'Pixel',
+      kind: 'emulator' as const,
+      target: 'mobile' as const,
+      booted: true,
+    };
+    const session = makeSession(sessionName, device);
+    session.appBundleId = 'com.example.app';
+    sessionStore.publish(sessionName, session);
+    sessionStore.setRuntimeHints(
+      sessionName,
+      {
+        platform: 'android',
+        metroHost: '10.0.2.2',
+        metroPort: 8081,
+      },
+      boundApp,
+    );
 
-  const response = await close({ sessionName, sessionStore });
+    const response = await close({ sessionName, sessionStore });
 
-  expect(response?.ok).toBe(true);
-  expect(mockInspectDeviceRuntimeFacts).toHaveBeenCalledTimes(1);
-  expect(mockBindDeviceRuntime).toHaveBeenCalledTimes(1);
-  expect(clearRuntimeHintsFixture).toHaveBeenCalledOnce();
-  expect(clearRuntimeHintsFixture).toHaveBeenCalledWith(
-    expect.objectContaining({
-      device,
-      appId: 'com.example.app',
-      values: expect.objectContaining({ metroHost: '10.0.2.2', metroPort: '8081' }),
-    }),
-  );
-});
+    expect(response?.ok).toBe(true);
+    expect(mockInspectDeviceRuntimeFacts).toHaveBeenCalledTimes(1);
+    expect(mockBindDeviceRuntime).toHaveBeenCalledTimes(1);
+    expect(clearRuntimeHintsFixture).toHaveBeenCalledOnce();
+    expect(clearRuntimeHintsFixture).toHaveBeenCalledWith(
+      expect.objectContaining({
+        device,
+        appId: boundApp ?? 'com.example.app',
+        values: expect.objectContaining({ metroHost: '10.0.2.2', metroPort: '8081' }),
+      }),
+    );
+  },
+);
 
 test('close without an app closes the session app, and a session with no app closes without one', async () => {
   const sessionStore = makeSessionStore();
@@ -469,4 +476,50 @@ test('close without an app closes the session app, and a session with no app clo
   expect(closed).toEqual([['com.example.app']]);
   expect(sessionStore.get(withApp.name)).toBeUndefined();
   expect(sessionStore.get('close-no-app')).toBeUndefined();
+});
+
+test('a bare close leaves an attached app running, and close <app> still closes it', async () => {
+  const sessionStore = makeSessionStore();
+  const device = {
+    platform: 'apple' as const,
+    id: 'sim-attached',
+    name: 'iPhone 17',
+    kind: 'simulator' as const,
+    target: 'mobile' as const,
+    booted: true,
+  };
+  const attached = (name: string): SessionState => ({
+    ...makeSession(name, device),
+    appBundleId: 'com.example.app',
+    appProvenance: 'attached',
+  });
+  sessionStore.publish('close-attached', attached('close-attached'));
+  sessionStore.publish('close-attached-named', attached('close-attached-named'));
+  const closed: Array<readonly string[]> = [];
+  const bindDevice: Parameters<typeof close>[0]['bindDevice'] = async (boundDevice, use) => {
+    const binding = await mockBindDeviceRuntime(boundDevice, use);
+    return {
+      ...binding,
+      operations: {
+        ...binding.operations,
+        closeApplication: async (input: CloseApplicationInput) => {
+          closed.push(input.positionals);
+        },
+      },
+    };
+  };
+
+  const bareClose = await close({ sessionName: 'close-attached', sessionStore, bindDevice });
+  const namedClose = await close({
+    sessionName: 'close-attached-named',
+    sessionStore,
+    positionals: ['com.example.app'],
+    bindDevice,
+  });
+
+  expect(bareClose?.ok).toBe(true);
+  expect(namedClose?.ok).toBe(true);
+  expect(closed).toEqual([['com.example.app']]);
+  expect(sessionStore.get('close-attached')).toBeUndefined();
+  expect(sessionStore.get('close-attached-named')).toBeUndefined();
 });

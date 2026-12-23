@@ -40,7 +40,11 @@ import {
   toSelectorSnapshotOptions,
 } from '../command-input.ts';
 import { commonToClientOptions } from '../common-input-fields.ts';
-import { defineCommandFacet, defineCommandFamilyFromFacets } from '../family/types.ts';
+import {
+  defineCommandFacet,
+  defineCommandFamilyFromFacets,
+  defineParameterlessCommandFacet,
+} from '../family/types.ts';
 import { gestureCliReaders, gestureDaemonWriters } from './gesture.ts';
 import { interactionCliReaders, interactionDaemonWriters } from './interactions.ts';
 import {
@@ -318,6 +322,13 @@ const gestureResponseRequired = Object.keys(gestureResponseProperties);
  * validating. The registry adds `settle` to commands with the post-action observation trait.
  */
 export const INTERACTION_COMMAND_OUTPUT_SCHEMAS = {
+  voiceover: objectSchema(
+    {
+      enabled: booleanSchema('Whether VoiceOver is enabled.'),
+      speech: stringSchema('Latest VoiceOver utterance on the device, when available.'),
+    },
+    ['enabled'],
+  ),
   gesture: objectSchema(gestureResponseProperties, gestureResponseRequired),
   swipe: objectSchema(
     {
@@ -376,7 +387,7 @@ export const INTERACTION_COMMAND_OUTPUT_SCHEMAS = {
   ),
 } satisfies Pick<
   Record<keyof CommandResultMap, JsonSchema>,
-  'press' | 'click' | 'fill' | 'longpress' | 'hover' | 'find'
+  'press' | 'click' | 'fill' | 'longpress' | 'hover' | 'find' | 'voiceover'
 > &
   Record<'gesture' | 'swipe', JsonSchema>;
 
@@ -458,10 +469,10 @@ const interactionCliSchemas = {
     ],
   },
   gesture: {
-    usageOverride: 'gesture <pan|fling|swipe|pinch|rotate|transform|tap|drag> ...',
+    usageOverride: 'gesture <pan|fling|swipe|pinch|rotate|transform|tap|drag|path> ...',
     usageFlags: [],
-    listUsageOverride: 'gesture <pan|fling|swipe|pinch|rotate|transform|tap|drag> ...',
-    positionalArgs: ['pan|fling|swipe|pinch|rotate|transform|tap|drag', 'args?'],
+    listUsageOverride: 'gesture <pan|fling|swipe|pinch|rotate|transform|tap|drag|path> ...',
+    positionalArgs: ['pan|fling|swipe|pinch|rotate|transform|tap|drag|path', 'args?'],
     allowsExtraPositionals: true,
     allowedFlags: [...GESTURE_CLI_FLAGS, ...postActionObservationCliFlags('gesture')],
     flagsByAction: GESTURE_FLAGS_BY_ACTION,
@@ -593,7 +604,7 @@ const swipeCommandFacet = defineCommandFacet({
     summary: 'Fling between coordinates',
     searchHint: 'flick slide carousel page',
     cliDetail:
-      'A swipe never pauses on the start point, so it does not engage a hold-to-reorder handle -- use gesture drag @src @dst for a held move. Use --settle to wait for the UI to go quiet after the last repetition and compare with the last observed tree. The first read after a swipe waits for two captures to agree. --no-post-gesture-stabilization skips that wait for a caller whose own polling verifies the screen.',
+      'Use gesture pan <x> <y> <dx> <dy> [durationMs] for a controlled scroll, scroll <direction> --until <selector> for a target, or gesture drag @src @dst for a held move. Use --settle to wait for the UI to go quiet after the last repetition and compare with the last observed tree. The first read after a swipe waits for two captures to agree. --no-post-gesture-stabilization skips that wait for a caller whose own polling verifies the screen.',
   },
   metadata: metadata('swipe'),
   run: (client, input) => client.interactions.swipe(input as SwipeOptions),
@@ -622,6 +633,8 @@ const typeCommandFacet = defineCommandFacet({
   text: {
     summary: 'Append text to the focused input',
     searchHint: 'keys keyboard',
+    cliDetail:
+      'On iOS, an empty read-back after an append returns TEXT_INPUT_COMMIT_NOT_OBSERVED. The app may have consumed and cleared the input, or the entry may have been dropped. Text equal to the placeholder can also read back as empty. Inspect the resulting screen before entering more text.',
   },
   metadata: metadata('type'),
   run: (client, input) => client.interactions.type(input as TypeTextOptions),
@@ -637,7 +650,7 @@ const scrollCommandFacet = defineCommandFacet({
     summary: 'Scroll in a direction or to an edge',
     searchHint: 'swipe list reload',
     cliDetail:
-      'scroll refresh is pull-to-refresh: one slow pull down. Android aims it inside the scroll container; on iOS it runs down the middle of the screen, so a list that does not reach the middle is not pulled. It refuses with reason scroll_refresh_not_at_top when content is hidden above, so run scroll top first. A caller that verifies the screen by polling can add --no-post-gesture-stabilization. The scroll then returns right after its gesture, with no movement field and no scroll_no_progress refusal, and the next read skips the stabilization wait. With --settle the settle observation already reports the outcome, and the option removes the same wait from its first capture. On watchOS, scroll turns the Digital Crown: up and down only, and the amount is a fraction of the screen height. Use swipe for horizontal pages.',
+      'scroll refresh is pull-to-refresh: one slow pull down. On Android and iOS, it starts inside the scroll container when the current snapshot identifies one. It refuses with reason scroll_refresh_not_at_top when content is hidden above, so run scroll top first. On touch platforms, a directional scroll moves its start out of the outer 20% of its axis, where bottom bars sit, when the edge padding and the container leave room; when an up or down scroll then moves nothing from a start on an element over the list, scroll_no_progress names that element. A caller that verifies the screen by polling can add --no-post-gesture-stabilization. The scroll then returns right after its gesture, with no movement field and no scroll_no_progress refusal, and the next read skips the stabilization wait. With --settle the settle observation already reports the outcome, and the option removes the same wait from its first capture. On watchOS, scroll turns the Digital Crown: up and down only, and the amount is a fraction of the screen height. Use swipe for horizontal pages.',
   },
   metadata: metadata('scroll'),
   run: (client, input) => client.interactions.scroll(input as ScrollOptions),
@@ -652,6 +665,8 @@ const getCommandFacet = defineCommandFacet({
   text: {
     summary: 'Read element text or attributes',
     searchHint: 'value label',
+    cliDetail:
+      'get text refuses a node marked textClipped with reason text_clipped: Android snapshots keep only a prefix of very long text.',
   },
   metadata: metadata('get'),
   run: (client, input) => client.interactions.get(toGetOptions(input)),
@@ -666,6 +681,8 @@ const isCommandFacet = defineCommandFacet({
   text: {
     summary: 'Check a UI predicate on a selector',
     searchHint: 'assert enabled',
+    cliDetail:
+      'is text refuses a node marked textClipped with reason text_clipped: a clipped prefix cannot prove the full value.',
   },
   metadata: metadata('is'),
   run: (client, input) => client.interactions.is(input as IsOptions),
@@ -688,14 +705,28 @@ const findCommandFacet = defineCommandFacet({
   daemonWriter: selectorDaemonWriters.find,
 });
 
+const voiceOverCommandFacet = defineParameterlessCommandFacet({
+  name: 'voiceover',
+  effect: 'read',
+  description:
+    'Read the VoiceOver state and latest utterance in an open iOS or iPadOS 27 or later session served by the Apple runner.',
+  text: {
+    summary: 'Read VoiceOver state and speech',
+    searchHint: 'accessibility a11y screen reader',
+    cliDetail:
+      'Use an app in the foreground without a system prompt. If VoiceOver is off, enable it in Settings > Accessibility > VoiceOver. To move focus, use keyboard press right or left with --modifiers control,option. On physical devices, use keyboard press space with the same modifiers to activate the focused element. If speech has not caught up, run agent-device voiceover --json again without sending another key.',
+  },
+  run: (client, input) => client.command.voiceover(input),
+});
+
 const gestureCommandFacet = defineCommandFacet({
   name: 'gesture',
   effect: 'destructive',
   text: {
-    summary: 'Run pan, fling, swipe, pinch, rotate, transform, tap, or drag gestures',
+    summary: 'Run pan, fling, swipe, pinch, rotate, transform, tap, drag, or path',
     searchHint: 'reorder zoom multi-touch',
     cliDetail:
-      'Argument shapes: pan <x> <y> <dx> <dy> [durationMs], fling <up|down|left|right> <x> <y> [distance], swipe <left|right|left-edge|right-edge|split-view-left|split-view-right|split-view-exit>, pinch <scale> [x y | @ref|selector] (centered on the screen when neither is given), rotate <degrees> [x] [y], transform <x> <y> <dx> <dy> <scale> <degrees> [durationMs], tap <x1> <y1> <x2> <y2> [... <x5> <y5>] [--hold-ms <ms>] [--count <n>] [--pause-ms <ms>], or drag <source-selector|pinned-ref> <destination-selector|pinned-ref> [sourceHoldMs] [moveMs] [destinationHoldMs]; drag holds the source down first (800 ms by default) before moving, which is what engages a reorder handle. For command plans, output only command lines. Android transform verification should use all app-observable effects, for example wait text "pan changed yes", wait text "pinch changed yes", and wait text "rotate changed yes", not exact transform values. Use --settle to wait for the UI to go quiet after the last repetition and compare with the last observed tree. gesture swipe accepts --no-post-gesture-stabilization to skip the stabilization wait before the next read, for a caller whose own polling verifies the screen.',
+      'Argument shapes: pan <x> <y> <dx> <dy> [durationMs], fling <up|down|left|right> <x> <y> [distance], swipe <left|right|left-edge|right-edge|split-view-left|split-view-right|split-view-exit>, pinch <scale> [x y | @ref|selector] (centered on the screen when neither is given), rotate <degrees> [x] [y], transform <x> <y> <dx> <dy> <scale> <degrees> [durationMs], tap <x1> <y1> <x2> <y2> [... <x5> <y5>] [--hold-ms <ms>] [--count <n>] [--pause-ms <ms>], drag <source-selector|pinned-ref> <destination-selector|pinned-ref> [sourceHoldMs] [moveMs] [destinationHoldMs], or path \'<json>\' with durationMs and 2 to 256 samples of {offsetMs, point}; drag holds the source down first (800 ms by default) before moving, which is what engages a reorder handle. For command plans, output only command lines. Android transform verification should use all app-observable effects, for example wait text "pan changed yes", wait text "pinch changed yes", and wait text "rotate changed yes", not exact transform values. Use --settle to wait for the UI to go quiet after the last repetition and compare with the last observed tree. gesture swipe accepts --no-post-gesture-stabilization to skip the stabilization wait before the next read, for a caller whose own polling verifies the screen.',
   },
   metadata: metadata('gesture'),
   run: (client, input) =>
@@ -730,6 +761,7 @@ export const interactionCommandFamily = defineCommandFamilyFromFacets({
     getCommandFacet,
     isCommandFacet,
     findCommandFacet,
+    voiceOverCommandFacet,
     gestureCommandFacet,
   ],
 });

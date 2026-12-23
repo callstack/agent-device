@@ -116,6 +116,7 @@ async function executeTypedMaestroReplay(
   // for flows that did not arrive over the daemon's remote HTTP surface.
   const publicNetworkOnly = command.publicNetworkOnly === true;
   const port = createMaestroReplayPort({
+    host,
     command,
     device: context.device,
     platform: context.platform,
@@ -334,6 +335,7 @@ function buildTypedMaestroEnv(req: DaemonWireRequest, hostEnv: EnvMap): Record<s
 }
 
 function createMaestroReplayPort(params: {
+  host: ReplayBackendHost;
   command: ReplayBackendCommand;
   device: DeviceInfo | undefined;
   platform: Extract<MaestroPlatform, 'android' | 'ios'>;
@@ -343,17 +345,26 @@ function createMaestroReplayPort(params: {
 }) {
   const { command, device, platform, runtimeHints, sourcePath, publicNetworkOnly } = params;
   const { request: req, invoke } = command;
+  const readLaunchArgumentRefusal = command.readLaunchArgumentRefusal;
   const replay: ReplayDispatchRequest = {
     ...req,
-    runtime: runtimeHints,
     ...(command.dispatch ? { dispatch: command.dispatch } : {}),
   };
   return createDaemonMaestroRuntimePort({
-    invoke: (operation) => invoke(maestroOperationDispatchRequest(replay, operation)),
+    readSnapshotClickabilityEvidence: params.host.readSnapshotClickabilityEvidence,
+    assertSnapshotScreenOrigin: params.host.assertSnapshotScreenOrigin,
+    host: command.host,
+    runCommand: params.host.runCommand,
+    emitDiagnostic: params.host.emitDiagnostic,
+    registerSensitiveValue: params.host.registerSensitiveValue,
+    invoke: (operation) => invoke(maestroOperationDispatchRequest(replay, operation, runtimeHints)),
     flags: maestroRuntimeDeviceFlags(device, platform, req.flags, publicNetworkOnly),
     publicNetworkOnly,
     platform,
     sourcePath,
+    // The owner's launch-argument capability, forwarded as-is: the host reads the device lazily,
+    // so an explicit platform without a session still meets the refusal before its first launch.
+    ...(readLaunchArgumentRefusal ? { readLaunchArgumentRefusal } : {}),
     dependencies: {
       now: Date.now,
       sleep: async (milliseconds, abortSignal) => {

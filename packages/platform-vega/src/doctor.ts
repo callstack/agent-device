@@ -1,32 +1,31 @@
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { AppError } from '@agent-device/kernel/errors';
 import type { DoctorCheck } from '@agent-device/contracts/observability';
 import type { HostDiagnosticsContext } from '@agent-device/contracts/host-diagnostics';
-import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { firstOutputLine, TOOLCHAIN_TIMEOUT_MS } from '@agent-device/provision-kit/toolchain-probe';
 import {
-  createLocalVegaCliAdapter,
-  createLocalVegaToolProvider,
+  createVegaToolProvider,
   hasScopedVegaToolProvider,
   resolveVegaToolProvider,
 } from './tool-provider.ts';
+import type { VegaToolbox } from './toolbox.ts';
+import type { VegaToolProvider } from '@agent-device/contracts/vega-tool-provider';
 
-type VegaInventoryProbe = Readonly<{
-  devices: readonly DeviceInfo[];
-  listedSerials: readonly string[];
-}>;
-
+/**
+ * The toolchain row `doctor --platform vega` reports. The probe runs over the plugin's own command
+ * route, so the version it reads is the CLI the plugin would spawn, and a CLI outside the host `PATH`
+ * still answers its own version. A provider the request scoped wins, as it does everywhere else.
+ */
 export async function vegaToolchainCheck(
   context: HostDiagnosticsContext,
-  host: HostEnvironment,
+  tools: VegaToolbox,
 ): Promise<DoctorCheck> {
-  // Doctor answers for the host `createHostDiagnostics` was composed with: it builds the same
-  // host-bound adapter the interactor route binds, so CLI resolution agrees with every other
-  // lookup of this runtime (#3794). A test-scoped provider still wins.
-  const provider = hasScopedVegaToolProvider()
+  const provider: VegaToolProvider = hasScopedVegaToolProvider()
     ? resolveVegaToolProvider()
-    : createLocalVegaToolProvider(createLocalVegaCliAdapter(host));
-  if (!(await provider.isAvailable())) {
+    : createVegaToolProvider(tools);
+  context.signal?.throwIfAborted();
+  const available = await provider.isAvailable(context.signal);
+  context.signal?.throwIfAborted();
+  if (!available) {
     return {
       id: 'toolchain',
       status: 'info',
@@ -37,12 +36,15 @@ export async function vegaToolchainCheck(
   }
 
   const version = await provider.version({
+    detached: true,
+    signal: context.signal,
     allowFailure: true,
     timeoutMs: TOOLCHAIN_TIMEOUT_MS,
   });
+  context.signal?.throwIfAborted();
   const inventory = await readLocalVegaInventory(context);
   const versionLine = firstOutputLine(version.stdout);
-  const hasRunningVvd = inventory.devices.some(
+  const hasRunningVvd = inventory.some(
     (device) =>
       device.platform === 'vega' &&
       device.kind === 'emulator' &&
@@ -66,32 +68,15 @@ export async function vegaToolchainCheck(
 
 async function readLocalVegaInventory(
   context: HostDiagnosticsContext,
-): Promise<VegaInventoryProbe> {
+): Promise<readonly DeviceInfo[]> {
   try {
-    return {
-      devices: await context.listLocalDeviceInventory({ platform: 'vega', target: 'tv' }),
-      listedSerials: [],
-    };
+    return await context.listLocalDeviceInventory({ platform: 'vega', target: 'tv' });
   } catch (error) {
     if (context.shouldPropagateInventoryProbeError(error)) throw error;
-    return { devices: [], listedSerials: listedVegaSerials(error) };
+    return [];
   }
 }
 
-function listedVegaSerials(error: unknown): readonly string[] {
-  if (!(error instanceof AppError) || error.code !== 'DEVICE_NOT_FOUND') return [];
-  const listed = error.details?.listedSerials;
-  return isStringArray(listed) ? listed : [];
-}
-
-function isStringArray(value: unknown): value is readonly string[] {
-  return Array.isArray(value) && value.every((entry) => typeof entry === 'string');
-}
-
-function vegaInventoryEvidence(inventory: VegaInventoryProbe): string | null {
-  const serials =
-    inventory.devices.length > 0
-      ? inventory.devices.map((device) => device.id)
-      : inventory.listedSerials;
-  return serials.join(', ') || null;
+function vegaInventoryEvidence(devices: readonly DeviceInfo[]): string | null {
+  return devices.map((device) => device.id).join(', ') || null;
 }

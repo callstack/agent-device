@@ -15,6 +15,30 @@ import { mkdtempForTestSync } from '../tmp-dir.fixtures.ts';
 const discover = (inputs: string[], cwd: string, replayBackend?: string) =>
   discoverReplaySourcePaths({ inputs, cwd, replayBackend });
 
+test.each([
+  ['@(login|logout).ad', ['login.ad', 'logout.ad']],
+  ['+(login).ad', ['login.ad', 'loginlogin.ad']],
+  ['!(login).ad', ['loginlogin.ad', 'logout.ad']],
+  ['@(absent).ad', []],
+] as const)('expands the extended suite glob %s', (pattern, expected) => {
+  const cwd = mkdtempForTestSync('agent-device-discovery-extglob-');
+  for (const file of ['login.ad', 'logout.ad', 'loginlogin.ad']) {
+    fs.writeFileSync(path.join(cwd, file), '');
+  }
+  assert.deepEqual(
+    discover([pattern], cwd),
+    expected.map((file) => path.join(cwd, file)),
+  );
+});
+
+test('prefers a literal suite file with an extended glob name', () => {
+  const cwd = mkdtempForTestSync('agent-device-discovery-extglob-literal-');
+  for (const file of ['@(login).ad', 'login.ad']) {
+    fs.writeFileSync(path.join(cwd, file), '');
+  }
+  assert.deepEqual(discover(['@(login).ad'], cwd), [path.join(cwd, '@(login).ad')]);
+});
+
 test.each(['[ab]', '{a,b}'])('relative suite globs treat cwd %s literally', (directoryName) => {
   const root = mkdtempForTestSync('agent-device-discovery-literal-cwd-');
   const cwd = path.join(root, directoryName);
@@ -53,6 +77,65 @@ test.each(['plain', '[ab]', '{a,b}'])(
   },
 );
 
+test('an input of many unclosed extended-glob openers is read as a literal path in linear time', () => {
+  const cwd = mkdtempForTestSync('agent-device-discovery-extglob-redos-');
+  const input = `${'!('.repeat(25_000)}.ad`;
+  const startedAt = performance.now();
+  assert.throws(
+    () => discover([input], cwd),
+    (error: unknown) =>
+      error instanceof AppError &&
+      error.code === 'INVALID_ARGS' &&
+      error.message === `test input not found: ${input}`,
+  );
+  assert.ok(performance.now() - startedAt < 500);
+});
+
+test.each(['[ab]', '{a,b}'])('suite globs treat the home directory %s literally', (name) => {
+  const root = mkdtempForTestSync('agent-device-discovery-literal-home-');
+  const home = path.join(root, name);
+  const sibling = path.join(root, 'a');
+  for (const dir of [home, sibling]) {
+    fs.mkdirSync(path.join(dir, 'flows'), { recursive: true });
+  }
+  const login = path.join(home, 'flows', 'login.ad');
+  fs.writeFileSync(login, '');
+  fs.writeFileSync(path.join(sibling, 'flows', 'other.ad'), '');
+  const homedir = vi.spyOn(os, 'homedir').mockReturnValue(home);
+
+  try {
+    assert.deepEqual(discover(['~/flows/*.ad'], root), [login]);
+    assert.deepEqual(discover(['~/flows/{login,logout}.ad'], root), [login]);
+  } finally {
+    homedir.mockRestore();
+  }
+});
+
+test.each([
+  ['~/replays/**/../checkout*.ad', '.'],
+  ['~/../replays/checkout*.ad', 'missing'],
+  ['~/../../replays/checkout*.ad', 'missing/child'],
+  ['~/{.,..}/replays/checkout*.ad', 'missing'],
+  ['~/{,nested,..}/replays/checkout*.ad', 'missing'],
+  ['~/{.,../..}/replays/checkout*.ad', 'missing/child'],
+] as const)('normalizes parent segments before expanding %s', (pattern, relativeHome) => {
+  const root = mkdtempForTestSync('agent-device-discovery-home-parent-');
+  const base = path.join(root, '[ab]');
+  const checkout = path.join(base, 'replays', 'checkout-form.ad');
+  fs.mkdirSync(path.dirname(checkout), { recursive: true });
+  fs.writeFileSync(checkout, '');
+  const sibling = path.join(base, 'sibling', 'replays');
+  fs.mkdirSync(sibling, { recursive: true });
+  fs.writeFileSync(path.join(sibling, 'checkout-other.ad'), '');
+  const homedir = vi.spyOn(os, 'homedir').mockReturnValue(path.join(base, relativeHome));
+
+  try {
+    assert.deepEqual(discover([pattern], root), [checkout]);
+  } finally {
+    homedir.mockRestore();
+  }
+});
+
 test('absolute and home suite globs preserve authored patterns', () => {
   const root = mkdtempForTestSync('agent-device-discovery-glob-paths-');
   const cwd = path.join(root, '[workspace]');
@@ -67,6 +150,7 @@ test('absolute and home suite globs preserve authored patterns', () => {
     assert.deepEqual(discover(['../{a,b}.ad'], cwd), expected);
     assert.deepEqual(discover([path.join(root, '[ab].ad')], cwd), expected);
     assert.deepEqual(discover(['~/{a,b}.ad'], cwd), expected);
+    assert.deepEqual(discover(['~/{,nested}/[ab].ad'], cwd), expected);
     assert.deepEqual(discover([path.join(root, '[literal].ad')], cwd), [
       path.join(root, '[literal].ad'),
     ]);

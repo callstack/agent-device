@@ -6,6 +6,7 @@ import { createServer, type IncomingMessage } from 'node:http';
 import path from 'node:path';
 import type { Duplex } from 'node:stream';
 
+import { buildSnapshotState } from '@agent-device/capture-kit/snapshot-state';
 import type { DeviceLease } from '@agent-device/contracts/device';
 import { INTERACTOR_OPERATIONS } from '@agent-device/contracts/interactor-operation-catalog';
 import type { PlatformRequestScope } from '@agent-device/contracts/platform-runtime-host';
@@ -24,6 +25,7 @@ const APP_ID = 'com.example.app';
 const VIEWPORT = { width: 1920, height: 1080 };
 const FRAME = Buffer.from('png frame');
 
+const SIGN_IN_RECT = { x: 0, y: 0, width: 1920, height: 1080 };
 const CAPTURE: SnapshotCapture = {
   title: 'Example',
   truncated: false,
@@ -39,7 +41,7 @@ const CAPTURE: SnapshotCapture = {
     { index: 5, depth: 2, parentIndex: 3, type: 'p', label: 'New this week' },
   ].map((node) => ({ ...node, rect: { x: 0, y: 0, width: 200, height: 40 } })),
   covers: {
-    4: { type: 'dialog', label: 'Sign in', rect: { x: 0, y: 0, width: 1920, height: 1080 } },
+    4: { type: 'dialog', label: 'Sign in', rect: SIGN_IN_RECT },
   },
 };
 
@@ -107,6 +109,7 @@ async function fakePage() {
   let loaded = true;
   let visibility = 'visible';
   let pageScale: number | null = 1;
+  let snapshot = CAPTURE;
   let readinessChecks = 0;
   const evaluated = (expression: string) => {
     if (expression.includes('readyState')) {
@@ -115,7 +118,7 @@ async function fakePage() {
     }
     if (expression === '({ width: innerWidth, height: innerHeight })') return VIEWPORT;
     if (expression === 'document.visibilityState') return visibility;
-    return { ...CAPTURE, pageScale };
+    return { ...snapshot, pageScale };
   };
   const answer = (method: string, params: Record<string, unknown>) => {
     if (method === 'Page.captureScreenshot') return { data: FRAME.toString('base64') };
@@ -164,6 +167,9 @@ async function fakePage() {
     },
     hide: () => {
       visibility = 'hidden';
+    },
+    show: (capture: SnapshotCapture) => {
+      snapshot = capture;
     },
     zoom: (scale: number | null) => {
       pageScale = scale;
@@ -254,12 +260,20 @@ const noAttachedApp = (error: unknown) =>
   error instanceof AppError && /No webOS app is attached/.test(error.message);
 
 test('a second lease on a held TV is refused with DEVICE_IN_USE', async () => {
-  const { runtime } = await tvRuntime();
+  const { runtime, device } = await tvRuntime();
 
   await assert.rejects(
     runtime.leaseLifecycle.allocate(lease('lease-b')),
     (error: unknown) => error instanceof AppError && error.code === 'DEVICE_IN_USE',
   );
+  assert.deepEqual(await runtime.leaseLifecycle.release(lease('lease-b')), {
+    release: 'confirmed',
+  });
+  assert.equal(
+    await runtime.leaseLifecycle.release({ ...lease('lease-a'), leaseProvider: 'tizen' }),
+    undefined,
+  );
+  assert.ok(runtime.getInteractor(device));
 });
 
 test('a lease that names the held TV by another alias is refused with DEVICE_IN_USE', async () => {
@@ -342,7 +356,7 @@ test.each(['open', 'close'] as const)(
     const interactor = runtime.getInteractor(device)!;
     await interactor.open(APP_ID);
     const cancel = new AbortController();
-    const reopening = runtime.getInteractor(device, cancel.signal)!.open(APP_ID);
+    const reopening = runtime.getInteractor(device, { signal: cancel.signal })!.open(APP_ID);
     const cancelled = assert.rejects(reopening, isRequestCanceledError);
 
     try {
@@ -435,7 +449,10 @@ test('a failed removal reserves the TV until concurrent release retries finish',
   } finally {
     retry.resolve();
   }
-  assert.deepEqual(await releases, [{}, {}]);
+  assert.deepEqual(await releases, [{ release: 'confirmed' }, { release: 'confirmed' }]);
+  assert.deepEqual(await runtime.leaseLifecycle.release(lease('lease-a')), {
+    release: 'confirmed',
+  });
   assert.equal(tunnel.closed, 3);
   assert.ok(await runtime.leaseLifecycle.allocate(lease('lease-b')));
   await assert.rejects(interactor.open(APP_ID), /lease ended/);
@@ -447,7 +464,7 @@ test('a cancelled open closes the tunnel it opened', async () => {
   cancel.abort();
 
   await assert.rejects(
-    runtime.getInteractor(device, cancel.signal)!.open(APP_ID),
+    runtime.getInteractor(device, { signal: cancel.signal })!.open(APP_ID),
     isRequestCanceledError,
   );
 
@@ -876,7 +893,7 @@ test('close and apps hand the request signal to the TV', async () => {
   const { binding, device, runtime, signals } = await boundTv();
 
   await binding.operations.listApps!({ device, filter: 'user-installed' });
-  await runtime.getInteractor(device, scope.signal)!.close!(APP_ID);
+  await runtime.getInteractor(device, { signal: scope.signal })!.close!(APP_ID);
 
   assert.deepEqual(signals.listApps, [scope.signal]);
   assert.deepEqual(signals.close, [scope.signal]);
@@ -924,10 +941,59 @@ test('a control a tap would miss is marked covered by what the page hit, and sta
   const movies = nodes.find((node) => node.label === 'Movies');
   assert.equal(movies?.hittable, false);
   assert.equal(movies?.interactionBlocked, 'covered');
-  assert.deepEqual(movies?.coveredBy, {
-    kind: 'dialog',
-    label: 'Sign in',
-    rect: { x: 0, y: 0, width: 1920, height: 1080 },
-  });
+  assert.deepEqual(movies?.coveredBy, { kind: 'dialog', label: 'Sign in', rect: SIGN_IN_RECT });
   assert.equal(nodes.find((node) => node.label === 'Sound')?.interactionBlocked, undefined);
+});
+
+test('TV hit identity survives scope and interactive reindexing without leaking a cover address', async () => {
+  const tv = await openedTv();
+  const rect = { x: 0, y: 0, width: 200, height: 40 };
+  tv.page.show({
+    ...CAPTURE,
+    nodes: [
+      ...CAPTURE.nodes,
+      { index: 6, parentIndex: 3, depth: 2, type: 'group', rect },
+      {
+        index: 7,
+        parentIndex: 6,
+        depth: 3,
+        type: 'input',
+        label: 'Search',
+        editable: true,
+        hittable: true,
+        rect,
+      },
+    ],
+    covers: { 4: { index: 7, type: 'input', label: 'Search', rect } },
+  });
+  const result = await captureThroughBinding(tv, { scope: 'Library', interactiveOnly: true });
+  for (const snapshotRaw of [false, true]) {
+    const { nodes } = buildSnapshotState(result, { snapshotRaw });
+    assert.deepEqual(
+      nodes.map((node) => node.label),
+      snapshotRaw ? ['Library', 'Movies', undefined, 'Search'] : ['Library', 'Movies', 'Search'],
+    );
+    const cover = nodes.at(-1);
+    assert.equal(cover?.kind, 'text-field');
+    assert.equal(nodes[1]?.interactionBlocked, 'covered');
+    assert.deepEqual(nodes[1]?.coveredBy, { kind: cover?.kind, label: 'Search', rect });
+    assert.ok(!('policyCoverIndex' in nodes[1]!));
+  }
+  const scoped = await captureThroughBinding(tv, { scope: 'Movies' });
+  const { nodes } = buildSnapshotState(scoped, undefined);
+  assert.equal(nodes.length, 1);
+  assert.deepEqual(nodes[0]?.coveredBy, { kind: 'input', label: 'Search', rect });
+  assert.ok(!('policyCoverIndex' in nodes[0]!));
+});
+
+test('regular TV assembly fills a boolean hit from a sibling dialog and keeps named hits', async () => {
+  const tv = await openedTv();
+  const rect = { x: 0, y: 0, width: 300, height: 100 };
+  const dialog = { index: 6, parentIndex: 1, depth: 2, type: 'dialog', role: 'dialog', rect };
+  const nodesWithDialog = [...CAPTURE.nodes, dialog];
+  tv.page.show({ ...CAPTURE, nodes: nodesWithDialog, covers: { ...CAPTURE.covers, 2: true } });
+  const { nodes } = buildSnapshotState(await captureThroughBinding(tv), undefined);
+  assert.equal(nodes[2]?.interactionBlocked, 'covered');
+  assert.deepEqual(nodes[2]?.coveredBy, { kind: 'dialog', rect });
+  assert.equal(nodes[4]?.coveredBy?.label, 'Sign in');
 });

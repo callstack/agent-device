@@ -64,9 +64,13 @@ import { createAppleSystemOperations } from './system/runtime.ts';
 import { appleFoldableFacts, createAppleFoldableOperations } from './foldable/runtime.ts';
 import { bindAppleFindTextRuntime, bindAppleSnapshotRuntime } from './runtime-snapshot.ts';
 import { bindAppleQuerySelectorRuntime } from './runtime-selector-query.ts';
-import { macOsHelperSurface, type MacOsAppBackend } from '@agent-device/contracts/session';
-import { hostMacOsAppBackend } from './os/macos/app-backend.ts';
-import { macOsNativeBackendFacts } from './os/macos/native-backend-facts.ts';
+import {
+  macOsHelperSurface,
+  readMacOsAppBackend,
+  type MacOsAppBackend,
+} from '@agent-device/contracts/session';
+import { macOsDesktop } from './core/macos-desktop.ts';
+import { isMacOsLeafInstalled } from './macos-leaf.ts';
 import { applyWatchOsOperationFacts, bindWatchOsOperations } from './os/watchos/facts.ts';
 import { createAppleSnapshotRoute } from './snapshot-route.ts';
 
@@ -183,7 +187,7 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
   let resolvedMacOsAppBackend: MacOsAppBackend | undefined;
   const macOsAppBackend = (device: DeviceInfo): MacOsAppBackend =>
     isMacOs(device)
-      ? (resolvedMacOsAppBackend ??= hostMacOsAppBackend(host.hostEnvironment.env))
+      ? (resolvedMacOsAppBackend ??= readMacOsAppBackend((name) => host.hostEnvironment.env[name]))
       : 'xctest';
   const inspectFacts = async (device: DeviceInfo) => {
     const logs = await appLogs.inspectFacts(device);
@@ -226,13 +230,19 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
           query: audioQueryUnavailable,
         }),
         ...perfRuntimeOperationFacts(applePerfFacts(device)),
+        pullDebugCrashes: appleDebugCrashesFact(device),
         ensureReady: available,
         bootTarget: boot,
         bootTargetHeadless: headlessUnavailable,
         listApps: apps,
         ...appleApplicationLifecycleFacts(device),
         shutdownTarget: shutdownFact(device),
-        ...macOsNativeBackendFacts(device, macOsAppBackend(device)),
+        // Under the native backend the installed macOS leaf names what only the runner serves. With
+        // no package installed there is nothing to ask: the facts answer no native refusal, and the
+        // typed `plugin-not-installed` outcome stays with the commands that need the leaf.
+        ...(isMacOs(device) && macOsAppBackend(device) === 'native' && isMacOsLeafInstalled()
+          ? await macOsDesktop().nativeBackendFacts()
+          : {}),
       }),
     });
   };
@@ -272,8 +282,19 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
           },
         }),
       );
+      const debugCrashesOperations: Partial<Pick<PlatformRuntimeOperations, 'pullDebugCrashes'>> =
+        whenAdmitted(facts.operations.pullDebugCrashes, () => ({
+          pullDebugCrashes: async (input) => {
+            request.scope.signal.throwIfAborted();
+            const { pullPhysicalIosCrashArtifacts } = await import('./core/debug-crashes.ts');
+            return await pullPhysicalIosCrashArtifacts(request.device, input, {
+              signal: request.scope.signal,
+            });
+          },
+        }));
       const operations: DeviceBinding<PlatformRuntimeOperations>['operations'] = {
         ...nativeAuditOperations,
+        ...debugCrashesOperations,
         ...appStateOperations,
         ...selectorQueryOperations,
         ...logs.operations,
@@ -399,8 +420,10 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
           signal: request.scope.signal,
         }),
         ...whenAdmitted(facts.operations.ensureReady, () => ({
-          ensureReady: async () =>
-            await ensureAppleReady(host, request.device, request.scope.signal),
+          ensureReady: async ({ skipRunnerWarmup }: EnsureReadyInput) =>
+            await ensureAppleReady(host, request.device, request.scope.signal, {
+              skipRunnerWarmup,
+            }),
         })),
         ...whenAdmitted(facts.operations.bootTarget, () => ({
           bootTarget: async (input: EnsureReadyInput) =>
@@ -412,7 +435,10 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
           listApps: async (input: { device: DeviceInfo; filter: 'all' | 'user-installed' }) => {
             request.scope.signal.throwIfAborted();
             const { listIosApps } = await import('./core/app-resolution.ts');
-            return (await listIosApps(input.device, input.filter)).map((app) => ({
+            const apps = await listIosApps(input.device, input.filter, {
+              signal: request.scope.signal,
+            });
+            return apps.map((app) => ({
               id: app.bundleId,
               name: app.name,
             }));
@@ -464,6 +490,19 @@ function applePerfFacts(device: DeviceInfo): Readonly<{
     nativeCapture: fact,
     profileReport: fact,
   };
+}
+
+function appleDebugCrashesFact(device: DeviceInfo): RuntimeOperationFact {
+  if (!isIosFamily(device) || device.kind !== 'device') {
+    return unsupportedAppleDeviceKind('debug crashes targets physical iOS devices.');
+  }
+  if (device.iosPhysicalDeviceBackend === 'xctest') {
+    return unavailableFact(
+      PLATFORM_RUNTIME_REASONS.unsupportedDeviceBackend.reason,
+      'debug crashes requires a CoreDevice-backed physical iOS device.',
+    );
+  }
+  return available;
 }
 
 /**

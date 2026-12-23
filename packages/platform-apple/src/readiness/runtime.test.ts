@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest';
+import type { DeviceBootPerformance } from '@agent-device/contracts/device-boot';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { platformRuntimeHostFixture } from '../runtime.fixtures.ts';
@@ -93,11 +94,13 @@ test('failed recent-observation lookup falls back to native simulator listing', 
   expect(run).toHaveBeenCalledOnce();
 });
 
-test('cancellation interrupts simulator bootstatus and schedules cleanup for the request boot', async () => {
+test('cancellation interrupts simulator bootstatus and awaits cleanup only for the request boot', async () => {
   const controller = new AbortController();
   const keepHot = vi.fn();
   const calls: string[][] = [];
-  let rejectBootstatus: ((error: unknown) => void) | undefined;
+  const shutdown = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const bootstatus = Promise.withResolvers<void>();
   const run: PlatformRuntimeHost['appleTools']['run'] = vi.fn(async (request, signal) => {
     calls.push([...request.args]);
     if (request.args.includes('list')) {
@@ -107,9 +110,13 @@ test('cancellation interrupts simulator bootstatus and schedules cleanup for the
         exitCode: 0,
       };
     }
+    if (request.args.includes('shutdown')) {
+      started.resolve();
+      await shutdown.promise;
+    }
     if (request.args.includes('bootstatus')) {
       return await new Promise<never>((_, reject) => {
-        rejectBootstatus = reject;
+        bootstatus.resolve();
         signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
       });
     }
@@ -132,12 +139,19 @@ test('cancellation interrupts simulator bootstatus and schedules cleanup for the
   } satisfies PlatformRuntimeHost;
 
   const pending = ensureAppleReady(host, simulator(), controller.signal);
-  await vi.waitFor(() => expect(rejectBootstatus).toBeTypeOf('function'));
+  await bootstatus.promise;
   const reason = new Error('cancel boot');
   controller.abort(reason);
 
-  await expect(pending).rejects.toBe(reason);
-  await vi.waitFor(() => expect(calls.some((args) => args.includes('shutdown'))).toBe(true));
+  const rejected = vi.fn();
+  const observed = pending.catch(rejected);
+  await started.promise;
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(rejected).not.toHaveBeenCalled();
+  shutdown.reject(new Error('shutdown failed'));
+  await observed;
+  expect(rejected).toHaveBeenCalledWith(reason);
+  expect(calls.filter((args) => args.includes('shutdown'))).toHaveLength(1);
   expect(keepHot).toHaveBeenCalledOnce();
 });
 
@@ -282,6 +296,18 @@ test('physical readiness forwards the request signal to the focused host port', 
   expect(ensureConnected).toHaveBeenCalledWith(expect.anything(), controller.signal);
 });
 
+test('cancellation while showing a booted simulator leaves it running', async () => {
+  const controller = new AbortController();
+  const { host, calls, showSimulator } = coldSimulatorHost({});
+  const reason = new Error('cancel reveal');
+  showSimulator.mockImplementationOnce(async () => {
+    controller.abort(reason);
+    return { exitCode: 0, stdout: '', stderr: '' };
+  });
+  await expect(ensureAppleReady(host, simulator(), controller.signal)).rejects.toBe(reason);
+  expect(calls.some(({ args }) => args.includes('shutdown'))).toBe(false);
+});
+
 test('a cold boot reveals Simulator.app without taking focus from the frontmost app', async () => {
   const { host } = coldSimulatorHost({});
   const commandRun = vi.fn(async () => ({ stdout: '', stderr: '', exitCode: 0 }));
@@ -296,6 +322,78 @@ test('a cold boot reveals Simulator.app without taking focus from the frontmost 
     expect.objectContaining({ executable: 'open', args: ['-g', '-a', 'Simulator'] }),
     expect.anything(),
   );
+});
+
+// --- #4791: the boot step answers for the boot it performed ---
+//
+// The report is what lets a later plain `close` stop the simulator. These pin each shape of the
+// answer against the simctl traffic that produced it.
+
+test('a cold boot reports that this readiness call performed the boot', async () => {
+  const { host } = coldSimulatorHost({});
+  const reports: DeviceBootPerformance[] = [];
+
+  await ensureAppleReady(host, simulator(), new AbortController().signal, {
+    onSimulatorBoot: (report) => reports.push(report),
+  });
+
+  expect(reports).toEqual([{ performed: true }]);
+});
+
+test('a boot refused as already booted reports no boot and says why', async () => {
+  // The foreign-boot race: the listing said Shutdown, and by the time `simctl boot` ran somebody
+  // else's boot had won. `ensureBootedSimulator` absorbs the refusal, so this is the only answer
+  // that can reach the session.
+  const { host } = coldSimulatorHost({
+    bootFailure: {
+      exitCode: 149,
+      stderr: 'Unable to boot device in current state: Booted',
+    },
+  });
+  const reports: DeviceBootPerformance[] = [];
+
+  const readied = await ensureAppleReady(host, simulator(), new AbortController().signal, {
+    onSimulatorBoot: (report) => reports.push(report),
+  });
+
+  expect(reports).toEqual([{ performed: false, reason: 'already-booted' }]);
+  // The open still succeeds: the simulator is up, just not because of this call.
+  expect(readied.booted).toBe(true);
+});
+
+test('a readiness call that never reaches the boot step reports no boot attempt', async () => {
+  // Selection found the simulator already running, so nothing was booted and nothing is owed.
+  const run = vi.fn(async () => ({
+    stdout: JSON.stringify({ devices: { ios: [{ udid: 'sim-1', state: 'Booted' }] } }),
+    stderr: '',
+    exitCode: 0,
+  }));
+  const host = platformRuntimeHostFixture();
+  const reports: DeviceBootPerformance[] = [];
+
+  await ensureAppleReady(
+    { ...host, appleTools: { ...host.appleTools, run } },
+    simulator({ booted: true }),
+    new AbortController().signal,
+    { onSimulatorBoot: (report) => reports.push(report) },
+  );
+
+  expect(reports).toEqual([{ performed: false, reason: 'already-booted' }]);
+});
+
+test('a physical device readiness reports no simulator boot attempt', async () => {
+  const host = platformRuntimeHostFixture();
+  const ensureConnected = vi.fn(async () => {});
+  const reports: DeviceBootPerformance[] = [];
+
+  await ensureAppleReady(
+    { ...host, deviceReadiness: { ...host.deviceReadiness, applePhysical: { ensureConnected } } },
+    simulator({ kind: 'device', booted: true }),
+    new AbortController().signal,
+    { onSimulatorBoot: (report) => reports.push(report) },
+  );
+
+  expect(reports).toEqual([{ performed: false, reason: 'no-boot-attempt' }]);
 });
 
 /** A Shutdown Simulator whose boot and bootstatus run the given hooks first. */

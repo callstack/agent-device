@@ -1,19 +1,18 @@
 # Web Backend
 
-Web automation uses a managed `agent-browser` backend as an implementation detail.
+The `@agent-device/web` plugin uses managed `agent-browser`.
 
-- Runtime web commands resolve the backend only from the state-dir managed install at `tools/agent-browser/<version>`.
-- Normal `--platform web` commands do not install the managed backend on first use.
-- For setup and the health check, follow `agent-device help web`.
-- Each backend call spawns the package's declared `bin` entry with the current Node runtime.
-  It never spawns the `node_modules/.bin` console shim.
-  A shell would reintroduce hazards from argument quoting.
-  Only `runManagedAgentBrowser` executes the backend.
+- Before web automation, install `@agent-device/web`.
+- For backend setup and the health check, follow `agent-device help web`.
+- Runtime commands use the managed backend at `tools/agent-browser/<version>` in the state directory.
+- Only `web setup` installs the backend.
+- If the backend is absent, return the setup hint.
+- Only `runManagedAgentBrowser` executes the backend's declared JavaScript entry with the current Node runtime.
+- Do not use the `node_modules/.bin` shim.
 
-Do not document direct `agent-browser` commands as agent-device features.
-Web `network dump` is the narrow exception.
-It adapts `agent-browser network requests` to the existing agent-device network evidence shape.
-Until an explicit agent-device command design exists for them, exclude these features from the minimal web surface:
+Do not expose direct `agent-browser` commands.
+Use `web network dump` to adapt `agent-browser network requests` to agent-device network evidence.
+Keep these operations out of the web surface:
 
 - Browser-specific network routing/interception/HAR.
 - CDP.

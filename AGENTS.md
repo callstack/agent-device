@@ -19,7 +19,6 @@ For each question that remains, use the matching row.
 
 | When the task involves | Read |
 | --- | --- |
-| Domain vocabulary | `CONTEXT.md` |
 | Architecture decisions | `docs/adr/README.md` |
 | Write or amend an ADR | `docs/adr/FORMAT.md` |
 | Test audits or deletions | `docs/agents/test-audit.md` |

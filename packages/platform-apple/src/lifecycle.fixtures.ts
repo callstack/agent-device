@@ -41,6 +41,20 @@ export const simulator: DeviceInfo = {
   booted: true,
 };
 
+/**
+ * The tvOS Simulator leaf (#4653): its launches may be held behind a launch confirmation like the
+ * handheld Simulators'. It has no host AX bridge, so a settle on it never observes.
+ */
+export const tvOsSimulator: DeviceInfo = {
+  platform: 'apple',
+  appleOs: 'tvos',
+  id: 'tv-simulator',
+  name: 'Apple TV 4K',
+  kind: 'simulator',
+  target: 'tv',
+  booted: true,
+};
+
 export function openInput(): OpenApplicationInput {
   return {
     target: 'com.example.app',
@@ -199,7 +213,13 @@ export function launchUrlSimulator(
 
 /** A Shutdown Simulator host whose boot and bootstatus calls run the given hooks before succeeding. */
 export function coldSimulatorLifecycleHost(
-  hooks: { onBoot?: () => void; onBootstatus?: () => void; bootstatusExitCode?: number } = {},
+  hooks: {
+    onBoot?: () => void;
+    onBootstatus?: () => void;
+    bootstatusExitCode?: number;
+    /** When set, `simctl boot` answers this instead of succeeding. */
+    bootFailure?: { stdout?: string; stderr: string; exitCode: number };
+  } = {},
 ) {
   const calls: Array<{ args: string[]; timeoutMs?: number }> = [];
   let state = 'Shutdown';
@@ -214,6 +234,11 @@ export function coldSimulatorLifecycleHost(
     }
     if (request.args.includes('boot')) {
       hooks.onBoot?.();
+      if (hooks.bootFailure) {
+        // CoreSimulator's own refusal for a Simulator somebody else booted first (#4791).
+        state = 'Booted';
+        return { stdout: '', ...hooks.bootFailure };
+      }
       state = 'Booted';
     }
     if (request.args.includes('bootstatus')) {

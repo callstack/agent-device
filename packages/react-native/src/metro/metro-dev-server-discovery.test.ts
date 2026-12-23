@@ -1,12 +1,16 @@
+import { createServer } from 'node:http';
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { AppError } from '@agent-device/kernel/errors';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import {
+  probeProjectMetro,
+  METRO_OPEN_REASONS,
   METRO_RELOAD_REASONS,
   canDiscoverForApp,
   discoverLocalMetroServer,
   metroDevServerUnresolvedError,
+  resolveMetroAttachServerUrl,
   resolveMetroReloadServerUrl,
   type LocalMetroServer,
   type MetroAppTarget,
@@ -365,4 +369,87 @@ test('discovery is allowed only for an app open proved to sit on this machine', 
 test('the typed failure reads as its own reason', () => {
   const error = metroDevServerUnresolvedError();
   assert.equal(error.details?.reason, 'metro_dev_server_unresolved');
+});
+
+test('an attach follows the binding, then the app-reported server, and never lists local ports', async () => {
+  const probe = probeReturning([serverAt(8096, '/other/project')]);
+  const reportsApp = {
+    ...probe.probe,
+    readAppReportedServerUrl: async () => new URL('http://127.0.0.1:8096'),
+  };
+
+  const bound = await resolveMetroAttachServerUrl({
+    metroPort: 9100,
+    host,
+    app: simulatorApp,
+    probe: reportsApp,
+  });
+  assert.equal(bound.resolvedBy, 'binding');
+  assert.equal(bound.serverUrl.port, '9100');
+
+  // The agent's directory is not the server's project; an attach only reads, so it still follows the app.
+  const reported = await resolveMetroAttachServerUrl({
+    host,
+    app: simulatorApp,
+    probe: reportsApp,
+  });
+  assert.equal(reported.resolvedBy, 'app-reported');
+  assert.equal(reported.serverUrl.port, '8096');
+  assert.equal(probe.record.portsRead, 0);
+});
+
+test('an attach with no signal takes the default address instead of sweeping or failing', async () => {
+  const probe = probeReturning([serverAt(8096, '/app/project')]);
+  const noApp = await resolveMetroAttachServerUrl({ host, probe: probe.probe });
+  assert.equal(noApp.resolvedBy, 'default');
+  assert.equal(noApp.serverUrl.origin, 'http://localhost:8081');
+
+  const nothingReported = await resolveMetroAttachServerUrl({
+    host,
+    app: simulatorApp,
+    probe: probe.probe,
+  });
+  assert.equal(nothingReported.resolvedBy, 'default');
+  assert.equal(nothingReported.serverUrl.origin, 'http://localhost:8081');
+
+  const providerApp = await resolveMetroAttachServerUrl({
+    host,
+    app: { ...simulatorApp, hostedLocally: false },
+    probe: probe.probe,
+  });
+  assert.equal(providerApp.resolvedBy, 'default');
+  assert.deepEqual(probe.record, { appRead: 1, portsRead: 0 });
+});
+
+test('app-reported discovery follows a proxy redirect that local verification refuses', async () => {
+  const server = createServer((req, res) => {
+    if (req.url === '/status') {
+      res.writeHead(302, { Location: '/proxy/status' }).end();
+      return;
+    }
+    res.setHeader('X-React-Native-Project-Root', host.cwd);
+    res.end('packager-status:running');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const address = server.address();
+    assert(address && typeof address !== 'string');
+    const { serverUrl } = serverAt(address.port);
+    const resolved = await resolveMetroReloadServerUrl({
+      host,
+      app: simulatorApp,
+      probe: {
+        readAppReportedServerUrl: async () => serverUrl,
+        listListeningSockets: async () => [],
+      },
+    });
+    assert.equal(resolved.resolvedBy, 'app-reported');
+    await assert.rejects(
+      probeProjectMetro(serverUrl, host.cwd, 2000),
+      (error: unknown) =>
+        error instanceof AppError && error.details?.reason === METRO_OPEN_REASONS.unverified.reason,
+    );
+  } finally {
+    server.close();
+  }
 });

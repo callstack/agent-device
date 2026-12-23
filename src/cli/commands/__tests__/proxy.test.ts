@@ -45,6 +45,7 @@ vi.mock('@agent-device/proxy', async (importOriginal) => {
 });
 vi.mock('../shared.ts', () => ({ writeCommandOutput: mocks.writeCommandOutput }));
 
+import { assertRemoteServesCheckedRpc } from '@agent-device/daemon-client';
 import { proxyCommand, renderProxyStartup } from '../proxy.ts';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
 
@@ -214,6 +215,7 @@ test('proxy flag selects the public origin for an authenticated upload ticket', 
   const port = await listenOnLoopback(upstream);
   try {
     mocks.ensureProxyUpstreamDaemon.mockResolvedValue({
+      isCurrent: async () => true,
       httpPort: port,
       token: 'daemon-secret',
       stateDir: '/tmp',
@@ -237,5 +239,91 @@ test('proxy flag selects the public origin for an authenticated upload ticket', 
     assert.doesNotMatch(JSON.stringify(ticket), /daemon-secret/);
   } finally {
     await closeLoopbackServer(upstream);
+  }
+});
+
+test('proxy only ensures again after the bound registration changes', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t)) return;
+  const seen: (string | undefined)[] = [];
+  const upstream = http.createServer((req, res) => {
+    seen.push(req.headers.authorization);
+    res.end('{}');
+  });
+  const httpPort = await listenOnLoopback(upstream);
+  try {
+    let current = true;
+    const initial = { httpPort, token: 'first', stateDir: '/tmp', isCurrent: async () => current };
+    mocks.ensureProxyUpstreamDaemon.mockResolvedValueOnce(initial).mockResolvedValue({
+      ...initial,
+      token: 'second',
+      isCurrent: async () => true,
+      assertCurrent: vi.fn(),
+    });
+    runProxy({ daemonAuthToken: 'client-secret' });
+    const { data } = await waitForStartupOutput();
+    const forward = async () => {
+      const response = await fetch(`${data.agentDeviceBaseUrl}/rpc`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer client-secret', 'content-type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'agent_device.command',
+          params: { command: 'devices' },
+        }),
+      });
+      assert.equal(response.status, 200);
+      await response.text();
+    };
+    await forward();
+    await forward();
+    assert.equal(mocks.ensureProxyUpstreamDaemon.mock.calls.length, 1);
+    current = false;
+    await forward();
+    await forward();
+    assert.equal(mocks.ensureProxyUpstreamDaemon.mock.calls.length, 2);
+    assert.deepEqual(seen, ['Bearer first', 'Bearer first', 'Bearer second', 'Bearer second']);
+  } finally {
+    await closeLoopbackServer(upstream);
+  }
+});
+
+test('checked connect recovers an idle proxy and classifies a refused upstream as unavailable', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t)) return;
+  const headers: http.IncomingHttpHeaders[] = [];
+  const upstream = http.createServer((req, res) => {
+    headers.push(req.headers);
+    res.end(
+      JSON.stringify({ ok: true, service: 'agent-device-daemon', capabilities: ['checked-rpc'] }),
+    );
+  });
+  const httpPort = await listenOnLoopback(upstream);
+  try {
+    const expired = { httpPort, token: 'old', stateDir: '/tmp', isCurrent: async () => false };
+    const replacement = {
+      ...expired,
+      token: 'new',
+      isCurrent: async () => true,
+      assertCurrent: vi.fn(),
+    };
+    mocks.ensureProxyUpstreamDaemon.mockResolvedValueOnce(expired).mockResolvedValue(replacement);
+    runProxy({ daemonAuthToken: 'client-secret' });
+    const { data } = await waitForStartupOutput();
+    const connectCheckedRpc = () =>
+      assertRemoteServesCheckedRpc(
+        { daemonBaseUrl: String(data.agentDeviceBaseUrl), daemonAuthToken: 'client-secret' },
+        createTestHostEnvironment(),
+      );
+    assert.ok(await connectCheckedRpc());
+    assert.equal(replacement.assertCurrent.mock.calls.length, 1);
+    assert.equal(headers.length, 1);
+    assert.equal(headers[0]?.authorization, undefined);
+    assert.equal(headers[0]?.['x-agent-device-token'], undefined);
+    await closeLoopbackServer(upstream);
+    await assert.rejects(connectCheckedRpc(), {
+      details: { reason: 'remote_daemon_unavailable', attempts: 1, dispatched: 'no' },
+    });
+  } finally {
+    if (upstream.listening) await closeLoopbackServer(upstream);
   }
 });

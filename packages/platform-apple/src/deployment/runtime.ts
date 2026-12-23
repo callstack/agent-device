@@ -8,6 +8,7 @@ import type {
   AppUninstallResult,
   DeployMaterializedAppInput,
   MaterializeAppSourceInput,
+  PullAppGroupFileInput,
   PushNotificationInput,
 } from '@agent-device/contracts/app-deployment-runtime';
 import type {
@@ -20,10 +21,14 @@ import {
   PLATFORM_RUNTIME_REASONS,
 } from '@agent-device/contracts/platform-runtime';
 import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, discloseDispatchAfterSteps } from '@agent-device/kernel/errors';
 import { requireExecSuccess } from '@agent-device/host-kit/command';
 import { isMissingAppErrorOutput } from '../core/physical-device-apps.ts';
-import { IOS_APP_UNINSTALL_TIMEOUT_MS, IOS_DEVICE_INSTALL_TIMEOUT_MS } from '../core/config.ts';
+import {
+  IOS_APP_UNINSTALL_TIMEOUT_MS,
+  IOS_DEVICE_INSTALL_TIMEOUT_MS,
+  IOS_RUNNER_SCREENSHOT_COPY_TIMEOUT_MS,
+} from '../core/config.ts';
 import { IOS_DEVICECTL_DEFAULT_HINT, resolveIosDevicectlHint } from '../core/devicectl.ts';
 import { ensureAppleReady } from '../readiness/runtime.ts';
 import { scopeSimctlArgsForDevice } from '../core/simctl.ts';
@@ -53,6 +58,7 @@ export function appleAppDeploymentFacts(device: DeviceInfo): Readonly<{
   materializeAppSource: RuntimeOperationFact;
   deployMaterializedApp: RuntimeOperationFact;
   sendPushNotification: RuntimeOperationFact;
+  pullAppGroupFile: RuntimeOperationFact;
   uninstallApp: RuntimeOperationFact;
 }> {
   const deploy = appleDeployFact(device);
@@ -61,6 +67,7 @@ export function appleAppDeploymentFacts(device: DeviceInfo): Readonly<{
     materializeAppSource: deploy,
     deployMaterializedApp: deploy,
     sendPushNotification: applePushFact(device),
+    pullAppGroupFile: deploy,
     uninstallApp: deploy,
   });
 }
@@ -83,6 +90,8 @@ export function createAppleAppDeploymentOperations(params: {
             await host.appleDeployment.prepareArtifact(input, { signal }),
           deployMaterializedApp: async (input: DeployMaterializedAppInput) =>
             await deployPreparedAppleApp(host, device, input, signal, install),
+          pullAppGroupFile: async (input: PullAppGroupFileInput) =>
+            await pullAppleAppGroupFile(host, device, input, signal),
           uninstallApp: async (input: AppUninstallInput) =>
             await uninstallResolvedAppleApp(host, device, input, signal),
         }
@@ -114,8 +123,12 @@ async function deployAppleApp(
       );
       try {
         await uninstallAppleApp(host, device, bundleId, signal);
-        if (install) await install(artifact, signal);
-        else await installAppleApp(host, device, artifact.installablePath, signal);
+        try {
+          if (install) await install(artifact, signal);
+          else await installAppleApp(host, device, artifact.installablePath, signal);
+        } catch (error) {
+          throw discloseDispatchAfterSteps(error, 1);
+        }
         return { bundleId, launchTarget: bundleId };
       } finally {
         await artifact.cleanup();
@@ -229,6 +242,57 @@ async function uninstallAppleApp(
       tolerate: (result) =>
         isMissingAppErrorOutput(`${result.stdout}\n${result.stderr}`.toLowerCase()),
     },
+  );
+}
+
+async function pullAppleAppGroupFile(
+  host: PlatformRuntimeHost,
+  device: DeviceInfo,
+  input: PullAppGroupFileInput,
+  signal: AbortSignal,
+): Promise<void> {
+  signal.throwIfAborted();
+  const { normalizeAppGroupRemotePath, validateAppGroupId } =
+    await import('../core/app-group-files.ts');
+  const appGroup = validateAppGroupId(input.appGroup);
+  const remotePath = normalizeAppGroupRemotePath(input.remotePath);
+  const bundleId = input.appBundleId?.trim();
+  if (!bundleId || bundleId.startsWith('-') || bundleId.includes('\0')) {
+    throw new AppError(
+      'INVALID_ARGS',
+      device.kind === 'simulator'
+        ? 'pull requires --app <bundle-id> for an iOS simulator.'
+        : 'pull requires --app <bundle-id> (or an active session app) for an iOS device.',
+    );
+  }
+  if (device.kind === 'simulator') {
+    await (
+      await import('../core/simulator-files.ts')
+    ).copySimulatorFileToHost({
+      device,
+      bundleId,
+      containerType: appGroup,
+      sourcePath: remotePath,
+      destinationPath: input.outPath,
+      timeoutMs: IOS_RUNNER_SCREENSHOT_COPY_TIMEOUT_MS,
+      signal,
+    });
+    return;
+  }
+  const { verifyIosDeviceAppGroupMembership } = await import('../core/devicectl.ts');
+  await verifyIosDeviceAppGroupMembership(device, bundleId, appGroup, {
+    timeoutMs: IOS_RUNNER_SCREENSHOT_COPY_TIMEOUT_MS,
+    signal,
+  });
+  await (
+    await import('../core/physical-device-files.ts')
+  ).copyCoreDeviceRunnerFile(
+    device,
+    remotePath,
+    input.outPath,
+    host.hostEnvironment.env,
+    IOS_RUNNER_SCREENSHOT_COPY_TIMEOUT_MS,
+    { domain: 'appGroupDataContainer', domainIdentifier: appGroup, signal },
   );
 }
 

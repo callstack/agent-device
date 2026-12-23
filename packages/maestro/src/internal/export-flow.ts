@@ -288,13 +288,12 @@ function convertWaitAction(
       message: 'strict wait absent requires zero selector matches and is unsupported by Maestro',
     };
   }
-  // Like the shared grammar: a trailing number is the timeout, and the tokens before it are the
-  // whole selector expression or text.
-  const last = action.positionals.at(-1);
-  const timeoutMs = action.positionals.length > 1 && isNumber(last) ? Number(last) : null;
-  const target = timeoutMs === null ? action.positionals : action.positionals.slice(0, -1);
+  const operands = first === 'text' ? action.positionals.slice(1) : action.positionals;
+  const last = operands.at(-1);
+  const timeoutMs = operands.length > 1 && isNumber(last) ? Number(last) : null;
+  const target = timeoutMs === null ? operands : operands.slice(0, -1);
   if (first === 'text') {
-    const text = target.slice(1).join(' ').trim();
+    const text = target.join(' ').trim();
     if (!text) return { kind: 'unsupported', message: 'wait text requires the text to wait for' };
     return extendedWaitUntilVisible(text, timeoutMs);
   }

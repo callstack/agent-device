@@ -98,7 +98,10 @@ describe.each(SCRIPT_FLAG_COMMANDS)('%s script flags', (command) => {
 function isCommonOrDeviceSelectionFlagKey(key: string): boolean {
   return (
     (COMMON_COMMAND_SUPPORTED_FLAG_KEYS as readonly string[]).includes(key) ||
-    DEVICE_SELECTION_FLAG_KEYS.has(key as never)
+    DEVICE_SELECTION_FLAG_KEYS.has(key as never) ||
+    // `--record` is the per-invocation counterpart of the common `--no-record`: it decides
+    // whether the step is recorded, so it is not part of the step.
+    key === 'record'
   );
 }
 

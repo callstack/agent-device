@@ -1,7 +1,10 @@
 import { test, expect, beforeEach } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
 import { isSparseSnapshotQualityVerdict } from '@agent-device/capture-kit/snapshot-quality-verdict';
-import { buildSnapshotSignatures } from '@agent-device/capture-kit/snapshot-freshness';
+import {
+  buildSnapshotIdentifiedContent,
+  buildSnapshotSignatures,
+} from '@agent-device/capture-kit/snapshot-freshness';
 import type { DaemonFindOptions } from '@agent-device/contracts/daemon-command-surface';
 import type { AgentDeviceRuntimeConfig } from '@agent-device/contracts/runtime-contract';
 import type { SessionState } from '../core/session-state.ts';
@@ -91,6 +94,7 @@ test('handleFindCommands wait bypasses snapshot cache while Android freshness re
     action: 'press',
     markedAt: Date.now(),
     baselineCount: baselineNodes.length,
+    baselineContent: buildSnapshotIdentifiedContent(baselineNodes),
     baselineSignatures: buildSnapshotSignatures(baselineNodes),
     routeComparable: true,
   };
@@ -239,4 +243,38 @@ test('read-only find while recording is intentionally deferred from target-v1 ev
   // replay verification, so read-only find records NO annotation in v1 —
   // an explicit deferral, not an accident.
   expect(recordedAction?.targetEvidence).toBeUndefined();
+});
+
+// #4685: `--first`/`--last` are the only narrowing an ambiguous `find get text|attrs` accepts, so
+// the read-only route has to hand them to the command family rather than drop them.
+test('read-only find forwards --first and --last to the command family', async () => {
+  const sessionStore = makeSessionStore();
+  const sessionName = 'default';
+  sessionStore.publish(sessionName, makeAuthoringSession(sessionName));
+  const seen: DaemonFindOptions[] = [];
+  const createCommandSurface = commandSurfaceWithMembers(() => ({
+    selectors: {
+      find: async (options: DaemonFindOptions) => {
+        seen.push(options);
+        return { kind: 'found' as const, found: true as const };
+      },
+    },
+  }));
+
+  for (const flags of [{ findFirst: true }, { findLast: true }]) {
+    const response = await invokeFindHandler({
+      createCommandSurface,
+      sessionName,
+      sessionStore,
+      positionals: ['dup', 'get', 'text'],
+      flags,
+      invoke: async () => ({ ok: true, data: {} }),
+    });
+    expect(response?.ok).toBe(true);
+  }
+
+  expect(seen.map(({ findFirst, findLast }) => ({ findFirst, findLast }))).toEqual([
+    { findFirst: true, findLast: undefined },
+    { findFirst: undefined, findLast: true },
+  ]);
 });

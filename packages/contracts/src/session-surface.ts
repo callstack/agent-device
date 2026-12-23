@@ -1,12 +1,24 @@
 import type { SnapshotBackend } from '@agent-device/contracts/snapshot-model';
+import { AppError } from '@agent-device/kernel/errors';
 import { defineStringEnum } from './string-enum.ts';
 
-export const SESSION_SURFACES = ['app', 'frontmost-app', 'desktop', 'menubar'] as const;
+export const SESSION_SURFACES = [
+  'app',
+  'frontmost-app',
+  'springboard',
+  'desktop',
+  'menubar',
+] as const;
 export type SessionSurface = (typeof SESSION_SURFACES)[number];
 const SESSION_SURFACE_ENUM = defineStringEnum(SESSION_SURFACES, {
   normalize: (raw) => raw.trim().toLowerCase(),
   message: (value) => `Invalid surface: ${value}. Use ${SESSION_SURFACES.join('|')}.`,
 });
+
+export const IOS_SESSION_SURFACES = ['app', 'springboard'] as const;
+
+export const MACOS_SESSION_SURFACES = ['app', 'frontmost-app', 'desktop', 'menubar'] as const;
+export type MacOsSessionSurface = (typeof MACOS_SESSION_SURFACES)[number];
 
 export function parseSessionSurface(value: string | undefined): SessionSurface {
   return SESSION_SURFACE_ENUM.parse(value);
@@ -23,8 +35,9 @@ export type MacOsSurfaceBackend = Extract<SnapshotBackend, 'xctest' | 'macos-hel
 const MACOS_APP_BACKENDS = ['xctest', 'native'] as const;
 export type MacOsAppBackend = (typeof MACOS_APP_BACKENDS)[number];
 const MACOS_APP_BACKEND_ENV = 'AGENT_DEVICE_MACOS_APP_BACKEND';
+const normalizeMacOsAppBackend = (raw: string) => raw.trim().toLowerCase();
 const MACOS_APP_BACKEND_ENUM = defineStringEnum(MACOS_APP_BACKENDS, {
-  normalize: (raw) => raw.trim().toLowerCase(),
+  normalize: normalizeMacOsAppBackend,
   message: (value) =>
     `Invalid ${MACOS_APP_BACKEND_ENV}: ${value}. Use ${MACOS_APP_BACKENDS.join('|')}.`,
 });
@@ -37,11 +50,28 @@ export function readMacOsAppBackend(
   return raw === undefined || raw.trim() === '' ? 'xctest' : MACOS_APP_BACKEND_ENUM.parse(raw);
 }
 
+/**
+ * `readMacOsAppBackend` for a report that must not fail: an invalid value answers `undefined`
+ * instead of the refusal a macOS session gets.
+ */
+export function describeMacOsAppBackend(
+  readEnvironment: (name: string) => string | undefined,
+): MacOsAppBackend | undefined {
+  const raw = readEnvironment(MACOS_APP_BACKEND_ENV);
+  if (raw === undefined || raw.trim() === '') return 'xctest';
+  const normalized = normalizeMacOsAppBackend(raw);
+  return MACOS_APP_BACKEND_ENUM.is(normalized) ? normalized : undefined;
+}
+
+export function isMacOsAppBackend(value: unknown): value is MacOsAppBackend {
+  return MACOS_APP_BACKEND_ENUM.is(value);
+}
+
 const MACOS_HELPER_SURFACE_BACKENDS = {
   'frontmost-app': 'macos-helper',
   desktop: 'macos-helper',
   menubar: 'macos-helper',
-} as const satisfies Record<Exclude<SessionSurface, 'app'>, MacOsSurfaceBackend>;
+} as const satisfies Record<Exclude<MacOsSessionSurface, 'app'>, MacOsSurfaceBackend>;
 
 /** An absent surface is an app session, the reading every route already gives it. */
 export function macOsSurfaceBackend(
@@ -50,6 +80,13 @@ export function macOsSurfaceBackend(
 ): MacOsSurfaceBackend {
   const resolved = surface ?? 'app';
   if (resolved === 'app') return appBackend === 'native' ? 'macos-helper' : 'xctest';
+  if (resolved === 'springboard') {
+    throw new AppError(
+      'UNSUPPORTED_OPERATION',
+      'macOS does not support --surface springboard. Use app, frontmost-app, desktop, or menubar.',
+      { surface: resolved },
+    );
+  }
   return MACOS_HELPER_SURFACE_BACKENDS[resolved];
 }
 

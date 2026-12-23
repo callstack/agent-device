@@ -12,30 +12,34 @@ const MISSING_KEY = {
   exitCode: 1,
 };
 
-/** The global domain as `defaults export -g -` prints it. */
-function exportedDomain(defaults: ReadonlyMap<string, string>): string {
-  const entries = [...defaults].map(([key, value]) =>
-    key === 'AppleLanguages'
-      ? `<key>${key}</key>\n<array>\n${value
-          .split(',')
-          .map((language) => `<string>${language}</string>`)
-          .join('\n')}\n</array>`
-      : `<key>${key}</key>\n<string>${value}</string>`,
-  );
-  return `<?xml version="1.0"?>\n<plist version="1.0">\n<dict>\n${entries.join('\n')}\n</dict>\n</plist>\n`;
+/** One global key as `defaults read -g <key>` prints it; an array quotes only items that need it. */
+function readDefault(key: string, value: string): string {
+  if (key !== 'AppleLanguages') return `${value}\n`;
+  const items = value.split(',').map((item) => (/^\w+$/.test(item) ? item : `"${item}"`));
+  return `(\n${items.map((item) => `    ${item}`).join(',\n')}\n)\n`;
 }
 
+const absentKey = (key: string): FakeAppleToolResponse => ({
+  // A local `defaults` prints a log line before the message.
+  stderr: `2026-12-18 08:00:00.000 defaults[4242:4242] \nThe domain/default pair of (kCFPreferencesAnyApplication, ${key}) does not exist\n`,
+  exitCode: 1,
+});
+
 /** A simulator's global domain, driven through `simctl spawn`. */
-function simulator(initial: { locale?: string } = {}) {
+function simulator(initial: { locale?: string; languages?: string } = {}) {
   const defaults = new Map<string, string>();
   if (initial.locale !== undefined) {
-    defaults.set('AppleLanguages', 'en-US,en-IN');
+    defaults.set('AppleLanguages', initial.languages ?? 'en-US,en-IN');
     defaults.set('AppleLocale', initial.locale);
   }
   return (args: string[]): FakeAppleToolResponse => {
     if (args[0] === 'simctl' && args.includes('list')) return BOOTED_SIM_LIST_JSON;
     const spawned = args.join(' ').replace(/^simctl spawn sim-1 /, '');
-    if (spawned === 'defaults export -g -') return exportedDomain(defaults);
+    const read = /^defaults read -g (\w+)$/.exec(spawned);
+    if (read) {
+      const value = defaults.get(read[1]!);
+      return value === undefined ? absentKey(read[1]!) : readDefault(read[1]!, value);
+    }
     const write = /^defaults write -g (\w+) -(?:array|string) (\S+)$/.exec(spawned);
     if (write) {
       defaults.set(write[1]!, write[2]!);
@@ -51,7 +55,7 @@ function spawnedCalls(calls: string[][]): string[] {
   return calls
     .filter((args) => args[1] === 'spawn')
     .map((args) => args.slice(3).join(' '))
-    .filter((call) => !call.includes(' export '));
+    .filter((call) => !call.startsWith('defaults read '));
 }
 
 async function set(state: string) {
@@ -122,5 +126,39 @@ test('a failed defaults write fails the setting with the simctl output', async (
       code: 'COMMAND_FAILED',
       details: { stderr: 'cfprefsd unavailable' },
     });
+  });
+});
+
+test('settings locale reads unquoted language items as they are', async () => {
+  await withFakeAppleTool(simulator({ locale: 'fr_FR', languages: 'fr,en-US' }), async () => {
+    expect(await set('reset')).toMatchObject({
+      previousLocale: 'fr-FR',
+      previousLanguages: ['fr', 'en-US'],
+    });
+  });
+});
+
+test.each([
+  ['an unrelated failure', 'cfprefsd unavailable'],
+  ['a missing domain', 'The domain (kCFPreferencesAnyApplication) does not exist'],
+  ['a key store error', 'Could not find key store'],
+  [
+    'a missing-key message for another key',
+    "Could not find key 'AppleKeyboards' in domain 'kCFPreferencesAnyApplication'",
+  ],
+])('a defaults read that fails with %s fails the setting', async (_name, stderr) => {
+  // AppleLocale reads; the AppleLanguages read fails, so nothing may be written or deleted.
+  const script = (args: string[]): FakeAppleToolResponse =>
+    args.includes('AppleLanguages') && args.includes('read')
+      ? { stderr, exitCode: 1 }
+      : simulator({ locale: 'en_US' })(args);
+  await withFakeAppleTool(script, async ({ calls }) => {
+    for (const state of ['en-IN', 'reset']) {
+      await expect(set(state)).rejects.toMatchObject({
+        code: 'COMMAND_FAILED',
+        message: 'Failed to read the iOS simulator locale',
+      });
+    }
+    expect(calls.some((args) => args.includes('write') || args.includes('delete'))).toBe(false);
   });
 });

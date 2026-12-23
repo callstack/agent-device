@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import type { DaemonWireRequest } from '@agent-device/contracts/command';
 import type { ReplayScriptSourceBundle } from '@agent-device/contracts/replay';
-import { resolveUserPath } from '@agent-device/host-kit/file';
+import { resolveUserPath } from '@agent-device/host-kit/path-resolution';
 import { loadReplayScriptSourceBundle } from '@agent-device/replay-port/script-source-bundle';
 import { discoverReplaySourcePaths } from '@agent-device/replay-port/source-discovery';
 
@@ -26,6 +26,7 @@ export async function withClientReplayScriptSources(
     if (req.command === 'replay') {
       if (req.flags?.replayScriptSource) return req;
       const replayScriptSource = await loadReplayScriptSourceBundle({
+        hostEnv: process.env,
         inputPath: inputs[0],
         cwd,
         replayBackend,
@@ -35,7 +36,13 @@ export async function withClientReplayScriptSources(
     if (req.flags?.replayScriptSources) return req;
     const replayScriptSources = await Promise.all(
       discoverReplaySourcePaths({ inputs, cwd, replayBackend }).map(
-        async (inputPath) => await loadReplayScriptSourceBundle({ inputPath, cwd, replayBackend }),
+        async (inputPath) =>
+          await loadReplayScriptSourceBundle({
+            hostEnv: process.env,
+            inputPath,
+            cwd,
+            replayBackend,
+          }),
       ),
     );
     return withFlags({ replayScriptSources });

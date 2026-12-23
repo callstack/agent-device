@@ -32,7 +32,7 @@ export async function stopAndroidNativePerfSession(
   await waitForAndroidNativeArtifact(adb, session);
   await pullAndroidNativeArtifact(adb, session, options.files);
   const sizeBytes = await readFileSize(session.outPath, options.files);
-  await cleanupAndroidRemotePath(adb, session.remotePath);
+  if (!options.leaveRemoteArtifact) await cleanupAndroidRemotePath(adb, session.remotePath);
   const stoppedAt = Date.now();
   const durationMs = Math.max(0, stoppedAt - session.startedAt);
   const summary = await buildAndroidNativePerfStopSummary(device, session, sizeBytes, durationMs, {

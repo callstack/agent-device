@@ -9,6 +9,7 @@ import { AppError, DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors'
 import {
   createDurableCaptureAdmissionLedger,
   type DurableCaptureAdmissionLedger,
+  type DurableCaptureStartRefusalReport,
 } from '@agent-device/capture-kit/durable-capture-admission-ledger';
 
 export type RetainedLegacyAppLogMarker = Readonly<{
@@ -21,6 +22,7 @@ export type AppLogAdmissionLedgerOptions = Readonly<{
   markerExists?: (markerPath: string) => boolean;
   undurableCleanupTtlMs?: number;
   onUndurableCleanupExpired?: (block: Readonly<{ device: DeviceIdentity; reason: string }>) => void;
+  onUnreadableStartRecord?: DurableCaptureStartRefusalReport;
 }>;
 
 /** Process-lifetime admission evidence that is intentionally reset by daemon restart. */
@@ -55,6 +57,7 @@ export function createAppLogAdmissionLedger(
     now: options.now,
     undurableCleanupTtlMs: options.undurableCleanupTtlMs,
     onUndurableCleanupExpired: options.onUndurableCleanupExpired,
+    onUnreadableStartRecord: options.onUnreadableStartRecord,
   });
   const retainedLegacyMarkers = new Map<string, RetainedLegacyAppLogMarker>();
   return Object.freeze({

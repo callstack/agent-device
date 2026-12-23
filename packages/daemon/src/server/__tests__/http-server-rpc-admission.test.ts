@@ -50,10 +50,10 @@ test('the rpc admission asks the auth hook before it compares the token', async 
   }
 });
 
-// The tracking id is registered ahead of the gate, so the loser of a duplicate-id race is
-// refused by the registration and the operator's hook never sees it. The hook runs in this
-// process, so it can count its own invocations and say so.
-test('the rpc admission registers the tracking id before consulting the auth hook', async (t) => {
+// Only an authenticated call registers its tracking id, so an unauthenticated caller can neither
+// hold a tenant's id nor learn that it is in flight. The hook runs in this process, so it can
+// count its own invocations and say so.
+test('the rpc admission authenticates before it registers the tracking id', async (t) => {
   if (await skipWhenLoopbackUnavailable(t)) return;
   const previousHook = process.env.AGENT_DEVICE_HTTP_AUTH_HOOK;
   const previousCalls = process.env[HOOK_CALLS_ENV];
@@ -75,16 +75,15 @@ test('the rpc admission registers the tracking id before consulting the auth hoo
   try {
     const first = postRpcCommand(port, DAEMON_TOKEN, 'req-admission');
     await started;
-    assert.equal(hookCalls(), 1, 'the admitted call consulted the hook');
+
+    const unauthenticated = await postRpcCommand(port, 'wrong-token', 'req-admission');
+    assert.equal(unauthenticated.status, 401, 'an unauthenticated caller never meets the id');
+    assert.equal(unauthenticated.body.error?.code, -32000);
 
     const duplicate = await postRpcCommand(port, DAEMON_TOKEN, 'req-admission');
     assert.equal(duplicate.status, 400);
     assert.equal(duplicate.body.error?.data?.details?.reason, 'duplicate_request_id');
-    assert.equal(
-      hookCalls(),
-      1,
-      'the auth hook must not see a call the tracking-id registration already refused',
-    );
+    assert.equal(hookCalls(), 3, 'every call authenticates before the id is registered');
 
     release();
     assert.equal((await first).status, 200);

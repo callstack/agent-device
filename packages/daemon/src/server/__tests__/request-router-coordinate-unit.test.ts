@@ -314,11 +314,11 @@ test.each([
     },
   },
   {
-    name: 'open --foreground answers with its initial snapshot in dp',
+    name: 'open answers with its initial snapshot in dp',
     req: request('open', {
       session: 'foreground-open',
       positionals: ['com.example.app'],
-      flags: { serial: ANDROID_EMULATOR.id, foreground: true },
+      flags: { serial: ANDROID_EMULATOR.id },
     }),
     data: { snapshot: { nodes: [{ rect: RECT_DP }] } },
     device: null,
@@ -631,4 +631,35 @@ test('a coordinateDensity that is not a positive number is refused before dispat
 
   expect(response).toMatchObject({ ok: false, error: { code: 'INVALID_ARGS' } });
   expect(sent.taps).toEqual([]);
+});
+
+test('a dp path converts every sample point and keeps every offset', async () => {
+  const { handler } = makeHandler();
+
+  const response = await handler(
+    request('gesture', {
+      input: {
+        kind: 'path',
+        durationMs: 300,
+        samples: [
+          { offsetMs: 0, point: { x: 100, y: 200 } },
+          { offsetMs: 150, point: { x: 100, y: 240 } },
+          { offsetMs: 300, point: { x: 100, y: 200 } },
+        ],
+      },
+    }),
+  );
+
+  expect(response).toMatchObject({ ok: true });
+  expect(sent.gestures).toEqual([
+    {
+      intent: 'path',
+      durationMs: 300,
+      samples: [
+        { offsetMs: 0, point: { x: 250, y: 500 } },
+        { offsetMs: 150, point: { x: 250, y: 600 } },
+        { offsetMs: 300, point: { x: 250, y: 500 } },
+      ],
+    },
+  ]);
 });

@@ -24,7 +24,7 @@ import {
 } from '@agent-device/contracts/scroll-gesture';
 import { type TvRemoteButton, toAndroidTvRemoteKeyevent } from '@agent-device/contracts/tv-remote';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { AppError, discloseDispatchAfterSteps } from '@agent-device/kernel/errors';
+import { AppError } from '@agent-device/kernel/errors';
 import type { Rect } from '@agent-device/kernel/snapshot';
 import { sleep } from '@agent-device/host-kit/retry';
 import { runAndroidShell } from './adb.ts';
@@ -64,19 +64,15 @@ export async function pressAndroid(
   }
 }
 
-/** Two `input tap` sends; a failure of the second follows a tap that already landed. */
+/** Send both contacts in one device-side gesture to keep them inside the double-tap window. */
 export async function doubleTapAndroid(
   device: DeviceInfo,
   x: number,
   y: number,
-  options?: AndroidInputDispatchOptions,
-): Promise<void> {
-  await pressAndroid(device, x, y, options);
-  try {
-    await pressAndroid(device, x, y, options);
-  } catch (error) {
-    throw discloseDispatchAfterSteps(error, 1);
-  }
+  signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
+  const { executeAndroidTouchHelperDoubleTap } = await import('./touch-helper.ts');
+  return await executeAndroidTouchHelperDoubleTap(device, x, y, signal);
 }
 
 export async function pressAndroidTvRemote(
@@ -337,26 +333,21 @@ export async function scrollAndroid(
     helperSessionScope: options?.helperSessionScope,
   });
   const swipeSurface = resolveAndroidScrollSurface(direction, viewport, keyboard);
-  const relativePlan = buildScrollGesturePlan({
+  const plan = buildScrollGesturePlan({
     direction,
     amount: options?.amount,
     pixels: options?.pixels,
     referenceWidth: swipeSurface.viewport.width,
     referenceHeight: swipeSurface.viewport.height,
-    ...(options?.containerRect === undefined
-      ? {}
-      : { container: relativeToViewport(options.containerRect, swipeSurface.viewport) }),
+    referenceOrigin: { x: swipeSurface.viewport.x, y: swipeSurface.viewport.y },
+    ...(options?.containerRect === undefined ? {} : { container: options.containerRect }),
   });
   const scrollPlan = {
-    ...relativePlan,
+    ...plan,
     // Injected coordinates are absolute, so their zero-origin reference frame
     // must include the viewport offset as well as its dimensions.
     referenceWidth: swipeSurface.viewport.x + swipeSurface.viewport.width,
     referenceHeight: swipeSurface.viewport.y + swipeSurface.viewport.height,
-    x1: swipeSurface.viewport.x + relativePlan.x1,
-    y1: swipeSurface.viewport.y + relativePlan.y1,
-    x2: swipeSurface.viewport.x + relativePlan.x2,
-    y2: swipeSurface.viewport.y + relativePlan.y2,
   };
   const durationMs = Math.max(
     options?.durationMs ?? DEFAULT_MOBILE_SCROLL_DURATION_MS,
@@ -385,11 +376,6 @@ export async function scrollAndroid(
     ...(options?.durationMs !== undefined ? { durationMs } : {}),
     ...backend,
   };
-}
-
-/** The planner works in the swipe surface's zero-origin frame; snapshot rects are absolute. */
-function relativeToViewport(rect: Rect, viewport: Rect): Rect {
-  return { ...rect, x: rect.x - viewport.x, y: rect.y - viewport.y };
 }
 
 /**

@@ -1,3 +1,8 @@
+import {
+  MACOS_PLATFORM_PLUGIN_DECLARATION,
+  pluginInstallCommand,
+} from '@agent-device/contracts/plugin-installation';
+
 export const WAIT_FAILURE_CONTRACT = `Wait failure contract:
   Read --json error.details.reason.
   wait_target_absent: readable capture, no match.
@@ -29,7 +34,7 @@ Loop:
   4. Treat a settled:true diff as the next observation. Do not add wait stable or another snapshot when the diff already shows the next target or expected result.
   5. If --settle prints not settled, follow its hint before the next ref-based action.
   6. Verify named expectations with wait text/selector/absent, get, is, find text "..." exists, or the settled diff. Bare find clicks. A bare screenshot/snapshot is not verification for a named expectation.
-  7. Close the session when the script ends. If your session booted a local simulator or emulator, use close --shutdown, unless the user asks to keep it running.
+  7. Close the session when the script ends. Plain close stops a local simulator or emulator this session's open booted unless daemon policy denies device-shutdown; inspect warnings for a local device kept running. When the emulator process its own open launched is gone or cannot be verified, or the session's first open selected a stopped Apple simulator that something else booted before that open's own boot step (boot-owner-unverified), plain close leaves the device running and reports why. A device that was already running when the session first opened it, and that the session has not since booted, keeps running on plain close without a boot-ownership warning; a reopen of the same device keeps an earlier boot-ownership warning until a later open of the session records that it booted the simulator, and a reopen that selects a different device clears it.
 
 Command shapes:
   agent-device open com.example.app --relaunch
@@ -54,7 +59,8 @@ Recovery:
   A target that should be gone/disappear: use wait absent <selector>; wait exists ... is rejected in favor of the plain selector wait.
   Keyboard visible over the next target: a tap point under a measured keyboard frame returns tap_keyboard_occludes_target. Press a visible Hide Keyboard key or the app's dismissal control. In apps that support drag dismissal, use gesture pan from inside the scrollable content. Use keyboard enter only to send Return. Missing keyboard nodes never prove absence. A raw coordinate behind the keys taps anyway and reports a warning.
   Target covered by other visible UI: refused with target_covered. When the occlusion scan identified the covering element, error.details.coveredBy and the hint name it (role, label, rect); the cover is diagnosis only -- never target its ref. Follow the hint's recovery: dismiss or close the cover only when it is dismissible (sheet, dialog, alert); under a persistent bar (tab bar, toolbar, navigation bar, bottom navigation) use a different visible target or inspect with snapshot/screenshot before retrying.
-  iOS hit test (iPhone and iPad): a ref or selector press first checks what a touch at its point reaches, so a cover the snapshot missed also refuses with target_covered, not dispatched. The hint names the cover by label or identifier; an unnamed cover has only its rect. target_receiver_unconfirmed means the check could not tell: take a fresh snapshot -i and retry; if it refuses again, inspect with screenshot. A coordinate press skips this check, so use one only at a point the screenshot shows uncovered. find ... click, guarded replay steps and Maestro replay taps also skip it.
+  On iOS 27, a sheet with nested navigation can report two empty floating toolbar containers. A focused editable field in the aligned form remains usable even without a navigation bar. When the snapshot links both containers to the same navigation bar and aligned form, their controls remain usable even without focus. If a sibling scroll view makes ownership ambiguous, those other controls stay blocked. A separate overlay at the target point still blocks the action.
+  iOS hit test (iPhone and iPad): a ref or selector press first checks what a touch at its point reaches, so a cover the snapshot missed also refuses with target_covered, not dispatched. The hint names the cover by label or identifier; an unnamed cover has only its rect. target_receiver_unconfirmed means the check could not tell. If an unnamed target is clipped at a scroll edge, scroll it fully into view first. Take a fresh snapshot -i and retry; if it refuses again, inspect with screenshot. A coordinate press skips this check, so use one only at a point the screenshot shows uncovered. find ... click, guarded replay steps and Maestro replay taps also skip it.
   Sparse or recovered accessibility snapshot: use screenshot as visual truth, leave the bad screen if needed, then retry snapshot -i.
   Non-hittable success hint: verify with the settled diff or snapshot; retarget by a better ref/selector if the UI did not change.
 
@@ -65,33 +71,37 @@ ${WAIT_FAILURE_CONTRACT}`,
 export const debuggingHelpTopics = {
   debugging: {
     summary: 'Targeted failure evidence without dumping stale context',
-    body: `agent-device help debugging
+    body: (coreVersion: string) => `agent-device help debugging
 
 Use this when behavior fails, hangs, times out, throws alerts, or needs runtime evidence.
 
 Logs:
-  Keep log windows small. Prefer clear, mark, reproduce, then path.
-    agent-device logs clear --restart
+  Keep log windows small. Prefer clear, mark, reproduce, then read:
+    agent-device logs clear --restart --json
     agent-device logs mark "before diagnostics retry"
     agent-device press 'id="load-diagnostics"'
-    agent-device logs path
-  Do not cat a full stale log into agent context. Open or grep only the relevant window when needed.
+    agent-device logs read 100 <cursor> --json
+  logs start, logs clear, and logs mark return a cursor when the app-log file can be read. Pass it to logs read to get only the lines written after that command, then pass each page's endCursor to continue. Entries always carry kind (log, mark, raw) and raw; log entries add level, source, and message when parsed. logs read starts and stops nothing.
+  Do not cat a full stale log into agent context. When the daemon is local and you want to grep the file directly, run logs path to print the daemon-side file path.
   logs clear --restart is the compact command to clear old logs and start a fresh capture; do not split it into logs stop, logs clear, logs start.
   On iOS simulators, logs scope by bundle id and resolved app executable, so use this instead of raw simctl log stream predicates.
   On iOS physical devices, logs start and logs clear --restart relaunch the session app through devicectl process launch --console so stdout/stderr can be captured; logs start reports relaunched: true. logs stop ends the app.
+  On apksim, logs start first writes the lines the running app already logged, then follows the app across relaunches. It mutes the simulator tags that repeat typed text. After an app that agent-device launched crashes, commands and logs doctor name the crash report. After an attached app crashes, interactions return android_apksim_control_unavailable, and agent-device does not name a crash report for that app.
   For iOS simulator launch-time stdout/stderr, use --launch-console on the direct app launch:
     agent-device open MyApp --platform ios --relaunch --launch-console ./artifacts/app.console.log
   --launch-console is only for local or Limrun iOS simulator app launches, not URL opens.
 
 Network:
-  Use network dump for recent session HTTP traffic parsed from app logs.
+  Use network dump for recent session HTTP traffic. It reads the live Limrun tunnel capture when one runs,
+  else the session app log, or the browser request history on web.
     agent-device network dump --include headers
     agent-device network dump 20 --include all
   Use this instead of logs path when the question is request/response metadata.
+  On iOS, network dump reads what the app writes to Unified Logging, which holds no response bodies unless the app logs them. To see the response a React Native screen received, read the screen's props and state: help react-devtools.
   network log is a supported alias, but network dump --include headers is the clearest plan form. Do not write network log headers.
 
 Events:
-  Use events for a compact session timeline without dumping full app logs.
+  Use events to read the active session's timeline. Start with a fresh cursor after you close and reopen it.
     agent-device events
     agent-device events 50 100
   Events preserve command names, status, durations, bounded device/app inventory previews, lifecycle outcomes, artifact basenames, and structural action details such as scroll distance/direction, safe refs, and coordinates. User-entered text, clipboard contents, push/event payloads, selector values, free-form flags/messages/paths, and raw unknown command arguments are omitted or replaced with content-free placeholders. --no-record suppresses action.recorded entries, but request start/finish entries still record command, status, and timing.
@@ -108,13 +118,16 @@ Audio:
     agent-device audio probe start 10 1000 --platform android
   audio probe start uses duration seconds first, then bucket milliseconds. Results are compact rmsDbfs and peakDbfs arrays so agents can correlate audible moments with screenshots, actions, network entries, or frame samples.
   On web, audio probe samples HTML media elements and URL-backed media may be routed through the probe AudioContext while observed.
-  On macOS hosts, audio probe samples host system audio through ScreenCaptureKit for macOS sessions, iOS simulators, and Android emulators. It requires Screen Recording permission and is system-audio evidence, not app-instrumented audio. Physical iOS and Android devices are not supported.
+  On macOS hosts, audio probe samples host system audio through ScreenCaptureKit for macOS sessions, iOS simulators, and Android emulators. The sampler is the macOS plugin's, so every one of those sessions needs it installed: ${pluginInstallCommand(MACOS_PLATFORM_PLUGIN_DECLARATION, coreVersion)}. It requires Screen Recording permission and is system-audio evidence, not app-instrumented audio. Physical iOS and Android devices are not supported.
 
 Crash symbolication:
   Crash routing:
     Use logs when you need the lead-up timeline before a failure.
     Use debug symbols when you have crash.ips/crash.log plus a matching dSYM/build directory and need the failing frame.
     Use Xcode/LLDB when you need live state, breakpoints, variables, memory, or stepping.
+  Use debug crashes to list or pull Apple .ips/.crash reports (including Retired/, JetsamEvent, and cpu_resource reports) from a physical iOS device:
+    agent-device debug crashes --limit 10 --out ./crashes
+    agent-device debug crashes --udid <device-udid> --match JetsamEvent --out ./crashes
   Use debug symbols when you already have an Apple crash artifact and local dSYMs and need the failing code path, not a full log dump:
     agent-device debug symbols --artifact crash.log --dsym MyApp.dSYM --out crash-symbolicated.log
     agent-device debug symbols --artifact crash.ips --search-path ./build --out crash-symbolicated.ips
@@ -135,14 +148,15 @@ Alerts:
   Do not use settings permission to answer a dialog already on screen. Reserve settings permission for setup/resetting permission state before a flow.
 
 Diagnostics and traces:
-  A failed command prints one summary line first and again last on stderr: Error (CODE), the message, whether the action reached the device when that is known, and a Next step. Follow the Next step. Live progress and --debug output can print before the first copy; the last line is always the summary.
+  When stderr is not a terminal, a failed command prints one summary line first and again last on stderr: Error (CODE), the message, whether the action reached the device when that is known, and a Next step. Follow the Next step. Live progress and --debug output can print before the first copy; the last line is always the summary. In a terminal, the error prints once as separate lines: a blank line, Error, Code, the dispatch fact when known, Next (each link on its own line), and Log last. An agent that runs the CLI in a terminal should read --json.
   "May have reached the device" means the action can already have run. Run snapshot to check the screen before you retry it. "Not dispatched" means a retry is safe. A summary with neither does not prove the action did not run; check the screen before you retry an action.
-  The Log line between the two summary lines names the failing request's diagnostics file. Use --json to read hint, logPath, and details.dispatched.
+  The Log line names the failing request's diagnostics file. Use --json to read hint, logPath, and details.dispatched.
   Use --debug for the raw error details and the daemon log tail.
+  Put --json and --debug before the -- separator. After it, the CLI treats them as arguments even when reporting a parse error.
   Use AGENT_DEVICE_EXEC_TRACE=1 when you need host-tool spawn timing without full debug streaming; it flushes the full request diagnostics file on successful requests that spawn host tools.
   Open output includes Session state; JSON also includes runnerLogPath and requestLogPath.
   For open timing under --debug, run open --debug --json and inspect requestLogPath for the open_timing event.
-  Session requests/<request-id>.ndjson holds daemon request diagnostics; session runner.log holds Apple runner/xcodebuild output.
+  Session request-records/<record-id>.ndjson holds daemon request diagnostics, one file per request, named by the daemon (a failed command prints its path; each line carries the request id); session runner.log holds Apple runner/xcodebuild output.
   Against a remote daemon the Log path is always local: the failing request's record is fetched to <state-dir>/remote-diagnostics/, and if it cannot be fetched the line reads "Log: unavailable" with the reason instead of a daemon-host path.
   daemon.log is global daemon lifecycle evidence, not the primary per-run log.
   Use trace for low-level session diagnostics around one repro:
@@ -159,10 +173,10 @@ Diagnostics and traces:
   perf xctrace keeps the .trace artifact on disk; CPU report returns a bounded weighted top-function summary. Do not dump .trace contents into context.
   For Android native CPU/trace evidence, use perf artifacts instead of raw adb/simpleperf/perfetto output:
     agent-device perf cpu profile start --kind simpleperf --out /tmp/cpu.perf.data
-    agent-device perf cpu profile stop --kind simpleperf
+    agent-device perf cpu profile stop --kind simpleperf --out /tmp/cpu.perf.data
     agent-device perf cpu profile report --kind simpleperf --out /tmp/cpu-report.json
     agent-device perf trace start --kind perfetto --out /tmp/app.perfetto-trace
-    agent-device perf trace stop --kind perfetto
+    agent-device perf trace stop --kind perfetto --out /tmp/app.perfetto-trace
   Treat native perf output as the agent evidence: for example, state=stopped, outPath=/tmp/app.perfetto-trace, sizeBytes=5392410, method=adb-shell-perfetto. The 5.3 MB raw trace stays in the artifact.
   Keep the saved Simpleperf profile at its stop output path until you generate the report.
   CPU reports return at most ten top functions in structured data and print five in default CLI output.
@@ -196,13 +210,14 @@ Text-entry quirks:
   iOS accessibility-driven fill types the replacement once and never clears and retypes a read-back mismatch. Exact settled text confirms the entry. Nonempty replacements wait until the confirmation deadline before reporting TEXT_ENTRY_MISMATCH. A value containing only characters in order from the post-clear value plus the request fails with TEXT_ENTRY_MISMATCH, including plain dropped characters and unchanged values; legitimate trimming or masks can also hit this limit ("5" into "$0.00" displaying "$0.05"). Other settled values return verification: "unconfirmed" with requested/before/after/target evidence, including grouping ("00 062 91 77" for "000629177"), currency ("$10.00" for "1000"), and OTP summaries. Missing, reordered, duplicated or stale text can also be unconfirmed, so assert the expected value with a value selector, get/is, or the resulting screen before continuing. For single-line fills ending in a submit key, any non-matching value observed on the same target succeeds unverified, including partial or cleared text; this exception skips dropped-character checks because the submit may change the field. Assert the resulting screen. Multiline fields compare newlines as content. Unreadable or removed fields remain unverified. The coordinate-driven fill route still requires an exact match. After TEXT_ENTRY_MISMATCH, inspect the field and retry fill only if it needs correction, using the --delay-ms value from the error hint. When the field reads back empty, the hint names an overlay that may have taken the tap; close it before retrying.
 
 React Native internals:
-  If the question is about React component props, state, hooks, the component tree, performance, render causes, slow components, or rerenders, use help react-devtools instead of inferring from screenshots or logs.`,
+  If the question is about React component props, state, hooks, the component tree, performance, render causes, slow components, or rerenders, use help react-devtools instead of inferring from screenshots or logs.
+  If a React Native screen shows a wrong value, inspect the screen component with react-devtools inspect: its props and state show the value it received.`,
   },
 } as const;
 
 export const qaReportHelpTopics = {
   accessibility: {
-    summary: 'Whole-app accessibility review with audit and device-setting checks',
+    summary: 'Whole-app accessibility review with audit and screen-reader checks',
     body: `agent-device help accessibility
 
 Use this when asked for an accessibility review, a11y audit, or a screen-reader or touch-target check of an app.
@@ -210,7 +225,7 @@ Use this when asked for an accessibility review, a11y audit, or a screen-reader 
 Scope:
   Audit findings are advisory heuristics. Audit checks touch-target size, missing accessible names, controls of one role that share one accessible name, and covered controls.
   On Android, audit also prints an estimated TalkBack swipe order. It is an estimate, not observed TalkBack behavior.
-  This tool does not measure color contrast or iOS focus order, and does not give a compliance verdict. Do not claim compliance.
+  Use voiceover to read spoken labels in an iOS 27 or later Apple runner session. Audit gives findings for review. Do not claim compliance.
 
 Loop for each screen:
   1. Open the app: agent-device open <app>. Run mkdir -p ./a11y-output once.
@@ -238,8 +253,12 @@ Additional manual checks:
   Dark mode: first note the current mode from a screenshot. Then run agent-device settings appearance dark, then screenshot each key screen. Look for low-contrast text and icons by eye.
     At the end, set the noted mode again. For example, if the noted mode was light, run agent-device settings appearance light.
   If settings refuses on this device, such as a physical iPhone, list large text and dark mode as not done.
-  Screen reader order and labels: on Android, compare audit's estimated TalkBack order with the visual order. On iOS, read agent-device snapshot (without -i) from top to bottom. The order must match the visual order.
-    Report an order problem as a likely problem to check with the screen reader on a device, not as a confirmed failure.
+  Screen reader order and labels: on Android, compare audit's estimated TalkBack order with the visual order. Check suspected order problems with TalkBack on the device.
+    On iOS 27 or later, run agent-device voiceover --json. If VoiceOver is off, turn it on in Settings > Accessibility > VoiceOver and return to the app.
+    To move forward, run agent-device keyboard press right --modifiers control,option. Use left to move back. Use space to activate only on physical devices.
+    After each step, run agent-device voiceover --json. If speech is missing or stale, repeat the read without sending another key. Compare the speech with the expected order, name, role, and state.
+    If the device cannot run voiceover, use snapshot to check the order of the elements in the tree. Report VoiceOver order as unchecked.
+    Run agent-device close when the test ends. If you changed the VoiceOver setting, restore it on the device. For details, run agent-device help voiceover.
     Audit reports a name that controls of one role share. Check by hand that each label names its target ("Save Lemon Herb Rice", not "Save"), even when it is unique, and that controls of different roles do not share one name. A control must expose its state (selected, checked, disabled).
   Gesture-only actions: every swipe or long-press action needs another way to reach it, such as a visible control or an accessibility action.
     On the iOS simulator, agent-device snapshot -i --actions names the custom actions that a merged element hides.
@@ -348,7 +367,7 @@ Loop:
   3. Use snapshot -i and press/fill/click/longpress --settle for UI-driving steps.
   4. Use the settled diff as evidence when it shows the changed behavior; otherwise verify with wait/get/is, find text "..." exists, screenshot, logs, network, perf, or trace based on the claim.
   5. Record timings, token/output size, screenshots/videos, logs, or perf artifacts only when they answer the validation question.
-  6. Close sessions and release leases before finishing. If your session booted a local simulator or emulator, use close --shutdown, unless the user asks to keep it running.
+  6. Close sessions and release leases before finishing. Plain close stops a local simulator or emulator this session's open booted unless daemon policy denies device-shutdown; inspect warnings for a local device kept running. When the emulator process its own open launched is gone or cannot be verified, or the session's first open selected a stopped Apple simulator that something else booted before that open's own boot step (boot-owner-unverified), plain close leaves the device running and reports why. A device that was already running when the session first opened it, and that the session has not since booted, keeps running on plain close without a boot-ownership warning; a reopen of the same device keeps an earlier boot-ownership warning until a later open of the session records that it booted the simulator, and a reopen that selects a different device clears it.
 
 Evidence:
   CLI/runtime freshness: pnpm build, pnpm clean:daemon, then agent-device --version or the command under test.

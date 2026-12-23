@@ -21,7 +21,11 @@ const deploymentUnavailable = unavailableFact(
 );
 const pushUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
-  'Push notifications are unavailable for Limrun provider-owned devices.',
+  'Limrun push requires an iPhone or iPad simulator or an Android emulator.',
+);
+const pullUnavailable = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+  'Limrun App Group pulls require an iPhone or iPad simulator.',
 );
 export type LimrunAppDeploymentRuntimeOptions = Readonly<{
   host: PlatformRuntimeHost;
@@ -48,10 +52,16 @@ export function limrunAppDeploymentFacts(
     materializeAppSource: deployment,
     deployMaterializedApp: deployment,
     uninstallApp: deployment,
-    sendPushNotification: isHandheldAppleSimulator(device)
+    sendPushNotification:
+      isHandheldAppleSimulator(device) || device.platform === 'android'
+        ? deployment
+        : sessionActive
+          ? pushUnavailable
+          : deploymentUnavailable,
+    pullAppGroupFile: isHandheldAppleSimulator(device)
       ? deployment
       : sessionActive
-        ? pushUnavailable
+        ? pullUnavailable
         : deploymentUnavailable,
   });
 }
@@ -73,6 +83,7 @@ export function createLimrunAppDeploymentOperations(
       deployMaterializedApp,
       uninstallApp,
       sendPushNotification,
+      pullAppGroupFile,
     } = await bind(device, signal, operationDrain);
     if (!deployApp || !materializeAppSource || !deployMaterializedApp || !uninstallApp) {
       throw new AppError(
@@ -86,6 +97,7 @@ export function createLimrunAppDeploymentOperations(
       deployMaterializedApp,
       uninstallApp,
       sendPushNotification,
+      pullAppGroupFile,
     };
   };
   return {
@@ -96,8 +108,19 @@ export function createLimrunAppDeploymentOperations(
           ) => {
             const operation = (await load()).sendPushNotification;
             if (!operation)
-              throw new AppError('UNSUPPORTED_OPERATION', 'Apple push operation is unavailable');
+              throw new AppError('UNSUPPORTED_OPERATION', 'Limrun push operation is unavailable');
             return await operation(input);
+          },
+        }
+      : {}),
+    ...(facts.pullAppGroupFile.available
+      ? {
+          pullAppGroupFile: async (
+            input: import('@agent-device/contracts/app-deployment-runtime').PullAppGroupFileInput,
+          ) => {
+            const operation = (await load()).pullAppGroupFile;
+            if (!operation) throw new AppError('UNSUPPORTED_OPERATION', 'Limrun pull unavailable');
+            await operation(input);
           },
         }
       : {}),

@@ -22,6 +22,7 @@ test('an available plan inspects once and binds once, on the admitted device', a
     command: 'find',
     device: ANDROID_EMULATOR,
     session: makeAndroidSession('selector'),
+    sessionAddress: undefined,
     inspectFacts: fixture.inspectFacts,
     bindDevice: fixture.bindDevice,
   });
@@ -39,6 +40,7 @@ test('repeated captures reuse the one binding the plan was admitted for', async 
     command: 'wait',
     device: ANDROID_EMULATOR,
     session: makeAndroidSession('selector'),
+    sessionAddress: undefined,
     inspectFacts: fixture.inspectFacts,
     bindDevice: fixture.bindDevice,
   });
@@ -62,6 +64,7 @@ test('an unavailable required operation refuses before any bind', async () => {
     command: 'is',
     device: ANDROID_EMULATOR,
     session: makeAndroidSession('selector'),
+    sessionAddress: undefined,
     inspectFacts: fixture.inspectFacts,
     bindDevice: fixture.bindDevice,
   });
@@ -81,6 +84,7 @@ test.each(['find', 'get', 'is'] as const)(
       command,
       device: ANDROID_EMULATOR,
       session: makeAndroidSession('selector'),
+      sessionAddress: undefined,
       inspectFacts: fixture.inspectFacts,
       bindDevice: fixture.bindDevice,
     });
@@ -100,6 +104,7 @@ test('wait rejects an advertised observation with no implementation', async () =
       command: 'wait',
       device: ANDROID_EMULATOR,
       session: makeAndroidSession('selector'),
+      sessionAddress: undefined,
       inspectFacts: fixture.inspectFacts,
       bindDevice: fixture.bindDevice,
     }),
@@ -119,6 +124,7 @@ test('a session without a tracked app selects the without-active-app plan', asyn
     command: 'get',
     device: IOS_SIMULATOR,
     session: makeIosSession('with-app', { appBundleId: 'com.example.app' }),
+    sessionAddress: undefined,
     inspectFacts: fixture.inspectFacts,
     bindDevice: fixture.bindDevice,
   });
@@ -132,6 +138,7 @@ test('a session without a tracked app selects the without-active-app plan', asyn
         command: 'get',
         device: IOS_SIMULATOR,
         session: makeIosSession('no-app'),
+        sessionAddress: undefined,
         inspectFacts: fixture.inspectFacts,
         bindDevice: fixture.bindDevice,
       }),

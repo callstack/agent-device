@@ -13,6 +13,7 @@ Electron, Catalyst, and wheel delivery with window fields remain unmeasured.
    `readMacOsAppBackend` reads this daemon setting once for the Apple runtime owner's first macOS device and once per macOS interactor.
    Other Apple devices never read it.
    Unknown values fail macOS sessions with `INVALID_ARGS`, without silent fallback.
+   A macOS request from a local shell that names another backend fails with `macos-app-backend-mismatch` before it reaches the device; see Backend admission.
 2. `macOsSurfaceBackend(surface, appBackend)` in `packages/contracts/src/session-surface.ts` owns the single routing decision.
    With `native`, the `app` surface is helper-routed exactly like `frontmost-app`, `desktop`, and `menubar`.
 3. A native daemon never starts XCTest on macOS.
@@ -46,7 +47,7 @@ Electron, Catalyst, and wheel delivery with window fields remain unmeasured.
 8. An app device opens its app in the background; XCTest opens activate the named app.
    `open --surface frontmost-app` takes no app target and opens the app already frontmost with activation enabled.
    The backend selects this behavior without an activation flag.
-   `--foreground` retains its initial-snapshot meaning.
+   An open with a target returns the initial snapshot; `--no-snapshot` opts out. Neither changes activation.
 
 ## Context
 
@@ -57,6 +58,16 @@ The macOS helper already reads accessibility trees for helper surfaces with the 
 It can therefore serve an app session without a test session while the app remains behind the user's windows.
 
 ## Decision details
+
+**Backend admission.**
+A local client sends the value from its own shell in `meta.macOsAppBackend`.
+If the value differs from the daemon value, a request that reaches a macOS device fails with `macos-app-backend-mismatch` and `details.dispatched: no` before the daemon binds or acts on that device.
+When the client sends a value, an unknown value on either side fails the same way with `macos-app-backend-invalid`.
+`capabilities` reports both refusals instead of treating them as missing runtime facts.
+A client that leaves the variable unset or blank uses the daemon value.
+A value that is not a non-blank string also names no backend.
+A client does not send the value to a remote daemon, and the remote HTTP surface removes it.
+On macOS hosts the daemon publishes its value in `daemon.json` for `daemon status`.
 
 **Open activation.**
 An app device opens its app with `open -g`, including under a `macos-app` lease.
@@ -133,9 +144,9 @@ A persistent pointer would require a long-lived helper.
 
 ## Rejected alternatives
 
-- **Overload `--foreground` to activate the app.**
-  Callers already use it to request an initial snapshot.
-  It is absent from recorded opens, so overloading it would also change replay defaults.
+- **Overload the initial-snapshot option to activate the app.**
+  Callers use it to request or skip the initial snapshot.
+  Replay sets it on every recorded open, so overloading it would also change replay defaults.
 - **Add a dedicated activation flag.**
   The backend already selects the supported background app path.
   A flag would introduce another choice without supplying a background interaction path for XCTest.

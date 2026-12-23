@@ -1,4 +1,8 @@
-import { bindTestCommandHost, createTestHostEnvironment } from '@agent-device/test-kit';
+import {
+  bindTestCommandHost,
+  createTestHostEnvironment,
+  deviceClaimFilePath,
+} from '@agent-device/test-kit';
 import { daemonPlatformServicesFixture } from '../../../../__tests__/support/platform-services-fixture.ts';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { LeaseLifecycleProvider } from '@agent-device/contracts/device';
@@ -59,10 +63,11 @@ afterEach(() => {
 function claimDevice(
   sessionStore: ReturnType<typeof makeSessionStore>,
   session: string,
+  target: SessionState['device'] = device,
 ): ReturnType<typeof acquireDeviceClaim> {
   return acquireDeviceClaim({
     env: process.env,
-    device,
+    device: target,
     session,
     workspace: process.cwd(),
     stateDir: sessionStore.resolveDaemonStateDir(),
@@ -76,13 +81,16 @@ async function openSession(
   sessionName: string,
   options: Readonly<{
     claim?: false;
+    device?: SessionState['device'];
+    sessionStore?: ReturnType<typeof makeSessionStore>;
     lease?: Readonly<{ registry: LeaseRegistryInstance; retainOnClose?: true }>;
     scriptPublication?: SessionState['scriptPublication'];
   }> = {},
 ) {
-  const sessionStore = makeSessionStore();
+  const sessionStore = options.sessionStore ?? makeSessionStore();
+  const target = options.device ?? device;
   const acquired =
-    options.claim === false ? undefined : await claimDevice(sessionStore, sessionName);
+    options.claim === false ? undefined : await claimDevice(sessionStore, sessionName, target);
   if (acquired && acquired.status !== 'acquired') {
     throw new Error('expected the test session to acquire a device claim');
   }
@@ -90,11 +98,11 @@ async function openSession(
     tenantId: 'tenant-a',
     runId: 'run-1',
     leaseBackend: 'android-instance',
-    deviceKey: 'android:' + device.id,
+    deviceKey: 'android:' + target.id,
     ...(options.lease.retainOnClose ? { retainOnClose: true } : {}),
   });
   sessionStore.publish(sessionName, {
-    ...makeSession(sessionName, device),
+    ...makeSession(sessionName, target),
     appBundleId: 'com.example.app',
     ...(acquired ? { deviceClaim: acquired.ownership } : {}),
     ...(options.scriptPublication ? { scriptPublication: options.scriptPublication } : {}),
@@ -104,7 +112,7 @@ async function openSession(
             leaseId: lease.leaseId,
             tenantId: lease.tenantId,
             runId: lease.runId,
-            leaseBackend: lease.backend,
+            backend: lease.backend,
             deviceKey: lease.deviceKey,
           },
         }
@@ -122,12 +130,17 @@ function close(
     leaseLifecycleProvider?: LeaseLifecycleProvider;
     saveScript?: true;
     app?: string;
+    observeLocalAndroidAdbSerials?: () => Promise<readonly string[] | undefined>;
   }> = {},
 ) {
   return handleSessionCommands({
     host: createTestHostEnvironment(),
     createCommandSurface: fakeCreateCommandSurface,
-    platformServices: daemonPlatformServicesFixture(),
+    platformServices: daemonPlatformServicesFixture(
+      options.observeLocalAndroidAdbSerials
+        ? { observeLocalAndroidAdbSerials: options.observeLocalAndroidAdbSerials }
+        : {},
+    ),
     lifecycleOperationsLoader: loader,
     req: {
       token: 't',
@@ -164,6 +177,132 @@ const cleanupIncomplete = {
   }),
 };
 
+const wifiDevice = { ...device, id: '192.0.2.10:5555', kind: 'device' as const };
+const movedDevice = { ...wifiDevice, id: '192.0.2.11:5555' };
+const pidofFailure = new AppError('COMMAND_FAILED', 'Could not read process state', {
+  reason: 'android-process-probe-unavailable',
+});
+
+test('plain close releases the last device claim when adb confirms an empty inventory', async () => {
+  const name = 'last-adb-serial';
+  const sessionStore = await openSession(name, { device: wifiDevice });
+  const { loader } = lifecycleOperationsSpy({
+    closeApplication: async () => {
+      throw pidofFailure;
+    },
+  });
+
+  await expect(
+    close(sessionStore, name, loader, { observeLocalAndroidAdbSerials: async () => [] }),
+  ).resolves.toMatchObject({ ok: true, data: { session: name } });
+  expect(sessionStore.get(name)).toBeUndefined();
+  expect(inspectDeviceClaims({ serial: wifiDevice.id }, process.env)).toEqual([]);
+});
+
+test('plain close retires only the session and claim for a serial that left local adb', async () => {
+  const sessionName = 'vanished-adb-serial';
+  const sessionStore = await openSession(sessionName, { device: wifiDevice });
+  await openSession('other-session', { device: movedDevice, sessionStore });
+  const { loader, finalizeApplicationClose } = lifecycleOperationsSpy({
+    closeApplication: async () => {
+      throw pidofFailure;
+    },
+  });
+  const observeLocalAndroidAdbSerials = vi.fn(async () => [movedDevice.id]);
+
+  await expect(
+    close(sessionStore, sessionName, loader, { observeLocalAndroidAdbSerials }),
+  ).resolves.toMatchObject({ ok: true, data: { session: sessionName } });
+
+  expect(finalizeApplicationClose).toHaveBeenCalledOnce();
+  expect(sessionStore.get(sessionName)).toBeUndefined();
+  expect(inspectDeviceClaims({ serial: wifiDevice.id }, process.env)).toEqual([]);
+  expect(sessionStore.get('other-session')?.device.id).toBe(movedDevice.id);
+  expect(inspectDeviceClaims({ serial: movedDevice.id }, process.env)[0]?.claim?.session).toBe(
+    'other-session',
+  );
+});
+
+test.each([
+  { condition: 'still listed', serials: [wifiDevice.id], error: pidofFailure },
+  { condition: 'of unknown presence', serials: undefined, error: pidofFailure },
+  {
+    condition: 'absent but the app-stop failure has no typed reason',
+    serials: [movedDevice.id],
+    error: new AppError('COMMAND_FAILED', pidofFailure.message),
+  },
+])(
+  'plain close keeps the session and claim when the serial is $condition',
+  async ({ serials, error }) => {
+    const sessionName = 'retain-adb-serial';
+    const sessionStore = await openSession(sessionName, { device: wifiDevice });
+    const { loader } = lifecycleOperationsSpy({
+      closeApplication: async () => {
+        throw error;
+      },
+    });
+
+    await expect(
+      close(sessionStore, sessionName, loader, {
+        observeLocalAndroidAdbSerials: async () => serials,
+      }),
+    ).rejects.toBe(error);
+
+    expect(sessionStore.get(sessionName)).toBeDefined();
+    expect(inspectDeviceClaims({ serial: wifiDevice.id }, process.env)[0]?.claim?.session).toBe(
+      sessionName,
+    );
+  },
+);
+
+test('close preserves its app-stop error if the session retires during the inventory read', async () => {
+  const name = 'retired-during-inventory';
+  const sessionStore = await openSession(name, { device: wifiDevice, claim: false });
+  const ref = sessionStore.lookup(name)!;
+  const { loader } = lifecycleOperationsSpy({
+    closeApplication: async () => {
+      throw pidofFailure;
+    },
+  });
+  const observeLocalAndroidAdbSerials = vi.fn(async () => {
+    sessionStore.retire(ref);
+    return [movedDevice.id];
+  });
+
+  await expect(close(sessionStore, name, loader, { observeLocalAndroidAdbSerials })).rejects.toBe(
+    pidofFailure,
+  );
+  expect(observeLocalAndroidAdbSerials).toHaveBeenCalledOnce();
+});
+
+test('close fences the lease when its durable claim has no attributable owner', async () => {
+  const sessionName = 'close-unattributable-claim';
+  const leaseRegistry = new LeaseRegistry();
+  const sessionStore = await openSession(sessionName, { lease: { registry: leaseRegistry } });
+  const claimKey = sessionStore.get(sessionName)?.deviceClaim?.deviceKey;
+  if (!claimKey) throw new Error('expected a durable claim');
+  fs.writeFileSync(deviceClaimFilePath(claimKey), '{corrupt');
+  const { loader } = lifecycleOperationsSpy();
+
+  const refusal = {
+    reason: 'DEVICE_LEASE_BUSY',
+    releaseStatus: 'unknown',
+    releaseReason: 'device-claim-release-unconfirmed',
+  };
+  await expect(close(sessionStore, sessionName, loader, { leaseRegistry })).rejects.toMatchObject({
+    details: refusal,
+  });
+  expect(sessionStore.get(sessionName)).toBeDefined();
+  expect(() =>
+    leaseRegistry.allocateLease({
+      tenantId: 'tenant-a',
+      runId: 'run-1',
+      leaseBackend: 'android-instance',
+      deviceKey: 'android:' + device.id,
+    }),
+  ).toThrow(expect.objectContaining({ details: expect.objectContaining(refusal) }));
+});
+
 test('a retried close reruns the failed cleanup and then releases the device claim', async () => {
   const sessionName = 'close-retry-releases-claim';
   const sessionStore = await openSession(sessionName);
@@ -187,6 +326,26 @@ test('a retried close reruns the failed cleanup and then releases the device cla
   await expect(claimDevice(sessionStore, 'next-session')).resolves.toMatchObject({
     status: 'acquired',
   });
+});
+
+test('a retried bare close of an attached app still skips the app close', async () => {
+  const sessionName = 'close-retry-attached';
+  const sessionStore = await openSession(sessionName);
+  sessionStore.get(sessionName)!.appProvenance = 'attached';
+  const closeApplication = vi.fn(async () => {});
+  const { loader, finalizeApplicationClose } = lifecycleOperationsSpy({ closeApplication });
+  finalizeApplicationClose.mockRejectedValueOnce(
+    new AppError('COMMAND_FAILED', 'adb timed out after 5000ms'),
+  );
+
+  await expect(close(sessionStore, sessionName, loader)).rejects.toMatchObject(cleanupIncomplete);
+  const retried = await close(sessionStore, sessionName, loader);
+
+  expect(retried).toMatchObject({ ok: true, data: { session: sessionName } });
+  expect(closeApplication).not.toHaveBeenCalled();
+  expect(finalizeApplicationClose).toHaveBeenCalledTimes(2);
+  expect(sessionStore.get(sessionName)).toBeUndefined();
+  expect(inspectDeviceClaims({ serial: device.id }, process.env)).toEqual([]);
 });
 
 test('a close whose cleanup keeps failing keeps the session closable and the device claimed', async () => {
@@ -313,7 +472,7 @@ test.each([
     const release = vi
       .fn<NonNullable<LeaseLifecycleProvider['release']>>()
       .mockRejectedValueOnce(new AppError('COMMAND_FAILED', 'provider unreachable'))
-      .mockResolvedValue(undefined);
+      .mockResolvedValue({ release: 'confirmed' });
     const options = { leaseRegistry, leaseLifecycleProvider: { release } };
     const diagnosticsLogPath = path.join(claimsRoot, 'diagnostics.ndjson');
 

@@ -1,4 +1,5 @@
 import { test, expect } from 'vitest';
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseReplayInput } from '@agent-device/ad-script';
@@ -68,8 +69,9 @@ test('native replay uses its authored Android runtime setting without an iOS app
 
   // The request's own flags ride through untouched, so compare the decision this function makes:
   // the authored platform, and no iOS app-probe options.
-  expect(resolution?.flags.platform).toBe('android');
-  expect(resolution?.options).toBeUndefined();
+  assert.ok(resolution && resolution !== 'deviceless');
+  expect(resolution.flags.platform).toBe('android');
+  expect(resolution.options).toBeUndefined();
 });
 
 test('a replay whose wire bundle has a malformed entry stays advisory', async () => {
@@ -126,6 +128,7 @@ test('a Maestro flow pre-binds an iOS replay to its static appId', async () => {
     process.env,
   );
 
-  expect(resolution?.options).toEqual(appTargetResolutionOptions('com.example.demo', process.env));
-  expect(resolution?.options).toBeDefined();
+  assert.ok(resolution && resolution !== 'deviceless');
+  expect(resolution.options).toEqual(appTargetResolutionOptions('com.example.demo', process.env));
+  expect(resolution.options).toBeDefined();
 });

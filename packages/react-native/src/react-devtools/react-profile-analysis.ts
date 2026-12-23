@@ -46,7 +46,7 @@ export type ReactProfileAnalysis = {
   commitCount: number;
   renderMs: number;
   slowCommitCount: number;
-  worstCommit: { index: number; durationMs: number } | null;
+  worstCommit: Pick<CommitProfile, 'index' | 'durationMs' | 'workMs'> | null;
   naming: RawReactProfile['naming'];
   /** Gaps in the evidence behind the findings, such as uninspected prop values. */
   notes: string[];
@@ -182,7 +182,7 @@ type EagerMount = {
   index: number;
   count: number;
   costMs: number;
-  durationMs: number;
+  workMs: number;
   mounted: number;
 };
 
@@ -201,12 +201,12 @@ function eagerMountFindings(profile: RawReactProfile, commits: CommitProfile[]):
       group.actualMs += render.actualMs;
       groups.set(key, group);
     }
-    const durationMs = commits[index]!.durationMs;
+    const workMs = commits[index]!.workMs;
     for (const [key, group] of groups) {
       if (group.count < EAGER_MOUNT_INSTANCES) continue;
-      const costMs = Math.min(group.actualMs, durationMs);
+      const costMs = Math.min(group.actualMs, workMs);
       const entry = mountsByComponent.get(key) ?? { component: group.component, mounts: [] };
-      entry.mounts.push({ index, count: group.count, costMs, durationMs, mounted });
+      entry.mounts.push({ index, count: group.count, costMs, workMs, mounted });
       mountsByComponent.set(key, entry);
     }
   });
@@ -219,7 +219,7 @@ function eagerMountFindings(profile: RawReactProfile, commits: CommitProfile[]):
       kind: 'eager-mount' as const,
       ...about(component),
       costMs,
-      evidence: `${worst.count} instances mounted at once in commit #${worst.index}, ${ms(worst.costMs)} of its ${ms(worst.durationMs)} (${worst.mounted} components mounted)${repeated}`,
+      evidence: `${worst.count} instances mounted at once in commit #${worst.index}, ${ms(worst.costMs)} of its ${ms(worst.workMs)} (${worst.mounted} components mounted)${repeated}`,
       fix: 'virtualize the list (FlatList/FlashList)',
     };
   });
@@ -246,7 +246,7 @@ function chainedUpdaters(
   return componentsOf(profile, chained).filter((updater) => !isFrameworkPrimitive(updater.name));
 }
 
-function effectChainFindings(profile: RawReactProfile): Finding[] {
+function effectChainFindings(profile: RawReactProfile, commits: CommitProfile[]): Finding[] {
   const chains = new Map<string, { component: ComponentId; count: number; costMs: number }>();
   for (let index = 1; index < profile.commits.length; index += 1) {
     const previous = profile.commits[index - 1]!;
@@ -257,7 +257,7 @@ function effectChainFindings(profile: RawReactProfile): Finding[] {
       const key = componentKey(updater);
       const chain = chains.get(key) ?? { component: updater, count: 0, costMs: 0 };
       chain.count += 1;
-      chain.costMs += commit.duration;
+      chain.costMs += commits[index]!.workMs;
       chains.set(key, chain);
     }
   }
@@ -275,7 +275,7 @@ function effectChainFindings(profile: RawReactProfile): Finding[] {
 const STORM_MIN_COMMITS = 20;
 const STORM_MIN_RATE_PER_SECOND = 20;
 
-function renderStormFindings(profile: RawReactProfile): Finding[] {
+function renderStormFindings(profile: RawReactProfile, commits: CommitProfile[]): Finding[] {
   const byUpdater = new Map<string, { component: ComponentId; indexes: number[] }>();
   profile.commits.forEach((commit, index) => {
     for (const updater of componentsOf(profile, commit.updaters)) {
@@ -293,7 +293,7 @@ function renderStormFindings(profile: RawReactProfile): Finding[] {
     const spanSeconds = Math.max((last - first) / 1000, 0.001);
     const rate = (indexes.length - 1) / spanSeconds;
     if (rate < STORM_MIN_RATE_PER_SECOND) continue;
-    const costMs = indexes.reduce((sum, index) => sum + profile.commits[index]!.duration, 0);
+    const costMs = indexes.reduce((sum, index) => sum + commits[index]!.workMs, 0);
     findings.push({
       kind: 'render-storm',
       ...about(component),
@@ -366,8 +366,7 @@ function explainedMs(
 /** The app component to cut work under: the updater when it holds the commit, else the deepest holder. */
 function subtreeOwner(commit: CommitProfile): CommitComponent | undefined {
   const covering = commit.components.filter(
-    (entry) =>
-      !isFrameworkPrimitive(entry.name) && entry.actualMs >= commit.durationMs * SUBTREE_SHARE,
+    (entry) => !isFrameworkPrimitive(entry.name) && entry.actualMs >= commit.workMs * SUBTREE_SHARE,
   );
   return (
     covering.find((entry) => commit.updaters.some((updater) => sameComponent(updater, entry))) ??
@@ -396,8 +395,8 @@ function slowCommitFinding(commit: CommitProfile): Finding {
   return {
     kind: 'slow-commit',
     ...(component ? about(component) : { component: `#${commit.index}` }),
-    costMs: commit.durationMs,
-    evidence: `commit #${commit.index} took ${ms(commit.durationMs)} rendering ${commit.rendered} components${mounted}${inside}${trigger}; most time in ${heaviest.join(', ')}`,
+    costMs: commit.workMs,
+    evidence: `commit #${commit.index} recorded ${ms(commit.workMs)} of render work (${commit.rendered} profiled components)${mounted}${inside}${trigger}; most time in ${heaviest.join(', ')}`,
     fix: `render less ${owner ? `under ${owner.name} ` : ''}per update (memoize, virtualize, or defer)`,
   };
 }
@@ -409,13 +408,13 @@ function slowCommitFindings(
 ): Finding[] {
   const explained = explanations(earlier);
   return commits
-    .filter((commit) => commit.durationMs >= SLOW_COMMIT_MS)
+    .filter((commit) => commit.workMs >= SLOW_COMMIT_MS)
     .filter(
       (commit) =>
         explainedMs(profile, profile.commits[commit.index]!, explained) <
-        commit.durationMs * EXPLAINED_SHARE,
+        commit.workMs * EXPLAINED_SHARE,
     )
-    .sort((a, b) => b.durationMs - a.durationMs)
+    .sort((a, b) => b.workMs - a.workMs)
     .slice(0, SLOW_COMMIT_FINDING_LIMIT)
     .map(slowCommitFinding);
 }
@@ -443,9 +442,9 @@ export function analyzeReactProfile(
 ): ReactProfileAnalysis {
   const profile = chronological(recorded);
   const { components, commits } = summarizeRenders(profile, propKindsById);
-  const slowCommits = commits.filter((commit) => commit.durationMs > FRAME_BUDGET_MS);
+  const slowCommits = commits.filter((commit) => commit.workMs > FRAME_BUDGET_MS);
   const worst = commits.reduce<CommitProfile | null>(
-    (current, commit) => (current && current.durationMs >= commit.durationMs ? current : commit),
+    (current, commit) => (current && current.workMs >= commit.workMs ? current : commit),
     null,
   );
 
@@ -464,10 +463,10 @@ export function analyzeReactProfile(
     findings.push(...perComponent);
   }
   findings.push(...eagerMountFindings(profile, commits));
-  findings.push(...effectChainFindings(profile));
-  findings.push(...renderStormFindings(profile));
+  findings.push(...effectChainFindings(profile, commits));
+  findings.push(...renderStormFindings(profile, commits));
   findings.push(...slowCommitFindings(profile, commits, findings));
-  const renderMs = commits.reduce((sum, commit) => sum + commit.durationMs, 0);
+  const renderMs = commits.reduce((sum, commit) => sum + commit.workMs, 0);
   const costFloorMs = Math.max(MIN_FINDING_COST_MS, renderMs * MIN_FINDING_COST_SHARE);
   const significant = findings
     .filter((finding) => finding.costMs >= costFloorMs)
@@ -478,7 +477,9 @@ export function analyzeReactProfile(
     commitCount: commits.length,
     renderMs,
     slowCommitCount: slowCommits.length,
-    worstCommit: worst ? { index: worst.index, durationMs: worst.durationMs } : null,
+    worstCommit: worst
+      ? { index: worst.index, durationMs: worst.durationMs, workMs: worst.workMs }
+      : null,
     naming: profile.naming,
     notes,
     components,

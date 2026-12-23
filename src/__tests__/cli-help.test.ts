@@ -56,7 +56,12 @@ test('prepare help documents iOS runner CI setup', async () => {
   const result = await runCliCapture(['help', 'prepare']);
   assert.equal(result.code, 0);
   assert.equal(result.calls.length, 0);
-  assert.match(result.stdout, /prepare ios-runner --platform ios\|macos/);
+  assert.ok(
+    result.stdout.includes(
+      'prepare ios-runner (--platform ios|macos | --build-only [--platform ios])',
+    ),
+  );
+  assert.match(result.stdout, /run --build-only before boot/);
   assert.match(result.stdout, /health-checks the XCTest runner/);
   assert.match(result.stdout, /after boot\/install and before replay\/test/);
 });
@@ -66,7 +71,8 @@ test('connect help documents cloud auth environment origins', async () => {
   assert.equal(result.code, 0);
   assert.equal(result.calls.length, 0);
   assert.match(result.stdout, /AGENT_DEVICE_CLOUD_BASE_URL/);
-  assert.match(result.stdout, /bridge\/control-plane API origin/);
+  assert.match(result.stdout, /\bAGENT_DEVICE_CLOUD_API_KEY\b/);
+  assert.match(result.stdout, /AGENT_DEVICE_CLOUD_API_KEY_ORIGIN/);
   assert.match(result.stdout, /AGENT_DEVICE_DAEMON_AUTH_TOKEN/);
 });
 
@@ -149,13 +155,13 @@ test('help workflow documents open/close/relaunch runner guarantees as lifecycle
   assert.match(result.stdout, /Env vars: help physical-device/);
 });
 
-test('help workflow advertises open --foreground and snapshot -i --actions', async () => {
+test('help workflow advertises open returning the snapshot and snapshot -i --actions', async () => {
   const result = await runCliCapture(['help', 'workflow']);
   assert.equal(result.code, 0);
   assert.equal(result.calls.length, 0);
   assert.match(
     result.stdout,
-    /open --foreground -> snapshot\. Selection: explicit --device\/--udid\/--serial/,
+    /open <app\|url> returns the snapshot; --no-snapshot skips it\. Selection: explicit --device\/--udid\/--serial/,
   );
   assert.match(
     result.stdout,
@@ -345,6 +351,38 @@ test('rotate fails with a migration message pointing to orientation', async () =
   assert.equal(result.calls.length, 0);
   assert.match(result.stderr, /rotate was renamed to orientation/);
 });
+
+test.each([['text', 'OTP'], ['role="button" label="Continue"']])(
+  'wait with --timeout explains the positional timeout after %s',
+  async (...target) => {
+    const result = await runCliCapture(['wait', ...target, '--timeout', '20000']);
+    assert.equal(result.code, 1);
+    assert.equal(result.calls.length, 0);
+    assert.match(result.stderr, /INVALID_ARGS/);
+    assert.match(result.stderr, /after the wait target/);
+    assert.match(result.stderr, /wait text OTP 20000/);
+  },
+);
+
+test('a command without a refused-flag hint keeps the generic error', async () => {
+  const result = await runCliCapture(['help', 'wait', '--timeout', '20000']);
+  assert.equal(result.code, 1);
+  assert.equal(result.calls.length, 0);
+  assert.match(result.stderr, /Flag --timeout is not supported for command help\./);
+  assert.doesNotMatch(result.stderr, /after the wait target/);
+});
+
+test.each([['text', 'Refreshing content'], ['text "Refreshing content"']])(
+  'wait absent explains exact text selectors for %s',
+  async (...target) => {
+    const result = await runCliCapture(['wait', 'absent', ...target]);
+    assert.equal(result.code, 1);
+    assert.equal(result.calls.length, 0);
+    assert.match(result.stderr, /wait absent 'text="Refreshing content"'/);
+    assert.match(result.stderr, /exact/i);
+    assert.match(result.stderr, /wait text.*substring/i);
+  },
+);
 
 // From #1052 (credit: @vku2018): the alias must compose with the bare-ref
 // hint — `tap e3` normalizes to press, then gets the @e3 suggestion.

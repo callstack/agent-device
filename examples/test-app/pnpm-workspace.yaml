@@ -15,8 +15,10 @@ overrides:
   decode-uri-component: ^0.5.1
   postcss: 8.5.23
   uuid: 14.0.0
-  ws@8: ^8.20.1
-  ws@7: ^7.5.11
+  ws@8: ^8.23.0
+  ws@7: ^7.5.14
+  cross-spawn@7: ^7.1.1
+  terser@5: ^5.51.3
   brace-expansion@5: ^5.0.12
   shell-quote: ^1.11.0
   compression@1: ^1.8.2
@@ -24,16 +26,17 @@ overrides:
   js-yaml@4: ^4.3.1
   nanoid@3: ^3.3.18
   # Expo tooling declares glob ^13 and minimatch ^10. The patched floors are glob
-  # 14.0.2 and minimatch 11.0.1 (GHSA-g3hv-75wg-m249), so both overrides cross a
-  # major. Check the app after either bump: `pnpm typecheck` and a project
-  # fingerprint, which is the path where Expo walks files with these packages.
-  glob@13: 14.0.2
-  # glob 14 declares minimatch ^11, so it keeps its own copy above this floor.
-  minimatch@10: 11.0.1
+  # 14.0.6 and minimatch 11.0.8, so both overrides cross a major. Check the app
+  # after either bump: `pnpm typecheck` and a project fingerprint, which is the
+  # path where Expo walks files with these packages.
+  glob@13: 14.0.7
+  minimatch@10: 11.0.10
+  # glob 14 declares minimatch ^11 and resolves its own copy.
+  minimatch@11: ^11.0.8
   # @expo/code-signing-certificates declares node-forge ^1.3.1. The open Forge
-  # alerts name 1.4.3 as the patched release. It also rejects the nested
+  # alerts name 1.4.4 as the patched release. It also rejects the nested
   # DigestAlgorithm signature forgery that older alerts still list as unpatched.
-  node-forge@1: ^1.4.3
+  node-forge@1: ^1.4.4
   '@babel/core@7': ^7.29.6
   zod@3: ^4.6.6
   zod@4: ^4.6.6

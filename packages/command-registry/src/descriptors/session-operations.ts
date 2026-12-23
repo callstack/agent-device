@@ -23,6 +23,7 @@ import {
 } from '../descriptor-timeout-policies.ts';
 import {
   deployAppUse,
+  pullAppGroupFileUse,
   readyMaterializeAndDeployAppUse,
   readySendPushNotificationUse,
   uninstallAppUse,
@@ -39,9 +40,11 @@ import { networkDumpUse } from '@agent-device/contracts/network-runtime-plan';
 import {
   appEventRuntimeUse,
   clipboardRuntimePlanUses,
+  debugCrashesRuntimeUse,
   gestureViewportRuntimeUse,
   keyboardRuntimePlanUses,
   perfRuntimePlanUses,
+  voiceOverRuntimeUse,
 } from '@agent-device/contracts/platform-runtime-operations';
 
 const DEPLOY_APP_COMMAND_DESCRIPTOR = {
@@ -161,6 +164,28 @@ export const SESSION_OPERATION_COMMAND_DESCRIPTORS = [
     platformExecution: { kind: 'device-runtime', uses: audioRuntimePlanUses },
   },
   {
+    name: 'debug_crashes',
+    deviceClaimPolicy: 'observe',
+    ...(ownerFilesEnabled
+      ? {
+          ownerFiles: [
+            'packages/daemon/src/sessions/session-observability/internal/session-debug-crashes.ts',
+          ] as const,
+        }
+      : {}),
+    catalog: { group: 'internal', key: 'debugCrashes' },
+    recordsSessionAction: false,
+    daemon: {
+      route: 'session',
+      refFrameEffect: 'preserve',
+      sessionKind: 'observability',
+    },
+    platformExecution: { kind: 'device-runtime', use: debugCrashesRuntimeUse },
+    timeoutPolicy: DEFAULT_TIMEOUT_POLICY,
+    batchable: false,
+    compositeResource: 'none',
+  },
+  {
     name: 'replay',
     deviceClaimPolicy: 'require-owner',
     ...(ownerFilesEnabled
@@ -260,7 +285,7 @@ export const SESSION_OPERATION_COMMAND_DESCRIPTORS = [
     catalog: { group: 'public' },
     frameworkTier: 'extended',
     // R46 retires this command's capability bucket and its `dispatch` leaf together: admission is
-    // whichever action-selected fact (`keyboardStatus`/`keyboardDismiss`/`keyboardEnter`) the
+    // whichever action-selected fact (`keyboardStatus`/`keyboardDismiss`/`keyboardEnter`/`keyboardPress`) the
     // parsed action names, and the only execution is that one bound operation (ADR 0019 §9).
     recordsSessionAction: true,
     recordingEffect: keyboardRecordingEffect,
@@ -273,6 +298,22 @@ export const SESSION_OPERATION_COMMAND_DESCRIPTORS = [
     batchable: true,
     compositeResource: 'none',
     platformExecution: { kind: 'device-runtime', uses: keyboardRuntimePlanUses },
+  },
+  {
+    name: 'voiceover',
+    deviceClaimPolicy: 'require-owner',
+    ...(ownerFilesEnabled
+      ? { ownerFiles: ['packages/command-surface/src/interaction/index.ts'] as const }
+      : {}),
+    catalog: { group: 'public' },
+    frameworkTier: 'extended',
+    recordsSessionAction: true,
+    recordingEffect: 'observes-app',
+    daemon: { route: 'session', refFrameEffect: 'preserve' },
+    timeoutPolicy: DEFAULT_TIMEOUT_POLICY,
+    batchable: true,
+    compositeResource: 'none',
+    platformExecution: { kind: 'device-runtime', use: voiceOverRuntimeUse },
   },
   {
     name: 'install',
@@ -338,6 +379,7 @@ export const SESSION_OPERATION_COMMAND_DESCRIPTORS = [
     daemon: {
       route: 'session',
       refFrameEffect: 'preserve',
+      ignoresSessionLease: true,
       ...REQUEST_EXECUTION_EXEMPT,
     },
     timeoutPolicy: DEFAULT_TIMEOUT_POLICY,
@@ -358,6 +400,22 @@ export const SESSION_OPERATION_COMMAND_DESCRIPTORS = [
     platformExecution: { kind: 'device-runtime', use: readySendPushNotificationUse },
     timeoutPolicy: DEFAULT_TIMEOUT_POLICY,
     batchable: true,
+    compositeResource: 'none',
+  },
+  {
+    name: 'pull',
+    deviceClaimPolicy: 'observe',
+    ...(ownerFilesEnabled
+      ? { ownerFiles: ['packages/command-surface/src/management/push.ts'] as const }
+      : {}),
+    catalog: { group: 'public' },
+    frameworkTier: 'extended',
+    recordsSessionAction: false,
+    daemon: { route: 'session', refFrameEffect: 'preserve' },
+    platformExecution: { kind: 'device-runtime', use: pullAppGroupFileUse },
+    timeoutPolicy: DEFAULT_TIMEOUT_POLICY,
+    batchable: false,
+    mcpExposed: false,
     compositeResource: 'none',
   },
   {
@@ -445,6 +503,8 @@ export const SESSION_OPERATION_COMMAND_DESCRIPTORS = [
   {
     name: 'close',
     deviceClaimPolicy: 'release-session',
+    // Teardown runs on the committed plugin selection.
+    pluginSync: false,
     ...(ownerFilesEnabled
       ? { ownerFiles: ['packages/command-surface/src/management/app.ts'] as const }
       : {}),

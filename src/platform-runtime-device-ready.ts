@@ -1,4 +1,4 @@
-import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
+import { isAndroidAppSimulator, isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import { loadAndroidMechanics } from './platform-runtime-android-mechanics.ts';
 
 /**
@@ -23,7 +23,7 @@ export async function ensureLocalPlatformDeviceReady(
       return true;
     }
   }
-  if (device.platform === 'android') {
+  if (device.platform === 'android' && !isAndroidAppSimulator(device)) {
     const { waitForAndroidBoot } = await loadAndroidMechanics();
     await waitForAndroidBoot(device.id, undefined, signal);
     return true;

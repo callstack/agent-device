@@ -53,7 +53,7 @@ export const WORKFLOW_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     usageLabel: '--maestro',
     usageDescription:
       'Replay: treat input as a supported Maestro YAML subset; unsupported syntax fails loudly. ' +
-      'See agent-device help maestro for commands and boundaries',
+      'Requires the @agent-device/maestro plugin, install separately. See agent-device help maestro for commands and boundaries',
     projectConfig: true,
     recorded: false,
   },
@@ -90,16 +90,27 @@ export const WORKFLOW_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     recorded: false,
   },
   {
+    key: 'prepareBuildOnly',
+    names: ['--build-only'],
+    type: 'boolean',
+    usageLabel: '--build-only',
+    usageDescription:
+      'Prepare ios-runner: build or reuse the iOS simulator runner cache and stop, without a device. Waits for the build. Use without a session or a named device. The optional scope flags are --platform ios and --target mobile',
+    inputDescription:
+      'Build or reuse the iOS simulator runner cache and report it, without resolving, booting, or claiming a device. Refuses an active session or an explicitly selected device. If specified, use --platform ios and --target mobile. The build is awaited, so a non-zero exit means the cache is not certified. A cache it certifies is the one a later simulator start reuses (#5510).',
+    projectConfig: false,
+    recorded: false,
+  },
+  {
     key: 'waitMs',
     names: ['--wait'],
     type: 'int',
     min: 100,
     max: 120000,
     usageLabel: '--wait <ms>',
-    usageDescription:
-      'Open: wait up to n ms for a device another session is holding before failing with DEVICE_IN_USE',
+    usageDescription: 'Open: limit the wait for a busy device or expired session cleanup to n ms',
     inputDescription:
-      "Wait up to n milliseconds (100-120000) while another session holds the device, then fail with DEVICE_IN_USE. A claim held by another workspace fails at once. The wait extends this command's timeout.",
+      'Wait 100-120000 ms for a busy device or expired session cleanup. Return DEVICE_IN_USE if still busy. Claims from other workspaces fail at once. This extends the command timeout.',
     projectConfig: false,
     recorded: false,
   },
@@ -139,7 +150,7 @@ export const WORKFLOW_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     multiple: true,
     usageLabel: '--reporter <name-or-path>',
     usageDescription:
-      'Test: add a replay suite reporter; use default, junit:<path>, or a custom reporter path (repeatable)',
+      'Test: add a replay suite reporter; use default, junit:<path>, or a custom reporter path such as ./reporter.mjs or an absolute path (repeatable)',
     projectConfig: false,
     recorded: false,
   },
@@ -148,7 +159,8 @@ export const WORKFLOW_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     names: ['--report-junit'],
     type: 'string',
     usageLabel: '--report-junit <path>',
-    usageDescription: 'Test: compatibility alias for --reporter junit:<path>',
+    usageDescription:
+      'Test: compatibility alias for --reporter junit:<path>. Requires a non-empty path.',
     projectConfig: false,
     recorded: false,
   },
@@ -279,9 +291,9 @@ export const WORKFLOW_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     type: 'boolean',
     usageLabel: '--observe-only',
     usageDescription:
-      'Snapshot: observe the iOS session app without activation or foreground repair',
+      'Snapshot: Android geometry without refs or session; iOS refs without foreground repair',
     inputDescription:
-      'iOS only. Refuse instead of activating or repairing the session app. Reports XCUIApplication state, which does not prove screen ownership (#2696).',
+      'Android ADB returns geometry without refs or session publication. iOS/iPadOS retains refs and refuses activation or foreground repair. iOS app state does not prove screen ownership (#2696).',
     projectConfig: false,
     recorded: false,
   },
@@ -301,7 +313,7 @@ export const WORKFLOW_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     usageLabel: '--first',
     usageDescription: 'Find: pick the first match when ambiguous',
     projectConfig: true,
-    recorded: false,
+    recorded: true,
   },
   {
     key: 'findLast',
@@ -310,7 +322,7 @@ export const WORKFLOW_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     usageLabel: '--last',
     usageDescription: 'Find: pick the last match when ambiguous',
     projectConfig: true,
-    recorded: false,
+    recorded: true,
   },
   {
     key: 'out',
@@ -345,6 +357,28 @@ export const WORKFLOW_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     type: 'string',
     usageLabel: '--search-path <dir>',
     usageDescription: 'Debug symbols: directory to scan for matching .dSYM bundles',
+    projectConfig: false,
+    recorded: false,
+  },
+  {
+    key: 'match',
+    names: ['--match'],
+    type: 'string',
+    usageLabel: '--match <pattern>',
+    usageDescription: 'Debug crashes: regex or substring filter on crash report filename',
+    inputDescription: 'Regex or substring filter on crash report filename.',
+    projectConfig: false,
+    recorded: false,
+  },
+  {
+    key: 'limit',
+    names: ['--limit'],
+    type: 'int',
+    min: 1,
+    max: 200,
+    usageLabel: '--limit <n>',
+    usageDescription: 'Debug crashes: maximum number of reports to return or pull',
+    inputDescription: 'Maximum number of reports to return or pull.',
     projectConfig: false,
     recorded: false,
   },

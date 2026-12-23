@@ -166,7 +166,8 @@ function daemonRetirementError(
   );
 }
 
-function daemonNotRunningStopResult(): DaemonStopResult {
+/** The one shape of a stop that found no daemon to stop. */
+export function daemonNotRunningStopResult(): DaemonStopResult {
   return {
     stopped: false,
     mode: 'not-running',
@@ -198,6 +199,10 @@ export function mergeDaemonShutdownReport(
             ...supersededClaimWarnings(report.claims.superseded),
             ...orphanedClaimWarnings(report.claims.orphaned),
             ...unattributableClaimWarnings(report.claims.unattributable),
+            ...(report.leaseCleanupFailures ?? []).map(
+              ({ leaseId, failedSteps }) =>
+                `Lease ${leaseId} had unfinished local cleanup at shutdown (${failedSteps.join(', ')}).`,
+            ),
           ],
         }
       : stopped;

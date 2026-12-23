@@ -145,6 +145,8 @@ function centroidAt(
 
 function gestureMessage(input: GestureSemanticInput, from: Point, to: Point): string {
   switch (input.intent) {
+    case 'path':
+      return `Moved one contact through ${input.samples.length} samples over ${input.durationMs} ms`;
     case 'pan': {
       const origin = 'preset' in input ? from : input.origin;
       const delta = 'preset' in input ? { x: to.x - from.x, y: to.y - from.y } : input.delta;

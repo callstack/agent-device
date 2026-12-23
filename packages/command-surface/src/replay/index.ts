@@ -39,6 +39,9 @@ import { discoverReplaySourcePaths } from '@agent-device/replay-port/source-disc
 const REPLAY_COMMAND_NAME = 'replay';
 const TEST_COMMAND_NAME = 'test';
 
+const replayPluginMcpDetail =
+  'Native .ad replay and test suites (plugin, install separately). Install on the daemon host. Maestro YAML (plugin, install separately). Install on the client for source collection or export, and on the daemon host for Maestro execution.';
+
 const REPLAY_SHELL_ENV_PREFIX = 'AD_VAR_';
 
 const replayCommandDescription =
@@ -101,6 +104,9 @@ export const testCommandMetadata = defineFieldCommandMetadata(
     timeoutMs: integerField(),
     retries: integerField(),
     recordVideo: booleanField(),
+    hideTouches: booleanField(
+      'With recordVideo, skip the touch overlay so each attempt exports its raw recording faster.',
+    ),
     artifactsDir: stringField(),
     shardAll: integerField(),
     shardSplit: integerField(),
@@ -142,6 +148,18 @@ export const REPLAY_COMMAND_OUTPUT_SCHEMAS = {
       durationMs: numberSchema(),
       failures: { type: 'array', items: looseObjectSchema() },
       tests: { type: 'array', items: looseObjectSchema() },
+      recordingArtifacts: {
+        type: 'array',
+        items: objectSchema(
+          {
+            session: stringSchema(),
+            path: stringSchema(),
+            fileName: stringSchema(),
+            artifactId: stringSchema(),
+          },
+          ['session'],
+        ),
+      },
       snapshotDiagnostics: looseObjectSchema(),
     },
     [
@@ -180,6 +198,7 @@ const replayCliSchema = {
   // open/close authoring lifecycle the shared flag description documents) and the healed script
   // commits on that transaction's own teardown, not on a plain close.
   flagDescriptionOverrides: {
+    force: 'Overwrite an existing --save-script target instead of refusing',
     saveScript:
       'Arm a repair transaction from this replay (ADR 0012): recording starts at step 1, and the healed script commits when the repair-armed session tears down (close, close --save-script, or idle-reap). Independent of the open/close authoring arm-on-open. Optional custom output path.',
   },
@@ -199,6 +218,7 @@ const testCliSchema = {
     'timeoutMs',
     'retries',
     'recordVideo',
+    'hideTouches',
     'artifactsDir',
     'reporter',
     'reportJunit',
@@ -206,6 +226,9 @@ const testCliSchema = {
     'shardSplit',
     'testIme',
   ],
+  // A config or env `hideTouches` default is for standalone `record`. Only a typed --hide-touches
+  // reaches the suite, so Limrun and web recorders never see a default they refuse.
+  explicitOnlyFlags: ['hideTouches'],
 } as const satisfies CommandSchemaOverride;
 
 export const replayCliReader: CliReader = (positionals, flags) => ({
@@ -239,13 +262,14 @@ export const testCliReader: CliReader = (positionals, flags) => ({
   timeoutMs: flags.timeoutMs,
   retries: flags.retries,
   recordVideo: flags.recordVideo,
+  hideTouches: flags.hideTouches,
   artifactsDir: flags.artifactsDir,
   shardAll: flags.shardAll,
   shardSplit: flags.shardSplit,
   testIme: flags.testIme,
 });
 
-export const replayDaemonWriter: AsyncDaemonWriter = async (input, host) => {
+export const replayDaemonWriter: AsyncDaemonWriter = async (input, host, deps) => {
   const inputPath = requiredDaemonString(input.path, 'replay requires path');
   const replayBackend = readReplayBackend(input);
   const replayShellEnv = collectReplayClientShellEnv(host.env);
@@ -259,6 +283,8 @@ export const replayDaemonWriter: AsyncDaemonWriter = async (input, host) => {
     // client-collects-local-input move `replayShellEnv` already makes — and
     // the daemon executes only what arrives in this bundle.
     replayScriptSource: await loadReplayScriptSourceBundle({
+      hostEnv: host.env,
+      resolveReplayBackend: deps?.resolveReplayBackend,
       inputPath,
       cwd: readReplayClientCwd(input, host.cwd),
       replayBackend,
@@ -275,35 +301,52 @@ export const replayDaemonWriter: AsyncDaemonWriter = async (input, host) => {
   });
 };
 
-export const testDaemonWriter: AsyncDaemonWriter = async (input, host) => {
+export const testDaemonWriter: AsyncDaemonWriter = async (input, host, deps) => {
   const inputs = input.paths ?? [];
   const replayBackend = readReplayBackend(input);
   const cwd = readReplayClientCwd(input, host.cwd);
   const replayShellEnv = collectReplayClientShellEnv(host.env);
+  // #1802: `test` inputs belong to the caller, including expansion and source collection.
+  const sourcePaths = discoverReplaySourcePaths({ inputs, cwd, replayBackend });
+  const collectSources = async (resolveReplayBackend = deps?.resolveReplayBackend) => {
+    const sources = [];
+    for (const inputPath of sourcePaths) {
+      sources.push(
+        await loadReplayScriptSourceBundle({
+          hostEnv: host.env,
+          resolveReplayBackend,
+          inputPath,
+          cwd,
+          replayBackend,
+          env: readReplayScriptSourceEnv(
+            input,
+            replayShellEnv,
+            resolveReplayFormat(inputPath, replayBackend),
+          ),
+        }),
+      );
+    }
+    return sources;
+  };
+  const replayScriptSources = sourcePaths.some(
+    (inputPath) => resolveReplayFormat(inputPath, replayBackend) === 'maestro',
+  )
+    ? await (
+        await import('@agent-device/replay-port/replay-backend-registry')
+      ).withReplayBackend(
+        'maestro',
+        host,
+        (backend) => collectSources(async () => backend),
+        deps?.resolveReplayBackend,
+      )
+    : await collectSources();
   return request(TEST_COMMAND_NAME, inputs, {
     ...stripReplayTestPresentationInput(input),
     replayUpdate: input.update,
     replayBackend,
     replayEnv: input.env,
     replayShellEnv,
-    // #1802: `test` inputs are paths, directories, and globs on the CALLER's
-    // filesystem. Expanding them here keeps discovery order identical for a
-    // local and a remote daemon and ships each discovered source's text.
-    replayScriptSources: await Promise.all(
-      discoverReplaySourcePaths({ inputs, cwd, replayBackend }).map(
-        async (inputPath) =>
-          await loadReplayScriptSourceBundle({
-            inputPath,
-            cwd,
-            replayBackend,
-            env: readReplayScriptSourceEnv(
-              input,
-              replayShellEnv,
-              resolveReplayFormat(inputPath, replayBackend),
-            ),
-          }),
-      ),
-    ),
+    replayScriptSources,
   });
 };
 
@@ -311,10 +354,11 @@ export const replayCommandFacet = defineCommandFacet({
   name: REPLAY_COMMAND_NAME,
   effect: 'destructive',
   text: {
-    summary: 'Replay a recorded session or Maestro flow',
+    summary: 'Replay a recorded session or Maestro flow (plugin, install separately)',
     searchHint: 'rerun',
+    mcpDetail: replayPluginMcpDetail,
     cliDetail:
-      'Replay has a 60-second work budget inside a 90-second client timeout; --timeout <ms> sets a work budget of X and client timeout of X + 30000 ms. The running step receives ordinary request cancellation at the budget. When it settles, failure returns details.reason daemon_request_timeout and details.timeoutMs, preserving the failing script path and line. The daemon and other sessions stay available if it responds; an authored close may already have ended its session. A completed replay returns success even if it settles just after the deadline. Cancellation does not prove native device work stopped. A step that ignores cancellation beyond the 30-second margin may cause a transport timeout; an unresponsive daemon retains the client liveness-based reset. Direct test keeps its own timeout behavior. For Maestro YAML compatibility flows, use replay <flow.yaml> --maestro and keep the target binding such as --platform ios on the replay command. A script with no terminal close leaves its session (and daemon) running until you close it or it idle-reaps — no different from a session opened interactively. For native .ad scripts, --keep-session suppresses exactly an authored terminal close so you can continue interactively. replay export <file.ad> converts compatible actions to Maestro YAML locally, including app switches with explicit launchApp.appId targets, deep links (including tel: and mailto:) as openLink, and home as pressKey: Home.',
+      'Replay has a 60-second work budget inside a 90-second client timeout; --timeout <ms> sets a work budget of X and client timeout of X + 30000 ms. The running step receives ordinary request cancellation at the budget. When it settles, failure returns details.reason daemon_request_timeout and details.timeoutMs, preserving the failing script path and line. The daemon and other sessions stay available if it responds; an authored close may already have ended its session. A completed replay returns success even if it settles just after the deadline. Cancellation does not prove native device work stopped. A step that ignores cancellation beyond the 30-second margin may cause a transport timeout; an unresponsive daemon retains the client liveness-based reset. Direct test keeps its own timeout behavior. For Maestro YAML compatibility flows, use replay <flow.yaml> --maestro and keep the target binding such as --platform ios on the replay command. A script with no terminal close leaves its session (and daemon) running until you close it or it idle-reaps — no different from a session opened interactively. In .ad headers, use spaces or tabs after context and between fields. Declare platform, target, timeout and retries at most once each, even on a single line. For native .ad scripts, --keep-session suppresses exactly an authored terminal close so you can continue interactively. replay export <file.ad> converts compatible actions to Maestro YAML locally, including app switches with explicit launchApp.appId targets, deep links (including tel: and mailto:) as openLink, and home as pressKey: Home.',
   },
   metadata: replayCommandMetadata,
   run: (client, input) => client.replay.run(withCommandRuntimeHints(input)),
@@ -327,10 +371,11 @@ export const testCommandFacet = defineCommandFacet({
   name: TEST_COMMAND_NAME,
   effect: 'destructive',
   text: {
-    summary: 'Run replay test suites',
-    searchHint: 'tests ad',
+    summary: 'Run replay test suites (plugin, install separately)',
+    searchHint: 'tests',
+    mcpDetail: replayPluginMcpDetail,
     cliDetail:
-      "Relative globs are expanded on the caller from its working directory, whose name is treated literally. Quote glob inputs to defer expansion to test. Copied diagnostic artifacts receive numbered filenames when needed to preserve other artifacts, replay sources, timing traces, and attempt manifests. JUnit reports (--reporter junit:<path>) replace characters forbidden by XML 1.0 with U+FFFD and preserve legal Unicode and whitespace. JSON and other reporters retain the original suite values. Custom reporter getExitCode hooks must return an integer from 0 to 255 or undefined; the highest valid code wins and cannot lower a failing suite's exit code. A nested test stops after a bounded resource refusal even with --retries; other failures keep their configured retries.",
+      "Quote globs so test expands them on the machine running the CLI. Patterns such as '@(login|logout).ad' start in the working directory and '~/flows/*.ad' starts in the home directory. Both directory names are treated literally. In .ad headers, use spaces or tabs after context and between fields. Declare platform, target, timeout and retries at most once each, even on a single line. In a remote .ad test, screenshot steps keep portable file names in the attempt directory. The client downloads the suite archive without writing a second copy at each script path. Copied diagnostic artifacts receive numbered filenames when needed to preserve other artifacts, replay sources, timing traces, and attempt manifests. If a remote test --record-video fails before returning a suite result, error.details.recordingArtifacts lists any recording IDs already published. Use the same lease to download them. With --json, the default reporter and both output streams supplied to custom reporters write to stderr so stdout carries only JSON. JUnit totals count reported test cases, including explicit skips. Tests left unstarted after an early stop are omitted. JUnit reports (--reporter junit:<path>) replace characters forbidden by XML 1.0 with U+FFFD and preserve legal Unicode and whitespace. JSON and other reporters retain the original suite values. If a live reporter hook fails, later reporters still receive the event even when the diagnostic cannot be written. Custom reporter getExitCode hooks must return an integer from 0 to 255 or undefined; the highest valid code wins and cannot lower a failing suite's exit code. A nested test stops after a bounded resource refusal even with --retries; other failures keep their configured retries.",
   },
   metadata: testCommandMetadata,
   run: (client, input) => client.replay.test(withCommandRuntimeHints(input)),

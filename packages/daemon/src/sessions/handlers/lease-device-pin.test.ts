@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { handleLeaseCommands } from './lease.ts';
+import { withLocalSocket } from '../../core/daemon-policy.ts';
 import { LeaseRegistry } from '../../resources/lease-registry.ts';
 import type { DaemonRequest } from '../../core/daemon-request.ts';
-import type { DeviceLease } from '@agent-device/contracts/device';
+import type { DeviceInventoryRequest, DeviceLease } from '@agent-device/contracts/device';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import { withTestDeviceInventory } from '@agent-device/device-selection/inventory-gateways-fixtures';
@@ -170,3 +171,33 @@ test('a pinned proxy retry validates the existing key before renewing its lease'
   assert.equal(renewed.leaseId, lease.leaseId);
   assert.ok(renewed.expiresAt > lease.expiresAt);
 });
+
+test.each([{}, { deviceKey: 'ios:mobile:sim-1' }])(
+  'a pinned proxy allocation with %j does not ask for app simulators',
+  async (meta) => {
+    const requests: DeviceInventoryRequest[] = [];
+    const req = proxyAllocateRequest({}, { ...meta, devicePin: IDENTITY_PIN });
+    const response = await withTestDeviceInventory(
+      {
+        local: async (request) => {
+          requests.push(request);
+          return [IOS_SIMULATOR];
+        },
+      },
+      async () =>
+        await withLocalSocket(
+          async () =>
+            await handleLeaseCommands({
+              host: createTestHostEnvironment(),
+              req,
+              sessionName: req.session,
+              sessionStore: makeSessionStore('agent-device-pinned-proxy-allocation-'),
+              leaseRegistry: new LeaseRegistry(),
+            }),
+        ),
+    );
+    assert.ok(response?.ok);
+    assert.ok(requests.length > 0);
+    for (const request of requests) assert.equal('includeAppSimulators' in request, false);
+  },
+);

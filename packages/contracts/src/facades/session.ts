@@ -1,7 +1,11 @@
 export type { SessionAction } from '../session-action.ts';
 export type { SessionScope } from '../session-scope.ts';
 export {
+  IOS_SESSION_SURFACES,
+  MACOS_SESSION_SURFACES,
   SESSION_SURFACES,
+  describeMacOsAppBackend,
+  isMacOsAppBackend,
   macOsHelperSurface,
   macOsSurfaceBackend,
   parseSessionSurface,
@@ -10,6 +14,7 @@ export {
 export type {
   MacOsAppBackend,
   MacOsHelperSurface,
+  MacOsSessionSurface,
   MacOsSurfaceBackend,
   SessionSurface,
 } from '../session-surface.ts';

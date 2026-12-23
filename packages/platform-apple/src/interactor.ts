@@ -7,12 +7,13 @@ import { readIosSetting, setIosSetting } from './core/app-settings.ts';
 import { captureScreenshotViaRunner, screenshotIos } from './core/screenshot.ts';
 import { iosRunnerOverrides } from './interactions.ts';
 import { appleRemotePressCommand } from './os/tvos/remote.ts';
-import { runMacOsScreenshotAction } from './os/macos/helper.ts';
+import { macOsDesktop } from './core/macos-desktop.ts';
 import { actOnAppleAlert, awaitAppleAlert, readAppleAlertStatus } from './alert.ts';
 import { runAppleRunnerCommand } from './core/runner-client.ts';
 import { isAppleFoldableSimulator, setAppleFoldableOrientation } from './foldable/orientation.ts';
 import { createFoldHelper } from './foldable/fold-helper.ts';
 import { shakeIosSimulator } from './navigation/shake.ts';
+import { readIosSimulatorLockScreenState } from './navigation/lock-screen-status.ts';
 import {
   withAppleRunnerProvider,
   type AppleRunnerCommandExecutor,
@@ -24,6 +25,7 @@ import { KEYBOARD_RETURN_KEYS, type KeyboardReturnKey } from '@agent-device/cont
 import { SCREENSHOT_FULLSCREEN_REASONS } from '@agent-device/contracts/capture';
 import {
   macOsHelperSurface,
+  readMacOsAppBackend,
   type MacOsHelperSurface,
   type SessionSurface,
 } from '@agent-device/contracts/session';
@@ -43,10 +45,7 @@ import type {
   ScreenshotOptions,
   SnapshotOptions,
 } from '@agent-device/contracts/interactor-types';
-import { captureMacOsSurfaceSnapshot } from './os/macos/surface-snapshot.ts';
-import { hostMacOsAppBackend } from './os/macos/app-backend.ts';
 import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value';
-import { macOsNativeAppInteractor } from './os/macos/native-app-interactor.ts';
 import {
   presentAppleRunnerSnapshot,
   type AppleRunnerSnapshotPresentation,
@@ -70,9 +69,14 @@ export function createAppleInteractor(
 ): Interactor {
   const env = host.env;
   const { overrides, runnerOpts } = iosRunnerOverrides(device, runnerContext, env);
-  const appBackend = isMacOs(device) ? hostMacOsAppBackend(env) : 'xctest';
+  // The app-session backend the host selected through `AGENT_DEVICE_MACOS_APP_BACKEND`.
+  const appBackend = isMacOs(device) ? readMacOsAppBackend((name) => env[name]) : 'xctest';
   const helperSurface = (surface: SessionSurface | undefined) =>
     isMacOs(device) ? macOsHelperSurface(surface, appBackend) : undefined;
+  const withSurface = (surface: SessionSurface | undefined): RunnerCallOptions =>
+    surface === undefined || surface === runnerOpts.surface
+      ? runnerOpts
+      : { ...runnerOpts, surface };
   const interactor: Interactor = {
     open: (app, options) =>
       openIosApp(device, app, {
@@ -90,23 +94,23 @@ export function createAppleInteractor(
         device,
         outPath,
         options,
-        runnerOpts,
-        helperSurface(options?.surface),
+        withSurface(options?.surface),
+        helperSurface(options?.surface ?? runnerContext.surface),
         env,
       ),
     snapshot: async (options) =>
       await captureAppleSnapshot(
         device,
         { ...options, appBundleId: options?.appBundleId ?? runnerContext.appBundleId },
-        runnerOpts,
-        helperSurface(options?.surface),
+        withSurface(options?.surface),
+        helperSurface(options?.surface ?? runnerContext.surface),
         env,
       ),
     // The live text at a point: helper for a helper-routed macOS surface, XCTest runner for
     // every other Apple leaf.
     readTextAtPoint: async (point, input) => {
       const options = { ...input, appBundleId: input?.appBundleId ?? runnerContext.appBundleId };
-      const helper = helperSurface(options?.surface);
+      const helper = helperSurface(options?.surface ?? runnerContext.surface);
       return helper
         ? await readMacOsSurfaceTextAtPoint(
             point,
@@ -115,7 +119,7 @@ export function createAppleInteractor(
             options?.signal,
             env,
           )
-        : await readRunnerTextAtPoint(device, point, options, runnerOpts);
+        : await readRunnerTextAtPoint(device, point, options, withSurface(options?.surface));
     },
     // The XCTest runner's own text reading: it observes the live accessibility hierarchy
     // directly, so it answers without the cost — and without the pruning — of a tree capture.
@@ -215,6 +219,7 @@ export function createAppleInteractor(
         runnerOpts,
       );
     },
+    lockScreenStatus: () => readIosSimulatorLockScreenState(device, runnerOpts.signal),
     // Volume presses reach the runner only on physical iPhone/iPad; the facts refuse every other
     // kind, and Apple exposes no power press at all, so no `power` member exists here.
     volumeUp: async () => {
@@ -241,6 +246,25 @@ export function createAppleInteractor(
         ),
         runnerOpts,
       );
+    },
+    voiceOver: async () => {
+      const result = await runAppleRunnerCommand(
+        device,
+        {
+          command: 'voiceover',
+          appBundleId: runnerContext.appBundleId,
+        },
+        runnerOpts,
+      );
+      const enabled = readRunnerBoolean(result, 'enabled');
+      if (enabled === undefined) {
+        throw new AppError(
+          'COMMAND_FAILED',
+          'The iOS runner returned an invalid VoiceOver result.',
+        );
+      }
+      const speech = readRunnerString(result, 'speech');
+      return enabled && speech ? { enabled, speech } : { enabled };
     },
     keyboardStatus: async () => {
       const result = await runAppleRunnerCommand(
@@ -269,6 +293,13 @@ export function createAppleInteractor(
         mechanism: readRunnerString(result, 'keyboardDismissMechanism'),
       };
     },
+    keyboardPress: async (press) => {
+      await runAppleRunnerCommand(
+        device,
+        { command: 'keyboardPress', appBundleId: runnerContext.appBundleId, keyboardPress: press },
+        runnerOpts,
+      );
+    },
     keyboardEnter: async () => {
       const result = await runAppleRunnerCommand(
         device,
@@ -284,26 +315,26 @@ export function createAppleInteractor(
     readClipboard: () => readIosClipboardText(device),
     writeClipboard: (text) => writeIosClipboardText(device, text, runnerOpts),
     setSetting: (setting, state, appId, options) =>
-      setIosSetting(device, setting, state, appId, options, env, runnerOpts.signal),
+      setIosSetting(device, setting, state, appId, options, env, runnerOpts),
     readSetting: (setting) => readIosSetting(device, setting),
     readAlert: (options) =>
       readAppleAlertStatus(
         device,
-        runnerOpts,
+        withSurface(options?.surface),
         { ...options, appBundleId: options?.appBundleId ?? runnerContext.appBundleId },
         env,
       ),
     awaitAlert: (options) =>
       awaitAppleAlert(
         device,
-        runnerOpts,
+        withSurface(options?.surface),
         { ...options, appBundleId: options?.appBundleId ?? runnerContext.appBundleId },
         env,
       ),
     acceptAlert: (options) =>
       actOnAppleAlert(
         device,
-        runnerOpts,
+        withSurface(options?.surface),
         'accept',
         { ...options, appBundleId: options?.appBundleId ?? runnerContext.appBundleId },
         env,
@@ -311,7 +342,7 @@ export function createAppleInteractor(
     dismissAlert: (options) =>
       actOnAppleAlert(
         device,
-        runnerOpts,
+        withSurface(options?.surface),
         'dismiss',
         { ...options, appBundleId: options?.appBundleId ?? runnerContext.appBundleId },
         env,
@@ -338,7 +369,11 @@ async function captureAppleSnapshot(
   env: Readonly<EnvMap>,
 ) {
   if (helper) {
-    return await captureMacOsSurfaceSnapshot({ ...options, surface: helper }, options?.signal, env);
+    return await macOsDesktop().captureSurfaceSnapshot(
+      { ...options, surface: helper },
+      options?.signal,
+      env,
+    );
   }
   return await captureAppleRunnerSnapshot(device, options, runnerOpts);
 }
@@ -443,6 +478,11 @@ function runnerSnapshotWarnings(result: AppleRunnerSnapshotResult): string[] {
   if (!result.quality && result.message) warnings.push(result.message);
   if (result.targetActivation)
     warnings.push(iosTargetActivationDisclosure(result.targetActivation));
+  if (result.springboardOverlay) {
+    warnings.push(
+      'SpringBoard covers the session app (such as Control Center, Notification Center, or a full-screen overlay), so this snapshot shows the app behind it. Run `open --surface springboard`, then snapshot to inspect or interact with the overlay.',
+    );
+  }
   return warnings;
 }
 
@@ -600,6 +640,10 @@ function withInjectedAppleRunnerTransport(
       if (!hasScopedAppleToolProvider()) rejectLocalAppleToolMethod('shake');
       return await interactor.shake!(...args);
     },
+    lockScreenStatus: async () => {
+      if (!hasScopedAppleToolProvider()) rejectLocalAppleToolMethod('lockScreenStatus');
+      return await interactor.lockScreenStatus!();
+    },
     // The foldable probe and HID dispatch use local tooling; a provider device keeps the runner.
     setOrientation: async (orientation) =>
       await setRunnerOrientation(device, orientation, runnerContext, runnerOpts),
@@ -643,7 +687,7 @@ async function runAppleScreenshot(
         },
       );
     }
-    await runMacOsScreenshotAction(outPath, {
+    await macOsDesktop().screenshot(outPath, {
       surface: helper,
       ...(helper === 'app' ? { bundleId: options.appBundleId } : {}),
       signal: runnerOpts.signal,
@@ -684,8 +728,7 @@ async function readMacOsSurfaceTextAtPoint(
   signal: AbortSignal | undefined,
   env: Readonly<EnvMap>,
 ): Promise<string | undefined> {
-  const { runMacOsReadTextAction } = await import('./os/macos/helper.ts');
-  const result = await runMacOsReadTextAction(point.x, point.y, {
+  const result = await macOsDesktop().readTextAtPoint(point.x, point.y, {
     bundleId: appBundleId,
     surface,
     signal,
@@ -708,4 +751,42 @@ async function readRunnerTextAtPoint(
   if (typeof result.text === 'string') return result.text;
   // The runner answers `message` when it reached the element but rendered no readable text.
   return typeof result.message === 'string' ? result.message : undefined;
+}
+
+/**
+ * The macOS interactor of the native backend. It is assembled member by member so that nothing
+ * reaches the XCTest runner: the installed macOS leaf serves the actions on the session app through
+ * its helper, and only members whose macOS implementation uses local tooling or the helper are taken
+ * from `base`. Each action asks the leaf when it runs, so it uses the tools of the request it runs in.
+ */
+function macOsNativeAppInteractor(
+  base: Interactor,
+  context: RunnerContext,
+  env: Readonly<EnvMap>,
+): Interactor {
+  const native = async () => await macOsDesktop().nativeAppActions(base, context, env);
+  return {
+    open: base.open,
+    openDevice: base.openDevice,
+    close: base.close,
+    screenshot: base.screenshot,
+    snapshot: base.snapshot,
+    readTextAtPoint: base.readTextAtPoint,
+    readClipboard: base.readClipboard,
+    writeClipboard: base.writeClipboard,
+    setSetting: base.setSetting,
+    readAlert: base.readAlert,
+    awaitAlert: base.awaitAlert,
+    acceptAlert: base.acceptAlert,
+    dismissAlert: base.dismissAlert,
+    tap: async (...args) => await (await native()).tap(...args),
+    pressPoint: async (...args) => await (await native()).pressPoint(...args),
+    longPress: async (...args) => await (await native()).longPress(...args),
+    focus: async (...args) => await (await native()).focus(...args),
+    type: async (...args) => await (await native()).type(...args),
+    fill: async (...args) => await (await native()).fill(...args),
+    scroll: async (...args) => await (await native()).scroll(...args),
+    back: async (...args) => await (await native()).back(...args),
+    setOrientation: async (...args) => await (await native()).setOrientation(...args),
+  };
 }

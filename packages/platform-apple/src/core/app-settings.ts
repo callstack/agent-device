@@ -10,7 +10,13 @@ import {
   type ReadableSetting,
   type SettingName,
 } from '@agent-device/contracts/settings-catalog';
-import { isIosFamily, isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
+import type { AppleRunnerCommandOptions } from '@agent-device/apple-runner';
+import {
+  isIosFamily,
+  isMacOs,
+  resolveDeviceAppleOs,
+  type DeviceInfo,
+} from '@agent-device/kernel/device';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import {
   AppError,
@@ -19,8 +25,8 @@ import {
   type CommandAttemptFailure,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
-import { setMacOsAppearance } from '../os/macos/apps.ts';
-import { runMacOsPermissionAction, type MacOsPermissionTarget } from '../os/macos/helper.ts';
+import type { MacOsPermissionTarget } from '@agent-device/contracts/macos-platform-leaf';
+import { macOsDesktop } from './macos-desktop.ts';
 import { closeIosApp } from './app-launch.ts';
 import { applySimctlSetting } from './simctl-settings.ts';
 import { readIosTextSize, setIosTextSize } from './settings-text-size.ts';
@@ -76,8 +82,23 @@ export async function setIosSetting(
   appBundleId: string | undefined,
   options: SettingOptions | undefined,
   env: Readonly<EnvMap>,
-  signal?: AbortSignal,
+  runnerOptions: AppleRunnerCommandOptions = {},
 ): Promise<Record<string, unknown> | void> {
+  const { signal } = runnerOptions;
+  if (
+    device.kind === 'device' &&
+    resolveDeviceAppleOs(device) === 'ios' &&
+    (setting === 'wifi' || setting === 'airplane')
+  ) {
+    const { setIphoneRadio } = await import('./settings-iphone-radio.ts');
+    return await setIphoneRadio(
+      device,
+      setting,
+      parseSettingState(state),
+      appBundleId,
+      runnerOptions,
+    );
+  }
   if (isMacOs(device)) return await setMacOsHostSetting(setting, state, options, env);
   requireSimulatorDevice(device, 'settings');
   const normalized = APPLE_SIMULATOR_SETTINGS.find((name) => name === setting.toLowerCase());
@@ -221,7 +242,7 @@ async function setMacOsHostSetting(
   const normalized = MACOS_HOST_SETTINGS.find((name) => name === setting.toLowerCase());
   switch (normalized) {
     case 'appearance':
-      await setMacOsAppearance(state);
+      await macOsDesktop().setAppearance(state);
       return;
     case 'permission': {
       const action = parsePermissionAction(state);
@@ -232,7 +253,7 @@ async function setMacOsHostSetting(
         );
       }
       const permissionTarget = parseMacOsPermissionTarget(options?.permissionTarget);
-      return await runMacOsPermissionAction(action, permissionTarget, env);
+      return await macOsDesktop().runPermissionAction(action, permissionTarget, env);
     }
     case undefined:
       throw new AppError('UNSUPPORTED_OPERATION', `Unsupported macOS setting: ${setting}`);
@@ -241,21 +262,28 @@ async function setMacOsHostSetting(
   }
 }
 
-/**
- * The Apple read leg, exhaustive over the readable list: a setting joins `READABLE_SETTINGS` only
- * with an answer here, so a new readable name is a compile error on this map rather than a runtime
- * refusal hidden in a default case. The leaf that holds the value still refuses on its own fact.
- */
 const IOS_READABLE_SETTINGS = {
   'text-size': readIosTextSize,
-} as const satisfies Record<ReadableSetting, (device: DeviceInfo) => Promise<ReadSettingResult>>;
+  dnd: undefined,
+} satisfies Record<
+  ReadableSetting,
+  ((device: DeviceInfo) => Promise<ReadSettingResult>) | undefined
+>;
 
 /** Answers `settings <setting>` with the value the Apple leaf holds. */
 export async function readIosSetting(
   device: DeviceInfo,
   setting: ReadableSetting,
 ): Promise<ReadSettingResult> {
-  return await IOS_READABLE_SETTINGS[setting](device);
+  const reader = IOS_READABLE_SETTINGS[setting];
+  if (reader === undefined) {
+    throw new AppError(
+      'UNSUPPORTED_OPERATION',
+      `settings ${setting} is not supported on Apple targets.`,
+      { deviceId: device.id },
+    );
+  }
+  return await reader(device);
 }
 
 /**

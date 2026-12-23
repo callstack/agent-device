@@ -1,0 +1,77 @@
+name: 'Publish Android snapshot helper'
+description: 'Package a signed snapshot helper from its signer artifact and upload it to a GitHub release'
+
+# The one owner of snapshot helper release assets. The caller checks out the release source at the
+# workspace root and passes the signer job's outputs. This action holds no signing key: the build
+# script verifies the signed APK against the signer's certificate before packaging.
+
+inputs:
+  release-tag:
+    description: 'GitHub release tag, for example v0.21.47'
+    required: true
+  artifact-id:
+    description: 'Numeric ID of the signer artifact that holds the signed snapshot helper'
+    required: true
+  certificate:
+    description: 'SHA-256 fingerprint of the certificate that signed the helper'
+    required: true
+  github-token:
+    description: 'Token with contents write access to upload release assets'
+    required: true
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Require the signer outputs
+      shell: bash
+      env:
+        ARTIFACT_ID: ${{ inputs.artifact-id }}
+        CERTIFICATE: ${{ inputs.certificate }}
+      run: |
+        set -euo pipefail
+        [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
+        [[ "$CERTIFICATE" =~ ^[0-9a-f]{64}$ ]]
+
+    - name: Download signed helper
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      with:
+        artifact-ids: ${{ inputs.artifact-id }}
+        path: ${{ runner.temp }}/signed-helpers
+        merge-multiple: true
+
+    - name: Setup Node.js
+      uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+      with:
+        node-version: '24.13'
+        package-manager-cache: false
+
+    # Exports AGENT_DEVICE_ANDROID_BUILD_TOOLS, which the helper packaging requires on CI.
+    - name: Setup Android SDK
+      uses: ./.github/actions/setup-android-sdk
+
+    - name: Package Android snapshot helper
+      id: package
+      shell: bash
+      env:
+        RELEASE_ASSET_DIR: ${{ github.workspace }}/.tmp/release-assets
+        RELEASE_TAG: ${{ inputs.release-tag }}
+        AGENT_DEVICE_ANDROID_HELPER: snapshot
+        AGENT_DEVICE_ANDROID_HELPER_RELEASE: '1'
+        AGENT_DEVICE_ANDROID_HELPER_CERTIFICATE_SHA256: ${{ inputs.certificate }}
+        AGENT_DEVICE_ANDROID_SIGNED_HELPERS_DIR: ${{ runner.temp }}/signed-helpers
+      run: |
+        set -euo pipefail
+        mkdir -p "$RELEASE_ASSET_DIR"
+        sh ./scripts/package-android-helper.sh "${RELEASE_TAG#v}" "$RELEASE_TAG" "$RELEASE_ASSET_DIR"
+
+    - name: Upload helper assets to GitHub release
+      shell: bash
+      env:
+        APK_PATH: ${{ steps.package.outputs.apk_path }}
+        CHECKSUM_PATH: ${{ steps.package.outputs.checksum_path }}
+        MANIFEST_PATH: ${{ steps.package.outputs.manifest_path }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        RELEASE_TAG: ${{ inputs.release-tag }}
+      run: |
+        set -euo pipefail
+        gh release upload "$RELEASE_TAG" "$APK_PATH" "$CHECKSUM_PATH" "$MANIFEST_PATH" --clobber

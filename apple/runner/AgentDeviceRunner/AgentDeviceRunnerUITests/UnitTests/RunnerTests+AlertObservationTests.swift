@@ -1,4 +1,5 @@
 import XCTest
+import AgentDeviceSnapshotPresentation
 
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(iOS)
 import ObjectiveC.runtime
@@ -8,28 +9,36 @@ extension RunnerTests {
   static let stubbedSimulatorHIDTapFailure = "simulator HID tap stubbed out by the test"
 
   /// Replaces `RunnerSimulatorTouch.prepare` until the returned closure runs. `replacement` gets the
-  /// application, the resolved window, the failure out-parameter, and the original preparation.
+  /// application, the resolved window, the routed-screen and failure out-parameters, and the original
+  /// preparation.
   func replaceSimulatorTouchPreparation(
     _ replacement: @escaping (
       _ application: AnyObject,
       _ resolvedWindow: AnyObject?,
+      _ screen: AutoreleasingUnsafeMutablePointer<AnyObject?>?,
       _ failure: AutoreleasingUnsafeMutablePointer<NSString?>,
       _ original: () -> AnyObject?
     ) -> AnyObject?
   ) throws -> () -> Void {
-    let selector = NSSelectorFromString("prepareWithApplication:resolvedWindow:failure:")
+    let selector = NSSelectorFromString("prepareWithApplication:resolvedWindow:screen:failure:")
     let method = try XCTUnwrap(class_getClassMethod(RunnerSimulatorTouch.self, selector))
     let original = method_getImplementation(method)
     typealias Prepare = @convention(c) (
-      AnyObject, Selector, AnyObject, AnyObject?, AutoreleasingUnsafeMutablePointer<NSString?>
+      AnyObject, Selector, AnyObject, AnyObject?, AutoreleasingUnsafeMutablePointer<AnyObject?>?,
+      AutoreleasingUnsafeMutablePointer<NSString?>
     ) -> AnyObject?
     let stub = imp_implementationWithBlock({ (
-      target: AnyObject, application: AnyObject, window: AnyObject?, failure: AutoreleasingUnsafeMutablePointer<NSString?>
+      target: AnyObject, application: AnyObject, window: AnyObject?,
+      screen: AutoreleasingUnsafeMutablePointer<AnyObject?>?,
+      failure: AutoreleasingUnsafeMutablePointer<NSString?>
     ) -> AnyObject? in
-      replacement(application, window, failure) {
-        unsafeBitCast(original, to: Prepare.self)(target, selector, application, window, failure)
+      replacement(application, window, screen, failure) {
+        unsafeBitCast(original, to: Prepare.self)(target, selector, application, window, screen, failure)
       }
-    } as @convention(block) (AnyObject, AnyObject, AnyObject?, AutoreleasingUnsafeMutablePointer<NSString?>) -> AnyObject?)
+    } as @convention(block) (
+      AnyObject, AnyObject, AnyObject?, AutoreleasingUnsafeMutablePointer<AnyObject?>?,
+      AutoreleasingUnsafeMutablePointer<NSString?>
+    ) -> AnyObject?)
     method_setImplementation(method, stub)
     return {
       method_setImplementation(method, original)
@@ -39,7 +48,7 @@ extension RunnerTests {
 
   /// Makes every simulator tap's HID contact fail to prepare until the returned closure runs.
   func makeSimulatorHIDTapUnavailable() throws -> () -> Void {
-    try replaceSimulatorTouchPreparation { _, _, failure, _ in
+    try replaceSimulatorTouchPreparation { _, _, _, failure, _ in
       failure.pointee = Self.stubbedSimulatorHIDTapFailure as NSString
       return nil
     }
@@ -48,15 +57,46 @@ extension RunnerTests {
   /// Makes every simulator tap prepare a touch whose contact never goes down until the returned
   /// closure runs.
   func makeSimulatorHIDContactNeverDown() throws -> () -> Void {
-    try replaceSimulatorTouchPreparation { _, _, _, _ in RunnerNeverDownTouch() }
+    try replaceSimulatorTouchPreparation { _, _, _, _, _ in RunnerNeverDownTouch() }
+  }
+}
+
+/// A screen the runtime answers with fixed pixel bounds and scale, as `XCUIScreen` does.
+final class SizedScreenFixture: NSObject {
+  private let bounds: CGRect
+  private let screenScale: CGFloat
+  init(widthPx: CGFloat, heightPx: CGFloat, scale: CGFloat) {
+    self.bounds = CGRect(x: 0, y: 0, width: widthPx, height: heightPx)
+    self.screenScale = scale
+  }
+
+  override func value(forKey key: String) -> Any? {
+    switch key {
+    case "bounds": return NSValue(cgRect: bounds)
+    case "scale": return NSNumber(value: Double(screenScale))
+    default: return super.value(forKey: key)
+    }
+  }
+}
+
+/// Answers a prepared touch's contact as one that reached the device, and records the point and the
+/// screen size the runner normalized it against.
+final class RunnerRecordedHIDTouch: RunnerSimulatorTouchDouble {
+  static var taps: [(point: CGPoint, screenSize: CGSize)] = []
+
+  override func contact(
+    at point: CGPoint, screenSize: CGSize, touchDown: UnsafeMutablePointer<ObjCBool>
+  ) -> NSString? {
+    touchDown.pointee = true
+    Self.taps.append((point, screenSize))
+    return nil
   }
 }
 
 /// Answers `RunnerSimulatorTouch.dispatchTap` as a contact that failed before its touch-down. The
 /// runner sends it the same message, so it stands in for a prepared touch.
-final class RunnerNeverDownTouch: NSObject {
-  @objc(dispatchTapAtPoint:screenSize:touchDown:)
-  func dispatchTap(at point: CGPoint, screenSize: CGSize, touchDown: UnsafeMutablePointer<ObjCBool>) -> NSString? {
+final class RunnerNeverDownTouch: RunnerSimulatorTouchDouble {
+  override func tap(at point: CGPoint, touchDown: UnsafeMutablePointer<ObjCBool>) -> NSString? {
     touchDown.pointee = false
     return RunnerTests.stubbedSimulatorHIDTapFailure as NSString
   }
@@ -134,6 +174,22 @@ extension RunnerTests {
     XCTAssertEqual(app.staticTexts["agent-device-alert-actions"].label, "First actions: 0; replacement actions: 0")
   }
 
+  /// A selection that no longer holds at the handoff to the event sends nothing.
+  @MainActor
+  func testAlertActivationSendsNothingWhenTheSelectionChangedAtHandoff() throws {
+    defer { tearDownReplacementAlert() }
+    let alert = try launchReplacementAlert()
+    let button = try XCTUnwrap(alert.actions.first { $0.label == "OK" })
+
+    XCTAssertThrowsError(
+      try activateAlertButton(
+        alert, button: button, action: "accept", frame: button.frame, deadline: .distantFuture,
+        selectionIsCurrent: { false }
+      )
+    ) { XCTAssertTrue($0 is AlertChangedBeforeTap, String(describing: $0)) }
+    XCTAssertEqual(app.staticTexts["agent-device-alert-actions"].label, "First actions: 0; replacement actions: 0")
+  }
+
   @MainActor
   func testAlertActivationRefusesAnUnreadableHostWindowWithoutTapping() throws {
     defer { tearDownReplacementAlert() }
@@ -171,7 +227,7 @@ extension RunnerTests {
     let frame = button.frame
     let deadline = Date().addingTimeInterval(2)
     var prepared = false
-    let restore = try replaceSimulatorTouchPreparation { _, _, _, original in
+    let restore = try replaceSimulatorTouchPreparation { _, _, _, _, original in
       prepared = true
       Thread.sleep(until: deadline)
       return original()
@@ -262,7 +318,7 @@ extension RunnerTests {
     let button = try XCTUnwrap(alert.actions.first { $0.label == "OK" })
     let frame = button.frame
     var interruptionHandlingDisabled: Bool?
-    let restore = try replaceSimulatorTouchPreparation { application, _, failure, _ in
+    let restore = try replaceSimulatorTouchPreparation { application, _, _, failure, _ in
       interruptionHandlingDisabled = (application.value(forKey: "doesNotHandleUIInterruptions") as? NSNumber)?.boolValue
       failure.pointee = Self.stubbedSimulatorHIDTapFailure as NSString
       return nil
@@ -308,6 +364,40 @@ extension RunnerTests {
     let alert = try resolveAlertBeforeTheCommand()
 
     try assertions(alert)
+  }
+
+  /// A SpringBoard permission prompt that stands where the launch confirmation was is never the
+  /// confirmation: the launch accept refuses it and taps nothing. The prompt only appears while this
+  /// app's notification permission is undecided, as on a fresh simulator.
+  @MainActor
+  func testLaunchConfirmationAcceptLeavesASpringBoardPermissionPromptUntouched() throws {
+    app.launchArguments = ["--agent-device-alert-replacement-regression", "--agent-device-alert-banner"]
+    app.launch()
+    defer {
+      invalidateCachedTarget(reason: "unit_test_cleanup")
+      app.terminate()
+    }
+    let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+    guard prompt.waitForExistence(timeout: appExistenceTimeout) else {
+      throw XCTSkip("notification permission is already decided, so SpringBoard raises no prompt")
+    }
+    let alert = try requireResolvedAlert(within: Self.alertResolutionAllowance)
+    XCTAssertEqual(alert.source, .blockingSystemModal)
+
+    let response = try handleAlert(
+      alert, action: "accept",
+      deadline: Date().addingTimeInterval(Self.alertActivationDeadline),
+      launchConfirmationOnly: true
+    )
+
+    XCTAssertEqual(response.error?.code, RunnerWireErrorCode.alertNotLaunchConfirmation)
+    // A launch-only accept that lost its confirmation mid-command reports this prompt the same way.
+    let changed = launchOnlyRefusal(
+      alertChangedBeforeTapResponse(action: "accept"), deadline: Date().addingTimeInterval(Self.alertActivationDeadline)
+    )
+    XCTAssertEqual(changed.error?.code, RunnerWireErrorCode.alertNotLaunchConfirmation)
+    XCTAssertTrue(prompt.exists, "the permission prompt stays unanswered")
+    XCTAssertFalse(app.alerts.firstMatch.exists, "the app presents its alert only once permission is granted")
   }
 
   /// The banner fixture presents its alert only once this app may post notifications; a fresh

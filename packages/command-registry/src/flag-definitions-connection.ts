@@ -2,8 +2,163 @@ import { LEASE_BACKENDS } from '@agent-device/kernel/contracts';
 import {
   PROVIDER_DEVICE_ORIENTATIONS,
   PROVIDER_DEVICE_TYPES,
+  PROVIDER_PROFILE_FIELD_FLAG_ALIASES,
+  PROVIDER_PROFILE_FIELD_FLAGS,
 } from '@agent-device/contracts/remote';
+import type { ProviderProfileField } from '@agent-device/contracts/provider-profile-fields';
 import type { FlagDefinition } from './flag-types.ts';
+
+export const PROVIDER_PROFILE_FIELDS = Object.freeze(
+  Object.keys(PROVIDER_PROFILE_FIELD_FLAGS) as ProviderProfileField[],
+);
+
+type ProviderFlagSpec = { usageDescription: string } & (
+  | { type: 'string'; argument: string }
+  | { type: 'boolean'; argument?: never }
+  | { type: 'enum'; enumValues: readonly string[] }
+);
+
+const PROVIDER_FLAG_SPECS: Record<ProviderProfileField, ProviderFlagSpec> = {
+  providerApp: {
+    type: 'string',
+    argument: '<ref-or-path>',
+    usageDescription:
+      'Cloud provider app reference or local app path used when creating hosted WebDriver sessions',
+  },
+  providerOsVersion: {
+    type: 'string',
+    argument: '<version>',
+    usageDescription: 'Provider OS version. Use --os to select a DeviceRouter offering',
+  },
+  providerDeviceType: {
+    type: 'enum',
+    enumValues: PROVIDER_DEVICE_TYPES,
+    usageDescription:
+      'TestMu AI device pool: real devices or virtual devices (emulators and simulators). Defaults to virtual',
+  },
+  providerProject: {
+    type: 'string',
+    argument: '<name>',
+    usageDescription: 'Hosted cloud provider project label',
+  },
+  providerBuild: {
+    type: 'string',
+    argument: '<name>',
+    usageDescription: 'Hosted cloud provider build label',
+  },
+  providerSessionName: {
+    type: 'string',
+    argument: '<name>',
+    usageDescription: 'Hosted cloud provider session label',
+  },
+  providerDeviceOrientation: {
+    type: 'enum',
+    enumValues: PROVIDER_DEVICE_ORIENTATIONS,
+    usageDescription:
+      'Screen orientation a hosted cloud provider session starts in. Set this rather than rotating after launch: a session that boots landscape renders login webviews landscape',
+  },
+  providerGeoLocation: {
+    type: 'string',
+    argument: '<country>',
+    usageDescription: 'Hosted cloud provider IP geolocation country code, for example US',
+  },
+  providerTimezone: {
+    type: 'string',
+    argument: '<zone>',
+    usageDescription: 'Hosted cloud provider device time zone, for example New_York',
+  },
+  providerAppiumVersion: {
+    type: 'string',
+    argument: '<version>',
+    usageDescription:
+      'Hosted cloud provider Appium server version, for example 3.2.0. Without it each provider starts its own default (Appium 1.x on BrowserStack)',
+  },
+  providerLanguage: {
+    type: 'string',
+    argument: '<language>',
+    usageDescription: 'Hosted cloud provider app language, for example Fr',
+  },
+  providerLocale: {
+    type: 'string',
+    argument: '<locale>',
+    usageDescription: 'Hosted cloud provider device locale, for example Fr',
+  },
+  providerNetworkProfile: {
+    type: 'string',
+    argument: '<profile>',
+    usageDescription:
+      'Hosted cloud provider named network condition profile, for example 4g-lte-advanced-good. Mutually exclusive with --provider-custom-network',
+  },
+  providerCustomNetwork: {
+    type: 'string',
+    argument: '<shape>',
+    usageDescription:
+      'Hosted cloud provider custom network shape. Mutually exclusive with --provider-network-profile',
+  },
+  providerNoResignApp: {
+    type: 'boolean',
+    usageDescription:
+      'iOS only: keep an Enterprise-signed app as uploaded instead of letting the provider re-sign it, which strips entitlements such as push notifications',
+  },
+  providerNetworkLogs: {
+    type: 'boolean',
+    usageDescription:
+      'Limrun: capture session network traffic; artifacts and close write it as a HAR file on the daemon host and print its path and any capture failures. Pass --provider-network-hosts with your app API hosts. Captured traffic exits through the daemon host, the HAR holds raw headers and bodies, certificate-pinned hosts and HTTPS hosts without HTTP/2 fail to connect, and DNS-over-HTTPS bypasses the capture',
+  },
+  providerNetworkHosts: {
+    type: 'string',
+    argument: '<list>',
+    usageDescription:
+      'With --provider-network-logs: comma-separated hosts to capture, such as your app API hosts (exact hosts, wildcards like *.example.com, or localhost:<port> routes). Replaces the noisy default of common public domains plus localhost:8081',
+  },
+  providerEgressHosts: {
+    type: 'string',
+    argument: '<list>',
+    usageDescription:
+      'Limrun: route only these comma-separated hosts (exact hosts, wildcards like *.example.com, or localhost:<port> routes; at most 64 domains) through the daemon host, without inspection or a HAR file. Traffic exits from the machine running the daemon, which must stay connected, and DNS-over-HTTPS in the app bypasses the routing. Cannot be combined with --provider-network-logs',
+  },
+  awsProjectArn: {
+    type: 'string',
+    argument: '<arn>',
+    usageDescription: 'AWS Device Farm project ARN for hosted WebDriver sessions',
+  },
+  awsDeviceArn: {
+    type: 'string',
+    argument: '<arn>',
+    usageDescription: 'AWS Device Farm device ARN for hosted WebDriver sessions',
+  },
+  awsAppArn: {
+    type: 'string',
+    argument: '<arn>',
+    usageDescription: 'AWS Device Farm app ARN attached to hosted remote access sessions',
+  },
+  awsRegion: {
+    type: 'string',
+    argument: '<region>',
+    usageDescription: 'AWS region for Device Farm API calls',
+  },
+  awsInteractionMode: {
+    type: 'enum',
+    enumValues: ['INTERACTIVE', 'NO_VIDEO', 'VIDEO_ONLY'],
+    usageDescription: 'AWS Device Farm remote access interaction mode',
+  },
+};
+
+function providerProfileFlag(key: ProviderProfileField): FlagDefinition {
+  const name = PROVIDER_PROFILE_FIELD_FLAGS[key];
+  const spec = PROVIDER_FLAG_SPECS[key];
+  const argument = spec.type === 'enum' ? spec.enumValues.join('|') : spec.argument;
+  return {
+    key,
+    names: [name, ...(PROVIDER_PROFILE_FIELD_FLAG_ALIASES[key] ?? [])],
+    type: spec.type,
+    ...(spec.type === 'enum' ? { enumValues: spec.enumValues } : {}),
+    usageLabel: argument ? `${name} ${argument}` : name,
+    usageDescription: spec.usageDescription,
+    projectConfig: false,
+    recorded: false,
+  };
+}
 
 export const CONNECTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
   {
@@ -40,7 +195,8 @@ export const CONNECTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     names: ['--daemon-base-url'],
     type: 'string',
     usageLabel: '--daemon-base-url <url>',
-    usageDescription: 'Explicit remote HTTP daemon base URL (skip local daemon discovery/startup)',
+    usageDescription:
+      'Explicit remote HTTP daemon base URL. Skips local daemon startup. Health checks count toward the command timeout.',
     projectConfig: false,
     recorded: false,
   },
@@ -199,225 +355,25 @@ export const CONNECTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     projectConfig: false,
     recorded: false,
   },
-  {
-    key: 'providerApp',
-    names: ['--provider-app'],
-    type: 'string',
-    usageLabel: '--provider-app <ref-or-path>',
-    usageDescription:
-      'Cloud provider app reference or local app path used when creating hosted WebDriver sessions',
-    projectConfig: false,
-    recorded: false,
-  },
-  {
-    key: 'providerOsVersion',
-    names: ['--provider-os-version', '--os-version'],
-    type: 'string',
-    usageLabel: '--provider-os-version <version>',
-    usageDescription: 'Hosted cloud provider OS version, for example 17 or 14.0',
-    projectConfig: false,
-    recorded: false,
-  },
-  {
-    key: 'providerDeviceType',
-    names: ['--provider-device-type'],
-    type: 'enum',
-    enumValues: PROVIDER_DEVICE_TYPES,
-    usageLabel: '--provider-device-type real|virtual',
-    usageDescription:
-      'TestMu AI device pool: real devices or virtual devices (emulators and simulators). Defaults to virtual',
-    projectConfig: false,
-    recorded: false,
-  },
-  {
-    key: 'providerProject',
-    names: ['--provider-project'],
-    type: 'string',
-    usageLabel: '--provider-project <name>',
-    usageDescription: 'Hosted cloud provider project label',
-    projectConfig: false,
-    recorded: false,
-  },
-  {
-    key: 'providerBuild',
-    names: ['--provider-build'],
-    type: 'string',
-    usageLabel: '--provider-build <name>',
-    usageDescription: 'Hosted cloud provider build label',
-    projectConfig: false,
-    recorded: false,
-  },
-  {
-    key: 'providerSessionName',
-    names: ['--provider-session-name'],
-    type: 'string',
-    usageLabel: '--provider-session-name <name>',
-    usageDescription: 'Hosted cloud provider session label',
-    projectConfig: false,
-    recorded: false,
-  },
-  {
-    key: 'providerDeviceOrientation',
-    names: ['--provider-device-orientation', '--device-orientation'],
-    type: 'enum',
-    enumValues: PROVIDER_DEVICE_ORIENTATIONS,
-    usageLabel: '--provider-device-orientation portrait|landscape',
-    usageDescription:
-      'Screen orientation a hosted cloud provider session starts in. Set this rather than rotating after launch: a session that boots landscape renders login webviews landscape',
-    projectConfig: false,
-    recorded: false,
-  },
-  {
-    key: 'providerGeoLocation',
-    names: ['--provider-geo-location', '--geo-location'],
-    type: 'string',
-    usageLabel: '--provider-geo-location <country>',
-    usageDescription: 'Hosted cloud provider IP geolocation country code, for example US',
-    projectConfig: false,
-    recorded: false,
-  },
-  {
-    key: 'providerTimezone',
-    names: ['--provider-timezone', '--timezone'],
-    type: 'string',
-    usageLabel: '--provider-timezone <zone>',
-    usageDescription: 'Hosted cloud provider device time zone, for example New_York',
-    projectConfig: false,
-    recorded: false,
-  },
-  {
-    key: 'providerAppiumVersion',
-    names: ['--provider-appium-version', '--appium-version'],
-    type: 'string',
-    usageLabel: '--provider-appium-version <version>',
-    usageDescription:
-      'Hosted cloud provider Appium server version, for example 3.2.0. Without it each provider starts its own default (Appium 1.x on BrowserStack)',
-    projectConfig: false,
-    recorded: false,
-  },
-  {
-    key: 'providerLanguage',
-    names: ['--provider-language', '--language'],
-    type: 'string',
-    usageLabel: '--provider-language <language>',
-    usageDescription: 'Hosted cloud provider app language, for example Fr',
-    projectConfig: false,
-    recorded: false,
-  },
-  {
-    key: 'providerLocale',
-    names: ['--provider-locale', '--locale'],
-    type: 'string',
-    usageLabel: '--provider-locale <locale>',
-    usageDescription: 'Hosted cloud provider device locale, for example Fr',
-    projectConfig: false,
-    recorded: false,
-  },
-  {
-    key: 'providerNetworkProfile',
-    names: ['--provider-network-profile', '--network-profile'],
-    type: 'string',
-    usageLabel: '--provider-network-profile <profile>',
-    usageDescription:
-      'Hosted cloud provider named network condition profile, for example 4g-lte-advanced-good. Mutually exclusive with --provider-custom-network',
-    projectConfig: false,
-    recorded: false,
-  },
-  {
-    key: 'providerCustomNetwork',
-    names: ['--provider-custom-network', '--custom-network'],
-    type: 'string',
-    usageLabel: '--provider-custom-network <shape>',
-    usageDescription:
-      'Hosted cloud provider custom network shape. Mutually exclusive with --provider-network-profile',
-    projectConfig: false,
-    recorded: false,
-  },
-  {
-    key: 'providerNoResignApp',
-    names: ['--provider-no-resign-app'],
-    type: 'boolean',
-    usageLabel: '--provider-no-resign-app',
-    usageDescription:
-      'iOS only: keep an Enterprise-signed app as uploaded instead of letting the provider re-sign it, which strips entitlements such as push notifications',
-    projectConfig: false,
-    recorded: false,
-  },
-  {
-    key: 'providerNetworkLogs',
-    names: ['--provider-network-logs'],
-    type: 'boolean',
-    usageLabel: '--provider-network-logs',
-    usageDescription:
-      'Limrun: capture session network traffic; artifacts and close write it as a HAR file on the daemon host and print its path and any capture failures. Pass --provider-network-hosts with your app API hosts. Captured traffic exits through the daemon host, the HAR holds raw headers and bodies, certificate-pinned hosts and HTTPS hosts without HTTP/2 fail to connect, and DNS-over-HTTPS bypasses the capture',
-    projectConfig: false,
-    recorded: false,
-  },
-  {
-    key: 'providerNetworkHosts',
-    names: ['--provider-network-hosts'],
-    type: 'string',
-    usageLabel: '--provider-network-hosts <list>',
-    usageDescription:
-      'With --provider-network-logs: comma-separated hosts to capture, such as your app API hosts (exact hosts, wildcards like *.example.com, or localhost:<port> routes). Replaces the noisy default of common public domains plus localhost:8081',
-    projectConfig: false,
-    recorded: false,
-  },
-  {
-    key: 'awsProjectArn',
-    names: ['--aws-project-arn'],
-    type: 'string',
-    usageLabel: '--aws-project-arn <arn>',
-    usageDescription: 'AWS Device Farm project ARN for hosted WebDriver sessions',
-    projectConfig: false,
-    recorded: false,
-  },
-  {
-    key: 'awsDeviceArn',
-    names: ['--aws-device-arn'],
-    type: 'string',
-    usageLabel: '--aws-device-arn <arn>',
-    usageDescription: 'AWS Device Farm device ARN for hosted WebDriver sessions',
-    projectConfig: false,
-    recorded: false,
-  },
-  {
-    key: 'awsAppArn',
-    names: ['--aws-app-arn'],
-    type: 'string',
-    usageLabel: '--aws-app-arn <arn>',
-    usageDescription: 'AWS Device Farm app ARN attached to hosted remote access sessions',
-    projectConfig: false,
-    recorded: false,
-  },
-  {
-    key: 'awsRegion',
-    names: ['--aws-region'],
-    type: 'string',
-    usageLabel: '--aws-region <region>',
-    usageDescription: 'AWS region for Device Farm API calls',
-    projectConfig: false,
-    recorded: false,
-  },
-  {
-    key: 'awsInteractionMode',
-    names: ['--aws-interaction-mode'],
-    type: 'enum',
-    enumValues: ['INTERACTIVE', 'NO_VIDEO', 'VIDEO_ONLY'],
-    usageLabel: '--aws-interaction-mode INTERACTIVE|NO_VIDEO|VIDEO_ONLY',
-    usageDescription: 'AWS Device Farm remote access interaction mode',
-    projectConfig: false,
-    recorded: false,
-  },
+  ...PROVIDER_PROFILE_FIELDS.map(providerProfileFlag),
   {
     key: 'force',
     names: ['--force', '--overwrite'],
     type: 'boolean',
     usageLabel: '--force, --overwrite',
-    usageDescription:
-      'Force replacement of existing state (connect: replace an active connection; --save-script: overwrite an existing target instead of refusing)',
+    usageDescription: 'Force replacement of existing state',
     projectConfig: true,
     recorded: true,
+  },
+  {
+    key: 'forget',
+    names: ['--forget'],
+    type: 'boolean',
+    usageLabel: '--forget',
+    usageDescription:
+      'Disconnect: clear the named hosted connection locally. The rental may continue until its deadline',
+    projectConfig: false,
+    recorded: false,
   },
   {
     key: 'clean',
@@ -435,6 +391,84 @@ export const CONNECTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     usageLabel: '--no-login',
     usageDescription: 'Connect: fail instead of starting implicit cloud login',
     projectConfig: true,
+    recorded: false,
+  },
+  {
+    key: 'vendor',
+    names: ['--vendor'],
+    type: 'string',
+    usageLabel: '--vendor <id>',
+    usageDescription: 'Connect cloud: choose a device vendor',
+    projectConfig: false,
+    recorded: false,
+  },
+  {
+    key: 'maxMinutes',
+    names: ['--max-minutes'],
+    type: 'int',
+    min: 1,
+    max: Number.MAX_SAFE_INTEGER,
+    usageLabel: '--max-minutes <minutes>',
+    usageDescription:
+      'Connect cloud: request a maximum session duration in minutes; the cloud service requires at least 5',
+    projectConfig: false,
+    recorded: false,
+  },
+
+  {
+    key: 'maxUsd',
+    names: ['--max-usd'],
+    type: 'string',
+    usageLabel: '--max-usd <decimal>',
+    usageDescription: 'Connect cloud: cap the charge for this session in USD, for example 0.50',
+    projectConfig: false,
+    recorded: false,
+  },
+  {
+    key: 'appUrl',
+    names: ['--app-url'],
+    type: 'string',
+    usageLabel: '--app-url <url>',
+    usageDescription: 'Connect cloud: preload an app from an HTTPS archive',
+    projectConfig: false,
+    recorded: false,
+  },
+  {
+    key: 'needs',
+    names: ['--needs'],
+    type: 'string',
+    usageLabel: '--needs <capability,...>',
+    usageDescription: 'Connect cloud: require each of these comma-separated capabilities',
+    projectConfig: false,
+    recorded: false,
+  },
+
+  {
+    key: 'showViewer',
+    names: ['--show-viewer'],
+    type: 'boolean',
+    usageLabel: '--show-viewer',
+    usageDescription: 'Connect cloud: open the live viewer in the browser',
+    projectConfig: false,
+    recorded: false,
+  },
+  {
+    key: 'live',
+    names: ['--live'],
+    type: 'boolean',
+    usageLabel: '--live',
+    usageDescription: 'Connect list: request fresh vendor availability from the cloud session API',
+    projectConfig: false,
+    recorded: false,
+  },
+  {
+    key: 'form',
+    names: ['--form'],
+    type: 'string',
+    usageLabel: '--form <form>',
+    usageDescription:
+      'Connect cloud list: show only devices of this form, for example phone or tablet',
+    projectConfig: false,
     recorded: false,
   },
   {

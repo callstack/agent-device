@@ -1,9 +1,14 @@
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
-import type { GestureContactOrigin } from './gesture-plan-types.ts';
+import type {
+  GestureContactOrigin,
+  PointerTrajectorySample,
+  SinglePointerTrajectory,
+} from './gesture-plan-types.ts';
 import { SCROLL_REASONS } from './scroll-reasons.ts';
 import { defineStringEnum } from './string-enum.ts';
 import { isViewportRootNode } from './snapshot-visibility.ts';
-import type { Rect, SnapshotNode } from '@agent-device/kernel/snapshot';
+import type { Point, Rect, SnapshotNode } from '@agent-device/kernel/snapshot';
+import type { ScrollExecutionOptions, ScrollReleaseBehavior } from './scroll-command.ts';
 
 // What a caller may ASK for, as opposed to `ScrollDirection` (what the gesture resolves to):
 // `top`/`bottom` are scroll-to-extreme requests with no direction of their own, and `refresh` is one
@@ -45,19 +50,32 @@ export function isSplitViewContactOrigin(
 /** Why a Split View swipe preset was refused before any touch went down. */
 const SPLIT_VIEW_GESTURE_REASONS = {
   // Split View presets need an iOS simulator with more than one panel and its inner panel lit.
+  // `split-view-exit` also needs its window frame read as a full-height left or right pane,
+  // narrower than the lit panel; any other window leaves the divider unproven, so nothing is
+  // sent.
   unavailable: { reason: 'split_view_unavailable' },
 } as const satisfies ReasonTable<'gesture'>;
-/** The refusal for a Split View preset on a device or backend without Split View. */
+/**
+ * The refusal for a Split View preset on a device or backend without Split View. `disclosure`
+ * overrides the default hint when the refusal is not about the panel, and carries the read's own
+ * error as `cause` so a converted failure stays visible.
+ */
 export function splitViewUnavailableError(
   message: string,
   details?: Record<string, unknown>,
+  disclosure?: { hint?: string; cause?: unknown },
 ): AppError {
-  return new AppError('UNSUPPORTED_OPERATION', message, {
-    ...details,
-    reason: SPLIT_VIEW_GESTURE_REASONS.unavailable.reason,
-    dispatched: 'no',
-    hint: 'Use an iPhone Duo simulator with its inner panel lit.',
-  });
+  return new AppError(
+    'UNSUPPORTED_OPERATION',
+    message,
+    {
+      ...details,
+      reason: SPLIT_VIEW_GESTURE_REASONS.unavailable.reason,
+      dispatched: 'no',
+      hint: disclosure?.hint ?? 'Use an iPhone Duo simulator with its inner panel lit.',
+    },
+    disclosure?.cause,
+  );
 }
 const SCREEN_EDGE_SWIPE_PRESETS: ReadonlySet<SwipePreset> = new Set(['left-edge', 'right-edge']);
 /** Edge presets drive screen-edge gestures, such as a back swipe. */
@@ -100,7 +118,14 @@ export type ScrollGestureOptions = {
   referenceWidth: number;
   referenceHeight: number;
   /**
-   * The scroll container the swipe is meant for, in the reference frame's own zero-origin space.
+   * Where the reference frame sits in the space the caller dispatches. The planner subtracts
+   * this from `container`, plans inside the zero-origin frame, then adds it to every endpoint.
+   * Omit it when that frame already starts at (0, 0).
+   */
+  referenceOrigin?: Point;
+  /**
+   * The scroll container the swipe is meant for, in the same space as `referenceOrigin`
+   * (the frame's own zero-origin space when the origin is omitted).
    * Both endpoints stay strictly inside its intersection with the padded frame (#2714): a span
    * that already fits is unchanged, one that leaves it is moved in, and one longer than it is
    * shortened. A container the padding leaves nothing of along the scrolled axis gets the padded
@@ -156,6 +181,11 @@ export const DEFAULT_SCROLL_AMOUNT = 0.6;
 // Pixel 7's height, 6.9% of an iPhone's with a Dynamic Island) pulls the notification shade or
 // Notification Center down instead of scrolling. 10% clears both with margin (#1781 A1).
 const DEFAULT_EDGE_PADDING_FRACTION = 0.1;
+// Bottom bars, tab bars, docks and floating composers sit in the outer ~20% of the screen and take
+// the touch a swipe starts on, so the list under them never moves: an iPhone 17 Pro's default
+// `scroll down` started at y=721 of 874, inside a 714-770 composer. The swipe keeps its length and
+// shifts until its start point is clear of this band, as far as the edge padding allows.
+const DEFAULT_SWIPE_START_BAND_FRACTION = 0.2;
 // Edge presets stay close to the system gesture boundary without emitting edge coordinates.
 const SWIPE_PRESET_EDGE_MARGIN_PX = 8;
 // A swipe kept inside a container stays this far off its edges, so the drag never starts on the
@@ -164,6 +194,16 @@ const SCROLL_CONTAINER_EDGE_INSET = 8;
 
 export function buildScrollGesturePlan(options: ScrollGestureOptions): ScrollGesturePlan {
   const direction = options.direction;
+  const originX = options.referenceOrigin?.x ?? 0;
+  const originY = options.referenceOrigin?.y ?? 0;
+  const container =
+    options.container === undefined
+      ? undefined
+      : {
+          ...options.container,
+          x: options.container.x - originX,
+          y: options.container.y - originY,
+        };
   const vertical = direction === 'up' || direction === 'down';
   const axisLength = vertical ? options.referenceHeight : options.referenceWidth;
   const crossLength = vertical ? options.referenceWidth : options.referenceHeight;
@@ -177,14 +217,20 @@ export function buildScrollGesturePlan(options: ScrollGestureOptions): ScrollGes
   const travelPixels = Math.max(1, Math.min(requestedPixels, maxTravelPixels));
   const halfTravel = Math.round(travelPixels / 2);
   const axisCenter = Math.round(axisLength / 2);
+  const shift = swipeStartShift(
+    { axisStart: axisCenter - halfTravel, axisEnd: axisCenter + halfTravel },
+    startsAtLaneLow(direction),
+    axisLength,
+    edgePadding,
+  );
   const unclamped = {
-    axisStart: axisCenter - halfTravel,
-    axisEnd: axisCenter + halfTravel,
+    axisStart: axisCenter - halfTravel + shift,
+    axisEnd: axisCenter + halfTravel + shift,
     cross: Math.round(crossLength / 2),
   };
   const crossPadding = scrollEdgePadding(crossLength);
-  const lane = options.container
-    ? keepSwipeInContainer(unclamped, options.container, vertical, {
+  const lane = container
+    ? keepSwipeInContainer(unclamped, container, vertical, {
         axis: { min: edgePadding, max: axisLength - edgePadding },
         cross: { min: crossPadding, max: crossLength - crossPadding },
         crossFrame: { min: 0, max: crossLength },
@@ -193,9 +239,13 @@ export function buildScrollGesturePlan(options: ScrollGestureOptions): ScrollGes
   const laneLength = lane.axisEnd - lane.axisStart;
   // Centring rounds an odd span up by one, so only a lane shorter than the travel itself is short.
   const shortened = laneLength < travelPixels;
+  const endpoints = laneEndpoints(direction, lane);
   return {
     direction,
-    ...laneEndpoints(direction, lane),
+    x1: endpoints.x1 + originX,
+    y1: endpoints.y1 + originY,
+    x2: endpoints.x2 + originX,
+    y2: endpoints.y2 + originY,
     referenceWidth: options.referenceWidth,
     referenceHeight: options.referenceHeight,
     amount: options.amount,
@@ -214,8 +264,36 @@ function laneEndpoints(
     ? { x: lane.cross, y: lane.axisStart }
     : { x: lane.axisStart, y: lane.cross };
   const high = vertical ? { x: lane.cross, y: lane.axisEnd } : { x: lane.axisEnd, y: lane.cross };
-  const [start, end] = direction === 'up' || direction === 'left' ? [low, high] : [high, low];
+  const [start, end] = startsAtLaneLow(direction) ? [low, high] : [high, low];
   return { x1: start.x, y1: start.y, x2: end.x, y2: end.y };
+}
+
+function startsAtLaneLow(direction: ScrollDirection): boolean {
+  return direction === 'up' || direction === 'left';
+}
+
+/**
+ * How far the lane moves along its axis so its start point leaves the outer start band, without
+ * moving either end into the edge padding. A lane the padding already fills (a saturated scroll) or
+ * a lane that already starts clear of the band stays where it is. The Swift runner mirrors this in
+ * `runnerSwipeStartShift`.
+ */
+function swipeStartShift(
+  lane: Pick<SwipeLane, 'axisStart' | 'axisEnd'>,
+  startsLow: boolean,
+  axisLength: number,
+  edgePadding: number,
+): number {
+  const startBand = Math.max(
+    edgePadding,
+    Math.round(axisLength * DEFAULT_SWIPE_START_BAND_FRACTION),
+  );
+  if (startsLow) {
+    const wanted = Math.max(0, startBand - lane.axisStart);
+    return Math.min(wanted, Math.max(0, axisLength - edgePadding - lane.axisEnd));
+  }
+  const wanted = Math.min(0, axisLength - startBand - lane.axisEnd);
+  return Math.max(wanted, Math.min(0, edgePadding - lane.axisStart));
 }
 
 type SwipeLane = { axisStart: number; axisEnd: number; cross: number };
@@ -252,10 +330,12 @@ function keepSwipeInContainer(
   const crossBand =
     insetContainerRange(crossStart, crossSize, padded.cross) ??
     insetContainerRange(crossStart, crossSize, padded.crossFrame);
-  if (!band || !crossBand) return lane;
+  if (!band) return lane;
 
+  // An extremely narrow cross-axis band may have no inset points. Preserve the padded
+  // cross coordinate in that case, but still constrain travel on the scrolling axis.
   const cross =
-    lane.cross >= crossBand.min && lane.cross <= crossBand.max
+    !crossBand || (lane.cross >= crossBand.min && lane.cross <= crossBand.max)
       ? lane.cross
       : Math.round((crossBand.min + crossBand.max) / 2);
   const length = lane.axisEnd - lane.axisStart;
@@ -599,4 +679,171 @@ function isMeasurableRect(rect: Rect): boolean {
     rect.width > 0 &&
     rect.height > 0
   );
+}
+
+const PATH_GESTURE_MAX_SAMPLES = 256;
+
+/**
+ * Checks an authored path timeline. The Android helper and WebDriver take whole-millisecond offsets,
+ * so a fractional offset is refused here instead of failing after dispatch.
+ */
+export function pathTimeline(
+  samples: readonly PointerTrajectorySample[],
+  durationMs: number,
+): SinglePointerTrajectory['samples'] {
+  if (samples.length < 2 || samples.length > PATH_GESTURE_MAX_SAMPLES) {
+    throw new AppError(
+      'INVALID_ARGS',
+      `gesture path requires 2 to ${PATH_GESTURE_MAX_SAMPLES} samples`,
+      { sampleCount: samples.length },
+    );
+  }
+  for (const [index, sample] of samples.entries()) {
+    const ordered =
+      index === 0 ? sample.offsetMs === 0 : sample.offsetMs > samples[index - 1]!.offsetMs;
+    if (!ordered || !Number.isInteger(sample.offsetMs)) {
+      throw new AppError(
+        'INVALID_ARGS',
+        'gesture path sample offsets must be whole milliseconds that start at 0 and strictly increase',
+        { index, offsetMs: sample.offsetMs },
+      );
+    }
+  }
+  if (samples.at(-1)!.offsetMs !== durationMs) {
+    throw new AppError('INVALID_ARGS', 'gesture path final sample offset must equal durationMs', {
+      durationMs,
+      finalOffsetMs: samples.at(-1)!.offsetMs,
+    });
+  }
+  const [first, second, ...rest] = samples;
+  return [first!, second!, ...rest];
+}
+
+// How an Apple XCTest runner scroll reply becomes the scroll result every caller publishes. The
+// bundled Apple owner and the macOS leaf both send scroll commands to the one runner, so the wire
+// fields and the reply normalization live beside the scroll plan they are checked against.
+
+type NormalizedScrollOptions = {
+  amount?: number;
+  pixels?: number;
+  durationMs?: number;
+  pixelPolicy?: 'planned' | 'constrained-vertical';
+};
+
+export function normalizeAppleScrollResultWithResolvedFrame(
+  runnerResult: Record<string, unknown>,
+  direction: ScrollDirection,
+  options?: ScrollExecutionOptions,
+  config: { includeDuration?: boolean } = { includeDuration: true },
+): Record<string, unknown> {
+  const referenceWidth = readFiniteNumber(runnerResult.referenceWidth);
+  const referenceHeight = readFiniteNumber(runnerResult.referenceHeight);
+  if (referenceWidth === undefined || referenceHeight === undefined) {
+    return normalizeAppleScrollResult(runnerResult, { amount: options?.amount });
+  }
+
+  // Recompute the plan from the runner's resolved frame so reported pixels match the planned
+  // travel (TS keeps buildScrollGesturePlan for Android and recording anyway).
+  const plan = buildScrollGesturePlan({
+    direction,
+    amount: options?.amount,
+    pixels: options?.pixels,
+    referenceWidth,
+    referenceHeight,
+  });
+  return normalizeAppleScrollResult(runnerResult, {
+    amount: options?.amount,
+    pixels: plan.pixels,
+    pixelPolicy:
+      options?.containerRect && (direction === 'up' || direction === 'down')
+        ? 'constrained-vertical'
+        : 'planned',
+    durationMs: config?.includeDuration ? options?.durationMs : undefined,
+  });
+}
+
+export function scrollRunnerFields(
+  options: ScrollExecutionOptions | undefined,
+  config: { includeDuration?: boolean; includeReleaseBehavior?: boolean } = {},
+): Record<string, number | ScrollReleaseBehavior> {
+  return {
+    ...(options?.amount !== undefined ? { amount: options.amount } : {}),
+    ...(options?.pixels !== undefined ? { pixels: options.pixels } : {}),
+    ...(config.includeDuration !== false && options?.durationMs !== undefined
+      ? { durationMs: options.durationMs }
+      : {}),
+    ...(config.includeReleaseBehavior !== false && options?.releaseBehavior !== undefined
+      ? { scrollReleaseBehavior: options.releaseBehavior }
+      : {}),
+  };
+}
+
+function readFiniteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+export function normalizeAppleScrollResult(
+  runnerResult: Record<string, unknown>,
+  options?: NormalizedScrollOptions,
+): Record<string, unknown> {
+  const { x1, y1, x2, y2 } = remapRunnerCoordinates(runnerResult);
+  const referenceWidth = readFiniteNumber(runnerResult.referenceWidth);
+  const referenceHeight = readFiniteNumber(runnerResult.referenceHeight);
+  const horizontalTravel =
+    x1 !== undefined && x2 !== undefined ? Math.round(Math.abs(x2 - x1)) : undefined;
+  const verticalTravel =
+    y1 !== undefined && y2 !== undefined ? Math.round(Math.abs(y2 - y1)) : undefined;
+  const travelPixels = selectScrollTravelPixels(options, horizontalTravel, verticalTravel);
+  const keyboardMinY = readFiniteNumber(runnerResult.keyboardMinY);
+
+  return {
+    ...(x1 !== undefined ? { x1 } : {}),
+    ...(y1 !== undefined ? { y1 } : {}),
+    ...(x2 !== undefined ? { x2 } : {}),
+    ...(y2 !== undefined ? { y2 } : {}),
+    ...(referenceWidth !== undefined ? { referenceWidth } : {}),
+    ...(referenceHeight !== undefined ? { referenceHeight } : {}),
+    // Avoidance evidence (#2500) is reported only when it happened: `referenceHeight` above already
+    // names the clipped axis, and a plain `false` here could not tell "no keyboard" apart from a
+    // platform that never runs the clip.
+    ...(runnerResult.keyboardAvoided === true ? { keyboardAvoided: true } : {}),
+    ...(keyboardMinY !== undefined ? { keyboardMinY } : {}),
+    ...(options?.amount !== undefined ? { amount: options.amount } : {}),
+    ...(travelPixels !== undefined ? { pixels: travelPixels } : {}),
+    ...(options?.durationMs !== undefined ? { durationMs: options.durationMs } : {}),
+  };
+}
+
+function selectScrollTravelPixels(
+  options: NormalizedScrollOptions | undefined,
+  horizontalTravel: number | undefined,
+  verticalTravel: number | undefined,
+): number | undefined {
+  if (options?.pixelPolicy && options.pixels !== undefined) {
+    // Centering an odd span can round it up. Only shorten the reported travel.
+    return options.pixelPolicy === 'constrained-vertical' && verticalTravel !== undefined
+      ? Math.min(options.pixels, verticalTravel)
+      : options.pixels;
+  }
+  if (horizontalTravel !== undefined && horizontalTravel > 0) return horizontalTravel;
+  if (verticalTravel !== undefined && verticalTravel > 0) return verticalTravel;
+  return undefined;
+}
+
+function remapRunnerCoordinates(runnerResult: Record<string, unknown>): {
+  x1?: number;
+  y1?: number;
+  x2?: number;
+  y2?: number;
+} {
+  const x = readFiniteNumber(runnerResult.x);
+  const y = readFiniteNumber(runnerResult.y);
+  const x2 = readFiniteNumber(runnerResult.x2);
+  const y2 = readFiniteNumber(runnerResult.y2);
+  return {
+    ...(x !== undefined ? { x1: x } : {}),
+    ...(y !== undefined ? { y1: y } : {}),
+    ...(x2 !== undefined ? { x2 } : {}),
+    ...(y2 !== undefined ? { y2 } : {}),
+  };
 }

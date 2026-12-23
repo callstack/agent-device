@@ -148,7 +148,7 @@ extension RunnerTests {
     let gestureStartUptimeMs = currentUptimeMs()
     do {
       timing = try measureGesture { outcome = try synthesize() }
-    } catch let refusal as RunnerGestureNotSent {
+    } catch let refusal as RunnerUnsupportedOperationRefusal where refusal.kind == .gestureNotSent {
       return .refused(
         timing: (gestureStartUptimeMs, currentUptimeMs()),
         refusal: .unsupported(message: refusal.message, hint: refusal.hint)

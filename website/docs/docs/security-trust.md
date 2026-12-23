@@ -41,9 +41,9 @@ The supported remote setup keeps the daemon and proxy HTTP listeners on `127.0.0
 
 In this setup the token and your device traffic travel between the two machines only inside TLS or SSH. See [Remote proxy setup](./remote-proxy.md) for the commands.
 
-Before agent-device sends a credential to a plain `http://` URL whose host is not loopback (`localhost`, `127.0.0.0/8`, or `::1`), agent-device 0.21.x warns on stderr, once per origin per loaded package. agent-device 0.22 refuses instead: it fails before it opens a connection, with reason `insecure_credential_transport`. This applies to the remote daemon URL, the cloud URL, the Metro bridge URL, and the upstream URL of [`@agent-device/proxy`](https://www.npmjs.com/package/@agent-device/proxy) with its default transport. Upload tickets are already refused: if a ticket points to plain HTTP, for example because `--public-origin` is missing, the client does not use it and uploads through the daemon URL instead.
+Starting in 0.22, agent-device refuses to send credentials over plain HTTP to hosts outside loopback (`localhost`, `127.0.0.0/8`, `::1`, or an IPv4-mapped loopback address such as `::ffff:127.0.0.1`). It fails before opening a connection with `INVALID_ARGS` and reason `insecure_credential_transport`. This applies to the remote daemon URL, the cloud URL, the Metro bridge URL, and the upstream URL of [`@agent-device/proxy`](https://www.npmjs.com/package/@agent-device/proxy) with its default transport. By default, if a direct-upload ticket points to a non-loopback HTTP URL, the client discards the ticket and uploads through the daemon URL.
 
-If your network already encrypts the route, for example a WireGuard or Tailscale address, you can allow plain HTTP for one process with `AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1`. This silences the warning and lifts the refusal. With this setting, anyone who can read the network path can read your token. Prefer Tailscale Serve or `ssh -L`, which need no override. `@agent-device/proxy` does not read this setting: give its default transport an https or loopback upstream, or supply your own `upstreamFetch`.
+If your network already encrypts the route, for example a WireGuard or Tailscale address, you can allow plain HTTP for one process with `AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1`. With this setting, anyone who can read the network path can read your token. Prefer Tailscale Serve or `ssh -L`, which need no override. `@agent-device/proxy` does not read this setting: give its default transport an https or loopback upstream, or supply your own `upstreamFetch`.
 
 You stay responsible for these points:
 
@@ -74,7 +74,7 @@ Some targets require local permissions or developer setup:
 
 - iOS, tvOS, and macOS automation uses Xcode tooling; physical devices may require signing or Developer Mode.
 - Android automation uses ADB and requires a trusted emulator or device connection.
-- Vega OS automation uses Vega CLI/VDA with the local Vega Virtual Device only; `agent-device` does not control physical devices that run Vega OS. Fire TV devices that run Fire OS are Android-based and automate over ADB as Android TV devices.
+- Vega OS automation controls only Vega devices you have put in developer mode and connected to the local Vega CLI and `vda`, including the Vega Virtual Device. `agent-device` reaches the device through the Vega CLI, `vda`, and the on-device Automation Toolkit. Without a `vda` that reaches the device, app open/close, remote keys, `back`, and `home` run through the Vega CLI alone, and the UI commands that need `vda` refuse. Fire TV devices that run Fire OS are Android-based and automate over ADB as Android TV devices.
 - macOS desktop automation requires Accessibility permission, and screen capture workflows may require Screen Recording permission.
 
 ## Network and updates

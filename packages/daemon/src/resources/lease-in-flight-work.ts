@@ -39,7 +39,10 @@ export class LeaseInFlightWorkRegistry {
     const entries = this.entriesByLeaseId.get(leaseId) ?? new Set<LeaseWorkEntry>();
     entries.add(entry);
     this.entriesByLeaseId.set(leaseId, entries);
-    return { leaseId, release: () => this.releasePass(leaseId, entries, entry) };
+    return {
+      leaseId,
+      release: () => this.releasePass(leaseId, entries, entry),
+    };
   }
 
   /**

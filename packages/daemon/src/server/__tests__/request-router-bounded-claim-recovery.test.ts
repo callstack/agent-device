@@ -693,17 +693,6 @@ test.each([
   },
 );
 
-test('bounded fresh foreground open narrows a mixed inventory through the open owner', async () => {
-  const ios = { ...makeIosDevice('SIM-FOREGROUND'), appleOs: 'ios' as const };
-  const android = makeAndroidDevice('emulator-5554');
-  const { handler, runtime } = route(ios, { inventory: [android, ios] });
-  const response = await handler(batchStep('open', { foreground: true }));
-  expect(response.ok).toBe(true);
-  expect(runtime.inspectFacts).toHaveBeenCalled();
-  expect(runtime.inspectFacts.mock.calls.every(([device]) => device.id === ios.id)).toBe(true);
-  expect(runtime.bind.mock.calls.every(([request]) => request.device.id === ios.id)).toBe(true);
-});
-
 test.each(['boot', 'shutdown'] as const)(
   'bounded %s selects a stopped Android AVD',
   async (command) => {

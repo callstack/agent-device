@@ -62,7 +62,9 @@ project's `.tmp/`. The scripts refuse other override paths. They clean build out
 directory for every platform and keep other entries. Without an override, they clean the default
 directory under `~/.agent-device/apple-runner/derived`.
 
-Android and macOS helper builds remain separate because they require their native toolchains:
+Android and macOS helper builds remain separate because they require their native toolchains.
+The macOS helper is part of the `@agent-device/macos` plugin and lives in
+`packages/platform-macos/macos-helper`:
 
 ```bash
 pnpm build:android
@@ -122,6 +124,13 @@ stay unpublished. The workflow supports these release modes:
   then drafts the release itself.
 - **Dry run**: a pull request that changes release tooling builds and verifies every package with a
   nightly version, and publishes nothing.
+
+Each push to `main` prepares the public companion packages for the next stable version.
+A stable release reuses a successful build for the same commit and version for up to seven days.
+If no matching build is available, Release packs the companions from source.
+If the archive digest or package set differs, Release stops.
+To rebuild from source, run **Release** on the same tag with `fresh_packages` selected.
+Both paths test the prepared tarballs and build the core and signed assets during Release.
 
 To retry a failed run, re-run its failed jobs, or run **Release** on the release tag. The
 publisher skips package versions that are already on npm, so a partial publish completes on the
@@ -273,7 +282,8 @@ refactors or when explicitly requested, run `pnpm check`. It walks the whole cat
 and receipt. It runs longer than the unit suite, Fallow, and the tooling gates alone. Both
 commands share one host lock and need macOS or Linux; on Windows, use the affected plan and direct
 focused checks. On a host without a Swift toolchain, `packaged-runner-swift` checks
-line numbering and skips its `swiftc -parse` half.
+comment removal and line numbering in packaged Swift and Objective-C sources. It skips
+`swiftc -parse`. The package gate repeats the source checks after a clean npm install.
 
 Lint limits `*.test.{ts,tsx,mjs}` files throughout the repository and production `.ts`, `.tsx`,
 and `.mjs` files under `src/` and package `src/` to 1,000 lines, including comments and blank lines.

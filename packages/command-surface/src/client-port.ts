@@ -1,6 +1,6 @@
 // The client port the command definitions invoke: the typed Node client surface as the command
-// layer calls it. Stated in terms of contracts and command-registry vocabulary only; the published
-// SDK re-exports these two names from `src/client/client-types.ts` (ADR 0008).
+// layer calls it. It uses contracts and command-registry vocabulary.
+// The SDK re-exports `AgentDeviceClient` (ADR 0008).
 import type {
   AgentDeviceCapabilitiesResult,
   AgentDeviceClientConfig,
@@ -19,6 +19,7 @@ import type {
   AppListOptions,
   AppOpenOptions,
   AppOpenResult,
+  AppPullOptions,
   AppPushOptions,
   ActionButtonCommandOptions,
   FoldCommandOptions,
@@ -26,6 +27,7 @@ import type {
   AppSwitcherCommandOptions,
   AppTriggerEventOptions,
   AppUninstallOptions,
+  AppUninstallResponse,
   AudioOptions,
   BackCommandOptions,
   BatchRunOptions,
@@ -59,7 +61,15 @@ import type {
   LeaseScopedOptions,
   HumanControlHold,
   HumanControlHoldOptions,
+  LogsClearOptions,
+  LogsClearResult,
+  LogsMarkOptions,
+  LogsMarkResult,
   LogsOptions,
+  LogsReadOptions,
+  LogsReadResult,
+  LogsStartOptions,
+  LogsStartResult,
   LongPressOptions,
   MaterializationReleaseOptions,
   MaterializationReleaseResult,
@@ -93,6 +103,7 @@ import type {
   LockScreenCommandOptions,
   TypeTextOptions,
   ViewportCommandOptions,
+  VoiceOverCommandOptions,
   WaitCommandOptions,
 } from '@agent-device/contracts/client';
 import type {
@@ -107,6 +118,8 @@ import type { BatchRunResult } from '@agent-device/command-registry/batch';
 import type {
   AgentArtifactsResult,
   CloudProviderSessionResult,
+  DebugCrashesOptions,
+  DebugCrashesResult,
   DebugSymbolsOptions,
   DebugSymbolsResult,
 } from '@agent-device/contracts/observability';
@@ -131,6 +144,7 @@ export type AgentDeviceCommandClient = {
   appState: (options?: AppStateCommandOptions) => Promise<CommandResult<'appstate'>>;
   keyboard: (options?: KeyboardCommandOptions) => Promise<CommandResult<'keyboard'>>;
   clipboard: (options: ClipboardCommandOptions) => Promise<CommandResult<'clipboard'>>;
+  voiceover: (options?: VoiceOverCommandOptions) => Promise<CommandResult<'voiceover'>>;
   reactNative: (options: ReactNativeCommandOptions) => Promise<CommandRequestResult>;
   doctor: (options?: DoctorCommandOptions) => Promise<CommandResult<'doctor'>>;
   /**
@@ -172,7 +186,9 @@ export type AgentDeviceClient = {
   apps: {
     install: (options: AppInstallOptions) => Promise<AppDeployResult>;
     reinstall: (options: AppDeployOptions) => Promise<AppDeployResult>;
-    uninstall: (options: AppUninstallOptions) => Promise<CommandResult<'uninstall'>>;
+    uninstall: (
+      options: AppUninstallOptions,
+    ) => Promise<AppUninstallResponse & CommandRequestResult>;
     installFromSource: (
       options: AppInstallFromSourceOptions,
     ) => Promise<AppInstallFromSourceResult>;
@@ -180,6 +196,7 @@ export type AgentDeviceClient = {
     open: (options: AppOpenOptions) => Promise<AppOpenResult>;
     close: (options?: AppCloseOptions) => Promise<AppCloseResult>;
     push: (options: AppPushOptions) => Promise<CommandResult<'push'>>;
+    pull: (options: AppPullOptions) => Promise<CommandResult<'pull'>>;
     triggerEvent: (options: AppTriggerEventOptions) => Promise<CommandResult<'trigger-app-event'>>;
   };
   materializations: {
@@ -190,7 +207,7 @@ export type AgentDeviceClient = {
     heartbeat: (options: LeaseScopedOptions) => Promise<Lease>;
     release: (
       options: LeaseScopedOptions,
-    ) => Promise<{ released: boolean; provider?: CloudProviderSessionResult }>;
+    ) => Promise<{ released: boolean; absent?: true; provider?: CloudProviderSessionResult }>;
     humanControl: {
       list: (options?: AgentDeviceRequestOverrides) => Promise<HumanControlHold[]>;
       put: (
@@ -225,7 +242,7 @@ export type AgentDeviceClient = {
     focus: (options: FocusOptions) => Promise<CommandRequestResult>;
     type: (options: TypeTextOptions) => Promise<CommandRequestResult>;
     fill: (options: FillOptions) => Promise<CommandResult<'fill'>>;
-    scroll: (options: ScrollOptions) => Promise<CommandRequestResult>;
+    scroll: (options: ScrollOptions) => Promise<CommandResult<'scroll'> & CommandRequestResult>;
     pinch: (options: PinchOptions) => Promise<CommandRequestResult>;
     rotateGesture: (options: RotateGestureOptions) => Promise<CommandRequestResult>;
     transformGesture: (options: TransformGestureOptions) => Promise<CommandRequestResult>;
@@ -243,13 +260,18 @@ export type AgentDeviceClient = {
   };
   observability: {
     perf: (options: PerfOptions) => Promise<CommandRequestResult>;
-    logs: (options?: LogsOptions) => Promise<CommandRequestResult>;
+    logs(options: LogsReadOptions): Promise<LogsReadResult>;
+    logs(options: LogsStartOptions): Promise<LogsStartResult>;
+    logs(options: LogsClearOptions): Promise<LogsClearResult>;
+    logs(options: LogsMarkOptions): Promise<LogsMarkResult>;
+    logs(options?: LogsOptions): Promise<CommandRequestResult>;
     events: (options?: EventsOptions) => Promise<CommandRequestResult>;
     network: (options?: NetworkOptions) => Promise<CommandRequestResult>;
     audio: (options?: AudioOptions) => Promise<CommandRequestResult>;
   };
   debug: {
     symbols: (options: DebugSymbolsOptions) => Promise<DebugSymbolsResult>;
+    crashes: (options?: DebugCrashesOptions) => Promise<DebugCrashesResult>;
   };
   recording: {
     record: (options: RecordOptions) => Promise<CommandResult<'record'>>;

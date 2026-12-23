@@ -88,6 +88,7 @@ describe('Apple app-log runtime', () => {
     await expect(
       binding.operations.appLogStart?.({
         sessionId: 'session',
+        lifetimeId: 'lifetime-1',
         appBundleId: 'com.example.app',
         outputPath: '/tmp/app.log',
         fence: { token: 'fence', generation: 1 },
@@ -106,7 +107,7 @@ describe('Apple app-log runtime', () => {
       '--level',
       'info',
       '--predicate',
-      expect.stringContaining('com.example.app'),
+      'processImagePath BEGINSWITH "/tmp/Example.app/"',
     ]);
   });
 
@@ -142,6 +143,7 @@ describe('Apple app-log runtime', () => {
     await expect(
       binding.operations.appLogStart?.({
         sessionId: 'session',
+        lifetimeId: 'lifetime-1',
         appBundleId: 'com.example.app',
         outputPath: '/tmp/other/app.log',
         fence: { token: 'fence', generation: 1 },
@@ -177,6 +179,7 @@ describe('Apple app-log runtime', () => {
         ? binding.operations.appLogDoctor?.({ appBundleId: 'com.example.app' })
         : binding.operations.appLogStart?.({
             sessionId: 'session',
+            lifetimeId: 'lifetime-1',
             appBundleId: 'com.example.app',
             outputPath: '/tmp/app.log',
             fence: { token: 'fence', generation: 1 },

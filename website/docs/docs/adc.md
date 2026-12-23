@@ -1,0 +1,92 @@
+---
+title: ADC
+---
+
+ADC provides Android phones and Android TVs. Install Android SDK Platform-Tools on the Mac or Linux host running the daemon. Each lease uses a private ADB server.
+
+The private server sets `ADB_BURST_MODE=1` regardless of your shell setting. When both ends support `delayed_ack`, ADB can send multiple chunks of an APK before waiting for a reply. This setting leaves your local ADB server unchanged.
+
+`settings text-size` reads the device font scale. `settings location on|off`, `settings appearance` and `settings locale` change the leased device as they change a local Android phone. `settings permission` changes only the session app: open the app first, and do not name another app with `--app`. `settings location set` needs an emulator and fails with `UNSUPPORTED_OPERATION` and reason `unsupported-device-kind`. Other settings are unavailable on ADC devices.
+
+From a checkout containing the ADC plugin on `0.22`, you can build and install the plugin before its npm release.
+
+```bash
+pnpm --filter @agent-device/adc pack --pack-destination /tmp
+agent-device plugins add /tmp/agent-device-adc-0.22.0-dev.2.tgz
+```
+
+### Android builds
+
+Include `arm64-v8a` libraries for ARM64-only images. An x86_64-only APK cannot run on those images. The plugin gives `adb install` 120 seconds, including transfer. The largest APK that fits depends on upload speed. For large development builds, remove unused ABIs or use a smaller test APK.
+
+The lease uses a private ADB server. The device may be absent from your default `adb devices` list. The plugin does not support `open --metro-port`. For a private Metro connection on hosted Android, use [Limrun](/docs/device-clouds#metro-hot-reload).
+
+### Rent a device
+
+For Android phones without an ADC account, [compare hosted providers](https://router.agent-device.dev/providers) and [book through DeviceRouter](/docs/device-clouds#devicerouter).
+
+Create an ADC workspace API key under Cloud Devices on [Callstack Platform](https://platform.callstack.com). Set `ADC_API_KEY` in the daemon environment, then connect and open an app.
+
+```bash
+agent-device connect adc --platform android --target tv --session tv
+agent-device open com.android.tv.settings --session tv
+# Prints the first interactive snapshot; refs vary.
+agent-device disconnect --session tv
+```
+
+Use `--target mobile` for a phone. The provider verifies the workspace key at connect time, creates the lease on first use and releases it on teardown. Direct bookings have a two-hour maximum from creation. For a self-hosted ADC instance, set `ADC_API_URL` to its trusted HTTPS origin. Both connection modes verify the WebSocket endpoint against this origin.
+
+### Attach to an existing lease
+
+The lease owner creates a lease with its ADC workspace key and calls `POST /v2/leases/{id}/access` when the lease becomes active. Give the client the returned `websocket_url` as `ADC_ADB_WEBSOCKET_URL` and the lease's `token` as `ADC_LEASE_TOKEN`. Use a daemon environment containing only these scoped credentials for ADC. Start a separate daemon state directory for each attached lease.
+
+Run the same connect, open and disconnect commands with the leased form factor. Disconnect closes your local ADB tunnel. The lease owner handles release and billing.
+
+### Connect a development build to local Metro
+
+With a local daemon, start Metro in your app’s project directory. Install the Android development build on the ADC session. From the same directory, open the app with your package name, port and session name.
+
+```bash
+agent-device open com.example.app --metro-port 8081 --session phone
+```
+
+The client verifies the Metro project. The ADC plugin forwards the port through the lease’s private ADB server. Close the app session or disconnect to remove the forwarding. You don’t need a public tunnel or a separate `adb reverse` command.
+
+### Read performance data
+
+On an open session, use the same commands as on a local Android device. Pass the session name of your lease; these examples use `phone`:
+
+```bash
+agent-device perf frames --json --session phone
+agent-device perf memory sample --json --session phone
+agent-device perf memory snapshot --kind android-hprof --out ./heap.hprof --session phone
+agent-device perf cpu profile start --kind simpleperf --out ./cpu.perf.data --session phone
+agent-device perf cpu profile stop --kind simpleperf --out ./cpu.perf.data --session phone
+agent-device perf cpu profile report --kind simpleperf --out ./cpu-report.json --session phone
+agent-device perf trace start --kind perfetto --out ./app.perfetto-trace --session phone
+agent-device perf trace stop --kind perfetto --out ./app.perfetto-trace --session phone
+```
+
+These commands run over the lease's ADB connection, including a stop or cleanup in a later command. Artifacts download to the daemon host. A heap snapshot needs an app that permits heap dumps. Reading frame statistics resets the app's frame counters, as it does locally.
+
+`stop` ends the capture, downloads its artifact and deletes the device file. If the deletion cannot be confirmed, `stop` fails with reason `cleanup-unconfirmed`. Run `stop` again with the same output path: it repeats only the device file deletion, never stops the profiler twice, and returns the first stop's result. The download is yours once `stop` has pulled it. `perf cpu profile report` then summarizes the stopped Simpleperf profile on the same lease device; keep the profile at its stop path until the report runs. If the lease no longer holds that device, the report fails with `DEVICE_NOT_FOUND`.
+
+The device must provide the `simpleperf` or `perfetto` binary; otherwise start fails with `UNSUPPORTED_OPERATION`. Simpleperf records only debuggable or profileable apps, in the app's own context with `--app`, whatever the device's perf hardening. For any other app, start fails with `COMMAND_FAILED` and a hint to use a debuggable or profileable build. Perfetto needs the device's trace service.
+
+Stop a capture before you disconnect. Disconnect stops the profiler and deletes its device file before it releases the lease. Like other session resources, a cleaned capture adds nothing to the close output: close reports only the cleanup steps that failed. If the lease connection ended first, that cleanup cannot reach the device. When the app close fails too, as it does without the connection, the close error names that failure, for example reason `android-process-probe-unavailable`; the lease is still released. The capture record stays `cleanup-pending` with reason `cleanup-unconfirmed`. A daemon restart ends the lease connection too; the daemon keeps the capture record but cannot clean the device. In both cases the profiler stops by itself after one hour, and its file stays on the device.
+
+### Stream app logs
+
+Use the same `logs` commands as on a local Android device:
+
+```bash
+agent-device logs start --session phone
+agent-device logs read --session phone
+agent-device logs stop --session phone
+```
+
+`logs` streams `logcat` for the session's app over the lease's ADB connection, including the process lookups after an app restart and the stop in a later command. The stream starts at the device time of `logs start`, read to the millisecond or finer, so lines an earlier session left in the device buffer are not included. Each line starts with its device time, which `logs read --json` reports as `timestamp`. `logs start` fails with `COMMAND_FAILED` when the device cannot report that time or does not answer. When the lease's device connection closes, the reason is `owner-unavailable`. A running stream then ends in the `failed` state, and `logs path` and `logs stop` report `failureReason: owner-unavailable`. An adb refusal, such as an unauthorized or missing device, does not end a running stream: it keeps polling until the app process answers again. If `logs stop` cannot confirm its cleanup, it fails with `cleanup-pending`; run it again. When the lease ends, the session ends with it: `logs read` reports reason `provider-instance-ended`, and a new `logs start` fails with `SESSION_NOT_FOUND`.
+
+Stop a log stream before you disconnect. A daemon restart also ends the lease connection. The lines written before the connection ended stay in the session's `app.log`.
+
+Screen recording is unavailable on ADC devices: `record start` fails with `UNSUPPORTED_OPERATION` and reason `unsupported-provider-mode`.

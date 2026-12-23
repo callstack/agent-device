@@ -10,7 +10,10 @@ import { buildUiHierarchySnapshot, parseUiHierarchyTree } from '../ui-hierarchy.
 import { buildAndroidSnapshotClickabilityEvidence } from '../snapshot-clickability.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { AndroidAdbExecutor } from '../snapshot-helper.ts';
-import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from './test-utils/android-snapshot-helper.ts';
+import {
+  ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
+  trustedInstalledSnapshotHelperResult,
+} from './test-utils/android-snapshot-helper.ts';
 import { resetAndroidSnapshotHelperInstallCache } from '../snapshot-helper-install.ts';
 import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
 import { androidSnapshotPublicationInput } from '../snapshot-capture.ts';
@@ -87,6 +90,27 @@ test('retains Android helper clickable facts from the same hierarchy projection'
   assert.equal(readSnapshotClickabilityEvidence(publicSnapshot), undefined);
 });
 
+test('only raw Android nodes report observed accessibility importance', () => {
+  const tree = parseUiHierarchyTree(`<hierarchy>
+    <node ax-id="0" text="Shown" bounds="[0,0][80,40]" clickable="true" important="true" />
+    <node ax-id="1" text="Hidden" bounds="[0,40][80,80]" clickable="true" important="false" />
+    <node ax-id="2" text="Unknown" bounds="[0,80][80,120]" clickable="true" />
+  </hierarchy>`);
+  const raw = buildUiHierarchySnapshot(tree, undefined, { raw: true });
+  assert.deepEqual(
+    raw.nodes.map((node) => node.importantForAccessibility),
+    [true, false, undefined],
+  );
+  assert.equal('importantForAccessibility' in raw.nodes[2]!, false);
+
+  const regular = buildUiHierarchySnapshot(tree, undefined, {});
+  assert.equal(regular.nodes.length, 3);
+  assert.equal(
+    regular.nodes.some((node) => 'importantForAccessibility' in node),
+    false,
+  );
+});
+
 test('the regular projection keeps the clickability facts off the node', () => {
   const built = buildUiHierarchySnapshot(
     parseUiHierarchyTree(`<hierarchy>
@@ -126,13 +150,8 @@ test('the regular projection keeps the clickability facts off the node', () => {
 test('snapshotAndroid captures the hierarchy once and publishes the clickability it retains', async () => {
   let hierarchyCaptures = 0;
   const helperAdb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) {
-      return {
-        exitCode: 0,
-        stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode=13004',
-        stderr: '',
-      };
-    }
+    const installedHelper = trustedInstalledSnapshotHelperResult(args);
+    if (installedHelper) return installedHelper;
     if (args[0] === 'shell' && args[1] === 'am' && args[2] === 'force-stop') {
       return { exitCode: 0, stdout: '', stderr: '' };
     }

@@ -540,6 +540,36 @@ test('verifyAndroidFilledTextInHierarchy rejects near-complete prefixes', () => 
   assert.equal(verification.actual, 'filed the expens');
 });
 
+test('a clipped text prefix does not verify an equal-length fill or answer a text read', () => {
+  const complete = androidInputXml({ text: 'filed the expense' });
+  const clipped = complete.replace(
+    'text="filed the expense"',
+    'text="filed the expense" text-clipped="true"',
+  );
+
+  assert.equal(verifyAndroidFilledTextInHierarchy(complete, 10, 10, 'filed the expense').ok, true);
+  const clippedVerification = verifyAndroidFilledTextInHierarchy(
+    clipped,
+    10,
+    10,
+    'filed the expense',
+  );
+  assert.equal(clippedVerification.ok, false);
+  assert.equal(clippedVerification.actual, null);
+  assert.equal(readAndroidTextAtPointInHierarchy(complete, 10, 10), 'filed the expense');
+  assert.equal(readAndroidTextAtPointInHierarchy(clipped, 10, 10), null);
+});
+
+test('a clipped text prefix verifies a longer expected value only when it is that value prefix', () => {
+  const clipped = androidInputXml({ text: 'abcde' }).replace(
+    'text="abcde"',
+    'text="abcde" text-clipped="true"',
+  );
+
+  assert.equal(verifyAndroidFilledTextInHierarchy(clipped, 10, 10, 'abcdefgh').ok, true);
+  assert.equal(verifyAndroidFilledTextInHierarchy(clipped, 10, 10, 'abcxefgh').ok, false);
+});
+
 test('verifyAndroidFilledTextInHierarchy does not treat inputmethod substring as IME ownership', () => {
   const verification = verifyAndroidFilledTextInHierarchy(
     appPackageWithInputMethodSubstringHierarchy(),
@@ -711,7 +741,13 @@ test('fillAndroid confirms a moved clear through one warm helper', async () => {
       exec: async (args, options) => {
         if (isDeleteKey(args)) typed = '';
         if (isTextInput(args)) typed = args[3] ?? '';
-        if (args.includes('--show-versioncode')) return provider.exec(args, options);
+        if (
+          args.join(' ').includes('dumpsys package') ||
+          (args[0] === 'shell' && args[1] === 'pm' && args[2] === 'path') ||
+          args[0] === 'pull'
+        ) {
+          return provider.exec(args, options);
+        }
         if (args[0] === 'shell' && args[1] !== 'am') return adbResult('');
         return await provider.exec(args, options);
       },

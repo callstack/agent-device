@@ -1,11 +1,16 @@
 import type Limrun from '@limrun/api';
-import { NotFoundError } from '@limrun/api';
 import { createInstanceClient as createAndroidInstanceClient } from '@limrun/api/instance-client';
 import { createInstanceClient as createIosInstanceClient } from '@limrun/api/ios-client';
 import { AsyncCleanupStack } from '@agent-device/contracts/async-lifecycle';
 import type { LimrunAppLogDescriptor } from './app-log-descriptor.ts';
 import type { LimrunAppLogReader, LimrunAppLogReconnectOutcome } from './app-log-runtime.ts';
-import { requireLimrunOrgClient } from './client-options.ts';
+import { fromLimrunOrgApi, isLimrunApiNotFound, requireLimrunOrgClient } from './client-options.ts';
+import { connectLimrunInstanceClient } from './instance-error-scrubbing.ts';
+import {
+  connectLimrunHostAdbSerial,
+  readLimrunAndroidLogs,
+  runLimrunAndroidAdbCommand,
+} from './android.ts';
 import { attachedLimrunInstanceId } from './device.ts';
 import type {
   LimrunAndroidInstanceAccess,
@@ -46,14 +51,9 @@ async function acquireReader(options: ReconnectOptions): Promise<LimrunAppLogRec
     );
   }
   const limrun = requireLimrunOrgClient(options.limrun, 'Reconnecting app logs');
-  try {
-    return options.descriptor.platform === 'ios'
-      ? await reconnectIos({ ...options, limrun })
-      : await reconnectAndroid({ ...options, limrun });
-  } catch (error) {
-    if (error instanceof NotFoundError) return { status: 'missing' };
-    throw error;
-  }
+  return options.descriptor.platform === 'ios'
+    ? await reconnectIos({ ...options, limrun })
+    : await reconnectAndroid({ ...options, limrun });
 }
 
 async function reconnectAttached(
@@ -106,11 +106,7 @@ async function openIosReader(
   descriptor: LimrunAppLogDescriptor,
   dependencies: LimrunRuntimeDependencies,
 ): Promise<LimrunAppLogReconnectOutcome> {
-  const client = await createIosInstanceClient({
-    apiUrl: access.apiUrl,
-    token: access.token,
-    logLevel: 'warn',
-  });
+  const client = await connectLimrunInstanceClient(createIosInstanceClient, access);
   let logs: ReturnType<typeof dependencies.ios.createAppLogReader>;
   try {
     logs = dependencies.ios.createAppLogReader({ ...access, client });
@@ -169,28 +165,42 @@ async function openAndroidReader(
   descriptor: LimrunAppLogDescriptor,
   dependencies: LimrunRuntimeDependencies,
 ): Promise<LimrunAppLogReconnectOutcome> {
-  const client = await createAndroidInstanceClient({
-    apiUrl: access.apiUrl,
-    adbUrl: access.adbUrl,
-    token: access.token,
-    logLevel: 'warn',
-  });
+  const client = await connectLimrunInstanceClient(createAndroidInstanceClient, access);
   const rollback = new AsyncCleanupStack();
   let adopted = false;
   rollback.defer(async () => {
     if (!adopted) client.disconnect();
   });
   try {
-    const tunnel = await client.startAdbTunnel();
-    rollback.defer(async () => {
-      if (!adopted) tunnel.close();
+    const { publishLimrunHostAdbTunnel } = await import('./host-adb-tunnel.ts');
+    const { tunnel, serial, releaseHostSerial } = await publishLimrunHostAdbTunnel({
+      adbUrl: access.adbUrl,
+      token: access.token,
+      dependencies,
+      connect: async (serial) =>
+        await connectLimrunHostAdbSerial(dependencies, access.token, serial),
     });
-    const serial = `${tunnel.address.address}:${tunnel.address.port}`;
+    rollback.defer(async () => {
+      if (adopted) return;
+      await dependencies.host
+        .runAdb(dependencies.android.hostAdbInvocation(['disconnect', serial]), {
+          allowFailure: true,
+          timeoutMs: 10_000,
+        })
+        .catch(() => undefined);
+      try {
+        tunnel.close();
+      } finally {
+        releaseHostSerial();
+      }
+    });
     const adb = async (
       args: readonly string[],
       commandOptions?: Parameters<LimrunRuntimeDependencies['host']['runAdb']>[1],
     ) =>
-      await dependencies.host.runAdb(
+      await runLimrunAndroidAdbCommand(
+        dependencies,
+        access.token,
         dependencies.android.deviceAdbInvocation(serial, args),
         commandOptions,
       );
@@ -200,7 +210,7 @@ async function openAndroidReader(
       instanceId: descriptor.instanceId,
       ownership: descriptor.ownership,
       readLogs: async (_appBundleId, lineLimit) =>
-        await dependencies.android.readLogs(adb, lineLimit),
+        await readLimrunAndroidLogs(dependencies, access.token, adb, lineLimit),
       [Symbol.asyncDispose]: async () => {
         await dependencies.host
           .runAdb(dependencies.android.hostAdbInvocation(['disconnect', serial]), {
@@ -209,7 +219,9 @@ async function openAndroidReader(
           })
           .catch(() => undefined);
         const results = await Promise.allSettled([
-          Promise.resolve().then(() => tunnel.close()),
+          Promise.resolve()
+            .then(() => tunnel.close())
+            .finally(releaseHostSerial),
           Promise.resolve().then(() => client.disconnect()),
         ]);
         const failures = results.flatMap((result) =>
@@ -240,7 +252,13 @@ async function selectOwnedActiveInstance<Instance extends ReconnectableLimrunIns
   | Readonly<{ status: 'active'; instance: Instance; apiUrl: string; token: string }>
   | Extract<LimrunAppLogReconnectOutcome, { status: 'missing' | 'ownership-lost' }>
 > {
-  const instance = await load();
+  let instance: Instance;
+  try {
+    instance = await fromLimrunOrgApi(load());
+  } catch (error) {
+    if (isLimrunApiNotFound(error)) return { status: 'missing' };
+    throw error;
+  }
   if (!hasDescriptorOwnership(instance.metadata.labels, descriptor)) {
     return { status: 'ownership-lost' };
   }

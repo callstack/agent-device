@@ -77,6 +77,7 @@ type MaterializationCase = {
   name: string;
   command: string;
   positionals?: string[];
+  flags?: { kind: string };
   registered?: string;
   localPath: string;
   field?: string;
@@ -140,12 +141,79 @@ test.for<MaterializationCase>([
     expected: 'cwd/clip.mp4',
   },
   {
-    name: 'a perf cpu profile stop accepts the echo of its start destination',
+    name: 'a perf cpu profile stop refuses a hostile response localPath',
     command: 'perf',
     positionals: ['cpu', 'profile', 'stop'],
-    localPath: 'client/cpu.trace',
+    field: 'outPath',
+    localPath: '../../etc/x',
     fileName: 'cpu.trace',
-    expected: 'client/cpu.trace',
+    generatedName: /^perf-[0-9a-f-]{36}$/,
+  },
+  {
+    name: 'a trace stop refuses an absolute response localPath',
+    command: 'trace',
+    positionals: ['stop'],
+    field: 'outPath',
+    localPath: '/etc/x',
+    fileName: '../../x',
+    generatedName: /^trace-[0-9a-f-]{36}\.log$/,
+  },
+  {
+    name: 'a perf cpu profile report keeps a json suffix, not the daemon-supplied name',
+    command: 'perf',
+    positionals: ['cpu', 'profile', 'report', 'xctrace'],
+    field: 'outPath',
+    localPath: '/etc/x',
+    fileName: 'report.sh',
+    generatedName: /^perf-[0-9a-f-]{36}\.json$/,
+  },
+  {
+    name: 'an xctrace capture stop keeps an archive suffix',
+    command: 'perf',
+    positionals: ['trace', 'stop', 'xctrace'],
+    field: 'outPath',
+    localPath: '/etc/x',
+    fileName: 'capture.exe',
+    generatedName: /^perf-[0-9a-f-]{36}\.tar\.gz$/,
+  },
+  {
+    name: 'a perf memory snapshot keeps the suffix of its kind',
+    command: 'perf',
+    positionals: ['memory', 'snapshot'],
+    flags: { kind: 'android-hprof' },
+    field: 'outPath',
+    localPath: '/etc/x',
+    fileName: 'heap.sh',
+    generatedName: /^perf-[0-9a-f-]{36}\.hprof$/,
+  },
+  {
+    name: 'a Limrun iOS memory report keeps a text suffix',
+    command: 'perf',
+    positionals: ['memory', 'snapshot'],
+    flags: { kind: 'memory-report' },
+    field: 'outPath',
+    localPath: '/etc/x',
+    fileName: 'report.sh',
+    generatedName: /^perf-[0-9a-f-]{36}\.txt$/,
+  },
+  {
+    name: 'a perfetto trace stop keeps the suffix of its kind',
+    command: 'perf',
+    positionals: ['trace', 'stop'],
+    flags: { kind: 'perfetto' },
+    field: 'outPath',
+    localPath: '/etc/x',
+    fileName: 'x.sh',
+    generatedName: /^perf-[0-9a-f-]{36}\.perfetto-trace$/,
+  },
+  {
+    name: 'a trace stop with its own --out writes there',
+    command: 'trace',
+    positionals: ['stop', 'client/t.trace'],
+    field: 'outPath',
+    registered: 'client/t.trace',
+    localPath: '/etc/x',
+    expected: 'client/t.trace',
   },
   ...(process.platform === 'win32' ? [] : posixNameCases),
 ])('remote artifact materialization: $name', async (c, t) => {
@@ -163,6 +231,7 @@ test.for<MaterializationCase>([
         command: c.command,
         session: 'capture',
         positionals: c.positionals ?? ['stop'],
+        ...(c.flags ? { flags: c.flags } : {}),
         meta: {
           cwd: inRoot('cwd'),
           ...(c.registered ? { clientArtifactPaths: { [field]: inRoot(c.registered) } } : {}),
@@ -194,6 +263,52 @@ test.for<MaterializationCase>([
     }
     expect(fs.readFileSync(String(saved), 'utf8')).toBe('artifact-bytes');
     expect(fs.existsSync(inRoot('outside'))).toBe(false);
+  } finally {
+    await closeLoopbackServer(server);
+  }
+});
+
+test('a directory-shaped trace response is refused and keeps the existing output file', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t, 'remote artifact download')) return;
+  const root = mkdtempForTestSync('agent-device-remote-artifact-capture-dir-');
+  const outPath = path.join(root, 't.trace');
+  fs.writeFileSync(outPath, 'previous-bytes');
+  let requests = 0;
+  const server = http.createServer((_req, res) => {
+    requests += 1;
+    res.writeHead(500).end();
+  });
+  try {
+    const port = await listenOnLoopback(server);
+    await expect(
+      materializeRemoteArtifacts(
+        { baseUrl: `http://127.0.0.1:${port}`, token: 'secret' },
+        {
+          token: 'secret',
+          command: 'trace',
+          session: 'capture',
+          positionals: ['stop', outPath],
+          meta: { cwd: root, clientArtifactPaths: { outPath } },
+        },
+        {
+          ok: true,
+          data: {
+            artifacts: [
+              {
+                artifactId: 'a1',
+                field: 'outPath',
+                artifactType: 'test-artifacts',
+                path: '/daemon/x',
+              },
+            ],
+          },
+        },
+        createTestHostEnvironment(),
+        path.join(root, 'state'),
+      ),
+    ).rejects.toMatchObject({ details: { reason: 'remote_capture_output_directory_shaped' } });
+    expect(requests).toBe(0);
+    expect(fs.readFileSync(outPath, 'utf8')).toBe('previous-bytes');
   } finally {
     await closeLoopbackServer(server);
   }
@@ -278,6 +393,59 @@ test.for<InvalidNameCase>([
     });
     expect(requested).toEqual([]);
     expect(fs.readdirSync(cwd)).toEqual([]);
+  } finally {
+    await closeLoopbackServer(server);
+  }
+});
+
+type FailedTransfer = { name: string; serve: (res: http.ServerResponse) => void };
+
+test.for<FailedTransfer>([
+  {
+    name: 'the transfer is refused',
+    serve: (res: http.ServerResponse) => res.writeHead(500).end(),
+  },
+  {
+    name: 'the transfer drops mid-body',
+    serve: (res: http.ServerResponse) => {
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': '64' });
+      res.write('partial');
+      res.destroy();
+    },
+  },
+])('a perf memory snapshot keeps an existing --out file when $name', async ({ serve }, t) => {
+  if (await skipWhenLoopbackUnavailable(t, 'remote artifact download')) return;
+  const root = mkdtempForTestSync('agent-device-remote-memory-report-');
+  const outPath = path.join(root, 'previous.txt');
+  fs.writeFileSync(outPath, 'previous report');
+  const server = http.createServer((_req, res) => serve(res));
+  try {
+    const port = await listenOnLoopback(server);
+    const outcome = await materializeRemoteArtifacts(
+      { baseUrl: `http://127.0.0.1:${port}`, token: 'secret' },
+      {
+        token: 'secret',
+        command: 'perf',
+        session: 'capture',
+        positionals: ['memory', 'snapshot'],
+        flags: { kind: 'memory-report' },
+        meta: { cwd: root, clientArtifactPaths: { outPath } },
+      },
+      {
+        ok: true,
+        data: {
+          artifacts: [
+            { artifactId: 'a1', field: 'outPath', artifactType: 'perf', path: '/daemon/r.txt' },
+          ],
+        },
+      },
+      createTestHostEnvironment(),
+      path.join(root, 'state'),
+    ).catch((error: unknown) => error);
+
+    expect(outcome).not.toMatchObject({ ok: true, data: { outPath } });
+    expect(fs.readFileSync(outPath, 'utf8')).toBe('previous report');
+    expect(fs.readdirSync(root).filter((name) => name !== 'state')).toEqual(['previous.txt']);
   } finally {
     await closeLoopbackServer(server);
   }

@@ -4,25 +4,25 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { SCREENSHOT_FULLSCREEN_REASONS } from '@agent-device/contracts/capture';
 import type { PressPointOptions } from '@agent-device/contracts/interactor-types';
 import {
-  SESSION_SURFACES,
+  MACOS_SESSION_SURFACES,
+  type MacOsSessionSurface,
   type MacOsSurfaceBackend,
-  type SessionSurface,
 } from '@agent-device/contracts/session';
 
-vi.mock('../os/macos/helper.ts', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../os/macos/helper.ts')>();
-  return {
-    ...actual,
-    runMacOsScreenshotAction: vi.fn(async (outPath: string) => ({ path: outPath })),
-    runMacOsSnapshotAction: vi.fn(async (surface: SessionSurface) => ({
-      surface,
+// The installed macOS leaf, as the Apple owner reaches it: one recorded entry point per helper
+// operation the owner delegates.
+vi.mock('../core/macos-desktop.ts', () => {
+  const operations = {
+    screenshot: vi.fn(async (outPath: string) => ({ path: outPath })),
+    captureSurfaceSnapshot: vi.fn(async () => ({
       nodes: [],
       truncated: false,
       backend: 'macos-helper' as const,
     })),
-    runMacOsReadTextAction: vi.fn(async () => ({ text: 'helper' })),
-    runMacOsPressAction: vi.fn(async (x: number, y: number) => ({ x, y })),
+    readTextAtPoint: vi.fn(async () => ({ text: 'helper' })),
+    press: vi.fn(async (x: number, y: number) => ({ x, y })),
   };
+  return { macOsDesktop: () => operations };
 });
 
 vi.mock('../core/screenshot.ts', async (importOriginal) => {
@@ -43,16 +43,18 @@ vi.mock('../core/runner-client.ts', async (importOriginal) => {
 });
 
 import { createAppleInteractor } from '../interactor.ts';
-import {
-  runMacOsPressAction,
-  runMacOsReadTextAction,
-  runMacOsScreenshotAction,
-  runMacOsSnapshotAction,
-} from '../os/macos/helper.ts';
+import { macOsDesktop } from '../core/macos-desktop.ts';
 import { captureScreenshotViaRunner, screenshotIos } from '../core/screenshot.ts';
 import { runAppleRunnerCommand } from '../core/runner-client.ts';
 
 bindTestCommandHost();
+
+const {
+  screenshot: runMacOsScreenshotAction,
+  captureSurfaceSnapshot: runMacOsSnapshotAction,
+  readTextAtPoint: runMacOsReadTextAction,
+  press: runMacOsPressAction,
+} = macOsDesktop();
 
 const macOsDevice: DeviceInfo = {
   platform: 'apple',
@@ -64,7 +66,7 @@ const macOsDevice: DeviceInfo = {
   booted: true,
 };
 
-const MACOS_SURFACE_BACKENDS: Record<SessionSurface, MacOsSurfaceBackend> = {
+const MACOS_SURFACE_BACKENDS: Record<MacOsSessionSurface, MacOsSurfaceBackend> = {
   app: 'xctest',
   'frontmost-app': 'macos-helper',
   desktop: 'macos-helper',
@@ -72,11 +74,11 @@ const MACOS_SURFACE_BACKENDS: Record<SessionSurface, MacOsSurfaceBackend> = {
 };
 
 const SURFACE_ROWS = [
-  ...SESSION_SURFACES.map((surface) => [surface, MACOS_SURFACE_BACKENDS[surface]] as const),
+  ...MACOS_SESSION_SURFACES.map((surface) => [surface, MACOS_SURFACE_BACKENDS[surface]] as const),
   [undefined, 'xctest'] as const,
 ];
 
-const HELPER_ROWS = SESSION_SURFACES.filter(
+const HELPER_ROWS = MACOS_SESSION_SURFACES.filter(
   (surface) => MACOS_SURFACE_BACKENDS[surface] === 'macos-helper',
 );
 
@@ -197,4 +199,18 @@ test('keeps a macOS app session on the runner path with --fullscreen unchanged',
     '/tmp/out.png',
     expect.objectContaining({ fullscreen: true }),
   );
+});
+
+test('refuses the iOS-only springboard surface on macOS before touching any backend', async () => {
+  const interactor = createAppleInteractor(
+    macOsDevice,
+    {},
+    { env: process.env, cwd: process.cwd() },
+  );
+
+  await expect(interactor.snapshot({ surface: 'springboard' })).rejects.toMatchObject({
+    code: 'UNSUPPORTED_OPERATION',
+  });
+  expect(runMacOsSnapshotAction).not.toHaveBeenCalled();
+  expect(runAppleRunnerCommand).not.toHaveBeenCalled();
 });

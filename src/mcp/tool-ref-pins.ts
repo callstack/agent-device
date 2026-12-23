@@ -153,6 +153,10 @@ function mergeCommandResult(
     mergeSettleIssuedRefPins(refPinsByScope, scopeKey, readSettleObservation(result));
     return;
   }
+  if (name === 'open') {
+    mergeOpenSnapshotRefPins(refPinsByScope, scopeKey, result as CommandExecutionResult<'open'>);
+    return;
+  }
   if (!REF_ISSUING_TOOLS.has(name)) return;
   if (name === 'find') {
     mergeFindRefPins(refPinsByScope, scopeKey, result as CommandExecutionResult<'find'>);
@@ -169,7 +173,7 @@ function mergeCommandResult(
  * tree is exactly what makes the daemon warn). A ref-issuing response WITHOUT
  * a `refsGeneration` (older remote daemon, find with no ref match) clears the
  * whole scope — never guess. (A local daemon always matches the client
- * version; see the version-skew invariant in CONTEXT.md.)
+ * version.)
  */
 type SnapshotPinView = {
   refsGeneration?: number;
@@ -194,6 +198,22 @@ function mergeSnapshotRefPins(
     ...snapshotRefBodies(result.nodes ?? []),
   ];
   mergeIntoScopedPins(refPinsByScope, scopeKey, bodies, refsGeneration);
+}
+
+/**
+ * `open` is not a ref-issuing tool: its own envelope carries no generation, so the snapshot rule
+ * would clear the scope. Only the snapshot it composed issues refs, and it merges through the same
+ * rule. An open without that snapshot (opted out, no target, or a failed capture) and a nested
+ * snapshot without a generation issue nothing and leave the pins alone.
+ */
+function mergeOpenSnapshotRefPins(
+  refPinsByScope: Map<string, Map<string, number>>,
+  scopeKey: string,
+  result: CommandExecutionResult<'open'>,
+): void {
+  const snapshot = result.snapshot as SnapshotPinView | undefined;
+  if (typeof snapshot?.refsGeneration !== 'number') return;
+  mergeSnapshotRefPins(refPinsByScope, scopeKey, snapshot);
 }
 
 function mergeFindRefPins(

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { EnvMap } from '@agent-device/kernel/source-value';
-import type { ProcessLockReading } from '@agent-device/host-kit/file';
+import { readProcessLock, type ProcessLockReading } from '@agent-device/host-kit/file';
 import type { DaemonIdentity } from '@agent-device/contracts/client';
 import {
   DAEMON_LIFECYCLE_REASONS,
@@ -46,6 +46,9 @@ export const DAEMON_UNAVAILABLE_REASONS = {
   // A client pinned to one daemon instance reached a state directory registering another one, or
   // none it can read as an address; `details.bound` and `details.registered` hold both.
   bindingMismatch: { reason: 'daemon-binding-mismatch' },
+  // `ensureDaemon` was given a launch host but found a daemon it did not start, which keeps the
+  // environment it started with; `details.daemon` names the daemon left alone.
+  launchHostUnapplied: { reason: 'daemon-launch-host-unapplied' },
   // The running daemon enforces a different daemon policy than `AGENT_DEVICE_DAEMON_POLICY` names.
   policyMismatch: { reason: 'DAEMON_POLICY_MISMATCH' },
   // The daemon process ended before it registered a reachable endpoint, for a cause other than a
@@ -97,6 +100,24 @@ async function readClientIdentity(): Promise<Omit<DaemonIdentity, 'pid' | 'proce
   };
 }
 
+/** `ensureDaemon` with a launch host found a running daemon that kept its own environment. */
+export function launchHostUnappliedError(info: DaemonInfo, stateDir: string): AppError {
+  const stop =
+    info.ownership === 'embedded'
+      ? embeddedCloseHint(info.pid)
+      : `Or stop it with ${daemonStopCommand(stateDir)} and retry.`;
+  return new AppError(
+    'COMMAND_FAILED',
+    'A daemon already runs on this state directory, so the supplied host environment was not applied.',
+    {
+      reason: DAEMON_UNAVAILABLE_REASONS.launchHostUnapplied.reason,
+      stateDir,
+      daemon: daemonIdentityOf(info),
+      hint: `Use a fresh state directory for this host. ${stop} To reuse it with its own environment, call ensureDaemon without host.`,
+    },
+  );
+}
+
 /** The command that ends a daemon deliberately; the one recovery every surface can name. */
 export function daemonStopCommand(stateDir: string): string {
   return `agent-device daemon stop --state-dir ${shellQuoteIfNeeded(stateDir)}`;
@@ -110,8 +131,8 @@ export function daemonStopCommand(stateDir: string): string {
  * before running it, and the retry is withheld. So `dispatched: 'no'` states that the command did
  * not run — what makes a resend safe, for a UI action as much as for a read — and a caller branches
  * on the reason instead of comparing the message. `attempts` counts the gate's probes, more than
- * one when it re-probed within the command's budget. `healthRecoveryBudgetMs` is present only when
- * that budget ran out, which tells a spent budget from a single failed probe.
+ * one when it re-probed. `healthRecoveryBudgetMs` is present only when the time reserved for
+ * health checks ran out.
  */
 export function remoteDaemonUnavailableError(params: {
   daemonBaseUrl: string | undefined;
@@ -123,7 +144,7 @@ export function remoteDaemonUnavailableError(params: {
   return new AppError('COMMAND_FAILED', 'Remote daemon is unavailable', {
     reason: DAEMON_UNAVAILABLE_REASONS.remoteUnavailable.reason,
     dispatched: 'no',
-    daemonBaseUrl,
+    ...(daemonBaseUrl !== undefined ? { daemonBaseUrl } : {}),
     attempts,
     ...(healthRecoveryBudgetMs !== undefined ? { healthRecoveryBudgetMs } : {}),
     ...(hint !== undefined ? { hint } : {}),
@@ -378,15 +399,34 @@ export function resolveDaemonStartupHint(
   return `Daemon startup did not establish a reachable owner. ${artifacts ? `State was retained at ${artifacts}. ` : ''}Read daemon.log in the state directory. Before upgrading, stop all older clients and daemons with their original CLI and prevent them from returning to this state directory. Unverified lock state requires confirming every user stopped before manual recovery; deleting metadata alone is not a safe reset.`;
 }
 
+/**
+ * A legacy agent-device release wrote `daemon.lock` as a regular JSON file, not as this build's
+ * lock directory. The refusal is correct: this build cannot prove ownership of a file lock it
+ * did not write. The generic startup hint is not actionable for that state, so name the file and
+ * the recovery ADR 0030 defines: stop every user first, then remove the lock and reclaim guard.
+ */
+function legacyDaemonLockHint(
+  paths: Pick<DaemonPaths, 'baseDir' | 'lockPath'>,
+  inspection?: ProcessLockReading,
+): string | undefined {
+  if (inspection?.state !== 'unproven' || inspection.reason !== 'non-directory') return undefined;
+  const stateDir = shellQuoteIfNeeded(paths.baseDir);
+  const lockPath = shellQuoteIfNeeded(paths.lockPath);
+  return `${lockPath} is a legacy lock file, not a lock directory. This build will not reclaim it. Stop every older client and daemon that uses ${stateDir} with its original CLI, confirm they exited, then remove ${lockPath} and any daemon.reclaim.lock beside it. Do not run an older build against this state directory again. Keep daemon.json, logs, and repair evidence, then retry.`;
+}
+
 export function daemonRegistrationUnprovenError(
   paths: DaemonPaths,
   inspection?: ProcessLockReading,
 ): AppError {
+  const reading = inspection ?? readProcessLock(paths.lockPath);
   return new AppError('COMMAND_FAILED', 'Daemon registration ownership could not be verified.', {
     reason: DAEMON_UNAVAILABLE_REASONS.registrationUnproven.reason,
-    inspection,
+    inspection: reading,
     stateDir: paths.baseDir,
-    hint: resolveDaemonStartupHint(getDaemonMetadataState(paths), paths),
+    hint:
+      legacyDaemonLockHint(paths, reading) ??
+      resolveDaemonStartupHint(getDaemonMetadataState(paths), paths),
   });
 }
 

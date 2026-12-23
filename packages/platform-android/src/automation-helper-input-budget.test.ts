@@ -1,11 +1,12 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 
 vi.mock('./snapshot-helper-session-lifecycle.ts', () => ({
+  isCurrentAndroidSnapshotHelperSession: vi.fn(() => true),
   getLiveAndroidSnapshotHelperSession: () => ({ commands: new Set(['input']) }),
   stopAndroidSnapshotHelperSession: vi.fn(),
 }));
 vi.mock('./automation-helper-artifact.ts', () => ({
-  prepareAndroidAutomationHelper: vi.fn(async () => ({ artifact: {} })),
+  planAndroidAutomationHelper: vi.fn(async () => ({ artifact: {} })),
   androidAutomationHelperIdentity: vi.fn(() => ({})),
 }));
 vi.mock('./snapshot-helper-session.ts', () => ({
@@ -16,7 +17,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import { withDiagnosticsScope } from '@agent-device/host-kit/diagnostics';
 import { withRequestDeadline } from '@agent-device/host-kit/request';
 import { runAndroidAutomationHelper } from './automation-helper.ts';
-import { prepareAndroidAutomationHelper } from './automation-helper-artifact.ts';
+import { planAndroidAutomationHelper } from './automation-helper-artifact.ts';
 import { runAndroidSnapshotHelperSessionTouchCommand } from './snapshot-helper-session.ts';
 import { stopAndroidSnapshotHelperSession } from './snapshot-helper-session-lifecycle.ts';
 import { ANDROID_EMULATOR } from './__tests__/test-utils/device-fixtures.ts';
@@ -79,6 +80,6 @@ test('a request without room for one attempt is refused before anything reaches 
     dispatched: 'no',
   });
   expect(runAndroidSnapshotHelperSessionTouchCommand).not.toHaveBeenCalled();
-  expect(prepareAndroidAutomationHelper).not.toHaveBeenCalled();
+  expect(planAndroidAutomationHelper).not.toHaveBeenCalled();
   expect(stopAndroidSnapshotHelperSession).not.toHaveBeenCalled();
 });

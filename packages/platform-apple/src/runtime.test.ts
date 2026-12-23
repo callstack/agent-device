@@ -19,6 +19,10 @@ import { HOVER_UNAVAILABLE_HINT } from '@agent-device/contracts/touch-runtime';
 import type { AppleOS, DeviceInfo } from '@agent-device/kernel/device';
 import { createApplePlatformRuntime } from './runtime.ts';
 import { platformRuntimeHostFixture } from './runtime.fixtures.ts';
+import {
+  bindAbsentMacOsLeafFixture,
+  bindMacOsLeafFixture,
+} from './__tests__/macos-leaf.fixtures.ts';
 
 bindTestCommandHost();
 
@@ -42,8 +46,8 @@ function appleDevice(overrides: Partial<DeviceInfo> = {}): DeviceInfo {
 }
 
 const leaves = {
-  ios: appleDevice(),
-  ipados: appleDevice({ appleOs: 'ipados' }),
+  ios: appleDevice({ osVersion: '27.0' }),
+  ipados: appleDevice({ appleOs: 'ipados', osVersion: '27.2.1' }),
   tvos: appleDevice({ appleOs: 'tvos', target: 'tv' }),
   macos: appleDevice({ appleOs: 'macos', kind: 'device', target: 'desktop' }),
   visionos: appleDevice({ appleOs: 'visionos' }),
@@ -54,10 +58,7 @@ const leaves = {
 // tables below cover the other Apple OSes.
 const { watchos: _watchos, ...leavesWithoutWatch } = leaves;
 
-// #1542 wiring on the owner side: the CONDITIONAL live selector read must be advertised AND
-// bound on every leaf the kind cell covers, and absent on the macOS desktop. Dropping
-// `...selectorQueryOperations` from the binding (while the fact stays available) breaks the
-// second expectation here; mis-declaring the fact breaks the first.
+// #1542 requires both the advertised fact and the bound selector read on each supported leaf.
 test.each([
   ['iOS simulator', leaves.ios, true],
   ['iOS physical device', appleDevice({ kind: 'device' }), true],
@@ -269,8 +270,16 @@ test('a misspelled macOS app backend fails macOS bindings only', async () => {
   }
 });
 
-test('the native macOS app backend refuses recording and the runner before dispatch', async () => {
+test('the native macOS app backend refuses what the installed leaf names before dispatch', async () => {
   vi.stubEnv('AGENT_DEVICE_MACOS_APP_BACKEND', 'native');
+  const refused = { available: false, reason: 'unsupported-device-backend' } as const;
+  const leaf = bindMacOsLeafFixture({
+    nativeBackendFacts: async () => ({
+      screenRecordingStart: refused,
+      prepareAppleRunner: refused,
+      back: refused,
+    }),
+  });
   try {
     const binding = await createApplePlatformRuntime(platformRuntimeHostFixture()).bind({
       device: leaves.macos,
@@ -289,6 +298,28 @@ test('the native macOS app backend refuses recording and the runner before dispa
       expect(binding.operations[operation]).toBeTypeOf('undefined');
     }
     expect(binding.facts.operations.tapPoint).toEqual({ available: true });
+    expect(leaf.calls.map(({ operation }) => operation)).toContain('nativeBackendFacts');
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+test('the native macOS app backend answers facts without the installed leaf', async () => {
+  vi.stubEnv('AGENT_DEVICE_MACOS_APP_BACKEND', 'native');
+  bindAbsentMacOsLeafFixture();
+  try {
+    // The backend is a daemon setting, so the lookup must answer its table for a Mac it cannot
+    // drive rather than raise the leaf's install outcome: listing facts is not a macOS call.
+    const facts = await createApplePlatformRuntime(platformRuntimeHostFixture()).inspectFacts(
+      leaves.macos,
+    );
+    expect(facts.operations.screenRecordingStart).toEqual({ available: true });
+    expect(facts.operations.back).toEqual({ available: true });
+    expect(facts.operations.audioProbeStart).toEqual(
+      process.platform === 'darwin'
+        ? { available: true }
+        : expect.objectContaining({ available: false }),
+    );
   } finally {
     vi.unstubAllEnvs();
   }
@@ -333,12 +364,8 @@ test.each(Object.entries(leavesWithoutWatch))(
   },
 );
 
-// The volume keys are the hardware-button cells Apple can press: `XCUIDevice.press(.volumeUp/
-// .volumeDown)` is simulator-unavailable in the XCUITest header, so only a physical iPhone or
-// iPad admits them. Each refusal names its own axis: the iOS-family simulator hears the kind
-// refusal, tvOS/macOS/watchOS/visionOS hear the leaf refusal for having no volume key at all.
-// Power and the mute/sleep/wake/media keys are the family denial on every leaf: XCUITest exposes
-// no press route for any of them.
+// XCUITest exposes volume presses only on physical iPhones and iPads.
+// XCUITest has no press route for power, mute, sleep, wake, or media keys.
 test.each([
   ...Object.entries(leavesWithoutWatch).map(([name, device]) => [name, device, false] as const),
   ['ios physical device', appleDevice({ kind: 'device' }), true] as const,
@@ -419,7 +446,7 @@ test.each([
       progress: { report: () => {} },
     },
   });
-  for (const operation of ['lockScreen', 'unlockScreen'] as const) {
+  for (const operation of ['lockScreen', 'unlockScreen', 'lockScreenStatus'] as const) {
     expectOperationAvailability(binding, operation, verdict === 'available');
     if (verdict === 'available') continue;
     expect(binding.facts.operations[operation]).toMatchObject({
@@ -552,11 +579,10 @@ function expectNavigationAndKeyboardFacts(
   expectOperationAvailability(binding, 'unlockOrientation', false);
   expectOperationAvailability(binding, 'keyboardDismiss', mobileInputEligible);
   expectOperationAvailability(binding, 'keyboardEnter', mobileInputEligible);
-  expectOperationAvailability(
-    binding,
-    'keyboardStatus',
-    mobileInputEligible && device.appleOs !== 'visionos',
-  );
+  const statusEligible = mobileInputEligible && device.appleOs !== 'visionos';
+  expectOperationAvailability(binding, 'keyboardStatus', statusEligible);
+  const voiceOverAvailable = device.appleOs === 'ios' || device.appleOs === 'ipados';
+  expectOperationAvailability(binding, 'voiceOver', voiceOverAvailable);
   expectTvRemoteFact(binding, device);
 }
 
@@ -575,16 +601,17 @@ function expectTvRemoteFact(
   }
 }
 
-const MACOS_SURFACE_BACKENDS: Record<SessionSurface, MacOsSurfaceBackend> = {
+type MacSurface = Exclude<SessionSurface, 'springboard'>;
+const MACOS_SURFACE_BACKENDS: Record<MacSurface, MacOsSurfaceBackend> = {
   app: 'xctest',
   'frontmost-app': 'macos-helper',
   desktop: 'macos-helper',
   menubar: 'macos-helper',
 };
-
-test.each([
-  ...SESSION_SURFACES.map((surface) => [surface, MACOS_SURFACE_BACKENDS[surface]] as const),
-  [undefined, 'xctest'] as const,
+const macSurfaces = SESSION_SURFACES.filter((s): s is MacSurface => s !== 'springboard');
+test.each<[MacSurface | undefined, MacOsSurfaceBackend]>([
+  ...macSurfaces.map((s): [MacSurface, MacOsSurfaceBackend] => [s, MACOS_SURFACE_BACKENDS[s]]),
+  [undefined, 'xctest'],
 ])(
   'the macOS %s surface captures and finds text through the %s backend',
   async (surface, backend) => {
@@ -674,10 +701,10 @@ test('readiness and boot keep the Apple automation helper warm inside the platfo
   await binding.operations.ensureReady?.({});
   await binding.operations.bootTarget?.({});
 
-  expect(keepHot).toHaveBeenCalledTimes(3);
-  expect(keepHot).toHaveBeenNthCalledWith(1, device);
-  expect(keepHot).toHaveBeenNthCalledWith(2, device);
-  expect(keepHot).toHaveBeenNthCalledWith(3, device);
+  expect(keepHot.mock.calls).toEqual([[device], [device], [device]]);
+  keepHot.mockClear();
+  await binding.operations.ensureReady?.({ skipRunnerWarmup: true });
+  expect(keepHot).not.toHaveBeenCalled();
 });
 
 test('bootTarget forwards a --timeout budget as the Simulator boot deadline (#3004)', async () => {
@@ -757,11 +784,12 @@ test('lists Apple apps through the package-owned resolver', async () => {
   listApps.mockClear();
   const runtime = createApplePlatformRuntime(platformRuntimeHostFixture());
   const device = appleDevice();
+  const scopeSignal = new AbortController().signal;
   const binding = await runtime.bind({
     device,
     intent: { kind: 'ordinary' },
     scope: {
-      signal: new AbortController().signal,
+      signal: scopeSignal,
       diagnostics: { emit: () => {} },
       progress: { report: () => {} },
     },
@@ -770,7 +798,8 @@ test('lists Apple apps through the package-owned resolver', async () => {
   await expect(binding.operations.listApps?.({ device, filter: 'all' })).resolves.toEqual([
     { id: 'com.example.app', name: 'Example' },
   ]);
-  expect(listApps).toHaveBeenCalledWith(device, 'all');
+  expect(listApps).toHaveBeenCalledWith(device, 'all', { signal: scopeSignal });
+  expect(listApps.mock.calls[0]?.[2]?.signal).toBe(scopeSignal);
 });
 
 type LegacyLifecycleCell = Readonly<{
@@ -934,10 +963,8 @@ function expectLegacyLifecycleFactCell(
   expect(facts.operations.readTextAtPoint.available).toBe(snapshotAvailable);
 }
 
-// The macOS non-app surface branch calls `captureSurface` directly instead of going through
-// `bindSnapshotInteractor`, so the shared composition does NOT cover it. If this branch drops the
-// per-capture signal, desktop-surface captures silently ignore a wait's poll deadline while every
-// other family honours it.
+// The macOS non-app branch calls `captureSurface` without `bindSnapshotInteractor`.
+// It must compose the per-capture signal itself to respect the poll deadline.
 test('the macOS surface branch composes the per-capture signal with the binding signal', async () => {
   const host = platformRuntimeHostFixture();
   const captureSurface = vi.fn<SnapshotRuntimeHost['captureSurface']>(async () => ({

@@ -13,6 +13,8 @@ export const ANDROID_NATIVE_MAX_SECONDS = 60 * 60;
 export type AndroidNativePerfOptions = {
   adb?: AndroidAdbExecutor;
   files?: Pick<AndroidAdbFileHost, 'ensureDirectory' | 'stat' | 'writeBytes'>;
+  /** Stop leaves the device artifact for a caller that must confirm its removal. */
+  leaveRemoteArtifact?: true;
 };
 
 export type AndroidNativePerfKind = 'simpleperf' | 'perfetto';

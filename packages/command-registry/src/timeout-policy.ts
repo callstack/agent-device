@@ -16,7 +16,7 @@ export const INSTALL_SOURCE_REQUEST_TIMEOUT_MS = 600_000;
 // Margin over a daemon-side budget so the daemon's own timeout result (with
 // diagnostics) wins the race against the client envelope. Never shrinks the
 // envelope below the command's declared base.
-const REQUEST_TIMEOUT_BUDGET_MARGIN_MS = 30_000;
+export const REQUEST_TIMEOUT_BUDGET_MARGIN_MS = 30_000;
 
 /**
  * The source-install work budget the daemon enforces from admission (#4441,
@@ -42,16 +42,16 @@ export const INSTALL_SOURCE_DAEMON_DEADLINE_MS =
 export const INSTALL_SOURCE_DEPLOY_LEDGER_RESERVE_MS = 320_000;
 
 /**
- * The longest `alert wait` window the request envelope can be armed for.
- *
- * The client arms its envelope with a timer whose delay ceiling is 2^31-1 ms; past it Node does not
- * reject the value, it fires the timer after 1 ms. The envelope a wait window derives is that window
- * plus the daemon-result margin, so the window has to leave room for the margin. A longer window is
- * refused by the alert handler as `alert-wait-window-too-long` rather than accepted and then cut off
- * or misfired. The contract's larger `MAX_ALERT_WINDOW_MS` is the ceiling one leg's own window signal
- * stops accepting, which is not the same as what this command can honour end to end.
+ * Both `wait` and `alert wait` add the daemon-result margin to the requested window.
+ * Above 2^31-1 ms Node fires the request timer after just 1 ms.
  */
-export const MAX_ARMABLE_ALERT_WAIT_WINDOW_MS = 2_147_483_647 - REQUEST_TIMEOUT_BUDGET_MARGIN_MS;
+export const MAX_ARMABLE_WAIT_WINDOW_MS = 2_147_483_647 - REQUEST_TIMEOUT_BUDGET_MARGIN_MS;
+
+export function parseTimeout(value: string | undefined): number | null {
+  if (!value) return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
 
 /** Daemon-side runner budget for `prepare` without `--timeout` (`readPrepareIosRunnerTimeoutMs`). */
 export const PREPARE_STARTUP_BUDGET_MS = 240_000;

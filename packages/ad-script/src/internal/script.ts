@@ -1,3 +1,4 @@
+import type { ReplayScriptMetadata } from '@agent-device/contracts/replay-script-data';
 import { AppError } from '@agent-device/kernel/errors';
 import { recordingQualityInputToExportQuality } from '@agent-device/contracts/recording';
 import {
@@ -8,8 +9,11 @@ import {
   RETIRED_SCREENSHOT_MAX_SIZE,
   readScreenshotScriptFlag,
 } from '@agent-device/contracts/capture';
-import type { DeviceTarget, PlatformSelector } from '@agent-device/kernel/device';
-import { PLATFORM_SELECTORS } from '@agent-device/kernel/device';
+import {
+  isDeviceTarget,
+  PLATFORM_SELECTORS,
+  type PlatformSelector,
+} from '@agent-device/kernel/device';
 import { parseReplayOpenFlags } from './open-script.ts';
 import type { SessionAction } from '@agent-device/contracts/session';
 import {
@@ -18,6 +22,7 @@ import {
   parseReplaySeriesFlags,
   parseReplayRuntimeFlags,
   stripRecordedRefGeneration,
+  stripWaitRefGeneration,
 } from './script-utils.ts';
 import {
   parseMultiTargetAnnotationCommentLine,
@@ -40,18 +45,12 @@ export const REPLAY_VAR_KEY_RE = /^[A-Z_][A-Z0-9_]*$/;
 // PLATFORM_SELECTORS source.
 type ReplayScriptPlatform = Exclude<PlatformSelector, 'web'>;
 
-export const REPLAY_METADATA_PLATFORMS = new Set<ReplayScriptPlatform>(
-  PLATFORM_SELECTORS.filter((p): p is ReplayScriptPlatform => p !== 'web'),
+export const REPLAY_METADATA_PLATFORMS = PLATFORM_SELECTORS.filter(
+  (p): p is ReplayScriptPlatform => p !== 'web',
 );
-const REPLAY_METADATA_TARGETS = new Set<DeviceTarget>(['mobile', 'tv', 'desktop']);
 
-export type ReplayScriptMetadata = {
-  platform?: ReplayScriptPlatform;
-  target?: DeviceTarget;
-  timeoutMs?: number;
-  retries?: number;
-  env?: Record<string, string>;
-};
+// Consume quoted values as a unit so a device label can contain text like "timeout=1".
+const CONTEXT_FIELD_RE = /\s([^\s=]+)=("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)/g;
 
 export type ParsedReplayScript = {
   actions: SessionAction[];
@@ -153,7 +152,6 @@ export function parseReplayScriptDetailed(script: string): ParsedReplayScript {
   return { actions, actionLines };
 }
 
-// fallow-ignore-next-line complexity
 export function readReplayScriptMetadata(script: string): ReplayScriptMetadata {
   const lines = script.split(/\r?\n/);
   const metadata: ReplayScriptMetadata = {};
@@ -164,37 +162,26 @@ export function readReplayScriptMetadata(script: string): ReplayScriptMetadata {
       ingestEnvLine(metadata, trimmed, index + 1);
       continue;
     }
-    if (!trimmed.startsWith('context ')) break;
-    const platformMatch = trimmed.match(/(?:^|\s)platform=([^\s]+)/);
-    if (platformMatch) {
-      const platform = platformMatch[1] as ReplayScriptPlatform | undefined;
-      if (platform && REPLAY_METADATA_PLATFORMS.has(platform)) {
-        assignReplayMetadataValue(metadata, 'platform', platform);
-      }
-    }
-    const targetMatch = trimmed.match(/(?:^|\s)target=([^\s]+)/);
-    if (targetMatch) {
-      const target = targetMatch[1] as DeviceTarget | undefined;
-      if (target && REPLAY_METADATA_TARGETS.has(target)) {
-        assignReplayMetadataValue(metadata, 'target', target);
-      }
-    }
-    const timeoutMatch = trimmed.match(/(?:^|\s)timeout=(\d+)/);
-    if (timeoutMatch) {
-      const timeoutMs = Number(timeoutMatch[1]);
-      if (Number.isFinite(timeoutMs) && timeoutMs >= 1) {
-        assignReplayMetadataValue(metadata, 'timeoutMs', Math.floor(timeoutMs));
-      }
-    }
-    const retriesMatch = trimmed.match(/(?:^|\s)retries=(\d+)/);
-    if (retriesMatch) {
-      const retries = Number(retriesMatch[1]);
-      if (Number.isFinite(retries) && retries >= 0) {
-        assignReplayMetadataValue(metadata, 'retries', Math.floor(retries));
-      }
+    if (!/^context\s/.test(trimmed)) break;
+    for (const field of trimmed.matchAll(CONTEXT_FIELD_RE)) {
+      ingestContextField(metadata, field[1]!, field[2]!);
     }
   }
   return metadata;
+}
+
+function ingestContextField(metadata: ReplayScriptMetadata, key: string, value: string): void {
+  if (key === 'platform') {
+    const platform = REPLAY_METADATA_PLATFORMS.find((candidate) => candidate === value);
+    if (platform) assignReplayMetadataValue(metadata, 'platform', platform);
+  } else if (key === 'target' && isDeviceTarget(value)) {
+    assignReplayMetadataValue(metadata, 'target', value);
+  } else if (key === 'timeout' || key === 'retries') {
+    const count = Number(/^\d+/.exec(value)?.[0]);
+    if (!Number.isFinite(count)) return;
+    if (key === 'retries') assignReplayMetadataValue(metadata, 'retries', count);
+    else if (count >= 1) assignReplayMetadataValue(metadata, 'timeoutMs', count);
+  }
 }
 
 function isReplayEnvLine(trimmed: string): boolean {
@@ -294,9 +281,6 @@ function parseReplayScriptLine(line: string): SessionAction | null {
         action.flags.snapshotInteractiveOnly = true;
         continue;
       }
-      if (token === '-c') {
-        continue;
-      }
       if (token === '--raw') {
         action.flags.snapshotRaw = true;
         continue;
@@ -315,11 +299,6 @@ function parseReplayScriptLine(line: string): SessionAction | null {
       }
       if ((token === '-s' || token === '--scope') && index + 1 < args.length) {
         action.flags.snapshotScope = args[index + 1];
-        index += 1;
-        continue;
-      }
-      if (token === '--backend' && index + 1 < args.length) {
-        // Backward compatibility: ignore legacy snapshot backend token.
         index += 1;
         continue;
       }
@@ -411,7 +390,13 @@ function parseReplayScriptLine(line: string): SessionAction | null {
     return action;
   }
 
-  if (command === 'swipe' || command === 'type' || command === 'gesture' || command === 'fold') {
+  if (
+    command === 'swipe' ||
+    command === 'type' ||
+    command === 'gesture' ||
+    command === 'fold' ||
+    command === 'keyboard'
+  ) {
     const parsed = parseReplaySeriesFlags(command, args);
     Object.assign(action.flags, parsed.flags);
     action.positionals = parsed.positionals;
@@ -467,6 +452,19 @@ function parseReplayScriptLine(line: string): SessionAction | null {
     return action;
   }
 
+  if (command === 'alert') {
+    action.positionals = parseReplayAlertLabel(args, action.flags);
+    return action;
+  }
+
+  if (command === 'find') {
+    // #4685: a recorded `--first`/`--last` replays with the same positional choice.
+    const parsed = parseReplayCommandFlags(command, args);
+    Object.assign(action.flags, parsed.flags);
+    action.positionals = parsed.positionals;
+    return action;
+  }
+
   if (command === 'scroll' || command === 'wait') {
     // #3197: these two commands carry their own flags in the script grammar, so
     // a script can hunt for an off-screen target (`scroll down --until <selector>`)
@@ -474,17 +472,44 @@ function parseReplayScriptLine(line: string): SessionAction | null {
     const parsed = parseReplayCommandFlags(command, args);
 
     Object.assign(action.flags, parsed.flags);
-    action.positionals = parsed.positionals.map((token) => stripRecordedRefGeneration(token));
+    action.positionals = parsed.positionals.map(
+      command === 'wait' ? stripWaitRefGeneration : stripRecordedRefGeneration,
+    );
     return action;
   }
 
-  // wait @ref, longpress @ref, and hover @ref flow through the generic branch:
+  // longpress @ref and hover @ref flow through the generic branch:
   // strip recorded generation pins like the branches above.
   action.positionals =
     command === 'longpress' || command === 'hover'
       ? args.map((token) => stripRecordedRefGeneration(token))
       : args;
   return action;
+}
+
+/**
+ * A recorded `alert --label <text>` answers the same button on replay. The inline `--label=<text>`
+ * spelling is refused, because the script tokenizer splits a quoted inline value at its spaces. A
+ * `--label` with no text refuses too: as a positional it would read as the timeout and leave an
+ * unlabeled accept, which could press a different button.
+ */
+function parseReplayAlertLabel(args: string[], flags: SessionAction['flags']): string[] {
+  for (let index = 0; index < args.length; index += 1) {
+    if (args[index] === '--label') {
+      index += 1;
+    } else if (args[index]?.startsWith('--label=')) {
+      throw new AppError(
+        'INVALID_ARGS',
+        'Write alert --label "<button>" with the text as its own token.',
+      );
+    }
+  }
+  const parsed = parseReplayCommandFlags('alert', args);
+  if (parsed.positionals.includes('--label') || parsed.flags.label?.trim() === '') {
+    throw new AppError('INVALID_ARGS', 'alert --label needs the exact text of an alert button.');
+  }
+  Object.assign(flags, parsed.flags);
+  return parsed.positionals;
 }
 
 function hasFillTargetAndText(positionals: string[]): positionals is [string, string, ...string[]] {

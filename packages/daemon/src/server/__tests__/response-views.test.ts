@@ -365,8 +365,8 @@ test('attrs digest keeps explicit false/zero/empty field facts; unavailable ones
   }
 });
 
-test('attrs digest carries both checked answers, and none for a node that cannot be checked', () => {
-  for (const checked of [true, false]) {
+test('attrs digest carries explicit checked states, and none for a node that cannot be checked', () => {
+  for (const checked of [true, false, 'mixed'] as const) {
     const digest = getView!({ ref: 'e7', node: { ...MATCHED_NODE, checked } }, 'digest');
     expect(digest.node).toEqual({ ...COMPACT_NODE, checked });
   }

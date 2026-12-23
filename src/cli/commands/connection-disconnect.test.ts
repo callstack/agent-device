@@ -1,15 +1,20 @@
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { withCapturedStdoutAsync } from '@agent-device/test-kit';
 import { AppError } from '@agent-device/kernel/errors';
-import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
+import {
+  claimRemoteConnectionState,
+  readRemoteConnectionState,
+} from '@agent-device/remote/remote-connection-state';
 import {
   connectionWorkspace,
   createTestClient,
   seedConnectionState,
 } from '../../__tests__/remote-connection.fixtures.ts';
+import { assertRecordChangedReachesCaller } from '../../__tests__/record-changed.fixtures.ts';
+import { runCliCapture } from '../../__tests__/cli-capture.ts';
 import { disconnectCommand } from '../../__tests__/test-utils/host-bound-commands.ts';
 
 function seedReleasableConnection(prefix: string, session: string) {
@@ -327,4 +332,119 @@ test('disconnect --session= with no empty-session record keeps the record the po
   assert.equal(payload.session, '');
   assert.equal(readRemoteConnectionState({ stateDir, session: 'Demo' })?.runId, 'run-Demo');
   fs.rmSync(tempRoot, { recursive: true, force: true });
+});
+
+test('disconnect refuses a stale direct claim before contacting the daemon', async () => {
+  const session = 'demo';
+  const { stateDir, remoteConfigPath } = seedReleasableConnection('disconnect-stale-', session);
+  const location = { stateDir, session };
+  const claimedConnection = claimRemoteConnectionState(location);
+  assert.ok(claimedConnection);
+  seedConnectionState({
+    stateDir,
+    state: {
+      session,
+      remoteConfigPath,
+      tenant: 'acme',
+      runId: 'replacement',
+      leaseId: 'replacement-lease',
+    },
+  });
+  const closeSession = vi.fn();
+  const release = vi.fn();
+
+  await assert.rejects(
+    () =>
+      disconnectCommand({
+        positionals: [],
+        flags: { json: false, help: false, version: false, stateDir, session },
+        claimedConnection,
+        client: createTestClient({ closeSession, release }),
+      }),
+    (error: AppError) => {
+      assertRecordChangedReachesCaller(error, stateDir);
+      return true;
+    },
+  );
+  assert.equal(closeSession.mock.calls.length, 0);
+  assert.equal(release.mock.calls.length, 0);
+  assert.equal(readRemoteConnectionState(location)?.leaseId, 'replacement-lease');
+});
+
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'disconnect with no saved record succeeds in a read-only records directory',
+  async () => {
+    const { stateDir, tempRoot } = connectionWorkspace('disconnect-read-only-');
+    const recordsDir = path.join(stateDir, 'remote-connections');
+    fs.mkdirSync(recordsDir, { recursive: true, mode: 0o700 });
+    fs.chmodSync(recordsDir, 0o500);
+    try {
+      const result = await runCliCapture([
+        'disconnect',
+        '--state-dir',
+        stateDir,
+        '--session',
+        'absent',
+        '--json',
+      ]);
+      assert.equal(result.code, null, result.stdout);
+      assert.equal(JSON.parse(result.stdout).data.connected, false);
+      assert.deepEqual(fs.readdirSync(recordsDir), []);
+    } finally {
+      fs.chmodSync(recordsDir, 0o700);
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+test('the legacy pointer migration hint names the session to disconnect after renaming', async () => {
+  const session = '.active-session';
+  const { stateDir, remoteConfigPath } = connectionWorkspace('disconnect-pointer-recovery-');
+  fs.writeFileSync(remoteConfigPath, '{}');
+  seedConnectionState({
+    stateDir,
+    state: { session, remoteConfigPath, tenant: 'acme', runId: 'run' },
+  });
+  const recordsDir = path.join(stateDir, 'remote-connections');
+  const active = path.join(recordsDir, '.active-session.json');
+  const saved = fs.readdirSync(recordsDir).find((file) => file.startsWith('~'));
+  assert.ok(saved);
+  fs.renameSync(path.join(recordsDir, saved), active);
+  const args = ['disconnect', '--state-dir', stateDir, '--json'];
+  const link = vi.spyOn(fs, 'linkSync').mockImplementation(() => {
+    throw Object.assign(new Error('hard links unsupported'), { code: 'ENOTSUP' });
+  });
+  const refused = await runCliCapture(args).finally(() => link.mockRestore());
+  const error = JSON.parse(refused.stdout).error;
+  assert.equal(error.details.reason, 'connection_record_migration_unsupported');
+  const flag = error.hint?.match(/--session='([^']+)'/)?.[1];
+  assert.equal(flag, session);
+  fs.renameSync(error.details.recordPath, error.details.targetPath);
+  const retry = await runCliCapture([...args, `--session=${flag}`]);
+
+  assert.equal(retry.code, null, retry.stdout);
+  assert.equal(JSON.parse(retry.stdout).data.session, session);
+  assert.equal(fs.existsSync(error.details.targetPath), false);
+});
+
+test('disconnect removes the claimed record when its profile redirects the daemon root', async () => {
+  const { stateDir, tempRoot, remoteConfigPath } = connectionWorkspace('disconnect-redirect-');
+  const session = 'demo';
+  const redirected = path.join(tempRoot, 'redirected');
+  fs.writeFileSync(remoteConfigPath, JSON.stringify({ stateDir: redirected }));
+  seedConnectionState({
+    stateDir,
+    state: { session, remoteConfigPath, tenant: 'acme', runId: 'original' },
+  });
+  seedConnectionState({
+    stateDir: redirected,
+    state: { session, remoteConfigPath, tenant: 'acme', runId: 'other-record' },
+  });
+  const result = await runCliCapture(['disconnect', '--session', session, '--json'], {
+    env: { AGENT_DEVICE_STATE_DIR: stateDir },
+  });
+
+  assert.equal(result.code, null, result.stdout);
+  assert.equal(readRemoteConnectionState({ stateDir, session }), null);
+  assert.equal(readRemoteConnectionState({ stateDir: redirected, session })?.runId, 'other-record');
 });

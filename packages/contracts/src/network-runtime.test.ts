@@ -28,10 +28,13 @@ function compileTimeCanonicalHostProof(host: NetworkRuntimeHost): void {
     executable: 'xcrun',
     args: ['simctl', 'list'],
   });
-  void host.appLogs.readRecent('session-id', 4000);
-  void host.appLogs.readProcessMarker('session-id');
+  const session = { sessionId: 'session-id', lifetimeId: 'lifetime-id' };
+  void host.appLogs.readRecent(session, 4000);
+  void host.appLogs.readProcessMarker(session);
   // @ts-expect-error Callers cannot supply an arbitrary app-log path.
   void host.appLogs.readRecent('/tmp/untrusted.log', 4000, '/tmp/marker');
+  // @ts-expect-error A read names the session lifetime, not only its address.
+  void host.appLogs.readRecent({ sessionId: 'session-id' }, 4000);
 }
 void compileTimeCanonicalHostProof;
 

@@ -6,6 +6,18 @@ import type { RunnerLogicalLeaseContext } from './runner-lease-context.ts';
 import type { SessionSurface } from './session-surface.ts';
 import type { ProviderPortReverseOptions } from './provider-device-runtime.ts';
 import type { TargetShutdownResult } from './target-shutdown-contract.ts';
+import type { DeviceBootPerformance } from './device-boot.ts';
+import type { ReasonTable } from '@agent-device/kernel/errors';
+
+/** Why `open` could not write a React Native app's dev-server preferences. */
+export const RUNTIME_HINT_WRITE_REASONS = {
+  // `adb shell run-as` cannot drop privileges on this Android device, so no app's dev-server
+  // preferences can be written. A forward on the default Metro port 8081 still opens and reports
+  // `data.metroPreferencesNotWritten`; any other port refuses with `UNSUPPORTED_OPERATION`.
+  androidRunAsUnavailable: { reason: 'android_run_as_unavailable', commands: ['open'] },
+} as const satisfies ReasonTable<'open'>;
+export type RuntimeHintWriteReason =
+  (typeof RUNTIME_HINT_WRITE_REASONS)[keyof typeof RUNTIME_HINT_WRITE_REASONS]['reason'];
 
 /**
  * A deliberately neutral runtime-hint payload. Daemon policy owns parsing and
@@ -22,7 +34,9 @@ export type RuntimeHintValues = Readonly<Record<string, string>>;
 const RUNTIME_TRANSPORT_HINT_KEYS = ['metroHost', 'metroPort', 'bundleUrl'] as const;
 
 /** True when applying these hints has a native effect a platform must later undo. */
-export function hasRuntimeTransportHintValues(values: RuntimeHintValues): boolean {
+export function hasRuntimeTransportHintValues(
+  values: Partial<Record<(typeof RUNTIME_TRANSPORT_HINT_KEYS)[number], string | number>>,
+): boolean {
   return RUNTIME_TRANSPORT_HINT_KEYS.some((key) => values[key] !== undefined);
 }
 
@@ -49,11 +63,7 @@ export type ApplicationLifecycleExecution = Readonly<{
   launchConsole?: string;
   launchArgs?: readonly string[];
   clearAppState?: boolean;
-  /**
-   * `open --foreground` with an app target. A launch-verified owner treats "the launched app never
-   * held the foreground" as this open's failure instead of a success beside a warning.
-   */
-  foreground?: boolean;
+  metroRoutePort?: number;
   iosXctestrunFile?: string;
   iosXctestDerivedDataPath?: string;
   iosXctestEnvDir?: string;
@@ -72,14 +82,17 @@ export type OpenTargetResolutionInput = Readonly<{
   target?: string;
   currentAppBundleId?: string;
   surface: SessionSurface;
-  /** `open --foreground` asks the admitted Apple binding to inspect its exact target. */
-  foreground?: boolean;
 }>;
 
 export type OpenTargetResolution = Readonly<{
   appBundleId?: string;
   appName?: string;
+  /** Any bundle id retained for this URL belongs to the session, not a resolved handler. */
+  urlHandlerUnknown?: true;
 }>;
+
+/** Start a route on the bound device and return its session-owned cleanup. */
+export type StartMetroForward = (port: number) => Promise<() => Promise<void>>;
 
 /** Native work that must occur before the visible open dispatch. */
 export type OpenApplicationPreparationInput = Readonly<{
@@ -89,6 +102,14 @@ export type OpenApplicationPreparationInput = Readonly<{
   surface: SessionSurface;
   prewarmRunnerOnColdBoot: boolean;
   execution: ApplicationLifecycleExecution;
+  /**
+   * #4791: an owner whose preparation contains the step that could boot the device reports what that
+   * step did with its own call: `performed: true` is positive proof this open booted the device, and
+   * a `performed: false` answer is positive proof it did not, whatever an earlier inventory snapshot
+   * said. An owner that performs no boot step in its preparation answers nothing — answering for a
+   * boot made elsewhere would misreport this call.
+   */
+  onBootPerformance?: (performance: DeviceBootPerformance) => void;
 }>;
 
 /**
@@ -119,6 +140,12 @@ export type OpenApplicationInput = Readonly<{
   outPath?: string;
   runtimeLaunchUrl?: string;
   appBundleId?: string;
+  urlHandlerUnknown?: true;
+  /**
+   * The app the session was bound to before this open, never resolved from this open's target. A
+   * bare deep link may be confirmed for this app only; an app resolved from the URL proves no intent.
+   */
+  boundAppBundleId?: string;
   surface: SessionSurface;
   hasExistingSession: boolean;
   relaunch: boolean;
@@ -151,7 +178,7 @@ export type OpenApplicationTiming = Readonly<{
   postOpenObservationFailure?: PostOpenObservationFailure;
   /**
    * Present when the owner verified after its dispatch which app holds the foreground, and the
-   * launched app never did. An unconfirmed read under `open --foreground` fails the open instead.
+   * launched app never did.
    */
   foregroundVerification?: OpenForegroundVerification;
 }>;
@@ -216,7 +243,7 @@ export type PostOpenObservationFailure =
  * An alert seen in place of the launch, and what the open reported about it. `accepted`: iOS held
  * a launch URL behind `Open in "<App>"?` naming the session app, and the open accepted it.
  * `unanswered`: the open saw an alert it did not answer, and the required reason names which leg
- * outran it; the prompt stays on screen for `alert accept`.
+ * outran it; the prompt stays on screen for `alert accept --label` with its open button.
  */
 export type LaunchConfirmation = 'accepted' | 'unanswered';
 
@@ -262,6 +289,10 @@ export type LaunchConfirmationAbsent = Readonly<{
 type OpenApplicationOutcomeBase = Readonly<{
   /** The app the open reached. The daemon reads it only when the input carried no `appBundleId`. */
   appBundleId?: string;
+  /** The owner dispatched a URL without identifying its handler. */
+  urlHandlerUnknown?: true;
+  /** Launching the app before sending a URL can restart a running instance. */
+  mayRestartRunningApp?: true;
   /**
    * The app target already held the foreground when the open dispatched, so the platform's launch
    * is a re-activation of the running app, not a restart. The open keeps its idempotent semantics;
@@ -269,6 +300,8 @@ type OpenApplicationOutcomeBase = Readonly<{
    * foreground before its dispatch; an unreadable read claims nothing.
    */
   alreadyForeground?: true;
+  /** Publishes what the owner withholds until the daemon has published the session of this open. */
+  commit?: () => void;
   timing: OpenApplicationTiming;
 }>;
 
@@ -303,6 +336,11 @@ export type CloseApplicationFinalizationInput = Readonly<{
   surface: SessionSurface;
   retainRunner: boolean;
   stateDir: string;
+  /**
+   * The running app must keep running: a parent session still names it, or the platform refused a
+   * close that named an app. A failed close without an app does not set it.
+   */
+  keepsApp?: boolean;
   /** Daemon shutdown defers runner termination to the gateway's single final phase. */
   daemonShutdown?: boolean;
   /** `close --shutdown` is an admitted close finalization effect, never a daemon fallback. */
@@ -335,10 +373,20 @@ export type AppleRunnerSessionPrewarmOptions = Readonly<{
   healthCheck?: boolean;
 }>;
 
+/**
+ * The `openApplication` fact subject that answers whether a launch can carry process arguments
+ * (`open --launch-args`). An owner that declares no subject answers from its base fact; an owner
+ * that lists this subject refuses exactly the launches that carry arguments, so a reader can meet
+ * the refusal before it dispatches the launch's first mutation (#5733).
+ */
+export const OPEN_LAUNCH_ARGUMENTS_SUBJECT = 'launch-args';
+
 /** Individual semantic operations exposed by the application lifecycle runtime facet. */
 export type ApplicationLifecycleRuntimeOperations = Readonly<{
   resolveOpenTarget(input: OpenTargetResolutionInput): Promise<OpenTargetResolution>;
-  prepareApplicationOpen(input: OpenApplicationPreparationInput): Promise<void>;
+  prepareApplicationOpen(
+    input: OpenApplicationPreparationInput,
+  ): Promise<{ startMetroForward: StartMetroForward } | void>;
   openApplication(input: OpenApplicationInput): Promise<OpenApplicationOutcome>;
   applyRuntimeHints(input: RuntimeHintsApplicationInput): Promise<void>;
   clearRuntimeHints(input: RuntimeHintsApplicationInput): Promise<void>;

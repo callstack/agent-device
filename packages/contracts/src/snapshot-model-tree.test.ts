@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { formatRole } from '@agent-device/kernel/snapshot';
+import { resolveSnapshotRole } from '@agent-device/kernel/snapshot';
 import type { RawSnapshotNode, SnapshotNode } from '@agent-device/kernel/snapshot';
 import {
   buildSnapshotNodeMap,
@@ -9,14 +9,30 @@ import {
 } from './snapshot-model.ts';
 
 function node(input: RawSnapshotNode): SnapshotNode {
-  return { ...input, ref: `@e${input.index}`, kind: formatRole(input.type ?? 'Element') };
+  return {
+    ...input,
+    ref: `@e${input.index}`,
+    kind: resolveSnapshotRole({ type: input.type ?? 'Element' }),
+  };
 }
 
 test('findSnapshotAncestor walks non-contiguous parent indexes until resolver returns a value', () => {
   const nodes: SnapshotNode[] = [
-    { ref: 'e10', index: 10, type: 'Window', kind: formatRole('Window') },
-    { ref: 'e30', index: 30, parentIndex: 20, type: 'Text', kind: formatRole('Text') },
-    { ref: 'e20', index: 20, parentIndex: 10, type: 'Cell', kind: formatRole('Cell') },
+    { ref: 'e10', index: 10, type: 'Window', kind: resolveSnapshotRole({ type: 'Window' }) },
+    {
+      ref: 'e30',
+      index: 30,
+      parentIndex: 20,
+      type: 'Text',
+      kind: resolveSnapshotRole({ type: 'Text' }),
+    },
+    {
+      ref: 'e20',
+      index: 20,
+      parentIndex: 10,
+      type: 'Cell',
+      kind: resolveSnapshotRole({ type: 'Cell' }),
+    },
   ];
   const visited: number[] = [];
 
@@ -31,8 +47,20 @@ test('findSnapshotAncestor walks non-contiguous parent indexes until resolver re
 
 test('findSnapshotAncestor terminates on a parent-linkage cycle without resolving', () => {
   const nodes: SnapshotNode[] = [
-    { ref: 'e1', index: 1, parentIndex: 2, type: 'Text', kind: formatRole('Text') },
-    { ref: 'e2', index: 2, parentIndex: 1, type: 'Cell', kind: formatRole('Cell') },
+    {
+      ref: 'e1',
+      index: 1,
+      parentIndex: 2,
+      type: 'Text',
+      kind: resolveSnapshotRole({ type: 'Text' }),
+    },
+    {
+      ref: 'e2',
+      index: 2,
+      parentIndex: 1,
+      type: 'Cell',
+      kind: resolveSnapshotRole({ type: 'Cell' }),
+    },
   ];
 
   const ancestor = findSnapshotAncestor(nodes, nodes[0]!, buildSnapshotNodeMap(nodes), (n) =>
@@ -44,9 +72,21 @@ test('findSnapshotAncestor terminates on a parent-linkage cycle without resolvin
 
 test('findNearestAncestor adapts a predicate to the shared tree walk', () => {
   const nodes: SnapshotNode[] = [
-    { ref: 'e10', index: 10, type: 'Window', kind: formatRole('Window') },
-    { ref: 'e30', index: 30, parentIndex: 20, type: 'Text', kind: formatRole('Text') },
-    { ref: 'e20', index: 20, parentIndex: 10, type: 'Cell', kind: formatRole('Cell') },
+    { ref: 'e10', index: 10, type: 'Window', kind: resolveSnapshotRole({ type: 'Window' }) },
+    {
+      ref: 'e30',
+      index: 30,
+      parentIndex: 20,
+      type: 'Text',
+      kind: resolveSnapshotRole({ type: 'Text' }),
+    },
+    {
+      ref: 'e20',
+      index: 20,
+      parentIndex: 10,
+      type: 'Cell',
+      kind: resolveSnapshotRole({ type: 'Cell' }),
+    },
   ];
 
   const isWindow = (ancestor: SnapshotNode) => ancestor.type === 'Window';

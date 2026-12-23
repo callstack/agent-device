@@ -10,6 +10,18 @@ title: Run Maestro flows
 
 For recording and replaying native `.ad` scripts, see [Replay and E2E testing](/docs/replay-e2e).
 
+## Install Maestro support
+
+Install the Maestro plugin to replay Maestro flows or export scripts to Maestro YAML.
+
+```bash
+agent-device plugins add @agent-device/maestro
+```
+
+Install it on the client machine for source collection and export. When you use a remote daemon, install it on that daemon's host too. An embedded daemon uses the plugins supplied by its host application. Close your sessions and restart the daemon after changing its plugins, then retry your original command with all its arguments. Your flow syntax stays the same.
+
+If the plugin is missing, the error includes `plugin-not-installed` and the installation command. A selected package that fails loading or setup reports its own failure; agent-device does not install a replacement or switch engines. For a store-backed daemon, run `agent-device plugins list --json` on the relevant host. Run `agent-device daemon status --json --state-dir <path>` on the daemon host with its state directory. That command reads a local record; it cannot inspect a remote daemon from your client machine.
+
 ## Run a Maestro flow
 
 Pass `--maestro` to `replay` or `test`:
@@ -30,9 +42,11 @@ Keep the target binding, such as `--platform ios`, on the `replay` or `test` com
 
 ## Boundaries
 
+- Selector `id` and `text`: a pattern without regex syntax is a case-insensitive literal. A regex pattern runs on a linear-time engine and is limited to 256 characters. Backreferences, lookahead, and lookbehind fail the step with `maestro_selector_regex_unsafe`.
 - Permissions: every entry is one `settings permission` call, applied in order with `all` first; the step stops at the first entry the selected platform refuses, earlier entries stay applied, and the error names what landed. Android’s only allow level is while-in-use, so `location: inuse` and `location: never` mean `allow` and `deny` there, while `location: always` and `photos: limited` are Apple-only and fail. On iOS simulators, `grant`, `deny`, or `reset` on `notifications` returns `ios-notification-permission-unsupported`. Answer the notification prompt with the CLI command `alert accept` or `alert dismiss`, which this Maestro subset does not include. For `all`, `simctl privacy` determines which services the runtime can change, and current runtimes leave notifications untouched.
 - Runtime: iOS and Android only; `launchApp.clearState` and standalone `clearState` support Android and iOS simulators, launch arguments are Apple-only (a map-form argument key gains a leading `-` unless its value is a boolean, as in Maestro), and other standalone device utility/state commands are unsupported.
 - Expressions: `evalScript` and condition `true:` fields (`runFlow.when` and `repeat.while` share one evaluator) are evaluated as JavaScript (flow `env` and prior `output` leaves are string-typed); a `true:` field that is a boolean, a `maestro.platform` comparison, or plain literal text after `${VAR}` lookups is decided without JavaScript, with the `assertTrue` falsy table for literal text. Other fields stay literal or `${VAR}` lookup-only — `assertTrue` supports literals and bare lookups, and other expression-shaped payloads fail loud.
+- Selector regular expressions: `id` and `text` patterns run on a linear-time engine. `\s` and `\S` match ASCII whitespace only, as in Maestro, so a no-break space (U+00A0) or narrow no-break space (U+202F) in app text does not match `\s`.
 - Environment: flow `env` is the default, `AD_VAR_*` overrides it, and CLI `-e KEY=VALUE` wins over both; override keys follow the flow variable grammar (mixed case and dots allowed), and `AD_*` stays reserved.
 - Failure diagnostics: resolved targets and `runFlow` paths are rendered, while `inputText` payloads remain hidden; do not place secrets in diagnostic identifiers.
 - Trust: `runScript`, `evalScript`, and JavaScript condition `true:` fields execute flow scripts via `node:vm`, which is not a security sandbox. `runScript` runs in a daemon child process with a 30 s script budget. It may make `http.post` network requests (30 s each, response bodies up to 8 MiB), and its output keys cannot contain a dot. Remote flows refuse `runScript` before reading its file, including files supplied in the replay bundle, and refuse `evalScript` and `true:` fields that need JavaScript. Run these scripts only in trusted local flows. Local `runScript` paths refer to the daemon filesystem: relative paths resolve from the containing flow, and absolute paths and symlinks are allowed.
@@ -67,6 +81,8 @@ Each `open <appId>` exports with an explicit `launchApp.appId`, so a flow can sw
 Deep links, including schemes without `//` such as `tel:` and `mailto:`, export as `openLink`. A standalone `open tel:+15551234567` emits only the link command; `open com.example.app mailto:agent@example.test` emits the app launch followed by the link.
 
 On the native iOS runner, use `tapOn` on a visible dismissal control. If the app supports drag dismissal, use a `swipe` that stays above the keyboard.
+
+On iOS, `tapOn` refuses an element whose tap point is covered by the keyboard. The failure reports `tap_keyboard_occludes_target` with `dispatched: no`. Dismiss the keyboard and retry. If the field dismisses the keyboard on Return, use `pressKey: Enter`.
 
 Export is strict. It writes Maestro YAML for compatible flow actions such as app launch, taps, long press, text input, keyboard dismiss/enter, back, home, text visibility assertions, coordinate swipes, basic scroll, screenshots, and `.ad` `env` directives. `home` exports as `pressKey: Home`, so flows that visit the home screen and reopen the app can be exported. Agent-only inspection or maintenance actions such as `snapshot`, `get`, `record`, `trace`, `settings`, and unsupported selector shapes fail with the source line and action instead of being silently dropped. Known semantic differences are reported as warnings; for example, `.ad` `fill` exports as `tapOn` plus `inputText`, which may append text in Maestro rather than replacing existing field contents. Native `.ad` `label=` selectors export as Maestro `text:` selectors and warn because Maestro text matching is broader than label-only matching. A strict `wait absent` is reported as unsupported rather than mapped to Maestro's more lenient `notVisible` condition.
 

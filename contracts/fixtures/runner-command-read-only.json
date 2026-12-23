@@ -85,6 +85,12 @@
   },
   {
     "command": {
+      "command": "keyboardPress"
+    },
+    "readOnly": false
+  },
+  {
+    "command": {
       "command": "keyboardStatus"
     },
     "readOnly": true
@@ -257,6 +263,12 @@
   {
     "command": {
       "command": "accessibilityAudit"
+    },
+    "readOnly": true
+  },
+  {
+    "command": {
+      "command": "voiceover"
     },
     "readOnly": true
   }

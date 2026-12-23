@@ -179,17 +179,18 @@ test('each input of the generated runner error-code enums selects the drift chec
   );
 });
 
-test('the scripts that rewrite runner Swift select the packaged-source check', () => {
-  // Every packaged byte comes out of these two, and the rewrite they perform is invisible to
-  // every other gate: no repo target compiles dist/apple/runner/**.
+test('runner sources and their packaging scripts select the packaged-source check', () => {
   for (const file of [
+    'apple/runner/Sources/Runner/Main.swift',
+    'apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerAXSnapshotBridge.m',
+    'apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerAXSnapshotBridge.h',
     'scripts/package-apple-runner-source.mjs',
     'scripts/strip-swift-comments.mjs',
+    'scripts/lib/packaged-runner-source.ts',
+    'scripts/lib/shipped-test-code.ts',
   ]) {
     assert.ok(ids([file]).includes('packaged-runner-swift'), file);
   }
-  // Runner Swift outside the XCTest directory owns it too — the packager rewrites all of it.
-  assert.ok(ids(['apple/runner/Sources/Runner/Main.swift']).includes('packaged-runner-swift'));
 });
 
 test('the shared foreground geometry header selects the Apple runner builds', () => {
@@ -278,7 +279,7 @@ test('public package surface change selects the build and the published-package 
   // A public entry is the one surface a consumer resolves by name, so building it is not enough:
   // check:package proves it still imports from an install with no workspace links.
   assert.ok(result.includes('package'));
-  assert.ok(ids(['src/ai-sdk/index.ts']).includes('package'));
+  assert.ok(ids(['src/sdk/plugins.ts']).includes('package'));
 });
 
 test('docs-only change selects no checks and records the docs paths', () => {
@@ -322,7 +323,7 @@ test('user docs pages and README select the docs-links and docs-prose checks', (
 });
 
 test('agent guidance owns its focused contract instead of disappearing as docs-only', () => {
-  for (const file of ['AGENTS.md', 'CONTEXT.md', 'docs/agents/review.md', 'docs/adr/FORMAT.md']) {
+  for (const file of ['AGENTS.md', 'docs/agents/review.md', 'docs/adr/FORMAT.md']) {
     const result = plan([file]);
     assert.deepEqual(result.checks, ['agent-guidance']);
     assert.deepEqual(result.docsOnlyPaths, []);
@@ -574,5 +575,51 @@ test('every configured scan root selects native duplication regardless of extens
   for (const file of ['.jscpd-native.json', 'native-dupes-baseline.json']) {
     assert.equal(plan([file]).failOpen, true);
     assert.ok(ids([file]).includes('native-dupes-model'), file);
+  }
+});
+
+test('managed engine and loading changes retain every Maestro oracle lane', () => {
+  for (const file of [
+    'packages/maestro/src/plugin.ts',
+    'packages/plugins/src/registry.ts',
+    'packages/plugins/src/replay-backend.ts',
+    'packages/plugins/src/store.ts',
+    'packages/plugins/src/discovery.ts',
+    'packages/plugins/src/validate.ts',
+    'packages/replay-port/src/daemon-port/replay-backend-registry.ts',
+  ]) {
+    const result = plan([file]);
+    assert.equal(result.failOpen, false, file);
+    assert.ok(result.checks.includes('maestro-conformance'), file);
+    assert.ok(result.checks.includes('maestro-differential'), file);
+  }
+});
+
+test('Maestro conformance Vitest inputs retain their registered unit runner', () => {
+  for (const file of [
+    'packages/maestro/test/conformance/conformance-selector-projection.test.ts',
+    'packages/maestro/test/conformance/conformance-selector-projection.ts',
+    'packages/maestro/test/conformance/conformance-normalize.ts',
+  ]) {
+    assert.ok(fs.existsSync(path.join(repoRoot, file)), file);
+    const result = plan([file]);
+    assert.equal(result.failOpen, false, file);
+    assert.ok(result.checks.includes('unit'), `unit must run for ${file}`);
+  }
+});
+
+test('managed engine non-source inputs retain conservative full selection', () => {
+  for (const file of [
+    'packages/maestro/package.json',
+    'build/maestro/tsdown.config.ts',
+    'packages/maestro/test/package-artifact.test.mjs',
+    'packages/replay-port/package.json',
+    'packages/replay-port/test/artifact.test.mjs',
+  ]) {
+    const result = plan([file]);
+    assert.equal(result.failOpen, true, file);
+    assert.ok(result.checks.includes('build'), file);
+    assert.ok(result.checks.includes('typecheck'), file);
+    assert.ok(result.checks.includes('package'), file);
   }
 });

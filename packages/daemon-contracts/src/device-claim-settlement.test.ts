@@ -116,7 +116,7 @@ test('an open session addressed at a command label never adopts the in-flight co
     env: process.env,
     device,
     command: 'install',
-    coveredBySession: 'open-a',
+    coveredBySessions: ['open-a'],
     coveredClaimIsOwnedByRequest: () => false,
     workspace: '/worktrees/first',
     stateDir: root,
@@ -150,7 +150,7 @@ test('a second request never holds an in-flight command claim, under its own lab
     env: process.env,
     device,
     command: 'install',
-    coveredBySession: 'open-a',
+    coveredBySessions: ['open-a'],
     coveredClaimIsOwnedByRequest: () => false,
     workspace: '/worktrees/first',
     stateDir: root,
@@ -163,7 +163,7 @@ test('a second request never holds an in-flight command claim, under its own lab
     env: process.env,
     device,
     command: 'reinstall',
-    coveredBySession: 'transient:install',
+    coveredBySessions: ['transient:install'],
     coveredClaimIsOwnedByRequest: () => true,
     workspace: '/worktrees/first',
     stateDir: root,
@@ -176,7 +176,7 @@ test('a second request never holds an in-flight command claim, under its own lab
     env: process.env,
     device,
     command: 'install',
-    coveredBySession: 'some-other-session',
+    coveredBySessions: ['some-other-session'],
     coveredClaimIsOwnedByRequest: () => false,
     workspace: '/worktrees/first',
     stateDir: root,
@@ -511,7 +511,7 @@ test.each([
       const seeded = await acquireTransientDeviceClaim({
         device,
         command,
-        coveredBySession: session,
+        coveredBySessions: [session],
         coveredClaimIsOwnedByRequest: () => false,
         workspace,
         stateDir,
@@ -577,7 +577,7 @@ test.each([
         : await acquireTransientDeviceClaim({
             device,
             command,
-            coveredBySession: session,
+            coveredBySessions: [session],
             coveredClaimIsOwnedByRequest: () => true,
             workspace,
             stateDir,
@@ -664,7 +664,8 @@ test('takes a live foreign claim whose device rebooted after the claim was taken
   const stateDir = path.join(root, 'owner-state');
   await seedForeignLiveClaim(root, stateDir);
   publishDaemonRegistration(stateDir, { pid: process.ppid, startTime: null });
-  const bootedAtMs = storedClaim().createdAtMs + 1;
+  const previous = storedClaim();
+  const bootedAtMs = previous.createdAtMs + 1;
   let reconciledSession: string | undefined;
 
   const second = await acquireDeviceClaim({
@@ -686,6 +687,7 @@ test('takes a live foreign claim whose device rebooted after the claim was taken
     session: 'cwd:/w:default',
     workspace: '/w',
     stateDir,
+    ownerToken: previous.ownerToken,
     bootedAtMs,
   });
   assert.equal(reconciledSession, 'cwd:/w:default');
@@ -841,7 +843,7 @@ function acquisitionBy(stateDir: string, command: string) {
     device,
     command,
     session: 'owner',
-    coveredBySession: 'owner',
+    coveredBySessions: ['owner'],
     coveredClaimIsOwnedByRequest: () => true,
     workspace: '/worktrees/owner',
     stateDir,

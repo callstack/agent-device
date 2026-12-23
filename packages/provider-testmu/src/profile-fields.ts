@@ -21,6 +21,7 @@ export const TESTMU_PROFILE_FIELDS: ProviderProfileFieldDeclaration = {
     providerNoResignApp: 'refused',
     providerNetworkLogs: 'refused',
     providerNetworkHosts: 'refused',
+    providerEgressHosts: 'refused',
     awsProjectArn: 'refused',
     awsDeviceArn: 'refused',
     awsAppArn: 'refused',

@@ -9,17 +9,20 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { deviceShellArgv } from '@agent-device/kernel/device-shell';
 import { requireLocationCoordinates } from '@agent-device/kernel/location-coordinates';
 import {
+  dndSettingPayload,
   parseAppearanceAction,
   parseSettingState,
   parseTextSizeCategory,
   resolveSettingsApp,
   textSizeSettingPayload,
+  type DndSettingPayload,
   type ReadSettingResult,
   type SettingOptions,
   type TextSizeSettingPayload,
 } from '@agent-device/contracts/settings';
 import {
   TEXT_SIZE_CATEGORIES,
+  type DndMode,
   type ReadableSetting,
   type SettingName,
 } from '@agent-device/contracts/settings-catalog';
@@ -183,12 +186,20 @@ export async function setAndroidSetting(
           sessionAppRequiredDetails(),
         );
       }
-      const packageName = await resolveAndroidSettingsPackage(device, normalized, appPackage);
+      const packageName = await resolveAndroidSettingsPackage(
+        device,
+        normalized,
+        appPackage,
+        undefined,
+        signal,
+      );
       await runAndroidShell(device, ['am', 'force-stop', packageName], {
         allowFailure: true,
+        signal,
       });
       const result = await runAndroidShell(device, ['pm', 'clear', packageName], {
         allowFailure: true,
+        signal,
       });
       if (result.exitCode !== 0 || !/\bSuccess\b/i.test(result.stdout)) {
         // exec-guard-allow: pm clear can exit 0 without printing Success; the
@@ -250,9 +261,10 @@ async function resolveAndroidSettingsPackage(
   setting: string,
   app: string,
   userId?: number,
+  signal?: AbortSignal,
 ): Promise<string> {
   const resolved = await resolveSettingsApp(app, (target) =>
-    resolveAndroidApp(device, target, { installedOnly: true, userId }),
+    resolveAndroidApp(device, target, { installedOnly: true, userId, signal }),
   );
   if (resolved.type === 'intent') {
     throw new AppError(
@@ -269,17 +281,24 @@ async function resolveAndroidSettingsPackage(
   return resolved.value;
 }
 
-/** Exhaustive over the readable settings, so a new one is a compile error here. */
-const ANDROID_READABLE_SETTINGS = {
-  'text-size': readAndroidTextSize,
-} as const satisfies Record<ReadableSetting, (device: DeviceInfo) => Promise<ReadSettingResult>>;
+// Settings.Global.ZEN_MODE_* differ from NotificationManager.INTERRUPTION_FILTER_*.
+const ZEN_MODE_ROWS = new Map<string, DndMode>([
+  ['0', 'off'],
+  ['1', 'priority'],
+  ['2', 'no-interruptions'],
+  ['3', 'alarms'],
+]);
 
-/** Answers `settings <setting>` with the value the Android target holds. */
-export async function readAndroidSetting(
-  device: DeviceInfo,
-  setting: ReadableSetting,
-): Promise<ReadSettingResult> {
-  return await ANDROID_READABLE_SETTINGS[setting](device);
+async function readAndroidDndMode(device: DeviceInfo): Promise<DndSettingPayload> {
+  const result = await runAndroidShell(device, ['settings', 'get', 'global', 'zen_mode']);
+  const platformValue = result.stdout.trim();
+  if (platformValue === '') {
+    throw new AppError('COMMAND_FAILED', 'Android reported an unusable zen_mode value: (empty)', {
+      deviceId: device.id,
+      hint: 'Run `adb shell settings get global zen_mode` to see what the device holds.',
+    });
+  }
+  return dndSettingPayload(ZEN_MODE_ROWS.get(platformValue) ?? 'unknown', platformValue);
 }
 
 async function setAndroidTextSize(
@@ -290,6 +309,23 @@ async function setAndroidTextSize(
   const fontScale = TEXT_SIZE_FONT_SCALES[category];
   await runAndroidShell(device, ['settings', 'put', 'system', 'font_scale', fontScale]);
   return textSizeSettingPayload(category, fontScale);
+}
+
+/** Exhaustive over the readable settings, so a new one is a compile error here. */
+const ANDROID_READABLE_SETTINGS = {
+  'text-size': readAndroidTextSize,
+  dnd: readAndroidDndMode,
+} as const satisfies Record<ReadableSetting, (device: DeviceInfo) => Promise<ReadSettingResult>>;
+
+/**
+ * Answers `settings <setting>` with the value the Android target holds. The return type is the
+ * union of the readable payloads; a caller that asked for one setting narrows on its discriminant.
+ */
+export async function readAndroidSetting(
+  device: DeviceInfo,
+  setting: ReadableSetting,
+): Promise<ReadSettingResult> {
+  return await ANDROID_READABLE_SETTINGS[setting](device);
 }
 
 /**

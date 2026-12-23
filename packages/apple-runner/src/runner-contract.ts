@@ -175,14 +175,25 @@ export const RUNNER_ERROR_REASONS = {
   synthesizedGestureNotDispatched: { reason: 'synthesized_gesture_not_dispatched' },
   // The gesture failed after its events reached XCTest, so it may have run.
   synthesizedGestureOutcomeUnknown: { reason: 'synthesized_gesture_outcome_unknown' },
+  // No alert button matched `alert accept|dismiss`: no English label ranked, no enabled button
+  // carried the `--label` text, or the alert changed before the tap. Nothing was tapped.
+  alertButtonNotFound: { reason: 'alert_button_not_found', commands: ['alert'] },
+  // Several enabled alert buttons ranked equally, or carried the `--label` text. Nothing was tapped.
+  alertButtonAmbiguous: { reason: 'alert_button_ambiguous', commands: ['alert'] },
   // The back swipe ran and left the app's screen unchanged.
   backSwipeNoChange: { reason: 'back_swipe_no_change', commands: ['back'] },
   // The back swipe ran, but the screen was already changing or could not be sampled afterwards.
   backSwipeUnverified: { reason: 'back_swipe_unverified', commands: ['back'] },
   // The back swipe was refused before it reached the device.
   backSwipeNotDispatched: { reason: 'back_swipe_not_dispatched', commands: ['back'] },
+  // The runner could not verify that the session app was full screen without a system prompt.
+  voiceOverAppNotForeground: { reason: 'voiceover_app_not_foreground', commands: ['voiceover'] },
   // A Return on the focused input could not be confirmed; a tap on the field may have landed.
   keyboardReturnUnavailable: { reason: 'keyboard_return_unavailable' },
+  // XCTest could not confirm whether a hardware key reached the app.
+  keyboardPressUnverified: { reason: 'keyboard_press_unverified', commands: ['keyboard'] },
+  // The runner could not confirm the app was in front with no blocking system prompt.
+  keyboardPressAppUnavailable: { reason: 'keyboard_press_app_unavailable', commands: ['keyboard'] },
   // The target has no such hardware control, such as an Action Button, so nothing was pressed.
   hardwareControlUnavailable: { reason: 'hardware_control_unavailable' },
   // On macOS, the app's accessibility tree exposes no in-app back control.
@@ -231,9 +242,22 @@ export const RUNNER_ERROR_CODES = {
   SCROLL_KEYBOARD_OCCLUDES_SURFACE: { dispatched: 'no', diagnosticOnly: {} },
   ALERT_NOT_FOUND: { dispatched: 'no', diagnosticOnly: {} },
   // The XCUITest runner refused an `accept` or `dismiss` because no button on the alert fits the
-  // action: `dismiss` found no label on its decline list, and tapping anything else could answer an
-  // affirmative (#3627). The refusal is made in the button choice, before any activation.
-  ALERT_BUTTON_NOT_FOUND: { dispatched: 'no' },
+  // action: no English label ranks for it, or no enabled button carries the `--label` text. Tapping
+  // anything else could answer an affirmative (#3627). The refusal is made in the button choice,
+  // before any activation.
+  ALERT_BUTTON_NOT_FOUND: {
+    dispatched: 'no',
+    reason: RUNNER_ERROR_REASONS.alertButtonNotFound.reason,
+  },
+  // The button choice found several buttons of equal rank, or several carrying the `--label` text,
+  // and refused before any activation.
+  ALERT_BUTTON_AMBIGUOUS: {
+    dispatched: 'no',
+    reason: RUNNER_ERROR_REASONS.alertButtonAmbiguous.reason,
+  },
+  // An `accept` limited to the launch confirmation found another alert just before activation and
+  // tapped nothing.
+  ALERT_NOT_LAUNCH_CONFIRMATION: { dispatched: 'no' },
   // Required alert acquisition failed or exhausted its deadline. It establishes no absence and
   // activates nothing.
   ALERT_UNRESOLVED: { dispatched: 'no' },
@@ -280,6 +304,11 @@ export const RUNNER_ERROR_CODES = {
     reason: RUNNER_ERROR_REASONS.backSwipeNotDispatched.reason,
     diagnosticOnly: {},
   },
+  VOICEOVER_APP_NOT_FOREGROUND: {
+    dispatched: 'no',
+    reason: RUNNER_ERROR_REASONS.voiceOverAppNotForeground.reason,
+    diagnosticOnly: {},
+  },
   // The Apple runner left the visible keyboard alone: it exposes no dismiss key, and a background tap
   // is never attempted, so the refusal proves nothing was pressed.
   KEYBOARD_DISMISS_UNAVAILABLE: {
@@ -294,6 +323,16 @@ export const RUNNER_ERROR_CODES = {
     dispatched: 'unknown',
     reason: RUNNER_ERROR_REASONS.keyboardReturnUnavailable.reason,
     diagnosticOnly: { wireCode: 'UNSUPPORTED_OPERATION' },
+  },
+  KEYBOARD_PRESS_UNVERIFIED: {
+    dispatched: 'unknown',
+    reason: RUNNER_ERROR_REASONS.keyboardPressUnverified.reason,
+    diagnosticOnly: {},
+  },
+  KEYBOARD_PRESS_APP_UNAVAILABLE: {
+    dispatched: 'no',
+    reason: RUNNER_ERROR_REASONS.keyboardPressAppUnavailable.reason,
+    diagnosticOnly: {},
   },
   // A press of a hardware or Siri Remote control this target cannot perform. Today that is the Action
   // Button on an iPhone or iPad model without one: the daemon admits `action-button` for every iPhone
@@ -438,14 +477,10 @@ export type RunnerReportedErrorClass = Readonly<{
   }>;
 }>;
 
-/**
- * The one reading of a runner-reported error code (#2484 follow-up). A runner failure reaches the
- * host by two routes — the command's own response, and the lifecycle journal a status probe reads
- * back after the transport response was lost — and both must classify it identically, or the same
- * runner condition surfaces under two codes with only one of them marked retriable.
- */
+/** Classifies live and retained runner failures from the original protocol code. */
 export function classifyRunnerReportedError(
   runnerErrorCode: string | undefined,
+  scrubText?: (text: string) => string,
 ): RunnerReportedErrorClass {
   const row = runnerErrorCodeRow(runnerErrorCode);
   // A code the table does not declare carries no dispatch evidence, so it publishes `unknown`.
@@ -456,7 +491,10 @@ export function classifyRunnerReportedError(
         ? (row.diagnosticOnly.wireCode ?? 'COMMAND_FAILED')
         : toAppErrorCode(runnerErrorCode),
     details: Object.freeze({
-      runnerErrorCode,
+      runnerErrorCode:
+        row || runnerErrorCode === undefined
+          ? runnerErrorCode
+          : (scrubText?.(runnerErrorCode) ?? runnerErrorCode),
       ...(row?.diagnosticOnly?.retriable === true ? { retriable: true as const } : {}),
       ...(row?.reason === undefined ? {} : { reason: row.reason }),
       dispatched,
@@ -471,6 +509,8 @@ export type RunnerResponsePayload = {
     message?: unknown;
     hint?: unknown;
     dismissControls?: unknown;
+    alertTitle?: unknown;
+    alertButtons?: unknown;
   };
   data?: unknown;
 };
@@ -517,6 +557,30 @@ function readBackDismissControls(
   });
 }
 
+/**
+ * The alert a refused `accept` or `dismiss` saw: its title and its enabled buttons' labels, which
+ * `--label` takes verbatim. Other codes publish nothing.
+ */
+export function readAlertChoiceRefusal(
+  runnerErrorCode: string | undefined,
+  error: RunnerResponsePayload['error'],
+): Readonly<{ alertTitle?: string; alertButtons?: string[] }> {
+  if (
+    runnerErrorCode !== ('ALERT_BUTTON_NOT_FOUND' satisfies RunnerTableErrorCode) &&
+    runnerErrorCode !== ('ALERT_BUTTON_AMBIGUOUS' satisfies RunnerTableErrorCode)
+  ) {
+    return {};
+  }
+  const title = error?.alertTitle;
+  const buttons = error?.alertButtons;
+  return {
+    ...(typeof title === 'string' ? { alertTitle: title } : {}),
+    ...(Array.isArray(buttons)
+      ? { alertButtons: buttons.filter((label): label is string => typeof label === 'string') }
+      : {}),
+  };
+}
+
 /** The refusal hint once dismiss controls are known; the runner's own hint otherwise. */
 function backDismissHint(controls: readonly BackDismissControl[]): string | undefined {
   const [only] = controls;
@@ -526,26 +590,21 @@ function backDismissHint(controls: readonly BackDismissControl[]): string | unde
     : 'Press one of details.dismissControls by its selector to dismiss this screen; back only pops the navigation stack.';
 }
 
-/**
- * The one decoding of a runner response body (#2662). The envelope arrives at three readers — a
- * command's own response, the lifecycle journal a status probe reads back after the transport
- * response was lost, and the adoption `uptime` probe — and all three must agree on what is
- * readable, or a body one of them refuses becomes an answer for another.
- *
- * Only a JSON object can be an envelope. A body that is not JSON at all, and a JSON scalar or array
- * that carries no `ok`, are both transport-shaped: neither is something the runner's encoder emits,
- * and reading either as an empty reply would let a proxy page or a half-written body answer for a
- * command the runner may still be executing.
- */
-export function decodeRunnerResponseBody(text: string): RunnerResponsePayload {
+/** Decodes command, retained journal, and adoption replies with the same envelope rules. */
+export function decodeRunnerResponseBody(
+  text: string,
+  scrubText?: (text: string) => string,
+): RunnerResponsePayload {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    throw new AppError('COMMAND_FAILED', 'Invalid runner response', { text });
+    parsed = undefined;
   }
   if (!isRunnerEnvelopeObject(parsed)) {
-    throw new AppError('COMMAND_FAILED', 'Invalid runner response', { text });
+    throw new AppError('COMMAND_FAILED', 'Invalid runner response', {
+      text: scrubText?.(text) ?? text,
+    });
   }
   return parsed;
 }
@@ -567,17 +626,23 @@ export function readRunnerResponseData(payload: RunnerResponsePayload): Record<s
 export function buildRunnerResponseError(
   payload: RunnerResponsePayload,
   logPath?: string,
+  diagnostics?: NonNullable<RunnerEndpoint['http']>['diagnostics'],
 ): AppError {
-  const runnerErrorCode = readRunnerErrorCode(payload.error?.code);
+  const rawCode = payload.error?.code;
+  const runnerErrorCode = typeof rawCode === 'string' ? rawCode.trim() || undefined : undefined;
+  const text = diagnostics?.scrubText ?? ((value) => value);
   const errorMessage =
-    typeof payload.error?.message === 'string' ? payload.error.message : undefined;
-  const hint = typeof payload.error?.hint === 'string' ? payload.error.hint : undefined;
-  const classification = classifyRunnerReportedError(runnerErrorCode);
-  const dismissControls = readBackDismissControls(runnerErrorCode, payload.error);
+    typeof payload.error?.message === 'string' ? text(payload.error.message) : undefined;
+  const hint = typeof payload.error?.hint === 'string' ? text(payload.error.hint) : undefined;
+  const classification = classifyRunnerReportedError(runnerErrorCode, text);
+  const dismissControls = readBackDismissControls(runnerErrorCode, payload.error).filter(
+    (control) => !diagnostics || diagnostics.scrubPayload(control) === control,
+  );
   return new AppError(classification.code, errorMessage ?? 'Runner error', {
-    runner: payload,
+    runner: diagnostics ? diagnostics.scrubPayload(payload) : payload,
     ...classification.details,
     ...(dismissControls.length > 0 ? { dismissControls } : {}),
+    ...readAlertChoiceRefusal(runnerErrorCode, payload.error),
     xcodebuild: {
       exitCode: 1,
       stdout: '',
@@ -586,10 +651,6 @@ export function buildRunnerResponseError(
     hint: backDismissHint(dismissControls) ?? hint,
     logPath,
   });
-}
-
-function readRunnerErrorCode(rawCode: unknown): string | undefined {
-  return typeof rawCode === 'string' && rawCode.trim().length > 0 ? rawCode.trim() : undefined;
 }
 
 export function withRunnerCommandId(command: RunnerCommand): RunnerCommand {
@@ -607,7 +668,6 @@ export function assertRunnerRequestActive(requestId: string | undefined): void {
   throw createRequestCanceledError();
 }
 
-// ── Listener endpoint and token ─────────────────────────────────────────────────────────────────
 const RUNNER_TOKEN_HEADER = 'X-Agent-Device-Runner-Token';
 const RUNNER_TOKEN_ENFORCED_HEADER = 'X-Agent-Device-Runner-Auth';
 const RUNNER_TOKEN_BYTES = 24;
@@ -617,7 +677,14 @@ export type RunnerEndpoint = Readonly<{
   port: number;
   token: string;
   /** A provider's authenticated forwarding route; omitted for local and USB runners. */
-  http?: Readonly<{ url: string; headers?: Readonly<Record<string, string>> }>;
+  http?: Readonly<{
+    url: string;
+    headers?: Readonly<Record<string, string>>;
+    diagnostics?: Readonly<{
+      scrubText(text: string): string;
+      scrubPayload(payload: unknown): unknown;
+    }>;
+  }>;
 }>;
 
 export function mintRunnerToken(): string {
@@ -651,8 +718,6 @@ export function requireTokenEnforcingRunner(response: Response): Response {
     hint: 'Rebuild the runner with this agent-device version. A configured iosXctestrunFile must come from the same version.',
   });
 }
-
-// --- Sequence commands ---
 
 export const SEQUENCEABLE_RUNNER_STEP_KINDS = ['tap', 'doubleTap', 'longPress'] as const;
 export type SequenceableRunnerStepKind = (typeof SEQUENCEABLE_RUNNER_STEP_KINDS)[number];

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
 import { listCommandMetadata } from '@agent-device/command-surface';
 import { getFlagDefinitions } from '@agent-device/command-registry/flag-registry';
+import { LEASE_DEVICE_SPEC_KEYS } from '@agent-device/contracts/lease-scope';
 import { walkFiles } from './lib/walk-files.ts';
 
 type CoverageMetricKey = 'statements' | 'branches' | 'functions' | 'lines';
@@ -155,6 +156,7 @@ function summarizeProviderScenarioFlagCoverage(files: readonly string[]) {
     ['androidDeviceAllowlist', 'Android serial allowlist reaches inventory resolution'],
     ['session', 'named session routing'],
     ['targetApp', 'doctor target app discovery without opening a session'],
+    ['appGroup', 'iOS App Group container file pull through daemon runtime'],
     ['surface', 'macOS app/frontmost/desktop/menubar surfaces'],
     ['activity', 'Android explicit launch activity'],
     ['launchConsole', 'iOS simulator launch console capture'],
@@ -166,6 +168,7 @@ function summarizeProviderScenarioFlagCoverage(files: readonly string[]) {
     ['retainPaths', 'retained install-source materialization'],
     ['retentionMs', 'install-source materialization TTL'],
     ['count', 'repeated press/click/swipe/gesture tap input'],
+    ['modifiers', 'keyboard shortcut modifiers delivered to the Apple runner'],
     ['pointerCount', 'one- vs two-pointer pan gesture topology'],
     ['fps', 'recording frame-rate request'],
     ['quality', 'recording quality scaling'],
@@ -263,13 +266,32 @@ function summarizeProviderScenarioFlagExclusions() {
     {
       name: 'remote connection and session-lock policy',
       owner: 'connection/runtime/request policy tests',
-      keys: ['force', 'noLogin', 'sessionLock'],
+      keys: [
+        'force',
+        'forget',
+        'noLogin',
+        'sessionLock',
+        'vendor',
+        'maxMinutes',
+        'maxUsd',
+        'appUrl',
+        'needs',
+        'showViewer',
+        'live',
+        'form',
+      ],
     },
     {
       // The device spec is honoured by a backend in front of the daemon; the daemon only refuses it.
       name: 'proxy lease device spec',
       owner: 'proxy allocate-by-spec, request-router refusal, and lease-scope tests',
-      keys: ['osVersion', 'imageTag', 'deviceMode', 'deviceBaseline', 'physical'],
+      keys: LEASE_DEVICE_SPEC_KEYS,
+    },
+    {
+      // The label reaches only the iOS runner's button choice, which needs a live system alert.
+      name: 'alert button label',
+      owner: 'runner alert XCTests, daemon alert handler, and script round-trip tests',
+      keys: ['label'],
     },
     {
       // `takeover hold` rides the admitted lease RPC, so no provider scenario reaches it.
@@ -301,6 +323,7 @@ function summarizeProviderScenarioFlagExclusions() {
         'providerNoResignApp',
         'providerNetworkLogs',
         'providerNetworkHosts',
+        'providerEgressHosts',
         'awsProjectArn',
         'awsDeviceArn',
         'awsAppArn',
@@ -314,6 +337,7 @@ function summarizeProviderScenarioFlagExclusions() {
       keys: [
         'metroHost',
         'metroPort',
+        'metroReverse',
         'metroProjectRoot',
         'metroKind',
         'metroPublicBaseUrl',
@@ -332,6 +356,11 @@ function summarizeProviderScenarioFlagExclusions() {
       ],
     },
     {
+      name: 'host-only iOS simulator runner cache preparation',
+      owner: 'runner artifact, prepare handler, and fresh request lock-planning tests',
+      keys: ['prepareBuildOnly'],
+    },
+    {
       name: 'Apple launch and perf artifact options',
       owner: 'iOS platform, observability command, and parser tests',
       keys: [
@@ -345,10 +374,12 @@ function summarizeProviderScenarioFlagExclusions() {
     },
     {
       name: 'parser/client-only command flags',
-      owner: 'args, CLI, debug-symbols, screenshot-diff, and batch tests',
+      owner: 'args, CLI, debug-symbols, debug-crashes, screenshot-diff, and batch tests',
       keys: [
         'artifact',
         'dsym',
+        'match',
+        'limit',
         'snapshotDiff',
         'snapshotForceFull',
         'baseline',
@@ -386,9 +417,9 @@ function summarizeProviderScenarioFlagExclusions() {
       keys: ['pick'],
     },
     {
-      name: 'open foreground auto-resolution (RFC prototype)',
-      owner: 'daemon session-open-foreground lifecycle unit tests',
-      keys: ['foreground'],
+      name: 'open snapshot opt-out',
+      owner: 'daemon session-open-snapshot lifecycle unit tests',
+      keys: ['snapshot'],
     },
     {
       // Contention is this daemon's session store and this host's device-claim files. A

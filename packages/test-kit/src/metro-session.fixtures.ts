@@ -18,6 +18,7 @@ export function writeMetroSessionFixture(
         deviceKind?: 'simulator' | 'emulator' | 'device';
         deviceId: string;
         appId?: string;
+        simulatorSetPath?: string;
         hostedLocally?: boolean;
       };
     };

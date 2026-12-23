@@ -89,7 +89,11 @@ test('explicit recovery never converts missing authority into a replacement star
   });
 });
 
-test('explicit recovery terminalizes cleanup-safe unreattachable descriptors', async () => {
+/**
+ * A user stop never disposes of what it could not reattach, even when a dead owner's recovery would
+ * be allowed to: the record and the native evidence stay for a retry.
+ */
+test('a recovered stop keeps a cleanup-safe unreattachable record and its evidence', async () => {
   const context = makeDurableCaptureContext();
   const start = makeDurableCaptureStartResult(context);
   testCaptureStore.write(context.resourcePath, start.envelope);
@@ -112,10 +116,10 @@ test('explicit recovery terminalizes cleanup-safe unreattachable descriptors', a
     code: 'COMMAND_FAILED',
     details: { reason: 'transport-not-reattachable' },
   });
-  expect(cleanup).toHaveBeenCalledWith(start.envelope);
+  expect(cleanup).not.toHaveBeenCalled();
   expect(testCaptureStore.read(context.resourcePath)).toMatchObject({
     status: 'decoded',
-    envelope: { lifecycle: 'completed', metadata: { phase: 'completed' } },
+    envelope: { lifecycle: 'open' },
   });
 });
 

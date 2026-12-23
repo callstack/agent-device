@@ -28,7 +28,7 @@ export const ALERT_ACTION_RETRY_MS = 2_000;
  * overflows to a 1 ms firing when merely exceeded. A tree driver reads one as the bounded default —
  * never a silently shortened window. The `alert` command admits a shorter maximum: what it can
  * honour end to end is bounded by the request envelope its caller arms for the wait, so
- * `MAX_ARMABLE_ALERT_WAIT_WINDOW_MS` is the value a caller can rely on and this is the leg's own
+ * `MAX_ARMABLE_WAIT_WINDOW_MS` is the value a caller can rely on and this is the leg's own
  * last line for budgets that arrive by other routes.
  */
 export const MAX_ALERT_WINDOW_MS = 2_147_483_647;
@@ -50,6 +50,12 @@ export const ALERT_NOT_FOUND_RUNNER_CODE = 'ALERT_NOT_FOUND';
  * no actionable controls yet. It travels as its own wire code with `dispatched: no`.
  */
 export const ALERT_UNRESOLVED_RUNNER_CODE = 'ALERT_UNRESOLVED';
+
+/**
+ * The Apple XCUITest runner refused an `accept` limited to the launch confirmation: the alert it
+ * read just before activation was another alert. Nothing was tapped (`dispatched: no`).
+ */
+export const ALERT_NOT_LAUNCH_CONFIRMATION_RUNNER_CODE = 'ALERT_NOT_LAUNCH_CONFIRMATION';
 
 /**
  * The alert family's refusals. The tree-based acting leg raises most of them through the shared
@@ -94,7 +100,18 @@ export const ALERT_REFUSAL_REASONS = {
    */
   // A press went out but the confirm window never settled whether the alert is gone.
   windowExpired: { reason: 'alert-window-expired' },
+  // `alert accept|dismiss --label` reached a backend that cannot choose a button by label; only the
+  // iOS XCTest runner can. Nothing was pressed.
+  labelUnsupported: { reason: 'alert-label-unsupported' },
 } as const satisfies ReasonTable<'alert'>;
+
+/** The refusal an alert backend without label choice raises for `--label`, before it presses anything. */
+export const ALERT_LABEL_UNSUPPORTED_MESSAGE =
+  'alert --label is supported only through the Apple XCTest runner';
+export const ALERT_LABEL_UNSUPPORTED_DETAILS = {
+  reason: ALERT_REFUSAL_REASONS.labelUnsupported.reason,
+  dispatched: 'no',
+} as const;
 
 /** What an `alert get` capture resolved to, typed so clients switch on states, not messages. */
 export type AlertStatusKind = 'visible' | 'none' | 'undecided';

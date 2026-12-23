@@ -397,3 +397,30 @@ test('a positional fling distance is whole pixels, as replay and the CLI send na
     12,
   );
 });
+
+test('a path replays from the line its recording writes', () => {
+  const path = {
+    kind: 'path',
+    durationMs: 500,
+    samples: [
+      { offsetMs: 0, point: { x: 100, y: 200 } },
+      { offsetMs: 250, point: { x: 100, y: 400 } },
+      { offsetMs: 500, point: { x: 100, y: 200 } },
+    ],
+  } as const;
+  const line = gesturePayloadToPositionals(path);
+
+  assert.equal(line[0], 'path');
+  assert.deepEqual(gesturePayloadFromPositionals(line), path);
+  assert.deepEqual(normalizePublicGesture(path).gesture, {
+    intent: 'path',
+    durationMs: 500,
+    samples: path.samples,
+  });
+});
+
+test('a path line takes exactly one JSON object', () => {
+  assert.throws(() => gesturePayloadFromPositionals(['path', 'not json']), /expects a JSON object/);
+  assert.throws(() => gesturePayloadFromPositionals(['path', '[]']), /expects a JSON object/);
+  assert.throws(() => gesturePayloadFromPositionals(['path']), /gesture path accepts 1 argument/);
+});

@@ -12,8 +12,8 @@ import {
   isSessionRuntimePlatform,
 } from '@agent-device/kernel/contracts';
 import { publicPlatformString, type DeviceInfo } from '@agent-device/kernel/device';
-import type { SessionRuntimeHints, SessionState } from '../core/session-state.ts';
-import { SessionStore, type StoredRuntimeHints } from '../core/session-store.ts';
+import type { SessionRuntimeHints } from '../core/session-state.ts';
+import type { SessionStore, StoredRuntimeHints } from '../core/session-store.ts';
 import { trimRuntimeValue } from '@agent-device/host-kit/runtime-transport-hints';
 import { isAndroidEmulator, isIosSimulator } from './device/device-targets.ts';
 
@@ -58,7 +58,7 @@ export function runtimeHintValues(runtime: SessionRuntimeHints | undefined): Run
   return values;
 }
 
-export function hasRuntimeTransportHints(runtime: SessionRuntimeHints | undefined): boolean {
+function hasRuntimeTransportHints(runtime: SessionRuntimeHints | undefined): boolean {
   return hasRuntimeTransportHintValues(runtimeHintValues(runtime));
 }
 
@@ -195,9 +195,8 @@ function normalizeExplicitRuntimeHints(params: {
   runtime: unknown;
   sessionName: string;
   platform?: RuntimePlatform;
-}): SessionRuntimeHints | undefined {
+}): SessionRuntimeHints {
   const { runtime, sessionName, platform } = params;
-  if (runtime === undefined) return undefined;
   if (!runtime || typeof runtime !== 'object' || Array.isArray(runtime)) {
     throw new AppError('INVALID_ARGS', 'open runtime must be an object.');
   }
@@ -219,40 +218,6 @@ function normalizeExplicitRuntimeHints(params: {
     bundleUrl: normalizeRuntimeStringInput(runtimeRecord.bundleUrl, 'bundleUrl'),
     launchUrl: normalizeRuntimeStringInput(runtimeRecord.launchUrl, 'launchUrl'),
   };
-}
-
-export function setSessionRuntimeHintsForOpen(
-  sessionStore: SessionStore,
-  sessionName: string,
-  runtime: SessionRuntimeHints | undefined,
-  appId: string | undefined,
-): SessionRuntimeHints | undefined {
-  if (!runtime) return undefined;
-  if (countConfiguredRuntimeHints(runtime) === 0) {
-    sessionStore.setRuntimeHints(sessionName, undefined);
-    return undefined;
-  }
-  sessionStore.setRuntimeHints(sessionName, runtime, appId);
-  return runtime;
-}
-
-/** Binds stored hints that an open applied to the app it opened. */
-export function bindStoredRuntimeHintsToApp(
-  sessionStore: SessionStore,
-  sessionName: string,
-  appId: string | undefined,
-): void {
-  const stored = sessionStore.getRuntimeHints(sessionName);
-  if (stored && appId) sessionStore.setRuntimeHints(sessionName, stored.hints, appId);
-}
-
-/** Stored hints apply to the app they are bound to, or to any app while they are unbound. */
-export function storedRuntimeHintsForApp(
-  runtime: SessionRuntimeHints | undefined,
-  boundAppId: string | undefined,
-  appId: string | undefined,
-): SessionRuntimeHints | undefined {
-  return boundAppId === undefined || boundAppId === appId ? runtime : undefined;
 }
 
 function resolveSessionRuntimeHints(
@@ -298,32 +263,19 @@ function resolveOpenRuntimeHints(params: {
     ? toRuntimePlatform(publicPlatformString(device))
     : params.platform;
   const previous = sessionStore.getRuntimeHints(sessionName);
-  const explicitRuntime = normalizeExplicitRuntimeHints({
-    runtime: req.runtime,
-    sessionName,
-    platform: runtimePlatform,
-  });
-  if (req.runtime === undefined) {
-    const storedRuntime = resolveSessionRuntimeHints(
-      previous?.hints,
-      sessionName,
-      device,
-      runtimePlatform,
-    );
-    return {
-      runtime: device ? applyDeviceDefaultMetroHost(storedRuntime, device) : storedRuntime,
-      previous,
-      replacedStoredRuntime: false,
-    };
-  }
-  const selectedRuntime =
-    explicitRuntime && countConfiguredRuntimeHints(explicitRuntime) > 0
-      ? explicitRuntime
-      : undefined;
+  const replacedStoredRuntime = req.runtime !== undefined;
+  const hints = replacedStoredRuntime
+    ? normalizeExplicitRuntimeHints({
+        runtime: req.runtime,
+        sessionName,
+        platform: runtimePlatform,
+      })
+    : resolveSessionRuntimeHints(previous?.hints, sessionName, device, runtimePlatform);
+  const runtime = replacedStoredRuntime && !countConfiguredRuntimeHints(hints) ? undefined : hints;
   return {
-    runtime: device ? applyDeviceDefaultMetroHost(selectedRuntime, device) : selectedRuntime,
+    runtime: device ? applyDeviceDefaultMetroHost(runtime, device) : runtime,
     previous,
-    replacedStoredRuntime: true,
+    replacedStoredRuntime,
   };
 }
 
@@ -333,80 +285,33 @@ export function resolveEffectiveOpenRuntimeHints(
   return resolveOpenRuntimeHints(params).runtime;
 }
 
-export function tryResolveOpenRuntimeHints(
+export type ResolvedOpenRuntimeHintPlan = ReturnType<typeof resolveOpenRuntimeHints> & {
+  applyRuntimeHints: boolean;
+  clearInput?: RuntimeHintsApplicationInput;
+};
+
+/** Plan native writes before binding. The destination app is resolved only after admission. */
+export function resolveOpenRuntimeHintPlan(
   params: Parameters<typeof resolveOpenRuntimeHints>[0],
-): { ok: true; data: ReturnType<typeof resolveOpenRuntimeHints> } | DaemonFailureResponse {
+  sessionAppId?: string,
+):
+  | { type: 'plan'; plan: ResolvedOpenRuntimeHintPlan }
+  | { type: 'response'; response: DaemonFailureResponse } {
   try {
-    return {
-      ok: true,
-      data: resolveOpenRuntimeHints(params),
-    };
+    const hints = resolveOpenRuntimeHints(params);
+    const applyRuntimeHints = hasRuntimeTransportHints(hints.runtime);
+    // A replacement transport can only displace hints previously applied to a known app.
+    const input = runtimeHintsClearInput(
+      hints.previous,
+      applyRuntimeHints ? undefined : sessionAppId,
+    );
+    const clearInput =
+      hints.replacedStoredRuntime && requiresRuntimeHintsClear(input) ? input : undefined;
+    return { type: 'plan', plan: { ...hints, applyRuntimeHints, clearInput } };
   } catch (error) {
-    const appErr = asAppError(error);
-    return errorResponse(appErr.code, appErr.message, appErr.details);
+    const { code, message, details } = asAppError(error);
+    return { type: 'response', response: errorResponse(code, message, details) };
   }
-}
-
-type RemovedRuntimeHintsPolicyInput = Readonly<{
-  replacedStoredRuntime: boolean;
-  previous: StoredRuntimeHints | undefined;
-  runtime: SessionRuntimeHints | undefined;
-  session: SessionState | undefined;
-}>;
-
-/** Stored hints that an open applied to an app; that app keeps their native transport. */
-export type AppliedRuntimeHints = StoredRuntimeHints & Readonly<{ appId: string }>;
-
-/**
- * An open without transport hints removes the transport of the stored hints it replaces before it
- * launches.
- */
-function clearsRemovedRuntimeTransportBeforeOpen(params: RemovedRuntimeHintsPolicyInput): boolean {
-  return (
-    params.replacedStoredRuntime &&
-    !hasRuntimeTransportHints(params.runtime) &&
-    requiresRuntimeHintsClear(removedRuntimeHintsClearInput(params))
-  );
-}
-
-/** The applied hints that this open replaces with new transport hints. */
-export function replacedAppliedRuntimeTransport(
-  params: RemovedRuntimeHintsPolicyInput,
-): AppliedRuntimeHints | undefined {
-  const { previous } = params;
-  if (!params.replacedStoredRuntime || previous?.appId === undefined) return undefined;
-  if (!hasRuntimeTransportHints(previous.hints) || !hasRuntimeTransportHints(params.runtime)) {
-    return undefined;
-  }
-  return { hints: previous.hints, appId: previous.appId };
-}
-
-/**
- * Whether an open may have to remove the native transport of the stored hints it replaces.
- * Admission runs before the open resolves its app, so it admits the clear for replaced applied
- * hints whichever app the open reaches.
- */
-export function mayClearRemovedRuntimeTransportHints(
-  params: RemovedRuntimeHintsPolicyInput,
-): boolean {
-  return (
-    clearsRemovedRuntimeTransportBeforeOpen(params) ||
-    replacedAppliedRuntimeTransport(params) !== undefined
-  );
-}
-
-export async function maybeClearRemovedRuntimeTransportHints(
-  params: RemovedRuntimeHintsPolicyInput &
-    Readonly<{ clearRuntimeHints(input: RuntimeHintsApplicationInput): Promise<void> }>,
-): Promise<void> {
-  if (!clearsRemovedRuntimeTransportBeforeOpen(params)) return;
-  await params.clearRuntimeHints(removedRuntimeHintsClearInput(params));
-}
-
-function removedRuntimeHintsClearInput(
-  params: Pick<RemovedRuntimeHintsPolicyInput, 'previous' | 'session'>,
-): RuntimeHintsApplicationInput {
-  return runtimeHintsClearInput(params.previous, params.session?.appBundleId);
 }
 
 /** Clearing stored hints targets the app they are bound to, else the session's current app. */

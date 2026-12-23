@@ -3,10 +3,10 @@ import type { CommandFlags } from '@agent-device/contracts/command';
 import { sleep } from '@agent-device/host-kit/retry';
 import { isUnreadableCaptureContentError } from '@agent-device/contracts/android-snapshot-quality';
 import { isSparseSnapshotQualityVerdict } from '@agent-device/capture-kit/snapshot-quality-verdict';
-import { displayLabel, formatRole } from '@agent-device/capture-kit/snapshot-lines';
+import { displayLabel } from '@agent-device/capture-kit/snapshot-lines';
 import type { ResponseLevel } from '@agent-device/kernel/contracts';
 import { BOUNDED_COMPOSITE_REASONS, type DaemonError } from '@agent-device/kernel/errors';
-import type { SnapshotNode } from '@agent-device/kernel/snapshot';
+import { snapshotNodeKind, type SnapshotNode } from '@agent-device/kernel/snapshot';
 import { collectReplaySelectorCandidates } from '@agent-device/replay-port/session-replay-heal';
 import { buildSelectorCandidates, resolveReplaySuggestionCandidate } from '@agent-device/selectors';
 import { collectSettleChromeRefs } from '@agent-device/capture-kit/snapshot-chrome';
@@ -44,7 +44,7 @@ import {
   REPLAY_DIVERGENCE_SUGGESTION_LIMIT,
   createReplayDivergenceSanitizer,
   type ReplayVarScrubEntry,
-} from '@agent-device/ad-replay/divergence';
+} from '@agent-device/contracts/replay-divergence-data';
 
 export type DivergenceFieldSanitizer = (value: string, limit?: number) => string;
 
@@ -267,19 +267,24 @@ export async function captureDivergenceObservation(params: {
 }): Promise<DivergenceObservation> {
   const { session, observationStore, logPath, action, retryLaunchRace = false, signal } = params;
   if (signal?.aborted) return canceledDivergenceObservation();
-  const flags = divergenceCaptureFlags(action);
+  // Web test IDs travel with bounds, even for a read that needs the full tree.
+  const includeRects =
+    session.device.platform === 'web' &&
+    (resolveSuggestionMatchingConfig(action).requiresRect ||
+      action.targetEvidence?.id !== undefined ||
+      action.targetEvidence?.rect !== undefined);
+  const request = {
+    flags: divergenceCaptureFlags(action),
+    logPath,
+    ...(includeRects ? { includeRects } : {}),
+  };
   // Anchored BEFORE the first attempt, not after: a slow first capture
   // shrinks the retry budget rather than getting a free `DEADLINE_MS` on top
   // of however long it took.
   const deadline = Date.now() + DIVERGENCE_CAPTURE_RETRY_DEADLINE_MS;
   const observation = observationStore.bindAuthority(signal);
 
-  let attempt = await captureDivergenceObservationAttempt({
-    session,
-    observation,
-    logPath,
-    flags,
-  });
+  let attempt = await captureDivergenceObservationAttempt({ session, observation, request });
   if (!retryLaunchRace) return attempt.observation;
 
   for (const delayMs of DIVERGENCE_CAPTURE_RETRY_DELAYS_MS) {
@@ -288,12 +293,7 @@ export async function captureDivergenceObservation(params: {
     if (remainingMs <= 0) break;
     await sleep(Math.min(delayMs, remainingMs));
     if (signal?.aborted) return canceledDivergenceObservation();
-    attempt = await captureDivergenceObservationAttempt({
-      session,
-      observation,
-      logPath,
-      flags,
-    });
+    attempt = await captureDivergenceObservationAttempt({ session, observation, request });
   }
 
   return attempt.observation;
@@ -325,12 +325,11 @@ type DivergenceCaptureAttempt = {
 async function captureDivergenceObservationAttempt(params: {
   session: ReplaySessionState;
   observation: ReturnType<ReplaySessionObservation['bindAuthority']>;
-  logPath: string;
-  flags: CommandFlags;
+  request: { flags: CommandFlags; logPath: string; includeRects?: boolean };
 }): Promise<DivergenceCaptureAttempt> {
-  const { session, observation, logPath, flags } = params;
+  const { session, observation, request } = params;
   try {
-    const capture = await observation.capture({ flags, logPath });
+    const capture = await observation.capture(request);
     const snapshot = capture.snapshot;
     if (isSparseSnapshotQualityVerdict(snapshot.snapshotQuality)) {
       return {
@@ -428,7 +427,7 @@ const SCREEN_REF_CAPTURE_LIMIT = 20;
  * app content the excluded status/nav chrome just freed room for).
  */
 function isMeaningfulDivergenceTarget(node: SnapshotNode): boolean {
-  return Boolean(displayLabel(node, formatRole(node.type ?? 'Element'))) || node.hittable === true;
+  return Boolean(displayLabel(node, snapshotNodeKind(node))) || node.hittable === true;
 }
 
 /**
@@ -519,7 +518,7 @@ function buildReplayDivergenceScreenRefs(
 } {
   const { nodes: selected, truncated } = selectDivergenceScreenRefNodes(nodes, appBundleId);
   const refs = selected.map((node) => {
-    const role = formatRole(node.type ?? 'Element');
+    const role = snapshotNodeKind(node);
     const label = displayLabel(node, role);
     return {
       ref: node.ref!,
@@ -660,7 +659,7 @@ export function buildReplayDivergenceSuggestionForNode(params: {
       action.command === 'fill' ? 'fill' : isTouchTargetCommand(action.command) ? 'click' : 'get',
     nodes,
   });
-  const role = formatRole(node.type ?? 'Element');
+  const role = snapshotNodeKind(node);
   const label = displayLabel(node, role);
   return {
     selector: sanitize(selectorChain.join(' || ')),

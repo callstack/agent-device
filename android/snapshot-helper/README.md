@@ -66,8 +66,21 @@ an active/focused window is temporarily missing its root; complete captures pay 
 
 Child reads run in batches of up to eight on a shared worker pool. This lets Android serve
 multiple accessibility requests between animation frames on busy apps. XML retains depth-first
-child order and the same depth/node limits. Each capture still clears the accessibility cache;
-results are not reused across captures.
+child order and the same depth/node limits.
+
+Each capture and each `focus` read drops the UiAutomation node cache first, and results are not
+reused across captures. The framework updates that cache only from accessibility events, and the
+events miss real changes:
+
+- Jetpack Compose sends no events unless a listed accessibility service is enabled, and
+  UiAutomation is never listed. An in-place Compose change, such as a Navigation 3 destination
+  swap, leaves the cache stale (issue #1254).
+- Some View changes notify nothing, for example a `ViewPropertyAnimator` move or a `TextView`
+  hint change.
+- An event can still be in transit after a change that the helper did not make.
+
+The drop makes the app rebuild every node on its main thread for each capture. Keep it until a
+signal proves the cache current for all of these cases.
 
 ## One-Shot Modes
 
@@ -191,6 +204,13 @@ landmark wait when the next command requires a destination screen.
 the XML body after the header block, as described below. The response protocol literal is always
 `android-snapshot-helper-v1`, regardless of session or one-shot transport.
 
+A `gesture` whose injection the framework refused reports
+`errorType=com.callstack.agentdevice.snapshothelper.InputInjectionRefused` with `injectedEvents`,
+the count of events whose injection returned true before the refusal, and `refusedEvent`, the
+MotionEvent action of the refused event. A false return alone establishes neither why, nor whether
+an earlier contact changed the screen. The plan stops at the refusal and is never replayed. No
+other gesture failure carries these two fields.
+
 When an input method window overlaps the application's vertical swipe path, `viewport` responses
 also include `keyboardX`, `keyboardY`, `keyboardWidth`, and `keyboardHeight`. All four fields are
 omitted when no such window is reported; their absence does not establish that the keyboard is hidden.
@@ -219,7 +239,7 @@ Each XML chunk is sent with:
 The final instrumentation result for the default `snapshot` mode includes:
 
 - `ok=true`
-- `helperApiVersion=2`
+- `helperApiVersion=3` (the helper wire version; 3 plans the `doubleTap` touch kind)
 - `waitForIdleTimeoutMs`
 - `waitForIdleQuietMs`
 - `timeoutMs`
@@ -240,7 +260,9 @@ Failures return `ok=false`, `errorType`, and `message` in the final result.
 
 The release manifest is a stable provider contract for the current helper protocol. Providers should
 resolve the APK from `apkUrl`, verify `sha256`, install it with `adb install -r <apk>`, and run
-`instrumentationRunner`. Manifests up to 0.21.3 also carried an `installArgs` array; it only ever
+`instrumentationRunner`. The manifest's `helperApiVersion` mirrors `HELPER_API_VERSION` in
+`HelperProtocol`; the host refuses a `doubleTap` plan against an artifact below API 3 before it
+dispatches anything, so a provider that pins its own helper artifact must rebuild it for API 3. Manifests up to 0.21.3 also carried an `installArgs` array; it only ever
 spelled `install -r` (plus `-t` while the helper was `testOnly`), so consumers can ignore it.
 
 Capture metadata reports `cacheInvalidated` when the capture cleared the platform node cache through `UiAutomation.clearCache()`. A complete capture with that evidence need not change routes after a control press. A press or click opens no freshness window when its `--settle` converged, stored its final capture as the session snapshot, and that capture is complete with that evidence, so the next command reads without freshness recovery. Incomplete captures and captures without that evidence retain freshness recovery.

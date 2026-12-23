@@ -1,12 +1,14 @@
 import { appleSessionObservation } from './platform-runtime-apple-resources.ts';
-import { deviceBootObservation } from './platform-runtime-device-boot.ts';
+import { deviceBootObservation, launchedDeviceProcess } from './platform-runtime-device-boot.ts';
 import { ensureLocalPlatformDeviceReady } from './platform-runtime-device-ready.ts';
 import {
   resolveRequestedOpenSurface,
   resolveSessionAppBundleIdForTarget,
   validateOpenRelaunchTarget,
 } from './platform-runtime-open-target.ts';
+import { prepareAppleRunnerCacheWithoutDevice } from './platform-runtime-apple-runner-cache.ts';
 import type { DaemonPlatformServices } from '@agent-device/daemon';
+import { loadAndroidMechanics } from './platform-runtime-android-mechanics.ts';
 
 /**
  * Root composition of the daemon's platform-services port (ADR 0019 section 11). Each member is
@@ -18,9 +20,17 @@ export function createDaemonPlatformServices(): DaemonPlatformServices {
   return Object.freeze({
     appleSessionObservation,
     deviceBootObservation,
+    observeLocalAndroidAdbSerials: async (signal) => {
+      const { observeAndroidAdbDevices } = await loadAndroidMechanics();
+      return (await observeAndroidAdbDevices(signal))?.map(({ serial }) => serial);
+    },
+    launchedDeviceProcess,
     ensureLocalDeviceReady: ensureLocalPlatformDeviceReady,
     resolveRequestedOpenSurface,
+    requireLocalMetro: async (port: number, root: string) =>
+      (await import('@agent-device/react-native')).requireLocalMetro(port, root),
     validateOpenRelaunchTarget,
     resolveSessionAppBundleIdForTarget,
+    prepareAppleRunnerCacheWithoutDevice,
   });
 }

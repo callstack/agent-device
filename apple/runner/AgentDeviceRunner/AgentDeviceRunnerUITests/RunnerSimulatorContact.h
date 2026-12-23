@@ -5,7 +5,7 @@
 #import <dlfcn.h>
 #import "RunnerSimulatorHIDSender.h"
 
-// Simulator HID dispatch from inside the simulator: one touchscreen contact (a tap or an edge swipe),
+// Simulator HID dispatch from inside the simulator: a tap, controlled scroll or edge swipe,
 // from its reserved terminal event to touch-up, and keyboard key presses. Every declaration here has
 // internal linkage, so the runner exports none of it; RunnerSimulatorHIDSender.m,
 // RunnerSimulatorTouch.m, RunnerSimulatorKeyboard.m, and their unit tests each compile their own copy.
@@ -188,29 +188,39 @@ static inline CGPoint RunnerEasedPoint(
   return RunnerPointAtOffset(samples, durationMs * progress * progress, screenSize);
 }
 
-static inline void RunnerWaitUntil(uint64_t startTicks, double offsetMs) {
+static inline uint64_t RunnerTicksForMs(double ms) {
   static mach_timebase_info_data_t timebase;
   if (timebase.denom == 0) mach_timebase_info(&timebase);
-  uint64_t nanoseconds = (uint64_t)(offsetMs * NSEC_PER_MSEC);
-  mach_wait_until(startTicks + nanoseconds * timebase.denom / timebase.numer);
+  uint64_t nanoseconds = (uint64_t)(ms * NSEC_PER_MSEC);
+  return nanoseconds * timebase.denom / timebase.numer;
 }
 
-// Owns one edge contact from touch-down to its terminal event. The cancel event is built before
+static inline void RunnerWaitUntil(uint64_t startTicks, double offsetMs) {
+  mach_wait_until(startTicks + RunnerTicksForMs(offsetMs));
+}
+
+// Owns one contact from touch-down to its terminal event. The cancel event is built before
 // touch-down; after touch-down, every exit dispatches either the touch-up or that cancel event.
 // Returns nil on success, or the reason the contact did not complete. `touchDown` turns true once
 // the touch-down is dispatched, so a caller can tell a contact that never began from one that ended.
-static inline NSString * _Nullable RunnerDispatchEdgeContact(
+static inline NSString * _Nullable RunnerDispatchMovingContact(
   const RunnerHIDFunctions *functions,
   CFTypeRef client,
   uint64_t sender,
   NSArray<NSDictionary<NSString *, NSNumber *> *> *samples,
   CGSize screenSize,
+  BOOL edge,
   BOOL *touchDown
 ) {
+  *touchDown = NO;
+  if (samples.count < 2 || screenSize.width <= 0 || screenSize.height <= 0) {
+    return edge ? @"an edge touch needs at least two samples and a measured screen"
+                : @"a scroll needs at least two samples and a measured screen";
+  }
   double durationMs = samples.lastObject[@"offsetMs"].doubleValue;
   CGPoint start = RunnerPointAtOffset(samples, 0, screenSize);
-  uint32_t swipe = RunnerDigitizerSwipeLocked |
-    RunnerSwipeDirection(start, RunnerPointAtOffset(samples, durationMs, screenSize));
+  uint32_t swipe = edge ? RunnerDigitizerSwipeLocked |
+    RunnerSwipeDirection(start, RunnerPointAtOffset(samples, durationMs, screenSize)) : 0;
   // The terminal event exists before touch-down, so a contact that goes down always ends.
   RunnerHIDEventRef cancel = RunnerCreateFrame(
     functions, sender, start, RunnerDigitizerRange | RunnerDigitizerTouch | RunnerDigitizerCancel | swipe, false);
@@ -232,7 +242,8 @@ static inline NSString * _Nullable RunnerDispatchEdgeContact(
     // The edge recognizer fails when the first move leaves the edge region in one frame, as a fast
     // finger does on a wide panel, so the contact eases in like a real swipe.
     RunnerHIDEventRef move = RunnerCreateFrame(
-      functions, sender, RunnerEasedPoint(samples, frameOffset, durationMs, screenSize),
+      functions, sender, edge ? RunnerEasedPoint(samples, frameOffset, durationMs, screenSize)
+                              : RunnerPointAtOffset(samples, frameOffset, screenSize),
       RunnerDigitizerPosition | swipe, true);
     if (move == NULL) {
       failure = @"simulator HID dispatch could not create a touch-move event; the contact was cancelled";
@@ -241,7 +252,7 @@ static inline NSString * _Nullable RunnerDispatchEdgeContact(
     RunnerDispatchAndRelease(functions, client, move);
   }
   if (failure == nil) {
-    RunnerWaitUntil(startTicks, durationMs + RunnerFrameIntervalMs);
+    RunnerWaitUntil(startTicks, edge ? durationMs + RunnerFrameIntervalMs : durationMs);
     RunnerHIDEventRef lift = RunnerCreateFrame(
       functions, sender, RunnerPointAtOffset(samples, durationMs, screenSize),
       RunnerDigitizerRange | RunnerDigitizerTouch | swipe, false);
@@ -261,26 +272,58 @@ static inline NSString * _Nullable RunnerDispatchEdgeContact(
 // long-press recognizers.
 static const double RunnerTapHoldMs = 50;
 
+// The least time from one tap of a press series lifting to the series' next touch-down. A
+// touch-down a few milliseconds after the previous lift reaches the app together with that lift,
+// and the app drops it: back-to-back taps delivered every second one (#5474).
+static const double RunnerSeriesTapGapMs = 50;
+
+// When the last tap contact of this translation unit dispatched its terminal event, in mach
+// ticks, or 0 before the first one. Contacts dispatch from the main thread only.
+static inline uint64_t *RunnerLastTapEndTicks(void) {
+  static uint64_t ticks;
+  return &ticks;
+}
+
 // Owns one stationary contact at `point` (native portrait points) from touch-down to its terminal
 // event, held for `RunnerTapHoldMs`. It carries no edge or swipe mask, so UIKit sees a plain finger. The
-// cancel event is built before touch-down, as for an edge contact.
+// cancel event is built before touch-down, as for an edge contact. A contact that `continuesSeries`
+// goes down no sooner than `RunnerSeriesTapGapMs` after the previous tap lifted; any other goes down
+// at once. `deadlineTicks`, when not 0, is the latest mach time the contact may go down: a contact
+// that would go down later sends nothing and sets `missedDeadline`.
 static inline NSString * _Nullable RunnerDispatchTapContact(
   const RunnerHIDFunctions *functions,
   CFTypeRef client,
   uint64_t sender,
   CGPoint point,
   CGSize screenSize,
+  BOOL continuesSeries,
+  uint64_t deadlineTicks,
+  BOOL *missedDeadline,
   BOOL *touchDown
 ) {
+  *missedDeadline = NO;
+  uint64_t lastEnd = *RunnerLastTapEndTicks();
+  uint64_t earliestDown = continuesSeries && lastEnd != 0 ? lastEnd + RunnerTicksForMs(RunnerSeriesTapGapMs) : 0;
+  if (deadlineTicks != 0 && MAX(earliestDown, mach_absolute_time()) > deadlineTicks) {
+    *missedDeadline = YES;
+    return @"the tap would go down after its activation deadline";
+  }
   CGPoint normalized = CGPointMake(point.x / screenSize.width, point.y / screenSize.height);
   RunnerHIDEventRef cancel = RunnerCreateFrame(
     functions, sender, normalized, RunnerDigitizerRange | RunnerDigitizerTouch | RunnerDigitizerCancel, false);
   if (cancel == NULL) return @"simulator HID dispatch could not create the touch-cancel event";
+  if (earliestDown != 0) mach_wait_until(earliestDown);
   RunnerHIDEventRef down = RunnerCreateFrame(
     functions, sender, normalized, RunnerDigitizerRange | RunnerDigitizerTouch | RunnerDigitizerPosition, true);
   if (down == NULL) {
     CFRelease(cancel);
     return @"simulator HID dispatch could not create the touch-down event";
+  }
+  if (deadlineTicks != 0 && mach_absolute_time() > deadlineTicks) {
+    CFRelease(down);
+    CFRelease(cancel);
+    *missedDeadline = YES;
+    return @"the tap would go down after its activation deadline";
   }
   uint64_t startTicks = mach_absolute_time();
   RunnerDispatchAndRelease(functions, client, down);
@@ -290,11 +333,13 @@ static inline NSString * _Nullable RunnerDispatchTapContact(
     functions, sender, normalized, RunnerDigitizerRange | RunnerDigitizerTouch, false);
   if (lift != NULL) {
     RunnerDispatchAndRelease(functions, client, lift);
+    *RunnerLastTapEndTicks() = mach_absolute_time();
     CFRelease(cancel);
     return nil;
   }
   functions->setTimeStamp(cancel, mach_absolute_time());
   RunnerDispatchAndRelease(functions, client, cancel);
+  *RunnerLastTapEndTicks() = mach_absolute_time();
   return @"simulator HID dispatch could not create the touch-up event; the contact was cancelled";
 }
 

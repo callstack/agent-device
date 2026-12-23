@@ -1,108 +1,31 @@
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import {
   CANONICAL_PLATFORM_FAMILIES,
   checkPlatformPackagePolicy,
   checkRetiredPlatformsZone,
-  type PlatformPackageDeclaration,
 } from './platform-package-policy.ts';
+import {
+  MANAGED_FAMILIES,
+  composition,
+  declarations,
+  facade,
+  hostKitFindings,
+  isManagedFamily,
+  policyOptions,
+  validSources,
+} from './platform-package-policy.fixtures.ts';
 import { classifyZone } from './model.ts';
 
-const inventoryModuleNames = {
-  apple: 'appleInventoryModule',
-  android: 'androidInventoryModule',
-  harmonyos: 'harmonyosInventoryModule',
-  vega: 'vegaInventoryModule',
-  linux: 'linuxInventoryModule',
-  web: 'webInventoryModule',
-} as const;
-
-function declarations(): PlatformPackageDeclaration[] {
-  return CANONICAL_PLATFORM_FAMILIES.map((family) => ({
-    dir: `packages/platform-${family}`,
-    family,
-    name: `@agent-device/platform-${family}`,
-    private: true,
-    exportedSubpaths:
-      family === 'apple'
-        ? [
-            '@agent-device/platform-apple',
-            '@agent-device/platform-apple/app-lifecycle',
-            '@agent-device/platform-apple/app-resolution',
-            '@agent-device/platform-apple/debug-symbols',
-            '@agent-device/platform-apple/doctor',
-            '@agent-device/platform-apple/install-artifact',
-            '@agent-device/platform-apple/macos',
-            '@agent-device/platform-apple/perf',
-            '@agent-device/platform-apple/physical-device',
-            '@agent-device/platform-apple/runner/operations',
-            '@agent-device/platform-apple/runner-owner',
-            '@agent-device/platform-apple/session-observation',
-            '@agent-device/platform-apple/simctl',
-            '@agent-device/platform-apple/snapshot-source',
-            '@agent-device/platform-apple/simulator',
-            '@agent-device/platform-apple/simulator-boot',
-            '@agent-device/platform-apple/tool-provider',
-          ]
-        : family === 'android'
-          ? [
-              '@agent-device/platform-android',
-              '@agent-device/platform-android/adb-host',
-              '@agent-device/platform-android/device-boot',
-              '@agent-device/platform-android/mechanics',
-              '@agent-device/platform-android/snapshot-capture-fixtures',
-              '@agent-device/platform-android/ui-hierarchy-fixtures',
-            ]
-          : family === 'harmonyos' || family === 'linux' || family === 'web'
-            ? [`@agent-device/platform-${family}`, `@agent-device/platform-${family}/interactor`]
-            : [`@agent-device/platform-${family}`],
-  }));
-}
-
-function facade(family: (typeof CANONICAL_PLATFORM_FAMILIES)[number]): string {
-  return [
-    "import type { DeviceInventoryHost, InventoryPlatformModule, PlatformModuleMetadata } from '@agent-device/contracts/platform';",
-    'const metadata = Object.freeze({',
-    `  family: '${family}',`,
-    '} satisfies PlatformModuleMetadata);',
-    'export const inventoryModule = Object.freeze({',
-    '  ...metadata,',
-    '  loadInventory: async (host: DeviceInventoryHost) => {',
-    "    const { createInventory } = await import('./inventory.ts');",
-    '    return createInventory(host);',
-    '  },',
-    '} satisfies InventoryPlatformModule);',
-  ].join('\n');
-}
-
-function composition(families = CANONICAL_PLATFORM_FAMILIES): string {
-  return [
-    "import { createPlatformModuleRegistry } from '@agent-device/contracts/platform';",
-    ...families.map(
-      (family) =>
-        `import { inventoryModule as ${inventoryModuleNames[family]} } from '@agent-device/platform-${family}';`,
-    ),
-    'export const platformModuleRegistry = createPlatformModuleRegistry([',
-    ...families.map((family) => `  ${inventoryModuleNames[family]},`),
-    ']);',
-  ].join('\n');
-}
-
-function validSources(): Map<string, string> {
-  return new Map([
-    ['src/platform-runtime.ts', composition()],
-    ...CANONICAL_PLATFORM_FAMILIES.map(
-      (family) => [`packages/platform-${family}/src/index.ts`, facade(family)] as const,
-    ),
-  ]);
-}
-
 function messages(sources: ReadonlyMap<string, string>, packages = declarations()): string[] {
-  return checkPlatformPackagePolicy(sources, packages).map((violation) => violation.message);
+  return checkPlatformPackagePolicy(sources, packages, policyOptions()).map(
+    (violation) => violation.message,
+  );
 }
 
 test('the inventory substrate has six private lazy packages and one exact composition root', () => {
-  assert.deepEqual(checkPlatformPackagePolicy(validSources(), declarations()), []);
+  assert.deepEqual(checkPlatformPackagePolicy(validSources(), declarations(), policyOptions()), []);
 });
 
 test('retired platform family implementations are rejected from src/platforms', () => {
@@ -135,25 +58,34 @@ test('capture-kit and platform workspace packages are R11-owned unranked zones',
 
 test('untracked production TypeScript makes committed-state evidence fail closed', () => {
   const found = checkPlatformPackagePolicy(validSources(), declarations(), {
+    ...policyOptions(),
     untrackedProductionFiles: ['packages/platform-apple/src/mechanics.ts'],
   });
   assert.match(found.map(({ message }) => message).join('\n'), /untracked production source/);
 });
 
 test('family packages are exact, private, and expose only their root facade', () => {
-  const packages = declarations();
+  const packages = declarations('families');
   packages[0] = { ...packages[0]!, private: false };
   packages[1] = { ...packages[1]!, name: '@agent-device/not-android' };
-  packages[2] = {
-    ...packages[2]!,
-    exportedSubpaths: [packages[2]!.name, `${packages[2]!.name}/internal`],
+  packages[2] = { ...packages[2]!, managedClaim: { platform: 'linux', apiVersion: 3 } };
+  packages[4] = {
+    ...packages[4]!,
+    exportedSubpaths: [packages[4]!.name, `${packages[4]!.name}/internal`],
   };
   packages.pop();
 
   const found = messages(validSources(), packages).join('\n');
   assert.match(found, /platform-apple must be private/);
   assert.match(found, /platform-android must be named '@agent-device\/platform-android'/);
-  assert.match(found, /platform-harmonyos must export exactly its root façade/);
+  assert.match(
+    found,
+    /Managed platform must declare its family and export only @agent-device\/harmonyos\/agent-device/,
+  );
+  assert.match(
+    found,
+    /Managed platform must declare its family and export only @agent-device\/linux\/agent-device/,
+  );
   assert.match(found, /missing canonical platform package.*platform-web/);
 });
 
@@ -163,7 +95,7 @@ test('composition policy does not pin local platform-module identifier spelling'
     'src/platform-runtime.ts',
     composition().replaceAll('appleInventoryModule', 'selectedAppleModule'),
   );
-  assert.deepEqual(checkPlatformPackagePolicy(sources, declarations()), []);
+  assert.deepEqual(checkPlatformPackagePolicy(sources, declarations(), policyOptions()), []);
 });
 
 test('external consumers use root facades with static imports only at the interactor seam', () => {
@@ -252,7 +184,7 @@ test('external consumers use root facades with static imports only at the intera
     'src/platform-runtime/request-providers.ts',
     "void import('@agent-device/platform-web');",
   );
-  assert.deepEqual(checkPlatformPackagePolicy(governed, declarations()), []);
+  assert.deepEqual(checkPlatformPackagePolicy(governed, declarations(), policyOptions()), []);
 });
 
 test('only the canonical composition root may import the private provider composition submodule', () => {
@@ -262,7 +194,7 @@ test('only the canonical composition root may import the private provider compos
     composition() + "\nvoid import('./platform-runtime/request-providers.ts');",
   );
   sources.set('src/platform-runtime/request-providers.ts', 'export const providerScope = true;');
-  assert.deepEqual(checkPlatformPackagePolicy(sources, declarations()), []);
+  assert.deepEqual(checkPlatformPackagePolicy(sources, declarations(), policyOptions()), []);
 
   sources.set(
     'packages/daemon/src/server/request-router.ts',
@@ -294,7 +226,7 @@ test('the apple runner mechanics facet subpaths are the enumerated exception', (
     'packages/daemon/src/execution/__tests__/selector-runtime.test.ts',
     "import { withAppleRunnerProvider } from '@agent-device/apple-runner';",
   );
-  assert.deepEqual(checkPlatformPackagePolicy(sources, declarations()), []);
+  assert.deepEqual(checkPlatformPackagePolicy(sources, declarations(), policyOptions()), []);
 
   // Any other production file, or a named root consumer that evaluates it, is refused.
   const refused = validSources();
@@ -354,6 +286,7 @@ test('the Apple domain facades preserve synchronous helpers without widening the
     '@agent-device/platform-apple/install-artifact',
     '@agent-device/platform-apple/perf',
     '@agent-device/platform-apple/physical-device',
+    '@agent-device/platform-apple/plist',
     '@agent-device/platform-apple/runner-owner',
     '@agent-device/platform-apple/simctl',
     '@agent-device/platform-apple/snapshot-source',
@@ -361,8 +294,7 @@ test('the Apple domain facades preserve synchronous helpers without widening the
     '@agent-device/platform-apple/tool-provider',
   ]) {
     sources.set('src/platform-runtime-domain-facade.ts', `import '${specifier}';`);
-    assert.deepEqual(checkPlatformPackagePolicy(sources, declarations()), []);
-    sources.delete('src/platform-runtime-domain-facade.ts');
+    assert.deepEqual(checkPlatformPackagePolicy(sources, declarations(), policyOptions()), []);
   }
 
   const widened = declarations();
@@ -386,7 +318,7 @@ test('the runner mechanics facet is exempt from ambient-host and raw-process rul
       '\n',
     ),
   );
-  assert.deepEqual(checkPlatformPackagePolicy(sources, declarations()), []);
+  assert.deepEqual(checkPlatformPackagePolicy(sources, declarations(), policyOptions()), []);
 
   // ...but spawning stays banned: process execution goes through the host port.
   sources.set(
@@ -405,7 +337,7 @@ test('the runner mechanics facet is exempt from ambient-host and raw-process rul
     'packages/apple-runner/src/__tests__/runner-xctestrun.test.ts',
     "import { execFileSync } from 'node:child_process';",
   );
-  assert.deepEqual(checkPlatformPackagePolicy(allowed, declarations()), []);
+  assert.deepEqual(checkPlatformPackagePolicy(allowed, declarations(), policyOptions()), []);
 });
 
 test('platform packages may import the xml vocabulary package', () => {
@@ -414,7 +346,7 @@ test('platform packages may import the xml vocabulary package', () => {
     'packages/apple-runner/src/runner-usbmux.ts',
     "import { parseXml } from '@agent-device/xml';",
   );
-  assert.deepEqual(checkPlatformPackagePolicy(sources, declarations()), []);
+  assert.deepEqual(checkPlatformPackagePolicy(sources, declarations(), policyOptions()), []);
 });
 
 test('the Android mechanics facet is the named consumer seam and adb host wiring is limited to the root binding and daemon composition', () => {
@@ -476,8 +408,7 @@ test('R13 leaves the Android test-only fixture subpaths to R83 for every consume
   allowed.set('test/integration/provider-scenarios/android.test.ts', fixtureImport);
   assert.deepEqual(messages(allowed), []);
 
-  // Production importers of a fixture are R83's to refuse (package-export-surface.test.ts);
-  // R13 holds no second list of them.
+  // Production importers of a fixture are R83's to refuse (package-export-surface.test.ts), not R13's.
   for (const file of [
     'packages/command-surface/src/replay/index.ts',
     'src/core/interactors/android.ts',
@@ -533,7 +464,7 @@ test('platform packages may use capture-kit but no unrelated workspace implement
     'packages/platform-apple/src/probe.test.ts',
     "import { createAppLogLiveHandle } from '@agent-device/capture-kit';",
   );
-  assert.deepEqual(checkPlatformPackagePolicy(allowed, declarations()), []);
+  assert.deepEqual(checkPlatformPackagePolicy(allowed, declarations(), policyOptions()), []);
 
   for (const specifier of [
     '@agent-device/selectors',
@@ -558,7 +489,7 @@ test('platform-web production source may use only the canonical positional-ref s
     'packages/platform-web/src/interactor.ts',
     "import { stripAtPrefix } from '@agent-device/selectors/interaction-positionals';",
   );
-  assert.deepEqual(checkPlatformPackagePolicy(allowed, declarations()), []);
+  assert.deepEqual(checkPlatformPackagePolicy(allowed, declarations(), policyOptions()), []);
 
   for (const [file, specifier] of [
     ['packages/platform-web/src/interactor.ts', '@agent-device/selectors'],
@@ -589,48 +520,52 @@ test('platform-web production source may use only the canonical positional-ref s
   }
 });
 
-test('interactor subpaths are loaded only by the builtin registry, dynamically', () => {
-  for (const family of ['harmonyos', 'linux', 'web']) {
-    const allowed = validSources();
-    allowed.set(
-      'src/core/interactors/register-builtins.ts',
-      `const load = () => import('@agent-device/platform-${family}/interactor');`,
-    );
-    assert.deepEqual(checkPlatformPackagePolicy(allowed, declarations()), [], family);
+test('the web interactor subpath is loaded only by the builtin registry, dynamically', () => {
+  const family = 'web';
+  const allowed = validSources();
+  allowed.set(
+    'src/core/interactors/register-builtins.ts',
+    `const load = () => import('@agent-device/platform-${family}/interactor');`,
+  );
+  const found = checkPlatformPackagePolicy(allowed, declarations(), policyOptions());
+  assert.deepEqual(found, [], family);
 
-    for (const [file, source] of [
-      [
-        'src/core/interactors/register-builtins.ts',
-        `import { x } from '@agent-device/platform-${family}/interactor';`,
-      ],
-      ['src/core/interactors.ts', `void import('@agent-device/platform-${family}/interactor');`],
-      [
-        'packages/daemon/src/probe.ts',
-        `void import('@agent-device/platform-${family}/interactor');`,
-      ],
-      [
-        'src/core/interactors/register-builtins.ts',
-        `void import('@agent-device/platform-${family}/snapshot');`,
-      ],
-      [
-        `packages/platform-${family === 'web' ? 'linux' : 'web'}/src/probe.ts`,
-        `void import('@agent-device/platform-${family}/interactor');`,
-      ],
-    ] as const) {
-      const sources = validSources();
-      sources.set(file, source);
-      assert.notDeepEqual(messages(sources), [], `${family} ${file} ${source}`);
-    }
+  for (const [file, source] of [
+    [
+      'src/core/interactors/register-builtins.ts',
+      `import { x } from '@agent-device/platform-${family}/interactor';`,
+    ],
+    ['src/core/interactors.ts', `void import('@agent-device/platform-${family}/interactor');`],
+    ['packages/daemon/src/probe.ts', `void import('@agent-device/platform-${family}/interactor');`],
+    [
+      'src/core/interactors/register-builtins.ts',
+      `void import('@agent-device/platform-${family}/snapshot');`,
+    ],
+    [
+      'packages/platform-linux/src/probe.ts',
+      `void import('@agent-device/platform-${family}/interactor');`,
+    ],
+  ] as const) {
+    const sources = validSources();
+    sources.set(file, source);
+    assert.notDeepEqual(messages(sources), [], `${family} ${file} ${source}`);
   }
 
+  // A built-in package that declares an unenumerated subpath is rejected (only Apple/Android facets).
   const undeclared = declarations().map((declaration) =>
-    declaration.family === 'linux'
-      ? { ...declaration, exportedSubpaths: ['@agent-device/platform-linux'] }
+    declaration.family === 'android'
+      ? {
+          ...declaration,
+          exportedSubpaths: [
+            ...declaration.exportedSubpaths,
+            '@agent-device/platform-android/not-a-seam',
+          ],
+        }
       : declaration,
   );
   assert.match(
     messages(validSources(), undeclared).join('\n'),
-    /platform-linux must export exactly its root façade.*mechanics subpaths/,
+    /platform-android must export exactly its root façade.*mechanics subpaths/,
   );
 });
 
@@ -648,7 +583,7 @@ test('platform package tests may import test-kit, production source may not', ()
     'packages/platform-apple/src/probe.spec.ts',
     "import { mkdtempForTest } from '@agent-device/test-kit';",
   );
-  assert.deepEqual(checkPlatformPackagePolicy(tests, declarations()), []);
+  assert.deepEqual(checkPlatformPackagePolicy(tests, declarations(), policyOptions()), []);
 
   const production = validSources();
   production.set(
@@ -667,7 +602,7 @@ test('package-owned tests may import their own public facade', () => {
     'packages/platform-apple/src/index.test.ts',
     "import { inventoryModule } from '@agent-device/platform-apple';",
   );
-  assert.deepEqual(checkPlatformPackagePolicy(sources, declarations()), []);
+  assert.deepEqual(checkPlatformPackagePolicy(sources, declarations(), policyOptions()), []);
 });
 
 test('platform facades cannot evaluate mechanics eagerly', () => {
@@ -686,7 +621,7 @@ test('platform facades cannot evaluate mechanics eagerly', () => {
     'packages/platform-apple/src/index.ts',
     `${facade('apple')}\nexport const loadApple = () => import('./implementation.ts');`,
   );
-  assert.deepEqual(checkPlatformPackagePolicy(sources, declarations()), []);
+  assert.deepEqual(checkPlatformPackagePolicy(sources, declarations(), policyOptions()), []);
 });
 
 test('composition policy does not infer host authority from function or class names', () => {
@@ -695,7 +630,7 @@ test('composition policy does not infer host authority from function or class na
     'src/platform-runtime.ts',
     `${composition()}\nclass AppleHelperManager {}\nnew AppleHelperManager();\nprobeAndroidSdk();`,
   );
-  assert.deepEqual(checkPlatformPackagePolicy(sources, declarations()), []);
+  assert.deepEqual(checkPlatformPackagePolicy(sources, declarations(), policyOptions()), []);
 });
 
 test('composition keeps platform implementation loaders behind selected use', () => {
@@ -753,6 +688,7 @@ test('composition imports are category-based for future contracts and host adapt
 
 test('Node resolves only each platform package root facade', () => {
   for (const family of CANONICAL_PLATFORM_FAMILIES) {
+    if (isManagedFamily(family)) continue;
     const specifier = `@agent-device/platform-${family}`;
     assert.ok(import.meta.resolve(specifier).endsWith(`packages/platform-${family}/src/index.ts`));
     assert.throws(
@@ -760,6 +696,48 @@ test('Node resolves only each platform package root facade', () => {
       /ERR_PACKAGE_PATH_NOT_EXPORTED|Package subpath/,
     );
   }
+});
+
+test('only the plugin scope resolves the managed web entry', () => {
+  assert.throws(() => import.meta.resolve('@agent-device/web/agent-device'), /Cannot find package/);
+  const resolveWeb = createRequire(
+    new URL('../../packages/platform-web/package.json', import.meta.url),
+  );
+  assert.match(
+    resolveWeb.resolve('@agent-device/web/agent-device'),
+    /platform-web[/\\]src[/\\]index\.ts$/,
+  );
+  assert.throws(() => resolveWeb.resolve('@agent-device/web'), /No "exports" main/);
+});
+
+test('only the plugin scope resolves the managed Vega entry', () => {
+  assert.throws(
+    () => import.meta.resolve('@agent-device/vega/agent-device'),
+    /Cannot find package/,
+  );
+  const resolveVega = createRequire(
+    new URL('../../packages/platform-vega/package.json', import.meta.url),
+  );
+  assert.match(
+    resolveVega.resolve('@agent-device/vega/agent-device'),
+    /platform-vega[/\\]src[/\\]index\.ts$/,
+  );
+  assert.throws(() => resolveVega.resolve('@agent-device/vega'), /No "exports" main/);
+});
+
+test('only the plugin scope resolves the managed HarmonyOS entry', () => {
+  assert.throws(
+    () => import.meta.resolve('@agent-device/harmonyos/agent-device'),
+    /Cannot find package/,
+  );
+  const resolveHarmony = createRequire(
+    new URL('../../packages/platform-harmonyos/package.json', import.meta.url),
+  );
+  assert.match(
+    resolveHarmony.resolve('@agent-device/harmonyos/agent-device'),
+    /platform-harmonyos[/\\]src[/\\]index\.ts$/,
+  );
+  assert.throws(() => resolveHarmony.resolve('@agent-device/harmonyos'), /No "exports" main/);
 });
 
 test('the retired src/platforms zone rejects every production, test, and fixture file', () => {
@@ -814,7 +792,7 @@ test('platform packages may import the provision-kit substrate', () => {
     'packages/platform-apple/src/install.ts',
     "import { resolveInstallSource } from '@agent-device/provision-kit/install-source';",
   );
-  assert.deepEqual(checkPlatformPackagePolicy(sources, declarations()), []);
+  assert.deepEqual(checkPlatformPackagePolicy(sources, declarations(), policyOptions()), []);
 });
 
 test('a provision-kit import of a concrete platform package fails closed', () => {
@@ -824,9 +802,199 @@ test('a provision-kit import of a concrete platform package fails closed', () =>
     "import { runtimeModule } from '@agent-device/platform-android';",
   );
   assert.match(
-    checkPlatformPackagePolicy(sources, declarations())
+    checkPlatformPackagePolicy(sources, declarations(), policyOptions())
       .map(({ message }) => message)
       .join('\n'),
     /may import '@agent-device\/platform-android'/,
   );
 });
+
+test('managed platform code enters core only through the registry', () => {
+  const file = 'src/platform-runtime/consumer.ts';
+  const violations = checkPlatformPackagePolicy(
+    new Map([
+      ['src/platform-runtime.ts', ''],
+      [file, "void import('@agent-device/web/agent-device')"],
+    ]),
+    declarations(),
+  );
+  assert.ok(
+    violations.some(
+      (finding) =>
+        finding.file === file && finding.message.includes('only through the plugin registry'),
+    ),
+  );
+});
+
+// A managed plugin ships its own copy of host-kit, so the daemon's command scope and request
+// diagnostic store never enter it: a runtime import of either runs outside the request the plugin was
+// asked to serve. The plugin binds to the host its `setup` receives instead. No managed package
+// carries an entry: every one of them is on the host.
+for (const family of ['web', 'vega', 'harmonyos', 'macos'] as const) {
+  test(`a managed platform package may not reach the host-kit command or diagnostics scope (${family})`, () => {
+    const file = `packages/platform-${family}/src/new-surface.ts`;
+    for (const specifier of [
+      '@agent-device/host-kit/command',
+      '@agent-device/host-kit/diagnostics',
+    ]) {
+      const found = messages(
+        new Map([
+          ...validSources(),
+          [file, `import { runCmd } from '${specifier}';\nvoid runCmd;`],
+        ]),
+      );
+      assert.ok(
+        found.some(
+          (message) =>
+            message.includes(`@agent-device/${family} may not import the host-kit`) &&
+            message.includes('PlatformHost given to setup'),
+        ),
+        `${family} must not spawn or trace through its own host-kit copy: ${specifier}`,
+      );
+    }
+  });
+}
+
+test('a type-only host-kit import stays legal in a managed platform package', () => {
+  const sources = new Map([
+    ...validSources(),
+    [
+      'packages/platform-harmonyos/src/new-surface.ts',
+      "import type { HostCommandResult } from '@agent-device/host-kit/command';\nexport type R = HostCommandResult;",
+    ],
+  ]);
+  assert.deepEqual(
+    checkPlatformPackagePolicy(sources, declarations(), policyOptions()).filter((violation) =>
+      violation.message.includes('host-kit'),
+    ),
+    [],
+  );
+});
+
+// The same rule covers the scopes the hand-kept list never enumerated, with no second list: the file
+// scope's lock mechanics are refused for the same reason the process scope's probes are, because the
+// host-kit graph shows they reach `internal/exec.ts` through the bundled copy.
+for (const family of ['web', 'vega', 'harmonyos'] as const) {
+  test(`a managed platform package may not take the process lock through its own host-kit copy (${family})`, () => {
+    const found = hostKitFindings(
+      family,
+      "import { acquireProcessLock, withProcessLock } from '@agent-device/host-kit/file';\nvoid acquireProcessLock; void withProcessLock;",
+    );
+    assert.match(
+      found,
+      new RegExp(
+        String.raw`@agent-device/${family} may not import the host-kit '@agent-device/host-kit/file' scope at runtime \(acquireProcessLock, withProcessLock\): .*PlatformHost given to setup`,
+      ),
+    );
+  });
+}
+
+// One name's verdict follows its own declaration rather than its scope's worst export: in the file
+// scope, the path helper the graph proves pure stays importable while the lock helper beside it is
+// refused. Nothing about an export's name is consulted, so an export that starts loading the exec layer
+// is caught without anyone editing a list here.
+test('a host-kit scope is judged name by name, not per subpath', () => {
+  const refused = hostKitFindings(
+    'web',
+    "import { acquireProcessLock } from '@agent-device/host-kit/file';\nvoid acquireProcessLock;",
+  );
+  assert.match(refused, /host-kit\/file' scope at runtime \(acquireProcessLock\)/);
+  const allowed = hostKitFindings(
+    'web',
+    "import { resolveScriptDestination } from '@agent-device/host-kit/file';\nvoid resolveScriptDestination;",
+  );
+  assert.equal(allowed, '');
+});
+
+// The process and retry scopes have no pure export left: every one of them is declared by a module that
+// also runs a process tool or carries the retry diagnostic store, so importing one drags that into the
+// bundle, where it answers with the daemon's environment. A plugin asks its host for each of these,
+// including the ones that look like arithmetic on a number it already has, and paces itself with
+// `node:timers/promises`, the timer the core's own host waits on.
+for (const family of ['web', 'vega', 'harmonyos'] as const) {
+  test(`a managed platform package may not pace itself through the host-kit retry scope (${family})`, () => {
+    assert.match(
+      hostKitFindings(family, "import { sleep } from '@agent-device/host-kit/retry';\nvoid sleep;"),
+      new RegExp(
+        `@agent-device/${family} .* host-kit '@agent-device/host-kit/retry' scope at runtime`,
+      ),
+    );
+  });
+}
+
+// Nothing about an export's name is consulted, so a new export that starts loading the exec layer is
+// caught without anyone editing a list: the same import turns from allowed to refused on the edit.
+test('the exec reachability of a host-kit export is derived, not declared', () => {
+  const entryPath = 'packages/host-kit/src/alpha.ts';
+  const helperPath = 'packages/host-kit/src/internal/alpha-helper.ts';
+  const execPath = 'packages/host-kit/src/internal/exec.ts';
+  const importSource = "import { pureProbe } from '@agent-device/host-kit/alpha';\nvoid pureProbe;";
+  const scan = (helperSource: string) => {
+    const sources = new Map([
+      [entryPath, "export { pureProbe } from './internal/alpha-helper.ts';"],
+      [helperPath, helperSource],
+      [execPath, 'export function runCmd(): void {}\n'],
+      ['packages/platform-web/src/new-surface.ts', importSource],
+    ]);
+    return checkPlatformPackagePolicy(sources, declarations(), { hostKitSources: sources }).filter(
+      (violation) => violation.message.includes('may not import the host-kit'),
+    );
+  };
+
+  assert.deepEqual(scan('export function pureProbe(): number {\n  return 1;\n}\n'), []);
+
+  // The same export name, now declared by a module that loads the exec layer.
+  const flagged = scan(
+    "import { runCmd } from './exec.ts';\nexport function pureProbe(): void {\n  runCmd();\n}\n",
+  );
+  assert.equal(flagged.length, 1);
+  assert.match(
+    flagged[0]!.message,
+    /host-kit\/alpha' scope at runtime \(pureProbe\): .*PlatformHost given to setup/,
+  );
+});
+
+// A root the derivation walks has to be in the scan: a move of either would otherwise answer
+// "no export reaches the exec layer" for every managed plugin at once.
+test('a missing exec-root source makes the derivation fail closed', () => {
+  const sources = new Map([
+    ['packages/host-kit/src/alpha.ts', 'export function pureProbe(): number {\n  return 1;\n}\n'],
+  ]);
+  const found = checkPlatformPackagePolicy(sources, declarations(), { hostKitSources: sources });
+  assert.match(
+    found.map(({ message }) => message).join('\n'),
+    /stale module: packages\/host-kit\/src\/internal\/exec\.ts is not a tracked source/,
+  );
+});
+
+// `host-kit/process` is policed export by export, and every export of it now loads a process tool from
+// some module the subpath evaluates, so none of them survives the bundling that puts a plugin's copy
+// outside the request's exec trace. `PlatformHost.processes` answers all of them on the core's own copy.
+// An edge naming no export could reach any of them, so a namespace import is refused rather than assumed
+// harmless. Every case is asserted for every managed family: all three are on the host by the same rule.
+const PROCESS_SCOPE_CASES = [
+  [
+    'may not run a process tool through its own host-kit copy',
+    "import { listHostProcesses, readProcessIdentities } from '@agent-device/host-kit/process';\nvoid listHostProcesses; void readProcessIdentities;",
+    String.raw`@agent-device/%FAMILY% may not import the host-kit '@agent-device/host-kit/process' scope at runtime \(listHostProcesses, readProcessIdentities\): .*PlatformHost given to setup`,
+  ],
+  [
+    'may not read a machine fact or expand a process tree through its own host-kit copy',
+    "import { expandProcessTree, hostPlatform, isProcessAlive } from '@agent-device/host-kit/process';\nvoid expandProcessTree; void hostPlatform; void isProcessAlive;",
+    String.raw`@agent-device/%FAMILY% may not import the host-kit '@agent-device/host-kit/process' scope at runtime \(expandProcessTree, hostPlatform, isProcessAlive\): .*PlatformHost given to setup`,
+  ],
+  [
+    'may not namespace-import the process scope',
+    "import * as hostProcess from '@agent-device/host-kit/process';\nvoid hostProcess;",
+    String.raw`@agent-device/%FAMILY% may not import the host-kit '@agent-device/host-kit/process' scope at runtime \(.*readProcessIdentities.*\)`,
+  ],
+] as const;
+
+for (const family of MANAGED_FAMILIES) {
+  for (const [label, source, refusal] of PROCESS_SCOPE_CASES) {
+    test(`a managed platform package ${label} (${family})`, () => {
+      const named = new RegExp(refusal.replaceAll('%FAMILY%', family));
+      assert.match(hostKitFindings(family, source), named);
+    });
+  }
+}

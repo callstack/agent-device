@@ -55,7 +55,7 @@ afterEach(async () => {
 });
 
 /**
- * Answers one helper session: the version probe says "current" so no install is faked, the viewport
+ * Answers one helper session: the version probe reports a newer helper, so the helper reinstalls, the viewport
  * read reports `window` plus an optional IME window, and the gesture accepts whatever it is given.
  */
 function helperRouteAdb(window: {
@@ -66,9 +66,9 @@ function helperRouteAdb(window: {
   keyboard?: { x: number; y: number; width: number; height: number };
 }) {
   return (args: string[]) => {
-    if (args.includes('--show-versioncode')) {
+    if (args.join(' ').includes('dumpsys package')) {
       return {
-        stdout: `package:${HELPER_MANIFEST.packageName} versionCode:999999`,
+        stdout: `Package [${HELPER_MANIFEST.packageName}] (0):\n    versionCode=999999`,
         stderr: '',
       };
     }
@@ -500,7 +500,8 @@ test('pressAndroid dispatches no failure suppression even when one is smuggled p
 
 // The orientation settle polls at its own interval; the clock is the assertion, not the wait.
 // A fake clock makes the wait consume that clock, as a real wait does.
-vi.mock('@agent-device/host-kit/retry', () => ({
+vi.mock('@agent-device/host-kit/retry', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@agent-device/host-kit/retry')>()),
   sleep: async (ms: number) => {
     if (vi.isFakeTimers()) vi.setSystemTime(Date.now() + ms);
   },

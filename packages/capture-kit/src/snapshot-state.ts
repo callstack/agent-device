@@ -19,6 +19,7 @@ import {
   type IosTargetActivation,
   type PresentedSurface,
   type RawSnapshotNode,
+  type SnapshotNode,
   type SnapshotKeyboardBandFact,
   type SnapshotCaptureScale,
   type SnapshotViewportSize,
@@ -27,6 +28,7 @@ import {
 import { isPositiveFiniteRect } from '@agent-device/kernel/rect';
 import {
   snapshotRefMinting,
+  snapshotRoleDialect,
   type SnapshotBackend,
   type SnapshotCaptureProvenance,
   snapshotStateProvenance,
@@ -35,6 +37,7 @@ import {
 import {
   annotateCoveredSnapshotNodes,
   annotateSnapshotNodesCoveredByPolicy,
+  resolvePolicyCovers,
 } from './snapshot-occlusion.ts';
 import { coveredAndroidReplacementNodeIndexes } from './snapshot/android-replacement-surface-occlusion.ts';
 import { scopeSnapshotNodes } from './snapshot-desktop-projection.ts';
@@ -52,8 +55,8 @@ export function snapshotPresentationOptionsFromFlags(
 
 /**
  * The ONE daemon assembly of a captured tree (ADR 0004 / #1797): normalize, group prune,
- * post-wire scope for backends that do not scope in their own projection, occlusion annotation,
- * refs. Every consumer of a captured tree — the
+ * post-wire scope for backends that do not scope in their own projection, refs and kinds,
+ * then occlusion annotation. Every consumer of a captured tree — the
  * snapshot command, selector captures, settle observation, Android blocking-dialog recovery —
  * goes through here, so no two call sites can disagree about what a snapshot contains.
  *
@@ -90,7 +93,8 @@ export function buildSnapshotState(
         Partial<Pick<CommandFlags, 'snapshotScope'>>)
     | undefined,
 ): SnapshotState {
-  const rawNodes = data?.nodes ?? [];
+  const { backend, producer } = data;
+  const rawNodes = data.nodes ?? [];
   const snapshotRaw = flags?.snapshotRaw;
   const backendAnnotatedNodes = annotateBackendReplacementSurfaces(
     data,
@@ -101,28 +105,31 @@ export function buildSnapshotState(
     snapshotRaw ? backendAnnotatedNodes : pruneGroupNodes(backendAnnotatedNodes),
   );
   const scopedNodes =
-    flags?.snapshotScope && backendScopesAfterWire(data?.backend)
+    flags?.snapshotScope && backendScopesAfterWire(backend)
       ? scopeSnapshotNodes(normalizedNodes, flags.snapshotScope)
       : normalizedNodes;
   const annotations = snapshotCaptureAnnotationsFrom(data);
   const presentation = snapshotPresentationOptionsFromFlags(flags);
-  const nodes = attachRefs(
-    snapshotRaw
-      ? scopedNodes
-      : annotateUnmeasuredSnapshotNodes(
-          annotateCoveredSnapshotNodes(scopedNodes, {
-            ...overlayOptionsForBackend(data?.backend),
-            producer: data?.producer,
-          }),
-        ),
+  const classified = attachRefs(
+    scopedNodes,
     snapshotRefMinting(data),
+    snapshotRoleDialect(backend),
   );
+  if (producer === 'cdp-dom') resolvePolicyCovers(scopedNodes, classified);
+  const nodes = snapshotRaw
+    ? classified
+    : annotateUnmeasuredSnapshotNodes(
+        annotateCoveredSnapshotNodes(classified, {
+          ...overlayOptionsForBackend(backend),
+          producer,
+        }),
+      );
   const textInputGeometry = readSnapshotTextInputGeometry(data.nodes);
   if (textInputGeometry) attachSnapshotTextInputGeometry(nodes, textInputGeometry);
   copySnapshotViewportEvidence(data.nodes, nodes);
   return {
     nodes,
-    truncated: data?.truncated,
+    truncated: data.truncated,
     createdAt: Date.now(),
     ...snapshotStateProvenance(data),
     ...publicSnapshotCaptureAnnotations({
@@ -140,7 +147,7 @@ export function buildSnapshotState(
     // Only broad Android snapshots become freshness baselines. If the user asked for a scoped
     // or filtered view, preserve that output contract but avoid pretending it is safe for
     // route-level comparisons on the next capture.
-    comparisonSafe: isAndroidComparisonSafeSnapshot(data?.backend, flags),
+    comparisonSafe: isAndroidComparisonSafeSnapshot(backend, flags),
   };
 }
 
@@ -170,7 +177,7 @@ function isUsableUnitScale(value: number | undefined): boolean {
  */
 const UNMEASURED_PRESENTATION_HINT = 'unmeasured';
 
-function annotateUnmeasuredSnapshotNodes(nodes: RawSnapshotNode[]): RawSnapshotNode[] {
+function annotateUnmeasuredSnapshotNodes(nodes: SnapshotNode[]): SnapshotNode[] {
   return nodes.map((node) =>
     node.rect && !isPositiveFiniteRect(node.rect)
       ? {

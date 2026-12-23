@@ -9,7 +9,7 @@ import { AppError, createRequestCanceledError } from '@agent-device/kernel/error
 import { captureThrows, scrollSnapshot, windowRoot } from './scroll-edge-state-fixtures.ts';
 
 // ---------------------------------------------------------------------------
-// formatScrollEdgeMessage — pure formatter, 5 mutually exclusive branches
+// formatScrollEdgeMessage — pure formatter
 // ---------------------------------------------------------------------------
 
 test('formatScrollEdgeMessage: edge reached with zero passes reports already-at-edge (bottom)', () => {
@@ -33,27 +33,29 @@ test('formatScrollEdgeMessage: edge reached after N passes', () => {
   );
 });
 
+const movedDown = { direction: 'down', passes: 1, movement: 'moved' } as const;
+
 test('formatScrollEdgeMessage: no edge, pixel amount given', () => {
-  assert.equal(
-    formatScrollEdgeMessage({ direction: 'down', passes: 0, pixels: 250 }),
-    'Scrolled down by 250px',
-  );
+  assert.equal(formatScrollEdgeMessage({ ...movedDown, pixels: 250 }), 'Scrolled down by 250px');
 });
 
 test('formatScrollEdgeMessage: no edge, no pixels, symbolic amount given', () => {
   assert.equal(
-    formatScrollEdgeMessage({ direction: 'up', passes: 0, amount: 3 }),
+    formatScrollEdgeMessage({ direction: 'up', passes: 1, amount: 3, movement: 'moved' }),
     'Scrolled up by 3',
   );
 });
 
-test('formatScrollEdgeMessage: no edge, no pixels, no amount falls back to bare direction', () => {
-  assert.equal(formatScrollEdgeMessage({ direction: 'left', passes: 0 }), 'Scrolled left');
+test('formatScrollEdgeMessage: missing movement reports only the gesture sent', () => {
+  assert.equal(
+    formatScrollEdgeMessage({ direction: 'left', passes: 1 }),
+    'Sent a scroll left. Movement was not verified.',
+  );
 });
 
 test('formatScrollEdgeMessage: pixels takes priority over amount when both are set', () => {
   assert.equal(
-    formatScrollEdgeMessage({ direction: 'down', passes: 0, amount: 3, pixels: 250 }),
+    formatScrollEdgeMessage({ ...movedDown, amount: 3, pixels: 250 }),
     'Scrolled down by 250px',
   );
 });
@@ -64,23 +66,19 @@ test('formatScrollEdgeMessage: pixels takes priority over amount when both are s
  */
 test('an amount-based message names the honored travel when the planner reports it', () => {
   assert.equal(
-    formatScrollEdgeMessage({ direction: 'down', passes: 1, amount: 3, honoredPixels: 640 }),
+    formatScrollEdgeMessage({ ...movedDown, amount: 3, honoredPixels: 640 }),
     'Scrolled down by 3 of the viewport (640px)',
   );
+  assert.equal(formatScrollEdgeMessage({ ...movedDown, amount: 0.65 }), 'Scrolled down by 0.65');
   assert.equal(
-    formatScrollEdgeMessage({ direction: 'down', passes: 1, amount: 0.65 }),
-    'Scrolled down by 0.65',
-  );
-  assert.equal(
-    formatScrollEdgeMessage({ direction: 'down', passes: 1, pixels: 5000, honoredPixels: 640 }),
+    formatScrollEdgeMessage({ ...movedDown, pixels: 5000, honoredPixels: 640 }),
     'Scrolled down by 640px',
   );
 });
 
 /**
  * #2714. A travel figure describes the swipe that was dispatched, not content that moved, so an
- * observation of no change outranks it. `unobserved` is the pair to these: the disclosure travels in
- * the `movement` field, and the prose keeps the number the caller asked for.
+ * observation of no change outranks it.
  */
 test('formatScrollEdgeMessage: an observed edge answers without a distance', () => {
   assert.equal(
@@ -130,7 +128,7 @@ test('formatScrollEdgeMessage: an unobserved movement keeps the distance the cal
       honoredPixels: 656,
       movement: 'unobserved',
     }),
-    'Scrolled down by 0.75 of the viewport (656px)',
+    'Sent a scroll down by 0.75 of the viewport (656px). Movement was not verified.',
   );
 });
 
@@ -501,4 +499,43 @@ test('unique container scope is retained across edge pass captures', async () =>
 
   assert.equal(result.passes, 1);
   assert.deepEqual(scopes, [undefined, 'Messages', 'Messages']);
+});
+
+test('discovery refreshes the whole target only when a pending swipe sees changed bounds', async () => {
+  const full = { x: 0, y: 0, width: 440, height: 641 };
+  const form = { ...full, height: 420 };
+  const bar = { x: 0, y: 380, width: 440, height: 40 };
+  for (const [bounds, canScroll, refresh] of [
+    [form, true, true],
+    [full, true, false],
+    [form, false, false],
+  ] as const) {
+    const reads: Array<[string | undefined, string | undefined]> = [];
+    let sent = false;
+    await runScrollEdgePasses({
+      edge: 'bottom',
+      avoidOverlays: true,
+      captureState: async (scope, preferred) => {
+        reads.push([scope, preferred]);
+        const state = { scope: 'Messages', emptySnapshot: false };
+        if (scope) return { ...state, canScroll: canScroll && !sent, containerRect: bounds };
+        return preferred
+          ? { ...state, canScroll: false, containerRect: form, startOccluders: [bar] }
+          : { ...state, canScroll: true, containerRect: full };
+      },
+      scroll: async (target) => {
+        assert.equal(sent, false);
+        assert.deepEqual(target?.containerRect, bounds);
+        assert.deepEqual(target?.startOccluders, refresh ? [bar] : undefined);
+        sent = true;
+      },
+    });
+    assert.equal(sent, canScroll);
+    assert.deepEqual(reads, [
+      [undefined, undefined],
+      ['Messages', undefined],
+      ...(refresh ? [[undefined, 'Messages']] : []),
+      ...(canScroll ? [['Messages', undefined]] : []),
+    ]);
+  }
 });

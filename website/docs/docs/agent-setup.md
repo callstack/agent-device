@@ -1,6 +1,6 @@
 ---
 title: AI agent setup
-description: Configure Cursor, Codex, Claude Code, Windsurf, Cline, Goose, iOS Simulator and Android Emulator skills, and MCP for agent-device app verification.
+description: Set up Claude Code, Codex, or Cursor to test iOS and Android apps. Use a local device or control a cloud simulator or emulator from Linux.
 ---
 
 Set up Cursor, Codex, Claude Code, Windsurf, Cline, Goose, or another coding agent to drive mobile, TV, desktop, and web apps with `agent-device`, through skills, project rules, or MCP.
@@ -13,7 +13,29 @@ In short: install the CLI, let the agent start with the requested app, and have 
 npm install -g agent-device@latest
 ```
 
-Use a global or project-local install so every agent command runs the same version. For Node, Xcode, Android SDK, macOS, and iOS device prerequisites, and for when one-off `npx` use is safe, see [Installation](/docs/installation).
+Use a global or project-local install so every agent command runs the same version.
+
+## Give a cloud agent a mobile device
+
+A coding agent on Linux can test an iOS app without a local Mac. The simulator runs on a remote Mac. For Android, the agent can use a hosted emulator. [Compare provider prices, connect times, and isolation](https://router.agent-device.dev/providers) before you sign in. DeviceRouter is in paid Early Access.
+
+- **No build yet?** [Copy the DeviceRouter prompt](https://router.agent-device.dev/docs/quickstart) to open iOS Settings and take a screenshot.
+- **Testing your own app?** For iOS, use a simulator build (`.app`). For Android, use an APK. [Choose a target that supports app installation](/docs/device-clouds#devicerouter).
+
+### Sign in and book a device
+
+- In an interactive terminal, run `agent-device auth login` and approve access in your browser.
+- In CI, store an API key in your secret manager. Set `AGENT_DEVICE_CLOUD_API_KEY` from that secret in the job. Skip browser login.
+
+Before booking, check the available targets with `agent-device connect cloud list --json`. If the job requires a specific provider, pass `--vendor <id>` to `connect cloud`. Otherwise, DeviceRouter tries the lowest-priced match first. Get approval for the time and spending limits. DeviceRouter requires at least 5 minutes for `--max-minutes`. If the approved limit is shorter, do not book.
+
+Pass the approved limits to `connect cloud` with `--max-minutes` and `--max-usd`. Choose a unique session name for each job or agent. Pass the same `--session <name>` to `connect cloud` and every device command. If the job started a session, run `agent-device disconnect --session <name>` in cleanup even if the test fails.
+
+For pull requests, [check which devices support video and save CI artifacts](/docs/device-clouds#how-can-i-keep-screenshots-and-video-for-a-pull-request).
+
+## Use a local device
+
+For Node, Xcode, Android SDK, macOS, and iOS device prerequisites, and for when one-off `npx` use is safe, see [Installation](/docs/installation).
 
 ## Install the skills
 
@@ -45,7 +67,7 @@ Run each agent-device call as its own command. When your host runs commands in a
 If `agent-device` is not on PATH but the user installed it globally in another shell, resolve the command the same way the user would from a normal terminal session and run that absolute path instead. This may require inspecting shell startup behavior or package-manager/global bin locations; do not assume the agent process `PATH` is the user's `PATH`.
 Do not silently fall back to `npx -y agent-device@latest`; ask or use an exact version.
 MCP exposes structured tools backed by the agent-device client; it does not expose generic shell execution.
-Prefer `open -> snapshot -i -> act -> re-snapshot -> verify -> close` where the target supports capture and selectors; otherwise follow target-specific help.
+Prefer `open (prints the first snapshot) -> act -> re-snapshot -> verify -> close` where the target supports capture and selectors; otherwise follow target-specific help.
 Use current refs such as `@e3` for exploration and selectors for durable replay.
 Keep mutating commands against one session serial.
 Capture screenshots, logs, network, audio, perf, traces, recordings, and `.ad` replay scripts only when they add evidence.
@@ -61,7 +83,7 @@ Each tool declares a display title and separate read-only and destructive hints.
 
 `agent-device mcp` accepts no flags or arguments other than `--structured`, `--help`, and `--version`; any other argument fails with `INVALID_ARGS`. To configure the server, set `AGENT_DEVICE_*` environment variables or `AGENT_DEVICE_CONFIG` in the client's server entry. For example, set the state directory with `AGENT_DEVICE_STATE_DIR`, and the remote `tenant`, `runId`, and `leaseId` with `AGENT_DEVICE_TENANT`, `AGENT_DEVICE_RUN_ID`, and `AGENT_DEVICE_LEASE_ID` (or the same keys in `~/.agent-device/config.json`). Tool calls cannot pass these values. An MCP server can only inherit your environment, so choose a state directory there that belongs to your account alone: agent-device refuses a directory another account owns or can write. [Supported environment variables](/docs/configuration#supported-environment-variables) states what a state directory must look like and how to fix one.
 
-For web automation, MCP tools can target `platform: "web"` once the managed browser backend is set up, but `agent-device web setup` and `agent-device web doctor` are CLI-only. Run setup from a terminal that uses the same state directory as the MCP server before you ask an MCP client to drive a browser session.
+For web automation, run `agent-device plugins add @agent-device/web` in a terminal. Run `agent-device web setup` with the same state directory as the MCP server. Then use `platform: "web"` in MCP tools. Use `agent-device web doctor` from the terminal to check the backend. In attach-only mode, `agent-device web doctor` checks the backend executable and that `AGENT_BROWSER_CDP` is set.
 
 MCP-only clients don't need a separately installed skill. When a client connects (`initialize` and `server/discover`), the server returns short `instructions` with the core workflow: start with `open`, act with `settle: true`, verify, `close`, how to keep refs accurate, and how to recover when the accessibility tree is sparse. An MCP-only `help` tool returns the same guides as `agent-device help <topic|command>`. Agents don't call `help` at startup; they call it for specialized work (gestures, scripting, TV, macOS, web, remote, debugging) or when a command is unclear.
 
@@ -147,7 +169,7 @@ EOF
 Open `.cursor/rules/agent-device.mdc` and replace the placeholder line with the [recommended agent rule](#recommended-agent-rule). Then ask Cursor Agent to run:
 
 ```bash
-agent-device open <app-or-url> --platform ios --foreground
+agent-device open <app-or-url> --platform ios
 ```
 
 ### Cursor: use MCP tools
@@ -192,7 +214,7 @@ If the MCP server fails to start because Cursor can't find the global binary, us
 Paste the [recommended agent rule](#recommended-agent-rule) into `AGENTS.md` in the project root, or into the project instructions, then let Codex run `agent-device` in the terminal:
 
 ```bash
-agent-device open <app-or-url> --platform ios --foreground
+agent-device open <app-or-url> --platform ios
 ```
 
 If Codex can't find `agent-device`, see [Fix a missing agent-device command](#fix-a-missing-agent-device-command).
@@ -224,7 +246,7 @@ Open `CLAUDE.md` in the project root, creating it if it doesn't exist. Add an `#
 Then ask Claude Code to run:
 
 ```bash
-agent-device open <app-or-url> --platform android --foreground
+agent-device open <app-or-url> --platform android
 ```
 
 ### Claude Code: use MCP tools

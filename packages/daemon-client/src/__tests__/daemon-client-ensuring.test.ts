@@ -1,9 +1,11 @@
+import { createServer } from 'node:http';
 import { setImmediate } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import { afterEach, test, vi } from 'vitest';
 import {
   closeLoopbackServer,
   createTestHostEnvironment,
+  listenOnLoopback,
   skipWhenLoopbackUnavailable,
 } from '@agent-device/test-kit';
 import { AppError } from '@agent-device/kernel/errors';
@@ -31,8 +33,9 @@ import { createEnsuredDaemonTransport, type sendToDaemon } from '../index.ts';
 import * as ensureModule from '../daemon-client-ensure.ts';
 
 // The CLI and MCP reach the daemon through `withEnsuredDaemon`. The transport underneath is a
-// recorder, so what these tests read is the lifecycle each request was handed and what ensuring
-// did to the state directory before it.
+// recorder, so what these tests read is the context each request was handed — which ensuring passes
+// through unchanged, since every request attaches — and what ensuring did to the state directory
+// before it.
 
 const spawn = vi.mocked(runCmdDetachedMonitored);
 
@@ -44,9 +47,13 @@ afterEach(async () => {
 });
 
 function recordingTransport() {
-  const sent: Array<{ command: string; lifecycle: string | undefined }> = [];
+  const sent: Array<{
+    command: string;
+    /** The exact context object the caller passed, proving ensuring hands it over unchanged. */
+    context: unknown;
+  }> = [];
   const transport: typeof sendToDaemon = async (req, context) => {
-    sent.push({ command: req.command, lifecycle: context?.daemonLifecycle });
+    sent.push({ command: req.command, context });
     return { ok: true, data: {} };
   };
   return { sent, transport };
@@ -74,8 +81,8 @@ test('the first request ensures a missing daemon once and every request attaches
 
     assert.equal(spawn.mock.calls.length, 1);
     assert.deepEqual(sent, [
-      { command: 'devices', lifecycle: 'attach' },
-      { command: 'snapshot', lifecycle: 'attach' },
+      { command: 'devices', context: undefined },
+      { command: 'snapshot', context: undefined },
     ]);
   } finally {
     await closeLoopbackServer(fresh.server);
@@ -108,7 +115,7 @@ test('an idle incompatible daemon is replaced, and the replacement is reported',
     assert.deepEqual(replaced, [
       { stateDir: paths.baseDir, pid: child.pid, reason: 'incompatible' },
     ]);
-    assert.equal(sent[0]?.lifecycle, 'attach');
+    assert.deepEqual(sent[0]?.context, undefined, 'ensuring hands the caller context through');
     assert.deepEqual(leaver.clientSignals, [], 'the client signaled nothing');
   } finally {
     await closeLoopbackServer(stale.server);
@@ -146,7 +153,7 @@ test('a busy incompatible daemon fails the request before it is sent and keeps r
   }
 });
 
-test('a remote connection passes through without ensuring or choosing a lifecycle', async () => {
+test('a remote connection passes through untouched by ensuring', async () => {
   const { stateDir } = stateDirAndPaths();
   const { sent, transport } = recordingTransport();
   const ensuring = withEnsuredDaemon(transport);
@@ -156,8 +163,8 @@ test('a remote connection passes through without ensuring or choosing a lifecycl
   await ensuring(request('snapshot', { stateDir }));
 
   assert.deepEqual(sent, [
-    { command: 'devices', lifecycle: undefined },
-    { command: 'snapshot', lifecycle: undefined },
+    { command: 'devices', context: undefined },
+    { command: 'snapshot', context: undefined },
   ]);
   assert.equal(spawn.mock.calls.length, 0);
 });
@@ -172,11 +179,11 @@ test('a one-shot replay on its own private daemon passes through, an explicit st
 
   try {
     await ensuring(request('replay', { daemonTransport: 'http' }));
-    assert.deepEqual(sent, [{ command: 'replay', lifecycle: undefined }]);
+    assert.deepEqual(sent, [{ command: 'replay', context: undefined }]);
     assert.equal(spawn.mock.calls.length, 0);
 
     await ensuring(request('replay', { stateDir, daemonTransport: 'http' }));
-    assert.equal(sent[1]?.lifecycle, 'attach');
+    assert.equal(sent[1]?.command, 'replay');
     assert.equal(spawn.mock.calls.length, 1);
   } finally {
     await closeLoopbackServer(fresh.server);
@@ -220,11 +227,12 @@ test('a daemon that disappears between requests is ensured again before the next
 test('a registered daemon that answers nothing is replaced and reported as unreachable', async (t) => {
   if (await skipWhenLoopbackUnavailable(t)) return;
   const { stateDir, paths } = stateDirAndPaths();
-  // Both are bound before the dead one is closed, so the fresh daemon cannot be handed its port.
-  const closed = await startScriptedDaemon(okResult({}));
+  const stale = createServer((req) => req.socket.destroy());
+  const stalePort = await listenOnLoopback(stale);
+  t.onTestFinished(() => closeLoopbackServer(stale));
   const fresh = await startScriptedDaemon(okResult({}));
-  await closeLoopbackServer(closed.server);
-  const { child } = await registerDaemon(paths, { httpPort: closed.port });
+  t.onTestFinished(() => closeLoopbackServer(fresh.server));
+  const { child } = await registerDaemon(paths, { httpPort: stalePort });
   launchesFreshDaemonAt(spawn, paths, fresh.port);
   const { transport } = recordingTransport();
   const replaced: string[] = [];
@@ -232,13 +240,9 @@ test('a registered daemon that answers nothing is replaced and reported as unrea
     onReplaced: (event) => replaced.push(`${event.reason}:${event.previous.pid}`),
   });
 
-  try {
-    await ensuring(request('devices', { stateDir, daemonTransport: 'http' }));
+  await ensuring(request('devices', { stateDir, daemonTransport: 'http' }));
 
-    assert.deepEqual(replaced, [`unreachable:${child.pid}`]);
-  } finally {
-    await closeLoopbackServer(fresh.server);
-  }
+  assert.deepEqual(replaced, [`unreachable:${child.pid}`]);
 });
 
 test('a failed ensure is retried by the next request instead of being remembered', async (t) => {
@@ -270,7 +274,7 @@ test('a failed ensure is retried by the next request instead of being remembered
     launchesFreshDaemonAt(spawn, paths, fresh.port);
     await ensuring(request('devices', flags));
 
-    assert.deepEqual(sent, [{ command: 'devices', lifecycle: 'attach' }]);
+    assert.deepEqual(sent, [{ command: 'devices', context: undefined }]);
   } finally {
     await closeLoopbackServer(stale.server);
     await closeLoopbackServer(fresh.server);
@@ -313,6 +317,42 @@ test('concurrent first requests share one ensure through the CLI and MCP transpo
   }
 });
 
+test('a failed attach checks admission again before restarting the daemon', async () => {
+  const { stateDir } = stateDirAndPaths();
+  let admitted = false;
+  let closing = false;
+  const ensure = vi.spyOn(ensureModule, 'ensureDaemon').mockImplementation(async () => {
+    assert.equal(admitted, true);
+    return undefined as never;
+  });
+  const send = vi.fn(async () => {
+    assert.equal(admitted, false);
+    closing = true;
+    throw daemonNotRunningError(stateDir);
+  });
+  const ensuring = withEnsuredDaemon(send, {
+    admit: async (start) => {
+      if (closing) {
+        throw new AppError('COMMAND_FAILED', 'Connection closed.', { reason: 'connection_closed' });
+      }
+      admitted = true;
+      try {
+        return await start();
+      } finally {
+        admitted = false;
+      }
+    },
+  });
+
+  await assert.rejects(ensuring(request('open', { stateDir })), (error: unknown) => {
+    assert.ok(error instanceof AppError);
+    assert.equal(error.details?.reason, 'connection_closed');
+    return true;
+  });
+  assert.equal(ensure.mock.calls.length, 1);
+  assert.equal(send.mock.calls.length, 1);
+});
+
 test('a request canceled before it starts does not start a daemon', async (t) => {
   if (await skipWhenLoopbackUnavailable(t)) return;
   const { stateDir, paths } = stateDirAndPaths();
@@ -323,10 +363,13 @@ test('a request canceled before it starts does not start a daemon', async (t) =>
   const canceled = AbortSignal.abort();
 
   try {
-    await ensuring(request('devices', { stateDir, daemonTransport: 'http' }), { signal: canceled });
+    const signal = { signal: canceled } as const;
+    await ensuring(request('devices', { stateDir, daemonTransport: 'http' }), signal);
 
-    assert.equal(spawn.mock.calls.length, 0);
-    assert.deepEqual(sent, [{ command: 'devices', lifecycle: 'attach' }]);
+    assert.equal(spawn.mock.calls.length, 0, 'a caller that has given up starts nothing');
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0]?.command, 'devices');
+    assert.strictEqual(sent[0]?.context, signal);
   } finally {
     await closeLoopbackServer(fresh.server);
   }

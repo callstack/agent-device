@@ -127,7 +127,7 @@ test('remote auth leaves non-cloud remote daemons to existing daemon auth valida
   fs.rmSync(tempRoot, { recursive: true, force: true });
 });
 
-test('remote auth refreshes a stored CLI session into an agent token', async () => {
+test('remote auth trims an agent token refreshed from the stored CLI session', async () => {
   const tempRoot = mkdtempForTestSync('agent-device-auth-refresh-');
   writeCliSession({
     stateDir: tempRoot,
@@ -153,7 +153,10 @@ test('remote auth refreshes a stored CLI session into an agent token', async () 
       now: () => Date.parse('2026-02-01T00:00:00.000Z'),
       fetch: async (_url, init) => {
         bodies.push(JSON.parse(String(init?.body)));
-        return jsonResponse({ accessToken: 'adc_agent_fresh', expiresAt: '2026-02-01T01:00:00Z' });
+        return jsonResponse({
+          accessToken: ' adc_agent_fresh ',
+          expiresAt: '2026-02-01T01:00:00Z',
+        });
       },
     },
   });
@@ -458,7 +461,7 @@ test('device login does not print a user code that carries control characters', 
             }),
     },
   });
-  assert.equal(stderr, 'Opening https://cloud.example/authorize...\n');
+  assert.equal(stderr, 'Opening https://cloud.example/authorize\n');
   fs.rmSync(tempRoot, { recursive: true, force: true });
 });
 
@@ -598,7 +601,7 @@ test('device login opens browser, stores CLI session, and returns agent token', 
 
   assert.equal(login.accessToken, 'adc_agent_login');
   assert.deepEqual(opened, ['https://cloud.example/device?user_code=ABCD-EFGH']);
-  assert.match(stderr, /Opening https:\/\/cloud\.example\/authorize/);
+  assert.match(stderr, /Opening https:\/\/cloud\.example\/device\?user_code=ABCD-EFGH\n/);
   assert.match(stderr, /Confirm that the browser shows this code: ABCD-EFGH\n/);
   assert.deepEqual(requests, [
     'https://cloud.example/api/control-plane/device-auth/start',
@@ -811,14 +814,50 @@ function deviceAuthStartBody(overrides: Record<string, unknown>): Record<string,
   };
 }
 
-function deviceAuthFetch(startOverrides: Record<string, unknown>): typeof fetch {
+test('device login refuses blank session IDs before saving and keeps the nullish fallback', async () => {
+  for (const id of ['', '   ', null, undefined]) {
+    const stateDir = mkdtempForTestSync('agent-device-login-id-');
+    try {
+      const login = loginWithDeviceAuth({
+        stateDir,
+        flags: baseFlags,
+        env: { AGENT_DEVICE_CLOUD_BASE_URL: 'https://cloud.example' },
+        io: {
+          stdinIsTTY: true,
+          stdoutIsTTY: true,
+          stderr: { write: () => true },
+          openBrowser: async () => {},
+          fetch: deviceAuthFetch({}, typeof id === 'string' ? { id } : { id, accountId: null }),
+        },
+      });
+      if (typeof id === 'string') {
+        await assert.rejects(login, { code: 'UNAUTHORIZED' });
+        assert.equal(fs.existsSync(resolveCliSessionPath(stateDir)), false);
+      } else {
+        const { session } = await login;
+        assert.match(
+          session.id,
+          /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+        );
+        assert.equal(readCliSession({ stateDir })?.id, session.id);
+      }
+    } finally {
+      fs.rmSync(stateDir, { recursive: true, force: true });
+    }
+  }
+});
+
+function deviceAuthFetch(
+  startOverrides: Record<string, unknown>,
+  identity: Record<string, unknown> = { id: 'session-4' },
+): typeof fetch {
   return async (url) =>
     String(url).endsWith('/api/control-plane/device-auth/start')
       ? jsonResponse(deviceAuthStartBody(startOverrides))
       : jsonResponse({
           status: 'approved',
           accessToken: 'adc_agent_login',
-          cliSession: { id: 'session-4', refreshCredential: 'adc_refresh_login' },
+          cliSession: { ...identity, refreshCredential: 'adc_refresh_login' },
         });
 }
 

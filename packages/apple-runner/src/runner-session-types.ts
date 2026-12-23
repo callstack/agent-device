@@ -53,9 +53,19 @@ export type RunnerProcessHandle = {
 
 export type RunnerListenerWatch = {
   lost: boolean;
+  /** Whether the listener accepted this watch's connection at least once; only a connected watch can prove a later close is the listener's death. */
+  connected: boolean;
   ready: Promise<boolean>;
   close(): void;
 };
+
+/** Whether the session's watch proved its listener gone: it connected, then that connection closed while the app may have died beneath a living xcodebuild (#5276). */
+export function runnerListenerWatchProvedLost(
+  session: Readonly<{ listenerWatch?: Pick<RunnerListenerWatch, 'connected' | 'lost'> }>,
+): boolean {
+  const watch = session.listenerWatch;
+  return watch?.connected === true && watch.lost === true;
+}
 
 export type RunnerRetention = { cancel(): void };
 
@@ -377,13 +387,21 @@ export function resolveRunnerDetachDecision(
   return { detach: true };
 }
 
-/** The liveness of a registered session, read against the process probe held beside its state. */
+/** The liveness of a registered session, read against the process probe, its state, and the loss its listener watch proved. */
 export function resolveRunnerSessionLiveness(
-  session: Readonly<{ state: RunnerSessionState; processRunning: boolean }>,
+  session: Readonly<{
+    state: RunnerSessionState;
+    processRunning: boolean;
+    listenerLost: boolean;
+  }>,
 ): RunnerSessionLiveness {
   // A session that died before its runner answered, or whose runner died while it stayed
   // registered, is over either way: the next command finds that by liveness and starts a runner.
   if (!session.processRunning) return 'gone';
+  // A ready session whose connected watch closed lost its listener while the app may have died
+  // beneath a living xcodebuild (#5276). Teardown closes the watch itself before the state
+  // leaves ready, so a teardown state stays visible instead of reading as listener loss.
+  if (session.listenerLost && session.state === 'ready') return 'gone';
   return session.state;
 }
 

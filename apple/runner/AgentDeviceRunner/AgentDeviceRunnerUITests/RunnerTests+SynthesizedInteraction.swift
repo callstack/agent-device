@@ -37,6 +37,17 @@ extension RunnerTests {
     let frame = context.geometry.windowOnScreen.rect
     let start = geometry.digitizerPoint(from: SurfacePoint(CGPoint(x: x, y: y))).point
     let end = geometry.digitizerPoint(from: SurfacePoint(CGPoint(x: x2, y: y2))).point
+#if targetEnvironment(simulator)
+    if profile == .controlledScroll, y2 < y, Self.usesSimulatorScroll(
+      durationMs: durationMs, orientation: geometry.orientation,
+      screenCount: XCUIScreen.screens.count, hasLitPanel: requestLitPanel != nil
+    ) {
+      return try simulatorScroll(
+        app: app, context: context, start: start, end: end,
+        orientation: geometry.orientation, durationMs: durationMs
+      )
+    }
+#endif
     logSynthesizedDispatch(
       kind: "drag",
       start: start,
@@ -50,7 +61,7 @@ extension RunnerTests {
       resolvedWindow: context.dispatchWindow,
       interfaceOrientation: geometry.orientation,
       drag: RunnerSynthesizedDrag(start: start, end: end, durationMs: durationMs,
-                                  controlledScroll: ObjCBool(profile == .controlledScroll)),
+                                  controlledScroll: ObjCBool(profile != .fastSwipe)),
       dispatched: &dispatched
     )
     return try Self.synthesizedGestureOutcome(
@@ -77,7 +88,8 @@ extension RunnerTests {
     x: Double,
     y: Double,
     context: SynthesizedCoordinateContext? = nil,
-    deadline: Date? = nil
+    deadline: Date? = nil,
+    continuesSeries: Bool = false
   ) throws -> RunnerInteractionOutcome? {
 #if os(iOS)
     guard x.isFinite, y.isFinite else {
@@ -105,7 +117,14 @@ extension RunnerTests {
       orientation: orientation
     )
 #if targetEnvironment(simulator)
-    return try simulatorHIDTap(app: app, point: point, resolvedWindow: resolvedWindow, deadline: deadline)
+    return try simulatorHIDTap(
+      app: app,
+      point: point,
+      resolvedWindow: resolvedWindow,
+      interfaceOrientation: orientation,
+      deadline: deadline,
+      continuesSeries: continuesSeries
+    )
 #else
     var message: NSString?
     let status = RunnerSynthesizedGesture.synthesizeTap(
@@ -574,7 +593,7 @@ extension RunnerTests {
   /// Taps `point` (native portrait points) with one touchscreen HID contact from inside the
   /// simulator, its only tap route. XCTest event synthesis spends about 280 ms per tap waiting on its
   /// own round trip; this contact returns once the finger lifts. A contact that cannot be prepared,
-  /// or that never went down, sent nothing: it throws `RunnerGestureNotSent`, because
+  /// or that never went down, sent nothing: it throws a gesture-not-sent refusal, because
   /// that is a broken simulator runtime, which no XCTest gesture may hide. A contact that went down
   /// and then failed may have reached the app, so it throws `RunnerGestureOutcomeUnknown` and nothing
   /// repeats it. Nil: the deadline passed before the contact.
@@ -583,27 +602,62 @@ extension RunnerTests {
     app: XCUIApplication,
     point: CGPoint,
     resolvedWindow: XCUIElement?,
-    deadline: Date?
+    interfaceOrientation: Int,
+    deadline: Date?,
+    continuesSeries: Bool
   ) throws -> RunnerInteractionOutcome? {
     let startedAt = Date()
+    // The windowless route's only box is the cached sole screen: measure it before prepare opens an
+    // IOKit client, so a broken host's repeated presses neither open a client nor log a touchscreen
+    // selection for a contact that is never sent. A resolved window can still carry its own routed
+    // box, which only prepare knows, so its refusal waits for the measurement below.
+    if resolvedWindow == nil,
+      simulatorTouchDisplayPortraitSize(interfaceOrientation: interfaceOrientation) == nil {
+      let reason = "the display size could not be read"
+      NSLog("AGENT_DEVICE_RUNNER_SIMULATOR_HID_TAP outcome=unavailable reason=%@", reason)
+      throw Self.simulatorHIDTapRefusal(reason: reason)
+    }
     var failure: NSString?
-    guard let screenSize = simulatorTouchDisplayPortraitSize(),
-          let touch = RunnerSimulatorTouch.prepare(application: app, resolvedWindow: resolvedWindow, failure: &failure)
-    else {
+    var routedScreen: AnyObject?
+    guard let touch = RunnerSimulatorTouch.prepare(
+      application: app,
+      resolvedWindow: resolvedWindow,
+      screen: &routedScreen,
+      failure: &failure
+    ) else {
       let reason = (failure as String?) ?? "the display size could not be read"
+      NSLog("AGENT_DEVICE_RUNNER_SIMULATOR_HID_TAP outcome=unavailable reason=%@", reason)
+      throw Self.simulatorHIDTapRefusal(reason: reason)
+    }
+    guard let screenSize = simulatorTouchDisplayPortraitSize(
+      routedScreen: routedScreen,
+      interfaceOrientation: interfaceOrientation
+    )
+    else {
+      let reason = "the display size could not be read"
       NSLog("AGENT_DEVICE_RUNNER_SIMULATOR_HID_TAP outcome=unavailable reason=%@", reason)
       throw Self.simulatorHIDTapRefusal(reason: reason)
     }
     if let deadline, deadline.timeIntervalSinceNow <= 0 { return nil }
     let preparedAt = Date()
     var touchDown: ObjCBool = false
-    let message = touch.dispatchTap(at: point, screenSize: screenSize, touchDown: &touchDown)
+    var missedDeadline: ObjCBool = false
+    let message = touch.dispatchTap(
+      at: point,
+      screenSize: screenSize,
+      continuesSeries: continuesSeries,
+      deadline: deadline,
+      missedDeadline: &missedDeadline,
+      touchDown: &touchDown
+    )
     NSLog(
       "AGENT_DEVICE_RUNNER_SIMULATOR_HID_TAP outcome=%@ prepareMs=%.1f dispatchMs=%.1f",
-      message == nil ? "performed" : (touchDown.boolValue ? "interrupted" : "not-sent"),
+      message == nil ? "performed" : (missedDeadline.boolValue ? "deadline" : (touchDown.boolValue ? "interrupted" : "not-sent")),
       preparedAt.timeIntervalSince(startedAt) * 1000,
       Date().timeIntervalSince(preparedAt) * 1000
     )
+    // Past its deadline the contact sent nothing, which is the no-activation outcome.
+    if missedDeadline.boolValue { return nil }
     guard let message else { return .performed }
     guard touchDown.boolValue else { throw Self.simulatorHIDTapRefusal(reason: message) }
     throw RunnerGestureOutcomeUnknown(
@@ -617,8 +671,9 @@ extension RunnerTests {
   static let simulatorHIDRefusalHint =
     "Restart the simulator. If the failure persists, rebuild the runner."
 
-  static func simulatorHIDTapRefusal(reason: String) -> RunnerGestureNotSent {
-    RunnerGestureNotSent(
+  static func simulatorHIDTapRefusal(reason: String) -> RunnerUnsupportedOperationRefusal {
+    RunnerUnsupportedOperationRefusal(
+      kind: .gestureNotSent,
       message: "simulator tap could not send a touchscreen HID contact: \(reason)",
       hint: simulatorHIDRefusalHint
     )
@@ -690,6 +745,17 @@ extension RunnerTests {
       message:
         "synthesized \(gesture) could not read the size of the device's only screen, and the app is not "
         + "proven to fill it, so its coordinates cannot be rotated",
+      hint: "Retry after the app is foregrounded; the runner log records why the screen size could not be read."
+    )
+  }
+
+  /// The refusal for a gesture whose display was already routed by a resolved window: the screen the
+  /// contact would dispatch on refused to measure itself, so the sole screen is not the missing box.
+  static func unmeasuredRoutedDisplayOutcome(gesture: String) -> RunnerInteractionOutcome {
+    .unsupported(
+      message:
+        "synthesized \(gesture) could not read the size of the screen hosting the app's window, so its "
+        + "coordinates cannot be rotated",
       hint: "Retry after the app is foregrounded; the runner log records why the screen size could not be read."
     )
   }

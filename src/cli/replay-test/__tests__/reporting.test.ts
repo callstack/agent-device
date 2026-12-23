@@ -10,6 +10,63 @@ import {
 } from '@agent-device/test-kit';
 import { createReplayTestReporterRuntime } from '../reporting.ts';
 
+test('test --json keeps default and custom reporter text off stdout', async () => {
+  const root = await mkdtempForTest('agent-device-json-reporter-');
+  const flow = path.join(root, 'smoke.ad');
+  const reporter = path.join(root, 'summary.mjs');
+  await fs.writeFile(flow, 'wait 1\n');
+  await fs.writeFile(
+    reporter,
+    `export default {
+      name: 'summary',
+      onSuiteEnd(suite, context) { context.stdout.write(suite.passed + ' passed via custom reporter\\n'); }
+    };`,
+  );
+  const suite = {
+    total: 1,
+    executed: 1,
+    passed: 1,
+    failed: 0,
+    skipped: 0,
+    notRun: 0,
+    durationMs: 1,
+    failures: [],
+    tests: [{ file: flow, session: 'smoke', status: 'passed', durationMs: 1, attempts: 1 }],
+  };
+  const result = await runCliCapture(
+    ['test', flow, '--json', '--reporter', 'default', '--reporter', reporter],
+    async () => ({ ok: true, data: suite }),
+  );
+
+  assert.equal(result.code, null);
+  assert.deepEqual(JSON.parse(result.stdout), { success: true, data: suite });
+  assert.match(result.stderr, /Test summary:/);
+  assert.match(result.stderr, /1 passed via custom reporter/);
+});
+
+test.each([false, true])(
+  'CLI rejects an empty --report-junit path before dispatch (json=%s)',
+  async (json) => {
+    const root = await mkdtempForTest('agent-device-empty-junit-');
+    const flow = path.join(root, 'flow.ad');
+    await fs.writeFile(flow, 'open Demo\n');
+    const args = json ? ['--report-junit=', '--json'] : ['--report-junit', ''];
+
+    const result = await runCliCapture(['test', flow, ...args]);
+
+    assert.equal(result.calls.length, 0);
+    assert.equal(result.code, 1);
+    if (json) {
+      const output = JSON.parse(result.stdout);
+      assert.equal(output.error.code, 'INVALID_ARGS');
+      assert.match(output.error.message, /junit test reporter requires an output path/);
+    } else {
+      assert.match(result.stderr, /INVALID_ARGS/);
+      assert.match(result.stderr, /junit test reporter requires an output path/);
+    }
+  },
+);
+
 test.each([false, true])('CLI refuses a wrapping reporter exit code (json=%s)', async (json) => {
   const root = await mkdtempForTest('agent-device-reporter-exit-');
   const flow = path.join(root, 'flow.ad');

@@ -34,6 +34,7 @@ export type LimrunIosSession = {
   device: DeviceInfo;
   syncCache?: LimrunSyncCache;
   client: LimrunIosClient;
+  closeMetroTunnel?: () => void;
   /** Instance bearer token; the recording download the SDK would run inline is done by the host instead. */
   readonly token: string;
   readonly dependencies: Pick<LimrunRuntimeDependencies, 'host' | 'ios'>;
@@ -62,10 +63,12 @@ export async function createLimrunIosSession(
   },
   dependencies: Pick<LimrunRuntimeDependencies, 'host' | 'ios'>,
 ): Promise<LimrunIosSession> {
-  const client = await createIosInstanceClient({
+  // The wrapper is loaded here, not imported: the runtime façade keeps its merge-base eager closure
+  // (ADR-0027).
+  const { connectLimrunInstanceClient } = await import('./instance-error-scrubbing.ts');
+  const client = await connectLimrunInstanceClient(createIosInstanceClient, {
     apiUrl: options.apiUrl,
     token: options.token,
-    logLevel: 'warn',
   });
   try {
     const { model, osVersion } = client.deviceInfo;
@@ -76,7 +79,7 @@ export async function createLimrunIosSession(
         : undefined;
     const device: DeviceInfo = appleOs
       ? { ...options.device, appleOs, name: model, model, osVersion }
-      : options.device;
+      : { ...options.device, osVersion: osVersion ?? options.device.osVersion };
     const runner = await dependencies.ios.createRunner({ ...options, device, client });
     return { ...options, device, platform: 'ios', client, runner, dependencies };
   } catch (error) {
@@ -194,12 +197,15 @@ async function verifyLimrunIosInstall(
     });
     if (verifiedBundleId) return { appId: verifiedBundleId };
   }
+  const { safeInstanceErrorText } = await import('./error-text.ts');
+  const scrubId = (value?: string) =>
+    value === undefined ? undefined : safeInstanceErrorText(value, [session.token]);
   throw new AppError('COMMAND_FAILED', 'Limrun iOS app installation could not be verified.', {
-    resultBundleId,
-    requestedBundleId,
+    resultBundleId: scrubId(resultBundleId),
+    requestedBundleId: scrubId(requestedBundleId),
     installedUserApps: afterInstallApps
       .filter(isUserInstalledIosApp)
-      .map((app) => app.bundleId)
+      .map((app) => safeInstanceErrorText(app.bundleId, [session.token]))
       .sort(),
   });
 }

@@ -72,10 +72,7 @@ export const resolveDeferredProviderAppCatalogLeaseAdmissionExemption: NonNullab
 // and packages/command-surface/src/capture/alert.ts). Only the read-only status probes preserve
 // the frame; every mutating subaction crosses a device side effect.
 //
-// keyboard actions are status/get/dismiss/enter/return (src/commands/system/
-// runtime/system.ts): status/get inspect, while dismiss hides the keyboard and
-// enter/return dispatch a real return key. Anything other than a read is
-// classified may-invalidate (the honest superset for unknown subactions).
+// Keyboard status/get inspect the screen. Dismiss, enter/return, and press can change it.
 const KEYBOARD_READ_ONLY_ACTIONS = new Set(['status', 'get']);
 export const keyboardRefFrameEffect = (req: DispatchedCommand): RefFrameEffect =>
   readOnlySubactionRefFrameEffect(req, KEYBOARD_READ_ONLY_ACTIONS, 'status');
@@ -104,6 +101,14 @@ export const findRecordingEffect = (req: DispatchedCommand): RecordingEffect => 
 
 export const clipboardRecordingEffect = (req: DispatchedCommand): RecordingEffect =>
   readOnlySubactionRecordingEffect(req, new Set(['read']), '');
+
+// lock-screen actions are lock/unlock/status: status reads the lock state, and lock and unlock
+// change it. The action is required, so a request without one is classified as a change.
+const LOCK_SCREEN_READ_ONLY_ACTIONS = new Set(['status']);
+export const lockScreenRecordingEffect = (req: DispatchedCommand): RecordingEffect =>
+  readOnlySubactionRecordingEffect(req, LOCK_SCREEN_READ_ONLY_ACTIONS, '');
+export const lockScreenRefFrameEffect = (req: DispatchedCommand): RefFrameEffect =>
+  readOnlySubactionRefFrameEffect(req, LOCK_SCREEN_READ_ONLY_ACTIONS, '');
 
 // A settings request reads only when it names a readable setting with nothing after it; every other
 // settings request changes device state — including `settings text-size <category>`, which names the

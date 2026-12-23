@@ -15,7 +15,7 @@ test('commands topic includes concise command catalog entries', async () => {
   assert.match(usageText, /trigger-app-event\s{2,}Invoke an app-defined automation event/);
   assert.match(
     usageText,
-    /gesture <pan\|fling\|swipe\|pinch\|rotate\|transform\|tap\|drag> \.\.\./,
+    /gesture <pan\|fling\|swipe\|pinch\|rotate\|transform\|tap\|drag\|path> \.\.\./,
   );
   assert.doesNotMatch(usageText, /prepare ios-runner --platform ios\|macos/);
   assert.doesNotMatch(usageText, /metro prepare --public-base-url <url>/);
@@ -202,7 +202,7 @@ test('usageForCommand resolves workflow help topic', async () => {
   assert.match(help, /Shapes and platform quirks: help gestures/);
   assert.match(
     help,
-    /open --foreground -> snapshot\. Selection: explicit --device\/--udid\/--serial, then session, booted\/bootable local, or provider; --platform\/--target only filter\./,
+    /open <app\|url> returns the snapshot; --no-snapshot skips it\. Selection: explicit --device\/--udid\/--serial, then session, booted\/bootable local, or provider; --platform\/--target only filter\./,
   );
   assert.match(help, /Never open artifact paths or invent package ids/);
   assert.match(
@@ -319,6 +319,7 @@ test('usageForCommand resolves gestures help topic', async () => {
   if (help === null) throw new Error('Expected gestures help text');
   assert.match(help, /^agent-device \S+ — gestures/);
   assert.match(help, /agent-device gesture pan 200 420 80 -40 700 --pointer-count 2/);
+  assert.match(help, /small, controlled scroll.*gesture pan.*longer duration/);
   assert.match(help, /agent-device gesture transform 200 420 80 -40 2 35 700/);
   assert.match(help, /press <x> <y> --count <n> --jitter-px <n> for tap series/);
   assert.match(
@@ -353,8 +354,8 @@ test('usageForCommand resolves tv help topic', async () => {
   assert.match(help, /agent-device devices --platform vega --target tv/);
   assert.match(help, /Vega OS uses the exact hold duration through inputd-cli/);
   assert.match(help, /Use --platform vega --target tv/);
-  assert.match(help, /Initial support is VVD-only/);
-  assert.match(help, /Physical devices that run Vega OS remain unsupported/);
+  assert.match(help, /Vega OS TV hardware in developer mode/);
+  assert.match(help, /automation-toolkit\.enable/);
   assert.match(help, /amazon\.hardware\.fire_tv/);
   assert.equal(help.match(/\nVega OS:/g)?.length, 1);
 });
@@ -403,12 +404,19 @@ test('usageForCommand resolves remote help topic', async () => {
   assert.match(help, /agent-device connect/);
   assert.match(help, /Remote connection providers use the same lifecycle/);
   assert.match(help, /connect -> install\/open -> commands -> close -> disconnect/);
-  assert.match(help, /agent-device connect cloud discovers the agent-device cloud profile/);
+  assert.match(help, /agent-device connect cloud --platform ios\|android starts a hosted session/);
   assert.match(help, /Direct proxy: agent-device connect proxy/);
   assert.match(help, /stores the shared proxy profile and client identity/);
-  assert.match(help, /BrowserStack: agent-device connect browserstack/);
-  assert.match(help, /AWS Device Farm: agent-device connect aws-device-farm/);
-  assert.match(help, /Limrun: agent-device connect limrun/);
+  assert.match(
+    help,
+    /BrowserStack \(plugin, install separately\): agent-device connect browserstack/,
+  );
+  assert.match(
+    help,
+    /AWS Device Farm \(plugin, install separately\): install the @agent-device\/aws-device-farm plugin/,
+  );
+  assert.match(help, /Limrun \(plugin, install separately\): agent-device connect limrun/);
+  assert.match(help, /agent-device plugins add @agent-device\/limrun/);
   assert.match(help, /It does not create an App Automate session/);
   assert.match(help, /It does not create a remote access session/);
   assert.match(help, /It does not create an instance/);
@@ -439,7 +447,7 @@ test('usageForCommand resolves remote help topic', async () => {
   assert.match(help, /Proxy device leases are acquired on open/);
   assert.match(help, /expire after five minutes without commands/);
   assert.match(help, /Multiple agents can share one proxy/);
-  assert.match(help, /disconnect releases local connection state/);
+  assert.match(help, /Use disconnect to end a hosted session/);
   assert.match(help, /A busy direct-proxy device error means another agent owns the device/);
   assert.match(help, /AGENT_DEVICE_HTTP_AUTH_HOOK configured treats HTTP requests as remote/);
   assert.match(help, /host-path install sources are rejected/);
@@ -473,7 +481,7 @@ test('usageForCommand resolves remote help topic', async () => {
   assert.match(revylFlow, /agent-device disconnect/);
   assert.match(help, /BrowserStack uses BROWSERSTACK_USERNAME and BROWSERSTACK_ACCESS_KEY/);
   assert.match(help, /Generated connection profiles store app\/device selectors and ARNs/);
-  assert.match(help, /Limrun Android supports direct ADB port reverse/);
+  assert.match(help, /Limrun iOS forwards only localhost:8085 without inspection/);
   assert.match(help, /local\/proxy iOS reports that the runner is already owned/);
   assert.match(help, /same --remote-config to every operational command/);
   assert.match(help, /Do not use --config as a remote profile flag/);
@@ -488,7 +496,10 @@ test('usageForCommand resolves physical-device help topic', async () => {
   assert.match(help, /AGENT_DEVICE_IOS_TEAM_ID=ABCDE12345/);
   assert.match(help, /AGENT_DEVICE_IOS_BUNDLE_ID=com\.yourname\.agentdevice\.runner/);
   assert.match(help, /profile name\/specifier, not a file path/);
-  assert.match(help, /Older devices visible only to xctrace use the XCTest backend automatically/);
+  assert.match(
+    help,
+    /Older devices that devicectl does not return use the XCTest backend automatically/,
+  );
   assert.match(help, /runner commands travel through macOS usbmuxd/);
   assert.match(
     help,
@@ -599,7 +610,7 @@ test('usageForCommand resolves react-native help topic', async () => {
   assert.match(help, /help debugging/);
   assert.match(help, /help react-devtools/);
   assert.match(help, /Help workflow owns the full Expo URL command shapes/);
-  assert.match(help, /For app\/package launches, run metro prepare/);
+  assert.match(help, /For app\/package launches, use open <app> --metro-port 8085/);
   assert.match(help, /Do not run doctor as routine QA\/dogfood prep/);
   assert.match(help, /Use doctor only when the user asks for setup diagnostics/);
   assert.match(help, /same host context that owns the dev server/);
@@ -627,6 +638,8 @@ test('usageForCommand resolves react-native help topic', async () => {
   assert.match(help, /verifies the overlay is gone with a fresh post-dismiss snapshot -i/);
   assert.match(help, /Do not use a plain snapshot after dismiss-overlay/);
   assert.doesNotMatch(help, /runtime eval --expr/);
+  assert.match(help, /Wrong or stale value:/);
+  assert.match(help, /agent-device react-devtools inspect @c12/);
   assert.match(help, /Read JS values with help cdp/);
   assert.match(help, /debuggable builds on a local simulator or emulator, not a remote lease/);
   assert.match(help, /iOS: Library\/Application Support\/<bundle-id>\/RCTAsyncLocalStorage_V1/);

@@ -59,10 +59,7 @@ export async function createReplayTestReporterRuntime(options: {
     reportJunit: options.reportJunit,
     json: options.json,
   });
-  const context = createReplayTestReporterContext({
-    debug: options.debug,
-    verbose: options.verbose,
-  });
+  const context = createReplayTestReporterContext(options);
   return {
     reporters,
     context,
@@ -77,11 +74,12 @@ export async function createReplayTestReporterRuntime(options: {
 function createReplayTestReporterContext(options: {
   debug?: boolean;
   verbose?: boolean;
+  json?: boolean;
 }): ReplayTestReporterContext {
   return {
     debug: options.debug,
     verbose: options.verbose ?? options.debug,
-    stdout: createReplayTestReporterStream(process.stdout),
+    stdout: createReplayTestReporterStream(options.json ? process.stderr : process.stdout),
     stderr: createReplayTestReporterStream(process.stderr),
   };
 }

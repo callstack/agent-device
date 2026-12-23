@@ -148,13 +148,13 @@ No live device session has been created. The first device command shown below wi
 Next:
   agent-device open <package-id> --relaunch --session adc-browserstack
 Use the installed package or bundle identifier in open, not the app artifact name.
-After close, run agent-device artifacts --json --session adc-browserstack for provider video and logs.`,
+After close, run agent-device artifacts --json --session adc-browserstack to check which provider artifacts are available.`,
 };
 
-// open --foreground succeeded, but its composed snapshot failed. The session
+// open succeeded, but its composed snapshot failed. The session
 // remains usable, so recovery is snapshot -i rather than a second open.
-export const FOREGROUND_SNAPSHOT_FAILURE_SAMPLE = {
-  command: 'agent-device open --foreground',
+export const OPEN_SNAPSHOT_FAILURE_SAMPLE = {
+  command: 'agent-device open com.example.demo',
   output: `Opened: default
 Warning: The session is open, but the initial interactive snapshot failed (COMMAND_FAILED: capture failed). Run: agent-device snapshot -i`,
 };

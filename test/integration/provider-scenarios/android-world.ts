@@ -111,7 +111,9 @@ export async function createAndroidSettingsWorld(options?: {
       updateAndroidProviderShellState(args, shellState);
       const stateResult = updateAndroidProviderAppState(args, appState);
       if (stateResult) return stateResult;
-      const mutationResult = androidDeviceMutationAdbResult(args);
+      const mutationResult =
+        androidImeBroadcastAckResult(args, shellState.clipboardText) ??
+        androidDeviceMutationAdbResult(args);
       if (mutationResult) return mutationResult;
       const heapResult = androidHeapDumpAdbResult(args);
       if (heapResult) return heapResult;
@@ -401,10 +403,7 @@ function androidAppMutationAdbResult(args: readonly string[]): AndroidAdbResult 
     args.includes('-a') &&
     args.includes('-p')
   ) {
-    // The test IME helper answers with the v2 ordered acknowledgement; any other broadcast keeps
-    // the old result=0 (no receiver answered).
-    const imeAck = androidImeBroadcastAckResult(args);
-    return imeAck ?? { stdout: 'Broadcast completed: result=0\n', stderr: '', exitCode: 0 };
+    return { stdout: 'Broadcast completed: result=0\n', stderr: '', exitCode: 0 };
   }
   return undefined;
 }
@@ -516,7 +515,7 @@ function androidDisplayRotationAdbResult(
 ): AndroidAdbResult | undefined {
   if (key !== 'shell dumpsys display') return undefined;
   return {
-    stdout: `    mCurrentOrientation=${state?.userRotation ?? '0'}\n`,
+    stdout: `    mCurrentOrientation=${state?.userRotation ?? '0'}\n    mActiveRenderFrameRate=60.000004\n`,
     stderr: '',
     exitCode: 0,
   };
@@ -666,10 +665,7 @@ function androidPackageDumpsysAdbResult(args: string[]): AndroidAdbResult | unde
 }
 
 function androidSnapshotHelperProbeAdbResult(key: string): AndroidAdbResult | undefined {
-  if (
-    key ===
-    'shell cmd package list packages --show-versioncode com.callstack.agentdevice.snapshothelper'
-  ) {
+  if (key === 'shell dumpsys package com.callstack.agentdevice.snapshothelper') {
     return { stdout: '', stderr: '', exitCode: 1 };
   }
   return undefined;

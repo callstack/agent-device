@@ -43,6 +43,9 @@ function fakeRecordingHost(calls: string[], finalize?: () => Promise<Record<stri
   return {
     screenRecording: {
       outputs: {
+        sha256: async () => {
+          throw new Error('Unexpected recording hash');
+        },
         prepare: vi.fn(async () => {
           calls.push('prepare');
         }),

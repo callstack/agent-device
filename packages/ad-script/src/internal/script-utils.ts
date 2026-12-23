@@ -32,6 +32,11 @@ export function stripRecordedRefGeneration(token: string): string {
   return split?.base ?? token;
 }
 
+// Only the first wait positional can be a ref. Later tokens can be literal text like "@e12-s3".
+export function stripWaitRefGeneration(token: string, index: number): string {
+  return index === 0 ? stripRecordedRefGeneration(token) : token;
+}
+
 const NUMERIC_ARG_RE = /^-?\d+(\.\d+)?$/;
 // A token may not start with `'`: the tokenizer reads a leading `'` as a
 // single-quoted literal (#3197), so the writer must quote such values or the
@@ -93,21 +98,53 @@ const WAIT_SCRIPT_FLAG_MAP = new Map<string, ScriptFlagEntry>([
   ['--scope', { key: 'snapshotScope', kind: 'string' }],
 ]);
 
+/**
+ * `find`'s flags. `--first`/`--last` resolved an ambiguous match at record time, so the
+ * replayed step must carry the same positional choice, or it refuses with AMBIGUOUS_MATCH
+ * where the recording did not. `--raw`/`--depth` are the capture flags `find` accepts,
+ * and they are recorded too.
+ */
+const FIND_SCRIPT_FLAG_MAP = new Map<string, ScriptFlagEntry>([
+  ['--first', { key: 'findFirst', kind: 'boolean' }],
+  ['--last', { key: 'findLast', kind: 'boolean' }],
+  ['--raw', { key: 'snapshotRaw', kind: 'boolean' }],
+  ['--depth', { key: 'snapshotDepth', kind: 'int' }],
+]);
+
+/**
+ * `alert`'s button label: a recorded `alert accept --label <text>` names the button it answered,
+ * so the replayed step answers the same one instead of ranking English labels.
+ */
+const ALERT_SCRIPT_FLAG_MAP = new Map<string, ScriptFlagEntry>([
+  ['--label', { key: 'label', kind: 'string' }],
+]);
+
 /** How one script flag token carries its value. */
 type ScriptFlagEntry = {
-  key: 'until' | 'maxPasses' | 'pixels' | 'snapshotRaw' | 'snapshotDepth' | 'snapshotScope';
+  key:
+    | 'label'
+    | 'until'
+    | 'maxPasses'
+    | 'pixels'
+    | 'snapshotRaw'
+    | 'snapshotDepth'
+    | 'snapshotScope'
+    | 'findFirst'
+    | 'findLast';
   kind: 'boolean' | 'int' | 'string';
   min?: number;
   max?: number;
 };
 
-/** The commands whose script line carries flags (`scroll`, `wait`). */
-export type ScriptFlagCommand = 'scroll' | 'wait';
+/** The commands whose script line carries flags (`scroll`, `wait`, `find`, `alert`). */
+export type ScriptFlagCommand = 'scroll' | 'wait' | 'find' | 'alert';
 
 /** Which script flag tokens each flag-carrying command reads. */
 const SCRIPT_FLAG_MAPS: Record<ScriptFlagCommand, Map<string, ScriptFlagEntry>> = {
   scroll: SCROLL_SCRIPT_FLAG_MAP,
   wait: WAIT_SCRIPT_FLAG_MAP,
+  find: FIND_SCRIPT_FLAG_MAP,
+  alert: ALERT_SCRIPT_FLAG_MAP,
 };
 
 /** The commands whose script line carries flags, derived from the parse tables. */
@@ -393,48 +430,58 @@ export function appendRuntimeActionScriptArgs(
 }
 
 export function appendGenericActionScriptArgs(parts: string[], action: SessionAction): void {
-  for (const positional of action.positionals) {
-    // wait @ref: recorded refs may carry a `-s<generation>` pin (#1076);
-    // scripts store the plain ref (see stripRecordedRefGeneration).
-    parts.push(
-      formatScriptArg(
-        action.command === 'wait' ? stripRecordedRefGeneration(positional) : positional,
-      ),
-    );
+  for (const [index, token] of action.positionals.entries()) {
+    const value = action.command === 'wait' ? stripWaitRefGeneration(token, index) : token;
+    parts.push(formatScriptArg(value));
   }
-  if (action.command === 'fold' && action.flags.keyframes !== undefined) {
-    parts.push('--keyframes', formatScriptArg(action.flags.keyframes));
-  }
-  if (action.command === 'scroll' && typeof action.flags.until === 'string') {
-    parts.push('--until', formatScriptArg(action.flags.until));
-  }
-  if (action.command === 'scroll' && typeof action.flags.maxPasses === 'number') {
-    parts.push('--max-passes', String(action.flags.maxPasses));
-  }
-  if (action.command === 'scroll' && typeof action.flags.pixels === 'number') {
-    parts.push('--pixels', String(action.flags.pixels));
-  }
-  if (action.command === 'wait') {
-    appendWaitSnapshotScriptFlags(parts, action.flags);
+  for (const [token, key, kind] of RECORDED_SCRIPT_FLAGS.get(action.command) ?? []) {
+    const value = action.flags[key];
+    if (kind === 'boolean' && value === true) parts.push(token);
+    if (kind === 'int' && typeof value === 'number') parts.push(token, String(value));
+    if (kind === 'string' && typeof value === 'string') parts.push(token, formatScriptArg(value));
   }
   appendScriptSeriesFlags(parts, action);
 }
 
 /**
- * `wait`'s capture-scope flags, written back in the long spelling its script
- * parser reads (`SELECTOR_SNAPSHOT_FLAGS`, all declared recorded).
+ * The recorded flags each command's script line carries, written in this order and in the long
+ * spelling its parser reads. A boolean writes its bare token when set.
  */
-function appendWaitSnapshotScriptFlags(
-  parts: string[],
-  flags: SessionAction['flags'] | undefined,
-): void {
-  if (!flags) return;
-  if (flags.snapshotRaw === true) parts.push('--raw');
-  if (typeof flags.snapshotDepth === 'number') parts.push('--depth', String(flags.snapshotDepth));
-  if (typeof flags.snapshotScope === 'string') {
-    parts.push('--scope', formatScriptArg(flags.snapshotScope));
-  }
-}
+const RECORDED_SCRIPT_FLAGS: ReadonlyMap<
+  string,
+  ReadonlyArray<readonly [string, keyof SessionAction['flags'], ScriptFlagEntry['kind']]>
+> = new Map([
+  ['keyboard', [['--modifiers', 'modifiers', 'string']]],
+  ['fold', [['--keyframes', 'keyframes', 'string']]],
+  ['alert', [['--label', 'label', 'string']]],
+  [
+    'scroll',
+    [
+      ['--until', 'until', 'string'],
+      ['--max-passes', 'maxPasses', 'int'],
+      ['--pixels', 'pixels', 'int'],
+    ],
+  ],
+  // `wait`'s capture-scope flags (`SELECTOR_SNAPSHOT_FLAGS`, all declared recorded).
+  [
+    'wait',
+    [
+      ['--raw', 'snapshotRaw', 'boolean'],
+      ['--depth', 'snapshotDepth', 'int'],
+      ['--scope', 'snapshotScope', 'string'],
+    ],
+  ],
+  // `find`'s flags, in the spelling `FIND_SCRIPT_FLAG_MAP` reads.
+  [
+    'find',
+    [
+      ['--first', 'findFirst', 'boolean'],
+      ['--last', 'findLast', 'boolean'],
+      ['--raw', 'snapshotRaw', 'boolean'],
+      ['--depth', 'snapshotDepth', 'int'],
+    ],
+  ],
+]);
 
 // fallow-ignore-next-line complexity
 export function parseReplaySeriesFlags(
@@ -462,6 +509,11 @@ export function parseReplaySeriesFlags(
       continue;
     }
     const nextArg = args[index + 1];
+    if (command === 'keyboard' && token === '--modifiers' && nextArg !== undefined) {
+      flags.modifiers = nextArg;
+      index += 1;
+      continue;
+    }
     if (command === 'fold' && token === '--keyframes' && nextArg !== undefined) {
       flags.keyframes = nextArg;
       index += 1;

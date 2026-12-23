@@ -1,4 +1,4 @@
-import { formatRole } from '@agent-device/kernel/snapshot';
+import { resolveSnapshotRole } from '@agent-device/kernel/snapshot';
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 
@@ -12,7 +12,7 @@ export function makeSnapshot(nodes: SnapshotNodeFixture[]): SnapshotState {
     nodes: nodes.map((node) => ({
       ref: `e${node.index}`,
       ...node,
-      kind: formatRole(node.type ?? 'Element'),
+      kind: resolveSnapshotRole(node),
     })),
   };
 }

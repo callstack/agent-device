@@ -26,7 +26,7 @@ type RequestAbortController = AbortController & {
   /**
    * The daemon's own result deadline, which the transport that admitted the request set ahead of
    * the client's: the end of the client envelope less the daemon's result margin. An attempt
-   * registered under a parent inherits the parent's, because it runs inside the parent's envelope.
+   * runs inside its parent's envelope and may have an earlier deadline from its scheduler.
    */
   resultDeadlineMs?: number;
   /**
@@ -110,9 +110,10 @@ export function registerRequestAbort(
   const controller: RequestAbortController = new AbortController();
   const parent = parentRequestId ? requestAbortControllers().get(parentRequestId) : undefined;
   controller.parent = parent;
-  controller.resultDeadlineMs = parentRequestId
-    ? parent?.resultDeadlineMs
-    : admission?.resultDeadlineMs;
+  controller.resultDeadlineMs = earlierDeadline(
+    parent?.resultDeadlineMs,
+    admission?.resultDeadlineMs,
+  );
   controller.readOnly = parentRequestId ? parent?.readOnly : admission?.readOnly;
   requestAbortControllers().set(requestId, controller);
   if (canceledRequestIds().has(requestId)) {
@@ -217,18 +218,25 @@ function enforceExecutionDeadline(controller: RequestAbortController): void {
   inheritRequestCancellation(controller);
 }
 
-/** The daemon's result deadline the admitting transport set for the request, if it set one. */
+/** The result deadline from transport admission or a bounded replay-test attempt. */
 export function getRequestResultDeadlineMs(requestId: string | undefined): number | undefined {
   return requestId ? requestAbortControllers().get(requestId)?.resultDeadlineMs : undefined;
 }
 
 /** The earlier of the request's execution and result deadlines, if it runs under either. */
 export function getRequestDeadlineMs(requestId: string | undefined): number | undefined {
-  const deadlines = [
+  return earlierDeadline(
     getRequestExecutionDeadlineMs(requestId),
     getRequestResultDeadlineMs(requestId),
-  ].filter((deadlineMs) => deadlineMs !== undefined);
-  return deadlines.length > 0 ? Math.min(...deadlines) : undefined;
+  );
+}
+
+function earlierDeadline(
+  first: number | undefined,
+  second: number | undefined,
+): number | undefined {
+  if (first === undefined) return second;
+  return second === undefined ? first : Math.min(first, second);
 }
 
 /**

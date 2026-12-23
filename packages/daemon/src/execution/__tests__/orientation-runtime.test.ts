@@ -257,6 +257,7 @@ test('request router joins orientation admission to execution and ref invalidati
   const harness = runtimeHarness(
     orientationRuntimeOperationFacts({ orientation: available }).setOrientation,
     setOrientation,
+    available,
   );
   const sessionStore = makeSessionStore('agent-device-orientation-generic-');
   const session = makeSession('orientation-runtime', { device: testDevice });
@@ -295,4 +296,14 @@ test('request router joins orientation admission to execution and ref invalidati
   expect(refFrameState(session)).toBe('expired');
   expect(harness.bind).toHaveBeenCalledTimes(1);
   expect(setOrientation).toHaveBeenCalledTimes(1);
+
+  const batch = await handler({
+    command: 'batch',
+    positionals: [],
+    token: 't',
+    session: session.name,
+    flags: { batchSteps: [{ command: 'orientation', input: { orientation: ' Auto ' } }] },
+  });
+  expect(batch).toMatchObject({ ok: true, data: { executed: 1 } });
+  expect(harness.unlockOrientation).toHaveBeenCalledTimes(1);
 });

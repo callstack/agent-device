@@ -32,6 +32,18 @@ export type CellQualification = Readonly<{
   admits?: readonly string[];
   /** Advertised operations the text names as unavailable; any presence fails generation. */
   refuses?: readonly string[];
+  /**
+   * The exact subjects the text names as admitted, by subject-scoped advertised operation. A
+   * subject the facts refuse, or one they admit that the list leaves out, fails generation.
+   */
+  subjects?: Readonly<Record<string, readonly string[]>>;
+  /**
+   * For a column that mirrors a local column, the exact subjects the text names as exceptions, by
+   * subject-scoped advertised operation: what the local column admits and this column refuses.
+   * Any other difference, an exception that no longer differs, or a subject this column admits
+   * that the local column refuses, fails generation.
+   */
+  exceptSubjects?: Readonly<Record<string, readonly string[]>>;
 }>;
 
 export type FactRow = Readonly<{
@@ -73,6 +85,18 @@ export type ScopeRow = Readonly<{
   link: string;
 }>;
 
+const keyboardWithoutShortcuts = {
+  text: 'Dismiss, enter, and status only',
+  admits: ['keyboardDismiss', 'keyboardEnter', 'keyboardStatus'],
+  refuses: ['keyboardPress'],
+} satisfies CellQualification;
+
+// Vega serves snapshot and diff from the Automation Toolkit tree, but `audit` stays refused.
+const vegaSnapshotWithoutAudit = {
+  text: 'Snapshot and diff; audit is refused',
+  admits: ['captureSnapshot'],
+} satisfies CellQualification;
+
 export const MATRIX_SECTIONS: readonly MatrixSection[] = [
   {
     id: 'inspect',
@@ -85,13 +109,21 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
         link: docs('snapshots'),
         advertises: ['captureSnapshot'],
         note: 'A capture returns a tree only when the app or desktop exposes an accessibility tree.',
+        cells: { 'vega-vvd': vegaSnapshotWithoutAudit },
       },
       {
         id: 'refs-selectors',
         label: 'Refs, selectors, element lookup, and attribute reads',
-        commands: ['find', 'get', 'is', 'focus'],
+        commands: ['find', 'get', 'is'],
         link: docs('selectors'),
-        advertises: ['captureSnapshot', 'focusPoint'],
+        advertises: ['captureSnapshot'],
+      },
+      {
+        id: 'focus',
+        label: 'Focus an element',
+        commands: ['focus'],
+        link: docs('selectors'),
+        advertises: ['focusPoint'],
       },
       {
         id: 'screenshot',
@@ -170,32 +202,52 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
       },
       {
         id: 'keyboard',
-        label: 'Keyboard dismiss, enter, and status',
+        label: 'Keyboard dismiss, enter, status, and shortcuts',
         commands: ['keyboard'],
+        advertises: ['keyboardDismiss', 'keyboardEnter', 'keyboardStatus', 'keyboardPress'],
         link: docs('commands', 'keyboard'),
-        note: 'For a visible keyboard, the Apple runner uses a recognized accessibility identifier to report the Return action as `returnKey` and the key\'s localized wording as `returnKeyLabel`. For example, the identifier `Search` gives `returnKey: "search"` even when the label is `"szukaj"`. If the runner cannot identify the action, it reports `unknown`. Only Android can report `none`.',
+        note: 'Use `keyboard press` for hardware shortcuts in a foreground iPhone or iPad app on the native Apple runner. For a visible keyboard, the Apple runner uses a recognized accessibility identifier to report the Return action as `returnKey` and the key\'s localized wording as `returnKeyLabel`. For example, the identifier `Search` gives `returnKey: "search"` even when the label is `"szukaj"`. If the runner cannot identify the action, it reports `unknown`. Only Android can report `none`.',
         cells: {
+          'android-emulator': keyboardWithoutShortcuts,
+          'android-device': keyboardWithoutShortcuts,
+          'android-tv-emulator': keyboardWithoutShortcuts,
+          'android-tv-device': keyboardWithoutShortcuts,
+          'browserstack-android': keyboardWithoutShortcuts,
+          'aws-device-farm-android': keyboardWithoutShortcuts,
+          'limrun-android': keyboardWithoutShortcuts,
           'harmonyos-emulator': {
-            text: 'Dismiss and enter; status unsupported',
+            text: 'Dismiss and enter only',
             admits: ['keyboardDismiss', 'keyboardEnter'],
-            refuses: ['keyboardStatus'],
+            refuses: ['keyboardStatus', 'keyboardPress'],
           },
           'harmonyos-device': {
-            text: 'Dismiss and enter; status unsupported',
+            text: 'Dismiss and enter only',
             admits: ['keyboardDismiss', 'keyboardEnter'],
-            refuses: ['keyboardStatus'],
+            refuses: ['keyboardStatus', 'keyboardPress'],
           },
           'browserstack-ios': {
-            text: 'Dismiss only; status and enter unsupported',
+            text: 'Dismiss only',
             admits: ['keyboardDismiss'],
-            refuses: ['keyboardStatus', 'keyboardEnter'],
+            refuses: ['keyboardStatus', 'keyboardEnter', 'keyboardPress'],
           },
           'aws-device-farm-ios': {
-            text: 'Dismiss only; status and enter unsupported',
+            text: 'Dismiss only',
             admits: ['keyboardDismiss'],
-            refuses: ['keyboardStatus', 'keyboardEnter'],
+            refuses: ['keyboardStatus', 'keyboardEnter', 'keyboardPress'],
+          },
+          'vega-vvd': {
+            text: 'Dismiss only; status, enter, and shortcuts unsupported',
+            admits: ['keyboardDismiss'],
+            refuses: ['keyboardStatus', 'keyboardEnter', 'keyboardPress'],
           },
         },
+      },
+      {
+        id: 'voiceover',
+        label: 'VoiceOver status and speech',
+        commands: ['voiceover'],
+        link: docs('commands', 'voiceover'),
+        note: 'Requires an open full-screen app on iOS or iPadOS 27 or later and an Apple runner built with Swift 6.4 or later.',
       },
       {
         id: 'react-native-overlays',
@@ -334,6 +386,17 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
         commands: ['perf'],
         link: docs('debugging-profiling', 'performance-snapshots'),
         cells: {
+          'limrun-ios': {
+            text: 'Memory footprint samples and memory-report text snapshots; frames, memgraph files, native captures, and CPU profiles are unavailable',
+            admits: ['perfMemorySample', 'perfMemorySnapshot'],
+            refuses: [
+              'perfFrames',
+              'perfNativeCaptureStart',
+              'perfNativeCaptureReattach',
+              'perfNativeCaptureCleanup',
+              'perfProfileReport',
+            ],
+          },
           'limrun-android': {
             text: 'Frame and memory samples and HPROF heap snapshots; native captures and CPU profiles are unavailable',
             admits: ['perfFrames', 'perfMemorySample', 'perfMemorySnapshot'],
@@ -375,7 +438,7 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
         commands: ['audio'],
         link: docs('debugging-profiling', 'audio-probes'),
         advertises: ['audioProbeStart', 'audioProbeReattach', 'audioProbeCleanup'],
-        note: 'A simulator, emulator, or macOS desktop session samples host system audio, which works on a macOS agent host and needs Screen Recording permission there.',
+        note: 'A simulator, emulator, or macOS desktop session samples host system audio, which works on a macOS agent host and needs Screen Recording permission there. The sampler is the `@agent-device/macos` plugin, so every one of those sessions needs the plugin installed.',
         cells: {
           'web-browser': {
             text: 'Page media probe only; host capture unsupported',
@@ -552,21 +615,49 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
             text: 'Clear app state only; other settings and reads unsupported',
             admits: ['setSetting'],
             refuses: ['readSetting'],
+            subjects: { setSetting: ['clear-app-state'] },
           },
           'harmonyos-device': {
             text: 'Clear app state only; other settings and reads unsupported',
             admits: ['setSetting'],
             refuses: ['readSetting'],
+            subjects: { setSetting: ['clear-app-state'] },
+          },
+          'ios-device': {
+            text: 'USB-connected CoreDevice phones: Wi-Fi and Airplane Mode switches; other settings and reads unsupported',
+            admits: ['setSetting'],
+            refuses: ['readSetting'],
+            subjects: { setSetting: ['airplane', 'wifi'] },
+          },
+          'limrun-ios': {
+            text: 'As on the iOS Simulator, except time zone and reset keychain',
+            admits: ['setSetting', 'readSetting'],
+            exceptSubjects: { setSetting: ['reset-keychain', 'timezone'] },
+          },
+          'limrun-android': {
+            text: 'As on the Android Emulator, except the Do Not Disturb read',
+            admits: ['setSetting', 'readSetting'],
+            exceptSubjects: { readSetting: ['dnd'] },
           },
           'revyl-ios': {
             text: 'Appearance, location coordinates, permission, clear app state, and reset keychain; no reads',
             admits: ['setSetting'],
             refuses: ['readSetting'],
+            subjects: {
+              setSetting: [
+                'appearance',
+                'clear-app-state',
+                'location',
+                'permission',
+                'reset-keychain',
+              ],
+            },
           },
           'revyl-android': {
             text: 'Appearance, location coordinates, permission, and clear app state; no reads',
             admits: ['setSetting'],
             refuses: ['readSetting'],
+            subjects: { setSetting: ['appearance', 'clear-app-state', 'location', 'permission'] },
           },
         },
       },
@@ -575,25 +666,36 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
         label: 'Clipboard read and write',
         commands: ['clipboard'],
         link: docs('commands', 'clipboard'),
-        note: 'A **Yes** means the target exposes clipboard automation. Android depends on the build: AOSP clipboard services from `android13-release` through `android16-release` have no `cmd clipboard` implementation, so such a build refuses the commands, and on builds that answer, Android focus rules can still make a read come back blank.',
+        note: 'Android reads require the active agent-device test IME with clipboard support. Writes require a build that implements `cmd clipboard`.',
         cells: {
+          'limrun-android': {
+            text: 'Write only with `cmd clipboard`',
+            admits: ['writeClipboard'],
+            refuses: ['readClipboard'],
+          },
           'android-emulator': {
-            text: 'Build-dependent; unavailable on AOSP builds without `cmd clipboard`',
+            text: 'Read with the test IME, write with `cmd clipboard`',
             admits: ['readClipboard', 'writeClipboard'],
           },
           'android-device': {
-            text: 'Build-dependent; unavailable on AOSP builds without `cmd clipboard`',
+            text: 'Read with the test IME, write with `cmd clipboard`',
             admits: ['readClipboard', 'writeClipboard'],
           },
           'android-tv-emulator': {
-            text: 'Build-dependent; unavailable on AOSP builds without `cmd clipboard`',
+            text: 'Read with the test IME, write with `cmd clipboard`',
             admits: ['readClipboard', 'writeClipboard'],
           },
           'android-tv-device': {
-            text: 'Build-dependent; unavailable on AOSP builds without `cmd clipboard`',
+            text: 'Read with the test IME, write with `cmd clipboard`',
             admits: ['readClipboard', 'writeClipboard'],
           },
         },
+      },
+      {
+        id: 'pull',
+        label: 'App Group file pull (iOS)',
+        commands: ['pull'],
+        link: docs('commands', 'app-group-file-pull-ios'),
       },
       {
         id: 'push',
@@ -725,7 +827,7 @@ export const SCOPE_ROWS: readonly ScopeRow[] = [
     label: 'Hosted device providers',
     commands: ['connect', 'artifacts'],
     scope:
-      'BrowserStack, AWS Device Farm, TestMu AI, Limrun, and Revyl appear as their own columns above. Provider artifact lookup after `close` works for the three WebDriver providers; Limrun and Revyl keep no artifacts.',
+      'BrowserStack, AWS Device Farm, TestMu AI, Limrun, and Revyl appear as their own columns above. Provider artifact lookup after `close` works for the three WebDriver providers. For a session `connect revyl` rents on the public Revyl backend, the Revyl lookup returns the session page, live while it runs and with its recording after `close`. Limrun keeps no artifacts.',
     link: docs('device-clouds', 'compare-providers'),
   },
   {

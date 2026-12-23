@@ -3,6 +3,7 @@ import { handleReleaseMaterializedPathsCommand } from './session-app-source-depl
 import { handleRuntimeCommand } from './session-runtime-command.ts';
 import {
   handleKeyboardCommand,
+  handleVoiceOverCommand,
   handleAppEventCommand,
 } from '../../execution/handlers/session-selector-dispatch.ts';
 import { handleSessionAppDeploymentCommand } from './session-app-deployment-route.ts';
@@ -47,6 +48,7 @@ const handleSessionOpenCommandGroup: SessionCommandHandler = (params) =>
     platformServices: params.platformServices,
     bindDevice: params.bindDevice,
     reconcileOrphanedDeviceClaim: params.reconcileOrphanedDeviceClaim,
+    deviceShutdownDenied: params.deviceShutdownDenied,
   } satisfies SessionOpenCommandInput);
 
 const handleSessionCloseCommandGroup: SessionCommandHandler = (params) =>
@@ -62,6 +64,7 @@ const handleSessionCloseCommandGroup: SessionCommandHandler = (params) =>
     platformServices: params.platformServices,
     bindDevice: params.bindDevice,
     platformResourceCleanup: params.platformResourceCleanup,
+    deviceShutdownDenied: params.deviceShutdownDenied,
   } satisfies SessionCloseCommandInput);
 
 const handleSessionObservabilityCommandGroup: SessionCommandHandler = async ({
@@ -69,7 +72,10 @@ const handleSessionObservabilityCommandGroup: SessionCommandHandler = async ({
   req,
   sessionName,
   sessionStore,
+  resolveSessionRef,
   bindDevice,
+  bindExactDevice,
+  requestScope,
   platformServices,
   inspectFacts,
   appLogAdmissionLedger,
@@ -82,7 +88,10 @@ const handleSessionObservabilityCommandGroup: SessionCommandHandler = async ({
     req,
     sessionName,
     sessionStore,
+    resolveSessionRef,
     bindDevice,
+    bindExactDevice,
+    requestScope,
     platformServices,
     inspectFacts,
     appLogAdmissionLedger,
@@ -113,8 +122,11 @@ const SESSION_COMMAND_HANDLER_IMPLS = {
     sessionStore,
     androidAdbExecutor,
     hostDiagnostics,
+    doctorSession,
     inspectFacts,
     bindDevice,
+    platformServices,
+    deviceShutdownDenied,
   }) =>
     await handleDoctorCommand({
       host,
@@ -123,8 +135,11 @@ const SESSION_COMMAND_HANDLER_IMPLS = {
       sessionStore,
       androidAdbExecutor,
       hostDiagnostics,
+      doctorSession,
       inspectFacts,
       bindDevice,
+      platformServices,
+      deviceShutdownDenied,
     }),
   boot: handleBootCommand,
   shutdown: handleShutdownCommand,
@@ -168,11 +183,13 @@ const SESSION_COMMAND_HANDLER_IMPLS = {
       platformServices,
     }),
   keyboard: handleKeyboardCommand,
+  voiceover: handleVoiceOverCommand,
   perf: handleSessionObservabilityCommandGroup,
   logs: handleSessionObservabilityCommandGroup,
   events: handleSessionObservabilityCommandGroup,
   network: handleSessionObservabilityCommandGroup,
   audio: handleSessionObservabilityCommandGroup,
+  debug_crashes: handleSessionObservabilityCommandGroup,
   prepare: async ({
     req,
     sessionName,
@@ -198,6 +215,7 @@ const SESSION_COMMAND_HANDLER_IMPLS = {
   release_materialized_paths: async ({ req }) =>
     await handleReleaseMaterializedPathsCommand({ req }),
   push: handleSessionAppDeploymentCommand,
+  pull: handleSessionAppDeploymentCommand,
   'trigger-app-event': handleAppEventCommand,
   open: handleSessionOpenCommandGroup,
   replay: handleReplayCommand,
@@ -230,6 +248,9 @@ export async function handleSessionCommands(
     perfCaptureAdmissionLedger,
     screenRecordingAdmissionLedger,
     hostDiagnostics,
+    doctorSession,
+    resolveSessionRef,
+    withSessionExecutionLock,
     requestScope,
     retainDeviceExecutionLock,
     throwIfCanceled,
@@ -263,10 +284,14 @@ export async function handleSessionCommands(
     perfCaptureAdmissionLedger,
     screenRecordingAdmissionLedger,
     hostDiagnostics,
+    doctorSession,
+    resolveSessionRef,
+    withSessionExecutionLock,
     requestScope,
     retainDeviceExecutionLock,
     throwIfCanceled,
     reconcileOrphanedDeviceClaim,
     platformResourceCleanup,
+    deviceShutdownDenied: params.deviceShutdownDenied,
   });
 }

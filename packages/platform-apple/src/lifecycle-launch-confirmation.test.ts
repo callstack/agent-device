@@ -1,4 +1,4 @@
-import { beforeEach, expect, test, vi } from 'vitest';
+import { beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import { AppError } from '@agent-device/kernel/errors';
 
@@ -17,6 +17,7 @@ import {
   launchUrlSimulator,
   resetUrlOwner,
   simulator,
+  tvOsSimulator,
   urlOwner,
 } from './lifecycle.fixtures.ts';
 
@@ -130,6 +131,129 @@ test.each(['ios', 'ipados'] as const)(
     ]);
   },
 );
+
+/**
+ * The tvOS Simulator has no host AX bridge, so the runner checks PineBoard and, if no
+ * prompt appears, reads the target state without activation (#4653).
+ */
+test('a tvOS simulator reads and answers the confirmation over a held launch URL', async () => {
+  const { lifecycle, events, interactor } = launchUrlSimulator(async () => CONFIRMATION, [], {
+    device: tvOsSimulator,
+  });
+
+  const outcome = await lifecycle.openApplication(launchUrlInput());
+
+  expect(outcome.launchConfirmation).toBe('accepted');
+  expect(outcome.timing.runnerDemand).toBe('required');
+  expect(interactor.awaitAlert).toHaveBeenCalledOnce();
+  expect(interactor.acceptAlert).toHaveBeenCalledOnce();
+  expect(events.filter((event) => event.startsWith('observe'))).toEqual([]);
+});
+
+test('a tvOS simulator launch with no prompt leaves the open as it was', async () => {
+  const { lifecycle, events, interactor } = launchUrlSimulator(
+    async () => {
+      throw alertNotFound();
+    },
+    [],
+    { device: tvOsSimulator },
+  );
+
+  interactor.appState = async () => ({ applicationState: 'runningForeground' });
+  const outcome = await lifecycle.openApplication(launchUrlInput());
+
+  expect(outcome.launchConfirmation).toBeUndefined();
+  expect(outcome.launchConfirmationProbeFailure).toBeUndefined();
+  expect(events).toContain('alert wait');
+  expect(interactor.acceptAlert).not.toHaveBeenCalled();
+});
+
+const tvLaunchBudgets: Partial<Record<string, number>> = { expired: 0, short: 5_000, full: 15_000 };
+const tvLaunchStates = ['missing', 'empty', 'error', 'background', 'stopped', 'starting'];
+test.each([...tvLaunchStates, ...Object.keys(tvLaunchBudgets)])(
+  'a prompt-free tvOS launch distinguishes %s state from delivery',
+  async (scenario) => {
+    const { lifecycle, interactor } = launchUrlSimulator(
+      async () => {
+        throw alertNotFound();
+      },
+      [],
+      { device: tvOsSimulator },
+    );
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const start = Date.now();
+    let reads = 0;
+    if (scenario !== 'missing') {
+      interactor.appState = async () => {
+        reads++;
+        if (scenario === 'error') throw new Error('runner unavailable');
+        if (scenario === 'empty') return {};
+        if (scenario === 'background') return { applicationState: 'runningBackground' };
+        return {
+          applicationState:
+            scenario === 'starting' && Date.now() - start >= 6_000
+              ? 'runningForeground'
+              : 'notRunning',
+        };
+      };
+    }
+    const input = launchUrlInput();
+    const budget = tvLaunchBudgets[scenario];
+    const result = lifecycle.openApplication(
+      budget === undefined
+        ? input
+        : { ...input, execution: { requestDeadlineAtMs: start + budget } },
+    );
+    const stopped = scenario === 'stopped' || scenario === 'full';
+    const expected = stopped
+      ? expect(result).rejects.toMatchObject({
+          details: { reason: 'launch_confirmation_unanswered', appBundleId: 'com.example.app' },
+        })
+      : expect(result).resolves.toMatchObject(
+          scenario === 'starting'
+            ? { timing: { postOpenObservation: 'observable' } }
+            : { launchConfirmationProbeFailure: 'runner' },
+        );
+    await vi.runAllTimersAsync();
+    await expected;
+    if (scenario === 'expired') expect(reads).toBe(0);
+    if (stopped || scenario === 'short') expect(reads).toBeGreaterThan(1);
+    expect(interactor.acceptAlert).not.toHaveBeenCalled();
+  },
+);
+
+test('a tvOS simulator leaves an unrecognized prompt unaccepted and reports it', async () => {
+  const { lifecycle, interactor } = launchUrlSimulator(
+    async () => ({
+      message: 'Allow "Model RN" to Track Your Activity?',
+      items: ['Ask App Not to Track', 'Allow'],
+    }),
+    [],
+    { device: tvOsSimulator },
+  );
+
+  const outcome = await lifecycle.openApplication(launchUrlInput());
+
+  expect(outcome).toMatchObject({
+    launchConfirmation: 'unanswered',
+    launchConfirmationReason: 'alert-unrecognized',
+  });
+  expect(interactor.acceptAlert).not.toHaveBeenCalled();
+});
+
+test('a physical tvOS device never reads a launch confirmation', async () => {
+  const { lifecycle, interactor } = launchUrlSimulator(async () => CONFIRMATION, [], {
+    device: { ...device, appleOs: 'tvos', target: 'tv' },
+  });
+
+  const outcome = await lifecycle.openApplication({ ...launchUrlInput(), relaunch: false });
+
+  expect(outcome.launchConfirmation).toBeUndefined();
+  expect(interactor.awaitAlert).not.toHaveBeenCalled();
+});
 
 test('the reported settle spans both observations and the answer between them', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -494,4 +618,58 @@ test('a physical iOS launch URL never reads an alert', async () => {
 
   expect(outcome.launchConfirmation).toBeUndefined();
   expect(interactor.awaitAlert).not.toHaveBeenCalled();
+});
+
+function appDirectedInput(positionals: string[], boundAppBundleId?: string) {
+  return {
+    ...launchUrlInput(),
+    target: positionals[0],
+    positionals,
+    runtimeLaunchUrl: undefined,
+    relaunch: false,
+    ...(boundAppBundleId ? { boundAppBundleId } : {}),
+  };
+}
+
+test.each([
+  ['open <app> <url>', ['com.example.app', LAUNCH_URL], undefined],
+  ['open <url> on a session bound to the app', [LAUNCH_URL], 'com.example.app'],
+])(
+  '%s accepts the confirmation for the app the caller named',
+  async (_name, positionals, bound) => {
+    const { lifecycle, interactor } = launchUrlSimulator(
+      async () => CONFIRMATION,
+      [UNOBSERVABLE, OBSERVABLE],
+    );
+
+    const outcome = await lifecycle.openApplication(appDirectedInput(positionals, bound));
+
+    expect(outcome.launchConfirmation).toBe('accepted');
+    expect(interactor.acceptAlert).toHaveBeenCalledOnce();
+  },
+);
+
+test('open <url> on a fresh session never reads an alert, even for the scheme owner', async () => {
+  const { lifecycle, interactor } = launchUrlSimulator(async () => CONFIRMATION, [UNOBSERVABLE]);
+
+  const outcome = await lifecycle.openApplication(appDirectedInput([LAUNCH_URL]));
+
+  expect(outcome.launchConfirmation).toBeUndefined();
+  expect(interactor.awaitAlert).not.toHaveBeenCalled();
+  expect(interactor.acceptAlert).not.toHaveBeenCalled();
+});
+
+test('open <url> on a session bound to another app refuses the prompt without accepting it', async () => {
+  urlOwner.resolve = async () => 'com.example.other';
+  const { lifecycle, interactor } = launchUrlSimulator(async () => CONFIRMATION, [UNOBSERVABLE]);
+
+  const failure = await lifecycle
+    .openApplication(appDirectedInput([LAUNCH_URL], 'com.example.app'))
+    .catch((error: unknown) => error);
+
+  expect((failure as AppError).details).toMatchObject({
+    reason: 'launch_confirmation_foreign_app',
+    foreignAppBundleId: 'com.example.other',
+  });
+  expect(interactor.acceptAlert).not.toHaveBeenCalled();
 });

@@ -12,6 +12,7 @@ async function snapshotWithForeground(
     appName: 'Settings',
     appBundleId: 'com.android.settings',
   },
+  foregroundOwnerApp?: { bundleId: string } | null,
 ) {
   let stored: Parameters<CommandSessionStore['set']>[0] | undefined;
   const device = createAgentDevice({
@@ -26,9 +27,10 @@ async function snapshotWithForeground(
           ...(foregroundWindowPackage ? { foregroundWindowPackage } : {}),
         },
         ...sessionApp,
+        foregroundOwnerApp,
       }),
     },
-    artifacts: createLocalArtifactAdapter(),
+    artifacts: createLocalArtifactAdapter({ cwd: process.cwd() }),
     sessions: {
       get: () => undefined,
       set: (record) => {
@@ -40,6 +42,16 @@ async function snapshotWithForeground(
   const result = await device.capture.snapshot({ session: 'default', interactiveOnly: true });
   return { result, stored };
 }
+
+test('explicit foreground evidence takes precedence over Android and session identity', async () => {
+  const unknown = await snapshotWithForeground('legacy', undefined, null);
+  assert.equal('appName' in unknown.result, false);
+  assert.equal('appBundleId' in unknown.result, false);
+  assert.equal(unknown.stored?.appBundleId, 'com.android.settings');
+  const { result } = await snapshotWithForeground('legacy', undefined, { bundleId: 'actual' });
+  assert.equal(result.appName, 'actual');
+  assert.equal(result.appBundleId, 'actual');
+});
 
 test('an Android snapshot names the captured foreground app when it is not the session app', async () => {
   const { result, stored } = await snapshotWithForeground('com.google.android.apps.nexuslauncher');
@@ -94,7 +106,7 @@ test('a repeated unchanged snapshot of a foreign foreground app is acknowledged 
         appBundleId: 'com.android.settings',
       }),
     },
-    artifacts: createLocalArtifactAdapter(),
+    artifacts: createLocalArtifactAdapter({ cwd: process.cwd() }),
     sessions: {
       get: () => stored,
       set: (record) => {

@@ -2,7 +2,12 @@ import fs from 'node:fs';
 import { AppError, normalizeError, type NormalizedError } from '@agent-device/kernel/errors';
 import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value';
 import { inspectProcessLock, type ProcessLockInspection } from '@agent-device/host-kit/file';
-import { classifyOwnerLiveness, isProcessAlive } from '@agent-device/host-kit/process';
+import {
+  classifyOwnerLiveness,
+  isProcessAlive,
+  readProcessIdentityFacts,
+  judgeProcessIdentity,
+} from '@agent-device/host-kit/process';
 import { sleep } from '@agent-device/host-kit/retry';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
@@ -91,7 +96,7 @@ type DaemonStartupFailureReason =
   | typeof DAEMON_UNAVAILABLE_REASONS.startupStalled.reason
   | typeof DAEMON_UNAVAILABLE_REASONS.startupCeiling.reason;
 
-function resolveDaemonStartupTimeoutMs(env: Readonly<EnvMap>): number {
+export function resolveDaemonStartupTimeoutMs(env: Readonly<EnvMap>): number {
   const raw = env[DAEMON_STARTUP_TIMEOUT_ENV]?.trim();
   if (raw === undefined || raw === '') return DAEMON_STARTUP_CEILING_MS;
   const parsed = Number(raw);
@@ -185,7 +190,10 @@ export async function readReusableLocalDaemon(
   const observed = await observeLocalDaemon(settings, options);
   if (!observed) return null;
   const { info: existing, decision } = observed;
-  if (decision.kind === 'reuse') return existing;
+  if (decision.kind === 'reuse') {
+    if (settings.proxyStartupDeadline === undefined) return existing;
+    return verifyProxyDaemonLifetime(existing, settings, deadline);
+  }
   // Ordered before the contended and newer-daemon refusals: a connect the host refused is about this
   // client's sandbox, and neither re-judging the race nor replacing what it cannot see is the answer.
   if (decision.kind === 'connectDenied')
@@ -219,6 +227,34 @@ export async function readReusableLocalDaemon(
     'graceful',
     remainingStartupBudget(deadline),
   );
+  return null;
+}
+
+async function verifyProxyDaemonLifetime(
+  existing: DaemonInfo,
+  settings: DaemonClientSettings,
+  deadline: number | undefined,
+): Promise<DaemonInfo | null> {
+  const owner = observedDaemonIdentityOf(existing);
+  if (!owner.startTime?.trim()) throw daemonRegistrationUnprovenError(settings.paths);
+  const verdict = isProcessAlive(owner.pid)
+    ? judgeProcessIdentity(
+        { startTime: owner.startTime },
+        await readProcessIdentityFacts(owner.pid, {
+          timeoutMs: remainingStartupBudget(deadline),
+        }),
+      )
+    : 'exited';
+  if (verdict === 'ours') return existing;
+  if (verdict === 'unverified') throw daemonRegistrationUnprovenError(settings.paths);
+  // A different listener can answer the old port. Retire only the proven abandoned lifetime.
+  const retired = await recoverAbandonedDaemonRegistration({
+    paths: settings.paths,
+    observed: owner,
+    lockTimeoutMs: Math.min(1000, remainingStartupBudget(deadline)),
+  });
+  if (retired.status === 'retained')
+    throw daemonTakeoverRetirementError(retired, existing, settings.paths);
   return null;
 }
 
@@ -366,14 +402,23 @@ type FailedDaemonStartup = {
   phases?: StartupPhaseObservation;
 };
 
+/**
+ * Starts a local daemon. A cold launch holds this host's plugin-sync lock through readiness, so it
+ * waits for an automatic plugin sync in any process instead of composing a half-made plugin set.
+ */
 export async function startLocalDaemon(settings: DaemonClientSettings): Promise<EnsuredDaemon> {
+  const { withPluginLaunchLock } = await import('@agent-device/plugins/plugin-sync');
+  return await withPluginLaunchLock(settings.host.env, () => launchLocalDaemon(settings));
+}
+
+async function launchLocalDaemon(settings: DaemonClientSettings): Promise<EnsuredDaemon> {
   // Asked before the first launch: a daemon whose server mode opens no listener this client will call
   // can never be observed as ready over the endpoint it needs, so this client would retire it and
   // report an unavailable endpoint on every later call. Naming a mode that cannot answer the client's
   // own transport is a configuration to fix, not a daemon to start and take away again.
   assertServerModeAnswersClientTransport(settings);
   const startupTimeoutMs = resolveDaemonStartupTimeoutMs(settings.host.env);
-  const deadline = Date.now() + startupTimeoutMs;
+  const deadline = settings.proxyStartupDeadline ?? Date.now() + startupTimeoutMs;
   const cleanupResults: DaemonRetirementResult[] = [];
   let failure: FailedDaemonStartup | undefined;
   let attempts = 0;
@@ -389,7 +434,10 @@ export async function startLocalDaemon(settings: DaemonClientSettings): Promise<
   const { startError, startupError, daemonProcess, reason, phases }: Partial<FailedDaemonStartup> =
     failure ?? {};
   const effectiveReason: DaemonStartupFailureReason =
-    reason ?? DAEMON_UNAVAILABLE_REASONS.startupExited.reason;
+    reason ??
+    (attempts === 0
+      ? DAEMON_UNAVAILABLE_REASONS.startupCeiling.reason
+      : DAEMON_UNAVAILABLE_REASONS.startupExited.reason);
   const state = getDaemonMetadataState(settings.paths);
   const daemonLogTail = readRecentLogTail(settings.paths.logPath);
   throw new AppError('COMMAND_FAILED', 'Failed to start daemon', {
@@ -438,7 +486,10 @@ async function attemptLocalDaemonStartup(
   let launch: DaemonStartupLaunch;
   const spawnedAtMs = Date.now();
   try {
-    launch = startDaemon(settings);
+    // The startup's one absolute deadline, shared by every retry: a retry inherits the
+    // remaining window instead of re-reading the ceiling, and the launch's Windows birth
+    // probe clamps it to 2–8 s and may outlast readiness.
+    launch = startDaemon(settings, deadline);
   } catch (error) {
     return await recoverFailedDaemonLaunch(settings, error);
   }
@@ -452,6 +503,8 @@ async function attemptLocalDaemonStartup(
   });
   const startup = await waitForDaemonStartup(deadline, settings, launch, observation);
   if (startup.kind === 'ready') {
+    // Ready means the launch's birth probe can decide nothing more; its CIM query is spent.
+    launch.releaseRetirementProbe();
     return { daemon: startup.daemon };
   }
   if (startup.kind === 'retry') {
@@ -522,7 +575,7 @@ async function retireStartupAttempt(
 ): Promise<{ cleanup: DaemonRetirementResult; joined: boolean }> {
   const cleanup = await stopAndRetireDaemon({
     paths: settings.paths,
-    observed: { ...launch.readIdentity(), ownership: 'detached' as const },
+    observed: { ...(await launch.readRetirementIdentity()), ownership: 'detached' as const },
     mode: 'graceful',
     ownedStateDir: settings.ownedStateDir,
     termTimeoutMs: Math.min(3_000, remainingStartupBudget(deadline)),
@@ -731,7 +784,9 @@ async function readReadyLaunchedDaemon(
     // The host refused this client's connect to the daemon it launched, so readiness cannot be
     // observed and the outcome is terminal. It is not a failed startup: the stalled and ceiling paths
     // call `retireStartupAttempt`, which would signal a daemon this client cannot see, and a daemon
-    // that registered is healthy — this sandbox is not.
+    // that registered is healthy — this sandbox is not. The launch stays alive and unretired, so
+    // its birth probe is released here: nothing of this client's will read it again.
+    launch.releaseRetirementProbe();
     throw daemonConnectDeniedError({
       info,
       denial: probe.denial,
@@ -751,7 +806,7 @@ function isLaunchedDaemon(info: DaemonInfo, launch: DaemonStartupLaunch): boolea
   );
 }
 
-function startDaemon(settings: DaemonClientSettings): DaemonStartupLaunch {
+function startDaemon(settings: DaemonClientSettings, deadline: number): DaemonStartupLaunch {
   const launchSpec = resolveDaemonLaunchSpec();
   return launchDaemonProcess({
     paths: settings.paths,
@@ -759,6 +814,7 @@ function startDaemon(settings: DaemonClientSettings): DaemonStartupLaunch {
     env: settings.host.env,
     cwd: settings.host.cwd,
     ownedStateDir: settings.ownedStateDir,
+    startupDeadlineMs: deadline,
     args: launchSpec.useSrc
       ? ['--experimental-strip-types', launchSpec.srcPath]
       : [launchSpec.distPath],

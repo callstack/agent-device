@@ -110,4 +110,12 @@ import Lockup from './Lockup.astro';
       margin-inline-start: auto;
     }
   }
+  @media (max-width: 24rem) {
+    .nav-inner {
+      gap: 0.375rem;
+    }
+    .nav-inner > :global(.nav-stars [data-stars-count]) {
+      display: none;
+    }
+  }
 </style>

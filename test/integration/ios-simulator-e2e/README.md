@@ -81,3 +81,36 @@ Run the changed scenario through the checked-in smoke entry point and preserve i
 Record the source SHA, device, command, and semantic result under [device verification](../../../docs/agents/device-verification.md).
 For regressions, prove the test fails without the fix using [isolated experiments](../../../docs/agents/test-experiments.md).
 Do not count skipped device tests as passed.
+
+## Compare Apple smoke jobs
+
+To compare simulator counts on one revision, run the Replay Manual workflow.
+
+```sh
+gh workflow run replays-manual.yml --ref <branch> -f compare-ios-smoke=true
+```
+
+This dispatch starts three paid Mac jobs.
+Each job runs Apple smoke with one full simulator.
+The serial job uses that simulator for all tests.
+The other jobs lease two or four local slim simulators while the full simulator runs XCTest, preflight, log checks and replays.
+Only the fixture smoke scenarios run in parallel.
+The full simulator retains inventory, installation and screen recording.
+Each slim simulator gets a copy of the prebuilt runner and the same fixture.
+The manual full tier stays sequential.
+
+Read the Smoke Tests summary for job seconds and estimated Mac costs.
+The summary prints the [benchmark rate](https://github.com/callstackincubator/ios-ci-benchmark/blob/main/FIXED.md) used for both estimates.
+The [first comparison](https://github.com/callstack/agent-device/actions/runs/50001400006) took 268, 314 and 378 seconds with zero, two and four additional simulators.
+When provisioning overlapped the full-simulator checks, the [second comparison](https://github.com/callstack/agent-device/actions/runs/50002848295) took 284, 350 and 365 seconds respectively.
+All six jobs passed. Keep the serial default for this workload unless new measurements show an improvement.
+Compare jobs with the same SHA, runtime, runner cache result and fixture source.
+Check each job conclusion before you compare speed.
+In each Apple artifact, read the coverage reports under `test/artifacts/ios-simulator`.
+For a parallel run, check the aggregate report for complete coverage.
+Use each worker report to compare `startedAtMs` and `endedAtMs` for the worker and its scenarios.
+If the latest scenario start precedes the earliest end across the selected scenarios, their execution overlapped.
+Use `ios-fixture-e2e-host-pressure.log` to check host load and memory during the fixture E2E tests.
+Sampling starts after simulator preparation and ends when the fixture test command exits.
+Use Actions step durations for setup and earlier smoke work.
+For the grant times, read `ios-slim.json`.

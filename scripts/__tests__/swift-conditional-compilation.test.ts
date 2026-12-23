@@ -39,6 +39,22 @@ describe('the #if evaluator', () => {
     );
   });
 
+  test('evaluates compiler guards only with an explicit compiler variant', () => {
+    expect(evaluateCondition('compiler( >=6.4 )', 'iOS', true)).toBe(true);
+    expect(evaluateCondition('compiler( >=6.4 )', 'iOS', false)).toBe(false);
+    expect(() => activeSource('#if compiler(>=6.4)\nx\n#endif\n', 'iOS', 'F.swift')).toThrow(
+      'F.swift:1: compiler(>=6.4) requires an explicit compiler variant',
+    );
+  });
+
+  test('rejects a compiler version argument on other conditions', () => {
+    for (const name of ['os', 'canImport', 'targetEnvironment']) {
+      expect(() => evaluateCondition(`${name}(>=6.4)`, 'iOS', true)).toThrow(
+        UnsupportedConditionError,
+      );
+    }
+  });
+
   test('blanks inactive branches, follows #elseif/#else, and nests', () => {
     const text = [
       '#if os(iOS)',

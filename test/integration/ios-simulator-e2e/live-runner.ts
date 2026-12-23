@@ -40,7 +40,8 @@ import {
   verifyCommand,
   writeCoverageReport,
 } from './live-harness.ts';
-import { bindIosSimulatorScenarios } from './scenarios.ts';
+import { mergeEvidence } from './live-coverage-report.ts';
+import { bindIosSimulatorScenarios, smokeShards } from './scenarios.ts';
 import {
   assertSnapshotBackendConformance,
   createSnapshotBackendConformanceTransport,
@@ -93,10 +94,56 @@ const LIVE_SCENARIOS = bindIosSimulatorScenarios<LiveContext>({
 
 export async function runIosSimulatorE2E(testContext?: TestContext): Promise<void> {
   const context = createContext();
+  const udids = process.env.IOS_SLIM_UDIDS?.split(',') ?? [];
+  assert.equal(udids.length, Number(process.env.IOS_SLIM_WORKERS ?? 0));
+  if (!udids.length) return runDevice(context, LIVE_SCENARIOS, true, testContext);
+  assert.equal(context.tier, 'smoke');
+  assert.ok(testContext);
+  assert.ok(udids.every(Boolean));
+  assert.equal(new Set([context.udid, ...udids]).size, udids.length + 1);
+  const shards = smokeShards(LIVE_SCENARIOS, udids.length);
+  const devices = [context, ...udids.map((udid, index) => createContext({ index, udid }))];
+  await Promise.all(
+    devices.map((device, index) =>
+      testContext.test(device.udid, async (child) => {
+        const shard = shards[index]!;
+        device.shard = shard;
+        await runDevice(
+          device,
+          shard,
+          shard.some((scenario) => scenario.id === 'smoke:automation-input'),
+          child,
+        );
+      }),
+    ),
+  );
+  const aggregate = {
+    ...context,
+    shard: undefined,
+    startedAtMs: Math.min(...devices.map((device) => device.startedAtMs)),
+    endedAtMs: Date.now(),
+    artifactDir: path.join(context.artifactDir, 'aggregate'),
+    completedScenarios: devices.flatMap((device) => device.completedScenarios),
+    timings: devices.flatMap((device) => device.timings),
+    commandEvidence: mergeEvidence(devices.map((device) => device.commandEvidence)),
+    behaviorEvidence: mergeEvidence(devices.map((device) => device.behaviorEvidence)),
+  };
+  fs.mkdirSync(aggregate.artifactDir);
+  writeCoverageReport(aggregate);
+  assertCoverageComplete(aggregate);
+}
+
+async function runDevice(
+  context: LiveContext,
+  scenarios: typeof LIVE_SCENARIOS,
+  verifyCapture: boolean,
+  testContext?: TestContext,
+): Promise<void> {
+  context.startedAtMs = Date.now();
   let primaryError: unknown;
   try {
     await prepareRunner(context);
-    await executeLiveScenarios(context, testContext);
+    await executeLiveScenarios(context, scenarios, verifyCapture, testContext);
   } catch (error) {
     primaryError = error;
   }
@@ -131,11 +178,13 @@ async function prepareRunner(context: LiveContext): Promise<void> {
 
 async function executeLiveScenarios(
   context: LiveContext,
+  scenarios: typeof LIVE_SCENARIOS,
+  verifyCapture: boolean,
   testContext?: TestContext,
 ): Promise<void> {
   let assertionCaptureVerified = false;
   const sessionPrefix = context.session;
-  for (const scenario of LIVE_SCENARIOS.filter((candidate) => candidate.tier === 'smoke')) {
+  for (const scenario of scenarios.filter((candidate) => candidate.tier === 'smoke')) {
     const run = async () => {
       await runScenario(context, {
         ...scenario,
@@ -161,6 +210,7 @@ async function executeLiveScenarios(
     if (testContext) await testContext.test(scenario.id, run);
     else await run();
     if (
+      verifyCapture &&
       !assertionCaptureVerified &&
       context.sessionOpen &&
       context.completedScenarios.includes(scenario.id)
@@ -169,7 +219,8 @@ async function executeLiveScenarios(
       assertionCaptureVerified = true;
     }
   }
-  assert.ok(assertionCaptureVerified, 'iOS smoke did not open a session for assertion capture');
+  if (verifyCapture)
+    assert.ok(assertionCaptureVerified, 'iOS smoke did not open a session for assertion capture');
   if (context.tier === 'full') {
     await runStep(context, 'reopen fixture for full tier', ['open', context.appId, '--relaunch']);
     for (const scenario of LIVE_SCENARIOS.filter((candidate) => candidate.tier === 'full')) {
@@ -213,6 +264,7 @@ async function finalizeLiveRun(context: LiveContext): Promise<unknown> {
   } catch (error) {
     cleanupError = combineErrors(cleanupError, error, 'cleanup and daemon stop failed');
   }
+  context.endedAtMs = Date.now();
   try {
     writeCoverageReport(context);
   } catch (error) {

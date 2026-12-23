@@ -1,4 +1,4 @@
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { SessionAction, SessionSurface } from '@agent-device/contracts/session';
 import {
   appendRuntimeHintFlags,
@@ -55,8 +55,31 @@ export function appendOpenActionScriptArgs(
   } else if (action.flags.testIme === false) {
     parts.push('--no-test-ime');
   }
+  if (action.flags.snapshot === false) {
+    parts.push('--no-snapshot');
+  }
+  if (action.flags.metroReverse === false) parts.push('--no-metro-reverse');
   appendRuntimeHintFlags(parts, action.runtime);
 }
+
+// `open --foreground` shipped before 0.22. It must fail, not fall through as a positional app or URL.
+const REMOVED_OPEN_FOREGROUND_TOKEN = '--foreground';
+const REMOVED_OPEN_FOREGROUND_MIGRATION =
+  'open --foreground was removed in 0.22; open with an app, URL, or surface returns the interactive snapshot by default.';
+
+// Why a script `open` line cannot be replayed.
+const OPEN_SCRIPT_REFUSAL_REASONS = {
+  // The script still passes `--foreground`, which 0.22 removed.
+  foregroundRemoved: { reason: 'open_foreground_removed' },
+} as const satisfies ReasonTable<'replay'>;
+
+const OPEN_TOGGLES = new Map<string, SessionAction['flags']>([
+  ['--relaunch', { relaunch: true }],
+  ['--test-ime', { testIme: true }],
+  ['--no-test-ime', { testIme: false }],
+  ['--no-metro-reverse', { metroReverse: false }],
+  ['--no-snapshot', { snapshot: false }],
+]);
 
 export function parseReplayOpenFlags(args: string[]): {
   positionals: string[];
@@ -72,17 +95,16 @@ export function parseReplayOpenFlags(args: string[]): {
       index += 1;
       continue;
     }
-    if (token === '--relaunch') {
-      flags.relaunch = true;
+    const toggle = OPEN_TOGGLES.get(token);
+    if (toggle) {
+      Object.assign(flags, toggle);
       continue;
     }
-    if (token === '--test-ime') {
-      flags.testIme = true;
-      continue;
-    }
-    if (token === '--no-test-ime') {
-      flags.testIme = false;
-      continue;
+    if (token === REMOVED_OPEN_FOREGROUND_TOKEN) {
+      throw new AppError('INVALID_ARGS', REMOVED_OPEN_FOREGROUND_MIGRATION, {
+        reason: OPEN_SCRIPT_REFUSAL_REASONS.foregroundRemoved.reason,
+        hint: 'Delete --foreground from the open line: open returns the interactive snapshot by default.',
+      });
     }
     argsWithoutRelaunch.push(token);
   }
@@ -97,6 +119,7 @@ export function parseReplayOpenFlags(args: string[]): {
 const REPLAY_SURFACES: Record<SessionSurface, true> = {
   app: true,
   'frontmost-app': true,
+  springboard: true,
   desktop: true,
   menubar: true,
 };

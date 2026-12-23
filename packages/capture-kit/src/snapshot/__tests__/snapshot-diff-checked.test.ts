@@ -2,15 +2,15 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 import { buildSnapshotDiff } from '../snapshot-diff.ts';
-import { formatRole } from '@agent-device/kernel/snapshot';
+import { resolveSnapshotRole } from '@agent-device/kernel/snapshot';
 
-function toggle(checked?: boolean): SnapshotNode {
+function toggle(checked?: SnapshotNode['checked']): SnapshotNode {
   return {
     ref: 'e12',
     index: 0,
     depth: 0,
     type: 'android.widget.Switch',
-    kind: formatRole('android.widget.Switch'),
+    kind: resolveSnapshotRole({ type: 'android.widget.Switch' }),
     label: 'Wi-Fi switch',
     enabled: true,
     hittable: true,
@@ -28,6 +28,12 @@ test('a checked-only flip diffs as changed lines that read differently', () => {
   // answers render: the pair reads `[unchecked]` -> `[checked]`, not two identical lines.
   assert.match(changed[0]!.text, /\[unchecked\]/);
   assert.match(changed.at(-1)!.text, /\[checked\]/);
+});
+
+test('settling from mixed to checked shows both states', () => {
+  const diff = buildSnapshotDiff([toggle('mixed')], [toggle(true)]);
+  assert.match(diff.lines[0]!.text, /\[mixed\]/);
+  assert.match(diff.lines.at(-1)!.text, /\[checked\]/);
 });
 
 test.each([

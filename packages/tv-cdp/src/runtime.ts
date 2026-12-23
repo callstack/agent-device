@@ -22,7 +22,7 @@ import {
   bindAdmittedProviderInteractorOperations,
   type InteractorOperationDefinition,
 } from '@agent-device/contracts/interactor-operation-binding';
-import type { Interactor } from '@agent-device/contracts/interactor-types';
+import type { Interactor, RunnerContext } from '@agent-device/contracts/interactor-types';
 import {
   providerRuntimeOwner,
   sameRuntimeOwner,
@@ -119,6 +119,7 @@ function tvFacts(platform: TvPlatform, device: DeviceInfo, owner: Owner) {
     telephony: refused,
     tvRemote: refused,
     keyboard: refused,
+    voiceOver: refused,
     clipboard: refused,
     systemButton: refused,
     triggerAppEvent: refused,
@@ -201,9 +202,9 @@ export function createTvRuntime(platform: TvPlatform, host: TvRuntimeHost) {
     const session = ownsDevice(device) ? sessions.get(tvId(device)) : undefined;
     return session?.retirementAbort.signal.aborted ? undefined : session;
   };
-  const getInteractor = (device: DeviceInfo, signal?: AbortSignal): Interactor | undefined => {
+  const getInteractor = (device: DeviceInfo, context?: RunnerContext): Interactor | undefined => {
     const session = sessionFor(device);
-    return session && createPageInteractor(session, platform.remoteKeys, signal);
+    return session && createPageInteractor(session, platform.remoteKeys, context?.signal);
   };
 
   let shuttingDown = false;
@@ -256,9 +257,9 @@ export function createTvRuntime(platform: TvPlatform, host: TvRuntimeHost) {
   }
 
   async function releaseLease(leaseId: string) {
-    const cancelledAllocation = allocations.delete(leaseId);
+    allocations.delete(leaseId);
     const leased = leases.get(leaseId);
-    if (!leased) return cancelledAllocation;
+    if (!leased) return;
     const session = sessions.get(leased.id)!;
     if (!session.releaseAttempt) {
       session.releaseAttempt = Promise.resolve().then(async () => {
@@ -277,11 +278,12 @@ export function createTvRuntime(platform: TvPlatform, host: TvRuntimeHost) {
       session.retirementAbort.abort();
     }
     await session.releaseAttempt;
-    return true;
   }
 
   async function release(lease: DeviceLease) {
-    return (await releaseLease(lease.leaseId)) ? {} : undefined;
+    if (lease.leaseProvider !== provider) return undefined;
+    await releaseLease(lease.leaseId);
+    return { release: 'confirmed' as const };
   }
 
   const runtime = {
@@ -391,6 +393,7 @@ function createTvPlatformRuntime(
           tv: tvId(device),
           appBundleId: target.appBundleId,
           outputPath: target.outputPath,
+          ...(target.lifetimeId === undefined ? {} : { lifetimeId: target.lifetimeId }),
         }),
         matchesDevice: (descriptor) => descriptor.tv === tvId(device),
         reconnect: async (descriptor) => {

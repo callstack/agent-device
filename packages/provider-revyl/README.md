@@ -1,8 +1,8 @@
 # @agent-device/revyl
 
 Use [Revyl](https://revyl.com) cloud iOS simulators and Android emulators with
-[agent-device](https://agent-device.dev). You need a Revyl API key. Revyl issues keys to its
-customers; a partner integration gets one through Revyl's partner program.
+[agent-device](https://agent-device.dev). You need a Revyl API key. A person creates one at
+[Settings > API keys](https://app.revyl.ai/settings/api-keys) in Revyl, after signing in or signing up.
 
 ```sh
 npm install -g agent-device
@@ -13,9 +13,13 @@ agent-device connect revyl --platform ios
 agent-device install com.example.app ./build/MyApp.app
 agent-device open com.example.app
 agent-device snapshot -i
+agent-device artifacts --json   # the session's Revyl page: live now, its recording after close
 agent-device close
 agent-device disconnect
 ```
+
+The Revyl page opens for members of the API key's organization. Sessions on another backend origin
+than `https://backend.revyl.ai`, and sessions attached through DeviceRouter, get no link.
 
 See the [Revyl guide](https://agent-device.dev/docs/revyl) for setup and supported operations.
 To update the plugin, run `agent-device plugins update @agent-device/revyl`.
@@ -24,28 +28,14 @@ After you add or update the plugin, close your sessions and run `agent-device da
 
 ## Use it from JavaScript
 
-The package default-exports a plugin factory. Pass credentials as options, or leave them out to read
-`REVYL_API_KEY` and the optional `REVYL_API_URL` from the environment:
+Run this in the same shell as the CLI commands above so the daemon can read
+`REVYL_API_KEY` and, for a private backend, the optional `REVYL_API_URL`. The example uses the CLI's default state directory. If you
+passed `--state-dir` to the CLI, pass the same `stateDir` to both calls.
 
 ```js
-import revyl from '@agent-device/revyl';
+import { createAgentDeviceClient, ensureDaemon } from 'agent-device';
 
-const plugin = revyl({ apiKey: 'your-api-key' });
+await ensureDaemon();
+const client = createAgentDeviceClient({ session: 'checkout-ios' });
+console.log(await client.sessions.list());
 ```
-
-Pass that object to a host you start yourself, and drive the device with its client:
-
-```js
-import { startAgentDevice } from 'agent-device';
-import revyl from '@agent-device/revyl';
-
-const host = await startAgentDevice({
-  stateDir: './.my-app/agent-device-state',
-  plugins: [revyl({ apiKey: 'your-api-key' })],
-});
-// host.client drives the device; await host.close() when you are done.
-```
-
-Credentials passed as options are used instead of the environment variables, and the daemon does not
-compare them with your shell. Each option replaces only its own variable: passing `apiUrl` alone still
-reads `REVYL_API_KEY` from the environment.

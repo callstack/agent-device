@@ -153,6 +153,7 @@ export async function createBoundSelectorRuntime(
     command: options.command,
     device: resolved.device,
     session: resolved.session,
+    sessionAddress: resolved.ref?.address,
     inspectFacts: params.inspectFacts,
     platformServices: params.platformServices,
     bindDevice: params.bindDevice,
@@ -212,7 +213,9 @@ function createSelectorBackend(params: SelectorRuntimeDeviceParams): AgentDevice
         ...req.flags,
         ...snapshotOptionsToFlags(options),
       };
-      const includeRects = options?.includeRects === true;
+      const includeRects =
+        options?.includeRects === true ||
+        (device.platform === 'web' && req.internal?.replayTargetGuard?.identity.id !== undefined);
       const snapshotScope = options?.scope ?? req.flags?.snapshotScope;
       const needsFreshSnapshot =
         req.command === 'wait' ||

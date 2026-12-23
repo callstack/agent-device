@@ -172,6 +172,35 @@ describe('system command interface', () => {
     expectInvalidArgs(() => keyboardCliReader(['wiggle'], flags()), 'keyboard action must be');
   });
 
+  test('keyboard press parses one key and projects normalized modifiers', () => {
+    const input = keyboardCliReader(['press', 'z'], { ...flags(), modifiers: 'Command, shift' });
+    expect(input).toMatchObject({ action: 'press', key: 'z', modifiers: 'command,shift' });
+    expect(keyboardDaemonWriter(input)).toMatchObject({
+      positionals: ['press', 'z'],
+      options: { modifiers: 'command,shift' },
+    });
+    expect(keyboardCliReader(['press', 'Escape'], flags())).toMatchObject({
+      action: 'press',
+      key: 'escape',
+    });
+  });
+
+  test('keyboard press rejects missing keys and invalid modifier combinations', () => {
+    expectInvalidArgs(() => keyboardCliReader(['press'], flags()), 'requires one printable ASCII');
+    expectInvalidArgs(
+      () => keyboardCliReader(['press', 'f'], { ...flags(), modifiers: 'command,alt' }),
+      'supported modifiers are command, shift, control, option',
+    );
+    expectInvalidArgs(
+      () => keyboardCliReader(['press', 'f'], { ...flags(), modifiers: 'command,Command' }),
+      'modifiers must be distinct',
+    );
+    expectInvalidArgs(
+      () => keyboardCliReader(['status'], { ...flags(), modifiers: 'shift' }),
+      '--modifiers requires keyboard press',
+    );
+  });
+
   test('keyboard writer forwards action when present', () => {
     expect(keyboardDaemonWriter({ action: 'dismiss' }).positionals).toEqual(['dismiss']);
     expect(keyboardDaemonWriter({}).positionals).toEqual([]);
@@ -307,12 +336,16 @@ describe('system command interface', () => {
     ).toEqual(['sleep']);
   });
 
-  test('lock-screen reader and writer take exactly one lock or unlock action', () => {
+  test('lock-screen reader and writer take exactly one lock, unlock, or status action', () => {
     expect(lockScreenCliReader(['lock'], flags({ platform: 'android' }))).toEqual({
       platform: 'android',
       action: 'lock',
     });
     expect(lockScreenCliReader(['Unlock'], flags())).toEqual({ action: 'unlock' });
+    expect(lockScreenCliReader(['status'], flags())).toEqual({ action: 'status' });
+    expect(
+      lockScreenDaemonWriter({ action: 'status' } as Record<string, unknown>).positionals,
+    ).toEqual(['status']);
     expect(
       lockScreenDaemonWriter({ action: 'unlock' } as Record<string, unknown>).positionals,
     ).toEqual(['unlock']);

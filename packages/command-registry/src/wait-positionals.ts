@@ -1,4 +1,4 @@
-import { parseTimeout } from './parse-timeout.ts';
+import { MAX_ARMABLE_WAIT_WINDOW_MS, parseTimeout } from './timeout-policy.ts';
 import {
   detectUnknownSelectorKeyToken,
   isRoleHintWord,
@@ -9,9 +9,11 @@ import {
 } from '@agent-device/selectors';
 
 export type WaitInvalidReason =
+  | 'wait-budget-too-long'
   | 'unknown-selector-key'
   | 'selector-shaped-text'
-  | 'absent-selector-required';
+  | 'absent-selector-required'
+  | 'invalid-stable-arguments';
 
 export type WaitParsed =
   | { kind: 'sleep'; durationMs: number }
@@ -28,28 +30,52 @@ export type WaitParsed =
 const CONDITION_WORDS = new Set(['exists', 'present', 'appears', 'gone', 'disappears']);
 
 export function parseWaitPositionals(args: string[]): WaitParsed | null {
+  const target = parseWaitTarget(args);
+  return waitBudgetRefusal(waitBudgetMs(target)) ?? target;
+}
+
+export function waitBudgetRefusal(
+  budgetMs: number | null | undefined,
+): Extract<WaitParsed, { kind: 'invalid' }> | undefined {
+  if (typeof budgetMs !== 'number' || budgetMs <= MAX_ARMABLE_WAIT_WINDOW_MS) return undefined;
+  return {
+    kind: 'invalid',
+    reason: 'wait-budget-too-long',
+    message: `Wait durations and timeouts cannot exceed ${MAX_ARMABLE_WAIT_WINDOW_MS} ms.`,
+  };
+}
+
+function parseWaitTarget(args: string[]): WaitParsed | null {
   const firstArg = args[0];
   if (firstArg === undefined) return null;
   const sleepMs = parseTimeout(firstArg);
   if (sleepMs !== null) return { kind: 'sleep', durationMs: sleepMs };
-  const timeoutMs = parseTimeout(args.at(-1));
-  if (firstArg === 'text') return parseTextKeyword(args, timeoutMs);
+  if (firstArg === 'text') return parseTextKeyword(args);
   if (firstArg === 'stable') return parseStableKeyword(args);
+  const timeoutMs = parseTimeout(args.at(-1));
   if (firstArg === 'absent') return parseAbsentKeyword(args, timeoutMs);
   if (firstArg.startsWith('@')) return { kind: 'ref', rawRef: firstArg, timeoutMs };
   return parseSelectorOrText(args, timeoutMs);
 }
 
-function parseTextKeyword(args: string[], timeoutMs: number | null): WaitParsed {
+function parseTextKeyword(args: string[]): WaitParsed {
+  const timeoutMs = args.length > 2 ? parseTimeout(args.at(-1)) : null;
   const text = timeoutMs !== null ? args.slice(1, -1).join(' ') : args.slice(1).join(' ');
   return { kind: 'text', text: text.trim(), timeoutMs };
 }
 
 function parseStableKeyword(args: string[]): WaitParsed {
-  const rest = args.slice(1);
-  const stableTimeoutMs = rest.length > 1 ? parseTimeout(rest[1]) : null;
-  const quietMs = rest.length > 0 ? parseTimeout(rest[0]) : null;
-  return { kind: 'stable', quietMs, timeoutMs: stableTimeoutMs };
+  const durations = args.slice(1).map((arg) => parseTimeout(arg.trim()));
+  if (durations.length > 2 || durations.some((duration) => duration === null || duration < 0)) {
+    return {
+      kind: 'invalid',
+      reason: 'invalid-stable-arguments',
+      message:
+        'Use wait stable [quietMs] [timeoutMs] with up to two nonnegative numeric durations in milliseconds, for example wait stable 500 2000.',
+    };
+  }
+  const [quietMs = null, timeoutMs = null] = durations;
+  return { kind: 'stable', quietMs, timeoutMs };
 }
 
 function parseAbsentKeyword(args: string[], timeoutMs: number | null): WaitParsed {
@@ -75,6 +101,9 @@ function parseAbsentKeyword(args: string[], timeoutMs: number | null): WaitParse
 
 function formatAbsentSelectorMessage(selectorArgs: string[]): string {
   const raw = selectorArgs.join(' ');
+  if (/^text(?:\s|$)/.test(raw)) {
+    return `wait absent requires a selector. To wait for exact text to disappear, use a text= selector, for example wait absent 'text="Refreshing content"'. The wait text command matches a substring.`;
+  }
   return raw.length > 0
     ? `wait absent requires one valid selector; received "${raw}". Use wait absent '<selector>' [timeoutMs].`
     : 'wait absent requires <selector> [timeoutMs].';
@@ -188,9 +217,10 @@ function formatSelectorShapedMessage(argsWithoutTimeout: string[]): string {
  * (ADR 0008) so the client's request envelope can extend past it.
  */
 export function resolveWaitBudgetMs(positionals: string[]): number | null {
-  const parsed = parseWaitPositionals(positionals);
-  if (!parsed) return null;
-  if (parsed.kind === 'sleep') return parsed.durationMs;
-  if (parsed.kind === 'invalid') return null;
-  return parsed.timeoutMs;
+  return waitBudgetMs(parseWaitPositionals(positionals));
+}
+
+function waitBudgetMs(parsed: WaitParsed | null): number | null {
+  if (!parsed || parsed.kind === 'invalid') return null;
+  return parsed.kind === 'sleep' ? parsed.durationMs : parsed.timeoutMs;
 }

@@ -24,9 +24,7 @@ extension RunnerTests {
       )
     } catch let refusal as RunnerAppScreenCaptureFailure {
       return refusal.response
-    } catch let refusal as RunnerCoordinateRefusal {
-      return unsupportedResponse(message: refusal.message, hint: refusal.hint)
-    } catch let refusal as RunnerSimulatorKeyboardUnavailable {
+    } catch let refusal as RunnerUnsupportedOperationRefusal {
       return unsupportedResponse(message: refusal.message, hint: refusal.hint)
     } catch let unknown as RunnerGestureOutcomeUnknown {
       return Response(
@@ -57,7 +55,7 @@ extension RunnerTests {
     }
     switch command.command {
     case .status, .activate, .terminate, .targetReset, .shutdown, .recordStart, .recordStop, .uptime,
-      .appState, .pasteboardWrite, .snapshot, .snapshotBridge:
+      .appState, .pasteboardWrite, .snapshot, .snapshotBridge, .voiceover:
       return Response(
         ok: false,
         error: ErrorPayload(
@@ -286,13 +284,21 @@ extension RunnerTests {
           error: ErrorPayload(message: "scroll could not resolve a usable interaction frame")
         )
       }
-      let viewport = try resolvedScrollViewport(app: activeApp, context: scrollContext)
+      let container = direction.isVertical ? command.scrollContainerRect?.cgRect : nil
       let defaults = runnerDragCommandDefaults(command)
-      switch viewport.gestureDispatch(
-        direction: direction,
-        amount: defaults.scrollAmount,
-        pixels: command.pixels
-      ) {
+      let occluders = command.scrollStartOccluders?.map(\.cgRect) ?? []
+      func plan(in viewport: RunnerScrollViewport) -> ScrollGestureOutcome {
+        viewport.gestureDispatch(
+          direction: direction, amount: defaults.scrollAmount, pixels: command.pixels,
+          container: container, startOccluders: occluders
+        )
+      }
+      let viewport = try resolvedScrollViewport(app: activeApp, context: scrollContext) { frame in
+        guard case .gesture(let gesture) = plan(in: .swipe(planFrame: frame, keyboardMinY: nil))
+        else { return nil }
+        return gesture
+      }
+      switch plan(in: viewport) {
       case .occluded(let occlusionKeyboardMinY, let visibleHeight):
         return scrollKeyboardOccludedResponse(
           direction: direction.rawValue,
@@ -319,10 +325,7 @@ extension RunnerTests {
         return gesture.attachingEvidence(
           to: try executeScrollDragGesture(
             activeApp: activeApp,
-            x: gesture.planFrame.minX + gesture.plan.x1,
-            y: gesture.planFrame.minY + gesture.plan.y1,
-            x2: gesture.planFrame.minX + gesture.plan.x2,
-            y2: gesture.planFrame.minY + gesture.plan.y2,
+            gesture: gesture,
             durationMs: defaults.durationMs,
             message: "scrolled",
             context: scrollContext,
@@ -471,7 +474,7 @@ extension RunnerTests {
       // The wait belongs to the raise: only a raised app has an activation animation to settle.
       let screenshotBundleId = command.appBundleId?.trimmedNonEmpty
       if let bundleId = screenshotBundleId {
-        let targetApp = XCUIApplication(bundleIdentifier: bundleId)
+        let targetApp = sessionApplication(bundleId: bundleId)
         if macAppCaptureNeedsRaise(
           fullscreen: command.fullscreen,
           targetState: targetApp.state
@@ -505,7 +508,7 @@ extension RunnerTests {
       // requested bundle id is resolved here and never activated: an observation must not change
       // which app is foregrounded in order to see which display it is on (#2728).
       switch captureObservedScreen(
-        app: resolveAppWithoutActivation(command: command),
+        app: command.resolvedIosSurface == nil ? resolveAppWithoutActivation(command: command) : activeApp,
         litPanel: requestLitPanel
       ) {
       case .failure(let failure):
@@ -625,14 +628,26 @@ extension RunnerTests {
         return Response(ok: false, error: keyboardReturnRefusal)
       }
       return Response(ok: true, data: result)
+    case .keyboardPress:
+      return executeKeyboardPress(command: command, app: activeApp, appBundleId: activeAppBundleId)
     case .alert:
       let action = (command.action ?? "get").lowercased()
       let deadline = alertDeadline ?? Date().addingTimeInterval(
         Self.alertCommandTimeout(timeoutMs: command.timeoutMs)
       )
-      switch resolveAlert(app: activeApp, deadline: deadline) {
+      let label = action == "accept" || action == "dismiss" ? command.text : nil
+      let resolution = label == nil
+        ? resolveAlert(app: activeApp, deadline: deadline)
+        : resolveSystemAlert(deadline: deadline)
+      switch resolution {
       case .resolved(let alert):
-        return try handleAlert(alert, action: action, deadline: deadline)
+        return try handleAlert(
+          alert,
+          action: action,
+          label: label,
+          deadline: deadline,
+          launchConfirmationOnly: command.launchConfirmationOnly == true
+        )
       case .absent:
         // Typed so the host retries on absence alone: a transport or runner failure carries no
         // code and must not be mistaken for "no alert yet" (ALERT_NOT_FOUND_RUNNER_CODE).

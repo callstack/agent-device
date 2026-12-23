@@ -1,3 +1,5 @@
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
 import { test } from 'vitest';
 import { bindTestCommandHost } from '@agent-device/test-kit';
 import assert from 'node:assert/strict';
@@ -5,6 +7,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import { copyCoreDeviceRunnerFile } from '../physical-device-files.ts';
 import { IOS_DEVICE } from '../../__tests__/device-fixtures.ts';
 import { withFakeAppleTool, type FakeAppleToolScript } from '../../__tests__/fake-apple-tool.ts';
+import { mkdtempForTest } from '../../__tests__/tmp-dir.ts';
 
 /**
  * `copyCoreDeviceRunnerFile` copies one file out of the runner's app data container. The container
@@ -103,10 +106,25 @@ test('copyCoreDeviceRunnerFile refuses to start once the deadline is spent', asy
       assert.match(error.message, /iOS runner file copy timed out after 0ms/);
       assert.equal(error.details?.step, 'runner file copy');
       assert.equal(error.details?.timeoutMs, 0);
+      assert.match(String(error.details?.hint), /Unlock the device/);
       return true;
     },
   );
   assert.deepEqual(calls, []);
+});
+
+test('copyCoreDeviceRunnerFile attaches an unlock hint on locked-device failure', async () => {
+  await assert.rejects(
+    async () =>
+      await withFakeAppleTool(
+        () => ({ exitCode: 1, stderr: 'ERROR: The device is locked.' }),
+        async () =>
+          await copyCoreDeviceRunnerFile(IOS_DEVICE, '/tmp/shot.png', '/out/shot.png', process.env),
+        { device: IOS_DEVICE },
+      ),
+    (error: unknown) =>
+      error instanceof AppError && /Unlock the device/.test(String(error.details?.hint)),
+  );
 });
 
 function domainIdentifier(args: string[]): string {
@@ -136,3 +154,34 @@ async function assertCopyFailure(script: FakeAppleToolScript, message: RegExp): 
     message,
   );
 }
+
+test('copyCoreDeviceRunnerFile supports appGroupDataContainer with parent dirs and hints', async () => {
+  const outPath = path.join(
+    await mkdtempForTest('agent-device-app-group-'),
+    'nested',
+    'state.json',
+  );
+  const copy = () =>
+    copyCoreDeviceRunnerFile(IOS_DEVICE, 'Library/state.json', outPath, process.env, undefined, {
+      domain: 'appGroupDataContainer',
+      domainIdentifier: 'group.com.example.shared',
+    });
+  const calls = await withFakeAppleTool(
+    () => '',
+    async ({ calls }) => (await copy(), calls),
+    {
+      device: IOS_DEVICE,
+    },
+  );
+  assert.equal(calls[0]?.[calls[0].indexOf('--domain-type') + 1], 'appGroupDataContainer');
+  assert.equal(domainIdentifier(calls[0]!), 'group.com.example.shared');
+  assert.equal((await fs.stat(path.dirname(outPath))).isDirectory(), true);
+  await assert.rejects(
+    () =>
+      withFakeAppleTool(() => ({ exitCode: 1, stderr: 'Developer Mode is disabled' }), copy, {
+        device: IOS_DEVICE,
+      }),
+    (error: unknown) =>
+      error instanceof AppError && /Developer Mode/.test(String(error.details?.hint)),
+  );
+});

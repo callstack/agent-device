@@ -1,10 +1,13 @@
 import { resolveCommandAndroidAvdSelection } from '../../core/daemon-command-registry.ts';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
+import { PROVIDER_INVENTORY_REASONS } from '@agent-device/contracts/device';
 import { resolveDeviceReadinessRuntimePlan } from '@agent-device/contracts/platform-runtime-operations';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { asAppError } from '@agent-device/kernel/errors';
 import { errorResponse } from '@agent-device/kernel/contracts';
 import { resolveDeviceReadinessInput } from '../../core/device-readiness-input.ts';
+import { composeAndroidEmulatorLaunchStop } from '../android-emulator-launch-stop.ts';
+import { requestCwd } from '../../core/context.ts';
 import {
   markSelectionBootOccurred,
   type DeviceSelectionResult,
@@ -80,7 +83,7 @@ async function resolveBootTargetSelection(
       headless &&
       !hasAndroidAvdIdentity(flags.device, session?.device) &&
       appError.code === 'DEVICE_NOT_FOUND' &&
-      appError.details?.reason !== 'provider_instance_unallocated'
+      appError.details?.reason !== PROVIDER_INVENTORY_REASONS.instanceUnallocated.reason
     ) {
       return {
         refusal: errorResponse(
@@ -126,6 +129,14 @@ export async function handleBootCommand(
     flags,
     env: params.host.env,
     deadlineAtMs: startupDeadlineAtMs(flags.timeoutMs),
+    stopUnownedAndroidEmulatorLaunch: composeAndroidEmulatorLaunchStop({
+      sessionStore: params.sessionStore,
+      sessionName: params.sessionName,
+      workspace: requestCwd(params.req, params.host),
+      command: params.req.command,
+      callerCwd: params.req.meta?.cwd,
+      deviceShutdownDenied: params.deviceShutdownDenied === true,
+    }),
   });
   const device =
     plan.kind === 'boot-target-headless'

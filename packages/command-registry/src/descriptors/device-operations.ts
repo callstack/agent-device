@@ -2,6 +2,8 @@ import { resolveWaitBudgetMs } from '../wait-positionals.ts';
 import {
   alertRefFrameEffect,
   alertRecordingEffect,
+  lockScreenRecordingEffect,
+  lockScreenRefFrameEffect,
   settingsRecordingEffect,
   settingsRefFrameEffect,
   NO_PLATFORM_EXECUTION,
@@ -41,7 +43,10 @@ import {
   hoverRuntimeUses,
   lockScreenRuntimePlanUses,
   longPressRuntimeUses,
+  orientationPositionals,
   orientationRuntimePlanUses,
+  orientationRuntimeUse,
+  orientationUnlockRuntimeUse,
   pressRuntimeUses,
   screenshotRuntimePlanUses,
   scrollRuntimePlanUses,
@@ -183,6 +188,10 @@ export const DEVICE_OPERATION_COMMAND_DESCRIPTORS = {
         refFrameEffect: 'preserve',
         allowInvalidRecording: true,
         allowSessionlessDefaultDevice: isRecordingStartRequest,
+        sessionlessLeaseAdmissionExemption: (req) =>
+          req.positionals?.[0]?.toLowerCase() === 'stop'
+            ? { kind: 'ended-lease-output' }
+            : undefined,
       },
       platformExecution: { kind: 'device-runtime', uses: screenRecordingRuntimePlanUses },
       // A `record stop` export can outlast the request envelope. Resetting the daemon mid-export
@@ -455,7 +464,15 @@ export const DEVICE_OPERATION_COMMAND_DESCRIPTORS = {
       // R44 retires this command's capability bucket and its `dispatch` leaf together: admission is
       // the owner's `setOrientation` fact (`unlockOrientation` for `auto`); only that operation runs.
       ...GENERIC_MUTATING_COMMAND_TRAITS,
-      platformExecution: { kind: 'device-runtime', uses: orientationRuntimePlanUses },
+      platformExecution: {
+        kind: 'device-runtime',
+        uses: orientationRuntimePlanUses,
+        selectUses: (step) => {
+          const value = orientationPositionals(step)[0]?.trim().toLowerCase();
+          if (!value) return orientationRuntimePlanUses;
+          return [value === 'auto' ? orientationUnlockRuntimeUse : orientationRuntimeUse];
+        },
+      },
     },
     {
       name: 'fold',
@@ -650,11 +667,17 @@ export const DEVICE_OPERATION_COMMAND_DESCRIPTORS = {
         : {}),
       catalog: { group: 'public', key: 'lockScreen' },
       frameworkTier: 'extended',
-      // The first positional selects the lockScreen or unlockScreen cell, the way hardware-button
-      // selects a key; admission binds exactly that one fact. No post-action observation is
-      // declared: settling would re-capture, and so re-foreground, the session app over the lock
-      // screen this command shows.
+      // The first positional selects the lockScreen, unlockScreen, or lockScreenStatus cell, the
+      // way hardware-button selects a key; admission binds exactly that one fact. No post-action
+      // observation is declared: settling would re-capture, and so re-foreground, the session app
+      // over the lock screen this command shows. `status` only reads, so it keeps the ref frame
+      // and records as an observation; like `keyboard status`, it keeps the Android dialog guard.
       ...GENERIC_MUTATING_COMMAND_TRAITS,
+      recordingEffect: lockScreenRecordingEffect,
+      daemon: {
+        ...GENERIC_MUTATING_COMMAND_TRAITS.daemon,
+        refFrameEffect: lockScreenRefFrameEffect,
+      },
       platformExecution: { kind: 'device-runtime', uses: lockScreenRuntimePlanUses },
     },
     {

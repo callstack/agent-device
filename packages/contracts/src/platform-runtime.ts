@@ -186,6 +186,19 @@ export const PLATFORM_RUNTIME_REASONS = {
   // The runtime owner lacks a capability the request needs, such as a provider API, an interactor
   // member, an active provider session or a log transport.
   ownerCapabilityMissing: { reason: 'owner-capability-missing' },
+  // The Android clipboard read probe could not verify the active input method.
+  androidClipboardReadProbeFailed: { reason: 'android_clipboard_read_probe_failed' },
+  // The test IME is inactive, lacks clipboard read support or returned no valid answer.
+  androidClipboardReadRouteUnavailable: { reason: 'android_clipboard_read_route_unavailable' },
+  // The active test IME could not establish what the clipboard holds: the service was missing, the
+  // selected IME was unknown, the device was locked, the READ_CLIPBOARD app-op was denied, or the
+  // framework access threw — found before the read or by the revalidation after a negative pair.
+  // A read fails closed on this instead of reporting an empty clipboard it could not verify.
+  androidClipboardReadDenied: { reason: 'android_clipboard_read_denied' },
+  // The clipboard-read broadcast itself failed at the adb transport before the helper could
+  // answer: a nonzero exit, a rejected send, or a channel error. Not the clipboard's contents and
+  // not a route verdict — the device was reached but did not answer.
+  androidClipboardReadTransportFailed: { reason: 'android_clipboard_read_transport_failed' },
   /**
    * Where the provider records traffic at all, it publishes that report only after its own session
    * ends, on the provider's side.
@@ -207,6 +220,8 @@ const RUNTIME_OPERATION_UNAVAILABILITY_REASONS: ReadonlySet<string> = new Set([
   PLATFORM_RUNTIME_REASONS.unsupportedDeviceScope.reason,
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   PLATFORM_RUNTIME_REASONS.ownerCapabilityMissing.reason,
+  PLATFORM_RUNTIME_REASONS.androidClipboardReadProbeFailed.reason,
+  PLATFORM_RUNTIME_REASONS.androidClipboardReadRouteUnavailable.reason,
   PLATFORM_RUNTIME_REASONS.networkCapturePostSession.reason,
 ]);
 
@@ -228,6 +243,8 @@ export type RuntimeOperationUnavailability = Readonly<{
     | 'unsupportedDeviceScope'
     | 'unsupportedProviderMode'
     | 'ownerCapabilityMissing'
+    | 'androidClipboardReadProbeFailed'
+    | 'androidClipboardReadRouteUnavailable'
     | 'networkCapturePostSession'
   >;
   hint?: string;
@@ -250,13 +267,26 @@ export type RuntimeOperationFact =
 
 const UNLISTED_SUBJECT = unavailableFact(PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason);
 
+/**
+ * The fact for one subject, narrowed by `forms`: narrower requests of that subject, such as the
+ * coordinates form of the `location` setting. A form follows its subject unless the owner lists it.
+ */
 export function runtimeSubjectFact(
   fact: RuntimeOperationFact,
   subject: string,
+  forms: readonly string[] = [],
 ): RuntimeSubjectFact {
   if (!fact.available || fact.subjects === undefined) return fact;
-  if (Object.hasOwn(fact.subjects, subject)) return fact.subjects[subject]!;
-  return fact.unlisted ?? UNLISTED_SUBJECT;
+  const subjects = fact.subjects;
+  const subjectFact = Object.hasOwn(subjects, subject)
+    ? subjects[subject]!
+    : (fact.unlisted ?? UNLISTED_SUBJECT);
+  if (!subjectFact.available) return subjectFact;
+  for (const form of forms) {
+    const formFact = Object.hasOwn(subjects, form) ? subjects[form] : undefined;
+    if (formFact && !formFact.available) return formFact;
+  }
+  return subjectFact;
 }
 
 /** One frozen unavailable cell; owners list their refusals as calls instead of literals. */
@@ -317,7 +347,11 @@ export type DeviceBindingRequest = Readonly<{
 
 /** Provider-first request gateway. Ordinary and exact-owner selection stay inside this module. */
 export type DeviceRuntimeGateway<Operations extends object> = Readonly<{
-  inspectFacts(device: DeviceInfo): Promise<RuntimeFacts<Operations>>;
+  /** Return device facts. When supplied, `requested` names the operations the caller needs resolved. */
+  inspectFacts(
+    device: DeviceInfo,
+    requested?: readonly RuntimeOperationKey<Operations>[],
+  ): Promise<RuntimeFacts<Operations>>;
   bind(request: DeviceBindingRequest): Promise<DeviceBinding<Operations>>;
   /**
    * Attempts each owner once; repeated calls share the attempt and the same rejection.

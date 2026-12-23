@@ -1,4 +1,5 @@
 import type {
+  AppPullOptions,
   AppPushOptions,
   AppTriggerEventOptions,
   JsonObject,
@@ -141,6 +142,42 @@ const pushCommandFacet = defineCommandFacet({
   daemonWriter: pushDaemonWriter,
 });
 
+const pullCommandFacet = defineCommandFacet({
+  name: 'pull',
+  effect: 'read',
+  text: { summary: 'Pull a file from an iOS App Group container', searchHint: 'app group file' },
+  metadata: defineFieldCommandMetadata(
+    'pull',
+    'Copy a relative file from an iOS App Group container to a local path. Both physical devices and simulators require `--app <bundle-id>` (or an active session app) to verify App Group membership. Physical devices use CoreDevice (`devicectl device copy from --domain-type appGroupDataContainer`); simulators resolve `<group-id>` via `simctl get_app_container`.',
+    {
+      remotePath: requiredField(stringField()),
+      localPath: requiredField(stringField()),
+      appGroup: requiredField(stringField()),
+      targetApp: stringField(),
+    },
+  ),
+  run: (client, input) => client.apps.pull(input),
+  cliSchema: {
+    usageOverride: 'pull <remote-path> <local-path> --app-group <group-id> [--app <bundle-id>]',
+    usageFlags: [],
+    listUsageOverride: 'pull',
+    positionalArgs: ['remote-path', 'local-path'],
+    allowedFlags: ['appGroup', 'targetApp'],
+    explicitOnlyFlags: ['targetApp'],
+  },
+  cliReader: (positionals, flags) => ({
+    ...commonInputFromFlags(flags),
+    remotePath: requiredString(positionals[0], 'pull requires remote-path'),
+    localPath: requiredString(positionals[1], 'pull requires local-path'),
+    appGroup: requiredString(flags.appGroup, 'pull requires --app-group <group-id>'),
+    targetApp: flags.targetApp,
+  }),
+  daemonWriter: direct(PUBLIC_COMMANDS.pull, (input) => {
+    const pull = input as AppPullOptions;
+    return [pull.remotePath, pull.localPath];
+  }),
+});
+
 const triggerAppEventCommandFacet = defineCommandFacet({
   name: 'trigger-app-event',
   effect: 'destructive',
@@ -155,7 +192,11 @@ const triggerAppEventCommandFacet = defineCommandFacet({
   daemonWriter: triggerAppEventDaemonWriter,
 });
 
-export const pushManagementCommandFacets = [pushCommandFacet, triggerAppEventCommandFacet] as const;
+export const pushManagementCommandFacets = [
+  pushCommandFacet,
+  pullCommandFacet,
+  triggerAppEventCommandFacet,
+] as const;
 
 function pushPositionals(input: AppPushOptions): string[] {
   return [

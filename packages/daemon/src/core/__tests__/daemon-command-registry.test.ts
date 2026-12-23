@@ -4,8 +4,10 @@ import { INTERNAL_COMMANDS, PUBLIC_COMMANDS } from '@agent-device/command-regist
 import {
   canOverrideLockPolicySelector,
   canRunReplayScopedAction,
+  DAEMON_COMMAND_DESCRIPTORS,
   getDaemonCommandRoute,
   getSessionCommandKind,
+  ignoresSessionLease,
   isHumanControlMutation,
   isReadOnlyRequest,
   isLeaseAdmissionExempt,
@@ -21,6 +23,22 @@ import {
   usesSessionlessDefaultProviderDevice,
 } from '../daemon-command-registry.ts';
 import type { DaemonRequest } from '../daemon-request.ts';
+
+test('only the commands that never touch their session ignore its lease', () => {
+  assert.deepEqual(
+    DAEMON_COMMAND_DESCRIPTORS.map(({ command }) => command)
+      .filter(ignoresSessionLease)
+      .sort(),
+    [
+      PUBLIC_COMMANDS.devices,
+      INTERNAL_COMMANDS.leaseAllocate,
+      INTERNAL_COMMANDS.leaseHeartbeat,
+      INTERNAL_COMMANDS.leaseRelease,
+      INTERNAL_COMMANDS.releaseMaterializedPaths,
+      INTERNAL_COMMANDS.sessionList,
+    ].sort(),
+  );
+});
 
 test('daemon command registry owns specialized handler routes', () => {
   assert.equal(getDaemonCommandRoute(INTERNAL_COMMANDS.humanControl), 'humanControl');
@@ -140,6 +158,7 @@ test('daemon command registry preserves replay and recording traits', () => {
     PUBLIC_COMMANDS.type,
     PUBLIC_COMMANDS.uninstall,
     PUBLIC_COMMANDS.viewport,
+    PUBLIC_COMMANDS.voiceover,
     PUBLIC_COMMANDS.wait,
   ]) {
     assert.equal(canRunReplayScopedAction(command), true, `${command} replay scope`);
@@ -300,6 +319,7 @@ test('human-control admission derives existing semantics and treats unclassified
   for (const [command, positionals] of [
     ['clipboard', ['read']],
     ['keyboard', ['status']],
+    ['voiceover', []],
     ['alert', ['get']],
     ['find', ['text', 'Save', 'get', 'text']],
   ] as const) {

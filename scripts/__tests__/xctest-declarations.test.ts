@@ -13,6 +13,20 @@ function source(text: string) {
 }
 
 describe('the declaration scan', () => {
+  test('allows compiler-dependent VoiceOver code only when test membership is unchanged', () => {
+    const code =
+      'extension RunnerTests {\n#if os(iOS) && compiler(>=6.4)\n  func helper() {}\n#endif\n}\n';
+    expect(parseDeclaredTestsByPlatform(TARGET, source(code))).toEqual([]);
+    const differingDeclarations =
+      'extension RunnerTests {\n#if os(iOS)\n#if compiler(>=6.4)\n' +
+      '  func testOnlyNewSwift() {}\n#else\n  func testOnlyOldSwift() {}\n#endif\n#endif\n}\n';
+    expect(() => parseDeclaredTestsByPlatform(TARGET, source(differingDeclarations))).toThrow(
+      `RunnerTests+Fixture.swift (iOS): XCTest declarations depend on the Swift compiler version.\n` +
+        `Swift 6.4+ only: ${TARGET}/RunnerTests/testOnlyNewSwift\n` +
+        `Older Swift only: ${TARGET}/RunnerTests/testOnlyOldSwift`,
+    );
+  });
+
   test('binds a method to the top-level type that encloses it', () => {
     expect(
       parseDeclaredTests(

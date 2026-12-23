@@ -199,7 +199,9 @@ test('a vertical scroll that moves nothing gives up early instead of spending th
       assert.ok(error instanceof AppError);
       assert.equal(error.details?.reason, 'scroll_until_no_progress');
       assert.equal(error.details?.passes, 3);
-      assert.match(String(error.details?.hint), /may not be reaching this container/);
+      const hint = String(error.details?.hint);
+      assert.match(hint, /may have ended, or the scroll may not be reaching this container/);
+      assert.match(hint, /Check the selector.*gesture pan.*swipe x1 y1 x2 y2.*fling can coast/);
       return true;
     },
   );

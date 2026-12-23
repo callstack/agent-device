@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'vitest';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { once } from 'node:events';
+import type net from 'node:net';
 import { withAndroidAdbProvider } from './adb-executor.ts';
 import { fillAndroid } from './text-input.ts';
 import { pressAndroid, backAndroid } from './input-actions.ts';
@@ -27,10 +28,12 @@ function fixture(response: Record<string, string>) {
   const calls: (readonly string[])[] = [];
   const requests: string[] = [];
   const processes: FakeAndroidProcess[] = [];
+  const servers: net.Server[] = [];
   let value = '';
   const provider = createPersistentSnapshotHelperProvider({
     calls,
     processes,
+    servers,
     spawnArgs: [],
     sessionRequests: requests,
     sessionCommands: ['input', 'screenshot', 'focus', 'snapshot-immediate'],
@@ -57,11 +60,18 @@ function fixture(response: Record<string, string>) {
     calls,
     requests,
     processes,
+    servers,
     provider: { ...provider, snapshotHelperArtifact: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT },
   };
 }
 
 const refused = {
+  ok: 'false',
+  errorType: 'java.lang.IllegalStateException',
+  message: 'Input injection refused',
+};
+
+const noEditableFieldRefused = {
   ok: 'false',
   errorType: 'java.lang.IllegalStateException',
   message: 'No editable field at the fill point',
@@ -78,6 +88,22 @@ test('a validated no-injection refusal completes fill through adb without a help
   expect(f.calls.filter((args) => args[0] === 'shell' && args[2] === 'text')).toHaveLength(1);
   expect(f.requests.filter((request) => request.startsWith('input '))).toHaveLength(1);
   expect(f.requests.some((request) => request.startsWith('quit '))).toBe(true);
+});
+
+test('a no-editable-field fill refusal is final and never falls back to adb shell input', async () => {
+  const f = fixture({ ...noEditableFieldRefused, injected: 'false' });
+  await expect(
+    withAndroidAdbProvider(f.provider, { serial: device.id }, () =>
+      fillAndroid(device, 10, 10, 'chips', 0, helper),
+    ),
+  ).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    message: 'No editable field at the fill point',
+    details: { dispatched: 'no' },
+  });
+  expect(f.calls.some((args) => args[0] === 'shell' && args[1] === 'input')).toBe(false);
+  expect(f.requests.filter((request) => request.startsWith('input '))).toHaveLength(1);
+  expect(f.requests.some((request) => request.startsWith('quit '))).toBe(false);
 });
 
 test.each([undefined, 'true', 'unknown'])(
@@ -168,6 +194,29 @@ test('a cached ended helper is retired before a pointer command takes the host p
   expect(f.calls.filter((args) => args[0] === 'shell' && args[2] === 'tap')).toHaveLength(1);
   expect(f.calls.some((args) => args[0] === 'forward' && args[1] === '--remove')).toBe(true);
 });
+
+test.each([
+  ['tap', () => pressAndroid(device, 10, 10), 'tap'],
+  ['back', () => backAndroid(device), 'keyevent'],
+] as const)(
+  'a %s whose helper is gone before the host sees its exit uses the host input path once',
+  async (_kind, action, shellInput) => {
+    const f = fixture({ ok: 'true' });
+    await withAndroidAdbProvider(f.provider, { serial: device.id }, async () => {
+      await readAndroidFillTargetBeforeMutation(device, 10, 10, helper);
+      // The helper no longer listens, but its process has not reported an exit yet.
+      await new Promise((resolve) => f.servers[0]!.close(resolve));
+      expect(f.processes[0]!.exitCode).toBeNull();
+      await action();
+    });
+    expect(f.requests.some((request) => request.startsWith('input '))).toBe(false);
+    expect(
+      f.calls.filter(
+        (args) => args[0] === 'shell' && args[1] === 'input' && args[2] === shellInput,
+      ),
+    ).toHaveLength(1);
+  },
+);
 
 test.each([
   ['tap', () => pressAndroid(device, 10, 10)],

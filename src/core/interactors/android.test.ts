@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
+import { bindLocalApplicationLifecycleInteractor } from '@agent-device/contracts/application-lifecycle-interaction';
 import {
   readSnapshotClickabilityEvidence,
   readSnapshotOcclusionContextEvidence,
@@ -7,6 +8,7 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { createAndroidInteractor } from './android.ts';
 import {
   fillAndroid,
+  handleAndroidAlert,
   openAndroidApp,
   scrollAndroid,
   snapshotAndroid,
@@ -22,6 +24,7 @@ vi.mock('@agent-device/platform-android/mechanics', async (importOriginal) => {
     fillAndroid: vi.fn(),
     openAndroidApp: vi.fn(),
     typeAndroid: vi.fn(),
+    handleAndroidAlert: vi.fn(actual.handleAndroidAlert),
   };
 });
 
@@ -141,6 +144,20 @@ test('alert reads ride the session-scope helper, not a per-probe cold start', as
   expect(options?.helperSessionScope).toBe('daemon-session');
 });
 
+test('alert accept and dismiss refuse --label before reading or pressing anything', async () => {
+  const interactor = createAndroidInteractor(device);
+  for (const leg of [interactor.acceptAlert, interactor.dismissAlert]) {
+    if (!leg) throw new Error('Android interactor must expose its acting alert legs');
+    await expect(leg({ label: 'Allow' })).rejects.toMatchObject({
+      code: 'UNSUPPORTED_OPERATION',
+      details: { reason: 'alert-label-unsupported', dispatched: 'no' },
+    });
+  }
+  // The alert leg is where every Android alert read and press starts, so it must not run at all.
+  expect(vi.mocked(handleAndroidAlert)).not.toHaveBeenCalled();
+  expect(snapshotAndroidMock).not.toHaveBeenCalled();
+});
+
 test('a transient snapshot reaches the Android capture with its settle deadline', async () => {
   snapshotAndroidMock.mockResolvedValue(makeAndroidSnapshotCapture([]));
 
@@ -155,6 +172,25 @@ test('a transient snapshot reaches the Android capture with its settle deadline'
       appBundleId: 'com.example.app',
       transient: { settleBy: 1_000 },
     }),
+  );
+});
+
+test('a local Android open passes the lifecycle signal to the launch', async () => {
+  const { signal } = new AbortController();
+  const binding = bindLocalApplicationLifecycleInteractor({
+    device,
+    signal,
+    resolveInteractor: async (target, runner) => createAndroidInteractor(target, undefined, runner),
+  });
+  const interactor = await binding.resolveInteractor({
+    startupDeadlineAtMs: 3_000,
+  });
+  await interactor.open('com.example.app');
+
+  expect(openAndroidAppMock).toHaveBeenCalledWith(
+    device,
+    'com.example.app',
+    expect.objectContaining({ signal }),
   );
 });
 

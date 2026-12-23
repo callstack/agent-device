@@ -1,7 +1,8 @@
+import type { VoiceOverResult } from '@agent-device/contracts/voiceover';
 import type { CommandName } from '@agent-device/command-surface';
 import type { CommandRequestResult } from '@agent-device/contracts/client';
-import type { SnapshotNode } from '@agent-device/kernel/snapshot';
-import { displayLabel, formatRole } from '@agent-device/capture-kit/snapshot-lines';
+import { snapshotNodeKind, type SnapshotNode } from '@agent-device/kernel/snapshot';
+import { displayLabel } from '@agent-device/capture-kit/snapshot-lines';
 import { readCommandMessage } from '@agent-device/kernel/success-text';
 import {
   messageCliOutput,
@@ -12,6 +13,12 @@ import {
   type CliOutput,
 } from '../output-common.ts';
 import { withSettleCapableNotes } from '../settle-output.ts';
+
+function voiceOverCliOutput(result: VoiceOverResult): CliOutput {
+  const lines = [`VoiceOver: ${result.enabled ? 'on' : 'off'}`];
+  if (result.speech !== undefined) lines.push(`Speech: ${result.speech}`);
+  return { data: result, text: lines.join('\n') };
+}
 
 // `get`'s format is a required two-value field on every surface, so this is total over it rather
 // than a third branch no caller can reach. Its stdout is the read value, which is why the command
@@ -66,7 +73,7 @@ function formatFindMatchLine(view: FindMatchView, refsGeneration: unknown): stri
     view.ref === undefined
       ? FIND_NO_REF_ADDRESS
       : (pinnedRefText(view.ref, refsGeneration) ?? view.ref);
-  const role = formatRole(view.node?.type ?? 'Element');
+  const role = view.node ? snapshotNodeKind(view.node) : 'element';
   const label = view.node ? displayLabel(view.node, role) : '';
   return `= ${ref} [${role}]${label ? ` "${label}"` : ''}`;
 }
@@ -98,6 +105,7 @@ export const interactionCliOutputFormatters = withSettleCapableNotes({
   hover: messageOutput,
   scroll: messageOutput,
   swipe: messageOutput,
+  voiceover: resultOutput(voiceOverCliOutput),
   gesture: messageOutput,
   get: ({ input, result }) =>
     getCliOutput({

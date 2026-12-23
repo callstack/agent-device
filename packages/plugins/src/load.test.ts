@@ -3,42 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'vitest';
 import { withPluginConnection } from './load.ts';
-import {
-  pluginHome,
-  registrationSource,
-  selectPlugin,
-  selectV2Plugin,
-  v2RegistrationSource,
-  webDriverPluginSource,
-} from '@agent-device/test-kit';
+import { pluginHome, selectPlugin, pluginSource } from '@agent-device/test-kit';
 import { AppError } from '@agent-device/kernel/errors';
-import type { ProviderPluginHost } from './host.ts';
-import type { PluginRegistryPolicy } from './registry.ts';
 import type { ProviderDeviceRuntime } from '@agent-device/contracts/device';
-
-const adaptedDescriptors: string[] = [];
-// This package names no provider: the composing root decides how a descriptor becomes a runtime.
-const FAKE_POLICY: PluginRegistryPolicy = {
-  adaptWebDriver: async (descriptor) => {
-    adaptedDescriptors.push(descriptor.provider);
-    return {
-      runtime: {
-        provider: descriptor.provider,
-        ownsDevice: () => false,
-        getInteractor: () => undefined,
-        deviceInventoryProvider: async () => [],
-        leaseLifecycle: {},
-        shutdown: async () => {},
-      } as unknown as ProviderDeviceRuntime,
-      platformModule: {
-        owner: { kind: 'provider-runtime', provider: descriptor.provider, instance: 'fake' },
-        loadRuntime: async () => {
-          throw new Error('lazy');
-        },
-      },
-    };
-  },
-};
 
 async function startStore(env: NodeJS.ProcessEnv, builtin: readonly string[] = ['limrun']) {
   const { claimProviderIds, resolveProviderPlugins, startProviderRegistry } =
@@ -48,22 +15,32 @@ async function startStore(env: NodeJS.ProcessEnv, builtin: readonly string[] = [
     ...claimProviderIds(builtin),
     ...(await storePluginCandidates(env)),
   ]);
-  return await startProviderRegistry(resolved, env, FAKE_POLICY);
+  return await startProviderRegistry(resolved, { env, cwd: '/' });
 }
 
-test('a v1 store plugin loads through the adapter with options and the host error constructor', async () => {
+test('a store plugin loads its factory with the selection options and the host error constructor', async () => {
   const { home, env } = pluginHome();
-  selectPlugin(home, 'example', 'example', registrationSource('example'));
+  selectPlugin(
+    home,
+    '@example/v2',
+    pluginSource('example').replace(
+      'options, hostEnv: host.env }',
+      'options, hostEnv: host.env, createError: host.createError }',
+    ),
+  );
   const registry = await startStore(env);
-  const runtime = registry.registrations[0]!.runtime as ProviderDeviceRuntime & ProviderPluginHost;
+  const runtime = registry.registrations[0]!.runtime as ProviderDeviceRuntime & {
+    options: unknown;
+    createError: (code: 'INVALID_ARGS', message: string) => unknown;
+  };
   assert.deepEqual(runtime.options, { region: 'eu' });
   assert.ok(runtime.createError('INVALID_ARGS', 'bad profile') instanceof AppError);
   await registry.close();
 });
 
-test('a v2 store plugin loads its factory with the selection options', async () => {
+test('a plugin package loads its factory with the selection options', async () => {
   const { home, env } = pluginHome();
-  selectV2Plugin(home, '@example/v2', v2RegistrationSource('example'));
+  selectPlugin(home, '@example/v2', pluginSource('example'));
   const registry = await startStore(env);
   const runtime = registry.registrations[0]!.runtime as ProviderDeviceRuntime & {
     options: unknown;
@@ -84,10 +61,10 @@ test('a v2 store plugin loads its factory with the selection options', async () 
   await registry.close();
 });
 
-test('v1 and v2 store plugins register in package-name order whichever version they are', async () => {
+test('store plugins register in package-name order', async () => {
   const { home, env } = pluginHome();
-  selectV2Plugin(home, 'b-plugin', v2RegistrationSource('second'));
-  selectPlugin(home, 'a-plugin', 'first', registrationSource('first'));
+  selectPlugin(home, 'b-plugin', pluginSource('second'));
+  selectPlugin(home, 'a-plugin', pluginSource('first'));
   const registry = await startStore(env);
   assert.deepEqual(
     registry.inventory.map(({ provider, source, package: name }) => [provider, source, name]),
@@ -99,26 +76,58 @@ test('v1 and v2 store plugins register in package-name order whichever version t
   await registry.close();
 });
 
-test('a broken plugin is listed as failed while its working neighbor registers', async () => {
+test('the registry distinguishes dormant claims, failed setup, and active runtimes', async () => {
   const { home, env } = pluginHome();
-  selectV2Plugin(home, 'a-working', v2RegistrationSource('working'));
-  selectV2Plugin(home, 'b-throws-on-import', 'throw new Error("import failed");');
-  selectV2Plugin(
+  selectPlugin(home, 'a-working', pluginSource('working'));
+  selectPlugin(home, 'b-throws-on-import', 'throw new Error("import failed");');
+  selectPlugin(
     home,
     'c-throws-in-factory',
     'export default () => { throw new Error("factory failed"); };',
   );
-  selectV2Plugin(
+  selectPlugin(
     home,
     'd-invalid',
-    `export default () => ({ apiVersion: 2, provider: 'Not Valid', credentials: { variables: [] }, setup() {} });`,
+    `export default () => ({ apiVersion: 3, contributes: [{ kind: 'provider', provider: 'Not Valid', credentials: { variables: [] }, setup() {} }] });`,
   );
-  selectV2Plugin(
+  selectPlugin(
     home,
     'e-setup-fails',
-    `export default () => ({ apiVersion: 2, provider: 'setup-fails', credentials: { variables: [] }, setup: async () => { throw new Error('setup failed'); } });`,
+    `export default () => ({ apiVersion: 3, contributes: [{ kind: 'provider', provider: "setup-fails", credentials: { variables: [] }, setup: async () => { throw new Error('setup failed'); } }] });`,
   );
-  selectPlugin(home, 'f-bad-owner', 'bad-owner', registrationSource('other-id'));
+  selectPlugin(
+    home,
+    'f-bad-owner',
+    `export default () => ({
+      apiVersion: 3, contributes: [{ kind: 'provider', provider: "declared-id", credentials: { variables: [] },
+      setup: async () => ({
+        runtime: { provider: 'other-id', ownsDevice: () => false, getInteractor: () => undefined,
+          deviceInventoryProvider: async () => [], leaseLifecycle: {}, shutdown: async () => {} },
+        platformModule: { owner: { kind: 'provider-runtime', provider: 'other-id', instance: 'test' }, loadRuntime: async () => { throw new Error('lazy'); } } })
+      }]
+    });`,
+  );
+  selectPlugin(
+    home,
+    'g-dormant',
+    `export default () => ({
+      apiVersion: 3, contributes: [{
+        kind: 'provider', provider: "unconfigured", credentials: { variables: ['EXAMPLE_API_KEY'] },
+        setup: () => ({ dormant: { reason: 'example_credentials_missing', message: 'Credentials are missing.', hint: 'Set EXAMPLE_API_KEY.' } })
+      }]
+    });`,
+  );
+  selectPlugin(home, 'h-duplicate', pluginSource('unconfigured'));
+  selectPlugin(
+    home,
+    'i-malformed-dormant',
+    `export default () => ({
+      apiVersion: 3, contributes: [{
+        kind: 'provider', provider: "malformed", credentials: { variables: [] },
+        setup: () => ({ dormant: { message: 'No reason code.' } })
+      }]
+    });`,
+  );
   const registry = await startStore(env);
 
   assert.deepEqual(
@@ -134,23 +143,45 @@ test('a broken plugin is listed as failed while its working neighbor registers',
       ['d-invalid', 'failed', 'invalid_plugin'],
       ['e-setup-fails', 'failed', 'plugin_setup_failed'],
       ['f-bad-owner', 'failed', 'invalid_plugin'],
+      ['g-dormant', 'dormant', undefined],
+      ['h-duplicate', 'failed', 'duplicate_provider'],
+      ['i-malformed-dormant', 'failed', 'invalid_plugin'],
     ],
   );
   assert.match(registry.inventory[1]!.error!.message, /import failed/);
   assert.match(registry.inventory[4]!.error!.message, /setup failed/);
-  await registry.close();
+  assert.deepEqual(
+    registry.inventory.find(({ state }) => state === 'dormant'),
+    {
+      provider: 'unconfigured',
+      source: 'store',
+      package: 'g-dormant',
+      version: '2.0.0',
+      state: 'dormant',
+      dormant: {
+        reason: 'example_credentials_missing',
+        message: 'Credentials are missing.',
+        hint: 'Set EXAMPLE_API_KEY.',
+      },
+      credentials: { variables: ['EXAMPLE_API_KEY'], byBackend: {} },
+    },
+  );
+  assert.deepEqual(
+    (await registry.close()).map(({ provider }) => provider),
+    ['working'],
+  );
 });
 
 test('the first plugin to name a provider claims it even when it fails, and later ones are failed', async () => {
   const { home, env } = pluginHome();
-  selectV2Plugin(
+  selectPlugin(
     home,
     'a-claims-then-fails',
-    `export default () => ({ apiVersion: 2, provider: 'shared', credentials: { variables: [] }, setup: async () => { throw new Error('setup failed'); } });`,
+    `export default () => ({ apiVersion: 3, contributes: [{ kind: 'provider', provider: "shared", credentials: { variables: [] }, setup: async () => { throw new Error('setup failed'); } }] });`,
   );
-  selectV2Plugin(home, 'b-duplicate', v2RegistrationSource('shared'));
-  selectV2Plugin(home, 'c-builtin-id', v2RegistrationSource('limrun'));
-  selectV2Plugin(home, 'd-routing-id', v2RegistrationSource('proxy'));
+  selectPlugin(home, 'b-duplicate', pluginSource('shared'));
+  selectPlugin(home, 'c-builtin-id', pluginSource('limrun'));
+  selectPlugin(home, 'd-routing-id', pluginSource('proxy'));
   const registry = await startStore(env);
 
   assert.deepEqual(registry.registrations, []);
@@ -167,16 +198,15 @@ test('the first plugin to name a provider claims it even when it fails, and late
   await registry.close();
 });
 
-test('a v1 manifest is dispatched before any factory runs and an incompatible one is only listed', async () => {
+test('a package whose factory returns the version 2 shape gets the typed incompatibility', async () => {
   const { home, env } = pluginHome();
-  const marker = path.join(home, 'evaluated');
   selectPlugin(
     home,
-    'one',
-    'one',
-    `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(marker)}, 'yes');`,
+    'v2-factory',
+    `export default () => ({
+       apiVersion: 2, provider: "v2-factory", credentials: { variables: [] },
+       setup: async () => ({}) });`,
   );
-  selectPlugin(home, 'two', 'other', 'throw new Error("evaluated");', 2);
   const { resolveProviderPlugins, claimProviderIds } = await import('./registry.ts');
   const { storePluginCandidates } = await import('./store.ts');
   const resolved = await resolveProviderPlugins([
@@ -184,35 +214,68 @@ test('a v1 manifest is dispatched before any factory runs and an incompatible on
     ...(await storePluginCandidates(env)),
   ]);
 
-  assert.ok(!fs.existsSync(marker));
+  // There is no compatibility shim: the contract version is the only way in, so a version 2
+  // result is listed and skipped with the typed incompatibility.
   assert.deepEqual(
     resolved.inventory().map(({ package: name, state, error }) => [name, state, error?.reason]),
-    [
-      ['one', 'active', undefined],
-      ['two', 'failed', 'incompatible_plugin'],
-    ],
+    [['v2-factory', 'failed', 'incompatible-plugin-api']],
   );
+});
+
+test('a package whose metadata declares apiVersion 2 fails before import with the typed incompatibility', async () => {
+  const { home, env } = pluginHome();
+  selectPlugin(
+    home,
+    'v2-metadata',
+    'throw new Error("metadata checks must not import this package");',
+    { claims: { apiVersion: 2, provider: 'v2-metadata' } },
+  );
+  const { resolveProviderPlugins, claimProviderIds } = await import('./registry.ts');
+  const { storePluginCandidates } = await import('./store.ts');
+  const resolved = await resolveProviderPlugins([
+    ...claimProviderIds(['limrun']),
+    ...(await storePluginCandidates(env)),
+  ]);
+  assert.deepEqual(
+    resolved.inventory().map(({ package: name, state, error }) => [name, state, error?.reason]),
+    [['v2-metadata', 'failed', 'incompatible-plugin-api']],
+  );
+});
+
+test('a factory whose claims do not match the package metadata is invalid', async () => {
+  const { home, env } = pluginHome();
+  // Metadata declares provider: metadata-id, but the factory returns provider: factory-id.
+  selectPlugin(home, 'mismatch', pluginSource('factory-id'), {
+    claims: { apiVersion: 3, provider: 'metadata-id' },
+  });
+  const registry = await startStore(env, []);
+  assert.deepEqual(registry.registrations, []);
+  assert.deepEqual(
+    registry.inventory.map(({ package: name, state, error }) => [name, state, error?.reason]),
+    [['mismatch', 'failed', 'invalid_plugin']],
+  );
+  await registry.close();
 });
 
 test('entry discovery prefers ./agent-device and falls back to the root export only when it is absent', async () => {
   const { home, env } = pluginHome();
-  const root = v2RegistrationSource('from-root');
-  selectV2Plugin(home, 'a-root-fallback', root, {
+  const root = pluginSource('from-root');
+  selectPlugin(home, 'a-root-fallback', root, {
     exports: { '.': { import: './plugin.mjs' }, './other': './other.mjs' },
   });
-  selectV2Plugin(home, 'b-main-fallback', v2RegistrationSource('from-main'), {
+  selectPlugin(home, 'b-main-fallback', pluginSource('from-main'), {
     exports: null,
     manifest: { main: './plugin.mjs' },
   });
-  selectV2Plugin(home, 'c-subpath-wins', v2RegistrationSource('from-subpath'), {
+  selectPlugin(home, 'c-subpath-wins', pluginSource('from-subpath'), {
     exports: { '.': './root.mjs', './agent-device': './plugin.mjs' },
     files: { 'root.mjs': 'throw new Error("root must not load");' },
   });
-  selectV2Plugin(home, 'd-subpath-broken', 'throw new Error("subpath import failed");', {
+  selectPlugin(home, 'd-subpath-broken', 'throw new Error("subpath import failed");', {
     exports: { '.': './root.mjs', './agent-device': './plugin.mjs' },
-    files: { 'root.mjs': v2RegistrationSource('from-root-after-failure') },
+    files: { 'root.mjs': pluginSource('from-root-after-failure') },
   });
-  selectV2Plugin(home, 'e-subpath-condition-missing', root, {
+  selectPlugin(home, 'e-subpath-condition-missing', root, {
     exports: { '.': './plugin.mjs', './agent-device': { require: './plugin.mjs' } },
   });
   const registry = await startStore(env);
@@ -231,16 +294,16 @@ test('entry discovery prefers ./agent-device and falls back to the root export o
 });
 
 test('startup failure of one plugin cleans up its constructed runtime and keeps the others', async () => {
-  for (const instance of ["'test'", 'undefined', '42', '" "']) {
+  for (const instance of ['null', 'undefined', '42', '" "']) {
     const { home, env } = pluginHome();
     const first = path.join(home, 'first-shutdown');
     const invalid = path.join(home, 'invalid-shutdown');
-    selectPlugin(home, 'one', 'one', registrationSource('one', first));
-    const source = registrationSource(instance === "'test'" ? 'wrong' : 'two', invalid).replace(
+    selectPlugin(home, 'one', pluginSource('one', { shutdownFile: first }));
+    const source = pluginSource('two', { shutdownFile: invalid }).replace(
       "instance: 'test'",
       `instance: ${instance}`,
     );
-    selectPlugin(home, 'two', 'two', source);
+    selectPlugin(home, 'two', source);
     const registry = await startStore(env);
     assert.deepEqual(
       registry.registrations.map(({ provider }) => provider),
@@ -257,19 +320,20 @@ test('startup failure of one plugin cleans up its constructed runtime and keeps 
 test('a plugin dispose runs after its runtime shuts down', async () => {
   const { home, env } = pluginHome();
   const log = path.join(home, 'order');
-  selectV2Plugin(
+  selectPlugin(
     home,
     'disposing',
     `import fs from 'node:fs';
     export default (options) => ({
-      apiVersion: 2, provider: 'disposing', credentials: { variables: [] },
+      apiVersion: 3, contributes: [{ kind: 'provider', provider: "disposing", credentials: { variables: [] },
       setup: async () => ({
-        runtime: { provider: 'disposing', ownsDevice: () => false, getInteractor: () => undefined,
+        runtime: { provider: "disposing", ownsDevice: () => false, getInteractor: () => undefined,
           deviceInventoryProvider: async () => [], leaseLifecycle: {},
           shutdown: async () => { fs.appendFileSync(options.log, 'runtime;'); } },
-        platformModule: { owner: { kind: 'provider-runtime', provider: 'disposing', instance: 'test' }, loadRuntime: async () => { throw new Error('lazy'); } },
+        platformModule: { owner: { kind: 'provider-runtime', provider: "disposing", instance: 'test' }, loadRuntime: async () => { throw new Error('lazy'); } },
         dispose: async () => { fs.appendFileSync(options.log, 'dispose;'); },
       }),
+      }],
     });`,
     { selectionOptions: { log } },
   );
@@ -282,19 +346,20 @@ test('a plugin dispose runs after its runtime shuts down', async () => {
 test('a frozen runtime registers untouched, serves its facets, and is shut down and disposed once', async () => {
   const { home, env } = pluginHome();
   const log = path.join(home, 'frozen');
-  selectV2Plugin(
+  selectPlugin(
     home,
     'frozen',
     `import fs from 'node:fs';
     export default (options) => ({
-      apiVersion: 2, provider: 'frozen', credentials: { variables: [] },
+      apiVersion: 3, contributes: [{ kind: 'provider', provider: "frozen", credentials: { variables: [] },
       setup: async () => ({
-        runtime: Object.freeze({ provider: 'frozen', ownsDevice: () => false, getInteractor: () => undefined,
+        runtime: Object.freeze({ provider: "frozen", ownsDevice: () => false, getInteractor: () => undefined,
           deviceInventoryProvider: async () => [], leaseLifecycle: Object.freeze({}),
           shutdown: async () => { fs.appendFileSync(options.log, 'runtime;'); } }),
-        platformModule: Object.freeze({ owner: Object.freeze({ kind: 'provider-runtime', provider: 'frozen', instance: 'test' }), loadRuntime: async () => { throw new Error('lazy'); } }),
+        platformModule: Object.freeze({ owner: Object.freeze({ kind: 'provider-runtime', provider: "frozen", instance: 'test' }), loadRuntime: async () => { throw new Error('lazy'); } }),
         dispose: async () => { fs.appendFileSync(options.log, 'dispose;'); },
       }),
+      }],
     });`,
     { selectionOptions: { log } },
   );
@@ -307,55 +372,13 @@ test('a frozen runtime registers untouched, serves its facets, and is shut down 
   assert.equal(fs.readFileSync(log, 'utf8'), 'runtime;dispose;');
 });
 
-test('connection callbacks run from a v1 plugin and always release its runtime', async () => {
-  const { home, env } = pluginHome();
-  const marker = path.join(home, 'shutdown');
-  const source = registrationSource('example', marker).replace(
-    'platformModule:',
-    "connection: { resolve: () => ({ profile: { leaseProvider: 'example', platform: 'android' } }), verify: async () => { throw host.createError('COMMAND_FAILED', 'verification failed'); } }, platformModule:",
-  );
-  selectPlugin(home, 'example', 'example', source);
-  selectPlugin(home, 'unrelated', 'unrelated', 'throw new Error("unrelated plugin evaluated");');
-  const manifestPath = path.join(
-    home,
-    'plugins',
-    JSON.parse(fs.readFileSync(path.join(home, 'config.json'), 'utf8')).plugins.example
-      .installation,
-    'node_modules/example/package.json',
-  );
-  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-  manifest.agentDevicePlugin.connection = LOCAL_CONNECTION;
-  fs.writeFileSync(manifestPath, JSON.stringify(manifest));
-  const flags = { json: false, help: false, version: false };
-
-  const profile = await withPluginConnection(
-    'example',
-    ['limrun'],
-    env,
-    async (connection) => await connection.resolve({ flags, stateDir: home, cwd: home, env }),
-  );
-  assert.equal(profile.profile.platform, 'android');
-  assert.ok(fs.existsSync(marker));
-  fs.unlinkSync(marker);
-  await assert.rejects(
-    withPluginConnection(
-      'example',
-      ['limrun'],
-      env,
-      async (connection) => await connection.verify({ flags, env }),
-    ),
-    { code: 'COMMAND_FAILED' },
-  );
-  assert.ok(fs.existsSync(marker));
-});
-
-test('a v2 plugin connection runs without setting up any runtime', async () => {
+test('a plugin connection runs without setting up any runtime', async () => {
   const { home, env } = pluginHome();
   const marker = path.join(home, 'setup-ran');
-  selectV2Plugin(
+  selectPlugin(
     home,
     'example',
-    v2RegistrationSource('example', {
+    pluginSource('example', {
       extra: `connection: {
         capabilities: ${JSON.stringify(LOCAL_CONNECTION)},
         resolve: ({ host }) => ({ profile: { leaseProvider: 'example', platform: 'ios', device: host.env.AGENT_DEVICE_HOME + ':' + (typeof host.createError) } }),
@@ -394,31 +417,25 @@ const LOCAL_CONNECTION = {
   usesCloudWebDriverLease: false,
 };
 
-test('a WebDriver descriptor is adapted by the policy, and a mismatched provider never reaches it', async () => {
+test('a provider setup returning only an obsolete WebDriver descriptor is invalid', async () => {
   const { home, env } = pluginHome();
-  const source = webDriverPluginSource('example');
-  selectPlugin(home, 'example', 'example', source);
-  const registry = await startStore(env, []);
-  assert.deepEqual(
-    registry.registrations.map(({ provider, runtime }) => [provider, runtime.provider]),
-    [['example', 'example']],
+  selectPlugin(
+    home,
+    'example',
+    `export default () => ({
+    apiVersion: 3, contributes: [{ kind: 'provider', provider: "example", credentials: { variables: [] },
+    setup: () => ({ webDriver: { provider: 'example' } }) }],
+  });`,
   );
-  assert.deepEqual(adaptedDescriptors, ['example']);
-  await registry.close();
-
-  adaptedDescriptors.length = 0;
-  const other = pluginHome();
-  selectPlugin(other.home, 'example', 'wrong', source);
-  const mismatched = await startStore(other.env, []);
-  assert.deepEqual(mismatched.registrations, []);
-  assert.equal(mismatched.inventory[0]!.error?.reason, 'invalid_plugin');
-  assert.deepEqual(adaptedDescriptors, []);
+  const registry = await startStore(env, []);
+  assert.deepEqual(registry.registrations, []);
+  assert.equal(registry.inventory[0]!.error?.reason, 'invalid_plugin');
 });
 
 test('a factory returning a primitive is listed as an invalid plugin', async () => {
   for (const value of ['42', '"runtime"', 'true']) {
     const { home, env } = pluginHome();
-    selectPlugin(home, 'example', 'example', `export default () => ${value};`);
+    selectPlugin(home, 'example', `export default () => ${value};`);
     const registry = await startStore(env, []);
     assert.deepEqual(registry.registrations, []);
     assert.equal(registry.inventory[0]!.state, 'failed');
@@ -438,11 +455,11 @@ test('a damaged config is isolated as one failed store entry', async () => {
 
 test('a package with a plain main and no exports loads, and main is ignored once exports exist', async () => {
   const { home, env } = pluginHome();
-  selectV2Plugin(home, 'a-plain-main', v2RegistrationSource('plain-main'), {
+  selectPlugin(home, 'a-plain-main', pluginSource('plain-main'), {
     exports: null,
     manifest: { main: 'plugin.mjs' },
   });
-  selectV2Plugin(home, 'b-exports-without-root', v2RegistrationSource('ignored-main'), {
+  selectPlugin(home, 'b-exports-without-root', pluginSource('ignored-main'), {
     exports: { './other': './plugin.mjs' },
     manifest: { main: './plugin.mjs' },
   });
@@ -459,7 +476,7 @@ test('a package with a plain main and no exports loads, and main is ignored once
 
 test('a selection whose installation is not a string is isolated as one failed entry', async () => {
   const { home, env } = pluginHome();
-  selectV2Plugin(home, 'b-working', v2RegistrationSource('working'));
+  selectPlugin(home, 'b-working', pluginSource('working'));
   const config = JSON.parse(fs.readFileSync(path.join(home, 'config.json'), 'utf8'));
   config.plugins['a-damaged'] = { installation: 5 };
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify(config));
@@ -476,10 +493,10 @@ test('a selection whose installation is not a string is isolated as one failed e
 
 test('a plugin whose byBackend lists an undefined value is listed as invalid', async () => {
   const { home, env } = pluginHome();
-  selectV2Plugin(
+  selectPlugin(
     home,
     'a-undefined-backend',
-    v2RegistrationSource('undefined-backend', {
+    pluginSource('undefined-backend', {
       credentials: '{ variables: [], byBackend: { ios: undefined } }',
     }),
   );
@@ -492,17 +509,18 @@ test('a plugin whose byBackend lists an undefined value is listed as invalid', a
 test('a rejected setup shuts its runtime down before it disposes', async () => {
   const { home, env } = pluginHome();
   const log = path.join(home, 'order');
-  selectV2Plugin(
+  selectPlugin(
     home,
     'rejected',
     `import fs from 'node:fs';
     export default (options) => ({
-      apiVersion: 2, provider: 'rejected', credentials: { variables: [] },
+      apiVersion: 3, contributes: [{ kind: 'provider', provider: "rejected", credentials: { variables: [] },
       setup: async () => ({
         runtime: { provider: 'other-id', shutdown: async () => { fs.appendFileSync(options.log, 'runtime;'); } },
         platformModule: {},
         dispose: async () => { fs.appendFileSync(options.log, 'dispose;'); },
       }),
+      }],
     });`,
     { selectionOptions: { log } },
   );
@@ -542,10 +560,10 @@ test('a typed error without a reason gets the stage reason, and one with a reaso
 test('connect reuses the primed store instead of running every factory again', async () => {
   const { home, env } = pluginHome();
   const log = path.join(home, 'factory-calls');
-  selectV2Plugin(
+  selectPlugin(
     home,
     'counted',
-    v2RegistrationSource('counted', {
+    pluginSource('counted', {
       extra: `connection: {
         capabilities: ${JSON.stringify(LOCAL_CONNECTION)},
         resolve: () => ({ profile: { leaseProvider: 'counted', platform: 'ios' } }),
@@ -580,7 +598,7 @@ test('one plugin failing to shut down does not stop the others from shutting dow
   const log = path.join(home, 'close-log');
   const source = (name: string, shutdownBody: string) => `import fs from 'node:fs';
     export default (options) => ({
-      apiVersion: 2, provider: ${JSON.stringify(name)}, credentials: { variables: [] },
+      apiVersion: 3, contributes: [{ kind: 'provider', provider: ${JSON.stringify(name)}, credentials: { variables: [] },
       setup: async () => ({
         runtime: { provider: ${JSON.stringify(name)}, ownsDevice: () => false, getInteractor: () => undefined,
           deviceInventoryProvider: async () => [], leaseLifecycle: {},
@@ -588,8 +606,9 @@ test('one plugin failing to shut down does not stop the others from shutting dow
         platformModule: { owner: { kind: 'provider-runtime', provider: ${JSON.stringify(name)}, instance: 'test' }, loadRuntime: async () => { throw new Error('lazy'); } },
         dispose: async () => { fs.appendFileSync(options.log, ${JSON.stringify(`${name}-dispose;`)}); },
       }),
+      }],
     });`;
-  selectV2Plugin(
+  selectPlugin(
     home,
     'a-throws',
     source(
@@ -598,7 +617,7 @@ test('one plugin failing to shut down does not stop the others from shutting dow
     ),
     { selectionOptions: { log } },
   );
-  selectV2Plugin(
+  selectPlugin(
     home,
     'b-fine',
     source('fine', "fs.appendFileSync(options.log, 'fine-shutdown;');"),
@@ -611,6 +630,7 @@ test('one plugin failing to shut down does not stop the others from shutting dow
 
   const events = fs.readFileSync(log, 'utf8').split(';').filter(Boolean).sort();
   assert.deepEqual(events, ['fine-dispose', 'fine-shutdown', 'throws-dispose', 'throws-shutdown']);
+  // Close runs in reverse activation order: the second-activated plugin closes first.
   assert.deepEqual(
     outcomes.map(({ provider, source, shutdown, dispose }) => [
       provider,
@@ -619,8 +639,8 @@ test('one plugin failing to shut down does not stop the others from shutting dow
       dispose.status,
     ]),
     [
-      ['throws', 'store', 'boom', 'ok'],
       ['fine', 'store', 'ok', 'ok'],
+      ['throws', 'store', 'boom', 'ok'],
     ],
   );
   assert.equal(await registry.close(), outcomes);

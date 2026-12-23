@@ -11,7 +11,11 @@ import { AppError } from '@agent-device/kernel/errors';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { makeSessionStore } from '../../__tests__/support/store-factory.ts';
 import { createAppLogAdmissionLedger } from '../app-log-admission-ledger.ts';
-import { adoptStartedSessionAppLog, finishSessionAppLog } from '../app-log-session-resource.ts';
+import {
+  adoptStartedSessionAppLog,
+  finishSessionAppLog,
+  inspectSessionAppLog,
+} from '../app-log-session-resource.ts';
 import { createNextAppLogFence } from '../app-log-start-preflight.ts';
 import type { SessionState } from '../../core/session-state.ts';
 import { stopSessionAppLog } from '../../sessions/session-teardown.ts';
@@ -536,3 +540,27 @@ function makeStartResult(
     result: createAppLogStartResult(handle, envelope),
   };
 }
+
+test('a stream that failed on its own reports its typed failure in the session snapshot', () => {
+  const failed = {
+    backend: 'android',
+    state: 'failed',
+    startedAt: 1,
+    failure: {
+      code: 'COMMAND_FAILED',
+      reason: 'owner-unavailable',
+      message: 'The Android lease connection is closed.',
+    },
+  } as const;
+  const session = { appLog: { handle: { inspect: () => failed } } } as unknown as SessionState;
+
+  expect(inspectSessionAppLog(session)).toEqual({
+    active: false,
+    backend: 'android',
+    state: 'failed',
+    startedAt: 1,
+    failureCode: 'COMMAND_FAILED',
+    failureReason: 'owner-unavailable',
+    failureMessage: 'The Android lease connection is closed.',
+  });
+});

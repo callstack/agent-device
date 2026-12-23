@@ -2,6 +2,7 @@ import type { DeviceInfo, Platform } from '@agent-device/kernel/device';
 import { AppError, DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
 import type {
   AppLogProcessCommand,
+  AppLogProcessStart,
   AppLogProcessTransport,
   AppLogRuntimeHost,
   AppLogRuntimeOperations,
@@ -38,6 +39,7 @@ import {
 type PidScopedDescriptorPaths = Readonly<{
   outputPath: string;
   pidPath: string;
+  lifetimeId?: string;
 }>;
 
 export type PidScopedAppLogRuntimeContext = Readonly<{
@@ -55,7 +57,18 @@ export type PidScopedAppLogStartContext = PidScopedAppLogRuntimeContext &
 
 export type PidScopedAppLogProcessPlan = Readonly<{
   resolvePid(signal?: AbortSignal): Promise<string>;
-  command(pid: string): AppLogProcessCommand;
+  /**
+   * The command for one application PID. Async so a family can resolve the executable it names on the
+   * same per-call route it spawns with, rather than caching a resolution made when start began.
+   */
+  command(pid: string): AppLogProcessCommand | Promise<AppLogProcessCommand>;
+  /**
+   * Routes this family's stream somewhere other than the runtime host's own process transport, and
+   * runs the `command` this plan mints there. A family whose command needs a toolchain environment
+   * the host does not name (a managed platform's setup host, which prepares its documented roots)
+   * names its own route. Availability still comes from the selected transport.
+   */
+  start?: AppLogProcessStart;
 }>;
 
 type PidScopedAppLogEnvelopeInput<Descriptor extends PidScopedDescriptorPaths> = Readonly<{
@@ -70,6 +83,8 @@ export type PidScopedAppLogRuntimeOptions<
   Descriptor extends PidScopedDescriptorPaths,
 > = Readonly<{
   family: Family;
+  /** The owner its envelopes name for recovery; the local family owner when absent. */
+  owner?: RuntimeOwnerRef;
   backend: LogBackend;
   label: string;
   codec: DurableDescriptorCodec<Descriptor, 'app-log'>;
@@ -83,7 +98,9 @@ export type PidScopedAppLogRuntimeOptions<
   process(context: PidScopedAppLogStartContext): Promise<PidScopedAppLogProcessPlan>;
   descriptor(input: {
     artifacts: AppLogSessionArtifacts;
+    lifetimeId: string;
     transport: AppLogProcessTransport;
+    device: DeviceInfo;
   }): Descriptor;
   envelope(input: PidScopedAppLogEnvelopeInput<Descriptor>): DurableResourceEnvelope<'app-log'>;
 }>;
@@ -95,8 +112,16 @@ export async function resolveFirstNumericAppLogPid(
   request: HostCommandRequest,
   signal?: AbortSignal,
 ): Promise<string> {
-  const result = await host.commands.run(request, signal);
-  const pid = result.stdout.trim().split(/\s+/)[0] ?? '';
+  return firstNumericAppLogPid((await host.commands.run(request, signal)).stdout);
+}
+
+/**
+ * The first PID a device answers to an app lookup, or empty when the answer is not one. A family that
+ * runs the lookup on its own command route reads its answer through this so both routes judge a
+ * blank, a truncated, or an error-text answer the same way.
+ */
+export function firstNumericAppLogPid(stdout: string): string {
+  const pid = stdout.trim().split(/\s+/)[0] ?? '';
   return /^\d+$/.test(pid) ? pid : '';
 }
 
@@ -108,7 +133,7 @@ export function createPidScopedAppLogRuntimeOwner<
   host: AppLogRuntimeHost,
   options: PidScopedAppLogRuntimeOptions<Family, Descriptor>,
 ): DeviceRuntimeOwner<AppLogRuntimeOperations> {
-  const owner = localRuntimeOwner(options.family);
+  const owner = options.owner ?? localRuntimeOwner(options.family);
   return Object.freeze({
     owner,
     ownsDevice: (device) => device.platform === options.family,
@@ -233,23 +258,29 @@ async function startPidScopedAppLogs<
     throw new AppError('UNSUPPORTED_OPERATION', options.startUnavailableHint);
   }
   assertAppLogSessionArtifacts(host, input);
-  const artifacts = host.artifacts.resolveSession(input.sessionId);
+  const artifacts = host.artifacts.resolveSession(input.sessionId, input.lifetimeId);
   const context = { host, device, signal, input, artifacts, transport } as const;
   options.validateStart?.(context);
   signal.throwIfAborted();
-  const process = await options.process(context);
+  const plan = await options.process(context);
   signal.throwIfAborted();
   const handle = await createPidScopedAppLogProcess({
     host,
     backend: options.backend,
     outputPath: artifacts.outputPath,
     pidPath: artifacts.pidPath,
-    processStart: transport.start,
+    // The plan owns its route when its commands need an environment the runtime host does not name.
+    processStart: plan.start ?? transport.start,
     setupSignal: signal,
-    resolvePid: process.resolvePid,
-    command: process.command,
+    resolvePid: plan.resolvePid,
+    command: plan.command,
     cleanupFailureMessage: options.cleanupFailureMessage,
   });
-  const descriptor = options.descriptor({ artifacts, transport });
+  const descriptor = options.descriptor({
+    artifacts,
+    lifetimeId: input.lifetimeId,
+    transport,
+    device,
+  });
   return createAppLogStartResult(handle, options.envelope({ input, device, owner, descriptor }));
 }

@@ -21,20 +21,14 @@ export const DEFAULT_REFRESH_PULL_AMOUNT = 0.4;
 export type ScrollReleaseBehavior = 'controlled' | 'inertial';
 
 /**
- * What a directional scroll actually SAW after its gesture, which is the only evidence that can
- * back the distance the same response reports (#2714).
+ * What a directional scroll could establish about content movement.
+ * - `moved` means the surface changed.
+ * - `at-edge` means it stayed the same with no hidden content in that direction.
+ * - `unchanged` means no change was observed. This alone says nothing about the edge.
+ * - `unobserved` means there was too little evidence, for example when only the status bar changed.
  *
- * - `'moved'`: the post-gesture surface differs from the pre-gesture one, so content did move.
- * - `'at-edge'`: the surface is identical and the resolved container names no hidden content in
- *   that direction — the scroll was a legitimate no-op at the end of the content.
- * - `'unchanged'`: the surface is identical and the direction has no end-of-content signal to read
- *   (a horizontal scroll: the hidden-content analyzer only covers the vertical axis), so the
- *   response says what it measured without guessing which of the two it was.
- * - `'unobserved'`: nothing comparable was available, so the distance rests on the gesture plan
- *   alone. Callers that need the effect confirmed ask for a capture or a `--settle` observation.
- *
- * A directional scroll that measures an unchanged surface WITH hidden content still in that
- * direction does not answer at all: it fails with `scroll_no_progress`.
+ * If the check confirms no movement in a container with more content in that direction,
+ * the command fails with `scroll_no_progress`.
  */
 export type ScrollMovementObservation = 'moved' | 'at-edge' | 'unchanged' | 'unobserved';
 
@@ -56,6 +50,8 @@ export type ScrollCommandOptions = ScrollDistanceOptions & ScrollTimingOptions;
  */
 export type ScrollContainerTarget = {
   containerRect?: Rect;
+  /** Overlapping siblings the runner must avoid at touch-down after measuring the keyboard. */
+  startOccluders?: Rect[];
 };
 
 export type ScrollExecutionOptions = ScrollCommandOptions &
@@ -152,14 +148,9 @@ export function normalizeScrollDurationMs(
 }
 
 /**
- * `scroll` — the generic-route result built by `buildDispatchedScrollResult`
- * (src/core/dispatch-scroll.ts): the resolved direction, the edge-pass
- * bookkeeping for `top`/`bottom` scrolls, the honored distance/timing echo,
- * and the success message. Platform leaves add gesture-plan coordinates
- * (`x1`/`y1`/`x2`/`y2`, reference frame) on top; the output schema stays
- * non-strict so those additive fields validate. The one field the dispatcher
- * itself may add: `settle`, the opt-in `--settle` observation (#1638),
- * attached after the command — same shape as `BackCommandResult`.
+ * Reports the resolved direction. A zero-pass result can echo `amount` or `pixels`.
+ * The platform can report `durationMs`, gesture endpoints and a reference frame.
+ * Request `settle` for a post-action check.
  */
 export type ScrollCommandResult = {
   direction: ScrollDirection;
@@ -175,20 +166,20 @@ export type ScrollCommandResult = {
   message?: string;
   settle?: SettleObservation;
   /**
-   * The observation that gated this response's distance claim. See
-   * {@link ScrollMovementObservation}: `scroll` answers with what it measured after the gesture,
-   * and only `'moved'` and `'at-edge'` confirm the surface's fate. Absent on the tiers that verify
-   * per pass instead of per gesture (`scroll top`/`bottom` and `--until`), and on platforms whose
-   * scroll owner never dispatches a swipe (the Linux wheel).
+   * `amount`, `pixels` and `durationMs` describe the gesture. They cannot tell you how far
+   * the content moved. Only `moved` confirms a change. `at-edge` means the content stayed
+   * still and no more content was detected in that direction. `unchanged` leaves the edge
+   * uncertain. An absent or `unobserved` value gives no evidence of movement.
+   * Edge and until scrolls check each pass and omit this field. It is also absent for
+   * non-swipe scrolling such as the Linux wheel, runtimes without snapshot capture, and
+   * requests with `settle: true` or `postGestureStabilization: false`.
+   * Use a capture or `settle` to check the effect separately.
    */
   movement?: ScrollMovementObservation;
   /**
-   * Set only when an on-screen keyboard made the owner clip the swipe into the band above it
-   * (#2500). Absent means the swipe was not clipped, which is not the same claim as `false`: a
-   * platform that never runs the clip has nothing to report. The platform leaf's `referenceHeight`
-   * names the shortened axis the reported `pixels` were planned against, and `keyboardMinY` names
-   * where the keyboard began. A surface the owner refused to swipe at all fails instead, under the
-   * `scroll_keyboard_occludes_surface` reason.
+   * True when the swipe was clipped above the keyboard. The platform may report a shortened
+   * `referenceHeight` for `pixels`. Absence gives no evidence about the keyboard.
+   * If there is no room to swipe, the command fails with `scroll_keyboard_occludes_surface`.
    */
   keyboardAvoided?: true;
   /** The keyboard's edge in the same unit as the gesture coordinates, when the swipe was clipped. */

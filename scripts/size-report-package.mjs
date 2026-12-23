@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { readLicenseNotices } from './size-report-package-notices.mjs';
 export const SNAPSHOT_BRIDGE_ASSET_PATHS = Object.freeze([
   'apple/snapshot-bridge/SnapshotBridge.m',
@@ -23,38 +25,45 @@ export function assertSnapshotBridgeAssets(presentPaths, context) {
   }
 }
 
-/**
- * The test targets the macOS helper manifest declares — the one reading of "which test targets
- * exist". SwiftPM refuses to load a package whose declared test target has no sources, so each
- * name here must appear in the pack as `apple/macos-helper/Tests/<name>/PackStub.swift`.
- */
-export function readMacosHelperTestTargets(manifestSource) {
-  return [...manifestSource.matchAll(/\.testTarget\(\s*name:\s*"([^"]+)"/g)].map(
-    (match) => match[1],
+export function packNpmArchive(root, destination, npmCache) {
+  fs.mkdirSync(destination, { recursive: true });
+  const [command, ...prefix] = packageManagerCommand('npm');
+  const stdout = execFileSync(
+    command,
+    [
+      ...prefix,
+      'pack',
+      '--ignore-scripts',
+      '--json',
+      '--pack-destination',
+      destination,
+      '--cache',
+      npmCache,
+    ],
+    { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
   );
+  const { filename, files, size, unpackedSize } = parseNpmPackOutput(stdout);
+  return { filename, files, size, unpackedSize, tarballPath: path.join(destination, filename) };
 }
 
-/**
- * The macOS helper's pack stubs: the only paths under a `Tests/` directory the package may carry.
- * SwiftPM refuses to resolve a declared test target without sources, so `files` ships exactly one
- * stub per target; a new target's stub must be declared here, in the failing direction. One owner
- * for both decisions this list governs: the publish check in this file, and the package-wide
- * no-test-code path guard, which imports it (scripts/lib/shipped-test-code.ts).
- */
-export const DOCUMENTED_PACK_STUBS = Object.freeze([
-  'apple/macos-helper/Tests/AgentDeviceMacOSHelperTests/PackStub.swift',
-  'apple/macos-helper/Tests/AgentDeviceMacOSInputTests/PackStub.swift',
-]);
+export async function packRelease(root, destination, npmCache) {
+  const pack = packNpmArchive(root, destination, npmCache);
+  const original = fs.readFileSync(pack.tarballPath);
+  const tar = gunzipSync(original);
+  // CI copies the reporter outside the checkout. Resolve the measured revision's build dependency.
+  const require = createRequire(path.resolve(root, 'package.json'));
+  const { gzipAsync } = require('@gfx/zopfli');
+  const compressed = await gzipAsync(tar, { numiterations: 5 });
+  if (compressed.length < original.length) {
+    if (!gunzipSync(compressed).equals(tar))
+      throw new Error('Recompression changed the npm archive');
+    fs.writeFileSync(pack.tarballPath, compressed);
+  }
+  return { ...pack, size: fs.statSync(pack.tarballPath).size };
+}
 
-export function collectNpmPack(root) {
-  const cachePath = path.join(root, '.tmp', 'npm-cache');
-  fs.mkdirSync(cachePath, { recursive: true });
-  const stdout = execFileSync(
-    'npm',
-    ['pack', '--ignore-scripts', '--json', '--pack-destination', cachePath, '--cache', cachePath],
-    { cwd: root, encoding: 'utf8' },
-  );
-  const pack = parseNpmPackOutput(stdout);
+export async function collectNpmPack(root, scratch) {
+  const pack = await packRelease(root, scratch, path.join(scratch, 'npm-cache'));
   const entries = pack.files;
   assertPublishPackageContents(entries, {
     noticesRoot: root,
@@ -63,7 +72,7 @@ export function collectNpmPack(root) {
   });
   return {
     filename: pack.filename,
-    tarballPath: path.join(cachePath, pack.filename),
+    tarballPath: pack.tarballPath,
     tarballBytes: pack.size,
     unpackedBytes: pack.unpackedSize,
     files: entries.length,
@@ -176,65 +185,40 @@ export function assertPublishPackageContents(entries, options = {}) {
   if (forbiddenPaths.length > 0) {
     throw new Error(`npm pack includes benchmark or build scripts: ${forbiddenPaths.join(', ')}`);
   }
-  // The macOS helper ships as buildable source. Its manifest declares the test targets, so the
-  // packed tree must hold at least one source per target or the install-time `swift build` dies;
-  // `files` ships exactly the stubs DOCUMENTED_PACK_STUBS declares and excludes every other test
-  // source. Anything else under Tests/ in the pack means the exclusion list leaked real tests.
-  const documentedStubPaths = new Set(DOCUMENTED_PACK_STUBS);
-  const shippedSwiftTests = paths.filter(
-    (entryPath) =>
-      (entryPath === 'apple/macos-helper/Tests' ||
-        entryPath.startsWith('apple/macos-helper/Tests/')) &&
-      !documentedStubPaths.has(entryPath),
-  );
-  if (shippedSwiftTests.length > 0) {
-    throw new Error(`npm pack includes macOS helper test sources: ${shippedSwiftTests.join(', ')}`);
-  }
-  // Helper sources without the manifest are not a buildable Swift package, so a dropped
-  // `files` entry that ships Sources but not Package.swift must fail here, not on the user's
-  // machine. With the manifest present, read the target list from it — the pack and the
-  // manifest can then never drift onto different target sets.
-  if (paths.some((entryPath) => entryPath.startsWith('apple/macos-helper/Sources/'))) {
-    if (!paths.includes('apple/macos-helper/Package.swift')) {
-      throw new Error('npm pack ships macOS helper sources without its Package.swift');
-    }
-  }
-  if (paths.includes('apple/macos-helper/Package.swift')) {
-    const manifestSource =
-      options.macosHelperManifestSource ??
-      fs.readFileSync(
-        path.join(options.repoRoot ?? process.cwd(), 'apple/macos-helper/Package.swift'),
-        'utf8',
-      );
-    const expectedStubs = new Set(
-      readMacosHelperTestTargets(manifestSource).map(
-        (target) => `apple/macos-helper/Tests/${target}/PackStub.swift`,
-      ),
+  // macOS desktop automation and its Swift helper ship in the `@agent-device/macos` plugin. A
+  // helper path here means a `files` entry put the plugin's source back into the core.
+  const helperPaths = paths.filter((entryPath) => /(?:^|\/)macos-helper(?:\/|$)/.test(entryPath));
+  if (helperPaths.length > 0) {
+    throw new Error(
+      `npm pack includes the macOS helper, which @agent-device/macos ships: ${helperPaths.join(', ')}`,
     );
-    const missingStubs = [...expectedStubs].filter((stubPath) => !paths.includes(stubPath));
-    if (missingStubs.length > 0) {
-      throw new Error(
-        `npm pack is missing macOS helper test-target pack stubs: ${missingStubs.join(', ')}`,
-      );
-    }
-    // The other direction: a declared stub whose target left the manifest stays exempt from the
-    // path guard above, so compare against the manifest set here. A target removed or renamed
-    // without retiring its package.json `files` entry and its DOCUMENTED_PACK_STUBS declaration
-    // would otherwise ship a dead stub forever.
-    const staleStubs = [...documentedStubPaths].filter(
-      (stubPath) => paths.includes(stubPath) && !expectedStubs.has(stubPath),
-    );
-    if (staleStubs.length > 0) {
-      throw new Error(
-        `npm pack ships documented pack stubs no test target declares: ${staleStubs.join(', ')}`,
-      );
-    }
   }
+}
+
+// Node cannot launch Windows .cmd shims without a shell. Use npm's bundled CLI
+// and the pnpm launcher supplied by the script that runs the package checks.
+export function packageManagerCommand(name, { platform, execPath, env } = process) {
+  if (platform !== 'win32') return [name];
+  if (name === 'npm') {
+    return [
+      execPath,
+      path.win32.join(path.win32.dirname(execPath), 'node_modules/npm/bin/npm-cli.js'),
+    ];
+  }
+  const launcher = env.npm_execpath;
+  if (launcher && path.win32.isAbsolute(launcher)) {
+    const file = path.win32.basename(launcher);
+    if (/^pnpm\.[cm]?js$/i.test(file)) return [execPath, launcher];
+    if (file.toLowerCase() === 'pnpm.exe') return [launcher];
+  }
+  return [name];
 }
 
 export function parseNpmPackOutput(stdout) {
   const parsed = JSON.parse(stdout);
-  const pack = Array.isArray(parsed) ? parsed[0] : parsed;
+  const packages = typeof parsed?.filename === 'string' ? [parsed] : Object.values(parsed ?? {});
+  if (packages.length !== 1) throw new Error('npm pack must describe exactly one package');
+  const [pack] = packages;
   if (!pack || typeof pack.filename !== 'string' || pack.filename.length === 0) {
     throw new Error('npm pack did not return a filename');
   }

@@ -151,6 +151,8 @@ test('killAndroidApp proceeds when focus still names the target but the resumed 
 
 test('killAndroidApp waits out a slow exit even while stale focus still names the target', async () => {
   vi.useFakeTimers();
+  vi.setSystemTime(0);
+  let firstProcessProbeMs: number | undefined;
   let pidofCalls = 0;
   try {
     await withAndroidAdbProvider(
@@ -164,6 +166,7 @@ test('killAndroidApp waits out a slow exit even while stale focus still names th
             return { stdout: TARGET_FOCUS_DUMP, stderr: '', exitCode: 0 };
           }
           if (command === pidofTarget) {
+            firstProcessProbeMs ??= Date.now();
             pidofCalls += 1;
             return { stdout: pidofCalls <= 2 ? '12345\n' : '', stderr: '', exitCode: 0 };
           }
@@ -176,6 +179,7 @@ test('killAndroidApp waits out a slow exit even while stale focus still names th
         await Promise.all([killAndroidApp(DEVICE, 'com.example.app'), vi.runAllTimersAsync()]);
       },
     );
+    assert.equal(firstProcessProbeMs, 2_000);
     assert.ok(pidofCalls > 2, `the kill polled the process until it exited (${pidofCalls})`);
   } finally {
     vi.useRealTimers();

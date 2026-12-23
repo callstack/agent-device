@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { AppError } from '@agent-device/kernel/errors';
-import { expandUserHomePath, resolveUserPath } from '@agent-device/host-kit/file';
+import { resolveUserPath } from '@agent-device/host-kit/path-resolution';
 import { isMaestroYamlPath, maestroBackendRequiredMessage } from '@agent-device/ad-script';
 
-const GLOB_PATTERN_CHARS = /[*?[\]{}]/;
+const GLOB_WILDCARDS = new Set(['*', '?', '[', ']', '{', '}']);
+const EXTGLOB_OPENERS = new Set(['!', '+', '@']);
 type ReplayInputSource = 'directory' | 'file' | 'glob';
 
 /**
@@ -67,15 +68,44 @@ function expandReplayInput(
     throw new AppError('INVALID_ARGS', `test input not found: ${input}`);
   }
 
-  const matches = fs.globSync(expandUserHomePath(input), { cwd });
+  const { cwd: globCwd, pattern } = resolveReplayGlob(input, cwd);
+  const matches = fs.globSync(pattern, { cwd: globCwd });
   return {
     source: 'glob',
     paths: matches
-      .map((match) => (path.isAbsolute(match) ? match : path.resolve(cwd, match)))
+      .map((match) => path.resolve(globCwd, match))
       .filter(
         (match) => extensions.has(path.extname(match).toLowerCase()) && isExistingFile(match),
       ),
   };
+}
+
+function resolveReplayGlob(input: string, cwd: string): { cwd: string; pattern: string } {
+  if (!input.startsWith('~/')) return { cwd, pattern: input };
+
+  // Match home expansion's lexical normalization, including **/.., before globbing.
+  // Leading parents can point outside a home directory that does not exist.
+  const segments = path.join('.', input.slice(2)).split(path.sep);
+  let start = 0;
+  while (segments[start] === '..') start += 1;
+
+  const parents = segments.slice(0, start).join(path.sep);
+  let globCwd = path.resolve(resolveUserPath('~', { cwd }), parents);
+  const pattern = segments.slice(start).join(path.sep);
+
+  // Braces can introduce more parents after normalization, as in {.,../..}.
+  // Represent each missing directory with !(*) so .. can cancel it during
+  // glob expansion, but no sibling can match it if it survives.
+  let missingDepth = 0;
+  if (pattern.includes('{')) {
+    while (!fs.existsSync(globCwd)) {
+      const parent = path.dirname(globCwd);
+      if (parent === globCwd) break;
+      globCwd = parent;
+      missingDepth += 1;
+    }
+  }
+  return { cwd: globCwd, pattern: `./${'!(*)/'.repeat(missingDepth)}${pattern}` };
 }
 
 function assertSupportedReplayFile(
@@ -126,8 +156,23 @@ function uniqueNormalizedPaths(paths: string[]): string[] {
   return [...new Set(paths.map((entry) => path.normalize(entry)))];
 }
 
+/**
+ * A wildcard anywhere, or an extended-glob group `!(…)`, `+(…)` or `@(…)` closed before the next path
+ * separator. One pass: a `)` closes the latest opener seen since the last separator.
+ */
 function looksLikeGlob(value: string): boolean {
-  return GLOB_PATTERN_CHARS.test(value);
+  let openGroup = false;
+  for (let index = 0; index < value.length; index += 1) {
+    const char = value[index]!;
+    if (GLOB_WILDCARDS.has(char)) return true;
+    if (char === '/' || char === '\\') openGroup = false;
+    else if (char === ')' && openGroup) return true;
+    else if (EXTGLOB_OPENERS.has(char) && value[index + 1] === '(') {
+      openGroup = true;
+      index += 1;
+    }
+  }
+  return false;
 }
 
 function isExistingFile(filePath: string): boolean {

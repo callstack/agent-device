@@ -1,112 +1,149 @@
-import type { VegaTvRemoteKey } from '@agent-device/contracts/tv-remote';
+import type {
+  VegaInputSurface,
+  VegaToolProvider,
+} from '@agent-device/contracts/vega-tool-provider';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
-import { runCmd, type ExecOptions, type ExecResult } from '@agent-device/host-kit/command';
-import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { createScopedProvider } from '@agent-device/kernel/scoped-provider';
-import { createVegaExecutableHostFromEnv, resolveVegaExecutable } from './vega-executable.ts';
+import { shellQuote } from '@agent-device/kernel/device-shell';
+import type { VegaCommandOptions } from './command-host.ts';
+import type { VegaToolbox } from './toolbox.ts';
+import { isVdaRouteRefusal } from './vda-target.ts';
 
-export type VegaToolProvider = {
-  isAvailable(): Promise<boolean>;
-  version(options?: ExecOptions): Promise<ExecResult>;
-  listDevices(options?: ExecOptions): Promise<ExecResult>;
-  checkConnected(deviceId: string, options?: ExecOptions): Promise<ExecResult>;
-  launchApp(deviceId: string, appName: string, options?: ExecOptions): Promise<ExecResult>;
-  terminateApp(deviceId: string, appName: string, options?: ExecOptions): Promise<ExecResult>;
-  pressRemote(
+/**
+ * inputd-cli's own default holds a key ~340 ms. A 40 ms hold activates Select as well as the arrows on Vega OS 2.0,
+ * on the Virtual Device and on hardware.
+ */
+const REMOTE_PRESS_HOLD_MS = 40;
+
+/** A component id is its package id and the component's name: `com.example.app.main` is in `com.example.app`. */
+function packageIdOf(componentId: string): string {
+  const lastDot = componentId.lastIndexOf('.');
+  return lastDot > 0 ? componentId.slice(0, lastDot) : componentId;
+}
+
+function surfaceKey({ deviceId, appName }: VegaInputSurface): string {
+  return JSON.stringify([deviceId, appName]);
+}
+
+/** Every Vega CLI and device command one request makes, shaped the way the Vega family asks for it. */
+export function createVegaToolProvider({
+  commands,
+  deviceShell,
+  toolkit,
+}: VegaToolbox): VegaToolProvider {
+  const run = async (args: string[], options?: VegaCommandOptions) =>
+    await commands.run(args, options);
+  // The vda lookup refuses before it sends anything, so the CLI route cannot run a command twice.
+  const onDeviceElseCli = async (
     deviceId: string,
-    key: VegaTvRemoteKey,
-    durationMs?: number,
-    options?: ExecOptions,
-  ): Promise<ExecResult>;
-};
-
-export type VegaCliAdapter = {
-  run(args: string[], options?: ExecOptions): Promise<ExecResult>;
-  isAvailable(): Promise<boolean>;
-};
-
-/**
- * Builds the local CLI adapter for one host. It resolves the vega executable through the one
- * resolver (#3794), deriving PATH and home from that host's environment, and memoizes the answer
- * on this adapter instance, so a second runtime with a different host never runs the first
- * runtime's binary. A refusal is not memoized; only a found executable is, so a later install
- * still resolves.
- */
-export function createLocalVegaCliAdapter(host: HostEnvironment): VegaCliAdapter {
-  const executableHost = createVegaExecutableHostFromEnv(host.env);
-  let resolvedExecutable: string | undefined;
-  const resolveCliExecutable = async (): Promise<string | undefined> => {
-    if (resolvedExecutable) return resolvedExecutable;
-    resolvedExecutable = await resolveVegaExecutable(executableHost);
-    return resolvedExecutable;
+    command: string,
+    cliArgs: string[],
+    options?: VegaCommandOptions,
+  ) => {
+    try {
+      return await deviceShell.run(deviceId, command, options);
+    } catch (error) {
+      if (!isVdaRouteRefusal(error)) throw error;
+      return await run(cliArgs, options);
+    }
   };
   return {
-    run: async (args, options) =>
-      await runCmd((await resolveCliExecutable()) ?? 'vega', args, options),
-    isAvailable: async () => Boolean(await resolveCliExecutable()),
-  };
-}
-
-/**
- * The scope default for callers that name no host. Every composed route (the plugin interactor
- * wrapper, doctor's host-bound adapter) enters its own host-bound provider before a command
- * runs, so reaching this default means the caller forgot to bind one — refuse instead of reading
- * an ambient environment (#3794).
- */
-/** Why this tool provider refuses when its CLI adapter was never bound to a host. */
-const VEGA_TOOL_PROVIDER_REFUSAL_REASONS = {
-  // A Vega CLI call reached the scope default: no caller composed a host-bound adapter first.
-  adapterHostUnbound: { reason: 'vega-adapter-host-unbound' },
-} as const satisfies ReasonTable<'Vega CLI adapter'>;
-
-function unboundVegaCliAdapter(): VegaCliAdapter {
-  const refuse = async (): Promise<never> => {
-    throw new AppError('COMMAND_FAILED', 'The Vega CLI adapter is not bound to a host.', {
-      reason: VEGA_TOOL_PROVIDER_REFUSAL_REASONS.adapterHostUnbound.reason,
-    });
-  };
-  return { run: refuse, isAvailable: refuse };
-}
-
-const localVegaToolProvider = createLocalVegaToolProvider(unboundVegaCliAdapter());
-const vegaToolProviderScope = createScopedProvider(localVegaToolProvider);
-
-export function createLocalVegaToolProvider(adapter: VegaCliAdapter): VegaToolProvider {
-  return {
-    isAvailable: async () => await adapter.isAvailable(),
-    version: async (options) => await adapter.run(['--version'], options),
-    listDevices: async (options) => await adapter.run(['device', 'list'], options),
+    isAvailable: async (signal) => Boolean(await commands.resolveExecutable(signal)),
+    version: async (options) => await run(['--version'], options),
+    listDevices: async (options) => await run(['device', 'list'], options),
     checkConnected: async (deviceId, options) =>
-      await adapter.run(['device', 'is-connected', '--device', deviceId], options),
+      await run(['device', 'is-connected', '--device', deviceId], options),
+    // The device's own lifecycle tools, which the Vega CLI calls too: through the open device shell they
+    // answer in ~100 ms where a Vega CLI start costs ~2 s. A device no vda shell reaches keeps the CLI route.
     launchApp: async (deviceId, appName, options) =>
-      await adapter.run(
+      await onDeviceElseCli(
+        deviceId,
+        `vmsgr send ${shellQuote(`pkg://${appName}`)}`,
         ['device', 'launch-app', '--device', deviceId, '--appName', appName],
         options,
       ),
     terminateApp: async (deviceId, appName, options) =>
-      await adapter.run(
+      await onDeviceElseCli(
+        deviceId,
+        `vlcm terminate-app --pkg-id ${shellQuote(packageIdOf(appName))} --force`,
         ['device', 'terminate-app', '--device', deviceId, '--appName', appName],
         options,
       ),
-    pressRemote: async (deviceId, key, durationMs, options) =>
-      await adapter.run(
-        [
-          'device',
-          'run-cmd',
-          '--device',
-          deviceId,
-          '--command',
-          [
-            'inputd-cli',
-            'button_press',
-            key,
-            ...(durationMs !== undefined ? ['--holdDuration', String(durationMs)] : []),
-          ].join(' '),
-        ],
+    pressRemote: async (deviceId, key, durationMs, options) => {
+      const press = `inputd-cli button_press ${key} --holdDuration ${durationMs ?? REMOTE_PRESS_HOLD_MS}`;
+      return await onDeviceElseCli(
+        deviceId,
+        press,
+        ['device', 'run-cmd', '--device', deviceId, '--command', press],
+        options,
+      );
+    },
+    // Each inputd-cli start costs ~150 ms on hardware; deletes started 80 ms apart overlap without dropping
+    // keys, which closer starts do, and their order does not matter.
+    pressDelete: async (deviceId, repeat, options) =>
+      await deviceShell.run(
+        deviceId,
+        `for i in $(seq 1 ${repeat}); do inputd-cli button_press KEY_DELETE --holdDuration ${REMOTE_PRESS_HOLD_MS} & sleep 0.08; done; wait`,
         options,
       ),
+    callToolkit: async (deviceId, request, options) =>
+      await toolkit.call(deviceId, request, options),
+    sendText: async (deviceId, text, { holdShift, intervalMs }, options) =>
+      await deviceShell.run(
+        deviceId,
+        [
+          'inputd-cli send_text',
+          shellQuote(text),
+          ...(holdShift ? ['--holdShift'] : []),
+          ...(intervalMs === undefined ? [] : ['--interval', String(intervalMs)]),
+        ].join(' '),
+        { ...options, carriesText: true },
+      ),
+    takesKeysInPlace: (surface) =>
+      deviceShell.surfacesWithoutKeyboardDialog.has(surfaceKey(surface)),
+    noteTakesKeysInPlace: (surface) => {
+      deviceShell.surfacesWithoutKeyboardDialog.add(surfaceKey(surface));
+    },
+    touch: async (deviceId, { x, y }, options) =>
+      await deviceShell.run(deviceId, `inputd-cli touch ${x} ${y}`, options),
   };
 }
+
+const VEGA_TOOL_PROVIDER_REFUSAL_REASONS = {
+  // A Vega CLI call reached the scope default without a host-bound provider.
+  adapterHostUnbound: { reason: 'vega-adapter-host-unbound' },
+} as const satisfies ReasonTable<'Vega CLI adapter'>;
+
+/**
+ * The scope default for callers that name no provider. Every composed route (the plugin interactor
+ * wrapper, doctor's toolbox-bound provider) enters its own provider before a command runs, so
+ * reaching this default means the caller forgot to bind one — refuse instead of spawning a CLI no
+ * host was asked about (#3794).
+ */
+function unboundVegaToolProvider(): VegaToolProvider {
+  const refuse = async (): Promise<never> => {
+    throw new AppError('COMMAND_FAILED', 'The Vega CLI provider is not bound to a host.', {
+      reason: VEGA_TOOL_PROVIDER_REFUSAL_REASONS.adapterHostUnbound.reason,
+    });
+  };
+  return {
+    isAvailable: refuse,
+    version: refuse,
+    listDevices: refuse,
+    checkConnected: refuse,
+    launchApp: refuse,
+    terminateApp: refuse,
+    pressRemote: refuse,
+    pressDelete: refuse,
+    callToolkit: refuse,
+    sendText: refuse,
+    takesKeysInPlace: () => false,
+    noteTakesKeysInPlace: () => undefined,
+    touch: refuse,
+  };
+}
+
+const vegaToolProviderScope = createScopedProvider(unboundVegaToolProvider());
 
 export function resolveVegaToolProvider(provider?: VegaToolProvider): VegaToolProvider {
   return vegaToolProviderScope.resolve(provider);

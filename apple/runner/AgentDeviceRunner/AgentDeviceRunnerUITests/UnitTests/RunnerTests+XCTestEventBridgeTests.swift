@@ -87,6 +87,46 @@ extension RunnerTests {
     XCTAssertTrue(window.resolved, "the window path must resolve the frame before reading its screen")
   }
 
+  /// #5574: the simulator HID contact normalizes against the screen this resolver answers, so a
+  /// routed tap measures the display it dispatches on even when the host attached another one.
+  func testRoutedScreenResolverHandsBackTheScreenTheResolvedWindowReported() {
+    let window = DisplayWindowFixture(frame: CGRect(x: 0, y: 0, width: 393, height: 852), displayID: 1)
+    var screen: AnyObject?
+    var displayID: UInt = 0
+    XCTAssertNil(RunnerResolveWindowScreen(window, &screen, &displayID))
+    XCTAssertEqual(displayID, 1)
+    XCTAssertTrue(
+      screen === window.screen,
+      "the contact must normalize against the screen object this window reported, not a re-queried one"
+    )
+  }
+
+  func testRoutedScreenResolverRefusesWithoutTouchingTheCallerScreen() {
+    var screen: AnyObject? = NSObject()
+    var displayID: UInt = 99
+    XCTAssertNotNil(
+      RunnerResolveWindowScreen(ScreenlessWindowFixture(), &screen, &displayID),
+      "a window with no answerable screen must refuse"
+    )
+    XCTAssertNil(screen, "a refusal empties the screen, so no caller can dispatch on a stale one")
+    XCTAssertEqual(displayID, 99)
+  }
+
+  /// The routed screen's own read, not the sole screen's: an attached display makes the sole-screen
+  /// read answer nothing while the window's screen still reports its box.
+  #if os(iOS) && targetEnvironment(simulator)
+  func testRoutedScreenPortraitSizeOrdersSidesAndRefusesAnUnmeasurableScreen() {
+    let portrait = RunnerScreenPortraitSize(SizedScreenFixture(widthPx: 1170, heightPx: 2532, scale: 3))
+    XCTAssertEqual(portrait, CGSize(width: 390, height: 844))
+    let turned = RunnerScreenPortraitSize(SizedScreenFixture(widthPx: 2532, heightPx: 1170, scale: 3))
+    XCTAssertEqual(turned, CGSize(width: 390, height: 844), "a turned panel reports the portrait box")
+    XCTAssertEqual(RunnerScreenPortraitSize(SizedScreenFixture(widthPx: 1170, heightPx: 2532, scale: 0)), .zero)
+    // A finite positive scale can still divide to infinity, which is no box to normalize by.
+    XCTAssertEqual(RunnerScreenPortraitSize(SizedScreenFixture(widthPx: 1170, heightPx: 2532, scale: 1e-320)), .zero)
+    XCTAssertEqual(RunnerScreenPortraitSize(nil), .zero)
+  }
+  #endif
+
   func testSynthesizedDisplayPreservesPrimaryWindowIdentity() {
     let window = DisplayWindowFixture(frame: CGRect(x: 0, y: 0, width: 466, height: 678), displayID: 1)
     var displayID: UInt = 0
@@ -145,63 +185,53 @@ extension RunnerTests {
     )
   }
 
-  func testResolvedScreenRefusesAWindowLookupThatRaises() {
+  /// Reads the screen a windowless route would capture, poisoned so each refusal proves it emptied
+  /// every out-parameter. Returns what the resolver answered.
+  private func resolveApplicationScreenThatRefuses(
+    _ application: NSObject,
+    file: StaticString = #filePath,
+    line: UInt = #line
+  ) -> (screen: AnyObject?, displayID: UInt, failure: RunnerApplicationScreenFailure) {
     var screen: AnyObject? = NSObject()
     var displayID: UInt = 99
     var failure = RunnerApplicationScreenFailure.none
     XCTAssertFalse(
-      RunnerResolveApplicationScreen(
-        DisplayApplicationFixture(windows: UnanswerableWindowsFixture()),
-        &screen,
-        &displayID,
-        &failure
-      )
+      RunnerResolveApplicationScreen(application, &screen, &displayID, &failure),
+      file: file,
+      line: line
     )
-    XCTAssertEqual(failure, .unresolvedWindow)
-    XCTAssertNil(screen)
-    XCTAssertEqual(displayID, 0)
+    return (screen, displayID, failure)
+  }
+
+  func testResolvedScreenRefusesAWindowLookupThatRaises() {
+    let read = resolveApplicationScreenThatRefuses(
+      DisplayApplicationFixture(windows: UnanswerableWindowsFixture())
+    )
+    XCTAssertEqual(read.failure, .unresolvedWindow)
+    XCTAssertNil(read.screen)
+    XCTAssertEqual(read.displayID, 0)
   }
 
   func testResolvedScreenRefusesAResolvedWindowWithNoAnswerableScreen() {
-    var screen: AnyObject? = NSObject()
-    var displayID: UInt = 99
-    var failure = RunnerApplicationScreenFailure.none
-    XCTAssertFalse(
-      RunnerResolveApplicationScreen(
-        DisplayApplicationFixture(ScreenlessWindowFixture()),
-        &screen,
-        &displayID,
-        &failure
-      )
-    )
-    XCTAssertEqual(failure, .unresolvedScreen)
-    XCTAssertNil(screen)
-    XCTAssertEqual(displayID, 0)
+    let read = resolveApplicationScreenThatRefuses(DisplayApplicationFixture(ScreenlessWindowFixture()))
+    XCTAssertEqual(read.failure, .unresolvedScreen)
+    XCTAssertNil(read.screen)
+    XCTAssertEqual(read.displayID, 0)
   }
 
   func testResolvedScreenRefusesAWindowReportingNoDisplayID() {
     let window = DisplayWindowFixture(frame: CGRect(x: 0, y: 0, width: 466, height: 678), displayID: 0)
-    var screen: AnyObject? = NSObject()
-    var displayID: UInt = 99
-    var failure = RunnerApplicationScreenFailure.none
-    XCTAssertFalse(
-      RunnerResolveApplicationScreen(DisplayApplicationFixture(window), &screen, &displayID, &failure)
-    )
-    XCTAssertEqual(failure, .unresolvedScreen)
-    XCTAssertNil(screen)
-    XCTAssertEqual(displayID, 0)
+    let read = resolveApplicationScreenThatRefuses(DisplayApplicationFixture(window))
+    XCTAssertEqual(read.failure, .unresolvedScreen)
+    XCTAssertNil(read.screen)
+    XCTAssertEqual(read.displayID, 0)
   }
 
   func testResolvedScreenRefusesAnEmptyWindowFrameWithoutNamingAnyDisplay() {
     let window = DisplayWindowFixture(frame: .zero, displayID: 3)
-    var screen: AnyObject? = NSObject()
-    var displayID: UInt = 99
-    var failure = RunnerApplicationScreenFailure.none
-    XCTAssertFalse(
-      RunnerResolveApplicationScreen(DisplayApplicationFixture(window), &screen, &displayID, &failure)
-    )
-    XCTAssertEqual(failure, .unresolvedWindow)
-    XCTAssertNil(screen, "a dark panel must never become the capture target by default")
+    let read = resolveApplicationScreenThatRefuses(DisplayApplicationFixture(window))
+    XCTAssertEqual(read.failure, .unresolvedWindow)
+    XCTAssertNil(read.screen, "a dark panel must never become the capture target by default")
   }
 
   /// A cold query answers `frame` with a usable rect on some runtimes while its `exists` says the
@@ -212,15 +242,10 @@ extension RunnerTests {
       displayID: 3,
       present: false
     )
-    var screen: AnyObject? = NSObject()
-    var displayID: UInt = 99
-    var failure = RunnerApplicationScreenFailure.none
-    XCTAssertFalse(
-      RunnerResolveApplicationScreen(DisplayApplicationFixture(window), &screen, &displayID, &failure)
-    )
-    XCTAssertEqual(failure, .unresolvedWindow)
-    XCTAssertNil(screen)
-    XCTAssertEqual(displayID, 0)
+    let read = resolveApplicationScreenThatRefuses(DisplayApplicationFixture(window))
+    XCTAssertEqual(read.failure, .unresolvedWindow)
+    XCTAssertNil(read.screen)
+    XCTAssertEqual(read.displayID, 0)
     XCTAssertFalse(window.resolved, "a missing window's frame lookup records an XCTest failure")
   }
   /// The sole-screen rule's decision, at the seam the production probe feeds: the values the

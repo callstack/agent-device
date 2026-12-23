@@ -2,9 +2,14 @@ import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { randomUUID } from 'node:crypto';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { Deadline, emitDiagnostic } from './host.ts';
-import { disposeRunnerSession, waitForRunnerLaunchExit } from './runner-disposal.ts';
+import { waitForRunnerLaunchExit } from './runner-disposal.ts';
 import { mintRunnerToken } from './runner-contract.ts';
-import { logChunk, resolveRunnerLaunchLogPath, flushRunnerLogAppends } from './runner-io.ts';
+import {
+  bindRunnerTraceOutput,
+  logChunk,
+  resolveRunnerLaunchLogPath,
+  flushRunnerLogAppends,
+} from './runner-io.ts';
 import type { RunnerLauncher, RunnerLaunchObservation } from './runner-launcher.ts';
 import type { AppleRunnerLifecycleOptions } from './runner-provider.ts';
 import {
@@ -44,8 +49,11 @@ export async function launchRunnerSession(
   } finally {
     signal?.removeEventListener('abort', cancel);
   }
+  // Intentionally the only watch for launcher sessions: the launcher owns its endpoint's health,
+  // so socket listener-loss detection stays exempt and the #5276 loss fold stays socket-only.
   const watch = {
     lost: false,
+    connected: false,
     ready: Promise.resolve(true),
     close() {
       this.lost = true;
@@ -120,10 +128,11 @@ export async function launchRunnerSession(
     session.retention?.cancel();
   };
   void launch.exited.then(() => settled(), settled);
+  const writeTrace = bindRunnerTraceOutput(options.traceLogPath);
   observation.output = (async () => {
     for await (const text of launch.output) {
       output = (output + text).slice(-16_384);
-      logChunk(text, logPath, options.traceLogPath, options.verbose);
+      logChunk(text, logPath, writeTrace, options.verbose);
     }
   })().catch(async (error: unknown) => {
     observation.failure = error;
@@ -143,12 +152,13 @@ export async function launchRunnerSession(
       });
     });
   });
+  // Let the output reader report an immediately rejected first read before publication.
+  await Promise.resolve();
   return session;
 }
 
-export async function refuseFailedRunnerPublication(session: RunnerSession): Promise<void> {
+export function assertRunnerLaunchHealthy(session: RunnerSession): void {
   if (session.state !== 'draining') return;
-  await disposeRunnerSession(session, { graceful: false });
   throw new AppError(
     'COMMAND_FAILED',
     'Runner output failed during startup',

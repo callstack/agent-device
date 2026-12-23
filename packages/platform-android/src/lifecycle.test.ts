@@ -10,8 +10,8 @@ import type { Interactor, SnapshotOptions } from '@agent-device/contracts/intera
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
 import { bindAndroidApplicationLifecycle } from './lifecycle.ts';
-import { closeAndroidApp, killAndroidApp } from './app-lifecycle.ts';
-import { withAndroidAdbProvider } from './adb-executor.ts';
+import { openAndroidApp, closeAndroidApp, killAndroidApp } from './app-lifecycle.ts';
+import { createAndroidPortReverseManager, withAndroidAdbProvider } from './adb-executor.ts';
 import { bindAndroidAdbHostStub } from './adb-host.fixtures.ts';
 
 vi.mock('./app-lifecycle.ts', async (importOriginal) => ({
@@ -59,6 +59,9 @@ function createLifecycle(
       input: Readonly<{ stateDir: string; shutdownTarget: boolean; signal: AbortSignal }>,
     ) => Promise<void>;
     shutdownTarget?: () => Promise<unknown>;
+    open?: Interactor['open'];
+    onResolve?: (signal?: AbortSignal) => void;
+    setSetting?: Interactor['setSetting'];
     close?: Interactor['close'];
   }> = {},
 ): LifecycleFixture {
@@ -66,27 +69,31 @@ function createLifecycle(
   const framePerfResets: string[] = [];
   const launchReports: Array<string | undefined> = [];
   const localInteractors: LocalApplicationInteractorHost = {
-    resolve: async () =>
-      ({
-        open: async (app: string, options?: { terminateRunningApp?: boolean }) => {
-          calls.push(`open:${app}${options?.terminateRunningApp ? ' (terminate running)' : ''}`);
-          return {
-            launchedAppBundleId: app.includes('://')
-              ? 'com.example.follow-up'
-              : params.launchedAppBundleId,
-          };
-        },
+    resolve: async (_, runner) => {
+      params.onResolve?.(runner.signal);
+      return {
+        open:
+          params.open ??
+          (async (app: string, options?: { terminateRunningApp?: boolean }) => {
+            calls.push(`open:${app}${options?.terminateRunningApp ? ' (terminate running)' : ''}`);
+            return {
+              launchedAppBundleId: app.includes('://')
+                ? 'com.example.follow-up'
+                : params.launchedAppBundleId,
+            };
+          }),
         openDevice: async () => {},
         close: async (app: string) => {
           calls.push(`close:${app}`);
           await params.close?.(app);
         },
-        setSetting: async () => {},
+        setSetting: params.setSetting ?? (async () => {}),
         snapshot: async (options: SnapshotOptions) => {
           calls.push(`observe:${options.appBundleId}`);
           return await (params.snapshot?.(options) ?? Promise.resolve({ nodes: [] }));
         },
-      }) as unknown as Interactor,
+      } as unknown as Interactor;
+    },
   };
   const host = {
     localInteractors,
@@ -389,6 +396,53 @@ test('an Android relaunch closes the requested package before opening it', async
   expect(calls.slice(0, 2)).toEqual(['close:com.android.settings', 'open:com.android.settings']);
 });
 
+test('a missing serial during relaunch stops before open and stays verifiable on close', async () => {
+  bindAndroidAdbHostStub({});
+  const { calls, lifecycle } = createLifecycle({
+    close: async (app) => await closeAndroidApp(device, app),
+  });
+  await withAndroidAdbProvider(
+    {
+      exec: async () => ({
+        exitCode: 1,
+        stdout: '',
+        stderr: `adb: device '${device.id}' not found`,
+      }),
+    },
+    { serial: device.id },
+    async () => {
+      await expect(lifecycle.closeApplication(closeInput())).rejects.toMatchObject({
+        code: 'COMMAND_FAILED',
+        details: { reason: 'android-process-probe-unavailable' },
+      });
+      await expect(lifecycle.openApplication(openInput({ relaunch: true }))).rejects.toMatchObject({
+        code: 'DEVICE_NOT_FOUND',
+        details: { serial: device.id, adbFailure: 'device_not_found', adbHostRefusal: true },
+      });
+    },
+  );
+  expect(calls).toEqual(['close:com.example.app', 'close:com.example.app']);
+});
+
+test('a bad second argument after the relaunch close carries no dispatch verdict', async () => {
+  const { calls, lifecycle } = createLifecycle({ openedAppBundleId: 'com.example.app' });
+
+  const failure = await lifecycle
+    .openApplication(
+      openInput({
+        target: 'com.example.app',
+        positionals: ['com.example.app', 'bad'],
+        appBundleId: 'com.example.app',
+        relaunch: true,
+      }),
+    )
+    .catch((error: unknown) => error);
+
+  expect(failure).toMatchObject({ code: 'INVALID_ARGS' });
+  expect(calls).toEqual(['close:com.example.app']);
+  expect((failure as { details?: { dispatched?: unknown } }).details?.dispatched).toBeUndefined();
+});
+
 test('an Android intent relaunch has the launch terminate its handler and records the resumed owner', async () => {
   const { calls, framePerfResets, lifecycle } = createLifecycle({
     openedAppBundleId: 'com.android.settings',
@@ -541,4 +595,188 @@ test('kill mode without any target fails instead of reading as success', async (
     lifecycle.closeApplication(closeInput({ mode: 'kill', positionals: [] })),
   ).rejects.toMatchObject({ code: 'INVALID_ARGS' });
   expect(mockKillAndroidApp).not.toHaveBeenCalled();
+});
+
+const metroHints = () => ({
+  values: { metroHost: 'localhost', metroPort: '8085' },
+  apply: vi.fn(async () => {}),
+});
+test.each(['direct', 'app-bound', 'follow-up', 'unrelated', 'ipv6'])(
+  'the %s localhost URL respects the selected Metro route',
+  async (kind) => {
+    bindAndroidAdbHostStub();
+    const url =
+      kind === 'unrelated'
+        ? 'http://localhost:9090/path'
+        : kind === 'ipv6'
+          ? 'http://[::1]:9090/path'
+          : 'http://localhost:8085/path';
+    const app = 'com.example.app';
+    const { lifecycle } = createLifecycle({
+      open: async (target, options) => {
+        await openAndroidApp(device, target, options);
+      },
+    });
+    const commands: string[] = [];
+    await withAndroidAdbProvider(
+      {
+        exec: async (args) => {
+          commands.push(args.join(' '));
+          return {
+            exitCode: 0,
+            stdout: args[1] === 'pm' ? 'package:com.example.app' : '',
+            stderr: '',
+          };
+        },
+      },
+      { serial: device.id },
+      () =>
+        lifecycle.openApplication(
+          openInput({
+            execution: { metroRoutePort: 8085 },
+            target: kind === 'direct' ? url : app,
+            positionals: kind === 'direct' ? [url] : kind === 'app-bound' ? [app, url] : [app],
+            runtimeLaunchUrl: kind === 'direct' || kind === 'app-bound' ? undefined : url,
+            runtimeHints: metroHints(),
+          }),
+        ),
+    );
+    expect(commands.some((command) => command.includes(url))).toBe(true);
+    expect(commands.filter((command) => command.startsWith('reverse'))).toEqual(
+      kind === 'unrelated' || kind === 'ipv6' ? ['reverse tcp:9090 tcp:9090'] : [],
+    );
+  },
+);
+
+test.each([true, false])(
+  'Expo launch clears existing state once before delivery and skips preferences (explicit %s)',
+  async (explicit) => {
+    bindAndroidAdbHostStub();
+    const url = 'demo://expo-development-client/?url=http%3A%2F%2Flocalhost%3A8085';
+    const effects: string[] = [];
+    let loggedIn = true;
+    const { lifecycle } = createLifecycle({
+      setSetting: async (key, value, app) => {
+        effects.push([key, value, app].join(' '));
+        loggedIn = false;
+      },
+      open: async (app, options) => {
+        expect(loggedIn).toBe(false);
+        effects.push(options?.url ?? app);
+      },
+    });
+    const runtimeHints = metroHints();
+    await withAndroidAdbProvider(
+      { exec: async () => ({ exitCode: 0, stdout: 'Scheme: "exp+demo"', stderr: '' }) },
+      { serial: device.id },
+      () =>
+        lifecycle.openApplication(
+          openInput({
+            runtimeHints,
+            execution: { clearAppState: true },
+            runtimeLaunchUrl: explicit ? url : undefined,
+          }),
+        ),
+    );
+    expect(runtimeHints.apply).not.toHaveBeenCalled();
+    expect(effects).toEqual([
+      'clear-app-state clear com.example.app',
+      ...(explicit
+        ? ['com.example.app', url]
+        : [expect.stringContaining('exp+demo://expo-development-client/')]),
+    ]);
+  },
+);
+
+test('explicit localhost URL creates a reverse and the same lease can borrow it for Metro', async () => {
+  bindAndroidAdbHostStub();
+  const url = 'http://localhost:8085/path';
+  const commands: string[] = [];
+  const exec = async (args: readonly string[]) => {
+    commands.push(args.join(' '));
+    return {
+      exitCode: 0,
+      stdout: args[1] === '--list' ? 'host tcp:8085 tcp:8085' : '',
+      stderr: '',
+    };
+  };
+  const reverse = createAndroidPortReverseManager(exec);
+  const { lifecycle } = createLifecycle({
+    open: async (target, options) => {
+      await openAndroidApp(device, target, options);
+    },
+  });
+  await withAndroidAdbProvider({ exec, reverse }, { serial: device.id }, async () => {
+    await lifecycle.openApplication(
+      openInput({ target: url, positionals: [url], runtimeHints: metroHints() }),
+    );
+    const prepared = await lifecycle.prepareApplicationOpen({
+      hasExistingSession: true,
+      surface: 'app',
+      prewarmRunnerOnColdBoot: false,
+      execution: {},
+    });
+    if (!prepared) throw new Error('Missing Android Metro capability');
+    const release = await prepared.startMetroForward(8085);
+    await release();
+  });
+  expect(commands.filter((command) => command.startsWith('reverse'))).toEqual([
+    'reverse tcp:8085 tcp:8085',
+    'reverse --list',
+  ]);
+  expect(await reverse.list?.()).toMatchObject([{ ownerId: 'localhost-url' }]);
+});
+
+test('a result deadline alone stops the relaunch before it can open', async () => {
+  vi.useFakeTimers();
+  let signal: AbortSignal | undefined;
+  const { calls, lifecycle } = createLifecycle({
+    onResolve: (bound) => {
+      signal = bound;
+    },
+    close: async () => {
+      await vi.advanceTimersByTimeAsync(80);
+      if (signal?.aborted) throw createRequestCanceledError();
+    },
+  });
+  await expect(
+    lifecycle.openApplication(
+      openInput({
+        relaunch: true,
+        execution: { requestDeadlineAtMs: Date.now() + 75 },
+      }),
+    ),
+  ).rejects.toMatchObject({ details: { reason: 'daemon_request_timeout' } });
+  expect(signal?.aborted).toBe(true);
+  expect(calls).toEqual(['close:com.example.app']);
+});
+
+test('an expired result deadline admits neither the stop nor the launch', async () => {
+  const { calls, lifecycle } = createLifecycle();
+  await expect(
+    lifecycle.openApplication(
+      openInput({
+        relaunch: true,
+        execution: { requestDeadlineAtMs: Date.now() },
+      }),
+    ),
+  ).rejects.toMatchObject({ details: { reason: 'daemon_request_timeout' } });
+  expect(calls).toEqual([]);
+});
+
+test('a completed launch keeps its original signal for post-open observation', async () => {
+  vi.useFakeTimers();
+  const { signal } = new AbortController();
+  const { lifecycle } = createLifecycle({
+    signal,
+    snapshot: async (options) => {
+      await vi.advanceTimersByTimeAsync(90);
+      expect(options.signal).toBe(signal);
+      return { nodes: [] };
+    },
+  });
+  const result = await lifecycle.openApplication(
+    openInput({ execution: { requestDeadlineAtMs: Date.now() + 75 } }),
+  );
+  expect(result.timing.postOpenObservation).toBe('observable');
 });

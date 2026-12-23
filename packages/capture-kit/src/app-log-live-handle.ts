@@ -41,9 +41,9 @@ export function createAppLogLiveHandleFromFinish(
     finish: implementation.finish,
     forceCleanup: async () => {
       const outcome = await implementation.finish();
-      return outcome.status === 'completed'
-        ? { status: 'cleaned' }
-        : { status: 'cleanup-pending', reason: outcome.reason, message: outcome.message };
+      return outcome.status === 'cleanup-pending'
+        ? { status: 'cleanup-pending', reason: outcome.reason, message: outcome.message }
+        : { status: 'cleaned' };
     },
   });
 }

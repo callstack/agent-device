@@ -13,6 +13,8 @@
  * engine can reach any of them.
  */
 
+import type { ArtifactOwner } from './tenant-owned-entry.ts';
+
 /**
  * Where a script publishes.
  *
@@ -29,14 +31,13 @@ export type SessionScriptTarget =
  * A remote caller cannot read the daemon target, so each script version is returned as a
  * `session-script` artifact. `publicationId` is the ID the caller minted for its open, so the caller
  * writes a version only to the destination it recorded under that ID. `revision` numbers the
- * versions, so the caller keeps the newest when downloads finish out of order. Only `tenantId`, the
- * tenant that opened the recording, can download a version; an open without a tenant registers its
- * versions like every other tenant-less artifact.
+ * versions, so the caller keeps the newest when downloads finish out of order. Only `owner`, the
+ * tenant and lease that opened the recording, can download a version.
  */
 export type RemoteScriptDelivery = Readonly<{
   publicationId: string;
   revision: number;
-  tenantId: string | undefined;
+  owner: ArtifactOwner;
 }>;
 
 /**

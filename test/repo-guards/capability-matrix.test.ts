@@ -7,6 +7,7 @@ import {
   annotationSymmetry,
   driftReport,
   renderPage,
+  subjectMaps,
   type MatrixData,
 } from '../../scripts/capability-matrix/generate.ts';
 import {
@@ -17,6 +18,11 @@ import {
 import { TARGETS } from '../../scripts/capability-matrix/targets.ts';
 import { listCliCommandNames } from '@agent-device/command-registry/catalog';
 import type { CollectedMatrix } from '../../scripts/capability-matrix/run.ts';
+import { PERF_SUPPORT, type PerfSupportTarget } from '@agent-device/contracts/perf-runtime';
+import {
+  perfNativeCaptureRecoveryUse,
+  perfRuntimePlanUses,
+} from '@agent-device/contracts/platform-runtime-operations';
 
 // Guards `website/docs/docs/capabilities.md`. The page's cells come from the same
 // runtime facts the `capabilities` command answers from (see
@@ -64,6 +70,7 @@ const data: MatrixData = {
   commands: matrix.commands,
   support,
   operations,
+  subjects: subjectMaps(matrix.subjects),
 };
 const factRows = MATRIX_SECTIONS.flatMap((section) => section.rows);
 const linkedRows: ReadonlyArray<{ id: string; link: string }> = [...factRows, ...SCOPE_ROWS];
@@ -156,6 +163,48 @@ describe('capabilities page matches runtime facts', () => {
       new Set([...(operations.get('harmonyos-emulator') as Set<string>), 'keyboardStatus']),
     );
     assert.throws(() => renderPage({ ...data, operations: gained }), /keyboardStatus/);
+  });
+
+  test('settings cells fail generation when a subject fact stops holding', () => {
+    const withSubjects = (id: string, change: (admitted: Set<string>) => void) => {
+      const subjects = new Map(data.subjects);
+      const byOperation = new Map(subjects.get(id));
+      const admitted = new Set(byOperation.get('setSetting'));
+      change(admitted);
+      byOperation.set('setSetting', admitted);
+      subjects.set(id, byOperation);
+      return { ...data, subjects };
+    };
+    // A declared subject list is exact: a new admission and a lost one both fail.
+    assert.throws(
+      () => renderPage(withSubjects('revyl-ios', (admitted) => admitted.add('wifi'))),
+      /"settings" x "revyl-ios".*admits undeclared subject wifi/s,
+    );
+    assert.throws(
+      () => renderPage(withSubjects('revyl-ios', (admitted) => admitted.delete('reset-keychain'))),
+      /"settings" x "revyl-ios".*refuses declared subject reset-keychain/s,
+    );
+    // The Limrun iOS exceptions are exactly what the simulator admits and Limrun refuses: a write
+    // the simulator gains that Limrun refuses fails, and so does an exception Limrun now admits.
+    assert.throws(
+      () => renderPage(withSubjects('ios-sim', (admitted) => admitted.add('bluetooth'))),
+      /"settings" x "limrun-ios".*refuses bluetooth, which ios-sim admits/s,
+    );
+    assert.throws(
+      () => renderPage(withSubjects('limrun-ios', (admitted) => admitted.add('timezone'))),
+      /"settings" x "limrun-ios".*declares exception timezone/s,
+    );
+    // A provider's plain Yes reads as "as on the local device", so a subject the matching local
+    // column admits must not be refused there.
+    assert.throws(
+      () => renderPage(withSubjects('limrun-android', (admitted) => admitted.delete('locale'))),
+      /"settings" x "limrun-android".*refuses locale, which android-emulator admits/s,
+    );
+    // The mirror is an equality: a subject the provider admits beyond the local column fails too.
+    assert.throws(
+      () => renderPage(withSubjects('limrun-android', (admitted) => admitted.add('faceid'))),
+      /"settings" x "limrun-android".*admits faceid, which android-emulator refuses/s,
+    );
   });
 
   test('a plain Yes cell fails generation when an advertised operation stops holding', () => {
@@ -297,5 +346,35 @@ describe('capabilities page matches runtime facts', () => {
     // Every heading is distinct, so search results and anchors name one table each.
     const headings = committed.split('\n').filter((line) => line.startsWith('#'));
     assert.deepEqual(headings, [...new Set(headings)], 'the page repeats a heading');
+  });
+
+  test('each perf refusal hint names exactly the columns whose facts admit the operation', () => {
+    const columns: Readonly<Record<PerfSupportTarget, readonly string[]>> = {
+      'local iOS': ['ios-sim', 'ios-device'],
+      'local tvOS': ['tvos-sim', 'tvos-device'],
+      macOS: ['macos-desktop', 'macos-app'],
+      'local Android': [
+        'android-emulator',
+        'android-device',
+        'android-tv-emulator',
+        'android-tv-device',
+      ],
+      HarmonyOS: ['harmonyos-emulator', 'harmonyos-device'],
+      'Limrun iOS': ['limrun-ios'],
+      'Limrun Android': ['limrun-android'],
+    };
+    // Every operation a perf request starts has an entry, so a new perf form cannot skip one.
+    const started = perfRuntimePlanUses
+      .filter((use) => use !== perfNativeCaptureRecoveryUse)
+      .flatMap((use) => use.required);
+    assert.deepEqual(Object.keys(PERF_SUPPORT).sort(), [...started].sort());
+    for (const [operation, targets] of Object.entries(PERF_SUPPORT)) {
+      const admitted = TARGETS.filter((target) => operations.get(target.id)?.has(operation));
+      assert.deepEqual(
+        targets.flatMap((target) => columns[target]).sort(),
+        admitted.map((target) => target.id).sort(),
+        `PERF_SUPPORT.${operation} disagrees with the declared facts`,
+      );
+    }
   });
 });

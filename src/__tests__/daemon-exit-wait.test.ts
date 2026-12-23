@@ -21,8 +21,10 @@ const state = vi.hoisted(() => ({
 vi.mock('@agent-device/host-kit/process', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@agent-device/host-kit/process')>()),
   isProcessAlive: (pid: number) => state.alive.get(pid) ?? false,
-  readProcessStartTime: (pid: number) => state.starts.get(pid) ?? null,
-  readProcessCommand: (pid: number) => state.commands.get(pid) ?? null,
+  readProcessCommand: (pid: number, expectedStartTime?: string) => {
+    if (expectedStartTime !== undefined && state.starts.get(pid) !== expectedStartTime) return null;
+    return state.commands.get(pid) ?? null;
+  },
   readHostProcessIdentityObservations: (pids: Iterable<number>) => {
     const observations = new Map<number, { state: string; startTime: string }>();
     for (const pid of pids) {
@@ -185,11 +187,18 @@ test('a changed command in the same process lifetime does not prove exit', async
   });
 });
 
-test('an unreadable process start time does not prove exit', async () => {
+test('an unreadable process start time proves neither exit nor permission to signal', async () => {
   state.starts.delete(PID);
   expect(await waitForDaemonExit({ pid: PID, startTime: OURS }, { timeoutMs: 0 })).toMatchObject({
     exited: false,
   });
+  expect(
+    await stopDaemonProcess(
+      { pid: PID, startTime: OURS },
+      { mode: 'force', termTimeoutMs: 0, killTimeoutMs: 0 },
+    ),
+  ).toMatchObject({ status: 'retained', reason: 'identity-unverified' });
+  expect(signals).toEqual([]);
 });
 
 test.each([

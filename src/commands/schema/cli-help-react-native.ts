@@ -12,7 +12,7 @@ Choose the next help topic:
   Logs, network, diagnostics, traces, permission dialogs, or runtime failures: help debugging.
   Component tree, props/state/hooks, slow renders, rerenders, render causes, or dropped frames in React: help react-devtools.
   JS heap growth, heap snapshots, allocation hotspots, or retained-object leaks: help cdp.
-  A wrong or stale value that may come from app state or storage (AsyncStorage, MMKV, a feature flag): see Stale state below.
+  A screen shows a wrong, missing, or stale value (a price, a count, a flag): see Wrong or stale value below. Read the value before you change code or add logging.
   Remote/cloud config, leases, and local service tunnels: help remote.
 
 React Native dev loop:
@@ -22,7 +22,7 @@ React Native dev loop:
     agent-device metro reload
     agent-device wait text "Home"
   Do not use agent-device reload. Use open --relaunch for native startup reset.
-  Android RN/Expo/Re.Pack dev server: direct Android localhost URL opens with a port auto-configure host reachability. For app/package launches, run metro prepare when the app cannot reach the local dev server.
+  Android RN/Expo/Re.Pack dev server: direct Android localhost URL opens with a port auto-configure host reachability. For app/package launches, use open <app> --metro-port 8085 from the project directory for verified local forwarding on Android ADB and Limrun iOS. Use metro prepare for a public or proxy endpoint.
   Verify Metro/Re.Pack from the same host context that owns the dev server. If a sandboxed shell cannot curl localhost:8081/status but an unrestricted host shell can, the dev server is running and the sandbox probe is not authoritative.
   adb reverse only affects Android device-to-host traffic. It does not prove host-to-dev-server reachability, and it does not fix a redbox caused by a stale or wrong bundle/app state.
   Multiple local worktrees can reuse one native iOS simulator build by running each worktree's dev server on a different port and opening the same installed app on different simulators with explicit runtime hints:
@@ -66,8 +66,14 @@ CDP memory routing:
   Use help cdp for JS heap usage samples, heap snapshots, snapshot diffs, leak-triplet analysis, allocation hotspots, and retained-object paths.
   Use perf memory sample or perf memory snapshot for native/process memory; use cdp only for JavaScript heap evidence.
 
-Stale state:
-  If a wrong or stale value may come from app state or storage, read the value. Do not navigate the UI to infer it. Read JS values with help cdp (runtime eval).
+Wrong or stale value:
+  Read the value. Do not infer it from the code, the UI, or a curl from the host: the host can get a different response than the app (other headers, user agent, or auth).
+  The screen component's props and state hold what it received, such as an API response as the app parsed it:
+    agent-device react-devtools find Product
+    agent-device react-devtools inspect @c12
+  Add --metro-port <port> when Metro does not run on 8081.
+  On iOS, network dump reads the app log, which holds no response bodies unless the app logs them. An empty dump does not prove a request was not made.
+  Read JS values with help cdp (runtime eval).
   Fallback for debuggable builds on a local simulator or emulator, not a remote lease: read the AsyncStorage 1.x/2.x files.
     iOS: Library/Application Support/<bundle-id>/RCTAsyncLocalStorage_V1 in xcrun simctl get_app_container <udid> <bundle-id> data
     Android: databases/RKStorage through adb shell run-as <package>

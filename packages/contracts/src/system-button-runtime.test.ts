@@ -1,6 +1,10 @@
 import { expect, test, vi } from 'vitest';
 import type { Interactor } from './interactor-types.ts';
-import { localInteractorSource } from './interactor-operation-binding.ts';
+import {
+  bindAdmittedLocalInteractorOperations,
+  bindAdmittedProviderInteractorOperations,
+  localInteractorSource,
+} from './interactor-operation-binding.ts';
 import {
   HARDWARE_BUTTON_NAMES,
   LOCK_SCREEN_ACTIONS,
@@ -9,8 +13,10 @@ import {
 } from './device-rotation.ts';
 import {
   SYSTEM_BUTTONS,
+  SYSTEM_BUTTON_INTERACTOR_OPERATIONS,
   SYSTEM_BUTTON_LABELS,
   androidHardwareButtonFacts,
+  bindLockScreenStatus,
   bindSystemButton,
   systemButtonRuntimeOperationFacts,
 } from './system-button-runtime.ts';
@@ -46,25 +52,89 @@ test('an omitted button reports the family denial, a named one its own cell', ()
     mediaPrevious: unsupported,
     mediaRewind: unsupported,
     mediaFastForward: unsupported,
+    lockScreenStatus: unsupported,
   });
   const allDenied = systemButtonRuntimeOperationFacts({ unsupported });
-  expect(Object.keys(allDenied).sort()).toEqual([...SYSTEM_BUTTONS].sort());
+  expect(Object.keys(allDenied).sort()).toEqual([...SYSTEM_BUTTONS, 'lockScreenStatus'].sort());
   for (const button of SYSTEM_BUTTONS) expect(allDenied[button]).toEqual(unsupported);
+  expect(allDenied.lockScreenStatus).toEqual(unsupported);
+  expect(
+    systemButtonRuntimeOperationFacts({ unsupported, lockScreenStatus: available })
+      .lockScreenStatus,
+  ).toEqual(available);
+});
+
+// The lock state read is the one lock-screen cell that returns a value: the binder hands back what
+// the interactor read, and an interactor without the member fails closed rather than answering.
+test('a local lockScreenStatus binding returns the state the interactor read', async () => {
+  const read = vi.fn(async () => 'locked' as const);
+  const resolveInteractor = vi.fn(
+    async () => ({ lockScreenStatus: read }) as unknown as Interactor,
+  );
+  const bound = bindLockScreenStatus(new AbortController().signal, resolveInteractor);
+  await expect(bound.lockScreenStatus({ options: { appBundleId: 'com.example' } })).resolves.toBe(
+    'locked',
+  );
+  expect(read).toHaveBeenCalledOnce();
+  expect(read).toHaveBeenCalledWith();
+  expect(resolveInteractor).toHaveBeenCalledWith(
+    expect.objectContaining({ appBundleId: 'com.example' }),
+  );
+
+  const missing = bindLockScreenStatus(
+    new AbortController().signal,
+    async () => ({}) as unknown as Interactor,
+  );
+  await expect(missing.lockScreenStatus({})).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    message: 'lock-screen status was admitted but its bound interactor has no implementation.',
+    details: { reason: 'runtime-contract-invalid' },
+  });
+});
+
+test('button binding rows conform to the declared family order and labels', () => {
+  expect(SYSTEM_BUTTON_INTERACTOR_OPERATIONS.map(({ operation }) => operation)).toEqual(
+    SYSTEM_BUTTONS,
+  );
+  for (const { operation, label } of SYSTEM_BUTTON_INTERACTOR_OPERATIONS) {
+    expect(label).toBe(SYSTEM_BUTTON_LABELS[operation]);
+  }
+});
+
+test('a missing provider interactor reports the public action-button label', async () => {
+  const operations = bindAdmittedProviderInteractorOperations({
+    operations: SYSTEM_BUTTON_INTERACTOR_OPERATIONS,
+    facts: systemButtonRuntimeOperationFacts({ unsupported, actionButton: available }),
+    device,
+    signal: new AbortController().signal,
+    resolveInteractor: () => undefined,
+  });
+
+  await expect(operations.actionButton?.({})).rejects.toMatchObject({
+    code: 'UNSUPPORTED_OPERATION',
+    message: 'Provider-owned action-button operation has no bound provider interactor.',
+    details: { reason: 'provider-runtime-interactor-missing', deviceId: device.id },
+  });
 });
 
 test.each(SYSTEM_BUTTONS)(
   'a local %s binding presses the interactor once with no arguments',
   async (button) => {
     const press = vi.fn(async () => undefined);
-    const resolveInteractor = vi.fn(async () => ({ [button]: press }) as unknown as Interactor);
+    const interactor = { [button]: press } as unknown as Interactor;
+    const resolveInteractor = vi.fn(async () => interactor);
     const signal = new AbortController().signal;
 
-    const operations = bindSystemButton(
-      button,
+    const operations = bindAdmittedLocalInteractorOperations({
+      operations: SYSTEM_BUTTON_INTERACTOR_OPERATIONS,
+      facts: systemButtonRuntimeOperationFacts({ unsupported, [button]: available }),
+      device,
       signal,
-      localInteractorSource({ device, resolveInteractor }),
-    );
-    await operations[button]({
+      resolveInteractor,
+    });
+    expect(Object.keys(operations)).toEqual([button]);
+    expect(resolveInteractor).not.toHaveBeenCalled();
+    await operations[button]?.({
       options: { appBundleId: 'com.example.app' },
       execution: { logPath: '/tmp/daemon.log', requestId: `${button}-1` },
     });
@@ -76,6 +146,7 @@ test.each(SYSTEM_BUTTONS)(
       signal,
     });
     expect(press).toHaveBeenCalledExactlyOnceWith();
+    expect(press.mock.contexts[0]).toBe(interactor);
   },
 );
 
@@ -183,13 +254,14 @@ test('the lock-screen positional helper enforces arity and the exact action', ()
   expect(LOCK_SCREEN_ACTIONS.map((action) => parseLockScreenPositionals([action]))).toEqual([
     'lock',
     'unlock',
+    'status',
   ]);
   expect(parseLockScreenPositionals(['UNLOCK'])).toBe('unlock');
   for (const positionals of [[], ['lock', 'unlock'], ['locked'], [''], ['sleep']] as const) {
     expect(() => parseLockScreenPositionals(positionals)).toThrowError(
       expect.objectContaining({
         code: 'INVALID_ARGS',
-        message: 'lock-screen requires exactly one action: lock, unlock.',
+        message: 'lock-screen requires exactly one action: lock, unlock, status.',
       }),
     );
   }

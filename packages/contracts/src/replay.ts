@@ -145,7 +145,18 @@ export type ReplaySuiteTestResult =
   | ReplaySuiteTestFailed
   | ReplaySuiteTestSkipped;
 
-export type ReplaySuiteResult = {
+export type ReplaySuiteRecordingArtifact = Readonly<{
+  session: string;
+  path?: string;
+  fileName?: string;
+  artifactId?: string;
+}>;
+
+type ReplaySuiteRecordingArtifacts = {
+  recordingArtifacts?: readonly ReplaySuiteRecordingArtifact[];
+};
+
+export type ReplaySuiteResult = ReplaySuiteRecordingArtifacts & {
   total: number;
   executed: number;
   passed: number;
@@ -156,31 +167,18 @@ export type ReplaySuiteResult = {
   failures: ReplaySuiteTestFailed[];
   tests: ReplaySuiteTestResult[];
   /**
-   * The suite's own artifacts root (the parent of every test's `artifactsDir`), as resolved on
-   * the host that ran the suite. Absent when the suite produced no attempt (e.g. every source
-   * was filtered out). #2246: a remote daemon rewrites this to the caller-local path once the
-   * directory has been transferred back, so it always names a path the caller can open.
+   * Parent of the test artifact directories. A remote run reports the caller's local path after
+   * transfer. Absent if no attempt ran.
    */
   artifactsDir?: string;
   snapshotDiagnostics?: SnapshotDiagnosticsSummary;
 };
 
 /**
- * A **replay script source bundle**: every script file one replay run needs,
- * read and resolved by the CALLER and shipped with the request.
- *
- * `replay <path>` used to send only the path, which the daemon then opened on
- * ITS filesystem. That works only while caller and daemon share a disk; against
- * a remote daemon it fails with `ENOENT` on a path the caller can read (#1802).
- * The bundle removes the class: the daemon never resolves a caller path, so a
- * local run and a remote run read exactly the same bytes.
- *
- * `entry` is the caller-resolved absolute path of the script that was invoked —
- * it is also the display path every error and line reference is stated in,
- * and it is always a key of `files`.
- * `files` maps each caller-resolved absolute path to that file's text: one
- * entry for a native `.ad` script, plus one per transitively included flow for
- * Maestro YAML `runFlow`.
+ * The caller sends the text of every required script, keyed by absolute path in `files`. The entry
+ * path is always a key and identifies the script in diagnostics. Include the native `.ad` file or
+ * the Maestro entry and all nested `runFlow` files. The daemon reads the supplied text without
+ * opening caller paths.
  */
 export type ReplayScriptSourceBundle = Readonly<{
   entry: string;
@@ -260,11 +258,8 @@ export type ReplayDispatchOptions = Readonly<{
    */
   resolvedSessionScope?: SessionScope;
   /**
-   * ADR 0012 step 4 post-resolution guard: the verified target member's normalized local identity
-   * AND structural denotation (document order + sibling ordinal), set ONLY by the replay step loop
-   * when dispatching an annotated action whose pre-action verification passed. Interaction handlers
-   * thread it into command options as `expectedResolvedTarget`; dispatch's own resolution refuses
-   * (pre-action) when its winner differs in local identity OR structural position.
+   * Set only by the replay loop after target verification. Dispatch refuses a target whose
+   * normalized identity, document order, or sibling ordinal differs from the verified target.
    */
   replayTargetGuard?: ReplayTargetGuardDenotation;
   /** Dual-endpoint counterpart of `replayTargetGuard` for target-authored drag. */
@@ -273,14 +268,13 @@ export type ReplayDispatchOptions = Readonly<{
     destination: ReplayTargetGuardDenotation;
   }>;
   /**
-   * ADR 0012 / #1349 deferred (post-resolution) identity verification: the recorded `target-v1`
-   * landmark of an annotated selector `wait`, set ONLY by the replay step loop. The wait dispatch
-   * threads it into the polling loop as `recordedLandmark`; success then requires a selector match
-   * carrying this identity, and a timeout with rejected candidates surfaces the
-   * `WAIT_LANDMARK_MISMATCH_REASON` refusal the step loop converts into an identity-mismatch
-   * divergence.
+   * Set only by the replay loop for an annotated selector `wait`. The match must have the
+   * recorded `target-v1` identity. Timing out after rejecting candidates reports
+   * `WAIT_LANDMARK_MISMATCH_REASON` as an identity mismatch.
    */
   replayLandmarkGuard?: TargetAnnotationV1;
+  /** Maestro carries the resolved plan hints even when this open inherited its session route. */
+  inheritedOpenRuntime?: true;
   openLifecycle?: ReplayOpenLifecycle;
   /** Terminate the targeted app without ending the owning daemon session. */
   closeAppOnly?: boolean;

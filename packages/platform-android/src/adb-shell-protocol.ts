@@ -10,8 +10,8 @@ const SHELL_PROTOCOL_V2_FEATURE = 'shell_v2';
 const FEATURE_PROBE_TIMEOUT_MS = 2_000;
 
 const deviceExitStatusForwardingSlot = Symbol('androidDeviceExitStatusForwarding');
-const deviceExitStatusForwarding = (): Map<string, boolean> =>
-  runtimeSlot(deviceExitStatusForwardingSlot, () => new Map<string, boolean>());
+const deviceExitStatusForwarding = () =>
+  runtimeSlot(deviceExitStatusForwardingSlot, () => ({ current: new Map<string, boolean>() }));
 
 /**
  * Whether the exit status of a host `adb shell` child is the DEVICE command's exit status.
@@ -22,14 +22,16 @@ const deviceExitStatusForwarding = (): Map<string, boolean> =>
  * code must skip only when this answers `true`: an unsupported transport, a failed probe, and an
  * adb too old to know `features` all answer `false`, because none of them proves anything.
  *
- * The negotiated feature set is fixed for a device's connection, so it is probed once per device.
+ * The negotiated feature set is fixed for a route's connection, so it is probed once per route
+ * `deviceKey`. Without one, as for operation-local helper state, each call probes again.
  */
 export async function androidAdbForwardsDeviceExitStatus(params: {
   adb: AndroidAdbExecutor;
-  deviceKey: string;
+  deviceKey?: string;
   signal?: AbortSignal;
 }): Promise<boolean> {
-  const cached = deviceExitStatusForwarding().get(params.deviceKey);
+  const cache = deviceExitStatusForwarding().current;
+  const cached = params.deviceKey === undefined ? undefined : cache.get(params.deviceKey);
   if (cached !== undefined) return cached;
   let stdout: string;
   try {
@@ -46,12 +48,20 @@ export async function androidAdbForwardsDeviceExitStatus(params: {
     return false;
   }
   const forwards = parseAndroidAdbFeatures(stdout).includes(SHELL_PROTOCOL_V2_FEATURE);
-  deviceExitStatusForwarding().set(params.deviceKey, forwards);
+  if (params.deviceKey !== undefined) {
+    cache.set(params.deviceKey, forwards);
+  }
   return forwards;
 }
 
 export function resetAndroidAdbShellProtocolProbes(): void {
-  deviceExitStatusForwarding().clear();
+  deviceExitStatusForwarding().current = new Map();
+}
+
+export function forgetAndroidAdbShellProtocolProbe(deviceKey: string): void {
+  const probes = deviceExitStatusForwarding();
+  probes.current = new Map(probes.current);
+  probes.current.delete(deviceKey);
 }
 
 function parseAndroidAdbFeatures(stdout: string): string[] {

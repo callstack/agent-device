@@ -17,6 +17,7 @@ test('every action names itself in the refusal', () => {
     ['swipe', 'be swiped'],
     ['pinch', 'be pinched'],
     ['pan', 'be panned'],
+    ['path', 'be panned'],
     ['drag', 'be dragged'],
     ['fling', 'be flung'],
     ['rotate', 'be rotated'],

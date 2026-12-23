@@ -1,21 +1,30 @@
 import { resolveCommandAndroidAvdSelection } from '../../core/daemon-command-registry.ts';
 import { bootStoppedLocalAndroidDevice } from '../../core/stopped-local-android-device.ts';
+import { composeAndroidEmulatorLaunchStop } from '../android-emulator-launch-stop.ts';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DaemonPlatformServices } from '../../core/platform-services.ts';
 import { expandSessionPath } from '@agent-device/host-kit/session-paths';
 import fs from 'node:fs';
+import path from 'node:path';
 import type { AppDeploymentResult } from '@agent-device/contracts/app-deployment-runtime';
+import type { AppUninstallResponse } from '@agent-device/contracts/client';
 import {
   deployAppUse,
+  pullAppGroupFileUse,
   readySendPushNotificationUse,
   uninstallAppUse,
 } from '@agent-device/contracts/app-deployment-runtime-plan';
-import { isIosFamily, publicPlatformString } from '@agent-device/kernel/device';
+import { canonicalDeviceId, isIosFamily, publicPlatformString } from '@agent-device/kernel/device';
+import { sessionOrDeviceSelectorRequiredDetails } from '@agent-device/kernel/errors';
+import { allowsHostDevice } from '../../core/daemon-policy.ts';
+import { hasExplicitDeviceSelector } from '../../core/device/device-selector-intent.ts';
 import { parseInlineNotificationPayload, readNotificationPayload } from '../dispatch-payload.ts';
 import {
   cleanupUploadedArtifact,
   prepareUploadedArtifact,
+  requestArtifactOwner,
+  reserveFileOutput,
 } from '../../resources/artifact-tracking.ts';
 import { expireRefFrame } from '../../core/ref-frame.ts';
 import type {
@@ -32,6 +41,7 @@ import { recordSessionAction } from '../../core/session-action-recorder.ts';
 import {
   requireSessionOrExplicitSelector,
   resolveCommandDevice,
+  selectorTargetsSessionDevice,
 } from '../../resources/session-device-resolution.ts';
 import {
   requireRuntimeBinding,
@@ -64,6 +74,7 @@ export async function handleAppDeploymentCommand(params: {
   inspectFacts?: InspectDeviceRuntimeFacts;
   platformServices: DaemonPlatformServices;
   bindDevice?: BindDeviceRuntime;
+  deviceShutdownDenied?: boolean;
 }): Promise<DaemonResponse> {
   const { req, command, sessionName, sessionStore } = params;
   const ref = sessionStore.lookup(sessionName);
@@ -104,6 +115,14 @@ export async function handleAppDeploymentCommand(params: {
       flags,
       env: sessionStore.host.env,
       deadlineAtMs: undefined,
+      stopUnownedAndroidEmulatorLaunch: composeAndroidEmulatorLaunchStop({
+        sessionStore,
+        sessionName,
+        workspace: requestCwd(req, params.host),
+        command: req.command,
+        callerCwd: req.meta?.cwd,
+        deviceShutdownDenied: params.deviceShutdownDenied === true,
+      }),
     });
     if (booted) {
       device = booted;
@@ -132,9 +151,9 @@ export async function handleAppDeploymentCommand(params: {
 
 export async function handlePushNotificationCommand(
   params: RuntimeCommandHandlerParams,
+  ref?: SessionRef,
 ): Promise<DaemonResponse> {
   const { req, sessionName, sessionStore } = params;
-  const ref = sessionStore.lookup(sessionName);
   const session = ref?.session;
   const flags = req.flags ?? {};
   const guard = requireSessionOrExplicitSelector('push', session, flags);
@@ -169,7 +188,16 @@ export async function handlePushNotificationCommand(
     device,
     readySendPushNotificationUse,
   );
-  await runtime.operations.ensureReady({});
+  await runtime.operations.ensureReady({
+    stopUnownedAndroidEmulatorLaunch: composeAndroidEmulatorLaunchStop({
+      sessionStore,
+      sessionName,
+      workspace: requestCwd(req, params.host),
+      command: req.command,
+      callerCwd: req.meta?.cwd,
+      deviceShutdownDenied: params.deviceShutdownDenied === true,
+    }),
+  });
   // ADR 0014: a notification dispatch may change the visible surface. Keep an admission failure
   // non-destructive, but expire immediately before dispatch so an attempted provider operation
   // that fails after crossing the side-effect seam cannot leave stale refs authorized.
@@ -190,6 +218,155 @@ export async function handlePushNotificationCommand(
     positionals: [appId, payloadArg],
   });
   return { ok: true, data };
+}
+
+export async function handlePullCommand(
+  params: RuntimeCommandHandlerParams,
+  ref?: SessionRef,
+): Promise<DaemonResponse> {
+  const { req, sessionStore } = params;
+  const session = ref?.session;
+  const flags = req.flags ?? {};
+  const remotePull = isRemotePullRequest(req);
+  const guard = guardPullRequest(remotePull, session, flags);
+  if (guard) return guard;
+  const input = parsePullCommandInput(req, session, flags);
+  if (!input.ok) return input.response;
+
+  const device = await resolveCommandDevice({
+    session,
+    req,
+    env: sessionStore.host.env,
+    platformServices: params.platformServices,
+  });
+  if (
+    remotePull &&
+    session &&
+    canonicalDeviceId(device.id) !== canonicalDeviceId(session.device.id)
+  ) {
+    return errorResponse(
+      'INVALID_ARGS',
+      'pull on a remote daemon must bind to the device held by the active session.',
+    );
+  }
+  const facts = await requireRuntimeFacts(params.inspectFacts)(device);
+  const unsupported = unavailableRuntimeOperationResponse(
+    'pull',
+    facts.operations.pullAppGroupFile,
+  );
+  if (unsupported) return unsupported;
+
+  const runtime = await requireRuntimeBinding(params.bindDevice)(device, pullAppGroupFileUse);
+  const fileName = path.basename(input.remotePath) || 'pulled-file';
+  const reserved = input.remoteOutput
+    ? reserveFileOutput('app-group-file', fileName, {
+        lifetimeId: ref?.lifetime.journalId ?? req.meta?.requestId ?? 'pull',
+        ...requestArtifactOwner(req),
+      })
+    : undefined;
+  const outPath =
+    reserved?.path ?? expandSessionPath(input.rawOutPath!, requestCwd(req, params.host));
+  try {
+    await runtime.operations.pullAppGroupFile({
+      appGroup: input.appGroup,
+      remotePath: input.remotePath,
+      outPath,
+      appBundleId: input.appBundleId,
+    });
+    const artifact = reserved?.commit({
+      field: 'localPath',
+      fileName,
+      localPath: input.clientPath,
+    });
+    return {
+      ok: true,
+      data: buildPullResponseData(device, input, artifact?.localPath ?? outPath, artifact),
+    };
+  } catch (error) {
+    reserved?.discard();
+    throw error;
+  }
+}
+
+function buildPullResponseData(
+  device: SessionState['device'],
+  input: Extract<ReturnType<typeof parsePullCommandInput>, { ok: true }>,
+  localPath: string,
+  artifact: ReturnType<ReturnType<typeof reserveFileOutput>['commit']> | undefined,
+) {
+  const kind = device.kind === 'simulator' ? 'simulator' : 'device';
+  const data = {
+    platform: 'ios',
+    deviceId: device.id,
+    deviceName: device.name,
+    kind,
+    appGroup: input.appGroup,
+    ...(input.appBundleId ? { appBundleId: input.appBundleId } : {}),
+    remotePath: input.remotePath,
+    localPath,
+    ...(artifact ? { artifacts: [artifact] } : {}),
+  };
+  return withSuccessText(
+    data,
+    `Pulled ${input.appGroup}:${input.remotePath} from ${device.name} (${device.id}) to ${localPath}`,
+  );
+}
+
+function isRemotePullRequest(req: DaemonRequest): boolean {
+  return !allowsHostDevice(req) || Boolean(req.meta?.clientArtifactPaths?.localPath);
+}
+
+function guardPullRequest(
+  remotePull: boolean,
+  session: SessionState | undefined,
+  flags: NonNullable<DaemonRequest['flags']>,
+): DaemonResponse | null {
+  if (!remotePull) return requireSessionOrExplicitSelector('pull', session, flags);
+  if (!session) {
+    return errorResponse(
+      'INVALID_ARGS',
+      'pull on a remote daemon requires an active session holding the target device.',
+      sessionOrDeviceSelectorRequiredDetails(),
+    );
+  }
+  if (hasExplicitDeviceSelector(flags) && !selectorTargetsSessionDevice(flags, session)) {
+    return errorResponse(
+      'INVALID_ARGS',
+      'pull on a remote daemon cannot target a device outside the active session.',
+    );
+  }
+  return null;
+}
+
+function parsePullCommandInput(
+  req: DaemonRequest,
+  session: SessionState | undefined,
+  flags: NonNullable<DaemonRequest['flags']>,
+) {
+  const remotePath = req.positionals?.[0]?.trim();
+  const positionalOutPath = req.positionals?.[1];
+  const hasOutPath = Boolean(positionalOutPath?.trim());
+  const appGroup = flags.appGroup?.trim();
+  const clientPath = req.meta?.clientArtifactPaths?.localPath;
+  const remoteOutput = Boolean(req.internal?.publicNetworkOnly || clientPath);
+  if (!remotePath || (!remoteOutput && !hasOutPath) || !appGroup) {
+    return {
+      ok: false as const,
+      response: errorResponse(
+        'INVALID_ARGS',
+        'pull requires <remote-path> <local-path> and --app-group <group-id>.',
+      ),
+    };
+  }
+  return {
+    ok: true as const,
+    remotePath,
+    rawOutPath: hasOutPath ? positionalOutPath : undefined,
+    appGroup,
+    clientPath,
+    remoteOutput,
+    appBundleId: flags.targetApp?.trim() || session?.appBundleId,
+  };
 }
 
 export async function handleUninstallCommand(
@@ -226,7 +403,7 @@ export async function handleUninstallCommand(
     : 'bundleId' in result
       ? result.bundleId
       : result.packageName;
-  const data = appId
+  const data: AppUninstallResponse = appId
     ? withSuccessText({ platform, app, wasInstalled: true, appId }, `Uninstalled: ${appId}`)
     : withSuccessText({ platform, app, wasInstalled: false }, `Not installed: ${app}`);
   recordSessionAction(sessionStore, ref, req, 'uninstall', data);

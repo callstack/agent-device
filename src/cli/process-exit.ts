@@ -45,3 +45,7 @@ export function writeStderr(text: string): void {
 export function writeStdoutRaw(text: string): void {
   process.stdout.write(text);
 }
+
+export function writeStderrRaw(text: string): void {
+  process.stderr.write(text);
+}

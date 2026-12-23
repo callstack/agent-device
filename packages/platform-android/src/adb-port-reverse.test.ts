@@ -1,6 +1,9 @@
 import { expect, test } from 'vitest';
 import { bindAndroidAdbHostStub } from './adb-host.fixtures.ts';
-import { createAndroidPortReverseManager } from './adb-port-reverse.ts';
+import {
+  createAndroidPortReverseManager,
+  createExecAndroidPortReverseProvider,
+} from './adb-port-reverse.ts';
 import type { AndroidAdbExecutorResult, AndroidPortReverseProvider } from './adb-transport.ts';
 
 const ok = (stdout = ''): AndroidAdbExecutorResult => ({ exitCode: 0, stdout, stderr: '' });
@@ -24,6 +27,26 @@ test('the manager enforces per-owner mapping ownership and dedupes identical ens
 
   await manager.removeAllOwned('a');
   expect(calls.at(-1)).toEqual(['reverse', '--remove', 'tcp:8081']);
+});
+
+test('cleanup skips mappings added while an earlier removal is in flight', async () => {
+  const removed: string[] = [];
+  const pending = Promise.withResolvers<void>();
+  const reverse = createExecAndroidPortReverseProvider(async (args) => {
+    if (args[1] === '--remove') {
+      removed.push(args[2]!);
+      await pending.promise;
+    }
+    return ok();
+  });
+  await reverse.ensure({ local: 'tcp:8081', remote: 'tcp:8081', ownerId: 'metro' });
+  const cleanup = reverse.removeAllOwned('metro');
+  await reverse.ensure({ local: 'tcp:8082', remote: 'tcp:8082', ownerId: 'metro' });
+  pending.resolve();
+  await cleanup;
+  expect(removed).toEqual(['tcp:8081']);
+  await reverse.removeAllOwned('metro');
+  expect(removed).toEqual(['tcp:8081', 'tcp:8082']);
 });
 
 test('remove tolerates an already-missing listener but rethrows real failures', async () => {
@@ -184,4 +207,66 @@ test('no-rebind reports an adb failure when the device lists no mapping for the 
     details: { adbFailure: 'device_offline' },
   });
   expect(failure).not.toMatchObject({ details: { reason: 'android_port_reverse_rebind_refused' } });
+});
+
+test.each([
+  ['other', 'tcp:8085'],
+  ['localhost-url', 'tcp:9090'],
+] as const)('Metro cannot borrow %s mapped to %s', async (ownerId, remote) => {
+  bindAndroidAdbHostStub();
+  const manager = createAndroidPortReverseManager(async () => ok(`host tcp:8085 ${remote}`));
+  await manager.ensure({ ownerId, local: 'tcp:8085', remote });
+  await expect(
+    manager.acquire({ local: 'tcp:8085', remote: 'tcp:8085', ownerId: 'metro:test' }),
+  ).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
+});
+
+test.each(['borrowed', 'replaced', 'owned'])(
+  'session release rechecks the %s Android endpoint',
+  async (kind) => {
+    bindAndroidAdbHostStub();
+    const calls: string[] = [];
+    const manager = createAndroidPortReverseManager(async (args) => {
+      calls.push(args.join(' '));
+      if (args.includes('--no-rebind') && kind === 'borrowed')
+        return { exitCode: 1, stdout: '', stderr: 'cannot rebind' };
+      return ok('host tcp:8085 ' + (kind === 'replaced' ? 'tcp:9090' : 'tcp:8085'));
+    });
+    const release = await manager.acquire({
+      local: 'tcp:8085',
+      remote: 'tcp:8085',
+      ownerId: 'metro:test',
+    });
+    await release();
+    await release();
+    expect(calls.filter((call) => call === 'reverse --remove tcp:8085')).toHaveLength(
+      kind === 'owned' ? 1 : 0,
+    );
+  },
+);
+
+test('a failed ownership check leaves the reverse available for a later release', async () => {
+  bindAndroidAdbHostStub();
+  const calls: string[] = [];
+  let offline = true;
+  const manager = createAndroidPortReverseManager(async (args) => {
+    calls.push(args.join(' '));
+    if (args.includes('--list') && offline) throw new Error('device offline');
+    return ok('host tcp:8085 tcp:8085');
+  });
+  const release = await manager.acquire({
+    local: 'tcp:8085',
+    remote: 'tcp:8085',
+    ownerId: 'metro:test',
+  });
+  await expect(release()).rejects.toThrow('device offline');
+  offline = false;
+  await release();
+  await release();
+  expect(calls).toEqual([
+    'reverse --no-rebind tcp:8085 tcp:8085',
+    'reverse --list',
+    'reverse --list',
+    'reverse --remove tcp:8085',
+  ]);
 });

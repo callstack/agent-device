@@ -5,6 +5,22 @@ description: Drive Limrun iOS and watchOS simulators and Android emulators with 
 
 Use Limrun to run agent-device on remote iOS and watchOS simulators and Android emulators. You need a Limrun API key, or the URL and token of an instance someone else created. Limrun does not use local or physical-device selectors such as `--udid`, `--serial`, or `--device`.
 
+For iOS and Android without a Limrun account, [compare hosted providers](https://router.agent-device.dev/providers) and [book through DeviceRouter](/docs/device-clouds#devicerouter).
+
+## Install the plugin
+
+Install the plugin on the host that runs the daemon.
+
+```bash
+agent-device plugins add @agent-device/limrun
+```
+
+If the CLI prints an install command in a missing-plugin error, use that command.
+
+After installing or changing a plugin, finish sessions and run `agent-device daemon stop --state-dir <path>` for the matching detached daemon, then retry the command.
+
+The plugin bundles a pinned version of the Limrun SDK. To get SDK fixes, upgrade to a newer agent-device release and install its matching Limrun plugin.
+
 ## Set credentials and connect
 
 Export your Limrun API key, for example from CI secrets. Set `LIMRUN_REGION` to pick a region.
@@ -44,7 +60,7 @@ An agent in a sandbox can drive an instance that someone else created, such as t
 | iOS or watchOS | `LIM_IOS_INSTANCE_URL` (`status.apiUrl`), `LIM_IOS_INSTANCE_TOKEN` (`status.token`) |
 | Android | `LIM_ANDROID_INSTANCE_URL` (`status.apiUrl`), `LIM_ANDROID_INSTANCE_TOKEN` (`status.token`), `LIM_ANDROID_INSTANCE_ADB_URL` (`status.adbWebSocketUrl`) |
 
-The `lim` CLI reads the same variables, so one set works for both tools. Set all of a platform's variables or none. With a partial set, `connect` fails, and the daemon registers without Limrun, lists it as `failed` in `agent-device daemon status`, and records `provider_plugin_failed` in `daemon.log`.
+The `lim` CLI reads the same variables, so one set works for both tools. Set all of a platform's variables or none. With a partial set, `connect` fails, and the daemon lists Limrun as `failed` in `agent-device daemon status` and records `provider_plugin_failed` in `daemon.log`. When neither `LIMRUN_API_KEY` nor an instance credential set is present, the daemon lists Limrun as `dormant` with reason `missing_provider_credentials`. If a command selects the dormant provider, it returns that reason and a credential hint. Set the credentials on the daemon host and restart the daemon.
 
 ```bash
 export LIM_IOS_INSTANCE_URL=...
@@ -53,7 +69,7 @@ export AGENT_DEVICE_SESSION=preview-ios
 
 agent-device connect limrun --platform ios
 agent-device open com.example.app
-agent-device snapshot -i
+# Prints the first interactive snapshot; refs vary.
 agent-device disconnect
 ```
 
@@ -63,11 +79,13 @@ On an attached Android instance, agent-device does not replace an existing port 
 
 If your shell's account variables, or its instance variables for the platform you lease, differ from the ones the daemon started with, the first `install` or `open` refuses before it creates or attaches to an instance. See [Change credentials while the daemon runs](/docs/device-clouds#change-credentials-while-the-daemon-runs).
 
-`install` and `reinstall` sync local app files directly to the instance. An attached iOS instance needs its URL and token. An attached Android instance also needs `LIM_ANDROID_INSTANCE_ADB_URL` to connect the provider; the app upload itself uses HTTP. `apps` before the first `open` needs `LIMRUN_API_KEY` to list stored assets. After `open`, `apps` lists the apps installed on the instance without the key. From the Node.js runtime, `getDeviceSession(device).installRemoteApp(url)` installs from a signed asset URL without the API key.
+`install` and `reinstall` sync local app files directly to the instance. An attached iOS instance needs its URL and token. An attached Android instance also needs `LIM_ANDROID_INSTANCE_ADB_URL` to connect the provider; the app upload itself uses HTTP. `apps` before the first `open` needs `LIMRUN_API_KEY` to list stored assets. After `open`, `apps` lists the apps installed on the instance without the key. For a signed asset URL, use `install-from-source <url>` in the active session. This path does not need `LIMRUN_API_KEY`.
+
+Use an HTTPS instance URL to download recordings and simulator files. These downloads use the same origin as the instance and refuse redirects.
 
 ## Keep idle sessions alive
 
-Limrun ends an instance after its inactivity timeout, which an idle session can reach while a model thinks between steps. Set `LIMRUN_KEEP_ALIVE=1` (or `true`) to ping the instance every 30 seconds while a session is open. Keep-alive is off by default. In the Node.js runtime, pass `keepAlive: true`.
+Limrun ends an instance after its inactivity timeout, which an idle session can reach while a model thinks between steps. Set `LIMRUN_KEEP_ALIVE=1` (or `true`) to ping the instance every 30 seconds while a session is open. Keep-alive is off by default.
 
 Two timers can end an idle Limrun session.
 
@@ -78,7 +96,7 @@ Two timers can end an idle Limrun session.
 
 ## Run a session from the CLI
 
-A new Limrun instance does not contain your app. Run `install <package-or-bundle-id> <app-path-or-url>` before `open`. `install` allocates the instance when needed, so you do not need to run `devices` first.
+A new Limrun instance does not contain your app. Run `install <package-or-bundle-id> <app-path>` before `open`. `install` allocates the instance when needed, so you do not need to run `devices` first.
 
 ```bash
 export LIMRUN_API_KEY=...
@@ -87,7 +105,7 @@ export AGENT_DEVICE_SESSION=checkout-android
 agent-device connect limrun --platform android
 agent-device install com.example.app ./app.apk
 agent-device open com.example.app --relaunch
-agent-device snapshot -i
+# Prints the first interactive snapshot; refs vary.
 agent-device click 'label="Continue"'
 agent-device close
 agent-device disconnect
@@ -102,7 +120,7 @@ export AGENT_DEVICE_SESSION=checkout-ios
 agent-device connect limrun --platform ios
 agent-device install com.example.app ./MyApp.app
 agent-device open com.example.app
-agent-device snapshot -i
+# Prints the first interactive snapshot; refs vary.
 agent-device screenshot ./screen.png
 agent-device record start ./session.mp4
 agent-device click 'label="Continue"'
@@ -113,21 +131,21 @@ agent-device disconnect
 
 Use a selector from your app's snapshot in place of `Continue`.
 
-On Android, agent-device connects to Limrun over an ADB tunnel. Snapshots use the Android snapshot helper, local installs use HTTP delta sync, and port reverse runs over ADB, including the usual reverse setup for a local Metro server.
+For Android, install Android SDK Platform-Tools and put `adb` on PATH on the machine running agent-device. The CLI connects to Limrun over an ADB tunnel. Snapshots use the Android snapshot helper, local installs use HTTP delta sync, and port reverse runs over ADB, including the usual reverse setup for a local Metro server. `push` sends the same broadcast as on a local emulator, with the same payload format.
 
 ## Use an iOS simulator
 
+For nightly and development builds, set `AGENT_DEVICE_LIMRUN_IOS_RUNNER_APP` to the extracted runner `.app` before connecting. Build the runner with Xcode 27 to match Limrun's XCTest version. If the daemon is already running, stop it with `agent-device daemon stop` using the same `--state-dir`, then reconnect.
+
 Use the same snapshot, selector, text-entry, gesture, navigation, clipboard, and alert commands as on a local iOS simulator. Limrun iOS uses the agent-device XCTest runner. The runner reads snapshots with the same accessibility reader as a local iOS simulator, so snapshot output, selectors, and refs match local runs. When that reader cannot serve the screen, for example while a system sign-in sheet is open, the snapshot uses XCTest instead and says so in a warning. `fill` replaces text and `type` appends it; both support `--delay-ms`.
 
-Use a stable agent-device release. It downloads and starts the matching runner automatically. You do not need local Xcode or any runner network configuration. Stop Appium or other XCTest sessions on the simulator before you start, because only one XCTest run can use it at a time. Limrun limits each XCTest run to one hour; close and reopen your session when it reaches that limit.
+Stop Appium or other XCTest sessions on the simulator before you start, because only one XCTest run can use it at a time. Limrun limits each XCTest run to one hour; close and reopen your session when it reaches that limit.
 
 If startup fails with `limrun_xctest_slot_occupied`, stop the agent-device or Appium session that owns the simulator and wait for its XCTest run to end. If that client has exited and the slot remains occupied, recreate the Limrun instance. If a snapshot fails with `limrun_runner_snapshot_unavailable`, close and reopen your agent-device session. Recreate the instance if captures still fail. Do not reuse snapshot references after a failed capture.
 
 Open your app before taking a snapshot. Snapshots target the app you opened in that session. In the SDK, you can also pass `appBundleId` to the snapshot call. A snapshot without a target app fails.
 
 `install` leaves your app stopped. Use `open` to launch it. To change launch arguments on an app that is already running, use `open --relaunch --launch-args`. Screenshots download as lossless PNG files, and recording downloads the finished MP4 when you stop it. Push notifications use the same command and payload format as local simulators.
-
-If you use a nightly or unpublished agent-device build, obtain a matching packaged iOS runner from the build's maintainer. Set `AGENT_DEVICE_LIMRUN_IOS_RUNNER_APP` to the extracted `.app` path before starting agent-device. The runner must be built with Xcode 27, because Limrun runs XCTest with Xcode 27. agent-device refuses a runner built with an older Xcode. If the daemon is already running, stop it with `agent-device daemon stop` using the same `--state-dir`, then reconnect.
 
 ## Use an iPad simulator
 
@@ -143,7 +161,7 @@ export AGENT_DEVICE_SESSION=watch
 agent-device connect limrun --platform ios
 agent-device boot
 agent-device open com.apple.NanoSettings
-agent-device snapshot -i
+# Prints the first interactive snapshot; refs vary.
 agent-device scroll down
 agent-device screenshot ./watch.png
 agent-device close --shutdown
@@ -154,11 +172,24 @@ To drive an existing Watch, set `LIM_IOS_INSTANCE_URL` and `LIM_IOS_INSTANCE_TOK
 
 For an unpublished build, set `AGENT_DEVICE_LIMRUN_WATCHOS_RUNNER_APP` to the watchsimulator XCTest runner `.app` built from the same checkout with Xcode 27. Stable releases with Watch support download the matching Watch runner automatically. In the Node.js SDK, pass `iosModel: 'watch'` when creating your Limrun runtime.
 
-## Connect an iOS app to Metro
+## Connect an app to local Metro
 
-An installed Expo dev client can open with the same automatic launch URL discovery as a local simulator when its `exp+` scheme has one installed owner and Metro runtime information is available. An explicit launch URL takes precedence. If agent-device cannot verify which app owns a custom URL scheme, it leaves the launch confirmation for you to inspect and answer with the alert commands.
+Start Metro on port 8085 in the project directory. After connecting to Limrun, use the same session for each command.
 
-For a local Metro server, connect with `--provider-network-logs` and include `localhost:8081`, or your Metro port, in `--provider-network-hosts`. While the session is open, the app can reach that port on the machine running agent-device. See [Capture session network traffic](#capture-session-network-traffic) for the network changes this option makes. Otherwise, use a publicly reachable HTTPS Metro endpoint. `port reverse` is Android-only.
+```bash
+agent-device open com.example.app --metro-port 8085
+agent-device metro reload
+agent-device close
+agent-device disconnect
+```
+
+Before launch, agent-device checks that `localhost:8085/status` reports a running Metro and a project root matching this directory or its parent or child. Android uses ADB reverse. It reuses an identical existing mapping and leaves it in place on close. It refuses to overwrite a different mapping. iOS uses the instance’s destination tunnel with only `localhost:8085` and inspection disabled. Neither route needs a public URL or a HAR capture. Close or disconnect releases the route that agent-device created. With `--json`, a successful forward includes `data.metroForwardedPort`. To keep local verification and supply your own route, add `--no-metro-reverse`. To skip Metro verification and forwarding, pass `--metro-host` with the port. Android still creates a reverse for a localhost URL unless `--no-metro-reverse` covers its port.
+
+For an Expo development client, agent-device reads the installed app’s `exp+` scheme on the device. On Android, the selected package supplies the scheme. If the scheme is missing or ambiguous, pass the app’s development URL with `--launch-url`. An explicit `<scheme>://expo-development-client/?url=...` opens without writing Android preferences. Encode the Metro address in the URL, for example `http%3A%2F%2Flocalhost%3A8085`. Bare React Native builds must allow writing their dev-server settings through `adb shell run-as`. The default Limrun Android image refuses `run-as` for every app. On such a device, run Metro on port 8081 and open with `--metro-port 8081`: the app uses its default dev-server port, so `open` writes no setting, forwards `tcp:8081` as usual, and reports `data.metroPreferencesNotWritten` with `reason: "android_run_as_unavailable"`. While that forward is active, later opens and deep links in the same session can omit `--metro-port`. Any other port fails with `UNSUPPORTED_OPERATION` and that reason.
+
+On iOS, automatic launch URL discovery for an installed Expo dev client requires an HTTPS Limrun instance URL, one installed owner for its `exp+` scheme, and Metro runtime information. For a plaintext attachment, pass the URL explicitly with `agent-device open <app> --launch-url <url>`. If a launch prompt appears, inspect it with `agent-device alert get` and answer it with `agent-device alert accept --label "<open button>"` or `agent-device alert dismiss --label "<cancel button>"`.
+
+Each instance has one destination tunnel. If [network capture](#capture-session-network-traffic) or an [egress route](#route-hosts-through-the-daemon-host) already uses it on iOS, include `localhost:8085` in `--provider-network-hosts` or `--provider-egress-hosts`, and open with `--metro-host localhost --metro-port 8085` to use that route.
 
 ## Read Android performance data
 
@@ -177,23 +208,57 @@ unavailable through the Limrun provider.
 
 Android `get text` also uses the shared live text reader when the selected element supports it.
 
+## Read iOS memory data
+
+On an open iOS session, read the app's memory:
+
+```bash
+agent-device perf memory sample --json
+agent-device perf memory snapshot --kind memory-report --out ./memory-report.txt
+```
+
+A memory sample waits up to five seconds for the next live sample of the session app. It reports the physical footprint and its peak in bytes, the figures Xcode's memory gauge shows. Footprint is not resident memory, so do not compare it with a local simulator sample. A memory report is a text file with the simulator's `leaks`, `heap -s`, and `vmmap --summary` output for the app process. The app must be running, and only apps you installed can be inspected. For an iOS system app such as Settings, a sample reports unavailable with the reason `limrun_perf_system_app_not_sampled`. One report or stack sample runs at a time on an instance. Frame statistics, memgraph files, CPU profiles, and native traces remain unavailable on Limrun iOS.
+
 ## Read iOS app logs
 
 After opening your app, use `logs start` to collect its stdout, stderr, and matching simulator logs. Use `open <app> --launch-console <path>` to capture its initial launch output. Runner logs contain the test results Limrun provides, but native XCTest stdout is unavailable.
 
 Remote simulator logs do not include sender or process image paths. Filters that rely only on those fields cannot match remotely.
 
+On plaintext attachments, app console logs remain available and simulator logs match by bundle ID. Matching by executable name requires an HTTPS Limrun instance URL.
+
 ## Change simulator settings
 
-On iOS, `settings` supports `appearance`, `permission`, `location`, `wifi`, `airplane`, `faceid`, `touchid`, `text-size`, and `clear-app-state`, with the same arguments as a local simulator. You can also read the current text size.
+On iOS, `settings` supports `appearance`, `permission`, `location`, `wifi`, `airplane`, `faceid`, `touchid`, `text-size`, `locale`, and `clear-app-state`, with the same arguments as a local simulator. You can also read the current text size. A new locale applies to an app after you run `open <app> --relaunch`.
 
-Wi-Fi and airplane settings change the status-bar appearance; they do not disconnect the simulator. `clear-app-state` stops your app and removes its data. Use `open` when you are ready to launch it again. `reset-keychain`, `mobile-data`, `locale`, and `timezone` are unavailable on Limrun iOS. On Android, `settings mobile-data on|off`, `settings locale <locale-id|reset>`, and `settings timezone <iana-zone|reset>` work as on a local device. Fold commands are unavailable on Limrun.
+Wi-Fi and airplane settings change the status-bar appearance; they do not disconnect the simulator. `clear-app-state` stops your app and removes its data. Use `open` when you are ready to launch it again. `reset-keychain`, `mobile-data`, and `timezone` are unavailable on Limrun iOS. On Android, `settings mobile-data on|off`, `settings locale <locale-id|reset>`, and `settings timezone <iana-zone|reset>` work as on a local device. Fold commands are unavailable on Limrun.
 
 To drive Limrun only through MCP, see [Use a provider only through MCP](/docs/device-clouds#use-a-provider-only-through-mcp). For Limrun, `artifacts` lists the network capture file only when you connect with `--provider-network-logs`; otherwise there are no provider artifacts to fetch.
 
+## Route hosts through the daemon host
+
+Some backends accept requests only from an allowlisted network. Use `--provider-egress-hosts` to send the device's traffic for those hosts out through the machine that runs the agent-device daemon:
+
+```bash
+agent-device connect limrun --platform android \
+  --provider-egress-hosts "api.example.com,*.internal.example.com"
+agent-device open com.example.app
+```
+
+- Only the listed hosts are routed. Other traffic uses the device's own network.
+- Traffic exits from the machine running the daemon, so servers see that machine's public IP. That machine must stay connected while the session runs.
+- Traffic is not inspected and no HAR file is written, so certificate-pinned hosts and hosts that speak only HTTP/1.1 connect. `artifacts` has no provider artifacts for the route, and `network dump` reads the session app log.
+- Apps that resolve names over DNS-over-HTTPS bypass the route.
+- The list takes exact hosts, wildcards such as `*.example.com`, and `localhost:<port>` routes. It can name at most 64 domains. An empty entry or a 65th domain is refused with `INVALID_ARGS`.
+- You can't combine `--provider-egress-hosts` with `--provider-network-logs`, because an instance has one destination tunnel. To inspect the same hosts, use `--provider-network-logs --provider-network-hosts <hosts>` instead.
+
+If the route can't open, the first device command fails with reason `limrun_egress_route_failed`, or `limrun_egress_invalid_hosts` for an entry the tunnel does not accept, and its lease is released.
+
 ## Capture session network traffic
 
-Use `--provider-network-logs` when you debug an app's network requests on a remote Limrun device. The device's traffic is captured while the session runs. `agent-device artifacts` and `close` write it as a HAR 1.2 file and print its path.
+Use `--provider-network-logs` when you debug an app's network requests on a remote Limrun device. The device's traffic is captured while the session runs. `agent-device artifacts` and `close` write it as a HAR 1.2 file and print its path, and `network dump` reads it while the capture runs.
+
+While the capture runs, `network dump` lists the latest captured requests, newest first. It redacts the credentials that it recognizes by field name or format, so it can miss a secret that neither one shows. It hides the user info and the whole query of each request URL, whatever its scheme. In headers, bodies, and errors, it hides the query of a URL up to the next space. It cuts each field to 2048 characters. Outside valid JSON, it also hides what follows a secret field such as `password`: the rest of the line, or the rest of the text when the name or the value is quoted. The headers of one request or response share one 2048-character budget, and a header that does not fit is left out. It does not read the app log, so requests to hosts outside `--provider-network-hosts` are missing. Without the capture, `network dump` reads the session app log.
 
 Before you turn it on, know what the capture changes:
 
@@ -229,25 +294,47 @@ The count includes these kinds: `request-failed` (the host didn't resolve, refus
 
 Now and then, a request skips the capture: it is missing from the HAR and from the failure count. If a request you expect is missing, repeat it. If the HAR stays empty while the app makes requests, run `close` and `disconnect`, then connect again.
 
-## Embed the Node.js runtime
+## Drive Limrun from a Node.js integration
 
-A Node.js bridge, such as agent-device-cloud, can embed agent-device's Limrun runtime:
+The `agent-device/limrun` SDK subpath was removed in 0.22. A Node.js bridge, such as agent-device-cloud, drives Limrun through the typed client against the daemon that hosts the provider.
+
+### Allocate an iOS instance
+
+Start the daemon with `LIMRUN_API_KEY`. Allocate a lease and install an iOS simulator build before opening the app. If you attach to an instance that already has the app, skip installation.
 
 ```ts
-import { LimrunRuntime } from 'agent-device/limrun';
+import { createAgentDeviceClient, ensureDaemon } from 'agent-device';
 
-const apiKey = process.env.LIMRUN_API_KEY;
-if (!apiKey) throw new Error('LIMRUN_API_KEY is required');
-
-const runtime = new LimrunRuntime({
-  apiKey,
-  region: process.env.LIMRUN_REGION,
-});
+await ensureDaemon();
+const scope = {
+  session: 'checkout-ios',
+  tenant: 'limrun',
+  runId: process.env.GITHUB_RUN_ID ?? 'local-run',
+  leaseBackend: 'ios-instance',
+  leaseProvider: 'limrun',
+} as const;
+const control = createAgentDeviceClient(scope);
+const lease = await control.leases.allocate({ ...scope, platform: 'ios', retainOnClose: true });
+try {
+  const client = createAgentDeviceClient({
+    ...scope,
+    leaseId: lease.leaseId,
+    sessionIsolation: 'tenant',
+  });
+  await client.apps.install({
+    app: 'com.example.app',
+    appPath: './build/Build/Products/Debug-iphonesimulator/Example.app',
+    platform: 'ios',
+  });
+  await client.apps.open({ app: 'com.example.app', platform: 'ios' });
+} finally {
+  await control.leases.release({ ...scope, leaseId: lease.leaseId });
+}
 ```
 
-To drive existing instances, pass `instances: { ios: { apiUrl, token } }` (Android also takes `adbUrl`), with or without `apiKey`. The runtime never creates or deletes instances for a platform listed there.
+### Attach to a harness-owned instance
 
-A provider that reaches a harness-owned instance through the Node.js client allocates a Limrun lease in `acquire` and releases that same lease in `release`. Put the returned `lease.leaseId` on the client scope, and pass that same id to `leases.release`. Start the daemon with the instance URL and token (`LIM_IOS_INSTANCE_URL` and `LIM_IOS_INSTANCE_TOKEN`). `leases.allocate` attaches to that instance. `leases.release` returns `{ released, provider }`. Neither call creates or deletes the instance. Allocate with `retainOnClose: true` because the provider releases the lease itself: without it, a session `close` before `release` ends the lease and `leases.release` returns `released: false`. A retained lease still expires after its `ttlMs`, so keep heartbeating it between sessions. On iOS, a retained lease can reuse a healthy runner between sessions in the same daemon. Releasing the lease or stopping the daemon stops the runner. A new daemon cannot adopt it.
+A provider that reaches a harness-owned instance allocates a Limrun lease in `acquire` and releases that same lease in `release`. Put the returned `lease.leaseId` on the client scope, and pass that same id to `leases.release`. Start the daemon with the instance URL and token (`LIM_IOS_INSTANCE_URL` and `LIM_IOS_INSTANCE_TOKEN`). `leases.allocate` attaches to that instance. `leases.release` returns `{ released, provider }`. Neither call creates or deletes the instance. Allocate with `retainOnClose: true` because the provider releases the lease itself: without it, a session `close` before `release` ends the lease and `leases.release` returns `released: false`. A retained lease still expires after its `ttlMs`, so keep heartbeating it between sessions. On iOS, a retained lease can reuse a healthy runner between sessions in the same daemon. Releasing the lease or stopping the daemon stops the runner. A new daemon cannot adopt it.
 
 ```ts
 import { createAgentDeviceClient } from 'agent-device';
@@ -272,12 +359,12 @@ const provider = {
     };
   },
   release: async (lease: { id: string }) => {
-    await createAgentDeviceClient({}).leases.release({ ...scope, leaseId: lease.id });
+    await createAgentDeviceClient({ session: `lease-${lease.id}` }).leases.release({ ...scope, leaseId: lease.id });
   },
 };
 ```
 
-After allocating a lease, call `runtime.getDeviceSession(device)` to get the allocated device's capabilities: app inventory, foreground state where Limrun exposes it, key input, bounded log reads, recording, remote asset installation, and the interactor. On Android it also exposes agent-device's `AndroidAdbProvider` for helpers and reversible port forwarding. On iOS it exposes a typed `simctl` execution handle so your bridge can own runner lifecycle and launch policy. The runtime does not expose raw Limrun clients.
+After allocating a lease, use the client commands for that session. App inventory, foreground state, key input, log reads, recording, remote asset installation, and interaction all run through the same typed client methods as on a local device. The client does not expose raw Limrun clients.
 
 ## Record the screen
 

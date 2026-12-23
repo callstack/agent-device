@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import type { DeviceLease } from '@agent-device/contracts/device';
-import { createLimrunRuntime } from '@agent-device/provider-limrun';
-import { createLimrunRuntimeDependencies } from '../../../src/sdk/limrun-runtime-dependencies.ts';
+import { createLimrunRuntime } from '@agent-device/limrun/runtime';
+import { limrunRuntimeDependencies } from '../../../src/provider-plugin-host-capabilities.fixtures.ts';
 import { createProviderDeviceRuntimeRequestProviders } from '../../../src/provider-device-runtime.ts';
 import { assertRpcOk } from './assertions.ts';
 import { createProviderScenarioHarness } from './harness.ts';
@@ -24,12 +24,13 @@ vi.mock('@limrun/api', () => ({
 }));
 
 vi.mock('@limrun/api/instance-client', () => ({
-  createInstanceClient: async () => ({
-    disconnect: async () => undefined,
-    startAdbTunnel: async () => ({
-      address: { address: '127.0.0.1', port: 62001 },
-      close: async () => undefined,
-    }),
+  createInstanceClient: async () => ({ disconnect: async () => undefined }),
+}));
+// The session raises its ADB tunnel itself and publishes it with a host `adb connect`.
+vi.mock('@limrun/api/tunnel', () => ({
+  startTcpTunnel: async () => ({
+    address: { address: '127.0.0.1', port: 62001 },
+    close: async () => undefined,
   }),
 }));
 
@@ -41,7 +42,7 @@ vi.mock('@agent-device/host-kit/command', async (original) => ({
 }));
 
 test('Limrun Android memory sampling reaches the allocated session ADB through daemon dispatch', async () => {
-  const dependencies = createLimrunRuntimeDependencies({ env: {}, cwd: process.cwd() });
+  const dependencies = await limrunRuntimeDependencies({ env: {}, cwd: process.cwd() });
   // Plain close stops the session app; the fake device then reports it gone.
   let settingsStopped = false;
   const sessionExec = vi.fn<typeof dependencies.host.runAdb>(async (invocation) => {
@@ -51,7 +52,7 @@ test('Limrun Android memory sampling reaches the allocated session ADB through d
       settingsStopped = true;
       return ok;
     }
-    if (args[0] === 'disconnect') return ok;
+    if (args[0] === 'disconnect' || args[0] === 'connect') return ok;
     expect(invocation.target.selector).toEqual({ kind: 'serial', serial: '127.0.0.1:62001' });
     if (args.join(' ') === 'shell dumpsys meminfo com.android.settings') {
       return { ...ok, stdout: 'TOTAL PSS: 52000 TOTAL RSS: 100112 TOTAL SWAP PSS: 0' };
@@ -59,7 +60,7 @@ test('Limrun Android memory sampling reaches the allocated session ADB through d
     if (args.join(' ') === 'reverse --list') return ok;
     if (
       args.join(' ') ===
-      'shell am start -W -a android.intent.action.MAIN -c android.intent.category.DEFAULT -c android.intent.category.LAUNCHER -p com.android.settings'
+      'shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p com.android.settings'
     ) {
       return { ...ok, stdout: 'Status: ok\nActivity: com.android.settings/.Settings\n' };
     }

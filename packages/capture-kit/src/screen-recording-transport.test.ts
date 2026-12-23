@@ -1,3 +1,4 @@
+import { recordingFileStore } from './recording/artifact.fixtures.ts';
 import { expect, test, vi } from 'vitest';
 import type { ScreenRecordingStartInput } from '@agent-device/contracts/screen-recording-runtime';
 import { localRuntimeOwner } from '@agent-device/contracts/platform-runtime';
@@ -64,7 +65,7 @@ function harness(
     startTransportScreenRecording({
       host: {
         screenRecording: {
-          outputs: { prepare, copy: async () => {}, remove: async () => 'removed' as const },
+          outputs: { ...recordingFileStore().outputs, prepare },
           finalize: { sniff: async () => {}, complete },
         },
       },
@@ -164,7 +165,7 @@ test('unsupported options are refused with a typed error before the output is pr
   const started = startTransportScreenRecording({
     host: {
       screenRecording: {
-        outputs: { prepare, copy: async () => {}, remove: async () => 'removed' as const },
+        outputs: { ...recordingFileStore().outputs, prepare },
         finalize: { sniff: async () => {}, complete: async () => ({}) },
       },
     },

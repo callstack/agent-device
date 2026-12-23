@@ -1,15 +1,26 @@
 import path from 'node:path';
+import { apksimInstance, instanceRoot, apksimControl } from './apksim/control.ts';
+import { listApksimInstances } from './apksim/instances.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { deviceShellArgv, shellFragment, type ShellWord } from '@agent-device/kernel/device-shell';
-import { AppError, asAppError } from '@agent-device/kernel/errors';
+import { AppError, asAppError, isRequestCanceledError } from '@agent-device/kernel/errors';
 import type {
   DeviceInventoryHostFor,
   HostCommandResult,
   PlatformRequestScope,
 } from '@agent-device/contracts/platform-runtime-host';
 import type { DeviceInventorySource } from '@agent-device/contracts/platform-module';
-import type { DeviceInventoryRequest } from '@agent-device/contracts/device';
-import { androidDiscoveryCommandError, attachAndroidDiscoveryTimeout } from './adb-failure.ts';
+import {
+  apksimAdbEndpointError,
+  filterDeviceInventoryProjection,
+  type DeviceInventoryRequest,
+} from '@agent-device/contracts/device';
+import {
+  androidDiscoveryCommandError,
+  assertAndroidHostSerialAvailable,
+  attachAndroidDiscoveryTimeout,
+  isAndroidHostSerialExcluded,
+} from './adb-failure.ts';
 import type { AndroidInventoryConfig } from './inventory-config.ts';
 import {
   inferAndroidAvdTarget,
@@ -66,6 +77,73 @@ async function discoverAndroidDevices(
   request: Readonly<DeviceInventoryRequest>,
   scope: PlatformRequestScope,
 ): Promise<readonly DeviceInfo[]> {
+  const serial = request.serial?.trim();
+  const instance = serial && apksimInstance(serial);
+  if (serial && instance)
+    return await discoverNamedAppSimulator(host, request, scope, { serial, instance });
+  if (!wantsAppSimulators(request)) return await discoverAdbDevices(host, config, request, scope);
+  const [adb, appSimulators] = await Promise.allSettled([
+    discoverAdbDevices(host, config, request, scope),
+    listApksimInstances(host.homeDirectory, scope, resolveSerialAllowlist(request, 'apksim')),
+  ]);
+  if (appSimulators.status === 'rejected') throw appSimulators.reason;
+  if (adb.status === 'fulfilled') return [...adb.value, ...appSimulators.value];
+  scope.signal.throwIfAborted();
+  // App simulators need no ADB. They stay listed without ADB, and when ADB fails in a sweep that
+  // drops failed platforms anyway; an explicit Android request gets the ADB failure.
+  const shown = filterDeviceInventoryProjection(appSimulators.value, request);
+  const code = asAppError(adb.reason).code;
+  const keep = request.bestEffort === true || code === 'TOOL_MISSING';
+  if (!keep || shown.length === 0 || isRequestCanceledError(adb.reason)) throw adb.reason;
+  scope.diagnostics.emit({ level: 'warn', phase: 'android_adb_inventory_failed', data: { code } });
+  return shown;
+}
+
+async function discoverNamedAppSimulator(
+  host: DeviceInventoryHostFor<'android'>,
+  request: Readonly<DeviceInventoryRequest>,
+  scope: PlatformRequestScope,
+  { serial, instance }: { serial: string; instance: string },
+): Promise<readonly DeviceInfo[]> {
+  if (request.includeAppSimulators) {
+    if (!wantsAppSimulators(request)) return [];
+    return await listApksimInstances(
+      host.homeDirectory,
+      scope,
+      resolveSerialAllowlist(request, 'apksim'),
+    );
+  }
+  if (request.androidSerialAllowlist && !request.androidSerialAllowlist.includes(serial)) return [];
+  apksimControl(instanceRoot(instance));
+  if (!(await host.commands.which('android')))
+    throw new AppError('TOOL_MISSING', 'Install the Android CLI with apksim support.');
+  return [
+    {
+      platform: 'android',
+      id: serial,
+      name: instance,
+      kind: 'simulator',
+      target: 'mobile',
+      booted: true,
+    },
+  ];
+}
+
+/** App simulators are mobile simulators, so other targets and kinds never scan for them. */
+function wantsAppSimulators(request: Readonly<DeviceInventoryRequest>): boolean {
+  return (
+    request.includeAppSimulators === true &&
+    (request.target ?? 'mobile') === 'mobile' &&
+    (request.kind ?? 'simulator') === 'simulator'
+  );
+}
+
+async function discoverAdbDevices(
+  host: DeviceInventoryHostFor<'android'>,
+  config: AndroidInventoryConfig,
+  request: Readonly<DeviceInventoryRequest>,
+  scope: PlatformRequestScope,
+): Promise<readonly DeviceInfo[]> {
   await host.toolchains.prepare('android');
   // The ~/Android/Sdk default root exists only when the host names a home; a host with no home
   // discovers from the configured roots and PATH instead of failing the whole inventory.
@@ -83,10 +161,8 @@ async function discoverAndroidDevices(
     selectedSerial: request.serial?.trim() || undefined,
     scope,
   };
-  const allowlist = resolveSerialAllowlist(request);
-  const entries = (await listDeviceEntries(context)).filter(
-    (entry) => !allowlist || allowlist.has(entry.serial),
-  );
+  const allowlist = resolveSerialAllowlist(request, 'adb');
+  const entries = await listDeviceEntries(context, allowlist);
   const running = await mapWithConcurrency(
     entries,
     3,
@@ -102,12 +178,16 @@ async function discoverAndroidDevices(
 
 function resolveSerialAllowlist(
   request: Readonly<DeviceInventoryRequest>,
+  source: 'adb' | 'apksim',
 ): ReadonlySet<string> | undefined {
   const selected = request.serial?.trim();
-  const policy = request.androidSerialAllowlist;
-  if (!selected) return policy ? new Set(policy) : undefined;
-  if (!policy) return new Set([selected]);
-  return new Set(policy.includes(selected) ? [selected] : []);
+  const lists = [
+    selected ? [selected] : undefined,
+    request.androidSerialAllowlist,
+    source === 'apksim' ? request.appSimulatorAllowlist : undefined,
+  ].filter((list) => list !== undefined);
+  const [first] = lists;
+  return first && new Set(first.filter((serial) => lists.every((list) => list.includes(serial))));
 }
 
 async function resolveTool(
@@ -123,7 +203,23 @@ async function resolveTool(
   return await host.commands.which(executable);
 }
 
-async function listDeviceEntries(context: AndroidInventoryContext): Promise<AndroidDeviceEntry[]> {
+// Keep this optional identity read separate. A failed target probe is fatal for a selected serial.
+async function isApksimEndpoint(context: AndroidInventoryContext, serial: string) {
+  try {
+    const result = await runAdbShell(context, serial, ['getprop', 'ro.droidsim']);
+    context.scope.signal.throwIfAborted();
+    return result.exitCode === 0 && result.stdout.trim() === '1';
+  } catch (error) {
+    context.scope.signal.throwIfAborted();
+    if (isRequestCanceledError(error)) throw error;
+    return false;
+  }
+}
+
+async function listDeviceEntries(
+  context: AndroidInventoryContext,
+  allowlist?: ReadonlySet<string>,
+): Promise<AndroidDeviceEntry[]> {
   const result = await run(context, context.adb, ['devices', '-l']);
   if (result.exitCode !== 0) {
     throw androidDiscoveryCommandError(
@@ -132,7 +228,23 @@ async function listDeviceEntries(context: AndroidInventoryContext): Promise<Andr
       'Verify adb is running and the device appears in `adb devices`.',
     );
   }
-  return parseAndroidDeviceEntries(result.stdout);
+  const entries = parseAndroidDeviceEntries(result.stdout);
+
+  const accepted: AndroidDeviceEntry[] = [];
+  for (const entry of entries) {
+    if (allowlist && !allowlist.has(entry.serial)) continue;
+    // A provider's published tunnel belongs to its lease, not to the host.
+    if (isAndroidHostSerialExcluded(entry.serial)) {
+      if (entry.serial === context.selectedSerial) assertAndroidHostSerialAvailable(entry.serial);
+      continue;
+    }
+    if (entry.rawModel !== 'droidsim' || !(await isApksimEndpoint(context, entry.serial))) {
+      accepted.push(entry);
+      continue;
+    }
+    if (entry.serial === context.selectedSerial) throw apksimAdbEndpointError();
+  }
+  return accepted;
 }
 
 /**

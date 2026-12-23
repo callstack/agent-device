@@ -1,7 +1,7 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { parseWaitPositionals as parseWaitArgs } from '@agent-device/command-registry/wait-positionals';
-import { parseTimeout } from '@agent-device/command-registry/parse-timeout';
+import { parseTimeout } from '@agent-device/command-registry/timeout-policy';
 
 // --- parseTimeout ---
 

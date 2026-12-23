@@ -4,6 +4,7 @@ import {
   networkAdmissionUse,
   resolveNetworkRuntimePlan,
 } from '@agent-device/contracts/network-runtime-plan';
+import { resolveAppLogRedactionPatterns } from '@agent-device/capture-kit/app-log-files';
 import {
   type DaemonFailureResponse,
   NETWORK_INCLUDE_MODES,
@@ -12,6 +13,7 @@ import {
   type DaemonResponse,
 } from '@agent-device/kernel/contracts';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
+import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import {
   RUNTIME_GATEWAY_REASONS,
   unsupportedOperationResponse,
@@ -30,6 +32,7 @@ export type NetworkHandlerParams = Readonly<{
   req: DaemonRequest;
   sessionName: string;
   sessionStore: SessionStore;
+  host: HostEnvironment;
   bindDevice?: BindDeviceRuntime;
   platformServices: DaemonPlatformServices;
 }>;
@@ -41,12 +44,16 @@ type NetworkRequest = Readonly<{
 }>;
 
 export async function handleNetworkCommand(params: NetworkHandlerParams): Promise<DaemonResponse> {
-  const session = params.sessionStore.get(params.sessionName);
-  if (!session) {
+  const ref = params.sessionStore.lookup(params.sessionName);
+  if (!ref) {
     return errorResponse('SESSION_NOT_FOUND', 'network requires an active session');
   }
+  const session = ref.session;
 
   try {
+    // An invalid redaction rule refuses the request before any binding that can query the
+    // device: the rules protect what the dump reads, so a scan they cannot compile never binds.
+    resolveAppLogRedactionPatterns(params.host.env);
     const bindDevice = requireNetworkBindDevice(params.bindDevice);
     const admission = await bindDevice(session.device, networkAdmissionUse);
     const networkFact = admission.facts.networkDump;
@@ -62,6 +69,7 @@ export async function handleNetworkCommand(params: NetworkHandlerParams): Promis
     const appLog = session.appLog?.handle.inspect();
     const result = await runtime.operations.networkDump({
       sessionId: params.sessionName,
+      lifetimeId: ref.lifetime.journalId,
       appBundleId: session.appBundleId,
       ...(appLog ? { appLogSnapshot: { state: appLog.state, startedAt: appLog.startedAt } } : {}),
       maxEntries: request.maxEntries,

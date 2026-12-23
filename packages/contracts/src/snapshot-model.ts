@@ -13,6 +13,7 @@ import type {
 import {
   isSnapshotBackend,
   snapshotProducerFacts,
+  snapshotRoleDialect,
   type SnapshotBackend,
   type SnapshotProducer,
   type SnapshotProducerRegistry,
@@ -22,6 +23,7 @@ import type { IosSystemSurfaceProvenance } from './ios-system-surface.ts';
 
 export {
   isSnapshotBackend,
+  snapshotRoleDialect,
   type SnapshotBackend,
   type SnapshotProducer,
   type SnapshotProducerRegistry,

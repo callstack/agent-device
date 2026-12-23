@@ -243,6 +243,9 @@ static UIAlertController *RunnerAlertDeclineChoiceFixture(BOOL affirmativeOnly, 
 @property(nonatomic, assign) NSUInteger replacementAlertActions;
 @property(nonatomic, strong) UILabel *textEntryWriteBackStatus;
 @property(nonatomic, strong) UILabel *textEntryDigitSlots;
+@property(nonatomic, strong) UILabel *textEntrySubmitStatus;
+@property(nonatomic, assign) NSUInteger textEntrySubmits;
+@property(nonatomic, assign) BOOL textEntryDroppedFinalDigit;
 // Counts presses a gesture landed on a control that is not a text input, so a test can tell a
 // refusal that ran nothing from one that dispatched its gesture first and refused afterwards.
 @property(nonatomic, strong) UILabel *tapWitnessStatus;
@@ -658,6 +661,20 @@ static NSTimeInterval AgentDeviceKeyboardBusyWindow(void) {
     self.alertFixtureStarted = YES;
     [self presentAlertDeclineChoiceFixture];
   }
+  // Two buttons share one label, the first disabled: the labeled choice must resolve the enabled
+  // button, not the first handle the label query answers.
+  if (!self.alertFixtureStarted &&
+      [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-duplicate-label"]) {
+    self.alertFixtureStarted = YES;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Duplicate labels"
+                                                                 message:@"Two buttons share one label"
+                                                              preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertAction *disabled = [UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil];
+    disabled.enabled = NO;
+    [alert addAction:disabled];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:NO completion:nil];
+  }
   if (!self.alertFixtureStarted &&
       [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-replacement-regression"]) {
     self.alertFixtureStarted = YES;
@@ -778,6 +795,19 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
   BOOL codeComplete = textField.text.length >= AgentDeviceTextEntryAutoSubmitLength;
   if (textField.superview == nil) {
     return;
+  }
+  if (codeComplete && !self.textEntryDroppedFinalDigit &&
+      [arguments containsObject:@"--agent-device-text-entry-drop-final-digit-once"]) {
+    self.textEntryDroppedFinalDigit = YES;
+    textField.text = [textField.text substringToIndex:AgentDeviceTextEntryAutoSubmitLength - 1];
+    return;
+  }
+  if (self.textEntrySubmitStatus != nil &&
+      AgentDeviceDigitCount(textField.text, textField.text.length) == AgentDeviceTextEntryAutoSubmitLength &&
+      textField.text.length == AgentDeviceTextEntryAutoSubmitLength) {
+    self.textEntrySubmits += 1;
+    self.textEntrySubmitStatus.text = [NSString stringWithFormat:@"%lu", (unsigned long)self.textEntrySubmits];
+    textField.text = @"";
   }
   if ((codeComplete && [arguments containsObject:@"--agent-device-text-entry-auto-submit"]) ||
       (textField.text.length > 0 && [arguments containsObject:@"--agent-device-text-entry-replace-after-input"]) ||
@@ -1127,6 +1157,8 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
         [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-currency-value"];
     BOOL submitClears =
         [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-submit-clears"];
+    BOOL autoSubmitClears =
+        [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-auto-submit-and-clear"];
     BOOL maskedValue =
         [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-masked-value"];
     // A native secure field, which iOS clears on the first delete after it takes focus.
@@ -1172,6 +1204,11 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
     if (![NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-unnamed-input"]) {
       textField.accessibilityIdentifier = @"agent-device-hardware-keyboard-input";
     }
+    if (autoSubmitClears &&
+        [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-prefilled-code"]) {
+      textField.text = @"12";
+      textField.placeholder = @"12345";
+    }
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-long-prefill"]) {
       // Longer than one clear burst and far wider than the field, so its end is scrolled out of view.
       textField.text = [@"" stringByPaddingToLength:300 withString:@"stale long value " startingAtIndex:0];
@@ -1198,6 +1235,14 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
       [textField.widthAnchor constraintEqualToConstant:240],
       [textField.heightAnchor constraintEqualToConstant:AgentDeviceTextEntryFieldHeight],
     ]];
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-insert-text-view-on-focus"]) {
+      __weak UIView *container = self.view;
+      [textField addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
+        UITextView *inserted = [[UITextView alloc] initWithFrame:CGRectMake(10, 64, 130, 44)];
+        inserted.accessibilityIdentifier = @"inserted-text-view";
+        [container insertSubview:inserted atIndex:0];
+      }] forControlEvents:UIControlEventEditingDidBegin];
+    }
     if (countsValueReads || witnessesReplacement) {
       AgentDeviceValueReadCountLabel *valueReads = [[AgentDeviceValueReadCountLabel alloc] init];
       valueReads.countedField = textField;
@@ -1210,7 +1255,7 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
         [valueReads.topAnchor constraintEqualToAnchor:textField.bottomAnchor constant:12],
       ]];
     }
-    if (currencyValue || submitClears) {
+    if (currencyValue || submitClears || autoSubmitClears) {
       UILabel *entryStatus = [[UILabel alloc] init];
       entryStatus.accessibilityIdentifier = @"agent-device-text-entry-events";
       entryStatus.text = @"0";
@@ -1222,8 +1267,10 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
       ]];
       if (currencyValue) {
         ((AgentDeviceCurrencyTextField *)textField).entryStatus = entryStatus;
-      } else {
+      } else if (submitClears) {
         ((AgentDeviceSubmitClearingTextField *)textField).entryStatus = entryStatus;
+      } else {
+        self.textEntrySubmitStatus = entryStatus;
       }
     }
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-tap-witness"]) {
@@ -1251,6 +1298,53 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
         [self.tapWitnessStatus.topAnchor constraintEqualToAnchor:witness.bottomAnchor constant:12],
       ]];
       [self updateTapWitnessStatus];
+    }
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-dense-text-views"]) {
+      // A chat screen's shape: one control that is not a text input, over rows of selectable text.
+      // React Native's selectable `Text` is a `UITextView`, so each row is a candidate a coordinate
+      // tap's text-input lookup has to answer for (#5429).
+      UIButton *press = [UIButton buttonWithType:UIButtonTypeSystem];
+      press.accessibilityIdentifier = @"agent-device-dense-text-entry-press";
+      [press setTitle:@"Send" forState:UIControlStateNormal];
+      press.translatesAutoresizingMaskIntoConstraints = NO;
+      [self.view addSubview:press];
+      [NSLayoutConstraint activateConstraints:@[
+        [press.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [press.topAnchor constraintEqualToAnchor:textField.bottomAnchor constant:24],
+        [press.widthAnchor constraintEqualToConstant:200],
+        [press.heightAnchor constraintEqualToConstant:AgentDeviceTextEntryFieldHeight],
+      ]];
+
+      UIScrollView *chat = [[UIScrollView alloc] init];
+      chat.accessibilityIdentifier = @"agent-device-dense-text-entry-chat";
+      chat.translatesAutoresizingMaskIntoConstraints = NO;
+      [self.view addSubview:chat];
+      UIStackView *rows = [[UIStackView alloc] init];
+      rows.axis = UILayoutConstraintAxisVertical;
+      rows.translatesAutoresizingMaskIntoConstraints = NO;
+      [chat addSubview:rows];
+      for (NSUInteger row = 0; row < 60; row++) {
+        UITextView *message = [[UITextView alloc] init];
+        message.editable = NO;
+        message.selectable = YES;
+        message.scrollEnabled = NO;
+        message.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+        message.text = [NSString stringWithFormat:@"Message %lu: the quick brown fox jumps over the lazy dog", (unsigned long)row];
+        message.accessibilityIdentifier = [NSString stringWithFormat:@"agent-device-dense-text-entry-row-%lu", (unsigned long)row];
+        [rows addArrangedSubview:message];
+        [message.heightAnchor constraintGreaterThanOrEqualToConstant:28].active = YES;
+      }
+      [NSLayoutConstraint activateConstraints:@[
+        [chat.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [chat.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [chat.topAnchor constraintEqualToAnchor:press.bottomAnchor constant:8],
+        [chat.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        [rows.leadingAnchor constraintEqualToAnchor:chat.contentLayoutGuide.leadingAnchor],
+        [rows.trailingAnchor constraintEqualToAnchor:chat.contentLayoutGuide.trailingAnchor],
+        [rows.topAnchor constraintEqualToAnchor:chat.contentLayoutGuide.topAnchor],
+        [rows.bottomAnchor constraintEqualToAnchor:chat.contentLayoutGuide.bottomAnchor],
+        [rows.widthAnchor constraintEqualToAnchor:chat.frameLayoutGuide.widthAnchor],
+      ]];
     }
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-replace-on-request"]) {
       // Above the title, so the software keyboard never covers it.

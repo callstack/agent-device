@@ -31,10 +31,11 @@ export async function androidToolchainCheck(
   environment: AndroidAdbEnvironment,
   hostPlatform: NodeJS.Platform,
   files: Pick<AndroidAdbFileHost, 'access'> = requireAndroidAdbHost().files,
+  signal?: AbortSignal,
 ): Promise<DoctorCheck> {
   const sdkRoot = environment.ANDROID_HOME || environment.ANDROID_SDK_ROOT;
   const license = await androidLicenseState(sdkRoot, files);
-  const versionOutput = await commandOutput('adb', ['version']);
+  const versionOutput = await commandOutput('adb', ['version'], signal);
   const versionLine = versionOutput === undefined ? undefined : firstOutputLine(versionOutput);
   if (!versionOutput || !versionLine) return missingAndroidAdbCheck(sdkRoot, license);
   const windowsAdb = hostPlatform === 'win32' ? undefined : detectWindowsAdb(versionOutput);
@@ -57,10 +58,14 @@ export async function androidDeviceChecks(
   if (device.platform !== 'android') return [];
   // The provider-scope override travels opaquely through the neutral context; this family is
   // the one owner that narrows it back to its own executor type.
-  const adb = resolveAndroidAdbExecutor(
+  const execute = resolveAndroidAdbExecutor(
     device,
     context.transportOverrides.androidAdb as AndroidAdbExecutor | undefined,
   );
+  const adb: AndroidAdbExecutor = async (args, options) => {
+    context.signal?.throwIfAborted();
+    return await execute(args, { ...options, signal: context.signal });
+  };
   const checks: DoctorCheck[] = [];
   if (context.shouldProbeMetro) {
     checks.push(await probeAndroidReverse(adb, device.id, context.metroPort));

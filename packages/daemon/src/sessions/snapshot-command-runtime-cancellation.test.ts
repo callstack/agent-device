@@ -104,7 +104,13 @@ for (const change of ['unchanged', 'rebuild', 'replace'] as const) {
     const address = 'cwd:snapshot-completion:default';
     const ref = sessionStore.publish(
       address,
-      makeAndroidSession('default', { trace: { outPath: 'prior-trace', startedAt: 0 } }),
+      makeAndroidSession('default', {
+        trace: {
+          outPath: 'prior-trace',
+          startedAt: 0,
+          owner: { tenantId: undefined, leaseVerifier: null },
+        },
+      }),
     );
     const entered = deferred();
     const release = deferred();
@@ -132,7 +138,13 @@ for (const change of ['unchanged', 'rebuild', 'replace'] as const) {
       await entered.promise;
       if (change !== 'replace') {
         const trace =
-          change === 'rebuild' ? { outPath: 'intervening-trace', startedAt: 1 } : ref.session.trace;
+          change === 'rebuild'
+            ? {
+                outPath: 'intervening-trace',
+                startedAt: 1,
+                owner: { tenantId: undefined, leaseVerifier: null },
+              }
+            : ref.session.trace;
         if (change === 'rebuild') sessionStore.update(ref, { trace });
         const priorRecord = sessionStore.requireCurrent(ref);
         release.resolve();

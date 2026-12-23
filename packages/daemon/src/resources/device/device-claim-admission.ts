@@ -3,22 +3,25 @@ import type { EnvMap } from '@agent-device/kernel/source-value';
 import type { RuntimeOwnerRef } from '@agent-device/contracts/platform-runtime';
 import type { DeviceClaimPolicy } from '@agent-device/command-registry/types';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
-import { deviceClaimConflictError } from './device-claim-conflict.ts';
+import type { AppError } from '@agent-device/kernel/errors';
 import { deviceClaimRuleForOwner } from './device-claim-rule.ts';
+import type { DaemonRequest } from '../../core/daemon-request.ts';
 import {
   abandonDeviceClaim,
   acquireTransientDeviceClaim,
   clearDeviceClaim,
+  claimMatchesOwnership,
+  type AttemptParentCoverage,
   type DeviceClaimReconciler,
   type DeviceClaimSessionOwnership,
+  type InspectedDeviceClaim,
 } from '@agent-device/daemon-contracts/device-claims';
 
 /**
  * The #1320 claim gate a request passes on its way from a device binding to
  * device operations. The device-claim rule of the admitted owner decides what
  * happens here, under every policy: an ordinary owner takes a transient claim
- * only when the executing command's declared {@link DeviceClaimPolicy} is
- * `transient-exclusive`; a provider owner takes nothing.
+ * for a transient command or a scoped observation. A provider owner takes nothing.
  *
  * `admit` is called once per device binding by the request runtime bindings,
  * which is where per-device deduplication already lives. A command handler has no other way to obtain
@@ -62,8 +65,16 @@ export function createDeviceClaimAdmission(params: {
    */
   resolveScopeRoot: (workspace: string | undefined) => string | undefined;
   stateDir: string;
+  /**
+   * #5129: the verified parent coverage of a test attempt; the device record must match the
+   * parent's live ownership, resolved when the coverage check runs under the claim lock.
+   */
+  attemptParent?: AttemptParentCoverage;
+  unleasedLocal?: () => boolean;
+  claimConflictError: (device: DeviceInfo, conflict: InspectedDeviceClaim) => AppError;
   env: EnvMap;
   reconcileOrphanedDeviceClaim: DeviceClaimReconciler;
+  observation?: () => NonNullable<DaemonRequest['internal']>['snapshotObservation'];
 }): DeviceClaimAdmission {
   // The caller admits once per device binding, so this only has to remember what
   // it took in order to give it back.
@@ -71,25 +82,54 @@ export function createDeviceClaimAdmission(params: {
   const requestScopeRoot = params.resolveScopeRoot(params.callerCwd);
 
   /**
-   * Only `transient-exclusive` writes the claim store here: `observe`/`require-owner` never do,
-   * and `acquire-session`/`release-session` own the session claim through the open and close
-   * lifecycles instead.
+   * A scoped observation needs the owner's exact coverage or a claim of its own.
+   * Session open and close keep their existing claim lifecycles.
    */
   async function admitOrdinaryOwner(device: DeviceInfo): Promise<void> {
-    if (params.policy !== 'transient-exclusive') return;
+    const observation = params.observation?.();
+    if (params.policy !== 'transient-exclusive' && observation === undefined) return;
+    observation?.assertCurrent();
+    const coverage = observation?.claimCoverage;
+    // A replay test attempt (#5129) runs under the claim its suite creator's parent session holds;
+    // the record is re-checked against the parent's own ownership in the callback, under the lock.
+    const attemptParent = params.attemptParent;
     const result = await acquireTransientDeviceClaim({
       device,
       command: params.command,
-      coveredBySession: params.session,
-      coveredClaimIsOwnedByRequest: (claim) =>
-        !requestScopeRoot || params.resolveScopeRoot(claim.workspace) === requestScopeRoot,
+      coveredBySessions:
+        coverage?.session !== undefined
+          ? [coverage.session]
+          : attemptParent === undefined
+            ? [params.session]
+            : [params.session, attemptParent.parentSession],
+      coveredClaimIsOwnedByRequest: (claim) => {
+        if (observation) {
+          observation.assertCurrent();
+          return coverage !== undefined && claimMatchesOwnership(claim, coverage.ownership);
+        }
+        if (
+          requestScopeRoot !== undefined &&
+          params.resolveScopeRoot(claim.workspace) !== requestScopeRoot
+        ) {
+          return false;
+        }
+        if (attemptParent !== undefined && claim.session === attemptParent.parentSession) {
+          // The parent's ownership resolves now, under the claim lock: a parent that retired or
+          // re-acquired while the request was in flight cannot authorize this coverage.
+          const liveOwnership = attemptParent.resolveOwnership();
+          return liveOwnership !== undefined && claimMatchesOwnership(claim, liveOwnership);
+        }
+        return true;
+      },
       workspace: params.workspace,
       stateDir: params.stateDir,
+      unleasedLocal: params.unleasedLocal?.(),
       env: params.env,
       reconcileOrphanedDeviceClaim: params.reconcileOrphanedDeviceClaim,
     });
     if (result.status === 'acquired') {
       acquired.push(result.ownership);
+      observation?.assertCurrent();
       return;
     }
     if (result.status === 'conflict') {
@@ -97,7 +137,7 @@ export function createDeviceClaimAdmission(params: {
       // it; the same claim seen by any other request is a live owner.
       const held = result.conflict.claim;
       if (held && acquired.some((ownership) => ownership.ownerToken === held.ownerToken)) return;
-      throw deviceClaimConflictError(device, result.conflict);
+      throw params.claimConflictError(device, result.conflict);
     }
   }
 
