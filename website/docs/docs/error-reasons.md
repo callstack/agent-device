@@ -189,6 +189,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `fill_text_stdin_unparameterized_recording` | `fill --text-stdin` needs `--record-as` or `--no-record` while a recording is armed, so the stdin text stays out of the script. |
 | `android_test_ime_rebind_unconfirmed` | The test IME rebind could not be confirmed, so the focused field may have no input session. |
 | `android_fill_target_moved` | No visible node with the resolved identity covers the fill point. |
+| `vega_text_unsupported` | The device's text command types ASCII only and drops other text without an error. |
 | `vega_fill_target_moved` | The field at the fill point is not the one the selector resolved. |
 | `fill_target_missing` | Only the text arrived: one value that is no target, or a blank target before the text. |
 | `fill_text_stdin_tty` | stdin is a terminal, so the command would wait for input no one is piping. |
@@ -596,6 +597,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `android_ime_helper_no_ack` | The test IME helper gave no evidence it attempted the dispatch, so nothing is proven typed. |
 | `android_ime_helper_dispatch_rejected` | The test IME helper answered that it rejected the dispatch, so nothing was typed. |
 | `android_test_ime_rebind_unconfirmed` | The test IME rebind could not be confirmed, so the focused field may have no input session. |
+| `vega_text_unsupported` | The device's text command types ASCII only and drops other text without an error. |
 
 ### `voiceover`
 
@@ -643,6 +645,12 @@ These reasons can come from more than one command.
 | Reason | Meaning |
 | --- | --- |
 | `vega-text-entry-failed` | The text-entry command exited nonzero. Its own output is not reported: it can name the typed text. |
+
+### Vega text input
+
+| Reason | Meaning |
+| --- | --- |
+| `vega_text_unsupported` | The device's text command types ASCII only and drops other text without an error. |
 
 ### Vega vda route
 

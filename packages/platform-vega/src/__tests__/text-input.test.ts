@@ -119,7 +119,7 @@ function scriptedDevice(
         !command.includes('"method":"findObject"') &&
         !command.includes('"method":"getAttributes"'),
     );
-  return { adapter, actions };
+  return { adapter, actions, deviceCommands };
 }
 
 test.each([
@@ -424,4 +424,19 @@ test('a failing device command is reported, not swallowed', async () => {
     onDevice(adapter, () => typeVegaText(VVD, 'a', 0)),
     /Failed to type text/,
   );
+});
+
+test.each([
+  ['fill', () => fillVegaPoint(VVD, { x: 400, y: 450 }, 'Zażółć', 0)],
+  ['type', () => typeVegaText(VVD, 'hi 東京', 0)],
+])('%s refuses non-ASCII text before touching the device', async (_name, run) => {
+  const { adapter, deviceCommands } = scriptedDevice();
+
+  await assert.rejects(onDevice(adapter, run), (error: unknown) => {
+    assert.ok(isAgentDeviceError(error));
+    assert.equal(error.details?.reason, 'vega_text_unsupported');
+    assert.equal(error.details?.dispatched, 'no');
+    return true;
+  });
+  assert.deepEqual(deviceCommands, []);
 });

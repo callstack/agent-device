@@ -64,6 +64,19 @@ function splitByCase(text: string): TextRun[] {
   return runs;
 }
 
+/** `send_text` exits 0 on a run holding a non-ASCII character and types none of it, so such text is refused unsent. */
+function requireTypeableText(device: VegaDevice, text: string): void {
+  if (/^\p{ASCII}*$/u.test(text)) return;
+  throw discloseDispatch(
+    new AppError('COMMAND_FAILED', 'The Vega text command types ASCII characters only', {
+      reason: VEGA_TEXT_INPUT_REASONS.textUnsupported.reason,
+      deviceId: device.id,
+      hint: 'Nothing was typed. Use text without accented letters, other scripts, or emoji, or tap the keys of the on-screen keyboard where it has them.',
+    }),
+    'no',
+  );
+}
+
 /** Types into the focused field; `send_text` types lower case unless Shift is held, so capitals go as their own run. */
 export async function typeVegaText(
   device: VegaDevice,
@@ -71,6 +84,7 @@ export async function typeVegaText(
   delayMs: number,
   signal?: AbortSignal,
 ): Promise<void> {
+  requireTypeableText(device, text);
   const provider = resolveVegaToolProvider();
   const intervalMs = delayMs > 0 ? Math.round(delayMs) : FAST_TYPING_INTERVAL_MS;
   for (const { text: run, isUpperCase } of splitByCase(text)) {
@@ -100,6 +114,7 @@ export async function fillVegaPoint(
   target?: ElementTextTarget,
   signal?: AbortSignal,
 ): Promise<void> {
+  requireTypeableText(device, text);
   if (await isKeyboardOpen(device, signal)) await closeOpenKeyboard(device, signal);
   const field = await waitForFieldAt(device, point, target?.identifier, signal);
   const provider = resolveVegaToolProvider();
@@ -479,6 +494,12 @@ async function waitForKeyboard(
   });
   return settled;
 }
+
+/** Why text is refused before any of it is typed. */
+const VEGA_TEXT_INPUT_REASONS = {
+  // The device's text command types ASCII only and drops other text without an error.
+  textUnsupported: { reason: 'vega_text_unsupported', commands: ['fill', 'type'] },
+} as const satisfies ReasonTable<'Vega text input'>;
 
 /** Why a fill refuses before typing anything. */
 const VEGA_FILL_REASONS = {
