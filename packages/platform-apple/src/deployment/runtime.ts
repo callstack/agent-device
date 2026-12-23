@@ -29,11 +29,7 @@ import {
   IOS_DEVICE_INSTALL_TIMEOUT_MS,
   IOS_RUNNER_SCREENSHOT_COPY_TIMEOUT_MS,
 } from '../core/config.ts';
-import {
-  IOS_DEVICECTL_DEFAULT_HINT,
-  listIosDeviceApps,
-  resolveIosDevicectlHint,
-} from '../core/devicectl.ts';
+import { IOS_DEVICECTL_DEFAULT_HINT, resolveIosDevicectlHint } from '../core/devicectl.ts';
 import { ensureAppleReady } from '../readiness/runtime.ts';
 import { scopeSimctlArgsForDevice } from '../core/simctl.ts';
 
@@ -227,48 +223,28 @@ async function uninstallAppleApp(
   signal: AbortSignal,
 ): Promise<void> {
   await ensureAppleReady(host, device, signal);
-  const failureMessage = `Apple app uninstall failed for ${bundleId}`;
-  if (device.kind !== 'simulator') {
-    try {
-      await runAppleTool(
-        host,
-        {
+  await runAppleTool(
+    host,
+    device.kind === 'simulator'
+      ? {
+          tool: 'simctl',
+          args: scopeSimctlArgsForDevice(device, ['uninstall', device.id, bundleId]),
+          timeoutMs: IOS_APP_UNINSTALL_TIMEOUT_MS,
+        }
+      : {
           tool: 'devicectl',
           args: ['device', 'uninstall', 'app', '--device', device.id, bundleId],
           timeoutMs: IOS_APP_UNINSTALL_TIMEOUT_MS,
         },
-        signal,
-        failureMessage,
-      );
-    } catch (error) {
-      if (!(await isAppAbsentFromDevice(device, bundleId, signal))) throw error;
-    }
-    return;
-  }
-  await runAppleTool(
-    host,
-    {
-      tool: 'simctl',
-      args: scopeSimctlArgsForDevice(device, ['uninstall', device.id, bundleId]),
-      timeoutMs: IOS_APP_UNINSTALL_TIMEOUT_MS,
-    },
     signal,
-    failureMessage,
+    `Apple app uninstall failed for ${bundleId}`,
     {
+      // devicectl exits 0 for an absent app, and says "not found" for a missing phone.
       tolerate: (result) =>
+        device.kind === 'simulator' &&
         isMissingAppErrorOutput(`${result.stdout}\n${result.stderr}`.toLowerCase()),
     },
   );
-}
-
-/** A real listing always holds system apps, so an empty one proves nothing. */
-async function isAppAbsentFromDevice(
-  device: DeviceInfo,
-  bundleId: string,
-  signal: AbortSignal,
-): Promise<boolean> {
-  const apps = await listIosDeviceApps(device, 'all', { signal }).catch(() => []);
-  return !signal.aborted && apps.length > 0 && !apps.some((app) => app.bundleId === bundleId);
 }
 
 async function pullAppleAppGroupFile(
