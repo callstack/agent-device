@@ -497,7 +497,7 @@ async function waitForKeyboard(
 
 /** Why text is refused before any of it is typed. */
 const VEGA_TEXT_INPUT_REASONS = {
-  // The device's text command types ASCII only and drops other text without an error.
+  // The text has a non-ASCII character, which the device's text command cannot type, so nothing was typed.
   textUnsupported: { reason: 'vega_text_unsupported', commands: ['fill', 'type'] },
 } as const satisfies ReasonTable<'Vega text input'>;
 
