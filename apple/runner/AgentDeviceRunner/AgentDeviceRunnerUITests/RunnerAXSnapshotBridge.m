@@ -32,7 +32,7 @@ static const NSTimeInterval RunnerAXElementAtPointTimeout = 1.0;
 // Bounds the whole touch receiver walk: the hit test and every read of every element it visits.
 static const NSTimeInterval RunnerAXTouchReceiverTimeout = 1.0;
 // The walk visits the hit element and at most this many ancestors in all.
-static const NSUInteger RunnerAXTouchReceiverMaxElements = 32;
+static const NSUInteger RunnerAXTouchReceiverMaxElements = 128;
 // Points by which an element's frame may miss the target's and still hold it.
 static const CGFloat RunnerAXTouchReceiverFrameTolerance = 1.0;
 

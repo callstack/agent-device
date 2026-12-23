@@ -114,7 +114,7 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
 /// element larger than `targetFrame` that holds it; once a remote element is seen, it keeps
 /// walking up through in-process ancestors to the root so host offsets match snapshots. Call it
 /// on the main thread. Nil when the hit test or any read fails, when the walk visits
-/// `RunnerAXTouchReceiverMaxElements` (32) elements without ending, or when it does not end
+/// `RunnerAXTouchReceiverMaxElements` (128) elements without ending, or when it does not end
 /// within one second.
 + (nullable NSArray<NSDictionary<NSString *, id> *> *)touchReceiverChainAtPoint:(CGPoint)point
                                                                     targetFrame:(CGRect)targetFrame
