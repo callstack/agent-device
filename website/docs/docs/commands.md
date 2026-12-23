@@ -337,7 +337,7 @@ Exact behavior: `agent-device help close`.
 <!-- /generated -->
 
 - `open <app>`, `open <url>`, `open <app> <url>`, and `open --surface <surface>` return the interactive snapshot of the opened screen, as `snapshot -i` prints it. This includes a reopen, an app switch, and `--relaunch`. Pass `--no-snapshot` (`snapshot: false` in MCP and the Node client) when you discard the tree. An `open` with no target sets up the device and session only.
-- If the initial capture fails, `open` still succeeds and reports `initialSnapshotError` and a warning. When the platform confirms the app stopped, `initialSnapshotError.details.reason` is `app_exited_after_launch`. Follow the warning to check crash reports or logs. An exit alone does not prove a crash. If the app is running or its state is unknown, retry with `snapshot -i`.
+- If the initial capture fails, `open` still succeeds and reports `initialSnapshotError` and a warning. When the platform confirms the app stopped, `initialSnapshotError.details.reason` is `app_exited_after_launch`. A system-only Android capture also reports this reason without a snapshot if it confirms the app stopped. Follow any diagnostic command in the warning. An exit alone does not prove a crash. If the app is running or its state is unknown, retry with `snapshot -i`.
 - `open <url>` opens deep links on Android and iOS, and `open <app> <url>` opens a deep link in that app on iOS. For macOS, see [Desktop targets](#desktop-targets).
 - On iOS devices, `http(s)://` URLs open in Safari when no app is active. Custom-scheme URLs need an active app.
 - Remote daemons refuse `file:` URLs with `REMOTE_HOST_INPUT_DENIED`. Serve local content over HTTP(S) instead.

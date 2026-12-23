@@ -148,11 +148,12 @@ function openedApp(
   target = 'com.example.app',
   confirmation?: Record<string, unknown>,
   address = 'demo',
+  device: Parameters<typeof makeSession>[1] = makeAppleSimulator(),
 ) {
   sessionStore = makeSessionStore();
   const appBundleId = 'com.example.app';
   const opened = sessionStore.publish(address, {
-    ...makeSession(address, makeAppleSimulator()),
+    ...makeSession(address, device),
     appBundleId,
   });
   return composeOpenWithInitialSnapshot({
@@ -188,21 +189,24 @@ const captureError = {
 };
 
 test.each([
-  [true, 'demo', 'Run agent-device debug crashes --session demo'],
+  [true, false, 'demo', 'Run agent-device debug crashes --session demo'],
   [
     false,
+    true,
     'default',
     'Run agent-device logs clear --restart --session default, then agent-device open com.example.app --relaunch --session default, then agent-device logs path --session default (or agent-device logs read --session default for a remote daemon).',
   ],
+  [false, false, 'demo', undefined],
 ] as const)(
-  'a confirmed exit recommends only admitted evidence (crashes=%s, session=%s)',
-  async (crashes, address, hint) => {
+  'a confirmed exit recommends only admitted evidence (crashes=%s, logs=%s, session=%s)',
+  async (crashes, logs, address, hint) => {
     dispatchSnapshotViaRuntime.mockResolvedValue({ ok: false, error: captureError });
     const appState = vi.fn(async () => ({ applicationState: 'notRunning' }));
     bindDevice.mockResolvedValue({
       operations: { appState },
       facts: {
         pullDebugCrashes: { available: crashes },
+        appLogStart: { available: logs },
       },
     });
     const result = await openedApp(undefined, undefined, address);
@@ -210,7 +214,12 @@ test.each([
     expect(result).toMatchObject({
       ok: true,
       data: {
-        warnings: ['earlier', `The session is open, but the app exited after launch. ${hint}`],
+        warnings: [
+          'earlier',
+          hint
+            ? `The session is open, but the app exited after launch. ${hint}`
+            : 'The session is open, but the app exited after launch.',
+        ],
         initialSnapshotError: {
           ...captureError,
           hint,
@@ -230,7 +239,7 @@ test('a thrown capture error also reports a confirmed exit without a prior reaso
   dispatchSnapshotViaRuntime.mockRejectedValue(new AppError('COMMAND_FAILED', 'capture failed'));
   bindDevice.mockResolvedValue({
     operations: { appState: async () => ({ applicationState: 'notRunning' }) },
-    facts: { pullDebugCrashes: { available: true } },
+    facts: { pullDebugCrashes: { available: true }, appLogStart: { available: false } },
   });
   expect(await openedApp()).toMatchObject({
     ok: true,
@@ -248,7 +257,7 @@ test.each(['runningBackground', 'unknown', 'unreadable', 'unsupported'])(
     });
     bindDevice.mockResolvedValue({
       operations: state === 'unsupported' ? {} : { appState },
-      facts: { pullDebugCrashes: { available: true } },
+      facts: { pullDebugCrashes: { available: true }, appLogStart: { available: false } },
     });
     expect(await openedApp()).toMatchObject({
       ok: true,
@@ -267,7 +276,7 @@ test.each([{ launchConfirmation: 'unanswered' }, { launchConfirmationProbeFailur
     dispatchSnapshotViaRuntime.mockResolvedValue({ ok: false, error: captureError });
     bindDevice.mockResolvedValue({
       operations: { appState: async () => ({ applicationState: 'notRunning' }) },
-      facts: { pullDebugCrashes: { available: true } },
+      facts: { pullDebugCrashes: { available: true }, appLogStart: { available: false } },
     });
     expect(await openedApp('com.example.app', confirmation)).toMatchObject({
       ok: true,
@@ -281,9 +290,48 @@ test.each([{ launchConfirmation: 'unanswered' }, { launchConfirmationProbeFailur
   },
 );
 
+test.each(['notRunning', 'runningBackground', 'unknown', 'unreadable'])(
+  'an Android system-only snapshot checks the named app state (%s)',
+  async (state) => {
+    const snapshot = {
+      nodes: [],
+      androidSnapshot: { backend: 'android-helper', systemSurfaceOnly: true },
+    };
+    dispatchSnapshotViaRuntime.mockResolvedValue({ ok: true, data: snapshot });
+    const appState = vi.fn(async () => {
+      if (state === 'unreadable') throw new Error('adb lost');
+      return { applicationState: state };
+    });
+    bindDevice.mockResolvedValue({
+      operations: { appState },
+      facts: { pullDebugCrashes: { available: false }, appLogStart: { available: true } },
+    });
+    const result = await openedApp(undefined, undefined, 'demo', makeAndroidEmulator());
+    expect(appState).toHaveBeenCalledExactlyOnceWith({ appBundleId: 'com.example.app' });
+    if (state === 'notRunning') {
+      expect(result).toMatchObject({
+        ok: true,
+        data: {
+          initialSnapshotError: {
+            details: { reason: 'app_exited_after_launch' },
+            hint: expect.stringContaining('logs clear --restart --session demo'),
+          },
+          warnings: ['earlier', expect.stringContaining('app exited after launch')],
+        },
+      });
+      expect(result.ok && result.data).not.toHaveProperty('snapshot');
+    } else {
+      expect(result).toEqual({
+        ok: true,
+        data: { session: 'demo', appBundleId: 'com.example.app', warnings: ['earlier'], snapshot },
+      });
+    }
+  },
+);
+
 test('a successful snapshot never probes the session app', async () => {
   dispatchSnapshotViaRuntime.mockResolvedValueOnce({ ok: true, data: { nodes: [] } });
-  await openedApp();
+  await openedApp(undefined, undefined, 'demo', makeAndroidEmulator());
   expect(bindDevice).not.toHaveBeenCalled();
 });
 

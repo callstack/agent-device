@@ -313,7 +313,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `metro_route_replacement_lost` | A failed open lost the previous Metro tunnel. If the failure already has a reason, metroRouteReason identifies the loss. lostPort and requestedPort name the two ports. |
 | `claim-lost-during-open` | The device lost the claim this open was made with; close the session and open the device again. |
 | `borrowed-claim-lost-during-open` | A test attempt can no longer prove the parent claim it borrowed: the parent's claim ended or was replaced, or the request carries no suite parent binding. Re-run the attempt from its suite so it borrows a fresh claim. |
-| `app_exited_after_launch` | The initial snapshot failed and the platform confirmed the app is no longer running. The session remains open. |
+| `app_exited_after_launch` | The initial snapshot failed or returned only system controls, and the platform confirmed the app stopped. The session remains open. |
 | `runtime-hints-operation-missing` | Runtime hints were requested, but the device runtime admitted no operation to apply or clear them. |
 | `android_port_reverse_rebind_refused` | The endpoint already has a device mapping, which a `--no-rebind` reverse never replaces. |
 | `android_apksim_link_not_opened` | APKSim did not open the link in the app. The app may declare no activity for that link. |

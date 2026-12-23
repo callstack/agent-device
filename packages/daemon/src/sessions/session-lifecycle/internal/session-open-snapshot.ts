@@ -6,6 +6,7 @@ import {
   type ReasonTable,
 } from '@agent-device/kernel/errors';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
+import { readSerializedSnapshotCaptureAnnotations } from '@agent-device/contracts/capture';
 import { isDeepLinkTarget } from '@agent-device/contracts/command';
 import { openSnapshotFailureUse } from '@agent-device/contracts/application-lifecycle-runtime-plan';
 import type { CreateDaemonCommandSurface } from '@agent-device/contracts/daemon-command-surface';
@@ -21,7 +22,7 @@ import { isTvOsDevice } from '@agent-device/kernel/device';
 import { readResponseWarnings } from '@agent-device/kernel/success-text';
 
 const OPEN_SNAPSHOT_REASONS = {
-  // The initial snapshot failed and the platform confirmed the app is no longer running. The session remains open.
+  // The initial snapshot failed or returned only system controls, and the platform confirmed the app stopped. The session remains open.
   exited: { reason: 'app_exited_after_launch' },
 } as const satisfies ReasonTable<'open'>;
 
@@ -59,9 +60,9 @@ export async function composeOpenWithInitialSnapshot(
     return openResponse;
   }
 
-  let failure: NormalizedError;
+  let snapshotResponse: DaemonResponse;
   try {
-    const snapshotResponse = await dispatchSnapshotViaRuntime({
+    snapshotResponse = await dispatchSnapshotViaRuntime({
       createCommandSurface: params.createCommandSurface,
       req: {
         ...req,
@@ -80,20 +81,47 @@ export async function composeOpenWithInitialSnapshot(
       platformServices: params.platformServices,
       bindDevice: params.bindDevice,
     });
-    if (snapshotResponse.ok)
-      return { ok: true, data: { ...openResponse.data, snapshot: snapshotResponse.data } };
-    failure = snapshotResponse.error;
   } catch (error) {
-    failure = normalizeError(error);
+    snapshotResponse = { ok: false, error: normalizeError(error) };
   }
-  const hint = await confirmedExitHint(params, openResponse.data);
-  return openWithInitialSnapshotFailure(openResponse.data, failure, hint);
+  if (snapshotResponse.ok) {
+    return openWithCapturedSnapshot(params, openResponse.data, snapshotResponse.data);
+  }
+  const exit = await confirmedExit(params, openResponse.data);
+  return openWithInitialSnapshotFailure(openResponse.data, snapshotResponse.error, exit);
 }
 
-async function confirmedExitHint(
+type ConfirmedExit = { hint: string | undefined };
+
+async function openWithCapturedSnapshot(
+  params: OpenSnapshotParams,
+  openData: Record<string, unknown> | undefined,
+  snapshot: Record<string, unknown> | undefined,
+): Promise<DaemonResponse> {
+  if (
+    snapshot &&
+    readSerializedSnapshotCaptureAnnotations(snapshot).androidSnapshot?.systemSurfaceOnly === true
+  ) {
+    const exit = await confirmedExit(params, openData);
+    if (exit) {
+      return openWithInitialSnapshotFailure(
+        openData,
+        {
+          code: 'COMMAND_FAILED',
+          message:
+            'Initial interactive snapshot contains only system controls after the app exited.',
+        },
+        exit,
+      );
+    }
+  }
+  return { ok: true, data: { ...openData, snapshot } };
+}
+
+async function confirmedExit(
   { ref, req, bindDevice }: OpenSnapshotParams,
   data: Record<string, unknown> | undefined,
-): Promise<string | undefined> {
+): Promise<ConfirmedExit | undefined> {
   const session = ref.session;
   if (!session.appBundleId || !data || session.appBundleId !== data.appBundleId) return;
   if (hasUnresolvedAppTarget(ref, req, data)) return;
@@ -101,7 +129,14 @@ async function confirmedExitHint(
     const { operations, facts } = await bindDevice(session.device, openSnapshotFailureUse);
     const state = await operations.appState?.({ appBundleId: session.appBundleId });
     if (state?.applicationState === 'notRunning') {
-      return exitEvidenceHint(ref.address, session.appBundleId, facts.pullDebugCrashes.available);
+      return {
+        hint: exitEvidenceHint(
+          ref.address,
+          session.appBundleId,
+          facts.pullDebugCrashes.available,
+          facts.appLogStart.available,
+        ),
+      };
     }
   } catch {
     // State reads are best effort. A lost runner cannot establish that the app exited.
@@ -125,9 +160,15 @@ function hasUnresolvedAppTarget(
   );
 }
 
-function exitEvidenceHint(address: string, appBundleId: string, canPullCrashes: boolean): string {
+function exitEvidenceHint(
+  address: string,
+  appBundleId: string,
+  canPullCrashes: boolean,
+  canStartLogs: boolean,
+): string | undefined {
   const target = ` --session ${shellQuoteIfNeeded(address)}`;
   if (canPullCrashes) return `Run agent-device debug crashes${target}`;
+  if (!canStartLogs) return;
   const app = shellQuoteIfNeeded(appBundleId);
   return `Run agent-device logs clear --restart${target}, then agent-device open ${app} --relaunch${target}, then agent-device logs path${target} (or agent-device logs read${target} for a remote daemon).`;
 }
@@ -135,12 +176,12 @@ function exitEvidenceHint(address: string, appBundleId: string, canPullCrashes: 
 function openWithInitialSnapshotFailure(
   openData: Record<string, unknown> | undefined,
   error: NormalizedError,
-  exitHint: string | undefined,
+  exit: ConfirmedExit | undefined,
 ): DaemonResponse {
-  const initialSnapshotError = exitHint
+  const initialSnapshotError = exit
     ? {
         ...error,
-        hint: exitHint,
+        hint: exit.hint,
         details: {
           ...error.details,
           ...(error.details?.reason ? { snapshotReason: error.details.reason } : {}),
@@ -154,8 +195,10 @@ function openWithInitialSnapshotFailure(
       ...openData,
       warnings: [
         ...readResponseWarnings(openData),
-        exitHint
-          ? `The session is open, but the app exited after launch. ${exitHint}`
+        exit
+          ? ['The session is open, but the app exited after launch.', exit.hint]
+              .filter(Boolean)
+              .join(' ')
           : `The session is open, but the initial interactive snapshot failed (${error.code}: ${error.message}). Run: agent-device snapshot -i`,
       ],
       initialSnapshotError,
