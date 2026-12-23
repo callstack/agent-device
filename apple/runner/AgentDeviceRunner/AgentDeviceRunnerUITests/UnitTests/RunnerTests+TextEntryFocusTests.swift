@@ -128,11 +128,35 @@ extension RunnerTests {
   }
 
   @MainActor
-  func testCaretContactRequiresTheFocusedFieldBeforeDeleting() throws {
+  func testUnavailableCaretContactStopsBeforeSelection() throws {
     let field = try launchTextEntryWitness(prefilled: true, extra: ["--agent-device-text-entry-unnamed-input"])
     defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
     field.tap()
+    let restore = try makeSimulatorHIDTapUnavailable()
+    defer { restore() }
+
+    let response = try executeWitnessEntry(field, text: "replacement", prepared: true)
+
+    XCTAssertEqual(response.error?.code, "UNSUPPORTED_OPERATION")
+    XCTAssertEqual(try textEntryWitnessCounts().selections, 0)
+    XCTAssertEqual(field.value as? String, "seedvalue")
+  }
+
+  @MainActor
+  func testCaretContactRequiresTheFocusedFieldBeforeDeleting() throws {
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    let unnamed = try launchTextEntryWitness(prefilled: true, extra: ["--agent-device-text-entry-unnamed-input"])
+    unnamed.tap()
+    let other = try XCTUnwrap(ResolvedTextEntryInput(reading: unnamed, contentTranslation: .none))
+    app.terminate()
+
+    let field = try launchTextEntryWitness(prefilled: true)
+    let unfocused = try XCTUnwrap(ResolvedTextEntryInput(reading: field, contentTranslation: .none))
+    field.tap()
     let initial = try XCTUnwrap(ResolvedTextEntryInput(reading: field, contentTranslation: .none))
+    let moved = try XCTUnwrap(ResolvedTextEntryInput(reading: field, contentTranslation: .known(CGSize(width: 8, height: 0))))
+    field.typeText("!")
+    let edited = try XCTUnwrap(ResolvedTextEntryInput(reading: field, contentTranslation: .none))
     let target = TextEntryTarget(
       element: field, refreshPoint: nil, prefersFocusedElement: false, contentTranslation: .none,
       postFocusRead: initial
@@ -143,11 +167,24 @@ extension RunnerTests {
       return RunnerSimulatorTouchDouble()
     }
     defer { restore() }
-    var reader = TextEntryReader(target: target) { _ in nil }
-    let failure = try clearTextInput(app: app, reader: &reader)
-    XCTAssertEqual(failure?.wireCode, TextEntryFailure.clearNotObserved.wireCode)
-    XCTAssertEqual(contacts, 1)
-    XCTAssertEqual(field.value as? String, "seedvalue")
+    let reads: [(String, ResolvedTextEntryInput?)] = [
+      ("missing", nil), ("focus", unfocused), ("identity", other), ("frame", moved), ("value", edited),
+    ]
+    for (reason, read) in reads {
+      // Each live snapshot must differ on only the condition under test.
+      if let read {
+        let snapshot = try XCTUnwrap(read.snapshot)
+        XCTAssertEqual(snapshotHasKeyboardFocus(snapshot), reason != "focus", reason)
+        XCTAssertEqual(read.identity == initial.identity, reason != "identity", reason)
+        XCTAssertEqual(read.frameOnScreen == initial.frameOnScreen, reason != "frame", reason)
+        XCTAssertEqual(textValueForClear(snapshot) == .text("seedvalue"), reason != "value", reason)
+      }
+      var reader = TextEntryReader(target: target) { _ in read }
+      let failure = try clearTextInput(app: app, reader: &reader)
+      XCTAssertEqual(failure?.wireCode, TextEntryFailure.clearNotObserved.wireCode, reason)
+    }
+    XCTAssertEqual(contacts, reads.count)
+    XCTAssertEqual(field.value as? String, "seedvalue!")
     XCTAssertEqual(try textEntryWitnessCounts().selections, 0)
   }
 

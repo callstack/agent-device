@@ -275,6 +275,10 @@ It is a lifecycle read, so the activation preflight is skipped and the state rep
 the app is in, not the one a repair would leave.
 
 On an iOS Simulator, `fill` chooses how to clear a readable, non-empty field on the first pass.
+If the initial clear needs a caret tap and the field reports focus with a usable screen frame,
+the runner sends a HID touch. A refused touch stops the fill without an XCTest retry. An interruption
+after touch-down reports an unknown outcome. Before sending keys, the runner checks that the field
+still has focus and its identity, screen frame and value are unchanged.
 If the field reports keyboard focus, the runner prepares the simulator keyboard HID service for Delete.
 If preparation fails before any key is sent, the runner uses XCTest for every pass.
 Both routes require the field to retain focus. If the field disappears or loses focus before the first
