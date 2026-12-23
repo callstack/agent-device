@@ -40,15 +40,35 @@ test('keeps ignored tracked Xcode settings without marking clean CRLF conversion
 
 test('excludes tracked secrets but keeps Google app configuration', async () => {
   const config = { 'GoogleService-Info.plist': 'apple', 'google-services.json': 'android' };
-  const { preview } = checkout({ id_ecdsa: 'fixture', ...config });
+  const secrets = { id_ecdsa: 'x', '.envrc': 'x', 'prod.env': 'x', 'credentials.json': 'x' };
+  const { preview } = checkout({ ...secrets, ...config });
   const names = (await preview()).files.map((f) => f.path);
   assert.deepEqual(names, Object.keys(config));
 });
 
+test.each(['--skip-worktree', '--assume-unchanged'])('omits edits hidden by %s', async (flag) => {
+  const { git, host, write, controller, preview } = checkout({ 'config.js': 'default' });
+  write('config.js', 'fake local key');
+  git('update-index', flag, 'config.js');
+  await withBuildSource(host, [], controller.signal, async ({ omitted }, dir) => {
+    assert.deepEqual(fs.readdirSync(dir), []);
+    assert.deepEqual(omitted, [{ path: 'config.js', reason: 'hidden-edits' }]);
+  });
+  const { files } = await preview(['config.js']);
+  assert.deepEqual(files, [{ path: 'config.js', bytes: 14, edited: true }]);
+});
+
 test('lists all tracked omissions and accepts only explicit overrides through the offline CLI', async () => {
-  const tracked = { '.env.test': 'fixture', '.npmrc': 'fixture', gone: 'x', cached: 'c' };
+  const tracked = {
+    '.env.test': 'fixture',
+    '.npmrc': 'fixture',
+    gone: 'x',
+    cached: 'c',
+    local: 'l',
+  };
   const { host, cwd, write, git, preview } = checkout(tracked);
   git('rm', '--cached', 'cached');
+  git('update-index', '--skip-worktree', '.npmrc', 'gone', 'local');
   git('config', '--global', 'core.excludesFile', '~/build-ignore');
   write('.git/build-ignore', 'ignored\n');
   write('ignored', 'i');
@@ -65,11 +85,13 @@ test('lists all tracked omissions and accepts only explicit overrides through th
     { path: '.env.test', reason: 'secret' },
     { path: '.npmrc', reason: 'secret' },
     { path: 'gone', reason: 'missing' },
+    { path: 'local', reason: 'hidden-edits' },
   ]);
   const summary = await run();
   assert.match(summary, /Untracked files omitted: 2/);
   assert.match(summary, /registry token.*node-linker.*--send-file \.npmrc/);
   assert.match(summary, /sensitive files.*--send-file/);
+  assert.match(summary, /skip-worktree.*assume-unchanged.*--send-file/);
   const text = await run('--send-file', '.env.test', '--send-file', 'ignored');
   assert.ok(text.includes('"ignored" (1 byte)'));
   assert.deepEqual((await preview(['extra'])).untracked, ['cached']);

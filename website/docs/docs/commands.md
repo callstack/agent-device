@@ -1751,9 +1751,10 @@ Run `build` inside a Git working tree. For example, use `agent-device build --se
 
 - The source includes the whole repository. `projectDir` gives the current directory relative to its root. The preview uses your working files, marks edits and keeps tracked files even when they match an ignore rule.
 - The preview counts omitted untracked files. With `--json`, `data.untracked` lists their paths. Both exclude ignored files. To include a file, repeat `--send-file` with its exact path relative to the repository root. Directories and globs do not select files.
-- The preview omits likely secrets even when tracked. The case-insensitive filename check covers `.env`, `.env.*`, `.npmrc`, `.netrc`, `id_rsa`, `id_ecdsa`, `id_ed25519` and the extensions `.pem`, `.key`, `.p8`, `.p12`, `.pfx`, `.mobileprovision`, `.keystore` and `.jks`. `GoogleService-Info.plist` and `google-services.json` follow the ordinary tracking rules. Review all files for secrets. The check uses names only. A project `.npmrc` can contain a registry token.
+- Git can hide local edits to files marked `--skip-worktree` or `--assume-unchanged`. The preview omits these files as `hidden-edits`. If you include one with `--send-file`, the preview marks it edited without comparing its contents.
+- The preview omits likely secrets even when tracked. The case-insensitive filename check covers `.env`, `.env.*`, `.envrc`, `*.env`, `credentials.json`, `.npmrc`, `.netrc`, `id_rsa`, `id_ecdsa`, `id_ed25519` and the extensions `.pem`, `.key`, `.p8`, `.p12`, `.pfx`, `.mobileprovision`, `.keystore` and `.jks`. `GoogleService-Info.plist` and `google-services.json` follow the ordinary tracking rules. Review all files for secrets. The check uses names only. A project `.npmrc` can contain a registry token.
 - Links need a target in the staged tree. A link outside the repository, a submodule or a selected Git LFS pointer stops the preview. For pointers, run `git lfs pull` and retry.
-- With `--json`, `data.files` lists each path, byte count, edit status and link target when applicable. `data.omitted` gives each omitted tracked path and its reason (`secret`, `missing` or `target-omitted`).
+- With `--json`, `data.files` lists each path, byte count, edit status and link target when applicable. `data.omitted` gives each omitted tracked path and its reason (`secret`, `missing`, `hidden-edits` or `target-omitted`).
 
 ## App install (in-place)
 

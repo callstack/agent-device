@@ -32,6 +32,8 @@ export async function previewBuild(host: HostEnvironment, flags: CliFlags) {
           ),
           secrets.length > npm.length &&
             'Review sensitive files first. Use --send-file <path> for each one you need.',
+          preview.omitted.some((f) => f.reason === 'hidden-edits') &&
+            'Git can hide local edits with --skip-worktree or --assume-unchanged. Use --send-file <path> to include a reviewed file.',
           preview.untracked.length > 0 &&
             `Untracked files omitted: ${preview.untracked.length}. Use --send-file <path> to include one.`,
           `${preview.files.length} file${preview.files.length === 1 ? '' : 's'}, ${size(bytes)}. Nothing sent or billed.`,

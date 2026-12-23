@@ -33,12 +33,18 @@ type Preview = {
   files: FileEntry[];
   untracked: string[];
   omitted: (
-    | { path: string; reason: 'secret' | 'missing' }
+    | { path: string; reason: 'secret' | 'missing' | 'hidden-edits' }
     | { path: string; reason: 'target-omitted'; target: string }
   )[];
 };
 const secret =
-  /^(?:\.env(?:\..*)?|\.npmrc|\.netrc|id_(?:rsa|ecdsa|ed25519)|.*\.(?:pem|key|p8|p12|pfx|mobileprovision|keystore|jks))$/is;
+  /^(?:\.env\..*|\.envrc|credentials\.json|\.npmrc|\.netrc|id_(?:rsa|ecdsa|ed25519)|.*\.(?:env|pem|key|p8|p12|pfx|mobileprovision|keystore|jks))$/is;
+
+function omissionReason(file: string, stat: Stats | undefined, hidden: boolean) {
+  if (!stat) return 'missing';
+  if (secret.test(path.basename(file))) return 'secret';
+  if (hidden) return 'hidden-edits';
+}
 
 function refuse(kind: keyof typeof BUILD_REASONS, message: string, file: string): never {
   throw new AppError('INVALID_ARGS', message + ' ' + JSON.stringify(file), {
@@ -68,15 +74,19 @@ async function sourceIndex(host: HostEnvironment, signal: AbortSignal, named: Se
   const repo = { ...host, cwd: root };
   const statusFlags = ['--porcelain=v1', '-z', '--no-renames', '--untracked-files=all'];
   const [index, status] = await Promise.all([
-    git(repo, signal, 'ls-files', '--stage', '-z'),
+    git(repo, signal, 'ls-files', '--stage', '-v', '-z'),
     git(repo, signal, '--no-optional-locks', 'status', '--ignore-submodules=all', ...statusFlags),
   ]);
   const tracked = new Set<string>();
+  const hidden = new Set<string>();
   for (const row of index.split('\0').filter(Boolean)) {
     const tab = row.indexOf('\t');
     const file = row.slice(tab + 1);
-    if (row.startsWith('160000 ')) refuse('submodule', 'Build source contains a submodule:', file);
+    if (row.startsWith('160000 ', 2))
+      refuse('submodule', 'Build source contains a submodule:', file);
     if (row[tab - 1] !== '0') refuse('git', 'Resolve the Git conflict in', file);
+    // ls-files -v marks skip-worktree with S and assume-unchanged with a lowercase tag.
+    if (/^[Sa-z] /.test(row)) hidden.add(file);
     tracked.add(file);
   }
   const changed = new Set<string>();
@@ -86,7 +96,7 @@ async function sourceIndex(host: HostEnvironment, signal: AbortSignal, named: Se
     if (tracked.has(file)) changed.add(file);
     else if (row.startsWith('?? ') && !named.has(file)) untracked.push(file);
   }
-  return { root, tracked, changed, untracked };
+  return { root, tracked, changed, hidden, untracked };
 }
 
 function inspect(root: string, file: string) {
@@ -195,7 +205,7 @@ async function stageSources(
   sourceDir: string,
   signal: AbortSignal,
 ) {
-  const { root, tracked, changed, untracked } = await sourceIndex(host, signal, named);
+  const { root, tracked, changed, hidden, untracked } = await sourceIndex(host, signal, named);
   const projectDir = path.relative(root, await fs.realpath(host.cwd)) || '.';
   const preview: Preview = { projectDir, files: [], omitted: [], untracked };
   const links = new Set<Link>();
@@ -203,14 +213,15 @@ async function stageSources(
     signal.throwIfAborted();
     const stat = inspect(root, file);
     const target = stat?.isSymbolicLink() && (await readLink(root, file));
-    if (!named.has(file) && (!stat || secret.test(path.basename(file)))) {
-      preview.omitted.push({ path: file, reason: stat ? 'secret' : 'missing' });
+    const reason = omissionReason(file, stat, hidden.has(file));
+    if (reason && !named.has(file)) {
+      preview.omitted.push({ path: file, reason });
       continue;
     }
     if (!stat) refuse('path', 'Expected a working file:', file);
     const dest = path.join(sourceDir, file);
     await fs.mkdir(path.dirname(dest), { recursive: true });
-    const edited = changed.has(file);
+    const edited = changed.has(file) || hidden.has(file);
     if (target) {
       links.add({ path: file, target, bytes: Buffer.byteLength(target), edited });
     } else {
