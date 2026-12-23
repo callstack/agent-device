@@ -241,12 +241,12 @@ function sameRect(left: Rect, right: Rect): boolean {
 /** A toolbar taller than any bar hosts floating bars over content; its frame is not a bar's frame. */
 const MAX_BAR_HEIGHT = 100;
 /**
- * How far outside its frame a floating toolbar takes touches. Measured with one tap per launch: a
- * simulator tap missed at 29 pt and landed at 30 pt (iPhone 17, iOS 27.0), and a physical iPhone tap
- * missed at 19 pt and landed at 20 pt (iPhone 17 Pro, iOS 27.3). The distance follows how the touch
- * is sent. The touch's contact size is the likely reason, which is not proven.
+ * How far a tap stays from a floating toolbar's frame, which takes touches outside it. The measured
+ * reach follows how the touch is sent, one tap per launch: 19 pt for an XCTest touch, on an
+ * iPhone 17 Pro (iOS 27.3) and an iPhone 17 simulator (iOS 27.0), and 29 pt for the simulator's HID
+ * tap. The touch's contact size is the likely reason, which is not proven. One value covers both.
  */
-const FLOATING_BAR_TOUCH_REACH = 30;
+const FLOATING_BAR_TOUCH_CLEARANCE = 32;
 
 type FloatingBar = { index: number; area: Rect; frames: Rect[] };
 
@@ -307,6 +307,6 @@ function isBarContent(type: string | undefined): boolean {
 }
 
 function touchReachOf({ x, y, width, height }: Rect): Rect {
-  const reach = FLOATING_BAR_TOUCH_REACH;
+  const reach = FLOATING_BAR_TOUCH_CLEARANCE;
   return { x: x - reach, y: y - reach, width: width + 2 * reach, height: height + 2 * reach };
 }

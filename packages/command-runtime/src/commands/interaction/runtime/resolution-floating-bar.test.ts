@@ -156,7 +156,7 @@ async function press(nodes: RawSnapshotNode[], label = 'General', jitterPx?: num
 }
 
 const BESIDE_BAR = 'floating_bar_may_take_touch';
-const CLEAR_OF_BAR = { point: { x: 201, y: 767 }, warningReason: undefined };
+const CLEAR_OF_BAR = { point: { x: 201, y: 765 }, warningReason: undefined };
 const CENTER = { point: { x: 201, y: 781 }, warningReason: undefined };
 
 test('a row over a floating search bar is pressed clear of the bar, whose container compaction drops', async () => {
@@ -345,7 +345,7 @@ test('only the controls of a floating toolbar claim touches, not the gap between
   assert.deepEqual(await press(runnerSnapshot(listTree(ROW, bar))), CENTER);
   const underAlpha = { x: 16, y: 755, width: 100, height: 52 };
   assert.deepEqual(await press(runnerSnapshot(listTree(underAlpha, bar))), {
-    point: { x: 66, y: 767 },
+    point: { x: 66, y: 765 },
     warningReason: undefined,
   });
 });
