@@ -521,9 +521,14 @@ test.each([undefined, 'proxy', 'cloud'])(
   },
 );
 
-test.each(['heartbeat', 'expiry'])(
-  '%s retires a disconnected provider session without rebinding its device',
-  async (trigger) => {
+test.each([
+  ['heartbeat', false],
+  ['heartbeat', true],
+  ['expiry', false],
+  ['expiry', true],
+] as const)(
+  '%s retires a disconnected provider session without rebinding its device (stored hints=%s)',
+  async (trigger, storedHints) => {
     const release = vi.fn(async (_lease: DeviceLease) => ({ release: 'confirmed' as const }));
     const { gateway, bind } = createLifecycleDeviceRuntimeGatewaySpies();
     const { runtime, registry, store } = await startProviderDaemon({
@@ -545,7 +550,12 @@ test.each(['heartbeat', 'expiry'])(
       },
     });
     const lease = registry.allocateLease(providerLease);
-    store.publish('leased', { ...makeIosSession('leased'), lease });
+    store.publish('leased', {
+      ...makeIosSession('leased'),
+      appBundleId: 'com.example.active',
+      lease,
+    });
+    if (storedHints) store.setRuntimeHints('leased', { metroHost: 'dev.example' });
     try {
       if (trigger === 'heartbeat') await heartbeatEnded(runtime, lease.leaseId);
       await vi.advanceTimersByTimeAsync(trigger === 'heartbeat' ? 0 : 1_000);
