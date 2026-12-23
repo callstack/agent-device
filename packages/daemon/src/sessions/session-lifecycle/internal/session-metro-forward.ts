@@ -72,6 +72,16 @@ function requestedForwardPort({ device, provider, metroReverse, runtime }: Metro
   return device.platform === 'android' || provider ? runtime.metroPort : undefined;
 }
 
+function inheritedForwardPort(
+  { replace, storedOptOut, metroReverse, runtime }: MetroForwardInput,
+  current: SessionMetroRoutes | undefined,
+) {
+  if (replace || storedOptOut || metroReverse === false || runtime?.bundleUrl) return undefined;
+  if (runtime?.metroHost !== 'localhost' || runtime.metroPort !== current?.activePort)
+    return undefined;
+  return runtime.metroPort;
+}
+
 function launchEndpoint(params: MetroForwardInput) {
   const [target, appUrl] = params.positionals ?? [];
   const explicit = appUrl ?? (isDeepLinkTarget(target ?? '') ? target : undefined);
@@ -164,6 +174,8 @@ export async function planMetroForward(params: MetroForwardInput) {
   const urlPort =
     launch.port !== undefined && current?.releases.has(launch.port) ? launch.port : undefined;
   const activePort = port ?? (params.replace ? urlPort : current?.activePort);
+  const defaultForward =
+    (port ?? inheritedForwardPort(params, current)) === REACT_NATIVE_DEFAULT_METRO_PORT;
   let { created, lostPort } = await prepareMetroRoute(params, current, port);
   let retirement = current ? undefined : previous;
   const report: {
@@ -185,7 +197,7 @@ export async function planMetroForward(params: MetroForwardInput) {
             await apply(input);
           } catch (error) {
             const refused = (error as Partial<AppError> | null)?.details?.reason === reason;
-            if (!refused || port !== REACT_NATIVE_DEFAULT_METRO_PORT) throw error;
+            if (!refused || !defaultForward) throw error;
             report.metroPreferencesNotWritten = { reason };
           }
         })
