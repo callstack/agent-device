@@ -1,0 +1,33 @@
+import type { CliFlags } from '@agent-device/contracts/command';
+import type { HostEnvironment } from '@agent-device/kernel/source-value';
+import { withBuildSource } from './build-source.ts';
+import { writeCommandOutput } from './shared.ts';
+
+function size(bytes: number) {
+  return `${bytes} byte${bytes === 1 ? '' : 's'}`;
+}
+
+export async function previewBuild(host: HostEnvironment, flags: CliFlags) {
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  process.once('SIGINT', cancel);
+  process.once('SIGTERM', cancel);
+  try {
+    await withBuildSource(host, flags.sendFile ?? [], controller.signal, async (preview) => {
+      const bytes = preview.files.reduce((sum, file) => sum + file.bytes, 0);
+      await writeCommandOutput(flags, { ...preview, bytes }, () =>
+        [
+          ...preview.files.map(({ path, target, bytes, edited }) => {
+            const link = target ? ` -> ${JSON.stringify(target)}` : '';
+            return `${JSON.stringify(path)}${link} (${size(bytes)})${edited ? ' [edited]' : ''}`;
+          }),
+          ...preview.omitted.map((f) => `Omitted ${JSON.stringify(f.path)} (${f.reason})`),
+          `${preview.files.length} file${preview.files.length === 1 ? '' : 's'}, ${size(bytes)}. Nothing sent or billed.`,
+        ].join('\n'),
+      );
+    });
+  } finally {
+    process.off('SIGINT', cancel);
+    process.off('SIGTERM', cancel);
+  }
+}

@@ -1729,6 +1729,21 @@ agent-device batch --steps '[{"command":"open","input":{"app":"settings"}}]'
 
 See [Batching](/docs/batching) for payload format, response shape, and usage guidelines.
 
+## Preview build sources
+
+```bash
+agent-device build
+agent-device build --send-file ios/Debug.xcconfig --send-file assets/local.png --json
+```
+
+Run `build` inside a Git working tree. It makes a temporary copy, lists the files and their sizes, then removes the copy. The preview runs locally. It uploads nothing and incurs no charges.
+
+- The source includes the whole repository. `projectDir` gives the current directory relative to its root. The preview uses your working files, marks edits and keeps tracked files even when they match an ignore rule.
+- Untracked files stay out, including ignored ones. To include a file, repeat `--send-file` with its exact path relative to the repository root. Directories and globs do not select files.
+- The preview omits likely secrets even when tracked. The case-insensitive filename check covers `.env`, `.env.*`, `.npmrc`, `.netrc`, `id_rsa`, `id_ed25519` and the extensions `.pem`, `.key`, `.p8`, `.p12`, `.pfx`, `.mobileprovision`, `.keystore`, `.jks` and `.xcconfig`. `GoogleService-Info.plist` and `google-services.json` follow the ordinary tracking rules. Review files before you override the check with `--send-file`.
+- Links need a target in the staged tree. A link outside the repository, a submodule or a selected Git LFS pointer stops the preview. For pointers, run `git lfs pull` and retry.
+- With `--json`, `data.files` lists each path, byte count, edit status and link target when applicable. `data.omitted` gives each omitted tracked path and its reason (`secret`, `missing` or `target-omitted`).
+
 ## App install (in-place)
 
 <!-- generated:command install -->
