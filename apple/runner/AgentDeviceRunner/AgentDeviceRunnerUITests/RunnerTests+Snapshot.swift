@@ -48,8 +48,6 @@ extension RunnerTests {
     let snapshot: XCUIElementSnapshot
     let depth: Int
     let parentIndex: Int?
-    let inheritedRemote: Bool
-    let hostFrames: [CGRect]
   }
 
   /// The acquisition work bound for a tree walk: raw traversal depth only. A regular capture carries
@@ -268,19 +266,13 @@ extension RunnerTests {
     // Acquisition serializes reported frames only; no coordinate space or fold decision is carried
     // down the walk (#2661). Its sole bounds are raw traversal depth (nil for a regular capture) and
     // the node cap; `SnapshotPresentation` folds and cuts the normalized array.
-    let rootRemote = snapshotIsRemote(context.rootSnapshot)
-    let rootHostFrames = SnapshotContentTranslation.appendingRemoteHostCandidate(
-      context.rootSnapshot.frame,
-      isRemote: rootRemote,
-      to: []
-    )
     var root = makeSnapshotNode(
       snapshot: context.rootSnapshot,
       evaluation: evaluateSnapshot(context.rootSnapshot),
       depth: 0,
       index: 0,
       parentIndex: nil,
-      isRemote: rootRemote
+      isRemote: snapshotIsRemote(context.rootSnapshot)
     )
     Self.publishLitPanelRoot(&root, surface: context.litPanelSurface)
     let rootChildren = try Self.litPanelRootChildren(context.rootSnapshot, surface: context.litPanelSurface)
@@ -299,13 +291,7 @@ extension RunnerTests {
     var stack: [SnapshotTraversalEntry] = []
     if Self.canDescendAtRawDepth(0, hint: hint) {
       stack = rootChildren.map {
-        SnapshotTraversalEntry(
-          snapshot: $0,
-          depth: 1,
-          parentIndex: 0,
-          inheritedRemote: rootRemote,
-          hostFrames: rootHostFrames
-        )
+        SnapshotTraversalEntry(snapshot: $0, depth: 1, parentIndex: 0)
       }
     }
 
@@ -314,18 +300,6 @@ extension RunnerTests {
       let depth = entry.depth
       if let limit = hint.rawTraversalDepth, depth > limit { continue }
 
-      let isRemote = entry.inheritedRemote || snapshotIsRemote(snapshot)
-      let remoteHostRect = SnapshotContentTranslation.remoteHostRect(
-        forReportedFrame: snapshot.frame,
-        isRemote: isRemote,
-        inheritedRemote: entry.inheritedRemote,
-        hostFrames: entry.hostFrames
-      )
-      let nextHostFrames = SnapshotContentTranslation.appendingRemoteHostCandidate(
-        snapshot.frame,
-        isRemote: isRemote,
-        to: entry.hostFrames
-      )
       let evaluation = evaluateSnapshot(snapshot)
       let node = makeSnapshotNode(
         snapshot: snapshot,
@@ -333,20 +307,13 @@ extension RunnerTests {
         depth: depth,
         index: nodes.count,
         parentIndex: entry.parentIndex,
-        isRemote: isRemote,
-        remoteHostRect: remoteHostRect
+        isRemote: snapshotIsRemote(snapshot)
       )
       let included = regularTree.append(node, elementType: String(describing: snapshot.elementType), to: &nodes)
       let currentIndex = included ? node.index : entry.parentIndex
       for child in snapshot.children.reversed() {
         stack.append(
-          SnapshotTraversalEntry(
-            snapshot: child,
-            depth: depth + 1,
-            parentIndex: currentIndex,
-            inheritedRemote: isRemote,
-            hostFrames: nextHostFrames
-          )
+          SnapshotTraversalEntry(snapshot: child, depth: depth + 1, parentIndex: currentIndex)
         )
       }
 
@@ -544,24 +511,10 @@ extension RunnerTests {
       _ snapshot: XCUIElementSnapshot,
       depth: Int,
       parentIndex: Int?,
-      inheritedRemote: Bool,
-      hostFrames: [CGRect],
       children: [XCUIElementSnapshot]? = nil
     ) throws {
       if let limit = hint.rawTraversalDepth, depth > limit { return }
 
-      let isRemote = inheritedRemote || snapshotIsRemote(snapshot)
-      let remoteHostRect = SnapshotContentTranslation.remoteHostRect(
-        forReportedFrame: snapshot.frame,
-        isRemote: isRemote,
-        inheritedRemote: inheritedRemote,
-        hostFrames: hostFrames
-      )
-      let nextHostFrames = SnapshotContentTranslation.appendingRemoteHostCandidate(
-        snapshot.frame,
-        isRemote: isRemote,
-        to: hostFrames
-      )
       let evaluation = evaluateSnapshot(snapshot)
       if nodes.count >= Self.rawSnapshotMaxNodes {
         throw rawSnapshotTooLargeFailure(nodeCount: nodes.count + 1)
@@ -574,8 +527,7 @@ extension RunnerTests {
           depth: depth,
           index: currentIndex,
           parentIndex: parentIndex,
-          isRemote: isRemote,
-          remoteHostRect: remoteHostRect
+          isRemote: snapshotIsRemote(snapshot)
         )
       )
 
@@ -583,9 +535,7 @@ extension RunnerTests {
         try walk(
           child,
           depth: depth + 1,
-          parentIndex: currentIndex,
-          inheritedRemote: isRemote,
-          hostFrames: nextHostFrames
+          parentIndex: currentIndex
         )
       }
     }
@@ -594,8 +544,6 @@ extension RunnerTests {
       context.rootSnapshot,
       depth: 0,
       parentIndex: nil,
-      inheritedRemote: false,
-      hostFrames: [],
       children: try Self.litPanelRootChildren(context.rootSnapshot, surface: context.litPanelSurface)
     )
     if !nodes.isEmpty {

@@ -52,7 +52,6 @@ public struct RawAXNode: Equatable {
   public var roleContext: SnapshotRoleContext?
   public var actions: [String]?
   public var isRemote: Bool
-  public var remoteHostRect: SnapshotRect?
 
   public init(
     index: Int,
@@ -71,8 +70,7 @@ public struct RawAXNode: Equatable {
     hiddenContentAbove: Bool?,
     hiddenContentBelow: Bool?,
     actions: [String]? = nil,
-    isRemote: Bool = false,
-    remoteHostRect: SnapshotRect? = nil
+    isRemote: Bool = false
   ) {
     self.index = index
     self.type = type
@@ -91,7 +89,6 @@ public struct RawAXNode: Equatable {
     self.hiddenContentBelow = hiddenContentBelow
     self.actions = actions
     self.isRemote = isRemote
-    self.remoteHostRect = remoteHostRect
   }
 
   func replacing(rect: SnapshotRect, hittable: Bool?) -> RawAXNode {

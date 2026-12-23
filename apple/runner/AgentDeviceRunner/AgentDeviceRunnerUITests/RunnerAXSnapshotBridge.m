@@ -382,12 +382,11 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     @"enabled",
     @"selected",
     @"hasFocus",
-    @"isRemote",
     @"children",
   ]
                     consumedSuffixes:@[ @"ElementType", @"Identifier", @"Label", @"Value",
                                         @"PlaceholderValue", @"Frame", @"Enabled", @"Selected",
-                                        @"Focus", @"Remote" ]];
+                                        @"Focus" ]];
 }
 
 + (NSArray *)attributesForKeyPaths:(NSArray<NSString *> *)keyPaths
