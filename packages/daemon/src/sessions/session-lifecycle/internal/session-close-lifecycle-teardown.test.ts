@@ -94,7 +94,9 @@ async function closeSession(params: {
         ...binding.operations,
         finalizeApplicationClose: async (input: CloseApplicationFinalizationInput) => {
           finalizations.push(input);
-          params.events?.push(`finalize:${input.retainRunner ? 'retain' : 'stop'}`);
+          params.events?.push(
+            `finalize:${input.retainRunner ? 'retain' : 'stop'}${input.keepsApp ? ':keeps-app' : ''}`,
+          );
           return {};
         },
       },
@@ -177,6 +179,29 @@ test('close <app> terminates the app before finalizing with the platform retenti
 
   expect(response?.ok).toBe(true);
   expect(events).toEqual(['close:com.example.app', 'finalize:retain']);
+});
+
+test('finalization keeps the app of a live parent, and the app of a session whose close was refused', async () => {
+  const sessionStore = makeSessionStore();
+  const app = { appBundleId: 'com.example.app' };
+  publishSession(sessionStore, 'parent', IOS_SIMULATOR, app);
+  publishSession(sessionStore, 'attempt', IOS_SIMULATOR, app);
+  const events: string[] = [];
+  mockDispatch.mockImplementation(async (_device, command) => {
+    events.push(command);
+  });
+  const close = async (sessionName: string, internal?: DaemonRequest['internal']) =>
+    await closeSession({ sessionStore, sessionName, retainExecutionHost: false, internal, events });
+
+  await close('attempt', { testAttemptParent: sessionStore.lookup('parent') });
+  expect(events.splice(0)).toEqual(['finalize:stop:keeps-app']);
+  await close('parent');
+  expect(events.splice(0)).toEqual(['close', 'finalize:stop']);
+
+  publishSession(sessionStore, 'refused', IOS_SIMULATOR, app);
+  mockDispatch.mockRejectedValueOnce(new Error('refused'));
+  await expect(close('refused')).rejects.toThrow('refused');
+  expect(events).toEqual(['finalize:stop:keeps-app']);
 });
 
 test('close hands the session app and surface to the platform finalization', async () => {

@@ -256,6 +256,9 @@ export async function runSessionCloseTeardown(params: {
   });
   cleanupFailures.push(...(await runIsolatedSessionCleanup(resourceStops)));
   session = sessionStore.requireCurrent(ref);
+  // #5774: the hold resolves here, against the record the resource stops above re-read —
+  // not from an earlier read of the close.
+  const parentNamesSessionApp = verifiedParentNamesSessionApp({ req, ref, session, sessionStore });
   const platformCloseError = repairArmed
     ? undefined
     : await dispatchTargetedPlatformClose({
@@ -263,9 +266,7 @@ export async function runSessionCloseTeardown(params: {
         session,
         logPath,
         lifecycle,
-        // #5774: the hold resolves here, against the record the resource stops above re-read —
-        // not from an earlier read of the close.
-        parentNamesSessionApp: verifiedParentNamesSessionApp({ req, ref, session, sessionStore }),
+        parentNamesSessionApp,
       });
   const runtimeHintsClear = runtimeHintsClearInput(configuredRuntimeHints, session.appBundleId);
   if ('clearRuntimeHints' in lifecycle.operations && requiresRuntimeHintsClear(runtimeHintsClear)) {
@@ -297,6 +298,7 @@ export async function runSessionCloseTeardown(params: {
         retainRunner: retainExecutionHost,
         stateDir: sessionStore.resolveDaemonStateDir(),
         shutdownTarget: stopOwed && lifecycle.owner.kind === 'local-family',
+        keepsApp: parentNamesSessionApp || platformCloseError !== undefined,
       })) ?? {},
   );
   // The platform has asked the emulator it owns to shut down; this is where this session checks the

@@ -46,7 +46,7 @@ type Launched = {
 /** An app that another process launched. This daemon never ends it. */
 type Attached = { kind: 'attached'; packageName: string; registration: ApksimRegistration };
 
-/** What a close leaves behind, so that a retry of that close can finish while the app runs. */
+/** What a session close leaves behind, so that a retry can finish while the app runs. */
 type Detached = { kind: 'detached'; packageName: string };
 
 export type AppCrash = { path: string; packageName: string };
@@ -169,9 +169,8 @@ export class ApksimProcesses {
   /** Pins a foreign app. No command reaches it, and the earlier record stays, until the commit. */
   async attach(instance: string, packageName: string, signal: AbortSignal) {
     if (this.running.get(instance)?.kind === 'launched') return undefined;
-    // A name of its own keeps the new link apart from the one that the record still uses.
-    const name = (this.pins++).toString(36);
-    const registration = await pinForeignApksim(instanceRoot(instance), name, packageName, signal);
+    const root = instanceRoot(instance);
+    const registration = await pinForeignApksim(root, this.pins++, packageName, signal);
     if (!registration) return undefined;
     const commit = () => {
       const earlier = this.attachment(instance);

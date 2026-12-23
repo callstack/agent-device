@@ -336,6 +336,8 @@ export type CloseApplicationFinalizationInput = Readonly<{
   surface: SessionSurface;
   retainRunner: boolean;
   stateDir: string;
+  /** The session app must keep running: a parent session still names it, or its close failed. */
+  keepsApp?: boolean;
   /** Daemon shutdown defers runner termination to the gateway's single final phase. */
   daemonShutdown?: boolean;
   /** `close --shutdown` is an admitted close finalization effect, never a daemon fallback. */

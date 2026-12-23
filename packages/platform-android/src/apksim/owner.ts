@@ -53,14 +53,23 @@ function storageOf(root: string) {
   return path.dirname(path.dirname(root));
 }
 
-function launchedLink(root: string) {
-  const dir = ownerDir(storageOf(root), readCurrentOwnerIdentity(), LAUNCHED);
-  return path.join(dir, path.basename(root));
+function linkOf(root: string, owner: OwnerIdentity, kind: LinkKind, name: string) {
+  return path.join(ownerDir(storageOf(root), owner, kind), name);
 }
 
-/** The link this daemon registers is longer than the instance's own `control.sock` path. */
+function launchedLink(root: string) {
+  return linkOf(root, readCurrentOwnerIdentity(), LAUNCHED, path.basename(root));
+}
+
+/** Each pin has its own link, so a new one never replaces a link that is in use. */
+function attachedName(pin: number) {
+  return (pin % 36 ** 4).toString(36).padStart(4, '0');
+}
+
+/** The links this daemon registers are longer than the instance's own `control.sock` path. */
 export function ownedEndpointFits(root: string): boolean {
-  return unixSocketPathFits(launchedLink(root));
+  const attached = linkOf(root, readCurrentOwnerIdentity(), ATTACHED, attachedName(0));
+  return unixSocketPathFits(launchedLink(root)) && unixSocketPathFits(attached);
 }
 
 function sameSocket(root: string, link: string) {
@@ -127,8 +136,8 @@ export function registerApksimOwner(
   name = path.basename(root),
 ) {
   if (!owner.startTime) throw new AppError('COMMAND_FAILED', 'Cannot establish apksim ownership.');
-  const dir = ownerDir(storageOf(root), owner, kind);
-  const link = path.join(dir, name);
+  const link = linkOf(root, owner, kind, name);
+  const dir = path.dirname(link);
   const control = endpointControl(link);
   ensureHostDirectorySync(dir);
   if (!apksimDirectoryStat(dir)) throw unavailableControl();
@@ -165,7 +174,7 @@ export function reserveApksim(root: string): ProcessLockRelease {
  */
 export async function pinForeignApksim(
   root: string,
-  name: string,
+  pin: number,
   packageName: string,
   signal: AbortSignal,
 ): Promise<ApksimRegistration | undefined> {
@@ -173,7 +182,8 @@ export async function pinForeignApksim(
   return await withProcessLock({
     acquire: async () => reserveApksim(root),
     task: async () => {
-      const app = registerApksimOwner(root, readCurrentOwnerIdentity(), ATTACHED, name);
+      const owner = readCurrentOwnerIdentity();
+      const app = registerApksimOwner(root, owner, ATTACHED, attachedName(pin));
       let accepted = false;
       try {
         // Every check reads the pinned socket, so a restart cannot swap the app that they describe.

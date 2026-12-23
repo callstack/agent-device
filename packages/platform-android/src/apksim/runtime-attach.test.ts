@@ -11,7 +11,12 @@ import { androidRuntimeHost } from '../runtime.fixtures.ts';
 import { createAndroidPlatformRuntime } from '../runtime.ts';
 import * as androidCli from './android-cli.ts';
 import { ApksimProcesses } from './lifecycle.ts';
-import { cleanupApksimForOwner, registerApksimOwner, reserveApksim } from './owner.ts';
+import {
+  cleanupApksimForOwner,
+  ownedEndpointFits,
+  registerApksimOwner,
+  reserveApksim,
+} from './owner.ts';
 
 const state = vi.hoisted(() => ({ root: '' }));
 vi.mock(import('./control.ts'), async (original) => ({
@@ -148,13 +153,14 @@ async function bound() {
     tap: async () => await operations.tapPoint!(tap),
     close: async (request: Parameters<NonNullable<Operations['closeApplication']>>[0]) =>
       await run(async () => await operations.closeApplication!(request)),
-    finalize: async () => await operations.finalizeApplicationClose!(finalize),
+    finalize: async (keepsApp = false) =>
+      await operations.finalizeApplicationClose!({ ...finalize, keepsApp }),
     dispose: async () => await binding[Symbol.asyncDispose](),
   };
 }
 
 describe.skipIf(process.platform === 'win32')('an app that another process launched', () => {
-  test('a plain open attaches, and only a close of that session detaches', async () => {
+  test('a plain open attaches, and only a close with a session app detaches', async () => {
     const app = await startForeignApp();
     const session = await bound();
     await expect(session.tap()).rejects.toMatchObject(inUse);
@@ -171,7 +177,7 @@ describe.skipIf(process.platform === 'win32')('an app that another process launc
     await expect(session.close({ ...close, positionals: ['dev.other'] })).rejects.toMatchObject({
       code: 'INVALID_ARGS',
     });
-    await session.finalize();
+    await session.finalize(true);
     await session.tap();
 
     // A close whose other cleanup failed runs again.
@@ -271,6 +277,34 @@ describe.skipIf(process.platform === 'win32')('an app that another process launc
     await session.close(close);
     expect(await held()).toEqual([]);
     expect(other.changes()).toEqual([]);
+  });
+
+  test('a parent session keeps the app when a session that borrowed it closes', async () => {
+    const app = await startForeignApp();
+    const parent = await bound();
+    await parent.open(input);
+    const borrowed = await bound();
+    await borrowed.open(input);
+    await borrowed.finalize(true);
+    await parent.tap();
+    expect(app.changes()).toEqual(['input tap 1 1']);
+    await parent.close(close);
+    await parent.finalize();
+    expect(await held()).toEqual([]);
+  });
+
+  test('every attach fits the socket path that the inventory accepted', async () => {
+    const rootIn = (length: number) => path.join(home, 'h'.repeat(length), '.apksim', 'run', 'd');
+    let longest = 1;
+    while (ownedEndpointFits(rootIn(longest + 1))) longest += 1;
+    state.root = rootIn(longest);
+    await fs.mkdir(state.root, { recursive: true });
+    await startForeignApp();
+    const session = await bound();
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      await session.open(input);
+      await session.close(close);
+    }
   });
 
   test('daemon shutdown and the cleanup of a crashed daemon quit only launched apps', async () => {

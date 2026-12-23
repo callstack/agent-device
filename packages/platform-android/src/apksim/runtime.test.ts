@@ -137,6 +137,13 @@ test('request disposal preserves the owned instance and relaunch checks for a fo
         expect(await first.operations.openApplication?.(input)).toMatchObject({
           alreadyForeground: true,
         });
+        await first.operations.finalizeApplicationClose?.({
+          appBundleId: name,
+          surface: 'app',
+          retainRunner: false,
+          stateDir: '/state',
+          keepsApp: true,
+        });
         await first[Symbol.asyncDispose]();
         expect(owns).toHaveBeenCalledWith('trial', name);
         expect(stop).not.toHaveBeenCalled();

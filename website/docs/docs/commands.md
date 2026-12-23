@@ -148,12 +148,12 @@ has exited and left an orphaned instance, use `daemon stop --clean` to quit its 
 with your instance name.
 
 If another process already runs the app on the instance, a plain `open <package>` attaches to it
-without a restart. Then `open <url>` and `open <package> <url>` deliver links to it. Before that, an
-`open` with a link fails with `DEVICE_IN_USE` and sends nothing.
+without a restart. Then `open <url>` and `open <package> <url>` deliver links to it. Before that,
+`open <package> <url>` fails with `DEVICE_IN_USE` and sends nothing. A URL alone cannot attach.
 `close` of that session and `daemon stop` leave the app running. While attached, `install`,
 `reinstall`, `--relaunch`, launch arguments and other packages fail with `DEVICE_IN_USE`.
-If its owner restarts the app, commands fail with reason `android_apksim_attachment_stale` until
-you run `open <package>` again. While the app is stopped, `open` fails with the retriable reason
+If its owner restarts the app, interactions that use the old attachment fail with reason
+`android_apksim_attachment_stale`. Run `open <package>` again to attach to the restarted app. While the app is stopped, `open` fails with the retriable reason
 `android_apksim_attached_app_stopped` and starts no second copy. To launch the app with Agent Device
 instead, `close` the session first.
 An app that another agent-device daemon launched, or is launching, stays with that daemon, so `open`
@@ -176,7 +176,9 @@ agent-device open dev.example --platform android --serial apksim:demo --session 
 ```
 
 Use `open <package> <url>` to open a link. After the app is open, `open <url>` is enough.
-A running app receives the link without a restart. If the app is not running, the link starts it.
+A running app that Agent Device launched or attached to receives the link without a restart. If no app
+runs on the instance, `open <package> <url>` starts it. If an attached app is stopped, wait for its owner
+to restart it, then attach again.
 Agent Device opens the link only in that app, never in a browser on your Mac.
 If the app has no activity for the link, `open` fails with reason `android_apksim_link_not_opened`.
 Intent extras cannot be combined with a link, and `open` returns `INVALID_ARGS` for them.
@@ -213,8 +215,8 @@ If an `open` fails because the app crashed, only that `open` names the report.
 The report holds stack traces and the last log lines, which can include text you typed.
 If `logs start` ran before the crash, `logs read` also shows the stack trace of a Java crash.
 Run `open <package>` to start the app again.
-After an attached app crashes, commands fail with reason `android_apksim_control_unavailable` and no
-command names a report, because another process launched the app.
+After an attached app crashes, interactions fail with reason `android_apksim_control_unavailable`.
+Agent Device does not name a crash report for that app.
 
 Device claims and the daemon:
 

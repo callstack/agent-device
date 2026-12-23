@@ -187,8 +187,6 @@ export function bindApksim(
   };
   let staged: StagedApk | undefined;
   let pending: Awaited<ReturnType<ApksimProcesses['attach']>>;
-  // The session outlives a refused close, so its finalization must keep the attachment too.
-  let detachRefused = false;
   const operations: Partial<PlatformRuntimeOperations> = {
     ...appLogs,
     ...bindLocalInteractorOperationSet({
@@ -263,13 +261,11 @@ export function bindApksim(
       const foreign = processes.isForeign(instance);
       // Only a close of a session names its app here. A selector alone cannot let go of the app.
       const detaches = foreign && input.appBundleId !== undefined;
-      detachRefused = detaches;
       if (detaches || !foreign) await processes.stop(instance, target);
-      detachRefused = false;
       if (!detaches) await processes.requireStopped(instance, startup, signal);
     },
-    finalizeApplicationClose: async () => {
-      if (!detachRefused) await processes.stop(instance);
+    finalizeApplicationClose: async ({ keepsApp }) => {
+      if (!keepsApp) await processes.stop(instance);
     },
   };
   return {
