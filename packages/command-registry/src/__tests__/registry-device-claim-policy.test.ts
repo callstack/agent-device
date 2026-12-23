@@ -66,6 +66,7 @@ test('every command that deviates from require-owner is a reviewed, diffable set
       'artifacts',
       'auth',
       'batch',
+      'build',
       'cdp',
       'connect',
       'connection',

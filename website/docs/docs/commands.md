@@ -1731,16 +1731,27 @@ See [Batching](/docs/batching) for payload format, response shape, and usage gui
 
 ## Preview build sources
 
+<!-- generated:command build -->
+
+Preview build source files locally.
+
 ```bash
-agent-device build
-agent-device build --send-file ios/Debug.xcconfig --send-file assets/local.png --json
+agent-device build [--send-file <path>]
 ```
 
-Run `build` inside a Git working tree. It makes a temporary copy, lists the files and their sizes, then removes the copy. The preview runs locally. It uploads nothing and incurs no charges.
+| Option | What it does |
+| --- | --- |
+| `--send-file <path>` | build: include one exact repository-relative path, even if ignored or sensitive (repeatable) |
+
+Exact behavior: `agent-device help build`.
+
+<!-- /generated -->
+
+Run `build` inside a Git working tree. For example, use `agent-device build --send-file ios/LocalSettings.plist --send-file assets/local.png --json` to include two local files. It makes a temporary copy, lists the files and their sizes, then removes the copy. The preview runs locally. It uploads nothing and incurs no charges.
 
 - The source includes the whole repository. `projectDir` gives the current directory relative to its root. The preview uses your working files, marks edits and keeps tracked files even when they match an ignore rule.
-- Untracked files stay out, including ignored ones. To include a file, repeat `--send-file` with its exact path relative to the repository root. Directories and globs do not select files.
-- The preview omits likely secrets even when tracked. The case-insensitive filename check covers `.env`, `.env.*`, `.npmrc`, `.netrc`, `id_rsa`, `id_ed25519` and the extensions `.pem`, `.key`, `.p8`, `.p12`, `.pfx`, `.mobileprovision`, `.keystore`, `.jks` and `.xcconfig`. `GoogleService-Info.plist` and `google-services.json` follow the ordinary tracking rules. Review files before you override the check with `--send-file`.
+- The preview counts omitted untracked files. With `--json`, `data.untracked` lists their paths. Both exclude ignored files. To include a file, repeat `--send-file` with its exact path relative to the repository root. Directories and globs do not select files.
+- The preview omits likely secrets even when tracked. The case-insensitive filename check covers `.env`, `.env.*`, `.npmrc`, `.netrc`, `id_rsa`, `id_ecdsa`, `id_ed25519` and the extensions `.pem`, `.key`, `.p8`, `.p12`, `.pfx`, `.mobileprovision`, `.keystore` and `.jks`. `GoogleService-Info.plist` and `google-services.json` follow the ordinary tracking rules. Review all files for secrets. The check uses names only. A project `.npmrc` can contain a registry token.
 - Links need a target in the staged tree. A link outside the repository, a submodule or a selected Git LFS pointer stops the preview. For pointers, run `git lfs pull` and retry.
 - With `--json`, `data.files` lists each path, byte count, edit status and link target when applicable. `data.omitted` gives each omitted tracked path and its reason (`secret`, `missing` or `target-omitted`).
 

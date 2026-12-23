@@ -12,6 +12,7 @@ test('cli.ts command dispatch checks are recognized by parser-level unknown-comm
   assert.deepEqual([...commands].sort(), [
     'auth',
     'batch',
+    'build',
     'cdp',
     'close',
     'connect',

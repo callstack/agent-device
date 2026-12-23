@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, test, vi } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { runCmdSync } from '@agent-device/host-kit/command';
 import { mkdtempForTestSync, withCapturedStdoutAsync } from '@agent-device/test-kit';
-import { isRequestCanceledError } from '@agent-device/kernel/errors';
 import { runCli } from '../../../cli.ts';
 import { withBuildSource } from '../build-source.ts';
 
@@ -12,7 +11,8 @@ afterEach(() => vi.restoreAllMocks());
 
 function checkout(files: Record<string, string> = {}) {
   const cwd = mkdtempForTestSync('build-repo-');
-  const env = { PATH: process.env.PATH, HOME: cwd, AGENT_DEVICE_HOME: path.join(cwd, '.state') };
+  const home = path.join(cwd, '.git');
+  const env = { PATH: process.env.PATH, HOME: home, AGENT_DEVICE_HOME: home };
   const git = (...args: string[]) => runCmdSync('git', args, { cwd, env });
   const write = (file: string, data: string) => fs.writeFileSync(path.join(cwd, file), data);
   git('init', '-q');
@@ -27,109 +27,94 @@ function checkout(files: Record<string, string> = {}) {
   return { host, git, write, preview, controller, cwd };
 }
 
-test('marks index edits and uses the latest working bytes', async () => {
-  const { git, write, host, controller } = checkout({ a: 'old', b: 'old' });
-  write('a', 'new');
-  write('b', 'new');
-  git('add', '.');
-  write('b', 'latest');
-  await withBuildSource(host, [], controller.signal, async ({ files }, dir) => {
-    assert.deepEqual(
-      files.map((f) => f.edited),
-      [true, true],
-    );
-    assert.equal(fs.readFileSync(path.join(dir, 'b'), 'utf8'), 'latest');
+test('keeps ignored tracked Xcode settings without marking clean CRLF conversions edited', async () => {
+  const { git, preview } = checkout({
+    '.gitignore': '*.xcconfig\n',
+    '.gitattributes': '*.xcconfig text eol=crlf\n',
+    'Debug.xcconfig': 'a\r\n',
   });
+  assert.equal(git('status', '--porcelain').stdout, '');
+  const settings = (await preview()).files.at(-1);
+  assert.deepEqual(settings, { path: 'Debug.xcconfig', bytes: 3, edited: false });
 });
 
-test('tracked files still count when ignored', async () => {
-  const { preview } = checkout({ '.gitignore': 'tracked\n', tracked: 't' });
-  assert.deepEqual((await preview()).files.at(-1), { path: 'tracked', bytes: 1, edited: false });
+test('excludes tracked secrets but keeps Google app configuration', async () => {
+  const config = { 'GoogleService-Info.plist': 'apple', 'google-services.json': 'android' };
+  const { preview } = checkout({ id_ecdsa: 'fixture', ...config });
+  const names = (await preview()).files.map((f) => f.path);
+  assert.deepEqual(names, Object.keys(config));
 });
 
-test('untracked and ignored files require exact names', async () => {
-  const { write, preview } = checkout({ '.gitignore': 'ignored\n' });
+test('lists all tracked omissions and accepts only explicit overrides through the offline CLI', async () => {
+  const tracked = { '.env.test': 'fixture', '.npmrc': 'fixture', gone: 'x', cached: 'c' };
+  const { host, cwd, write, git, preview } = checkout(tracked);
+  git('rm', '--cached', 'cached');
+  git('config', '--global', 'core.excludesFile', '~/build-ignore');
+  write('.git/build-ignore', 'ignored\n');
   write('ignored', 'i');
-  write('untracked', 'u');
-  assert.equal((await preview()).files.length, 1);
-  assert.equal((await preview(['ignored', 'untracked'])).files.length, 3);
+  fs.unlinkSync(path.join(cwd, 'gone'));
+  write('extra', 'x');
+  const sendToDaemon = vi.fn();
+  const env = { ...host.env, AGENT_DEVICE_SEND_FILE: '.env.test', GIT_DIR: 'wrong' };
+  const run = (...args: string[]) =>
+    withCapturedStdoutAsync(() => runCli(['build', ...args], { sendToDaemon }, { cwd, env }));
+  const { data } = JSON.parse(await run('--json'));
+  assert.deepEqual(data.files, []);
+  assert.deepEqual(data.untracked, ['cached', 'extra']);
+  assert.deepEqual(data.omitted, [
+    { path: '.env.test', reason: 'secret' },
+    { path: '.npmrc', reason: 'secret' },
+    { path: 'gone', reason: 'missing' },
+  ]);
+  const summary = await run();
+  assert.match(summary, /Untracked files omitted: 2/);
+  assert.match(summary, /registry token.*node-linker.*--send-file \.npmrc/);
+  assert.match(summary, /sensitive files.*--send-file/);
+  const text = await run('--send-file', '.env.test', '--send-file', 'ignored');
+  assert.ok(text.includes('"ignored" (1 byte)'));
+  assert.deepEqual((await preview(['extra'])).untracked, ['cached']);
+  assert.ok(text.includes('".env.test" (7 bytes)'));
+  assert.match(text, /Nothing sent or billed/);
+  assert.equal(sendToDaemon.mock.calls.length, 0);
   await assert.rejects(preview(['../x']), {
     details: { reason: 'build_invalid_path', path: '../x' },
   });
 });
 
-test('excludes tracked secrets but keeps Google app configuration', async () => {
-  const { preview } = checkout({
-    '.env': 'fixture',
-    'GoogleService-Info.plist': 'apple',
-    'google-services.json': 'android',
-  });
-  assert.deepEqual(
-    (await preview()).files.map((f) => f.path),
-    ['GoogleService-Info.plist', 'google-services.json'],
-  );
-});
-
-test('lists all tracked omissions and accepts only explicit overrides through the offline CLI', async () => {
-  const { host, cwd, write } = checkout({ '.env.test': 'fixture', gone: 'x' });
-  fs.unlinkSync(path.join(cwd, 'gone'));
-  write('extra', 'x');
-  const sendToDaemon = vi.fn();
-  const env = { ...host.env, AGENT_DEVICE_SEND_FILE: '.env.test' };
-  const run = (...args: string[]) =>
-    withCapturedStdoutAsync(() => runCli(['build', ...args], { sendToDaemon }, { cwd, env }));
-  const { data } = JSON.parse(await run('--json'));
-  assert.deepEqual(data.files, []);
-  assert.deepEqual(data.omitted, [
-    { path: '.env.test', reason: 'secret' },
-    { path: 'gone', reason: 'missing' },
-  ]);
-  const text = await run('--send-file', 'extra', '--send-file', '.env.test');
-  assert.ok(text.includes('"extra" (1 byte)'));
-  assert.ok(text.includes('".env.test" (7 bytes)'));
-  assert.match(text, /Nothing sent or billed/);
-  assert.equal(sendToDaemon.mock.calls.length, 0);
-});
-
 test('stages internal links and omits links to excluded files', async () => {
   const { host, cwd, git, controller } = checkout({ app: 'a', 'sign.key': 'fixture' });
-  fs.mkdirSync(path.join(cwd, 'nested'));
-  for (const [name, target] of [
-    ['link', 'app'],
-    ['chain', 'nested/alias'],
-    ['nested/alias', '../app'],
-    ['excluded', 'sign.key'],
-  ] as const)
-    fs.symlinkSync(target, path.join(cwd, name));
+  for (const dir of ['nested', 'empty']) fs.mkdirSync(path.join(cwd, dir));
+  const links = {
+    chain: 'nested/a',
+    'nested/a': '../app',
+    alias: 'empty',
+    'empty/x': '../sign.key',
+    loop: 'loop',
+  };
+  for (const [name, target] of Object.entries(links)) fs.symlinkSync(target, path.join(cwd, name));
   git('add', '.');
   await withBuildSource(host, [], controller.signal, async ({ omitted }, dir) => {
-    assert.equal(fs.readlinkSync(path.join(dir, 'nested/alias')), '../app');
-    assert.equal(fs.readlinkSync(path.join(dir, 'link')), 'app');
+    assert.equal(fs.readlinkSync(path.join(dir, 'nested/a')), '../app');
     assert.equal(fs.readFileSync(path.join(dir, 'chain'), 'utf8'), 'a');
     assert.deepEqual(omitted, [
       { path: 'sign.key', reason: 'secret' },
-      { path: 'excluded', reason: 'target-omitted', target: 'sign.key' },
+      { path: 'empty/x', reason: 'target-omitted', target: '../sign.key' },
+      { path: 'loop', reason: 'target-omitted', target: 'loop' },
+      { path: 'alias', reason: 'target-omitted', target: 'empty' },
     ]);
-    assert.deepEqual(fs.readdirSync(dir).sort(), ['app', 'chain', 'link', 'nested']);
+    assert.deepEqual(fs.readdirSync(dir).sort(), ['app', 'chain', 'nested']);
   });
 });
 
-test('refuses an escaping link and explicit paths through it', async () => {
+test.each(['..', 'alias/..'])('refuses links outside the tree through %s', async (target) => {
   const { cwd, git, preview } = checkout();
-  fs.symlinkSync('..', path.join(cwd, 'escape'));
+  fs.symlinkSync('.', path.join(cwd, 'alias'));
+  fs.symlinkSync(target, path.join(cwd, 'escape'));
   await assert.rejects(preview(['escape/file']), {
     details: { reason: 'build_invalid_path', path: 'escape/file' },
   });
-  git('add', 'escape');
-  await assert.rejects(preview(), { details: { reason: 'build_link_escape', path: 'escape' } });
-});
-
-test('a link can escape through another link followed by a parent component', async () => {
-  const { cwd, git, preview } = checkout();
-  fs.symlinkSync('.', path.join(cwd, 'alias'));
-  fs.symlinkSync('alias/../outside', path.join(cwd, 'indirect'));
   git('add', '.');
-  await assert.rejects(preview(), { details: { reason: 'build_link_escape', path: 'indirect' } });
+  await assert.rejects(preview(), { details: { reason: 'build_link_escape', path: 'escape' } });
 });
 
 test('rejects a submodule before copying', async () => {
@@ -140,8 +125,10 @@ test('rejects a submodule before copying', async () => {
 });
 
 test('the preview describes staged bytes even when a working file changes during staging', async () => {
-  const { host, cwd, write, controller } = checkout({ a: 'old', b: 'other' });
+  const { host, cwd, git, write, controller } = checkout({ a: 'old', b: 'other' });
   write('a', 'new');
+  git('add', 'a');
+  write('b', 'latest');
   const mkdir = fs.promises.mkdir;
   vi.spyOn(fs.promises, 'mkdir').mockImplementation(async (dir, options) => {
     if (fs.existsSync(path.join(String(dir), 'a'))) write('a', 'changed again');
@@ -152,7 +139,11 @@ test('the preview describes staged bytes even when a working file changes during
     staged = dir;
     assert.equal(fs.readFileSync(path.join(cwd, 'a'), 'utf8'), 'changed again');
     assert.equal(fs.readFileSync(path.join(dir, 'a'), 'utf8'), 'new');
-    assert.deepEqual(files[0], { path: 'a', bytes: 3, edited: true });
+    assert.equal(fs.readFileSync(path.join(dir, 'b'), 'utf8'), 'latest');
+    assert.deepEqual(files, [
+      { path: 'a', bytes: 3, edited: true },
+      { path: 'b', bytes: 6, edited: true },
+    ]);
   });
   assert.equal(fs.existsSync(staged), false);
 });
@@ -169,7 +160,8 @@ test.each(['failure', 'cancel'])('cleans the staging directory after %s', async 
     if (outcome === 'cancel') controller.abort();
     return staged;
   });
-  if (outcome === 'cancel') await assert.rejects(preview(), isRequestCanceledError);
+  if (outcome === 'cancel')
+    await expect(preview()).rejects.toHaveProperty('details.reason', 'request_canceled');
   else
     await assert.rejects(preview(), {
       message: /git lfs pull/,

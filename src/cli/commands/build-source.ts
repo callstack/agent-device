@@ -1,5 +1,4 @@
-import { createHash } from 'node:crypto';
-import { constants, createReadStream, createWriteStream, lstatSync, type Stats } from 'node:fs';
+import { constants, createWriteStream, lstatSync, type Stats } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
@@ -28,60 +27,66 @@ const BUILD_REASONS = {
 } as const satisfies ReasonTable<'build'>;
 
 type FileEntry = { path: string; bytes: number; edited: boolean; target?: string };
+type Link = FileEntry & { target: string };
 type Preview = {
   projectDir: string;
   files: FileEntry[];
+  untracked: string[];
   omitted: (
     | { path: string; reason: 'secret' | 'missing' }
     | { path: string; reason: 'target-omitted'; target: string }
   )[];
 };
-type IndexEntry = { mode: string; oid: string };
 const secret =
-  /^(?:\.env(?:\..*)?|\.npmrc|\.netrc|id_(?:rsa|ed25519)|.*\.(?:pem|key|p8|p12|pfx|mobileprovision|keystore|jks|xcconfig))$/is;
+  /^(?:\.env(?:\..*)?|\.npmrc|\.netrc|id_(?:rsa|ecdsa|ed25519)|.*\.(?:pem|key|p8|p12|pfx|mobileprovision|keystore|jks))$/is;
 
-function refuse(kind: keyof typeof BUILD_REASONS, message: string, file?: string): never {
-  throw new AppError('INVALID_ARGS', file ? message + ' ' + JSON.stringify(file) : message, {
+function refuse(kind: keyof typeof BUILD_REASONS, message: string, file: string): never {
+  throw new AppError('INVALID_ARGS', message + ' ' + JSON.stringify(file), {
     ...BUILD_REASONS[kind],
     path: file,
   });
 }
 
 async function git(host: HostEnvironment, signal: AbortSignal, ...args: string[]) {
+  const { PATH, HOME, USERPROFILE } = host.env;
   try {
     const { stdout } = await runCmd('git', ['-c', 'core.fsmonitor=false', ...args], {
       cwd: host.cwd,
       signal,
-      env: { PATH: host.env.PATH, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' },
+      env: { PATH, HOME, USERPROFILE, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' },
     });
-    if (!stdout.includes('\uFFFD')) return stdout;
-  } catch {
-    if (signal.aborted) throw createRequestCanceledError();
+    if (stdout.includes('\uFFFD')) throw new Error('Expected UTF-8 filenames.');
+    return stdout;
+  } catch (error) {
+    const message = 'Could not read the Git working tree.';
+    throw new AppError('INVALID_ARGS', message, BUILD_REASONS.git, error);
   }
-  refuse(
-    'git',
-    'Could not read the Git working tree. Run build in a Git checkout with UTF-8 filenames.',
-  );
 }
 
-async function sourceIndex(host: HostEnvironment, signal: AbortSignal) {
+async function sourceIndex(host: HostEnvironment, signal: AbortSignal, named: Set<string>) {
   const root = (await git(host, signal, 'rev-parse', '--show-toplevel')).replace(/\r?\n$/, '');
   const repo = { ...host, cwd: root };
-  const diff = ['diff', '--cached', '--name-only', '--no-renames', '-z'];
-  const [index, changes] = await Promise.all([
+  const statusFlags = ['--porcelain=v1', '-z', '--no-renames', '--untracked-files=all'];
+  const [index, status] = await Promise.all([
     git(repo, signal, 'ls-files', '--stage', '-z'),
-    git(repo, signal, ...diff, '--no-ext-diff', '--no-textconv'),
+    git(repo, signal, '--no-optional-locks', 'status', '--ignore-submodules=all', ...statusFlags),
   ]);
-  const tracked = new Map<string, IndexEntry>();
+  const tracked = new Set<string>();
   for (const row of index.split('\0').filter(Boolean)) {
     const tab = row.indexOf('\t');
     const file = row.slice(tab + 1);
-    const [mode, oid, stage] = row.slice(0, tab).split(' ');
-    if (mode === '160000') refuse('submodule', 'Build source contains a submodule:', file);
-    if (!mode || !oid || stage !== '0') refuse('git', 'Resolve the Git conflict in', file);
-    tracked.set(file, { mode, oid });
+    if (row.startsWith('160000 ')) refuse('submodule', 'Build source contains a submodule:', file);
+    if (row[tab - 1] !== '0') refuse('git', 'Resolve the Git conflict in', file);
+    tracked.add(file);
   }
-  return { root, tracked, changed: new Set(changes.split('\0').filter(Boolean)) };
+  const changed = new Set<string>();
+  const untracked: string[] = [];
+  for (const row of status.split('\0').filter(Boolean)) {
+    const file = row.slice(3);
+    if (tracked.has(file)) changed.add(file);
+    else if (row.startsWith('?? ') && !named.has(file)) untracked.push(file);
+  }
+  return { root, tracked, changed, untracked };
 }
 
 function inspect(root: string, file: string) {
@@ -100,146 +105,121 @@ function inspect(root: string, file: string) {
     if (!parent.isDirectory())
       refuse('path', 'Cannot stage through a link or non-directory:', file);
   }
-  return lstatSync(path.join(root, file), { throwIfNoEntry: false });
+  const stat = lstatSync(path.join(root, file), { throwIfNoEntry: false });
+  if (stat && !stat.isFile() && !stat.isSymbolicLink())
+    refuse('path', 'Expected a working file:', file);
+  return stat;
 }
 
-function blobHash(entry: IndexEntry | undefined, bytes: number) {
-  return createHash(entry?.oid.length === 64 ? 'sha256' : 'sha1').update('blob ' + bytes + '\0');
-}
+const readFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 
-async function stageFile(
-  source: string,
-  dest: string,
-  file: string,
-  entry: IndexEntry | undefined,
-  stat: Stats,
-  signal: AbortSignal,
-) {
-  const input = await fs.open(
-    source,
-    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-  );
+async function copy(root: string, dest: string, file: string, stat: Stats, signal: AbortSignal) {
+  const input = await fs.open(path.join(root, file), readFlags);
   try {
     const opened = await input.stat();
     if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino)
       refuse('path', 'Source changed during staging:', file);
     await pipeline(
-      input.createReadStream(),
+      input.createReadStream({ autoClose: false }),
       createWriteStream(dest, { flags: 'wx', mode: stat.mode & 0o755 }),
       { signal },
     );
+    const after = await input.stat();
+    if (opened.ctimeMs !== after.ctimeMs || opened.size !== after.size)
+      refuse('path', 'Source changed during staging:', file);
   } finally {
     await input.close();
   }
   const { size: bytes } = await fs.stat(dest);
-  if (
-    bytes <= 1024 &&
-    /^version https:\/\/git-lfs\.github\.com\/spec\/v1\r?\n/.test(await fs.readFile(dest, 'utf8'))
-  )
+  const pointer = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\r?\n/;
+  if (bytes <= 1024 && pointer.test(await fs.readFile(dest, 'utf8')))
     refuse('pointer', 'Run git lfs pull to replace the Git LFS pointer in', file);
-  const hash = blobHash(entry, bytes);
-  for await (const chunk of createReadStream(dest, { signal })) hash.update(chunk);
-  const edited =
-    !!entry &&
-    (entry.oid !== hash.digest('hex') || entry.mode !== (stat.mode & 0o111 ? '100755' : '100644'));
-  return { path: file, bytes, edited };
+  return bytes;
 }
 
-// Expand links one component at a time: normalizing ".." before expanding a link can hide an escape.
-function stagedTarget(file: string, links: Map<string, string>, sourceDir: string) {
-  const parts = file.split('/');
-  const pending = [parts.pop()!];
-  let hops = 0;
-  while (pending.length) {
-    const part = pending.shift()!;
-    if (!part || part === '.') continue;
-    if (part === '..') {
-      if (!parts.pop()) refuse('escape', 'Link points outside the repository:', file);
-      continue;
-    }
-    const name = [...parts, part].join('/');
-    const link = links.get(name);
-    if (link) {
-      if (++hops > 40) return false;
-      pending.unshift(...link.split('/'));
-    } else {
-      const stat = lstatSync(path.join(sourceDir, name), { throwIfNoEntry: false });
-      if (!stat || stat.isSymbolicLink() || (pending.length && !stat.isDirectory())) return false;
-      parts.push(part);
-    }
-  }
-  return true;
+function checkTarget(root: string, resolved: string, file: string) {
+  const relative = path.relative(root, resolved);
+  if (relative.split(path.sep)[0] === '..' || path.isAbsolute(relative))
+    refuse('escape', 'Link points outside the repository:', file);
 }
 
 async function readLink(root: string, file: string) {
-  const source = path.join(root, file);
-  const target = await fs.readlink(source);
-  const relative = path.relative(root, path.resolve(path.dirname(source), target));
-  if (target.includes('\\') || relative.split(path.sep)[0] === '..' || path.isAbsolute(relative))
-    refuse('escape', 'Link points outside the repository:', file);
-  if (!path.isAbsolute(target)) return target;
-  return path.relative(path.dirname(source), target) || '.';
+  const dir = path.dirname(path.join(root, file));
+  const target = await fs.readlink(path.join(root, file));
+  if (target.includes('\\')) refuse('escape', 'Link points outside the repository:', file);
+  checkTarget(root, path.resolve(dir, target), file);
+  return path.isAbsolute(target) ? path.relative(dir, target) || '.' : target;
+}
+
+async function keepLink(root: string, link: Link) {
+  const dest = path.join(root, link.path);
+  try {
+    checkTarget(root, await fs.realpath(dest), link.path);
+    return true;
+  } catch (error) {
+    if (!['ENOENT', 'ELOOP', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? ''))
+      throw error;
+    await fs.unlink(dest);
+    for (let dir = path.dirname(dest); dir !== root; dir = path.dirname(dir)) {
+      if ((await fs.readdir(dir)).length) break;
+      await fs.rmdir(dir);
+    }
+    return false;
+  }
+}
+
+async function stageLinks(preview: Preview, links: Set<Link>, dir: string, signal: AbortSignal) {
+  if (!links.size) return;
+  const root = await fs.realpath(dir);
+  for (const link of links) {
+    signal.throwIfAborted();
+    await fs.symlink(link.target, path.join(root, link.path));
+  }
+  // Removing the last child of a directory can invalidate an earlier link to it.
+  let count: number;
+  do {
+    count = links.size;
+    for (const link of links) {
+      signal.throwIfAborted();
+      if (await keepLink(root, link)) continue;
+      links.delete(link);
+      preview.omitted.push({ path: link.path, target: link.target, reason: 'target-omitted' });
+    }
+  } while (links.size !== count);
+  for (const link of links) preview.files.push(link);
 }
 
 async function stageSources(
   host: HostEnvironment,
-  extra: string[],
+  named: Set<string>,
   sourceDir: string,
   signal: AbortSignal,
 ) {
-  const index = await sourceIndex(host, signal);
-  const { root, tracked, changed } = index;
+  const { root, tracked, changed, untracked } = await sourceIndex(host, signal, named);
   const projectDir = path.relative(root, await fs.realpath(host.cwd)) || '.';
-  const preview: Preview = { projectDir, files: [], omitted: [] };
-  const named = new Set(extra);
-  const links = new Map<string, string>();
-  for (const file of new Set([...tracked.keys(), ...changed, ...named])) {
+  const preview: Preview = { projectDir, files: [], omitted: [], untracked };
+  const links = new Set<Link>();
+  for (const file of new Set([...tracked, ...named])) {
     signal.throwIfAborted();
-    const entry = tracked.get(file);
     const stat = inspect(root, file);
-    const target = stat?.isSymbolicLink() ? await readLink(root, file) : undefined;
-    if (!named.has(file) && (!entry || !stat || secret.test(path.basename(file)))) {
-      preview.omitted.push({ path: file, reason: entry && stat ? 'secret' : 'missing' });
+    const target = stat?.isSymbolicLink() && (await readLink(root, file));
+    if (!named.has(file) && (!stat || secret.test(path.basename(file)))) {
+      preview.omitted.push({ path: file, reason: stat ? 'secret' : 'missing' });
       continue;
     }
-    if (!stat || !(stat.isFile() || target)) refuse('path', 'Expected a working file:', file);
+    if (!stat) refuse('path', 'Expected a working file:', file);
     const dest = path.join(sourceDir, file);
     await fs.mkdir(path.dirname(dest), { recursive: true });
+    const edited = changed.has(file);
     if (target) {
-      links.set(file, target);
-      continue;
+      links.add({ path: file, target, bytes: Buffer.byteLength(target), edited });
+    } else {
+      const bytes = await copy(root, dest, file, stat, signal);
+      preview.files.push({ path: file, bytes, edited });
     }
-    const source = path.join(root, file);
-    const result = await stageFile(source, dest, file, entry, stat, signal);
-    preview.files.push({ ...result, edited: changed.has(file) || result.edited });
   }
-  await stageLinks(preview, links, sourceDir, index, signal);
+  await stageLinks(preview, links, sourceDir, signal);
   return preview;
-}
-
-async function stageLinks(
-  preview: Preview,
-  links: Map<string, string>,
-  sourceDir: string,
-  { tracked, changed }: Awaited<ReturnType<typeof sourceIndex>>,
-  signal: AbortSignal,
-) {
-  for (const [file, target] of links) {
-    signal.throwIfAborted();
-    if (!stagedTarget(file, links, sourceDir)) {
-      preview.omitted.push({ path: file, reason: 'target-omitted', target });
-      continue;
-    }
-    await fs.symlink(target, path.join(sourceDir, file));
-    const entry = tracked.get(file);
-    const bytes = Buffer.byteLength(target);
-    const edited =
-      changed.has(file) ||
-      (!!entry &&
-        (entry.mode !== '120000' ||
-          entry.oid !== blobHash(entry, bytes).update(target).digest('hex')));
-    preview.files.push({ path: file, target, bytes, edited });
-  }
 }
 
 export async function withBuildSource<T>(
@@ -248,23 +228,18 @@ export async function withBuildSource<T>(
   signal: AbortSignal,
   consume: (preview: Preview, sourceDir: string) => Promise<T>,
 ) {
-  try {
-    const sourceDir = await makeHostTemporaryDirectory('agent-device-build-');
-    try {
-      const preview = await stageSources(host, extra, sourceDir, signal);
-      signal.throwIfAborted();
-      return await consume(preview, sourceDir);
-    } finally {
-      await fs.rm(sourceDir, { recursive: true, force: true });
-    }
-  } catch (error) {
+  function stagingError(error: unknown): never {
     if (signal.aborted) throw createRequestCanceledError();
     if (error instanceof AppError) throw error;
-    throw new AppError(
-      'COMMAND_FAILED',
-      'Could not stage build source.',
-      BUILD_REASONS.staging,
-      error,
-    );
+    const message = 'Could not stage build source.';
+    throw new AppError('COMMAND_FAILED', message, BUILD_REASONS.staging, error);
+  }
+  const dir = await makeHostTemporaryDirectory('agent-device-build-').catch(stagingError);
+  try {
+    const preview = await stageSources(host, new Set(extra), dir, signal).catch(stagingError);
+    if (signal.aborted) throw createRequestCanceledError();
+    return await consume(preview, dir);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true }).catch(stagingError);
   }
 }
