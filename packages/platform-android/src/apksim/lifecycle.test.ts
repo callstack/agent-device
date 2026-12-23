@@ -22,7 +22,10 @@ vi.mock('@agent-device/host-kit/command', async (importOriginal) => ({
   runCmdBackground: vi.fn(),
 }));
 
-const { kill } = vi.hoisted(() => ({ kill: vi.fn() }));
+const { kill, release } = vi.hoisted(() => ({
+  kill: vi.fn(),
+  release: vi.fn(async () => {}),
+}));
 vi.mock('@agent-device/host-kit/process', async (original) => ({
   ...(await original<typeof import('@agent-device/host-kit/process')>()),
   signalProcessGroupBestEffort: kill,
@@ -30,7 +33,7 @@ vi.mock('@agent-device/host-kit/process', async (original) => ({
 let pinned: (line: string) => Promise<Buffer>;
 let linkReply = '';
 vi.mock('./owner.ts', () => ({
-  reserveApksim: () => async () => {},
+  reserveApksim: () => release,
   registerApksimOwner: () => ({ control: pinned, current: () => true, release: async () => {} }),
 }));
 
@@ -66,6 +69,16 @@ function launch(
   );
   return { started, processes, stdout, stderr, end, control, controller };
 }
+
+test('a launch whose reservation cannot be given back ends the run it started', async () => {
+  const run = launch();
+  run.stdout.write('DROIDSIM-RUN idle');
+  release.mockRejectedValue(new Error('release failed'));
+  onTestFinished(() => void release.mockReset());
+  await expect(run.processes.reserved('demo', () => run.started)).rejects.toThrow('release failed');
+  expect(run.control.mock.calls.map(([line]) => line)).toEqual(['ping', 'quit']);
+  expect(run.processes.owns('demo', 'dev.example')).toBe(false);
+});
 
 test('launch waits for a complete idle marker and ping, then close stops only this instance', async () => {
   const run = launch();

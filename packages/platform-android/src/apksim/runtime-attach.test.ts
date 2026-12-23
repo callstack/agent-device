@@ -18,11 +18,26 @@ import {
   reserveApksim,
 } from './owner.ts';
 
-const state = vi.hoisted(() => ({ root: '' }));
+const state = vi.hoisted(() => ({ root: '', releaseFails: false }));
 vi.mock(import('./control.ts'), async (original) => ({
   ...(await original()),
   instanceRoot: () => state.root,
 }));
+vi.mock(import('@agent-device/host-kit/file'), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    tryAcquireProcessLock: (params) => {
+      const attempt = actual.tryAcquireProcessLock(params);
+      if (!state.releaseFails || attempt.status !== 'acquired') return attempt;
+      const release = async () => {
+        await attempt.acquisition.release();
+        throw new Error('release failed');
+      };
+      return { ...attempt, acquisition: { ...attempt.acquisition, release } };
+    },
+  };
+});
 
 const device = { platform: 'android', kind: 'simulator', id: 'apksim:d', name: 'd' } as const;
 const name = 'dev.example';
@@ -76,6 +91,7 @@ beforeEach(async () => {
   home = await fs.realpath(await mkdtempForTest('a'));
   state.root = path.join(home, '.apksim', 'run', 'd');
   await fs.mkdir(state.root, { recursive: true });
+  state.releaseFails = false;
   runtime = createAndroidPlatformRuntime(androidRuntimeHost());
   vi.spyOn(androidCli, 'resolveAndroidCli').mockResolvedValue('/cli/android');
 });
@@ -293,10 +309,12 @@ describe.skipIf(process.platform === 'win32')('an app that another process launc
     expect(await held()).toEqual([]);
   });
 
-  test('every attach fits the socket path that the inventory accepted', async () => {
+  test('an instance whose launch fits always attaches, and a longer path fails the binding', async () => {
     const rootIn = (length: number) => path.join(home, 'h'.repeat(length), '.apksim', 'run', 'd');
     let longest = 1;
     while (ownedEndpointFits(rootIn(longest + 1))) longest += 1;
+    state.root = rootIn(longest + 1);
+    await expect(bound()).rejects.toMatchObject({ code: 'INVALID_ARGS' });
     state.root = rootIn(longest);
     await fs.mkdir(state.root, { recursive: true });
     await startForeignApp();
@@ -349,24 +367,38 @@ describe.skipIf(process.platform === 'win32')('an app that another process launc
     expect(app.changes()).toEqual([]);
   });
 
-  test('a launch is refused while another open holds the instance or an app listens', async () => {
-    const processes = new ApksimProcesses();
-    const launch = async () =>
-      await processes.launch(
-        '/nonexistent/android',
-        'd',
-        name,
-        [],
-        async () => Buffer.from('pong'),
-        new AbortController().signal,
-      );
+  test('a launch or an install changes nothing while another daemon holds the instance', async () => {
+    const vacate = vi.spyOn(ApksimProcesses.prototype, 'vacate');
+    const session = await bound();
     const release = reserveApksim(state.root);
-    await expect(launch()).rejects.toMatchObject({ ...inUse, details: { retriable: true } });
+    await expect(session.open(input)).rejects.toMatchObject({
+      ...inUse,
+      details: { retriable: true, dispatched: 'no' },
+    });
+    expect(vacate).not.toHaveBeenCalled();
     await release();
+
+    const processes = new ApksimProcesses();
+    await processes.reserved('d', async () => {
+      await expect(session.open(input)).rejects.toMatchObject(refusedOpen);
+      // Its owner can start the app while a launch prepares the package.
+      const app = await startForeignApp();
+      const { signal } = new AbortController();
+      const control = async () => Buffer.from('pong');
+      await expect(
+        processes.launch('/nonexistent/android', 'd', name, [], control, signal),
+      ).rejects.toMatchObject(inUse);
+      expect(app.changes()).toEqual([]);
+    });
+  });
+
+  test('an attach whose reservation cannot be given back leaves no link', async () => {
     const app = await startForeignApp();
-    await expect(launch()).rejects.toMatchObject(inUse);
+    const session = await bound();
+    state.releaseFails = true;
+    await expect(session.open(input)).rejects.toThrow('release failed');
+    expect(await held()).toEqual([]);
+    await expect(session.tap()).rejects.toMatchObject(inUse);
     expect(app.changes()).toEqual([]);
-    // A refused launch gives the reservation back.
-    await reserveApksim(state.root)();
   });
 });

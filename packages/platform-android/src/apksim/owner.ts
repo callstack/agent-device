@@ -45,7 +45,8 @@ function ownerDir(base: string, owner: OwnerIdentity, kind: LinkKind) {
   const id = createHash('sha256')
     .update(JSON.stringify([owner.pid, owner.startTime]))
     .digest('hex')
-    .slice(0, 24);
+    // An attached link then never needs more bytes than the launched link of the same instance.
+    .slice(0, kind === ATTACHED ? 20 : 24);
   return path.join(base, kind + id);
 }
 
@@ -66,10 +67,9 @@ function attachedName(pin: number) {
   return (pin % 36 ** 4).toString(36).padStart(4, '0');
 }
 
-/** The links this daemon registers are longer than the instance's own `control.sock` path. */
+/** The link this daemon registers is longer than the instance's own `control.sock` path. */
 export function ownedEndpointFits(root: string): boolean {
-  const attached = linkOf(root, readCurrentOwnerIdentity(), ATTACHED, attachedName(0));
-  return unixSocketPathFits(launchedLink(root)) && unixSocketPathFits(attached);
+  return unixSocketPathFits(launchedLink(root));
 }
 
 function sameSocket(root: string, link: string) {
@@ -83,6 +83,8 @@ export type Attachment = () => ApksimRegistration | undefined;
 
 /** Controls the app that this daemon launched or attached to. */
 export function ownedApksimControl(root: string, attachment: Attachment): Control {
+  // A link that cannot fit fails the binding, before a request changes the instance.
+  endpointControl(launchedLink(root));
   return async (command, signal) => {
     const { link } = await requireOwnedSocket(root, attachment(), signal);
     return await endpointControl(link)(command, signal);
@@ -152,20 +154,25 @@ export function registerApksimOwner(
 }
 
 /**
- * Reserves the instance in the storage that every daemon of this user shares. A launch holds it from
- * before the spawn until its app is registered, so an attach never takes that app for a foreign one.
+ * Reserves the instance in the storage that every daemon of this user shares. A launch holds it until
+ * its app is registered, so an attach never takes that app for a foreign one.
  */
 export function reserveApksim(root: string): ProcessLockRelease {
   const attempt = tryAcquireProcessLock({
-    lockDirPath: path.join(storageOf(root), `.open-${path.basename(root)}.lock`),
+    // The lock helper guards `x.lock` with `x.reclaim.lock`, and `x.reclaim` is a valid instance name.
+    lockDirPath: path.join(storageOf(root), `.open-${path.basename(root)}.instance.lock`),
     owner: { ...readCurrentOwnerIdentity(), acquiredAtMs: Date.now() },
   });
   if (attempt.status === 'acquired') return attempt.acquisition.release;
-  throw new AppError('DEVICE_IN_USE', 'Another open is in progress on this apksim instance.', {
-    dispatched: 'no',
-    retriable: true,
-    hint: 'Retry after the other open finishes.',
-  });
+  throw new AppError(
+    'DEVICE_IN_USE',
+    'Another open or install is in progress on this apksim instance.',
+    {
+      dispatched: 'no',
+      retriable: true,
+      hint: 'Retry after it finishes.',
+    },
+  );
 }
 
 /**
@@ -179,25 +186,27 @@ export async function pinForeignApksim(
   signal: AbortSignal,
 ): Promise<ApksimRegistration | undefined> {
   if (!(await socketListens(path.join(root, 'control.sock'), signal))) return undefined;
-  return await withProcessLock({
-    acquire: async () => reserveApksim(root),
-    task: async () => {
-      const owner = readCurrentOwnerIdentity();
-      const app = registerApksimOwner(root, owner, ATTACHED, attachedName(pin));
-      let accepted = false;
-      try {
+  let app: ApksimRegistration | undefined;
+  let accepted = false;
+  try {
+    accepted = await withProcessLock({
+      acquire: async () => reserveApksim(root),
+      task: async () => {
+        const owner = readCurrentOwnerIdentity();
+        app = registerApksimOwner(root, owner, ATTACHED, attachedName(pin));
         // Every check reads the pinned socket, so a restart cannot swap the app that they describe.
-        accepted =
+        return (
           app.current() &&
           lstatIfPresent(app.link)?.uid === apksimDirectoryStat(root)?.uid &&
           !(await launchedByDaemon(root)) &&
-          (await showsPackage(app.control, packageName, signal));
-      } finally {
-        if (!accepted) await app.release();
-      }
-      return accepted ? app : undefined;
-    },
-  });
+          (await showsPackage(app.control, packageName, signal))
+        );
+      },
+    });
+    return accepted ? app : undefined;
+  } finally {
+    if (!accepted) await app?.release();
+  }
 }
 
 /** A daemon that crashed leaves its app to `daemon stop --clean`, so no other daemon attaches to it. */

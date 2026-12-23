@@ -49,6 +49,8 @@ type Attached = { kind: 'attached'; packageName: string; registration: ApksimReg
 /** What a session close leaves behind, so that a retry can finish while the app runs. */
 type Detached = { kind: 'detached'; packageName: string };
 
+type Running = Launched | Attached | Detached;
+
 export type AppCrash = { path: string; packageName: string };
 
 const INT32_LIMIT = 2 ** 31;
@@ -144,7 +146,7 @@ function startHint(errno: string): string {
 }
 
 export class ApksimProcesses {
-  private readonly running = new Map<string, Launched | Attached | Detached>();
+  private readonly running = new Map<string, Running>();
   private pins = 0;
   /** The latest run that opened on each instance. It stays after the exit, to name its crash. */
   private readonly opened = new Map<string, Launched>();
@@ -262,6 +264,26 @@ export class ApksimProcesses {
       throw attachedAppStopped();
   }
 
+  /**
+   * Changes the instance while no other daemon launches, installs or attaches. A run that `work`
+   * started ends when the reservation cannot be given back, because the open then fails.
+   */
+  async reserved(instance: string, work: () => Promise<void>): Promise<void> {
+    let run = undefined as Running | undefined;
+    try {
+      await withProcessLock({
+        acquire: async () => reserveApksim(instanceRoot(instance)),
+        task: async () => {
+          await work();
+          run = this.running.get(instance);
+        },
+      });
+    } catch (error) {
+      if (run && this.running.get(instance) === run) await this.stop(instance);
+      throw error;
+    }
+  }
+
   /** Makes room for a launch or an install. It never ends or replaces an attached app. */
   async vacate(instance: string, control: Control, signal: AbortSignal): Promise<void> {
     if (
@@ -293,24 +315,7 @@ export class ApksimProcesses {
     signal: AbortSignal,
     link?: string,
   ): Promise<void> {
-    await withProcessLock({
-      acquire: async () => reserveApksim(instanceRoot(instance)),
-      task: async () => {
-        if (await instanceListens(instance, signal)) throw instanceInUse(instance);
-        await this.start(androidCli, instance, packageName, args, control, signal, link);
-      },
-    });
-  }
-
-  private async start(
-    androidCli: string,
-    instance: string,
-    packageName: string,
-    args: string[],
-    control: Control,
-    signal: AbortSignal,
-    link?: string,
-  ): Promise<void> {
+    if (await instanceListens(instance, signal)) throw instanceInUse(instance);
     signal.throwIfAborted();
     this.opened.delete(instance);
     const earlierReport = readCrashReport(instance)?.identity;

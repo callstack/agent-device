@@ -237,10 +237,12 @@ export function bindApksim(
         if (pending) return { appBundleId: name, commit, timing: {} };
       }
       const cli = await androidCli();
-      await processes.vacate(instance, startup, signal);
-      if (launch.apk) await installPackage(cli, instance, launch.apk, name, signal, launch.fresh);
-      else await prepareInstalledPackage(cli, instance, name, signal, launch.fresh);
-      await processes.launch(cli, instance, name, launch.args, startup, signal, link);
+      await processes.reserved(instance, async () => {
+        await processes.vacate(instance, startup, signal);
+        if (launch.apk) await installPackage(cli, instance, launch.apk, name, signal, launch.fresh);
+        else await prepareInstalledPackage(cli, instance, name, signal, launch.fresh);
+        await processes.launch(cli, instance, name, launch.args, startup, signal, link);
+      });
       return { appBundleId: name, timing: {} };
     },
     deployApp: async (input) => {
@@ -252,8 +254,10 @@ export function bindApksim(
       if (input.replaceExisting && input.app !== name)
         throw new AppError('INVALID_ARGS', 'Reinstall requires the APK package name.');
       const cli = await androidCli();
-      await processes.vacate(instance, startup, signal);
-      await installPackage(cli, instance, apk, name, signal, input.replaceExisting);
+      await processes.reserved(instance, async () => {
+        await processes.vacate(instance, startup, signal);
+        await installPackage(cli, instance, apk, name, signal, input.replaceExisting);
+      });
       return { packageName: name, launchTarget: name };
     },
     closeApplication: async (input) => {

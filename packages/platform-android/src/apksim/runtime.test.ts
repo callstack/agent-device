@@ -17,6 +17,10 @@ vi.mock(import('./control.ts'), async (original) => ({
   ...(await original()),
   instanceRoot: (name: string) => '/test/apksim/' + name,
 }));
+vi.mock(import('./owner.ts'), async (original) => ({
+  ...(await original()),
+  reserveApksim: () => async () => {},
+}));
 
 test('a canceled request reports its cancellation before it looks for the Android CLI', async () => {
   const runtime = createAndroidPlatformRuntime(androidRuntimeHost());
@@ -255,7 +259,6 @@ test.each([
     const runtime = createAndroidPlatformRuntime(androidRuntimeHost());
     vi.spyOn(ApksimProcesses.prototype, 'requireStopped').mockResolvedValue();
     vi.spyOn(packages, 'prepareInstalledPackage').mockResolvedValue();
-    vi.spyOn(await import('./owner.ts'), 'reserveApksim').mockReturnValue(async () => {});
     try {
       const failure: unknown = await withDiagnosticsScope({ logPath, debug: true }, () =>
         withCommandHost(
