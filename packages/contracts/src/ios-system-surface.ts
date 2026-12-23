@@ -9,7 +9,7 @@
  */
 
 /** Why a system surface is served in place; carried at snapshot-response level as provenance. */
-export type IosSystemSurfaceKind = 'web-auth' | 'payment';
+export type IosSystemSurfaceKind = 'web-auth' | 'payment' | 'in-app-purchase';
 
 /**
  * How a capture of ordinary app content names its surface in a `PostActionSurfaceChange`
@@ -40,6 +40,11 @@ export const IOS_SYSTEM_SURFACE_HOSTS: readonly IosSystemSurfaceHost[] = Object.
     bundleId: 'com.apple.PassbookUIService',
     kind: 'payment' as const,
     processExecutable: 'PassbookUIService.app/PassbookUIService',
+  }),
+  Object.freeze({
+    bundleId: 'com.apple.ios.StoreKitUIService',
+    kind: 'in-app-purchase' as const,
+    processExecutable: 'StoreKitUIService.app/StoreKitUIService',
   }),
 ]);
 
@@ -72,6 +77,7 @@ export type IosSystemSurfaceProvenance = Readonly<{
 const SURFACE_NOUN: Readonly<Record<IosSystemSurfaceKind, string>> = Object.freeze({
   'web-auth': 'a system web sign-in sheet',
   payment: 'the system Apple Pay sheet',
+  'in-app-purchase': 'the system App Store purchase sheet',
 });
 
 /**
