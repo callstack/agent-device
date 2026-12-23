@@ -22,14 +22,16 @@ import {
   buildSnapshotNodeMap,
   findNearestScrollableAncestor,
   findSnapshotAncestor,
+  normalizeType,
 } from '@agent-device/contracts/snapshot';
-import { intersectRects, isPositiveFiniteRect } from '@agent-device/kernel/rect';
+import { containsPoint, intersectRects, isPositiveFiniteRect } from '@agent-device/kernel/rect';
 import {
   areCapturedRectsAtSamePosition,
   isCapturedRectWithin,
 } from '@agent-device/kernel/rect-center';
 import {
   SNAPSHOT_COVERING_LABEL_MAX_LENGTH,
+  type Point,
   type SnapshotCoveringNode,
   type SnapshotNode,
 } from '@agent-device/kernel/snapshot';
@@ -282,6 +284,9 @@ async function refuseUnreachedTarget(
       if (nodes && isVirtualContainerHost(nodes, node, verdict.receiver)) {
         return;
       }
+      if (nodes && isNonOverlappingTabBarSibling(nodes, node, point, verdict.receiver)) {
+        return;
+      }
       if (!nodes || !isNestedTouchControl(nodes, node)) {
         throw coveredRefusal(resolved, node, action, verdict.receiver);
       }
@@ -336,6 +341,75 @@ function isVirtualContainerHost(
       : null,
   );
   return matched !== null && matched !== undefined;
+}
+
+// iOS 27 detached prominent UITabBar items can answer hit-tests at a sibling tab's center;
+// admit only when the receiver matches a non-overlapping sibling under the same TabBar ancestor.
+function isNonOverlappingTabBarSibling(
+  nodes: SnapshotNode[],
+  node: SnapshotNode,
+  point: Point,
+  receiver: TouchReceiverElement,
+): boolean {
+  if (!isPositiveFiniteRect(node.rect) || !isPositiveFiniteRect(receiver.rect)) return false;
+  if (
+    !containsPoint(node.rect, point.x, point.y) ||
+    containsPoint(receiver.rect, point.x, point.y)
+  ) {
+    return false;
+  }
+  if (!isTabBarItemNode(node) || isNestedTouchControl(nodes, node)) return false;
+  const nodeByIndex = buildSnapshotNodeMap(nodes);
+  const tabBar = findTabBarAncestor(nodes, node, nodeByIndex);
+  if (!tabBar) return false;
+  const receiverId = normalizeReceiverText(receiver.identifier);
+  const receiverLabel = normalizeReceiverText(receiver.label);
+  if (!receiverId && !receiverLabel) return false;
+  return nodes.some((candidate) => {
+    if (candidate.index === node.index || !isPositiveFiniteRect(candidate.rect)) return false;
+    if (!isTabBarItemNode(candidate) || containsPoint(candidate.rect, point.x, point.y)) {
+      return false;
+    }
+    if (findTabBarAncestor(nodes, candidate, nodeByIndex)?.index !== tabBar.index) return false;
+    if (!areCapturedRectsAtSamePosition(receiver.rect, candidate.rect)) return false;
+    const candidateId = normalizeReceiverText(candidate.identifier);
+    if (receiverId !== candidateId) return false;
+    const candidateLabel = normalizeReceiverText(candidate.label);
+    return receiverId
+      ? !receiverLabel || !candidateLabel || receiverLabel === candidateLabel
+      : receiverLabel === candidateLabel;
+  });
+}
+
+function findTabBarAncestor(
+  nodes: SnapshotNode[],
+  candidate: SnapshotNode,
+  nodeByIndex: ReadonlyMap<number, SnapshotNode>,
+): SnapshotNode | null {
+  const result = findSnapshotAncestor<SnapshotNode | false>(
+    nodes,
+    candidate,
+    nodeByIndex,
+    (ancestor) => {
+      const type = normalizeType(ancestor.type ?? '');
+      const role = normalizeType(ancestor.role ?? '');
+      if (type === 'tabbar' || role === 'uitabbar') return ancestor;
+      return type === 'other' || type === 'group' ? null : false;
+    },
+  );
+  return result || null;
+}
+
+function isTabBarItemNode(node: SnapshotNode): boolean {
+  const type = normalizeType(node.type ?? '');
+  const role = normalizeType(node.role ?? '');
+  return (
+    type === 'button' || type === 'tab' || role === '_uitabbutton' || role === 'uitabbarbutton'
+  );
+}
+
+function normalizeReceiverText(text: string | undefined): string {
+  return text?.replaceAll(/\s+/g, ' ').trim() ?? '';
 }
 
 function unnamedTargetAtScrollEdge(resolved: ResolvedElementTarget): boolean {
