@@ -135,36 +135,3 @@ test.each([true, false])(
     expect(hostShell).toHaveBeenCalledTimes(1);
   },
 );
-
-const crashDialogWindow = (owner: string) => ({
-  stdout:
-    `  Window #5 Window{16ba674 u0 Application Error: ${pkg}}:\n` +
-    '    mDisplayId=0 rootTaskId=1 mSession=Session{ace8ba6 576:1000}\n' +
-    `    ${owner} appop=NONE\n`,
-  stderr: '',
-  exitCode: 0,
-});
-const helperTimeout = new AppError('COMMAND_FAILED', 'Android snapshot helper timed out', {
-  reason: 'android_snapshot_helper_session_request_timeout',
-});
-
-test('a helper launch that timed out under the crash dialog of the app is a dispatched launch', async () => {
-  helper.mockRejectedValue(helperTimeout);
-  hostShell.mockResolvedValue(
-    crashDialogWindow('mOwnerUid=1000 showForAllUsers=true package=android'),
-  );
-  await expect(isolated(() => openAndroidApp(ANDROID_EMULATOR, pkg))).resolves.toBe(pkg);
-  expect(hostShell.mock.calls.map(([args]) => args)).toEqual([
-    ['shell', 'dumpsys', 'window', 'windows'],
-  ]);
-});
-
-test('a helper launch that timed out without the crash dialog keeps its error', async () => {
-  helper.mockRejectedValue(helperTimeout);
-  hostShell.mockResolvedValue(
-    crashDialogWindow(`mOwnerUid=10271 showForAllUsers=false package=${pkg}`),
-  );
-  await expect(isolated(() => openAndroidApp(ANDROID_EMULATOR, pkg))).rejects.toBe(helperTimeout);
-  hostShell.mockRejectedValue(new Error('adb lost'));
-  await expect(isolated(() => openAndroidApp(ANDROID_EMULATOR, pkg))).rejects.toBe(helperTimeout);
-});

@@ -302,14 +302,6 @@ async function tryAndroidHelperLaunch(
     action: 'app',
     signal: options.signal,
     input: { kind: 'open', packageName },
-  }).catch(async (error: unknown) => {
-    // Android holds `am start -W` while it shows the crash dialog, so that launch is over.
-    const { isAndroidSnapshotHelperSessionRequestTimeout } =
-      await import('./snapshot-helper-session-protocol.ts');
-    if (!isAndroidSnapshotHelperSessionRequestTimeout(error)) throw error;
-    const { showsAndroidCrashDialog } = await import('./launch-ended.ts');
-    if (!(await showsAndroidCrashDialog(device, packageName, options.signal))) throw error;
-    return { kind: 'launched' as const, output: `Status: ok\nActivity: ${packageName}/` };
   });
   if (!result) return undefined;
   if (

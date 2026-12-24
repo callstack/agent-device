@@ -364,6 +364,11 @@ test.each([
 test.each([
   ['with window data', [], { foregroundWindowPackage: 'com.example.app' }],
   ['without window data', [{ bundleId: 'com.example.app' }], {}],
+  [
+    'behind another app',
+    [{ bundleId: 'com.example.app' }],
+    { foregroundWindowPackage: 'com.example.other' },
+  ],
 ])(
   'an Android snapshot of the opened app %s needs no state read',
   async (_label, nodes, metadata) => {

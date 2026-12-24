@@ -99,7 +99,7 @@ async function openWithCapturedSnapshot(
   openData: Record<string, unknown> | undefined,
   snapshot: Record<string, unknown> | undefined,
 ): Promise<DaemonResponse> {
-  if (snapshot && showsAnotherAndroidApp(snapshot, params.ref.session.appBundleId)) {
+  if (snapshot && lacksOpenedAndroidApp(snapshot, params.ref.session.appBundleId)) {
     const exit = await confirmedExit(params, openData);
     if (exit) {
       return openWithInitialSnapshotFailure(
@@ -115,15 +115,12 @@ async function openWithCapturedSnapshot(
   return { ok: true, data: { ...openData, snapshot } };
 }
 
-function showsAnotherAndroidApp(
+function lacksOpenedAndroidApp(
   snapshot: Record<string, unknown>,
   appBundleId: string | undefined,
 ): boolean {
   const { androidSnapshot } = readSerializedSnapshotCaptureAnnotations(snapshot);
-  if (!androidSnapshot) return false;
-  const foreground = androidSnapshot.foregroundWindowPackage;
-  if (foreground) return foreground !== appBundleId;
-  // A capture without window data can still hold the content of the opened app.
+  if (!androidSnapshot || androidSnapshot.foregroundWindowPackage === appBundleId) return false;
   const nodes = Array.isArray(snapshot.nodes) ? snapshot.nodes : [];
   return !nodes.some((node: { bundleId?: unknown }) => node.bundleId === appBundleId);
 }
