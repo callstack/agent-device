@@ -275,11 +275,7 @@ async function readCloudAllocationProgress(
 function readSafeProgressDeadline(body: Record<string, unknown>, accessToken: string) {
   const deadline = canonicalCloudTimestamp(body.deadlineAt);
   if (!deadline) return;
-  const credentials = [
-    accessToken,
-    readScopedToken(body.attach, true),
-    readScopedToken(body.attach, false),
-  ].filter((token): token is string => Boolean(token));
+  const credentials = withScopedTokens([accessToken], body);
   if (!containsCloudCredential([body.deadlineAt, deadline], credentials)) return deadline;
 }
 
@@ -413,9 +409,12 @@ export function assertSafeAllocationId(
 }
 
 function sessionCredentials(access: CloudAccess, body?: Record<string, unknown>) {
+  return withScopedTokens([access.accessToken, ...(access.credentials ?? [])], body);
+}
+
+function withScopedTokens(credentials: readonly string[], body?: Record<string, unknown>) {
   return [
-    access.accessToken,
-    ...(access.credentials ?? []),
+    ...credentials,
     readScopedToken(body?.attach, false),
     readScopedToken(body?.attach, true),
   ].filter((value): value is string => value !== undefined);
@@ -450,6 +449,7 @@ async function requestCreateResponse(
     const response = requireCloudApiAnswer(await fetch(url, init), url.origin);
     const { status } = response;
     if (status === 404 || status === 405 || isDefinitiveCreateStatus(status)) observeRefusal();
+    if (status >= 500) return await readCreateServerFailure(response, url, credentials);
     return await readCreateResponse(response, needs, url);
   } catch (error) {
     if (!(error instanceof AppError)) return RETRY_CREATION;
@@ -467,7 +467,6 @@ async function readCreateResponse(
   url: URL,
 ): Promise<CreateAnswer> {
   const { status } = response;
-  if (status >= 500) return await readCreateServerFailure(response, url);
   if (status === 404 || status === 405) {
     // A plain create route has no typed meaning for these, so its explanation is shown as for any
     // other unclassified refusal.
@@ -498,7 +497,11 @@ async function readCreateResponse(
 }
 
 // Replay an ambiguous server failure. A named refusal ended this attempt without a booking.
-async function readCreateServerFailure(response: Response, url: URL): Promise<CreateAnswer> {
+async function readCreateServerFailure(
+  response: Response,
+  url: URL,
+  credentials: readonly string[],
+): Promise<CreateAnswer> {
   const { status } = response;
   const refusal =
     status === 503
@@ -512,7 +515,13 @@ async function readCreateServerFailure(response: Response, url: URL): Promise<Cr
   }
   const body = asCloudRecord(await readBoundedCloudJson(response, MAX_SESSION_RESPONSE_BYTES));
   if (body?.error !== refusal.reason) return RETRY_CREATION;
-  throw serverCreateRejection(status, refusal.reason, body, response.headers.get('retry-after'));
+  throw serverCreateRejection(
+    status,
+    refusal.reason,
+    body,
+    response.headers.get('retry-after'),
+    withScopedTokens(credentials, body),
+  );
 }
 
 async function readCreateRefusal(

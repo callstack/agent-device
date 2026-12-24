@@ -152,15 +152,20 @@ export function withholdRevealingProse(error: AppError, credentials: readonly st
   if (!recorded) return error;
   if (!recorded.fields.every(isPlainServerText)) return recorded.withheld;
   const strings = collectStrings([recorded.fields, error.message, error.details]);
+  return revealsCloudCredential(strings, credentials) ? recorded.withheld : error;
+}
+
+export function revealsCloudCredential(
+  strings: readonly string[],
+  credentials: readonly string[],
+): boolean {
   const views = [...strings, strings.join('')];
   const texts = views.map(comparable);
   return credentials.some((credential) => {
     if (credential && views.some((view) => view.includes(credential))) return true;
     const secret = comparable(secretPart(credential));
     return texts.some((text) => revealsSecret(text, secret));
-  })
-    ? recorded.withheld
-    : error;
+  });
 }
 
 // A percent escape, or the start of one at the end of a field, so an escape split across fields

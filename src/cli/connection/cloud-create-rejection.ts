@@ -3,11 +3,15 @@
 // refusal are micro-USD strings, shown as dollars (see cloud-account-blockers.ts).
 
 import { AppError, CLOUD_ATTACHMENT_REASONS } from '@agent-device/kernel/errors';
+import { redactDiagnosticData } from '@agent-device/kernel/redaction';
 import { isCanonicalPackageName } from '@agent-device/contracts/hosted-attachment';
 import {
   cloudRejectionCode,
+  isCloudText,
   readCloudServerText,
   recordCloudServerProse,
+  revealsCloudCredential,
+  withholdRevealingProse,
 } from '../cloud-response.ts';
 import { CLOUD_SESSION_API_REASONS } from './cloud-session-api-reasons.ts';
 import { hostedPluginRequiredError } from './cloud-plugin-attachment.ts';
@@ -96,13 +100,19 @@ export function serverCreateRejection(
   reason: (typeof CLOUD_SESSION_API_REASONS)['vendorUnavailable' | 'appPreloadFailed']['reason'],
   body: Record<string, unknown>,
   retryAfter: string | null,
+  credentials: readonly string[],
 ): AppError {
   const vendor = reason === CLOUD_SESSION_API_REASONS.vendorUnavailable.reason;
   const fallback = vendor
     ? 'A busy device or a provider outage may have prevented the booking.'
     : 'The cloud provider could not preload the app from --app-url.';
   const seconds = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) : undefined;
-  const delay = seconds !== undefined && Number.isSafeInteger(seconds) ? seconds : undefined;
+  const delay =
+    seconds !== undefined &&
+    Number.isSafeInteger(seconds) &&
+    !revealsCloudCredential([String(seconds)], credentials)
+      ? seconds
+      : undefined;
   const retry = delay === undefined ? '' : ` Wait ${delay} s before retrying.`;
   const step = vendor
     ? ' Run agent-device connect again, or choose another offering with --vendor.'
@@ -115,11 +125,16 @@ export function serverCreateRejection(
       ...(vendor && { retriable: true }),
       hint: `Nothing was booked.${retry}${step}`,
     });
-  const message = readCloudServerText(body.message) ?? readCloudServerText(body.detail);
   const plain = makeError(fallback);
-  return message
-    ? recordCloudServerProse(makeError(message), [body.message, body.detail], plain)
-    : plain;
+  const raw = isCloudText(body.message) ? body.message : body.detail;
+  if (typeof raw !== 'string' || redactDiagnosticData({ hint: raw }).hint !== raw.trim())
+    return plain;
+  const message = readCloudServerText(raw);
+  if (!message) return plain;
+  return withholdRevealingProse(
+    recordCloudServerProse(makeError(message), [body.message, body.detail], plain),
+    credentials,
+  );
 }
 
 export function appSourceUnsupported(status: 400 | 404 | 405): AppError {

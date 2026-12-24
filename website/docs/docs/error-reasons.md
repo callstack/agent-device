@@ -161,7 +161,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `rate_limited` | The cloud service rate limited session starts for longer than the connect budget allows. |
 | `cloud_transport_unsupported` | The cloud session uses an attachment transport this CLI cannot drive. |
 | `cloud_session_invalid` | The cloud API returned an invalid session response. |
-| `vendor_unavailable` | A busy device or a provider outage can prevent a booking. A refused booking starts no session. A failed renewal leaves the session running. |
+| `vendor_unavailable` | A busy device or a provider outage can prevent a booking. A refused booking starts no session. A failed renewal leaves an established session running. A first connection that fails during renewal rolls back the new session. |
 | `client_upgrade_required` | The cloud service refuses this agent-device version for the request; upgrade agent-device and retry. |
 | `cloud_session_not_found` | The hosted broker could not find the session for the current credential. |
 | `setup_required` | The cloud account has not finished setup, so it cannot start a session yet. |
@@ -909,7 +909,7 @@ These reasons can come from more than one command.
 | `rate_limited` | The cloud service rate limited session starts for longer than the connect budget allows. |
 | `cloud_transport_unsupported` | The cloud session uses an attachment transport this CLI cannot drive. |
 | `cloud_session_invalid` | The cloud API returned an invalid session response. |
-| `vendor_unavailable` | A busy device or a provider outage can prevent a booking. A refused booking starts no session. A failed renewal leaves the session running. |
+| `vendor_unavailable` | A busy device or a provider outage can prevent a booking. A refused booking starts no session. A failed renewal leaves an established session running. A first connection that fails during renewal rolls back the new session. |
 | `client_upgrade_required` | The cloud service refuses this agent-device version for the request; upgrade agent-device and retry. |
 | `cloud_session_not_found` | The hosted broker could not find the session for the current credential. |
 | `setup_required` | The cloud account has not finished setup, so it cannot start a session yet. |

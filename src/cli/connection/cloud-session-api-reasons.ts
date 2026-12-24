@@ -35,7 +35,7 @@ export const CLOUD_SESSION_API_REASONS = {
   transportUnsupported: { reason: 'cloud_transport_unsupported', commands: ['connect'] },
   // The cloud API returned an invalid session response.
   invalidSession: { reason: 'cloud_session_invalid', commands: ['connect'] },
-  // A busy device or a provider outage can prevent a booking. A refused booking starts no session. A failed renewal leaves the session running.
+  // A busy device or a provider outage can prevent a booking. A refused booking starts no session. A failed renewal leaves an established session running. A first connection that fails during renewal rolls back the new session.
   vendorUnavailable: { reason: 'vendor_unavailable', commands: ['connect'] },
   // The cloud service refuses this agent-device version for the request; upgrade agent-device and retry.
   clientUpgradeRequired: { reason: 'client_upgrade_required', commands: ['connect'] },

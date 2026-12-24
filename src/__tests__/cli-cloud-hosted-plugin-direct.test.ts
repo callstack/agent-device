@@ -10,7 +10,7 @@ import {
   withConnectionLock,
 } from '../cli/connection/cloud-connection-record.ts';
 import { hostedReadinessReply, runCliCapture } from './cli-capture.ts';
-import { cloudEnv, hostedDevice, locationOf } from './cli-cloud-session.fixtures.ts';
+import { cloudEnv, hostedDevice, locationOf, stubCloudApi } from './cli-cloud-session.fixtures.ts';
 
 // A plugin that asks for the direct attachment. Core never names the vendor behind it.
 const PACKAGE = '@fixture-vendor/direct-device';
@@ -415,46 +415,78 @@ test.each([true, false])('a refused booking explains the delay once (json %s)', 
   ).toHaveLength(1);
 });
 
-test.each(['key', 'control', 'long'])(
-  'checks the full booking message before display (%s)',
+test.each(['key', 'control', 'URL', 'bearer', 'scoped', 'daemon', 'preload'])(
+  'withholds unsafe %s prose in text and JSON without losing the retry delay',
   async (kind) => {
     const env = fixtureEnv();
-    const suffix =
-      kind === 'key' ? env.AGENT_DEVICE_CLOUD_API_KEY : kind === 'control' ? '\u001b[31m' : 'end';
+    const appUrl = 'https://archives.example/app.zip';
+    const echoes: Record<string, string> = {
+      key: 'x'.repeat(500) + env.AGENT_DEVICE_CLOUD_API_KEY,
+      control: '\u001b[31m',
+      URL: 'https://example.test/download?token=other-secret',
+      bearer: 'Bearer another-secret',
+      scoped: token,
+      daemon: renewedToken,
+      preload: appUrl,
+    };
+    const preload = kind === 'preload';
+    const reason = preload ? 'app_preload_failed' : 'vendor_unavailable';
+    const local = preload ? 'could not preload the app' : 'busy device or a provider outage';
+    const attach = { token, daemonAuthToken: renewedToken };
     stubCloud(() =>
       Response.json(
-        { error: 'vendor_unavailable', message: 'x'.repeat(500) + suffix },
-        { status: 503, headers: { 'Retry-After': '1.5' } },
+        { error: reason, message: `Unsafe echo ${echoes[kind]}`, attach },
+        { status: preload ? 502 : 503, headers: { 'Retry-After': '12' } },
       ),
     );
-    const refused = await runCliCapture(connect, { env });
-    const error = JSON.parse(refused.stdout).error;
-    expect(error.details.reason).toBe('vendor_unavailable');
-    expect(error.details).not.toHaveProperty('retryAfterSeconds');
-    if (kind === 'long') expect(error.message).toMatch(/x{500}…$/);
-    else {
-      expect(error.message).toMatch(/busy device or a provider outage/);
-      expect(refused.stdout).not.toContain('xxxx');
-      expect(refused.stdout).not.toContain(env.AGENT_DEVICE_CLOUD_API_KEY);
+    for (const json of [true, false]) {
+      const args = json ? connect : connect.slice(0, -1);
+      const refused = await runCliCapture(preload ? [...args, '--app-url', appUrl] : args, { env });
+      const output = refused.stdout + refused.stderr;
+      expect(output).not.toContain('Unsafe echo');
+      expect(output).not.toContain(echoes[kind]);
+      expect(output).toContain(local);
+      expect(output).toContain('12 s');
+      if (json)
+        expect(JSON.parse(refused.stdout).error.details).toMatchObject({
+          reason,
+          retryAfterSeconds: 12,
+        });
     }
   },
 );
 
-test('withholds the archive URL from a failed preload but keeps the retry delay', async () => {
+test.each(['1.5', 'Wed, 21 Oct 2026 07:28:00 GMT', '9007199254740993', '12345678'])(
+  'bounds the service message and omits an unsafe or unsupported delay %s',
+  async (delay) => {
+    const env = { ...fixtureEnv(), AGENT_DEVICE_CLOUD_API_KEY: 'test-12345678-value' };
+    stubCloud(() =>
+      Response.json(
+        { error: 'vendor_unavailable', message: 'x'.repeat(501) },
+        { status: 503, headers: { 'Retry-After': delay } },
+      ),
+    );
+    const refused = await runCliCapture(connect, { env });
+    const error = JSON.parse(refused.stdout).error;
+    expect(error.details).not.toHaveProperty('retryAfterSeconds');
+    expect(error.message).toMatch(/x{500}…$/);
+    expect(refused.stdout).not.toContain(delay);
+  },
+);
+
+test('keeps the wait time beside unconfirmed cleanup when the refusal has no message', async () => {
   const env = fixtureEnv();
-  const appUrl = 'https://archives.example/app.zip';
-  stubCloud(() =>
+  const api = stubCloudApi();
+  api.mockResolvedValueOnce(
     Response.json(
-      { error: 'app_preload_failed', message: `Could not fetch ${appUrl}` },
-      { status: 502, headers: { 'Retry-After': '12' } },
+      { error: 'vendor_unavailable' },
+      { status: 503, headers: { 'Retry-After': '23' } },
     ),
   );
-  const refused = await runCliCapture([...connect, '--app-url', appUrl], { env });
-  expect(refused.stdout).not.toContain(appUrl);
-  expect(JSON.parse(refused.stdout).error).toMatchObject({
-    message: expect.stringContaining('could not preload the app from --app-url'),
-    details: { reason: 'app_preload_failed', retryAfterSeconds: 12 },
-  });
+  api.mockResolvedValue(new Response(null, { status: 503 }));
+  const refused = await runCliCapture(connect.slice(0, -1), { env });
+  expect(refused.stderr).toContain('disconnect');
+  expect(refused.stderr).toContain('23 s');
 });
 
 const UPGRADE_MESSAGE = 'Revyl needs a newer client: upgrade agent-device to 0.22.2 or later.';
