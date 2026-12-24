@@ -1766,7 +1766,7 @@ For a hosted simulator, pass its `--session`. For a local simulator, use a separ
 
 The CLI renews an existing device lease while the builder works. If the lease ends, the build continues. On a successful download, `build_lease_lost` names the saved file. Reconnect and run the printed install command.
 
-Press Ctrl-C to stop renewing the lease and request build cancellation. The CLI waits up to 10 seconds for confirmation. Press Ctrl-C again to stop waiting. The job may still be running if you leave before confirmation.
+While the builder runs, press Ctrl-C to stop renewing the lease and request build cancellation. The CLI waits up to 10 seconds for confirmation. Press Ctrl-C again to stop waiting. The job may still be running if you leave before confirmation.
 
 Install checks the download and returns the bundle ID to open. The first snapshot must succeed without activating the target. The simulator’s reported capabilities determine the result in `data.stage`:
 

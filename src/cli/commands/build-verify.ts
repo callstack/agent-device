@@ -143,23 +143,13 @@ export async function prepareVerification(
     } catch (error) {
       cleanup.keep = true;
       const stage = step === 'install' ? 'built' : 'installed';
-      const lost =
-        leaseLost ||
-        isInactiveLeaseError(error) ||
-        isLeaseConnectionClosedError(error) ||
-        isProviderInstanceEndedError(error);
-      const progress = lost
-        ? 'Build finished. The device is no longer available. Reconnect before retrying install.'
-        : step === 'install'
-          ? 'Build finished. Install failed.'
-          : 'App installed, not confirmed.';
-      const message = signal.aborted ? `Build verification canceled during ${step}.` : progress;
+      const { message, reason } = verificationFailure(step, signal.aborted, leaseLost, error);
       throw new AppError(
         'COMMAND_FAILED',
         `${message} ${errorMessage(error)} Kept ${artifactPath}`,
         {
           ...build,
-          ...VERIFICATION[signal.aborted ? 'canceled' : lost ? 'lease' : step],
+          ...reason,
           stage,
           bundleId,
           artifactPath,
@@ -168,6 +158,35 @@ export async function prepareVerification(
         error,
       );
     }
+  };
+}
+
+function verificationFailure(
+  step: 'install' | 'open' | 'foreground',
+  canceled: boolean,
+  leaseLost: boolean,
+  error: unknown,
+) {
+  if (canceled)
+    return {
+      reason: VERIFICATION.canceled,
+      message: `Build verification canceled during ${step}.`,
+    };
+  if (
+    leaseLost ||
+    isInactiveLeaseError(error) ||
+    isLeaseConnectionClosedError(error) ||
+    isProviderInstanceEndedError(error)
+  )
+    return {
+      reason: VERIFICATION.lease,
+      message:
+        'Build finished. The device is no longer available. Reconnect before retrying install.',
+    };
+  return {
+    reason: VERIFICATION[step],
+    message:
+      step === 'install' ? 'Build finished. Install failed.' : 'App installed, not confirmed.',
   };
 }
 
