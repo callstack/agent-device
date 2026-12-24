@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { test } from 'vitest';
-import { AppError } from '@agent-device/kernel/errors';
+import { expect, test } from 'vitest';
 import './test-utils/android-host-test-setup.ts';
 import type { AndroidAdbExecutor } from '../adb-executor.ts';
 import { createDeviceAdbExecutor } from '../adb-executor.ts';
@@ -137,14 +136,11 @@ test.each([
   async (_label, stderr, adbFailure) => {
     const adb: AndroidAdbExecutor = async () => ({ exitCode: 1, stdout: '', stderr });
 
-    await assert.rejects(
+    await expect(
       listAndroidAppsWithAdb(adb, { filter: 'all', target: 'tv' }),
-      (error: unknown) => {
-        assert.ok(error instanceof AppError);
-        assert.equal(error.code, 'COMMAND_FAILED');
-        assert.equal(error.details?.adbFailure, adbFailure);
-        return true;
-      },
-    );
+    ).rejects.toMatchObject({
+      code: 'COMMAND_FAILED',
+      details: { adbFailure },
+    });
   },
 );
