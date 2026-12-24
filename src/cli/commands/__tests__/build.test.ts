@@ -638,6 +638,23 @@ test.each(['saved', 'reverted', 'modified', 'deleted'])(
   },
 );
 
+test('refuses a parent replaced by a link to the moved directory during staging', async () => {
+  const { cwd, git, write, preview } = checkout({ a: 'first' });
+  const parent = path.join(cwd, 'sub');
+  const moved = path.join(mkdtempForTestSync('build-outside-'), 'sub');
+  fs.mkdirSync(parent);
+  write('sub/b', 'second');
+  git('add', 'sub/b');
+  const copy = fs.promises.copyFile;
+  const copies = vi.spyOn(fs.promises, 'copyFile').mockImplementationOnce(async (...args) => {
+    fs.renameSync(parent, moved);
+    fs.symlinkSync(moved, parent, 'dir');
+    await copy(...args);
+  });
+  await assert.rejects(preview(), { details: { reason: 'build_invalid_path', path: 'sub/b' } });
+  expect(copies).toHaveBeenCalledOnce();
+});
+
 test('rejects a link retargeted while it is staged', async () => {
   const { cwd, git, preview } = checkout({ a: 'first', b: 'second' });
   const link = path.join(cwd, 'link');

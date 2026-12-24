@@ -124,6 +124,10 @@ async function sourceIndex(host: HostEnvironment, signal: AbortSignal, named: Se
   return { root, entries, changed, hidden, untracked };
 }
 
+function sourceStat(source: string) {
+  return lstatSync(source, { bigint: true, throwIfNoEntry: false });
+}
+
 function inspect(root: string, file: string) {
   const parts = file.split('/');
   if (
@@ -140,14 +144,13 @@ function inspect(root: string, file: string) {
     if (!parent.isDirectory())
       refuse('path', 'Cannot stage through a link or non-directory:', file);
   }
-  const stat = lstatSync(path.join(root, file), { bigint: true, throwIfNoEntry: false });
+  const stat = sourceStat(path.join(root, file));
   if (stat && !stat.isFile() && !stat.isSymbolicLink())
     refuse('path', 'Expected a working file:', file);
   return stat;
 }
 
-function checkSource(source: string, file: string, before: BigIntStats) {
-  const after = lstatSync(source, { bigint: true, throwIfNoEntry: false });
+function checkSource(file: string, before: BigIntStats, after: BigIntStats | undefined) {
   if (
     !after ||
     after.isFile() !== before.isFile() ||
@@ -220,17 +223,17 @@ async function stageEntry(
   stat: BigIntStats,
 ): Promise<{ target: string } | { bytes: number }> {
   const source = path.join(root, file);
-  checkSource(source, file, stat);
+  checkSource(file, stat, inspect(root, file));
   let target: string | undefined;
   try {
     if (stat.isSymbolicLink()) target = await readLink(root, file);
     else await fs.copyFile(source, dest, constants.COPYFILE_EXCL);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') sourceChanged(file);
-    checkSource(source, file, stat);
+    checkSource(file, stat, sourceStat(source));
     throw error;
   }
-  checkSource(source, file, stat);
+  checkSource(file, stat, sourceStat(source));
   if (target !== undefined) return { target };
   const pointer = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\r?\n/;
   if (stat.size <= 1024n && pointer.test(await fs.readFile(dest, 'utf8')))
