@@ -41,36 +41,54 @@ vi.mock('node:net', async (importOriginal) => {
   return { ...net, createServer: vi.fn(net.createServer) };
 });
 
-it.skipIf(process.platform === 'win32').each([0, 1])(
-  'stops startup when socket %i starts listening and the caller cancels',
-  async (index) => {
-    const caller = new AbortController();
-    const reason = new Error('cancel during startup');
-    vi.mocked(createSocketServer).mockClear();
+it.skipIf(process.platform === 'win32').each([
+  [0, 'abort'],
+  [1, 'abort'],
+  [0, 'close'],
+  [1, 'close'],
+] as const)('stops startup at socket %i on %s', async (index, action) => {
+  const caller = new AbortController();
+  const reason = new Error('cancel during startup');
+  vi.mocked(createSocketServer).mockClear();
+  const tunnel = prepareAdb({ url: new URL('wss://adc.test'), token: 'lease' }, {}, caller.signal);
+  const servers = vi.mocked(createSocketServer).mock.results;
+  const listener = servers[index]!;
+  if (listener.type !== 'return') throw new Error('Expected a socket listener');
+  listener.value.once('listening', () => {
+    if (action === 'abort') caller.abort(reason);
+    void tunnel.close();
+  });
+  vi.mocked(fork)
+    .mockClear()
+    .mockImplementationOnce(() => {
+      throw new Error('late supervisor');
+    });
+  try {
+    const opening = tunnel.connect();
+    if (action === 'abort') await expect(opening).rejects.toBe(reason);
+    else {
+      await expect(opening).rejects.toMatchObject({ code: 'DEVICE_NOT_FOUND' });
+      expect(caller.signal.aborted).toBe(false);
+    }
+    expect(fork).not.toHaveBeenCalled();
+  } finally {
+    vi.mocked(fork).mockReset();
+    await tunnel.close();
+  }
+});
+
+it.skipIf(process.platform === 'win32')(
+  'settles an open closed before the listening event',
+  async () => {
     const tunnel = prepareAdb(
       { url: new URL('wss://adc.test'), token: 'lease' },
       {},
-      caller.signal,
+      new AbortController().signal,
     );
-    const servers = vi.mocked(createSocketServer).mock.results;
-    const listener = servers[index]!;
-    if (listener.type !== 'return') throw new Error('Expected a socket listener');
-    listener.value.once('listening', () => {
-      caller.abort(reason);
-      void tunnel.close();
-    });
-    vi.mocked(fork)
-      .mockClear()
-      .mockImplementationOnce(() => {
-        throw new Error('late supervisor');
-      });
-    try {
-      await expect(tunnel.connect()).rejects.toBe(reason);
-      expect(fork).not.toHaveBeenCalled();
-    } finally {
-      vi.mocked(fork).mockReset();
-      await tunnel.close();
-    }
+    const opening = tunnel.connect();
+    const closing = tunnel.close();
+    await expect(opening).rejects.toMatchObject({ code: 'DEVICE_NOT_FOUND' });
+    await closing;
   },
 );
 

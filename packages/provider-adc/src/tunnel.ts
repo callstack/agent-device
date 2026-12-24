@@ -89,6 +89,8 @@ export function prepareAdb(access: Attach, env: NodeJS.ProcessEnv, signal: Abort
   }
   let retired = false;
   async function teardown() {
+    // Before fork there is no supervisor exit to signal the end of startup.
+    if (!supervisor) fault();
     if (!retired) {
       // The supervisor can already have retired the paths after losing its parent.
       try {
@@ -109,18 +111,24 @@ export function prepareAdb(access: Attach, env: NodeJS.ProcessEnv, signal: Abort
       await rm(directory + '-closed', { recursive: true, force: true });
     }
   }
+  const startup = AbortSignal.any([signal, closed.signal]);
   async function listen(server: Server, address: string) {
-    const listening = once(server, 'listening');
+    const listening = once(server, 'listening', { signal: startup });
     server.listen(address);
-    await listening;
+    try {
+      await listening;
+    } catch (error) {
+      startup.throwIfAborted();
+      throw error;
+    }
   }
   async function connect() {
     // Registration calls connect synchronously after prepareAdb checks the signal.
     // Once we yield, teardown can retire the directory before either listener resumes.
     await listen(relay, devicePath);
-    signal.throwIfAborted();
+    startup.throwIfAborted();
     await listen(control, clientPath);
-    signal.throwIfAborted();
+    startup.throwIfAborted();
     const helper = new URL('./adb-server.mjs', import.meta.url);
     const child = fork(helper, [adb, directory], {
       env: childEnv,
@@ -148,7 +156,7 @@ export function prepareAdb(access: Attach, env: NodeJS.ProcessEnv, signal: Abort
             fault();
           });
     supervisor = { child, stopped };
-    const budget = AbortSignal.any([signal, closed.signal, AbortSignal.timeout(45_000)]);
+    const budget = AbortSignal.any([startup, AbortSignal.timeout(45_000)]);
     try {
       await once(child, 'message', { signal: budget });
       const run = (args: string[]) =>
