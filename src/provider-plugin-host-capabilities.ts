@@ -28,16 +28,10 @@ export function createProviderHostCapabilities(host: HostEnvironment): ProviderH
   return Object.freeze({
     stateDir,
     async loadHarmony(port, directory) {
-      const { startInstalledPlatforms } = await import('./platform-runtime/installed-platforms.ts');
-      const installed = await startInstalledPlatforms(host, stateDir, 'harmonyos');
+      const { startHostedHarmony } = await import('./hosted-harmony.ts');
+      const installed = await startHostedHarmony(host);
       try {
-        const { bindProvider } = installed.platforms.harmony.get();
-        if (!bindProvider)
-          throw new AppError(
-            'COMMAND_FAILED',
-            'Update the HarmonyOS platform plugin to attach a hosted phone.',
-          );
-        const binding = await bindProvider(port, directory);
+        const binding = await installed.bindProvider(port, directory);
         return { ...binding, close: installed.close };
       } catch (error) {
         await installed.close();
