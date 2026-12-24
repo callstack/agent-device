@@ -137,22 +137,13 @@ export async function handleAppDeploymentCommand(params: {
     // ADR 0014: deployment can replace the visible surface. Do this immediately before the
     // bound operation so an admission failure never discards a still-valid reference frame.
     if (ref) expireRefFrame(sessionStore.requireCurrent(ref));
-    const before = isIosFamily(device) ? installIdentityStamp(appPath) : undefined;
-    let deployment = await runtime.operations.deployApp({
+    const identify = prepareInstallIdentity(device, appPath, target.app, params);
+    const deployment = await runtime.operations.deployApp({
       app: target.app,
       appPath,
       replaceExisting: command === 'reinstall',
     });
-    if (!deployment.bundleId && before && before === installIdentityStamp(appPath)) {
-      const bundleId = await installedBundleId(
-        params.platformServices,
-        appPath,
-        target.app,
-        req.meta?.requestId,
-      );
-      if (bundleId) deployment = { ...deployment, bundleId };
-    }
-    const result = buildDeployResult(device, target.app, appPath, deployment);
+    const result = buildDeployResult(device, target.app, appPath, await identify(deployment));
     const data = withSuccessText(
       result,
       `Installed: ${result.appName ?? resolveDeployResultTarget(result)}`,
@@ -437,6 +428,21 @@ function buildDeployResult(
     return buildIosDeployResult(app, appPath, deployment);
   }
   return buildNonIosDeployResult(device, app, appPath, deployment);
+}
+
+function prepareInstallIdentity(
+  device: SessionState['device'],
+  appPath: string,
+  hint: string,
+  { platformServices, req }: { platformServices: DaemonPlatformServices; req: DaemonRequest },
+) {
+  const before = isIosFamily(device) ? installIdentityStamp(appPath) : undefined;
+  return async (deployment: AppDeploymentResult) => {
+    if (deployment.bundleId || !before || before !== installIdentityStamp(appPath))
+      return deployment;
+    const bundleId = await installedBundleId(platformServices, appPath, hint, req.meta?.requestId);
+    return bundleId ? { ...deployment, bundleId } : deployment;
+  };
 }
 
 function installIdentityStamp(appPath: string) {

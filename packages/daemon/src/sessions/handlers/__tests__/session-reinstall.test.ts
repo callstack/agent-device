@@ -275,26 +275,7 @@ test('install fails closed before binding when its provider owner lacks deployme
   expect(mockDeployAppRuntime).not.toHaveBeenCalled();
 });
 
-test.each([
-  'provider',
-  'artifact',
-  'unreadable',
-  'replaced',
-  'plist',
-  'link',
-  'timeout',
-  'expired',
-])('iOS install keeps the %s result before upload cleanup', async (identity) => {
-  const store = makeStore();
-  const session = makeSession('default', {
-    platform: 'apple',
-    appleOs: 'ios',
-    id: 'sim-1',
-    name: 'iPhone',
-    kind: 'simulator',
-    booted: true,
-  });
-  store.publish(session.name, session);
+function installFixture(identity: string) {
   const root = mkdtempForTestSync('agent-device-uploaded-artifact-');
   const appPath = path.join(root, 'Sample.app');
   const folder = identity === 'plist' || identity === 'link';
@@ -327,6 +308,31 @@ test.each([
     if (identity === 'unreadable' || !fs.existsSync(file)) throw new Error('unreadable');
     return 'com.example.artifact';
   });
+  return { root, appPath, uploadedArtifactId, supplied, requestId, readIosInstallBundleId };
+}
+
+test.each([
+  'provider',
+  'artifact',
+  'unreadable',
+  'replaced',
+  'plist',
+  'link',
+  'timeout',
+  'expired',
+])('iOS install keeps the %s result before upload cleanup', async (identity) => {
+  const store = makeStore();
+  const session = makeSession('default', {
+    platform: 'apple',
+    appleOs: 'ios',
+    id: 'sim-1',
+    name: 'iPhone',
+    kind: 'simulator',
+    booted: true,
+  });
+  store.publish(session.name, session);
+  const { root, appPath, uploadedArtifactId, supplied, requestId, readIosInstallBundleId } =
+    installFixture(identity);
   vi.mocked(resolveTargetDevice).mockResolvedValue(session.device);
 
   const pending = handleSessionCommands({
