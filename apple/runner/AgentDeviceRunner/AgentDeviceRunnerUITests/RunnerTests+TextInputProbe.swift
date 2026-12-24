@@ -193,22 +193,17 @@ extension RunnerTests {
 #if os(iOS) && targetEnvironment(simulator)
   /// The inputs of one window at `point`. A query for every input type without an index snapshots only
   /// when it matches one element, so that snapshot proves the window's sole input and names its type.
-  /// Any other window is listed by type. Existence is read first, because the snapshot of a query with
-  /// no match throws only after about two seconds; one with several matches throws at once.
+  /// Any other window is listed by type; the snapshot of a query with several matches throws at once.
   private func fillTextInputs(
     in root: XCUIElement,
     point: CGPoint,
     contentTranslation: TextEntryContentTranslation
   ) -> [ResolvedTextEntryInput] {
     let predicate = NSPredicate(format: "elementType IN %@", Self.textInputTypes.map { NSNumber(value: $0.rawValue) })
-    let sole = root.descendants(matching: .any).matching(predicate).element
-    guard sole.exists, let snapshot = try? sole.snapshot() else {
+    let query = root.descendants(matching: .any).matching(predicate)
+    guard let input = ResolvedTextEntryInput(soleMatchOf: query, in: root, contentTranslation: contentTranslation) else {
       return queryTextInputs(in: [root], point: point, contentTranslation: contentTranslation, shouldStop: { false })
     }
-    let input = ResolvedTextEntryInput(
-      element: root.descendants(matching: snapshot.elementType).element(boundBy: 0),
-      snapshot: snapshot, contentTranslation: contentTranslation
-    )
     return textInput(input, holds: point) ? [input] : []
   }
 #endif

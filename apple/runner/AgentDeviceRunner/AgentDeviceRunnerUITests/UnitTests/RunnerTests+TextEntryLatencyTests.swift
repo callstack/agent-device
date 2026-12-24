@@ -112,13 +112,14 @@ extension RunnerTests {
     XCTAssertEqual(try handle.snapshot().identifier, "agent-device-hardware-keyboard-input")
   }
 
-  /// A text view that appears before the first input is read shifts every index that spans input types.
-  /// The lookup still names the field at the point. A sole field stops being the sole input, two fields
-  /// are read one by one, and four are pruned by their recorded boxes first.
+  /// A text view that appears during the lookup shifts every index that spans input types. The lookup
+  /// still names the field at the point. A sole field stops being the sole input before its snapshot.
+  /// With several fields that first snapshot fails, so the text view appears before the second one,
+  /// after the fields are listed: two fields are read one by one, and four are pruned by their boxes.
   @MainActor
   func testFillLookupKeepsItsFieldWhenATextViewAppearsBeforeTheRead() throws {
-    for (extraFields, filled) in [
-      (0, "agent-device-hardware-keyboard-input"), (1, "agent-device-extra-input-1"), (3, "agent-device-extra-input-2"),
+    for (extraFields, filled, snapshot) in [
+      (0, "agent-device-hardware-keyboard-input", 1), (1, "agent-device-extra-input-1", 2), (3, "agent-device-extra-input-2", 2),
     ] {
       app.launchArguments = [
         "--agent-device-text-entry-regression", "--agent-device-insert-text-view-on-focus",
@@ -131,7 +132,13 @@ extension RunnerTests {
       XCTAssertTrue(field.waitForFixtureExistence(timeout: appExistenceTimeout))
       let point = CGPoint(x: field.frame.midX, y: field.frame.midY)
 
-      let inputs = try beforeFirstSnapshot({ first.tap() }) {
+      textInputListingsForTesting = 0
+      let inputs = try beforeSnapshot(snapshot, {
+        if extraFields > 0 {
+          XCTAssertGreaterThan(self.textInputListingsForTesting, 0, "the tree changed before the fields were listed")
+        }
+        first.tap()
+      }) {
         try textInputCandidatesAt(app: app, point: point, contentTranslation: .none, forFill: true)
       }
 
@@ -141,17 +148,15 @@ extension RunnerTests {
     }
   }
 
-  /// Runs `change` once, when `body` first snapshots an element and before that snapshot is taken.
-  private func beforeFirstSnapshot<T>(_ change: @escaping () -> Void, _ body: () throws -> T) throws -> T {
+  /// Runs `change` once, just before the snapshot numbered `number`, from 1, that `body` takes.
+  private func beforeSnapshot<T>(_ number: Int, _ change: @escaping () -> Void, _ body: () throws -> T) throws -> T {
     let selector = NSSelectorFromString("snapshotWithError:")
     let method = try XCTUnwrap(class_getInstanceMethod(XCUIElement.self, selector))
     let original = method_getImplementation(method)
-    var changed = false
+    var snapshots = 0
     let hooked = imp_implementationWithBlock({ (target: AnyObject, error: UnsafeMutablePointer<NSError?>?) -> AnyObject? in
-      if !changed {
-        changed = true
-        change()
-      }
+      snapshots += 1
+      if snapshots == number { change() }
       typealias Read = @convention(c) (AnyObject, Selector, UnsafeMutablePointer<NSError?>?) -> AnyObject?
       return unsafeBitCast(original, to: Read.self)(target, selector, error)
     } as @convention(block) (AnyObject, UnsafeMutablePointer<NSError?>?) -> AnyObject?)
