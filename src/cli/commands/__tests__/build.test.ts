@@ -429,6 +429,7 @@ test('names the install command for a missing builder plugin', async () => {
   await expect(sendBuild(buildHost(), flags, fakeDevice().client)).rejects.toMatchObject({
     details: {
       installCommand: expect.stringMatching(/^agent-device plugins add @agent-device\/limrun/),
+      hint: expect.stringContaining('agent-device plugins list --json'),
     },
   });
 });
@@ -443,6 +444,20 @@ test('distinguishes a loaded provider without a builder from an unavailable plug
       reason: 'build_provider_unavailable',
       hint: expect.stringMatching(/agent-device plugins list.*update.*choose a builder/),
     },
+  });
+});
+
+test('reports a builder load failure before catalog installation advice', async () => {
+  const cause = new Error('plugin store unreadable');
+  vi.spyOn(store, 'storePluginCandidates').mockRejectedValueOnce(cause);
+  const flags = { ...approval, builder: 'limrun' };
+  await expect(sendBuild(buildHost(), flags, fakeDevice().client)).rejects.toMatchObject({
+    message: expect.stringContaining(cause.message),
+    details: {
+      reason: 'build_plugin_load_failed',
+      hint: expect.stringContaining('agent-device plugins list --json'),
+    },
+    cause,
   });
 });
 

@@ -126,14 +126,18 @@ export async function approvedBuild(
       ...JOB.provider,
       hint: 'Run agent-device plugins list and update the plugin, or choose a builder that supports builds.',
     });
-  if (lookup.kind !== 'ready') {
-    const unavailable = unavailableProviderPluginError(builder, env);
-    if (unavailable) throw unavailable;
-    if (lookup.kind === 'absent')
-      throw new AppError('INVALID_ARGS', 'No installed builder for this provider.', JOB.provider);
+  const hint = 'Run agent-device plugins list --json to see why a plugin is missing or failed.';
+  if (lookup.kind === 'load-failed') {
     const { message, cause, pluginReason } = pluginFailure(lookup.error, key);
     const text = `Could not load builder ${builder}. ${message}`;
-    throw new AppError('COMMAND_FAILED', text, { ...JOB.load, pluginReason }, cause);
+    throw new AppError('COMMAND_FAILED', text, { ...JOB.load, pluginReason, hint }, cause);
+  }
+  if (lookup.kind === 'absent') {
+    const error =
+      unavailableProviderPluginError(builder, env) ??
+      new AppError('INVALID_ARGS', 'No installed builder for this provider.', JOB.provider);
+    error.details = { ...error.details, hint };
+    throw error;
   }
   const { build } = lookup;
   const verify = await prepareVerification(client, flags, signal);
