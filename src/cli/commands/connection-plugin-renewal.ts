@@ -1,3 +1,4 @@
+import { isCloudPlatform } from '@agent-device/contracts/hosted-attachment';
 import { AppError, CLOUD_ATTACHMENT_REASONS } from '@agent-device/kernel/errors';
 import type {
   CloudSessionBinding,
@@ -159,7 +160,7 @@ export async function renewPluginAttachment(renewal: PluginRenewal): Promise<voi
   const { location, state, binding, access, params, budget } = renewal;
   const platform = state.platform;
   const record = readRenewalRecord(renewal);
-  if (binding.plugin === undefined || (platform !== 'ios' && platform !== 'android'))
+  if (binding.plugin === undefined || !isCloudPlatform(platform))
     throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
   const saved = readSavedCloudAttachment(location, binding);
   const attachMode = await hostedPluginAttachMode(binding.plugin, params.host.env);
@@ -204,7 +205,7 @@ export async function inspectPluginAttachment(
   attachment: PluginCloudAttachment,
   platform: RemoteConnectionState['platform'],
 ) {
-  if (platform !== 'ios' && platform !== 'android')
+  if (!isCloudPlatform(platform))
     throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
   return await inspectHostedAttachment(
     attachment.plugin,

@@ -1,5 +1,9 @@
-import type { AttachmentInput, AttachmentJson } from '@agent-device/contracts/hosted-attachment';
-import { isCanonicalPackageName } from '@agent-device/contracts/hosted-attachment';
+import {
+  isCanonicalPackageName,
+  type AttachmentInput,
+  type AttachmentJson,
+  type CloudPlatform,
+} from '@agent-device/contracts/hosted-attachment';
 import { DEVICE_TARGETS, type DeviceTarget } from '@agent-device/kernel/device';
 import { parseCloudEndpoint } from '../cloud-origin.ts';
 import {
@@ -135,7 +139,7 @@ function collectStrings(value: unknown): string[] {
 /** The input a plugin receives for a validated attachment of one booking. */
 export function attachmentInput(
   attachment: PluginCloudAttachment,
-  booking: { id: string; platform: 'ios' | 'android' },
+  booking: { id: string; platform: CloudPlatform },
 ): AttachmentInput {
   return {
     sessionId: booking.id,

@@ -1,3 +1,9 @@
+export type CloudPlatform = 'ios' | 'android' | 'harmonyos';
+
+export function isCloudPlatform(value: unknown): value is CloudPlatform {
+  return value === 'ios' || value === 'android' || value === 'harmonyos';
+}
+
 /** A JSON value as it arrives in the opaque `data` of a plugin attachment. */
 export type AttachmentJson =
   | null
@@ -14,7 +20,7 @@ export type AttachmentJson =
 export type AttachmentInput = Readonly<{
   /** The booking id that the cloud service issued. */
   sessionId: string;
-  platform: 'ios' | 'android';
+  platform: CloudPlatform;
   /** When `token` stops working, as a canonical ISO timestamp no later than the booking deadline. */
   expiresAt: string;
   /** The scoped bearer for this booking. It works only for this session. */

@@ -1,3 +1,4 @@
+import type { CloudPlatform } from '@agent-device/contracts/hosted-attachment';
 import { writeCommandOutput } from './shared.ts';
 import { CloudBookingRefused } from '../connection/cloud-create-rejection.ts';
 import { renderCharge } from '../connection/cloud-session-charge.ts';
@@ -22,6 +23,7 @@ import {
   type HostedCloudAccess,
 } from '../connection/cloud-access.ts';
 import {
+  assertCloudPlatform,
   readCloudSessionRequest,
   isSessionId,
   lookupCloudCharge,
@@ -751,9 +753,7 @@ async function observeBoundGuest(
   options: { onGranted?: (state: RemoteConnectionState) => void; expectedId?: string } = {},
 ) {
   const platform = params.flags.platform;
-  if (platform !== 'ios' && platform !== 'android') {
-    throw new AppError('INVALID_ARGS', 'connect cloud requires --platform ios or android.');
-  }
+  assertCloudPlatform(platform);
   const client = boundClient(params, bound, state);
   const leased = bound.proxyFront || bound.hostedLease !== undefined;
   let nextState = state;
@@ -800,7 +800,7 @@ function grantedDevice(
 function readinessLeaseScope(
   bound: BoundCloudAttachment,
   savedState: RemoteConnectionState,
-  platform: 'ios' | 'android',
+  platform: CloudPlatform,
 ) {
   const flags: CliFlags = { ...bound.flags, session: savedState.session, platform };
   // As in command dispatch: a saved lease that the generation no longer names is not renewed.
@@ -818,7 +818,7 @@ async function acquireReadinessLease(
   client: AgentDeviceClient,
   bound: BoundCloudAttachment,
   savedState: RemoteConnectionState,
-  platform: 'ios' | 'android',
+  platform: CloudPlatform,
   budget: ConnectBudget,
   options: { onRefusedGrant?: (state: RemoteConnectionState) => void } = {},
 ): Promise<{ state: RemoteConnectionState; flags: CliFlags }> {

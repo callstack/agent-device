@@ -107,6 +107,14 @@ test.each([
     ],
     /offers android, ios/,
   ],
+  [
+    [
+      { vendor: 'provider-a', platform: 'ios' },
+      { vendor: 'provider-a', platform: 'android' },
+      { vendor: 'provider-a', platform: 'harmonyos' },
+    ],
+    /offers android, harmonyos, ios/,
+  ],
   [[], /lists no offers from vendor provider-a/],
   [
     [{ vendor: 'provider-a', platform: 'webos' }],
@@ -123,27 +131,30 @@ test.each([
     expect(connect.code).toBe(1);
     const { error } = JSON.parse(connect.stdout);
     expect(error.code).toBe('INVALID_ARGS');
-    expect(error.message).toBe('connect cloud requires --platform ios or android.');
+    expect(error.message).toBe('connect cloud requires --platform ios, android or harmonyos.');
     expect(error.hint).toMatch(hint);
     expect(fetchMock).not.toHaveBeenCalled();
   },
 );
 
-test('connect cloud --vendor without --platform books the one bookable platform among the offers', async () => {
-  // Only ios and android can be booked, so a TV platform the vendor also offers is never inferred.
-  const env = cloudEnv();
-  const { fetchMock } = stubCatalogOffers([
-    { vendor: 'provider-a', platform: 'webos' },
-    { vendor: 'provider-a', platform: 'ios' },
-  ]);
-  const connect = await runCliCapture(['connect', 'cloud', '--vendor', 'provider-a', '--json'], {
-    env,
-  });
-  expect(connect.code, connect.stderr || connect.stdout).toBeNull();
-  expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1].body))).toMatchObject({
-    platform: 'ios',
-  });
-});
+// Only a platform that connect cloud can book is inferred, and OpenHarmony gives way to another one.
+test.each(['webos', 'harmonyos'])(
+  'connect cloud --vendor without --platform prefers ios to %s',
+  async (platform) => {
+    const env = cloudEnv();
+    const { fetchMock } = stubCatalogOffers([
+      { vendor: 'provider-a', platform },
+      { vendor: 'provider-a', platform: 'ios' },
+    ]);
+    const connect = await runCliCapture(['connect', 'cloud', '--vendor', 'provider-a', '--json'], {
+      env,
+    });
+    expect(connect.code, connect.stderr || connect.stdout).toBeNull();
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1].body))).toMatchObject({
+      platform: 'ios',
+    });
+  },
+);
 
 test('Ctrl-C during the vendor catalog read cancels connect within its budget', async () => {
   // The catalog read runs after sign-in, inside the connect budget and its Ctrl-C scope, so an

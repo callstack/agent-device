@@ -1,3 +1,4 @@
+import { isCloudPlatform, type CloudPlatform } from '@agent-device/contracts/hosted-attachment';
 import { readCloudGrant, type CloudGrant } from './cloud-grant.ts';
 import {
   chargeSettled,
@@ -95,13 +96,20 @@ const RETRY_CREATION = Symbol('retry cloud session creation');
 // The largest create or attach answer the client reads; a larger one is refused while it streams.
 export const MAX_SESSION_RESPONSE_BYTES = 256 * 1024;
 
+export function assertCloudPlatform(platform: unknown): asserts platform is CloudPlatform {
+  if (!isCloudPlatform(platform)) {
+    throw new AppError(
+      'INVALID_ARGS',
+      'connect cloud requires --platform ios, android or harmonyos.',
+    );
+  }
+}
+
 export function readCloudSessionRequest(
   flags: CliFlags,
   accepts: readonly CloudAccept[] = ['agent-device-daemon'],
 ) {
-  if (flags.platform !== 'ios' && flags.platform !== 'android') {
-    throw new AppError('INVALID_ARGS', 'connect cloud requires --platform ios or android.');
-  }
+  assertCloudPlatform(flags.platform);
   const needs = flags.needs?.split(',').map((capability) => capability.trim());
   if (needs?.some((capability) => !capability)) {
     throw new AppError('INVALID_ARGS', '--needs requires a comma-separated list of capabilities.');
@@ -160,7 +168,8 @@ export function parseMaxUsdMicros(value: string): string {
 }
 
 // A bare major such as `26` becomes `iOS 26`; any other value reaches the server as given.
-function qualifyCloudOs(os: string, platform: 'ios' | 'android'): string {
+function qualifyCloudOs(os: string, platform: CloudPlatform): string {
+  if (platform === 'harmonyos') return /^(7|7\.0)$/.test(os) ? 'OpenHarmony 7.0' : os;
   return /^\d+$/.test(os) ? `${platform === 'ios' ? 'iOS' : 'Android'} ${os}` : os;
 }
 
@@ -840,7 +849,7 @@ function parseCloudSession(
   );
   if (
     !attachment ||
-    (platform !== 'ios' && platform !== 'android') ||
+    !isCloudPlatform(platform) ||
     platform !== request.platform ||
     !isPublicCatalogId(vendor) ||
     (request.vendor && vendor !== request.vendor) ||

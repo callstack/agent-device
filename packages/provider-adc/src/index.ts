@@ -56,6 +56,8 @@ function adc(): ProviderAgentDevicePlugin {
           },
         },
         hostedAttachment: {
+          // The private HDC server needs a Mac or Linux host.
+          platforms: process.platform === 'win32' ? ['android'] : ['android', 'harmonyos'],
           inspect: (input) => {
             const { target, credentials: attached } = hostedAttachment(input);
             // The lease endpoint names the assigned lease; the local tunnel serial does not.
@@ -63,6 +65,11 @@ function adc(): ProviderAgentDevicePlugin {
           },
           async bind(host: DeviceProviderPluginHost, input) {
             const { credentials: attached } = hostedAttachment(input);
+            if (input.platform === 'harmonyos') {
+              if (!host.loadHarmony) throw new Error('ADC requires the HarmonyOS plugin host.');
+              const { harmonyRegistration } = await import('./harmony.ts');
+              return harmonyRegistration(attached.access, host.loadHarmony);
+            }
             if (!host.loadAndroid) throw new Error('ADC requires the Android plugin host.');
             const android = await host.loadAndroid();
             const { createRegistration } = await import('./runtime.ts');

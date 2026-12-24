@@ -11,6 +11,10 @@ import type {
 } from '@agent-device/contracts/application-lifecycle-runtime';
 import type { AppsFilter } from '@agent-device/contracts/device';
 import type { Interactor, RunnerContext } from '@agent-device/contracts/interactor-types';
+import type {
+  HarmonyProviderBinding,
+  HarmonyServerEndpoint,
+} from '@agent-device/contracts/platform-plugin';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import type {
   DeviceBindingRequest,
@@ -187,6 +191,13 @@ export type ProviderHostKit = Readonly<{
 export type ProviderHostCapabilities = Readonly<{
   /** The daemon's own state directory. */
   stateDir: string;
+  /**
+   * Binds the installed HarmonyOS plugin to the HDC server that `endpoint` names at each command.
+   * The provider runs that server and calls `close` when its runtime ends.
+   */
+  loadHarmony(
+    endpoint: () => HarmonyServerEndpoint,
+  ): Promise<HarmonyProviderBinding & { close(): Promise<void> }>;
   loadAndroid(): Promise<ProviderAndroidHost>;
   loadApple(): Promise<ProviderAppleHost>;
   loadHostKit(): Promise<ProviderHostKit>;

@@ -270,7 +270,7 @@ it.skipIf(process.platform === 'win32')(
     const root = await mkdtempForTest('adc-supervisor-');
     const directory = path.join(root, 'sockets');
     await mkdir(directory);
-    const helper = new URL('./adb-server.mjs', import.meta.url);
+    const helper = new URL('./device-server.mjs', import.meta.url);
     const supervisor = fork(helper, ['/usr/bin/true', directory], { execArgv: [] });
     const [code] = await once(supervisor, 'exit');
     expect(code).toBe(0);

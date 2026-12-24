@@ -1,4 +1,5 @@
 import {
+  type RuntimeOwnerRef,
   type DeviceBinding,
   type RuntimeOperationFact,
   PLATFORM_RUNTIME_REASONS,
@@ -68,7 +69,6 @@ import {
   harmonyAppDeploymentFacts,
 } from './deployment/runtime.ts';
 
-const owner = localRuntimeOwner('harmonyos');
 const elementTextUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
   'HarmonyOS reads element text from the captured tree only.',
@@ -232,8 +232,10 @@ const audioProbeUnavailable = unavailableFact(
 export function createHarmonyPlatformRuntime(
   host: PlatformRuntimeHost,
   toolbox: HarmonyToolbox,
+  owner: RuntimeOwnerRef = localRuntimeOwner('harmonyos'),
+  ownsDevice: PlatformRuntimeOwner['ownsDevice'] = (device) => device.platform === 'harmonyos',
 ): PlatformRuntimeOwner {
-  const appLogs = createHarmonyAppLogRuntime(host, toolbox);
+  const appLogs = createHarmonyAppLogRuntime(host, toolbox, owner);
   const inspectFacts = async (device: Parameters<typeof appLogs.inspectFacts>[0]) => {
     const logs = await appLogs.inspectFacts(device);
     const deployment = harmonyAppDeploymentFacts(device);
@@ -362,7 +364,7 @@ export function createHarmonyPlatformRuntime(
   };
   return Object.freeze({
     owner,
-    ownsDevice: (device) => device.platform === 'harmonyos',
+    ownsDevice,
     inspectFacts,
     bind: async (request) => {
       const logs = await appLogs.bind(request);

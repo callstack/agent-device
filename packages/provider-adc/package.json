@@ -2,7 +2,7 @@
   "name": "@agent-device/adc",
   "version": "0.22.13-dev",
   "type": "module",
-  "description": "ADC Android phones and TVs for agent-device.",
+  "description": "ADC Android phones, TVs and OpenHarmony phones for agent-device.",
   "files": [
     "dist"
   ],

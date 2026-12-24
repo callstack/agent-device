@@ -246,6 +246,35 @@ test('adding the router keeps a vendor installed from a local archive', async ()
   assert.deepEqual(Object.keys(plugins).sort(), Object.keys(ROUTER_VENDORS));
 });
 
+test('an archived router with every vendor selected refuses add and update, and ensure keeps it', async () => {
+  const { home, env } = pluginHome();
+  const router = '@agent-device/router';
+  const selected = { installation: crypto.randomUUID() };
+  const archive = {
+    ...selected,
+    artifact: { integrity: `sha512-${'A'.repeat(86)}==`, version: '0.22.0' },
+  };
+  const vendors = Object.fromEntries(Object.keys(ROUTER_VENDORS).map((name) => [name, selected]));
+  const selections = { ...vendors, [router]: archive };
+  writeSelections(home, selections);
+  for (const action of ['add', 'update'] as const)
+    await assert.rejects(changePlugin(action, router, env, '0.22.1'), {
+      details: { reason: 'artifact_update_requires_remove' },
+    });
+  await changePlugin('ensure', router, env, '0.22.1');
+  assert.deepEqual(readPluginConfig(env).plugins, selections);
+  assert.equal(vi.mocked(runCmd).mock.calls.length, 0);
+});
+
+test('ensuring a plugin that another process selected keeps its version and stages nothing', async () => {
+  const { home, env } = pluginHome();
+  selectPlugin(home, 'example', pluginSource('example'));
+  const before = readPluginConfig(env);
+  await changePlugin('ensure', 'example@2.0.0', env);
+  assert.deepEqual(readPluginConfig(env), before);
+  assert.equal(vi.mocked(runCmd).mock.calls.length, 0);
+});
+
 test('adding the router with every vendor selected stages nothing', async () => {
   const { home, env } = pluginHome();
   const selections = Object.fromEntries(

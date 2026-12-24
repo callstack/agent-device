@@ -1,5 +1,5 @@
 import type { OpenApplicationInput } from '@agent-device/contracts/application-lifecycle-runtime';
-import { runtimeSubjectFact } from '@agent-device/contracts/platform-runtime';
+import { providerRuntimeOwner, runtimeSubjectFact } from '@agent-device/contracts/platform-runtime';
 import { expect, test, vi } from 'vitest';
 import {
   answerHarmonyShell,
@@ -501,4 +501,30 @@ test('openApplication reports, without failing, a launch that never surfaces', a
     },
   });
   vi.useRealTimers();
+});
+
+test('a provider that owns the runtime owns its facts, bindings and app logs', async () => {
+  const owner = providerRuntimeOwner('cloud', 'lease-1');
+  const leased = { ...device, kind: 'emulator' as const };
+  const runtime = createHarmonyPlatformRuntime(
+    {
+      processTransports: { resolve: async () => ({ mode: 'local' as const }) },
+      localInteractors: { resolve: async () => ({}) },
+    } as unknown as PlatformRuntimeHost,
+    createHarmonyHostStub().toolbox,
+    owner,
+    ({ id }) => id === leased.id,
+  );
+  expect(runtime.ownsDevice({ ...leased, id: 'local-phone' })).toBe(false);
+  const binding = await runtime.bind({
+    device: leased,
+    intent: { kind: 'exact-owner', owner, fence: { token: 'lease', generation: 1 } },
+    scope: {
+      signal: new AbortController().signal,
+      diagnostics: { emit: () => {} },
+      progress: { report: () => {} },
+    },
+  });
+  expect(binding.owner).toEqual(owner);
+  expect(binding.facts.device.providerMode).toBe('provider-runtime');
 });
