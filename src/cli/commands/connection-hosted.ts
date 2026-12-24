@@ -85,6 +85,7 @@ import {
 } from '../connection/connect-timings.ts';
 import { resolveCloudSessionProfile } from '../connection/connect-provider-adapters.ts';
 import { inferVendorPlatform } from '../connection/cloud-catalog.ts';
+import { bookingWait } from '../connection/cloud-create-rejection.ts';
 import { prepareCloudSessionRequest } from '../connection/cloud-session-request.ts';
 import {
   removeGeneratedRemoteConfigIfUnused,
@@ -426,7 +427,7 @@ function unconfirmedCleanupHint(error: AppError): string {
     return `${hint} ${UNCONFIRMED_CLEANUP_HINT}`;
   const delay = error.details?.retryAfterSeconds;
   return typeof delay === 'number' && Number.isSafeInteger(delay) && delay >= 0
-    ? `Wait ${delay} s before retrying. ${UNCONFIRMED_CLEANUP_HINT}`
+    ? `${bookingWait(delay)} ${UNCONFIRMED_CLEANUP_HINT}`
     : UNCONFIRMED_CLEANUP_HINT;
 }
 

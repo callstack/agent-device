@@ -389,88 +389,87 @@ test('a reattach the vendor cannot serve keeps the session and the fence', async
   expect(readRemoteConnectionState(locationOf(env))?.cloudSession?.id).toBe(hostedDevice.id);
 });
 
-test.each([true, false])('a refused booking explains the delay once (json %s)', async (json) => {
-  const env = fixtureEnv();
-  const cloud = stubCloud(() =>
+function refuseBooking(message: string, retryAfter = '37', preload = false) {
+  const error = preload ? 'app_preload_failed' : 'vendor_unavailable';
+  return stubCloud(() =>
     Response.json(
-      { error: 'vendor_unavailable', message: 'All matching devices are busy.' },
-      { status: 503, headers: { 'Retry-After': '37' } },
+      { error, message, attach: { uploadToken: token } },
+      { status: preload ? 502 : 503, headers: { 'Retry-After': retryAfter } },
     ),
   );
-  const refused = await runCliCapture(json ? connect : connect.slice(0, -1), { env });
-  expect(refused.code).toBe(1);
-  if (json) {
+}
+
+test.each(['All matching devices are busy.', 'All devices are busy. Try again in 37 seconds.'])(
+  'shows plain service prose in text and JSON: %s',
+  async (message) => {
+    const env = fixtureEnv();
+    const cloud = refuseBooking(message);
+    const refused = await runCliCapture(connect, { env });
     expect(JSON.parse(refused.stdout).error).toMatchObject({
-      message: expect.stringContaining('All matching devices are busy.'),
+      message: expect.stringContaining(message),
       details: { reason: 'vendor_unavailable', status: 503, retryAfterSeconds: 37 },
       retriable: true,
     });
-  } else {
-    expect(refused.stderr).toContain('All matching devices are busy.');
-    expect(refused.stderr).toContain('vendor_unavailable');
-    expect(refused.stderr).toContain('37 s');
-  }
-  expect(
-    cloud.calls.filter(({ method, url }) => method === 'POST' && url.pathname === '/v1/sessions'),
-  ).toHaveLength(1);
-});
-
-test.each(['key', 'control', 'URL', 'bearer', 'scoped', 'daemon', 'preload'])(
-  'withholds unsafe %s prose in text and JSON without losing the retry delay',
-  async (kind) => {
-    const env = fixtureEnv();
-    const appUrl = 'https://archives.example/app.zip';
-    const echoes: Record<string, string> = {
-      key: 'x'.repeat(500) + env.AGENT_DEVICE_CLOUD_API_KEY,
-      control: '\u001b[31m',
-      URL: 'https://example.test/download?token=other-secret',
-      bearer: 'Bearer another-secret',
-      scoped: token,
-      daemon: renewedToken,
-      preload: appUrl,
-    };
-    const preload = kind === 'preload';
-    const reason = preload ? 'app_preload_failed' : 'vendor_unavailable';
-    const local = preload ? 'could not preload the app' : 'busy device or a provider outage';
-    const attach = { token, daemonAuthToken: renewedToken };
-    stubCloud(() =>
-      Response.json(
-        { error: reason, message: `Unsafe echo ${echoes[kind]}`, attach },
-        { status: preload ? 502 : 503, headers: { 'Retry-After': '12' } },
-      ),
-    );
-    for (const json of [true, false]) {
-      const args = json ? connect : connect.slice(0, -1);
-      const refused = await runCliCapture(preload ? [...args, '--app-url', appUrl] : args, { env });
-      const output = refused.stdout + refused.stderr;
-      expect(output).not.toContain('Unsafe echo');
-      expect(output).not.toContain(echoes[kind]);
-      expect(output).toContain(local);
-      expect(output).toContain('12 s');
-      if (json)
-        expect(JSON.parse(refused.stdout).error.details).toMatchObject({
-          reason,
-          retryAfterSeconds: 12,
-        });
-    }
+    expect(
+      cloud.calls.filter(({ method, url }) => method === 'POST' && url.pathname === '/v1/sessions'),
+    ).toHaveLength(1);
+    const text = await runCliCapture(connect.slice(0, -1), { env });
+    expect(text.stderr).toContain(message);
+    expect(text.stderr).toContain('vendor_unavailable');
+    expect(text.stderr).toContain('37 s');
   },
 );
 
-test.each(['1.5', 'Wed, 21 Oct 2026 07:28:00 GMT', '9007199254740993', '12345678'])(
-  'bounds the service message and omits an unsafe or unsupported delay %s',
-  async (delay) => {
-    const env = { ...fixtureEnv(), AGENT_DEVICE_CLOUD_API_KEY: 'test-12345678-value' };
-    stubCloud(() =>
-      Response.json(
-        { error: 'vendor_unavailable', message: 'x'.repeat(501) },
-        { status: 503, headers: { 'Retry-After': delay } },
-      ),
+const appUrl = 'https://archives.example/app.zip';
+test.each([
+  appUrl,
+  'https://viewer.example/private',
+  'token=secret',
+  '{"secret":"private"}',
+  'Bearer another-secret',
+  'cloud-api-test-key',
+  token,
+  'abcdefghijklmnopqrstuvwxy',
+  'ab12345',
+  'broken\nline',
+  'a '.repeat(150) + 'b',
+  'x'.repeat(100_000),
+])('withholds unsafe booking prose in text and JSON (case %#)', async (message) => {
+  const env = fixtureEnv();
+  const preload = message === appUrl;
+  refuseBooking(message, '12', preload);
+  for (const json of [true, false]) {
+    const args = json ? connect : connect.slice(0, -1);
+    const refused = await runCliCapture(preload ? [...args, '--app-url', appUrl] : args, { env });
+    const output = refused.stdout + refused.stderr;
+    expect(output).not.toContain(message);
+    expect(output).toContain(
+      preload ? 'could not preload the app' : 'busy device or a provider outage',
     );
+    expect(output).toContain('12 s');
+    if (json)
+      expect(JSON.parse(refused.stdout).error.details).toMatchObject({
+        reason: preload ? 'app_preload_failed' : 'vendor_unavailable',
+        retryAfterSeconds: 12,
+      });
+  }
+});
+
+test.each(['1.5', 'Wed, 21 Oct 2026 07:28:00 GMT', '9007199254740993', '86400', '86401'])(
+  'accepts the prose limits and bounds the retry delay %s',
+  async (delay) => {
+    const env = fixtureEnv();
+    const message = 'abcdefghijklmnopqrstuvwx '.repeat(11) + 'ab1234 try again later...';
+    expect(message).toHaveLength(300);
+    refuseBooking(message, delay);
     const refused = await runCliCapture(connect, { env });
     const error = JSON.parse(refused.stdout).error;
-    expect(error.details).not.toHaveProperty('retryAfterSeconds');
-    expect(error.message).toMatch(/x{500}…$/);
-    expect(refused.stdout).not.toContain(delay);
+    expect(error.message).toContain(message);
+    if (delay === '86400') expect(error.details.retryAfterSeconds).toBe(86400);
+    else {
+      expect(error.details).not.toHaveProperty('retryAfterSeconds');
+      expect(refused.stdout).not.toContain(delay);
+    }
   },
 );
 
