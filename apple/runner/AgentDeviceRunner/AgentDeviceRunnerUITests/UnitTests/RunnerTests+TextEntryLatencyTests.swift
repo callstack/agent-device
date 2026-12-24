@@ -101,15 +101,8 @@ extension RunnerTests {
     XCTAssertTrue(field.waitForFixtureExistence(timeout: appExistenceTimeout))
     let point = CGPoint(x: field.frame.midX, y: field.frame.midY)
     textInputListingsForTesting = 0
-    _ = try textInputCandidatesAt(app: app, point: point, contentTranslation: .none)
-    let ordinaryListings = textInputListingsForTesting
-    let absentTypes = [app.secureTextFields, app.searchFields, app.textViews].filter { !$0.firstMatch.exists }.count
-    textInputListingsForTesting = 0
     let inputs = try textInputCandidatesAt(app: app, point: point, contentTranslation: .none, forFill: true)
-    XCTAssertEqual(
-      textInputListingsForTesting, ordinaryListings + 1 - absentTypes,
-      "Fill adds one discovery listing and skips one listing per absent input type"
-    )
+    XCTAssertEqual(textInputListingsForTesting, 1, "Fill lists the window once for every input type")
     let handle = try XCTUnwrap(inputs.first?.element)
     field.tap()
     let mixed = app.descendants(matching: .any).matching(NSPredicate(

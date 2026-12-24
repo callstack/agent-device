@@ -183,28 +183,21 @@ extension RunnerTests {
     return true
   }
 
-  private func textInputQueries(in roots: [XCUIElement], forFill: Bool) -> [XCUIElementQuery] {
+  /// One listing of text inputs. `mixedRoot` is the root of a listing that spans every input type.
+  private struct TextInputQuery {
+    let query: XCUIElementQuery
+    var mixedRoot: XCUIElement?
+  }
+
+  private func textInputQueries(in roots: [XCUIElement], forFill: Bool) -> [TextInputQuery] {
     let types: [XCUIElement.ElementType] = [.textField, .secureTextField, .searchField, .textView]
 #if os(iOS) && targetEnvironment(simulator)
     if forFill {
-      // A grouped index can name a different kind of input after the focus tap. Use one listing
-      // per window to rule out absent types, but bind every handle within its own type as before.
       let predicate = NSPredicate(format: "elementType IN %@", types.map { NSNumber(value: $0.rawValue) })
-      let windows = roots.map { root in
-        var observed: [XCUIElement.ElementType] = []
-        let record = NSPredicate { object, _ in
-          if let attributes = object as? XCUIElementAttributes { observed.append(attributes.elementType) }
-          return true
-        }
-        let listed = listTextInputs(root.descendants(matching: .any).matching(predicate).matching(record))
-        return (root, observed.count == listed.count ? Set(observed) : Set(types))
-      }
-      return types.flatMap { type in
-        windows.compactMap { root, present in present.contains(type) ? root.descendants(matching: type) : nil }
-      }
+      return roots.map { TextInputQuery(query: $0.descendants(matching: .any).matching(predicate), mixedRoot: $0) }
     }
 #endif
-    return queries(matching: types, in: roots)
+    return queries(matching: types, in: roots).map { TextInputQuery(query: $0) }
   }
 
   private func listTextInputs(_ query: XCUIElementQuery) -> [XCUIElement] {
@@ -214,11 +207,12 @@ extension RunnerTests {
     return query.allElementsBoundByIndex
   }
 
-  /// One listing pass of the lookup, with the screen box each of its candidates carried. A nil box says
-  /// nothing about where the element sits, so it refuses nothing.
+  /// One listing pass of the lookup, with the screen box and type each of its candidates carried. A nil
+  /// box says nothing about where the element sits, so it refuses nothing.
   struct TextInputListingCandidate {
     let element: XCUIElement
     let box: CGRect?
+    let type: XCUIElement.ElementType?
   }
 
   /// A listing this long is worth a second pass for its boxes. The pass costs one round trip, about
@@ -227,16 +221,17 @@ extension RunnerTests {
   /// and pays for its pass. A shorter listing is resolved as it is listed, with no extra pass.
   static let textInputPrunedListingCandidates = 4
 
-  /// Records each candidate's screen box and refuses none, so the query carrying it lists what the
+  /// Records each candidate's attributes and refuses none, so the query carrying it lists what the
   /// plain query lists, in the same order. Recording stops once a listing is taken, so the later reads
   /// that re-run the pass add nothing.
-  private final class TextInputBoxRecorder {
+  private final class TextInputRecorder {
     private var recording = true
-    private(set) var boxes: [CGRect?] = []
+    private(set) var inputs: [(box: CGRect?, type: XCUIElement.ElementType?)] = []
 
     lazy var predicate = NSPredicate { [weak self] object, _ in
       guard let self, self.recording else { return true }
-      self.boxes.append((object as? XCUIElementAttributes)?.frame)
+      let attributes = object as? XCUIElementAttributes
+      self.inputs.append((attributes?.frame, attributes?.elementType))
       return true
     }
 
@@ -253,15 +248,15 @@ extension RunnerTests {
   private func textInputListing(of query: XCUIElementQuery) -> [TextInputListingCandidate] {
     let listed = listTextInputs(query)
     guard listed.count >= Self.textInputPrunedListingCandidates else {
-      return listed.map { TextInputListingCandidate(element: $0, box: nil) }
+      return listed.map { TextInputListingCandidate(element: $0, box: nil, type: nil) }
     }
-    let recorder = TextInputBoxRecorder()
+    let recorder = TextInputRecorder()
     let recorded = listTextInputs(query.matching(recorder.predicate))
     recorder.stopRecording()
-    guard recorded.count == listed.count, recorder.boxes.count == listed.count else {
-      return listed.map { TextInputListingCandidate(element: $0, box: nil) }
+    guard recorded.count == listed.count, recorder.inputs.count == listed.count else {
+      return listed.map { TextInputListingCandidate(element: $0, box: nil, type: nil) }
     }
-    return zip(recorded, recorder.boxes).map { TextInputListingCandidate(element: $0, box: $1) }
+    return zip(recorded, recorder.inputs).map { TextInputListingCandidate(element: $0, box: $1.box, type: $1.type) }
   }
 
   /// Whether a listed candidate's box can hold `point`, in the space `contentTranslation` names. A
@@ -285,7 +280,7 @@ extension RunnerTests {
   }
 
   private func queryTextInputs(
-    queries: [XCUIElementQuery],
+    queries: [TextInputQuery],
     point: CGPoint,
     contentTranslation: TextEntryContentTranslation,
     shouldStop: () -> Bool
@@ -293,7 +288,8 @@ extension RunnerTests {
     var inputs: [ResolvedTextEntryInput] = []
     for query in queries {
       if shouldStop() { break }
-      let listing = textInputListing(of: query)
+      let listing = textInputListing(of: query.query)
+      var listedByType: [XCUIElement.ElementType: Int] = [:]
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS
       if let issue = textInputProbeIssueForTesting {
         textInputProbeIssueForTesting = nil
@@ -302,8 +298,19 @@ extension RunnerTests {
 #endif
       for candidate in listing {
         if shouldStop() { break }
-        guard Self.textInputBox(candidate.box, holds: point, contentTranslation: contentTranslation) else { continue }
-        guard let resolved = ResolvedTextEntryInput(readingListed: candidate.element, contentTranslation: contentTranslation) else { continue }
+        guard Self.textInputBox(candidate.box, holds: point, contentTranslation: contentTranslation) else {
+          if let type = candidate.type { listedByType[type, default: 0] += 1 }
+          continue
+        }
+        guard var resolved = ResolvedTextEntryInput(readingListed: candidate.element, contentTranslation: contentTranslation) else { continue }
+        if let root = query.mixedRoot {
+          // A mixed index can name a different kind of input after the focus tap, so the handle is
+          // bound within its own type. The candidate's own read names that type: a predicate that
+          // records types makes XCTest read every input once more.
+          let type = resolved.attributes.elementType
+          resolved = resolved.bound(to: root.descendants(matching: type).element(boundBy: listedByType[type, default: 0]))
+          listedByType[type, default: 0] += 1
+        }
         // A recorded box only refuses candidates, so the live read still decides every match, and a
         // read with no screen box compares its own frame.
         let frame = resolved.frameOnScreen ?? resolved.element.frame

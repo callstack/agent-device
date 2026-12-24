@@ -303,6 +303,11 @@ extension RunnerTests {
       self.init(element: element, snapshot: snapshot, contentTranslation: contentTranslation)
     }
 
+    /// This read, with `element` as the handle for later reads of the same input.
+    func bound(to element: XCUIElement) -> ResolvedTextEntryInput {
+      ResolvedTextEntryInput(element: element, snapshot: snapshot, contentTranslation: contentTranslation)
+    }
+
     var identity: TextEntryInputIdentity? {
       snapshot.map { TextEntryInputIdentity(elementType: $0.elementType, identifier: $0.identifier) }
     }
