@@ -24,6 +24,7 @@ import {
   readCurrentOwnerIdentity,
   readProcessIdentityFacts,
   readProcessStartTime,
+  signalPidsBestEffort,
   type OwnerIdentity,
 } from '@agent-device/host-kit/process';
 import {
@@ -409,7 +410,6 @@ export function launchDaemonProcess(
       }),
       joined: false,
     };
-    if (owned) owned.startups.push(startup);
     void monitored.exited.then(() => {
       startup.joined = true;
       // A settled exit leaves the probe nothing to feed; an in-flight CIM query is the one
@@ -432,8 +432,16 @@ export function launchDaemonProcess(
         () => {},
       );
     } else {
-      startup.startTime = readProcessStartTime(monitored.pid) ?? undefined;
+      try {
+        startup.startTime = readProcessStartTime(monitored.pid, true) ?? undefined;
+      } catch (error) {
+        // Nobody could prove this child is ready or stop it later. Node has not reaped it since the
+        // spawn above, so its pid still names it. A failed signal must not hide the refusal.
+        signalPidsBestEffort([monitored.pid], 'SIGKILL');
+        throw error;
+      }
     }
+    if (owned) owned.startups.push(startup);
     return startup.launch;
   } finally {
     fs.closeSync(logFd);

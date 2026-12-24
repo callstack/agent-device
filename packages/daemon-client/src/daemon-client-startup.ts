@@ -3,8 +3,10 @@ import { AppError, normalizeError, type NormalizedError } from '@agent-device/ke
 import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value';
 import { inspectProcessLock, type ProcessLockInspection } from '@agent-device/host-kit/file';
 import {
+  assertProcessTableNotRefused,
   classifyOwnerLiveness,
   isProcessAlive,
+  isProcessTableRefused,
   readProcessIdentityFacts,
   judgeProcessIdentity,
 } from '@agent-device/host-kit/process';
@@ -215,6 +217,7 @@ export async function readReusableLocalDaemon(
   // it may not retire was refused above. This is the first point a takeover would end the registered
   // daemon, and a configuration that cannot produce a usable one is not a reason to end it.
   assertServerModeAnswersClientTransport(settings);
+  assertProcessTableNotRefused();
   const notice = {
     stateDir: settings.paths.baseDir,
     previous: { pid: existing.pid, ...(existing.version ? { version: existing.version } : {}) },
@@ -575,6 +578,7 @@ async function recoverFailedDaemonLaunch(
         observed: null,
         lockTimeoutMs: 0,
       });
+  if (isProcessTableRefused(error)) throw error;
   return {
     cleanup,
     startError: normalizeError(error).message,

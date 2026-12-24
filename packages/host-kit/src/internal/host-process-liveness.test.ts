@@ -13,6 +13,7 @@ vi.mock('./exec.ts', async () => {
 });
 
 import {
+  isProcessTableRefused,
   isProcessZombie,
   listHostProcesses,
   readHostProcessIdentityObservations,
@@ -24,6 +25,7 @@ import {
   processStartTimesDiffer,
 } from './host-process.ts';
 import { mockLinuxProcessStatAbsent } from './host-proc.fixtures.ts';
+import { assertProcessTableNotRefused } from './owner-identity.ts';
 
 const readFile = fs.readFileSync;
 
@@ -650,4 +652,41 @@ test.each([
   assert.equal(processStartTimesDiffer(stored, 'posix:1763493000000'), false);
   assert.equal(processStartTimesDiffer('posix:1763493000000', stored), false);
   assert.equal(processStartTimesDiffer(stored, 'posix:corrupt-too'), false);
+});
+
+for (const perl of ['answers', 'is refused'] as const) {
+  test(`blocking reads after a refused ps when perl ${perl}`, () => {
+    Object.defineProperty(process, 'platform', { ...HOST_PLATFORM, value: 'darwin' });
+    const lstart = 'Mon Aug 10 20:00:00 2026';
+    mockRunCmdSync.mockImplementation((cmd: string) => {
+      if (cmd === '/usr/bin/perl' && perl === 'answers')
+        return { stdout: `${lstart}\n`, stderr: '', exitCode: 0 };
+      throw Object.assign(new Error('EPERM'), { code: 'EPERM', syscall: `spawnSync ${cmd}` });
+    });
+    if (perl === 'answers') {
+      assert.equal(readProcessStartTime(4242, true), posixToken(2026, 7, 10, 20, 0, 0));
+      return;
+    }
+    assert.equal(readProcessStartTime(4242), null);
+    assert.equal(readProcessCommand(4242), null);
+    assert.equal(readHostProcessIdentityObservations([4242]).size, 0);
+    // Only a caller that asks for the refusal hears it; any other failed read stays unknown.
+    assert.throws(() => readProcessStartTime(4242, true), isProcessTableRefused);
+    assert.throws(assertProcessTableNotRefused, isProcessTableRefused);
+    mockRunCmdSync.mockImplementation(() => {
+      throw new Error('ps timed out');
+    });
+    assert.equal(readProcessStartTime(4242, true), null);
+    assertProcessTableNotRefused();
+  });
+}
+
+test('a command keeps its Unicode line and paragraph separators', async () => {
+  const command = '/tmp/a\u2028b\u2029c/launchd_sim x';
+  psAnswersIdentity({ command: `4242 ${command}\n` });
+  assert.equal((await readProcessIdentityFacts(4242)).command, command);
+  const runCommand = async () => ({ stdout: `4242 1 ${command}\n`, stderr: '', exitCode: 0 });
+  assert.deepEqual(await listHostProcesses({ timeoutMs: 1000, runCommand }), [
+    { pid: 4242, ppid: 1, command },
+  ]);
 });

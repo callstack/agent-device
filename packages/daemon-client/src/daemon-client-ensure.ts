@@ -9,6 +9,7 @@ import {
   waitForDaemonExit,
 } from '@agent-device/daemon-contracts/daemon-process';
 import { recoverAbandonedDaemonRegistration } from '@agent-device/daemon-contracts/daemon-registration-owner';
+import { assertProcessTableNotRefused } from '@agent-device/host-kit/process';
 import { sleep } from '@agent-device/host-kit/retry';
 import { AppError } from '@agent-device/kernel/errors';
 import { DAEMON_TRANSPORT_REASONS } from './daemon-client-transport-reasons.ts';
@@ -126,6 +127,7 @@ async function ensureOnce(
       // registered daemon, and a settings pair that cannot produce a usable daemon is not a reason to
       // end one. The `reuse` and `connectDenied` answers above left it alone already.
       assertServerModeAnswersClientTransport(settings);
+      assertProcessTableNotRefused();
       return decision.cause === 'unreachable'
         ? await replaceUnreachable(settings, info, onStart)
         : await replaceIncompatible(settings, info, onStart);

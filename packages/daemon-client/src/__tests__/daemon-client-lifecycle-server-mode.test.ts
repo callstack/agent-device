@@ -16,10 +16,12 @@ import {
 } from '@agent-device/test-kit';
 import { AppError } from '@agent-device/kernel/errors';
 import type { EnvMap } from '@agent-device/kernel/source-value';
+import * as hostProcess from '@agent-device/host-kit/process';
 import { isProcessAlive, readProcessStartTime } from '@agent-device/host-kit/process';
 import { readVersion } from '@agent-device/host-kit/version';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import {
+  ensureStartedDaemon,
   resolveClientSettings,
   resolveLocalDaemonSettings,
   type DaemonClientSettings,
@@ -318,3 +320,26 @@ test.for([
     fs.rmSync(stateDir, { recursive: true, force: true });
   },
 );
+
+test('a takeover refuses before it announces or retires when the process table is refused', async () => {
+  const stateDir = mkdtempForTestSync('agent-device-refused-takeover-');
+  const paths = resolveDaemonPaths(stateDir);
+  writeDaemonRecord(stateDir, { port: 1, transport: 'socket' });
+  const refusal = new Error('refused');
+  const refused = vi.spyOn(hostProcess, 'assertProcessTableNotRefused').mockImplementation(() => {
+    throw refusal;
+  });
+  const onTakeover = vi.fn();
+  const settings = settingsFor({ stateDir });
+  try {
+    await assert.rejects(
+      ensureStartedDaemon({ ...settings, retireIncompatibleContender: true, onTakeover }),
+      refusal,
+    );
+  } finally {
+    refused.mockRestore();
+  }
+  assert.equal(onTakeover.mock.calls.length, 0);
+  assert.equal(spawn.mock.calls.length, 0);
+  assert.equal(fs.existsSync(paths.infoPath), true);
+});

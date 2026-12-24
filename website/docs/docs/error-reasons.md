@@ -1266,6 +1266,12 @@ These reasons can come from more than one command.
 | `runtime-gateway-shut-down` | The gateway is closed, so the command reached no runtime owner. |
 | `platform-owner-shutdown-failed` | One or more runtime owners failed to shut down; `details.failures` keeps each owner's error and cleanup stays unconfirmed. |
 
+### Process identity
+
+| Reason | Meaning |
+| --- | --- |
+| `process-table-refused` | macOS refused to start `ps`, as a sandbox around the command does, and `/usr/bin/perl` could not read the process table either, so no daemon can be started, stopped or replaced safely. |
+
 ### Process lock
 
 | Reason | Meaning |

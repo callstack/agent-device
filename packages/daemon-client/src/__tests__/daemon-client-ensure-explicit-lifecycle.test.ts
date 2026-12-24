@@ -6,6 +6,7 @@ import { closeLoopbackServer, skipWhenLoopbackUnavailable } from '@agent-device/
 import { AppError } from '@agent-device/kernel/errors';
 import { DAEMON_TEARDOWN_GRACE_MS } from '@agent-device/daemon-contracts/daemon-process';
 import { DAEMON_QUIESCE_COMMAND } from '@agent-device/daemon-contracts/daemon-resolution';
+import * as hostProcess from '@agent-device/host-kit/process';
 import { isProcessAlive } from '@agent-device/host-kit/process';
 import { readVersion } from '@agent-device/host-kit/version';
 import {
@@ -421,6 +422,29 @@ test('ensureDaemon replaces an incompatible idle daemon through a fenced quiesce
   } finally {
     await closeLoopbackServer(stale.server);
     await closeLoopbackServer(fresh.server);
+  }
+});
+
+test('ensureDaemon asks no daemon to leave when the process table is refused', async (t) => {
+  if (!(await withLoopback(t))) return;
+  const { stateDir, paths } = stateDirAndPaths();
+  const stale = await startScriptedDaemon(draining);
+  const { child } = await registerDaemon(paths, {
+    httpPort: stale.port,
+    version: '0.0.0-stale',
+    capabilities: ['quiesce'],
+  });
+  const refusal = new Error('refused');
+  vi.spyOn(hostProcess, 'assertProcessTableNotRefused').mockImplementation(() => {
+    throw refusal;
+  });
+  try {
+    await assert.rejects(ensureDaemon({ stateDir, daemonTransport: 'http' }), refusal);
+    assert.deepEqual(stale.rpcCommands, []);
+    assert.equal(isProcessAlive(child.pid), true);
+    assert.equal(spawn.mock.calls.length, 0);
+  } finally {
+    await closeLoopbackServer(stale.server);
   }
 });
 
