@@ -167,6 +167,29 @@ it.skipIf(process.platform === 'win32')('cleans up when the supervisor cannot sp
 });
 
 it.skipIf(process.platform === 'win32')(
+  'retries removal of the retired directory without touching a reused socket path',
+  async () => {
+    const tunnel = prepareAdb(
+      { url: new URL('wss://adc.test'), token: 'lease' },
+      {},
+      new AbortController().signal,
+    );
+    const directory = path.dirname(tunnel.serial.slice('localfilesystem:'.length));
+    vi.mocked(rm).mockRejectedValueOnce(new Error('temporary cleanup failure'));
+    await expect(tunnel.close()).rejects.toThrow('temporary cleanup failure');
+    await writeFile(directory, 'unrelated', { flag: 'wx' });
+    try {
+      await tunnel.close();
+      await expect(readFile(directory, 'utf8')).resolves.toBe('unrelated');
+      await expect(stat(directory + '-closed')).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      await rm(directory, { force: true });
+      await tunnel.close();
+    }
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
   'enables burst mode only on the private ADB server, relays bytes and reaps it on disconnect',
   async () => {
     const sdk = await mkdtempForTest('adc-sdk-');
