@@ -983,4 +983,6 @@ export const PLUGIN_INSTALLATION_REASONS = {
   notInstalled: { reason: 'plugin-not-installed', commands: ['connect', 'replay', 'test'] },
   // The selected plugin cannot supply the requested provider.
   unavailable: { reason: 'plugin-unavailable', commands: ['connect'] },
+  // The provider offers builds and no devices. Use it with agent-device build --builder.
+  buildsOnly: { reason: 'provider-builds-only', commands: ['connect'] },
 } as const satisfies ReasonTable<'plugins'>;

@@ -90,7 +90,9 @@ function renderDaemonStatus(
               : plugin.source;
             const outcome =
               plugin.state === 'active'
-                ? 'active'
+                ? plugin.buildsOnly
+                  ? 'active, builds only'
+                  : 'active'
                 : plugin.state === 'dormant'
                   ? `dormant (${plugin.dormant.reason}): ${plugin.dormant.message}`
                   : `failed: ${plugin.error.message}`;

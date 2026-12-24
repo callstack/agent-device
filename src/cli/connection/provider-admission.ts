@@ -22,7 +22,7 @@ export async function preflightConnect(
   const provider = canonicalLeaseProvider(first);
   if (provider === 'cloud' && second === 'list') return parsed;
   if (provider === 'list') {
-    await primeProviderConnection(provider, host.env);
+    await admitProviderForRoute(provider, 'reads-connection-record', host.env);
     if (!isConnectProviderName(provider, host.env)) return parsed;
   }
   const listingOnly = parsed.providedFlags.find(({ key }) => key === 'live' || key === 'form');

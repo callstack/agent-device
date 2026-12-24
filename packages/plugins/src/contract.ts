@@ -175,7 +175,9 @@ export type BuildRequest = Readonly<{
   configuration?: 'debug' | 'release';
   /**
    * The vendor must enforce this limit on the build even if the client loses contact.
-   * Queueing and preparation may add time.
+   * Queueing and preparation may add time. A builder whose vendor cannot enforce the limit must
+   * refuse the request before it contacts the vendor, with AppError.details.dispatched set to 'no'.
+   * A timer in the builder does not replace the vendor's limit.
    */
   maxMinutes: number;
   outDir: string;
@@ -214,8 +216,8 @@ export type BuildSupport = Readonly<{
   run(request: BuildRequest, context: BuildContext): Promise<Readonly<{ artifactPath: string }>>;
 }>;
 
-/** A `provider` contribution declares an id and builds a runtime with a provider host. */
-export type ProviderContribution = Readonly<{
+/** Offers devices, and optionally builds: declares an id and builds a runtime with a provider host. */
+export type DeviceProviderContribution = Readonly<{
   kind: 'provider';
   /** Lowercase id; `cloud` and `proxy` are reserved routing identities. */
   provider: string;
@@ -229,6 +231,25 @@ export type ProviderContribution = Readonly<{
     host: ProviderPluginHost,
   ): Promise<PluginRuntimeSetup | PluginDormantSetup> | PluginRuntimeSetup | PluginDormantSetup;
 }>;
+
+/**
+ * Offers builds without devices. `agent-device build --builder <provider>` runs it; the daemon sets
+ * nothing up for it. It declares no `credentials`, because those guard a device lease: a build gets
+ * its account key in {@link BuildContext}.
+ */
+type BuildOnlyProviderContribution = Readonly<{
+  kind: 'provider';
+  /** Lowercase id; `cloud` and `proxy` are reserved routing identities. */
+  provider: string;
+  build: BuildSupport;
+  credentials?: never;
+  connection?: never;
+  hostedAttachment?: never;
+  setup?: never;
+}>;
+
+/** A `provider` contribution claims one provider id for devices, for builds, or for both. */
+export type ProviderContribution = DeviceProviderContribution | BuildOnlyProviderContribution;
 
 export type {
   MacOsPlatformLeafContribution,
@@ -250,7 +271,7 @@ export type Contribution =
 /**
  * The object a plugin factory returns: the contract version plus every contribution the package
  * claims. Each contribution activates and cleans up independently of the others. A package that
- * declares a single kind may narrow `C` (e.g. to `ProviderContribution`) so its published types
+ * declares a single kind may narrow `C` (e.g. to `DeviceProviderContribution`) so its published types
  * stay within that kind's branch of the union.
  */
 export type AgentDevicePlugin<C extends Contribution = Contribution> = Readonly<{
@@ -259,8 +280,8 @@ export type AgentDevicePlugin<C extends Contribution = Contribution> = Readonly<
 }>;
 
 /**
- * A plugin whose only contribution is a `provider` claim. Provider packages declare this as the
- * factory return type so their published declarations stay within the provider branch of the
- * union.
+ * A plugin whose only contribution is a `provider` claim that offers devices. Provider packages
+ * declare this as the factory return type so their published declarations stay within that branch
+ * of the union.
  */
-export type ProviderOnlyPlugin = AgentDevicePlugin<ProviderContribution>;
+export type ProviderOnlyPlugin = AgentDevicePlugin<DeviceProviderContribution>;

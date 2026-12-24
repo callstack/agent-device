@@ -333,6 +333,7 @@ export async function listPlugins(env: NodeJS.ProcessEnv, builtinProviders: read
     ...(entry.backend !== undefined ? { backend: entry.backend } : {}),
     ...(entry.platform !== undefined ? { platform: entry.platform } : {}),
     ...(entry.appleOs !== undefined ? { appleOs: entry.appleOs } : {}),
+    ...(entry.state === 'active' && entry.buildsOnly ? { buildsOnly: entry.buildsOnly } : {}),
     compatible: entry.state === 'active',
     ...(entry.error ? { error: entry.error } : {}),
   }));

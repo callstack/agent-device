@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
+import type { ProviderContribution } from './contract.ts';
 import { claimKeyOf, readableClaimsOfValue, validateAgentDevicePlugin } from './validate.ts';
 
 // The readable claims of a value that failed before its claims were validated. The registry
@@ -63,6 +64,41 @@ test('a provider builder must supply run', () => {
   const plugin = providerWithCapabilities(localConnection);
   const invalid = { ...plugin, contributes: [{ ...plugin.contributes[0], build: {} }] };
   expect(appError(() => validateAgentDevicePlugin(invalid)).details?.reason).toBe('invalid_plugin');
+});
+
+const buildOnly = {
+  kind: 'provider',
+  provider: 'example-builds',
+  build: { run: async () => ({ artifactPath: 'app.tar.gz' }) },
+} as const satisfies ProviderContribution;
+
+test('loads a provider that offers builds only', () => {
+  expect(
+    validateAgentDevicePlugin({ apiVersion: 3, contributes: [buildOnly] }).map(claimKeyOf),
+  ).toEqual(['provider:example-builds']);
+});
+
+const credentials = { variables: [] };
+const dormant = { reason: 'fixture', message: 'Fixture.' };
+const connection = { capabilities: localConnection, resolve() {}, verify() {} };
+
+test.each([
+  // @ts-expect-error A provider offers devices, builds or both.
+  { kind: 'provider', provider: 'example-builds' } satisfies ProviderContribution,
+  // @ts-expect-error Credentials belong to a provider with setup.
+  { ...buildOnly, credentials } satisfies ProviderContribution,
+  // @ts-expect-error A device provider declares its credentials.
+  { ...buildOnly, setup: () => ({ dormant }) } satisfies ProviderContribution,
+  { ...buildOnly, connection },
+  { ...buildOnly, hostedAttachment: { inspect() {}, bind() {} } },
+  { ...buildOnly, build: undefined, credentials, connection },
+  { ...buildOnly, credentials, setup: 'later' },
+  { ...buildOnly, build: {} },
+])('refuses a provider with neither part or half a device part (%#)', (contribution) => {
+  expect(
+    appError(() => validateAgentDevicePlugin({ apiVersion: 3, contributes: [contribution] }))
+      .details?.reason,
+  ).toBe('invalid_plugin');
 });
 
 function providerWithHostedAttachment(hostedAttachment: unknown) {

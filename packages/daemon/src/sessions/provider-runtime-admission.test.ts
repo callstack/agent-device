@@ -1,7 +1,10 @@
 import { expect, test } from 'vitest';
 import { PROVIDER_INVENTORY_REASONS } from '@agent-device/contracts/device';
 import { NO_PLUGIN_CREDENTIALS } from '@agent-device/contracts/plugin-inventory';
-import { enrichProviderCatalogError } from './provider-runtime-admission.ts';
+import {
+  enrichProviderCatalogError,
+  providerRuntimeAdmissionError,
+} from './provider-runtime-admission.ts';
 
 test('catalog error enrichment looks up the dormant provider by its canonical name', () => {
   const error = enrichProviderCatalogError(
@@ -35,3 +38,25 @@ test('catalog error enrichment looks up the dormant provider by its canonical na
     hint: 'Set LIMRUN_API_KEY.',
   });
 });
+
+test.each(['allocation', 'catalog'] as const)(
+  'refuses a build-only provider by its own reason on the %s route',
+  (route) => {
+    const inventory = [
+      {
+        state: 'active',
+        source: 'store',
+        provider: 'example-builds',
+        credentials: NO_PLUGIN_CREDENTIALS,
+        buildsOnly: true,
+      },
+    ] as const;
+    expect(providerRuntimeAdmissionError('example-builds', route, [], inventory)).toMatchObject({
+      code: 'UNSUPPORTED_OPERATION',
+      details: {
+        reason: 'provider-builds-only',
+        hint: expect.stringContaining('agent-device build --builder example-builds'),
+      },
+    });
+  },
+);
