@@ -115,8 +115,12 @@ export function prepareAdb(access: Attach, env: NodeJS.ProcessEnv, signal: Abort
     await listening;
   }
   async function connect() {
+    // Registration calls connect synchronously after prepareAdb checks the signal.
+    // Once we yield, teardown can retire the directory before either listener resumes.
     await listen(relay, devicePath);
+    signal.throwIfAborted();
     await listen(control, clientPath);
+    signal.throwIfAborted();
     const helper = new URL('./adb-server.mjs', import.meta.url);
     const child = fork(helper, [adb, directory], {
       env: childEnv,
