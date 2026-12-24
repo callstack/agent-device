@@ -91,6 +91,7 @@ test.each([
   { ...buildOnly, setup: () => ({ dormant }) } satisfies ProviderContribution,
   { ...buildOnly, connection },
   { ...buildOnly, hostedAttachment: { inspect() {}, bind() {} } },
+  { ...buildOnly, credentials, hostedAttachment: { inspect() {}, bind() {} } },
   { ...buildOnly, build: undefined, credentials, connection },
   { ...buildOnly, credentials, setup: 'later' },
   { ...buildOnly, build: {} },

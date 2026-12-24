@@ -21,7 +21,6 @@ import {
   PLUGIN_REASONS,
   ROUTING_PROVIDER_IDENTITIES,
   type Contribution,
-  type DeviceProviderContribution,
 } from './contract.ts';
 
 const ENVIRONMENT_VARIABLE = /^[A-Z_][A-Z0-9_]*$/;
@@ -577,32 +576,22 @@ function readProviderContribution(value: Record<string, unknown>): string {
     !(isRecord(value.build) && typeof value.build.run === 'function')
   )
     throw invalidPlugin('Plugin build must provide run(request, context)');
-  if (value.setup === undefined && value.build !== undefined) assertBuildOnly(value);
-  else assertDeviceProvider(value);
-  return provider;
-}
-
-const DEVICE_PROVIDER_FIELDS = [
-  'credentials',
-  'connection',
-  'hostedAttachment',
-] as const satisfies readonly (keyof DeviceProviderContribution)[];
-
-function assertBuildOnly(value: Record<string, unknown>): void {
-  const declared = DEVICE_PROVIDER_FIELDS.filter((field) => value[field] !== undefined);
-  if (declared.length > 0) {
-    throw invalidPlugin(
-      `Plugin without setup(host) offers builds only and must not declare ${declared.join(', ')}`,
-    );
-  }
-}
-
-function assertDeviceProvider(value: Record<string, unknown>): void {
+  if (
+    value.build !== undefined &&
+    value.setup === undefined &&
+    value.credentials === undefined &&
+    value.connection === undefined &&
+    value.hostedAttachment === undefined
+  )
+    return provider;
   assertCredentials(value.credentials);
   if (value.connection !== undefined) assertConnection(value.connection);
   if (value.hostedAttachment !== undefined) assertHostedAttachment(value.hostedAttachment);
   if (typeof value.setup !== 'function')
-    throw invalidPlugin('Plugin must provide setup(host), or build.run to offer builds only');
+    throw invalidPlugin(
+      'Plugin must provide setup(host), or only build.run(request, context) to offer builds only',
+    );
+  return provider;
 }
 
 function assertHostedAttachment(attachment: unknown): void {

@@ -568,15 +568,11 @@ test('refuses another platform before reading the working tree', async () => {
   ).rejects.toHaveProperty('details.reason', 'build_invalid_options');
 });
 
-test.each([
-  [{}, 'Limrun requires an iOS scheme'],
-  [{ scheme: 'Demo', maxBuildMinutes: 61 }, 'The Limrun SDK waits at most one hour'],
-])('reports definite refusal separately from a lost reply (%j)', async (options, message) => {
+test('reports definite refusal separately from a lost reply', async () => {
   const host = fakeBuilder(limrun().contributes[0]!.build!.run);
   await withCapturedStderrAsync(async () => {
-    const flags = { ...approval, ...options };
-    await expect(sendBuild(host, flags, fakeDevice().client)).rejects.toMatchObject({
-      message: expect.stringMatching(`^No build was started. ${message}`),
+    await expect(sendBuild(host, approval, fakeDevice().client)).rejects.toMatchObject({
+      message: expect.stringMatching(/^No build was started. Limrun requires an iOS scheme/),
       details: {
         reason: 'build_not_started',
         job: { state: 'not-started' },

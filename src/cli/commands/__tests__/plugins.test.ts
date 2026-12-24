@@ -196,6 +196,14 @@ test('plugins list and daemon status distinguish dormancy from failure in text',
           credentials: { variables: [], byBackend: {} },
         },
         DORMANT_LIMRUN,
+        {
+          provider: 'example-builds',
+          source: 'store',
+          package: 'builds-package',
+          state: 'active',
+          buildsOnly: true,
+          credentials: { variables: [], byBackend: {} },
+        },
       ],
     }),
   );
@@ -211,6 +219,7 @@ test('plugins list and daemon status distinguish dormancy from failure in text',
   const status = await readPluginStatusText(home, stateDir, ['daemon', 'status']);
   assert.match(status, /example - failed: bad plugin/);
   assert.match(status, /@agent-device\/limrun - dormant \(missing_provider_credentials\)/);
+  assert.match(status, /example-builds \[store\] builds-package - active, builds only/);
 });
 
 test('plugins list says when the daemon record cannot be used instead of hiding it', async () => {

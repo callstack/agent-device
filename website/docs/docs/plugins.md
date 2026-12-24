@@ -125,11 +125,11 @@ The interface is experimental. A plugin package exports a factory at `./agent-de
 ```
 
 ```ts
-import type { AgentDevicePlugin } from 'agent-device/plugins';
+import type { ProviderAgentDevicePlugin } from 'agent-device/plugins';
 
 type ExampleOptions = { credentials?: { username: string; accessKey: string } };
 
-const example = (options: ExampleOptions = {}): AgentDevicePlugin => ({
+const example = (options: ExampleOptions = {}): ProviderAgentDevicePlugin => ({
   apiVersion: 3,
   contributes: [
     {
@@ -146,6 +146,8 @@ const example = (options: ExampleOptions = {}): AgentDevicePlugin => ({
 
 export default example;
 ```
+
+A provider that offers devices uses the `ProviderAgentDevicePlugin` type.
 
 The `agent-device` field in `package.json` declares the contract version and the static claims: `provider` and `replayBackend` name their id, and `replayExecution: true` claims native `ad` execution. Before any import, the host checks the package identity, that the resolved entry stays inside the package, the `apiVersion`, the Node floor from `engines.node`, and that each declared claim is unreserved. The first claim of a kind and id wins, and the claim holds even when that package then fails to load. After the factory runs with its options, the returned claims must equal the declared ones, in any order; a mismatch invalidates the package.
 
