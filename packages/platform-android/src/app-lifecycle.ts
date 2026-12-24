@@ -304,12 +304,12 @@ async function tryAndroidHelperLaunch(
     input: { kind: 'open', packageName },
   });
   if (!result) return undefined;
-  if (
-    result.kind === 'component-unavailable' &&
-    !(await isAndroidPackageInstalled(device, packageName, options.signal))
-  )
+  if (result.kind === 'component-unavailable') {
+    // The helper started nothing, so the adb route can launch without starting the app twice.
+    if (await isAndroidPackageInstalled(device, packageName, options.signal)) return undefined;
     throw buildAndroidPackageNotInstalledError(packageName);
-  const stdout = result.kind === 'launched' ? result.output : '';
+  }
+  const stdout = result.output;
   const launch = { stdout, stderr: '', exitCode: 0 };
   if (/^Status: ok\r?$/m.test(stdout)) return launch;
   if (!isDispatchedAndroidLaunchTimeout(launch, packageName)) {

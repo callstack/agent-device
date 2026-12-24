@@ -120,18 +120,36 @@ test('a dispatched helper launch timeout fails when the package never reaches th
   expect(shellCalls.every((args) => args.join(' ') === 'shell dumpsys window windows')).toBe(true);
 });
 
-test.each([true, false])(
-  'an unavailable helper component distinguishes installed=%s without resending a launch',
-  async (installed) => {
-    helper.mockResolvedValue({ kind: 'component-unavailable' });
-    hostShell.mockResolvedValue({
-      stdout: installed ? 'package:/data/app/base.apk\n' : '',
+test('a helper with no launchable component leaves an installed package to one adb launch', async () => {
+  helper.mockResolvedValue({ kind: 'component-unavailable' });
+  hostShell
+    .mockResolvedValueOnce({ stdout: 'package:/data/app/base.apk\n', stderr: '', exitCode: 0 })
+    .mockResolvedValueOnce({
+      stdout: 'Status: ok\nActivity: android/com.android.internal.app.ResolverActivity\n',
       stderr: '',
-      exitCode: installed ? 0 : 1,
+      exitCode: 0,
     });
-    await expect(isolated(() => openAndroidApp(ANDROID_EMULATOR, pkg))).rejects.toMatchObject({
-      code: installed ? 'COMMAND_FAILED' : 'APP_NOT_INSTALLED',
-    });
-    expect(hostShell).toHaveBeenCalledTimes(1);
-  },
-);
+  await expect(isolated(() => openAndroidApp(ANDROID_EMULATOR, pkg))).resolves.toBe('android');
+  expect(hostShell.mock.calls.map(([args]) => args.slice(0, 4))).toEqual([
+    ['shell', 'pm', 'path', pkg],
+    ['shell', 'am', 'start', '-W'],
+  ]);
+});
+
+test('a helper with no launchable component reports a missing package without a launch', async () => {
+  helper.mockResolvedValue({ kind: 'component-unavailable' });
+  hostShell.mockResolvedValue({ stdout: '', stderr: '', exitCode: 1 });
+  await expect(isolated(() => openAndroidApp(ANDROID_EMULATOR, pkg))).rejects.toMatchObject({
+    code: 'APP_NOT_INSTALLED',
+  });
+  expect(hostShell.mock.calls.map(([args]) => args)).toEqual([['shell', 'pm', 'path', pkg]]);
+});
+
+test('a helper launch that am reports as failed is never launched again', async () => {
+  helper.mockResolvedValue({ kind: 'launched', output: 'Error: Activity class does not exist.\n' });
+  await expect(isolated(() => openAndroidApp(ANDROID_EMULATOR, pkg))).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    message: 'Android helper could not launch the application',
+  });
+  expect(hostShell).not.toHaveBeenCalled();
+});
