@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { domainToASCII } from 'node:url';
 import { isIosFamily, isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { isCommandTimeoutError, execFailureDetails } from '@agent-device/host-kit/command';
@@ -193,21 +194,42 @@ function toSimulatorUrl(url: string): string {
   );
 }
 
-// Keeps existing `%XX` sequences and the authority (IPv6 brackets, host names) as written.
+// Keeps existing `%XX` sequences. Foundation also sends `scheme:/path` as `scheme:///path`.
 function percentEncodeUrl(url: string): string {
-  const authority = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i.exec(url)?.[0] ?? '';
+  const [prefix = '', scheme = '', authority] =
+    /^([a-z][a-z0-9+.-]*):(?:\/\/([^/?#]*)|(?=\/))?/i.exec(url) ?? [];
+  const rest = url.slice(prefix.length);
+  const head =
+    authority !== undefined
+      ? `${scheme}://${encodeAuthority(scheme, authority)}`
+      : prefix && rest.startsWith('/')
+        ? `${scheme}://`
+        : prefix;
   let inFragment = false;
-  const rest = url
-    .slice(authority.length)
-    .replaceAll(/%(?![0-9a-f]{2})|#|[^a-z0-9\-._~:/?@!$&'()*+,;=%#]+/gi, (match) => {
+  return (
+    head +
+    rest.replaceAll(/%(?![0-9a-f]{2})|#|[^a-z0-9\-._~:/?@!$&'()*+,;=%#]+/gi, (match) => {
       if (match === '#' && !inFragment) {
         inFragment = true;
         return match;
       }
-      // The Buffer round trip replaces lone surrogates, which `encodeURIComponent` rejects.
-      return encodeURIComponent(Buffer.from(match).toString());
-    });
-  return authority + rest;
+      return percentEncode(match);
+    })
+  );
+}
+
+// An `http(s)` host is sent as punycode; brackets stay for IPv6 addresses.
+function encodeAuthority(scheme: string, authority: string): string {
+  const [, userInfo = '', host = '', port = ''] = /^(.*@)?(.*?)(:\d*)?$/s.exec(authority) ?? [];
+  const punycode = /^https?$/i.test(scheme) && /[^\u0020-\u007e]/.test(host) ? domainToASCII(host) : '';
+  const encode = (part: string) =>
+    part.replaceAll(/%(?![0-9a-f]{2})|[^a-z0-9\-._~:@[\]!$&'()*+,;=%]+/gi, percentEncode);
+  return `${encode(userInfo)}${punycode || encode(host)}${port}`;
+}
+
+// The Buffer round trip replaces lone surrogates, which `encodeURIComponent` rejects.
+function percentEncode(text: string): string {
+  return encodeURIComponent(Buffer.from(text).toString());
 }
 
 async function openIosSimulatorUrl(

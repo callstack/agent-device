@@ -165,3 +165,30 @@ test('a URL that fits raw but not encoded is refused', async () => {
   });
   assert.equal(mockRunCmd.mock.calls.length, 0);
 });
+
+test('the authority is measured and sent encoded', async () => {
+  for (const [raw, sent] of [
+    ['myapp://検索/?q=1', 'myapp://%E6%A4%9C%E7%B4%A2/?q=1'],
+    ['https://例え.jp:8080/a', 'https://xn--r8jz45g.jp:8080/a'],
+    ['myapp://[::1]/a', 'myapp://[::1]/a'],
+    ['myapp:/a', 'myapp:///a'],
+    ['mailto:a@example.com', 'mailto:a@example.com'],
+  ] as const) {
+    mockRunCmd.mockClear();
+    await openIosApp(IOS_TEST_SIMULATOR, raw, {});
+    assert.equal(mockRunCmd.mock.calls.at(-1)?.[1].at(-1), sent);
+  }
+});
+
+test('a non-ASCII host counts against the limit as sent', async () => {
+  // Each URL is at most 2,047 bytes raw and longer once its host is encoded.
+  for (const prefix of ['myapp://検索/?q=', 'https://例え.jp/?q=']) {
+    const url = prefix + 'a'.repeat(2_047 - Buffer.byteLength(prefix));
+    await assert.rejects(openIosApp(IOS_TEST_SIMULATOR, url, {}), (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.details?.reason, APP_LAUNCH_REASONS.simulatorUrlTooLong.reason);
+      return true;
+    });
+  }
+  assert.equal(mockRunCmd.mock.calls.length, 0);
+});
