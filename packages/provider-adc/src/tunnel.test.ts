@@ -13,6 +13,11 @@ function tlsFixture(name: string) {
   return new URL(`../../../test/integration/provider-scenarios/fixtures/${name}`, import.meta.url);
 }
 
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...fs, rm: vi.fn(fs.rm) };
+});
+
 vi.mock('ws', async (importOriginal) => {
   const ws = await importOriginal<typeof import('ws')>();
   const ca = await readFile(tlsFixture('localhost-cert.pem'));
@@ -81,6 +86,11 @@ it.skipIf(process.platform === 'win32')(
       } finally {
         local.destroy();
       }
+      vi.mocked(rm).mockRejectedValueOnce(new Error('temporary cleanup failure'));
+      const first = tunnel.close();
+      expect(tunnel.close()).toBe(first);
+      await expect(first).rejects.toThrow('temporary cleanup failure');
+      expect(tunnel.closed.aborted).toBe(true);
       await tunnel.close();
       tunnel = undefined;
       await expect(stat(directory)).rejects.toMatchObject({ code: 'ENOENT' });

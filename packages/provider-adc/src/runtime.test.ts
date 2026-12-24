@@ -376,19 +376,25 @@ it('passes each request signal and app identity to the leased interactor', async
   }
 });
 
-it('releases a direct ADC booking when its tunnel fails', async () => {
+function directBooking(deleteStatuses = [204]) {
   const requests: string[] = [];
   vi.stubGlobal('fetch', async (input: URL, init: RequestInit) => {
     requests.push(`${init.method} ${input.pathname}`);
-    if (init.method === 'DELETE') return new Response(null, { status: 204 });
+    if (init.method === 'DELETE')
+      return new Response(null, { status: deleteStatuses.shift() ?? 500 });
     const body = input.pathname.endsWith('/access')
       ? { token: 'lease', websocket_url: url }
       : { id: 'a0000000-0000-4000-8000-000000000001', status: 'active' };
     return Response.json(body);
   });
-  vi.mocked(connectAdb).mockRejectedValue(new Error('ADB unavailable'));
+  const android = fakeAndroidHost();
   const config = credentials({ ADC_API_KEY: 'workspace', ADC_API_URL: 'https://adc.test' });
-  const { runtime, platformModule } = createRegistration(config, {}, fakeAndroidHost());
+  return { ...createRegistration(config, {}, android), requests, android };
+}
+
+it('releases a direct ADC booking when its tunnel fails', async () => {
+  vi.mocked(connectAdb).mockRejectedValue(new Error('ADB unavailable'));
+  const { runtime, platformModule, requests } = directBooking();
   expect(platformModule.owner.provider).toBe('adc');
   await expect(runtime.leaseLifecycle.allocate?.(lease)).rejects.toThrow('ADB unavailable');
   expect(requests).toEqual([
@@ -396,6 +402,61 @@ it('releases a direct ADC booking when its tunnel fails', async () => {
     'POST /v2/leases/a0000000-0000-4000-8000-000000000001/access',
     'DELETE /v2/leases/a0000000-0000-4000-8000-000000000001',
   ]);
+});
+
+function directTunnel() {
+  const closed = new AbortController();
+  const close = vi.fn(async () => closed.abort());
+  vi.mocked(connectAdb).mockResolvedValueOnce({
+    serial: 'localfilesystem:/test-device',
+    socketSpec: 'localfilesystem:/test-server',
+    closed: closed.signal,
+    close: async () => {
+      if (!closed.signal.aborted) await close();
+    },
+  });
+  return close;
+}
+
+it('closes the direct tunnel and booking when route setup throws', async () => {
+  const close = directTunnel();
+  const { runtime, android, requests } = directBooking();
+  android.createAdbRoute.mockImplementationOnce(() => {
+    throw new Error('route failed');
+  });
+  await expect(runtime.leaseLifecycle.allocate!(lease)).rejects.toThrow('route failed');
+  expect(android.closeAdbRoute).not.toHaveBeenCalled();
+  expect(close).toHaveBeenCalledOnce();
+  await expect(runtime.leaseLifecycle.heartbeat!(lease)).resolves.toBeUndefined();
+  expect(requests.slice(2)).toEqual(['DELETE /v2/leases/a0000000-0000-4000-8000-000000000001']);
+});
+
+it('retries a failed direct DELETE without closing the route or tunnel twice', async () => {
+  const close = directTunnel();
+  const { runtime, android, requests } = directBooking([503, 204]);
+  const { leaseLifecycle } = runtime;
+  await leaseLifecycle.allocate!(lease);
+  await expect(leaseLifecycle.release!(lease)).resolves.toMatchObject({ release: 'unknown' });
+  expect(android.closeAdbRoute).toHaveBeenCalledBefore(close);
+  expect(close).toHaveBeenCalledOnce();
+  await expect(leaseLifecycle.release!(lease)).resolves.toEqual({ release: 'confirmed' });
+  expect(requests.slice(2)).toEqual(
+    Array(2).fill('DELETE /v2/leases/a0000000-0000-4000-8000-000000000001'),
+  );
+  expect(android.closeAdbRoute).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it('retries local cleanup without repeating a confirmed DELETE', async () => {
+  const close = directTunnel().mockRejectedValueOnce(new Error('cleanup failed'));
+  const { runtime, android, requests } = directBooking();
+  const { leaseLifecycle } = runtime;
+  await leaseLifecycle.allocate!(lease);
+  await expect(leaseLifecycle.release!(lease)).resolves.toMatchObject({ release: 'unknown' });
+  await expect(leaseLifecycle.release!(lease)).resolves.toEqual({ release: 'confirmed' });
+  expect(requests.slice(2)).toEqual(['DELETE /v2/leases/a0000000-0000-4000-8000-000000000001']);
+  expect(android.closeAdbRoute).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledTimes(2);
 });
 
 it('only recovers a booking that echoes the requested idempotency key', async () => {
