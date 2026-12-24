@@ -7,7 +7,7 @@ import { mkdtempForTest } from '@agent-device/test-kit';
 import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { WebSocketServer, type ClientOptions } from 'ws';
-import { connectAdb } from './tunnel.ts';
+import { prepareAdb } from './tunnel.ts';
 
 function tlsFixture(name: string) {
   return new URL(`../../../test/integration/provider-scenarios/fixtures/${name}`, import.meta.url);
@@ -29,6 +29,35 @@ vi.mock('ws', async (importOriginal) => {
       }
     },
   };
+});
+
+vi.mock('node:child_process', async (importOriginal) => {
+  const child = await importOriginal<typeof import('node:child_process')>();
+  return { ...child, fork: vi.fn(child.fork) };
+});
+
+it.skipIf(process.platform === 'win32')('cleans up when the supervisor cannot spawn', async () => {
+  const child = await vi.importActual<typeof import('node:child_process')>('node:child_process');
+  const tunnel = prepareAdb(
+    { url: new URL('wss://adc.test'), token: 'lease' },
+    {},
+    AbortSignal.timeout(5000),
+  );
+  const directory = path.dirname(tunnel.serial.slice('localfilesystem:'.length));
+  vi.mocked(fork).mockImplementationOnce(() =>
+    child.fork('unused', [], { execPath: path.join(directory, 'missing-node') }),
+  );
+  try {
+    await expect(tunnel.connect()).rejects.toMatchObject({
+      code: 'COMMAND_FAILED',
+      cause: { code: 'ENOENT' },
+    });
+    expect(tunnel.closed.aborted).toBe(true);
+  } finally {
+    await tunnel.close();
+  }
+  await expect(stat(directory)).rejects.toMatchObject({ code: 'ENOENT' });
+  await expect(stat(directory + '-closed')).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
 it.skipIf(process.platform === 'win32')(
@@ -55,7 +84,7 @@ it.skipIf(process.platform === 'win32')(
     const tls = createServer({ cert, key });
     const vendor = new WebSocketServer({ server: tls });
     tls.listen(0, '127.0.0.1');
-    let tunnel: Awaited<ReturnType<typeof connectAdb>> | undefined;
+    let tunnel: ReturnType<typeof prepareAdb> | undefined;
     try {
       await once(vendor, 'listening');
       const address = vendor.address();
@@ -64,11 +93,12 @@ it.skipIf(process.platform === 'win32')(
       const handshake = once(vendor, 'connection');
       vendor.on('connection', (ws) => ws.on('message', (message) => ws.send(message)));
       const signal = AbortSignal.timeout(10_000);
-      tunnel = await connectAdb(
+      tunnel = prepareAdb(
         { url, token: 'lease-token' },
         { ...process.env, ANDROID_HOME: sdk, ADB_BURST_MODE: '0' },
         signal,
       );
+      await tunnel.connect();
       expect(await readFile(path.join(platformTools, 'server'), 'utf8')).toBe('1');
       expect(await readFile(path.join(platformTools, 'client'), 'utf8')).toBe('unset');
       const socketPath = tunnel.serial.slice('localfilesystem:'.length);
