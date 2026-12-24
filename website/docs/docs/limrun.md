@@ -138,6 +138,7 @@ For Android, install Android SDK Platform-Tools and put `adb` on PATH on the mac
 Specify a scheme and a limit of 1 to 60 minutes. The Limrun SDK waits at most one hour. Preview the [build source](/docs/commands#build-and-verify-an-ios-app) offline, then approve a paid build with the name of your build account key variable. To avoid paying for an idle hosted simulator, build before connecting. With no selected device or booted iPhone or iPad simulator, the CLI saves the app. Use the printed path in the last command.
 
 ```bash
+unset AGENT_DEVICE_SESSION
 agent-device build --builder limrun --platform ios --scheme Demo --max-build-minutes 15
 agent-device build --builder limrun --platform ios --scheme Demo --max-build-minutes 15 --build-key-env MY_BUILD_KEY --send-source
 agent-device connect limrun --session demo --platform ios

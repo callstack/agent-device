@@ -61,7 +61,6 @@ function bootedSimulator(device: AgentDeviceDevice) {
 
 function inventoryFailure(error: unknown) {
   if (error instanceof AppError) {
-    if (error.code === 'DEVICE_NOT_FOUND') return [];
     if (
       error.code === 'UNSUPPORTED_PLATFORM' ||
       error.code === 'TOOL_MISSING' ||
@@ -101,25 +100,50 @@ async function selectBuildDevice({ client, flags, signal }: ApprovedBuild) {
     signal,
   } as const;
   // Saved connections also supply their session in the effective flags.
-  const named = [session, device, udid, serial, target, iosSimulatorDeviceSet].some(Boolean);
-  if (!named && !flags.leaseId && !flags.remoteConfig && !flags.daemonBaseUrl) {
+  const named = [
+    session,
+    device,
+    udid,
+    serial,
+    target,
+    iosSimulatorDeviceSet,
+    flags.leaseId,
+    flags.remoteConfig,
+    flags.daemonBaseUrl,
+  ].filter(Boolean);
+  const ready = await client.devices.capabilities(selection).catch((error: unknown) => ({ error }));
+  const booted = !('error' in ready) && bootedSimulator(ready.device);
+  if (!booted && !named.length && !signal.aborted) {
     const devices = await client.devices.list(selection).catch(inventoryFailure);
     if (!devices)
       return { kind: 'save', reason: 'Local iOS simulator tools are unavailable.' } as const;
     if (!devices.some(bootedSimulator))
       return { kind: 'save', reason: 'No iPhone or iPad simulator is booted.' } as const;
   }
-  const ready = await client.devices.capabilities(selection);
+  const hint =
+    session && named.length === 1 && !booted
+      ? 'To build without a device, omit --session and unset AGENT_DEVICE_SESSION.'
+      : undefined;
+  if ('error' in ready) {
+    if (!hint || !(ready.error instanceof AppError) || ready.error.code !== 'DEVICE_NOT_FOUND')
+      throw ready.error;
+    throw new AppError(
+      ready.error.code,
+      ready.error.message,
+      { ...ready.error.details, hint },
+      ready.error,
+    );
+  }
   const selected = ready.device;
   if (
-    !bootedSimulator(selected) ||
+    !booted ||
     (udid && selected.id !== udid) ||
     !['install', 'open', 'snapshot'].every((command) => ready.availableCommands.includes(command))
   ) {
     throw new AppError(
       'COMMAND_FAILED',
       'Select a booted iOS simulator that supports install, open and snapshot.',
-      VERIFICATION.device,
+      { ...VERIFICATION.device, hint },
     );
   }
   return {

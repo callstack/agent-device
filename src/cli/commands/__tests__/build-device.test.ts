@@ -26,7 +26,7 @@ const unnamed = approvalArgs.slice(0, approvalArgs.indexOf('--session'));
 const pair = [device, { ...device, id: 'sim2' }];
 
 test.each([
-  'DEVICE_NOT_FOUND',
+  'empty',
   'UNSUPPORTED_PLATFORM',
   'TOOL_MISSING',
   'COMMAND_FAILED',
@@ -43,7 +43,19 @@ test.each([
     return artifact(outDir);
   });
   const sendToDaemon: AgentDeviceDaemonTransport = async ({ command }) => {
+    if (command === 'capabilities') {
+      if (code === 'stopped')
+        return { ok: true, data: { device: { ...device, booted: false }, availableCommands: [] } };
+      return {
+        ok: false,
+        error: {
+          code: code === 'empty' ? 'DEVICE_NOT_FOUND' : 'AMBIGUOUS_MATCH',
+          message: 'fixture',
+        },
+      };
+    }
     expect(command).toBe('devices');
+    if (code === 'empty') return { ok: true, data: { devices: [] } };
     if (code === 'phones')
       return { ok: true, data: { devices: pair.map((d) => ({ ...d, kind: 'device' })) } };
     if (code === 'tv')
@@ -87,7 +99,7 @@ test.each([
   }
 });
 
-test('an unnamed build still installs on the selected local simulator', async () => {
+test('uses an open simulator from a custom set even when the default inventory is empty', async () => {
   const { deviceTransport, calls } = fakeDevice('auto');
   const host = fakeBuilder(async ({ outDir }, ctx) => {
     ctx.started({ id: 'job' });
@@ -100,7 +112,7 @@ test('an unnamed build still installs on the selected local simulator', async ()
     );
     expect(JSON.parse(text).data.stage).toBe('confirmed');
   });
-  expect(calls).toEqual(['devices', 'capabilities', 'install', 'open', 'prepare', 'appstate']);
+  expect(calls).toEqual(['capabilities', 'install', 'open', 'prepare', 'appstate']);
 });
 
 test.each([
@@ -181,7 +193,10 @@ test.each(['saved', 'session', 'daemon'])(
       defaultResponse: { ok: false, error: { code: 'DEVICE_NOT_FOUND', message: 'fixture' } },
     });
     expect(result.calls.map((c) => c.command)).toEqual(['capabilities']);
-    expect(JSON.parse(result.stdout).error.details.reason).toBe('build_device_unavailable');
+    const { details, hint } = JSON.parse(result.stdout).error;
+    expect(details.reason).toBe('build_device_unavailable');
+    if (source === 'session')
+      expect(hint).toContain('omit --session and unset AGENT_DEVICE_SESSION');
     expect(run).not.toHaveBeenCalled();
   },
 );
@@ -198,7 +213,12 @@ test('keeps a device-free download returned during the cancellation grace period
   });
   const client = createAgentDeviceClient(
     {},
-    { transport: async () => ({ ok: true, data: { devices: [] } }) },
+    {
+      transport: async ({ command }) =>
+        command === 'devices'
+          ? { ok: true, data: { devices: [] } }
+          : { ok: false, error: { code: 'DEVICE_NOT_FOUND', message: 'fixture' } },
+    },
   );
   try {
     await withCapturedStderrAsync(async () => {

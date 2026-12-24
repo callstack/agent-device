@@ -125,7 +125,7 @@ export function fakeDevice(scenario = '', controller = new AbortController()) {
       auto && ['devices', 'capabilities'].includes(command) ? undefined : 'sim',
     );
     const ok = (data: Record<string, unknown>) => ({ ok: true as const, data });
-    if (command === 'devices') return ok({ devices: [device] });
+    if (command === 'devices') return ok({ devices: [] });
     if (command === 'capabilities') return ok(capabilitiesReply(scenario));
     if (scenario === `cancel ${command}`) {
       controller.abort();
