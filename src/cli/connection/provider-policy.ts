@@ -2,6 +2,7 @@ import { canonicalLeaseProvider } from '@agent-device/kernel/contracts';
 import type { ConnectionProviderCapabilities } from '@agent-device/contracts/remote';
 import {
   pluginConnectionInventory,
+  primedPluginBuilder,
   pluginConnectionCapabilities,
   pluginLoadFailures,
   pluginConnectionNames,
@@ -91,7 +92,7 @@ export async function primeProviderConnection(
   if (provider === undefined || ROUTING_PROVIDER_IDENTITIES.includes(provider)) return;
   await primePluginConnections(env);
   if (pluginConnectionCapabilities(provider, env) !== undefined) return;
-  const unavailable = unavailableProviderPluginError(provider, env);
+  const unavailable = providerPlugin(provider, env).catalogError();
   if (unavailable) throw unavailable;
 }
 
@@ -119,8 +120,6 @@ export async function readConnectProvider(
   if (isConnectProviderName(provider, env)) {
     return provider;
   }
-  const pluginError = unavailableProviderPluginError(provider, env);
-  if (pluginError) throw pluginError;
   throw new AppError(
     'INVALID_ARGS',
     `Unknown connect provider: ${provider}. Supported providers: ${connectProviderNamesForError(env)}.`,
@@ -164,12 +163,9 @@ export async function admitProviderForRoute(
   route: ProviderRoute,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<void> {
-  if (provider === undefined || ROUTING_PROVIDER_IDENTITIES.includes(provider)) return;
-  await primePluginConnections(env);
-  if (route !== 'drives-connection') return;
-  if (pluginConnectionCapabilities(provider, env) !== undefined) return;
-  const unavailable = unavailableProviderPluginError(provider, env);
-  if (unavailable) throw unavailable;
+  if (route === 'drives-connection') return primeProviderConnection(provider, env);
+  if (provider !== undefined && !ROUTING_PROVIDER_IDENTITIES.includes(provider))
+    await primePluginConnections(env);
 }
 
 /**
@@ -186,20 +182,31 @@ export function providerRouteForConnection(options: {
     : 'drives-connection';
 }
 
-export function unavailableProviderPluginError(
-  provider: string,
-  env: NodeJS.ProcessEnv,
-): AppError | undefined {
+export function providerPlugin(provider: string, env: NodeJS.ProcessEnv) {
   const declaration = getProviderPluginDeclaration(provider);
-  if (!declaration) return undefined;
   const inventory = pluginConnectionInventory(env);
+  const claimed = inventory.find((entry) => entry.provider === provider);
   const selected = inventory.find(
-    (entry) => entry.package === declaration.package || entry.provider === provider,
+    (entry) =>
+      entry.provider === provider || (declaration && entry.package === declaration.package),
   );
-  const failures = pluginLoadFailures(env).filter(
-    (entry) => entry === selected || entry.package === undefined,
+  const failures = inventory.filter(
+    (entry) => entry.state === 'failed' && (entry === selected || entry.package === undefined),
   );
-  if (selected || failures.length > 0) {
+  const installed = selected !== undefined || failures.length > 0;
+  const catalogError = () => {
+    if (!declaration) return;
+    if (!installed)
+      return new AppError(
+        'UNSUPPORTED_OPERATION',
+        `${declaration.label} requires the ${declaration.package} plugin.`,
+        {
+          reason: PLUGIN_INSTALLATION_REASONS.notInstalled.reason,
+          provider,
+          package: declaration.package,
+          ...pluginInstallationHint(declaration, readVersion()),
+        },
+      );
     const registrySelection =
       selected?.source === 'store' && selected.package === declaration.package
         ? readRegistryPluginSelection(env, declaration.package)
@@ -214,17 +221,21 @@ export function unavailableProviderPluginError(
       ...(failures.length > 0 ? { failedPlugins: failures } : {}),
       hint: `Run agent-device plugins list --json to inspect the plugin and fix its configuration.${repair} Then retry your original command.`,
     });
-  }
-  return new AppError(
-    'UNSUPPORTED_OPERATION',
-    `${declaration.label} requires the ${declaration.package} plugin.`,
-    {
-      reason: PLUGIN_INSTALLATION_REASONS.notInstalled.reason,
-      provider,
-      package: declaration.package,
-      ...pluginInstallationHint(declaration, readVersion()),
-    },
-  );
+  };
+  const build = primedPluginBuilder(provider, env);
+  if (build) return { kind: 'ready', build, catalogError } as const;
+  if (claimed?.state === 'active') return { kind: 'no-builder', catalogError } as const;
+  const error = (
+    claimed ?? failures.find((f) => f.package === undefined && f.provider === undefined)
+  )?.error;
+  if (error)
+    return {
+      kind: 'load-failed',
+      error: new AppError('COMMAND_FAILED', error.message, { reason: error.reason }, error),
+      catalogError,
+    } as const;
+  if (declaration && installed) return { kind: 'unavailable', catalogError } as const;
+  return { kind: 'not-installed', catalogError } as const;
 }
 
 function registryPluginRecoveryHint(

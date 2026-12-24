@@ -1,17 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { registerDiagnosticSensitiveValue } from '@agent-device/host-kit/diagnostics';
-import { unavailableProviderPluginError } from '../connection/provider-policy.ts';
+import { providerPlugin } from '../connection/provider-policy.ts';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
-import {
-  AppError,
-  errorMessage,
-  PLUGIN_INSTALLATION_REASONS,
-  type ReasonTable,
-} from '@agent-device/kernel/errors';
+import { AppError, errorMessage, type ReasonTable } from '@agent-device/kernel/errors';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
 import { prepareVerification, VERIFICATION } from './build-verify.ts';
-import { pluginBuilder } from '@agent-device/plugins/connection';
+import { primePluginConnections } from '@agent-device/plugins/connection';
 import type { BuildContext, BuildSupport } from '@agent-device/plugins/contract';
 import { writeStderr } from '../process-exit.ts';
 import type { BuildCleanup, Preview } from './build-source.ts';
@@ -108,24 +103,25 @@ export function checkBuildPlatform(flags: CliFlags) {
 }
 
 async function resolveBuilder(builder: string, env: NodeJS.ProcessEnv, key: string) {
-  const lookup = await pluginBuilder(builder, env);
+  const lookup = await primePluginConnections(env).then(
+    () => providerPlugin(builder, env),
+    (error: unknown) => ({ kind: 'load-failed', error, catalogError: () => undefined }) as const,
+  );
   if (lookup.kind === 'ready') return lookup.build;
   if (lookup.kind === 'no-builder')
     throw new AppError('INVALID_ARGS', `The ${builder} plugin does not support builds.`, {
       ...JOB.provider,
       hint: 'Run agent-device plugins list and update the plugin, or choose a builder that supports builds.',
     });
-  const policy = unavailableProviderPluginError(builder, env);
-  const repair =
-    policy?.details?.reason === PLUGIN_INSTALLATION_REASONS.unavailable.reason ? policy : undefined;
+  const policy = lookup.catalogError();
   const list = 'Run agent-device plugins list --json to see why a plugin is missing or failed.';
   if (lookup.kind === 'load-failed') {
     const { message, cause, pluginReason } = pluginFailure(lookup.error, key);
     const text = `Could not load builder ${builder}. ${message}`;
-    const hint = repair?.details?.hint ?? list;
+    const hint = policy?.details?.hint ?? list;
     throw new AppError('COMMAND_FAILED', text, { ...JOB.load, pluginReason, hint }, cause);
   }
-  if (repair) throw repair;
+  if (lookup.kind === 'unavailable') throw policy;
   const hint = [policy?.details?.hint, list].filter(Boolean).join('\n');
   throw new AppError(
     policy?.code ?? 'INVALID_ARGS',

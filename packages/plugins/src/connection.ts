@@ -1,4 +1,3 @@
-import { AppError } from '@agent-device/kernel/errors';
 import type { ConnectionProviderCapabilities } from '@agent-device/contracts/remote';
 import { resolveUserConfigPath } from '@agent-device/host-kit/path-resolution';
 import type { PluginInventoryEntry } from '@agent-device/contracts/plugin-inventory';
@@ -55,28 +54,8 @@ export async function primePluginConnections(
   });
 }
 
-export async function pluginBuilder(provider: string, env: NodeJS.ProcessEnv) {
-  try {
-    await primePluginConnections(env);
-  } catch (error) {
-    return { kind: 'load-failed', error } as const;
-  }
-  const build = primed.get(resolveUserConfigPath(env))?.builders.get(provider);
-  if (build) return { kind: 'ready', build } as const;
-  const inventory = pluginConnectionInventory(env);
-  const entry =
-    inventory.find((item) => item.provider === provider) ??
-    inventory.find(
-      (item) =>
-        item.state === 'failed' && item.package === undefined && item.provider === undefined,
-    );
-  if (entry?.state === 'active') return { kind: 'no-builder' } as const;
-  if (entry?.state !== 'failed') return { kind: 'absent' } as const;
-  const { error } = entry;
-  return {
-    kind: 'load-failed',
-    error: new AppError('COMMAND_FAILED', error.message, { reason: error.reason }, error),
-  } as const;
+export function primedPluginBuilder(provider: string, env: NodeJS.ProcessEnv) {
+  return primed.get(resolveUserConfigPath(env))?.builders.get(provider);
 }
 
 /** Drops the primed store, so the next prime reads a plugin set that this process changed. */
