@@ -1,4 +1,4 @@
-import { isCloudPlatform, type CloudPlatform } from '@agent-device/contracts/hosted-attachment';
+import type { CloudPlatform } from '@agent-device/contracts/hosted-attachment';
 import { writeCommandOutput } from './shared.ts';
 import { renderCharge } from '../connection/cloud-session-charge.ts';
 import { AppError, asAppError } from '@agent-device/kernel/errors';
@@ -22,6 +22,7 @@ import {
   type HostedCloudAccess,
 } from '../connection/cloud-access.ts';
 import {
+  assertCloudPlatform,
   readCloudSessionRequest,
   isSessionId,
   lookupCloudCharge,
@@ -749,12 +750,7 @@ async function observeBoundGuest(
   options: { onGranted?: (state: RemoteConnectionState) => void; expectedId?: string } = {},
 ) {
   const platform = params.flags.platform;
-  if (!isCloudPlatform(platform)) {
-    throw new AppError(
-      'INVALID_ARGS',
-      'connect cloud requires --platform ios, android or harmonyos.',
-    );
-  }
+  assertCloudPlatform(platform);
   const client = boundClient(params, bound, state);
   const leased = bound.proxyFront || bound.hostedLease !== undefined;
   let nextState = state;
