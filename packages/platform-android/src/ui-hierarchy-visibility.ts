@@ -1,3 +1,4 @@
+import { isPositiveFiniteRect } from '@agent-device/kernel/rect';
 import type { AndroidSnapshotPresentationBudget } from './snapshot-presentation.ts';
 import {
   ANDROID_WINDOW_TYPE_APPLICATION,
@@ -5,9 +6,11 @@ import {
   type AndroidUiHierarchy,
 } from './ui-hierarchy-node.ts';
 
+const ANDROID_WEB_VIEW_CLASS_NAME = 'android.webkit.WebView';
+
 /**
- * What the regular Android projection hides before daemon publication: nodes the acquisition marks
- * invisible and stale application windows. Occlusion is deliberately absent from this boundary;
+ * What the regular Android projection hides before daemon publication: invisible subtrees
+ * and stale application windows. Occlusion is deliberately absent from this boundary;
  * `buildSnapshotState` owns covered-state annotation uniformly for every Android API level.
  */
 export function collectAndroidHiddenNodes(
@@ -20,19 +23,34 @@ export function collectAndroidHiddenNodes(
   return hidden;
 }
 
+/**
+ * Returns whether `node` has an on-screen descendant. An invisible native view hides its whole
+ * subtree. In a WebView, a panel that is off screen can have a child that is on screen, so an
+ * invisible web node hides its subtree only when nothing below it is on screen.
+ */
 function collectInvisibleSubtrees(
   node: AndroidNode,
   hidden: Set<AndroidNode>,
   presentationBudget?: AndroidSnapshotPresentationBudget,
-): void {
+  insideWebView: boolean = false,
+): boolean {
+  const isWebContent = insideWebView || node.type === ANDROID_WEB_VIEW_CLASS_NAME;
+  let hasVisibleDescendant = false;
   for (const child of node.children) {
     presentationBudget?.check('work');
-    if (child.visibleToUser === false) {
+    if (child.visibleToUser === false && !isWebContent) {
       hidden.add(child);
       continue;
     }
-    collectInvisibleSubtrees(child, hidden, presentationBudget);
+    const showsContent = collectInvisibleSubtrees(child, hidden, presentationBudget, isWebContent);
+    if (child.visibleToUser === false && !showsContent) {
+      hidden.add(child);
+      continue;
+    }
+    hasVisibleDescendant ||=
+      showsContent || (child.visibleToUser === true && isPositiveFiniteRect(child.rect));
   }
+  return hasVisibleDescendant;
 }
 
 /** The children of `node` this projection still shows, in document order. */
