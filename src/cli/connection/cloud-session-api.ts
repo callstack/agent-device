@@ -611,7 +611,6 @@ export async function postCloudReceipt(
   key: string,
   route: 'readiness' | 'build-receipts',
   receipt: CloudReadinessReceipt | import('./build-receipt.ts').CloudBuildReceipt,
-  signal = AbortSignal.timeout(READINESS_RECEIPT_TIMEOUT_MS),
 ): Promise<ReadinessReceiptOutcome> {
   const url = sessionUrl(access, id);
   url.pathname += `/${route}`;
@@ -624,7 +623,7 @@ export async function postCloudReceipt(
         'Idempotency-Key': key,
       },
       body: JSON.stringify(receipt),
-      signal,
+      signal: route === 'readiness' ? AbortSignal.timeout(READINESS_RECEIPT_TIMEOUT_MS) : undefined,
     });
     await response.body?.cancel().catch(() => undefined);
     if (response.status === 204 || response.status === 200) return 'accepted';

@@ -206,9 +206,11 @@ export async function approvedBuild(options: ApprovedBuild) {
     )
       throw new AppError(
         error.code,
-        `No build was started. ${failure.message}`,
+        signal.aborted
+          ? 'Build canceled before dispatch.'
+          : `No build was started. ${failure.message}`,
         {
-          ...JOB.refused,
+          ...(signal.aborted ? VERIFICATION.canceled : JOB.refused),
           job: { state: 'not-started' },
           pluginReason: failure.pluginReason,
           dispatched: 'no',

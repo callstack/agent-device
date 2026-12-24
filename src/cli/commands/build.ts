@@ -5,7 +5,7 @@ import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import type { CliFlags } from '@agent-device/contracts/command';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
-import { asAppError, isRequestCanceledDetails, type AppError } from '@agent-device/kernel/errors';
+import { asAppError, isRequestCanceledDetails, AppError } from '@agent-device/kernel/errors';
 import { writeStderr } from '../process-exit.ts';
 import { startBuildTimings } from './build-timings.ts';
 import { approvedBuild, checkBuildPlatform, JOB } from './build-run.ts';
@@ -42,11 +42,13 @@ async function withBuildSignal(work: (signal: AbortSignal) => Promise<void>) {
 
 type ReceiptTarget = { cliVersion: string; record: (receipt: CloudBuildReceipt) => void };
 
+export type PrepareBuildReceipt = () => Promise<ReceiptTarget | undefined>;
+
 function reportBuild(
   target: ReceiptTarget,
   host: HostEnvironment,
   flags: CliFlags,
-  clock: ReturnType<typeof startBuildTimings>,
+  clock: ReturnType<typeof startBuildTimings> | undefined,
   failure?: AppError,
 ) {
   const { builder, configuration, platform } = flags;
@@ -71,9 +73,9 @@ function reportBuild(
       cliVersion: target.cliVersion,
       outcome: !failure ? 'succeeded' : cancelled ? 'cancelled' : 'failed',
       reason: known?.reason,
-      failedStage: clock.lastStage(),
-      elapsedMs: clock.elapsedMs(),
-      timings: clock.entries(),
+      failedStage: clock?.lastStage(),
+      elapsedMs: clock?.elapsedMs() ?? 0,
+      timings: clock?.entries() ?? [],
     }),
   );
 }
@@ -82,7 +84,7 @@ export function sendBuild(
   host: HostEnvironment,
   flags: CliFlags,
   client: AgentDeviceClient,
-  receipt?: ReceiptTarget,
+  prepareReceipt?: PrepareBuildReceipt,
 ) {
   return withBuildSignal(async (signal) => {
     const extra = flags.sendFile ?? [];
@@ -96,9 +98,19 @@ export function sendBuild(
             signal,
           })
       : undefined;
-    const clock = startBuildTimings();
-    const result = await keepLeaseDuring(signal, renew, () =>
-      withBuildSource(
+    const { result, clock } = await keepLeaseDuring(signal, renew, async () => {
+      const receipt = await prepareReceipt?.();
+      if (signal.aborted) {
+        const failure = new AppError('COMMAND_FAILED', 'Build canceled before staging.', {
+          ...VERIFICATION.canceled,
+          job: { state: 'not-started' },
+          timings: [],
+        });
+        if (receipt) reportBuild(receipt, host, flags, undefined, failure);
+        throw failure;
+      }
+      const clock = startBuildTimings();
+      const result = await withBuildSource(
         host,
         extra,
         signal,
@@ -117,14 +129,15 @@ export function sendBuild(
           }).finally(clock.end);
         },
         clock.end,
-      ),
-    ).catch((error: unknown) => {
-      const failure = asAppError(error);
-      failure.details = { ...failure.details, timings: clock.entries() };
-      if (receipt) reportBuild(receipt, host, flags, clock, failure);
-      throw failure;
+      ).catch((error: unknown) => {
+        const failure = asAppError(error);
+        failure.details = { ...failure.details, timings: clock.entries() };
+        if (receipt) reportBuild(receipt, host, flags, clock, failure);
+        throw failure;
+      });
+      if (receipt && result.stage !== 'built') reportBuild(receipt, host, flags, clock);
+      return { result, clock };
     });
-    if (receipt && result.stage !== 'built') reportBuild(receipt, host, flags, clock);
     const data = { ...result, timings: clock.entries() };
     if (!flags.json) writeStderr(clock.summary() + '\n');
     await writeCommandOutput(flags, data, () => {

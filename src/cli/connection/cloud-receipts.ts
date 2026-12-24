@@ -63,7 +63,7 @@ export async function sendReceiptWithin(
   );
 }
 
-export type BuildReceiptSender = (receipt: CloudBuildReceipt) => Promise<void>;
+type BuildReceiptSender = (receipt: CloudBuildReceipt) => Promise<void>;
 
 function currentBooking(location: ConnectionLocation, binding: CloudSessionBinding) {
   const record = readCloudConnectionQuietly(location);
@@ -83,10 +83,8 @@ function buildSender(
   return async (receipt) => {
     if (access.expiresAt !== undefined && !(Date.parse(access.expiresAt) > Date.now())) return;
     if (!currentBooking(location, binding)) return;
-    const signal = AbortSignal.timeout(RECEIPT_TIMEOUT_MS);
     await settleWithin(
-      () =>
-        postCloudReceipt(access, binding.id, binding.generation, 'build-receipts', receipt, signal),
+      () => postCloudReceipt(access, binding.id, binding.generation, 'build-receipts', receipt),
       RECEIPT_TIMEOUT_MS,
     ).catch(() => undefined);
   };

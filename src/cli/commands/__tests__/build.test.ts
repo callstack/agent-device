@@ -25,7 +25,7 @@ import {
   approval,
   approvalArgs,
 } from './build.fixtures.ts';
-import type { AppError } from '@agent-device/kernel/errors';
+import { AppError } from '@agent-device/kernel/errors';
 import limrun from '@agent-device/limrun';
 import { startBuildTimings } from '../build-timings.ts';
 import { approvedBuild } from '../build-run.ts';
@@ -360,12 +360,15 @@ test.each([
         expect(timings.entries().map((t) => t.stage)).not.toContain('installing');
       }
       if (scenario === 'install') assert.match(error.message, /Build finished. Install failed/);
-      if (reason === 'build_lease_lost')
-        assert.match(error.message, /disconnect .*then connect again/);
-      const install = `agent-device install ${file} --platform ios --udid sim --session demo --state-dir 'a b' --remote-config profile --daemon-base-url https://example.test`;
+      const lost = reason === 'build_lease_lost';
+      if (lost) {
+        assert.match(error.message, /The device is no longer available\.$/);
+        assert.doesNotMatch(error.message, /disconnect/);
+      }
+      const install = `agent-device install ${file} --platform ios${lost ? '' : ' --udid sim'} --session demo --state-dir 'a b' --remote-config profile --daemon-base-url https://example.test`;
       assert.equal(
         error.details?.hint,
-        reason === 'build_lease_lost'
+        lost
           ? `Run agent-device disconnect in this session, then connect again. Then run: ${install}`
           : install,
       );
@@ -582,6 +585,18 @@ test('reports definite refusal separately from a lost reply', async () => {
         pluginReason: 'limrun_build_unsupported',
         dispatched: 'no',
       },
+    });
+  });
+});
+
+test('a cancel before dispatch leaves the job unstarted', async () => {
+  const host = fakeBuilder(async () => {
+    process.listeners('SIGINT').at(-1)!('SIGINT');
+    throw new AppError('COMMAND_FAILED', 'Stopped', { dispatched: 'no' });
+  });
+  await withCapturedStderrAsync(async () => {
+    await expect(sendBuild(host, approval, fakeDevice().client)).rejects.toMatchObject({
+      details: { reason: 'build_canceled', job: { state: 'not-started' } },
     });
   });
 });

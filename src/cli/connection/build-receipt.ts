@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import type { JOB } from '../commands/build-run.ts';
+import type { BUILD_REASONS } from '../commands/build-source.ts';
+import type { VERIFICATION } from '../commands/build-verify.ts';
 import type { BuildStage } from '../commands/build-timings.ts';
+
+type BuildReasons = typeof JOB & typeof BUILD_REASONS & typeof VERIFICATION;
 
 type BuildObservation = {
   builder?: string;
@@ -8,7 +13,7 @@ type BuildObservation = {
   configuration?: 'debug' | 'release';
   outcome: 'succeeded' | 'failed' | 'cancelled';
   failedStage?: BuildStage;
-  reason?: string;
+  reason?: BuildReasons[keyof BuildReasons]['reason'];
   elapsedMs: number;
   timings: { stage: BuildStage; ms: number }[];
   cliVersion: string;

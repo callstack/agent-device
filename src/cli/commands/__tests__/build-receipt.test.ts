@@ -17,9 +17,19 @@ import {
   readCloudConnection,
   writeCloudConnection,
 } from '../../connection/cloud-connection-record.ts';
-import { readCliSession, writeCliSession } from '../../auth-session.ts';
+import { readCliSession, resolveCliSessionPath, writeCliSession } from '../../auth-session.ts';
 import { buildReceipt } from '../../connection/build-receipt.ts';
-import { approvalArgs, artifact, device, fakeBuilder, id } from './build.fixtures.ts';
+import * as source from '../build-source.ts';
+import { sendBuild } from '../build.ts';
+import {
+  approval,
+  approvalArgs,
+  artifact,
+  device,
+  fakeBuilder,
+  fakeLease,
+  id,
+} from './build.fixtures.ts';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -178,6 +188,65 @@ test.each(['rotated', 'expired', 'unavailable'])(
   },
 );
 
+test('a cancel during login saves the rotation and skips staging', async () => {
+  const { fetch, options } = await booking('succeeded', undefined, 'login');
+  const staged = vi.spyOn(source, 'withBuildSource');
+  fetch.mockClear().mockImplementationOnce(async () => {
+    process.listeners('SIGINT').at(-1)!('SIGINT');
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    return Response.json({ accessToken: 'receipt-access', refreshCredential: 'fixture-after' });
+  });
+  const result = await runCliCapture(args, options);
+  expect(readCliSession({ stateDir: options.env.AGENT_DEVICE_STATE_DIR })?.refreshCredential).toBe(
+    'fixture-after',
+  );
+  expect(staged).not.toHaveBeenCalled();
+  expect(JSON.parse(result.stdout).error.details).toMatchObject({
+    reason: 'build_canceled',
+    job: { state: 'not-started' },
+    timings: [],
+  });
+  const receipt = JSON.parse(String(fetch.mock.calls[1]![1].body));
+  expect(receipt).toMatchObject({ outcome: 'cancelled', timings: [] });
+  expect(receipt).not.toHaveProperty('failedStage');
+});
+
+test('the lease renews while receipt access is pending', async () => {
+  const { client, leaseId, beats } = fakeLease('staging');
+  const host = fixture();
+  vi.useFakeTimers({ now: 0, toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  try {
+    await expect(
+      sendBuild(host, { ...approval, leaseId }, client, async () => {
+        await vi.advanceTimersByTimeAsync(500);
+        expect(beats).toEqual([0]);
+        process.listeners('SIGINT').at(-1)!('SIGINT');
+        return undefined;
+      }),
+    ).rejects.toMatchObject({ details: { reason: 'build_canceled' } });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('a failed login write is silent during receipt preparation', async () => {
+  const { fetch, options } = await booking('succeeded', undefined, 'login');
+  const stateDir = options.env.AGENT_DEVICE_STATE_DIR;
+  const rename = fs.renameSync;
+  const write = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+    if (to === resolveCliSessionPath(stateDir)) throw new Error('read-only login');
+    rename(from, to);
+  });
+  fetch.mockResolvedValueOnce(
+    Response.json({ accessToken: 'receipt-access', refreshCredential: 'fixture-after' }),
+  );
+  const result = await runCliCapture(args, options);
+  expect(write).toHaveBeenCalledWith(expect.anything(), resolveCliSessionPath(stateDir));
+  expect(readCliSession({ stateDir })?.refreshCredential).toBe('fixture-before');
+  expect(result.code, result.stdout).toBeNull();
+  expect(result.stderr).not.toContain('could not be saved');
+});
+
 test('reports the staging reason without the missing path', async () => {
   const { fetch, options } = await booking();
   const result = await runCliCapture([...args, '--send-file', 'private.missing'], options);
@@ -235,11 +304,8 @@ test('omits empty fields, zero timings and version metadata', () => {
 test.each(['slow', 'refused', 'offline'])(
   'a %s service cannot change the result or trigger a retry',
   async (mode) => {
-    const receive = vi.fn(async (init: RequestInit) => {
-      if (mode === 'slow')
-        await new Promise((resolve) =>
-          init.signal?.addEventListener('abort', resolve, { once: true }),
-        );
+    const receive = vi.fn(async () => {
+      if (mode === 'slow') return new Promise<Response>(() => {});
       if (mode === 'offline') throw new Error('receipt failed');
       return new Response('receipt failed', { status: 422 });
     });

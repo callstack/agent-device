@@ -20,6 +20,7 @@ import { createCommandProgressState } from './commands/command-progress.ts';
 import { createAgentDeviceClient } from '@agent-device/client';
 import type { BatchStep, LeaseDevice } from '@agent-device/contracts/client';
 import { tryRunClientBackedCommand } from './cli/commands/router.ts';
+import type { PrepareBuildReceipt } from './cli/commands/build.ts';
 import type { ClientCommandParams } from './cli/commands/router-types.ts';
 import { runAgentCdpCommand } from './cli/commands/agent-cdp.ts';
 import {
@@ -185,7 +186,7 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
           stateDir: ctx.daemonPaths.baseDir,
           flags: ctx.effectiveFlags,
         });
-        await applySavedCloudAttachment(ctx);
+        await applySavedCloudAttachment(ctx, version);
         let transport = resolveRunTransport(deps, ctx.host, ctx.admitConnection);
         if (ctx.cloudAttachmentToken || ctx.effectiveFlags.daemonAuthToken) {
           const { protectConnectionTransport } =
@@ -226,17 +227,11 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
             if (command === 'build') {
               const { sendBuild } = await import('./cli/commands/build.ts');
               const { stateDir, remoteConfig, daemonBaseUrl } = parsed.flags;
-              const sendReceipt = ctx.sendBuildReceipt;
               return await sendBuild(
                 host,
                 { ...ctx.effectiveFlags, stateDir, remoteConfig, daemonBaseUrl },
                 client,
-                sendReceipt && {
-                  cliVersion: version,
-                  record(receipt) {
-                    ctx.afterBuild = () => sendReceipt(receipt);
-                  },
-                },
+                ctx.prepareBuildReceipt,
               );
             }
             await dispatchCliCommand(ctx, client, replayTestReporterRuntime, commandProgress, {
@@ -368,7 +363,7 @@ type CliRunContext = {
   commandConnection: CommandConnection | null;
   cloudSession?: CloudSessionBinding;
   pendingReadinessReceipt?: Promise<unknown>;
-  sendBuildReceipt?: import('./cli/connection/cloud-receipts.ts').BuildReceiptSender;
+  prepareBuildReceipt?: PrepareBuildReceipt;
   afterBuild?: () => Promise<void>;
   cloudAttachmentToken?: string;
   cloudDaemonStateDir?: string;
@@ -532,7 +527,7 @@ async function runReactDevtoolsCli(ctx: CliRunContext): Promise<number> {
   });
 }
 
-async function applySavedCloudAttachment(ctx: CliRunContext): Promise<void> {
+async function applySavedCloudAttachment(ctx: CliRunContext, version: string): Promise<void> {
   const session = ctx.cloudSession;
   if (!session || ctx.command === 'disconnect' || ctx.command === 'auth') return;
   const { bindCloudAttachment } = await import('./cli/connection/cloud-attachment.ts');
@@ -543,13 +538,25 @@ async function applySavedCloudAttachment(ctx: CliRunContext): Promise<void> {
     location,
     session,
   });
-  const receipts = await import('./cli/connection/cloud-receipts.ts')
-    .then(({ startSessionReceipts }) =>
-      startSessionReceipts(ctx.host, location, session, ctx.command === 'build'),
-    )
-    .catch(() => undefined);
-  ctx.pendingReadinessReceipt = receipts?.readiness;
-  ctx.sendBuildReceipt = await receipts?.build;
+  const { host, command } = ctx;
+  const prepare: PrepareBuildReceipt = async () => {
+    const receipts = await import('./cli/connection/cloud-receipts.ts')
+      .then(({ startSessionReceipts }) =>
+        startSessionReceipts(host, location, session, command === 'build'),
+      )
+      .catch(() => undefined);
+    ctx.pendingReadinessReceipt = receipts?.readiness;
+    const send = await receipts?.build;
+    if (send)
+      return {
+        cliVersion: version,
+        record(receipt) {
+          ctx.afterBuild = () => send(receipt);
+        },
+      };
+  };
+  if (command === 'build') ctx.prepareBuildReceipt = prepare;
+  else await prepare();
   ctx.host = attachment.host;
   ctx.cloudAttachmentToken = attachment.token;
   ctx.cloudDaemonStateDir = attachment.daemonStateDir;
