@@ -356,6 +356,37 @@ test('a direct attachment sends device actions and the upload straight to Revyl 
   assert.equal(revylBackend.seen[3]?.authorization, undefined);
 });
 
+test.each([
+  ['appearance', 'dark', {}],
+  ['appearance', 'toggle', {}],
+  ['location', 'set', { latitude: 43.65, longitude: -79.38 }],
+  ['location', 'set', {}],
+  ['permission', 'grant', { permissionTarget: 'camera' }],
+  ['permission', 'grant', {}],
+  ['clear-app-state', 'clear', {}],
+])(
+  'a device-credential session refuses settings %s %s before any request',
+  async (setting, state, options) => {
+    const revylBackend = await fakeRevyl();
+    const runtime = await directRuntime();
+    const device = await liveDevice(runtime);
+    const callsBefore = revylBackend.calls().length;
+
+    await assert.rejects(
+      async () =>
+        await runtime.getInteractor(device)?.setSetting(setting, state, 'com.example.app', options),
+      (error: unknown) => {
+        assert.deepEqual(details(error), {
+          code: 'UNSUPPORTED_OPERATION',
+          reason: 'provider-device-credential-limit',
+        });
+        return true;
+      },
+    );
+    assert.equal(revylBackend.calls().length, callsBefore);
+  },
+);
+
 test('the idle-clock refresh reaches Revyl through the device proxy', async () => {
   const revylBackend = await fakeRevyl();
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
