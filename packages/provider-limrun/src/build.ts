@@ -343,6 +343,7 @@ export async function runLimrunBuild(request: BuildRequest, context: BuildContex
       );
     signal.throwIfAborted();
     await compile(api, instance, request, context, asset.signedUploadUrl, input);
+    context.stage?.();
     await stop();
     signal.throwIfAborted();
     const artifactPath = path.join(outDir, 'app.tar.gz');
@@ -356,6 +357,7 @@ export async function runLimrunBuild(request: BuildRequest, context: BuildContex
     context.log('App downloaded.');
     return { artifactPath };
   } finally {
+    context.stage?.();
     signal.removeEventListener('abort', cancel);
     await cleanup();
   }

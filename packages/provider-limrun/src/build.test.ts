@@ -104,16 +104,21 @@ test('creates one cold, labelled, time-limited machine, syncs every staged path 
     { signal: context.signal, maxRetries: 0 },
   );
   assert.equal(output.artifactPath, path.join('/private', 'app.tar.gz'));
-  expect(context.stage.mock.calls.flat()).toEqual([
-    'queued',
-    'preparing',
-    'uploading',
-    'compiling',
-    'downloading',
+  expect(context.stage.mock.calls).toEqual([
+    ['queued'],
+    ['preparing'],
+    ['uploading'],
+    ['compiling'],
+    [],
+    ['downloading'],
+    [],
   ]);
-  const downloadStart = context.stage.mock.invocationCallOrder.at(-1)!;
+  const [, , , , compileEnd, downloadStart, downloadEnd] = context.stage.mock.invocationCallOrder;
+  expect(compileEnd).toBeLessThan(api.delete.mock.invocationCallOrder[0]!);
   expect(downloadStart).toBeGreaterThan(context.ended.mock.invocationCallOrder[0]!);
   expect(downloadStart).toBeLessThan(sdk.download.mock.invocationCallOrder[0]!);
+  expect(downloadEnd).toBeGreaterThan(sdk.download.mock.invocationCallOrder[0]!);
+  expect(downloadEnd).toBeLessThan(sdk.assets.delete.mock.invocationCallOrder[0]!);
   expect(context.log.mock.calls.flat()).toEqual([
     'Xcode machine requested.',
     'Xcode machine ready.',

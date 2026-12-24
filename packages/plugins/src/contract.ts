@@ -194,8 +194,8 @@ export type BuildContext = Readonly<{
   env: Readonly<Record<string, string | undefined>>;
   /** After abort the CLI waits up to 10 seconds for the builder to stop compute and report ended(). */
   signal: AbortSignal;
-  /** Start an observed stage and end the previous one. Omit stages the builder cannot observe. */
-  stage?(name: (typeof BUILDER_STAGES)[number]): void;
+  /** End the previous stage. Supply a name to start the next observed stage. */
+  stage?(name?: (typeof BUILDER_STAGES)[number]): void;
   /** Report progress and retained files separately from compute. Never log credentials. */
   log(line: string): void;
   /** Report the vendor identity once, including while queued. */

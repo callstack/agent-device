@@ -11,6 +11,7 @@ import {
   type ReasonTable,
 } from '@agent-device/kernel/errors';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
+import type { BuildFacts } from './build-run.ts';
 import type { BuildTimings } from './build-timings.ts';
 import type { BuildCleanup } from './build-source.ts';
 
@@ -31,7 +32,7 @@ export const VERIFICATION = {
   foreground: { reason: 'build_foreground_unconfirmed' },
 } as const satisfies ReasonTable<'build'>;
 
-async function keepDownload(file: string, outDir: string, build: Record<string, unknown>) {
+async function keepDownload(file: string, outDir: string, build: BuildFacts) {
   try {
     if (path.dirname(file) !== outDir || !(await fs.lstat(file)).isFile())
       throw new Error('Expected a regular file in the build output directory.');
@@ -52,7 +53,7 @@ export async function prepareVerification(
   client: AgentDeviceClient,
   flags: CliFlags,
   signal: AbortSignal,
-  stage: BuildTimings['stage'],
+  startStage: BuildTimings['stage'],
 ) {
   const { session, device, udid, target, iosSimulatorDeviceSet } = flags;
   const selection = {
@@ -102,12 +103,13 @@ export async function prepareVerification(
     if (flags.daemonBaseUrl) args.push('--daemon-base-url', flags.daemonBaseUrl);
     return args.map(shellQuoteIfNeeded).join(' ');
   }
-  return async (file: string, cleanup: BuildCleanup, build: Record<string, unknown>) => {
-    stage('installing');
+  return async (file: string, cleanup: BuildCleanup, build: BuildFacts) => {
     const artifactPath = await keepDownload(file, cleanup.outDir, build);
     let step: 'install' | 'open' | 'foreground' = 'install';
     let bundleId: string | undefined;
     try {
+      signal.throwIfAborted();
+      startStage('installing');
       const installed = await client.apps.install({ ...scope, appPath: artifactPath });
       bundleId = installed.bundleId;
       if (
@@ -118,7 +120,7 @@ export async function prepareVerification(
         throw new Error('Install did not identify an iOS bundle in the selected session.');
       step = 'open';
       signal.throwIfAborted();
-      stage('opening');
+      startStage('opening');
       const opened = await client.apps.open({
         ...scope,
         app: bundleId,
@@ -135,7 +137,7 @@ export async function prepareVerification(
           stage: 'opened' as const,
           message: `Installed and opened ${bundleId} in ${opened.session}. This simulator cannot confirm that the app stays in the foreground.`,
         };
-      stage('verifying');
+      startStage('verifying');
       await client.command.prepare({ ...scope, action: 'ios-runner' });
       signal.throwIfAborted();
       const state = await client.command.appState(scope);

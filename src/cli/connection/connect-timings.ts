@@ -74,11 +74,16 @@ export function toReceiptTimings(value: unknown): ReceiptTiming[] | undefined {
     if (!entry || typeof entry !== 'object') continue;
     const { stage, ms } = entry as Record<string, unknown>;
     if (!isReceiptStage(stage) || seen.has(stage)) continue;
-    if (!Number.isSafeInteger(ms) || (ms as number) < 0 || (ms as number) > RECEIPT_TIMING_MAX_MS) {
+    if (
+      typeof ms !== 'number' ||
+      !Number.isSafeInteger(ms) ||
+      ms < 0 ||
+      ms > RECEIPT_TIMING_MAX_MS
+    ) {
       continue;
     }
     seen.add(stage);
-    timings.push({ stage, ms: ms as number });
+    timings.push({ stage, ms });
   }
   return timings.length > 0 ? timings : undefined;
 }

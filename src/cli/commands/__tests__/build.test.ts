@@ -1,3 +1,5 @@
+import { createAgentDeviceClient } from '@agent-device/client';
+import type { AgentDeviceDaemonTransport } from '@agent-device/contracts/client';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -204,7 +206,8 @@ function buildHost() {
   return { ...host, env: { ...host.env, FIXTURE: 'fixture-value', DEVICE: 'unrelated' } };
 }
 
-test('adds repeated builder stages in first-run order and ignores unknown stages', async () => {
+test('adds repeated builder stages in first-run order and ignores unknown and late stages', async () => {
+  let lateStage: () => void;
   let now = 0;
   vi.spyOn(performance, 'now').mockImplementation(() => now);
   const host = fakeBuilder(async ({ outDir }, ctx) => {
@@ -219,19 +222,30 @@ test('adds repeated builder stages in first-run order and ignores unknown stages
     now += 2;
     ctx.stage?.('compiling');
     now += 30.4;
+    ctx.stage?.();
+    now += 900;
+    lateStage = () => ctx.stage?.('queued');
     ctx.ended();
     return artifact(outDir);
   });
+  const { sendToDaemon } = fakeDevice();
+  const transport: AgentDeviceDaemonTransport = async (request) => {
+    if (request.command === 'install') {
+      lateStage();
+      now += 12;
+    }
+    return sendToDaemon(request);
+  };
   await withCapturedStderrAsync(async () => {
     const text = await withCapturedStdoutAsync(() =>
-      sendBuild(host, { ...approval, json: true }, fakeDevice().client),
+      sendBuild(host, { ...approval, json: true }, createAgentDeviceClient({}, { transport })),
     );
     expect(JSON.parse(text).data.timings).toEqual([
       { stage: 'staging', ms: 0 },
       { stage: 'queued', ms: 17 },
       { stage: 'preparing', ms: 20 },
       { stage: 'compiling', ms: 30 },
-      { stage: 'installing', ms: 0 },
+      { stage: 'installing', ms: 12 },
       { stage: 'opening', ms: 0 },
       { stage: 'verifying', ms: 0 },
     ]);
@@ -384,24 +398,40 @@ test.each([
   });
 });
 
-test.each(['link', 'outside'])('rejects a builder output %s before install', async (scenario) => {
-  const { client, calls } = fakeDevice();
-  const host = fakeBuilder(async ({ outDir, sourceDir }, ctx) => {
-    ctx.started({ id: 'job' });
-    ctx.ended();
-    const file = path.join(sourceDir, 'app');
-    const link = path.join(outDir, 'link');
-    fs.symlinkSync(file, link);
-    return { artifactPath: scenario === 'link' ? link : file };
-  });
-  await withCapturedStderrAsync(async () => {
-    await expect(sendBuild(host, approval, client)).rejects.toHaveProperty(
-      'details.reason',
-      'build_output_unavailable',
-    );
-  });
-  assert.deepEqual(calls, ['capabilities']);
-});
+test.each(['link', 'outside', 'rename'])(
+  'rejects a builder output %s before install',
+  async (scenario) => {
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const { client, calls } = fakeDevice();
+    const host = fakeBuilder(async ({ outDir, sourceDir }, ctx) => {
+      ctx.started({ id: 'job' });
+      ctx.ended();
+      ctx.stage?.('downloading');
+      now += 15;
+      if (scenario === 'rename') {
+        vi.spyOn(fs.promises, 'rename').mockImplementationOnce(async () => {
+          now += 100;
+          throw new Error('cannot move download');
+        });
+        return artifact(outDir);
+      }
+      const file = path.join(sourceDir, 'app');
+      const link = path.join(outDir, 'link');
+      fs.symlinkSync(file, link);
+      return { artifactPath: scenario === 'link' ? link : file };
+    });
+    await withCapturedStderrAsync(async () => {
+      await expect(sendBuild(host, approval, client)).rejects.toMatchObject({
+        details: {
+          reason: 'build_output_unavailable',
+          timings: [{ stage: 'staging' }, { stage: 'downloading', ms: 15 }],
+        },
+      });
+    });
+    assert.deepEqual(calls, ['capabilities']);
+  },
+);
 
 test.each(['lost', 'download', 'duplicate start', 'early end'])(
   'reports %s and omitted paths',
@@ -700,14 +730,13 @@ test.each(['cancel', 'device cancel', 'failure', 'lost'])(
       },
     );
     assert.equal(result.exitCode, 1);
-    if (scenario === 'lost')
-      return assert.deepEqual(JSON.parse(result.stdout).error.details.job, { state: 'unknown' });
-    const reason = scenario.endsWith('cancel') ? 'build_canceled' : 'build_run_failed';
     const { details } = JSON.parse(result.stdout).error;
-    assert.equal(details.reason, reason, result.stderr);
     expect(details.timings.map((t: { stage: string }) => t.stage)).toEqual(
-      scenario === 'device cancel' ? ['staging'] : ['staging', 'compiling'],
+      scenario === 'device cancel' || scenario === 'lost' ? ['staging'] : ['staging', 'compiling'],
     );
+    if (scenario === 'lost') return assert.deepEqual(details.job, { state: 'unknown' });
+    const reason = scenario.endsWith('cancel') ? 'build_canceled' : 'build_run_failed';
+    assert.equal(details.reason, reason, result.stderr);
   },
   15000,
 );

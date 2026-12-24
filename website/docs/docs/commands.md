@@ -1788,9 +1788,9 @@ Run `build` inside a Git working tree. For example, use `agent-device build --se
 
 ### Build timings
 
-After a successful build, the CLI shows the total elapsed time and the two longest measured stages. With `--json`, read `data.timings` on success or `error.details.timings` after a failure or cancellation. The last stage includes the time spent before the command stopped. Timings stay on your machine.
+After a successful build, the CLI shows the total elapsed time and the two longest measured stages. With `--json`, read `data.timings` on success or `error.details.timings` after a failure or cancellation. A stage that was running when the command stopped counts up to that moment. Time between stages contributes only to the total. Timings stay on your machine.
 
-Each entry has a `stage` and a duration in whole milliseconds, for example `{"stage":"compiling","ms":18500}`. The CLI measures `staging`, `installing`, `opening` and `verifying`. Builders can report `queued`, `preparing`, `uploading`, `compiling` and `downloading`. Stages appear in the order they first ran. Repeated stages add to their first entry. Unreported stages are absent, so the entries can add up to less than the total.
+Each entry has a `stage` and a duration in whole milliseconds, for example `{"stage":"compiling","ms":18500}`. The CLI measures `staging`, `installing` and `opening`. Only simulators with `prepare` run `verifying`. Builders can report `queued`, `preparing`, `uploading`, `compiling` and `downloading`. Stages appear in the order they first ran. Repeated stages add to their first entry. Unreported stages are absent, so the entries can add up to less than the total.
 
 ## App install (in-place)
 

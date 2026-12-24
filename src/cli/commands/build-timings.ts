@@ -7,6 +7,7 @@ type BuildStage = BuilderStage | 'staging' | 'installing' | 'opening' | 'verifyi
 export function startBuildTimings() {
   const clock = startStageTimings<BuildStage>();
   let end = clock.begin('staging');
+  let builderFinished = false;
   function stage(name: BuildStage) {
     end();
     end = clock.begin(name);
@@ -15,8 +16,14 @@ export function startBuildTimings() {
     stage,
     end: () => end(),
     entries: clock.includingRunning,
-    pluginStage(name: BuilderStage) {
-      if (BUILDER_STAGES.includes(name)) stage(name);
+    pluginStage(name?: BuilderStage) {
+      if (builderFinished) return;
+      if (name === undefined) end();
+      else if (BUILDER_STAGES.includes(name)) stage(name);
+    },
+    endBuilder() {
+      builderFinished = true;
+      end();
     },
     summary() {
       const seconds = (ms: number) => (ms / 1000).toFixed(1) + 's';

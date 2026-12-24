@@ -31,6 +31,7 @@ const JOB = {
 const CANCEL_GRACE_MS = 10_000;
 
 type Job = { state: 'unknown' } | { state: 'running' | 'ended'; id: string };
+export type BuildFacts = { buildId: string; job: Job; warning: string | undefined };
 
 async function waitForBuild(
   signal: AbortSignal,
@@ -178,7 +179,14 @@ export async function approvedBuild(
     env: { AGENT_DEVICE_BUILD_KEY: key },
     signal,
   };
-  const run = () => waitForBuild(signal, cleanup, () => build.run(request, context));
+  const run = () =>
+    waitForBuild(signal, cleanup, async () => {
+      try {
+        return await build.run(request, context);
+      } finally {
+        timings.endBuilder();
+      }
+    });
   const output = await run().catch((error: unknown) => {
     const failure = pluginFailure(error, key);
     if (
