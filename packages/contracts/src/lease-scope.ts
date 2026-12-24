@@ -629,15 +629,22 @@ const INACTIVE_LEASE_REASONS: ReadonlySet<unknown> = new Set([
   'LEASE_REVOKED',
 ]);
 
+const LOST_DEVICE_REASONS: ReadonlySet<unknown> = new Set([
+  LEASE_REASONS.connectionClosed.reason,
+  LEASE_REASONS.sessionGone.reason,
+  CLOUD_ATTACHMENT_REASONS.sessionEnded.reason,
+]);
+
+function leaseErrorDetails(error: unknown) {
+  return isRecord(error) && isRecord(error.details) ? error.details : undefined;
+}
+
 /** Whether `error` says the lease is gone rather than merely unavailable to this request. */
 export function isInactiveLeaseError(error: unknown): boolean {
   return (
-    typeof error === 'object' &&
-    error !== null &&
-    (error as Readonly<{ code?: unknown }>).code === 'UNAUTHORIZED' &&
-    INACTIVE_LEASE_REASONS.has(
-      (error as Readonly<{ details?: Readonly<{ reason?: unknown }> }>).details?.reason,
-    )
+    isRecord(error) &&
+    error.code === 'UNAUTHORIZED' &&
+    INACTIVE_LEASE_REASONS.has(leaseErrorDetails(error)?.reason)
   );
 }
 
@@ -647,31 +654,20 @@ export function isInactiveLeaseError(error: unknown): boolean {
  * capability) reallocates and resends on this refusal alone.
  */
 export function isUndispatchedInactiveLeaseRefusal(error: unknown): boolean {
-  return (
-    isInactiveLeaseError(error) &&
-    (error as Readonly<{ details?: Readonly<{ dispatched?: unknown }> }>).details?.dispatched ===
-      'no'
-  );
+  return isInactiveLeaseError(error) && leaseErrorDetails(error)?.dispatched === 'no';
 }
 
 /** Whether `error` says the provider closed the lease's device connection for good. */
 export function isLeaseConnectionClosedError(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    (error as Readonly<{ details?: Readonly<{ reason?: unknown }> }>).details?.reason ===
-      LEASE_REASONS.connectionClosed.reason
-  );
+  return leaseErrorDetails(error)?.reason === LEASE_REASONS.connectionClosed.reason;
 }
 
 /** Whether `error` says the provider's device instance ended, which ends its lease. */
 export function isProviderInstanceEndedError(error: unknown): boolean {
   return (
-    typeof error === 'object' &&
-    error !== null &&
-    (error as Readonly<{ code?: unknown }>).code === 'COMMAND_FAILED' &&
-    (error as Readonly<{ details?: Readonly<{ reason?: unknown }> }>).details?.reason ===
-      LEASE_REASONS.instanceEnded.reason
+    isRecord(error) &&
+    error.code === 'COMMAND_FAILED' &&
+    leaseErrorDetails(error)?.reason === LEASE_REASONS.instanceEnded.reason
   );
 }
 
@@ -679,12 +675,8 @@ export function isProviderInstanceEndedError(error: unknown): boolean {
 export function isDeviceLostError(error: unknown): boolean {
   return (
     isInactiveLeaseError(error) ||
-    isLeaseConnectionClosedError(error) ||
     isProviderInstanceEndedError(error) ||
-    (isRecord(error) &&
-      isRecord(error.details) &&
-      (error.details.reason === LEASE_REASONS.sessionGone.reason ||
-        error.details.reason === CLOUD_ATTACHMENT_REASONS.sessionEnded.reason))
+    LOST_DEVICE_REASONS.has(leaseErrorDetails(error)?.reason)
   );
 }
 

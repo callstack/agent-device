@@ -774,7 +774,7 @@ const XCRUN_TOOL_NOT_FOUND_STDERR = /xcrun: error: unable to find utility "([^"]
 function xcrunToolNotFoundDetails(stderr: string): Record<string, unknown> {
   const tool =
     XCRUN_TOOL_NOT_FOUND_STDERR.exec(stderr)?.[1] ??
-    (/xcrun: error: (?:missing DEVELOPER_DIR path|invalid active developer path)/.test(stderr)
+    (/xcrun: error: (?:missing|invalid) (?:DEVELOPER_DIR|active developer) path/.test(stderr)
       ? 'the developer tools'
       : undefined);
   if (!tool) return {};

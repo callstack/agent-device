@@ -59,17 +59,22 @@ function bootedSimulator(device: AgentDeviceDevice) {
   );
 }
 
-function inventoryFailure(error: unknown) {
-  if (error instanceof AppError) {
-    if (
-      error.code === 'UNSUPPORTED_PLATFORM' ||
+function missingSimulatorTools(error: unknown) {
+  return (
+    error instanceof AppError &&
+    (error.code === 'UNSUPPORTED_PLATFORM' ||
       error.code === 'TOOL_MISSING' ||
       (error.code === 'COMMAND_FAILED' &&
-        error.details?.reason === HOST_COMMAND_REASONS.xcrunToolNotFound.reason)
-    )
-      return undefined;
-  }
-  throw error;
+        error.details?.reason === HOST_COMMAND_REASONS.xcrunToolNotFound.reason))
+  );
+}
+
+function noSuitableDevice(error: unknown) {
+  return (
+    missingSimulatorTools(error) ||
+    (error instanceof AppError &&
+      (error.code === 'DEVICE_NOT_FOUND' || error.code === 'AMBIGUOUS_MATCH'))
+  );
 }
 
 export function installCommand(archive: string, flags: CliFlags, udid?: string) {
@@ -84,7 +89,7 @@ export function installCommand(archive: string, flags: CliFlags, udid?: string) 
   return args.map(shellQuoteIfNeeded).join(' ');
 }
 
-async function selectBuildDevice({ client, flags, signal }: ApprovedBuild) {
+async function selectBuildDevice({ client, flags, signal }: ApprovedBuild, named: boolean) {
   const { session, device, udid, serial, target, iosSimulatorDeviceSet } = flags;
   const selection = {
     session,
@@ -99,41 +104,22 @@ async function selectBuildDevice({ client, flags, signal }: ApprovedBuild) {
     iosXctestEnvDir: flags.iosXctestEnvDir,
     signal,
   } as const;
-  // Saved connections also supply their session in the effective flags.
-  const named = [
-    session,
-    device,
-    udid,
-    serial,
-    target,
-    iosSimulatorDeviceSet,
-    flags.leaseId,
-    flags.remoteConfig,
-    flags.daemonBaseUrl,
-  ].filter(Boolean);
-  const ready = await client.devices.capabilities(selection).catch((error: unknown) => ({ error }));
+  const ready = await client.devices.capabilities(selection).catch((error: unknown) => {
+    if (named || !noSuitableDevice(error)) throw error;
+    return { error };
+  });
   const booted = !('error' in ready) && bootedSimulator(ready.device);
-  if (!booted && !named.length && !signal.aborted) {
-    const devices = await client.devices.list(selection).catch(inventoryFailure);
+  if (!booted && !named && !signal.aborted) {
+    const devices = await client.devices.list(selection).catch((error: unknown) => {
+      if (!missingSimulatorTools(error)) throw error;
+      return undefined;
+    });
     if (!devices)
       return { kind: 'save', reason: 'Local iOS simulator tools are unavailable.' } as const;
     if (!devices.some(bootedSimulator))
       return { kind: 'save', reason: 'No iPhone or iPad simulator is booted.' } as const;
   }
-  const hint =
-    session && named.length === 1 && !booted
-      ? 'To build without a device, omit --session and unset AGENT_DEVICE_SESSION.'
-      : undefined;
-  if ('error' in ready) {
-    if (!hint || !(ready.error instanceof AppError) || ready.error.code !== 'DEVICE_NOT_FOUND')
-      throw ready.error;
-    throw new AppError(
-      ready.error.code,
-      ready.error.message,
-      { ...ready.error.details, hint },
-      ready.error,
-    );
-  }
+  if ('error' in ready) throw ready.error;
   const selected = ready.device;
   if (
     !booted ||
@@ -141,9 +127,9 @@ async function selectBuildDevice({ client, flags, signal }: ApprovedBuild) {
     !['install', 'open', 'snapshot'].every((command) => ready.availableCommands.includes(command))
   ) {
     throw new AppError(
-      'COMMAND_FAILED',
+      booted ? 'COMMAND_FAILED' : 'DEVICE_NOT_FOUND',
       'Select a booted iOS simulator that supports install, open and snapshot.',
-      { ...VERIFICATION.device, hint },
+      VERIFICATION.device,
     );
   }
   return {
@@ -155,12 +141,29 @@ async function selectBuildDevice({ client, flags, signal }: ApprovedBuild) {
 
 export async function prepareVerification(options: ApprovedBuild) {
   const { client, flags, signal, timings } = options;
-  const selected = await selectBuildDevice(options).catch((error: unknown) => {
+  // Saved connections also supply their session in the effective flags.
+  const named = [
+    flags.session,
+    flags.device,
+    flags.udid,
+    flags.serial,
+    flags.target,
+    flags.iosSimulatorDeviceSet,
+    flags.leaseId,
+    flags.remoteConfig,
+    flags.daemonBaseUrl,
+  ].filter(Boolean);
+  const selected = await selectBuildDevice(options, named.length > 0).catch((error: unknown) => {
     const message = signal.aborted
       ? 'Build canceled during device selection.'
       : `Cannot select the build device. ${errorMessage(error)}`;
     const reason = signal.aborted ? VERIFICATION.canceled : VERIFICATION.device;
-    const hint = error instanceof AppError ? error.details?.hint : undefined;
+    const hint =
+      flags.session && named.length === 1 && noSuitableDevice(error)
+        ? 'To build without a device, omit --session and unset AGENT_DEVICE_SESSION. Run agent-device disconnect if a connection is saved and remove any default session from agent-device.json.'
+        : error instanceof AppError
+          ? error.details?.hint
+          : undefined;
     throw new AppError('COMMAND_FAILED', message, { ...reason, hint }, error);
   });
   if (selected.kind === 'save') return selected;

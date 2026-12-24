@@ -43,15 +43,15 @@ test.each([
     return artifact(outDir);
   });
   const sendToDaemon: AgentDeviceDaemonTransport = async ({ command }) => {
+    const details = code === 'COMMAND_FAILED' ? { reason: 'xcrun-tool-not-found' } : {};
     if (command === 'capabilities') {
       if (code === 'stopped')
         return { ok: true, data: { device: { ...device, booted: false }, availableCommands: [] } };
+      if (code === 'phones' || code === 'tv')
+        return { ok: false, error: { code: 'AMBIGUOUS_MATCH', message: 'fixture' } };
       return {
         ok: false,
-        error: {
-          code: code === 'empty' ? 'DEVICE_NOT_FOUND' : 'AMBIGUOUS_MATCH',
-          message: 'fixture',
-        },
+        error: { code: code === 'empty' ? 'DEVICE_NOT_FOUND' : code, message: 'fixture', details },
       };
     }
     expect(command).toBe('devices');
@@ -64,7 +64,6 @@ test.each([
         data: { devices: pair.map((d) => ({ ...d, target: 'tv', appleOs: 'tvos' })) },
       };
     if (code === 'stopped') return { ok: true, data: { devices: [{ ...device, booted: false }] } };
-    const details = code === 'COMMAND_FAILED' ? { reason: 'xcrun-tool-not-found' } : {};
     return { ok: false, error: { code, message: 'fixture', details } };
   };
   try {
@@ -129,14 +128,14 @@ test.each([
   'refuses a missing target or uncertain selection before upload %j',
   async ({ code = 'DEVICE_NOT_FOUND', ...target }) => {
     const run = vi.fn(async () => ({ artifactPath: 'unused' }));
+    const calls: string[] = [];
     const client = createAgentDeviceClient(
       {},
       {
         transport: async ({ command, flags }) => {
-          if (command === 'devices' && code === 'DEVICE_NOT_FOUND')
-            return { ok: true, data: { devices: [] } };
-          if (command === 'devices' && code !== 'COMMAND_FAILED')
-            return { ok: true, data: { devices: code === 'AMBIGUOUS_MATCH' ? pair : [device] } };
+          calls.push(command);
+          if (command === 'devices')
+            return { ok: true, data: { devices: code === 'AMBIGUOUS_MATCH' ? pair : [] } };
           if (code === 'unavailable') return { ok: true, data: { device, availableCommands: [] } };
           if (target.serial && flags?.serial !== target.serial)
             return {
@@ -152,54 +151,64 @@ test.each([
       'details.reason',
       'build_device_unavailable',
     );
+    if (code === 'COMMAND_FAILED') expect(calls).toEqual(['capabilities']);
     expect(run).not.toHaveBeenCalled();
   },
 );
 
-test.each(['saved', 'session', 'daemon'])(
-  'an unnamed CLI invocation honors a %s connection',
-  async (source) => {
-    const run = vi.fn(async () => ({ artifactPath: 'unused' }));
-    const { cwd, env } = fakeBuilder(run);
-    const stateDir = path.join(cwd, '.git', 'state');
-    const remoteConfigPath = path.join(cwd, '.git', 'remote.json');
-    const daemonBaseUrl = 'https://daemon.example.test';
-    if (source === 'saved') {
-      fs.writeFileSync(remoteConfigPath, JSON.stringify({ daemonBaseUrl }));
-      const now = new Date().toISOString();
-      writeRemoteConnectionState({
-        stateDir,
-        state: {
-          version: 1,
-          session: 'default',
-          remoteConfigPath,
-          remoteConfigHash: hashRemoteConfigFile(remoteConfigPath),
-          tenant: 'test',
-          runId: 'demo',
-          connectedAt: now,
-          updatedAt: now,
-        },
-      });
-    }
-    const override =
-      source === 'session'
-        ? { AGENT_DEVICE_SESSION: 'demo' }
-        : source === 'daemon'
-          ? { AGENT_DEVICE_DAEMON_BASE_URL: daemonBaseUrl }
-          : {};
-    const result = await runCliCapture([...unnamed, '--state-dir', stateDir, '--json'], {
-      cwd,
-      env: { ...env, ...override },
-      defaultResponse: { ok: false, error: { code: 'DEVICE_NOT_FOUND', message: 'fixture' } },
+test.each([
+  ['saved', 'DEVICE_NOT_FOUND'],
+  ['session', 'DEVICE_NOT_FOUND'],
+  ['session', 'AMBIGUOUS_MATCH'],
+  ['session', 'TOOL_MISSING'],
+  ['daemon', 'DEVICE_NOT_FOUND'],
+] as const)('an unnamed CLI invocation honors a %s connection on %s', async (source, code) => {
+  const run = vi.fn(async () => ({ artifactPath: 'unused' }));
+  const { cwd, env } = fakeBuilder(run);
+  const stateDir = path.join(cwd, '.git', 'state');
+  const remoteConfigPath = path.join(cwd, '.git', 'remote.json');
+  const daemonBaseUrl = 'https://daemon.example.test';
+  if (source === 'saved') {
+    fs.writeFileSync(remoteConfigPath, JSON.stringify({ daemonBaseUrl }));
+    const now = new Date().toISOString();
+    writeRemoteConnectionState({
+      stateDir,
+      state: {
+        version: 1,
+        session: 'default',
+        remoteConfigPath,
+        remoteConfigHash: hashRemoteConfigFile(remoteConfigPath),
+        tenant: 'test',
+        runId: 'demo',
+        connectedAt: now,
+        updatedAt: now,
+      },
     });
-    expect(result.calls.map((c) => c.command)).toEqual(['capabilities']);
-    const { details, hint } = JSON.parse(result.stdout).error;
-    expect(details.reason).toBe('build_device_unavailable');
-    if (source === 'session')
-      expect(hint).toContain('omit --session and unset AGENT_DEVICE_SESSION');
-    expect(run).not.toHaveBeenCalled();
-  },
-);
+  }
+  const override =
+    source === 'session'
+      ? { AGENT_DEVICE_SESSION: 'demo' }
+      : source === 'daemon'
+        ? { AGENT_DEVICE_DAEMON_BASE_URL: daemonBaseUrl }
+        : {};
+  const result = await runCliCapture([...unnamed, '--state-dir', stateDir, '--json'], {
+    cwd,
+    env: { ...env, ...override },
+    defaultResponse: {
+      ok: false,
+      error: { code, message: 'fixture' },
+    },
+  });
+  expect(result.calls.map((c) => c.command)).toEqual(['capabilities']);
+  const { details, hint } = JSON.parse(result.stdout).error;
+  expect(details.reason).toBe('build_device_unavailable');
+  if (source === 'session' || source === 'saved')
+    expect(hint).toMatch(
+      /omit --session and unset AGENT_DEVICE_SESSION.*agent-device disconnect.*agent-device.json/,
+    );
+  else expect(hint).not.toContain('omit --session');
+  expect(run).not.toHaveBeenCalled();
+});
 
 test('keeps a device-free download returned during the cancellation grace period', async () => {
   let root = '';

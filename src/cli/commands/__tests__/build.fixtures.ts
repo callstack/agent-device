@@ -6,6 +6,7 @@ import { runCmdSync } from '@agent-device/host-kit/command';
 import { withBuildSource } from '../build-source.ts';
 import { parseArgs } from '../../parser/args.ts';
 import { createAgentDeviceClient } from '@agent-device/client';
+import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { AgentDeviceDaemonTransport } from '@agent-device/contracts/client';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -113,6 +114,22 @@ function stateReply(scenario: string, prepared: boolean) {
   };
 }
 
+function installReply(scenario: string, appPath: string | undefined): DaemonResponse {
+  assert.equal(fs.readFileSync(appPath!, 'utf8'), 'download');
+  if (scenario === 'install') throw new Error('install refused');
+  if (scenario === 'booking ended') return { ok: false, error: bookingEnded };
+  if (scenario === 'lease ended')
+    return {
+      ok: false,
+      error: {
+        code: 'UNAUTHORIZED',
+        message: 'Lease is not active',
+        details: { reason: 'LEASE_EXPIRED' },
+      },
+    };
+  return { ok: true, data: { platform: 'ios', app: id, appPath, bundleId: id } };
+}
+
 export function fakeDevice(scenario = '', controller = new AbortController()) {
   const calls: string[] = [];
   const deviceTransport: AgentDeviceDaemonTransport = async (request) => {
@@ -131,22 +148,7 @@ export function fakeDevice(scenario = '', controller = new AbortController()) {
       controller.abort();
       throw controller.signal.reason;
     }
-    if (command === 'install') {
-      const appPath = positionals?.at(-1);
-      assert.equal(fs.readFileSync(appPath!, 'utf8'), 'download');
-      if (scenario === 'install') throw new Error('install refused');
-      if (scenario === 'booking ended') return { ok: false, error: bookingEnded };
-      if (scenario === 'lease ended')
-        return {
-          ok: false,
-          error: {
-            code: 'UNAUTHORIZED',
-            message: 'Lease is not active',
-            details: { reason: 'LEASE_EXPIRED' },
-          },
-        };
-      return ok({ platform: 'ios', app: id, appPath, bundleId: id });
-    }
+    if (command === 'install') return installReply(scenario, positionals?.at(-1));
     if (command === 'open') {
       assert.equal(positionals?.[0], id);
       assert.equal(flags?.postGestureStabilization, false);
