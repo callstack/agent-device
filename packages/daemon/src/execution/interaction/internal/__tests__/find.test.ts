@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { test, expect, vi, beforeEach } from 'vitest';
 import { makeIosSession as makeSession } from '../../../../__tests__/support/session-factories.ts';
 
@@ -125,7 +126,7 @@ test('handleFindCommands click reports the same success message as a direct pres
   expect(delegatedData.message).toBe('Tapped @e2 (100, 50)');
 });
 
-test('handleFindCommands click returns the warning of its delegated click', async () => {
+test('handleFindCommands click reports the tapped point and disclosures of its delegated click', async () => {
   const nodes = [
     {
       index: 0,
@@ -135,20 +136,42 @@ test('handleFindCommands click returns the warning of its delegated click', asyn
       rect: { x: 50, y: 0, width: 100, height: 100 },
     },
   ];
-  const disclosed = {
+  const identity = { ref: '@e1', locator: 'any', query: 'Catalog' };
+  const click = async (inner: Record<string, unknown>) => {
+    const { response } = await runFindClickScenario({
+      positionals: ['Catalog', 'click'],
+      nodes,
+      invoke: async () => inner,
+    });
+    assert.ok(response.ok);
+    return response.data;
+  };
+
+  const disclosures = {
     warning: 'A floating toolbar may have taken this touch.',
     warningReason: 'floating_bar_may_take_touch',
+    warnings: ['The app was not in the foreground.'],
+    targetActivation: { reason: 'bundle_changed' },
+    postGestureOutcome: 'still-changing',
+    targetHittable: false,
+    hint: 'This click may have had no visible effect.',
   };
-  const warned = await runFindClickScenario({
-    positionals: ['Catalog', 'click'],
-    nodes,
-    invoke: async () => disclosed,
+  const tapped = { x: 100, y: 34, message: 'Tapped @e1 (100, 34)' };
+  const ownMatch = {
+    ref: 'e9',
+    refLabel: 'Other',
+    selectorChain: ['id="other"'],
+    targetKind: 'ref',
+  };
+  expect(await click({ ...ownMatch, ...tapped, ...disclosures })).toEqual({
+    ...identity,
+    ...tapped,
+    ...disclosures,
   });
-  expect(warned.response).toMatchObject({ ok: true, data: disclosed });
 
-  const plain = await runFindClickScenario({ positionals: ['Catalog', 'click'], nodes });
-  expect(plain.response.ok && plain.response.data).not.toHaveProperty('warning');
-  expect(plain.response.ok && plain.response.data).not.toHaveProperty('warningReason');
+  const matched = { ...identity, x: 100, y: 50, message: 'Tapped @e1 (100, 50)' };
+  expect(await click({})).toEqual(matched);
+  expect(await click({ x: 100 })).toEqual(matched);
 });
 
 test('handleFindCommands click prefers on-screen duplicate text matches', async () => {

@@ -383,7 +383,7 @@ export const INTERACTION_COMMAND_OUTPUT_SCHEMAS = {
       y: numberSchema('Resolved y coordinate for mutating find actions.'),
       message: stringSchema('Diagnostic message for mutating find actions.'),
       targetHittable: booleanSchema(
-        'false when the element find focus or find type focused reports hittable: false.',
+        'false when the element a mutating find action touched reports hittable: false.',
       ),
       hint: stringSchema('Recovery hint that accompanies targetHittable: false.'),
       warning: stringSchema(),
