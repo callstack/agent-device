@@ -88,10 +88,10 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `build_staging_failed` | The working files could not be staged. |
 | `build_output_unavailable` | The builder must return a regular file directly inside its private output directory. |
 | `build_canceled` | The caller canceled the build. After download, use artifactPath to retry install. |
-| `build_device_unavailable` | Select a booted iOS simulator that supports install and prepare before starting a build. |
+| `build_device_unavailable` | Select a booted iOS simulator that supports install, open and snapshot before starting a build. |
 | `build_install_failed` | Install failed or did not identify an iOS bundle in the selected session. Retry install with artifactPath. |
 | `build_open_unconfirmed` | Open did not capture the installed app without activating the target. The archive is at artifactPath. |
-| `build_foreground_unconfirmed` | The runner did not confirm the same app in the foreground. The archive is at artifactPath. |
+| `build_foreground_unconfirmed` | The simulator supports prepare but the runner did not confirm the same app in the foreground. The archive is at artifactPath. |
 
 ### `click`
 

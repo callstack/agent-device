@@ -1745,7 +1745,7 @@ agent-device build [--platform apple|android|harmonyos|vega|linux|web|ios|macos]
 | `--builder <id>` | build: select an installed provider by id |
 | `--scheme <name>` | build: Xcode scheme |
 | `--configuration debug\|release` | build: choose a configuration when the project needs one |
-| `--max-build-minutes <n>` | build: require a vendor-enforced time limit in minutes |
+| `--max-build-minutes <n>` | build: set the vendor-enforced build limit in minutes. Queueing and preparation may add time |
 | `--build-key-env <name>` | build: name the environment variable holding the build account key |
 | `--send-source` | build: approve uploading the staged source and starting a billable build |
 | `--send-file <path>` | build: include one exact repository-relative path, even if ignored or sensitive (repeatable) |
@@ -1756,17 +1756,20 @@ Exact behavior: `agent-device help build`.
 
 Use `--builder` to preview a destination offline. See [Build an iOS app with Limrun](/docs/limrun#build-an-ios-app) for an example. The secret check looks at file names only.
 
-For a paid build, pass the name of the build account key variable with `--build-key-env`. Device credentials do not select the build account. Select a booted iOS simulator with `--session`, `--device` or `--udid`. With `--send-source`, the CLI stages the current working files again, checks support for install and prepare, and sends that copy. It never books a simulator.
+For a paid build, pass the name of the build account key variable with `--build-key-env`. Device credentials do not select the build account. Select a booted iOS simulator with `--session`, `--device` or `--udid`. With `--send-source`, the CLI stages the current working files again, checks support for `install`, `open` and `snapshot`, and sends that copy. It never books a simulator.
 
 If the plugin store or a module registered for the builder fails to load, `build_plugin_load_failed` includes the load error and any available repair instructions. If the CLI cannot read a selected catalog plugin’s `package.json`, it reports `plugin-unavailable`. Run `agent-device plugins list --json` to inspect the installed plugins. If a loaded plugin lacks build support, update it or choose another builder.
 
-Limrun iOS simulators support `prepare`. Revyl iOS simulators do not. For hosted verification, connect to a Limrun iOS simulator and pass its `--session`. For local verification, use a separate local session with `--session` and select a booted simulator with `--udid`. A device selector cannot override a hosted session.
+For a hosted simulator, pass its `--session`. For a local simulator, use a separate local session with `--session` and select a booted simulator with `--udid`. A device selector cannot override a hosted session.
 
-Install checks the download and returns the bundle ID to open. The first snapshot must succeed without activating the target. The CLI then prepares the iOS runner. Only a runner report of `runningForeground` for the same bundle in the same session confirms success. A system sheet the app opens, such as a web sign-in, counts as success if the app remains in the foreground.
+Install checks the download and returns the bundle ID to open. The first snapshot must succeed without activating the target. The simulator’s reported capabilities determine the result in `data.stage`:
 
-If install or verification fails or you cancel during those steps, the CLI keeps the download in a private folder. Check the file before you retry with the printed `agent-device install` command. Remove it when you finish. With `--json`, read `error.details.stage`, `error.details.artifactPath` and `error.hint`. Success reports `data.stage` as `confirmed` and removes the download.
+- `confirmed` — On simulators that support `prepare`, including Limrun iOS, the CLI starts the iOS runner. It must report `runningForeground` for the same bundle in the same session. A system sheet the app opens, such as a web sign-in, is fine if the app remains in the foreground. A failed runner check fails verification.
+- `opened` — On simulators without `prepare`, including Revyl iOS, the app was installed and opened. The device cannot confirm that it stays in the foreground.
 
-A confirmed app can still have a job warning. Check the build and job IDs before retrying. The vendor enforces `--max-build-minutes` even if contact is lost. A lost create reply leaves `error.details.job.state` as `unknown` until the job ID is known. Only a definite refusal reports `not-started`. Warnings about retained files are separate from compute status.
+If install or verification fails or you cancel during those steps, the CLI keeps the download in a private folder. Check the file before you retry with the printed `agent-device install` command. Remove it when you finish. With `--json`, read `error.details.stage`, `error.details.artifactPath` and `error.hint`. Both successful outcomes remove the download.
+
+A successful build can still have a job warning. Check the build and job IDs before retrying. The vendor enforces `--max-build-minutes` on the build even if contact is lost. Some builders take additional time for queueing and preparation. A lost create reply leaves `error.details.job.state` as `unknown` until the job ID is known. Only a definite refusal reports `not-started`. Warnings about retained files are separate from compute status.
 
 Run `build` inside a Git working tree. For example, use `agent-device build --send-file ios/LocalSettings.plist --send-file assets/local.png --json` to include two local files. The preview shows edited files, files you name with `--send-file`, omissions and totals. Text shows a count for missing files and up to 20 paths per other omission reason. Explicitly included untracked files count as edited. Use `--json` for the full list. If the preview cannot remove its temporary copy, a warning names the folder. The preview runs locally. It uploads nothing and incurs no charges.
 
@@ -1810,6 +1813,7 @@ agent-device install ./build/entry-default-signed.hap --platform harmonyos
 
 - `install <app> <path>` installs without uninstalling first and keeps app data where the platform allows. Use it for upgrade flows.
 - It supports Android devices and emulators, iOS simulators, CoreDevice iOS devices, and HarmonyOS devices. On xctrace-only devices, install the app with Xcode before you open it by bundle ID.
+- On iOS, the provider’s bundle ID takes precedence. If the provider omits it, the daemon tries to read `CFBundleIdentifier` from the local or uploaded app. An unreadable identity does not undo a successful install.
 - Formats: Android `.apk`/`.aab`, iOS `.app`/`.ipa`, HarmonyOS `.hap`. For an `.ipa` with several app bundles, `<app>` picks one by bundle id or name.
 - `.aab` needs `bundletool` in `PATH`, or `AGENT_DEVICE_BUNDLETOOL_JAR=<absolute-path-to-bundletool-all.jar>` with `java` in `PATH`.
 - Remote daemons upload local app files for you. Prefix the path with `remote:` to use a path on the daemon host. A public remote daemon refuses host paths with `REMOTE_HOST_INPUT_DENIED`.
