@@ -70,6 +70,7 @@ export async function listAndroidLaunchablePackages(
   const packages = await Promise.all(
     androidLauncherCategories(target, { includeFallbackCategories: true }).map(async (category) => {
       const result = await runShell(androidActivityQueryArgs(category), { allowFailure: true });
+      throwIfAdbDeviceMissing(result);
       return result.exitCode === 0 ? parseAndroidLaunchablePackages(result.stdout) : [];
     }),
   );
@@ -109,8 +110,8 @@ export async function resolveAndroidLauncher(
     matches.push({ category, components });
   }
   const chosen = matches.find((match) => match.components.length > 0);
-  if (!chosen) return { kind: 'no-activity' };
-  const component = chosen.components[0]!;
+  const component = chosen?.components[0];
+  if (!chosen || !component) return { kind: 'no-activity' };
   const launchers = matches
     .filter((match) => match.category !== ANDROID_INFO_CATEGORY)
     .flatMap((match) => match.components);

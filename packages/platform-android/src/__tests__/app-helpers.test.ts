@@ -125,3 +125,15 @@ test('Android app helpers work with a local ADB provider', async () => {
     },
   );
 });
+
+test('listAndroidAppsWithAdb reports a disconnected device instead of an empty list', async () => {
+  const adb: AndroidAdbExecutor = async () => ({
+    exitCode: 1,
+    stdout: '',
+    stderr: "adb: device 'emulator-5554' not found\n",
+  });
+
+  await assert.rejects(listAndroidAppsWithAdb(adb, { filter: 'all', target: 'tv' }), {
+    message: 'Android device unavailable',
+  });
+});
