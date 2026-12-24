@@ -1,4 +1,5 @@
 import type {
+  IosTargetActivation,
   PresentedSurface,
   Point,
   SnapshotKeyboardBandFact,
@@ -8,6 +9,7 @@ import type {
 import type { ResponseCoordinates, ResponseCost } from '@agent-device/kernel/contracts';
 import type { ClickButton } from './click-button.ts';
 import type { FillTargetIdentityEvidence, FillUnconfirmedVerification } from './fill-evidence.ts';
+import type { PostGestureOutcome } from './snapshot-model.ts';
 
 export type InteractionSelectorTarget = {
   kind: 'selector';
@@ -532,6 +534,10 @@ export type FindCommandResponseData = {
   message?: string;
   warning?: string;
   warningReason?: TouchWarningReason;
+  /** Sentences about the screen the command read. The next two fields hold the same facts as data. */
+  warnings?: string[];
+  targetActivation?: IosTargetActivation;
+  postGestureOutcome?: PostGestureOutcome;
   targetHittable?: boolean;
   hint?: string;
   settle?: SettleObservation;

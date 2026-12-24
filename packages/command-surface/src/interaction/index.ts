@@ -388,6 +388,13 @@ export const INTERACTION_COMMAND_OUTPUT_SCHEMAS = {
       hint: stringSchema('Recovery hint that accompanies targetHittable: false.'),
       warning: stringSchema(),
       warningReason: touchWarningReasonSchema,
+      warnings: stringArraySchema('Sentences about the screen the command read.'),
+      targetActivation: looseObjectSchema(
+        'iOS: the app was not in the foreground, so the command activated it first.',
+      ),
+      postGestureOutcome: looseObjectSchema(
+        'The tree may not show the surface at rest: unsettled, no-effect, or loading.',
+      ),
       cost: responseCostSchema,
     },
     [],

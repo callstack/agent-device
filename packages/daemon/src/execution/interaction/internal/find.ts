@@ -1,5 +1,6 @@
 import type { DaemonFailureResponse, DaemonResponse } from '@agent-device/kernel/contracts';
 import type {
+  FindCommandResponseData,
   PreresolvedInteractionTarget,
   SurfaceScopedNodes,
 } from '@agent-device/contracts/interaction';
@@ -318,7 +319,7 @@ const CLICK_DISCLOSURE_FIELDS = [
   'postGestureOutcome',
   'targetHittable',
   'hint',
-] as const;
+] as const satisfies readonly (keyof FindCommandResponseData)[];
 
 function tappedPoint({ x, y }: Record<string, unknown>): Point | undefined {
   return typeof x === 'number' && typeof y === 'number' ? { x, y } : undefined;
