@@ -130,10 +130,7 @@ async function directRuntime(
   change: Partial<AttachmentInput> = {},
   env: Record<string, string | undefined> = {},
 ) {
-  const host = {
-    env,
-    clientVersion: '0.0.0-test',
-  } as unknown as ProviderPluginHost;
+  const host = { env, clientVersion: '0.0.0-test' } as unknown as ProviderPluginHost;
   const { runtime } = await hosted.bind(host, directInput(change));
   runtimes.push(runtime as RevylRuntime);
   return runtime as RevylRuntime;

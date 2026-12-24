@@ -278,6 +278,8 @@ test.each([true, false])(
 
 test.each([
   ['install', 'build_install_failed', 'built'],
+  ['booking ended', 'build_lease_lost', 'built'],
+  ['snapshot ended', 'build_lease_lost', 'installed'],
   ['cancel install', 'build_canceled', 'built'],
   ['cancel open', 'build_canceled', 'installed'],
   ...['capture', 'missing snapshot', 'activation', 'wrong open'].map((name) => [
@@ -316,6 +318,8 @@ test.each([
       expect(error.details).toMatchObject({ reason, stage, artifactPath: file });
       assert.ok(error.message.includes(file));
       if (scenario === 'install') assert.match(error.message, /Build finished. Install failed/);
+      if (reason === 'build_lease_lost')
+        assert.match(error.message, /disconnect .*then connect again/);
       assert.equal(
         error.details?.hint,
         `agent-device install ${file} --platform ios --udid sim --session demo --state-dir 'a b' --remote-config profile --daemon-base-url https://example.test`,

@@ -63,6 +63,7 @@ export async function keepLeaseDuring<T>(
   if (!renew) return await run();
   const { runProtectedLeaseWork } = await import('./daemon-client-lease-beat.ts');
   const work = run();
+  if (callerSignal.aborted) return await work;
   try {
     await runProtectedLeaseWork({
       callerSignal,

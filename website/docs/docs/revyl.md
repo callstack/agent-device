@@ -97,8 +97,9 @@ omit `appName` and `appBundleId`. With `open <url>`, the result and startup metr
 `appBundleId`. The Node client leaves `appId` unset. The session keeps the previous app for `close`.
 
 `close` ends the app on the device. `disconnect`, and any daemon shutdown, ends the Revyl session, so
-the device is returned. A hosted Revyl simulator can expire after five idle minutes during a long
-build. The CLI keeps the app. Reconnect and run the printed install command.
+the device is returned. While the session is connected, the plugin tells Revyl it is still in use
+once a minute, so a pause between commands does not end it. If the process exits without
+disconnecting, Revyl releases the session after five idle minutes.
 
 ## Watch the session
 
@@ -222,12 +223,16 @@ works only there. The app uploads to the returned URL without either token, and 
 the install status on Revyl with the session token. Each token goes only to its own destination.
 DeviceRouter books Revyl only for agent-device 0.22.2 or later.
 
+A booked Revyl device can expire after any five-minute pause between device commands. Run
+`agent-device disconnect` in that session, then connect again. If the device expired during a
+build, the CLI keeps the app. Run the printed install command after connecting.
+
 The token can end before the session does. Device commands then fail with
 `cloud_attachment_token_rejected`; run the same `connect cloud` again to renew it for the same
 device. `connect cloud` also renews a token that ends within 5 minutes.
 
 `install` reports the same reason when DeviceRouter refuses the second token, and
-`cloud_session_ended` when the session ended. `provider-unreachable` from `install` means the plugin
+`provider-instance-ended` when the session ended. `provider-unreachable` from `install` means the plugin
 or DeviceRouter could not reach Revyl. The session keeps running, but the install request may have
 reached Revyl, so check whether the app installed before you retry.
 
@@ -273,7 +278,7 @@ work on the session and rent a device.
   returns nothing. The plugin retries the read; if it still fails, run `snapshot` again.
 - A device that Revyl released while your session was open reports `provider-session-gone`. Run
   `close` and `open` again to rent a fresh one. During install or launch, an ended session reports
-  `provider-instance-ended`. Reconnect before retrying install.
+  `provider-instance-ended`. Run `agent-device disconnect` in that session, then connect again before retrying.
 - An `open` still waiting for its device when its lease is released reports `provider-lease-releasing`.
   That lease is ending; run `open` again, which allocates a new lease and rents a fresh device. An
   `open` that names no deadline stops waiting for a device after 370 s.

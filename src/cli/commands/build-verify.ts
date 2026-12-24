@@ -8,7 +8,13 @@ import {
   isProviderInstanceEndedError,
 } from '@agent-device/contracts/lease-scope';
 import type { CliFlags } from '@agent-device/contracts/command';
-import { AppError, errorMessage, type ReasonTable } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  CLOUD_ATTACHMENT_REASONS,
+  errorMessage,
+  throwDaemonError,
+  type ReasonTable,
+} from '@agent-device/kernel/errors';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import type { BuildCleanup } from './build-source.ts';
 
@@ -19,7 +25,7 @@ export const VERIFICATION = {
   canceled: { reason: 'build_canceled' },
   // Select a booted iOS simulator that supports install, open and snapshot before starting a build.
   device: { reason: 'build_device_unavailable' },
-  // The simulator lease ended. Reconnect and install the download at artifactPath.
+  // The simulator lease ended. Disconnect, connect again and install the download at artifactPath.
   lease: { reason: 'build_lease_lost' },
   // Install failed or did not identify an iOS bundle in the selected session. Retry install with artifactPath.
   install: { reason: 'build_install_failed' },
@@ -169,12 +175,14 @@ function verificationFailure(
   if (
     isInactiveLeaseError(error) ||
     isLeaseConnectionClosedError(error) ||
-    isProviderInstanceEndedError(error)
+    isProviderInstanceEndedError(error) ||
+    (error instanceof AppError &&
+      error.details?.reason === CLOUD_ATTACHMENT_REASONS.sessionEnded.reason)
   )
     return {
       reason: VERIFICATION.lease,
       message:
-        'Build finished. The device is no longer available. Reconnect before retrying install.',
+        'Build finished. The device is no longer available. Run agent-device disconnect in this session, then connect again before retrying.',
     };
   return {
     reason: VERIFICATION[step],
@@ -184,11 +192,11 @@ function verificationFailure(
 }
 
 function checkOpen(opened: AppOpenResult, bundleId: string, udid: string, session?: string) {
+  if (opened.initialSnapshotError) throwDaemonError(opened.initialSnapshotError);
   if (
     opened.session !== session ||
     opened.device?.id !== udid ||
     opened.appBundleId !== bundleId ||
-    opened.initialSnapshotError ||
     !Array.isArray(opened.snapshot?.nodes) ||
     opened.snapshot.targetActivation
   )

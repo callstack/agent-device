@@ -21,6 +21,12 @@ export const device = {
   booted: true,
 };
 
+const bookingEnded = {
+  code: 'COMMAND_FAILED',
+  message: 'The cloud session has ended.',
+  details: { reason: 'cloud_session_ended' },
+} as const;
+
 function openReply(scenario: string) {
   const snapshot = { nodes: [], targetActivation: scenario === 'activation' || undefined };
   return {
@@ -29,7 +35,11 @@ function openReply(scenario: string) {
     appBundleId: scenario === 'wrong open' ? 'other' : id,
     snapshot: scenario === 'missing snapshot' ? undefined : snapshot,
     initialSnapshotError:
-      scenario === 'capture' ? { code: 'COMMAND_FAILED', message: 'capture' } : undefined,
+      scenario === 'snapshot ended'
+        ? bookingEnded
+        : scenario === 'capture'
+          ? { code: 'COMMAND_FAILED', message: 'capture' }
+          : undefined,
   };
 }
 
@@ -73,6 +83,7 @@ export function fakeDevice(scenario = '', controller = new AbortController()) {
       const appPath = positionals?.at(-1);
       assert.equal(fs.readFileSync(appPath!, 'utf8'), 'download');
       if (scenario === 'install') throw new Error('install refused');
+      if (scenario === 'booking ended') return { ok: false, error: bookingEnded };
       if (scenario === 'lease ended')
         return {
           ok: false,

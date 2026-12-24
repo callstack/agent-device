@@ -922,7 +922,7 @@ export function rethrowRevylAppFailure(error: unknown): never {
       {
         ...error.details,
         reason: LEASE_REASONS.instanceEnded.reason,
-        hint: 'Reconnect before retrying.',
+        hint: 'Run agent-device disconnect in this session, then connect again before retrying.',
       },
       error,
     );
