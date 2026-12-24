@@ -119,9 +119,15 @@ FOUNDATION_EXPORT NSString * _Nullable RunnerResolveSoleScreen(
 
 // The sole XCTest display's pixel bounds divided by its scale, in points. Neither the runner's
 // compatibility-mode `UIScreen` nor the system application's possibly empty AX frame supplies
-// this measurement. Any failed read or a screen count other than one answers `CGSizeZero`.
+// this measurement. Any failed read or a screen count other than one answers `points = CGSizeZero`.
 #if TARGET_OS_IOS
-FOUNDATION_EXPORT CGSize RunnerSoleScreenSize(void);
+typedef struct {
+  CGRect bounds;
+  CGFloat scale;
+  CGSize points;
+} RunnerScreenMeasurement;
+
+FOUNDATION_EXPORT RunnerScreenMeasurement RunnerSoleScreenMeasurement(void);
 #endif
 
 // What the full-screen proof concluded. The decision is a function of these values, so a test

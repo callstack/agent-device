@@ -16,7 +16,18 @@ final class RunnerMainOwnedState {
   /// The device's only screen in portrait points, kept for the rest of the command after its first
   /// successful read. Each command reads it again, because display scaling can change it while the
   /// runner runs; orientation is applied per gesture.
-  var soleDisplayPortraitSize: CGSize?
+  var soleDisplayPortraitSize: CGSize? {
+    didSet {
+#if os(iOS)
+      soleDisplayMeasurement = nil
+#endif
+    }
+  }
+#if os(iOS)
+  /// Raw `bounds`, `scale`, and `points` for the current `soleDisplayPortraitSize` read, logged
+  /// only when the reported panel fails window containment (#5804).
+  var soleDisplayMeasurement: RunnerScreenMeasurement?
+#endif
 
   nonisolated init() {}
 }
