@@ -14,7 +14,10 @@ import {
 } from '@agent-device/kernel/errors';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { lstatIfPresent } from '@agent-device/host-kit/file';
-import { pluginInstallCommand } from '@agent-device/contracts/plugin-installation';
+import {
+  DEVICE_ROUTER_PLUGIN_PACKAGE,
+  pluginInstallCommand,
+} from '@agent-device/contracts/plugin-installation';
 import { readVersion } from '@agent-device/host-kit/version';
 import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value';
 import type { CloudSessionBinding } from '@agent-device/remote/remote-connection-state';
@@ -62,10 +65,13 @@ export async function hostedPluginAccepts(
     return [{ plugin, mode, provider: claim.provider, attaches: platforms.includes(platform) }];
   });
   const wanted = vendor ? installed.filter(({ provider }) => provider === vendor) : installed;
-  // The service refuses an iOS or Android request that a provider does not offer.
-  if (!DEFAULT_ATTACHMENT_PLATFORMS.includes(platform) && wanted.length > 0) {
-    const packages = wanted.map(({ plugin }) => plugin);
-    if (!wanted.some(({ attaches }) => attaches)) throw platformNotAttachable(platform, packages);
+  // An iOS or Android booking can use the remote daemon, which needs no plugin.
+  if (
+    !DEFAULT_ATTACHMENT_PLATFORMS.includes(platform) &&
+    !wanted.some(({ attaches }) => attaches)
+  ) {
+    const plugins = wanted.map(({ plugin }) => plugin);
+    throw platformNotAttachable(platform, plugins, vendor);
   }
   return installed
     .filter(({ attaches }) => attaches)
@@ -76,17 +82,25 @@ export async function hostedPluginAccepts(
     }));
 }
 
-/** Refuses a booking whose device the installed plugins could not attach. */
-function platformNotAttachable(platform: CloudPlatform, packages: readonly string[]): AppError {
+/** Refuses a booking whose device no loaded plugin of the wanted vendor could attach. */
+function platformNotAttachable(
+  platform: CloudPlatform,
+  loaded: readonly string[],
+  vendor: string | undefined,
+): AppError {
+  // The router package adds a vendor plugin that is missing.
+  const packages = vendor && loaded.length > 0 ? loaded : [...loaded, DEVICE_ROUTER_PLUGIN_PACKAGE];
   const commands = packages.map((name) => pluginInstallCommand({ package: name }, readVersion()));
   return new AppError(
     'COMMAND_FAILED',
-    `The installed ${packages.join(', ')} cannot attach a ${platform} device.`,
+    loaded.length > 0
+      ? `The installed ${loaded.join(', ')} cannot attach a ${platform} device.`
+      : `No loaded provider plugin can attach a ${platform} device.`,
     {
       reason: CLOUD_ATTACHMENT_REASONS.pluginRequired.reason,
       platform,
       packages,
-      hint: `Nothing was booked. Update the plugin of your provider, then retry: ${commands.join(' or ')}`,
+      hint: `Nothing was booked. Run agent-device plugins list to find a plugin that did not load. Install or update the plugin of your provider, then retry: ${commands.join(' or ')}`,
     },
   );
 }

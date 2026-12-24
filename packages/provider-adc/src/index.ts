@@ -56,7 +56,8 @@ function adc(): ProviderAgentDevicePlugin {
           },
         },
         hostedAttachment: {
-          platforms: ['android', 'harmonyos'],
+          // The private HDC server needs a Mac or Linux host.
+          platforms: process.platform === 'win32' ? ['android'] : ['android', 'harmonyos'],
           inspect: (input) => {
             const { target, credentials: attached } = hostedAttachment(input);
             // The lease endpoint names the assigned lease; the local tunnel serial does not.

@@ -24,7 +24,7 @@ The lease uses a private ADB server. The device may be absent from your default 
 
 You can book a single-use OpenHarmony 7.0 ARM64 phone with a DeviceRouter account if `agent-device connect cloud list --live` lists `openharmony-phone`.
 
-You need version 0.22.13 or later of `agent-device`, `@agent-device/adc` and `@agent-device/harmonyos`, and the OpenHarmony SDK's `hdc` on PATH. `connect cloud` installs a missing HarmonyOS plugin. If `hdc` or a plugin is missing or too old, it tells you before it books anything.
+You need version 0.22.13 or later of `agent-device`, `@agent-device/adc` and `@agent-device/harmonyos`, and the OpenHarmony SDK's `hdc` on PATH. `connect cloud` installs a missing HarmonyOS plugin. If `hdc` is missing, or a plugin is missing or too old, it tells you before it books anything. It does not check the `hdc` version.
 
 ```sh
 agent-device connect cloud --platform harmonyos --vendor adc --device openharmony-phone --os 7.0 --needs device-eu --max-minutes 10 --max-usd 0.50 --session oh

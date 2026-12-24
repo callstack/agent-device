@@ -5,6 +5,7 @@ import { runCmd } from '@agent-device/host-kit/command';
 import { pluginHome, pluginSource, selectPlugin } from '@agent-device/test-kit';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { checkHostedHarmony } from '../../platform-runtime/hosted-harmony.ts';
+import { readCloudSessionRequest } from './cloud-session-api.ts';
 import { prepareCloudSessionRequest } from './cloud-session-request.ts';
 import { startConnectTimings } from './connect-timings.ts';
 import { hostedVendorSource } from './device-router-plugins.fixtures.ts';
@@ -16,6 +17,7 @@ vi.mock('@agent-device/host-kit/command', async (importOriginal) => {
 afterEach(() => vi.mocked(runCmd).mockReset());
 
 const HARMONY = '@agent-device/harmonyos';
+const ROUTER = '@agent-device/router';
 const INSTALL_HARMONY = `agent-device plugins add ${HARMONY}@nightly-0.22`;
 const claims = { apiVersion: 3, platform: 'harmonyos' };
 
@@ -85,6 +87,7 @@ test('an OpenHarmony booking installs the missing HarmonyOS plugin and offers th
 
 test('a failed HarmonyOS plugin install refuses the booking with the exact command', async () => {
   const setup = pluginHome();
+  selectProvider(setup.home, 'harmony-vendor', 'vendor-a', ['harmonyos']);
   vi.mocked(runCmd).mockRejectedValue(new Error('npm failed'));
   await expect(prepare(setup)).rejects.toMatchObject({
     details: {
@@ -106,8 +109,16 @@ test('the HarmonyOS check loads only the managed package, not another claim of t
   expect(fs.existsSync(marker)).toBe(false);
 });
 
+test('refuses an OpenHarmony booking when no provider plugin is loaded', async () => {
+  await expect(prepare(pluginHome())).rejects.toMatchObject({
+    message: 'No loaded provider plugin can attach a harmonyos device.',
+    details: { reason: 'cloud_plugin_required', packages: [ROUTER] },
+  });
+});
+
 test('refuses a platform with no hosted binding before preparing a replacement', async () => {
   const setup = pluginHome();
+  selectProvider(setup.home, 'harmony-vendor', 'vendor-a', ['harmonyos']);
   selectPlugin(setup.home, HARMONY, harmonySource(''), { claims });
   await expect(prepare(setup)).rejects.toMatchObject({
     message: 'Update the HarmonyOS plugin before booking a hosted phone.',
@@ -125,7 +136,15 @@ test.each([
       hint: expect.stringMatching(/agent-device plugins add older-vendor$/),
     },
   ],
-  ['every vendor', {}, { packages: ['another-vendor', 'older-vendor'] }],
+  ['every vendor', {}, { packages: ['another-vendor', 'older-vendor', ROUTER] }],
+  [
+    'a vendor that is not loaded',
+    { vendor: 'adc' },
+    {
+      packages: [ROUTER],
+      hint: expect.stringMatching(/agent-device plugins add @agent-device\/router@nightly-0\.22$/),
+    },
+  ],
 ])(
   'refuses an OpenHarmony booking when the plugin of %s cannot attach the phone',
   async (_name, flags, details) => {
@@ -140,3 +159,23 @@ test.each([
     expect(runCmd).not.toHaveBeenCalled();
   },
 );
+
+test('requests the ADC OpenHarmony profile with its own OS version', () => {
+  const request = readCloudSessionRequest({
+    help: false,
+    json: false,
+    version: false,
+    vendor: 'adc',
+    platform: 'harmonyos',
+    device: 'openharmony-phone',
+    osVersion: '7.0',
+    needs: 'device-eu',
+  });
+  expect(request).toMatchObject({
+    platform: 'harmonyos',
+    device: 'openharmony-phone',
+    vendor: 'adc',
+    os: 'OpenHarmony 7.0',
+    needs: ['device-eu'],
+  });
+});

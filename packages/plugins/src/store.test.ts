@@ -246,6 +246,15 @@ test('adding the router keeps a vendor installed from a local archive', async ()
   assert.deepEqual(Object.keys(plugins).sort(), Object.keys(ROUTER_VENDORS));
 });
 
+test('ensuring a plugin that another process selected keeps its version and stages nothing', async () => {
+  const { home, env } = pluginHome();
+  selectPlugin(home, 'example', pluginSource('example'));
+  const before = readPluginConfig(env);
+  await changePlugin('ensure', 'example@2.0.0', env);
+  assert.deepEqual(readPluginConfig(env), before);
+  assert.equal(vi.mocked(runCmd).mock.calls.length, 0);
+});
+
 test('adding the router with every vendor selected stages nothing', async () => {
   const { home, env } = pluginHome();
   const selections = Object.fromEntries(

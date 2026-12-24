@@ -241,10 +241,7 @@ export function createHarmonyPlatformRuntime(
     const deployment = harmonyAppDeploymentFacts(device);
     const recordingFacts = harmonyScreenRecordingFacts(device);
     return Object.freeze({
-      device:
-        owner.kind === 'provider-runtime'
-          ? { ...logs.device, providerMode: owner.kind }
-          : logs.device,
+      device: logs.device,
       operations: {
         ...logs.operations,
         ...deployment,

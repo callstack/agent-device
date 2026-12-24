@@ -240,6 +240,8 @@ unix('starts HDC again on a new port when its port is taken', async () => {
     const [taken, bound, ...others] = await oh.starts();
     expect(others).toEqual([]);
     expect(bound).not.toBe(taken);
+    // A relay listens above this range, so a readiness probe never reaches one.
+    for (const port of [taken, bound]) expect(Number(port)).toBeLessThan(32_768);
     expect(oh.endpoint().port).toBe(Number(bound));
   } finally {
     await oh.stop();

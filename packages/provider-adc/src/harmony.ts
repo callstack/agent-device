@@ -10,6 +10,9 @@ import { connectionClosed, preparePrivateServer } from './private-server.ts';
 import { createLeaseRegistration } from './runtime.ts';
 
 const BIND_ATTEMPTS = 3;
+// Below the ports the OS assigns to a relay. The readiness probe must never use up the only
+// connection of another lease's relay.
+const SERVER_PORTS = [20_000, 32_768] as const;
 
 type HdcCommands = Pick<HarmonyProviderBinding, 'serverCommand' | 'launch'>;
 
@@ -18,7 +21,7 @@ function prepareHdc(access: Attach, hdc: HdcCommands, signal: AbortSignal) {
   // HDC finds a taken port only when it starts, so every attempt gets a new port and directory.
   function prepareAttempt() {
     const server = preparePrivateServer(access, signal);
-    const attempt = { server, port: randomInt(49_152, 65_536), serial: '', dialed: false };
+    const attempt = { server, port: randomInt(...SERVER_PORTS), serial: '', dialed: false };
     // The server dials the relay once. Another local process must not get a second connection.
     server.relay.once('connection', (socket) => {
       attempt.dialed = true;

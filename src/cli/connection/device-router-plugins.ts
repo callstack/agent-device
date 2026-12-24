@@ -36,8 +36,8 @@ export async function ensurePlatformPlugin(
 
 /**
  * Adds a package through the store path that `plugins add` uses, unless every plugin it provides has
- * a selection. The router stages nothing when another process already added its vendors. A failed
- * install prints the failure code and the manual command.
+ * a selection. The store checks again under its lock and stages nothing when another process already
+ * added them. A failed install prints the failure code and the manual command.
  */
 async function ensurePlugins(
   env: EnvMap,
@@ -50,7 +50,7 @@ async function ensurePlugins(
   const selector = pluginPackageSelector(wanted, coreVersion);
   write(`Installing ${wanted.label} (${selector})...\n`);
   try {
-    await changePlugin('add', selector, env, coreVersion);
+    await changePlugin('ensure', selector, env, coreVersion);
   } catch (error) {
     write(
       `Could not install the ${wanted.label} (${failureCode(error)}). To add ${wanted.provides.length > 1 ? 'them' : 'it'}, run agent-device plugins add ${selector}\n`,
