@@ -1768,7 +1768,7 @@ If the plugin store or a module registered for the builder fails to load, `build
 
 For a hosted simulator, pass its `--session`. For a local simulator, use a separate local session with `--session` and select a booted simulator with `--udid`. A device selector cannot override a hosted session.
 
-The CLI renews an existing daemon lease from source staging through verification. A vendor can still end an idle simulator during a long build. Hosted Limrun and Revyl simulators can expire after five idle minutes. If renewal fails, the build continues and the CLI still tries to install the download. If the device is gone, `build_lease_lost` names the saved file. Run `agent-device disconnect` in that session, then connect again and run the printed install command.
+On a saved `connect cloud` session, the CLI renews or replaces the daemon lease for the same booking before checking the device. If the booking has ended, the CLI stops before upload. The CLI renews the lease from source staging through verification. A vendor can still end an idle simulator during a long build. Hosted Limrun and Revyl simulators can expire after five idle minutes. If renewal fails, the build continues and the CLI still tries to install the download. If the device is gone, `build_lease_lost` names the saved file. Run `agent-device disconnect` in that session, then connect again and run the printed install command.
 
 While the builder runs, press Ctrl-C to stop renewing the lease and request build cancellation. The CLI waits up to 10 seconds for confirmation. Press Ctrl-C again to stop waiting. The job may still be running if you leave before confirmation. If the builder returns the app during the wait, the cancellation error includes the saved path and install command.
 

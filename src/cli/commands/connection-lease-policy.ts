@@ -11,7 +11,6 @@ import { resolveProxyLeaseState, type ResolvedLeaseState } from './proxy-lease-d
 
 const leaseDeferredCommands = new Set([
   'artifacts',
-  'build',
   'connect',
   'connection',
   'close',
@@ -20,6 +19,13 @@ const leaseDeferredCommands = new Set([
   'session',
   'shutdown',
 ]);
+
+function shouldAllocate(command: string, state: RemoteConnectionState) {
+  // A hosted lease reattaches to the booking. A direct provider could rent a new device.
+  if (command === 'build') return state.cloudSession !== undefined;
+  return !leaseDeferredCommands.has(command);
+}
+
 function remoteLeaseTtlMs(
   state: RemoteConnectionState,
   env: NodeJS.ProcessEnv,
@@ -38,7 +44,7 @@ export type HostedConnectionLease = {
 };
 
 export type ConnectionLeasePolicy = {
-  shouldAllocate(command: string): boolean;
+  shouldAllocate(command: string, state: RemoteConnectionState): boolean;
   ttlMs(state: RemoteConnectionState, env: NodeJS.ProcessEnv): number | undefined;
   /** The id this client names a new lease with; without it the daemon mints one. */
   newLeaseId?(): string;
@@ -68,20 +74,20 @@ export function connectionLeasePolicyForState(
 }
 
 const DEFERRED_APP_SELECTION_CONNECTION_LEASE_POLICY: ConnectionLeasePolicy = {
-  shouldAllocate: (command) =>
-    command !== PUBLIC_COMMANDS.apps && !leaseDeferredCommands.has(command),
+  shouldAllocate: (command, state) =>
+    command !== PUBLIC_COMMANDS.apps && shouldAllocate(command, state),
   ttlMs: remoteLeaseTtlMs,
   resolveLeaseState: async (options) => ({ state: options.state }),
 };
 
 const DEFAULT_CONNECTION_LEASE_POLICY: ConnectionLeasePolicy = {
-  shouldAllocate: (command) => !leaseDeferredCommands.has(command),
+  shouldAllocate,
   ttlMs: remoteLeaseTtlMs,
   resolveLeaseState: async (options) => ({ state: options.state }),
 };
 
 const PROXY_CONNECTION_LEASE_POLICY: ConnectionLeasePolicy = {
-  shouldAllocate: (command) => command !== 'devices' && !leaseDeferredCommands.has(command),
+  shouldAllocate: (command, state) => command !== 'devices' && shouldAllocate(command, state),
   ttlMs: remoteLeaseTtlMs,
   // Known before the daemon allocates, so a host in front of it can name the lease with the same id.
   newLeaseId: () => crypto.randomBytes(16).toString('hex'),
@@ -93,7 +99,7 @@ const PROXY_CONNECTION_LEASE_POLICY: ConnectionLeasePolicy = {
  * remote config names as it is, and never resolves a device into a new key or allocates a lease.
  */
 const MACOS_APP_CONNECTION_LEASE_POLICY: ConnectionLeasePolicy = {
-  shouldAllocate: (command) => command !== 'devices' && !leaseDeferredCommands.has(command),
+  shouldAllocate: (command, state) => command !== 'devices' && shouldAllocate(command, state),
   ttlMs: () => undefined,
   resolveLeaseState: async ({ state }) => {
     if (!state.leaseId || !state.deviceKey) {

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 import { createAgentDeviceClient } from '@agent-device/client';
+import type { BuildSupport } from '@agent-device/plugins/contract';
 import type { AgentDeviceDaemonTransport } from '@agent-device/contracts/client';
 import { withCapturedStderrAsync, withCapturedStdoutAsync } from '@agent-device/test-kit';
 import {
@@ -9,6 +10,13 @@ import {
   writeRemoteConnectionState,
 } from '@agent-device/remote/remote-connection-state';
 import { runCliCapture } from '../../../__tests__/cli-capture.ts';
+import {
+  cloudEnv,
+  connectArgs,
+  proxyFrontDevice,
+  stubCloudApi,
+  withLeaseAllocation,
+} from '../../../__tests__/cli-cloud-session.fixtures.ts';
 import { runCli } from '../../../cli.ts';
 import { sendBuild } from '../build.ts';
 import {
@@ -18,9 +26,13 @@ import {
   device,
   fakeBuilder,
   fakeDevice,
+  id,
 } from './build.fixtures.ts';
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 const unnamed = approvalArgs.slice(0, approvalArgs.indexOf('--session'));
 const pair = [device, { ...device, id: 'sim2' }];
@@ -156,11 +168,98 @@ test.each([
   },
 );
 
+test.each(['expired lease', 'ended booking', 'preview'])(
+  'build on a saved cloud session with %s',
+  async (scenario) => {
+    const builder = vi.fn<BuildSupport['run']>(async ({ outDir }, ctx) => {
+      ctx.started({ id: 'job' });
+      ctx.ended();
+      return artifact(outDir);
+    });
+    const host = fakeBuilder(builder);
+    const env = { ...host.env, ...cloudEnv() };
+    const broker = stubCloudApi(proxyFrontDevice);
+    const connected = await runCliCapture(connectArgs, {
+      env,
+      sendToDaemon: withLeaseAllocation(),
+    });
+    expect(connected.code, connected.stdout).toBeNull();
+    broker.mockClear();
+    const expiresAt = Date.now() + 60_000;
+    const elapsed = scenario === 'ended booking' ? 3_700_000 : 75_000;
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + elapsed);
+    const front = withLeaseAllocation(({ command, flags, positionals }) => {
+      const sim = { ...device, id: flags?.udid };
+      if (command === 'capabilities')
+        return {
+          ok: true,
+          data: { device: sim, availableCommands: ['install', 'open', 'snapshot'] },
+        };
+      if (command === 'install')
+        return {
+          ok: true,
+          data: { platform: 'ios', app: id, appPath: positionals?.at(-1), bundleId: id },
+        };
+      if (command === 'open')
+        return {
+          ok: true,
+          data: { ...sim, device: sim.name, appBundleId: id, snapshot: { nodes: [] } },
+        };
+      throw new Error(command);
+    });
+    let active = Date.now() < expiresAt;
+    const args = scenario === 'preview' ? ['build'] : unnamed;
+    const result = await runCliCapture([...args, '--json'], {
+      env,
+      cwd: host.cwd,
+      sendToDaemon: async (req) => {
+        if (req.command === 'lease_allocate') active = true;
+        if (req.command === 'lease_heartbeat' && !active)
+          return {
+            ok: false,
+            error: {
+              code: 'UNAUTHORIZED',
+              message: 'Expired',
+              details: { reason: 'LEASE_EXPIRED' },
+            },
+          };
+        if (!active)
+          return {
+            ok: false,
+            error: {
+              code: 'UNSUPPORTED_PLATFORM',
+              message: 'Apple tools are only available on macOS',
+            },
+          };
+        return front(req);
+      },
+    });
+    expect(broker.mock.calls.map(([url]) => url.pathname)).not.toContain('/v1/sessions');
+    if (scenario === 'expired lease') {
+      expect(result.code, result.stdout).toBeNull();
+      expect(JSON.parse(result.stdout).data.stage).toBe('opened');
+      expect(result.calls.slice(0, 2).map((call) => call.command)).toEqual([
+        'lease_heartbeat',
+        'lease_allocate',
+      ]);
+      expect(builder).toHaveBeenCalledOnce();
+    } else {
+      expect(result.calls).toEqual([]);
+      expect(builder).not.toHaveBeenCalled();
+      if (scenario === 'ended booking')
+        expect(JSON.parse(result.stdout).error.details.reason).toBe('cloud_session_ended');
+      else expect(result.code, result.stdout).toBeNull();
+    }
+  },
+);
+
 test.each([
   ['saved', 'DEVICE_NOT_FOUND'],
   ['session', 'DEVICE_NOT_FOUND'],
   ['session', 'AMBIGUOUS_MATCH'],
   ['session', 'TOOL_MISSING'],
+  ['session', 'UNSUPPORTED_PLATFORM'],
+  ['saved', 'UNSUPPORTED_PLATFORM'],
   ['daemon', 'DEVICE_NOT_FOUND'],
 ] as const)('an unnamed CLI invocation honors a %s connection on %s', async (source, code) => {
   const run = vi.fn(async () => ({ artifactPath: 'unused' }));
@@ -196,9 +295,14 @@ test.each([
     env: { ...env, ...override },
     defaultResponse: {
       ok: false,
-      error: { code, message: 'fixture' },
+      error: {
+        code,
+        message:
+          code === 'UNSUPPORTED_PLATFORM' ? 'Apple tools are only available on macOS' : 'fixture',
+      },
     },
   });
+  if (code === 'UNSUPPORTED_PLATFORM') expect(result.stdout).not.toContain('macOS');
   expect(result.calls.map((c) => c.command)).toEqual(['capabilities']);
   const { details, hint } = JSON.parse(result.stdout).error;
   expect(details.reason).toBe('build_device_unavailable');
