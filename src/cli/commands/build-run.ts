@@ -1,12 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { registerDiagnosticSensitiveValue } from '@agent-device/host-kit/diagnostics';
-import { providerPlugin } from '../connection/provider-policy.ts';
+import { loadProviderPlugin } from '../connection/provider-policy.ts';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
 import { AppError, errorMessage, type ReasonTable } from '@agent-device/kernel/errors';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
 import { prepareVerification, VERIFICATION } from './build-verify.ts';
-import { primePluginConnections } from '@agent-device/plugins/connection';
 import type { BuildContext, BuildSupport } from '@agent-device/plugins/contract';
 import { writeStderr } from '../process-exit.ts';
 import type { BuildCleanup, Preview } from './build-source.ts';
@@ -103,10 +102,7 @@ export function checkBuildPlatform(flags: CliFlags) {
 }
 
 async function resolveBuilder(builder: string, env: NodeJS.ProcessEnv, key: string) {
-  const lookup = await primePluginConnections(env).then(
-    () => providerPlugin(builder, env),
-    (error: unknown) => ({ kind: 'load-failed', error, catalogError: () => undefined }) as const,
-  );
+  const lookup = await loadProviderPlugin(builder, env);
   if (lookup.kind === 'ready') return lookup.build;
   if (lookup.kind === 'no-builder')
     throw new AppError('INVALID_ARGS', `The ${builder} plugin does not support builds.`, {

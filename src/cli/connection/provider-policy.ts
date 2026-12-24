@@ -182,7 +182,14 @@ export function providerRouteForConnection(options: {
     : 'drives-connection';
 }
 
-export function providerPlugin(provider: string, env: NodeJS.ProcessEnv) {
+export function loadProviderPlugin(provider: string, env: NodeJS.ProcessEnv) {
+  return primePluginConnections(env).then(
+    () => providerPlugin(provider, env),
+    (error: unknown) => ({ kind: 'load-failed', error, catalogError: () => undefined }) as const,
+  );
+}
+
+function providerPlugin(provider: string, env: NodeJS.ProcessEnv) {
   const declaration = getProviderPluginDeclaration(provider);
   const inventory = pluginConnectionInventory(env);
   const claimed = inventory.find((entry) => entry.provider === provider);
@@ -190,8 +197,8 @@ export function providerPlugin(provider: string, env: NodeJS.ProcessEnv) {
     (entry) =>
       entry.provider === provider || (declaration && entry.package === declaration.package),
   );
-  const failures = inventory.filter(
-    (entry) => entry.state === 'failed' && (entry === selected || entry.package === undefined),
+  const failures = pluginLoadFailures(env).filter(
+    (entry) => entry === selected || entry.package === undefined,
   );
   const installed = selected !== undefined || failures.length > 0;
   const catalogError = () => {
@@ -235,7 +242,7 @@ export function providerPlugin(provider: string, env: NodeJS.ProcessEnv) {
       catalogError,
     } as const;
   if (declaration && installed) return { kind: 'unavailable', catalogError } as const;
-  return { kind: 'not-installed', catalogError } as const;
+  return { kind: 'absent', catalogError } as const;
 }
 
 function registryPluginRecoveryHint(
