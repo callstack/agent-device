@@ -1,5 +1,7 @@
 import type { DeviceInfo, DeviceTarget } from '@agent-device/kernel/device';
 import { runAndroidShell } from './adb.ts';
+import type { AndroidAdbExecutorResult } from './adb-transport.ts';
+import { parseAndroidLaunchablePackages } from './app-parsers.ts';
 import { throwIfAdbDeviceMissing } from './adb-failure.ts';
 
 const ANDROID_LAUNCHER_CATEGORY = 'android.intent.category.LAUNCHER';
@@ -19,7 +21,7 @@ type AndroidLauncherQuery = 'mobile' | 'tv' | 'auto' | DeviceTarget | undefined;
  * can register under either TV launcher category, so a leanback-only probe misses LAUNCHER-only
  * apps, and an unknown-target probe keeps LAUNCHER first.
  */
-export function androidLauncherCategories(
+function androidLauncherCategories(
   target: AndroidLauncherQuery,
   options: { includeFallbackCategories?: boolean } = {},
 ): [string, ...string[]] {
@@ -42,7 +44,7 @@ export function androidLaunchCategory(target: AndroidLauncherQuery): string {
 }
 
 /** The `cmd package` read of the MAIN activities under a category, of one package when named. */
-export function androidActivityQueryArgs(
+function androidActivityQueryArgs(
   category: string,
   { packageName, userArgs = [] }: Readonly<{ packageName?: string; userArgs?: string[] }> = {},
 ): string[] {
@@ -58,6 +60,20 @@ export function androidActivityQueryArgs(
     category,
     ...(packageName ? [packageName] : []),
   ];
+}
+
+/** The packages with a MAIN activity under a launcher category that counts for the target. */
+export async function listAndroidLaunchablePackages(
+  runShell: (args: string[], options: { allowFailure: true }) => Promise<AndroidAdbExecutorResult>,
+  target: AndroidLauncherQuery,
+): Promise<Set<string>> {
+  const packages = await Promise.all(
+    androidLauncherCategories(target, { includeFallbackCategories: true }).map(async (category) => {
+      const result = await runShell(androidActivityQueryArgs(category), { allowFailure: true });
+      return result.exitCode === 0 ? parseAndroidLaunchablePackages(result.stdout) : [];
+    }),
+  );
+  return new Set(packages.flat());
 }
 
 type AndroidLauncherResolution =

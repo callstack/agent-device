@@ -27,15 +27,10 @@ import {
   inferAndroidAppName,
   resolveAndroidApp,
 } from './app-deployment-resolution.ts';
+import { isAmStartError, parseAndroidUserInstalledPackages } from './app-parsers.ts';
 import {
-  isAmStartError,
-  parseAndroidLaunchablePackages,
-  parseAndroidUserInstalledPackages,
-} from './app-parsers.ts';
-import {
-  androidActivityQueryArgs,
   androidLaunchCategory,
-  androidLauncherCategories,
+  listAndroidLaunchablePackages,
   resolveAndroidLauncher,
 } from './launcher-categories.ts';
 import {
@@ -101,7 +96,10 @@ export async function listAndroidApps(
   device: DeviceInfo,
   filter: AppsFilter,
 ): Promise<Array<{ package: string; name: string }>> {
-  const launchable = await listAndroidLaunchablePackages(device);
+  const launchable = await listAndroidLaunchablePackages(
+    (args, options) => runAndroidShell(device, args, options),
+    device.target,
+  );
   const packageIds =
     filter === 'user-installed'
       ? (await listAndroidUserInstalledPackages(device)).filter((pkg) => launchable.has(pkg))
@@ -109,24 +107,6 @@ export async function listAndroidApps(
   return packageIds
     .sort((a, b) => a.localeCompare(b))
     .map((pkg) => ({ package: pkg, name: inferAndroidAppName(pkg) }));
-}
-
-async function listAndroidLaunchablePackages(device: DeviceInfo): Promise<Set<string>> {
-  const packages = new Set<string>();
-  for (const category of androidLauncherCategories(device.target, {
-    includeFallbackCategories: true,
-  })) {
-    const result = await runAndroidShell(device, androidActivityQueryArgs(category), {
-      allowFailure: true,
-    });
-    if (result.exitCode !== 0 || result.stdout.trim().length === 0) {
-      continue;
-    }
-    for (const pkg of parseAndroidLaunchablePackages(result.stdout)) {
-      packages.add(pkg);
-    }
-  }
-  return packages;
 }
 
 async function listAndroidUserInstalledPackages(device: DeviceInfo): Promise<string[]> {
