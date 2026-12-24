@@ -97,6 +97,7 @@ final class AccessibilityTreeXml {
               hasAccessibilityAction(node, AccessibilityAction.ACTION_SCROLL_BACKWARD)));
       appendScrollAxisAttribute(
           xml,
+          mayPageVertically(node),
           hasAccessibilityAction(node, AccessibilityAction.ACTION_SCROLL_UP)
               || hasAccessibilityAction(node, AccessibilityAction.ACTION_SCROLL_DOWN),
           hasAccessibilityAction(node, AccessibilityAction.ACTION_SCROLL_LEFT)
@@ -285,9 +286,16 @@ final class AccessibilityTreeXml {
         .append(right).append(',').append(bottom).append("]\"");
   }
 
-  static void appendScrollAxisAttribute(StringBuilder xml, boolean vertical, boolean horizontal) {
-    if (vertical == horizontal) return;
+  static void appendScrollAxisAttribute(
+      StringBuilder xml, boolean pages, boolean vertical, boolean horizontal) {
+    if (pages || vertical == horizontal) return;
     appendAttribute(xml, "scroll-axis", vertical ? "vertical" : "horizontal");
+  }
+
+  private static boolean mayPageVertically(AccessibilityNodeInfo node) {
+    return Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+        || hasAccessibilityAction(node, AccessibilityAction.ACTION_PAGE_UP)
+        || hasAccessibilityAction(node, AccessibilityAction.ACTION_PAGE_DOWN);
   }
 
   private static boolean hasAccessibilityAction(

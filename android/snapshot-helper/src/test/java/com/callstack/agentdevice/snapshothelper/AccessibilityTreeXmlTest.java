@@ -10,16 +10,18 @@ public final class AccessibilityTreeXmlTest {
         " window-bounds=\"[-2147483648,-1][0,2147483647]\"");
     assertLongClickable(true, " long-clickable=\"true\"");
     assertLongClickable(false, " long-clickable=\"false\"");
-    assertScrollAxis(true, false, " scroll-axis=\"vertical\"");
-    assertScrollAxis(false, true, " scroll-axis=\"horizontal\"");
-    assertScrollAxis(true, true, "");
-    assertScrollAxis(false, false, "");
+    assertScrollAxis(false, true, false, " scroll-axis=\"vertical\"");
+    assertScrollAxis(false, false, true, " scroll-axis=\"horizontal\"");
+    assertScrollAxis(false, true, true, "");
+    assertScrollAxis(false, false, false, "");
+    assertScrollAxis(true, true, false, "");
     assertTextClipping();
   }
 
-  private static void assertScrollAxis(boolean vertical, boolean horizontal, String expected) {
+  private static void assertScrollAxis(
+      boolean pages, boolean vertical, boolean horizontal, String expected) {
     StringBuilder xml = new StringBuilder();
-    AccessibilityTreeXml.appendScrollAxisAttribute(xml, vertical, horizontal);
+    AccessibilityTreeXml.appendScrollAxisAttribute(xml, pages, vertical, horizontal);
     if (!expected.equals(xml.toString())) {
       throw new AssertionError("Expected " + expected + ", got " + xml);
     }

@@ -86,6 +86,7 @@ type AndroidSnapshotBuildState = {
   composeRoleFolds: ReadonlyMap<AndroidNode, AndroidNode>;
   /** The role nodes those containers absorb, which the regular projection omits. */
   foldedComposeRoleNodes: ReadonlySet<AndroidNode>;
+  composeScrollContainer?: AndroidNode;
   /** Every node of an input method window, published as `keyboardOwned`. */
   inputMethodWindowNodes: ReadonlySet<AndroidNode>;
   /** Largest helper-reported application/window frame, used as the regular viewport fallback. */
@@ -214,6 +215,9 @@ function initializeAndroidSnapshotPresentation(
     ? new Map()
     : collectComposeRoleFolds(tree, state.presentationBudget);
   state.foldedComposeRoleNodes = new Set(state.composeRoleFolds.values());
+  state.composeScrollContainer = state.options.keepVerticalScrollers
+    ? findComposeScrollContainer(tree, state)
+    : undefined;
   state.inputMethodWindowNodes = collectAndroidInputMethodWindowNodes(
     tree,
     state.presentationBudget,
@@ -394,7 +398,7 @@ function appendAndroidNodeIfPresented(
   }
   if (
     !state.options.raw &&
-    !isKeptComposeScroller(state.options, node) &&
+    node !== state.composeScrollContainer &&
     !shouldIncludeAndroidNode(
       node,
       state.options,
@@ -506,7 +510,10 @@ function createAndroidRawSnapshotNode(
     : undefined;
   return {
     index: state.nodes.length,
-    type: (state.composeRoleFolds.get(node) ?? node).type ?? undefined,
+    type:
+      node === state.composeScrollContainer
+        ? COMPOSE_SCROLL_CONTAINER_CLASS_NAME
+        : ((state.composeRoleFolds.get(node) ?? node).type ?? undefined),
     label: node.label ?? undefined,
     value: node.value ?? undefined,
     ...node.passiveFacts,
@@ -599,21 +606,56 @@ function hasInteractiveDescendant(state: AndroidSnapshotBuildState, node: Androi
  * regular projection hides, and raw must count them all.
  */
 function androidScrollActionHints(
-  { options, hidden }: AndroidSnapshotBuildState,
+  { composeScrollContainer, hidden }: AndroidSnapshotBuildState,
   node: AndroidNode,
 ): { hiddenContentAbove?: true; hiddenContentBelow?: true } {
-  if (!isKeptComposeScroller(options, node) && !isVerticalScrollableNode(node, hidden)) return {};
+  if (node !== composeScrollContainer && !isVerticalScrollableNode(node, hidden)) return {};
   return {
     ...(node.canScrollBackward ? { hiddenContentAbove: true as const } : {}),
     ...(node.canScrollForward ? { hiddenContentBelow: true as const } : {}),
   };
 }
 
-function isKeptComposeScroller(
-  options: AndroidUiHierarchySnapshotOptions,
-  node: AndroidNode,
-): boolean {
-  return options.keepVerticalScrollers === true && isVerticalComposeScroller(node);
+const COMPOSE_SCROLL_CONTAINER_CLASS_NAME = 'android.widget.ScrollView';
+
+function findComposeScrollContainer(
+  tree: AndroidUiHierarchy,
+  { hidden, presentationBudget }: AndroidSnapshotBuildState,
+): AndroidNode | undefined {
+  const lists: AndroidNode[] = [];
+  const outside = [...tree.children];
+  for (const node of outside) {
+    presentationBudget.check('work');
+    if (hidden.has(node)) continue;
+    if (isVerticalNativeScroller(node, hidden)) return undefined;
+    if (isVerticalComposeScroller(node) && !isFilledByScroller(node, hidden)) lists.push(node);
+    else outside.push(...node.children);
+  }
+  const largestRect = pickLargestRect(lists.flatMap((list) => list.rect ?? []));
+  return lists.find((list) => list.rect === largestRect);
+}
+
+function isFilledByScroller(list: AndroidNode, hidden: ReadonlySet<AndroidNode>): boolean {
+  const inside = [...list.children];
+  for (const node of inside) {
+    if (hidden.has(node)) continue;
+    if (
+      (isVerticalComposeScroller(node) || isVerticalNativeScroller(node, hidden)) &&
+      list.rect &&
+      node.rect &&
+      rectContains(node.rect, list.rect)
+    ) {
+      return true;
+    }
+    inside.push(...node.children);
+  }
+  return false;
+}
+
+function isVerticalNativeScroller(node: AndroidNode, hidden: ReadonlySet<AndroidNode>): boolean {
+  return node.scrollAxis
+    ? node.scrollAxis === 'vertical' && isScrollableType(node.type)
+    : isVerticalScrollableNode(node, hidden);
 }
 
 function isVerticalScrollableNode(node: AndroidNode, hidden: ReadonlySet<AndroidNode>): boolean {

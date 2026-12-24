@@ -179,16 +179,15 @@ function selectScrollContainer(
   const reportsVerticalEdge = (node: SnapshotNode): boolean =>
     hasHiddenContentAtEdge(node, hiddenHints.get(node.index), 'top') ||
     hasHiddenContentAtEdge(node, hiddenHints.get(node.index), 'bottom');
-  const plainContainer = selectPlainContainer(nodes, visibility.nodeByIndex, reportsVerticalEdge);
-  const halfOfPlainContainer = (plainContainer?.rect?.height ?? 0) / 2;
-  const isScrollContainer = (node: SnapshotNode): boolean =>
-    node === plainContainer ||
-    (isScrollableNodeLike(node) &&
-      isPositiveFiniteRect(node.rect) &&
-      node.rect.height >= halfOfPlainContainer);
   const edgeContainer = (node: SnapshotNode): SnapshotNode =>
     sameRectScrollableAncestor(node, visibility.nodeByIndex, reportsVerticalEdge) ?? node;
-  const scrollables = [...new Set(nodes.filter(isScrollContainer).map(edgeContainer))];
+  const scrollables = [
+    ...new Set(
+      nodes
+        .filter((node) => isScrollableNodeLike(node) && isPositiveFiniteRect(node.rect))
+        .map(edgeContainer),
+    ),
+  ];
   if (scrollables.length === 0) return null;
 
   const targetAncestor = findNearestScrollableAncestor(target.nodeIndex, visibility.nodeByIndex);
@@ -207,7 +206,6 @@ function selectScrollContainer(
     const scope = target.preferredScope;
     const continuing = scrollables.find(
       (node) =>
-        node !== plainContainer &&
         [node.identifier, node.label].some((name) => name?.trim() === scope) &&
         isUniqueScopeValue(scope, node, nodes),
     );
@@ -327,21 +325,6 @@ function sameRectScrollableAncestor(
     parent = parentOf(parent, byIndex);
   }
   return owner;
-}
-
-function selectPlainContainer(
-  nodes: readonly SnapshotNode[],
-  byIndex: ReadonlyMap<number, SnapshotNode>,
-  reportsVerticalEdge: (candidate: SnapshotNode) => boolean,
-): SnapshotNode | undefined {
-  const vertical = nodes.filter(
-    (node) => isPositiveFiniteRect(node.rect) && reportsVerticalEdge(node),
-  );
-  const outermost = vertical.filter(
-    (node) => !vertical.some((outer) => isDescendantOf(node, outer.index, byIndex)),
-  );
-  if (outermost.some(isScrollableNodeLike)) return undefined;
-  return outermost.sort((a, b) => compareByArea(b, a))[0];
 }
 
 function parentOf(
