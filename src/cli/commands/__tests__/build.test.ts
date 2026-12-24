@@ -1,4 +1,3 @@
-import { createAgentDeviceClient } from '@agent-device/client';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,13 +11,20 @@ import {
   withCapturedStdoutAsync,
 } from '@agent-device/test-kit';
 import * as store from '@agent-device/plugins/store';
-import type { AgentDeviceDaemonTransport } from '@agent-device/contracts/client';
 import type { BuildSupport } from '@agent-device/plugins/contract';
 import type { AppError } from '@agent-device/kernel/errors';
 import limrun from '@agent-device/limrun';
 import { approvedBuild } from '../build-run.ts';
 import { previewBuild, sendBuild } from '../build.ts';
-import { parseArgs } from '../../parser/args.ts';
+import {
+  artifact,
+  device,
+  fakeDevice,
+  fakeLease,
+  id,
+  approval,
+  approvalArgs,
+} from './build.fixtures.ts';
 import { runCli } from '../../../cli.ts';
 import { withBuildSource } from '../build-source.ts';
 
@@ -178,12 +184,6 @@ test('limits text omissions and keeps every path in JSON', async () => {
   assert.equal((await preview()).omitted.length, 25);
 });
 
-const approvalArgs =
-  'build --builder fake --platform ios --max-build-minutes 5 --build-key-env FIXTURE --send-source --session demo --udid sim'.split(
-    ' ',
-  );
-const approval = parseArgs(approvalArgs).flags;
-
 function fakeBuilder(run?: BuildSupport['run'], name = 'fake') {
   const provider = {
     kind: 'provider',
@@ -201,101 +201,6 @@ function fakeBuilder(run?: BuildSupport['run'], name = 'fake') {
 function buildHost() {
   const { host } = checkout({ app: 'source', '.env': 'omitted' });
   return { ...host, env: { ...host.env, FIXTURE: 'fixture-value', DEVICE: 'unrelated' } };
-}
-
-const id = 'org.example.Demo';
-const device = {
-  platform: 'ios',
-  name: 'iPhone',
-  kind: 'simulator',
-  target: 'mobile',
-  id: 'sim',
-  booted: true,
-};
-
-function openReply(scenario: string) {
-  const snapshot = { nodes: [], targetActivation: scenario === 'activation' || undefined };
-  return {
-    ...device,
-    device: device.name,
-    appBundleId: scenario === 'wrong open' ? 'other' : id,
-    snapshot: scenario === 'missing snapshot' ? undefined : snapshot,
-    initialSnapshotError:
-      scenario === 'capture' ? { code: 'COMMAND_FAILED', message: 'capture' } : undefined,
-  };
-}
-
-function capabilitiesReply(scenario: string) {
-  if (scenario === 'missing') throw new Error('device missing');
-  return {
-    device: {
-      ...device,
-      booted: scenario !== 'stopped',
-      kind: scenario === 'physical' ? 'device' : 'simulator',
-    },
-    availableCommands: ['install', 'open', 'snapshot', 'prepare'].filter(
-      (cmd) => scenario !== 'no ' + cmd,
-    ),
-  };
-}
-
-function stateReply(scenario: string, prepared: boolean) {
-  return {
-    platform: 'ios',
-    appBundleId: scenario === 'other app' ? 'other' : id,
-    source: prepared && scenario !== 'session' ? 'runner' : 'session',
-    state: scenario === 'background' ? 'runningBackground' : 'runningForeground',
-  };
-}
-
-function fakeDevice(scenario = '', controller = new AbortController()) {
-  const calls: string[] = [];
-  const sendToDaemon: AgentDeviceDaemonTransport = async (request) => {
-    const { command, positionals, session, flags } = request;
-    calls.push(command);
-    assert.equal(session, 'demo');
-    assert.equal(flags?.udid, 'sim');
-    const ok = (data: Record<string, unknown>) => ({ ok: true as const, data });
-    if (command === 'capabilities') return ok(capabilitiesReply(scenario));
-    if (scenario === `cancel ${command}`) {
-      controller.abort();
-      throw controller.signal.reason;
-    }
-    if (command === 'install') {
-      const appPath = positionals?.at(-1);
-      assert.equal(fs.readFileSync(appPath!, 'utf8'), 'download');
-      if (scenario === 'install') throw new Error('install refused');
-      if (scenario === 'lease ended')
-        return {
-          ok: false,
-          error: {
-            code: 'UNAUTHORIZED',
-            message: 'Lease is not active',
-            details: { reason: 'LEASE_EXPIRED' },
-          },
-        };
-      return ok({ platform: 'ios', app: id, appPath, bundleId: id });
-    }
-    if (command === 'open') {
-      assert.equal(positionals?.[0], id);
-      assert.equal(flags?.postGestureStabilization, false);
-      return ok(openReply(scenario));
-    }
-    if (command === 'prepare') {
-      if (scenario === 'prepare') throw new Error('runner unavailable');
-      assert.equal(positionals?.[0], 'ios-runner');
-      return ok({ action: 'ios-runner', deviceId: device.id });
-    }
-    assert.equal(command, 'appstate');
-    return ok(stateReply(scenario, calls.includes('prepare')));
-  };
-  return { calls, sendToDaemon, client: createAgentDeviceClient({}, { transport: sendToDaemon }) };
-}
-
-function artifact(outDir: string) {
-  const artifactPath = path.join(outDir, 'app.tar.gz');
-  fs.writeFileSync(artifactPath, 'download');
-  return { artifactPath };
 }
 
 test.each([
@@ -602,48 +507,11 @@ test.each(['leased', 'local', 'lost', 'cancel'])(
   'protects the build device (%s)',
   async (scenario) => {
     const controller = new AbortController();
-    const leaseId = scenario === 'local' ? undefined : 'a'.repeat(32);
+    const { client, calls, beats, scopes, leaseId } = fakeLease(scenario);
     const flags = { ...approval, leaseId };
-    const { sendToDaemon, calls } = fakeDevice();
     const started = Promise.withResolvers<void>();
     const finish = Promise.withResolvers<void>();
-    const beats: number[] = [];
-    const scopes: unknown[] = [];
-    let expiresAt = 60_000;
     let root = '';
-    const transport: AgentDeviceDaemonTransport = async (request) => {
-      if (request.command !== 'lease_heartbeat') return sendToDaemon(request);
-      const heartbeatAt = Date.now();
-      beats.push(heartbeatAt);
-      scopes.push(request.meta);
-      if (heartbeatAt >= expiresAt || (scenario === 'lost' && beats.length === 2))
-        return {
-          ok: false,
-          error: {
-            code: 'UNAUTHORIZED',
-            message: 'Lease is not active',
-            details: { reason: 'LEASE_NOT_FOUND' },
-          },
-        };
-      expiresAt = heartbeatAt + 60_000;
-      return {
-        ok: true,
-        data: {
-          lease: {
-            leaseId,
-            tenantId: 'tenant',
-            runId: 'run',
-            backend: 'ios-simulator',
-            heartbeatAt,
-            expiresAt,
-          },
-        },
-      };
-    };
-    const client = createAgentDeviceClient(
-      { session: 'demo', tenant: 'tenant', runId: 'run', leaseId },
-      { transport },
-    );
     const host = fakeBuilder(async ({ outDir }, ctx) => {
       root = path.dirname(outDir);
       ctx.started({ id: 'job' });
@@ -656,16 +524,8 @@ test.each(['leased', 'local', 'lost', 'cancel'])(
     await withCapturedStderrAsync(async () => {
       const result = withBuildSource(host, [], controller.signal, async (preview, dir, cleanup) => {
         vi.useFakeTimers({ now: 0, toFake: ['Date', 'setTimeout', 'clearTimeout'] });
-        return approvedBuild(
-          flags,
-          host.env,
-          preview,
-          dir,
-          controller.signal,
-          client,
-          'ok',
-          cleanup,
-        );
+        const { signal } = controller;
+        return approvedBuild(flags, host.env, preview, dir, signal, client, 'ok', cleanup);
       });
       try {
         await started.promise;
