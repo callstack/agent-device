@@ -1,10 +1,14 @@
 import { once } from 'node:events';
+import { existsSync } from 'node:fs';
 import { createConnection, type Socket } from 'node:net';
 import { expect, it, vi } from 'vitest';
 import { WebSocketServer } from 'ws';
 import { hostedAttachment } from './client.ts';
 import { isProviderInstanceEndedError } from '@agent-device/contracts/lease-scope';
-import { hdcTunnel } from './harmony.ts';
+import type { HarmonyProviderBinding } from '@agent-device/contracts/platform-plugin';
+import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
+import { harmonyRegistration } from './harmony.ts';
+import { lease } from './__tests__/runtime-fixtures.ts';
 
 const path = '/v2/leases/a0000000-0000-4000-8000-000000000001/hdc';
 const token = 'adc_lease.hdc.phone';
@@ -53,11 +57,48 @@ it('reports a dropped HDC transport as an ended lease and stops only the private
   });
   const terminate = vi.fn(async () => {});
   const startServer = async () => ({ wait: new Promise<void>(() => {}), terminate });
-  const tunnel = hdcTunnel({ url, token }, { launch, startServer });
+  const close = vi.fn(async () => {});
+  const getInteractor = vi.fn<HarmonyProviderBinding['getInteractor']>();
+  const loadRuntime = vi.fn<HarmonyProviderBinding['loadRuntime']>();
+  let directory = '';
+  const registration = await harmonyRegistration({ url, token }, async (_, dir) => {
+    directory = dir;
+    return { launch, startServer, getInteractor, loadRuntime, close };
+  });
+  const { runtime, platformModule } = registration;
+  const job = { ...lease, backend: 'harmonyos-instance' as const };
+  const scope = { leaseProvider: 'adc', leaseId: job.leaseId };
+  const lifecycle = runtime.leaseLifecycle;
   try {
-    const controller = new AbortController();
-    const id = await tunnel.connect(controller.signal);
-    expect(id).toBe(serial);
+    const wrongBackend = await lifecycle.allocate!(lease);
+    expect(wrongBackend).toBeUndefined();
+    const allocated = await lifecycle.allocate!(job);
+    const inventory = await runtime.deviceInventoryProvider(scope);
+    const device = inventory?.[0];
+    if (!device) throw new Error('No leased device');
+    expect(device.id).toBe(serial);
+    const owned = runtime.ownsDevice(device);
+    const foreign = { ...device, id: 'foreign' };
+    const otherOwned = runtime.ownsDevice(foreign);
+    expect(owned).toBe(true);
+    expect(otherOwned).toBe(false);
+    const hidden = await runtime.deviceInventoryProvider({ ...scope, leaseId: 'other' });
+    const unrelated = await runtime.deviceInventoryProvider({ ...scope, leaseProvider: 'other' });
+    const android = await runtime.deviceInventoryProvider({ ...scope, platform: 'android' });
+    expect(allocated?.device).toEqual(device);
+    expect(hidden).toEqual([]);
+    expect(unrelated).toBeNull();
+    expect(android).toEqual([]);
+    runtime.getInteractor(foreign);
+    runtime.getInteractor(device);
+    expect(getInteractor).toHaveBeenCalledExactlyOnceWith(device, undefined);
+    await platformModule.loadRuntime({} as PlatformRuntimeHost);
+    expect(loadRuntime).toHaveBeenCalledWith(
+      expect.anything(),
+      platformModule.owner,
+      runtime.ownsDevice,
+    );
+    await lifecycle.heartbeat!(job);
     expect(auth).toBe('Bearer ' + token);
     if (!socket) throw new Error('HDC never attached');
     const data = once(socket, 'data');
@@ -65,14 +106,41 @@ it('reports a dropped HDC transport as an ended lease and stops only the private
     socket.write(frame);
     const [result] = await data;
     expect(result).toEqual(frame);
-    const dropped = once(tunnel.closed, 'abort');
+    const dropped = once(socket, 'close');
     for (const ws of upstream.clients) ws.terminate();
     await dropped;
-    const ended = isProviderInstanceEndedError(tunnel.closed.reason);
+    // The local peer can see EOF before the relay's close callback runs.
+    await vi.waitFor(async () => {
+      const afterDrop = await runtime.deviceInventoryProvider(scope);
+      expect(afterDrop).toEqual([]);
+    });
+    const heartbeat = await lifecycle.heartbeat!(job).catch((error: unknown) => error);
+    const ended = isProviderInstanceEndedError(heartbeat);
     expect(ended).toBe(true);
+    const release = await lifecycle.release!(job);
+    expect(release).toEqual({ release: 'confirmed' });
+    const afterRelease = runtime.ownsDevice(device);
+    expect(afterRelease).toBe(false);
   } finally {
-    await tunnel.close();
+    await runtime.shutdown();
+    await registration.dispose();
     upstream.close();
   }
   expect(terminate).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledOnce();
+  const remains = existsSync(directory);
+  expect(remains).toBe(false);
+});
+
+it('removes the private HDC directory if the managed platform cannot bind', async () => {
+  const url = new URL(data.hdcWebSocketUrl);
+  let directory = '';
+  const pending = harmonyRegistration({ url, token }, async (_, dir) => {
+    directory = dir;
+    throw new Error('binding failed');
+  });
+  await expect(pending).rejects.toThrow('binding failed');
+  expect(directory).not.toBe('');
+  const remains = existsSync(directory);
+  expect(remains).toBe(false);
 });

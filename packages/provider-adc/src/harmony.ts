@@ -25,10 +25,7 @@ function disconnected() {
   });
 }
 
-export function hdcTunnel(
-  access: Attach,
-  hdc: Pick<HarmonyProviderBinding, 'launch' | 'startServer'>,
-) {
+function hdcTunnel(access: Attach, hdc: Pick<HarmonyProviderBinding, 'launch' | 'startServer'>) {
   let socket: Socket | undefined;
   let ws: WebSocket | undefined;
   let process: Awaited<ReturnType<typeof hdc.startServer>> | undefined;
