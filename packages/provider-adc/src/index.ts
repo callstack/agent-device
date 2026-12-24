@@ -63,6 +63,12 @@ function adc(): ProviderAgentDevicePlugin {
           },
           async bind(host: DeviceProviderPluginHost, input) {
             const { credentials: attached } = hostedAttachment(input);
+            if (input.platform === 'harmonyos') {
+              if (!host.platformHost)
+                throw new Error('OpenHarmony requires an updated agent-device host.');
+              const { harmonyRegistration } = await import('./harmony.ts');
+              return harmonyRegistration(attached.access, host.platformHost);
+            }
             if (!host.loadAndroid) throw new Error('ADC requires the Android plugin host.');
             const android = await host.loadAndroid();
             const { createRegistration } = await import('./runtime.ts');

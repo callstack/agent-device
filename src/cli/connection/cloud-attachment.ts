@@ -1,8 +1,11 @@
+import {
+  isCloudPlatform,
+  type HostedPluginAttachment,
+} from '@agent-device/contracts/hosted-attachment';
 import fs from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import type { DaemonTransport } from '@agent-device/daemon-client';
 import type { CliFlags } from '@agent-device/contracts/command';
-import type { HostedPluginAttachment } from '@agent-device/contracts/hosted-attachment';
 import { publishFileSync } from '@agent-device/host-kit/file';
 import { registerDiagnosticSensitiveValue } from '@agent-device/host-kit/diagnostics';
 import { AppError, CLOUD_ATTACHMENT_REASONS, type ReasonTable } from '@agent-device/kernel/errors';
@@ -376,7 +379,7 @@ export function bindHostedDaemon(host: HostEnvironment, daemonStateDir: string) 
     !record.hostedLeaseId ||
     !scope.leaseBackend ||
     binding.plugin === undefined ||
-    (scope.platform !== 'ios' && scope.platform !== 'android')
+    !isCloudPlatform(scope.platform)
   )
     throw refuse();
   const attachment = resolveCloudAttachment(location, binding);

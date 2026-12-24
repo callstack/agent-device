@@ -331,3 +331,17 @@ test.each([
   ).rejects.toMatchObject({ details: expect.objectContaining({ reason }) });
   budget.dispose();
 });
+
+test('OpenHarmony reads the leased HDC target without trying Android settings', async () => {
+  const { client, update, snapshot } = fakeClient({});
+  const budget = startConnectBudget({ totalMs: 240_000 });
+  const leasedId = '127.0.0.1:39155';
+  try {
+    await observeHostedGuest(client, { platform: 'harmonyos', scope, budget, leasedId });
+    expect(update).not.toHaveBeenCalled();
+    const [read] = snapshot.mock.calls;
+    expect(read?.[0]).toMatchObject({ platform: 'harmonyos', serial: leasedId, noRecord: true });
+  } finally {
+    budget.dispose();
+  }
+});

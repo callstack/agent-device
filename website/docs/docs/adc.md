@@ -20,6 +20,18 @@ Include `arm64-v8a` libraries for ARM64-only images. An x86_64-only APK cannot r
 
 The lease uses a private ADB server. The device may be absent from your default `adb devices` list.
 
+### OpenHarmony through DeviceRouter
+
+If `agent-device connect cloud list --live` lists `openharmony-phone`, install the matching ADC plugin and put the OpenHarmony SDK's `hdc` on PATH. Use a DeviceRouter account to book a single-use OpenHarmony 7.0 ARM64 phone.
+
+```sh
+agent-device connect cloud --platform harmonyos --vendor adc --device openharmony-phone --needs device-eu --session oh
+agent-device screenshot --session oh
+agent-device disconnect --session oh
+```
+
+The guest supports HAPs and has loopback-only networking. Use the same session for each command. The direct ADC instructions below cover Android.
+
 ### Rent a device
 
 For Android phones without an ADC account, [compare hosted providers](https://router.agent-device.dev/providers) and [book through DeviceRouter](/docs/device-clouds#devicerouter).

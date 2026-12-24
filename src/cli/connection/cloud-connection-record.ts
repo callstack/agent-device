@@ -1,3 +1,8 @@
+import {
+  isCanonicalPackageName,
+  isCloudPlatform,
+  type CloudPlatform,
+} from '@agent-device/contracts/hosted-attachment';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -18,7 +23,6 @@ import {
   type CloudSessionBinding,
   type RemoteConnectionState,
 } from '@agent-device/remote/remote-connection-state';
-import { isCanonicalPackageName } from '@agent-device/contracts/hosted-attachment';
 import { asCloudRecord } from '../cloud-response.ts';
 import type { CloudReadinessReceipt, CloudSessionRequest } from './cloud-session-api.ts';
 import { cloudReceiptDevice } from './cloud-session-labels.ts';
@@ -86,7 +90,7 @@ export type CloudConnectionRecord = {
    */
   rollback?: true;
   /** The device that answered the readiness check. */
-  target?: { platform: 'ios' | 'android'; id: string };
+  target?: { platform: CloudPlatform; id: string };
   /** The committed readiness observation, kept until the hosted broker answers for good. */
   receipt?: CloudReadinessReceipt;
   /** The charge the broker returned with its confirmed release. */
@@ -390,9 +394,7 @@ function normalizeReceipt(record: CloudConnectionRecord): void {
 
 function isProbedTarget(value: unknown): boolean {
   const target = asCloudRecord(value);
-  return (
-    (target?.platform === 'ios' || target?.platform === 'android') && typeof target.id === 'string'
-  );
+  return isCloudPlatform(target?.platform) && typeof target.id === 'string';
 }
 
 function hasValidStoredAccepts(accepts: unknown): boolean {

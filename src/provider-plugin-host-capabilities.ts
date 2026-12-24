@@ -1,3 +1,4 @@
+import { createPlatformPluginHost } from './platform-runtime/plugin-host.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { withMethodScope } from '@agent-device/kernel/scoped-provider';
@@ -24,11 +25,10 @@ function once<T>(load: () => Promise<T>): () => Promise<T> {
  */
 export function createProviderHostCapabilities(host: HostEnvironment): ProviderHostCapabilities {
   const runOnHost: RunOnHost = (task) => withCommandHost({ host, requestEnv: undefined }, task);
+  const stateDir = resolveDaemonPaths(host.env.AGENT_DEVICE_STATE_DIR, host).baseDir;
   return Object.freeze({
-    stateDir: resolveDaemonPaths(host.env.AGENT_DEVICE_STATE_DIR, {
-      env: host.env,
-      cwd: host.cwd,
-    }).baseDir,
+    stateDir,
+    platformHost: createPlatformPluginHost(host, stateDir),
     loadAndroid: once(async () => await createProviderAndroidHost(runOnHost)),
     loadApple: once(async () => await createProviderAppleHost(host, runOnHost)),
     loadHostKit: once(async () => {

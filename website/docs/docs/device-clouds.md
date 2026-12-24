@@ -37,7 +37,7 @@ Available providers:
 | [Expo Simulators](#expo-simulators) | iOS and Android | Works out of the box |
 | Limrun | iOS and Android | `@agent-device/router` |
 | Revyl | iOS and Android | `@agent-device/router` |
-| ADC | Android, including Android TV | `@agent-device/router` |
+| ADC | Android, Android TV and OpenHarmony (when enabled) | `@agent-device/router`, plus `hdc` for OpenHarmony |
 | run.cloud | iOS and Android | `@agent-device/router` |
 | Your own device pool, through Simlock | The devices in your pool | An explicit `--vendor` |
 

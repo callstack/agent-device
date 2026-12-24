@@ -187,6 +187,7 @@ export type ProviderHostKit = Readonly<{
 export type ProviderHostCapabilities = Readonly<{
   /** The daemon's own state directory. */
   stateDir: string;
+  platformHost?: import('agent-device/plugins').PlatformHost;
   loadAndroid(): Promise<ProviderAndroidHost>;
   loadApple(): Promise<ProviderAppleHost>;
   loadHostKit(): Promise<ProviderHostKit>;

@@ -1,6 +1,6 @@
+import { isCloudPlatform, type AttachmentInput } from '@agent-device/contracts/hosted-attachment';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import type { AttachmentInput } from '@agent-device/contracts/hosted-attachment';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import { AppError, cloudPluginRequiredError, type ReasonTable } from '@agent-device/kernel/errors';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
@@ -102,7 +102,7 @@ export function inspectSavedPluginAttachment(
   binding: CloudSessionBinding,
   platform: string | undefined,
 ): asserts plugin is HostedPluginClaim {
-  if (!plugin || (platform !== 'ios' && platform !== 'android'))
+  if (!plugin || !isCloudPlatform(platform))
     throw cloudConnectionUnavailable(CLOUD_CONNECTION_REASONS.changed.reason);
   plugin.support.inspect(attachmentInput(attachment, { ...binding, platform }));
 }

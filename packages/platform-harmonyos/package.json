@@ -4,6 +4,7 @@
   "type": "module",
   "description": "Managed HarmonyOS platform plugin for agent-device.",
   "exports": {
+    "./mechanics": "./src/mechanics.ts",
     "./agent-device": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"

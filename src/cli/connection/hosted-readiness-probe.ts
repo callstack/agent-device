@@ -1,3 +1,4 @@
+import { type CloudPlatform } from '@agent-device/contracts/hosted-attachment';
 import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
 import { AppError } from '@agent-device/kernel/errors';
 import { sleep } from '@agent-device/host-kit/retry';
@@ -68,7 +69,7 @@ class NotReady extends Error {}
 export async function observeHostedGuest(
   client: ProbeClient,
   options: {
-    platform: 'ios' | 'android';
+    platform: CloudPlatform;
     scope: ProbeScope;
     budget: ConnectBudget;
   } & ({ leasedId: string | undefined } | { expectedId: string | undefined }),
@@ -101,7 +102,7 @@ export async function observeHostedGuest(
   });
 }
 
-type ReadTarget = ProbeScope & { platform: 'ios' | 'android'; udid?: string; serial?: string };
+type ReadTarget = ProbeScope & { platform: CloudPlatform; udid?: string; serial?: string };
 
 /**
  * The readiness reads, in order: the OS text-size setting, then an accessibility snapshot that is
@@ -111,14 +112,16 @@ function readinessReads(
   client: ProbeClient,
   target: ReadTarget,
 ): Array<(signal: AbortSignal) => Promise<void>> {
-  return [
-    async (signal) =>
-      assertTextSizeReply(
-        await client.settings.update({ ...target, setting: 'text-size', signal }),
-      ),
-    async (signal) =>
-      assertSnapshotReply(await client.capture.snapshot({ ...target, noRecord: true, signal })),
-  ];
+  const snapshot = async (signal: AbortSignal) => {
+    const reply = await client.capture.snapshot({ ...target, noRecord: true, signal });
+    assertSnapshotReply(reply);
+  };
+  if (target.platform === 'harmonyos') return [snapshot];
+  const textSize = async (signal: AbortSignal) => {
+    const reply = await client.settings.update({ ...target, setting: 'text-size', signal });
+    assertTextSizeReply(reply);
+  };
+  return [textSize, snapshot];
 }
 
 function isProbeUnsupported(error: unknown): boolean {
@@ -135,14 +138,14 @@ function assertSnapshotReply(reply: unknown): void {
   throw invalidReadinessReply();
 }
 
-function selector(platform: 'ios' | 'android', id: string | undefined) {
+function selector(platform: CloudPlatform, id: string | undefined) {
   if (!id) return {};
   return platform === 'ios' ? { udid: id } : { serial: id };
 }
 
 async function resolveSingleTarget(
   client: ProbeClient,
-  platform: 'ios' | 'android',
+  platform: CloudPlatform,
   scope: ProbeScope,
   signal: AbortSignal,
   expectedId: string | undefined,

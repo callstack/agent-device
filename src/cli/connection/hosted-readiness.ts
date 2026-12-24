@@ -1,3 +1,4 @@
+import { type CloudPlatform } from '@agent-device/contracts/hosted-attachment';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import {
   cloudConnectionUnavailable,
@@ -148,7 +149,7 @@ export function startConnectBudget(options: {
  * reported for it, when the probe selected it from that list.
  */
 export type ProbedTarget = Readonly<{
-  platform: 'ios' | 'android';
+  platform: CloudPlatform;
   id?: string;
   name?: string;
   osVersion?: string;

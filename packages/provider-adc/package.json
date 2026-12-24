@@ -2,7 +2,7 @@
   "name": "@agent-device/adc",
   "version": "0.22.13-dev",
   "type": "module",
-  "description": "ADC Android phones and TVs for agent-device.",
+  "description": "ADC Android phones, TVs and OpenHarmony phones for agent-device.",
   "files": [
     "dist"
   ],
@@ -22,6 +22,7 @@
     "./package.json": "./package.json"
   },
   "devDependencies": {
+    "@agent-device/harmonyos": "workspace:*",
     "@types/ws": "^8.18.1",
     "agent-device": "workspace:*",
     "ws": "^8.21.3",

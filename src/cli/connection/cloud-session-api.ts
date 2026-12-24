@@ -1,3 +1,4 @@
+import { isCloudPlatform, type CloudPlatform } from '@agent-device/contracts/hosted-attachment';
 import { readCloudGrant, type CloudGrant } from './cloud-grant.ts';
 import {
   chargeSettled,
@@ -99,8 +100,11 @@ export function readCloudSessionRequest(
   flags: CliFlags,
   accepts: readonly CloudAccept[] = ['agent-device-daemon'],
 ) {
-  if (flags.platform !== 'ios' && flags.platform !== 'android') {
-    throw new AppError('INVALID_ARGS', 'connect cloud requires --platform ios or android.');
+  if (!isCloudPlatform(flags.platform)) {
+    throw new AppError(
+      'INVALID_ARGS',
+      'connect cloud requires --platform ios, android or harmonyos.',
+    );
   }
   const needs = flags.needs?.split(',').map((capability) => capability.trim());
   if (needs?.some((capability) => !capability)) {
@@ -160,7 +164,8 @@ export function parseMaxUsdMicros(value: string): string {
 }
 
 // A bare major such as `26` becomes `iOS 26`; any other value reaches the server as given.
-function qualifyCloudOs(os: string, platform: 'ios' | 'android'): string {
+function qualifyCloudOs(os: string, platform: CloudPlatform): string {
+  if (platform === 'harmonyos') return /^(7|7\.0)$/.test(os) ? 'OpenHarmony 7.0' : os;
   return /^\d+$/.test(os) ? `${platform === 'ios' ? 'iOS' : 'Android'} ${os}` : os;
 }
 
@@ -840,7 +845,7 @@ function parseCloudSession(
   );
   if (
     !attachment ||
-    (platform !== 'ios' && platform !== 'android') ||
+    !isCloudPlatform(platform) ||
     platform !== request.platform ||
     !isPublicCatalogId(vendor) ||
     (request.vendor && vendor !== request.vendor) ||

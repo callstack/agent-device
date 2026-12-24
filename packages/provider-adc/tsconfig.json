@@ -17,6 +17,7 @@
   },
   "include": ["src"],
   "references": [
+    { "path": "../platform-harmonyos" },
     {
       "path": "../capture-kit"
     },

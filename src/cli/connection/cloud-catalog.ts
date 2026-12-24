@@ -1,3 +1,4 @@
+import { isCloudPlatform, type CloudPlatform } from '@agent-device/contracts/hosted-attachment';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   asCloudRecord,
@@ -329,25 +330,27 @@ export async function inferVendorPlatform(
     signal: AbortSignal;
     stopError(stage: 'catalog', cause?: unknown): AppError | undefined;
   },
-): Promise<'ios' | 'android'> {
+): Promise<CloudPlatform> {
   let platforms: string[];
   try {
     platforms = await catalogVendorPlatforms(access, vendor, { signal: budget.signal });
   } catch (error) {
     throw budget.stopError('catalog', error) ?? error;
   }
-  const bookable = platforms.filter(
-    (platform): platform is 'ios' | 'android' => platform === 'ios' || platform === 'android',
-  );
+  const bookable = platforms.filter(isCloudPlatform);
   if (bookable.length === 1) return bookable[0]!;
-  throw new AppError('INVALID_ARGS', 'connect cloud requires --platform ios or android.', {
-    vendor,
-    platforms,
-    hint:
-      bookable.length > 0
-        ? `Vendor ${vendor} offers ${bookable.join(', ')}. Pass --platform with one of them.`
-        : platforms.length > 0
-          ? `Vendor ${vendor} offers no platform connect cloud can book (the catalog lists ${platforms.join(', ')}). Run agent-device connect cloud list to see the catalog.`
-          : `The catalog lists no offers from vendor ${vendor}. Run agent-device connect cloud list to see the vendors.`,
-  });
+  throw new AppError(
+    'INVALID_ARGS',
+    'connect cloud requires --platform ios, android or harmonyos.',
+    {
+      vendor,
+      platforms,
+      hint:
+        bookable.length > 0
+          ? `Vendor ${vendor} offers ${bookable.join(', ')}. Pass --platform with one of them.`
+          : platforms.length > 0
+            ? `Vendor ${vendor} offers no platform connect cloud can book (the catalog lists ${platforms.join(', ')}). Run agent-device connect cloud list to see the catalog.`
+            : `The catalog lists no offers from vendor ${vendor}. Run agent-device connect cloud list to see the vendors.`,
+    },
+  );
 }
