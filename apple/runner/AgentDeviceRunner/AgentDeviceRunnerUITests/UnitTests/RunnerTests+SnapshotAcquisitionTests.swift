@@ -11,15 +11,17 @@ final class ElementAttributesFixture: NSObject, XCUIElementSnapshot {
   let children: [XCUIElementSnapshot]
   let identifier: String
   @objc let displayID: NSNumber?
+  @objc let isRemote: Bool
   let textValue: Any?
 
-  init(_ elementType: XCUIElement.ElementType, _ frame: CGRect, label: String = "", identifier: String = "", children: [XCUIElementSnapshot] = [], displayID: NSNumber? = nil, value: Any? = nil) {
+  init(_ elementType: XCUIElement.ElementType, _ frame: CGRect, label: String = "", identifier: String = "", children: [XCUIElementSnapshot] = [], displayID: NSNumber? = nil, value: Any? = nil, isRemote: Bool = false) {
     self.elementType = elementType
     self.frame = frame
     self.label = label
     self.children = children
     self.identifier = identifier
     self.displayID = displayID
+    self.isRemote = isRemote
     self.textValue = value
   }
 
@@ -299,6 +301,56 @@ extension RunnerTests {
       let child = try XCTUnwrap(nodes.first { $0.label == "Detail" })
       XCTAssertEqual(child.parentIndex, survivor.index, policy.rawValue)
     }
+  }
+
+  /// When `RegularSnapshotTree` deduplicates the `AXRemoteElement` bridge against a full-screen
+  /// wrapper, the remote subtree still translates by its non-remote host sheet origin.
+  @MainActor
+  func testRegularTreeWalkTranslatesRemoteSheetSubtreeAcrossDeduplicatedBridge() throws {
+    let screen = CGRect(x: 0, y: 0, width: 430, height: 932)
+    let sheetHost = CGRect(x: 0, y: 135, width: 430, height: 797)
+    let remoteLocal = CGRect(x: 0, y: 0, width: 430, height: 797)
+    let searchField = ElementAttributesFixture(
+      .searchField, CGRect(x: 16, y: 705, width: 398, height: 44), label: "Search", isRemote: true
+    )
+    let remoteRoot = ElementAttributesFixture(
+      .other, remoteLocal, children: [searchField], isRemote: true
+    )
+    let axRemoteBridge = ElementAttributesFixture(.other, screen, children: [remoteRoot])
+    let sheet = ElementAttributesFixture(.other, sheetHost, children: [axRemoteBridge])
+    let wrapper = ElementAttributesFixture(.other, screen, children: [sheet])
+    let window = ElementAttributesFixture(.window, screen, children: [wrapper])
+    let root = ElementAttributesFixture(.application, screen, label: "App", children: [window])
+
+    let context = SnapshotTraversalContext(
+      queryRoot: app, rootSnapshot: root, rootReadDuration: 0,
+      viewport: .reported(box: screen, interfaceOrientation: RunnerInterfaceOrientation.portrait),
+      keyboardBand: nil
+    )
+    let hint = CaptureHint(
+      projection: .regular, depth: nil, regularPresentedDepth: nil, interactiveOnly: false, customActions: false
+    )
+    let capture = try recursiveTreeSnapshotAcquisition(
+      context: context, policy: .fullBounds, hint: hint, processingDeadline: .distantFuture
+    )
+    let sheetNode = try XCTUnwrap(
+      capture.acquisition.nodes.first { $0.rect == SnapshotRect(sheetHost) }
+    )
+    let rawSearch = try XCTUnwrap(capture.acquisition.nodes.first { $0.type == "SearchField" })
+    let remoteRootNode = try XCTUnwrap(
+      capture.acquisition.nodes.first { $0.index == rawSearch.parentIndex }
+    )
+    XCTAssertEqual(
+      remoteRootNode.parentIndex,
+      sheetNode.index,
+      "remote root must be reparented directly to sheet after deduplicating the bridge"
+    )
+    let normalized = SnapshotGeometrySpace.normalized(
+      nodes: capture.acquisition.nodes,
+      viewport: capture.acquisition.viewport
+    )
+    let search = try XCTUnwrap(normalized.first { $0.type == "SearchField" })
+    XCTAssertEqual(search.rect, SnapshotRect(x: 16, y: 840, width: 398, height: 44))
   }
 }
 

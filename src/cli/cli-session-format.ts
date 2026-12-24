@@ -1,3 +1,5 @@
+import { isCloudText } from './cloud-response.ts';
+
 // Version 2 marks a session saved by a login whose every request stayed on the origin of
 // `cloudBaseUrl`. A version 1 login could follow a redirect to another cloud and save that cloud's
 // credential under its own URL, so a version 1 record does not establish its issuer.
@@ -21,16 +23,16 @@ export type CliSessionRecord = {
  */
 export function parseCliSessionRecord(text: string): CliSessionRecord | 'unverified' | null {
   const parsed = JSON.parse(text) as Partial<CliSessionRecord> | null;
-  if (typeof parsed !== 'object' || parsed === null || !hasText(parsed.refreshCredential)) {
+  if (typeof parsed !== 'object' || parsed === null || !isCloudText(parsed.refreshCredential)) {
     return null;
   }
   if (parsed.version !== CLI_SESSION_FORMAT_VERSION) return 'unverified';
-  if (!hasText(parsed.id) || !hasText(parsed.cloudBaseUrl) || !hasText(parsed.createdAt)) {
+  if (
+    !isCloudText(parsed.id) ||
+    !isCloudText(parsed.cloudBaseUrl) ||
+    !isCloudText(parsed.createdAt)
+  ) {
     return null;
   }
   return parsed as CliSessionRecord;
-}
-
-function hasText(value: unknown): value is string {
-  return typeof value === 'string' && value.trim().length > 0;
 }

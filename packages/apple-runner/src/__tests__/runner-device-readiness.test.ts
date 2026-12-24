@@ -8,7 +8,10 @@ import type {
   IosPhysicalDeviceRunnerControl,
 } from '../runner-physical-device.ts';
 import { preflightIosRunnerDeviceReadiness } from '../runner-device-readiness.ts';
-import { RUNNER_DEVICE_READINESS_FAILURE_REASONS } from '../runner-error-classification.ts';
+import {
+  RUNNER_DEVICE_READINESS_FAILURE_REASONS,
+  enrichRunnerStartupFailureWithDeviceStates,
+} from '../runner-error-classification.ts';
 import { IOS_DEVICE, IOS_SIMULATOR, MACOS_DEVICE } from './device-fixtures.ts';
 import {
   deviceReadinessFixtures,
@@ -152,6 +155,27 @@ test('a device reporting both states healthy is not a failure and carries an ava
   const states = await preflightIosRunnerDeviceReadiness(IOS_DEVICE, BUDGET);
 
   assert.equal(states?.developerDiskImage, 'available');
+});
+
+test('a locked device carries passcodeRequired forward and adds an unlock hint on startup failure', async () => {
+  readDeviceReadiness.mockResolvedValue(
+    readableReport({
+      developerMode: 'enabled',
+      developerDiskImage: 'available',
+      passcodeRequired: true,
+    }),
+  );
+
+  const states = await preflightIosRunnerDeviceReadiness(IOS_DEVICE, BUDGET);
+  assert.equal(states?.passcodeRequired, true);
+  const enriched = enrichRunnerStartupFailureWithDeviceStates(
+    new AppError('COMMAND_FAILED', 'Runner did not accept connection', {
+      runnerConnectFailureReason: 'xcodebuild_exited_early',
+    }),
+    states,
+  ) as AppError;
+  assert.equal(enriched.details?.passcodeRequired, true);
+  assert.match(String(enriched.details?.hint), /Unlock the device/);
 });
 
 test('a device that reports neither state is not read as accusing its owner', async () => {

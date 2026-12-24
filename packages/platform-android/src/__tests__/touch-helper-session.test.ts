@@ -311,24 +311,30 @@ test('gesture uses the persistent snapshot-helper session and does not stop it',
 test('an APK replacement stops the stale session and the gesture runs one-shot', async () => {
   const device = makeIsolatedDevice();
   let sessionGestureCallCount = 0;
-  const session = await startFakeTouchHelperSession(device, (command, requestId) => {
-    if (command.startsWith('gesture')) {
-      sessionGestureCallCount += 1;
+  // The live session runs the older build the device still has installed.
+  const olderBuild = { helperVersionCode: 1, helperSha256: 'a'.repeat(64) };
+  const session = await startFakeTouchHelperSession(
+    device,
+    (command, requestId) => {
+      if (command.startsWith('gesture')) {
+        sessionGestureCallCount += 1;
+        return sessionHeaderResponse({
+          agentDeviceProtocol: 'android-snapshot-helper-v1',
+          requestId,
+          ok: 'true',
+          kind: 'swipe',
+          injectedEvents: '6',
+          elapsedMs: '9',
+        });
+      }
       return sessionHeaderResponse({
         agentDeviceProtocol: 'android-snapshot-helper-v1',
         requestId,
         ok: 'true',
-        kind: 'swipe',
-        injectedEvents: '6',
-        elapsedMs: '9',
       });
-    }
-    return sessionHeaderResponse({
-      agentDeviceProtocol: 'android-snapshot-helper-v1',
-      requestId,
-      ok: 'true',
-    });
-  });
+    },
+    olderBuild,
+  );
 
   let oneShotArgs: readonly string[] | undefined;
   const result = await withAndroidAdbProvider(

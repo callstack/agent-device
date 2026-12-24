@@ -144,7 +144,13 @@ function openPlan(
   const changesLaunch = fresh || relaunch || execution.launchArgs?.length || execution.activity;
   if ((target === name || opensSessionApp) && !changesLaunch && running(name))
     return { name, link };
-  return { name, link, launch: { apk: stagedApkFor(target, name, staged), args, fresh } };
+  return {
+    name,
+    link,
+    // A link must not reach an app before an open of its package committed the attachment.
+    attachable: target === name && link === undefined && !changesLaunch,
+    launch: { apk: stagedApkFor(target, name, staged), args, fresh },
+  };
 }
 
 export function bindApksim(
@@ -158,7 +164,10 @@ export function bindApksim(
     scope: { signal },
   } = request;
   const root = instanceRoot(instance);
-  const control = processes.reportCrashes(instance, ownedApksimControl(root));
+  const control = processes.reportCrashes(
+    instance,
+    ownedApksimControl(root, () => processes.attachment(instance)),
+  );
   const startup = apksimControl(root);
   const facts = apksimFacts(device);
   const resolver = {
@@ -176,11 +185,8 @@ export function bindApksim(
     await listPackages(await androidCli(), instance, signal);
     return { ...device, booted: true };
   };
-  const stop = async (target?: string) => {
-    await processes.stop(instance, target);
-    await processes.requireStopped(instance, startup, signal);
-  };
   let staged: StagedApk | undefined;
+  let pending: Awaited<ReturnType<ApksimProcesses['attach']>>;
   const operations: Partial<PlatformRuntimeOperations> = {
     ...appLogs,
     ...bindLocalInteractorOperationSet({
@@ -209,19 +215,34 @@ export function bindApksim(
       signal.throwIfAborted();
     },
     openApplication: async (input) => {
-      const { name, link, launch } = openPlan(input, staged, (name) =>
+      await processes.requireAttachedAppRuns(instance, signal);
+      const { name, link, attachable, launch } = openPlan(input, staged, (name) =>
         processes.owns(instance, name),
       );
       if (!launch) {
-        if (link === undefined) return { appBundleId: name, alreadyForeground: true, timing: {} };
+        if (link === undefined) {
+          // The advice for an app that was already open is a relaunch, which a foreign app refuses.
+          const alreadyForeground = !processes.isForeign(instance) || undefined;
+          return { appBundleId: name, alreadyForeground, timing: {} };
+        }
         await startLink(control, name, link, signal);
         return { appBundleId: name, timing: {} };
       }
+      if (attachable) {
+        pending = await processes.attach(instance, name, signal);
+        const commit = () => {
+          pending?.commit();
+          pending = undefined;
+        };
+        if (pending) return { appBundleId: name, commit, timing: {} };
+      }
       const cli = await androidCli();
-      await stop();
-      if (launch.apk) await installPackage(cli, instance, launch.apk, name, signal, launch.fresh);
-      else await prepareInstalledPackage(cli, instance, name, signal, launch.fresh);
-      await processes.launch(cli, instance, name, launch.args, startup, signal, link);
+      await processes.reserved(instance, async () => {
+        await processes.vacate(instance, startup, signal);
+        if (launch.apk) await installPackage(cli, instance, launch.apk, name, signal, launch.fresh);
+        else await prepareInstalledPackage(cli, instance, name, signal, launch.fresh);
+        await processes.launch(cli, instance, name, launch.args, startup, signal, link);
+      });
       return { appBundleId: name, timing: {} };
     },
     deployApp: async (input) => {
@@ -233,18 +254,32 @@ export function bindApksim(
       if (input.replaceExisting && input.app !== name)
         throw new AppError('INVALID_ARGS', 'Reinstall requires the APK package name.');
       const cli = await androidCli();
-      await stop();
-      await installPackage(cli, instance, apk, name, signal, input.replaceExisting);
+      await processes.reserved(instance, async () => {
+        await processes.vacate(instance, startup, signal);
+        await installPackage(cli, instance, apk, name, signal, input.replaceExisting);
+      });
       return { packageName: name, launchTarget: name };
     },
-    closeApplication: async (input) => await stop(input.positionals[0] ?? input.appBundleId),
-    finalizeApplicationClose: async () => await processes.stop(instance),
+    closeApplication: async (input) => {
+      const target = input.positionals[0] ?? input.appBundleId;
+      if (!processes.isForeign(instance)) await processes.stop(instance, target);
+      // A session lets go of its own app. Any other close succeeds only when nothing runs.
+      else if (target !== undefined && target === input.appBundleId)
+        return await processes.stop(instance);
+      await processes.requireStopped(instance, startup, signal);
+    },
+    finalizeApplicationClose: async ({ keepsApp }) => {
+      if (!keepsApp) await processes.stop(instance);
+    },
   };
   return {
     device,
     owner,
     facts,
     operations: Object.freeze(operations),
-    [Symbol.asyncDispose]: async () => await staged?.dispose(),
+    [Symbol.asyncDispose]: async () => {
+      await pending?.discard();
+      await staged?.dispose();
+    },
   };
 }

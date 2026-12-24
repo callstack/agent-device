@@ -5,7 +5,7 @@ type LaunchOptions = Parameters<typeof runCmdDetachedMonitored>[2];
 
 export type DaemonFixtureLaunch<P, F> =
   | { kind: 'refuse'; error: Error }
-  | { kind: 'exit'; exit: ExecDetachedExit; exitGate?: Promise<void> }
+  | { kind: 'exit'; exit: ExecDetachedExit; exitGate?: Promise<void>; startupMessage?: unknown }
   | {
       kind: 'registered';
       paths: P;
@@ -92,6 +92,10 @@ export function createDaemonFixtureLaunchPlanner<P, F>(
         if (step.kind === 'exit')
           return {
             pid: step.exit.pid,
+            channel:
+              step.startupMessage === undefined
+                ? undefined
+                : { onMessage: (listener) => listener(step.startupMessage) },
             exited: Promise.resolve(step.exit).then(async (exit) => {
               await step.exitGate;
               return exit;

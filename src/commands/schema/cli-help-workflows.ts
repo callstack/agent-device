@@ -86,7 +86,8 @@ Logs:
   logs clear --restart is the compact command to clear old logs and start a fresh capture; do not split it into logs stop, logs clear, logs start.
   On iOS simulators, logs scope by bundle id and resolved app executable, so use this instead of raw simctl log stream predicates.
   On iOS physical devices, logs start and logs clear --restart relaunch the session app through devicectl process launch --console so stdout/stderr can be captured; logs start reports relaunched: true. logs stop ends the app.
-  On apksim, logs start first writes the lines the running app already logged, then follows the app across relaunches. It mutes the simulator tags that repeat typed text. After the app crashes, commands and logs doctor name the crash report.
+  On apksim, logs start first writes the lines the running app already logged, then follows the app across relaunches. It mutes the simulator tags that repeat typed text. After an app that agent-device launched crashes, commands and logs doctor name the crash report. After an attached app crashes, interactions return android_apksim_control_unavailable, and agent-device does not name a crash report for that app.
+  If the ADC tunnel drops, logs doctor and logs start fail without probing local ADB. Reconnect to ADC before retrying.
   For iOS simulator launch-time stdout/stderr, use --launch-console on the direct app launch:
     agent-device open MyApp --platform ios --relaunch --launch-console ./artifacts/app.console.log
   --launch-console is only for local or Limrun iOS simulator app launches, not URL opens.
@@ -125,6 +126,10 @@ Crash symbolication:
     Use logs when you need the lead-up timeline before a failure.
     Use debug symbols when you have crash.ips/crash.log plus a matching dSYM/build directory and need the failing frame.
     Use Xcode/LLDB when you need live state, breakpoints, variables, memory, or stepping.
+  Use debug crashes to list or pull Apple .ips/.crash reports (including Retired/, JetsamEvent, and cpu_resource reports) from a physical iOS device:
+    agent-device debug crashes --limit 10 --out ./crashes
+    agent-device debug crashes --udid <device-udid> --match JetsamEvent --out ./crashes
+  With --out, each report has an outcome: pulled, failed, or not-attempted, with a reason when it was not copied. The command succeeds if at least one report was pulled, so check the outcomes. It fails if it selected reports and pulled none. If --match selects no report, it succeeds and says that there are no matching reports. The time limit ends the pull and keeps the reports already copied.
   Use debug symbols when you already have an Apple crash artifact and local dSYMs and need the failing code path, not a full log dump:
     agent-device debug symbols --artifact crash.log --dsym MyApp.dSYM --out crash-symbolicated.log
     agent-device debug symbols --artifact crash.ips --search-path ./build --out crash-symbolicated.ips
@@ -149,6 +154,7 @@ Diagnostics and traces:
   "May have reached the device" means the action can already have run. Run snapshot to check the screen before you retry it. "Not dispatched" means a retry is safe. A summary with neither does not prove the action did not run; check the screen before you retry an action.
   The Log line names the failing request's diagnostics file. Use --json to read hint, logPath, and details.dispatched.
   Use --debug for the raw error details and the daemon log tail.
+  Put --json and --debug before the -- separator. After it, the CLI treats them as arguments even when reporting a parse error.
   Use AGENT_DEVICE_EXEC_TRACE=1 when you need host-tool spawn timing without full debug streaming; it flushes the full request diagnostics file on successful requests that spawn host tools.
   Open output includes Session state; JSON also includes runnerLogPath and requestLogPath.
   For open timing under --debug, run open --debug --json and inspect requestLogPath for the open_timing event.

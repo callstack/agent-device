@@ -1,4 +1,4 @@
-import { beforeEach, expect, test, vi } from 'vitest';
+import { beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import { AppError } from '@agent-device/kernel/errors';
 
@@ -133,8 +133,8 @@ test.each(['ios', 'ipados'] as const)(
 );
 
 /**
- * The tvOS Simulator has no host AX bridge, so the confirmation read is the only settle evidence
- * there: the open must answer the held prompt or report it, never return green behind it (#4653).
+ * The tvOS Simulator has no host AX bridge, so the runner checks PineBoard and, if no
+ * prompt appears, reads the target state without activation (#4653).
  */
 test('a tvOS simulator reads and answers the confirmation over a held launch URL', async () => {
   const { lifecycle, events, interactor } = launchUrlSimulator(async () => CONFIRMATION, [], {
@@ -159,12 +159,71 @@ test('a tvOS simulator launch with no prompt leaves the open as it was', async (
     { device: tvOsSimulator },
   );
 
+  interactor.appState = async () => ({ applicationState: 'runningForeground' });
   const outcome = await lifecycle.openApplication(launchUrlInput());
 
   expect(outcome.launchConfirmation).toBeUndefined();
+  expect(outcome.launchConfirmationProbeFailure).toBeUndefined();
   expect(events).toContain('alert wait');
   expect(interactor.acceptAlert).not.toHaveBeenCalled();
 });
+
+const tvLaunchBudgets: Partial<Record<string, number>> = { expired: 0, short: 5_000, full: 15_000 };
+const tvLaunchStates = ['missing', 'empty', 'error', 'background', 'stopped', 'starting'];
+test.each([...tvLaunchStates, ...Object.keys(tvLaunchBudgets)])(
+  'a prompt-free tvOS launch distinguishes %s state from delivery',
+  async (scenario) => {
+    const { lifecycle, interactor } = launchUrlSimulator(
+      async () => {
+        throw alertNotFound();
+      },
+      [],
+      { device: tvOsSimulator },
+    );
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const start = Date.now();
+    let reads = 0;
+    if (scenario !== 'missing') {
+      interactor.appState = async () => {
+        reads++;
+        if (scenario === 'error') throw new Error('runner unavailable');
+        if (scenario === 'empty') return {};
+        if (scenario === 'background') return { applicationState: 'runningBackground' };
+        return {
+          applicationState:
+            scenario === 'starting' && Date.now() - start >= 6_000
+              ? 'runningForeground'
+              : 'notRunning',
+        };
+      };
+    }
+    const input = launchUrlInput();
+    const budget = tvLaunchBudgets[scenario];
+    const result = lifecycle.openApplication(
+      budget === undefined
+        ? input
+        : { ...input, execution: { requestDeadlineAtMs: start + budget } },
+    );
+    const stopped = scenario === 'stopped' || scenario === 'full';
+    const expected = stopped
+      ? expect(result).rejects.toMatchObject({
+          details: { reason: 'launch_confirmation_unanswered', appBundleId: 'com.example.app' },
+        })
+      : expect(result).resolves.toMatchObject(
+          scenario === 'starting'
+            ? { timing: { postOpenObservation: 'observable' } }
+            : { launchConfirmationProbeFailure: 'runner' },
+        );
+    await vi.runAllTimersAsync();
+    await expected;
+    if (scenario === 'expired') expect(reads).toBe(0);
+    if (stopped || scenario === 'short') expect(reads).toBeGreaterThan(1);
+    expect(interactor.acceptAlert).not.toHaveBeenCalled();
+  },
+);
 
 test('a tvOS simulator leaves an unrecognized prompt unaccepted and reports it', async () => {
   const { lifecycle, interactor } = launchUrlSimulator(

@@ -91,11 +91,10 @@ async function dispatchTypeViaRuntime(params: InteractionRouteInput): Promise<Da
   const { sessionName, sessionStore } = params;
   const session = sessionStore.get(sessionName);
   if (!session) return noActiveSessionError();
-  const context = params.contextFromFlags(
-    params.req.flags,
-    session.appBundleId,
-    session.trace?.outPath,
-  );
+  const context = {
+    ...params.contextFromFlags(params.req.flags, session.appBundleId, session.trace?.outPath),
+    ...(session.surface === undefined ? {} : { surface: session.surface }),
+  };
   // An invalid request is refused before binding, dialog recovery, and ref-frame expiry, so the
   // `fill @eN` hint of a mistargeted ref still names a live ref.
   let request: TypeTextRequest;

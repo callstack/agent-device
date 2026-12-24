@@ -187,6 +187,10 @@ export function limrunAppLogFacts(
       ...interactionFacts,
       setFoldPose: LIMRUN_FOLD_UNAVAILABLE,
       sendTelephonyEvent: LIMRUN_TELEPHONY_UNAVAILABLE,
+      pullDebugCrashes: unavailableFact(
+        PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+        'debug crashes targets physical iOS devices.',
+      ),
       ...(isAndroid ? limrunAndroidSettingsFacts() : limrunAppleSettingsFacts(interactionFacts)),
       ...audioProbeRuntimeOperationFacts({
         capture: audioProbeUnavailable,

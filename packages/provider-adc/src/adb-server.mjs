@@ -15,6 +15,8 @@ const child = spawn(
   adb,
   ['-L', 'localfilesystem:' + socket, '--one-device', 'adc-no-usb', 'server', 'nodaemon'],
   {
+    // ADB pipelines writes only when the device also advertises delayed_ack.
+    env: { ...process.env, ADB_BURST_MODE: '1' },
     stdio: 'ignore',
   },
 );

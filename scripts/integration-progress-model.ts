@@ -156,6 +156,7 @@ function summarizeProviderScenarioFlagCoverage(files: readonly string[]) {
     ['androidDeviceAllowlist', 'Android serial allowlist reaches inventory resolution'],
     ['session', 'named session routing'],
     ['targetApp', 'doctor target app discovery without opening a session'],
+    ['appGroup', 'iOS App Group container file pull through daemon runtime'],
     ['surface', 'macOS app/frontmost/desktop/menubar surfaces'],
     ['activity', 'Android explicit launch activity'],
     ['launchConsole', 'iOS simulator launch console capture'],
@@ -373,10 +374,12 @@ function summarizeProviderScenarioFlagExclusions() {
     },
     {
       name: 'parser/client-only command flags',
-      owner: 'args, CLI, debug-symbols, screenshot-diff, and batch tests',
+      owner: 'args, CLI, debug-symbols, debug-crashes, screenshot-diff, and batch tests',
       keys: [
         'artifact',
         'dsym',
+        'match',
+        'limit',
         'snapshotDiff',
         'snapshotForceFull',
         'baseline',

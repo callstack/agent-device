@@ -45,21 +45,20 @@ export function listReclaimSiblings(directory: string): string[] {
     .sort();
 }
 
-/** Runs `action` the first time a contender opens the guard file, before the open itself. */
-export function onFirstGuardOpen(mutexPath: string, action: () => void) {
+/** Runs `action` the first time a contender publishes the guard file, before the publish itself. */
+export function onFirstGuardPublish(mutexPath: string, action: () => void) {
   let fired = false;
-  const realOpen = fs.openSync;
-  const spy = vi.spyOn(fs, 'openSync').mockImplementation(((
-    target: fs.PathLike,
-    flags: fs.OpenMode,
-    mode?: fs.Mode,
+  const realLink = fs.linkSync;
+  const spy = vi.spyOn(fs, 'linkSync').mockImplementation(((
+    existingPath: fs.PathLike,
+    newPath: fs.PathLike,
   ) => {
-    if (String(target) === mutexPath && !fired) {
+    if (String(newPath) === mutexPath && !fired) {
       fired = true;
       action();
     }
-    return realOpen(target, flags, mode);
-  }) as typeof fs.openSync);
+    return realLink(existingPath, newPath);
+  }) as typeof fs.linkSync);
   return { fired: () => fired, restore: () => spy.mockRestore() };
 }
 

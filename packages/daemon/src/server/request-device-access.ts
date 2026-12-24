@@ -5,6 +5,7 @@ import {
   createOwnerScopedDeviceClaimReconciler,
   type ClaimRecoveryGatewayFactory,
 } from '@agent-device/daemon-contracts/device-claim-recovery';
+import type { AttemptParentCoverage } from '@agent-device/daemon-contracts/device-claims';
 import type { DaemonPolicy } from '@agent-device/daemon-contracts/daemon-policy-file';
 import type { DeviceRuntimeGateway } from '@agent-device/contracts/platform-runtime';
 import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
@@ -29,6 +30,26 @@ import {
 } from '../resources/device/device-claim-admission.ts';
 import { assertDaemonPolicyAdmitsDevice } from '../core/daemon-policy.ts';
 import type { RequestDispatchLedger } from '../core/request-dispatch-ledger.ts';
+
+/**
+ * #5129: resolves a request's test-attempt parent binding to its coverage: the parent's ownership
+ * resolves when a gate runs the coverage check — under the claim lock — so a parent that retires
+ * or re-acquires while the request is in flight cannot authorize coverage from a stale snapshot.
+ * `undefined` when the request carries no binding or the bound parent is no longer the live
+ * session.
+ */
+export function resolveTestAttemptParentClaim(params: {
+  req: DaemonRequest;
+  sessionStore: SessionStore;
+}): AttemptParentCoverage | undefined {
+  const parent = params.sessionStore.resolveTestAttemptParent(params.req);
+  if (parent === undefined) return undefined;
+  return {
+    parentSession: parent.parentSession,
+    resolveOwnership: () =>
+      params.sessionStore.resolveTestAttemptParent(params.req)?.claimOwnership,
+  };
+}
 
 /** Builds a request's device claim admission and the runtime bindings that admit each device. */
 export function createRequestDeviceAccess(params: {
@@ -57,6 +78,10 @@ export function createRequestDeviceAccess(params: {
   const { deviceRuntimeGateway, platformRequestScope, daemonPolicy } = params;
   const requestedMacOsAppBackend = readRequestedMacOsAppBackend(params.req);
   const claimPolicy = resolveCommandDeviceClaimPolicy(params.command);
+  const attemptParent = resolveTestAttemptParentClaim({
+    req: params.req,
+    sessionStore: params.sessionStore,
+  });
   const claimAdmission = createDeviceClaimAdmission({
     policy: claimPolicy,
     command: params.command,
@@ -68,6 +93,7 @@ export function createRequestDeviceAccess(params: {
     unleasedLocal: params.unleasedLocal,
     stateDir: params.stateDir,
     env: params.env,
+    ...(attemptParent === undefined ? {} : { attemptParent }),
     observation: params.snapshotObservation,
     reconcileOrphanedDeviceClaim: createOwnerScopedDeviceClaimReconciler({
       scope: platformRequestScope,

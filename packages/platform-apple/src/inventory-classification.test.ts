@@ -4,9 +4,15 @@ import {
   isAppleProductType,
   isSupportedAppleDevicectlDevice,
   mapDevicectlAppleDevice,
+  type DevicectlAppleDevice,
   resolveAppleOs,
   resolveAppleTargetFromDevicectlDevice,
 } from './inventory-classification.ts';
+
+function mappedDevice(record: DevicectlAppleDevice) {
+  const result = mapDevicectlAppleDevice(record);
+  return result.kind === 'device' ? result.device : null;
+}
 
 test('devicectl classification recognizes Apple families without relying on a device name', () => {
   assert.equal(isAppleProductType('iPhone16,2'), true);
@@ -35,7 +41,7 @@ test('devicectl classification resolves tvOS, iPadOS, and visionOS vocabulary', 
 
 test('devicectl records map to normalized physical Apple devices', () => {
   assert.deepEqual(
-    mapDevicectlAppleDevice({
+    mappedDevice({
       name: 'Living Room',
       hardwareProperties: {
         platform: 'tvOS',
@@ -55,7 +61,7 @@ test('devicectl records map to normalized physical Apple devices', () => {
     },
   );
   assert.equal(
-    mapDevicectlAppleDevice({
+    mappedDevice({
       identifier: 'android-1',
       hardwareProperties: { platform: 'Android' },
     }),
@@ -68,15 +74,15 @@ test('devicectl records report a paired device CoreDevice cannot reach as not bo
     hardwareProperties: { platform: 'iOS', productType: 'iPhone18,1', udid: 'phone-1' },
     ...(tunnelState === undefined ? {} : { connectionProperties: { tunnelState } }),
   });
-  assert.equal(mapDevicectlAppleDevice(record('unavailable'))?.booted, false);
-  assert.equal(mapDevicectlAppleDevice(record('Unavailable'))?.booted, false);
+  assert.equal(mappedDevice(record('unavailable'))?.booted, false);
+  assert.equal(mappedDevice(record('Unavailable'))?.booted, false);
   // CoreDevice opens a tunnel on demand, so an idle device it can reach is still usable.
-  assert.equal(mapDevicectlAppleDevice(record('disconnected'))?.booted, true);
-  assert.equal(mapDevicectlAppleDevice(record('connected'))?.booted, true);
-  assert.equal(mapDevicectlAppleDevice(record())?.booted, true);
+  assert.equal(mappedDevice(record('disconnected'))?.booted, true);
+  assert.equal(mappedDevice(record('connected'))?.booted, true);
+  assert.equal(mappedDevice(record())?.booted, true);
   // devicectl JSON is not validated at runtime, so a malformed state must not break the listing.
   assert.equal(
-    mapDevicectlAppleDevice({
+    mappedDevice({
       hardwareProperties: { platform: 'iOS', productType: 'iPhone18,1', udid: 'phone-1' },
       connectionProperties: { tunnelState: 3 as unknown as string },
     })?.booted,
@@ -102,8 +108,70 @@ test('devicectl records report the marketing model and OS version', () => {
     },
     connectionProperties: { pairingState: 'paired', tunnelState: 'connected' },
   };
-  const device = mapDevicectlAppleDevice(devicectlRecord);
+  const device = mappedDevice(devicectlRecord);
   assert.equal(device?.name, 'Oskar iPhone');
   assert.equal(device?.model, 'iPhone 17 Pro');
   assert.equal(device?.osVersion, '26.5');
+});
+
+test('devicectl records that carry only `properties` map like the deprecated form', () => {
+  const hardwareProperties = {
+    marketingName: 'iPad Pro',
+    platform: 'iOS',
+    productType: 'iPad16,3',
+    udid: '00000000-0000000000000001',
+  };
+  const device = mappedDevice({
+    properties: {
+      connection: { state: 'unavailable' },
+      hardware: hardwareProperties,
+      software: { osVersionNumber: { stringValue: '27.3' } },
+      state: { name: 'Test tablet' },
+    },
+  });
+  assert.equal(device?.name, 'Test tablet');
+  assert.equal(device?.booted, false);
+  assert.deepEqual(
+    device,
+    mappedDevice({
+      hardwareProperties,
+      deviceProperties: { name: 'Test tablet', osVersionNumber: '27.3' },
+      connectionProperties: { tunnelState: 'unavailable' },
+    }),
+  );
+  const family = (deviceType: string) =>
+    mappedDevice({
+      identifier: 'device-1',
+      properties: { hardware: { deviceType, productType: 'unknown' } },
+    })?.appleOs;
+  assert.deepEqual(['iPhone', 'iPad', 'appleTV', 'unknown'].map(family), [
+    'ios',
+    'ipados',
+    'tvos',
+    undefined,
+  ]);
+});
+
+test('devicectl records drop only a known simulator', () => {
+  const hardware = { platform: 'iOS', productType: 'iPhone18,1', udid: 'device-1' };
+  const kept = (deprecated?: string, current?: string) =>
+    mappedDevice({
+      hardwareProperties: { ...hardware, ...(deprecated ? { reality: deprecated } : {}) },
+      properties: { hardware: { ...hardware, reality: current } },
+    }) !== null;
+
+  assert.equal(kept('simulated'), false);
+  assert.equal(kept(undefined, 'simulated'), false);
+  assert.equal(kept('physical'), true);
+  assert.equal(kept('unknown'), true);
+  assert.equal(kept('physical', 'simulated'), true);
+  assert.equal(kept(), true);
+});
+
+test('devicectl records without a listed device say whether one may be hidden', () => {
+  const kind = (record: DevicectlAppleDevice) => mapDevicectlAppleDevice(record).kind;
+  assert.equal(kind({ hardwareProperties: { platform: 'watchOS' } }), 'other');
+  assert.equal(kind({ hardwareProperties: { platform: 'iOS', reality: 'simulated' } }), 'other');
+  assert.equal(kind({ identifier: 'device-1' }), 'unknown');
+  assert.equal(kind({ hardwareProperties: { platform: 'iOS' } }), 'unknown');
 });

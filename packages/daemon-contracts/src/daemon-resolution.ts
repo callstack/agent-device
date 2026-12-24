@@ -569,3 +569,11 @@ export function readDaemonLifecycleCensus(details: unknown): DaemonLifecycleCens
 export function embeddedCloseHint(pid: number | undefined): string {
   return `${pid === undefined ? 'The runtime is owned by its host process.' : `The runtime is owned by host process ${pid}.`} Close it in that process. Recovery with daemon stop or ensureDaemon() for this state directory retires the abandoned registration only when the recorded host lifetime has provably exited.`;
 }
+
+/**
+ * Directs callers refused by a standing `daemon.reclaim.lock` to the ADR 0030 manual recovery:
+ * stop every user of the state directory before removing the guard.
+ */
+export function reclaimGuardRecoveryHint(stateDir: string): string {
+  return `Startup was refused by a standing daemon.reclaim.lock in ${stateDir}. Stop every client and daemon using ${stateDir}, confirm they have exited, then remove daemon.reclaim.lock and retry.`;
+}

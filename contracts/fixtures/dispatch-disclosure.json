@@ -520,7 +520,7 @@
   {
     "id": "android-adb.keyboard-dismiss.ime-ignored-escape",
     "producer": "android-adb",
-    "trigger": "keyboard dismiss: the IME kept the keyboard visible through every escape keyevent, which were already sent (details.reason keyboard_dismiss_unavailable)",
+    "trigger": "keyboard dismiss: the IME kept the keyboard visible after the escape keyevent, which was already sent (details.reason keyboard_dismiss_unavailable)",
     "dispatched": "unknown"
   },
   {

@@ -7,6 +7,17 @@ import type { SessionSurface } from './session-surface.ts';
 import type { ProviderPortReverseOptions } from './provider-device-runtime.ts';
 import type { TargetShutdownResult } from './target-shutdown-contract.ts';
 import type { DeviceBootPerformance } from './device-boot.ts';
+import type { ReasonTable } from '@agent-device/kernel/errors';
+
+/** Why `open` could not write a React Native app's dev-server preferences. */
+export const RUNTIME_HINT_WRITE_REASONS = {
+  // `adb shell run-as` cannot drop privileges on this Android device, so no app's dev-server
+  // preferences can be written. A forward on the default Metro port 8081 still opens and reports
+  // `data.metroPreferencesNotWritten`; any other port refuses with `UNSUPPORTED_OPERATION`.
+  androidRunAsUnavailable: { reason: 'android_run_as_unavailable', commands: ['open'] },
+} as const satisfies ReasonTable<'open'>;
+export type RuntimeHintWriteReason =
+  (typeof RUNTIME_HINT_WRITE_REASONS)[keyof typeof RUNTIME_HINT_WRITE_REASONS]['reason'];
 
 /**
  * A deliberately neutral runtime-hint payload. Daemon policy owns parsing and
@@ -289,6 +300,8 @@ type OpenApplicationOutcomeBase = Readonly<{
    * foreground before its dispatch; an unreadable read claims nothing.
    */
   alreadyForeground?: true;
+  /** Publishes what the owner withholds until the daemon has published the session of this open. */
+  commit?: () => void;
   timing: OpenApplicationTiming;
 }>;
 
@@ -309,6 +322,8 @@ export type CloseApplicationInput = Readonly<{
   surface: SessionSurface;
   /** A selector-only close establishes readiness inside its admitted lifecycle binding. */
   ensureReady?: boolean;
+  /** Only session teardown may skip the native app stop after a provider disconnects. */
+  endingSession?: true;
   /**
    * `kill` asks for system-initiated process death of the positional target (Maestro `killApp`);
    * absent means an ordinary close. A backend without such a primitive closes normally.
@@ -323,6 +338,11 @@ export type CloseApplicationFinalizationInput = Readonly<{
   surface: SessionSurface;
   retainRunner: boolean;
   stateDir: string;
+  /**
+   * The running app must keep running: a parent session still names it, or the platform refused a
+   * close that named an app. A failed close without an app does not set it.
+   */
+  keepsApp?: boolean;
   /** Daemon shutdown defers runner termination to the gateway's single final phase. */
   daemonShutdown?: boolean;
   /** `close --shutdown` is an admitted close finalization effect, never a daemon fallback. */

@@ -223,6 +223,7 @@ const RUNTIME_OPERATION_UNAVAILABILITY_REASONS: ReadonlySet<string> = new Set([
   PLATFORM_RUNTIME_REASONS.androidClipboardReadProbeFailed.reason,
   PLATFORM_RUNTIME_REASONS.androidClipboardReadRouteUnavailable.reason,
   PLATFORM_RUNTIME_REASONS.networkCapturePostSession.reason,
+  PLATFORM_RUNTIME_REASONS.providerSessionUnavailable.reason,
 ]);
 
 export type RuntimeDeviceShape = Readonly<{
@@ -246,6 +247,7 @@ export type RuntimeOperationUnavailability = Readonly<{
     | 'androidClipboardReadProbeFailed'
     | 'androidClipboardReadRouteUnavailable'
     | 'networkCapturePostSession'
+    | 'providerSessionUnavailable'
   >;
   hint?: string;
 }>;

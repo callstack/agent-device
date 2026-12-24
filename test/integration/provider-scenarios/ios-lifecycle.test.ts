@@ -102,6 +102,19 @@ test('Provider-backed integration iOS Settings flow uses scripted simctl and run
           expectData: { platform: 'ios', bundleId: 'com.example.demo', appPath },
         },
         {
+          name: 'pull file from App Group container',
+          command: 'pull',
+          positionals: [
+            'Library/state.json',
+            path.join(path.dirname(appPath), 'pulled-state.json'),
+          ],
+          flags: { appGroup: 'group.com.example.shared', targetApp: 'com.example.demo' },
+          assert: (pulled) => {
+            const localPath = pulled.json?.result?.data?.localPath as string;
+            assert.equal(fs.readFileSync(localPath, 'utf8'), '{"ok":true}');
+          },
+        },
+        {
           name: 'list user apps by default',
           command: 'apps',
           assert: (apps) => {

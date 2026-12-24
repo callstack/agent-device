@@ -39,6 +39,8 @@ type ParseArgsOptions = {
   strictFlags?: boolean;
 };
 
+type ScanMode = 'strict' | 'diagnostics';
+
 type ParsedFlagRecord = {
   key: FlagKey;
   token: string;
@@ -60,75 +62,101 @@ export function parseArgs(argv: string[], options?: FinalizeArgsOptions): Parsed
 }
 
 export function parseRawArgs(inputArgv: string[]): RawParsedArgs {
+  return scanArgs(inputArgv, 'strict');
+}
+
+/** Only diagnostics may read output flags past an invalid argument. */
+export function readDiagnosticFlags(
+  argv: string[],
+): Pick<RawParsedArgs, 'command' | 'providedFlags'> {
+  const { command, providedFlags } = scanArgs(argv, 'diagnostics');
+  return { command, providedFlags };
+}
+
+function scanArgs(inputArgv: string[], mode: ScanMode): RawParsedArgs {
   const argv = [...inputArgv];
-  const flags: CliFlags = { json: false, help: false, version: false };
-  let command: string | null = null;
+  const normalize = mode === 'strict' ? normalizeCommandAlias : normalizeCliCommandAlias;
+  const parsed: RawParsedArgs = {
+    command: null,
+    flags: { json: false, help: false, version: false },
+    positionals: [],
+    providedFlags: [],
+    warnings: [],
+  };
   let rawCommand: string | null = null;
-  const positionals: string[] = [];
-  const warnings: string[] = [];
-  const providedFlags: ParsedFlagRecord[] = [];
   let parseFlags = true;
 
-  for (let i = 0; i < argv.length; i += 1) {
+  for (let i = 0; i < argv.length;) {
     const arg = argv[i]!;
     if (parseFlags && arg === '--') {
       parseFlags = false;
+    } else if (parseFlags && isFlagArgument(arg, parsed)) {
+      i = consumeFlag(argv, i, parsed, mode);
       continue;
-    }
-    if (!parseFlags) {
-      if (!command) {
-        rawCommand = arg;
-        command = normalizeCommandAlias(arg);
-      } else positionals.push(arg);
-      continue;
-    }
-    if (shouldPreservePostCommandArgs(command)) {
-      positionals.push(arg);
-      continue;
-    }
-    const isLongFlag = arg.startsWith('--');
-    const isShortFlag = arg.startsWith('-') && arg.length > 1;
-    if ((!isLongFlag && !isShortFlag) || isNegativeNumericPositional(command, positionals, arg)) {
-      if (!command) {
-        rawCommand = arg;
-        command = normalizeCommandAlias(arg);
-      } else positionals.push(arg);
-      continue;
-    }
-
-    const [token, inlineValue] = isLongFlag ? splitLongFlag(arg) : [arg, undefined];
-    if (isLegacyIgnoredSnapshotShortFlag(command, token)) {
-      continue;
-    }
-    const definition = resolveFlagDefinition(token, command);
-    if (shouldPassThroughLocalToolFlag(command, definition)) {
-      positionals.push(arg);
-      continue;
-    }
-    if (!definition) {
-      argv.splice(i, 1, ...splitJoinedFlagTokenOrThrow(arg, token, command));
-      i -= 1;
-      continue;
-    }
-
-    const parsed = parseFlagValue(definition, token, inlineValue, argv[i + 1]);
-    if (parsed.consumeNext) i += 1;
-    const existingValue = (flags as Record<string, unknown>)[definition.key];
-    if (definition.multiple) {
-      const values = Array.isArray(existingValue)
-        ? [...existingValue, parsed.value]
-        : existingValue === undefined
-          ? [parsed.value]
-          : [existingValue, parsed.value];
-      (flags as Record<string, unknown>)[definition.key] = values;
+    } else if (!parsed.command) {
+      rawCommand = arg;
+      parsed.command = normalize(arg);
     } else {
-      (flags as Record<string, unknown>)[definition.key] = parsed.value;
+      parsed.positionals.push(arg);
     }
-    providedFlags.push({ key: definition.key, token });
+    i += 1;
   }
 
-  applyAliasImpliedFlags(rawCommand, flags);
-  return { command, positionals, flags, warnings, providedFlags };
+  applyAliasImpliedFlags(rawCommand, parsed.flags);
+  return parsed;
+}
+
+function isFlagArgument(arg: string, { command, positionals }: RawParsedArgs): boolean {
+  return (
+    arg.startsWith('-') &&
+    arg.length > 1 &&
+    !shouldPreservePostCommandArgs(command) &&
+    !isNegativeNumericPositional(command, positionals, arg)
+  );
+}
+
+/** Returns the next index to read. A joined flag expands in place at the current index. */
+function consumeFlag(argv: string[], index: number, parsed: RawParsedArgs, mode: ScanMode): number {
+  const arg = argv[index]!;
+  const [token, inlineValue] = arg.startsWith('--') ? splitLongFlag(arg) : [arg, undefined];
+  if (isLegacyIgnoredSnapshotShortFlag(parsed.command, token)) return index + 1;
+
+  const definition = resolveFlagDefinition(token, parsed.command);
+  if (shouldPassThroughLocalToolFlag(parsed.command, definition)) {
+    parsed.positionals.push(arg);
+    return index + 1;
+  }
+  try {
+    if (!definition) {
+      argv.splice(index, 1, ...splitJoinedFlagTokenOrThrow(arg, token, parsed.command));
+      return index;
+    }
+    const { value, consumeNext } = parseFlagValue(
+      definition,
+      token,
+      inlineValue,
+      argv[index + 1],
+      mode,
+    );
+    parsed.providedFlags.push({ key: definition.key, token });
+    if (mode === 'strict') assignFlag(parsed.flags, definition, value);
+    return index + (consumeNext ? 2 : 1);
+  } catch (error) {
+    if (mode === 'diagnostics' && error instanceof AppError) return index + 1;
+    throw error;
+  }
+}
+
+function assignFlag(
+  flags: Record<string, unknown>,
+  definition: FlagDefinition,
+  value: unknown,
+): void {
+  const { key, multiple } = definition;
+  const previous = flags[key];
+  if (!multiple) flags[key] = value;
+  else if (Array.isArray(previous)) flags[key] = [...previous, value];
+  else flags[key] = previous === undefined ? [value] : [previous, value];
 }
 
 function applyAliasImpliedFlags(rawCommand: string | null, flags: CliFlags): void {
@@ -298,6 +326,7 @@ function parseFlagValue(
   token: string,
   inlineValue: string | undefined,
   nextArg: string | undefined,
+  mode: ScanMode = 'strict',
 ): { value: unknown; consumeNext: boolean } {
   if (definition.setValue !== undefined) {
     if (inlineValue !== undefined) {
@@ -323,6 +352,10 @@ function parseFlagValue(
     throw new AppError('INVALID_ARGS', `Flag ${token} requires a value.`);
   }
 
+  // Even an invalid value occupies its argument slot, e.g. "cdp" in --platform cdp.
+  if (mode === 'diagnostics') {
+    return { value: undefined, consumeNext: inlineValue === undefined };
+  }
   if (definition.type === 'stringList') {
     return { value: value === '' ? [] : value.split(','), consumeNext: inlineValue === undefined };
   }

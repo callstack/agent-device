@@ -1,3 +1,4 @@
+import { getRequestSignal } from '@agent-device/host-kit/request';
 import type {
   AppleApplicationTools,
   AppleRunnerSessionPrewarmOptions,
@@ -6,7 +7,7 @@ import type {
   OpenTargetResolutionInput,
   PrepareAppleRunnerInput,
 } from '@agent-device/contracts/application-lifecycle-runtime';
-import { isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
+import { isIosFamily, isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 
 /**
@@ -54,8 +55,9 @@ export function createAppleApplicationTools(env: Readonly<EnvMap>): AppleApplica
   return Object.freeze({
     resolveOpenTarget: async (device, input) => await resolveAppleOpenTarget(device, input, env),
     prewarmRunnerCache: async (device, execution, signal) => {
+      const runnerOptions = appleRunnerOptions(execution, signal);
       const { prewarmAppleRunnerCache } = await loadRunnerOperations();
-      await prewarmAppleRunnerCache(device, appleRunnerOptions(execution, signal));
+      await prewarmAppleRunnerCache(device, runnerOptions);
     },
     prewarmRunnerSession: async (
       device,
@@ -64,9 +66,10 @@ export function createAppleApplicationTools(env: Readonly<EnvMap>): AppleApplica
       propagateError,
       options?: AppleRunnerSessionPrewarmOptions,
     ) => {
+      const runnerOptions = appleRunnerOptions(execution, signal);
       const { prewarmIosRunnerSession } = await loadRunnerOperations();
       await prewarmIosRunnerSession(device, {
-        ...appleRunnerOptions(execution, signal),
+        ...runnerOptions,
         propagateError,
         ...options,
       });
@@ -135,6 +138,9 @@ async function resolveAppleOpenTarget(
     const { resolveMacOsAppDeviceOpenTarget } = await loadAppResolution();
     return await resolveMacOsAppDeviceOpenTarget(device, input.target);
   }
+  if (isIosFamily(device) && input.surface === 'springboard') {
+    return {};
+  }
   const macOsSurface = await resolveMacOsSurface(device, input.surface, env);
   const { resolveSessionAppBundleIdForTarget } = await loadOpenTarget();
   return {
@@ -150,7 +156,7 @@ async function resolveMacOsSurface(
   surface: OpenTargetResolutionInput['surface'],
   env: Readonly<EnvMap>,
 ): Promise<OpenTargetResolution> {
-  if (!isMacOs(device) || surface === 'app' || surface === 'desktop' || surface === 'menubar') {
+  if (!isMacOs(device) || surface !== 'frontmost-app') {
     return {};
   }
   const { macOsDesktop } = await loadMacOsDesktop();
@@ -161,6 +167,7 @@ async function resolveMacOsSurface(
 function appleRunnerOptions(execution: PrepareAppleRunnerInput['execution'], signal: AbortSignal) {
   return {
     requestId: execution.requestId,
+    buildRequest: getRequestSignal(execution.requestId),
     logPath: execution.logPath,
     traceLogPath: execution.traceLogPath,
     verbose: execution.verbose,

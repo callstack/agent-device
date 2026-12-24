@@ -106,7 +106,7 @@ for (const [failure, opener] of [
             ...params,
             env: process.env,
             command: 'prepare',
-            coveredBySession: 'whole',
+            coveredBySessions: ['whole'],
             coveredClaimIsOwnedByRequest: () => false,
             reconcileOrphanedDeviceClaim: async () => ({
               status: 'retained',
@@ -223,7 +223,7 @@ test.each(['covered-session', 'active-transient'] as const)(
           await acquireTransientDeviceClaim({
             device: mac,
             command: 'install',
-            coveredBySession: 'owner',
+            coveredBySessions: ['owner'],
             coveredClaimIsOwnedByRequest: () => false,
             workspace,
             stateDir: root,
@@ -247,7 +247,7 @@ test.each(['covered-session', 'active-transient'] as const)(
     const preview = await inspectDeviceClaimAcquisition({ ...shared, session: 'owner' });
     const actual = await acquireTransientDeviceClaim({
       ...shared,
-      coveredBySession: 'owner',
+      coveredBySessions: ['owner'],
       reconcileOrphanedDeviceClaim: async () => ({ status: 'retained', reason: 'test' }),
     });
     assert.equal(preview.length, 1);
@@ -342,7 +342,7 @@ test('a whole-Mac claim and a foreign app device claim exclude each other in bot
     device: mac,
     command: 'install',
     env: process.env,
-    coveredBySession: 'whole',
+    coveredBySessions: ['whole'],
     coveredClaimIsOwnedByRequest: () => false,
     workspace: '/whole',
     stateDir: appFirst,
@@ -444,7 +444,7 @@ test("a daemon's own app device claims exclude whole-Mac session and transient c
   const transient = await acquireTransientDeviceClaim({
     device: mac,
     command: 'install',
-    coveredBySession: 'app',
+    coveredBySessions: ['app'],
     coveredClaimIsOwnedByRequest: () => true,
     workspace: '/app',
     stateDir: root,

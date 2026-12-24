@@ -1,6 +1,6 @@
 import { isRequestCanceledError } from '@agent-device/kernel/errors';
 import { apksimInstance } from './apksim/control.ts';
-import { ApksimProcesses } from './apksim/lifecycle.ts';
+import { apksimProcesses } from './apksim/lifecycle.ts';
 import { apksimFacts, bindApksim } from './apksim/runtime.ts';
 import type { EnsureReadyInput } from '@agent-device/contracts/device-readiness-runtime';
 import type { NetworkDumpInput } from '@agent-device/contracts/network-runtime';
@@ -290,7 +290,7 @@ function androidTvRemoteFact(device: DeviceInfo): RuntimeOperationFact {
 }
 
 export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): PlatformRuntimeOwner {
-  const processes = new ApksimProcesses();
+  const processes = apksimProcesses();
   const appLogs = createAndroidAppLogRuntime(host, processes);
   /**
    * `cmd clipboard` is not implemented on every Android build, and the write leg rides it. The
@@ -486,6 +486,10 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
           nativeCapture: androidTouchFact(device),
           profileReport: androidTouchFact(device),
         }),
+        pullDebugCrashes: unavailableFact(
+          PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
+          'debug crashes targets physical iOS devices.',
+        ),
         ensureReady: available,
         bootTarget: available,
         bootTargetHeadless: device.kind === 'emulator' ? available : headlessUnavailable,

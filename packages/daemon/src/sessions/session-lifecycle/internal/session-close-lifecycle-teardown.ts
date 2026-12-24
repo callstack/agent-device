@@ -1,10 +1,15 @@
 import type { LeaseRegistry } from '../../../resources/lease-registry.ts';
-import { inspectSessionLeaseRetainedOnClose } from '../../lease-lifecycle.ts';
+import {
+  inspectSessionLeaseRetainedOnClose,
+  verifiedParentNamesSessionApp,
+  type ParentLeaseHold,
+} from '../../lease-lifecycle.ts';
 import type { CloseApplicationFinalizationResult } from '@agent-device/contracts/application-lifecycle-runtime';
 import type { TargetShutdownResult } from '@agent-device/contracts/device';
-import type {
-  LaunchedDeviceProcessService,
-  LaunchedProcessCheck,
+import {
+  CLOSE_BOOT_OWNER_UNVERIFIED_REASONS,
+  type LaunchedDeviceProcessService,
+  type LaunchedProcessCheck,
 } from '@agent-device/contracts/device-boot';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import { renewDeviceClaim } from '@agent-device/daemon-contracts/device-claims';
@@ -12,7 +17,7 @@ import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
 import type { OrdinaryCloseScript } from './session-close-script.ts';
 import type { SessionRef, SessionState } from '../../../core/session-state.ts';
-import { SessionStore } from '../../../core/session-store.ts';
+import { ownsBootStop, SessionStore } from '../../../core/session-store.ts';
 import { cleanupRetainedMaterializedPathsForSession } from '../../materialized-path-registry.ts';
 import {
   reportSessionCleanupFailures,
@@ -29,22 +34,30 @@ export type PlatformCloseDispatcher = (params: {
   session: SessionState;
   logPath: string;
   lifecycle: CloseRuntime;
+  /**
+   * #5774: the verified live parent still names this session's app on this device. The caller
+   * resolves it at the dispatch site, against the `session` this call carries.
+   */
+  parentNamesSessionApp: boolean;
 }) => Promise<unknown>;
+
+/**
+ * #4162/#4585/#4791: why a plain close did not request the implicit stop — the policy denies
+ * `device-shutdown`, the device claim could not be verified, the launched process is gone or
+ * cannot be verified, or the platform said its own boot step never booted the device. Absence
+ * means the stop was requested or never owed; the close itself succeeded in every case.
+ */
+export type ImplicitShutdownWithheldReason =
+  | 'denied-by-policy'
+  | 'claim-lost'
+  | (typeof CLOSE_BOOT_OWNER_UNVERIFIED_REASONS)['bootOwnerUnverified']['reason']
+  | 'launched-process-gone'
+  | 'launched-process-unverified';
 
 /** The stop one close owes its device, and the reason it reports when it owes none. */
 type CloseDeviceStopDecision = Readonly<{
   shutdownRequested: boolean;
-  /**
-   * #4162: the close owned stopping the device its own `open` booted, and this daemon's policy
-   * denies `device-shutdown`, so the device stays running. The close itself succeeded.
-   */
-  implicitShutdownDeniedByPolicy: boolean;
-  implicitShutdownClaimLost: boolean;
-  /**
-   * #4791: the session recorded the snapshot's boot inference and the platform then said its own boot
-   * step did not boot the device, so close owns no stop and reports the device it left running.
-   */
-  implicitShutdownBootOwnerUnverified: boolean;
+  implicitShutdownWithheld?: ImplicitShutdownWithheldReason;
 }>;
 
 export type SessionCloseTeardownResult = Readonly<{
@@ -53,18 +66,6 @@ export type SessionCloseTeardownResult = Readonly<{
   saveScriptOutcome: OrdinaryCloseScript;
   shutdownResult?: TargetShutdownResult;
   shutdownPrepared: boolean;
-  /**
-   * #4585: the process this session's `open` launched is not running the device any more, so whoever
-   * answers that device address now is somebody else's device and the implicit stop is withheld. The
-   * close itself succeeded.
-   */
-  implicitShutdownLaunchedProcessGone: boolean;
-  /**
-   * #4585: close could not establish whether its own launched process still runs, so it stops
-   * nothing. This covers the open that recorded no process identity and a host that would not answer
-   * for the recorded process.
-   */
-  implicitShutdownLaunchedProcessUnverified: boolean;
   /**
    * #4807: the stop was asked for, on either the implicit or the explicit `--shutdown` path, but the
    * process this session launched was still running when the confirmation budget ended and the pid
@@ -96,26 +97,25 @@ async function decideDeviceStopOnClose(params: {
   deviceShutdownDenied: boolean;
 }): Promise<CloseDeviceStopDecision> {
   const { session } = params;
-  const implicitShutdown =
-    !params.explicitShutdown && session.bootedByOpen === true && params.localFamily;
   // #4791: the open recorded a boot the platform later said it did not perform, so there is no stop
   // for this close to owe. The device is somebody else's boot and stays as it is.
-  const implicitShutdownBootOwnerUnverified =
-    !params.explicitShutdown && session.bootOwnerUnverified === true && params.localFamily;
-  const claimRenewal = implicitShutdown
-    ? await renewDeviceClaim(session.deviceClaim, params.env)
-    : undefined;
-  const implicitShutdownClaimLost = claimRenewal?.status === 'lost';
-  const implicitShutdownDeniedByPolicy =
-    implicitShutdown && !implicitShutdownClaimLost && params.deviceShutdownDenied;
-  return {
-    shutdownRequested:
-      params.explicitShutdown ||
-      (implicitShutdown && !implicitShutdownDeniedByPolicy && claimRenewal?.status === 'renewed'),
-    implicitShutdownDeniedByPolicy,
-    implicitShutdownClaimLost,
-    implicitShutdownBootOwnerUnverified,
-  };
+  if (!params.explicitShutdown && session.bootOwnership === 'disproved' && params.localFamily) {
+    return {
+      shutdownRequested: false,
+      implicitShutdownWithheld: CLOSE_BOOT_OWNER_UNVERIFIED_REASONS.bootOwnerUnverified.reason,
+    };
+  }
+  if (params.explicitShutdown || !ownsBootStop(session.bootOwnership) || !params.localFamily) {
+    return { shutdownRequested: params.explicitShutdown };
+  }
+  const claimRenewal = await renewDeviceClaim(session.deviceClaim, params.env);
+  if (claimRenewal.status === 'lost') {
+    return { shutdownRequested: false, implicitShutdownWithheld: 'claim-lost' };
+  }
+  if (params.deviceShutdownDenied) {
+    return { shutdownRequested: false, implicitShutdownWithheld: 'denied-by-policy' };
+  }
+  return { shutdownRequested: true };
 }
 
 /**
@@ -192,6 +192,8 @@ export async function runSessionCloseTeardown(params: {
   }): OrdinaryCloseScript;
   platformResourceCleanup: PlatformResourceCleanup;
   deviceShutdownDenied?: boolean;
+  /** #5129: the parent lease hold computed once for this close. */
+  parentLeaseHold: ParentLeaseHold;
   /** The host process this session's `open` launched, as the root-composed owner answers for it. */
   launchedProcess: LaunchedDeviceProcessService;
 }): Promise<SessionCloseTeardownResult> {
@@ -227,17 +229,24 @@ export async function runSessionCloseTeardown(params: {
     localFamily: lifecycle.owner.kind === 'local-family',
     deviceShutdownDenied: params.deviceShutdownDenied === true,
   });
-  const { shutdownRequested, ...stopReasons } = deviceStop;
-  const retainExecutionHost = params.platformResourceCleanup.retainExecutionHostAfterClose({
-    device: session.device,
-    shutdownRequested,
-    hasScreenRecording: Boolean(session.screenRecording),
-    leaseWillEnd:
-      Boolean(session.lease) &&
-      !(await attemptCleanup('lease_retention', async () =>
-        inspectSessionLeaseRetainedOnClose({ session, leaseRegistry: params.leaseRegistry }),
-      )),
-  });
+  const { shutdownRequested, implicitShutdownWithheld: withheldByDecision } = deviceStop;
+  // #5129: the parent lease hold computed once for this close: the lease truthfully survives
+  // unless the verified same-lease parent withholds this close's release, and retention is
+  // vetoed when the parent holds a different device — that device's runner settles with the
+  // session even when the policy would retain it.
+  const leaseWillEnd =
+    Boolean(session.lease) &&
+    params.parentLeaseHold === 'none' &&
+    !(await attemptCleanup('lease_retention', async () =>
+      inspectSessionLeaseRetainedOnClose({ session, leaseRegistry: params.leaseRegistry }),
+    ));
+  const retainExecutionHost =
+    params.platformResourceCleanup.retainExecutionHostAfterClose({
+      device: session.device,
+      shutdownRequested,
+      hasScreenRecording: Boolean(session.screenRecording),
+      leaseWillEnd,
+    }) && params.parentLeaseHold !== 'other-device';
   const configuredRuntimeHints = sessionStore.getRuntimeHints(sessionName);
   const resourceStops = sessionResourceStopSteps({
     ref,
@@ -247,9 +256,18 @@ export async function runSessionCloseTeardown(params: {
   });
   cleanupFailures.push(...(await runIsolatedSessionCleanup(resourceStops)));
   session = sessionStore.requireCurrent(ref);
+  // #5774: the hold resolves here, against the record the resource stops above re-read —
+  // not from an earlier read of the close.
+  const parentNamesSessionApp = verifiedParentNamesSessionApp({ req, ref, session, sessionStore });
   const platformCloseError = repairArmed
     ? undefined
-    : await dispatchTargetedPlatformClose({ req, session, logPath, lifecycle });
+    : await dispatchTargetedPlatformClose({
+        req,
+        session,
+        logPath,
+        lifecycle,
+        parentNamesSessionApp,
+      });
   const runtimeHintsClear = runtimeHintsClearInput(configuredRuntimeHints, session.appBundleId);
   if ('clearRuntimeHints' in lifecycle.operations && requiresRuntimeHintsClear(runtimeHintsClear)) {
     const { clearRuntimeHints } = lifecycle.operations;
@@ -263,8 +281,14 @@ export async function runSessionCloseTeardown(params: {
   const launchedProcess = implicitStop
     ? await checkLaunchedProcessOwnership(session, params.launchedProcess)
     : 'not-applicable';
-  const stopOwed =
-    shutdownRequested && launchedProcess !== 'changed' && launchedProcess !== 'unverified';
+  const implicitShutdownWithheld =
+    withheldByDecision ??
+    (launchedProcess === 'changed'
+      ? 'launched-process-gone'
+      : launchedProcess === 'unverified'
+        ? 'launched-process-unverified'
+        : undefined);
+  const stopOwed = shutdownRequested && implicitShutdownWithheld === undefined;
   const finalization = await attemptCleanup(
     'application_lifecycle',
     async (): Promise<CloseApplicationFinalizationResult> =>
@@ -274,6 +298,9 @@ export async function runSessionCloseTeardown(params: {
         retainRunner: retainExecutionHost,
         stateDir: sessionStore.resolveDaemonStateDir(),
         shutdownTarget: stopOwed && lifecycle.owner.kind === 'local-family',
+        keepsApp:
+          parentNamesSessionApp ||
+          (platformCloseError !== undefined && Boolean(req.positionals?.length)),
       })) ?? {},
   );
   // The platform has asked the emulator it owns to shut down; this is where this session checks the
@@ -298,9 +325,7 @@ export async function runSessionCloseTeardown(params: {
     saveScriptOutcome,
     shutdownResult: finalization?.shutdown,
     shutdownPrepared: finalization !== undefined,
-    ...stopReasons,
-    implicitShutdownLaunchedProcessGone: launchedProcess === 'changed',
-    implicitShutdownLaunchedProcessUnverified: launchedProcess === 'unverified',
+    implicitShutdownWithheld,
     shutdownStopUnconfirmed: stopUnconfirmed,
   };
 }

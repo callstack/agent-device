@@ -4,7 +4,11 @@ import type {
 } from '@agent-device/contracts/platform-runtime-host';
 import type { NetworkDumpInput, NetworkDumpResult } from '@agent-device/contracts/network-runtime';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
-import { mergeNetworkScans, readRecentNetworkTrafficFromText } from '@agent-device/capture-kit';
+import {
+  mergeNetworkScans,
+  readNetworkScan,
+  readRecentNetworkScan,
+} from '@agent-device/capture-kit';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { deviceShellArgv } from '@agent-device/kernel/device-shell';
 import { assertAndroidLogPackageSafe } from '../logs/package-name.ts';
@@ -20,26 +24,24 @@ export async function dumpAndroidNetworkTraffic(
   input: NetworkDumpInput,
   signal: AbortSignal,
 ): Promise<NetworkDumpResult> {
-  const recent = await host.appLogs.readRecent(input, input.maxScanLines);
-  let scan = readRecentNetworkTrafficFromText(recent.text, {
-    ...input,
-    path: recent.path,
-    exists: recent.exists,
-    lineNumberOffset: recent.skippedLines,
-    backend: 'android',
-  });
+  const recent = await readRecentNetworkScan(input, host, 'android');
+  let scan = recent.scan;
   const notes: string[] = [];
   const context = await recoveryContext(host, device, input, signal);
   if (context && input.appBundleId) {
     assertAndroidLogPackageSafe(input.appBundleId);
     const recovered = await recoverPackageTraffic(host, device, input.appBundleId, signal);
     if (recovered) {
-      const recoveryScan = readRecentNetworkTrafficFromText(recovered.text, {
-        ...input,
-        path: `${recent.path} (adb logcat recovery)`,
-        exists: true,
-        backend: 'android',
-      });
+      const recoveryScan = await readNetworkScan(
+        recovered.text,
+        {
+          ...input,
+          path: `${scan.dump.path} (adb logcat recovery)`,
+          exists: true,
+          backend: 'android',
+        },
+        recent.patterns,
+      );
       if (recoveryScan.dump.entries.length > 0) {
         scan = mergeNetworkScans(recoveryScan, scan, input.maxEntries);
         notes.push(
@@ -132,15 +134,16 @@ async function recoverPackageTraffic(
   const pids = collectPackagePids(result.stdout, appBundleId, currentPid);
   if (pids.length === 0) return undefined;
   const pidSet = new Set(pids);
+  // Splitting after each newline keeps the original terminator for line-end-anchored rules.
   const text = result.stdout
-    .split('\n')
+    .split(/(?<=\n)/)
     .filter((line) => {
       if (!line.trim()) return false;
       if (line.includes(appBundleId)) return true;
       const pid = /\(\s*(\d+)\)\s*:/.exec(line)?.[1];
       return Boolean(pid && pidSet.has(pid));
     })
-    .join('\n');
+    .join('');
   return text.trim() ? { text, pids } : undefined;
 }
 

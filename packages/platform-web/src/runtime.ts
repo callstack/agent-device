@@ -430,6 +430,10 @@ function webRuntimeFacts(
       ...systemButtonRuntimeOperationFacts({ unsupported: navigationUnavailable }),
       setFoldPose: navigationUnavailable,
       sendTelephonyEvent: navigationUnavailable,
+      pullDebugCrashes: unavailableFact(
+        PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
+        'debug crashes targets physical iOS devices.',
+      ),
       ...appEventRuntimeOperationFacts({ triggerAppEvent: navigationUnavailable }),
       ...settingsRuntimeOperationFacts({
         target: navigationUnavailable,
@@ -450,6 +454,7 @@ function webRuntimeFacts(
       materializeAppSource: readinessUnavailable,
       deployMaterializedApp: readinessUnavailable,
       sendPushNotification: readinessUnavailable,
+      pullAppGroupFile: readinessUnavailable,
       uninstallApp: readinessUnavailable,
       shutdownTarget: readinessUnavailable,
       ...webLifecycleFacts(device),

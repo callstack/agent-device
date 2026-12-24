@@ -52,6 +52,8 @@ type DiagnosticsScopeOptions = {
    * a fingerprint.
    */
   operatorLog?: boolean;
+  /** Where Apple runner work that this request starts writes its output. */
+  runnerLogPath?: string;
   traceLogPath?: string;
   traceLogWritable?: () => boolean;
   runnerTraceLogWritable?: () => boolean;
@@ -156,11 +158,13 @@ export function getDiagnosticsMeta(): {
   command?: string;
   debug?: boolean;
   flushOnSuccess?: boolean;
+  runnerLogPath?: string;
 } {
   const scope = diagnosticsStorage.getStore();
   if (!scope) return {};
   const { diagnosticId, requestId, recordId, session, command, debug, flushOnSuccess } = scope;
-  return { diagnosticId, requestId, recordId, session, command, debug, flushOnSuccess };
+  const meta = { diagnosticId, requestId, recordId, session, command, debug, flushOnSuccess };
+  return { ...meta, runnerLogPath: scope.runnerLogPath };
 }
 
 /** Register a caller-declared literal that must not reach this request's diagnostics. */

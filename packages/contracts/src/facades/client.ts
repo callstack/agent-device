@@ -9,6 +9,7 @@ export type {
   AppListOptions,
   AppOpenOptions,
   AppOpenResult,
+  AppPullOptions,
   AppPushOptions,
   AppTriggerEventOptions,
   AppUninstallOptions,
