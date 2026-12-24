@@ -1,12 +1,12 @@
 # ADC
 
-ADC provides Android phones and Android TVs. Install Android SDK Platform-Tools on the Mac or Linux host running the daemon. Each lease uses a private ADB server.
+ADC provides Android phones and Android TVs, and [OpenHarmony phones](#openharmony-through-devicerouter) through DeviceRouter. Install Android SDK Platform-Tools on the Mac or Linux host running the daemon. Each lease uses a private ADB server.
 
 The private server sets `ADB_BURST_MODE=1` regardless of your shell setting. When both ends support `delayed_ack`, ADB can send multiple chunks of an APK before waiting for a reply. This setting leaves your local ADB server unchanged.
 
 `settings text-size` reads the device font scale. `settings location on|off`, `settings appearance` and `settings locale` change the leased device as they change a local Android phone. `settings permission` changes only the session app: open the app first, and do not name another app with `--app`. `settings location set` needs an emulator and fails with `UNSUPPORTED_OPERATION` and reason `unsupported-device-kind`. Other settings are unavailable on ADC devices.
 
-The features on this page require version 0.22.11 or later of both `agent-device` and `@agent-device/adc`. Install the ADC plugin from npm.
+The Android features on this page require version 0.22.11 or later of both `agent-device` and `@agent-device/adc`. Install the ADC plugin from npm.
 
 ```bash
 agent-device plugins add @agent-device/adc
@@ -17,6 +17,25 @@ agent-device plugins add @agent-device/adc
 Include `arm64-v8a` libraries for ARM64-only images. An x86_64-only APK cannot run on those images. Starting with 0.22.11, the plugin sets the `adb install` timeout based on APK size, from 120 to 300 seconds including transfer. The largest APK that fits depends on upload speed. For large development builds, remove unused ABIs or use a smaller test APK.
 
 The lease uses a private ADB server. The device may be absent from your default `adb devices` list.
+
+### OpenHarmony through DeviceRouter
+
+You can book a single-use OpenHarmony 7.0 ARM64 phone with a DeviceRouter account if `agent-device connect cloud list --live` lists `openharmony-phone`.
+
+You need version 0.22.13 or later of `agent-device`, `@agent-device/adc` and `@agent-device/harmonyos`, and the OpenHarmony SDK's `hdc` on PATH. `connect cloud` installs a missing HarmonyOS plugin. If `hdc` is missing, or a plugin is missing or too old, it tells you before it books anything. It does not check the `hdc` version.
+
+```sh
+agent-device connect cloud --platform harmonyos --vendor adc --device openharmony-phone --os 7.0 --needs device-eu --max-minutes 10 --max-usd 0.50 --session oh
+agent-device screenshot --session oh
+agent-device disconnect --session oh
+```
+
+The guest supports HAPs and has loopback-only networking. Use the same session for each command. The direct ADC instructions below cover Android.
+
+Each lease uses a private HDC server, so the phone is absent from your own `hdc list targets`. The server stops when you disconnect, when the connection drops or when the daemon ends.
+
+- **Shared machines:** HDC accepts only TCP, so the private server listens on a loopback port. Another user of the same machine can connect to it and control the leased phone. Book OpenHarmony phones only from a machine whose users you trust.
+- **A phone on USB:** every HDC server looks for USB phones. Run `hdc start` before you connect if your own HDC server must keep a phone that is plugged in.
 
 ### Rent a device
 
