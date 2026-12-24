@@ -309,14 +309,13 @@ export type DaemonStartupLaunch = Readonly<{
    */
   releaseRetirementProbe(): void;
 }>;
-type OwnedStartup = {
-  launch: DaemonStartupLaunch;
-  joined: boolean;
-  startTime?: string;
-  pendingBirth?: Promise<void>;
-  /** Cancels the in-flight Windows birth probe; safe once it has settled or never ran. */
-  cancelBirthProbe?: () => void;
-};
+/** What a launch knows of its child's birth. A state with a `startTime` takes no later evidence. */
+type StartupState =
+  | Readonly<{ kind: 'probing'; answered: Promise<void>; cancel: () => void }>
+  | Readonly<{ kind: 'proven'; startTime: string }>
+  | Readonly<{ kind: 'unknown' }>
+  | Readonly<{ kind: 'exited'; startTime: string | null }>;
+type OwnedStartup = { launch: DaemonStartupLaunch; state: StartupState };
 type PrivateReplayState = {
   paths: Readonly<DaemonPaths>;
   startups: OwnedStartup[];
@@ -388,52 +387,42 @@ export function launchDaemonProcess(
       launch: Object.freeze({
         ...monitored,
         get startTime() {
-          return startup.startTime;
+          return startupIdentity(startup).startTime ?? undefined;
         },
         readIdentity() {
           recoverStartupBirth(boundPaths, startup);
-          return { pid: monitored.pid, startTime: startup.startTime ?? null };
+          return startupIdentity(startup);
         },
         async readRetirementIdentity() {
           recoverStartupBirth(boundPaths, startup);
-          if (!startup.startTime && !startup.joined && startup.pendingBirth) {
-            await startup.pendingBirth;
+          if (startup.state.kind === 'probing') {
+            await startup.state.answered;
             recoverStartupBirth(boundPaths, startup);
           }
-          // The identity the retirement acts on is resolved; the CIM query is spent either way.
-          settleBirthProbe(startup);
-          return { pid: monitored.pid, startTime: startup.startTime ?? null };
+          return startupIdentity(startup);
         },
-        releaseRetirementProbe() {
-          settleBirthProbe(startup);
-        },
+        releaseRetirementProbe: () => settleStartupBirth(startup, null),
       }),
-      joined: false,
+      state: { kind: 'unknown' },
     };
-    void monitored.exited.then(() => {
-      startup.joined = true;
-      // A settled exit leaves the probe nothing to feed; an in-flight CIM query is the one
-      // subprocess this launch still owns. Evidence already recorded stays recorded.
-      settleBirthProbe(startup);
-    });
+    void monitored.exited.then(() => recordStartupExit(startup));
     // Readiness can use matching records while Windows queries the child off the event loop.
     if (hostPlatform() === 'win32') {
       const probe = new AbortController();
-      startup.cancelBirthProbe = () => probe.abort();
-      startup.pendingBirth = readProcessIdentityFacts(monitored.pid, {
+      const answered = readProcessIdentityFacts(monitored.pid, {
         timeoutMs: windowsStartupBirthProbeBudgetMs(input.startupDeadlineMs),
         signal: probe.signal,
       }).then(
         ({ startTime }) => {
-          if (startup.joined || !startTime) return;
-          recoverStartupBirth(boundPaths, startup);
-          startup.startTime ??= startTime;
+          if (startTime) recoverStartupBirth(boundPaths, startup);
+          settleStartupBirth(startup, startTime);
         },
-        () => {},
+        () => settleStartupBirth(startup, null),
       );
+      startup.state = { kind: 'probing', answered, cancel: () => probe.abort() };
     } else {
       try {
-        startup.startTime = readProcessStartTime(monitored.pid, true) ?? undefined;
+        settleStartupBirth(startup, readProcessStartTime(monitored.pid, true));
       } catch (error) {
         // Nobody could prove this child is ready or stop it later. Node has not reaped it since the
         // spawn above, so its pid still names it. A failed signal must not hide the refusal.
@@ -462,20 +451,29 @@ function windowsStartupBirthProbeBudgetMs(startupDeadlineMs: number | undefined)
   );
 }
 
-/** Stops the birth probe once its result can decide nothing: recorded evidence is kept. */
-function settleBirthProbe(startup: OwnedStartup): void {
-  startup.cancelBirthProbe?.();
+/** Proves the birth, or with no start time ends the probe: its CIM query is all a launch owns. */
+function settleStartupBirth(startup: OwnedStartup, startTime: string | null): void {
+  if ('startTime' in startup.state) return;
+  if (startup.state.kind === 'probing') startup.state.cancel();
+  startup.state = startTime ? { kind: 'proven', startTime } : { kind: 'unknown' };
+}
+
+function recordStartupExit(startup: OwnedStartup): void {
+  settleStartupBirth(startup, null);
+  startup.state = { kind: 'exited', startTime: startupIdentity(startup).startTime };
+}
+
+function startupIdentity({ launch, state }: OwnedStartup): OwnerIdentity {
+  return { pid: launch.pid, startTime: 'startTime' in state ? state.startTime : null };
 }
 
 function recoverStartupBirth(paths: DaemonPaths, startup: OwnedStartup): void {
-  if (startup.startTime || startup.joined) return;
+  if ('startTime' in startup.state) return;
   const registration = readRegisteredDaemonIdentity(paths.infoPath);
   if (registration?.pid !== startup.launch.pid || !registration.startTime) return;
   const lock = readProcessLock(paths.lockPath);
   if (!processLockHoldsDaemonIdentity(lock, registration)) return;
-  startup.startTime = registration.startTime;
-  // Matching records established the birth; the probe can decide nothing more.
-  settleBirthProbe(startup);
+  settleStartupBirth(startup, registration.startTime);
 }
 
 function requirePrivateReplayState(
@@ -802,7 +800,7 @@ async function joinOwnedStartups(
   owned: PrivateReplayState | undefined,
   timeoutMs: number,
 ): Promise<boolean> {
-  if (!owned || owned.startups.every((startup) => startup.joined)) return true;
+  if (!owned || owned.startups.every(({ state }) => state.kind === 'exited')) return true;
   const exits = () => Promise.all(owned.startups.map(({ launch }) => launch.exited));
   return (await settleWithin(exits, timeoutMs)).kind === 'settled';
 }
