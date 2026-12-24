@@ -27,6 +27,8 @@ const JOB = {
   failed: { reason: 'build_run_failed' },
 } as const satisfies ReasonTable<'build'>;
 
+const CANCEL_GRACE_MS = 10_000;
+
 type Job = { state: 'unknown' } | { state: 'running' | 'ended'; id: string };
 
 async function waitForBuild(
@@ -37,14 +39,20 @@ async function waitForBuild(
   const { promise, resolve, reject } = Promise.withResolvers<
     Awaited<ReturnType<typeof run>> | undefined
   >();
-  const cancel = () => resolve(undefined);
+  const cancel = () => {
+    writeStderr(
+      `Waiting up to ${CANCEL_GRACE_MS / 1000} seconds for build cancellation confirmation. Press Ctrl-C again to stop waiting.\n`,
+    );
+    resolve(undefined);
+  };
   signal.addEventListener('abort', cancel, { once: true });
   try {
     const work = run();
     void work.then(resolve, reject);
     const output = await promise;
     if (output) return output;
-    if ((await settleWithin(() => work, 3000)).kind === 'deadline') cleanup.pending = work;
+    if ((await settleWithin(() => work, CANCEL_GRACE_MS)).kind === 'deadline')
+      cleanup.pending = work;
     throw signal.reason;
   } finally {
     signal.removeEventListener('abort', cancel);
@@ -215,10 +223,14 @@ function jobFailure(
   const omitted = preview.omitted.map((f) => f.path);
   const reason =
     job.state !== 'ended' ? JOB.uncertain : canceled ? VERIFICATION.canceled : JOB.failed;
+  const status =
+    canceled && job.state !== 'ended'
+      ? `Cancellation requested for build ${buildId}.`
+      : `Build ${buildId} ${canceled ? 'canceled' : 'failed'}.`;
   const files = omitted.length ? ' Omitted tracked files: ' + JSON.stringify(omitted) : '';
   return new AppError(
     'COMMAND_FAILED',
-    `Build ${buildId} ${canceled ? 'canceled' : 'failed'}. ${jobStatus(job, maxMinutes)} ${failure.message}${files}`,
+    `${status} ${jobStatus(job, maxMinutes)} ${failure.message}${files}`,
     {
       ...reason,
       buildId,

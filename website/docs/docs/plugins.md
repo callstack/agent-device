@@ -182,6 +182,10 @@ Incompatible contract changes require a new `apiVersion`; there is no compatibil
 
 List the environment variables the provider reads in `credentials.variables`. A local daemon keeps the values it started with; when the shell holds different ones, the first command that allocates a lease refuses with reason `provider-credentials-changed` until the daemon is stopped. The check treats a whitespace-only value as unset. If a lease reads fewer variables on one backend, narrow them with `credentials.byBackend`, for example `{ "android-instance": ["EXAMPLE_API_KEY"] }`. The Limrun plugin declares its account variables and each platform's instance variables this way, so a change to the iOS instance variables does not invalidate an Android lease. Credentials the caller passes as factory options are not in the environment, so list no variable for them.
 
+### Build cancellation
+
+When `BuildContext.signal` aborts, stop the remote job and call `ended()` only after the provider confirms that billing has stopped. The CLI waits up to 10 seconds after abort.
+
 ### Connect
 
 To support `agent-device connect example`, add a `connection` to the provider contribution:

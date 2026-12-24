@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { DaemonResponse, LeaseBackend } from '@agent-device/kernel/contracts';
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
-import { namesSessionExplicitly, stripUndefined } from '@agent-device/kernel/record';
+import { AppError, CLOUD_ATTACHMENT_REASONS, type ReasonTable } from '@agent-device/kernel/errors';
+import { isRecord, namesSessionExplicitly, stripUndefined } from '@agent-device/kernel/record';
 import type { CloudProviderProfileFields } from './remote-config-fields.ts';
 import type { CommandFlags } from './command-flags.ts';
 import type { DaemonWireRequest } from './daemon-wire-request.ts';
@@ -609,6 +609,8 @@ export const LEASE_REASONS = {
   deviceSpecInvalid: { reason: 'device-spec-invalid' },
   // The device instance behind the lease ended outside the daemon, which ends the lease with it.
   instanceEnded: { reason: 'provider-instance-ended' },
+  // The device session no longer exists at the provider.
+  sessionGone: { reason: 'provider-session-gone' },
   // The provider closed this lease's device connection for good; a later call cannot reach the device.
   connectionClosed: { reason: 'lease-connection-closed' },
 } as const satisfies ReasonTable<'leases'>;
@@ -670,6 +672,19 @@ export function isProviderInstanceEndedError(error: unknown): boolean {
     (error as Readonly<{ code?: unknown }>).code === 'COMMAND_FAILED' &&
     (error as Readonly<{ details?: Readonly<{ reason?: unknown }> }>).details?.reason ===
       LEASE_REASONS.instanceEnded.reason
+  );
+}
+
+/** Whether the lease or its device has ended and cannot be renewed. */
+export function isDeviceLostError(error: unknown): boolean {
+  return (
+    isInactiveLeaseError(error) ||
+    isLeaseConnectionClosedError(error) ||
+    isProviderInstanceEndedError(error) ||
+    (isRecord(error) &&
+      isRecord(error.details) &&
+      (error.details.reason === LEASE_REASONS.sessionGone.reason ||
+        error.details.reason === CLOUD_ATTACHMENT_REASONS.sessionEnded.reason))
   );
 }
 

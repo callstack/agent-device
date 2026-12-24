@@ -105,12 +105,10 @@ export type RevylRuntimeOptions = Readonly<
   )
 >;
 
-/** A session another owner started: its id, where its calls go with which token, and when the token ends. */
+/** A session another owner started: its id, and where its calls go with which token. */
 export type RevylAttachedSession = Readonly<{
   sessionId: string;
   route: RevylAttachedRoute;
-  /** Epoch ms; the idle-clock refresh runs until then. */
-  endsAt: number;
 }>;
 
 export type RevylRuntimeRegistration = Readonly<{
@@ -149,8 +147,6 @@ class RevylRuntimeImplementation implements ProviderDeviceRuntime {
   private readonly client: RevylClient | undefined;
   /** Every lease this runtime rents a device for, until Revyl confirms that device's `/stop`. */
   private readonly leases: ProviderLeaseTable<RevylSession, RevylRentedSession, RevylLeaseRequest>;
-  /** Ends an attached session's idle-clock refresh; a no-op for a runtime that rents. */
-  private readonly endAttachment: () => void = () => {};
   /**
    * The Revyl page of a session this runtime rented, by session id. An attached runtime has none: the
    * session belongs to the cloud service's organization, whose pages its user cannot open.
@@ -217,7 +213,7 @@ class RevylRuntimeImplementation implements ProviderDeviceRuntime {
   constructor(options: RevylRuntimeOptions) {
     this.options = options;
     if (options.attached !== undefined) {
-      const { route, sessionId, endsAt } = options.attached;
+      const { route, sessionId } = options.attached;
       this.client = undefined;
       this.rentalRecoveryPrincipal = resolveRevylRuntimeInstance({
         attachedRoute: revylRouteIdentity(route),
@@ -225,10 +221,8 @@ class RevylRuntimeImplementation implements ProviderDeviceRuntime {
       const attached = createAttachedRevylLeaseDriver(
         createRevylActionClient(route, options.clientVersion),
         sessionId,
-        endsAt,
       );
-      this.leases = createProviderLeaseTable(attached.driver);
-      this.endAttachment = attached.end;
+      this.leases = createProviderLeaseTable(attached);
       return;
     }
     if (!options.apiKey.trim()) {
@@ -274,7 +268,6 @@ class RevylRuntimeImplementation implements ProviderDeviceRuntime {
 
   async shutdown(): Promise<void> {
     await this.leases.shutdown();
-    this.endAttachment();
   }
 
   private async allocate(
@@ -489,45 +482,18 @@ function createRevylLeaseDriver(
 /**
  * The lease driver of an attached runtime. A start binds the lease to a session another owner
  * started, and a stop only frees the session for the next lease. One lease holds it at a time.
- *
- * The idle-clock refresh belongs to the attachment, not to a lease: a local lease ends after a few
- * idle minutes, and Revyl would end the device after its own idle limit, before the session's end.
- * So the refresh starts at the first attach and runs until `endsAt` or `end`.
  */
 function createAttachedRevylLeaseDriver(
   client: RevylActionClient,
   sessionId: string,
-  endsAt: number,
-): {
-  driver: ProviderLeaseDriver<RevylSession, RevylRentedSession, RevylLeaseRequest>;
-  end: () => void;
-} {
+): ProviderLeaseDriver<RevylSession, RevylRentedSession, RevylLeaseRequest> {
   const handle: RevylRentedSession = {
     runId: sessionId,
     sessionId: sessionId,
     state: 'confirmed',
   };
   let holder: { leaseId: string } | undefined;
-  let keepAlive: (() => void) | undefined;
-  let ended = false;
-  const end = () => {
-    ended = true;
-    keepAlive?.();
-    keepAlive = undefined;
-  };
-  const keepAttachmentAlive = () => {
-    if (keepAlive !== undefined || ended) return;
-    const remainingMs = endsAt - Date.now();
-    if (remainingMs <= 0) return;
-    const stopRefresh = keepRevylSessionAlive(client, sessionId);
-    const deadline = setTimeout(end, remainingMs);
-    deadline.unref();
-    keepAlive = () => {
-      clearTimeout(deadline);
-      stopRefresh();
-    };
-  };
-  const driver: ProviderLeaseDriver<RevylSession, RevylRentedSession, RevylLeaseRequest> = {
+  return {
     startTimeoutMs: ATTACH_TIMEOUT_MS,
     handleKey: (rented) => rented.sessionId,
     shuttingDown: (lease) => shuttingDownDuring(lease.leaseId, 'allocate'),
@@ -567,7 +533,6 @@ function createAttachedRevylLeaseDriver(
         if (holder === claim) holder = undefined;
         return started;
       }
-      keepAttachmentAlive();
       return { status: 'ready', session: started.session, handle };
     },
     stop: async () => {
@@ -575,7 +540,6 @@ function createAttachedRevylLeaseDriver(
     },
     findByLease: async () => handle,
   };
-  return { driver, end };
 }
 
 /** How many released leases keep their session id for `artifacts`; the `viewerUrl` from `close` outlives them. */

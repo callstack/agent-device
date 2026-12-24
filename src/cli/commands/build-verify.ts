@@ -2,8 +2,14 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
 import type { AppOpenResult } from '@agent-device/contracts/client';
+import { isDeviceLostError } from '@agent-device/contracts/lease-scope';
 import type { CliFlags } from '@agent-device/contracts/command';
-import { AppError, errorMessage, type ReasonTable } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  errorMessage,
+  throwDaemonError,
+  type ReasonTable,
+} from '@agent-device/kernel/errors';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import type { BuildCleanup } from './build-source.ts';
 
@@ -14,6 +20,8 @@ export const VERIFICATION = {
   canceled: { reason: 'build_canceled' },
   // Select a booted iOS simulator that supports install, open and snapshot before starting a build.
   device: { reason: 'build_device_unavailable' },
+  // The simulator lease ended. Disconnect, connect again and install the download at artifactPath.
+  lease: { reason: 'build_lease_lost' },
   // Install failed or did not identify an iOS bundle in the selected session. Retry install with artifactPath.
   install: { reason: 'build_install_failed' },
   // Open did not capture the installed app without activating the target. The archive is at artifactPath.
@@ -83,7 +91,8 @@ export async function prepareVerification(
     );
   const scope = { ...selection, device: undefined, udid: selected.id };
   function retry(archive: string) {
-    const args = ['agent-device', 'install', archive, '--platform', 'ios', '--udid', selected.id];
+    const args = ['agent-device', 'install', archive, '--platform', 'ios'];
+    if (!flags.leaseId) args.push('--udid', selected.id);
     if (session) args.push('--session', session);
     if (iosSimulatorDeviceSet) args.push('--ios-simulator-device-set', iosSimulatorDeviceSet);
     if (flags.stateDir) args.push('--state-dir', flags.stateDir);
@@ -130,15 +139,13 @@ export async function prepareVerification(
     } catch (error) {
       cleanup.keep = true;
       const stage = step === 'install' ? 'built' : 'installed';
-      const progress =
-        step === 'install' ? 'Build finished. Install failed.' : 'App installed, not confirmed.';
-      const message = signal.aborted ? `Build verification canceled during ${step}.` : progress;
+      const { message, reason } = verificationFailure(step, signal.aborted, error);
       throw new AppError(
         'COMMAND_FAILED',
         `${message} ${errorMessage(error)} Kept ${artifactPath}`,
         {
           ...build,
-          ...VERIFICATION[signal.aborted ? 'canceled' : step],
+          ...reason,
           stage,
           bundleId,
           artifactPath,
@@ -150,12 +157,35 @@ export async function prepareVerification(
   };
 }
 
+function verificationFailure(
+  step: 'install' | 'open' | 'foreground',
+  canceled: boolean,
+  error: unknown,
+) {
+  if (canceled)
+    return {
+      reason: VERIFICATION.canceled,
+      message: `Build verification canceled during ${step}.`,
+    };
+  if (isDeviceLostError(error))
+    return {
+      reason: VERIFICATION.lease,
+      message:
+        'Build finished. The device is no longer available. Run agent-device disconnect in this session, then connect again before retrying.',
+    };
+  return {
+    reason: VERIFICATION[step],
+    message:
+      step === 'install' ? 'Build finished. Install failed.' : 'App installed, not confirmed.',
+  };
+}
+
 function checkOpen(opened: AppOpenResult, bundleId: string, udid: string, session?: string) {
+  if (opened.initialSnapshotError) throwDaemonError(opened.initialSnapshotError);
   if (
     opened.session !== session ||
     opened.device?.id !== udid ||
     opened.appBundleId !== bundleId ||
-    opened.initialSnapshotError ||
     !Array.isArray(opened.snapshot?.nodes) ||
     opened.snapshot.targetActivation
   )

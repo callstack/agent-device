@@ -38,14 +38,17 @@ const BUILD = {
 
 type Instance = Awaited<ReturnType<Limrun['xcodeInstances']['get']>>;
 
+// Leave half a second of the CLI's cancellation grace for confirmation.
+const CANCEL_MS = { recover: 2000, terminate: 7500 };
+
 async function terminate(api: Limrun, id: string, context: BuildContext) {
   const deadline = new AbortController();
   const { signal } = deadline;
   const expire = () => deadline.abort();
-  let timer = setTimeout(expire, context.signal.aborted ? 2500 : 30000);
+  let timer = setTimeout(expire, context.signal.aborted ? CANCEL_MS.terminate : 30000);
   const shorten = () => {
     clearTimeout(timer);
-    timer = setTimeout(expire, 2500);
+    timer = setTimeout(expire, CANCEL_MS.terminate);
   };
   context.signal.addEventListener('abort', shorten, { once: true });
   try {
@@ -209,7 +212,7 @@ async function compile(
 }
 
 async function recoverCreate(api: Limrun, buildId: string, context: BuildContext) {
-  const signal = AbortSignal.timeout(context.signal.aborted ? 400 : 2000);
+  const signal = AbortSignal.timeout(CANCEL_MS.recover);
   const page = await api.xcodeInstances
     .list({ labelSelector: `buildId=${buildId}` }, { signal })
     .catch(() => undefined);

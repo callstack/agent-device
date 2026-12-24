@@ -184,6 +184,7 @@ export type BuildRequest = Readonly<{
 export type BuildContext = Readonly<{
   /** Only the explicitly selected account key, under AGENT_DEVICE_BUILD_KEY. */
   env: Readonly<Record<string, string | undefined>>;
+  /** After abort the CLI waits up to 10 seconds for the builder to stop compute and report ended(). */
   signal: AbortSignal;
   /** Report progress and retained files separately from compute. Never log credentials. */
   log(line: string): void;
