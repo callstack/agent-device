@@ -45,6 +45,8 @@ export type TouchReceiverVerdict =
 
 export type TouchReceiverTarget = Readonly<{
   node: Pick<SnapshotNode, 'type' | 'identifier' | 'label'> & Readonly<{ rect: Rect }>;
+  /** The cell's same-label, same-frame button omitted by the snapshot depth limit. */
+  cellButtonIdentifier?: string;
   parent?: Pick<SnapshotNode, 'type' | 'identifier' | 'label' | 'rect'>;
   point: Point;
 }>;

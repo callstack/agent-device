@@ -1,6 +1,6 @@
 import type { CommandFlags } from '@agent-device/contracts/command';
 import {
-  copySnapshotViewportEvidence,
+  copySnapshotInteractionEvidence,
   readSnapshotOcclusionContextEvidence,
   readSnapshotTextInputGeometry,
   attachSnapshotTextInputGeometry,
@@ -126,7 +126,7 @@ export function buildSnapshotState(
       );
   const textInputGeometry = readSnapshotTextInputGeometry(data.nodes);
   if (textInputGeometry) attachSnapshotTextInputGeometry(nodes, textInputGeometry);
-  copySnapshotViewportEvidence(data.nodes, nodes);
+  copySnapshotInteractionEvidence(data.nodes, nodes);
   return {
     nodes,
     truncated: data.truncated,

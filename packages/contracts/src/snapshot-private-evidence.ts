@@ -60,6 +60,7 @@ export type SnapshotTextInputGeometry = Readonly<{ rects: readonly Rect[] }>;
 
 type SnapshotPrivateEvidence = {
   viewport?: IosViewportEvidence;
+  cellButtons?: (node: RawSnapshotNode) => string | undefined;
   textInputGeometry?: SnapshotTextInputGeometry;
   clickability?: SnapshotClickabilityEvidence;
   occlusionContext?: SnapshotOcclusionContextEvidence;
@@ -104,6 +105,29 @@ export function copySnapshotViewportEvidence<T extends object>(
 ): T {
   const viewport = readSnapshotViewportEvidence(source);
   return viewport ? attachSnapshotViewportEvidence(target, viewport) : target;
+}
+
+export function attachSnapshotCellButtons(
+  owner: object,
+  cellButtons: NonNullable<SnapshotPrivateEvidence['cellButtons']>,
+): void {
+  attachSnapshotPrivateEvidence(owner, { cellButtons });
+}
+
+export function readSnapshotCellButtonIdentifier(
+  owner: object,
+  node: RawSnapshotNode,
+): string | undefined {
+  return privateEvidenceBySnapshotObject.get(owner)?.cellButtons?.(node);
+}
+
+export function copySnapshotInteractionEvidence<T extends object>(
+  source: object | null | undefined,
+  target: T,
+): T {
+  const buttons = source && privateEvidenceBySnapshotObject.get(source)?.cellButtons;
+  if (buttons) attachSnapshotCellButtons(target, buttons);
+  return copySnapshotViewportEvidence(source, target);
 }
 
 function attachSnapshotPrivateEvidence<T extends object>(

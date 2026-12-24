@@ -266,10 +266,12 @@ async function refuseUnreachedTarget(
     node.type === 'Button' && node.parentIndex !== undefined
       ? resolved.preAction?.nodes.find((candidate) => candidate.index === node.parentIndex)
       : undefined;
+  const cellButtonIdentifier = resolved.kind === 'ref' ? resolved.cellButtonIdentifier : undefined;
   const verdict = await read(
     (signal) =>
       probe.call(runtime.backend, toBackendContext(runtime, { ...options, signal }), {
         node: { ...node, rect },
+        ...(cellButtonIdentifier ? { cellButtonIdentifier } : {}),
         ...(parent?.type === 'PopUpButton' ? { parent } : {}),
         point,
       }),

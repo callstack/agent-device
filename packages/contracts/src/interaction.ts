@@ -195,6 +195,8 @@ export type ResolvedInteractionTarget =
        * (#1654), which no reconciliation chose.
        */
       adoptedFrom?: RefObservationSource;
+      /** The button the ref's issuing capture established for this cell. */
+      cellButtonIdentifier?: string;
     }
   | {
       kind: 'selector';
