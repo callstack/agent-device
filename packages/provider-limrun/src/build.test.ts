@@ -271,6 +271,36 @@ test.each(responses)('classifies a create response of %i', async (status) => {
   expect(api.list).toHaveBeenCalledTimes(uncertain ? 1 : 0);
 });
 
+function failedBuild(...events: string[]) {
+  const { run, xcodebuild, stream } = setup();
+  const stdout = {
+    on(_: string, append: (text: string) => void) {
+      events.forEach(append);
+    },
+  };
+  xcodebuild.mockReturnValue({ stdout, stderr: stream, exitCode: 1, status: 'FAILED' });
+  return run();
+}
+
+test('keeps the Swift location and error between long runs of newline-free SDK events', async () => {
+  const noise = Array<string>(150).fill('Compile ' + 'a'.repeat(160));
+  const problem = "cannot convert value of type 'String' to specified type 'Int'";
+  const location = `[x] /app/ContentView.swift:72:19: ${problem}`;
+  const diagnostic = '   |                   `- error: ' + problem;
+  await expect(
+    failedBuild(...noise, location, diagnostic, ...noise, 'BUILD FAILED'),
+  ).rejects.toMatchObject({
+    message: `Xcode build failed. ${location}\n${diagnostic.trim()}`,
+    details: { reason: 'limrun_build_failed' },
+  });
+});
+
+test('separates fallback events and redacts a credential split across them', async () => {
+  await expect(failedBuild('Compile', 'instan', 'ce-value', 'BUILD FAILED')).rejects.toMatchObject({
+    message: 'Xcode build failed. Compile\n[REDACTED]\nBUILD FAILED',
+  });
+});
+
 test('keeps the first 20 distinct compiler errors across chunks without streaming the log', async () => {
   const { run, xcodebuild, context } = setup();
   const stderr = {

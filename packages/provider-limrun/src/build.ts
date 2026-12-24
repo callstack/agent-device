@@ -71,18 +71,23 @@ function buildDiagnostics(secrets: (string | undefined)[]) {
   let tail = '';
   let remaining = 4000;
   function collect(line: string) {
-    if (remaining <= 0 || errors.size >= 20 || !/error:/i.test(line)) return;
+    if (remaining <= 0 || errors.size >= 20 || !/error:|^\s*\[x\]\s/i.test(line)) return;
     const message = line.trim();
     if (errors.has(message)) return;
     errors.add(message.slice(0, remaining));
     remaining -= message.length + 1;
   }
   const streams = [createInstanceStreamScrubber(secrets), createInstanceStreamScrubber(secrets)];
-  const pending = ['', ''];
+  const previous = ['', ''];
   function append(index: number, chunk: string) {
-    tail = (tail + chunk).slice(-8192);
-    const lines = (pending[index] + chunk).split(/[\r\n]/);
-    pending[index] = lines.pop()!.slice(0, 8192);
+    if (!chunk) return;
+    if (tail && !tail.endsWith('\n') && !chunk.startsWith('\n')) tail += '\n';
+    tail = (tail + chunk).slice(-4000);
+    // SDK events usually carry one line, but can split the "error:" marker.
+    const before = previous[index]!;
+    if (/error:/i.test(before.slice(-5) + chunk.slice(0, 5))) chunk = before + chunk;
+    const lines = chunk.split(/[\r\n]/);
+    previous[index] = lines.at(-1)!.slice(-4000);
     for (const line of lines) collect(line);
   }
   return {
@@ -90,8 +95,7 @@ function buildDiagnostics(secrets: (string | undefined)[]) {
     stderr: (chunk: string) => append(1, streams[1]!.push(chunk)),
     failure() {
       streams.forEach((stream, index) => append(index, stream.flush()));
-      pending.forEach(collect);
-      const message = errors.size ? [...errors].join('\n') : tail.slice(-4000);
+      const message = errors.size ? [...errors].join('\n') : tail;
       return new AppError('COMMAND_FAILED', `Xcode build failed. ${message}`, BUILD.compile);
     },
   };
