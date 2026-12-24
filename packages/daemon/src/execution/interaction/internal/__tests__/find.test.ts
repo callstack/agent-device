@@ -125,6 +125,32 @@ test('handleFindCommands click reports the same success message as a direct pres
   expect(delegatedData.message).toBe('Tapped @e2 (100, 50)');
 });
 
+test('handleFindCommands click returns the warning of its delegated click', async () => {
+  const nodes = [
+    {
+      index: 0,
+      type: 'Button',
+      label: 'Catalog',
+      hittable: true,
+      rect: { x: 50, y: 0, width: 100, height: 100 },
+    },
+  ];
+  const disclosed = {
+    warning: 'A floating toolbar may have taken this touch.',
+    warningReason: 'floating_bar_may_take_touch',
+  };
+  const warned = await runFindClickScenario({
+    positionals: ['Catalog', 'click'],
+    nodes,
+    invoke: async () => disclosed,
+  });
+  expect(warned.response).toMatchObject({ ok: true, data: disclosed });
+
+  const plain = await runFindClickScenario({ positionals: ['Catalog', 'click'], nodes });
+  expect(plain.response.ok && plain.response.data).not.toHaveProperty('warning');
+  expect(plain.response.ok && plain.response.data).not.toHaveProperty('warningReason');
+});
+
 test('handleFindCommands click prefers on-screen duplicate text matches', async () => {
   const { response, invokeCalls } = await runFindClickScenario({
     positionals: ['Sign in', 'click'],

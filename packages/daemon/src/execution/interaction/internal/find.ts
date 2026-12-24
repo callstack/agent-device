@@ -331,6 +331,9 @@ async function handleFindClick(ctx: FindContext, match: ResolvedMatch): Promise<
     readCommandMessage(response.data as Record<string, unknown>) ??
     `Tapped ${match.ref}${matchCoords ? ` (${matchCoords.x}, ${matchCoords.y})` : ''}`;
   Object.assign(matchData, successText(clickMessage));
+  const { warning, warningReason } = response.data ?? {};
+  if (warning) matchData.warning = warning;
+  if (warningReason) matchData.warningReason = warningReason;
   recordFindAction(ctx, match, 'click', { ref: match.ref, action: 'click', locator, query });
   return { ok: true, data: matchData };
 }
