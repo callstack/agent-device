@@ -260,7 +260,7 @@ export function resolveActionSelectorPipeline<const TPolicy extends ActingPipeli
     };
   }
 
-  const classification = classifyActionableTouchCandidates(nodes, matched);
+  const classification = classifyActionableTouchCandidates(nodes, matched, match.platform);
   if (classification.kind === 'ambiguous') {
     return { kind: 'ambiguous', selector: list.selector, candidates: classification.candidates };
   }

@@ -1,7 +1,9 @@
+import type { Platform, PublicPlatform } from '@agent-device/kernel/device';
 import { centerOfRect, type Rect, type SnapshotNode } from '@agent-device/kernel/snapshot';
 import {
   findNearestAncestor,
   findSnapshotAncestor,
+  isIosApplicationElement,
   normalizeType,
   isViewportRootNode,
   resolveViewportRect,
@@ -42,26 +44,40 @@ type ActionableTouchCandidateClassification =
 export function classifyActionableTouchCandidates(
   nodes: SnapshotNode[],
   candidates: SnapshotNode[],
+  platform?: Platform | PublicPlatform,
 ): ActionableTouchCandidateClassification {
-  const first = candidates[0];
-  if (!first) return { kind: 'ambiguous', candidates };
   const index = buildActionableTouchIndex(nodes);
   if (!candidatesFormSingleAncestryChain(candidates, index.nodesByIndex)) {
     return { kind: 'ambiguous', candidates };
   }
+  const targets =
+    platform === 'ios' && candidates.some(isSemanticTouchTarget)
+      ? candidates.filter((node) => !isNonHittableApplicationRoot(node))
+      : candidates;
+  const first = targets[0];
+  if (!first) return { kind: 'ambiguous', candidates };
   const actionable = resolveActionableTouchResolutionWithIndex(nodes, first, index).node;
-  for (const candidate of candidates.slice(1)) {
+  for (const candidate of targets.slice(1)) {
     if (
       resolveActionableTouchResolutionWithIndex(nodes, candidate, index).node.index !==
       actionable.index
     ) {
-      const wrapperControl = resolveUnverifiedWrapperControlWithIndex(candidates, index);
+      const wrapperControl = resolveUnverifiedWrapperControlWithIndex(targets, index);
       return wrapperControl
         ? { kind: 'equivalent', node: wrapperControl }
         : { kind: 'ambiguous', candidates };
     }
   }
   return { kind: 'equivalent', node: actionable };
+}
+
+function isNonHittableApplicationRoot(node: SnapshotNode): boolean {
+  return (
+    isIosApplicationElement(node) &&
+    node.depth === 0 &&
+    node.parentIndex === undefined &&
+    node.hittable === false
+  );
 }
 
 function candidatesFormSingleAncestryChain(
