@@ -98,6 +98,13 @@ test('barrel re-exports reach the module each imported name comes from, and only
     write('src/star-other.test.ts', "import { unrelated } from './star.ts';");
     write('src/forwarded.test.ts', "import { value } from './forwarded.ts';");
     write('src/helper.test.ts', "import { run } from './__tests__/helper.ts';");
+    write(
+      'src/hub.ts',
+      "export const own = 3;\nexport type Shape = object;\nexport { value } from './kernel.ts';",
+    );
+    write('src/hub-own.test.ts', "import { own } from './hub.ts';");
+    write('src/hub-forwarded.test.ts', "import { type Shape, value } from './hub.ts';");
+    write('src/hub-namespace.test.ts', "import * as hub from './hub.ts';");
     runCmdSync('git', ['add', '.'], { cwd: root });
     const reaches = (testFile: string) => importedBy(testFile, root).has('src/kernel.ts');
     assert.equal(reaches('src/renamed.test.ts'), true, 'export { a as b } from');
@@ -105,6 +112,11 @@ test('barrel re-exports reach the module each imported name comes from, and only
     assert.equal(reaches('src/star-other.test.ts'), false, 'export * of a name the kernel lacks');
     assert.equal(reaches('src/forwarded.test.ts'), true, 'import then export');
     assert.equal(reaches('src/helper.test.ts'), true, 'test support code');
+    const reachesHub = (testFile: string) => importedBy(testFile, root).has('src/hub.ts');
+    assert.equal(reachesHub('src/hub-own.test.ts'), true, 'a name the module declares');
+    assert.equal(reachesHub('src/hub-forwarded.test.ts'), false, 'only a forwarded value');
+    assert.equal(reaches('src/hub-forwarded.test.ts'), true, 'the forwarded value');
+    assert.equal(reachesHub('src/hub-namespace.test.ts'), true, 'an import that names nothing');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

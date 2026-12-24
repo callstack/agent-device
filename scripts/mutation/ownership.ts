@@ -47,7 +47,13 @@ export function isTestFile(filePath: string): boolean {
   );
 }
 
-type ImportedModule = { target: string; spec: string; symbols: readonly string[] };
+type ImportedModule = {
+  target: string;
+  spec: string;
+  symbols: readonly string[];
+  /** The `symbols` imported as types, which run no code. */
+  typeSymbols: readonly string[];
+};
 
 /** One `export … from` entry: the name taken from `spec`, and the name it is exported as. */
 type Reexport = { spec: string; imported: string | typeof ALL; exported: string | typeof ALL };
@@ -108,7 +114,8 @@ function importIndex(repoRoot: string): ImportIndex {
     if (!EXECUTABLE_EDGES.has(edgeKind(edge))) continue;
     let targets = imports.get(edge.file);
     if (!targets) imports.set(edge.file, (targets = []));
-    targets.push({ target: edge.target, spec: edge.spec, symbols: edge.symbols });
+    const { target, spec, symbols, typeSymbols = [] } = edge;
+    targets.push({ target, spec, symbols, typeSymbols });
   }
   const exports = new Map<string, ModuleExports>();
   const index: ImportIndex = {
@@ -140,9 +147,11 @@ function isTestSupportModule(file: string): boolean {
 }
 
 /**
- * The modules whose code `file` runs: each executable import of the test and of its test support
- * code, and the module each imported name comes from through barrel re-exports (`export { a as b }
- * from`, `export * from`, or an imported name exported again).
+ * The modules whose code `file` runs: for each executable import of the test and of its test support
+ * code, the module each imported name comes from, through barrel re-exports (`export { a as b }
+ * from`, `export * from`, or an imported name exported again). The imported module itself counts
+ * when it declares one of those names, or when the import names none (a namespace, side-effect or
+ * undestructured dynamic import).
  */
 export function importedBy(file: string, repoRoot: string): ReadonlySet<string> {
   const { imports, exportsOf } = importIndex(repoRoot);
@@ -184,7 +193,11 @@ export function importedBy(file: string, repoRoot: string): ReadonlySet<string> 
     if (visitedModules.has(module)) return;
     visitedModules.add(module);
     for (const edge of imports.get(module) ?? []) {
-      reached.add(edge.target);
+      const declared = exportsOf(edge.target)?.local;
+      const values = edge.symbols.filter((name) => !edge.typeSymbols.includes(name));
+      if (!declared || values.length === 0 || values.some((name) => declared.has(name))) {
+        reached.add(edge.target);
+      }
       if (isTestSupportModule(edge.target)) visitModule(edge.target);
       for (const name of edge.symbols) visitName(edge.target, name);
     }
