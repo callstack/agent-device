@@ -429,8 +429,43 @@ test('names the install command for a missing builder plugin', async () => {
   await expect(sendBuild(buildHost(), flags, fakeDevice().client)).rejects.toMatchObject({
     details: {
       installCommand: expect.stringMatching(/^agent-device plugins add @agent-device\/limrun/),
-      hint: expect.stringContaining('agent-device plugins list --json'),
+      hint: expect.stringMatching(
+        /agent-device plugins add @agent-device\/limrun.*plugins list --json/s,
+      ),
     },
+  });
+});
+
+test.each(['metadata', 'module'])(
+  'keeps the catalog repair step for broken %s',
+  async (failure) => {
+    const host = buildHost();
+    const home = host.env.AGENT_DEVICE_HOME;
+    const name = '@agent-device/limrun';
+    const dir = selectPlugin(home, name, 'throw new Error("broken module");', {
+      claims: { apiVersion: 3, provider: 'limrun' },
+    });
+    const config = path.join(home, 'config.json');
+    const selection = JSON.parse(fs.readFileSync(config, 'utf8'));
+    selection.plugins[name].version = 'next';
+    fs.writeFileSync(config, JSON.stringify(selection));
+    if (failure === 'metadata') fs.unlinkSync(path.join(dir, 'package.json'));
+    const flags = { ...approval, builder: 'limrun' };
+    await expect(sendBuild(host, flags, fakeDevice().client)).rejects.toMatchObject({
+      details: {
+        reason: failure === 'metadata' ? 'plugin-unavailable' : 'build_plugin_load_failed',
+        hint: expect.stringMatching(/plugins list --json.*plugins update @agent-device\/limrun/s),
+      },
+    });
+  },
+);
+
+test('reports an unreadable plugin selection even without a provider claim', async () => {
+  const host = buildHost();
+  fs.writeFileSync(path.join(host.env.AGENT_DEVICE_HOME, 'config.json'), '{"plugins":null}');
+  await expect(sendBuild(host, approval, fakeDevice().client)).rejects.toMatchObject({
+    message: expect.stringContaining('Plugin config must contain an object'),
+    details: { reason: 'build_plugin_load_failed' },
   });
 });
 

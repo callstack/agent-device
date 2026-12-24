@@ -63,7 +63,10 @@ export async function pluginBuilder(provider: string, env: NodeJS.ProcessEnv) {
   }
   const build = primed.get(resolveUserConfigPath(env))?.builders.get(provider);
   if (build) return { kind: 'ready', build } as const;
-  const entry = pluginConnectionInventory(env).find((item) => item.provider === provider);
+  const inventory = pluginConnectionInventory(env);
+  const entry =
+    inventory.find((item) => item.provider === provider) ??
+    inventory.find((item) => item.state === 'failed' && !item.package && !item.provider);
   if (entry?.state === 'active') return { kind: 'no-builder' } as const;
   if (entry?.state !== 'failed') return { kind: 'absent' } as const;
   const { error } = entry;
