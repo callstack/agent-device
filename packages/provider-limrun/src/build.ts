@@ -81,6 +81,10 @@ function buildDiagnostics(secrets: (string | undefined)[]) {
     const line = diagnostic ? text.trim().slice(0, 4000) : text.slice(-4000);
     if (diagnostic && lines.some((entry) => entry.line === line)) return;
     // A possible credential can hold one stream back while the other advances.
+    insert(line, order);
+  }
+
+  function insert(line: string, order: number) {
     let index = lines.length;
     while (index && lines[index - 1]!.order > order) index--;
     lines.splice(index, 0, { line, order });
