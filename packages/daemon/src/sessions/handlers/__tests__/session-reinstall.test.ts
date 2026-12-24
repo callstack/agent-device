@@ -277,7 +277,12 @@ test('install fails closed before binding when its provider owner lacks deployme
 
 function installFixture(identity: string) {
   const root = mkdtempForTestSync('agent-device-uploaded-artifact-');
-  const appPath = path.join(root, 'Sample.app');
+  if (identity === 'parent') {
+    fs.mkdirSync(path.join(root, 'nested', 'dir'), { recursive: true });
+    fs.symlinkSync(path.join(root, 'nested', 'dir'), path.join(root, 'link'), 'dir');
+  }
+  const appPath =
+    identity === 'parent' ? root + '/link/../Sample.zip' : path.join(root, 'Sample.app');
   const folder = identity === 'plist' || identity === 'link';
   if (folder) fs.mkdirSync(appPath);
   const file = folder ? path.join(appPath, 'Info.plist') : appPath;
@@ -286,6 +291,7 @@ function installFixture(identity: string) {
     fs.writeFileSync(file + '.ipa', 'placeholder');
     fs.symlinkSync(file + '.ipa', file);
   } else fs.writeFileSync(file, 'placeholder');
+  const resolved = fs.realpathSync.native(appPath);
   const uploadedArtifactId = trackUploadedArtifact({ artifactPath: appPath, tempDir: root });
   const supplied = identity === 'provider';
   mockDeployAppRuntime.mockImplementation(async () => {
@@ -312,7 +318,15 @@ function installFixture(identity: string) {
     if (identity === 'unreadable' || !fs.existsSync(file)) throw new Error('unreadable');
     return 'com.example.artifact';
   });
-  return { root, appPath, uploadedArtifactId, supplied, requestId, readIosInstallBundleId };
+  return {
+    root,
+    appPath,
+    resolved,
+    uploadedArtifactId,
+    supplied,
+    requestId,
+    readIosInstallBundleId,
+  };
 }
 
 test.each([
@@ -322,6 +336,7 @@ test.each([
   'replaced',
   'during-read',
   'alias',
+  'parent',
   'plist',
   'link',
   'timeout',
@@ -337,8 +352,15 @@ test.each([
     booted: true,
   });
   store.publish(session.name, session);
-  const { root, appPath, uploadedArtifactId, supplied, requestId, readIosInstallBundleId } =
-    installFixture(identity);
+  const {
+    root,
+    appPath,
+    resolved,
+    uploadedArtifactId,
+    supplied,
+    requestId,
+    readIosInstallBundleId,
+  } = installFixture(identity);
   vi.mocked(resolveTargetDevice).mockResolvedValue(session.device);
 
   const pending = handleSessionCommands({
@@ -365,14 +387,16 @@ test.each([
   if (identity === 'timeout') await vi.advanceTimersByTimeAsync(15_000);
   const response = await pending;
   expect(response?.ok).toBe(true);
-  if (['artifact', 'alias', 'during-read', 'unreadable', 'timeout'].includes(identity))
+  if (identity === 'parent')
+    expect(mockDeployAppRuntime).toHaveBeenCalledWith(expect.objectContaining({ appPath }));
+  if (['artifact', 'alias', 'parent', 'during-read', 'unreadable', 'timeout'].includes(identity))
     expect(readIosInstallBundleId).toHaveBeenCalledWith(
-      appPath,
+      resolved,
       identity === 'artifact' ? 'com.example.app' : '',
       expect.any(AbortSignal),
     );
   else expect(readIosInstallBundleId).not.toHaveBeenCalled();
-  if (!supplied && !['artifact', 'alias'].includes(identity))
+  if (!supplied && !['artifact', 'alias', 'parent'].includes(identity))
     expect(response).not.toHaveProperty('data.bundleId');
   else {
     const bundleId = supplied ? 'com.example.app' : 'com.example.artifact';

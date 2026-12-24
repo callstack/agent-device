@@ -26,19 +26,16 @@ test.each(['app', 'tar.gz', 'ipa', 'zip'])(
     } else if (extension === 'ipa' || extension === 'zip') {
       await writeZipFixture(app, [
         { name: 'Payload/' + name, mode: 0o100644, data },
+        { name: 'Payload/Demo.app/assets.zip', mode: 0o100644, data: 'asset' },
         { name: 'Payload/Demo.app/Demo', mode: 0o100755, data: 'binary' },
       ]);
     } else {
       await writeTarFixture(app, [{ header: { name }, data }]);
       await fs.writeFile(app, gzipSync(await fs.readFile(app)));
     }
-    let extractedBinary = false;
+    let extractedFiles: string[] = [];
     const runCommand = vi.fn(async (_command: string, args: readonly string[]) => {
-      const sibling = path.join(path.dirname(args.at(-1)!), 'Demo');
-      extractedBinary ||= await fs.stat(sibling).then(
-        () => true,
-        () => false,
-      );
+      extractedFiles = await fs.readdir(path.dirname(args.at(-1)!));
       return { exitCode: 1, stdout: '', stderr: 'no plutil' };
     });
     await withAppleToolProvider(createLocalAppleToolProvider({ runCommand }), async () => {
@@ -46,7 +43,7 @@ test.each(['app', 'tar.gz', 'ipa', 'zip'])(
     });
     if (extension === 'zip' || extension === 'ipa') {
       assert.ok(runCommand.mock.calls.length);
-      assert.equal(extractedBinary, false);
+      assert.deepEqual(extractedFiles, ['Info.plist']);
     }
   },
 );
@@ -62,6 +59,18 @@ test('reads an app inside a tar archive wrapped in a ZIP', async () => {
     { name: 'Demo.tar', mode: 0o100644, data: await fs.readFile(tar, 'utf8') },
   ]);
   assert.equal(await readIosInstallBundleId(zip), 'com.example.app');
+});
+
+test('a large sibling plist does not hide the selected IPA identity', async () => {
+  const root = await mkdtempForTest('installed-ios-sibling-');
+  onTestFinished(() => fs.rm(root, { recursive: true, force: true }));
+  const ipa = path.join(root, 'Demo.ipa');
+  const data = await fs.readFile(new URL('./fixtures/info-xml.plist', import.meta.url), 'utf8');
+  await writeZipFixture(ipa, [
+    { name: 'Payload/Demo.app/Info.plist', mode: 0o100644, data },
+    { name: 'Payload/Other.app/Info.plist', mode: 0o100644, data: 'x'.repeat(1024 * 1024 + 1) },
+  ]);
+  assert.equal(await readIosInstallBundleId(ipa, 'com.example.app'), 'com.example.app');
 });
 
 test('rejects an oversized plist before reading its install identity', async () => {

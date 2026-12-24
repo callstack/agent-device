@@ -437,19 +437,34 @@ function prepareInstallIdentity(
   { platformServices, req }: { platformServices: DaemonPlatformServices; req: DaemonRequest },
 ) {
   const ios = isIosFamily(device);
-  const before = ios ? installIdentityStamp(appPath) : undefined;
+  const source = ios ? installIdentitySource(appPath) : undefined;
   return async (deployment: AppDeploymentResult) => {
     if (!ios || deployment.bundleId) return deployment;
-    if (!before || before !== installIdentityStamp(appPath)) {
-      reportIdentityFailure(before ? 'changed' : 'missing');
+    if (!source || source.stamp !== installIdentityStamp(source.file)) {
+      reportIdentityFailure(source ? 'changed' : 'missing');
       return deployment;
     }
-    const bundleId = await installedBundleId(platformServices, appPath, hint, req.meta?.requestId);
+    const bundleId = await installedBundleId(
+      platformServices,
+      source.file,
+      hint,
+      req.meta?.requestId,
+    );
     if (!bundleId) return deployment;
-    if (before === installIdentityStamp(appPath)) return { ...deployment, bundleId };
+    if (source.stamp === installIdentityStamp(source.file)) return { ...deployment, bundleId };
     reportIdentityFailure('changed');
     return deployment;
   };
+}
+
+function installIdentitySource(appPath: string) {
+  try {
+    const file = fs.realpathSync.native(appPath);
+    const stamp = installIdentityStamp(file);
+    return stamp && { file, stamp };
+  } catch {
+    return undefined;
+  }
 }
 
 function installIdentityStamp(appPath: string) {

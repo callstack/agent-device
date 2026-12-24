@@ -164,7 +164,7 @@ export async function materializeInstallablePath(
       installableLabel: options.installableLabel,
       selectZipEntry: options.selectZipEntry,
       registerCleanup,
-      budget: (installArtifactArchiveBudget() as ArchiveBudget | undefined) ?? new ArchiveBudget(),
+      budget: installArtifactArchiveBudget() ?? new ArchiveBudget(),
       archiveDepth: 0,
       onArchiveAccepted: noteInstallArtifactArchiveDepth,
       signal,

@@ -5,7 +5,6 @@ import { AppError } from '@agent-device/kernel/errors';
 import {
   archiveTypeFromPath,
   extractArchiveSafely,
-  ArchiveBudget,
   type ArchiveManifestEntry,
 } from '@agent-device/host-kit/archive';
 
@@ -32,7 +31,7 @@ type InstallIosArtifactOptions = {
   environment: NodeJS.ProcessEnv;
 };
 
-type ArtifactOptions = InstallIosArtifactOptions & { selectZipEntry?: typeof selectInfoPlist };
+type ArtifactOptions = InstallIosArtifactOptions & { identityOnly?: boolean };
 
 type IosPayloadAppBundle = {
   installPath: string;
@@ -62,7 +61,8 @@ export async function prepareIosInstallArtifact(
 function selectInfoPlist(entry: Readonly<ArchiveManifestEntry>) {
   return (
     entry.kind === 'file' &&
-    (/\.app\/Info\.plist$/i.test(entry.name) || archiveTypeFromPath(entry.name) !== undefined)
+    (/\.app\/Info\.plist$/i.test(entry.name) ||
+      (!/\.app\//i.test(entry.name) && archiveTypeFromPath(entry.name) !== undefined))
   );
 }
 
@@ -75,7 +75,7 @@ export async function readIosInstallBundleId(
   const artifact = await withInstallArtifactArchiveScope(() =>
     prepareIosInstallArtifactInScope(
       { kind: 'path', path: appPath },
-      { environment: {}, signal, appIdentifierHint, selectZipEntry: selectInfoPlist },
+      { environment: {}, signal, appIdentifierHint, identityOnly: true },
     ),
   );
   try {
@@ -95,7 +95,7 @@ async function prepareIosInstallArtifactInScope(
       (stat.isDirectory() && candidatePath.toLowerCase().endsWith('.app')) ||
       (stat.isFile() && candidatePath.toLowerCase().endsWith('.ipa')),
     installableLabel: 'iOS installable (.app or .ipa)',
-    selectZipEntry: options.selectZipEntry,
+    selectZipEntry: options.identityOnly ? selectInfoPlist : undefined,
     signal: options.signal,
     ...(options.materializationDeadlineMs !== undefined
       ? { materializationDeadlineMs: options.materializationDeadlineMs }
@@ -178,12 +178,12 @@ async function resolveIosIpaInstallablePath(
   try {
     const outputRoot = path.join(tempDir, 'extracted');
     const depth = installArtifactArchiveDepth() + 1;
-    const budget = installArtifactArchiveBudget() as ArchiveBudget;
+    const budget = installArtifactArchiveBudget();
     await extractArchiveSafely({
       archivePath: appPath,
       outputRoot,
       type: 'zip',
-      selectZipEntry: options.selectZipEntry,
+      selectZipEntry: options.identityOnly ? selectInfoPlist : undefined,
       budget,
       depth,
       signal: options.signal,
@@ -234,7 +234,7 @@ async function resolveIosIpaInstallablePath(
 }
 
 async function installBundleInfo(appPath: string, options: ArtifactOptions) {
-  if (options.selectZipEntry) {
+  if (options.identityOnly) {
     const plist = hostFileLstatSync(path.join(appPath, 'Info.plist'));
     if (!plist.isFile() || plist.size > 1024 * 1024)
       throw new AppError('INVALID_ARGS', 'Expected a regular Info.plist of at most 1 MiB.');
@@ -248,9 +248,12 @@ async function ensureIosPayloadBundleDetails(
 ): Promise<void> {
   await Promise.all(
     bundles.map(async (bundle) => {
-      const bundleInfo = await installBundleInfo(bundle.installPath, options);
-      bundle.bundleId = bundleInfo.bundleId;
-      bundle.appName = bundleInfo.appName;
+      try {
+        Object.assign(bundle, await installBundleInfo(bundle.installPath, options));
+      } catch (error) {
+        if (!options.identityOnly || options.signal?.aborted) throw error;
+        // An unreadable sibling must not hide the app named by the caller.
+      }
     }),
   );
 }
