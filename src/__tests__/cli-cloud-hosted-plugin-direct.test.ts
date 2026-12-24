@@ -444,6 +444,8 @@ test.each([
   'A7-xQ9',
   '482913',
   'www.example.com',
+  'X-Api-Key: vQxK-jYpT',
+  '()()()',
   'wait:now',
   'busy,now',
   'why?now',
@@ -477,7 +479,7 @@ test.each(['1.5', 'Wed, 21 Oct 2026 07:28:00 GMT', '9007199254740993', '86400', 
   'accepts the prose limits and bounds the retry delay %s',
   async (delay) => {
     const env = fixtureEnv();
-    const message = 'abcdefghijklmnopqrstuvwx '.repeat(11) + 'It’s busy: wait 1234 s...';
+    const message = 'abcdefghijklmnopqrstuvwx '.repeat(11) + 'It’s busy; wait 1234 s...';
     expect(message).toHaveLength(300);
     refuseBooking(message, delay);
     const refused = await runCliCapture(connect, { env });

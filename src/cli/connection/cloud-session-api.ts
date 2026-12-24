@@ -60,6 +60,7 @@ import {
   serverCreateRejection,
 } from './cloud-create-rejection.ts';
 import {
+  MAX_RETRY_AFTER_SECONDS,
   MAX_USD_WHOLE_DIGITS,
   MICROS_PER_USD,
   USD_FRACTION_DIGITS,
@@ -517,7 +518,8 @@ async function readCreateServerFailure(response: Response, url: URL): Promise<Cr
   const body = asCloudRecord(await readBoundedCloudJson(response, MAX_SESSION_RESPONSE_BYTES));
   if (body?.error !== refusal.reason) return RETRY_CREATION;
   const seconds = readRetryAfterSeconds(response.headers.get('retry-after'));
-  const delay = seconds !== undefined && seconds <= 86_400n ? Number(seconds) : undefined;
+  const delay =
+    seconds !== undefined && seconds <= MAX_RETRY_AFTER_SECONDS ? Number(seconds) : undefined;
   throw serverCreateRejection(status, refusal.reason, body.message ?? body.detail, delay);
 }
 
@@ -722,13 +724,13 @@ function sessionUrl(access: CloudAccess, id: string): URL {
   return new URL(`${SESSIONS_PATH}/${id}`, access.cloudBaseUrl);
 }
 
-const SESSION_PHASES: Record<string, CloudSessionObservation['phase']> = {
-  running: 'active',
-  allocating: 'active',
-  ending: 'ending',
-  failed: 'ended',
-  settled: 'ended',
-};
+const SESSION_PHASES = new Map<string, CloudSessionObservation['phase']>([
+  ['running', 'active'],
+  ['allocating', 'active'],
+  ['ending', 'ending'],
+  ['failed', 'ended'],
+  ['settled', 'ended'],
+]);
 
 /** A session body that names `id`, or undefined. A provider stop refusal throws its message. */
 function observeSession(
@@ -737,10 +739,7 @@ function observeSession(
   access: CloudAccess,
   retryAfter: string | null,
 ): CloudSessionObservation | undefined {
-  const phase =
-    typeof body?.state === 'string' && Object.hasOwn(SESSION_PHASES, body.state)
-      ? SESSION_PHASES[body.state]
-      : undefined;
+  const phase = typeof body?.state === 'string' ? SESSION_PHASES.get(body.state) : undefined;
   if (!body || body.id !== id || !phase) return undefined;
   const credentials = sessionCredentials(access, body);
   checkStopError(body, credentials);
