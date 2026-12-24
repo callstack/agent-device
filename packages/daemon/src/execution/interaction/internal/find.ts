@@ -20,6 +20,7 @@ import {
 } from '@agent-device/selectors/interaction-error';
 import {
   resolveFocusTarget,
+  describeTapBesideFloatingBar,
   resolveNodeTouchPoint,
 } from '@agent-device/selectors/node-touch-point';
 import {
@@ -400,7 +401,8 @@ type FindFocusDispatch =
   | {
       ok: true;
       data: Record<string, unknown>;
-      targetAnnotation: ReturnType<typeof describeNonHittableTarget>;
+      targetAnnotation: ReturnType<typeof describeNonHittableTarget> &
+        ReturnType<typeof describeTapBesideFloatingBar>;
     };
 
 async function dispatchFocusForFindMatch(
@@ -482,7 +484,14 @@ async function dispatchFocusForFindMatch(
     coords,
     contextFromTargetContext(ctx),
   );
-  return { ok: true, data: response, targetAnnotation: describeNonHittableTarget(target, 'focus') };
+  return {
+    ok: true,
+    data: response,
+    targetAnnotation: {
+      ...describeNonHittableTarget(target, 'focus'),
+      ...describeTapBesideFloatingBar([{ node: target, point: coords }]),
+    },
+  };
 }
 
 function directIdentityFindSelector(

@@ -107,7 +107,11 @@ export function interiorCoordinate(origin: number, size: number): number {
 }
 
 const nodeInteractionBounds = Symbol('snapshotNodeInteractionBounds');
-type NodeWithInteractionBounds = RawSnapshotNode & { [nodeInteractionBounds]?: Rect };
+const nodeFloatingBars = Symbol('snapshotNodeFloatingBars');
+type NodeWithInteractionBounds = RawSnapshotNode & {
+  [nodeInteractionBounds]?: Rect;
+  [nodeFloatingBars]?: SnapshotNodeFloatingBars;
+};
 
 /** Enumerable symbols survive node spreads while staying outside JSON snapshot output. */
 export function attachSnapshotNodeInteractionBounds<T extends RawSnapshotNode>(
@@ -122,6 +126,31 @@ export function readSnapshotNodeInteractionBounds(node: RawSnapshotNode): Rect |
   return (node as NodeWithInteractionBounds)[nodeInteractionBounds];
 }
 
+/** What a floating bar means for one node, kept the same way as its input bounds. */
+export type SnapshotNodeFloatingBars = Readonly<{
+  /** Where over this node a bar takes touches. */
+  areas: readonly Rect[];
+  /**
+   * What the complete tree holds under every node with this frame, clipped to it. The presented tree
+   * may lack them. Absent when no node there has this frame, so nothing is known about its children.
+   */
+  inner?: readonly RawSnapshotNode[];
+}>;
+
+export function attachSnapshotNodeFloatingBars<T extends RawSnapshotNode>(
+  node: T,
+  bars: SnapshotNodeFloatingBars,
+): T {
+  Object.defineProperty(node, nodeFloatingBars, { value: bars, enumerable: true });
+  return node;
+}
+
+export function readSnapshotNodeFloatingBars(
+  node: RawSnapshotNode,
+): SnapshotNodeFloatingBars | undefined {
+  return (node as NodeWithInteractionBounds)[nodeFloatingBars];
+}
+
 /** structuredClone omits symbol properties, so cloned session nodes need their input authority restored. */
 export function copySnapshotNodeInteractionBounds(
   source: readonly RawSnapshotNode[],
@@ -131,5 +160,7 @@ export function copySnapshotNodeInteractionBounds(
     const bounds = readSnapshotNodeInteractionBounds(node);
     const copy = target[index];
     if (bounds && copy) attachSnapshotNodeInteractionBounds(copy, bounds);
+    const bars = readSnapshotNodeFloatingBars(node);
+    if (bars && copy) attachSnapshotNodeFloatingBars(copy, bars);
   }
 }

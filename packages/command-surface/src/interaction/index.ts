@@ -173,6 +173,11 @@ type InteractionExtra = {
   required?: readonly string[];
 };
 
+const touchWarningReasonSchema = enumSchema(
+  ['floating_bar_may_take_touch'],
+  'Why a delivered touch may have missed its target.',
+);
+
 /**
  * Canonical interaction response data built by buildInteractionResponseData:
  * shared target/coordinate/evidence fields plus per-command extras. The runtime
@@ -198,6 +203,7 @@ function interactionResponseDataSchema(extra: InteractionExtra = {}): JsonSchema
       targetHittable: booleanSchema(),
       hint: stringSchema(),
       warning: stringSchema(),
+      warningReason: touchWarningReasonSchema,
       message: stringSchema(),
       evidence: interactionEvidenceSchema,
       resolution: resolutionDisclosureSchema,
@@ -380,6 +386,8 @@ export const INTERACTION_COMMAND_OUTPUT_SCHEMAS = {
         'false when the element find focus or find type focused reports hittable: false.',
       ),
       hint: stringSchema('Recovery hint that accompanies targetHittable: false.'),
+      warning: stringSchema(),
+      warningReason: touchWarningReasonSchema,
       cost: responseCostSchema,
     },
     [],

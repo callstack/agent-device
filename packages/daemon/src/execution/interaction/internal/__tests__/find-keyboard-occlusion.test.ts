@@ -9,6 +9,7 @@ import {
 import { mockTypeText } from '../../../__tests__/interaction-get-runtime-fixture.ts';
 import { refFrameState } from '../../../../core/ref-frame.ts';
 import { attachSnapshotViewportEvidence } from '@agent-device/contracts/capture';
+import { attachSnapshotNodeFloatingBars } from '@agent-device/kernel/rect-center';
 
 vi.mock('../../../../core/snapshot-interactor-capture.ts', async () => {
   const fixture = await import('../../../../__tests__/support/legacy-snapshot-capture-fixture.ts');
@@ -84,6 +85,41 @@ test('find focus retains usable reported screen geometry', async () => {
     }),
   );
 });
+
+test.each(['focus', 'type'] as const)(
+  'find %s beside a floating bar discloses that the bar may take the touch',
+  async (action) => {
+    const rect = { x: 0, y: 0, width: 402, height: 874 };
+    const field = {
+      index: 1,
+      parentIndex: 0,
+      type: 'TextField',
+      label: 'Form',
+      rect: { x: 16, y: 776, width: 370, height: 20 },
+      hittable: true,
+      enabled: true,
+    };
+    const areas = [{ x: 0, y: 766, width: 402, height: 108 }];
+    const nodes = attachSnapshotViewportEvidence(
+      [
+        { index: 0, type: 'Application', rect },
+        attachSnapshotNodeFloatingBars(field, { areas, inner: [] }),
+      ],
+      { kind: 'reported', rect },
+    );
+    const { response } = await runFindClickScenario({
+      positionals: ['Form', action, ...(action === 'type' ? ['hello'] : [])],
+      nodes,
+    });
+    expect(mockFocusPoint).toHaveBeenCalledWith(
+      expect.objectContaining({ point: { x: 201, y: 786 } }),
+    );
+    expect(response).toMatchObject({
+      ok: true,
+      data: { warningReason: 'floating_bar_may_take_touch' },
+    });
+  },
+);
 
 function keyboardTree(targetRect?: SnapshotState['nodes'][number]['rect']): SnapshotState {
   return keyboardCoveredTabBarSnapshot(targetRect ? { targetRect } : {});
