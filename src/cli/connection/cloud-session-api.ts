@@ -57,6 +57,7 @@ import {
   CREATE_REJECTED_MESSAGE,
   genericCreateRejection,
   parseCreateRejection,
+  serverCreateRejection,
 } from './cloud-create-rejection.ts';
 import {
   MAX_USD_WHOLE_DIGITS,
@@ -496,45 +497,22 @@ async function readCreateResponse(
   return { kind: 'created', id: body.id, body };
 }
 
-/**
- * A server failure replays the create, except a refusal the service names: a failed app preload,
- * or a vendor that could not issue its credential.
- */
+// Replay an ambiguous server failure. A named refusal ended this attempt without a booking.
 async function readCreateServerFailure(response: Response, url: URL): Promise<CreateAnswer> {
   const { status } = response;
-  if (status === 502 && url.pathname === PRELOADED_SESSIONS_PATH) {
-    const body = asCloudRecord(await readBoundedCloudJson(response, MAX_SESSION_RESPONSE_BYTES));
-    if (body?.error === CLOUD_SESSION_API_REASONS.appPreloadFailed.reason) {
-      throw new AppError(
-        'COMMAND_FAILED',
-        'The cloud provider could not preload the app from --app-url.',
-        {
-          status,
-          reason: CLOUD_SESSION_API_REASONS.appPreloadFailed.reason,
-        },
-      );
-    }
+  const refusal =
+    status === 503
+      ? CLOUD_SESSION_API_REASONS.vendorUnavailable
+      : status === 502 && url.pathname === PRELOADED_SESSIONS_PATH
+        ? CLOUD_SESSION_API_REASONS.appPreloadFailed
+        : undefined;
+  if (!refusal) {
+    await response.body?.cancel();
     return RETRY_CREATION;
   }
-  if (status === 503) {
-    const body = asCloudRecord(await readBoundedCloudJson(response, MAX_SESSION_RESPONSE_BYTES));
-    if (body?.error === CLOUD_SESSION_API_REASONS.vendorUnavailable.reason) {
-      // The service ended the session unclaimed, so a replay under the same key books nothing.
-      throw new AppError(
-        'COMMAND_FAILED',
-        'The cloud service could not start the vendor session.',
-        {
-          status,
-          reason: CLOUD_SESSION_API_REASONS.vendorUnavailable.reason,
-          retriable: true,
-          hint: 'Nothing was booked. Run agent-device connect again, or choose another offering with --vendor.',
-        },
-      );
-    }
-    return RETRY_CREATION;
-  }
-  await response.body?.cancel();
-  return RETRY_CREATION;
+  const body = asCloudRecord(await readBoundedCloudJson(response, MAX_SESSION_RESPONSE_BYTES));
+  if (body?.error !== refusal.reason) return RETRY_CREATION;
+  throw serverCreateRejection(status, refusal.reason, body, response.headers.get('retry-after'));
 }
 
 async function readCreateRefusal(

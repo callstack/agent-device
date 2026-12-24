@@ -389,17 +389,72 @@ test('a reattach the vendor cannot serve keeps the session and the fence', async
   expect(readRemoteConnectionState(locationOf(env))?.cloudSession?.id).toBe(hostedDevice.id);
 });
 
-test('a create the vendor cannot serve fails once with vendor_unavailable', async () => {
+test.each([true, false])('a refused booking explains the delay once (json %s)', async (json) => {
   const env = fixtureEnv();
-  const cloud = stubCloud(() => Response.json({ error: 'vendor_unavailable' }, { status: 503 }));
-
-  const refused = await runCliCapture(connect, { env });
-
+  const cloud = stubCloud(() =>
+    Response.json(
+      { error: 'vendor_unavailable', message: 'All matching devices are busy.' },
+      { status: 503, headers: { 'Retry-After': '37' } },
+    ),
+  );
+  const refused = await runCliCapture(json ? connect : connect.slice(0, -1), { env });
   expect(refused.code).toBe(1);
-  expect(JSON.parse(refused.stdout).error.details.reason).toBe('vendor_unavailable');
+  if (json) {
+    expect(JSON.parse(refused.stdout).error).toMatchObject({
+      message: expect.stringContaining('All matching devices are busy.'),
+      details: { reason: 'vendor_unavailable', status: 503, retryAfterSeconds: 37 },
+      retriable: true,
+    });
+  } else {
+    expect(refused.stderr).toContain('All matching devices are busy.');
+    expect(refused.stderr).toContain('vendor_unavailable');
+    expect(refused.stderr).toContain('37 s');
+  }
   expect(
     cloud.calls.filter(({ method, url }) => method === 'POST' && url.pathname === '/v1/sessions'),
   ).toHaveLength(1);
+});
+
+test.each(['key', 'control', 'long'])(
+  'checks the full booking message before display (%s)',
+  async (kind) => {
+    const env = fixtureEnv();
+    const suffix =
+      kind === 'key' ? env.AGENT_DEVICE_CLOUD_API_KEY : kind === 'control' ? '\u001b[31m' : 'end';
+    stubCloud(() =>
+      Response.json(
+        { error: 'vendor_unavailable', message: 'x'.repeat(500) + suffix },
+        { status: 503, headers: { 'Retry-After': '1.5' } },
+      ),
+    );
+    const refused = await runCliCapture(connect, { env });
+    const error = JSON.parse(refused.stdout).error;
+    expect(error.details.reason).toBe('vendor_unavailable');
+    expect(error.details).not.toHaveProperty('retryAfterSeconds');
+    if (kind === 'long') expect(error.message).toMatch(/x{500}…$/);
+    else {
+      expect(error.message).toMatch(/busy device or a provider outage/);
+      expect(refused.stdout).not.toContain('xxxx');
+      expect(refused.stdout).not.toContain(env.AGENT_DEVICE_CLOUD_API_KEY);
+    }
+  },
+);
+
+test('withholds the archive URL from a failed preload but keeps the retry delay', async () => {
+  const env = fixtureEnv();
+  const appUrl = 'https://archives.example/app.zip';
+  stubCloud(() =>
+    Response.json(
+      { error: 'app_preload_failed', message: `Could not fetch ${appUrl}` },
+      { status: 502, headers: { 'Retry-After': '12' } },
+    ),
+  );
+  const refused = await runCliCapture([...connect, '--app-url', appUrl], { env });
+  expect(refused.stdout).not.toContain(appUrl);
+  expect(JSON.parse(refused.stdout).error).toMatchObject({
+    message: expect.stringContaining('could not preload the app from --app-url'),
+    details: { reason: 'app_preload_failed', retryAfterSeconds: 12 },
+  });
 });
 
 const UPGRADE_MESSAGE = 'Revyl needs a newer client: upgrade agent-device to 0.22.2 or later.';

@@ -91,6 +91,37 @@ export function genericCreateRejection(
   return recordCloudServerProse(error, [body?.message, body?.detail, fallback, body?.hint], plain);
 }
 
+export function serverCreateRejection(
+  status: number,
+  reason: (typeof CLOUD_SESSION_API_REASONS)['vendorUnavailable' | 'appPreloadFailed']['reason'],
+  body: Record<string, unknown>,
+  retryAfter: string | null,
+): AppError {
+  const vendor = reason === CLOUD_SESSION_API_REASONS.vendorUnavailable.reason;
+  const fallback = vendor
+    ? 'A busy device or a provider outage may have prevented the booking.'
+    : 'The cloud provider could not preload the app from --app-url.';
+  const seconds = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) : undefined;
+  const delay = seconds !== undefined && Number.isSafeInteger(seconds) ? seconds : undefined;
+  const retry = delay === undefined ? '' : ` Wait ${delay} s before retrying.`;
+  const step = vendor
+    ? ' Run agent-device connect again, or choose another offering with --vendor.'
+    : '';
+  const makeError = (text: string) =>
+    new AppError('COMMAND_FAILED', `Booking refused (${reason}). ${text}`, {
+      status,
+      reason,
+      ...(delay !== undefined && { retryAfterSeconds: delay }),
+      ...(vendor && { retriable: true }),
+      hint: `Nothing was booked.${retry}${step}`,
+    });
+  const message = readCloudServerText(body.message) ?? readCloudServerText(body.detail);
+  const plain = makeError(fallback);
+  return message
+    ? recordCloudServerProse(makeError(message), [body.message, body.detail], plain)
+    : plain;
+}
+
 export function appSourceUnsupported(status: 400 | 404 | 405): AppError {
   return new AppError(
     'COMMAND_FAILED',
