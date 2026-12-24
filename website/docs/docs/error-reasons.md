@@ -71,6 +71,18 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `fill_text_stdin_in_batch` | A batch step asked `fill` to read its text from stdin, which a step does not have. Run that fill on its own with `--text-stdin`. |
 | `bounded_composite_resource_unsupported` | The composite refused this step before dispatch because it must run as its own command, such as a recording, trace, log, audio or perf capture. `details.shape` names the refused operation or option, and `details.standaloneCommandName` the public command to run instead. Earlier steps may have run. |
 
+### `build`
+
+| Reason | Meaning |
+| --- | --- |
+| `build_git_unavailable` | Git could not list the working tree or the index has unresolved conflicts. |
+| `build_submodule` | A tracked submodule requires a separate checkout. |
+| `build_invalid_path` | A source path is unsafe or an explicit file is missing. |
+| `build_link_escape` | A symbolic link leaves the source tree. |
+| `build_lfs_pointer` | The working file is a Git LFS pointer. Run git lfs pull. |
+| `build_source_changed` | A source file changed during staging. Retry after saving your work. |
+| `build_staging_failed` | The working files could not be staged. |
+
 ### `click`
 
 | Reason | Meaning |

@@ -485,6 +485,17 @@ export const TARGET_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     recorded: false,
   },
   {
+    key: 'sendFile',
+    names: ['--send-file'],
+    type: 'string',
+    multiple: true,
+    usageLabel: '--send-file <path>',
+    usageDescription:
+      'build: include one exact repository-relative path, even if ignored or sensitive (repeatable)',
+    projectConfig: false,
+    recorded: false,
+  },
+  {
     key: 'header',
     names: ['--header'],
     type: 'string',
