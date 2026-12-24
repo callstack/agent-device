@@ -561,6 +561,10 @@ test.each(['missing', 'physical', 'stopped', 'no install', 'no prepare', 'accoun
   },
 );
 
+function sourceChanged(path: string) {
+  return { details: { reason: 'build_source_changed', retriable: true, path } };
+}
+
 test('stages internal links and omits links to excluded files', async () => {
   const { host, cwd, git, controller, preview } = checkout({ app: 'a', 'sign.key': 'fixture' });
   for (const dir of ['nested', 'empty']) fs.mkdirSync(path.join(cwd, dir));
@@ -587,9 +591,7 @@ test('stages internal links and omits links to excluded files', async () => {
     assert.deepEqual(fs.readdirSync(dir).sort(), ['app', 'chain', 'nested']);
   });
   vi.spyOn(fs.promises, 'readlink').mockRejectedValueOnce({ code: 'ENOENT' });
-  await assert.rejects(preview(), {
-    details: { reason: 'build_source_changed', retriable: true, path: 'alias' },
-  });
+  await assert.rejects(preview(), sourceChanged('alias'));
 });
 
 test.each(['..', 'alias/..'])('refuses links outside the tree through %s', async (target) => {
@@ -610,25 +612,38 @@ test('rejects a submodule before copying', async () => {
   await assert.rejects(preview(), { details: { reason: 'build_submodule', path: 'library' } });
 });
 
-test.each(['saved', 'modified', 'deleted'])(
+test.each(['saved', 'reverted', 'modified', 'deleted'])(
   'can retry a file %s during staging',
   async (change) => {
     const { write, cwd, preview } = checkout({ a: 'first', b: 'old' });
-    // Model a filesystem whose change times lag the wall clock, even for a same-size save.
-    if (change === 'saved') vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+    if (change === 'reverted') write('b', 'new');
+    // Keep the two writes in distinct timestamp ticks even on coarse filesystems.
+    fs.utimesSync(path.join(cwd, 'b'), 1, 1);
     const copy = fs.promises.copyFile;
     vi.spyOn(fs.promises, 'copyFile').mockImplementationOnce(async (...args) => {
       if (change === 'deleted') fs.unlinkSync(path.join(cwd, 'a'));
-      else if (change === 'saved') write('b', 'new');
-      else write('a', 'updated');
+      else if (change === 'modified') write('a', 'updated');
+      else write('b', change === 'saved' ? 'new' : 'old');
       await copy(...args);
     });
-    const file = change === 'saved' ? 'b' : 'a';
-    await assert.rejects(preview(), {
-      details: { reason: 'build_source_changed', path: file, retriable: true },
-    });
+    const file = change === 'saved' || change === 'reverted' ? 'b' : 'a';
+    await assert.rejects(preview(), sourceChanged(file));
   },
 );
+
+test('rejects a link retargeted while it is staged', async () => {
+  const { cwd, git, preview } = checkout({ a: 'first', b: 'second' });
+  const link = path.join(cwd, 'link');
+  fs.symlinkSync('a', link);
+  git('add', 'link');
+  const symlink = fs.promises.symlink;
+  vi.spyOn(fs.promises, 'symlink').mockImplementationOnce(async (...args) => {
+    await symlink(...args);
+    fs.symlinkSync('b', link + '.new');
+    fs.renameSync(link + '.new', link);
+  });
+  await assert.rejects(preview(), sourceChanged('link'));
+});
 
 test('a later save to an already copied file leaves the staged bytes and preview unchanged', async () => {
   const { host, write, controller } = checkout({ a: 'old', b: 'second' });
