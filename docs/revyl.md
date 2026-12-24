@@ -220,6 +220,10 @@ works only there. The app uploads to the returned URL without either token, and 
 the install status on Revyl with the session token. Each token goes only to its own destination.
 DeviceRouter books Revyl only for agent-device 0.22.2 or later.
 
+A booked Revyl device can expire after any five-minute pause between device commands. Run
+`agent-device disconnect` in that session, then connect again. If the device expired during a
+build, the CLI keeps the app. Run the printed install command after connecting.
+
 The token can end before the session does. Device commands then fail with
 `cloud_attachment_token_rejected`; run the same `connect cloud` again to renew it for the same
 device. `connect cloud` also renews a token that ends within 5 minutes.

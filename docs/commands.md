@@ -1756,18 +1756,26 @@ Exact behavior: `agent-device help build`.
 
 Use `--builder` to preview a destination offline. See [Build an iOS app with Limrun](/docs/limrun#build-an-ios-app) for an example. The secret check looks at file names only.
 
-For a paid build, pass the name of the build account key variable with `--build-key-env`. Device credentials do not select the build account. Select a booted iOS simulator with `--session`, `--device` or `--udid`. With `--send-source`, the CLI stages the current working files again, checks support for `install`, `open` and `snapshot`, and sends that copy. It never books a simulator.
+For a paid build, pass the name of the build account key variable with `--build-key-env`. Device credentials do not select the build account. With `--send-source`, the CLI stages the working files again and tells you before upload whether it will install the app. It never books a simulator.
+
+If you select a device, target, simulator set, session (including `AGENT_DEVICE_SESSION`), daemon, saved connection or lease, the CLI requires a booted iOS simulator with `install`, `open` and `snapshot`. If it cannot use that target, it stops before upload. With no selection, it checks for booted iPhone and iPad simulators. If several match, select one explicitly. If a booted simulator lacks a required command, the CLI stops before upload.
+
+For hosted devices, **build first, then connect and install**. This avoids paying for an idle simulator during compilation. With no selection and no booted iPhone or iPad simulator, the build succeeds with `data.stage` set to `built`. The app stays in a private folder without being installed or opened. After connecting, run the printed install command. Add `--session <name>` for a named connection. In JSON, use `data.artifactPath` and `data.installCommand`. Remove the file when you finish.
 
 If the plugin store or a module registered for the builder fails to load, `build_plugin_load_failed` includes the load error and any available repair instructions. If the CLI cannot read a selected catalog plugin’s `package.json`, it reports `plugin-unavailable`. Run `agent-device plugins list --json` to inspect the installed plugins. If a loaded plugin lacks build support, update it or choose another builder.
 
 For a hosted simulator, pass its `--session`. For a local simulator, use a separate local session with `--session` and select a booted simulator with `--udid`. A device selector cannot override a hosted session.
 
-Install checks the download and returns the bundle ID to open. The first snapshot must succeed without activating the target. The simulator’s reported capabilities determine the result in `data.stage`:
+The CLI renews an existing daemon lease from source staging through verification. A vendor can still end an idle simulator during a long build. Hosted Limrun and Revyl simulators can expire after five idle minutes. If renewal fails, the build continues and the CLI still tries to install the download. If the device is gone, `build_lease_lost` names the saved file. Run `agent-device disconnect` in that session, then connect again and run the printed install command.
+
+While the builder runs, press Ctrl-C to stop renewing the lease and request build cancellation. The CLI waits up to 10 seconds for confirmation. Press Ctrl-C again to stop waiting. The job may still be running if you leave before confirmation. If the builder returns the app during the wait, the cancellation error includes the saved path and install command.
+
+When a simulator is available, install checks the download and returns the bundle ID to open. The first snapshot must succeed without activating the target. The simulator’s reported capabilities determine the result in `data.stage`:
 
 - `confirmed` — On simulators that support `prepare`, including Limrun iOS, the CLI starts the iOS runner. It must report `runningForeground` for the same bundle in the same session. A system sheet the app opens, such as a web sign-in, is fine if the app remains in the foreground. A failed runner check fails verification.
 - `opened` — On simulators without `prepare`, including Revyl iOS, the app was installed and opened. The device cannot confirm that it stays in the foreground.
 
-If install or verification fails or you cancel during those steps, the CLI keeps the download in a private folder. Check the file before you retry with the printed `agent-device install` command. Remove it when you finish. With `--json`, read `error.details.stage`, `error.details.artifactPath` and `error.hint`. Both successful outcomes remove the download.
+If install or verification fails or you cancel during those steps, the CLI keeps the download in a private folder. Check the file before you retry with the printed `agent-device install` command. Remove it when you finish. With `--json`, read `error.details.stage`, `error.details.artifactPath` and `error.hint`. The CLI removes the download after `opened` or `confirmed`.
 
 A successful build can still have a job warning. Check the build and job IDs before retrying. The vendor enforces `--max-build-minutes` on the build even if contact is lost. Some builders take additional time for queueing and preparation. A lost create reply leaves `error.details.job.state` as `unknown` until the job ID is known. Only a definite refusal reports `not-started`. Warnings about retained files are separate from compute status.
 
@@ -1779,6 +1787,12 @@ Run `build` inside a Git working tree. For example, use `agent-device build --se
 - The preview omits likely secrets even when tracked. The case-insensitive filename check covers `.env`, `.env.*`, `.envrc`, `*.env`, `credentials.json`, `.npmrc`, `.netrc`, `id_rsa`, `id_ecdsa`, `id_ed25519` and the extensions `.pem`, `.key`, `.p8`, `.p12`, `.pfx`, `.mobileprovision`, `.keystore` and `.jks`. `GoogleService-Info.plist` and `google-services.json` follow the ordinary tracking rules. Review all files for secrets. The check uses names only. A project `.npmrc` can contain a registry token.
 - Links need a target in the staged tree. A link outside the repository, a submodule or a selected Git LFS pointer stops the preview. For pointers, run `git lfs pull` and retry.
 - With `--json`, `data.files` lists each path, byte count, edit status and link target when applicable. `data.omitted` gives each omitted tracked path and its reason (`secret`, `missing`, `hidden-edits` or `target-omitted`).
+
+### Build timings
+
+After a successful build, the CLI shows the total elapsed time and the two longest measured stages. With `--json`, read `data.timings` on success or `error.details.timings` after a failure or cancellation. A stage that was running when the command stopped counts up to that moment. Time between stages contributes only to the total. Timings stay on your machine.
+
+Each entry has a `stage` and a duration in whole milliseconds, for example `{"stage":"compiling","ms":18500}`. The CLI measures `staging`, `installing` and `opening`. Only simulators with `prepare` run `verifying`. Builders can report `queued`, `preparing`, `uploading`, `compiling` and `downloading`. Stages appear in the order they first ran. Repeated stages add to their first entry. Unreported stages are absent, so the entries can add up to less than the total.
 
 ## App install (in-place)
 

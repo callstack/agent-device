@@ -3345,18 +3345,26 @@ Exact behavior: `agent-device help build`.
 
 Use `--builder` to preview a destination offline. See [Build an iOS app with Limrun](/docs/limrun#build-an-ios-app) for an example. The secret check looks at file names only.
 
-For a paid build, pass the name of the build account key variable with `--build-key-env`. Device credentials do not select the build account. Select a booted iOS simulator with `--session`, `--device` or `--udid`. With `--send-source`, the CLI stages the current working files again, checks support for `install`, `open` and `snapshot`, and sends that copy. It never books a simulator.
+For a paid build, pass the name of the build account key variable with `--build-key-env`. Device credentials do not select the build account. With `--send-source`, the CLI stages the working files again and tells you before upload whether it will install the app. It never books a simulator.
+
+If you select a device, target, simulator set, session (including `AGENT_DEVICE_SESSION`), daemon, saved connection or lease, the CLI requires a booted iOS simulator with `install`, `open` and `snapshot`. If it cannot use that target, it stops before upload. With no selection, it checks for booted iPhone and iPad simulators. If several match, select one explicitly. If a booted simulator lacks a required command, the CLI stops before upload.
+
+For hosted devices, **build first, then connect and install**. This avoids paying for an idle simulator during compilation. With no selection and no booted iPhone or iPad simulator, the build succeeds with `data.stage` set to `built`. The app stays in a private folder without being installed or opened. After connecting, run the printed install command. Add `--session <name>` for a named connection. In JSON, use `data.artifactPath` and `data.installCommand`. Remove the file when you finish.
 
 If the plugin store or a module registered for the builder fails to load, `build_plugin_load_failed` includes the load error and any available repair instructions. If the CLI cannot read a selected catalog plugin’s `package.json`, it reports `plugin-unavailable`. Run `agent-device plugins list --json` to inspect the installed plugins. If a loaded plugin lacks build support, update it or choose another builder.
 
 For a hosted simulator, pass its `--session`. For a local simulator, use a separate local session with `--session` and select a booted simulator with `--udid`. A device selector cannot override a hosted session.
 
-Install checks the download and returns the bundle ID to open. The first snapshot must succeed without activating the target. The simulator’s reported capabilities determine the result in `data.stage`:
+The CLI renews an existing daemon lease from source staging through verification. A vendor can still end an idle simulator during a long build. Hosted Limrun and Revyl simulators can expire after five idle minutes. If renewal fails, the build continues and the CLI still tries to install the download. If the device is gone, `build_lease_lost` names the saved file. Run `agent-device disconnect` in that session, then connect again and run the printed install command.
+
+While the builder runs, press Ctrl-C to stop renewing the lease and request build cancellation. The CLI waits up to 10 seconds for confirmation. Press Ctrl-C again to stop waiting. The job may still be running if you leave before confirmation. If the builder returns the app during the wait, the cancellation error includes the saved path and install command.
+
+When a simulator is available, install checks the download and returns the bundle ID to open. The first snapshot must succeed without activating the target. The simulator’s reported capabilities determine the result in `data.stage`:
 
 * `confirmed` — On simulators that support `prepare`, including Limrun iOS, the CLI starts the iOS runner. It must report `runningForeground` for the same bundle in the same session. A system sheet the app opens, such as a web sign-in, is fine if the app remains in the foreground. A failed runner check fails verification.
 * `opened` — On simulators without `prepare`, including Revyl iOS, the app was installed and opened. The device cannot confirm that it stays in the foreground.
 
-If install or verification fails or you cancel during those steps, the CLI keeps the download in a private folder. Check the file before you retry with the printed `agent-device install` command. Remove it when you finish. With `--json`, read `error.details.stage`, `error.details.artifactPath` and `error.hint`. Both successful outcomes remove the download.
+If install or verification fails or you cancel during those steps, the CLI keeps the download in a private folder. Check the file before you retry with the printed `agent-device install` command. Remove it when you finish. With `--json`, read `error.details.stage`, `error.details.artifactPath` and `error.hint`. The CLI removes the download after `opened` or `confirmed`.
 
 A successful build can still have a job warning. Check the build and job IDs before retrying. The vendor enforces `--max-build-minutes` on the build even if contact is lost. Some builders take additional time for queueing and preparation. A lost create reply leaves `error.details.job.state` as `unknown` until the job ID is known. Only a definite refusal reports `not-started`. Warnings about retained files are separate from compute status.
 
@@ -3368,6 +3376,12 @@ Run `build` inside a Git working tree. For example, use `agent-device build --se
 * The preview omits likely secrets even when tracked. The case-insensitive filename check covers `.env`, `.env.*`, `.envrc`, `*.env`, `credentials.json`, `.npmrc`, `.netrc`, `id_rsa`, `id_ecdsa`, `id_ed25519` and the extensions `.pem`, `.key`, `.p8`, `.p12`, `.pfx`, `.mobileprovision`, `.keystore` and `.jks`. `GoogleService-Info.plist` and `google-services.json` follow the ordinary tracking rules. Review all files for secrets. The check uses names only. A project `.npmrc` can contain a registry token.
 * Links need a target in the staged tree. A link outside the repository, a submodule or a selected Git LFS pointer stops the preview. For pointers, run `git lfs pull` and retry.
 * With `--json`, `data.files` lists each path, byte count, edit status and link target when applicable. `data.omitted` gives each omitted tracked path and its reason (`secret`, `missing`, `hidden-edits` or `target-omitted`).
+
+### Build timings
+
+After a successful build, the CLI shows the total elapsed time and the two longest measured stages. With `--json`, read `data.timings` on success or `error.details.timings` after a failure or cancellation. A stage that was running when the command stopped counts up to that moment. Time between stages contributes only to the total. Timings stay on your machine.
+
+Each entry has a `stage` and a duration in whole milliseconds, for example `{"stage":"compiling","ms":18500}`. The CLI measures `staging`, `installing` and `opening`. Only simulators with `prepare` run `verifying`. Builders can report `queued`, `preparing`, `uploading`, `compiling` and `downloading`. Stages appear in the order they first ran. Repeated stages add to their first entry. Unreported stages are absent, so the entries can add up to less than the total.
 
 ## App install (in-place)
 
@@ -5579,7 +5593,8 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `build_staging_failed`         | The working files could not be staged.                                                                                        |
 | `build_output_unavailable`     | The builder must return a regular file directly inside its private output directory.                                          |
 | `build_canceled`               | The caller canceled the build. After download, use artifactPath to retry install.                                             |
-| `build_device_unavailable`     | Select a booted iOS simulator that supports install, open and snapshot before starting a build.                               |
+| `build_device_unavailable`     | Device selection failed. Check the connection or select a booted iOS simulator with install, open and snapshot.               |
+| `build_lease_lost`             | The simulator lease ended. Disconnect, connect again and install the download at artifactPath.                                |
 | `build_install_failed`         | Install failed or did not identify an iOS bundle in the selected session. Retry install with artifactPath.                    |
 | `build_open_unconfirmed`       | Open did not capture the installed app without activating the target. The archive is at artifactPath.                         |
 | `build_foreground_unconfirmed` | The simulator supports prepare but the runner did not confirm the same app in the foreground. The archive is at artifactPath. |
@@ -6637,6 +6652,7 @@ These reasons can come from more than one command.
 | `device-spec-unsupported`            | The request picks a device by OS version, image tag, device mode, baseline, slim simulator features, or class, and nothing on its path honours a spec. |
 | `device-spec-invalid`                | A device-spec key was given a value of the wrong type.                                                                                                 |
 | `provider-instance-ended`            | The device instance behind the lease ended outside the daemon, which ends the lease with it.                                                           |
+| `provider-session-gone`              | The device session no longer exists at the provider.                                                                                                   |
 | `lease-connection-closed`            | The provider closed this lease’s device connection for good; a later call cannot reach the device.                                                     |
 | `LEASE_SESSION_MISMATCH`             | The lease scope of the request differs from the lease of its session; `details.field` names the field.                                                 |
 | `LEASE_OUTPUT_MISMATCH`              | The request does not send the id of the lease that produced the artifact or diagnostics record.                                                        |
@@ -6895,7 +6911,6 @@ These reasons can come from more than one command.
 | `provider-unconfirmed`               | agent-device could not confirm the outcome of the request; check the session before retrying.                 |
 | `provider-unreachable`               | Revyl never answered the request, or the connection to its backend failed.                                    |
 | `provider-auth-rejected`             | Revyl rejected the credentials on the request.                                                                |
-| `provider-session-gone`              | The session the request addresses no longer exists at Revyl.                                                  |
 | `provider-conflict`                  | Revyl rejected the request because its state conflicts with what it asks for.                                 |
 | `provider-request-failed`            | Revyl refused a request it never routed, with a status that settles the failure.                              |
 | `request_timeout`                    | Revyl gave no response before the request’s own deadline passed.                                              |
@@ -7602,11 +7617,14 @@ For Android, install Android SDK Platform-Tools and put `adb` on PATH on the mac
 
 ## Build an iOS app
 
-Specify a scheme and a limit of 1 to 60 minutes. The Limrun SDK waits at most one hour. Preview the [build source](/docs/commands#build-and-verify-an-ios-app) offline, then approve a paid build with the name of your build account key variable.
+Specify a scheme and a limit of 1 to 60 minutes. The Limrun SDK waits at most one hour. Preview the [build source](/docs/commands#build-and-verify-an-ios-app) offline, then approve a paid build with the name of your build account key variable. To avoid paying for an idle hosted simulator, build before connecting. With no selected device or booted iPhone or iPad simulator, the CLI saves the app. Use the printed path in the last command.
 
 ```bash
+unset AGENT_DEVICE_SESSION
 agent-device build --builder limrun --platform ios --scheme Demo --max-build-minutes 15
-agent-device build --builder limrun --platform ios --scheme Demo --max-build-minutes 15 --session demo --build-key-env MY_BUILD_KEY --send-source
+agent-device build --builder limrun --platform ios --scheme Demo --max-build-minutes 15 --build-key-env MY_BUILD_KEY --send-source
+agent-device connect limrun --session demo --platform ios
+agent-device install /path/to/app.tar.gz --platform ios --session demo
 ```
 
 At the Git root, Limrun detects the project. In a subfolder, the builder looks for one staged Xcode workspace or project, an Expo dependency in `package.json`, then a workspace or project under `ios/`. A workspace takes precedence over a project in the same folder. For a subfolder app, include a `package.json` at the repository root (a workspace root with its lockfile works) to avoid `no .xcodeproj found`. The upload includes staged files from the whole repository.
@@ -8369,6 +8387,16 @@ Incompatible contract changes require a new `apiVersion`; there is no compatibil
 ### Credentials
 
 List the environment variables the provider reads in `credentials.variables`. A local daemon keeps the values it started with; when the shell holds different ones, the first command that allocates a lease refuses with reason `provider-credentials-changed` until the daemon is stopped. The check treats a whitespace-only value as unset. If a lease reads fewer variables on one backend, narrow them with `credentials.byBackend`, for example `{ "android-instance": ["EXAMPLE_API_KEY"] }`. The Limrun plugin declares its account variables and each platform’s instance variables this way, so a change to the iOS instance variables does not invalidate an Android lease. Credentials the caller passes as factory options are not in the environment, so list no variable for them.
+
+### Build cancellation
+
+When `BuildContext.signal` aborts, stop the remote job and call `ended()` only after the provider confirms that billing has stopped. The CLI waits up to 10 seconds after abort.
+
+### Build stages
+
+A provider with `build.run(request, context)` can report [build stages](/docs/commands#build-timings) through `BuildContext`. Call `context.stage?.('uploading')` immediately before sending the source. Use `queued` while waiting for capacity, `preparing` for setup, `compiling` when compilation starts and `downloading` before fetching the app. Skip stages the builder cannot observe.
+
+A named call ends the previous stage and starts the next. Call `context.stage?.()` without a name to end a stage before cleanup or other unmeasured work. The CLI measures elapsed time locally and adds repeated intervals together. Optional chaining keeps the plugin compatible with older CLIs. Stage reporting does not replace `started({ id })` or `ended()`.
 
 ### Connect
 
@@ -9486,6 +9514,8 @@ To use a staging or private Revyl backend, set `REVYL_API_URL` to its origin, fo
 [Compare Revyl with other hosted providers](https://router.agent-device.dev/providers) by price, connect time and supported features.
 
 `agent-device connect cloud` can book a Revyl device through [DeviceRouter](/docs/device-clouds#devicerouter) without a Revyl API key. `REVYL_API_KEY` is not used, and `disconnect` ends the session through DeviceRouter. DeviceRouter issues a token that works only for that session. The plugin sends device actions straight to Revyl with that token. For `install`, it asks DeviceRouter at `https://api.agent-device.dev` for an upload URL and to start the install, with a second token that works only there. The app uploads to the returned URL without either token, and the plugin checks the install status on Revyl with the session token. Each token goes only to its own destination. DeviceRouter books Revyl only for agent-device 0.22.2 or later.
+
+A booked Revyl device can expire after any five-minute pause between device commands. Run `agent-device disconnect` in that session, then connect again. If the device expired during a build, the CLI keeps the app. Run the printed install command after connecting.
 
 The token can end before the session does. Device commands then fail with `cloud_attachment_token_rejected`; run the same `connect cloud` again to renew it for the same device. `connect cloud` also renews a token that ends within 5 minutes.
 
