@@ -90,7 +90,8 @@ export async function prepareVerification(
     );
   const scope = { ...selection, device: undefined, udid: selected.id };
   function retry(archive: string) {
-    const args = ['agent-device', 'install', archive, '--platform', 'ios', '--udid', selected.id];
+    const args = ['agent-device', 'install', archive, '--platform', 'ios'];
+    if (!flags.leaseId) args.push('--udid', selected.id);
     if (session) args.push('--session', session);
     if (iosSimulatorDeviceSet) args.push('--ios-simulator-device-set', iosSimulatorDeviceSet);
     if (flags.stateDir) args.push('--state-dir', flags.stateDir);
@@ -98,17 +99,11 @@ export async function prepareVerification(
     if (flags.daemonBaseUrl) args.push('--daemon-base-url', flags.daemonBaseUrl);
     return args.map(shellQuoteIfNeeded).join(' ');
   }
-  return async (
-    file: string,
-    cleanup: BuildCleanup,
-    build: Record<string, unknown>,
-    leaseLost: boolean,
-  ) => {
+  return async (file: string, cleanup: BuildCleanup, build: Record<string, unknown>) => {
     const artifactPath = await keepDownload(file, cleanup.outDir, build);
     let step: 'install' | 'open' | 'foreground' = 'install';
     let bundleId: string | undefined;
     try {
-      if (leaseLost) throw new Error('The simulator lease ended during the build.');
       const installed = await client.apps.install({ ...scope, appPath: artifactPath });
       bundleId = installed.bundleId;
       if (
@@ -143,7 +138,7 @@ export async function prepareVerification(
     } catch (error) {
       cleanup.keep = true;
       const stage = step === 'install' ? 'built' : 'installed';
-      const { message, reason } = verificationFailure(step, signal.aborted, leaseLost, error);
+      const { message, reason } = verificationFailure(step, signal.aborted, error);
       throw new AppError(
         'COMMAND_FAILED',
         `${message} ${errorMessage(error)} Kept ${artifactPath}`,
@@ -164,7 +159,6 @@ export async function prepareVerification(
 function verificationFailure(
   step: 'install' | 'open' | 'foreground',
   canceled: boolean,
-  leaseLost: boolean,
   error: unknown,
 ) {
   if (canceled)
@@ -173,7 +167,6 @@ function verificationFailure(
       message: `Build verification canceled during ${step}.`,
     };
   if (
-    leaseLost ||
     isInactiveLeaseError(error) ||
     isLeaseConnectionClosedError(error) ||
     isProviderInstanceEndedError(error)

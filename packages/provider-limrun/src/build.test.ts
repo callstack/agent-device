@@ -52,7 +52,6 @@ function setup() {
   const context = {
     env: { AGENT_DEVICE_BUILD_KEY: 'fixture' },
     signal: controller.signal,
-    cancelGraceMs: 10_000,
     started: vi.fn(),
     ended: vi.fn(),
     log: vi.fn(),

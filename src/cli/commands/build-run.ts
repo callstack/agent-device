@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { keepLeaseDuring } from '@agent-device/daemon-client';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { registerDiagnosticSensitiveValue } from '@agent-device/host-kit/diagnostics';
 import { loadProviderPlugin } from '../connection/provider-policy.ts';
@@ -175,43 +174,35 @@ export async function approvedBuild(
     ...callbacks,
     env: { AGENT_DEVICE_BUILD_KEY: key },
     signal,
-    cancelGraceMs: CANCEL_GRACE_MS,
   };
   const run = () => waitForBuild(signal, cleanup, () => build.run(request, context));
-  const { leaseId, session } = flags;
-  const renew = leaseId
-    ? (signal: AbortSignal) =>
-        client.leases.heartbeat({ leaseId, session, requestId: randomUUID(), signal })
-    : undefined;
-  const { value: output, leaseLost } = await keepLeaseDuring(signal, renew, run).catch(
-    (error: unknown) => {
-      const failure = pluginFailure(error, key);
-      if (
-        current().state === 'unknown' &&
-        error instanceof AppError &&
-        error.details?.dispatched === 'no'
-      )
-        throw new AppError(
-          error.code,
-          `No build was started. ${failure.message}`,
-          {
-            ...JOB.refused,
-            job: { state: 'not-started' },
-            pluginReason: failure.pluginReason,
-            dispatched: 'no',
-          },
-          failure.cause,
-        );
-      throw jobFailure(current(), buildId, maxMinutes, signal.aborted, preview, failure);
-    },
-  );
+  const output = await run().catch((error: unknown) => {
+    const failure = pluginFailure(error, key);
+    if (
+      current().state === 'unknown' &&
+      error instanceof AppError &&
+      error.details?.dispatched === 'no'
+    )
+      throw new AppError(
+        error.code,
+        `No build was started. ${failure.message}`,
+        {
+          ...JOB.refused,
+          job: { state: 'not-started' },
+          pluginReason: failure.pluginReason,
+          dispatched: 'no',
+        },
+        failure.cause,
+      );
+    throw jobFailure(current(), buildId, maxMinutes, signal.aborted, preview, failure);
+  });
   const job = current();
   if (signal.aborted)
     throw jobFailure(job, buildId, maxMinutes, true, preview, pluginFailure(signal.reason, key));
   const warning =
     job.state === 'ended' ? undefined : `Build ${buildId}. ${jobStatus(job, maxMinutes)}`;
   if (warning) callbacks.log(warning);
-  const result = await verify(output.artifactPath, cleanup, { buildId, job, warning }, leaseLost);
+  const result = await verify(output.artifactPath, cleanup, { buildId, job, warning });
   return { buildId, job, warning, ...result };
 }
 
@@ -235,10 +226,14 @@ function jobFailure(
   const omitted = preview.omitted.map((f) => f.path);
   const reason =
     job.state !== 'ended' ? JOB.uncertain : canceled ? VERIFICATION.canceled : JOB.failed;
+  const status =
+    canceled && job.state !== 'ended'
+      ? `Cancellation requested for build ${buildId}.`
+      : `Build ${buildId} ${canceled ? 'canceled' : 'failed'}.`;
   const files = omitted.length ? ' Omitted tracked files: ' + JSON.stringify(omitted) : '';
   return new AppError(
     'COMMAND_FAILED',
-    `Build ${buildId} ${canceled ? 'canceled' : 'failed'}. ${jobStatus(job, maxMinutes)} ${failure.message}${files}`,
+    `${status} ${jobStatus(job, maxMinutes)} ${failure.message}${files}`,
     {
       ...reason,
       buildId,

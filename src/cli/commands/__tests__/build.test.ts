@@ -208,7 +208,7 @@ test.each([
   [false, true],
   [false, false],
 ])('runs the approved CLI on the selected simulator (ended=%s, json=%s)', async (ended, json) => {
-  const { calls, sendToDaemon } = fakeDevice();
+  const { calls, deviceTransport: sendToDaemon } = fakeDevice();
   let root = '';
   const host = fakeBuilder(async (request, ctx) => {
     root = path.dirname(request.sourceDir);
@@ -252,7 +252,7 @@ test.each([
 test.each([true, false])(
   'reports opened on a simulator without prepare (json=%s)',
   async (json) => {
-    const { calls, sendToDaemon } = fakeDevice('no prepare');
+    const { calls, deviceTransport: sendToDaemon } = fakeDevice('no prepare');
     const host = fakeBuilder(async ({ outDir }, ctx) => {
       ctx.started({ id: 'job' });
       ctx.ended();
@@ -503,66 +503,64 @@ test('reports definite refusal separately from a lost reply', async () => {
   });
 });
 
-test.each(['leased', 'local', 'lost', 'cancel'])(
+test.each(['leased', 'staging', 'local', 'lost', 'refused', 'cancel'])(
   'protects the build device (%s)',
   async (scenario) => {
-    const controller = new AbortController();
     const { client, calls, beats, scopes, leaseId } = fakeLease(scenario);
-    const flags = { ...approval, leaseId };
-    const started = Promise.withResolvers<void>();
-    const finish = Promise.withResolvers<void>();
+    const flags = { ...approval, leaseId, json: true };
     let root = '';
     const host = fakeBuilder(async ({ outDir }, ctx) => {
       root = path.dirname(outDir);
       ctx.started({ id: 'job' });
-      started.resolve();
-      await finish.promise;
+      await vi.advanceTimersByTimeAsync(39_000);
+      if (scenario === 'cancel') process.listeners('SIGINT').at(-1)!('SIGINT');
+      await vi.advanceTimersByTimeAsync(scenario === 'cancel' ? 4000 : 64_000);
       ctx.ended();
       ctx.signal.throwIfAborted();
       return artifact(outDir);
     });
-    await withCapturedStderrAsync(async () => {
-      const result = withBuildSource(host, [], controller.signal, async (preview, dir, cleanup) => {
-        vi.useFakeTimers({ now: 0, toFake: ['Date', 'setTimeout', 'clearTimeout'] });
-        const { signal } = controller;
-        return approvedBuild(flags, host.env, preview, dir, signal, client, 'ok', cleanup);
+    if (scenario === 'staging') {
+      const copy = fs.promises.copyFile;
+      vi.spyOn(fs.promises, 'copyFile').mockImplementationOnce(async (...args) => {
+        await vi.advanceTimersByTimeAsync(61_000);
+        await copy(...args);
       });
-      try {
-        await started.promise;
-        await vi.advanceTimersByTimeAsync(39_000);
-        if (scenario === 'cancel') controller.abort();
-        await vi.advanceTimersByTimeAsync(scenario === 'cancel' ? 4000 : 64_000);
-        finish.resolve();
+    }
+    vi.useFakeTimers({ now: 0, toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    try {
+      await withCapturedStderrAsync(async () => {
+        const result = withCapturedStdoutAsync(() => sendBuild(host, flags, client));
         if (scenario === 'cancel') {
-          await expect(result).rejects.toHaveProperty('details.reason', 'build_canceled');
-          expect(beats).toEqual([0, 20_000]);
-        } else if (scenario === 'lost') {
-          const file = path.join(root, 'app.tar.gz');
           await expect(result).rejects.toMatchObject({
+            message: expect.stringMatching(/^Build .* canceled\. Job job ended\./),
+            details: { reason: 'build_canceled' },
+          });
+        } else if (scenario === 'lost') {
+          const failure = await result.catch((error: AppError) => error);
+          const file = path.join(root, 'app.tar.gz');
+          expect(failure).toMatchObject({
             message: expect.stringContaining('device is no longer available'),
             details: {
               reason: 'build_lease_lost',
               stage: 'built',
               artifactPath: file,
-              hint: expect.stringContaining('agent-device install'),
+              hint: `agent-device install ${file} --platform ios --session demo`,
             },
           });
           expect(fs.readFileSync(file, 'utf8')).toBe('download');
-          expect(calls).toEqual(['capabilities']);
-          expect(beats).toEqual([0, 20_000]);
-        } else {
-          await expect(result).resolves.toHaveProperty('stage', 'confirmed');
-          expect(beats).toEqual(leaseId ? [0, 20_000, 40_000, 60_000, 80_000, 100_000] : []);
-        }
-        for (const meta of scopes)
-          expect(meta).toMatchObject({ leaseId, tenantId: 'tenant', runId: 'run' });
-        expect(vi.getTimerCount()).toBe(0);
-      } finally {
-        vi.useRealTimers();
-        finish.resolve();
-        if (root) fs.rmSync(root, { recursive: true, force: true });
-      }
-    });
+          expect(calls).toEqual(['capabilities', 'install']);
+        } else expect(JSON.parse(await result).data.stage).toBe('confirmed');
+      });
+      const duration = scenario === 'staging' ? 164_000 : scenario === 'leased' ? 103_000 : 39_000;
+      const expected = Array.from({ length: Math.ceil(duration / 20_000) }, (_, i) => i * 20_000);
+      expect(beats).toEqual(leaseId ? expected : []);
+      for (const meta of scopes)
+        expect(meta).toMatchObject({ leaseId, tenantId: 'tenant', runId: 'run' });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+      if (root) fs.rmSync(root, { recursive: true, force: true });
+    }
   },
 );
 
@@ -585,7 +583,9 @@ test('bounds cancellation but keeps both directories until the builder settles',
     });
     try {
       const checked = expect(result).rejects.toMatchObject({
-        message: expect.stringContaining('stuck may still be running'),
+        message: expect.stringMatching(
+          /^Cancellation requested for build .*\. Job stuck may still be running/,
+        ),
         details: { reason: 'build_end_unconfirmed', job: { state: 'running', id: 'stuck' } },
       });
       await vi.waitFor(() => assert.ok(controller.signal.aborted));

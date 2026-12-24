@@ -58,7 +58,7 @@ function stateReply(scenario: string, prepared: boolean) {
 
 export function fakeDevice(scenario = '', controller = new AbortController()) {
   const calls: string[] = [];
-  const sendToDaemon: AgentDeviceDaemonTransport = async (request) => {
+  const deviceTransport: AgentDeviceDaemonTransport = async (request) => {
     const { command, positionals, session, flags } = request;
     calls.push(command);
     assert.equal(session, 'demo');
@@ -97,7 +97,11 @@ export function fakeDevice(scenario = '', controller = new AbortController()) {
     assert.equal(command, 'appstate');
     return ok(stateReply(scenario, calls.includes('prepare')));
   };
-  return { calls, sendToDaemon, client: createAgentDeviceClient({}, { transport: sendToDaemon }) };
+  return {
+    calls,
+    deviceTransport,
+    client: createAgentDeviceClient({}, { transport: deviceTransport }),
+  };
 }
 
 export function artifact(outDir: string) {
@@ -108,22 +112,22 @@ export function artifact(outDir: string) {
 
 export function fakeLease(scenario: string) {
   const leaseId = scenario === 'local' ? undefined : 'a'.repeat(32);
-  const { sendToDaemon, calls } = fakeDevice();
+  const { deviceTransport, calls } = fakeDevice(scenario === 'lost' ? 'lease ended' : '');
   const beats: number[] = [];
   const scopes: unknown[] = [];
   let expiresAt = 60_000;
   const transport: AgentDeviceDaemonTransport = async (request) => {
-    if (request.command !== 'lease_heartbeat') return sendToDaemon(request);
+    if (request.command !== 'lease_heartbeat') return deviceTransport(request);
     const heartbeatAt = Date.now();
     beats.push(heartbeatAt);
     scopes.push(request.meta);
-    if (heartbeatAt >= expiresAt || (scenario === 'lost' && beats.length === 2))
+    if (heartbeatAt >= expiresAt || (['lost', 'refused'].includes(scenario) && beats.length === 2))
       return {
         ok: false,
         error: {
           code: 'UNAUTHORIZED',
           message: 'Lease is not active',
-          details: { reason: 'LEASE_NOT_FOUND' },
+          details: { reason: scenario === 'refused' ? 'LEASE_SCOPE_MISMATCH' : 'LEASE_NOT_FOUND' },
         },
       };
     expiresAt = heartbeatAt + 60_000;

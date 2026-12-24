@@ -1,4 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { keepLeaseDuring } from '@agent-device/daemon-client';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import type { CliFlags } from '@agent-device/contracts/command';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
@@ -35,10 +37,22 @@ async function withBuildSignal(work: (signal: AbortSignal) => Promise<void>) {
 export function sendBuild(host: HostEnvironment, flags: CliFlags, client: AgentDeviceClient) {
   return withBuildSignal(async (signal) => {
     const extra = flags.sendFile ?? [];
-    const data = await withBuildSource(host, extra, signal, (preview, dir, cleanup) => {
-      const message = `Approved ${summary(preview, flags.builder).total}. ${warning}`;
-      return approvedBuild(flags, host.env, preview, dir, signal, client, message, cleanup);
-    });
+    const { leaseId } = flags;
+    const renew = leaseId
+      ? (signal: AbortSignal) =>
+          client.leases.heartbeat({
+            leaseId,
+            session: flags.session,
+            requestId: randomUUID(),
+            signal,
+          })
+      : undefined;
+    const data = await keepLeaseDuring(signal, renew, () =>
+      withBuildSource(host, extra, signal, (preview, dir, cleanup) => {
+        const message = `Approved ${summary(preview, flags.builder).total}. ${warning}`;
+        return approvedBuild(flags, host.env, preview, dir, signal, client, message, cleanup);
+      }),
+    );
     const { buildId, bundleId, session } = data;
     await writeCommandOutput(flags, data, () =>
       data.stage === 'opened'

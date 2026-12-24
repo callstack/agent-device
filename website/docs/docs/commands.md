@@ -1764,7 +1764,7 @@ If the plugin store or a module registered for the builder fails to load, `build
 
 For a hosted simulator, pass its `--session`. For a local simulator, use a separate local session with `--session` and select a booted simulator with `--udid`. A device selector cannot override a hosted session.
 
-The CLI renews an existing device lease while the builder works. If the lease ends, the build continues. On a successful download, `build_lease_lost` names the saved file. Reconnect and run the printed install command.
+The CLI renews an existing device lease from source staging through verification. If renewal fails, the build continues and the CLI still tries to install the download. If the device is gone, `build_lease_lost` names the saved file. Reconnect and run the printed install command.
 
 While the builder runs, press Ctrl-C to stop renewing the lease and request build cancellation. The CLI waits up to 10 seconds for confirmation. Press Ctrl-C again to stop waiting. The job may still be running if you leave before confirmation.
 

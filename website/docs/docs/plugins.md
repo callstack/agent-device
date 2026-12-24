@@ -184,7 +184,7 @@ List the environment variables the provider reads in `credentials.variables`. A 
 
 ### Build cancellation
 
-When `BuildContext.signal` aborts, stop the remote job within `BuildContext.cancelGraceMs` and call `ended()` only after the provider confirms that billing has stopped. The CLI allows 10 seconds. Older clients that omit the field allow 3 seconds.
+When `BuildContext.signal` aborts, stop the remote job and call `ended()` only after the provider confirms that billing has stopped. The CLI waits up to 10 seconds after abort.
 
 ### Connect
 

@@ -42,8 +42,8 @@ async function terminate(api: Limrun, id: string, context: BuildContext) {
   const deadline = new AbortController();
   const { signal } = deadline;
   const expire = () => deadline.abort();
-  // Leave time for the CLI to receive the confirmation. Older CLIs allow three seconds.
-  const cancelMs = Math.max(0, (context.cancelGraceMs ?? 3000) - 500);
+  // Leave time for the CLI to receive the confirmation.
+  const cancelMs = 9500;
   let timer = setTimeout(expire, context.signal.aborted ? cancelMs : 30000);
   const shorten = () => {
     clearTimeout(timer);
@@ -211,7 +211,7 @@ async function compile(
 }
 
 async function recoverCreate(api: Limrun, buildId: string, context: BuildContext) {
-  const signal = AbortSignal.timeout(context.signal.aborted ? 400 : 2000);
+  const signal = AbortSignal.timeout(2000);
   const page = await api.xcodeInstances
     .list({ labelSelector: `buildId=${buildId}` }, { signal })
     .catch(() => undefined);
