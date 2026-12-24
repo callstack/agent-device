@@ -12,7 +12,7 @@ export async function prepareCloudSessionRequest(
 ): Promise<CloudSessionRequest> {
   const plugins = await timings.measure('plugins', async () => {
     if (flags.platform === 'harmonyos') {
-      const { checkHostedHarmony } = await import('../../hosted-harmony.ts');
+      const { checkHostedHarmony } = await import('../../platform-runtime/hosted-harmony.ts');
       await checkHostedHarmony(host);
     }
     return hostedPluginAccepts(host.env);

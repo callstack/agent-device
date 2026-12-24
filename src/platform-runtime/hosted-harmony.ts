@@ -1,6 +1,6 @@
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { AppError } from '@agent-device/kernel/errors';
-import { startInstalledPlatforms } from './platform-runtime/installed-platforms.ts';
+import { startInstalledPlatforms } from './installed-platforms.ts';
 
 /** An attachment daemon must never load other store packages that claim this family. */
 export async function startHostedHarmony(host: HostEnvironment) {

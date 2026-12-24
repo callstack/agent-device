@@ -28,7 +28,7 @@ export function createProviderHostCapabilities(host: HostEnvironment): ProviderH
   return Object.freeze({
     stateDir,
     async loadHarmony(port, directory) {
-      const { startHostedHarmony } = await import('./hosted-harmony.ts');
+      const { startHostedHarmony } = await import('./platform-runtime/hosted-harmony.ts');
       const installed = await startHostedHarmony(host);
       try {
         const binding = await installed.bindProvider(port, directory);
