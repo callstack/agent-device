@@ -53,6 +53,8 @@ import {
   type ConnectionLocation,
 } from '../connection/cloud-connection-record.ts';
 import {
+  cloudReceiptsEnabled,
+  readCloudConnectionQuietly,
   sendReceiptWithin,
   cleanupFailureCodes,
   closeHostedGeneration,
@@ -263,7 +265,7 @@ async function connectSignedIn(
     }
     // After the result and outside the lock, within a short cap; a late report stays saved.
     const committed = readCloudConnectionQuietly(location);
-    if (committed) {
+    if (committed && cloudReceiptsEnabled(host)) {
       await timings.measure('receipt', () => sendReceiptWithin(location, committed, access));
     }
     return connected === true;
@@ -376,15 +378,6 @@ function refuseForcedTargetSwitch(flags: CliFlags, previous: RemoteConnectionSta
       hint: 'Run agent-device disconnect --session <name> first, then connect with --target.',
     },
   );
-}
-
-function readCloudConnectionQuietly(location: ConnectionLocation): CloudConnectionRecord | null {
-  try {
-    return readCloudConnection(location);
-  } catch {
-    // The locked read reports an unusable record.
-    return null;
-  }
 }
 
 /** The same options on a committed generation that the current account owns. */
@@ -678,10 +671,17 @@ async function publishHostedGeneration(options: {
       leaseId: observed.state.leaseId,
       budget,
     });
-    commitHostedGeneration(location, minted, observed.state, {
-      device: observed.device,
-      timings: timings.receiptTimings(),
-    });
+    commitHostedGeneration(
+      location,
+      minted,
+      observed.state,
+      cloudReceiptsEnabled(params.host)
+        ? {
+            device: observed.device,
+            timings: timings.receiptTimings(),
+          }
+        : undefined,
+    );
     return minted;
   });
   return {

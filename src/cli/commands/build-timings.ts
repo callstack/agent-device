@@ -2,18 +2,25 @@ import { BUILDER_STAGES } from '@agent-device/plugins/contract';
 import { startStageTimings } from '../stage-timings.ts';
 
 type BuilderStage = (typeof BUILDER_STAGES)[number];
-type BuildStage = BuilderStage | 'staging' | 'installing' | 'opening' | 'verifying';
+export type BuildStage = BuilderStage | 'staging' | 'installing' | 'opening' | 'verifying';
 
 export function startBuildTimings() {
   const clock = startStageTimings<BuildStage>();
-  let end = clock.begin('staging');
+  let last: BuildStage | undefined = 'staging';
+  let end = clock.begin(last);
   let builderFinished = false;
   function stage(name: BuildStage) {
     end();
+    last = name;
     end = clock.begin(name);
   }
   return {
     stage,
+    elapsedMs: clock.elapsedMs,
+    lastStage: () => last,
+    staged() {
+      last = undefined;
+    },
     end: () => end(),
     entries: clock.includingRunning,
     pluginStage(name?: BuilderStage) {

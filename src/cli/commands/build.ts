@@ -5,11 +5,14 @@ import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import type { CliFlags } from '@agent-device/contracts/command';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
-import { asAppError } from '@agent-device/kernel/errors';
+import { asAppError, isRequestCanceledDetails, type AppError } from '@agent-device/kernel/errors';
 import { writeStderr } from '../process-exit.ts';
 import { startBuildTimings } from './build-timings.ts';
-import { approvedBuild, checkBuildPlatform } from './build-run.ts';
+import { approvedBuild, checkBuildPlatform, JOB } from './build-run.ts';
 import { type Preview, withBuildSource } from './build-source.ts';
+import { VERIFICATION } from './build-verify.ts';
+import { pluginConnectionInventory } from '@agent-device/plugins/connection';
+import { buildReceipt, type CloudBuildReceipt } from '../connection/build-receipt.ts';
 import { writeCommandOutput } from './shared.ts';
 
 function size(bytes: number) {
@@ -37,7 +40,48 @@ async function withBuildSignal(work: (signal: AbortSignal) => Promise<void>) {
   }
 }
 
-export function sendBuild(host: HostEnvironment, flags: CliFlags, client: AgentDeviceClient) {
+type ReceiptTarget = { cliVersion: string; record: (receipt: CloudBuildReceipt) => void };
+
+function reportBuild(
+  target: ReceiptTarget,
+  host: HostEnvironment,
+  flags: CliFlags,
+  clock: ReturnType<typeof startBuildTimings>,
+  failure?: AppError,
+) {
+  const { builder, configuration, platform } = flags;
+  if (platform !== 'ios' && platform !== 'android') return;
+  const reason = failure?.details?.reason;
+  const cancelled =
+    reason === VERIFICATION.canceled.reason || isRequestCanceledDetails(failure?.details);
+  const known = [...Object.values(JOB), ...Object.values(VERIFICATION)].find(
+    (row) => row.reason === reason,
+  );
+  const plugin = pluginConnectionInventory(host.env).find(
+    (entry) => entry.provider === builder && entry.state === 'active',
+  );
+  target.record(
+    buildReceipt({
+      builder,
+      builderVersion: plugin?.version,
+      platform,
+      configuration,
+      cliVersion: target.cliVersion,
+      outcome: !failure ? 'succeeded' : cancelled ? 'cancelled' : 'failed',
+      reason: known?.reason,
+      failedStage: clock.lastStage(),
+      elapsedMs: clock.elapsedMs(),
+      timings: clock.entries(),
+    }),
+  );
+}
+
+export function sendBuild(
+  host: HostEnvironment,
+  flags: CliFlags,
+  client: AgentDeviceClient,
+  receipt?: ReceiptTarget,
+) {
   return withBuildSignal(async (signal) => {
     const extra = flags.sendFile ?? [];
     const { leaseId } = flags;
@@ -56,8 +100,9 @@ export function sendBuild(host: HostEnvironment, flags: CliFlags, client: AgentD
         host,
         extra,
         signal,
-        (preview, sourceDir, cleanup) =>
-          approvedBuild({
+        (preview, sourceDir, cleanup) => {
+          clock.staged();
+          return approvedBuild({
             flags,
             env: host.env,
             preview,
@@ -67,14 +112,17 @@ export function sendBuild(host: HostEnvironment, flags: CliFlags, client: AgentD
             approval: `Approved ${summary(preview, flags.builder).total}. ${warning}`,
             cleanup,
             timings: clock,
-          }).finally(clock.end),
+          }).finally(clock.end);
+        },
         clock.end,
       ),
     ).catch((error: unknown) => {
       const failure = asAppError(error);
       failure.details = { ...failure.details, timings: clock.entries() };
+      if (receipt) reportBuild(receipt, host, flags, clock, failure);
       throw failure;
     });
+    if (receipt && result.stage !== 'built') reportBuild(receipt, host, flags, clock);
     const data = { ...result, timings: clock.entries() };
     if (!flags.json) writeStderr(clock.summary() + '\n');
     await writeCommandOutput(flags, data, () => {

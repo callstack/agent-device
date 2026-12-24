@@ -11,7 +11,7 @@ import { writeStderr } from '../process-exit.ts';
 import type { BuildTimings } from './build-timings.ts';
 import type { BuildCleanup, Preview } from './build-source.ts';
 
-const JOB = {
+export const JOB = {
   // Specify --send-source, a builder, iOS and a positive vendor time limit.
   options: { reason: 'build_invalid_options' },
   // Name an environment variable that holds the build account key.

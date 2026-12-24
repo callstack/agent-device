@@ -23,6 +23,8 @@ import {
   settleCloudCharge,
   lookupCloudSession,
   postCloudReadinessReceipt,
+  postCloudReceipt,
+  RECEIPT_TIMEOUT_MS,
   type CloudSessionRequest,
   type CreatedCloudSession,
 } from './cloud-session-api.ts';
@@ -178,9 +180,9 @@ export function commitHostedGeneration(
   location: ConnectionLocation,
   ready: ReadyTarget,
   state: RemoteConnectionState,
-  observation: { device?: CloudReceiptDevice; timings?: ReceiptTiming[] } = {},
+  observation?: { device?: CloudReceiptDevice; timings?: ReceiptTiming[] },
 ): void {
-  const { device, timings } = observation;
+  const { device, timings } = observation ?? {};
   const record = readCloudConnection(location);
   const binding = state.cloudSession;
   if (
@@ -201,7 +203,7 @@ export function commitHostedGeneration(
     ...(ready.target.id
       ? { target: { platform: ready.target.platform, id: ready.target.id } }
       : {}),
-    receipt: {
+    receipt: observation && {
       elapsedMs: ready.elapsedMs,
       ...(device ? { device } : {}),
       ...(timings?.length ? { timings } : {}),
@@ -575,7 +577,9 @@ async function releaseProxyFrontTeardownLease(
   }
 }
 
-function readCloudConnectionQuietly(location: ConnectionLocation): CloudConnectionRecord | null {
+export function readCloudConnectionQuietly(
+  location: ConnectionLocation,
+): CloudConnectionRecord | null {
   try {
     return readCloudConnection(location);
   } catch {
@@ -610,8 +614,9 @@ async function sendHostedReceipt(
   await tryWithConnectionLock(location, forget);
 }
 
-/** The longest a command waits at exit for the receipt; a later delivery retries it. */
-const RECEIPT_EXIT_CAP_MS = 1_000;
+export function cloudReceiptsEnabled(host: HostEnvironment) {
+  return host.env.AGENT_DEVICE_NO_CLOUD_RECEIPTS !== '1';
+}
 
 /** Sends the receipt within the exit cap. It never fails the caller. */
 export async function sendReceiptWithin(
@@ -619,18 +624,30 @@ export async function sendReceiptWithin(
   record: CloudConnectionRecord,
   access: HostedCloudAccess,
 ): Promise<void> {
-  await settleWithin(() => sendHostedReceipt(location, record, access), RECEIPT_EXIT_CAP_MS).catch(
+  await settleWithin(() => sendHostedReceipt(location, record, access), RECEIPT_TIMEOUT_MS).catch(
     () => undefined,
   );
 }
 
-/** Retries a saved receipt on activity in its session, without the lock or a wait on dispatch. */
-export async function retryHostedReceipt(
+/** Retry readiness on activity, or report a build once for the exact booking it used. */
+export async function sendSavedSessionReceipt(
   location: ConnectionLocation,
   host: HostEnvironment,
+  build?: { binding: CloudSessionBinding; receipt: import('./build-receipt.ts').CloudBuildReceipt },
 ): Promise<void> {
+  if (!cloudReceiptsEnabled(host)) return;
   const record = readCloudConnectionQuietly(location);
-  if (record?.phase !== 'committed' || !record.receipt) return;
+  if (record?.phase !== 'committed' || !record.id) return;
+  const { id, generation, origin } = record;
+  if (
+    build
+      ? build.binding.id !== id ||
+        build.binding.generation !== generation ||
+        build.binding.baseUrl !== origin
+      : !record.receipt
+  )
+    return;
+  const signal = AbortSignal.timeout(RECEIPT_TIMEOUT_MS);
   const send = async () => {
     const access = await resolveHostedCloudAccess({
       env: host.env,
@@ -638,9 +655,12 @@ export async function retryHostedReceipt(
       interactive: false,
       savedOrigin: record.origin,
     });
-    if (sameHostedAccount(record, access)) await sendHostedReceipt(location, record, access);
+    if (signal.aborted || !sameHostedAccount(record, access)) return;
+    if (build)
+      await postCloudReceipt(access, id, generation, 'build-receipts', build.receipt, signal);
+    else await sendHostedReceipt(location, record, access);
   };
-  await settleWithin(send, RECEIPT_EXIT_CAP_MS).catch(() => undefined);
+  await settleWithin(send, RECEIPT_TIMEOUT_MS).catch(() => undefined);
 }
 
 /** Pins disconnect to one generation before it waits. Only the owning caller can interrupt it. */
@@ -725,7 +745,8 @@ async function endVerifiedBrokerSession(
   const brokerRelease = await verifyBrokerRelease(options);
   if (record?.phase === 'pending') takePendingConnect(location, record.generation);
   // The broker takes a first receipt only while the session runs: one capped attempt before end.
-  if (brokerRelease && record) await sendReceiptWithin(location, record, brokerRelease.access);
+  if (brokerRelease && record && cloudReceiptsEnabled(options.host))
+    await sendReceiptWithin(location, record, brokerRelease.access);
   const release = await releaseBrokerSession(brokerRelease, waitForCharge);
   if (release) {
     // A proof written from the state alone records the account that confirmed the release.

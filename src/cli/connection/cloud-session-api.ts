@@ -80,7 +80,7 @@ export type CreatedCloudSession = CloudGrant & {
   fallbackFrom?: string[];
 };
 
-const READINESS_RECEIPT_TIMEOUT_MS = 2_000;
+export const RECEIPT_TIMEOUT_MS = 1_000;
 
 const SESSIONS_PATH = '/v1/sessions';
 const PRELOADED_SESSIONS_PATH = '/v1/sessions/preloaded';
@@ -592,32 +592,40 @@ export type CloudReadinessReceipt = {
  * Reports one readiness observation with the original create key. 204 accepts it, also on replay;
  * 404, 409 and 422 reject it for good. Any other answer leaves the receipt for a later attempt.
  */
-export async function postCloudReadinessReceipt(
+export function postCloudReadinessReceipt(
   access: CloudAccess,
   id: string,
   key: string,
   { elapsedMs, device, timings }: CloudReadinessReceipt,
 ): Promise<ReadinessReceiptOutcome> {
-  if (!isSessionId(id)) throw invalidSession();
-  assertSafeAllocationId(id, access);
+  return postCloudReceipt(access, id, key, 'readiness', {
+    elapsedMs,
+    ...(device ? { device } : {}),
+    ...(timings?.length ? { timings } : {}),
+  });
+}
+
+export async function postCloudReceipt(
+  access: CloudAccess,
+  id: string,
+  key: string,
+  route: 'readiness' | 'build-receipts',
+  receipt: CloudReadinessReceipt | import('./build-receipt.ts').CloudBuildReceipt,
+  signal = AbortSignal.timeout(RECEIPT_TIMEOUT_MS),
+): Promise<ReadinessReceiptOutcome> {
+  const url = sessionUrl(access, id);
+  url.pathname += `/${route}`;
   try {
-    const response = await fetchCloudApi(
-      new URL(`${SESSIONS_PATH}/${id}/readiness`, access.cloudBaseUrl),
-      {
-        method: 'POST',
-        headers: {
-          authorization: `Bearer ${access.accessToken}`,
-          'content-type': 'application/json',
-          'Idempotency-Key': key,
-        },
-        body: JSON.stringify({
-          elapsedMs,
-          ...(device ? { device } : {}),
-          ...(timings?.length ? { timings } : {}),
-        }),
-        signal: AbortSignal.timeout(READINESS_RECEIPT_TIMEOUT_MS),
+    const response = await fetchCloudApi(url, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${access.accessToken}`,
+        'content-type': 'application/json',
+        'Idempotency-Key': key,
       },
-    );
+      body: JSON.stringify(receipt),
+      signal,
+    });
     await response.body?.cancel().catch(() => undefined);
     if (response.status === 204 || response.status === 200) return 'accepted';
     if ([404, 409, 422].includes(response.status)) return 'rejected';
