@@ -285,6 +285,7 @@ const installCases = [
   { setup: 'alias', read: true, expected: artifactId },
   { setup: 'retargeted', read: false, expected: undefined },
   { setup: 'parent', read: true, expected: artifactId },
+  { setup: 'moved-parent', read: false, expected: undefined },
   { setup: 'plist', read: false, expected: undefined },
   { setup: 'link', read: false, expected: undefined },
   { setup: 'timeout', read: true, expected: undefined },
@@ -293,16 +294,16 @@ const installCases = [
 
 function installFixture(identity: (typeof installCases)[number]['setup']) {
   const root = mkdtempForTestSync('agent-device-uploaded-artifact-');
-  if (identity === 'parent') {
+  const parentLink = identity === 'parent' || identity === 'moved-parent';
+  if (parentLink) {
     fs.mkdirSync(path.join(root, 'nested', 'dir'), { recursive: true });
     fs.symlinkSync(path.join(root, 'nested', 'dir'), path.join(root, 'link'), 'dir');
   }
   const folder = identity === 'plist' || identity === 'link';
   const alias = identity === 'alias' || identity === 'retargeted';
-  const appPath =
-    identity === 'parent'
-      ? root + '/link/../Sample.zip'
-      : path.join(root, folder ? 'Sample.app' : 'Sample.zip');
+  const appPath = parentLink
+    ? root + '/link/../Sample.zip'
+    : path.join(root, folder ? 'Sample.app' : 'Sample.zip');
   if (folder) fs.mkdirSync(appPath);
   const file = folder ? path.join(appPath, 'Info.plist') : appPath;
   if (identity === 'link') fs.symlinkSync('elsewhere', file);
@@ -312,12 +313,17 @@ function installFixture(identity: (typeof installCases)[number]['setup']) {
   } else fs.writeFileSync(file, 'placeholder');
   const resolved = path.join(
     fs.realpathSync.native(root),
-    identity === 'parent' ? 'nested' : '',
+    parentLink ? 'nested' : '',
     path.basename(appPath),
   );
   const uploadedArtifactId = trackUploadedArtifact({ artifactPath: appPath, tempDir: root });
   const supplied = identity === 'provider';
   mockDeployAppRuntime.mockImplementation(async () => {
+    if (identity === 'moved-parent') {
+      fs.unlinkSync(path.join(root, 'link'));
+      fs.symlinkSync(path.join(root, 'nested'), path.join(root, 'link'), 'dir');
+      fs.writeFileSync(file, 'replacement');
+    }
     if (identity === 'retargeted') {
       fs.writeFileSync(path.join(root, 'another'), 'replacement');
       fs.unlinkSync(file);

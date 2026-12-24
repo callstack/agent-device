@@ -438,9 +438,13 @@ function prepareInstallIdentity(
 ) {
   const ios = isIosFamily(device);
   const source = ios ? installIdentitySource(appPath) : undefined;
+  function sourceUnchanged() {
+    const current = installIdentitySource(appPath);
+    return source && current?.file === source.file && current.stamp === source.stamp;
+  }
   return async (deployment: AppDeploymentResult) => {
     if (!ios || deployment.bundleId) return deployment;
-    if (!source || source.stamp !== installIdentityStamp(source.file)) {
+    if (!source || !sourceUnchanged()) {
       reportIdentityFailure(source ? 'changed' : 'missing');
       return deployment;
     }
@@ -451,7 +455,7 @@ function prepareInstallIdentity(
       req.meta?.requestId,
     );
     if (!bundleId) return deployment;
-    if (source.stamp === installIdentityStamp(source.file)) return { ...deployment, bundleId };
+    if (sourceUnchanged()) return { ...deployment, bundleId };
     reportIdentityFailure('changed');
     return deployment;
   };
@@ -461,7 +465,7 @@ function installIdentitySource(appPath: string) {
   try {
     const file = path.join(fs.realpathSync.native(path.dirname(appPath)), path.basename(appPath));
     const stamp = installIdentityStamp(file);
-    return stamp && { file, stamp };
+    if (stamp) return { file, stamp };
   } catch {
     return undefined;
   }
