@@ -134,7 +134,20 @@ test('a helper that leaves the choice to the host is followed by one adb launch'
     launchedAppBundleId: pkg,
     otherLauncherActivities: [`${pkg}/.Second`],
   });
-  expect(hostShell.mock.calls.filter(([args]) => args[2] === 'start')).toHaveLength(1);
+  expect(hostShell.mock.calls.map(([args]) => args).filter((args) => args[2] === 'start')).toEqual([
+    [
+      'shell',
+      'am',
+      'start',
+      '-W',
+      '-a',
+      'android.intent.action.MAIN',
+      '-c',
+      'android.intent.category.LAUNCHER',
+      '-n',
+      `${pkg}/.Main`,
+    ],
+  ]);
 });
 
 test('a helper launch that am reports as failed is never launched again', async () => {
