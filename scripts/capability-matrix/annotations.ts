@@ -46,8 +46,8 @@ export type CellQualification = Readonly<{
   exceptSubjects?: Readonly<Record<string, readonly string[]>>;
 }>;
 
-export type FactRow = Readonly<{
-  id: string;
+export type FactRow<Id extends string = string> = Readonly<{
+  id: Id;
   /** What a reader would type to ask for this. */
   label: string;
   /** The runtime-fact commands this row reports. All of them must share one answer per target. */
@@ -69,10 +69,10 @@ export type FactRow = Readonly<{
   cells?: Readonly<Record<string, CellQualification>>;
 }>;
 
-export type MatrixSection = Readonly<{
+export type MatrixSection<Id extends string = string> = Readonly<{
   id: string;
   title: string;
-  rows: readonly FactRow[];
+  rows: readonly FactRow<Id>[];
 }>;
 
 export type ScopeRow = Readonly<{
@@ -97,7 +97,11 @@ const vegaSnapshotWithoutAudit = {
   admits: ['captureSnapshot'],
 } satisfies CellQualification;
 
-export const MATRIX_SECTIONS: readonly MatrixSection[] = [
+function defineSections<const Id extends string>(sections: readonly MatrixSection<Id>[]) {
+  return sections;
+}
+
+export const MATRIX_SECTIONS = defineSections([
   {
     id: 'inspect',
     title: 'Inspect and verify the UI',
@@ -717,7 +721,9 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
       },
     ],
   },
-];
+]);
+
+export type RowId = (typeof MATRIX_SECTIONS)[number]['rows'][number]['id'];
 
 /**
  * Capabilities the runtime facts do not decide: they are host tools, daemon

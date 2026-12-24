@@ -129,7 +129,20 @@ To book an ADC Android phone for Metro, use version 0.22.11 or later of both `ag
 agent-device connect cloud --platform android --max-minutes 10 --max-usd 0.50 --vendor adc --needs metro-tunnel --session metro-phone
 ```
 
-With a local daemon and an ADC Android phone or a Limrun device, start Metro in your project and run `agent-device open <app> --metro-port 8085 --session metro-phone` after `connect cloud`. Substitute your port. The client verifies the project before opening the app. No public tunnel is needed. When you finish, run `agent-device disconnect --session metro-phone` to remove the route and release the device. For Limrun, book with `--vendor limrun --needs metro-tunnel`. The capability alone also matches public tunnels.
+To book Limrun Android instead of ADC, use this command with your unique session name. The `metro-tunnel` capability alone also matches public tunnels.
+
+```bash
+agent-device connect cloud --platform android --max-minutes 10 --max-usd 0.50 --vendor limrun --needs metro-tunnel --session metro-phone
+```
+
+With either provider and a local daemon, start Metro in your project. Install your development APK and open it in the session you booked. Substitute your package name, APK path and Metro port.
+
+```bash
+agent-device install com.example.app ./app.apk --session metro-phone
+agent-device open com.example.app --metro-port 8085 --session metro-phone
+```
+
+The client verifies the project before opening the app. No public tunnel is needed. When you finish, run `agent-device disconnect --session metro-phone` to remove the route and release the device.
 
 - **Limrun Android:** verified live with a development client and Metro over `adb reverse`.
 - **Limrun iOS:** verified live. `--metro-port` forwards `localhost:<port>` through the instance's destination tunnel with network inspection off. Network capture uses the same tunnel, so a session that already captures traffic must route Metro through it. See [local Metro on Limrun](/docs/limrun#connect-an-app-to-local-metro).
