@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
-import { runCmd, runCmdSync, withCommandExecutorOverride } from '@agent-device/host-kit/command';
+import { runCmd, withCommandExecutorOverride } from '@agent-device/host-kit/command';
 import {
   mkdtempForTestSync,
   pluginSource,
@@ -13,9 +13,11 @@ import {
 } from '@agent-device/test-kit';
 import * as store from '@agent-device/plugins/store';
 import type { AgentDeviceDaemonTransport } from '@agent-device/contracts/client';
-import type { BuildSupport } from '@agent-device/plugins/contract';
 import {
   artifact,
+  checkout,
+  fakeBuilder,
+  buildHost,
   device,
   fakeDevice,
   fakeLease,
@@ -39,24 +41,6 @@ vi.mock('@limrun/api', () => ({
   },
 }));
 afterEach(() => vi.restoreAllMocks());
-
-function checkout(files: Record<string, string> = {}) {
-  const cwd = mkdtempForTestSync('build-repo-');
-  const home = path.join(cwd, '.git');
-  const env = { PATH: process.env.PATH, HOME: home, AGENT_DEVICE_HOME: home };
-  const git = (...args: string[]) => runCmdSync('git', args, { cwd, env });
-  const write = (file: string, data: string) => fs.writeFileSync(path.join(cwd, file), data);
-  git('init', '-q');
-  for (const [name, bytes] of Object.entries(files)) write(name, bytes);
-  git('add', '-f', '.');
-  const author = ['-c', 'user.name=Test', '-c', 'user.email=test@example.com'];
-  git(...author, 'commit', '--allow-empty', '-qm', 'initial');
-  const controller = new AbortController();
-  const host = { cwd, env };
-  const preview = (extra: string[] = []) =>
-    withBuildSource(host, extra, controller.signal, async (data) => data);
-  return { host, git, write, preview, controller, cwd };
-}
 
 test('keeps ignored tracked Xcode settings without marking clean CRLF conversions edited', async () => {
   const { git, preview } = checkout({
@@ -187,25 +171,6 @@ test('limits text omissions and keeps every path in JSON', async () => {
   assert.equal((await preview()).omitted.length, 25);
 });
 
-function fakeBuilder(run?: BuildSupport['run'], name = 'fake') {
-  const provider = {
-    kind: 'provider',
-    provider: name,
-    credentials: { variables: [] },
-    build: run && { run },
-    setup: () => assert.fail('device setup'),
-  };
-  vi.spyOn(store, 'storePluginCandidates').mockResolvedValue([
-    { source: 'store', load: () => ({ apiVersion: 3, contributes: [provider] }) },
-  ]);
-  return buildHost();
-}
-
-function buildHost() {
-  const { host } = checkout({ app: 'source', '.env': 'omitted' });
-  return { ...host, env: { ...host.env, FIXTURE: 'fixture-value', DEVICE: 'unrelated' } };
-}
-
 test('adds repeated builder stages in first-run order and ignores unknown and late stages', async () => {
   let lateStage: () => void;
   let now = 0;
@@ -297,7 +262,10 @@ test.each([
       );
     assert.doesNotMatch(text, /failed|fixture-value/);
   });
-  assert.match(log, /file names only.*\nBuild .*\nJob queued\nretained app \[redacted\]/);
+  assert.match(
+    log,
+    /file names only.*Will install.*\nBuild .*\nJob queued\nretained app \[redacted\]/,
+  );
   if (!json) assert.match(log, /Total [\d.]+s \(.*s, .*s\)/);
   if (!ended) assert.match(log, /Build .* Job queued may still be running/);
   assert.doesNotMatch(log, /fixture-value|failed/);
@@ -337,6 +305,7 @@ test.each([
   ['install', 'build_install_failed', 'built'],
   ['booking ended', 'build_lease_lost', 'built'],
   ['snapshot ended', 'build_lease_lost', 'installed'],
+  ['cancel during download', 'build_canceled', 'built'],
   ['cancel before install', 'build_canceled', 'built'],
   ['cancel install', 'build_canceled', 'built'],
   ['cancel open', 'build_canceled', 'installed'],
@@ -366,6 +335,7 @@ test.each([
     root = path.dirname(request.outDir);
     ctx.started({ id: 'job' });
     ctx.ended();
+    if (scenario === 'cancel during download') controller.abort();
     fs.mkdirSync(path.join(request.outDir, 'sync'));
     return artifact(request.outDir);
   });
@@ -385,7 +355,7 @@ test.each([
       const file = path.join(root, 'app.tar.gz');
       expect(error.details).toMatchObject({ reason, stage, artifactPath: file });
       assert.ok(error.message.includes(file));
-      if (scenario === 'cancel before install') {
+      if (scenario === 'cancel before install' || scenario === 'cancel during download') {
         expect(calls).toEqual(['capabilities']);
         expect(timings.entries().map((t) => t.stage)).not.toContain('installing');
       }

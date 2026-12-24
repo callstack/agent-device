@@ -1,9 +1,52 @@
+import { vi } from 'vitest';
+import * as store from '@agent-device/plugins/store';
+import type { BuildSupport } from '@agent-device/plugins/contract';
+import { mkdtempForTestSync } from '@agent-device/test-kit';
+import { runCmdSync } from '@agent-device/host-kit/command';
+import { withBuildSource } from '../build-source.ts';
 import { parseArgs } from '../../parser/args.ts';
 import { createAgentDeviceClient } from '@agent-device/client';
 import type { AgentDeviceDaemonTransport } from '@agent-device/contracts/client';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+
+export function checkout(files: Record<string, string> = {}) {
+  const cwd = mkdtempForTestSync('build-repo-');
+  const home = path.join(cwd, '.git');
+  const env = { PATH: process.env.PATH, HOME: home, AGENT_DEVICE_HOME: home };
+  const git = (...args: string[]) => runCmdSync('git', args, { cwd, env });
+  const write = (file: string, data: string) => fs.writeFileSync(path.join(cwd, file), data);
+  git('init', '-q');
+  for (const [name, bytes] of Object.entries(files)) write(name, bytes);
+  git('add', '-f', '.');
+  const author = ['-c', 'user.name=Test', '-c', 'user.email=test@example.com'];
+  git(...author, 'commit', '--allow-empty', '-qm', 'initial');
+  const controller = new AbortController();
+  const host = { cwd, env };
+  const preview = (extra: string[] = []) =>
+    withBuildSource(host, extra, controller.signal, async (data) => data);
+  return { host, git, write, preview, controller, cwd };
+}
+
+export function fakeBuilder(run?: BuildSupport['run'], name = 'fake') {
+  const provider = {
+    kind: 'provider',
+    provider: name,
+    credentials: { variables: [] },
+    build: run && { run },
+    setup: () => assert.fail('device setup'),
+  };
+  vi.spyOn(store, 'storePluginCandidates').mockResolvedValue([
+    { source: 'store', load: () => ({ apiVersion: 3, contributes: [provider] }) },
+  ]);
+  return buildHost();
+}
+
+export function buildHost() {
+  const { host } = checkout({ app: 'source', '.env': 'omitted' });
+  return { ...host, env: { ...host.env, FIXTURE: 'fixture-value', DEVICE: 'unrelated' } };
+}
 
 export const approvalArgs =
   'build --builder fake --platform ios --max-build-minutes 5 --build-key-env FIXTURE --send-source --session demo --udid sim'.split(
@@ -75,9 +118,14 @@ export function fakeDevice(scenario = '', controller = new AbortController()) {
   const deviceTransport: AgentDeviceDaemonTransport = async (request) => {
     const { command, positionals, session, flags } = request;
     calls.push(command);
-    assert.equal(session, 'demo');
-    assert.equal(flags?.udid, 'sim');
+    const auto = scenario === 'auto';
+    assert.equal(session, auto ? 'default' : 'demo');
+    assert.equal(
+      flags?.udid,
+      auto && ['devices', 'capabilities'].includes(command) ? undefined : 'sim',
+    );
     const ok = (data: Record<string, unknown>) => ({ ok: true as const, data });
+    if (command === 'devices') return ok({ devices: [device] });
     if (command === 'capabilities') return ok(capabilitiesReply(scenario));
     if (scenario === `cancel ${command}`) {
       controller.abort();

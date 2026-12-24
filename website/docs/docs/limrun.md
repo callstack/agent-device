@@ -135,11 +135,13 @@ For Android, install Android SDK Platform-Tools and put `adb` on PATH on the mac
 
 ## Build an iOS app
 
-Specify a scheme and a limit of 1 to 60 minutes. The Limrun SDK waits at most one hour. Preview the [build source](/docs/commands#build-and-verify-an-ios-app) offline, then approve a paid build with the name of your build account key variable.
+Specify a scheme and a limit of 1 to 60 minutes. The Limrun SDK waits at most one hour. Preview the [build source](/docs/commands#build-and-verify-an-ios-app) offline, then approve a paid build with the name of your build account key variable. To avoid paying for an idle hosted simulator, build before connecting. With no selected device or booted iPhone or iPad simulator, the CLI saves the app. Use the printed path in the last command.
 
 ```bash
 agent-device build --builder limrun --platform ios --scheme Demo --max-build-minutes 15
-agent-device build --builder limrun --platform ios --scheme Demo --max-build-minutes 15 --session demo --build-key-env MY_BUILD_KEY --send-source
+agent-device build --builder limrun --platform ios --scheme Demo --max-build-minutes 15 --build-key-env MY_BUILD_KEY --send-source
+agent-device connect limrun --session demo --platform ios
+agent-device install /path/to/app.tar.gz --platform ios --session demo
 ```
 
 At the Git root, Limrun detects the project. In a subfolder, the builder looks for one staged Xcode workspace or project, an Expo dependency in `package.json`, then a workspace or project under `ios/`. A workspace takes precedence over a project in the same folder. For a subfolder app, include a `package.json` at the repository root (a workspace root with its lockfile works) to avoid `no .xcodeproj found`. The upload includes staged files from the whole repository.

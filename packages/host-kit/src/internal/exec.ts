@@ -41,7 +41,7 @@ export type {
  * The refusals this module answers with when a host command cannot run or its result cannot be
  * attributed to a host.
  */
-const HOST_COMMAND_REASONS = {
+export const HOST_COMMAND_REASONS = {
   // A subprocess exceeded the maximum output the host buffers.
   outputLimit: { reason: 'command_output_limit' },
   // A command needed the host environment and no `withCommandHost` scope wrapped the call.
