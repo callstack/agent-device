@@ -1,5 +1,5 @@
 import { createServer } from 'node:https';
-import { fork } from 'node:child_process';
+import { ChildProcess, fork } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, readFile, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { createConnection, createServer as createSocketServer } from 'node:net';
@@ -109,6 +109,35 @@ it.skipIf(process.platform === 'win32')(
       await expect(opening).rejects.toMatchObject({ syscall: 'listen' });
     } finally {
       await tunnel.close();
+    }
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
+  'ends readiness but reports a failed process group cleanup on close',
+  async () => {
+    const tunnel = prepareAdb(
+      { url: new URL('wss://adc.test'), token: 'lease' },
+      {},
+      new AbortController().signal,
+    );
+    const failure = new Error('group cleanup failed');
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw failure;
+    });
+    vi.mocked(fork).mockImplementationOnce(() => {
+      const child = new ChildProcess();
+      Object.defineProperty(child, 'pid', { value: 12345 });
+      queueMicrotask(() => child.emit('exit', null, 'SIGKILL'));
+      return child;
+    });
+    try {
+      await expect(tunnel.connect()).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
+      expect(tunnel.closed.aborted).toBe(true);
+      expect(kill).toHaveBeenCalledWith(-12345, 'SIGKILL');
+    } finally {
+      kill.mockRestore();
+      await expect(tunnel.close()).rejects.toBe(failure);
     }
   },
 );

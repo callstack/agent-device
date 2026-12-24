@@ -87,18 +87,14 @@ export function prepareAdb(access: Attach, env: NodeJS.ProcessEnv, signal: Abort
     });
     return closing;
   }
-  let retired = false;
   async function teardown() {
     // Before fork there is no supervisor exit to signal the end of startup.
     if (!supervisor) fault();
-    if (!retired) {
-      // The supervisor can already have retired the paths after losing its parent.
-      try {
-        renameSync(directory, directory + '-closed');
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      }
-      retired = true;
+    // The supervisor or a previous close attempt may already have retired the paths.
+    try {
+      renameSync(directory, directory + '-closed');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
     try {
       const listeners = [control, relay]
@@ -157,6 +153,8 @@ export function prepareAdb(access: Attach, env: NodeJS.ProcessEnv, signal: Abort
             }
             fault();
           });
+    // Wake a pending connect on reaping failure, but keep the rejection for close().
+    void stopped.catch(fault);
     supervisor = { child, stopped };
     const budget = AbortSignal.any([startup, AbortSignal.timeout(45_000)]);
     try {
