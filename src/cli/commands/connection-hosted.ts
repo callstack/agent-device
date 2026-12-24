@@ -423,7 +423,10 @@ function unconfirmedCleanupHint(error: AppError): string {
   }
   // An account refusal's step follows the cleanup guidance in the terminal only (see failure-output.ts).
   if (error.code === 'ACCOUNT_ACTION_REQUIRED') return UNCONFIRMED_CLEANUP_HINT;
-  const keepHint = error instanceof CloudBookingRefused || showsCloudServerProse(error);
+  const keepHint =
+    error instanceof CloudBookingRefused ||
+    showsCloudServerProse(error) ||
+    typeof error.details?.retryAfterSeconds === 'number';
   return keepHint && typeof hint === 'string'
     ? `${hint} ${UNCONFIRMED_CLEANUP_HINT}`
     : UNCONFIRMED_CLEANUP_HINT;
