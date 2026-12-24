@@ -8,8 +8,8 @@ import { Deadline } from '@agent-device/host-kit/retry';
 import { IOS_RUNNER_SCREENSHOT_COPY_TIMEOUT_MS } from './config.ts';
 import {
   copyFileFromIosDevice,
+  createIosDevicectlFailure,
   type IosDevicectlFailedCopy,
-  resolveIosDevicectlHint,
 } from './devicectl.ts';
 
 const IOS_COPY_UNLOCK_HINT =
@@ -75,17 +75,14 @@ export async function copyCoreDeviceRunnerFile(
   const failure =
     failures.find(
       ({ result }) => !`${result.stderr}\n${result.stdout}`.includes(MISSING_CONTAINER_TEXT),
-    ) ?? failures.at(-1);
-  const { stdout = '', stderr = '', exitCode = 1 } = failure?.result ?? {};
+    ) ?? failures.at(-1)!;
+  const { stdout, stderr, exitCode } = failure.result;
   const copyError = stderr.trim() || stdout.trim() || `devicectl exited with code ${exitCode}`;
-  throw new AppError(
-    'COMMAND_FAILED',
+  throw createIosDevicectlFailure(
     `Failed to copy ${isAppGroup ? 'App Group' : 'runner'} file from iOS device: ${copyError}`,
-    {
-      hint:
-        resolveIosDevicectlHint(stdout, stderr, failure?.payload) ??
-        (isAppGroup ? APP_GROUP_COPY_HINT : IOS_COPY_UNLOCK_HINT),
-    },
+    device.id,
+    failure,
+    isAppGroup ? APP_GROUP_COPY_HINT : IOS_COPY_UNLOCK_HINT,
   );
 }
 

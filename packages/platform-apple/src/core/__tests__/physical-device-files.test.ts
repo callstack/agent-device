@@ -94,6 +94,24 @@ test('copyCoreDeviceRunnerFile falls back to stdout when stderr is empty', async
   );
 });
 
+test('copyCoreDeviceRunnerFile keeps the exit code and output of the failed copy', async () => {
+  await withFakeAppleTool(
+    () => ({ exitCode: 3, stdout: 'progress', stderr: 'ERROR: copy failed' }),
+    async () =>
+      await assert.rejects(
+        copyCoreDeviceRunnerFile(IOS_DEVICE, '/tmp/shot.png', '/out/shot.png', process.env),
+        (error: unknown) => {
+          assert.ok(error instanceof AppError);
+          const { exitCode, stdout, stderr, hint } = error.details ?? {};
+          assert.deepEqual([exitCode, stdout, stderr], [3, 'progress', 'ERROR: copy failed']);
+          assert.match(String(hint), /^Unlock the device and retry; file copy/);
+          return true;
+        },
+      ),
+    { device: IOS_DEVICE },
+  );
+});
+
 test('copyCoreDeviceRunnerFile names the exit code when the copy said nothing', async () => {
   await assertCopyFailure(
     () => ({ exitCode: 3, stdout: '', stderr: '' }),
