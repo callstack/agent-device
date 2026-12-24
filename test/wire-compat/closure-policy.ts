@@ -39,10 +39,6 @@ export const WIRE_CLOSURE_WAIVERS: Readonly<Record<string, string>> = {
     "The client process's own environment and working directory, read to resolve local paths. It never crosses the wire; only the paths it helps resolve do, and those are digested through the declarations that use them.",
   'packages/kernel/src/app-error.ts#AppError':
     'The local error CLASS. Only its projection onto the wire is contractual, and that projection is DaemonError, which is listed.',
-  'packages/kernel/src/app-error.ts#AppErrorCode':
-    'Error-code vocabulary is carried as a plain string in DaemonError.code; adding a code cannot change the envelope a peer parses.',
-  'packages/kernel/src/app-error.ts#AppErrorDetails':
-    'Local detail bag behind AppError; the wire form is DaemonError.details, typed as Record<string, unknown> and listed.',
   'packages/daemon-client/src/daemon-client-request.ts#DaemonDispatch':
     'Client-local admission callback. It can allow or refuse an HTTP handoff without changing any request or response fields.',
   'packages/daemon-client/src/daemon-client-metadata.ts#DaemonInfo':
