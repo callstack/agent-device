@@ -32,6 +32,7 @@ struct SnapshotNodeResponse: Encodable {
   let rect: RectResponse?
   let enabled: Bool?
   let selected: Bool?
+  let checked: Bool?
   let hittable: Bool?
   let depth: Int
   let parentIndex: Int?
@@ -499,6 +500,7 @@ private func appendSyntheticSnapshotNode(
       rect: rect,
       enabled: true,
       selected: nil,
+      checked: nil,
       hittable: hittable && rect != nil,
       depth: depth,
       parentIndex: parentIndex,
@@ -631,6 +633,9 @@ private func appendElementSnapshot(
       rect: rect,
       enabled: enabled,
       selected: selected,
+      checked: checkedState(
+        role: role, subrole: subrole,
+        value: numberAttribute(element, attribute: kAXValueAttribute as String)),
       hittable: (enabled ?? true) && rect != nil,
       depth: depth,
       parentIndex: parentIndex,
@@ -754,13 +759,30 @@ func stringAttribute(_ element: AXUIElement, attribute: String) -> String? {
 }
 
 func boolAttribute(_ element: AXUIElement, attribute: String) -> Bool? {
+  return numberAttribute(element, attribute: attribute)?.boolValue
+}
+
+private func numberAttribute(_ element: AXUIElement, attribute: String) -> NSNumber? {
   var value: CFTypeRef?
-  guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
-        let number = value as? NSNumber
+  guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else {
+    return nil
+  }
+  return value as? NSNumber
+}
+
+func checkedState(role: String?, subrole: String?, value: @autoclosure () -> NSNumber?) -> Bool? {
+  // NSSwitch is an AXButton; only its subrole marks it as checkable.
+  guard
+    role == kAXCheckBoxRole as String || role == kAXRadioButtonRole as String
+      || subrole == kAXSwitchSubrole as String
   else {
     return nil
   }
-  return number.boolValue
+  switch value()?.doubleValue {
+  case 0: return false
+  case 1: return true
+  default: return nil
+  }
 }
 
 func elementAttribute(_ element: AXUIElement, attribute: String) -> AXUIElement? {
