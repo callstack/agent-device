@@ -1,5 +1,6 @@
 import { randomInt } from 'node:crypto';
-import type { AddressInfo } from 'node:net';
+import { once } from 'node:events';
+import { createServer, type AddressInfo } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { ProviderHostCapabilities } from 'agent-device/plugins/device-host';
 import type { HarmonyProviderBinding } from '@agent-device/contracts/platform-plugin';
@@ -14,6 +15,23 @@ const BIND_ATTEMPTS = 3;
 // connection of another lease's relay.
 const SERVER_PORTS = [20_000, 32_768] as const;
 
+/** The readiness probe must not reach a server that was there before ours. */
+async function drawServerPort() {
+  for (;;) {
+    const port = randomInt(...SERVER_PORTS);
+    const candidate = createServer();
+    try {
+      await once(candidate.listen(port, '127.0.0.1'), 'listening');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE') continue;
+      throw error;
+    }
+    candidate.close();
+    await once(candidate, 'close');
+    return port;
+  }
+}
+
 type HdcCommands = Pick<HarmonyProviderBinding, 'serverCommand' | 'launch'>;
 
 /** HDC takes only TCP addresses, so its server and the relay listen on loopback ports. */
@@ -21,7 +39,7 @@ function prepareHdc(access: Attach, hdc: HdcCommands, signal: AbortSignal) {
   // HDC finds a taken port only when it starts, so every attempt gets a new port and directory.
   function prepareAttempt() {
     const server = preparePrivateServer(access, signal);
-    const attempt = { server, port: randomInt(...SERVER_PORTS), serial: '', dialed: false };
+    const attempt = { server, port: 0, serial: '', dialed: false };
     // The server dials the relay once. Another local process must not get a second connection.
     server.relay.once('connection', (socket) => {
       attempt.dialed = true;
@@ -34,7 +52,8 @@ function prepareHdc(access: Attach, hdc: HdcCommands, signal: AbortSignal) {
   let closing = false;
   async function open() {
     const attempt = current;
-    const { server, port } = attempt;
+    const { server } = attempt;
+    const port = (attempt.port = await drawServerPort());
     const command = await hdc.serverCommand();
     await server.start('HDC', { ...command, port }, async (budget) => {
       const options = { signal: budget, timeoutMs: 5000 };

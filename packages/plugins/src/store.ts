@@ -745,8 +745,9 @@ export async function changePlugin(
         router || action === 'ensure'
           ? provided.filter((plugin) => !Object.hasOwn(selections, plugin))
           : provided;
-      if (added.length === 0) return;
+      if (action === 'ensure' && added.length === 0) return;
       if (previous?.artifact) throw artifactUpdateRequiresRemove(name);
+      if (added.length === 0) return;
       const requested =
         action === 'update' && isVersionSelector(previous?.version) ? previous.version : version;
       const defaultVersion =

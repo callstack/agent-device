@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
+import { randomInt } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -17,6 +18,11 @@ import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runti
 import { hostedAttachment } from './client.ts';
 import { harmonyRegistration } from './harmony.ts';
 import { lease as adbLease } from './__tests__/runtime-fixtures.ts';
+
+vi.mock('node:crypto', async (importOriginal) => {
+  const crypto = await importOriginal<typeof import('node:crypto')>();
+  return { ...crypto, randomInt: vi.fn(crypto.randomInt) };
+});
 
 const leasePath = '/v2/leases/a0000000-0000-4000-8000-000000000001/hdc';
 const token = 'adc_lease.hdc.phone';
@@ -245,6 +251,25 @@ unix('starts HDC again on a new port when its port is taken', async () => {
     expect(oh.endpoint().port).toBe(Number(bound));
   } finally {
     await oh.stop();
+  }
+});
+
+unix('draws another port when a server already listens on the first one', async () => {
+  const connected = vi.fn();
+  const occupant = createServer(connected).listen(0, '127.0.0.1');
+  await once(occupant, 'listening');
+  const { port } = occupant.address() as AddressInfo;
+  vi.mocked(randomInt).mockImplementationOnce(() => port);
+  const oh = await phone();
+  try {
+    await oh.runtime.leaseLifecycle.allocate!(lease);
+    const starts = await oh.starts();
+    expect(starts).toHaveLength(1);
+    expect(starts).not.toContain(String(port));
+    expect(connected).not.toHaveBeenCalled();
+  } finally {
+    await oh.stop();
+    occupant.close();
   }
 });
 
