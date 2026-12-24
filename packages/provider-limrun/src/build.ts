@@ -214,6 +214,7 @@ async function compile(
 }
 
 async function recoverCreate(api: Limrun, buildId: string, context: BuildContext) {
+  context.stage?.();
   const signal = AbortSignal.timeout(CANCEL_MS.recover);
   const page = await api.xcodeInstances
     .list({ labelSelector: `buildId=${buildId}` }, { signal })

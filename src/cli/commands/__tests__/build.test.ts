@@ -1,5 +1,4 @@
 import { createAgentDeviceClient } from '@agent-device/client';
-import type { AgentDeviceDaemonTransport } from '@agent-device/contracts/client';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -13,12 +12,8 @@ import {
   withCapturedStdoutAsync,
 } from '@agent-device/test-kit';
 import * as store from '@agent-device/plugins/store';
+import type { AgentDeviceDaemonTransport } from '@agent-device/contracts/client';
 import type { BuildSupport } from '@agent-device/plugins/contract';
-import type { AppError } from '@agent-device/kernel/errors';
-import limrun from '@agent-device/limrun';
-import { startBuildTimings } from '../build-timings.ts';
-import { approvedBuild } from '../build-run.ts';
-import { previewBuild, sendBuild } from '../build.ts';
 import {
   artifact,
   device,
@@ -28,6 +23,11 @@ import {
   approval,
   approvalArgs,
 } from './build.fixtures.ts';
+import type { AppError } from '@agent-device/kernel/errors';
+import limrun from '@agent-device/limrun';
+import { startBuildTimings } from '../build-timings.ts';
+import { approvedBuild } from '../build-run.ts';
+import { previewBuild, sendBuild } from '../build.ts';
 import { runCli } from '../../../cli.ts';
 import { withBuildSource } from '../build-source.ts';
 
@@ -337,6 +337,7 @@ test.each([
   ['install', 'build_install_failed', 'built'],
   ['booking ended', 'build_lease_lost', 'built'],
   ['snapshot ended', 'build_lease_lost', 'installed'],
+  ['cancel before install', 'build_canceled', 'built'],
   ['cancel install', 'build_canceled', 'built'],
   ['cancel open', 'build_canceled', 'installed'],
   ...['capture', 'missing snapshot', 'activation', 'wrong open'].map((name) => [
@@ -351,7 +352,15 @@ test.each([
   ]),
 ])('keeps only the download after %s', async (scenario, reason, stage) => {
   const controller = new AbortController();
-  const { client } = fakeDevice(scenario, controller);
+  const { client, calls } = fakeDevice(scenario, controller);
+  const timings = startBuildTimings();
+  if (scenario === 'cancel before install') {
+    const rename = fs.promises.rename;
+    vi.spyOn(fs.promises, 'rename').mockImplementationOnce(async (...args) => {
+      await rename(...args);
+      controller.abort();
+    });
+  }
   let root = '';
   const host = fakeBuilder(async (request, ctx) => {
     root = path.dirname(request.outDir);
@@ -377,13 +386,17 @@ test.each([
         client,
         'approved',
         cleanup,
-        startBuildTimings(),
+        timings,
       ),
     );
     await assert.rejects(result, (error: AppError) => {
       const file = path.join(root, 'app.tar.gz');
       expect(error.details).toMatchObject({ reason, stage, artifactPath: file });
       assert.ok(error.message.includes(file));
+      if (scenario === 'cancel before install') {
+        expect(calls).toEqual(['capabilities']);
+        expect(timings.entries().map((t) => t.stage)).not.toContain('installing');
+      }
       if (scenario === 'install') assert.match(error.message, /Build finished. Install failed/);
       if (reason === 'build_lease_lost')
         assert.match(error.message, /disconnect .*then connect again/);
@@ -432,6 +445,25 @@ test.each(['link', 'outside', 'rename'])(
     assert.deepEqual(calls, ['capabilities']);
   },
 );
+
+test('ends timing when the builder throws synchronously', async () => {
+  let now = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  const host = fakeBuilder((_, ctx) => {
+    ctx.stage?.('queued');
+    now += 10;
+    queueMicrotask(() => {
+      now += 100;
+      ctx.stage?.('preparing');
+    });
+    throw new Error('lost');
+  });
+  await withCapturedStderrAsync(async () => {
+    await expect(sendBuild(host, approval, fakeDevice().client)).rejects.toMatchObject({
+      details: { timings: [{ stage: 'staging' }, { stage: 'queued', ms: 10 }] },
+    });
+  });
+});
 
 test.each(['lost', 'download', 'duplicate start', 'early end'])(
   'reports %s and omitted paths',
@@ -665,17 +697,8 @@ test('bounds cancellation but keeps both directories until the builder settles',
     const { client } = fakeDevice();
     const result = withBuildSource(host, [], signal, async (preview, dir, cleanup) => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-      return approvedBuild(
-        approval,
-        host.env,
-        preview,
-        dir,
-        signal,
-        client,
-        'ok',
-        cleanup,
-        startBuildTimings(),
-      );
+      const clock = startBuildTimings();
+      return approvedBuild(approval, host.env, preview, dir, signal, client, 'ok', cleanup, clock);
     });
     try {
       const checked = expect(result).rejects.toMatchObject({

@@ -465,6 +465,10 @@ test.each(['found', 'delete failed', 'lookup failed', 'empty id'])(
       scenario === 'empty id' ? 'limrun_build_missing_id' : 'limrun_api_failed',
     );
     expect(api.list).toHaveBeenCalledOnce();
+    expect(context.stage.mock.calls).toEqual([['queued'], []]);
+    expect(context.stage.mock.invocationCallOrder[1]).toBeLessThan(
+      api.list.mock.invocationCallOrder[0]!,
+    );
     expect(api.createClient).not.toHaveBeenCalled();
     if (scenario === 'lookup failed') {
       expect(context.started).not.toHaveBeenCalled();
