@@ -16,6 +16,7 @@ import {
   withRequiredAdbDevice,
 } from './adb-failure.ts';
 import type { AndroidAdbExecutorResult } from './adb-transport.ts';
+import { startUntilLaunchEnded } from './launch-ended.ts';
 import {
   androidAdbResultError,
   createAndroidPortReverseManager,
@@ -238,11 +239,16 @@ export async function openAndroidApp(
   const options = normalizeOpenAndroidAppOptions(optionsOrActivity);
   const signal = options.signal ?? new AbortController().signal;
   signal.throwIfAborted();
-  const result = await withRequiredAdbDevice(device.id, () =>
-    startAndroidApp(device, app, { ...options, signal }),
-  );
+  const start = (launchSignal: AbortSignal) =>
+    withRequiredAdbDevice(device.id, () =>
+      startAndroidApp(device, app, { ...options, signal: launchSignal }),
+    );
+  const packageName = options.appBundleId;
+  const result = await (packageName
+    ? startUntilLaunchEnded(device, packageName, signal, start)
+    : start(signal));
   signal.throwIfAborted();
-  return launchedAndroidPackage(result);
+  return result ? launchedAndroidPackage(result) : packageName;
 }
 
 async function startAndroidApp(

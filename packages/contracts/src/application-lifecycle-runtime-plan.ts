@@ -27,7 +27,7 @@ export function resolveOpenApplicationRuntimeUse(input: {
     : openApplicationRuntimeUse;
 }
 
-/** A failed or system-only initial capture can need a live state read and recovery guidance. */
+/** An initial capture that failed or does not show the app can need a live state read and recovery guidance. */
 export const openSnapshotFailureUse = defineUse({
   required: [],
   conditional: ['appState', 'pullDebugCrashes', 'appLogStart'],

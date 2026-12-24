@@ -1,8 +1,11 @@
 import type { AppleApplicationState } from '@agent-device/kernel/snapshot';
 import type { LocalInteractorOperationResolver } from './interactor-operation-binding.ts';
 
-/** A named app requests its live state. An unscoped Android read asks for the foreground app. */
-export type AppStateRuntimeInput = Readonly<{ appBundleId?: string }>;
+/**
+ * A named app requests its live state. Android answers it only for one launch, which
+ * `launchedAtMs` (host clock) identifies. An unscoped Android read asks for the foreground app.
+ */
+export type AppStateRuntimeInput = Readonly<{ appBundleId?: string; launchedAtMs?: number }>;
 
 /** Neutral foreground identity returned by a selected platform/provider runtime. */
 export type AppStateRuntimeResult = Readonly<{
@@ -10,7 +13,7 @@ export type AppStateRuntimeResult = Readonly<{
   activity?: string;
   /**
    * Apple reports the named app's state from an already live runner. Android reports only
-   * `notRunning` when ActivityManager confirms the package has no process.
+   * `notRunning`, when the system recorded that the process of the named launch ended by itself.
    */
   applicationState?: AppleApplicationState;
 }>;

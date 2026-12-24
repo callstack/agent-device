@@ -99,7 +99,7 @@ const OPEN_CLAIM_REASONS = {
 } as const satisfies ReasonTable<'open'>;
 
 export type SessionOpenResult =
-  | Readonly<{ type: 'opened'; response: DaemonResponse; ref: SessionRef }>
+  | Readonly<{ type: 'opened'; response: DaemonResponse; ref: SessionRef; launchedAtMs: number }>
   | Readonly<{ type: 'response'; response: DaemonResponse }>;
 
 type OpenTiming = OpenApplicationTiming & { totalDurationMs?: number };
@@ -466,6 +466,7 @@ async function dispatchAndPublishOpen(
   return {
     type: 'opened',
     ref: nextRef,
+    launchedAtMs: openStartedAtMs,
     response: {
       ok: true,
       data: { ...openResult, ...forward.report },

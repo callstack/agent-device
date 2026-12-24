@@ -25,6 +25,7 @@ import {
 
 const inspectFacts = vi.fn();
 const bindDevice = vi.fn();
+const LAUNCHED_AT_MS = 1_750_000_000_000;
 let sessionStore: ReturnType<typeof makeSessionStore>;
 let ref: ReturnType<typeof sessionStore.publish>;
 
@@ -77,6 +78,7 @@ test('passes a failed open response through untouched', async () => {
     ref,
     logPath: '/tmp/daemon.log',
     sessionStore,
+    launchedAtMs: LAUNCHED_AT_MS,
     openResponse: failedOpenResponse,
     inspectFacts,
     bindDevice,
@@ -95,6 +97,7 @@ test('skips target activation after an unreadable tvOS launch probe', async () =
     ref: sessionStore.publish('tv', makeSession('tv', TVOS_SIMULATOR)),
     logPath: '/tmp/daemon.log',
     sessionStore,
+    launchedAtMs: LAUNCHED_AT_MS,
     openResponse,
     inspectFacts,
     bindDevice,
@@ -115,6 +118,7 @@ test('attaches the initial INTERACTIVE snapshot by delegating to the existing sn
     ref,
     logPath: '/tmp/daemon.log',
     sessionStore,
+    launchedAtMs: LAUNCHED_AT_MS,
     openResponse: okOpenResponse,
     inspectFacts,
     bindDevice,
@@ -166,6 +170,7 @@ function openedApp(
     ref: opened,
     logPath: '/tmp/daemon.log',
     sessionStore,
+    launchedAtMs: LAUNCHED_AT_MS,
     openResponse: {
       ok: true,
       data: {
@@ -210,7 +215,10 @@ test.each([
       },
     });
     const result = await openedApp(undefined, undefined, address);
-    expect(appState).toHaveBeenCalledExactlyOnceWith({ appBundleId: 'com.example.app' });
+    expect(appState).toHaveBeenCalledExactlyOnceWith({
+      appBundleId: 'com.example.app',
+      launchedAtMs: LAUNCHED_AT_MS,
+    });
     expect(result).toMatchObject({
       ok: true,
       data: {
@@ -290,48 +298,77 @@ test.each([{ launchConfirmation: 'unanswered' }, { launchConfirmationProbeFailur
   },
 );
 
-test.each(['notRunning', 'runningBackground', 'unknown', 'unreadable'])(
-  'an Android system-only snapshot checks the named app state (%s)',
-  async (state) => {
-    const snapshot = {
-      nodes: [],
-      androidSnapshot: { backend: 'android-helper', systemSurfaceOnly: true },
-    };
-    dispatchSnapshotViaRuntime.mockResolvedValue({ ok: true, data: snapshot });
-    const appState = vi.fn(async () => {
-      if (state === 'unreadable') throw new Error('adb lost');
-      return { applicationState: state };
-    });
-    bindDevice.mockResolvedValue({
-      operations: { appState },
-      facts: { pullDebugCrashes: { available: false }, appLogStart: { available: true } },
-    });
-    const result = await openedApp(undefined, undefined, 'demo', makeAndroidEmulator());
-    expect(appState).toHaveBeenCalledExactlyOnceWith({ appBundleId: 'com.example.app' });
-    if (state === 'notRunning') {
-      expect(result).toMatchObject({
-        ok: true,
-        data: {
-          initialSnapshotError: {
-            details: { reason: 'app_exited_after_launch' },
-            hint: expect.stringContaining('logs clear --restart --session demo'),
-          },
-          warnings: ['earlier', expect.stringContaining('app exited after launch')],
-        },
-      });
-      expect(result.ok && result.data).not.toHaveProperty('snapshot');
-    } else {
-      expect(result).toEqual({
-        ok: true,
-        data: { session: 'demo', appBundleId: 'com.example.app', warnings: ['earlier'], snapshot },
-      });
-    }
+const launcherSnapshot = {
+  nodes: [],
+  androidSnapshot: {
+    backend: 'android-helper',
+    foregroundWindowPackage: 'com.android.launcher',
   },
-);
+};
+const chooserSnapshot = {
+  nodes: [],
+  androidSnapshot: { backend: 'android-helper', systemSurfaceOnly: true },
+};
 
-test('a successful snapshot never probes the session app', async () => {
-  dispatchSnapshotViaRuntime.mockResolvedValueOnce({ ok: true, data: { nodes: [] } });
-  await openedApp(undefined, undefined, 'demo', makeAndroidEmulator());
+function bindAndroidAppState(appState: () => Promise<{ applicationState?: string }>) {
+  const read = vi.fn(appState);
+  bindDevice.mockResolvedValue({
+    operations: { appState: read },
+    facts: { pullDebugCrashes: { available: false }, appLogStart: { available: true } },
+  });
+  return read;
+}
+
+test('a crash behind the launcher reports the exit instead of the launcher', async () => {
+  dispatchSnapshotViaRuntime.mockResolvedValue({ ok: true, data: launcherSnapshot });
+  const appState = bindAndroidAppState(async () => ({ applicationState: 'notRunning' }));
+  const result = await openedApp(undefined, undefined, 'demo', makeAndroidEmulator());
+  expect(appState).toHaveBeenCalledExactlyOnceWith({
+    appBundleId: 'com.example.app',
+    launchedAtMs: LAUNCHED_AT_MS,
+  });
+  expect(result).toMatchObject({
+    ok: true,
+    data: {
+      initialSnapshotError: {
+        details: { reason: 'app_exited_after_launch' },
+        hint: expect.stringContaining('logs clear --restart --session demo'),
+      },
+      warnings: ['earlier', expect.stringContaining('app exited after launch')],
+    },
+  });
+  expect(result.ok && result.data).not.toHaveProperty('snapshot');
+});
+
+test.each([
+  ['the system chooser', chooserSnapshot, async () => ({})],
+  ['another app', launcherSnapshot, async () => ({})],
+  [
+    'another app and an unreadable state',
+    launcherSnapshot,
+    async () => {
+      throw new Error('adb lost');
+    },
+  ],
+])('without evidence of an exit, open keeps the snapshot of %s', async (_label, snapshot, read) => {
+  dispatchSnapshotViaRuntime.mockResolvedValue({ ok: true, data: snapshot });
+  const appState = bindAndroidAppState(read);
+  expect(await openedApp(undefined, undefined, 'demo', makeAndroidEmulator())).toEqual({
+    ok: true,
+    data: { session: 'demo', appBundleId: 'com.example.app', warnings: ['earlier'], snapshot },
+  });
+  expect(appState).toHaveBeenCalledOnce();
+});
+
+test.each([
+  ['Android', { foregroundWindowPackage: 'com.example.app' }, makeAndroidEmulator],
+  ['Apple', undefined, makeAppleSimulator],
+])('a %s snapshot of the opened app never probes its state', async (_label, metadata, device) => {
+  dispatchSnapshotViaRuntime.mockResolvedValueOnce({
+    ok: true,
+    data: { nodes: [], ...(metadata ? { androidSnapshot: metadata } : {}) },
+  });
+  await openedApp(undefined, undefined, 'demo', device());
   expect(bindDevice).not.toHaveBeenCalled();
 });
 
@@ -366,6 +403,7 @@ test('a snapshot-capture failure never masks the successful open', async () => {
     ref,
     logPath: '/tmp/daemon.log',
     sessionStore,
+    launchedAtMs: LAUNCHED_AT_MS,
     openResponse: { ok: true, data: { session: 'default', warnings: ['pre-existing warning'] } },
     inspectFacts,
     bindDevice,
@@ -410,6 +448,7 @@ test('a THROWN snapshot-capture failure never masks the successful open either',
     ref,
     logPath: '/tmp/daemon.log',
     sessionStore,
+    launchedAtMs: LAUNCHED_AT_MS,
     openResponse: { ok: true, data: { session: 'default' } },
     inspectFacts,
     bindDevice,
@@ -449,6 +488,7 @@ test.each([undefined, true])(
       ref,
       logPath: '/tmp/daemon.log',
       sessionStore,
+      launchedAtMs: LAUNCHED_AT_MS,
       openResponse: okOpenResponse,
     });
 

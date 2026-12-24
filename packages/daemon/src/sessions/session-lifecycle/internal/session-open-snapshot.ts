@@ -22,7 +22,7 @@ import { isTvOsDevice } from '@agent-device/kernel/device';
 import { readResponseWarnings } from '@agent-device/kernel/success-text';
 
 const OPEN_SNAPSHOT_REASONS = {
-  // The initial snapshot failed or returned only system controls, and the platform confirmed the app stopped. The session remains open.
+  // The initial snapshot failed or did not show the app, and the platform confirmed that the app exited. The session remains open.
   exited: { reason: 'app_exited_after_launch' },
 } as const satisfies ReasonTable<'open'>;
 
@@ -44,6 +44,8 @@ type OpenSnapshotParams = {
   logPath: string;
   sessionStore: SessionStore;
   openResponse: DaemonResponse;
+  /** When the open started its launch, on the host clock. */
+  launchedAtMs: number;
   inspectFacts: InspectDeviceRuntimeFacts;
   platformServices: DaemonPlatformServices;
   bindDevice: BindDeviceRuntime;
@@ -98,18 +100,14 @@ async function openWithCapturedSnapshot(
   openData: Record<string, unknown> | undefined,
   snapshot: Record<string, unknown> | undefined,
 ): Promise<DaemonResponse> {
-  if (
-    snapshot &&
-    readSerializedSnapshotCaptureAnnotations(snapshot).androidSnapshot?.systemSurfaceOnly === true
-  ) {
+  if (snapshot && showsAnotherAndroidApp(snapshot, params.ref.session.appBundleId)) {
     const exit = await confirmedExit(params, openData);
     if (exit) {
       return openWithInitialSnapshotFailure(
         openData,
         {
           code: 'COMMAND_FAILED',
-          message:
-            'Initial interactive snapshot contains only system controls after the app exited.',
+          message: 'The app exited, so the initial interactive snapshot does not show it.',
         },
         exit,
       );
@@ -118,8 +116,16 @@ async function openWithCapturedSnapshot(
   return { ok: true, data: { ...openData, snapshot } };
 }
 
+function showsAnotherAndroidApp(
+  snapshot: Record<string, unknown>,
+  appBundleId: string | undefined,
+): boolean {
+  const { androidSnapshot } = readSerializedSnapshotCaptureAnnotations(snapshot);
+  return androidSnapshot !== undefined && androidSnapshot.foregroundWindowPackage !== appBundleId;
+}
+
 async function confirmedExit(
-  { ref, req, bindDevice }: OpenSnapshotParams,
+  { ref, req, bindDevice, launchedAtMs }: OpenSnapshotParams,
   data: Record<string, unknown> | undefined,
 ): Promise<ConfirmedExit | undefined> {
   const session = ref.session;
@@ -127,7 +133,10 @@ async function confirmedExit(
   if (hasUnresolvedAppTarget(ref, req, data)) return;
   try {
     const { operations, facts } = await bindDevice(session.device, openSnapshotFailureUse);
-    const state = await operations.appState?.({ appBundleId: session.appBundleId });
+    const state = await operations.appState?.({
+      appBundleId: session.appBundleId,
+      launchedAtMs,
+    });
     if (state?.applicationState === 'notRunning') {
       return {
         hint: exitEvidenceHint(

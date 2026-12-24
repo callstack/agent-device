@@ -418,5 +418,6 @@ export async function handleSessionOpenCommands(
     bindDevice: requireRuntimeBinding(params.bindDevice),
     openResponse,
     ref: result.ref,
+    launchedAtMs: result.launchedAtMs,
   });
 }
