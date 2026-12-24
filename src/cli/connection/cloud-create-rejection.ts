@@ -91,6 +91,60 @@ export function genericCreateRejection(
   return recordCloudServerProse(error, [body?.message, body?.detail, fallback, body?.hint], plain);
 }
 
+function bookingProse(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length > 300 || /\bbearer\b/i.test(value)) return;
+  for (const word of value.split(' ')) {
+    if (!word) continue;
+    if (!/[\p{L}\p{Nd}]/u.test(word)) return;
+    if (!/^(?:[\p{L}'’()-]{1,24}|\p{Nd}{1,4})(?:[.,?!;]|\.{3})?$/u.test(word)) return;
+  }
+  return value.trim() || undefined;
+}
+
+type BookingRefusal = (typeof CLOUD_SESSION_API_REASONS)[
+  | 'vendorUnavailable'
+  | 'appPreloadFailed']['reason'];
+const BOOKING_REFUSALS: Record<
+  BookingRefusal,
+  { fallback: string; step: string; retriable: boolean }
+> = {
+  vendor_unavailable: {
+    fallback: 'A busy device or a provider outage may have prevented the booking.',
+    step: 'Run agent-device connect again, or choose another offering with --vendor.',
+    retriable: true,
+  },
+  app_preload_failed: {
+    fallback: 'The cloud provider could not preload the app from --app-url.',
+    step: 'Check that --app-url serves the app archive, then run agent-device connect again.',
+    retriable: false,
+  },
+};
+
+function bookingWait(seconds: number): string {
+  return `Wait ${seconds} s before retrying.`;
+}
+
+export function serverCreateRejection(
+  status: number,
+  reason: BookingRefusal,
+  raw: unknown,
+  delay?: number,
+): AppError {
+  const { fallback, step, retriable } = BOOKING_REFUSALS[reason];
+  const retry = delay === undefined ? '' : ' ' + bookingWait(delay);
+  const makeError = (text: string) =>
+    new AppError('COMMAND_FAILED', `Booking refused (${reason}). ${text}`, {
+      status,
+      reason,
+      ...(delay !== undefined && { retryAfterSeconds: delay }),
+      ...(retriable && { retriable }),
+      hint: `Nothing was booked.${retry} ${step}`,
+    });
+  const message = bookingProse(raw);
+  const plain = makeError(fallback);
+  return message ? recordCloudServerProse(makeError(message), [message], plain) : plain;
+}
+
 export function appSourceUnsupported(status: 400 | 404 | 405): AppError {
   return new AppError(
     'COMMAND_FAILED',

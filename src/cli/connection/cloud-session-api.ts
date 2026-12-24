@@ -57,8 +57,10 @@ import {
   CREATE_REJECTED_MESSAGE,
   genericCreateRejection,
   parseCreateRejection,
+  serverCreateRejection,
 } from './cloud-create-rejection.ts';
 import {
+  MAX_RETRY_AFTER_SECONDS,
   MAX_USD_WHOLE_DIGITS,
   MICROS_PER_USD,
   USD_FRACTION_DIGITS,
@@ -387,8 +389,12 @@ async function waitOutRateLimit(
 
 // Only whole seconds count. An HTTP date or any other value leaves the default retry interval.
 // The value stays a bigint so a huge delay never reaches a timer.
+function readRetryAfterSeconds(value: string | null): bigint | undefined {
+  return value && /^\d+$/.test(value) ? BigInt(value) : undefined;
+}
+
 function readRetryAfterMs(value: string | null): bigint {
-  return value && /^\d+$/.test(value) ? BigInt(value) * 1_000n : 0n;
+  return (readRetryAfterSeconds(value) ?? 0n) * 1_000n;
 }
 
 function observeCreateResponse(
@@ -496,45 +502,25 @@ async function readCreateResponse(
   return { kind: 'created', id: body.id, body };
 }
 
-/**
- * A server failure replays the create, except a refusal the service names: a failed app preload,
- * or a vendor that could not issue its credential.
- */
+// Replay an ambiguous server failure. A named refusal ended this attempt without a booking.
 async function readCreateServerFailure(response: Response, url: URL): Promise<CreateAnswer> {
   const { status } = response;
-  if (status === 502 && url.pathname === PRELOADED_SESSIONS_PATH) {
-    const body = asCloudRecord(await readBoundedCloudJson(response, MAX_SESSION_RESPONSE_BYTES));
-    if (body?.error === CLOUD_SESSION_API_REASONS.appPreloadFailed.reason) {
-      throw new AppError(
-        'COMMAND_FAILED',
-        'The cloud provider could not preload the app from --app-url.',
-        {
-          status,
-          reason: CLOUD_SESSION_API_REASONS.appPreloadFailed.reason,
-        },
-      );
-    }
+  const refusal =
+    status === 503
+      ? CLOUD_SESSION_API_REASONS.vendorUnavailable
+      : status === 502 && url.pathname === PRELOADED_SESSIONS_PATH
+        ? CLOUD_SESSION_API_REASONS.appPreloadFailed
+        : undefined;
+  if (!refusal) {
+    await response.body?.cancel();
     return RETRY_CREATION;
   }
-  if (status === 503) {
-    const body = asCloudRecord(await readBoundedCloudJson(response, MAX_SESSION_RESPONSE_BYTES));
-    if (body?.error === CLOUD_SESSION_API_REASONS.vendorUnavailable.reason) {
-      // The service ended the session unclaimed, so a replay under the same key books nothing.
-      throw new AppError(
-        'COMMAND_FAILED',
-        'The cloud service could not start the vendor session.',
-        {
-          status,
-          reason: CLOUD_SESSION_API_REASONS.vendorUnavailable.reason,
-          retriable: true,
-          hint: 'Nothing was booked. Run agent-device connect again, or choose another offering with --vendor.',
-        },
-      );
-    }
-    return RETRY_CREATION;
-  }
-  await response.body?.cancel();
-  return RETRY_CREATION;
+  const body = asCloudRecord(await readBoundedCloudJson(response, MAX_SESSION_RESPONSE_BYTES));
+  if (body?.error !== refusal.reason) return RETRY_CREATION;
+  const seconds = readRetryAfterSeconds(response.headers.get('retry-after'));
+  const delay =
+    seconds !== undefined && seconds <= MAX_RETRY_AFTER_SECONDS ? Number(seconds) : undefined;
+  throw serverCreateRejection(status, refusal.reason, body.message ?? body.detail, delay);
 }
 
 async function readCreateRefusal(
@@ -738,13 +724,13 @@ function sessionUrl(access: CloudAccess, id: string): URL {
   return new URL(`${SESSIONS_PATH}/${id}`, access.cloudBaseUrl);
 }
 
-const SESSION_PHASES: Record<string, CloudSessionObservation['phase']> = {
-  running: 'active',
-  allocating: 'active',
-  ending: 'ending',
-  failed: 'ended',
-  settled: 'ended',
-};
+const SESSION_PHASES = new Map<string, CloudSessionObservation['phase']>([
+  ['running', 'active'],
+  ['allocating', 'active'],
+  ['ending', 'ending'],
+  ['failed', 'ended'],
+  ['settled', 'ended'],
+]);
 
 /** A session body that names `id`, or undefined. A provider stop refusal throws its message. */
 function observeSession(
@@ -753,7 +739,7 @@ function observeSession(
   access: CloudAccess,
   retryAfter: string | null,
 ): CloudSessionObservation | undefined {
-  const phase = typeof body?.state === 'string' ? SESSION_PHASES[body.state] : undefined;
+  const phase = typeof body?.state === 'string' ? SESSION_PHASES.get(body.state) : undefined;
   if (!body || body.id !== id || !phase) return undefined;
   const credentials = sessionCredentials(access, body);
   checkStopError(body, credentials);
