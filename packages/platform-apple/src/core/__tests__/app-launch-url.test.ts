@@ -114,3 +114,33 @@ test('a request canceled while openurl runs stays a canceled request, not a time
 
   assert.equal(await pending, canceled);
 });
+
+test('a URL simctl would truncate is refused before the app is touched', async () => {
+  const fits = `myapp://x?q=${'a'.repeat(2_047 - 'myapp://x?q='.length)}`;
+  await openIosApp(IOS_TEST_SIMULATOR, fits, {});
+  assert.ok(mockRunCmd.mock.calls.some(([, args]) => args.includes(fits)));
+
+  mockRunCmd.mockClear();
+  const tooLong = `${fits}a`;
+  for (const open of [
+    () => openIosApp(IOS_TEST_SIMULATOR, tooLong, {}),
+    () =>
+      openIosApp(IOS_TEST_SIMULATOR, 'MyApp', {
+        appBundleId: 'com.example.app',
+        url: tooLong,
+        terminateRunningApp: true,
+      }),
+  ]) {
+    await assert.rejects(open, (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.code, 'INVALID_ARGS');
+      assert.deepEqual(error.details, {
+        reason: APP_LAUNCH_REASONS.simulatorUrlTooLong.reason,
+        length: 2_048,
+        maxLength: 2_047,
+      });
+      return true;
+    });
+  }
+  assert.equal(mockRunCmd.mock.calls.length, 0);
+});

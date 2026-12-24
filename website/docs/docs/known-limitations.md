@@ -37,6 +37,12 @@ iOS shows some prompts outside the app under test: an Apple ID password field, a
 - **Avoid the prompt** with the `settings` channel: `settings permission grant <permission>` pre-grants a permission before the flow, and `settings faceid match` passes a biometric check without the passcode prompt. `settings` on iOS is simulator-only.
 - **Answer without typing** with the `alert` channel: `alert accept` and `alert dismiss` press a recognized button, and `alert accept --label "<button>"` or `alert dismiss --label "<button>"` presses a button by its exact label.
 
+## iOS simulator: URLs longer than 2,047 bytes
+
+`xcrun simctl openurl` keeps only the first 2,047 bytes of a URL and still reports success. On an iOS
+simulator, `open` refuses a longer URL with `details.reason` `ios-simulator-url-too-long` and does not
+open it.
+
 ## iOS: `alert` recognizes English labels only
 
 On iOS simulators and devices, `alert accept` and `alert dismiss` recognize English button labels only. When `open` answers the `Open in "<App>"?` prompt, it still does so in a simulator's preferred languages. For other prompts, when the device runs in another language, the prompt's buttons carry localized labels, so `alert` fails with `alert_button_not_found` and presses nothing. The error lists the buttons in `details.alertButtons`.
