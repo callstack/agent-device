@@ -43,7 +43,7 @@ import {
   type ConnectionLeasePolicy,
   type HostedConnectionLease,
 } from './connection-lease-policy.ts';
-import { bindLeaseNamedDevice } from './proxy-lease-device.ts';
+import { bindLeaseNamedDevice, restoresBookedDeviceOnly } from './proxy-lease-device.ts';
 import {
   leaseCheckedByAdmission,
   leaseOfConnection,
@@ -200,7 +200,7 @@ export async function acquireConnectionLease(options: {
   let nextState = state;
   let changed = false;
   let admissionCheckedLease: AdmissionCheckedLease | undefined;
-  if (leasePolicy.shouldAllocate(command, state)) {
+  if (leasePolicy.shouldAllocate(command) || restoresBookedDeviceOnly(command, state)) {
     const materialized = await materializeLeaseForCommand({
       command,
       positionals: options.positionals,

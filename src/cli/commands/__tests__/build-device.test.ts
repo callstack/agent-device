@@ -5,11 +5,8 @@ import { createAgentDeviceClient } from '@agent-device/client';
 import type { BuildSupport } from '@agent-device/plugins/contract';
 import type { AgentDeviceDaemonTransport } from '@agent-device/contracts/client';
 import { withCapturedStderrAsync, withCapturedStdoutAsync } from '@agent-device/test-kit';
-import {
-  hashRemoteConfigFile,
-  readRemoteConnectionState,
-  writeRemoteConnectionState,
-} from '@agent-device/remote/remote-connection-state';
+import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
+import { seedConnectionState } from '../../../__tests__/remote-connection.fixtures.ts';
 import { runCliCapture } from '../../../__tests__/cli-capture.ts';
 import {
   cloudEnv,
@@ -19,7 +16,6 @@ import {
   stubCloudApi,
   withLeaseAllocation,
 } from '../../../__tests__/cli-cloud-session.fixtures.ts';
-import { proxyWorkspace } from '../../../__tests__/remote-connection.fixtures.ts';
 import { runCli } from '../../../cli.ts';
 import { sendBuild } from '../build.ts';
 import {
@@ -176,119 +172,106 @@ const expiredLease = {
   error: { code: 'UNAUTHORIZED', message: 'Expired', details: { reason: 'LEASE_EXPIRED' } },
 } as const;
 
-test.each(['expired lease', 'after close', 'ended booking', 'preview'])(
-  'build on a saved cloud session with %s',
-  async (scenario) => {
-    const builder = vi.fn<BuildSupport['run']>(async ({ outDir }, ctx) => {
-      ctx.started({ id: 'job' });
-      ctx.ended();
-      return artifact(outDir);
-    });
-    const host = fakeBuilder(builder);
-    const env = { ...host.env, ...cloudEnv() };
-    const broker = stubCloudApi(proxyFrontDevice);
-    const connection = { env, sendToDaemon: withLeaseAllocation() };
-    const connected = await runCliCapture(connectArgs, connection);
-    expect(connected.code, connected.stdout).toBeNull();
-    if (scenario === 'after close') {
-      const closed = await runCliCapture(['close', '--json'], connection);
-      expect(closed.code, closed.stdout).toBeNull();
-      expect(readRemoteConnectionState(locationOf(env))?.leaseId).toBeUndefined();
+test.each([
+  [
+    'expired lease',
+    [...unnamed, '--daemon-base-url', 'https://other.example', '--tenant', 'other'],
+  ],
+  ['after close', unnamed],
+  ['ended booking', unnamed],
+  ['preview', ['build']],
+  ['other device', [...unnamed, '--udid', 'other']],
+] as const)('build on a saved cloud session with %s', async (scenario, args) => {
+  const builder = vi.fn<BuildSupport['run']>(async ({ outDir }, ctx) => {
+    ctx.started({ id: 'job' });
+    ctx.ended();
+    return artifact(outDir);
+  });
+  const host = fakeBuilder(builder);
+  const env = { ...host.env, ...cloudEnv() };
+  const broker = stubCloudApi(proxyFrontDevice);
+  const connection = { env, sendToDaemon: withLeaseAllocation() };
+  const connected = await runCliCapture(connectArgs, connection);
+  expect(connected.code, connected.stdout).toBeNull();
+  if (scenario === 'after close') {
+    const closed = await runCliCapture(['close', '--json'], connection);
+    expect(closed.code, closed.stdout).toBeNull();
+    expect(readRemoteConnectionState(locationOf(env))?.leaseId).toBeUndefined();
+  }
+  const saved = readRemoteConnectionState(locationOf(env))!;
+  broker.mockClear();
+  const expiresAt = Date.now() + 60_000;
+  const elapsed = scenario === 'ended booking' ? 3_700_000 : 75_000;
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + elapsed);
+  const front = withLeaseAllocation(({ command, flags, positionals }) => {
+    const sim = { ...device, id: flags?.udid };
+    if (command === 'capabilities')
+      return {
+        ok: true,
+        data: { device: sim, availableCommands: ['install', 'open', 'snapshot'] },
+      };
+    if (command === 'install')
+      return {
+        ok: true,
+        data: { platform: 'ios', app: id, appPath: positionals?.at(-1), bundleId: id },
+      };
+    if (command === 'open')
+      return {
+        ok: true,
+        data: { ...sim, device: sim.name, appBundleId: id, snapshot: { nodes: [] } },
+      };
+    throw new Error(command);
+  });
+  let active = Date.now() < expiresAt;
+  const result = await runCliCapture([...args, '--json'], {
+    env,
+    cwd: host.cwd,
+    sendToDaemon: async (req) => {
+      if (req.command === 'lease_allocate') active = true;
+      if (req.command === 'lease_heartbeat' && !active) return expiredLease;
+      if (!active)
+        return {
+          ok: false,
+          error: {
+            code: 'UNSUPPORTED_PLATFORM',
+            message: 'Apple tools are only available on macOS',
+          },
+        };
+      return front(req);
+    },
+  });
+  expect(broker.mock.calls.map(([url]) => url.pathname)).not.toContain('/v1/sessions');
+  if (scenario === 'expired lease' || scenario === 'after close') {
+    expect(result.code, result.stdout).toBeNull();
+    expect(JSON.parse(result.stdout).data.stage).toBe('opened');
+    const commands = result.calls.map((call) => call.command);
+    const restore =
+      scenario === 'after close' ? ['lease_allocate'] : ['lease_heartbeat', 'lease_allocate'];
+    expect(commands.slice(0, restore.length)).toEqual(restore);
+    expect(commands.indexOf('capabilities')).toBeGreaterThanOrEqual(restore.length);
+    expect(saved.deviceKey).toBeTruthy();
+    for (const call of result.calls) {
+      expect(call.flags?.daemonBaseUrl).toBe(proxyFrontDevice.attach.daemonBaseUrl);
+      expect(call.meta).toMatchObject({
+        deviceKey: saved.deviceKey,
+        tenantId: saved.tenant,
+        runId: saved.runId,
+        clientId: saved.clientId,
+      });
     }
-    const savedKey = readRemoteConnectionState(locationOf(env))?.deviceKey;
-    broker.mockClear();
-    const expiresAt = Date.now() + 60_000;
-    const elapsed = scenario === 'ended booking' ? 3_700_000 : 75_000;
-    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + elapsed);
-    const front = withLeaseAllocation(({ command, flags, positionals }) => {
-      const sim = { ...device, id: flags?.udid };
-      if (command === 'capabilities')
-        return {
-          ok: true,
-          data: { device: sim, availableCommands: ['install', 'open', 'snapshot'] },
-        };
-      if (command === 'install')
-        return {
-          ok: true,
-          data: { platform: 'ios', app: id, appPath: positionals?.at(-1), bundleId: id },
-        };
-      if (command === 'open')
-        return {
-          ok: true,
-          data: { ...sim, device: sim.name, appBundleId: id, snapshot: { nodes: [] } },
-        };
-      throw new Error(command);
-    });
-    let active = Date.now() < expiresAt;
-    const args = scenario === 'preview' ? ['build'] : unnamed;
-    const result = await runCliCapture([...args, '--json'], {
-      env,
-      cwd: host.cwd,
-      sendToDaemon: async (req) => {
-        if (req.command === 'lease_allocate') active = true;
-        if (req.command === 'lease_heartbeat' && !active) return expiredLease;
-        if (!active)
-          return {
-            ok: false,
-            error: {
-              code: 'UNSUPPORTED_PLATFORM',
-              message: 'Apple tools are only available on macOS',
-            },
-          };
-        return front(req);
-      },
-    });
-    expect(broker.mock.calls.map(([url]) => url.pathname)).not.toContain('/v1/sessions');
-    if (scenario === 'expired lease' || scenario === 'after close') {
-      expect(result.code, result.stdout).toBeNull();
-      expect(JSON.parse(result.stdout).data.stage).toBe('opened');
-      const commands = result.calls.map((call) => call.command);
-      const restore =
-        scenario === 'after close' ? ['lease_allocate'] : ['lease_heartbeat', 'lease_allocate'];
-      expect(commands.slice(0, restore.length)).toEqual(restore);
-      expect(commands.indexOf('capabilities')).toBeGreaterThanOrEqual(restore.length);
-      expect(savedKey).toBeTruthy();
-      expect(result.calls.find((call) => call.command === 'lease_allocate')?.meta?.deviceKey).toBe(
-        savedKey,
-      );
-      expect(builder).toHaveBeenCalledOnce();
-    } else {
-      expect(result.calls).toEqual([]);
-      expect(builder).not.toHaveBeenCalled();
-      if (scenario === 'ended booking')
-        expect(JSON.parse(result.stdout).error.details.reason).toBe('cloud_session_ended');
-      else expect(result.code, result.stdout).toBeNull();
-    }
-  },
-);
-
-test.each(['ios:mobile:sim', undefined])(
-  'an expired proxy lease can only be restored with its saved key (%s)',
-  async (deviceKey) => {
-    const { flags } = proxyWorkspace('build-proxy-', { leaseId: 'a'.repeat(32), deviceKey });
-    const run = vi.fn(async () => ({ artifactPath: 'unused' }));
-    const { cwd, env } = fakeBuilder(run);
-    const result = await runCliCapture([...unnamed, '--session', flags.session, '--json'], {
-      cwd,
-      env: {
-        ...env,
-        AGENT_DEVICE_STATE_DIR: flags.stateDir,
-        AGENT_DEVICE_DAEMON_AUTH_TOKEN: 'fixture',
-      },
-      sendToDaemon: async ({ command }) => {
-        if (command === 'lease_heartbeat') return expiredLease;
-        return { ok: false, error: { code: 'DEVICE_NOT_FOUND', message: 'Unavailable' } };
-      },
-    });
-    expect(
-      result.calls.map((c) => c.command),
-      result.stdout,
-    ).toEqual(deviceKey ? ['lease_heartbeat', 'lease_allocate'] : []);
-    if (deviceKey) expect(result.calls[1]?.meta?.deviceKey).toBe(deviceKey);
-    else expect(JSON.parse(result.stdout).error.code).toBe('INVALID_ARGS');
-    expect(run).not.toHaveBeenCalled();
-  },
-);
+    expect(builder).toHaveBeenCalledOnce();
+  } else {
+    expect(result.calls).toEqual([]);
+    expect(builder).not.toHaveBeenCalled();
+    const reasons = {
+      'ended booking': 'cloud_session_ended',
+      'other device': 'CONNECTION_DEVICE_CONFLICT',
+      preview: undefined,
+    };
+    expect(JSON.parse(result.stdout).error?.details?.reason).toBe(reasons[scenario]);
+    expect(result.code).toBe(scenario === 'preview' ? null : 1);
+  }
+});
 
 test.each([
   ['saved', 'DEVICE_NOT_FOUND'],
@@ -296,7 +279,8 @@ test.each([
   ['session', 'AMBIGUOUS_MATCH'],
   ['session', 'TOOL_MISSING'],
   ['session', 'UNSUPPORTED_PLATFORM'],
-  ['direct', 'DEVICE_NOT_FOUND'],
+  ['limrun', 'DEVICE_NOT_FOUND'],
+  ['proxy', 'DEVICE_NOT_FOUND'],
   ['daemon', 'DEVICE_NOT_FOUND'],
 ] as const)('the CLI honors a %s connection on %s', async (source, code) => {
   const run = vi.fn(async () => ({ artifactPath: 'unused' }));
@@ -304,38 +288,31 @@ test.each([
   const stateDir = path.join(cwd, '.git', 'state');
   const remoteConfigPath = path.join(cwd, '.git', 'remote.json');
   const daemonBaseUrl = 'https://daemon.example.test';
-  if (source === 'saved' || source === 'direct') {
+  const provider =
+    source === 'limrun' || source === 'proxy'
+      ? { leaseProvider: source, deviceKey: 'ios:mobile:sim', platform: 'ios' as const }
+      : undefined;
+  const session = source === 'session' || provider ? 'demo' : undefined;
+  if (source === 'saved' || provider) {
     fs.writeFileSync(remoteConfigPath, JSON.stringify({ daemonBaseUrl }));
-    const now = new Date().toISOString();
-    writeRemoteConnectionState({
+    seedConnectionState({
       stateDir,
       state: {
-        version: 1,
-        session: source === 'direct' ? 'demo' : 'default',
+        session: session ?? 'default',
         remoteConfigPath,
-        remoteConfigHash: hashRemoteConfigFile(remoteConfigPath),
         tenant: 'test',
         runId: 'demo',
-        ...(source === 'direct'
-          ? { leaseProvider: 'limrun', deviceKey: 'ios:mobile:sim', platform: 'ios' as const }
-          : {}),
-        connectedAt: now,
-        updatedAt: now,
+        ...provider,
       },
     });
   }
-  const override =
-    source === 'session' || source === 'direct'
-      ? { AGENT_DEVICE_SESSION: 'demo' }
-      : source === 'daemon'
-        ? { AGENT_DEVICE_DAEMON_BASE_URL: daemonBaseUrl }
-        : {};
   const result = await runCliCapture([...unnamed, '--state-dir', stateDir, '--json'], {
     cwd,
     env: {
       ...env,
-      ...override,
-      AGENT_DEVICE_DAEMON_AUTH_TOKEN: source === 'direct' ? 'fixture' : undefined,
+      AGENT_DEVICE_SESSION: session,
+      AGENT_DEVICE_DAEMON_BASE_URL: source === 'daemon' ? daemonBaseUrl : undefined,
+      AGENT_DEVICE_DAEMON_AUTH_TOKEN: provider ? 'fixture' : undefined,
     },
     defaultResponse: {
       ok: false,
