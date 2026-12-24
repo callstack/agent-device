@@ -330,8 +330,9 @@ function isCapturedCellButton(
   const cell = cells[0];
   if (
     cells.length !== 1 ||
-    normalizeReceiverText(cell?.label) !== label ||
-    normalizeReceiverText(cell?.identifier)
+    !cell ||
+    normalizeReceiverText(cell.label) !== label ||
+    normalizeReceiverText(cell.identifier)
   )
     return false;
   const nodes = [...completeTree];
@@ -341,7 +342,9 @@ function isCapturedCellButton(
       if (candidate.type !== 'Button' || normalizeReceiverText(candidate.identifier) !== identifier)
         return false;
       if (
+        normalizeReceiverText(candidate.label) !== label ||
         normalizeReceiverText(candidate.label) !== normalizeReceiverText(receiver.label) ||
+        !areCapturedRectsAtSamePosition(candidate.rect, cell.rect) ||
         !areCapturedRectsAtSamePosition(candidate.rect, receiver.rect)
       )
         return false;
