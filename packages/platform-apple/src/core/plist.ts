@@ -1,5 +1,4 @@
-import { readHostTextFile } from '@agent-device/host-kit/host-file';
-import { parseXmlDocumentSync, visitXmlPlistEntries } from '@agent-device/xml';
+import { readHostBinaryFile } from '@agent-device/host-kit/host-file';
 import {
   APPLE_PLIST_TIMEOUT_MS,
   readApplePlistJson,
@@ -19,7 +18,7 @@ export async function readInfoPlistString(
     }
   } catch {
     signal?.throwIfAborted();
-    // Fall through to XML parsing for non-Darwin environments without plist tooling.
+    // Fall through to portable parsing for non-Darwin environments without plist tooling.
   }
 
   try {
@@ -40,25 +39,15 @@ export async function readInfoPlistString(
     }
   } catch {
     signal?.throwIfAborted();
-    // Fall through to XML parsing for non-Darwin environments without plutil.
+    // Fall through to portable parsing for non-Darwin environments without plutil.
   }
 
   try {
-    const plist = await readHostTextFile(infoPlistPath, { signal });
-    return readXmlPlistString(plist, key);
+    const { parseApplePlist } = await import('./plist-value.ts');
+    const value = parseApplePlist(await readHostBinaryFile(infoPlistPath, { signal }))?.[key];
+    return typeof value === 'string' ? value : undefined;
   } catch {
     signal?.throwIfAborted();
     return undefined;
   }
-}
-
-function readXmlPlistString(plist: string, key: string): string | undefined {
-  let result: string | undefined;
-  visitXmlPlistEntries(parseXmlDocumentSync(plist), (entryKey, valueNode) => {
-    if (result !== undefined || entryKey !== key || valueNode.name !== 'string') {
-      return;
-    }
-    result = valueNode.text ?? undefined;
-  });
-  return result;
 }

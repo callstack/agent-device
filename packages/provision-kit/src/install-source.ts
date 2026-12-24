@@ -7,7 +7,7 @@ import {
   createRequestCanceledError,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
-import { ArchiveBudget } from '@agent-device/host-kit/archive';
+import { ArchiveBudget, type ArchiveManifestEntry } from '@agent-device/host-kit/archive';
 import { expandUserHomePath } from '@agent-device/host-kit/path-resolution';
 
 import { resolveInstallableCandidate } from './install-source-archive.ts';
@@ -25,6 +25,7 @@ export type MaterializeInstallableOptions = {
     stat: { isFile(): boolean; isDirectory(): boolean },
   ) => boolean;
   installableLabel: string;
+  selectZipEntry?: (entry: Readonly<ArchiveManifestEntry>) => boolean;
   /** Request cancellation. The materialization deadline is a separate, self-armed timer. */
   signal?: AbortSignal;
   /**
@@ -161,6 +162,7 @@ export async function materializeInstallablePath(
       archivePath: undefined,
       isInstallablePath: options.isInstallablePath,
       installableLabel: options.installableLabel,
+      selectZipEntry: options.selectZipEntry,
       registerCleanup,
       budget: (installArtifactArchiveBudget() as ArchiveBudget | undefined) ?? new ArchiveBudget(),
       archiveDepth: 0,

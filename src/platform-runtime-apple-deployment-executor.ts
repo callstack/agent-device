@@ -34,8 +34,3 @@ export function createAppleAppDeploymentExecutor(
     },
   });
 }
-
-export async function readIosInstallBundleId(appPath: string, signal?: AbortSignal) {
-  const apple = await import('@agent-device/platform-apple/install-artifact');
-  return apple.readIosInstallBundleId(appPath, signal);
-}

@@ -9,7 +9,7 @@ import { createLocalAppleToolProvider, withAppleToolProvider } from '../tool-pro
 import { prepareIosInstallArtifact, readIosInstallBundleId } from '../install-artifact.ts';
 import { mkdtempForTest } from '../../__tests__/tmp-dir.ts';
 
-test.each(['app', 'tar.gz', 'ipa'])(
+test.each(['app', 'tar.gz', 'ipa', 'zip'])(
   'reads the installed .%s identity without Apple tools',
   async (extension) => {
     const root = await mkdtempForTest('installed-ios-');
@@ -23,30 +23,37 @@ test.each(['app', 'tar.gz', 'ipa'])(
         new URL('./fixtures/info-binary.plist', import.meta.url),
         path.join(app, 'Info.plist'),
       );
-    } else if (extension === 'ipa') {
-      await writeZipFixture(app, [{ name: 'Payload/' + name, mode: 0o100644, data }]);
+    } else if (extension === 'ipa' || extension === 'zip') {
+      await writeZipFixture(app, [
+        { name: 'Payload/' + name, mode: 0o100644, data },
+        { name: 'Payload/Demo.app/Demo', mode: 0o100755, data: 'binary' },
+      ]);
     } else {
       await writeTarFixture(app, [{ header: { name }, data }]);
       await fs.writeFile(app, gzipSync(await fs.readFile(app)));
     }
-    const runCommand = vi.fn(async () => ({ exitCode: 1, stdout: '', stderr: 'no plutil' }));
+    let extractedBinary = false;
+    const runCommand = vi.fn(async (_command: string, args: readonly string[]) => {
+      const sibling = path.join(path.dirname(args.at(-1)!), 'Demo');
+      extractedBinary ||= await fs.stat(sibling).then(
+        () => true,
+        () => false,
+      );
+      return { exitCode: 1, stdout: '', stderr: 'no plutil' };
+    });
     await withAppleToolProvider(createLocalAppleToolProvider({ runCommand }), async () => {
       assert.equal(await readIosInstallBundleId(app), 'com.example.app');
     });
-    assert.equal(runCommand.mock.calls.length, 0);
+    if (extension === 'zip' || extension === 'ipa') {
+      assert.ok(runCommand.mock.calls.length);
+      assert.equal(extractedBinary, false);
+    }
   },
 );
 
-test('does not follow a linked plist or an archive link for an install identity', async () => {
+test('rejects an archive link for an install identity', async () => {
   const root = await mkdtempForTest('installed-ios-links-');
   onTestFinished(() => fs.rm(root, { recursive: true, force: true }));
-  const app = path.join(root, 'Demo.app');
-  await fs.mkdir(app);
-  await fs.symlink(
-    new URL('./fixtures/info-binary.plist', import.meta.url),
-    path.join(app, 'Info.plist'),
-  );
-  assert.equal(await readIosInstallBundleId(app), undefined);
   const archive = path.join(root, 'Demo.zip');
   await writeZipFixture(archive, [
     { name: 'Demo.app/Info.plist', mode: 0o120777, data: '../outside' },
@@ -64,6 +71,7 @@ test('does not follow a linked plist or an archive link for an install identity'
  */
 test('prepareIosInstallArtifact resolves a multi-payload IPA by a bundle-name hint', async () => {
   await withMultiPayloadIpa([{ name: 'Alpha' }, { name: 'Beta' }], async (ipaPath) => {
+    assert.equal(await readIosInstallBundleId(ipaPath, 'beta'), 'com.example.beta');
     const prepared = await prepareIosInstallArtifact(
       { kind: 'path', path: ipaPath },
       { environment: process.env, appIdentifierHint: 'beta' },

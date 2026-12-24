@@ -1,4 +1,3 @@
-import { readIosInstallBundleId } from './platform-runtime-apple-deployment-executor.ts';
 import { appleSessionObservation } from './platform-runtime-apple-resources.ts';
 import { deviceBootObservation, launchedDeviceProcess } from './platform-runtime-device-boot.ts';
 import { ensureLocalPlatformDeviceReady } from './platform-runtime-device-ready.ts';
@@ -32,7 +31,12 @@ export function createDaemonPlatformServices(): DaemonPlatformServices {
       (await import('@agent-device/react-native')).requireLocalMetro(port, root),
     validateOpenRelaunchTarget,
     resolveSessionAppBundleIdForTarget,
-    readIosInstallBundleId,
+    readIosInstallBundleId: async (appPath, hint, signal) =>
+      (await import('@agent-device/platform-apple/install-artifact')).readIosInstallBundleId(
+        appPath,
+        hint,
+        signal,
+      ),
     prepareAppleRunnerCacheWithoutDevice,
   });
 }
