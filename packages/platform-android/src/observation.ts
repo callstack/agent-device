@@ -24,6 +24,7 @@ import {
   clearAndroidBlockingDialogObservation,
   parseAndroidComponent,
   parseAndroidProcessRecords,
+  parseAndroidWmSize,
   readAndroidBlockingDialogFocus,
   resolveAndroidProcessOwner,
 } from './app-parsers.ts';
@@ -115,9 +116,9 @@ export function createAndroidObservationAdapter(
       const control = simulatorControl(device);
       if (control) return (await readDisplay(control)).viewport;
       const result = await host.runAdb(device, deviceShellArgv('adb', 'shell', ['wm', 'size']));
-      const match = result.stdout.match(/Physical size:\s*(\d+)x(\d+)/);
-      if (!match) throw new AppError('COMMAND_FAILED', 'Unable to read screen size');
-      return { width: Number(match[1]), height: Number(match[2]) };
+      const size = parseAndroidWmSize(result.stdout);
+      if (!size) throw new AppError('COMMAND_FAILED', 'Unable to read screen size');
+      return size;
     },
     async isPermissionPackage(packageName) {
       return PERMISSION_PACKAGES.has(packageName);
