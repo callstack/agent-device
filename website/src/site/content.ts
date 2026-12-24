@@ -459,11 +459,11 @@ export const router = {
  */
 export const ribbon = {
   id: 'devicerouter-launch-2026-12',
-  lead: 'Run iOS tests from Linux CI.',
-  text: 'DeviceRouter cloud simulators are in paid Early Access.',
+  lead: 'We launched DeviceRouter.',
+  text: 'One endpoint for iOS simulators and Android emulators across five providers.',
   link: {
-    text: 'See pricing',
-    href: `${router.pricing}?utm_source=agent-device.dev&utm_medium=ribbon&utm_campaign=cloud-ci-pricing`,
+    text: 'Join early access',
+    href: 'https://router.agent-device.dev/?utm_source=agent-device.dev&utm_medium=ribbon&utm_campaign=devicerouter-launch#waitlist',
   },
 };
 
