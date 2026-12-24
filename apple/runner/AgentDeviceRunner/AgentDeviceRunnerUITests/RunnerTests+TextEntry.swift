@@ -272,7 +272,7 @@ extension RunnerTests {
     let snapshot: XCUIElementSnapshot?
     let contentTranslation: TextEntryContentTranslation
 
-    init(element: XCUIElement, snapshot: XCUIElementSnapshot?, contentTranslation: TextEntryContentTranslation) {
+    private init(element: XCUIElement, snapshot: XCUIElementSnapshot?, contentTranslation: TextEntryContentTranslation) {
       self.element = element
       self.snapshot = snapshot
       self.contentTranslation = contentTranslation
@@ -301,6 +301,11 @@ extension RunnerTests {
       let snapshot = try? element.snapshot()
       guard snapshot != nil || element.exists else { return nil }
       self.init(element: element, snapshot: snapshot, contentTranslation: contentTranslation)
+    }
+
+    /// This read, with `element` as the handle for later reads of the same input.
+    func bound(to element: XCUIElement) -> ResolvedTextEntryInput {
+      ResolvedTextEntryInput(element: element, snapshot: snapshot, contentTranslation: contentTranslation)
     }
 
     var identity: TextEntryInputIdentity? {
