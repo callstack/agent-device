@@ -2,7 +2,7 @@ import type { DeviceInfo, DeviceTarget } from '@agent-device/kernel/device';
 import { runAndroidShell } from './adb.ts';
 import type { AndroidAdbExecutorResult } from './adb-transport.ts';
 import { parseAndroidLaunchablePackages } from './app-parsers.ts';
-import { throwIfAdbDeviceMissing } from './adb-failure.ts';
+import { androidAdbResultError, isAdbHostRefusal, throwIfAdbDeviceMissing } from './adb-failure.ts';
 
 const ANDROID_LAUNCHER_CATEGORY = 'android.intent.category.LAUNCHER';
 const ANDROID_LEANBACK_CATEGORY = 'android.intent.category.LEANBACK_LAUNCHER';
@@ -70,8 +70,12 @@ export async function listAndroidLaunchablePackages(
   const packages = await Promise.all(
     androidLauncherCategories(target, { includeFallbackCategories: true }).map(async (category) => {
       const result = await runShell(androidActivityQueryArgs(category), { allowFailure: true });
-      throwIfAdbDeviceMissing(result);
-      return result.exitCode === 0 ? parseAndroidLaunchablePackages(result.stdout) : [];
+      if (result.exitCode === 0) return parseAndroidLaunchablePackages(result.stdout);
+      // A read the device never answered must not list as "no apps".
+      const error = androidAdbResultError('Android device unavailable', result);
+      if (isAdbHostRefusal(error) || error.details?.adbFailure === 'connection_dropped')
+        throw error;
+      return [];
     }),
   );
   return new Set(packages.flat());
