@@ -519,7 +519,8 @@ export const TARGET_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     min: 1,
     max: Number.MAX_SAFE_INTEGER,
     usageLabel: '--max-build-minutes <n>',
-    usageDescription: 'build: require a vendor-enforced time limit in minutes',
+    usageDescription:
+      'build: set the vendor-enforced build limit in minutes. Queueing and preparation may add time',
     projectConfig: false,
     recorded: false,
   },

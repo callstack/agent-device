@@ -12,13 +12,13 @@ export const VERIFICATION = {
   output: { reason: 'build_output_unavailable' },
   // The caller canceled the build. After download, use artifactPath to retry install.
   canceled: { reason: 'build_canceled' },
-  // Select a booted iOS simulator that supports install and prepare before starting a build.
+  // Select a booted iOS simulator that supports install, open and snapshot before starting a build.
   device: { reason: 'build_device_unavailable' },
   // Install failed or did not identify an iOS bundle in the selected session. Retry install with artifactPath.
   install: { reason: 'build_install_failed' },
   // Open did not capture the installed app without activating the target. The archive is at artifactPath.
   open: { reason: 'build_open_unconfirmed' },
-  // The runner did not confirm the same app in the foreground. The archive is at artifactPath.
+  // The simulator supports prepare but the runner did not confirm the same app in the foreground. The archive is at artifactPath.
   foreground: { reason: 'build_foreground_unconfirmed' },
 } as const satisfies ReasonTable<'build'>;
 
@@ -73,11 +73,12 @@ export async function prepareVerification(
     selected.target !== 'mobile' ||
     !selected.booted ||
     !ready.availableCommands.includes('install') ||
-    !ready.availableCommands.includes('prepare')
+    !ready.availableCommands.includes('open') ||
+    !ready.availableCommands.includes('snapshot')
   )
     throw new AppError(
       'COMMAND_FAILED',
-      'Select a booted iOS simulator that supports install and prepare.',
+      'Select a booted iOS simulator that supports install, open and snapshot.',
       VERIFICATION.device,
     );
   const scope = { ...selection, device: undefined, udid: selected.id };
@@ -114,11 +115,18 @@ export async function prepareVerification(
       checkOpen(opened, bundleId, selected.id, installed.identifiers.session);
       step = 'foreground';
       signal.throwIfAborted();
+      const result = { bundleId, session: opened.session, udid: selected.id };
+      if (!ready.availableCommands.includes('prepare'))
+        return {
+          ...result,
+          stage: 'opened' as const,
+          message: `Installed and opened ${bundleId} in ${opened.session}. This simulator cannot confirm that the app stays in the foreground.`,
+        };
       await client.command.prepare({ ...scope, action: 'ios-runner' });
       signal.throwIfAborted();
       const state = await client.command.appState(scope);
       checkForeground(state, bundleId, selected.id);
-      return { stage: 'confirmed', bundleId, session: opened.session, udid: selected.id };
+      return { ...result, stage: 'confirmed' as const };
     } catch (error) {
       cleanup.keep = true;
       const stage = step === 'install' ? 'built' : 'installed';

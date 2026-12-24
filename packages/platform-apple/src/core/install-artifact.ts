@@ -5,7 +5,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import {
   archiveTypeFromPath,
   extractArchiveSafely,
-  ArchiveBudget,
+  type ArchiveManifestEntry,
 } from '@agent-device/host-kit/archive';
 
 import {
@@ -16,6 +16,7 @@ import {
 } from '@agent-device/provision-kit/install-artifact-archive-context';
 import { materializeInstallablePath } from '@agent-device/provision-kit/install-source';
 import {
+  hostFileLstatSync,
   makeHostTemporaryDirectory,
   readHostDirectory,
   removeHostPath,
@@ -29,6 +30,8 @@ type InstallIosArtifactOptions = {
   /** The host environment whose proxy settings apply to a network download. */
   environment: NodeJS.ProcessEnv;
 };
+
+type ArtifactOptions = InstallIosArtifactOptions & { identityOnly?: boolean };
 
 type IosPayloadAppBundle = {
   installPath: string;
@@ -55,9 +58,36 @@ export async function prepareIosInstallArtifact(
   );
 }
 
+function selectInfoPlist(entry: Readonly<ArchiveManifestEntry>) {
+  return (
+    entry.kind === 'file' &&
+    (/\.app\/Info\.plist$/i.test(entry.name) ||
+      (!/\.app\//i.test(entry.name) && archiveTypeFromPath(entry.name) !== undefined))
+  );
+}
+
+/** Resolve a missing provider identity from the daemon's local install artifact. */
+export async function readIosInstallBundleId(
+  appPath: string,
+  appIdentifierHint?: string,
+  signal?: AbortSignal,
+) {
+  const artifact = await withInstallArtifactArchiveScope(() =>
+    prepareIosInstallArtifactInScope(
+      { kind: 'path', path: appPath },
+      { environment: {}, signal, appIdentifierHint, identityOnly: true },
+    ),
+  );
+  try {
+    return artifact.bundleId;
+  } finally {
+    await artifact.cleanup();
+  }
+}
+
 async function prepareIosInstallArtifactInScope(
   source: DaemonInstallSource,
-  options: InstallIosArtifactOptions,
+  options: ArtifactOptions,
 ): Promise<PreparedIosInstallArtifact> {
   const materialized = await materializeInstallablePath({
     source,
@@ -65,6 +95,7 @@ async function prepareIosInstallArtifactInScope(
       (stat.isDirectory() && candidatePath.toLowerCase().endsWith('.app')) ||
       (stat.isFile() && candidatePath.toLowerCase().endsWith('.ipa')),
     installableLabel: 'iOS installable (.app or .ipa)',
+    selectZipEntry: options.identityOnly ? selectInfoPlist : undefined,
     signal: options.signal,
     ...(options.materializationDeadlineMs !== undefined
       ? { materializationDeadlineMs: options.materializationDeadlineMs }
@@ -76,7 +107,7 @@ async function prepareIosInstallArtifactInScope(
   try {
     resolved = await resolveIosInstallablePath(materialized.installablePath, options);
     const resolvedInstallable = resolved;
-    const bundleInfo = await readIosBundleInfo(resolvedInstallable.installPath, options?.signal);
+    const bundleInfo = await installBundleInfo(resolvedInstallable.installPath, options);
     const archivePath =
       materialized.archivePath ??
       (materialized.installablePath.toLowerCase().endsWith('.ipa')
@@ -127,7 +158,7 @@ function iosUploadPath(materialized: {
 
 async function resolveIosInstallablePath(
   appPath: string,
-  options?: InstallIosArtifactOptions,
+  options: ArtifactOptions,
 ): Promise<{ installPath: string; cleanup: () => Promise<void> }> {
   if (!appPath.toLowerCase().endsWith('.ipa')) {
     return { installPath: appPath, cleanup: async () => {} };
@@ -138,7 +169,7 @@ async function resolveIosInstallablePath(
 
 async function resolveIosIpaInstallablePath(
   appPath: string,
-  options?: InstallIosArtifactOptions,
+  options: ArtifactOptions,
 ): Promise<{ installPath: string; cleanup: () => Promise<void> }> {
   const tempDir = await makeHostTemporaryDirectory('agent-device-ios-ipa-');
   const cleanup = async () => {
@@ -147,14 +178,15 @@ async function resolveIosIpaInstallablePath(
   try {
     const outputRoot = path.join(tempDir, 'extracted');
     const depth = installArtifactArchiveDepth() + 1;
-    const budget = installArtifactArchiveBudget() as ArchiveBudget;
+    const budget = installArtifactArchiveBudget();
     await extractArchiveSafely({
       archivePath: appPath,
       outputRoot,
       type: 'zip',
+      selectZipEntry: options.identityOnly ? selectInfoPlist : undefined,
       budget,
       depth,
-      signal: options?.signal,
+      signal: options.signal,
     });
     noteInstallArtifactArchiveDepth(depth);
     const payloadDir = path.join(outputRoot, 'Payload');
@@ -180,8 +212,8 @@ async function resolveIosIpaInstallablePath(
       );
     }
 
-    await ensureIosPayloadBundleDetails(appBundles, options?.signal);
-    const hint = options?.appIdentifierHint?.trim();
+    await ensureIosPayloadBundleDetails(appBundles, options);
+    const hint = options.appIdentifierHint?.trim();
     if (hint) {
       const resolved = resolveIosPayloadBundleByHint(appBundles, hint);
       if (resolved) return { installPath: resolved.installPath, cleanup };
@@ -201,16 +233,27 @@ async function resolveIosIpaInstallablePath(
   }
 }
 
+async function installBundleInfo(appPath: string, options: ArtifactOptions) {
+  if (options.identityOnly) {
+    const plist = hostFileLstatSync(path.join(appPath, 'Info.plist'));
+    if (!plist.isFile() || plist.size > 1024 * 1024)
+      throw new AppError('INVALID_ARGS', 'Expected a regular Info.plist of at most 1 MiB.');
+  }
+  return await readIosBundleInfo(appPath, options.signal);
+}
+
 async function ensureIosPayloadBundleDetails(
   bundles: IosPayloadAppBundle[],
-  signal?: AbortSignal,
+  options: ArtifactOptions,
 ): Promise<void> {
   await Promise.all(
     bundles.map(async (bundle) => {
-      if (bundle.bundleId && bundle.appName) return;
-      const bundleInfo = await readIosBundleInfo(bundle.installPath, signal);
-      bundle.bundleId = bundle.bundleId ?? bundleInfo.bundleId;
-      bundle.appName = bundle.appName ?? bundleInfo.appName;
+      try {
+        Object.assign(bundle, await installBundleInfo(bundle.installPath, options));
+      } catch (error) {
+        if (!options.identityOnly || options.signal?.aborted) throw error;
+        // An unreadable sibling must not hide the app named by the caller.
+      }
     }),
   );
 }

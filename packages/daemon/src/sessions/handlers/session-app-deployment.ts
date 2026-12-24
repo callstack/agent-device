@@ -4,6 +4,9 @@ import { composeAndroidEmulatorLaunchStop } from '../android-emulator-launch-sto
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DaemonPlatformServices } from '../../core/platform-services.ts';
+import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
+import { settleWithin } from '@agent-device/host-kit/settle-within';
+import { getRequestDeadlineMs, getRequestSignal } from '@agent-device/host-kit/request';
 import { expandSessionPath } from '@agent-device/host-kit/session-paths';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,7 +19,10 @@ import {
   uninstallAppUse,
 } from '@agent-device/contracts/app-deployment-runtime-plan';
 import { canonicalDeviceId, isIosFamily, publicPlatformString } from '@agent-device/kernel/device';
-import { sessionOrDeviceSelectorRequiredDetails } from '@agent-device/kernel/errors';
+import {
+  normalizeError,
+  sessionOrDeviceSelectorRequiredDetails,
+} from '@agent-device/kernel/errors';
 import { allowsHostDevice } from '../../core/daemon-policy.ts';
 import { hasExplicitDeviceSelector } from '../../core/device/device-selector-intent.ts';
 import { parseInlineNotificationPayload, readNotificationPayload } from '../dispatch-payload.ts';
@@ -131,12 +137,13 @@ export async function handleAppDeploymentCommand(params: {
     // ADR 0014: deployment can replace the visible surface. Do this immediately before the
     // bound operation so an admission failure never discards a still-valid reference frame.
     if (ref) expireRefFrame(sessionStore.requireCurrent(ref));
+    const identify = prepareInstallIdentity(device, appPath, target.app, params);
     const deployment = await runtime.operations.deployApp({
       app: target.app,
       appPath,
       replaceExisting: command === 'reinstall',
     });
-    const result = buildDeployResult(device, target.app, appPath, deployment);
+    const result = buildDeployResult(device, target.app, appPath, await identify(deployment));
     const data = withSuccessText(
       result,
       `Installed: ${result.appName ?? resolveDeployResultTarget(result)}`,
@@ -421,6 +428,93 @@ function buildDeployResult(
     return buildIosDeployResult(app, appPath, deployment);
   }
   return buildNonIosDeployResult(device, app, appPath, deployment);
+}
+
+function prepareInstallIdentity(
+  device: SessionState['device'],
+  appPath: string,
+  hint: string,
+  { platformServices, req }: { platformServices: DaemonPlatformServices; req: DaemonRequest },
+) {
+  const ios = isIosFamily(device);
+  const source = ios ? installIdentitySource(appPath) : undefined;
+  function sourceUnchanged() {
+    const current = installIdentitySource(appPath);
+    return source && current?.file === source.file && current.stamp === source.stamp;
+  }
+  return async (deployment: AppDeploymentResult) => {
+    if (!ios || deployment.bundleId) return deployment;
+    if (!source || !sourceUnchanged()) {
+      reportIdentityFailure(source ? 'changed' : 'missing');
+      return deployment;
+    }
+    const bundleId = await installedBundleId(
+      platformServices,
+      source.file,
+      hint,
+      req.meta?.requestId,
+    );
+    if (!bundleId) return deployment;
+    if (sourceUnchanged()) return { ...deployment, bundleId };
+    reportIdentityFailure('changed');
+    return deployment;
+  };
+}
+
+function installIdentitySource(appPath: string) {
+  try {
+    const file = path.join(fs.realpathSync.native(path.dirname(appPath)), path.basename(appPath));
+    const stamp = installIdentityStamp(file);
+    if (stamp) return { file, stamp };
+  } catch {
+    return undefined;
+  }
+}
+
+function installIdentityStamp(appPath: string) {
+  try {
+    let stat = fs.statSync(appPath, { bigint: true });
+    if (stat.isDirectory() && appPath.toLowerCase().endsWith('.app'))
+      stat = fs.lstatSync(path.join(appPath, 'Info.plist'), { bigint: true });
+    if (stat.isFile()) return `${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+  } catch {
+    // Metadata is optional. Deployment decides whether the path is usable.
+  }
+}
+
+function reportIdentityFailure(reason: unknown) {
+  emitDiagnostic({ level: 'warn', phase: 'install_bundle_id', data: { reason } });
+}
+
+async function installedBundleId(
+  services: DaemonPlatformServices,
+  appPath: string,
+  hint: string,
+  requestId?: string,
+) {
+  const deadline = getRequestDeadlineMs(requestId);
+  // Leave time to return the successful deployment before the client times out.
+  const budget = deadline === undefined ? 15_000 : Math.min(15_000, deadline - Date.now() - 250);
+  if (budget <= 0) {
+    reportIdentityFailure('timeout');
+    return;
+  }
+  const controller = new AbortController();
+  const request = getRequestSignal(requestId);
+  const signal = request ? AbortSignal.any([controller.signal, request]) : controller.signal;
+  try {
+    const result = await settleWithin(
+      () => services.readIosInstallBundleId(appPath, hint, signal),
+      budget,
+    );
+    if (result.kind === 'settled' && result.value) return result.value;
+    reportIdentityFailure(result.kind === 'deadline' ? 'timeout' : 'missing');
+  } catch (error) {
+    const { code, details } = normalizeError(error);
+    reportIdentityFailure(details?.reason ?? code);
+  } finally {
+    controller.abort();
+  }
 }
 
 function buildIosDeployResult(
