@@ -1,6 +1,7 @@
 import type {
   PresentedSurface,
   Point,
+  RawSnapshotNode,
   SnapshotKeyboardBandFact,
   SnapshotNode,
   SnapshotPresentation,
@@ -195,8 +196,8 @@ export type ResolvedInteractionTarget =
        * (#1654), which no reconciliation chose.
        */
       adoptedFrom?: RefObservationSource;
-      /** The button the ref's issuing capture established for this cell. */
-      cellButtonIdentifier?: string;
+      /** Private complete capture that issued the ref, not a later observation. */
+      completeTree?: readonly RawSnapshotNode[];
     }
   | {
       kind: 'selector';

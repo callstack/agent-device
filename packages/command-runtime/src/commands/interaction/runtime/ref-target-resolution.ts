@@ -1,16 +1,14 @@
 import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
 import type {
   SnapshotAddressableNode,
+  RawSnapshotNode,
   SnapshotKeyboardBandFact,
   SnapshotNode,
 } from '@agent-device/kernel/snapshot';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 import { findNodeByRef, hasSnapshotRef, normalizeRef } from '@agent-device/kernel/snapshot';
-import { readSnapshotCellButtonIdentifier } from '@agent-device/contracts/capture';
-import {
-  areCapturedRectsAtSamePosition,
-  resolveRectCenter,
-} from '@agent-device/kernel/rect-center';
+import { resolveRectCenter } from '@agent-device/kernel/rect-center';
+import { readSnapshotCompleteTree } from '@agent-device/contracts/capture';
 import type {
   AgentDeviceRuntime,
   CommandContext,
@@ -48,7 +46,7 @@ import {
 type RefResolution = {
   tree: SurfaceScopedNodes;
   resolved: ResolvedRefNode;
-  cellButton?: { identifier: string; cell: SnapshotNode };
+  completeTree?: readonly RawSnapshotNode[];
   /** The keyboard band the capture of `tree.nodes` measured, when it measured one (#2660). */
   keyboard?: SnapshotKeyboardBandFact;
   /**
@@ -93,13 +91,28 @@ function adoptPreresolvedRefTarget(
   };
 }
 
+async function readRefResolution(
+  runtime: AgentDeviceRuntime,
+  options: CommandContext,
+  target: Extract<InteractionRequestTarget, { kind: 'ref' }>,
+): Promise<RefResolution> {
+  const capture = await resolveSnapshotForRef(runtime, options, target);
+  return {
+    tree: surfaceScopedNodes(capture.snapshot),
+    ...(capture.snapshot.keyboard ? { keyboard: capture.snapshot.keyboard } : {}),
+    ...(capture.adoptedFrom ? { adoptedFrom: capture.adoptedFrom } : {}),
+    resolved: capture.resolved,
+    completeTree: capture.completeTree,
+  };
+}
+
 export async function resolveRefInteractionTarget(
   runtime: AgentDeviceRuntime,
   options: CommandContext,
   target: Extract<InteractionRequestTarget, { kind: 'ref' }>,
   params: ResolveInteractionTargetParams,
 ): Promise<ResolvedInteractionTarget> {
-  const { tree, keyboard, resolved, adoptedFrom, cellButton } = params.preresolvedTarget
+  const { tree, keyboard, resolved, adoptedFrom, completeTree } = params.preresolvedTarget
     ? adoptPreresolvedRefTarget(target, params.preresolvedTarget)
     : await readRefResolution(runtime, options, target);
   const nodes = tree.nodes;
@@ -129,20 +142,9 @@ export async function resolveRefInteractionTarget(
         blockedTargetDetails: { ref: `@${normalizeRef(target.ref) ?? node.ref}` },
       }),
   });
-  // A later observation may update the tap point, but cannot supply a new button for the ref.
-  const cellButtonIdentifier =
-    cellButton &&
-    visibleNode.index === resolved.node.index &&
-    visibleNode.type === 'Cell' &&
-    !visibleNode.identifier?.trim() &&
-    visibleNode.label === cellButton.cell.label &&
-    areCapturedRectsAtSamePosition(visibleNode.rect, cellButton.cell.rect)
-      ? cellButton.identifier
-      : undefined;
-  return {
+  const targetResolution: ResolvedInteractionTarget = {
     kind: 'ref',
     point,
-    ...(cellButtonIdentifier ? { cellButtonIdentifier } : {}),
     target: { kind: 'ref', ref: `@${resolved.ref}` },
     ...(adoptedFrom ? { adoptedFrom } : {}),
     ...describeResolvedInteractionNode(
@@ -153,6 +155,10 @@ export async function resolveRefInteractionTarget(
       resolved.resolution,
     ),
   };
+  // Command results spread resolved targets. Keep the private capture out of that public shape.
+  if (completeTree)
+    Object.defineProperty(targetResolution, 'completeTree', { value: completeTree });
+  return targetResolution;
 }
 
 /** What the frame model decided for one `@ref`: the node to act on, the tree it came from, and why. */
@@ -160,13 +166,14 @@ type RefObservationReconciliation = InteractionSnapshot & {
   resolved: ResolvedRefNode;
   /** Which of the candidate trees `resolved.node` was read from: what the rule chose. */
   adoptedFrom: RefObservationSource;
+  completeTree?: readonly RawSnapshotNode[];
 };
 
-async function readRefResolution(
+async function resolveSnapshotForRef(
   runtime: AgentDeviceRuntime,
   options: CommandContext,
   target: Extract<InteractionRequestTarget, { kind: 'ref' }>,
-): Promise<RefResolution> {
+): Promise<RefObservationReconciliation> {
   const { session, snapshot: frameTree } = await requireSnapshotSession(runtime, options.session);
 
   const fallbackLabel = target.fallbackLabel ?? '';
@@ -187,15 +194,7 @@ async function readRefResolution(
     fallbackLabel,
     authorized: outcome.resolved,
   });
-  const cell = outcome.resolved.node;
-  const identifier = readSnapshotCellButtonIdentifier(frameTree.nodes, cell);
-  return {
-    tree: surfaceScopedNodes(capture.snapshot),
-    ...(capture.snapshot.keyboard ? { keyboard: capture.snapshot.keyboard } : {}),
-    adoptedFrom: capture.adoptedFrom,
-    resolved: capture.resolved,
-    ...(identifier ? { cellButton: { identifier, cell } } : {}),
-  };
+  return { ...capture, completeTree: readSnapshotCompleteTree(frameTree.nodes) };
 }
 
 /**

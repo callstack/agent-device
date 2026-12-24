@@ -14,10 +14,7 @@ import {
   attachRefs,
   type RawSnapshotNode,
 } from '@agent-device/kernel/snapshot';
-import { copySnapshotInteractionEvidence } from '@agent-device/contracts/snapshot-private-evidence';
 import { buildIosInteractiveSnapshotPresentation } from './semantic-index.ts';
-import { hasCompleteAcquisition } from '../ios-snapshot-acquisition.ts';
-import { retainIosCellButtons } from './cell-buttons.ts';
 import { validateIosSnapshotGraph } from './graph.ts';
 import { foldIosSnapshot, markIosFloatingBarAreas } from './geometry.ts';
 import { collectPresentedSurface, type PresentedSurfaceCompleteness } from './geometry-policy.ts';
@@ -45,13 +42,9 @@ export function publishIosSnapshot(
       : buildIosSnapshotPresentationKey(request);
   const truncated =
     input.stage === 'acquired' ? input.acquisition.truncated : input.presentation.payload.truncated;
-  const nodes = copySnapshotInteractionEvidence(
-    presentation.nodes,
-    attachRefs(presentation.nodes, 'dense', 'apple'),
-  );
   return {
     payload: {
-      nodes,
+      nodes: attachRefs(presentation.nodes, 'dense', 'apple'),
       ...(truncated === undefined ? {} : { truncated }),
     },
     presentationKey,
@@ -183,9 +176,6 @@ function presentAcquiredSnapshot(
           depth: null,
           foldPolicy,
         }).nodes;
-  if (qualityNodes && hasCompleteAcquisition(acquisition)) {
-    retainIosCellButtons(compacted, projected.nodes, qualityNodes, request);
-  }
   return {
     nodes: compacted.nodes,
     validatedViewport: viewport,

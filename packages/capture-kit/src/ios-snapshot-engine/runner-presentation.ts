@@ -1,7 +1,6 @@
 import { buildIosSnapshotPresentationKey } from '../ios-snapshot-planning.ts';
 import type { IosSnapshotInput, IosSnapshotRequest } from '@agent-device/contracts/ios-snapshot';
 import type { Rect, RawSnapshotNode } from '@agent-device/kernel/snapshot';
-import { retainIosCellButtons } from './cell-buttons.ts';
 import { markIosFloatingBarAreas } from './geometry.ts';
 import { buildIosInteractiveSnapshotPresentation } from './semantic-index.ts';
 import { resolveViewportEvidence, validateIosPayload } from './invariants.ts';
@@ -25,10 +24,12 @@ export function presentIosRunnerSnapshot(
     foldPolicy,
     hittabilityAvailable,
   );
-  const quality = input.presentation.qualityPayload;
   const compacted = compactRunnerPayload(
     // The runner applies scope and depth itself and sends the whole tree as the quality payload.
-    markIosFloatingBarAreas(input.presentation.payload.nodes, quality?.nodes),
+    markIosFloatingBarAreas(
+      input.presentation.payload.nodes,
+      input.presentation.qualityPayload?.nodes,
+    ),
     projection,
     request,
   );
@@ -42,13 +43,12 @@ export function presentIosRunnerSnapshot(
         payloadValidation,
       )
     : payloadValidation;
-  if (quality?.truncated === false && !input.presentation.payload.truncated) {
-    retainIosCellButtons(compacted, input.presentation.payload.nodes, quality.nodes, request);
-  }
   return {
     nodes: compacted.nodes,
     ...(viewport ? { validatedViewport: viewport } : {}),
-    ...(quality ? { qualityNodes: [...quality.nodes] } : {}),
+    ...(input.presentation.qualityPayload
+      ? { qualityNodes: [...input.presentation.qualityPayload.nodes] }
+      : {}),
     presentedIndexesBySourceIndex: compacted.presentedIndexesBySourceIndex,
     stats: {
       presentedNodeCount: compacted.nodes.length,

@@ -60,7 +60,7 @@ export type SnapshotTextInputGeometry = Readonly<{ rects: readonly Rect[] }>;
 
 type SnapshotPrivateEvidence = {
   viewport?: IosViewportEvidence;
-  cellButtons?: (node: RawSnapshotNode) => string | undefined;
+  completeTree?: readonly RawSnapshotNode[];
   textInputGeometry?: SnapshotTextInputGeometry;
   clickability?: SnapshotClickabilityEvidence;
   occlusionContext?: SnapshotOcclusionContextEvidence;
@@ -104,30 +104,22 @@ export function copySnapshotViewportEvidence<T extends object>(
   target: T,
 ): T {
   const viewport = readSnapshotViewportEvidence(source);
+  const completeTree = readSnapshotCompleteTree(source);
+  if (completeTree) attachSnapshotCompleteTree(target, completeTree);
   return viewport ? attachSnapshotViewportEvidence(target, viewport) : target;
 }
 
-export function attachSnapshotCellButtons(
-  owner: object,
-  cellButtons: NonNullable<SnapshotPrivateEvidence['cellButtons']>,
-): void {
-  attachSnapshotPrivateEvidence(owner, { cellButtons });
-}
-
-export function readSnapshotCellButtonIdentifier(
-  owner: object,
-  node: RawSnapshotNode,
-): string | undefined {
-  return privateEvidenceBySnapshotObject.get(owner)?.cellButtons?.(node);
-}
-
-export function copySnapshotInteractionEvidence<T extends object>(
-  source: object | null | undefined,
-  target: T,
+export function attachSnapshotCompleteTree<T extends object>(
+  owner: T,
+  completeTree: readonly RawSnapshotNode[],
 ): T {
-  const buttons = source && privateEvidenceBySnapshotObject.get(source)?.cellButtons;
-  if (buttons) attachSnapshotCellButtons(target, buttons);
-  return copySnapshotViewportEvidence(source, target);
+  return attachSnapshotPrivateEvidence(owner, { completeTree });
+}
+
+export function readSnapshotCompleteTree(
+  owner: object | null | undefined,
+): readonly RawSnapshotNode[] | undefined {
+  return owner ? privateEvidenceBySnapshotObject.get(owner)?.completeTree : undefined;
 }
 
 function attachSnapshotPrivateEvidence<T extends object>(

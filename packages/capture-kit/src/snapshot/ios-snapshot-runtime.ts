@@ -1,7 +1,7 @@
 import {
   attachSnapshotTextInputGeometry,
+  attachSnapshotCompleteTree,
   attachSnapshotViewportEvidence,
-  copySnapshotInteractionEvidence,
   type SnapshotTextInputGeometry,
 } from '@agent-device/contracts/snapshot-private-evidence';
 import { isFillableType, normalizeType } from '@agent-device/contracts/snapshot';
@@ -11,7 +11,6 @@ import {
   publishIosSnapshot,
   toIosSnapshotEngineErrorDetails,
 } from '../ios-snapshot-engine/index.ts';
-import { hasCompleteAcquisition } from '../ios-snapshot-acquisition.ts';
 import { createIosSnapshotRequest, deriveIosCaptureHint } from '../ios-snapshot-planning.ts';
 import type {
   IosAcquisitionResidue,
@@ -58,11 +57,16 @@ export function presentIosSnapshotAcquisition(
       acquired.acquisition.viewport.kind === 'reported'
         ? snapshotViewportSizeFrom(presentation.validatedViewport)
         : undefined;
-    const nodes = copySnapshotInteractionEvidence(presentation.payload.nodes, [
-      ...presentation.payload.nodes,
-    ]);
+    const nodes = [...presentation.payload.nodes];
     attachSnapshotViewportEvidence(nodes, acquired.acquisition.viewport);
     if (textInputGeometry) attachSnapshotTextInputGeometry(nodes, textInputGeometry);
+    if (
+      request.projection === 'regular' &&
+      request.depth !== null &&
+      hasCompleteAcquisition(acquired.acquisition)
+    ) {
+      attachSnapshotCompleteTree(nodes, acquired.acquisition.nodes);
+    }
     return stampSnapshotIdentity(
       {
         ...(presentation.qualityNotes ? { qualityNotes: presentation.qualityNotes } : {}),
@@ -143,6 +147,20 @@ function throwIosSnapshotPresentationError(error: unknown): never {
     error.message,
     { ...details, ...(hint ? { hint } : {}) },
     error,
+  );
+}
+
+function hasCompleteAcquisition(acquisition: IosSnapshotAcquisitionFacts): boolean {
+  return (
+    acquisition.intent === 'full' &&
+    acquisition.truncated === false &&
+    acquisition.nodes.length > 0 &&
+    !acquisition.residue.some(
+      (entry) =>
+        entry.kind === 'provider-pruned' ||
+        entry.kind === 'truncated' ||
+        (entry.kind === 'unavailable-fact' && entry.fact === 'acquisition-depth'),
+    )
   );
 }
 

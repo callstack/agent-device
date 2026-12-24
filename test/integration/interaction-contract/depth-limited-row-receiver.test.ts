@@ -43,11 +43,12 @@ function snapshot(
   tree: readonly unknown[],
   view: readonly { depth: number }[] = cut,
   truncated = false,
+  qualityTruncated = false,
 ) {
   return {
     entry: runnerSnapshotEntry(view, {
       truncated,
-      qualityPayload: { nodes: tree, truncated: false },
+      qualityPayload: { nodes: tree, truncated: qualityTruncated },
     }),
     depth: Math.max(...view.map((node) => node.depth)),
   };
@@ -57,6 +58,20 @@ function snapshot(
 for (const [scenario, { entry, depth }, receiver, admitted] of [
   ['own button', snapshot(complete), hit, true],
   ['missing button', snapshot(cut), hit, false],
+  [
+    'normalized names and fractional frame',
+    snapshot(complete),
+    {
+      ...hit,
+      identifier: '  com.apple.settings.general  ',
+      label: 'General\n',
+      rect: { ...rect, x: rect.x + 0.25 },
+    },
+    true,
+  ],
+  ['ambiguous cell', snapshot([...complete, { ...cell, index: 5 }]), hit, false],
+  ['ambiguous button', snapshot([...complete, { ...button, index: 5 }]), hit, false],
+  ['truncated complete tree', snapshot(complete, cut, false, true), hit, false],
   [
     'neighbor owns the button',
     snapshot([...cut, { ...button, parentIndex: neighbor.index }]),
@@ -104,6 +119,7 @@ for (const [scenario, { entry, depth }, receiver, admitted] of [
           }),
         );
         const result = await daemon.callCommand('press', ['@e3']);
+        assert.doesNotMatch(JSON.stringify(result.json), /"completeTree"/);
         if (admitted) {
           assertRpcOk(result);
         } else {

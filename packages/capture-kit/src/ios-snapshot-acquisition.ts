@@ -4,7 +4,6 @@ import type {
   IosCollapsedTabBarProbeFailure,
   IosProviderAcquisitionProducer,
   IosSnapshotLineage,
-  IosSnapshotAcquisitionFacts,
   IosViewportEvidence,
 } from '@agent-device/contracts/ios-snapshot';
 import { normalizeType } from '@agent-device/contracts/snapshot';
@@ -74,21 +73,6 @@ export function createIosSnapshotAcquisition(
       ),
     },
   };
-}
-
-export function hasCompleteAcquisition(acquisition: IosSnapshotAcquisitionFacts): boolean {
-  if (
-    acquisition.intent !== 'full' ||
-    acquisition.truncated !== false ||
-    acquisition.nodes.length === 0
-  )
-    return false;
-  return !acquisition.residue.some(
-    (entry) =>
-      entry.kind === 'provider-pruned' ||
-      entry.kind === 'truncated' ||
-      (entry.kind === 'unavailable-fact' && entry.fact === 'acquisition-depth'),
-  );
 }
 
 type IosSnapshotViewportRoot = Readonly<{

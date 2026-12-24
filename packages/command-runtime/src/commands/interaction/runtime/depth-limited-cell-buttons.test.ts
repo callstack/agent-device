@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { readSnapshotCellButtonIdentifier } from '@agent-device/contracts/capture';
+import { readSnapshotCompleteTree } from '@agent-device/contracts/capture';
 import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
 import { presentIosSnapshotAcquisition } from '@agent-device/capture-kit/ios-snapshot-runtime';
 import { buildSnapshotState } from '@agent-device/capture-kit/snapshot-state';
@@ -26,7 +26,7 @@ const button = {
 };
 const tree = [root, cell, wrapper, button];
 
-function capture(nodes: RawSnapshotNode[], depth = 1, truncated = false) {
+function capture(nodes: RawSnapshotNode[], depth: number | undefined = 1, truncated = false) {
   const result = presentIosSnapshotAcquisition(
     {
       stage: 'acquired',
@@ -45,26 +45,36 @@ function capture(nodes: RawSnapshotNode[], depth = 1, truncated = false) {
   return buildSnapshotState(result, { snapshotDepth: depth }).nodes;
 }
 
-test('a simulator depth cut keeps the nested button private to the capture', () => {
+test('a simulator depth cut keeps the complete tree private to the capture', () => {
   const nodes = capture(tree);
-  const row = nodes.find((node) => node.type === 'Cell');
-  assert.ok(row);
-  assert.equal(readSnapshotCellButtonIdentifier(nodes, row), button.identifier);
+  assert.ok(nodes.find((node) => node.type === 'Cell'));
+  assert.deepEqual(readSnapshotCompleteTree(nodes), tree);
   assert.doesNotMatch(JSON.stringify(nodes), /"general"/);
-  assert.equal(readSnapshotCellButtonIdentifier(capture(tree, 1, true), row), undefined);
-  assert.equal(readSnapshotCellButtonIdentifier(capture(tree, 5), row), undefined);
+  assert.equal(readSnapshotCompleteTree(capture(tree, 1, true)), undefined);
 });
 
-test('the complete capture must uniquely associate the same-label, same-frame button with the cell', () => {
-  for (const nodes of [
-    [...tree, { ...cell, index: 4 }],
-    [...tree, { ...button, index: 4, identifier: 'second' }],
-    [root, cell, wrapper, { ...button, label: 'Other' }],
-    [root, cell, wrapper, { ...button, rect: { ...rect, width: 200 } }],
-    [root, cell, { ...wrapper, identifier: 'another-control' }, button],
-  ]) {
-    assert.equal(readSnapshotCellButtonIdentifier(capture(nodes), cell), undefined);
-  }
+test('a complete simulator capture admits only its own row button without publishing the tree', async () => {
+  const snapshot = { nodes: capture(tree), createdAt: Date.now() };
+  let taps = 0;
+  const device = createAgentDevice({
+    backend: {
+      platform: 'ios',
+      probeTouchReceiver: async () => ({
+        kind: 'other',
+        receiver: { identifier: button.identifier, label: button.label, rect },
+      }),
+      tap: async () => {
+        taps++;
+        return { ok: true };
+      },
+    },
+    artifacts: createLocalArtifactAdapter({ cwd: process.cwd() }),
+    sessions: createMemorySessionStore([{ name: 'default', snapshot }]),
+    policy: localCommandPolicy(),
+  });
+  const result = await device.interactions.press(ref('@e2'), { session: 'default' });
+  assert.equal(taps, 1);
+  assert.doesNotMatch(JSON.stringify(result), /"completeTree"|"general"/);
 });
 
 test('an observation after ref issuance cannot supply a different button for the same row', async () => {
@@ -73,20 +83,31 @@ test('an observation after ref issuance cannot supply a different button for the
     createdAt: Date.now(),
   };
   const frame = { nodes: capture(tree), createdAt: snapshot.createdAt - 1 };
-  const identifiers: Array<string | undefined> = [];
+  let taps = 0;
   const device = createAgentDevice({
     backend: {
       platform: 'ios',
-      probeTouchReceiver: async (_context, target) => {
-        identifiers.push(target.cellButtonIdentifier);
-        return { kind: 'target' };
+      probeTouchReceiver: async () => ({
+        kind: 'other',
+        receiver: { identifier: 'overlay', label: 'General', rect },
+      }),
+      tap: async () => {
+        taps++;
+        return { ok: true };
       },
-      tap: async () => ({ ok: true }),
     },
     artifacts: createLocalArtifactAdapter({ cwd: process.cwd() }),
     sessions: createMemorySessionStore([{ name: 'default', snapshot, refFrameSnapshot: frame }]),
     policy: localCommandPolicy(),
   });
-  await device.interactions.press(ref('@e2'), { session: 'default' });
-  assert.deepEqual(identifiers, [button.identifier]);
+  await assert.rejects(
+    device.interactions.press(ref('@e2'), { session: 'default' }),
+    (error: unknown) => {
+      const details = (error as { details?: Record<string, unknown> }).details;
+      assert.equal(details?.reason, 'target_covered');
+      assert.equal(details?.dispatched, 'no');
+      return true;
+    },
+  );
+  assert.equal(taps, 0);
 });

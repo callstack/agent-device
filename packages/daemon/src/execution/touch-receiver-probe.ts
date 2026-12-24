@@ -16,14 +16,13 @@ type TargetNode = TouchReceiverTarget['node'];
 
 /**
  * The touch reaches the target when an element of the chain is the target and no element below it
- * carries another identifier. A captured cell button can confirm only the hit itself.
- * An unnamed target that only nests with an unnamed element gives an unknown reading.
+ * carries another identifier. An unnamed target that only nests with an unnamed element cannot be
+ * told apart from it, so that read is unknown.
  */
 export function classifyTouchReceiverReading(
   reading: TouchReceiverReading | undefined,
   node: TargetNode,
   parent?: TouchReceiverTarget['parent'],
-  cellButtonIdentifier?: string,
 ): TouchReceiverVerdict {
   if (reading?.kind === 'windowed') return { kind: 'inapplicable' };
   const chain = reading?.kind === 'measured' ? reading.chain : [];
@@ -45,14 +44,6 @@ export function classifyTouchReceiverReading(
       return { kind: 'target' };
     }
     return { kind: 'other', receiver: hit };
-  }
-  if (
-    cellButtonIdentifier &&
-    hit.identifier === cellButtonIdentifier &&
-    hit.label === node.label &&
-    areCapturedRectsAtSamePosition(hit.rect, node.rect)
-  ) {
-    return { kind: 'target' };
   }
   const reachable = reachableElements(chain, node);
   if (reachable.some((element) => isTargetElement(element, node))) return { kind: 'target' };
@@ -137,12 +128,7 @@ export async function probeIosTouchReceiver(params: {
         : { options: { appBundleId: session.appBundleId } }),
       execution,
     });
-    return classifyTouchReceiverReading(
-      touchReceiver,
-      target.node,
-      target.parent,
-      target.cellButtonIdentifier,
-    );
+    return classifyTouchReceiverReading(touchReceiver, target.node, target.parent);
   } catch {
     return { kind: 'unknown' };
   }
