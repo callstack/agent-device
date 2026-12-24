@@ -614,10 +614,13 @@ test.each(['saved', 'modified', 'deleted'])(
   'can retry a file %s during staging',
   async (change) => {
     const { write, cwd, preview } = checkout({ a: 'first', b: 'old' });
+    // Model a filesystem whose change times lag the wall clock, even for a same-size save.
+    if (change === 'saved') vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
     const copy = fs.promises.copyFile;
     vi.spyOn(fs.promises, 'copyFile').mockImplementationOnce(async (...args) => {
       if (change === 'deleted') fs.unlinkSync(path.join(cwd, 'a'));
-      else write(change === 'saved' ? 'b' : 'a', 'updated');
+      else if (change === 'saved') write('b', 'new');
+      else write('a', 'updated');
       await copy(...args);
     });
     const file = change === 'saved' ? 'b' : 'a';
@@ -626,6 +629,20 @@ test.each(['saved', 'modified', 'deleted'])(
     });
   },
 );
+
+test('a later save to an already copied file leaves the staged bytes and preview unchanged', async () => {
+  const { host, write, controller } = checkout({ a: 'old', b: 'second' });
+  const copy = fs.promises.copyFile;
+  vi.spyOn(fs.promises, 'copyFile').mockImplementation(async (...args) => {
+    if (path.basename(String(args[0])) === 'b') write('a', 'new');
+    await copy(...args);
+  });
+  await withBuildSource(host, [], controller.signal, async ({ files }, dir) => {
+    assert.equal(fs.readFileSync(path.join(host.cwd, 'a'), 'utf8'), 'new');
+    assert.equal(fs.readFileSync(path.join(dir, 'a'), 'utf8'), 'old');
+    assert.deepEqual(files[0], { path: 'a', bytes: 3, edited: false });
+  });
+});
 
 test.each([true, false])(
   'warns without replacing the callback outcome (success=%s)',

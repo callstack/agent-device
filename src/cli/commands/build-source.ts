@@ -94,15 +94,28 @@ function parseIndex(index: string) {
   return { tracked, hidden };
 }
 
+async function statusRows(repo: HostEnvironment, signal: AbortSignal, staged?: string) {
+  const status = await git(repo, signal, [
+    '--no-optional-locks',
+    ...(staged ? [`--work-tree=${staged}`] : []),
+    'status',
+    '--ignore-submodules=all',
+    '--porcelain=v1',
+    '-z',
+    '--no-renames',
+    staged ? '--untracked-files=no' : '--untracked-files=all',
+  ]);
+  return status.split('\0').filter(Boolean);
+}
+
 async function sourceIndex(host: HostEnvironment, signal: AbortSignal, named: Set<string>) {
   const top = await git(host, signal, ['rev-parse', '--show-toplevel']);
   const root = top.replace(process.platform === 'win32' ? /\r?\n$/ : /\n$/, '');
   const repo = { ...host, cwd: root };
-  const statusFlags = ['--porcelain=v1', '-z', '--no-renames', '--untracked-files=all'];
   const started = Date.now();
   const [index, status] = await Promise.all([
     git(repo, signal, ['ls-files', '--stage', '-v', '-z']),
-    git(repo, signal, ['--no-optional-locks', 'status', '--ignore-submodules=all', ...statusFlags]),
+    statusRows(repo, signal),
   ]);
   const { tracked, hidden } = parseIndex(index);
   const attrs = ['check-attr', '-z', '--stdin', 'filter', 'ident'];
@@ -114,7 +127,7 @@ async function sourceIndex(host: HostEnvironment, signal: AbortSignal, named: Se
   }
   const changed = new Set([...named].filter((file) => !tracked.has(file)));
   const untracked: string[] = [];
-  for (const row of status.split('\0').filter(Boolean)) {
+  for (const row of status) {
     const file = row.slice(3);
     if (tracked.has(file)) changed.add(file);
     else if (row.startsWith('?? ') && !named.has(file)) untracked.push(file);
@@ -217,6 +230,21 @@ async function stageEntry(root: string, dest: string, file: string, stat: Stats)
   }
 }
 
+async function checkStagedFiles(
+  repo: HostEnvironment,
+  signal: AbortSignal,
+  sourceDir: string,
+  files: FileEntry[],
+) {
+  // A save after Git's first read can have a ctime at or before the wall-clock cutoff.
+  if (!files.some((file) => !file.edited)) return;
+  const rows = await statusRows(repo, signal, sourceDir);
+  const changed = new Set(rows.map((row) => row.slice(3)));
+  for (const file of files) {
+    if (!file.edited && changed.has(file.path)) sourceChanged(file.path);
+  }
+}
+
 async function stageSources(
   host: HostEnvironment,
   named: Set<string>,
@@ -246,6 +274,7 @@ async function stageSources(
       links.add({ path: file, target: value, bytes: Buffer.byteLength(value), edited });
     else preview.files.push({ path: file, bytes: value, edited });
   }
+  await checkStagedFiles({ ...host, cwd: root }, signal, sourceDir, preview.files);
   await stageLinks(preview, links, sourceDir, signal);
   return preview;
 }
