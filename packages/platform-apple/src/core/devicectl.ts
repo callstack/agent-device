@@ -2,7 +2,6 @@ import path from 'node:path';
 
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
-import { isRecord } from '@agent-device/kernel/record';
 import { type ExecResult, execFailureDetails } from '@agent-device/host-kit/command';
 import {
   hostTemporaryDirectory,
@@ -35,10 +34,12 @@ type IosDeviceProcessesPayload = {
   };
 };
 
-type IosDevicectlErrorCode = Readonly<{ domain?: string; code?: number }>;
-
-/** The error that a failed devicectl command wrote with `--json-output`, and its direct cause. */
-type IosDevicectlError = IosDevicectlErrorCode & Readonly<{ underlying?: IosDevicectlErrorCode }>;
+/** The `error` that a failed devicectl command wrote with `--json-output`. */
+type IosDevicectlError = {
+  code?: unknown;
+  domain?: unknown;
+  userInfo?: { NSUnderlyingError?: { error?: { code?: unknown; domain?: unknown } } };
+};
 
 export async function runIosDevicectl(
   args: string[],
@@ -127,14 +128,19 @@ export async function verifyIosDeviceAppGroupMembership(
   assertAppInAppGroupPayload(payload, device.id, bundleId, appGroup);
 }
 
+type IosDeviceAppGroupEntry = {
+  bundleIdentifier?: unknown;
+  containerAccessible?: unknown;
+  appGroupIdentifiers?: unknown;
+};
+
 function assertAppInAppGroupPayload(
   payload: unknown,
   deviceId: string,
   bundleId: string,
   appGroup: string,
 ): void {
-  const result = isRecord(payload) ? payload.result : undefined;
-  const apps = isRecord(result) ? result.apps : undefined;
+  const apps = (payload as { result?: { apps?: unknown } } | null | undefined)?.result?.apps;
   if (!Array.isArray(apps)) {
     throw new AppError(
       'COMMAND_FAILED',
@@ -142,12 +148,11 @@ function assertAppInAppGroupPayload(
       { deviceId, appBundleId: bundleId, appGroup },
     );
   }
-  const entry = apps
-    .filter(isRecord)
-    .find(
-      ({ bundleIdentifier }) =>
-        typeof bundleIdentifier === 'string' && bundleIdentifier.trim() === bundleId,
-    );
+  const entry = apps.find((candidate): candidate is IosDeviceAppGroupEntry => {
+    if (!candidate || typeof candidate !== 'object') return false;
+    const rawId = (candidate as IosDeviceAppGroupEntry).bundleIdentifier;
+    return typeof rawId === 'string' && rawId.trim() === bundleId;
+  });
   if (!entry) {
     throw new AppError(
       'APP_NOT_INSTALLED',
@@ -270,7 +275,6 @@ export type IosDevicectlJsonOutcome =
       result: ExecResult;
       /** The JSON a failed command still wrote, when it was readable. */
       payload?: unknown;
-      /** The error in `payload`. */
       error?: IosDevicectlError;
       cause?: string;
     };
@@ -305,7 +309,7 @@ export async function runIosDevicectlJsonRequest(options: {
     });
     if (result.exitCode !== 0) {
       const payload = await readJsonFile(jsonPath).catch(() => undefined);
-      const error = parseIosDevicectlError(payload);
+      const error = (payload as { error?: IosDevicectlError } | null | undefined)?.error;
       if (error && options.tolerateFailure?.(error)) return { ok: true, payload };
       return { ok: false, reason: 'command-failed', args, result, payload, error };
     }
@@ -406,26 +410,9 @@ function isIosDeviceProcessesPayload(payload: unknown): payload is IosDeviceProc
   );
 }
 
-function parseIosDevicectlError(payload: unknown): IosDevicectlError | undefined {
-  const error = isRecord(payload) ? payload.error : undefined;
-  if (!isRecord(error)) return undefined;
-  const cause = isRecord(error.userInfo) ? error.userInfo.NSUnderlyingError : undefined;
-  const underlying = isRecord(cause) ? cause.error : undefined;
-  return {
-    ...readErrorCode(error),
-    ...(isRecord(underlying) ? { underlying: readErrorCode(underlying) } : {}),
-  };
-}
-
-function readErrorCode({ domain, code }: Record<string, unknown>): IosDevicectlErrorCode {
-  return {
-    ...(typeof domain === 'string' ? { domain } : {}),
-    ...(typeof code === 'number' ? { code } : {}),
-  };
-}
-
-function isMissingIosDeviceProcess({ underlying }: IosDevicectlError): boolean {
-  return underlying?.domain === 'NSPOSIXErrorDomain' && underlying.code === 3;
+function isMissingIosDeviceProcess(error: IosDevicectlError): boolean {
+  const underlyingError = error.userInfo?.NSUnderlyingError?.error;
+  return underlyingError?.domain === 'NSPOSIXErrorDomain' && underlyingError.code === 3;
 }
 
 export function parseIosDeviceAppsPayload(payload: unknown): IosAppInfo[] {

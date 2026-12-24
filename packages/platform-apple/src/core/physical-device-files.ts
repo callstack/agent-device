@@ -62,7 +62,7 @@ export async function copyCoreDeviceRunnerFile(
         throw new AppError(
           error.code,
           error.message,
-          { ...(error.details ?? {}), hint: IOS_COPY_UNLOCK_HINT },
+          { ...error.details, hint: IOS_COPY_UNLOCK_HINT },
           error,
         );
       }

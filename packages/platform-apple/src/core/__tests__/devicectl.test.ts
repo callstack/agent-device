@@ -248,23 +248,19 @@ test('runIosDevicectlJsonRequest still tolerates a recognized failure', async ()
   assert.equal(outcome.ok, true);
 });
 
-test('runIosDevicectlJsonRequest parses the failure and its cause, and drops mistyped fields', async () => {
-  mockRunXcrun.mockResolvedValue({ exitCode: 1, stdout: '', stderr: '' });
-  const cause = { error: { domain: 'NSPOSIXErrorDomain', code: '3' } };
-  mockReadHostTextFile.mockResolvedValue(
-    JSON.stringify({ error: { domain: 'D', code: 7000, userInfo: { NSUnderlyingError: cause } } }),
-  );
+test.each([
+  'null',
+  '[]',
+  '"text"',
+  '{"error":null}',
+  '{"error":"text"}',
+  '{"error":{"userInfo":null}}',
+])('a failed command that wrote %s keeps its generic error', async (json) => {
+  mockRunXcrun.mockResolvedValue({ exitCode: 1, stdout: '', stderr: 'unknown failure' });
+  mockReadHostTextFile.mockResolvedValue(json);
 
-  const outcome = await runIosDevicectlJsonRequest({
-    jsonPrefix: 'agent-device-test',
-    args: ['devicectl', 'device', 'copy', 'from'],
-  });
-
-  assert.ok(!outcome.ok);
-  assert.deepEqual(outcome.error, {
-    domain: 'D',
-    code: 7000,
-    underlying: { domain: 'NSPOSIXErrorDomain' },
+  await assert.rejects(listIosApps(PHYSICAL_DEVICE, 'all'), {
+    message: 'Failed to list iOS apps',
   });
 });
 
