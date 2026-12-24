@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readVersion } from '@agent-device/host-kit/version';
 import path from 'node:path';
 import { keepLeaseDuring } from '@agent-device/daemon-client';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
@@ -40,12 +41,12 @@ async function withBuildSignal(work: (signal: AbortSignal) => Promise<void>) {
   }
 }
 
-type ReceiptTarget = { cliVersion: string; record: (receipt: CloudBuildReceipt) => void };
+type RecordReceipt = (receipt: CloudBuildReceipt) => void;
 
-export type PrepareBuildReceipt = () => Promise<ReceiptTarget | undefined>;
+export type PrepareBuildReceipt = () => Promise<RecordReceipt | undefined>;
 
 function reportBuild(
-  target: ReceiptTarget,
+  record: RecordReceipt,
   host: HostEnvironment,
   flags: CliFlags,
   clock: ReturnType<typeof startBuildTimings> | undefined,
@@ -64,13 +65,13 @@ function reportBuild(
   const plugin = pluginConnectionInventory(host.env).find(
     (entry) => entry.provider === builder && entry.state === 'active',
   );
-  target.record(
+  record(
     buildReceipt({
       builder,
       builderVersion: plugin?.version,
       platform,
       configuration,
-      cliVersion: target.cliVersion,
+      cliVersion: readVersion(),
       outcome: !failure ? 'succeeded' : cancelled ? 'cancelled' : 'failed',
       reason: known?.reason,
       failedStage: clock?.lastStage(),

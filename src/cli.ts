@@ -186,7 +186,7 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
           stateDir: ctx.daemonPaths.baseDir,
           flags: ctx.effectiveFlags,
         });
-        await applySavedCloudAttachment(ctx, version);
+        await applySavedCloudAttachment(ctx);
         let transport = resolveRunTransport(deps, ctx.host, ctx.admitConnection);
         if (ctx.cloudAttachmentToken || ctx.effectiveFlags.daemonAuthToken) {
           const { protectConnectionTransport } =
@@ -527,7 +527,7 @@ async function runReactDevtoolsCli(ctx: CliRunContext): Promise<number> {
   });
 }
 
-async function applySavedCloudAttachment(ctx: CliRunContext, version: string): Promise<void> {
+async function applySavedCloudAttachment(ctx: CliRunContext): Promise<void> {
   const session = ctx.cloudSession;
   if (!session || ctx.command === 'disconnect' || ctx.command === 'auth') return;
   const { bindCloudAttachment } = await import('./cli/connection/cloud-attachment.ts');
@@ -548,11 +548,8 @@ async function applySavedCloudAttachment(ctx: CliRunContext, version: string): P
     ctx.pendingReadinessReceipt = receipts?.readiness;
     const send = await receipts?.build;
     if (send)
-      return {
-        cliVersion: version,
-        record(receipt) {
-          ctx.afterBuild = () => send(receipt);
-        },
+      return (receipt) => {
+        ctx.afterBuild = () => send(receipt);
       };
   };
   if (command === 'build') ctx.prepareBuildReceipt = prepare;

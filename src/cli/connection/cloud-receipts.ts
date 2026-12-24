@@ -1,6 +1,7 @@
 import { settleWithin } from '@agent-device/host-kit/settle-within';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { CloudSessionBinding } from '@agent-device/remote/remote-connection-state';
+import { CLOUD_AUTH_TIMEOUT_MS } from '../cloud-auth-request.ts';
 import type { CloudBuildReceipt } from './build-receipt.ts';
 import {
   matchesHostedCloudAccount,
@@ -106,6 +107,9 @@ export function startSessionReceipts(
     savedOrigin: record.origin,
     interactive: false,
     silent: true,
+    optionalLoginUntil: building
+      ? Date.parse(record.deadlineAt ?? binding.deadlineAt) - CLOUD_AUTH_TIMEOUT_MS
+      : undefined,
   })
     .then((value) =>
       record.accountBinding && matchesHostedCloudAccount(value, record.accountBinding)

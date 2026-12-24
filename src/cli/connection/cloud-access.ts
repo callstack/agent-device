@@ -217,6 +217,7 @@ export async function resolveHostedCloudAccess(options: {
   savedOrigin?: string;
   interactive?: boolean;
   silent?: boolean;
+  optionalLoginUntil?: number;
 }): Promise<HostedCloudAccess> {
   const { env, stateDir, savedOrigin } = options;
   const { cloudBaseUrl, authEnv } = resolveHostedOrigin(env, savedOrigin);
@@ -233,6 +234,7 @@ export async function resolveHostedCloudAccess(options: {
     env: authEnv,
     stateDir,
     flags,
+    optionalUntil: options.optionalLoginUntil,
     io: options.silent ? { stderr: { write: () => true } } : undefined,
   });
   if (access) {

@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 import * as output from '../../../commands/output/json.ts';
+import { acquireProcessLock } from '@agent-device/host-kit/file';
+import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
 import { readVersion } from '@agent-device/host-kit/version';
 import { runCliCapture, type CapturedDaemonRequest } from '../../../__tests__/cli-capture.ts';
 import {
@@ -187,6 +189,35 @@ test.each(['rotated', 'expired', 'unavailable'])(
     }
   },
 );
+
+test.each(['busy login', 'expiring booking'])('stages without a receipt for a %s', async (mode) => {
+  const { fetch, options } = await booking('succeeded', undefined, 'login');
+  fetch.mockClear();
+  const staged = vi.spyOn(source, 'withBuildSource');
+  const location = locationOf(options.env);
+  const owner = readCurrentOwnerIdentity();
+  const release =
+    mode === 'busy login'
+      ? await acquireProcessLock({
+          lockDirPath: `${resolveCliSessionPath(location.stateDir)}.lock`,
+          owner: { pid: owner.pid, startTime: owner.startTime, acquiredAtMs: Date.now() },
+          description: 'concurrent login',
+        })
+      : undefined;
+  if (!release)
+    writeCloudConnection(location, {
+      ...readCloudConnection(location)!,
+      deadlineAt: new Date(Date.now() + 14_000).toISOString(),
+    });
+  try {
+    const result = await runCliCapture(args, options);
+    expect(result.code, result.stdout).toBeNull();
+    expect(staged).toHaveBeenCalledOnce();
+    expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    await release?.();
+  }
+});
 
 test('a cancel during login saves the rotation and skips staging', async () => {
   const { fetch, options } = await booking('succeeded', undefined, 'login');
