@@ -202,6 +202,7 @@ async function compile(
     if (error instanceof Error) diagnostics.stderr('\n' + error.message);
   }
   signal.throwIfAborted();
+  context.stage?.();
   const current: Pick<Instance, 'status'> | undefined = await api.xcodeInstances
     .get(instance.metadata.id, { signal, timeout: 2000 })
     .catch((error: unknown) =>

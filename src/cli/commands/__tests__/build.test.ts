@@ -376,18 +376,10 @@ test.each([
     daemonBaseUrl: 'https://example.test',
   };
   await withCapturedStderrAsync(async () => {
-    const result = withBuildSource(host, [], controller.signal, async (preview, dir, cleanup) =>
-      approvedBuild(
-        flags,
-        host.env,
-        preview,
-        dir,
-        controller.signal,
-        client,
-        'approved',
-        cleanup,
-        timings,
-      ),
+    const { signal } = controller;
+    const options = { flags, env: host.env, signal, client, approval: 'approved', timings };
+    const result = withBuildSource(host, [], signal, (preview, sourceDir, cleanup) =>
+      approvedBuild({ ...options, preview, sourceDir, cleanup }),
     );
     await assert.rejects(result, (error: AppError) => {
       const file = path.join(root, 'app.tar.gz');
@@ -695,10 +687,11 @@ test('bounds cancellation but keeps both directories until the builder settles',
   const log = await withCapturedStderrAsync(async () => {
     const { signal } = controller;
     const { client } = fakeDevice();
-    const result = withBuildSource(host, [], signal, async (preview, dir, cleanup) => {
+    const result = withBuildSource(host, [], signal, async (preview, sourceDir, cleanup) => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-      const clock = startBuildTimings();
-      return approvedBuild(approval, host.env, preview, dir, signal, client, 'ok', cleanup, clock);
+      const options = { flags: approval, env: host.env, signal, client, approval: 'ok' };
+      const timings = startBuildTimings();
+      return approvedBuild({ ...options, preview, sourceDir, cleanup, timings });
     });
     try {
       const checked = expect(result).rejects.toMatchObject({
@@ -968,24 +961,29 @@ test('stages and marks both indexed and unstaged edits', async () => {
 });
 
 test.each(['failure', 'cancel'])('cleans the staging directory after %s', async (outcome) => {
-  const { preview, controller, write } = checkout({
+  const { host, write } = checkout({
     asset:
       'version https://git-lfs.github.com/spec/v1\noid sha256:' + '1'.repeat(64) + '\nsize 100\n',
   });
   write('.git/info/attributes', 'asset filter=lfs\n');
   const create = fs.promises.mkdtemp;
   let staged = '';
+  vi.spyOn(performance, 'now').mockImplementation(() =>
+    !staged ? 0 : fs.existsSync(staged) ? 10 : 110,
+  );
   vi.spyOn(fs.promises, 'mkdtemp').mockImplementation(async (prefix) => {
     staged = await create(prefix);
-    if (outcome === 'cancel') controller.abort();
+    if (outcome === 'cancel') process.listeners('SIGINT').at(-1)!('SIGINT');
     return staged;
   });
-  if (outcome === 'cancel')
-    await expect(preview()).rejects.toHaveProperty('details.reason', 'request_canceled');
-  else
-    await assert.rejects(preview(), {
-      message: /git lfs pull/,
-      details: { reason: 'build_lfs_pointer', path: 'asset' },
-    });
+  const timings = [{ stage: 'staging', ms: 10 }];
+  await expect(sendBuild(host, approval, fakeDevice().client)).rejects.toMatchObject(
+    outcome === 'cancel'
+      ? { details: { reason: 'request_canceled', timings } }
+      : {
+          message: expect.stringMatching(/git lfs pull/),
+          details: { reason: 'build_lfs_pointer', path: 'asset', timings },
+        },
+  );
   assert.ok(staged && !fs.existsSync(staged));
 });

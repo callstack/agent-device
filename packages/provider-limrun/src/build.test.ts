@@ -199,8 +199,13 @@ test.each(['sync', 'compile', 'download', 'abort'])('cleans up after %s', async 
     xcodebuild.mockReturnValue({ stdout: stream, stderr: stream, exitCode: 1, status: 'FAILED' });
   }
   const result = run();
-  if (failure === 'compile') await expect(result).rejects.toThrow(/syntax error \[REDACTED\]/);
-  else await expect(result).rejects.toThrow();
+  if (failure === 'compile') {
+    await expect(result).rejects.toThrow(/syntax error \[REDACTED\]/);
+    expect(context.stage.mock.calls[4]).toEqual([]);
+    expect(context.stage.mock.invocationCallOrder[4]).toBeLessThan(
+      api.get.mock.invocationCallOrder[0]!,
+    );
+  } else await expect(result).rejects.toThrow();
   expect(api.delete).toHaveBeenCalledTimes(1);
   expect(context.ended).toHaveBeenCalledTimes(1);
   expect(sdk.assets.delete).toHaveBeenCalledTimes(1);

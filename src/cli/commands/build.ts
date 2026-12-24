@@ -52,21 +52,24 @@ export function sendBuild(host: HostEnvironment, flags: CliFlags, client: AgentD
       : undefined;
     const clock = startBuildTimings();
     const result = await keepLeaseDuring(signal, renew, () =>
-      withBuildSource(host, extra, signal, (preview, dir, cleanup) => {
-        clock.end();
-        const message = `Approved ${summary(preview, flags.builder).total}. ${warning}`;
-        return approvedBuild(
-          flags,
-          host.env,
-          preview,
-          dir,
-          signal,
-          client,
-          message,
-          cleanup,
-          clock,
-        ).finally(clock.end);
-      }),
+      withBuildSource(
+        host,
+        extra,
+        signal,
+        (preview, sourceDir, cleanup) =>
+          approvedBuild({
+            flags,
+            env: host.env,
+            preview,
+            sourceDir,
+            signal,
+            client,
+            approval: `Approved ${summary(preview, flags.builder).total}. ${warning}`,
+            cleanup,
+            timings: clock,
+          }).finally(clock.end),
+        clock.end,
+      ),
     ).catch((error: unknown) => {
       const failure = asAppError(error);
       failure.details = { ...failure.details, timings: clock.entries() };

@@ -136,17 +136,20 @@ async function resolveBuilder(builder: string, env: NodeJS.ProcessEnv, key: stri
   );
 }
 
-export async function approvedBuild(
-  flags: CliFlags,
-  env: NodeJS.ProcessEnv,
-  preview: Preview,
-  sourceDir: string,
-  signal: AbortSignal,
-  client: AgentDeviceClient,
-  approval: string,
-  cleanup: BuildCleanup,
-  timings: BuildTimings,
-) {
+type ApprovedBuild = {
+  flags: CliFlags;
+  env: NodeJS.ProcessEnv;
+  preview: Preview;
+  sourceDir: string;
+  signal: AbortSignal;
+  client: AgentDeviceClient;
+  approval: string;
+  cleanup: BuildCleanup;
+  timings: BuildTimings;
+};
+
+export async function approvedBuild(options: ApprovedBuild) {
+  const { flags, env, preview, sourceDir, signal, client, approval, cleanup, timings } = options;
   const { builder, platform, maxBuildMinutes: maxMinutes, buildKeyEnv } = flags;
   if (!builder || platform !== 'ios' || !maxMinutes)
     throw new AppError(

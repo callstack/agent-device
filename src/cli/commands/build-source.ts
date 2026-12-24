@@ -289,6 +289,7 @@ export async function withBuildSource<T>(
   extra: string[],
   signal: AbortSignal,
   consume: (preview: Preview, sourceDir: string, cleanup: BuildCleanup) => Promise<T>,
+  onStagingEnd?: () => void,
 ) {
   function stagingError(error: unknown): never {
     if (signal.aborted) throw createRequestCanceledError();
@@ -307,11 +308,15 @@ export async function withBuildSource<T>(
           writeStderr(`Warning: Could not remove temporary build folder ${JSON.stringify(dir)}.\n`),
         );
   };
+  async function stage() {
+    await fs.mkdir(source);
+    await fs.mkdir(cleanup.outDir);
+    const preview = await stageSources(host, new Set(extra), source, signal);
+    signal.throwIfAborted();
+    return preview;
+  }
   try {
-    await fs.mkdir(source).catch(stagingError);
-    await fs.mkdir(cleanup.outDir).catch(stagingError);
-    const preview = await stageSources(host, new Set(extra), source, signal).catch(stagingError);
-    if (signal.aborted) throw createRequestCanceledError();
+    const preview = await stage().finally(onStagingEnd).catch(stagingError);
     return await consume(preview, source, cleanup);
   } finally {
     if (cleanup.pending) {
