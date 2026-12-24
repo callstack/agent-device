@@ -18,7 +18,7 @@ import {
   type VegaDevice,
 } from './automation-toolkit.ts';
 import { pressVegaTvRemote } from './input-actions.ts';
-import { parseVegaPageSource, readVegaPageSource } from './snapshot.ts';
+import { isShowingVegaPlaceholder, parseVegaPageSource, readVegaPageSource } from './snapshot.ts';
 import { resolveVegaToolProvider } from './tool-provider.ts';
 
 /** inputd types at 100 ms a character by default; 20 ms still lands every character on hardware. */
@@ -322,15 +322,7 @@ function isSecureField(field: XmlNode): boolean {
 }
 
 function fieldText(field: XmlNode): string {
-  const editable = editableTraits(field);
-  // Vega OS 2.0 keeps showingHintText true after text is typed into a field that showed a placeholder;
-  // only a placeholder leaves the caret at 0
-  if (
-    editable?.attributes.showingHintText === 'true' &&
-    Number(editable.attributes.selectionEnd ?? 0) === 0
-  ) {
-    return '';
-  }
+  if (isShowingVegaPlaceholder(editableTraits(field)?.attributes)) return '';
   return field.children.find((child) => child.name === 'text')?.text ?? '';
 }
 
