@@ -1235,6 +1235,21 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
       [textField.widthAnchor constraintEqualToConstant:240],
       [textField.heightAnchor constraintEqualToConstant:AgentDeviceTextEntryFieldHeight],
     ]];
+    // `-agent-device-text-entry-extra-fields <n>` stacks n more text fields under the field.
+    NSInteger extraFields = [NSUserDefaults.standardUserDefaults integerForKey:@"agent-device-text-entry-extra-fields"];
+    for (NSInteger index = 1; index <= extraFields; index += 1) {
+      UITextField *extra = [[UITextField alloc] init];
+      extra.accessibilityIdentifier = [NSString stringWithFormat:@"agent-device-extra-input-%ld", (long)index];
+      extra.borderStyle = UITextBorderStyleRoundedRect;
+      extra.translatesAutoresizingMaskIntoConstraints = NO;
+      [self.view addSubview:extra];
+      [NSLayoutConstraint activateConstraints:@[
+        [extra.centerXAnchor constraintEqualToAnchor:textField.centerXAnchor],
+        [extra.widthAnchor constraintEqualToAnchor:textField.widthAnchor],
+        [extra.topAnchor constraintEqualToAnchor:textField.bottomAnchor constant:12 + (index - 1) * 48],
+        [extra.heightAnchor constraintEqualToConstant:36],
+      ]];
+    }
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-insert-text-view-on-focus"]) {
       __weak UIView *container = self.view;
       [textField addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {

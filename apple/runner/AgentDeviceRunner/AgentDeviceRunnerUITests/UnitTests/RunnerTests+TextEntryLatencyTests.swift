@@ -111,6 +111,55 @@ extension RunnerTests {
     XCTAssertEqual(mixed.element(boundBy: 0).identifier, "inserted-text-view")
     XCTAssertEqual(try handle.snapshot().identifier, "agent-device-hardware-keyboard-input")
   }
+
+  /// A text view that appears after the inputs are listed and before the first of them is read shifts
+  /// every index that spans input types. The lookup still names the field at the point. Two fields are
+  /// read one by one, and four are pruned by their recorded boxes first.
+  @MainActor
+  func testFillLookupKeepsItsFieldWhenATextViewAppearsBeforeTheRead() throws {
+    for (extraFields, filled) in [(1, 1), (3, 2)] {
+      app.launchArguments = [
+        "--agent-device-text-entry-regression", "--agent-device-insert-text-view-on-focus",
+        "-agent-device-text-entry-extra-fields", "\(extraFields)",
+      ]
+      app.launch()
+      defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+      let first = app.textFields["agent-device-hardware-keyboard-input"]
+      let field = app.textFields["agent-device-extra-input-\(filled)"]
+      XCTAssertTrue(field.waitForFixtureExistence(timeout: appExistenceTimeout))
+      let point = CGPoint(x: field.frame.midX, y: field.frame.midY)
+
+      let inputs = try beforeFirstSnapshot({ first.tap() }) {
+        try textInputCandidatesAt(app: app, point: point, contentTranslation: .none, forFill: true)
+      }
+
+      XCTAssertTrue(app.textViews["inserted-text-view"].exists, "the tree did not change during the lookup")
+      XCTAssertEqual(inputs.map { $0.identity?.identifier }, [field.identifier])
+      XCTAssertEqual(try inputs.first?.element.snapshot().identifier, field.identifier)
+    }
+  }
+
+  /// Runs `change` once, when `body` first snapshots an element and before that snapshot is taken.
+  private func beforeFirstSnapshot<T>(_ change: @escaping () -> Void, _ body: () throws -> T) throws -> T {
+    let selector = NSSelectorFromString("snapshotWithError:")
+    let method = try XCTUnwrap(class_getInstanceMethod(XCUIElement.self, selector))
+    let original = method_getImplementation(method)
+    var changed = false
+    let hooked = imp_implementationWithBlock({ (target: AnyObject, error: UnsafeMutablePointer<NSError?>?) -> AnyObject? in
+      if !changed {
+        changed = true
+        change()
+      }
+      typealias Read = @convention(c) (AnyObject, Selector, UnsafeMutablePointer<NSError?>?) -> AnyObject?
+      return unsafeBitCast(original, to: Read.self)(target, selector, error)
+    } as @convention(block) (AnyObject, UnsafeMutablePointer<NSError?>?) -> AnyObject?)
+    method_setImplementation(method, hooked)
+    defer {
+      method_setImplementation(method, original)
+      imp_removeBlock(hooked)
+    }
+    return try body()
+  }
 #endif
 
   /// After a focus tap raises the software keyboard, stabilization takes focus from the tapped
