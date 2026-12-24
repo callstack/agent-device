@@ -530,6 +530,12 @@ async function runReactDevtoolsCli(ctx: CliRunContext): Promise<number> {
 async function applySavedCloudAttachment(ctx: CliRunContext): Promise<void> {
   const session = ctx.cloudSession;
   if (!session || ctx.command === 'disconnect' || ctx.command === 'auth') return;
+  if (ctx.command === 'build' && ctx.effectiveFlags.iosSimulatorDeviceSet) {
+    throw new AppError(
+      'INVALID_ARGS',
+      'A cloud booking cannot select a local --ios-simulator-device-set.',
+    );
+  }
   const { bindCloudAttachment } = await import('./cli/connection/cloud-attachment.ts');
   const location = { stateDir: ctx.daemonPaths.baseDir, session: ctx.sessionName };
   const attachment = await bindCloudAttachment({

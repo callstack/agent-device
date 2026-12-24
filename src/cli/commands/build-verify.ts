@@ -11,6 +11,7 @@ import {
   throwDaemonError,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
+import { deviceFieldsFromPublicPlatform, matchesDeviceSelector } from '@agent-device/kernel/device';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import type { ApprovedBuild, BuildFacts } from './build-run.ts';
 import type { BuildCleanup } from './build-source.ts';
@@ -123,12 +124,24 @@ async function selectBuildDevice({ client, flags, signal }: ApprovedBuild, named
   const selected = ready.device;
   if (
     !booted ||
-    (udid && selected.id !== udid) ||
     !['install', 'open', 'snapshot'].every((command) => ready.availableCommands.includes(command))
   ) {
     throw new AppError(
       booted ? 'COMMAND_FAILED' : 'DEVICE_NOT_FOUND',
       'Select a booted iOS simulator that supports install, open and snapshot.',
+      VERIFICATION.device,
+    );
+  }
+  if (
+    !matchesDeviceSelector(
+      { ...selected, ...deviceFieldsFromPublicPlatform(selected.platform) },
+      { udid, serial, target, deviceName: device },
+      { includeExplicitSelectors: true },
+    )
+  ) {
+    throw new AppError(
+      'DEVICE_NOT_FOUND',
+      'The selected simulator does not match the requested device selectors.',
       VERIFICATION.device,
     );
   }

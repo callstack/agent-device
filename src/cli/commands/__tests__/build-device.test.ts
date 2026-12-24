@@ -7,7 +7,13 @@ import type { AgentDeviceDaemonTransport } from '@agent-device/contracts/client'
 import { withCapturedStderrAsync, withCapturedStdoutAsync } from '@agent-device/test-kit';
 import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
 import { seedConnectionState } from '../../../__tests__/remote-connection.fixtures.ts';
-import { runCliCapture } from '../../../__tests__/cli-capture.ts';
+import { limrunPluginCandidate } from '../../../__tests__/test-utils/limrun-plugin-store.ts';
+import { limrunLease } from '../../../__tests__/cli-cloud-limrun.fixtures.ts';
+import {
+  hostedReadinessReply,
+  type CapturedDaemonRequest,
+  runCliCapture,
+} from '../../../__tests__/cli-capture.ts';
 import {
   cloudEnv,
   connectArgs,
@@ -167,6 +173,76 @@ test.each([
   },
 );
 
+function buildReply({ command, flags, positionals }: CapturedDaemonRequest, udid = flags?.udid) {
+  const sim = { ...device, name: 'iPhone 16', id: udid };
+  if (command === 'capabilities')
+    return {
+      ok: true as const,
+      data: { device: sim, availableCommands: ['install', 'open', 'snapshot'] },
+    };
+  if (command === 'install')
+    return {
+      ok: true as const,
+      data: { platform: 'ios', app: id, appPath: positionals?.at(-1), bundleId: id },
+    };
+  if (command === 'open')
+    return {
+      ok: true as const,
+      data: { ...sim, device: sim.name, appBundleId: id, snapshot: { nodes: [] } },
+    };
+  throw new Error(command);
+}
+
+function successfulBuilder() {
+  return vi.fn<BuildSupport['run']>(async ({ outDir }, ctx) => {
+    ctx.started({ id: 'job' });
+    ctx.ended();
+    return artifact(outDir);
+  });
+}
+
+test.each(['proxy', 'plugin'])('matches every selector on a live %s booking', async (route) => {
+  const builder = successfulBuilder();
+  const plugin = route === 'plugin';
+  const host = fakeBuilder(builder, 'fake', ...(plugin ? [limrunPluginCandidate()] : []));
+  const env = { ...host.env, ...cloudEnv() };
+  const broker = stubCloudApi(proxyFrontDevice);
+  if (plugin) broker.mockResolvedValueOnce(Response.json(limrunLease('ios'), { status: 201 }));
+  const connected = await runCliCapture(connectArgs, {
+    env,
+    sendToDaemon: plugin ? undefined : withLeaseAllocation(),
+  });
+  expect(connected.code, connected.stdout).toBeNull();
+  const sendToDaemon = plugin
+    ? async (req: CapturedDaemonRequest) =>
+        hostedReadinessReply(req) ?? buildReply(req, 'HOSTED-SIM-1')
+    : withLeaseAllocation(buildReply);
+  const build = (...args: string[]) =>
+    runCliCapture([...unnamed, ...args, '--json'], { env, cwd: host.cwd, sendToDaemon });
+  for (const selector of [
+    ['--device', 'No Such Simulator'],
+    ['--udid', 'other'],
+    ['--target', 'tv'],
+    ['--serial', 'other'],
+    ['--ios-simulator-device-set', '/other'],
+  ]) {
+    const refused = await build(...selector);
+    expect(builder, selector.join(' ')).not.toHaveBeenCalled();
+    expect(refused.code).toBe(1);
+    if (selector[0] === '--device') {
+      expect(JSON.parse(refused.stdout).error.details.reason).toBe('build_device_unavailable');
+    }
+  }
+  const matched = await build('--device', 'IPHONE_16');
+  expect(matched.code, matched.stdout).toBeNull();
+  const { data } = JSON.parse(matched.stdout);
+  const selection = matched.calls.find((req) => req.command === 'capabilities')?.flags;
+  expect(selection?.device).toBe('IPHONE_16');
+  expect(selection?.udid).toBe(plugin ? undefined : data.udid);
+  expect(builder).toHaveBeenCalledOnce();
+  expect(data.stage).toBe('opened');
+});
+
 const expiredLease = {
   ok: false,
   error: { code: 'UNAUTHORIZED', message: 'Expired', details: { reason: 'LEASE_EXPIRED' } },
@@ -182,11 +258,7 @@ test.each([
   ['preview', ['build']],
   ['other device', [...unnamed, '--udid', 'other']],
 ] as const)('build on a saved cloud session with %s', async (scenario, args) => {
-  const builder = vi.fn<BuildSupport['run']>(async ({ outDir }, ctx) => {
-    ctx.started({ id: 'job' });
-    ctx.ended();
-    return artifact(outDir);
-  });
+  const builder = successfulBuilder();
   const host = fakeBuilder(builder);
   const env = { ...host.env, ...cloudEnv() };
   const broker = stubCloudApi(proxyFrontDevice);
@@ -203,25 +275,7 @@ test.each([
   const expiresAt = Date.now() + 60_000;
   const elapsed = scenario === 'ended booking' ? 3_700_000 : 75_000;
   vi.spyOn(Date, 'now').mockReturnValue(Date.now() + elapsed);
-  const front = withLeaseAllocation(({ command, flags, positionals }) => {
-    const sim = { ...device, id: flags?.udid };
-    if (command === 'capabilities')
-      return {
-        ok: true,
-        data: { device: sim, availableCommands: ['install', 'open', 'snapshot'] },
-      };
-    if (command === 'install')
-      return {
-        ok: true,
-        data: { platform: 'ios', app: id, appPath: positionals?.at(-1), bundleId: id },
-      };
-    if (command === 'open')
-      return {
-        ok: true,
-        data: { ...sim, device: sim.name, appBundleId: id, snapshot: { nodes: [] } },
-      };
-    throw new Error(command);
-  });
+  const front = withLeaseAllocation(buildReply);
   let active = Date.now() < expiresAt;
   const result = await runCliCapture([...args, '--json'], {
     env,
