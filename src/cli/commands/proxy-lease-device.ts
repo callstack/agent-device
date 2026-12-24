@@ -25,6 +25,7 @@ import type { LeaseBackend } from '@agent-device/kernel/contracts';
 import type { CliFlags } from '@agent-device/contracts/command';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
 import type { LeaseLedger } from './connection-lease-transaction.ts';
+import { restoresBookedDeviceOnly } from './hosted-lease-target.ts';
 import { INTERNAL_COMMANDS, PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
 import { resolveDaemonCommandName } from '@agent-device/command-registry/registry';
 
@@ -38,10 +39,6 @@ const proxyLeaseAllocatingDaemonCommands: ReadonlySet<string> = new Set([
 
 export function acceptsLeaseDeviceSpec(command: string): boolean {
   return proxyLeaseAllocatingDaemonCommands.has(resolveDaemonCommandName(command));
-}
-
-export function restoresBookedDeviceOnly(command: string, state: RemoteConnectionState): boolean {
-  return command === 'build' && state.cloudSession !== undefined;
 }
 
 type MaterializedLease = { lease: Lease; allocated: boolean };
@@ -94,7 +91,7 @@ function savedProxyLease(
   state: RemoteConnectionState,
   flags: CliFlags,
 ): ResolvedLeaseState {
-  if (restoresBookedDeviceOnly(command, state)) {
+  if (restoresBookedDeviceOnly(command)) {
     const booked = parseConnectionDeviceKey(state.deviceKey);
     if (booked?.identityFlag) {
       const conflict = leasedIdentityConflict(state, flags, booked);
