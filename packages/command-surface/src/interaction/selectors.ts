@@ -4,8 +4,8 @@ import type { CliFlags } from '@agent-device/contracts/command';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   checkIsPredicate,
-  normalizeFindActionToken,
   normalizeIsPositionals,
+  readFindActionToken,
   UNSUPPORTED_FIND_ACTION_HINT,
 } from '@agent-device/selectors';
 import {
@@ -75,7 +75,7 @@ function readFindOptionsFromPositionals(positionals: string[], flags: CliFlags):
   const hasExplicitLocator = locator !== undefined;
   const query = hasExplicitLocator ? positionals[1] : positionals[0];
   const actionOffset = hasExplicitLocator ? 2 : 1;
-  const action = normalizeFindActionToken(positionals[actionOffset]);
+  const action = readFindActionToken(positionals.slice(actionOffset));
   if (action === undefined) return { ...base, locator, query: readRequiredQuery(query) };
   if (action === 'get') {
     const subcommand = positionals[actionOffset + 1];
