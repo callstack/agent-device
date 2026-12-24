@@ -22,7 +22,7 @@ type AndroidLauncherQuery = 'mobile' | 'tv' | 'auto' | DeviceTarget | undefined;
 export function androidLauncherCategories(
   target: AndroidLauncherQuery,
   options: { includeFallbackCategories?: boolean } = {},
-): string[] {
+): [string, ...string[]] {
   if (target === 'tv') {
     return options.includeFallbackCategories
       ? [ANDROID_LEANBACK_CATEGORY, ANDROID_LAUNCHER_CATEGORY]
@@ -38,7 +38,7 @@ export function androidLauncherCategories(
 
 /** The category a launch for this target starts with, without any fallback categories. */
 export function androidLaunchCategory(target: AndroidLauncherQuery): string {
-  return androidLauncherCategories(target)[0]!;
+  return androidLauncherCategories(target)[0];
 }
 
 /** The `cmd package` read of the MAIN activities under a category, of one package when named. */
