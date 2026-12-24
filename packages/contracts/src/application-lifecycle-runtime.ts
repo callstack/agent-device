@@ -289,6 +289,8 @@ export type LaunchConfirmationAbsent = Readonly<{
 type OpenApplicationOutcomeBase = Readonly<{
   /** The app the open reached. The daemon reads it only when the input carried no `appBundleId`. */
   appBundleId?: string;
+  /** `performance.now()` at the launch, from an owner whose `appState` can tell how it ended. */
+  launchedAtMs?: number;
   /** The owner dispatched a URL without identifying its handler. */
   urlHandlerUnknown?: true;
   /** Launching the app before sending a URL can restart a running instance. */

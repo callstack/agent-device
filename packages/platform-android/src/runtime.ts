@@ -3,6 +3,10 @@ import { apksimInstance } from './apksim/control.ts';
 import { apksimProcesses } from './apksim/lifecycle.ts';
 import { apksimFacts, bindApksim } from './apksim/runtime.ts';
 import type { EnsureReadyInput } from '@agent-device/contracts/device-readiness-runtime';
+import type {
+  AppStateRuntimeInput,
+  AppStateRuntimeResult,
+} from '@agent-device/contracts/app-state-runtime';
 import type { NetworkDumpInput } from '@agent-device/contracts/network-runtime';
 import {
   type DeviceBinding,
@@ -529,8 +533,20 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
           }),
           ...(facts.operations.appState.available
             ? {
-                appState: async () => {
+                appState: async (input?: AppStateRuntimeInput): Promise<AppStateRuntimeResult> => {
                   request.scope.signal.throwIfAborted();
+                  const { appBundleId, launchedAtMs } = input ?? {};
+                  if (appBundleId && launchedAtMs !== undefined) {
+                    const { readAndroidLaunchEnded } = await import('./launch-ended.ts');
+                    const launch = { packageName: appBundleId, launchedAtMs };
+                    return (await readAndroidLaunchEnded(
+                      request.device,
+                      launch,
+                      request.scope.signal,
+                    ))
+                      ? { applicationState: 'notRunning' }
+                      : {};
+                  }
                   const { runAndroidAdb } = await import('./adb.ts');
                   return await readAndroidAppStateWithExecutor(
                     async (args, options) =>

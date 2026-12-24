@@ -786,6 +786,27 @@ test('only explicit clipboard inspections probe the active keyboard', async () =
   expect(probeClipboardRead.mock.calls).toEqual([[ANDROID_EMULATOR, 'live']]);
 });
 
+test('a launch state read asks for the exit records of that package only', async () => {
+  const execAdb = vi.fn(async () => ({ exitCode: 0, stdout: '', stderr: '' }));
+  bindAndroidAdbHostStub({ execAdb });
+  const binding = await bindOrdinary(
+    createAndroidPlatformRuntime(androidRuntimeHost()),
+    ANDROID_EMULATOR,
+  );
+  await expect(
+    binding.operations.appState?.({
+      appBundleId: 'com.example.app',
+      launchedAtMs: performance.now(),
+    }),
+  ).resolves.toEqual({});
+  expect(execAdb).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      command: ['shell', expect.stringContaining("dumpsys activity exit-info 'com.example.app'")],
+    }),
+    expect.objectContaining({ timeoutMs: 3_000, signal: expect.any(AbortSignal) }),
+  );
+});
+
 test('a missing IME artifact leaves unrelated operations available without blaming adb', async () => {
   const host = androidNavigationHost();
   const runtime = createAndroidPlatformRuntime({

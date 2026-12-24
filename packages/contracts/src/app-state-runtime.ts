@@ -1,17 +1,19 @@
 import type { AppleApplicationState } from '@agent-device/kernel/snapshot';
 import type { LocalInteractorOperationResolver } from './interactor-operation-binding.ts';
 
-/** Which app a session-scoped read is about; the Android foreground read needs nothing. */
-export type AppStateRuntimeInput = Readonly<{ appBundleId?: string }>;
+/**
+ * A named app requests its live state. Android answers it only for one launch, which
+ * `launchedAtMs` of the open outcome identifies. An unscoped Android read asks for the foreground app.
+ */
+export type AppStateRuntimeInput = Readonly<{ appBundleId?: string; launchedAtMs?: number }>;
 
 /** Neutral foreground identity returned by a selected platform/provider runtime. */
 export type AppStateRuntimeResult = Readonly<{
   package?: string;
   activity?: string;
   /**
-   * Apple: how the app named by the input is running, as a live runner reads it. It says nothing
-   * about which app is frontmost; a session app in a background state has left the foreground.
-   * Absent when no runner session is live to ask, so the read never starts one.
+   * Apple reports the named app's state from an already live runner. Android reports only
+   * `notRunning`, when the system recorded that the process of the named launch ended by itself.
    */
   applicationState?: AppleApplicationState;
 }>;
