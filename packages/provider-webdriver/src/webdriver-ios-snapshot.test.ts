@@ -49,6 +49,20 @@ test('Appium iOS adapter preserves provider-reported node facts for the host pre
   });
 });
 
+test('Appium iOS adapter carries the Selected trait as selection', () => {
+  const result = acquireWebDriverIosSnapshot(
+    '<AppiumAUT><XCUIElementTypeTabBar name="Tab Bar">' +
+      '<XCUIElementTypeButton name="Home" traits="Selected, Button" />' +
+      '<XCUIElementTypeButton name="Settings" traits="Button" />' +
+      '</XCUIElementTypeTabBar></AppiumAUT>',
+  );
+  const tab = (label: string) => result.acquisition.nodes.find((node) => node.label === label);
+
+  assert.equal(tab('Home')?.selected, true);
+  assert.ok(tab('Settings'));
+  assert.equal('selected' in tab('Settings')!, false);
+});
+
 test('Appium iOS adapter carries missing viewport evidence without presenting or inferring it', () => {
   const result = acquireWebDriverIosSnapshot(
     '<AppiumAUT><XCUIElementTypeOther name="Content"><XCUIElementTypeButton name="Continue" /></XCUIElementTypeOther></AppiumAUT>',
