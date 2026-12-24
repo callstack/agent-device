@@ -11,7 +11,11 @@ import {
   throwDaemonError,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
-import { deviceFieldsFromPublicPlatform, matchesDeviceSelector } from '@agent-device/kernel/device';
+import {
+  deviceFieldsFromPublicPlatform,
+  matchesDeviceSelector,
+  type DeviceSelector,
+} from '@agent-device/kernel/device';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import type { ApprovedBuild, BuildFacts } from './build-run.ts';
 import type { BuildCleanup } from './build-source.ts';
@@ -90,6 +94,23 @@ export function installCommand(archive: string, flags: CliFlags, udid?: string) 
   return args.map(shellQuoteIfNeeded).join(' ');
 }
 
+function assertBuildSelectors(selected: AgentDeviceDevice, selectors: DeviceSelector) {
+  const simulator = { ...selected, ...deviceFieldsFromPublicPlatform(selected.platform) };
+  for (const [key, value] of Object.entries(selectors)) {
+    if (
+      !value ||
+      matchesDeviceSelector(simulator, { [key]: value }, { includeExplicitSelectors: true })
+    )
+      continue;
+    const flag = key === 'deviceName' ? 'device' : key;
+    throw new AppError(
+      'DEVICE_NOT_FOUND',
+      `--${flag} ${JSON.stringify(value)} does not match the selected simulator ${JSON.stringify(selected.name)} (${selected.id}).`,
+      VERIFICATION.device,
+    );
+  }
+}
+
 async function selectBuildDevice({ client, flags, signal }: ApprovedBuild, named: boolean) {
   const { session, device, udid, serial, target, iosSimulatorDeviceSet } = flags;
   const selection = {
@@ -132,19 +153,7 @@ async function selectBuildDevice({ client, flags, signal }: ApprovedBuild, named
       VERIFICATION.device,
     );
   }
-  if (
-    !matchesDeviceSelector(
-      { ...selected, ...deviceFieldsFromPublicPlatform(selected.platform) },
-      { udid, serial, target, deviceName: device },
-      { includeExplicitSelectors: true },
-    )
-  ) {
-    throw new AppError(
-      'DEVICE_NOT_FOUND',
-      'The selected simulator does not match the requested device selectors.',
-      VERIFICATION.device,
-    );
-  }
+  assertBuildSelectors(selected, { udid, serial, target, deviceName: device });
   return {
     kind: 'selected',
     scope: { ...selection, device: undefined, udid: selected.id },

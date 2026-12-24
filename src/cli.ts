@@ -227,9 +227,11 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
             if (command === 'build') {
               const { sendBuild } = await import('./cli/commands/build.ts');
               const { stateDir, remoteConfig, daemonBaseUrl } = parsed.flags;
+              // Only a UDID supplied before lease restoration takes precedence over the name.
+              const device = parsed.flags.udid ? undefined : ctx.effectiveFlags.device;
               return await sendBuild(
                 host,
-                { ...ctx.effectiveFlags, stateDir, remoteConfig, daemonBaseUrl },
+                { ...ctx.effectiveFlags, device, stateDir, remoteConfig, daemonBaseUrl },
                 client,
                 ctx.prepareBuildReceipt,
               );

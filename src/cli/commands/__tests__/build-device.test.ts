@@ -201,6 +201,24 @@ function successfulBuilder() {
   });
 }
 
+test.each(['config', 'environment'])(
+  'an explicit local UDID takes precedence over the device name from %s',
+  async (source) => {
+    const builder = successfulBuilder();
+    const { cwd, env } = fakeBuilder(builder);
+    if (source === 'config')
+      fs.writeFileSync(path.join(cwd, 'agent-device.json'), JSON.stringify({ device: 'iPad Pro' }));
+    const result = await runCliCapture([...approvalArgs, '--json'], {
+      cwd,
+      env: source === 'environment' ? { ...env, AGENT_DEVICE_DEVICE: 'iPad Pro' } : env,
+      sendToDaemon: fakeDevice().deviceTransport,
+    });
+    expect(result.code, result.stdout).toBeNull();
+    expect(builder).toHaveBeenCalledOnce();
+    expect(JSON.parse(result.stdout).data).toMatchObject({ stage: 'confirmed', udid: 'sim' });
+  },
+);
+
 test.each(['proxy', 'plugin'])('matches every selector on a live %s booking', async (route) => {
   const builder = successfulBuilder();
   const plugin = route === 'plugin';
@@ -230,7 +248,9 @@ test.each(['proxy', 'plugin'])('matches every selector on a live %s booking', as
     expect(builder, selector.join(' ')).not.toHaveBeenCalled();
     expect(refused.code).toBe(1);
     if (selector[0] === '--device') {
-      expect(JSON.parse(refused.stdout).error.details.reason).toBe('build_device_unavailable');
+      const { error } = JSON.parse(refused.stdout);
+      expect(error.details.reason).toBe('build_device_unavailable');
+      expect(error.message).toMatch(/--device "No Such Simulator".*iPhone 16/);
     }
   }
   const matched = await build('--device', 'IPHONE_16');
