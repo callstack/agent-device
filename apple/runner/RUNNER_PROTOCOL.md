@@ -355,8 +355,7 @@ prompt, which the runner leaves unanswered. Either can follow a dispatch, so the
 `HARDWARE_CONTROL_UNAVAILABLE` before pressing anything.
 
 An `alert` request with `action` `accept` or `dismiss` can carry `text`, the exact label of the
-button to activate. Without it, the runner ranks English labels only; the one other choice is the
-close element of a popover marked "dismiss popup", for `dismiss`. With `text`, the runner looks only
+button to activate. Without it, the runner ranks English labels only. With `text`, the runner looks only
 at the platform's system-modal host's own blocking system alert — SpringBoard on iOS, iPadOS, and
 visionOS, PineBoard on tvOS, and no probe at all where a platform names no host (macOS, watchOS) —
 never at an app's alert, and refuses a modal mirrored

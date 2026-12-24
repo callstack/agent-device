@@ -7,8 +7,6 @@ private struct AlertButtonChoiceFixture: Decodable {
   let labels: [String]
   let action: String
   let expected: Int?
-  let xctestPopupMarkerExpected: Int?
-  let xctestPopupMarker: Bool?
 }
 
 extension RunnerTests {
@@ -28,14 +26,6 @@ extension RunnerTests {
         RunnerAlertButtonChoice.choice(for: fixture.labels, action: fixture.action).index,
         fixture.expected, fixture.name
       )
-      if fixture.xctestPopupMarker == true {
-        XCTAssertEqual(
-          RunnerAlertButtonChoice.choice(
-            for: fixture.labels, action: fixture.action, popupMarkerSurface: true
-          ).index,
-          fixture.xctestPopupMarkerExpected, fixture.name
-        )
-      }
     }
   }
 
@@ -111,26 +101,6 @@ extension RunnerTests {
     XCTAssertEqual(RunnerAlertButtonChoice.choice(for: [], label: "OK"), .unrecognized)
   }
 
-  func testAlertDismissClosesOnlyAPopupMarkerSurfaceThroughItsLastElement() {
-    // The marker is the app's own declaration that the surface closes the popover, so that
-    // surface keeps base's close-by-last-element behavior. No consent prompt can carry it, so
-    // nothing else gains a positional tap.
-    XCTAssertEqual(
-      RunnerAlertButtonChoice.choice(for: ["Close popover"], action: "dismiss", popupMarkerSurface: true).index,
-      0
-    )
-    XCTAssertEqual(
-      RunnerAlertButtonChoice.choice(
-        for: ["Details", "Close popover"], action: "dismiss", popupMarkerSurface: true
-      ).index,
-      1
-    )
-    XCTAssertNil(
-      RunnerAlertButtonChoice.choice(for: ["Close popover"], action: "dismiss", popupMarkerSurface: false).index,
-      "an unlabeled-by-the-list prompt without the marker still refuses"
-    )
-  }
-
   func testAlertDismissRefusesAPromptWhoseEveryButtonIsAffirmative() {
     for labels in [["Allow"], ["Allow", "OK"], ["Yes", "Continue", "Done"]] {
       XCTAssertNil(
@@ -179,6 +149,7 @@ extension RunnerTests {
   @MainActor
   private func answerDeclineChoiceAlert(
     extraArguments: [String] = [],
+    presenting presented: XCUIElement? = nil,
     _ body: @MainActor (RunnerAlert) throws -> Void
   ) throws -> String {
     app.launchArguments = ["--agent-device-alert-decline-choice"] + extraArguments
@@ -187,7 +158,7 @@ extension RunnerTests {
       invalidateCachedTarget(reason: "unit_test_cleanup")
       app.terminate()
     }
-    XCTAssertTrue(app.alerts.firstMatch.waitForFixtureExistence(timeout: appExistenceTimeout))
+    XCTAssertTrue((presented ?? app.alerts.firstMatch).waitForFixtureExistence(timeout: appExistenceTimeout))
     // Resolution is a pure read; a contended hosted simulator can spend far more than the 10 s
     // command timeout on it, so it runs under the sibling fixtures' resolution allowance.
     try body(try requireResolvedAlert(within: RunnerTests.alertResolutionAllowance))
@@ -219,7 +190,32 @@ extension RunnerTests {
       XCTAssertEqual(response.error?.code, RunnerWireErrorCode.alertButtonNotFound)
       XCTAssertEqual(response.error?.alertTitle, "“Runner” Would Like to Track Your Activity")
       XCTAssertEqual(response.error?.alertButtons, ["Allow", "OK"])
-      XCTAssertTrue(response.error?.hint?.contains("alert dismiss --label") == true, String(describing: response.error?.hint))
+      let hint = try XCTUnwrap(response.error?.hint)
+      XCTAssertTrue(hint.contains("press the intended button by @ref"), hint)
+      XCTAssertFalse(hint.contains("--label"), hint)
+      let systemAlert = RunnerAlert(
+        root: alert.root, ownerApp: try XCTUnwrap(systemModalHostApp), actions: alert.actions,
+        source: .blockingSystemModal, window: nil
+      )
+      let systemRefusal = alertChoiceRefusal(systemAlert, action: "dismiss", label: nil, ambiguous: false, labels: ["Allow", "OK"])
+      XCTAssertTrue(systemRefusal.error?.hint?.contains("alert dismiss --label") == true, String(describing: systemRefusal.error?.hint))
+    }
+    XCTAssertEqual(answer, "Unanswered")
+  }
+
+  @MainActor
+  func testAlertDismissRefusesAPopupDialogWithoutActivatingItsOnlyButton() throws {
+    guard #available(iOS 26.0, *) else { throw XCTSkip("An iPhone shows a confirmation dialog as a popover from iOS 26") }
+    let answer = try answerDeclineChoiceAlert(
+      extraArguments: ["--agent-device-alert-popup-dialog"], presenting: app.buttons["Delete"]
+    ) { alert in
+      XCTAssertEqual(alert.source, .dismissPopup)
+      let response = try handleAlert(alert, action: "dismiss", deadline: alertTestDeadline)
+      XCTAssertEqual(response.error?.code, RunnerWireErrorCode.alertButtonNotFound)
+      XCTAssertEqual(response.error?.alertButtons, ["Delete"])
+      let hint = try XCTUnwrap(response.error?.hint)
+      XCTAssertTrue(hint.contains("press \"dismiss popup\" by @ref"), hint)
+      XCTAssertFalse(hint.contains("--label"), hint)
     }
     XCTAssertEqual(answer, "Unanswered")
   }

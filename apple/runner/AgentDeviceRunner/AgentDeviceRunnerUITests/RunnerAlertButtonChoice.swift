@@ -7,13 +7,7 @@ import Foundation
 /// use their order. `dismiss` activates only a recognized decline label. An unknown decline cannot
 /// be identified from labels or button position: system alert buttons expose no role, and a
 /// positional guess would tap an affirmative and record an authorization (#3627). A label that
-/// ranks for neither action is therefore refused with no tap, and the caller names the button with
-/// `alert accept|dismiss --label`.
-///
-/// The one exception is a dismiss-popup surface itself: its native accessibility marker is the
-/// app's own declaration that the surface closes the popover, so `popupMarkerSurface` lets
-/// `dismiss` take the last actionable element of that window. A consent prompt can never carry
-/// that marker.
+/// ranks for neither action is therefore refused with no tap, and the caller names the button.
 enum RunnerAlertButtonChoice {
   enum Choice: Equatable {
     case chosen(Int)
@@ -39,14 +33,13 @@ enum RunnerAlertButtonChoice {
     "^close$", "^close app$", "^later$", "^skip$", "^ask app not to track$", "^keep browsing$"
   ])
 
-  static func choice(for labels: [String], action: String, popupMarkerSurface: Bool = false) -> Choice {
+  static func choice(for labels: [String], action: String) -> Choice {
     let preferences = action == "accept" ? acceptPreferences : dismissPreferences
     for pattern in preferences {
       let matchingIndices = labels.indices.filter { matches(labels[$0], pattern: pattern) }
       if matchingIndices.count > 1 { return .ambiguous }
       if let index = matchingIndices.first { return .chosen(index) }
     }
-    if action != "accept" && popupMarkerSurface, let last = labels.indices.last { return .chosen(last) }
     return .unrecognized
   }
 
