@@ -161,6 +161,7 @@ async function compile(
       ...LIMRUN_INSTANCE_CLIENT_LOGGING,
     });
     signal.throwIfAborted();
+    context.stage?.('uploading');
     await xcode.sync(request.sourceDir, {
       watch: false,
       install: false,
@@ -173,6 +174,7 @@ async function compile(
     const { expoAppDir, ...project } = input;
     const configuration =
       request.configuration === 'debug' ? 'Debug' : request.configuration && 'Release';
+    context.stage?.('compiling');
     log('Compiling app.');
     const build = xcode.xcodebuild(
       { scheme: request.target, sdk: 'iphonesimulator', configuration, ...project },
@@ -272,6 +274,7 @@ export async function runLimrunBuild(request: BuildRequest, context: BuildContex
   const api = await buildClient(apiKey);
   const { signal } = context;
   if (signal.aborted) throw discloseDispatch(createRequestCanceledError(), 'no');
+  context.stage?.('queued');
   context.log('Xcode machine requested.');
   let instance = await api.xcodeInstances
     .create(
@@ -318,6 +321,7 @@ export async function runLimrunBuild(request: BuildRequest, context: BuildContex
       instance = await fromLimrunOrgApi(api.xcodeInstances.get(id, { signal }));
     }
     signal.throwIfAborted();
+    context.stage?.('preparing');
     context.log('Xcode machine ready.');
     const asset = await fromLimrunOrgApi(
       api.assets.getOrCreate(
@@ -342,6 +346,7 @@ export async function runLimrunBuild(request: BuildRequest, context: BuildContex
     await stop();
     signal.throwIfAborted();
     const artifactPath = path.join(outDir, 'app.tar.gz');
+    context.stage?.('downloading');
     await downloadLimrunFile({
       url: asset.signedDownloadUrl,
       destinationPath: artifactPath,

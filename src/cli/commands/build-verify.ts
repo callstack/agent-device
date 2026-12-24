@@ -11,6 +11,7 @@ import {
   type ReasonTable,
 } from '@agent-device/kernel/errors';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
+import type { BuildTimings } from './build-timings.ts';
 import type { BuildCleanup } from './build-source.ts';
 
 export const VERIFICATION = {
@@ -51,6 +52,7 @@ export async function prepareVerification(
   client: AgentDeviceClient,
   flags: CliFlags,
   signal: AbortSignal,
+  stage: BuildTimings['stage'],
 ) {
   const { session, device, udid, target, iosSimulatorDeviceSet } = flags;
   const selection = {
@@ -101,6 +103,7 @@ export async function prepareVerification(
     return args.map(shellQuoteIfNeeded).join(' ');
   }
   return async (file: string, cleanup: BuildCleanup, build: Record<string, unknown>) => {
+    stage('installing');
     const artifactPath = await keepDownload(file, cleanup.outDir, build);
     let step: 'install' | 'open' | 'foreground' = 'install';
     let bundleId: string | undefined;
@@ -115,6 +118,7 @@ export async function prepareVerification(
         throw new Error('Install did not identify an iOS bundle in the selected session.');
       step = 'open';
       signal.throwIfAborted();
+      stage('opening');
       const opened = await client.apps.open({
         ...scope,
         app: bundleId,
@@ -131,6 +135,7 @@ export async function prepareVerification(
           stage: 'opened' as const,
           message: `Installed and opened ${bundleId} in ${opened.session}. This simulator cannot confirm that the app stays in the foreground.`,
         };
+      stage('verifying');
       await client.command.prepare({ ...scope, action: 'ios-runner' });
       signal.throwIfAborted();
       const state = await client.command.appState(scope);

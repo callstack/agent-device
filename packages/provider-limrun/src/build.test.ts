@@ -52,6 +52,7 @@ function setup() {
   const context = {
     env: { AGENT_DEVICE_BUILD_KEY: 'fixture' },
     signal: controller.signal,
+    stage: vi.fn(),
     started: vi.fn(),
     ended: vi.fn(),
     log: vi.fn(),
@@ -103,6 +104,16 @@ test('creates one cold, labelled, time-limited machine, syncs every staged path 
     { signal: context.signal, maxRetries: 0 },
   );
   assert.equal(output.artifactPath, path.join('/private', 'app.tar.gz'));
+  expect(context.stage.mock.calls.flat()).toEqual([
+    'queued',
+    'preparing',
+    'uploading',
+    'compiling',
+    'downloading',
+  ]);
+  const downloadStart = context.stage.mock.invocationCallOrder.at(-1)!;
+  expect(downloadStart).toBeGreaterThan(context.ended.mock.invocationCallOrder[0]!);
+  expect(downloadStart).toBeLessThan(sdk.download.mock.invocationCallOrder[0]!);
   expect(context.log.mock.calls.flat()).toEqual([
     'Xcode machine requested.',
     'Xcode machine ready.',

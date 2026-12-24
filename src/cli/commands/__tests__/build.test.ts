@@ -14,6 +14,7 @@ import * as store from '@agent-device/plugins/store';
 import type { BuildSupport } from '@agent-device/plugins/contract';
 import type { AppError } from '@agent-device/kernel/errors';
 import limrun from '@agent-device/limrun';
+import { startBuildTimings } from '../build-timings.ts';
 import { approvedBuild } from '../build-run.ts';
 import { previewBuild, sendBuild } from '../build.ts';
 import {
@@ -203,6 +204,40 @@ function buildHost() {
   return { ...host, env: { ...host.env, FIXTURE: 'fixture-value', DEVICE: 'unrelated' } };
 }
 
+test('adds repeated builder stages in first-run order and ignores unknown stages', async () => {
+  let now = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  const host = fakeBuilder(async ({ outDir }, ctx) => {
+    ctx.started({ id: 'job' });
+    ctx.stage?.('queued');
+    now += 10;
+    ctx.stage?.('preparing');
+    now += 20;
+    ctx.stage?.('queued');
+    now += 5;
+    ctx.stage?.('unknown' as 'queued');
+    now += 2;
+    ctx.stage?.('compiling');
+    now += 30.4;
+    ctx.ended();
+    return artifact(outDir);
+  });
+  await withCapturedStderrAsync(async () => {
+    const text = await withCapturedStdoutAsync(() =>
+      sendBuild(host, { ...approval, json: true }, fakeDevice().client),
+    );
+    expect(JSON.parse(text).data.timings).toEqual([
+      { stage: 'staging', ms: 0 },
+      { stage: 'queued', ms: 17 },
+      { stage: 'preparing', ms: 20 },
+      { stage: 'compiling', ms: 30 },
+      { stage: 'installing', ms: 0 },
+      { stage: 'opening', ms: 0 },
+      { stage: 'verifying', ms: 0 },
+    ]);
+  });
+});
+
 test.each([
   [true, true],
   [false, true],
@@ -229,6 +264,12 @@ test.each([
     );
     if (!json) return assert.match(text, /confirmed org.example.Demo in demo/);
     const { data } = JSON.parse(text);
+    expect(data.timings.map((t: { stage: string }) => t.stage)).toEqual([
+      'staging',
+      'installing',
+      'opening',
+      'verifying',
+    ]);
     expect(data).toMatchObject({
       stage: 'confirmed',
       session: 'demo',
@@ -243,6 +284,7 @@ test.each([
     assert.doesNotMatch(text, /failed|fixture-value/);
   });
   assert.match(log, /file names only.*\nBuild .*\nJob queued\nretained app \[redacted\]/);
+  if (!json) assert.match(log, /Total [\d.]+s \(.*s, .*s\)/);
   if (!ended) assert.match(log, /Build .* Job queued may still be running/);
   assert.doesNotMatch(log, /fixture-value|failed/);
   assert.deepEqual(calls, ['capabilities', 'install', 'open', 'prepare', 'appstate']);
@@ -266,6 +308,7 @@ test.each([true, false])(
       if (json)
         expect(JSON.parse(text).data).toMatchObject({
           stage: 'opened',
+          timings: [{ stage: 'staging' }, { stage: 'installing' }, { stage: 'opening' }],
           bundleId: id,
           session: 'demo',
           message: expect.stringMatching(message),
@@ -311,7 +354,17 @@ test.each([
   };
   await withCapturedStderrAsync(async () => {
     const result = withBuildSource(host, [], controller.signal, async (preview, dir, cleanup) =>
-      approvedBuild(flags, host.env, preview, dir, controller.signal, client, 'approved', cleanup),
+      approvedBuild(
+        flags,
+        host.env,
+        preview,
+        dir,
+        controller.signal,
+        client,
+        'approved',
+        cleanup,
+        startBuildTimings(),
+      ),
     );
     await assert.rejects(result, (error: AppError) => {
       const file = path.join(root, 'app.tar.gz');
@@ -582,7 +635,17 @@ test('bounds cancellation but keeps both directories until the builder settles',
     const { client } = fakeDevice();
     const result = withBuildSource(host, [], signal, async (preview, dir, cleanup) => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-      return approvedBuild(approval, host.env, preview, dir, signal, client, 'ok', cleanup);
+      return approvedBuild(
+        approval,
+        host.env,
+        preview,
+        dir,
+        signal,
+        client,
+        'ok',
+        cleanup,
+        startBuildTimings(),
+      );
     });
     try {
       const checked = expect(result).rejects.toMatchObject({
@@ -611,6 +674,7 @@ test.each(['cancel', 'device cancel', 'failure', 'lost'])(
     const extra = `build: {async run(request, context) {
     if (${JSON.stringify(scenario)} === 'lost') throw new Error('lost');
     context.started({id:'job'});
+    context.stage?.('compiling');
     setInterval(()=>{},60000);
     if (${JSON.stringify(scenario)} === 'cancel') process.emit('SIGINT');
     context.ended();
@@ -639,7 +703,11 @@ test.each(['cancel', 'device cancel', 'failure', 'lost'])(
     if (scenario === 'lost')
       return assert.deepEqual(JSON.parse(result.stdout).error.details.job, { state: 'unknown' });
     const reason = scenario.endsWith('cancel') ? 'build_canceled' : 'build_run_failed';
-    assert.equal(JSON.parse(result.stdout).error.details.reason, reason, result.stderr);
+    const { details } = JSON.parse(result.stdout).error;
+    assert.equal(details.reason, reason, result.stderr);
+    expect(details.timings.map((t: { stage: string }) => t.stage)).toEqual(
+      scenario === 'device cancel' ? ['staging'] : ['staging', 'compiling'],
+    );
   },
   15000,
 );

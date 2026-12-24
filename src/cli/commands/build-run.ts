@@ -8,6 +8,7 @@ import type { AgentDeviceClient } from '@agent-device/command-surface';
 import { prepareVerification, VERIFICATION } from './build-verify.ts';
 import type { BuildContext, BuildSupport } from '@agent-device/plugins/contract';
 import { writeStderr } from '../process-exit.ts';
+import type { BuildTimings } from './build-timings.ts';
 import type { BuildCleanup, Preview } from './build-source.ts';
 
 const JOB = {
@@ -143,6 +144,7 @@ export async function approvedBuild(
   client: AgentDeviceClient,
   approval: string,
   cleanup: BuildCleanup,
+  timings: BuildTimings,
 ) {
   const { builder, platform, maxBuildMinutes: maxMinutes, buildKeyEnv } = flags;
   if (!builder || platform !== 'ios' || !maxMinutes)
@@ -153,7 +155,7 @@ export async function approvedBuild(
     );
   const key = accountKey(env, buildKeyEnv);
   const build = await resolveBuilder(builder, env, key);
-  const verify = await prepareVerification(client, flags, signal);
+  const verify = await prepareVerification(client, flags, signal, timings.stage);
   const buildId = randomUUID();
   const { callbacks, current } = jobProgress(key);
   if (signal.aborted)
@@ -170,29 +172,33 @@ export async function approvedBuild(
     configuration: flags.configuration,
     outDir: cleanup.outDir,
   } as const;
-  const context = { ...callbacks, env: { AGENT_DEVICE_BUILD_KEY: key }, signal };
-  const output = await waitForBuild(signal, cleanup, () => build.run(request, context)).catch(
-    (error: unknown) => {
-      const failure = pluginFailure(error, key);
-      if (
-        current().state === 'unknown' &&
-        error instanceof AppError &&
-        error.details?.dispatched === 'no'
-      )
-        throw new AppError(
-          error.code,
-          `No build was started. ${failure.message}`,
-          {
-            ...JOB.refused,
-            job: { state: 'not-started' },
-            pluginReason: failure.pluginReason,
-            dispatched: 'no',
-          },
-          failure.cause,
-        );
-      throw jobFailure(current(), buildId, maxMinutes, signal.aborted, preview, failure);
-    },
-  );
+  const context = {
+    ...callbacks,
+    stage: timings.pluginStage,
+    env: { AGENT_DEVICE_BUILD_KEY: key },
+    signal,
+  };
+  const run = () => waitForBuild(signal, cleanup, () => build.run(request, context));
+  const output = await run().catch((error: unknown) => {
+    const failure = pluginFailure(error, key);
+    if (
+      current().state === 'unknown' &&
+      error instanceof AppError &&
+      error.details?.dispatched === 'no'
+    )
+      throw new AppError(
+        error.code,
+        `No build was started. ${failure.message}`,
+        {
+          ...JOB.refused,
+          job: { state: 'not-started' },
+          pluginReason: failure.pluginReason,
+          dispatched: 'no',
+        },
+        failure.cause,
+      );
+    throw jobFailure(current(), buildId, maxMinutes, signal.aborted, preview, failure);
+  });
   const job = current();
   if (signal.aborted)
     throw jobFailure(job, buildId, maxMinutes, true, preview, pluginFailure(signal.reason, key));
