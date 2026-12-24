@@ -6,7 +6,7 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import { assertRejectsAppError } from './test-utils/app-error.ts';
 import { ANDROID_EMULATOR } from './test-utils/device-fixtures.ts';
-import { withFakeAdb, type FakeAdbResponse } from './test-utils/fake-adb.ts';
+import { withFakeAdb, fakeActivityQuery, type FakeAdbResponse } from './test-utils/fake-adb.ts';
 
 test('openAndroidApp rejects activity override for deep link URLs', async () => {
   const device: DeviceInfo = {
@@ -18,7 +18,7 @@ test('openAndroidApp rejects activity override for deep link URLs', async () => 
   };
 
   await assertRejectsAppError(
-    () => openAndroidApp(device, '  https://example.com/path  ', '.MainActivity'),
+    () => openAndroidApp(device, '  https://example.com/path  ', { activity: '.MainActivity' }),
     { code: 'INVALID_ARGS' },
   );
 });
@@ -359,22 +359,17 @@ test('openAndroidApp binds deep link URLs to the requested package', async () =>
   });
 });
 
-test('openAndroidApp default launch uses -p package flag', async () => {
+test('openAndroidApp starts the launcher activity it reads for the package', async () => {
   await withFakeAdb(androidOpenFakeAdb, async ({ calls, device }) => {
-    await openAndroidApp(device, 'com.example.app');
+    assert.deepEqual(await openAndroidApp(device, 'com.example.app'), {
+      launchedAppBundleId: undefined,
+    });
     assert.deepEqual(calls, [
-      [
-        'shell',
-        'am',
-        'start',
-        '-W',
-        '-a',
-        'android.intent.action.MAIN',
-        '-c',
-        'android.intent.category.LAUNCHER',
-        '-p',
-        'com.example.app',
-      ],
+      activityQueryCall('INFO', 'com.example.app'),
+      activityQueryCall('LAUNCHER', 'com.example.app'),
+      // A device of unknown form factor also reads the TV category.
+      activityQueryCall('LEANBACK_LAUNCHER', 'com.example.app'),
+      componentLaunchCall('LAUNCHER', 'com.example.app/.Main'),
     ]);
   });
 });
@@ -394,10 +389,12 @@ test('openAndroidApp returns the package am start reports it launched', async ()
       ? 'Starting: Intent { act=android.settings.SETTINGS }\nStatus: ok\nLaunchState: COLD\nActivity: com.android.settings/.homepage.SettingsHomepageActivity\nTotalTime: 412'
       : undefined;
   await withFakeAdb(launched, async ({ device }) => {
-    assert.equal(await openAndroidApp(device, 'settings'), 'com.android.settings');
+    assert.deepEqual(await openAndroidApp(device, 'settings'), {
+      launchedAppBundleId: 'com.android.settings',
+    });
   });
   await withFakeAdb(androidOpenFakeAdb, async ({ device }) => {
-    assert.equal(await openAndroidApp(device, 'settings'), undefined);
+    assert.equal((await openAndroidApp(device, 'settings')).launchedAppBundleId, undefined);
   });
 });
 
@@ -432,18 +429,9 @@ test('openAndroidApp appends launchArgs to am start when launching by package', 
     await openAndroidApp(device, 'com.example.app', {
       launchArgs: ['--es', 'screen', 'home', '--ez', 'fresh', 'true'],
     });
-    assert.deepEqual(calls, [
+    assert.deepEqual(calls.slice(3), [
       [
-        'shell',
-        'am',
-        'start',
-        '-W',
-        '-a',
-        'android.intent.action.MAIN',
-        '-c',
-        'android.intent.category.LAUNCHER',
-        '-p',
-        'com.example.app',
+        ...componentLaunchCall('LAUNCHER', 'com.example.app/.Main'),
         '--es',
         'screen',
         'home',
@@ -601,18 +589,9 @@ test('openAndroidApp shell-quotes launchArgs containing JSON or shell metacharac
     });
     // `--es` and the safe extra key pass through unquoted; the JSON value
     // is single-quoted so `adb shell` re-tokenisation preserves it.
-    assert.deepEqual(calls, [
+    assert.deepEqual(calls.slice(3), [
       [
-        'shell',
-        'am',
-        'start',
-        '-W',
-        '-a',
-        'android.intent.action.MAIN',
-        '-c',
-        'android.intent.category.LAUNCHER',
-        '-p',
-        'com.example.app',
+        ...componentLaunchCall('LAUNCHER', 'com.example.app/.Main'),
         '--es',
         'EXTRA_CONFIG',
         `'${jsonPayload}'`,
@@ -638,7 +617,7 @@ test('openAndroidApp normalizes missing package launch failures into APP_NOT_INS
     },
     async ({ device }) => {
       await assert.rejects(
-        openAndroidApp(device, 'com.example.missing', '.MainActivity'),
+        openAndroidApp(device, 'com.example.missing', { activity: '.MainActivity' }),
         (error: unknown) => {
           assert.ok(error instanceof AppError);
           assert.equal(error.code, 'APP_NOT_INSTALLED');
@@ -652,122 +631,202 @@ test('openAndroidApp normalizes missing package launch failures into APP_NOT_INS
 
 test('openAndroidApp uses LEANBACK category for Android TV targets', async () => {
   await withFakeAdb(
-    androidOpenFakeAdb,
+    (args) =>
+      fakeActivityQuery(args, undefined, 'android.intent.category.LEANBACK_LAUNCHER') ??
+      'Status: ok',
     async ({ calls, device }) => {
       await openAndroidApp(device, 'com.example.tvapp');
       assert.deepEqual(calls, [
-        [
-          'shell',
-          'am',
-          'start',
-          '-W',
-          '-a',
-          'android.intent.action.MAIN',
-          '-c',
-          'android.intent.category.LEANBACK_LAUNCHER',
-          '-p',
-          'com.example.tvapp',
-        ],
+        activityQueryCall('LEANBACK_LAUNCHER', 'com.example.tvapp'),
+        activityQueryCall('INFO', 'com.example.tvapp'),
+        activityQueryCall('LAUNCHER', 'com.example.tvapp'),
+        componentLaunchCall('LEANBACK_LAUNCHER', 'com.example.tvapp/.Main'),
       ]);
     },
     { device: { ...ANDROID_EMULATOR, target: 'tv' } },
   );
 });
 
-test('openAndroidApp fallback resolve-activity includes MAIN/LAUNCHER flags', async () => {
+test('openAndroidApp opens a TV app without a LEANBACK activity under LAUNCHER', async () => {
+  // Fire OS apps can declare only a phone launcher activity.
+  await withFakeAdb(androidOpenFakeAdb, async ({ calls, device }) => {
+    await openAndroidApp({ ...device, target: 'tv' }, 'com.example.tvapp');
+    assert.deepEqual(calls.at(-1), componentLaunchCall('LAUNCHER', 'com.example.tvapp/.Main'));
+  });
+});
+
+test('openAndroidApp starts the first of several launcher activities and reports the others', async () => {
+  const launchers = [
+    'com.example.app/.Main',
+    'com.example.app/leakcanary.internal.activity.LeakLauncherActivity',
+    'com.example.app/.Second',
+  ];
+  await withFakeAdb(
+    (args) => fakeActivityQuery(args, launchers) ?? 'Status: ok',
+    async ({ calls, device }) => {
+      assert.deepEqual(
+        (await openAndroidApp(device, 'com.example.app')).otherLauncherActivities,
+        launchers.slice(1),
+      );
+      assert.deepEqual(calls.at(-1), componentLaunchCall('LAUNCHER', 'com.example.app/.Main'));
+    },
+  );
+});
+
+test('openAndroidApp prefers the INFO activity, as the platform launch intent does', async () => {
+  const launchers = ['com.example.app/.Main', 'com.example.app/.Second'];
   await withFakeAdb(
     (args) => {
-      if (args[0] === 'shell' && args[1] === 'am' && args[2] === 'start') {
-        // First am start (with -p) outputs error but exits 0 (real Android behavior)
-        if (args.includes('-p')) {
-          return [
-            'Starting: Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] pkg=com.microsoft.office.outlook }',
-            'Error: Activity not started, unable to resolve Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10000000 pkg=com.microsoft.office.outlook }',
-          ].join('\n');
-        }
-        return 'Status: ok';
+      if (args.includes('android.intent.category.INFO')) {
+        return fakeActivityQuery(args, ['com.example.app/.Front'], 'android.intent.category.INFO');
       }
-      // resolve-activity returns correct launcher component
-      if (
-        args[0] === 'shell' &&
-        args[1] === 'cmd' &&
-        args[2] === 'package' &&
-        args[3] === 'resolve-activity'
-      ) {
-        return [
-          'priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true',
-          'com.microsoft.office.outlook/com.microsoft.office.outlook.ui.miit.MiitLauncherActivity',
-        ].join('\n');
-      }
-      return undefined;
+      return fakeActivityQuery(args, launchers) ?? 'Status: ok';
     },
     async ({ calls, device }) => {
-      await openAndroidApp(device, 'com.microsoft.office.outlook');
-      assert.deepEqual(calls, [
-        [
-          'shell',
-          'am',
-          'start',
-          '-W',
-          '-a',
-          'android.intent.action.MAIN',
-          '-c',
-          'android.intent.category.LAUNCHER',
-          '-p',
-          'com.microsoft.office.outlook',
-        ],
-        // resolve-activity was called with MAIN/LAUNCHER flags
-        [
-          'shell',
-          'cmd',
-          'package',
-          'resolve-activity',
-          '--brief',
-          '-a',
-          'android.intent.action.MAIN',
-          '-c',
-          'android.intent.category.LAUNCHER',
-          'com.microsoft.office.outlook',
-        ],
-        // Fallback launch used the resolved component without CATEGORY_DEFAULT
-        [
-          'shell',
-          'am',
-          'start',
-          '-W',
-          '-a',
-          'android.intent.action.MAIN',
-          '-c',
-          'android.intent.category.LAUNCHER',
-          '-n',
-          'com.microsoft.office.outlook/com.microsoft.office.outlook.ui.miit.MiitLauncherActivity',
-        ],
+      assert.deepEqual(
+        (await openAndroidApp(device, 'com.example.app')).otherLauncherActivities,
+        launchers,
+      );
+      assert.deepEqual(calls.at(-1), componentLaunchCall('INFO', 'com.example.app/.Front'));
+    },
+  );
+});
+
+test('openAndroidApp names the one launcher activity an INFO activity stands in front of', async () => {
+  await withFakeAdb(
+    (args) => {
+      if (args.includes('android.intent.category.INFO')) {
+        return fakeActivityQuery(args, ['com.example.app/.Front'], 'android.intent.category.INFO');
+      }
+      return fakeActivityQuery(args) ?? 'Status: ok';
+    },
+    async ({ device }) => {
+      assert.deepEqual((await openAndroidApp(device, 'com.example.app')).otherLauncherActivities, [
+        'com.example.app/.Main',
       ]);
     },
   );
 });
 
-test('openAndroidApp throws when fallback component am start exits 0 with an Error line', async () => {
+test('openAndroidApp names the TV and the phone launcher activities of a TV app', async () => {
+  await withFakeAdb(
+    (args) =>
+      (args.includes('android.intent.category.LEANBACK_LAUNCHER')
+        ? fakeActivityQuery(
+            args,
+            ['com.example.tvapp/.Tv'],
+            'android.intent.category.LEANBACK_LAUNCHER',
+          )
+        : fakeActivityQuery(args, ['com.example.tvapp/.Phone'])) ?? 'Status: ok',
+    async ({ device }) => {
+      assert.deepEqual(
+        (await openAndroidApp(device, 'com.example.tvapp')).otherLauncherActivities,
+        ['com.example.tvapp/.Phone'],
+      );
+    },
+    { device: { ...ANDROID_EMULATOR, target: 'tv' } },
+  );
+});
+
+// Android 6 has no `cmd`, and its adb reports exit 0 for the missing command.
+test.each([
+  ['a missing command on Android 6', { stdout: '/system/bin/sh: cmd: not found\n', exitCode: 0 }],
+  ['a missing command', { stderr: '/system/bin/sh: cmd: not found\n', exitCode: 127 }],
+])('openAndroidApp launches by package when the query is unanswered: %s', async (_label, read) => {
+  await withFakeAdb(
+    (args) => (args.includes('query-activities') ? read : 'Status: ok'),
+    async ({ calls, device }) => {
+      await openAndroidApp({ ...device, target: 'mobile' }, 'com.example.app');
+      assert.deepEqual(calls.at(-1), [
+        'shell',
+        'am',
+        'start',
+        '-W',
+        '-a',
+        'android.intent.action.MAIN',
+        '-c',
+        'android.intent.category.LAUNCHER',
+        '-p',
+        'com.example.app',
+      ]);
+    },
+  );
+});
+
+test('openAndroidApp lets am decide when launch arguments may name the target', async () => {
+  await withFakeAdb(
+    (args) => (args.includes('query-activities') ? 'No activities found' : 'Status: ok'),
+    async ({ calls, device }) => {
+      await openAndroidApp(device, 'com.example.app', {
+        launchArgs: ['-n', 'com.example.app/.Debug'],
+      });
+      assert.deepEqual(calls.at(-1)?.slice(-4), [
+        '-p',
+        'com.example.app',
+        '-n',
+        'com.example.app/.Debug',
+      ]);
+    },
+  );
+});
+
+test.each([
+  ['package:/data/app/base.apk', 'COMMAND_FAILED'],
+  ['', 'APP_NOT_INSTALLED'],
+])(
+  'openAndroidApp reports the am start failure of an unanswered launch (pm path "%s")',
+  async (path, code) => {
+    await withFakeAdb(
+      (args) => {
+        if (args[1] === 'pm') return path;
+        if (args[1] === 'cmd') return '/system/bin/sh: cmd: not found';
+        return 'Error: Activity not started, unable to resolve Intent';
+      },
+      async ({ device }) => {
+        await assert.rejects(openAndroidApp(device, 'com.example.app'), (error: unknown) => {
+          assert.ok(error instanceof AppError);
+          assert.equal(error.code, code);
+          if (code === 'COMMAND_FAILED') {
+            assert.match(String(error.details?.stdout), /unable to resolve Intent/);
+          }
+          return true;
+        });
+      },
+    );
+  },
+);
+
+test('openAndroidApp reads the launcher activities of the user the launch args name', async () => {
+  await withFakeAdb(androidOpenFakeAdb, async ({ calls, device }) => {
+    await openAndroidApp(device, 'com.example.app', { launchArgs: ['--user', '10'] });
+    assert.deepEqual(calls[1], activityQueryCall('LAUNCHER', 'com.example.app', ['--user', '10']));
+  });
+});
+
+test.each([
+  ['package:/data/app/base.apk', 'COMMAND_FAILED'],
+  ['', 'APP_NOT_INSTALLED'],
+])(
+  'openAndroidApp launches nothing without a launcher activity (pm path "%s")',
+  async (path, code) => {
+    await withFakeAdb(
+      (args) => (args[1] === 'pm' ? path : 'No activities found'),
+      async ({ calls, device }) => {
+        await assert.rejects(openAndroidApp(device, 'com.example.app'), { code });
+        assert.equal(calls.filter((args) => args[2] === 'start').length, 0);
+      },
+    );
+  },
+);
+
+test('openAndroidApp throws when component am start exits 0 with an Error line', async () => {
   await withFakeAdb(
     (args) => {
-      if (args[0] === 'shell' && args[1] === 'am' && args[2] === 'start') {
-        if (args.includes('-p')) {
-          return 'Error: Activity not started, unable to resolve Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] pkg=com.example.app }';
-        }
-        return [
-          'Error type 3',
-          'Error: Activity class {com.example.app/com.example.app.MainActivity} does not exist.',
-        ].join('\n');
-      }
-      if (
-        args[0] === 'shell' &&
-        args[1] === 'cmd' &&
-        args[2] === 'package' &&
-        args[3] === 'resolve-activity'
-      ) {
-        return 'com.example.app/com.example.app.MainActivity';
-      }
-      return undefined;
+      if (args[1] === 'pm') return 'package:/data/app/base.apk';
+      return (
+        fakeActivityQuery(args) ??
+        'Error type 3\nError: Activity class {com.example.app/.Main} does not exist.'
+      );
     },
     async ({ device }) => {
       await assert.rejects(openAndroidApp(device, 'com.example.app'), (error: unknown) => {
@@ -796,7 +855,7 @@ test('openAndroidApp throws when activity override am start exits 0 with an Erro
     },
     async ({ device }) => {
       await assert.rejects(
-        openAndroidApp(device, 'com.example.app', '.MissingActivity'),
+        openAndroidApp(device, 'com.example.app', { activity: '.MissingActivity' }),
         (error: unknown) => {
           assert.ok(error instanceof AppError);
           assert.equal(error.code, 'COMMAND_FAILED');
@@ -805,93 +864,6 @@ test('openAndroidApp throws when activity override am start exits 0 with an Erro
         },
       );
     },
-  );
-});
-
-test('openAndroidApp TV fallback carries the resolved LAUNCHER category into the component launch', async () => {
-  // A Fire OS app that declares no LEANBACK_LAUNCHER activity resolves under LAUNCHER only; the
-  // fallback launch must carry that category, not the target's LEANBACK_LAUNCHER.
-  await withFakeAdb(
-    (args) => {
-      if (args[0] === 'shell' && args[1] === 'am' && args[2] === 'start') {
-        if (args.includes('-p')) {
-          return [
-            'Starting: Intent { act=android.intent.action.MAIN cat=[android.intent.category.LEANBACK_LAUNCHER] pkg=com.example.tvapp }',
-            'Error: Activity not started, unable to resolve Intent { act=android.intent.action.MAIN cat=[android.intent.category.LEANBACK_LAUNCHER] flg=0x10000000 pkg=com.example.tvapp }',
-          ].join('\n');
-        }
-        return 'Status: ok';
-      }
-      if (
-        args[0] === 'shell' &&
-        args[1] === 'cmd' &&
-        args[2] === 'package' &&
-        args[3] === 'resolve-activity'
-      ) {
-        if (args.includes('android.intent.category.LEANBACK_LAUNCHER')) {
-          return { stdout: '', stderr: 'No activity found', exitCode: 1 };
-        }
-        return 'com.example.tvapp/com.example.tvapp.MainActivity';
-      }
-      return undefined;
-    },
-    async ({ calls, device }) => {
-      await openAndroidApp(device, 'com.example.tvapp');
-      assert.deepEqual(calls, [
-        [
-          'shell',
-          'am',
-          'start',
-          '-W',
-          '-a',
-          'android.intent.action.MAIN',
-          '-c',
-          'android.intent.category.LEANBACK_LAUNCHER',
-          '-p',
-          'com.example.tvapp',
-        ],
-        // resolve-activity tries LEANBACK_LAUNCHER first on a TV target...
-        [
-          'shell',
-          'cmd',
-          'package',
-          'resolve-activity',
-          '--brief',
-          '-a',
-          'android.intent.action.MAIN',
-          '-c',
-          'android.intent.category.LEANBACK_LAUNCHER',
-          'com.example.tvapp',
-        ],
-        // ...then LAUNCHER, which resolves the component.
-        [
-          'shell',
-          'cmd',
-          'package',
-          'resolve-activity',
-          '--brief',
-          '-a',
-          'android.intent.action.MAIN',
-          '-c',
-          'android.intent.category.LAUNCHER',
-          'com.example.tvapp',
-        ],
-        // The fallback launch uses the category the component resolved under.
-        [
-          'shell',
-          'am',
-          'start',
-          '-W',
-          '-a',
-          'android.intent.action.MAIN',
-          '-c',
-          'android.intent.category.LAUNCHER',
-          '-n',
-          'com.example.tvapp/com.example.tvapp.MainActivity',
-        ],
-      ]);
-    },
-    { device: { ...ANDROID_EMULATOR, target: 'tv' } },
   );
 });
 
@@ -920,10 +892,40 @@ test('listAndroidApps on a TV target queries LEANBACK_LAUNCHER then LAUNCHER', a
   );
 });
 
-// In-process replacement for the old PATH-stub default adb script: any
-// `am start` succeeds with the "Status: ok" marker (so the primary launch
-// never falls back to resolve-activity), everything else is empty success.
+// In-process replacement for the old PATH-stub default adb script: any `am start` succeeds, the
+// package has one launcher activity, and everything else is empty success.
 function androidOpenFakeAdb(args: readonly string[]): FakeAdbResponse | undefined {
   if (args[0] === 'shell' && args[1] === 'am' && args[2] === 'start') return 'Status: ok';
-  return undefined;
+  return fakeActivityQuery(args);
+}
+
+function activityQueryCall(category: string, packageName: string, user: string[] = []): string[] {
+  return [
+    'shell',
+    'cmd',
+    'package',
+    'query-activities',
+    '--brief',
+    ...user,
+    '-a',
+    'android.intent.action.MAIN',
+    '-c',
+    `android.intent.category.${category}`,
+    packageName,
+  ];
+}
+
+function componentLaunchCall(category: string, component: string): string[] {
+  return [
+    'shell',
+    'am',
+    'start',
+    '-W',
+    '-a',
+    'android.intent.action.MAIN',
+    '-c',
+    `android.intent.category.${category}`,
+    '-n',
+    component,
+  ];
 }

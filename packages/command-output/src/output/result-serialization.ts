@@ -166,6 +166,9 @@ export function serializeOpenResult(result: AppOpenResult): Record<string, unkno
       ...serializeOpenMetro(result),
       ...(result.appName ? { appName: result.appName } : {}),
       ...(result.appBundleId ? { appBundleId: result.appBundleId } : {}),
+      ...(result.otherLauncherActivities
+        ? { otherLauncherActivities: result.otherLauncherActivities }
+        : {}),
       ...(result.selection ? { selection: result.selection } : {}),
       ...(result.startup ? { startup: result.startup } : {}),
       ...(result.runtime ? { runtime: result.runtime } : {}),

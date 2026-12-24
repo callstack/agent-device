@@ -15,6 +15,14 @@ const PROVIDER_SCENARIO_ANDROID_TV: DeviceInfo = {
   booted: true,
 };
 
+/** Answers the launch-activity query for a Settings app with one activity under `category`. */
+function settingsActivities(args: readonly string[], category: string): string {
+  if (!args.includes('query-activities')) return '';
+  return args.includes(`android.intent.category.${category}`)
+    ? '1 activities found:\ncom.android.settings/.Settings\n'
+    : 'No activities found\n';
+}
+
 test('Provider-backed integration Android TV remote flow sends navigation, hardware, and raw keyevents', async () => {
   const adbCalls: string[][] = [];
   const adbProvider: AndroidAdbProvider = {
@@ -27,7 +35,7 @@ test('Provider-backed integration Android TV remote flow sends navigation, hardw
           exitCode: 0,
         };
       }
-      return { stdout: '', stderr: '', exitCode: 0 };
+      return { stdout: settingsActivities(args, 'LEANBACK_LAUNCHER'), stderr: '', exitCode: 0 };
     },
   };
 
@@ -118,7 +126,7 @@ test('Android phones refuse TV hardware and raw buttons before adb dispatch', as
         androidAdbProvider: () => ({
           exec: async (args) => {
             adbCalls.push([...args]);
-            return { stdout: '', stderr: '', exitCode: 0 };
+            return { stdout: settingsActivities(args, 'LAUNCHER'), stderr: '', exitCode: 0 };
           },
         }),
         deviceInventoryProvider: async () => [phone],

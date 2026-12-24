@@ -5,7 +5,7 @@ import {
   parseAndroidUserInstalledPackages,
 } from './app-parsers.ts';
 import { inferAndroidAppName } from './app-deployment-resolution.ts';
-import { androidLauncherCategories } from './launcher-categories.ts';
+import { androidActivityQueryArgs, androidLauncherCategories } from './launcher-categories.ts';
 
 export type AndroidAppListFilter = AppsFilter;
 export type AndroidAppListTarget = 'mobile' | 'tv' | 'auto';
@@ -38,7 +38,7 @@ async function listAndroidLaunchablePackagesWithAdb(
     await Promise.all(
       androidLauncherCategories(target, { includeFallbackCategories: true }).map(
         async (category) => {
-          const result = await runAdbShell(adb, buildAndroidQueryActivitiesArgs(category), {
+          const result = await runAdbShell(adb, androidActivityQueryArgs(category), {
             allowFailure: true,
           });
           return result.exitCode === 0 ? parseAndroidLaunchablePackageOutput(result.stdout) : [];
@@ -47,19 +47,6 @@ async function listAndroidLaunchablePackagesWithAdb(
     )
   ).flat();
   return new Set(discoveredPackages);
-}
-
-function buildAndroidQueryActivitiesArgs(category: string): string[] {
-  return [
-    'cmd',
-    'package',
-    'query-activities',
-    '--brief',
-    '-a',
-    'android.intent.action.MAIN',
-    '-c',
-    category,
-  ];
 }
 
 function parseAndroidLaunchablePackageOutput(stdout: string): string[] {

@@ -676,11 +676,11 @@ function androidLaunchablePackagesAdbResult(args: readonly string[]): AndroidAdb
     args.slice(0, 7).join(' ') ===
     'shell cmd package query-activities --brief -a android.intent.action.MAIN'
   ) {
-    return {
-      stdout: 'com.android.settings/.Settings\ncom.example.demo/.MainActivity\n',
-      stderr: '',
-      exitCode: 0,
-    };
+    // Neither app declares an INFO activity.
+    const stdout = args.includes('android.intent.category.INFO')
+      ? 'No activities found\n'
+      : '2 activities found:\ncom.android.settings/.Settings\ncom.example.demo/.MainActivity\n';
+    return { stdout, stderr: '', exitCode: 0 };
   }
   return undefined;
 }

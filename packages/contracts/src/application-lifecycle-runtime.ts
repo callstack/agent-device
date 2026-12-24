@@ -1,7 +1,7 @@
 import type { RuntimeOperationName } from './runtime-operation-names.ts';
 import type { RuntimeOperationFact } from './platform-runtime.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import type { Interactor, RunnerContext } from './interactor-types.ts';
+import type { ApplicationLaunchReport, Interactor, RunnerContext } from './interactor-types.ts';
 import type { RunnerLogicalLeaseContext } from './runner-lease-context.ts';
 import type { SessionSurface } from './session-surface.ts';
 import type { ProviderPortReverseOptions } from './provider-device-runtime.ts';
@@ -291,6 +291,8 @@ type OpenApplicationOutcomeBase = Readonly<{
   appBundleId?: string;
   /** `performance.now()` at the launch, from an owner whose `appState` can tell how it ended. */
   launchedAtMs?: number;
+  /** As the launch reports it: `open --activity` opens one of these. */
+  otherLauncherActivities?: ApplicationLaunchReport['otherLauncherActivities'];
   /** The owner dispatched a URL without identifying its handler. */
   urlHandlerUnknown?: true;
   /** Launching the app before sending a URL can restart a running instance. */

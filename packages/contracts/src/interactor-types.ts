@@ -344,7 +344,11 @@ export type SnapshotRuntimeAcquiredResult = Readonly<{
 export type SnapshotRuntimeResult = SnapshotResult | SnapshotRuntimeAcquiredResult;
 
 /** The application an owner's launch reports it started, when the launch names one. */
-export type ApplicationLaunchReport = Readonly<{ launchedAppBundleId?: string }>;
+export type ApplicationLaunchReport = Readonly<{
+  launchedAppBundleId?: string;
+  /** Android: the app's launcher activities other than the one just opened, when it has any. */
+  otherLauncherActivities?: readonly string[];
+}>;
 
 export type InteractorAppActions = {
   tap(x: number, y: number): Promise<Record<string, unknown> | void>;
