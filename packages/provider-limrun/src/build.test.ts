@@ -304,27 +304,39 @@ test('shows only the redacted end of the log when there are no compiler errors',
   });
 });
 
-test('keeps mixed newline events in arrival order across stderr and stdout', async () => {
-  const { run, xcodebuild } = setup();
-  const stream = () => {
-    const listener = Promise.withResolvers<(line: string) => void>();
-    return {
-      on: (_: string, append: (line: string) => void) => listener.resolve(append),
-      ready: listener.promise,
+test.each(['stdout', 'stderr'])(
+  'redacts a split %s credential across intervening output',
+  async (first) => {
+    const { run, xcodebuild } = setup();
+    const stream = () => {
+      const listener = Promise.withResolvers<(line: string) => void>();
+      return {
+        on: (_: string, append: (line: string) => void) => listener.resolve(append),
+        ready: listener.promise,
+      };
     };
-  };
-  const stdout = stream();
-  const stderr = stream();
-  const work = Promise.withResolvers<{ exitCode: number; status: string }>();
-  xcodebuild.mockReturnValue(Object.assign(work.promise, { stdout, stderr }));
-  const result = run();
-  const [out, err] = await Promise.all([stdout.ready, stderr.ready]);
-  out('Compile Mini');
-  err('Link\r\nSign\n');
-  out('BUILD FAILED');
-  work.resolve({ exitCode: 1, status: 'FAILED' });
-  await expect(result).rejects.toMatchObject({
-    message: 'Xcode build failed. Compile Mini\nLink\nSign\nBUILD FAILED',
+    const stdout = stream();
+    const stderr = stream();
+    const work = Promise.withResolvers<{ exitCode: number; status: string }>();
+    xcodebuild.mockReturnValue(Object.assign(work.promise, { stdout, stderr }));
+    const result = run();
+    const [out, err] = await Promise.all([stdout.ready, stderr.ready]);
+    const [send, other] = first === 'stdout' ? [out, err] : [err, out];
+    send('instan');
+    other('Compile Mini');
+    send('ce-value');
+    send('Link\r\nSign\n');
+    other('BUILD FAILED');
+    work.resolve({ exitCode: 1, status: 'FAILED' });
+    await expect(result).rejects.toMatchObject({
+      message: 'Xcode build failed. [REDACTED]\nCompile Mini\nLink\nSign\nBUILD FAILED',
+    });
+  },
+);
+
+test('redacts three short fragments and preserves lines that only resemble a secret', async () => {
+  await expect(failedBuild('fi', 'xt', 'ure', 'Compile Mini', 'n', 'Done')).rejects.toMatchObject({
+    message: 'Xcode build failed. [REDACTED]\nCompile Mini\nn\nDone',
   });
 });
 

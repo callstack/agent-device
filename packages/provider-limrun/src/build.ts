@@ -67,31 +67,51 @@ async function terminate(api: Limrun, id: string, context: BuildContext) {
 }
 
 function buildDiagnostics(secrets: (string | undefined)[]) {
-  const errors = new Set<string>();
-  let tail = '';
-  let remaining = 4000;
-  function collect(line: string) {
-    if (!line) return;
-    tail = (tail ? tail + '\n' + line : line).slice(-4000);
-    if (remaining <= 0 || errors.size >= 20 || !/error:|^\s*\[x\]\s/i.test(line)) return;
-    const message = line.trim();
-    if (errors.has(message)) return;
-    errors.add(message.slice(0, remaining));
-    remaining -= message.length + 1;
-  }
-
-  const scrubber = createInstanceRecordScrubber(secrets, collect);
-  function append(event: string) {
-    for (const line of event.split(/\r\n?|\n/)) {
-      if (line) scrubber.push(line);
+  const lines: { line: string; order: number }[] = [];
+  let sequence = 0;
+  let length = 0;
+  let errors = false;
+  function collect(text: string, order: number) {
+    const diagnostic = /error:|^\s*\[x\]\s/i.test(text);
+    if (errors && !diagnostic) return;
+    if (diagnostic && !errors) {
+      errors = true;
+      lines.length = length = 0;
+    }
+    const line = diagnostic ? text.trim().slice(0, 4000) : text.slice(-4000);
+    if (diagnostic && lines.some((entry) => entry.line === line)) return;
+    // A possible credential can hold one stream back while the other advances.
+    let index = lines.length;
+    while (index && lines[index - 1]!.order > order) index--;
+    lines.splice(index, 0, { line, order });
+    length += line.length + 1;
+    if (errors) {
+      while (lines.length > 20 || length - lines.at(-1)!.line.length > 4001)
+        length -= lines.pop()!.line.length + 1;
+    } else {
+      while (length - lines[0]!.line.length > 4001) length -= lines.shift()!.line.length + 1;
     }
   }
+
+  function stream() {
+    const scrubber = createInstanceRecordScrubber(secrets, collect);
+    function append(event: string) {
+      for (const line of event.split(/\r\n?|\n/)) {
+        if (line) scrubber.push(line, sequence++);
+      }
+    }
+    return { append, flush: scrubber.flush };
+  }
+  const stdout = stream();
+  const stderr = stream();
   return {
-    stdout: append,
-    stderr: append,
+    stdout: stdout.append,
+    stderr: stderr.append,
     failure() {
-      scrubber.flush();
-      const message = errors.size ? [...errors].join('\n') : tail;
+      stdout.flush();
+      stderr.flush();
+      const text = lines.map((entry) => entry.line).join('\n');
+      const message = errors ? text.slice(0, 4000) : text.slice(-4000);
       return new AppError('COMMAND_FAILED', `Xcode build failed. ${message}`, BUILD.compile);
     },
   };
