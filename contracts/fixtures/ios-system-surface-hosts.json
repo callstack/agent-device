@@ -17,7 +17,7 @@
       "bundleId": "com.apple.ios.StoreKitUIService",
       "kind": "in-app-purchase",
       "processExecutable": "StoreKitUIService.app/StoreKitUIService",
-      "note": "Hosts the StoreKit / Sandbox in-app purchase confirmation sheet out of the app's process. Its Buy/Confirm controls never appear in the app's tree and coordinate taps sent to the app pass through beneath the sheet; activating it cancels the pending purchase."
+      "note": "Hosts the App Store purchase flow's own sheets out of the app's process: the store loading sheet and its 'Cannot Connect' error sheet (AX root 'iTunes', a Cancel bar and a Retry button). The purchase confirmation sheet itself is hosted by com.apple.PassbookUIService. Without this entry a snapshot shows the app behind these sheets with their nodes mixed into the app tree and no disclosure; activating the host cancels the pending request. Live run: docs/evidence/ios-storekit-surface-run-2026-12-24.md."
     }
   ]
 }
