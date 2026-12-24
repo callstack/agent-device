@@ -173,12 +173,12 @@ const approvalArgs =
   );
 const approval = parseArgs(approvalArgs).flags;
 
-function fakeBuilder(run: BuildSupport['run']) {
+function fakeBuilder(run?: BuildSupport['run'], name = 'fake') {
   const provider = {
     kind: 'provider',
-    provider: 'fake',
+    provider: name,
     credentials: { variables: [] },
-    build: { run },
+    build: run && { run },
     setup: () => assert.fail('device setup'),
   };
   vi.spyOn(store, 'storePluginCandidates').mockResolvedValue([
@@ -430,6 +430,16 @@ test('names the install command for a missing builder plugin', async () => {
     details: {
       installCommand: expect.stringMatching(/^agent-device plugins add @agent-device\/limrun/),
     },
+  });
+});
+
+test('distinguishes a loaded provider without a builder from an unavailable plugin', async () => {
+  const host = fakeBuilder(undefined, 'limrun');
+  await expect(
+    sendBuild(host, { ...approval, builder: 'limrun' }, fakeDevice().client),
+  ).rejects.toMatchObject({
+    message: 'The limrun plugin does not support builds.',
+    details: { reason: 'build_provider_unavailable' },
   });
 });
 

@@ -80,45 +80,17 @@ function buildDiagnostics(secrets: (string | undefined)[]) {
     remaining -= message.length + 1;
   }
 
-  // The SDK forwards SSE records. Join fragments through a newline, but preserve
-  // record boundaries for Xcode output that never supplies line terminators.
-  function stream() {
-    const records: string[] = [];
-    let length = 0;
-    const scrubber = createInstanceRecordScrubber(secrets, collect);
-    function flush() {
-      for (const record of records) scrubber.push(record);
-      records.length = length = 0;
+  const scrubber = createInstanceRecordScrubber(secrets, collect);
+  function append(event: string) {
+    for (const line of event.split(/\r\n?|\n/)) {
+      if (line) scrubber.push(line);
     }
-    function append(chunk: string) {
-      const parts = chunk.split(/\r\n?|\n/);
-      const last = parts.pop()!;
-      for (const part of parts) {
-        scrubber.push(records.join('') + part);
-        scrubber.flush();
-        records.length = length = 0;
-      }
-      if (!last) return;
-      records.push(last);
-      length += last.length;
-      if (length >= 8192) flush();
-    }
-    return {
-      append,
-      flush() {
-        flush();
-        scrubber.flush();
-      },
-    };
   }
-  const stdout = stream();
-  const stderr = stream();
   return {
-    stdout: stdout.append,
-    stderr: stderr.append,
+    stdout: append,
+    stderr: append,
     failure() {
-      stdout.flush();
-      stderr.flush();
+      scrubber.flush();
       const message = errors.size ? [...errors].join('\n') : tail;
       return new AppError('COMMAND_FAILED', `Xcode build failed. ${message}`, BUILD.compile);
     },

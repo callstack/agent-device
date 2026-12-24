@@ -120,18 +120,23 @@ export async function approvedBuild(
       JOB.options,
     );
   const key = accountKey(env, buildKeyEnv);
-  let loadError: AppError | undefined;
-  const build = await pluginBuilder(builder, env).catch((error: unknown) => {
-    const { message, cause, pluginReason } = pluginFailure(error, key);
-    const text = `Could not load builder ${builder}. ${message}`;
-    loadError = new AppError('COMMAND_FAILED', text, { ...JOB.load, pluginReason }, cause);
-  });
-  if (!build)
-    throw (
-      unavailableProviderPluginError(builder, env) ??
-      loadError ??
-      new AppError('INVALID_ARGS', 'No installed builder for this provider.', JOB.provider)
+  const lookup = await pluginBuilder(builder, env);
+  if (lookup.kind === 'no-builder')
+    throw new AppError(
+      'INVALID_ARGS',
+      `The ${builder} plugin does not support builds.`,
+      JOB.provider,
     );
+  if (lookup.kind === 'unavailable') {
+    const unavailable = unavailableProviderPluginError(builder, env);
+    if (unavailable) throw unavailable;
+    if (!lookup.error)
+      throw new AppError('INVALID_ARGS', 'No installed builder for this provider.', JOB.provider);
+    const { message, cause, pluginReason } = pluginFailure(lookup.error, key);
+    const text = `Could not load builder ${builder}. ${message}`;
+    throw new AppError('COMMAND_FAILED', text, { ...JOB.load, pluginReason }, cause);
+  }
+  const { build } = lookup;
   const verify = await prepareVerification(client, flags, signal);
   const buildId = randomUUID();
   const { callbacks, current } = jobProgress(key);

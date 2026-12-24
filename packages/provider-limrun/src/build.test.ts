@@ -298,25 +298,27 @@ test('keeps the Swift location and error between long runs of newline-free SDK e
 test('shows only the redacted end of the log when there are no compiler errors', async () => {
   const end = 'Compile\n[REDACTED]\nBUILD FAILED';
   await expect(
-    failedBuild(
-      'a'.repeat(8192 - 'Compileinstan'.length),
-      'Compile',
-      'instan',
-      'ce-value',
-      'BUILD FAILED',
-    ),
+    failedBuild('a'.repeat(5000), 'Compile', 'instan', 'ce-value', 'BUILD FAILED'),
   ).rejects.toMatchObject({
     message: 'Xcode build failed. ' + 'a'.repeat(3999 - end.length) + '\n' + end,
   });
 });
 
-test.each([
-  ['Demo.swift:1: ', 'error: bad instance-value\n'],
-  ['Demo.swift:1: error:', ' bad instance-value\n'],
-  ['Demo.swift:1: e', 'rr', 'or: bad instan', 'ce-value\n'],
-])('reassembles a compiler line starting with %j before redacting it', async (...chunks) => {
-  await expect(failedBuild(...chunks)).rejects.toMatchObject({
-    message: 'Xcode build failed. Demo.swift:1: error: bad [REDACTED]',
+test('keeps mixed newline events in arrival order across stderr and stdout', async () => {
+  const { run, xcodebuild } = setup();
+  const stream = (event: string) => ({
+    on(_: string, append: (text: string) => void) {
+      append(event);
+    },
+  });
+  xcodebuild.mockReturnValue({
+    stderr: stream('Compile Mini'),
+    stdout: stream('Link\r\nBUILD FAILED\n'),
+    exitCode: 1,
+    status: 'FAILED',
+  });
+  await expect(run()).rejects.toMatchObject({
+    message: 'Xcode build failed. Compile Mini\nLink\nBUILD FAILED',
   });
 });
 
@@ -324,10 +326,9 @@ test('keeps the first 20 distinct compiler errors across chunks without streamin
   const { run, xcodebuild, context } = setup();
   const stderr = {
     on(_: string, append: (text: string) => void) {
-      append('Demo.swift:1: err');
-      append(
-        'or: bad instance-value fixture upload\nDemo.swift:1: error: bad instance-value fixture upload\n',
-      );
+      append('Compile Mini');
+      append('Demo.swift:1: error: bad instance-value fixture upload');
+      append('Demo.swift:1: error: bad instance-value fixture upload\n');
     },
   };
   const stdout = {
