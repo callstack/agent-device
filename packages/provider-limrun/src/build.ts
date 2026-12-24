@@ -74,7 +74,10 @@ function buildDiagnostics(secrets: (string | undefined)[]) {
   const errors = new Set<string>();
   let tail = '';
   let remaining = 4000;
-  function collect(line: string) {
+  function collect(redacted: string) {
+    const line = redacted
+      .replaceAll('/Users/limrun/work/source/', '')
+      .replaceAll('/Users/limrun/work/', '');
     if (!line) return;
     tail = (tail ? tail + '\n' + line : line).slice(-4000);
     if (remaining <= 0 || errors.size >= 20 || !/error:|^\s*\[x\]\s/i.test(line)) return;

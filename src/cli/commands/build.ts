@@ -9,7 +9,7 @@ import { asAppError, isRequestCanceledDetails, type AppError } from '@agent-devi
 import { writeStderr } from '../process-exit.ts';
 import { startBuildTimings } from './build-timings.ts';
 import { approvedBuild, checkBuildPlatform, JOB } from './build-run.ts';
-import { type Preview, withBuildSource } from './build-source.ts';
+import { BUILD_REASONS, type Preview, withBuildSource } from './build-source.ts';
 import { VERIFICATION } from './build-verify.ts';
 import { pluginConnectionInventory } from '@agent-device/plugins/connection';
 import { buildReceipt, type CloudBuildReceipt } from '../connection/build-receipt.ts';
@@ -54,9 +54,11 @@ function reportBuild(
   const reason = failure?.details?.reason;
   const cancelled =
     reason === VERIFICATION.canceled.reason || isRequestCanceledDetails(failure?.details);
-  const known = [...Object.values(JOB), ...Object.values(VERIFICATION)].find(
-    (row) => row.reason === reason,
-  );
+  const known = [
+    ...Object.values(BUILD_REASONS),
+    ...Object.values(JOB),
+    ...Object.values(VERIFICATION),
+  ].find((row) => row.reason === reason);
   const plugin = pluginConnectionInventory(host.env).find(
     (entry) => entry.provider === builder && entry.state === 'active',
   );

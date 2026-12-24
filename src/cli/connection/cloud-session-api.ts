@@ -80,7 +80,7 @@ export type CreatedCloudSession = CloudGrant & {
   fallbackFrom?: string[];
 };
 
-export const RECEIPT_TIMEOUT_MS = 1_000;
+const READINESS_RECEIPT_TIMEOUT_MS = 2_000;
 
 const SESSIONS_PATH = '/v1/sessions';
 const PRELOADED_SESSIONS_PATH = '/v1/sessions/preloaded';
@@ -611,7 +611,7 @@ export async function postCloudReceipt(
   key: string,
   route: 'readiness' | 'build-receipts',
   receipt: CloudReadinessReceipt | import('./build-receipt.ts').CloudBuildReceipt,
-  signal = AbortSignal.timeout(RECEIPT_TIMEOUT_MS),
+  signal = AbortSignal.timeout(READINESS_RECEIPT_TIMEOUT_MS),
 ): Promise<ReadinessReceiptOutcome> {
   const url = sessionUrl(access, id);
   url.pathname += `/${route}`;

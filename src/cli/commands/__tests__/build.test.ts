@@ -362,9 +362,12 @@ test.each([
       if (scenario === 'install') assert.match(error.message, /Build finished. Install failed/);
       if (reason === 'build_lease_lost')
         assert.match(error.message, /disconnect .*then connect again/);
+      const install = `agent-device install ${file} --platform ios --udid sim --session demo --state-dir 'a b' --remote-config profile --daemon-base-url https://example.test`;
       assert.equal(
         error.details?.hint,
-        `agent-device install ${file} --platform ios --udid sim --session demo --state-dir 'a b' --remote-config profile --daemon-base-url https://example.test`,
+        reason === 'build_lease_lost'
+          ? `Run agent-device disconnect in this session, then connect again. Then run: ${install}`
+          : install,
       );
       assert.deepEqual(fs.readdirSync(root), ['app.tar.gz']);
       fs.rmSync(root, { recursive: true });
@@ -624,7 +627,7 @@ test.each(['staging', 'local', 'lost', 'refused', 'cancel'])(
               reason: 'build_lease_lost',
               stage: 'built',
               artifactPath: file,
-              hint: `agent-device install ${file} --platform ios --session demo`,
+              hint: `Run agent-device disconnect in this session, then connect again. Then run: agent-device install ${file} --platform ios --session demo`,
             },
           });
           expect(fs.readFileSync(file, 'utf8')).toBe('download');

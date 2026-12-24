@@ -212,6 +212,7 @@ export async function prepareVerification(options: ApprovedBuild) {
       cleanup.keep = true;
       const stage = step === 'install' ? 'built' : 'installed';
       const { message, reason } = verificationFailure(step, signal.aborted, error);
+      const install = installCommand(artifactPath, flags, udid);
       throw new AppError(
         'COMMAND_FAILED',
         `${message} ${errorMessage(error)} Kept ${artifactPath}`,
@@ -221,7 +222,10 @@ export async function prepareVerification(options: ApprovedBuild) {
           stage,
           bundleId,
           artifactPath,
-          hint: installCommand(artifactPath, flags, udid),
+          hint:
+            reason === VERIFICATION.lease
+              ? `Run agent-device disconnect in this session, then connect again. Then run: ${install}`
+              : install,
         },
         error,
       );

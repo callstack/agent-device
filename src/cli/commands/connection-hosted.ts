@@ -45,6 +45,7 @@ import {
   CLOUD_CONNECTION_REASONS,
   cloudSessionEnded,
   readCloudConnection,
+  readCloudConnectionQuietly,
   refuseContendedConnection,
   removeCloudConnection,
   withConnectionLock,
@@ -52,10 +53,8 @@ import {
   type CloudConnectionRecord,
   type ConnectionLocation,
 } from '../connection/cloud-connection-record.ts';
+import { cloudReceiptsEnabled, sendReceiptWithin } from '../connection/cloud-receipts.ts';
 import {
-  cloudReceiptsEnabled,
-  readCloudConnectionQuietly,
-  sendReceiptWithin,
   cleanupFailureCodes,
   closeHostedGeneration,
   commitHostedGeneration,
@@ -265,8 +264,8 @@ async function connectSignedIn(
     }
     // After the result and outside the lock, within a short cap; a late report stays saved.
     const committed = readCloudConnectionQuietly(location);
-    if (committed && cloudReceiptsEnabled(host)) {
-      await timings.measure('receipt', () => sendReceiptWithin(location, committed, access));
+    if (committed) {
+      await timings.measure('receipt', () => sendReceiptWithin(host, location, committed, access));
     }
     return connected === true;
   } finally {

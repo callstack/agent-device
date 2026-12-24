@@ -1804,7 +1804,7 @@ The receipt contains a random attempt ID, the builder (`limrun`, `runcloud`, `re
 
 The receipt excludes project names, paths, file names, bundle IDs, scheme names, messages, vendor job IDs and keys. The CLI waits up to one second. It never saves or retries a build receipt. Delivery does not affect the command result.
 
-Set `AGENT_DEVICE_NO_CLOUD_RECEIPTS=1` to disable both build and readiness receipts.
+Set `AGENT_DEVICE_NO_CLOUD_RECEIPTS=1` to disable both build and readiness receipts. The CLI still checks availability before booking a device.
 
 ## App install (in-place)
 

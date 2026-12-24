@@ -331,6 +331,16 @@ function isCloudConnectionRecord(
   );
 }
 
+export function readCloudConnectionQuietly(
+  location: ConnectionLocation,
+): CloudConnectionRecord | null {
+  try {
+    return readCloudConnection(location);
+  } catch {
+    return null;
+  }
+}
+
 export function readCloudConnection(location: ConnectionLocation): CloudConnectionRecord | null {
   try {
     if (!admitCloudCredentialDirectory(location)) return null;

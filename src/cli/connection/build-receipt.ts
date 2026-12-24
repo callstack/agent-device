@@ -17,10 +17,14 @@ type BuildObservation = {
 const DAY_MS = 86_400_000;
 
 function version(value?: string) {
-  const clean = value?.split('+', 1)[0];
-  return clean && clean.length <= 64 && /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(clean)
-    ? clean
-    : undefined;
+  const match = /^(\d+\.\d+\.\d+)(?:-([^+]*))?$/.exec(value?.split('+', 1)[0] ?? '');
+  if (!match || match[1]!.length > 64) return;
+  const [full, release, tag] = match;
+  return full.length <= 64 &&
+    tag &&
+    /^(?:alpha|beta|rc|next|dev|nightly|build)(?:[.-]\d+)*$/.test(tag)
+    ? full
+    : release;
 }
 
 /** Only these fields may cross the session API boundary. */

@@ -209,7 +209,6 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
         await dispatchWithLeaseAdmission(ctx.leaseAdmission?.checked, transport, {
           rematerialize: async (check) => await resolveRemoteContext(ctx, transport, check),
           dispatch: async (send) => {
-            const cloudLocation = { stateDir: ctx.daemonPaths.baseDir, session: ctx.sessionName };
             const client = createAgentDeviceClient(buildClientConfig(ctx), {
               host: ctx.host,
               devicePin: ctx.devicePin,
@@ -221,22 +220,21 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
                 commandProgress,
                 transport: send,
                 cloudGeneration: ctx.cloudSession?.generation,
-                cloudLocation,
+                cloudLocation: { stateDir: ctx.daemonPaths.baseDir, session: ctx.sessionName },
               }),
             });
             if (command === 'build') {
               const { sendBuild } = await import('./cli/commands/build.ts');
               const { stateDir, remoteConfig, daemonBaseUrl } = parsed.flags;
-              const binding = ctx.cloudSession;
+              const sendReceipt = ctx.sendBuildReceipt;
               return await sendBuild(
                 host,
                 { ...ctx.effectiveFlags, stateDir, remoteConfig, daemonBaseUrl },
                 client,
-                binding && {
+                sendReceipt && {
                   cliVersion: version,
                   record(receipt) {
-                    ctx.afterBuild = () =>
-                      sendSavedReceipt(host, cloudLocation, { binding, receipt });
+                    ctx.afterBuild = () => sendReceipt(receipt);
                   },
                 },
               );
@@ -269,12 +267,14 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
             });
           },
         });
+        logTailStopper?.();
+        logTailStopper = null;
         await ctx.afterBuild?.();
       } catch (error) {
         await handleRunCliFailure(error, ctx, logTailStopper);
       } finally {
         if (logTailStopper) logTailStopper();
-        await pendingReadinessReceipt;
+        await ctx.pendingReadinessReceipt;
       }
     },
   );
@@ -367,6 +367,8 @@ type CliRunContext = {
   claimedCloudGeneration?: string;
   commandConnection: CommandConnection | null;
   cloudSession?: CloudSessionBinding;
+  pendingReadinessReceipt?: Promise<unknown>;
+  sendBuildReceipt?: import('./cli/connection/cloud-receipts.ts').BuildReceiptSender;
   afterBuild?: () => Promise<void>;
   cloudAttachmentToken?: string;
   cloudDaemonStateDir?: string;
@@ -541,7 +543,13 @@ async function applySavedCloudAttachment(ctx: CliRunContext): Promise<void> {
     location,
     session,
   });
-  pendingReadinessReceipt = sendSavedReceipt(ctx.host, location);
+  const receipts = await import('./cli/connection/cloud-receipts.ts')
+    .then(({ startSessionReceipts }) =>
+      startSessionReceipts(ctx.host, location, session, ctx.command === 'build'),
+    )
+    .catch(() => undefined);
+  ctx.pendingReadinessReceipt = receipts?.readiness;
+  ctx.sendBuildReceipt = await receipts?.build;
   ctx.host = attachment.host;
   ctx.cloudAttachmentToken = attachment.token;
   ctx.cloudDaemonStateDir = attachment.daemonStateDir;
@@ -551,24 +559,6 @@ async function applySavedCloudAttachment(ctx: CliRunContext): Promise<void> {
     ctx.connectionMetadata = undefined;
     ctx.commandConnection = null;
   }
-}
-
-/**
- * Retries the session's committed readiness receipt beside the command. The command's exit waits
- * for it within its one-second cap.
- */
-let pendingReadinessReceipt: Promise<void> | undefined;
-function sendSavedReceipt(
-  host: HostEnvironment,
-  location: { stateDir: string; session: string },
-  build?: {
-    binding: CloudSessionBinding;
-    receipt: import('./cli/connection/build-receipt.ts').CloudBuildReceipt;
-  },
-) {
-  return import('./cli/connection/cloud-connect.ts')
-    .then(({ sendSavedSessionReceipt }) => sendSavedSessionReceipt(location, host, build))
-    .catch(() => undefined);
 }
 
 async function resolveRemoteContext(

@@ -17,6 +17,7 @@ import {
   readCloudConnection,
   writeCloudConnection,
 } from '../../connection/cloud-connection-record.ts';
+import { readCliSession, writeCliSession } from '../../auth-session.ts';
 import { buildReceipt } from '../../connection/build-receipt.ts';
 import { approvalArgs, artifact, device, fakeBuilder, id } from './build.fixtures.ts';
 
@@ -59,15 +60,31 @@ function fixture(outcome = 'succeeded') {
 async function booking(
   outcome?: string,
   receive?: (init: RequestInit) => Promise<Response>,
-  disabled = false,
+  mode?: 'disabled' | 'login',
 ) {
   const host = fixture(outcome);
+  const cloud = cloudEnv();
   const env = {
     ...host.env,
-    ...cloudEnv(),
-    AGENT_DEVICE_NO_CLOUD_RECEIPTS: disabled ? '1' : undefined,
+    ...cloud,
+    AGENT_DEVICE_CLOUD_API_KEY: mode === 'login' ? undefined : cloud.AGENT_DEVICE_CLOUD_API_KEY,
+    AGENT_DEVICE_NO_CLOUD_RECEIPTS: mode === 'disabled' ? '1' : undefined,
   };
+  if (mode === 'login')
+    writeCliSession({
+      stateDir: env.AGENT_DEVICE_STATE_DIR,
+      session: {
+        version: 2,
+        id: 'login',
+        accountId: 'fixture-account',
+        cloudBaseUrl: env.AGENT_DEVICE_CLOUD_BASE_URL,
+        refreshCredential: 'fixture-before',
+        createdAt: new Date().toISOString(),
+      },
+    });
   const fetch = vi.fn(async (url: URL, init: RequestInit) => {
+    if (url.pathname.endsWith('/cli-session/refresh'))
+      return Response.json({ accessToken: 'login-access-token' });
     if (url.pathname === '/v1/sessions') return Response.json(hostedDevice, { status: 201 });
     if (url.pathname.endsWith('/build-receipts') && receive) return receive(init);
     return new Response(null, { status: 204 });
@@ -119,6 +136,79 @@ test.each(['succeeded', 'failed', 'cancelled'])(
   },
 );
 
+test.each(['rotated', 'expired', 'unavailable'])(
+  'settles a %s login before building without refreshing at exit',
+  async (mode) => {
+    const { fetch, options } = await booking('succeeded', undefined, 'login');
+    const stateDir = options.env.AGENT_DEVICE_STATE_DIR;
+    const now = Date.now();
+    fetch.mockClear().mockImplementation(async (url) => {
+      if (!url.pathname.endsWith('/cli-session/refresh'))
+        return new Response(null, { status: 204 });
+      if (mode === 'unavailable') throw new Error('receipt login failed');
+      if (mode === 'rotated') await new Promise((resolve) => setTimeout(resolve, 1100));
+      return Response.json({
+        accessToken: 'receipt-access',
+        refreshCredential: 'fixture-after',
+        expiresAt: new Date(now + 60_000).toISOString(),
+      });
+    });
+    const result = await runCliCapture(args, {
+      ...options,
+      sendToDaemon: async (request) => {
+        if (request.command === 'capabilities') {
+          if (mode !== 'unavailable')
+            expect(readCliSession({ stateDir })?.refreshCredential).toBe('fixture-after');
+          if (mode === 'expired') vi.spyOn(Date, 'now').mockReturnValue(now + 61_000);
+        }
+        return simulator(request);
+      },
+    });
+    expect(result.code, result.stdout).toBeNull();
+    expect(result.stderr).not.toContain('receipt login failed');
+    expect(fetch.mock.calls.map(([url]) => url.pathname.split('/').at(-1))).toEqual(
+      mode === 'rotated' ? ['refresh', 'build-receipts'] : ['refresh'],
+    );
+    if (mode === 'rotated') {
+      expect(readCliSession({ stateDir })?.refreshCredential).toBe('fixture-after');
+      expect(new Headers(fetch.mock.calls[1]![1].headers).get('authorization')).toBe(
+        'Bearer receipt-access',
+      );
+    }
+  },
+);
+
+test('reports the staging reason without the missing path', async () => {
+  const { fetch, options } = await booking();
+  const result = await runCliCapture([...args, '--send-file', 'private.missing'], options);
+  const body = String(fetch.mock.calls.at(-1)![1].body);
+  expect(result.code).toBe(1);
+  expect(JSON.parse(body)).toMatchObject({
+    outcome: 'failed',
+    failedStage: 'staging',
+    reason: 'build_invalid_path',
+  });
+  expect(body).not.toContain('private.missing');
+});
+
+test.each([
+  ['0.22.13-com.acme.App', '0.22.13'],
+  ['1.2.3-rc.2-private', '1.2.3'],
+  ['1.2.3-nightly-0-22.20261224.502', '1.2.3-nightly-0-22.20261224.502'],
+  ['1.2.3-build.4+local', '1.2.3-build.4'],
+])('keeps only public version tags in %s', (version, expected) => {
+  const receipt = buildReceipt({
+    builder: 'limrun',
+    builderVersion: version,
+    cliVersion: version,
+    platform: 'ios',
+    outcome: 'succeeded',
+    elapsedMs: 1,
+    timings: [],
+  });
+  expect(receipt).toMatchObject({ builderVersion: expected, cliVersion: expected });
+});
+
 test('omits empty fields, zero timings and version metadata', () => {
   expect(
     buildReceipt({
@@ -163,7 +253,7 @@ test.each(['slow', 'refused', 'offline'])(
 );
 
 test('the switch suppresses readiness and build receipts and saves no retry', async () => {
-  const { fetch, options } = await booking('succeeded', undefined, true);
+  const { fetch, options } = await booking('succeeded', undefined, 'disabled');
   expect(readCloudConnection(locationOf(options.env))?.receipt).toBeUndefined();
   const result = await runCliCapture(args, options);
   expect(result.code, result.stdout).toBeNull();
