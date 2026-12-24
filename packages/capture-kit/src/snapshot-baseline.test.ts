@@ -35,7 +35,9 @@ test('the mint carries the system surface the nodes describe', () => {
 test('the mint carries the StoreKit surface identity for the in-app-purchase kind', () => {
   expect(
     surfaceScopedNodes(
-      snapshot({ systemSurface: { bundleId: 'com.apple.ios.StoreKitUIService', kind: 'in-app-purchase' } }),
+      snapshot({
+        systemSurface: { bundleId: 'com.apple.ios.StoreKitUIService', kind: 'in-app-purchase' },
+      }),
     ),
   ).toEqual({ nodes, surfaceBundleId: 'com.apple.ios.StoreKitUIService' });
 });
