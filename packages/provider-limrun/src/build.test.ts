@@ -288,16 +288,35 @@ test('keeps the Swift location and error between long runs of newline-free SDK e
   const location = `[x] /app/ContentView.swift:72:19: ${problem}`;
   const diagnostic = '   |                   `- error: ' + problem;
   await expect(
-    failedBuild(...noise, location, diagnostic, ...noise, 'BUILD FAILED'),
+    failedBuild(...noise, 'Compile Mini', location, diagnostic, ...noise, 'BUILD FAILED'),
   ).rejects.toMatchObject({
     message: `Xcode build failed. ${location}\n${diagnostic.trim()}`,
     details: { reason: 'limrun_build_failed' },
   });
 });
 
-test('separates fallback events and redacts a credential split across them', async () => {
-  await expect(failedBuild('Compile', 'instan', 'ce-value', 'BUILD FAILED')).rejects.toMatchObject({
-    message: 'Xcode build failed. Compile\n[REDACTED]\nBUILD FAILED',
+test('shows only the redacted end of the log when there are no compiler errors', async () => {
+  const end = 'Compile\n[REDACTED]\nBUILD FAILED';
+  await expect(
+    failedBuild(
+      'a'.repeat(8192 - 'Compileinstan'.length),
+      'Compile',
+      'instan',
+      'ce-value',
+      'BUILD FAILED',
+    ),
+  ).rejects.toMatchObject({
+    message: 'Xcode build failed. ' + 'a'.repeat(3999 - end.length) + '\n' + end,
+  });
+});
+
+test.each([
+  ['Demo.swift:1: ', 'error: bad instance-value\n'],
+  ['Demo.swift:1: error:', ' bad instance-value\n'],
+  ['Demo.swift:1: e', 'rr', 'or: bad instan', 'ce-value\n'],
+])('reassembles a compiler line starting with %j before redacting it', async (...chunks) => {
+  await expect(failedBuild(...chunks)).rejects.toMatchObject({
+    message: 'Xcode build failed. Demo.swift:1: error: bad [REDACTED]',
   });
 });
 

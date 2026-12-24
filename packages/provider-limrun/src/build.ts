@@ -18,7 +18,7 @@ import {
 } from './client-options.ts';
 import { buildInput } from './build-input.ts';
 import { downloadLimrunFile } from './download-file.ts';
-import { createInstanceStreamScrubber, safeTerminationReason } from './error-text.ts';
+import { createInstanceRecordScrubber, safeTerminationReason } from './error-text.ts';
 import { limrunHeaderOptions } from './runtime-instance.ts';
 
 const BUILD = {
@@ -71,30 +71,54 @@ function buildDiagnostics(secrets: (string | undefined)[]) {
   let tail = '';
   let remaining = 4000;
   function collect(line: string) {
+    if (!line) return;
+    tail = (tail ? tail + '\n' + line : line).slice(-4000);
     if (remaining <= 0 || errors.size >= 20 || !/error:|^\s*\[x\]\s/i.test(line)) return;
     const message = line.trim();
     if (errors.has(message)) return;
     errors.add(message.slice(0, remaining));
     remaining -= message.length + 1;
   }
-  const streams = [createInstanceStreamScrubber(secrets), createInstanceStreamScrubber(secrets)];
-  const previous = ['', ''];
-  function append(index: number, chunk: string) {
-    if (!chunk) return;
-    if (tail && !tail.endsWith('\n') && !chunk.startsWith('\n')) tail += '\n';
-    tail = (tail + chunk).slice(-4000);
-    // SDK events usually carry one line, but can split the "error:" marker.
-    const before = previous[index]!;
-    if (/error:/i.test(before.slice(-5) + chunk.slice(0, 5))) chunk = before + chunk;
-    const lines = chunk.split(/[\r\n]/);
-    previous[index] = lines.at(-1)!.slice(-4000);
-    for (const line of lines) collect(line);
+
+  // The SDK forwards SSE records. Join fragments through a newline, but preserve
+  // record boundaries for Xcode output that never supplies line terminators.
+  function stream() {
+    const records: string[] = [];
+    let length = 0;
+    const scrubber = createInstanceRecordScrubber(secrets, collect);
+    function flush() {
+      for (const record of records) scrubber.push(record);
+      records.length = length = 0;
+    }
+    function append(chunk: string) {
+      const parts = chunk.split(/\r\n?|\n/);
+      const last = parts.pop()!;
+      for (const part of parts) {
+        scrubber.push(records.join('') + part);
+        scrubber.flush();
+        records.length = length = 0;
+      }
+      if (!last) return;
+      records.push(last);
+      length += last.length;
+      if (length >= 8192) flush();
+    }
+    return {
+      append,
+      flush() {
+        flush();
+        scrubber.flush();
+      },
+    };
   }
+  const stdout = stream();
+  const stderr = stream();
   return {
-    stdout: (chunk: string) => append(0, streams[0]!.push(chunk)),
-    stderr: (chunk: string) => append(1, streams[1]!.push(chunk)),
+    stdout: stdout.append,
+    stderr: stderr.append,
     failure() {
-      streams.forEach((stream, index) => append(index, stream.flush()));
+      stdout.flush();
+      stderr.flush();
       const message = errors.size ? [...errors].join('\n') : tail;
       return new AppError('COMMAND_FAILED', `Xcode build failed. ${message}`, BUILD.compile);
     },
