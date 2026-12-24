@@ -21,21 +21,72 @@ const cell = {
 const neighbor = { ...cell, index: 3, label: 'Accessibility', rect: { ...rect, y: 703 } };
 const cut = [root, collection, cell, neighbor];
 const button = { index: 4, parentIndex: 2, depth: 3, type: 'Button', ...hit, hittable: true };
-const complete = [...cut, button];
+const complete = [root, collection, cell, { ...button, index: 3 }, { ...neighbor, index: 4 }];
+const titledRow = [
+  root,
+  collection,
+  { ...cell, label: undefined },
+  { index: 3, parentIndex: 2, depth: 3, type: 'StaticText', label: hit.label, rect },
+  { index: 4, parentIndex: 1, depth: 2, type: 'Other', label: 'Pane', rect: screen },
+  { index: 5, parentIndex: 4, depth: 3, type: 'CollectionView', rect: screen },
+];
+const otherRow = { ...cell, index: 6, parentIndex: 5, depth: 4 };
+const linkRow = [
+  root,
+  collection,
+  cell,
+  { ...button, index: 3, type: 'Link', identifier: 'link' },
+  { index: 4, parentIndex: 2, depth: 3, type: 'Other', label: 'Container', rect, hittable: false },
+];
+
+function snapshot(
+  tree: readonly unknown[],
+  view: readonly { depth: number }[] = cut,
+  truncated = false,
+) {
+  return {
+    entry: runnerSnapshotEntry(view, {
+      truncated,
+      qualityPayload: { nodes: tree, truncated: false },
+    }),
+    depth: Math.max(...view.map((node) => node.depth)),
+  };
+}
 
 // The hit and four anonymous ancestors recorded in Settings on iOS 27.3 (#5914).
-for (const [scenario, tree, receiver, admitted] of [
-  ['own button', complete, hit, true],
-  ['missing button', cut, hit, false],
-  ['neighbor owns the button', [...cut, { ...button, parentIndex: neighbor.index }], hit, false],
-  ['new overlay', complete, { ...hit, identifier: 'overlay' }, false],
-  ['changed label', complete, { ...hit, label: 'Overlay' }, false],
-  ['smaller frame', complete, { ...hit, rect: { ...rect, height: 40 } }, false],
+for (const [scenario, { entry, depth }, receiver, admitted] of [
+  ['own button', snapshot(complete), hit, true],
+  ['missing button', snapshot(cut), hit, false],
+  [
+    'neighbor owns the button',
+    snapshot([...cut, { ...button, parentIndex: neighbor.index }]),
+    hit,
+    false,
+  ],
+  ['new overlay', snapshot(complete), { ...hit, identifier: 'overlay' }, false],
+  ['changed label', snapshot(complete), { ...hit, label: 'Overlay' }, false],
+  ['smaller frame', snapshot(complete), { ...hit, rect: { ...rect, height: 40 } }, false],
+  ['truncated capture', snapshot(complete, cut, true), hit, false],
+  [
+    'title promoted on a different row',
+    snapshot(
+      [...titledRow, otherRow, { ...button, index: 7, parentIndex: 6, depth: 5 }],
+      titledRow,
+    ),
+    hit,
+    false,
+  ],
+  [
+    'ref resolves to an identified link',
+    snapshot([...linkRow, { ...button, index: 5, parentIndex: 4, depth: 4 }], linkRow),
+    hit,
+    false,
+  ],
 ] as const) {
   test(`depth-limited iOS row ref: ${scenario}`, async () => {
     await withIosContractDaemon(
       [
-        runnerSnapshotEntry(cut, { qualityPayload: { nodes: tree, truncated: false } }),
+        entry,
         {
           command: 'ios.runner.touchReceiver',
           result: {
@@ -48,7 +99,7 @@ for (const [scenario, tree, receiver, admitted] of [
       async (daemon, transcript) => {
         assertRpcOk(
           await daemon.callCommand('snapshot', [], {
-            snapshotDepth: 2,
+            snapshotDepth: depth,
             snapshotInteractiveOnly: true,
           }),
         );

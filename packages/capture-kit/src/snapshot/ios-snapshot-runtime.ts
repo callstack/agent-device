@@ -1,6 +1,7 @@
 import {
   attachSnapshotTextInputGeometry,
   attachSnapshotViewportEvidence,
+  copySnapshotInteractionEvidence,
   type SnapshotTextInputGeometry,
 } from '@agent-device/contracts/snapshot-private-evidence';
 import { isFillableType, normalizeType } from '@agent-device/contracts/snapshot';
@@ -10,7 +11,7 @@ import {
   publishIosSnapshot,
   toIosSnapshotEngineErrorDetails,
 } from '../ios-snapshot-engine/index.ts';
-import { retainIosCellButtons } from '../ios-snapshot-engine/cell-buttons.ts';
+import { hasCompleteAcquisition } from '../ios-snapshot-acquisition.ts';
 import { createIosSnapshotRequest, deriveIosCaptureHint } from '../ios-snapshot-planning.ts';
 import type {
   IosAcquisitionResidue,
@@ -50,20 +51,18 @@ export function presentIosSnapshotAcquisition(
   const input = iosSnapshotInput(acquired, request);
 
   try {
-    const complete = hasCompleteAcquisition(acquired.acquisition);
+    const textInputGeometry = acquiredTextInputGeometry(acquired.acquisition);
     const presentation = publishIosSnapshot(input, request);
     // A local box can validate the fold without establishing a screen-coordinate origin.
     const validatedViewport =
       acquired.acquisition.viewport.kind === 'reported'
         ? snapshotViewportSizeFrom(presentation.validatedViewport)
         : undefined;
-    const nodes = [...presentation.payload.nodes];
+    const nodes = copySnapshotInteractionEvidence(presentation.payload.nodes, [
+      ...presentation.payload.nodes,
+    ]);
     attachSnapshotViewportEvidence(nodes, acquired.acquisition.viewport);
-    if (complete) {
-      retainIosCellButtons(nodes, acquired.acquisition.nodes, request);
-      const geometry = acquiredTextInputGeometry(acquired.acquisition);
-      if (geometry) attachSnapshotTextInputGeometry(nodes, geometry);
-    }
+    if (textInputGeometry) attachSnapshotTextInputGeometry(nodes, textInputGeometry);
     return stampSnapshotIdentity(
       {
         ...(presentation.qualityNotes ? { qualityNotes: presentation.qualityNotes } : {}),
@@ -147,24 +146,10 @@ function throwIosSnapshotPresentationError(error: unknown): never {
   );
 }
 
-function hasCompleteAcquisition(acquisition: IosSnapshotAcquisitionFacts): boolean {
-  if (
-    acquisition.intent !== 'full' ||
-    acquisition.truncated !== false ||
-    acquisition.nodes.length === 0
-  )
-    return false;
-  return !acquisition.residue.some(
-    (entry) =>
-      entry.kind === 'provider-pruned' ||
-      entry.kind === 'truncated' ||
-      (entry.kind === 'unavailable-fact' && entry.fact === 'acquisition-depth'),
-  );
-}
-
 function acquiredTextInputGeometry(
   acquisition: IosSnapshotAcquisitionFacts,
 ): SnapshotTextInputGeometry | undefined {
+  if (!hasCompleteAcquisition(acquisition)) return undefined;
   const rects = [];
   for (const node of acquisition.nodes) {
     const input = [node.type, node.role].some((type) => {

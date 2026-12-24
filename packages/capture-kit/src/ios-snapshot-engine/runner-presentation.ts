@@ -42,7 +42,9 @@ export function presentIosRunnerSnapshot(
         payloadValidation,
       )
     : payloadValidation;
-  if (quality?.truncated === false) retainIosCellButtons(compacted.nodes, quality.nodes, request);
+  if (quality?.truncated === false && !input.presentation.payload.truncated) {
+    retainIosCellButtons(compacted, input.presentation.payload.nodes, quality.nodes, request);
+  }
   return {
     nodes: compacted.nodes,
     ...(viewport ? { validatedViewport: viewport } : {}),

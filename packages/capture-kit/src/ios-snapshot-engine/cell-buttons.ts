@@ -2,17 +2,42 @@ import type { IosSnapshotRequest } from '@agent-device/contracts/ios-snapshot';
 import { attachSnapshotCellButtons } from '@agent-device/contracts/snapshot-private-evidence';
 import { isPositiveFiniteRect } from '@agent-device/kernel/rect';
 import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
+import type { IosInteractiveSnapshotPresentation } from './semantic-index.ts';
 
 /** Retain only the identity of a row's button omitted from a depth-limited view. */
 export function retainIosCellButtons(
-  presented: readonly RawSnapshotNode[],
+  presented: IosInteractiveSnapshotPresentation,
+  source: readonly RawSnapshotNode[],
   complete: readonly RawSnapshotNode[],
   request: IosSnapshotRequest,
 ): void {
   if (request.projection !== 'regular' || request.depth === null) return;
 
-  // Projection renumbers nodes. Resolve ancestry entirely in the complete tree, where
-  // parents precede children, and join only unambiguous cells across the two views.
+  const buttons = completeCellButtons(complete);
+  // Compaction can promote a title to a label or an Other to a Cell. Only an original
+  // cell that survived as itself may use its button, even when another row looks identical.
+  const indexes = new Map<string, number>();
+  for (const node of source) {
+    if (node.type !== 'Cell' || node.identifier?.trim()) continue;
+    const key = rowKey(node);
+    const targets = presented.presentedIndexesBySourceIndex.get(node.index);
+    if (key && targets?.length === 1) indexes.set(key, targets[0]!);
+  }
+  for (const node of presented.nodes) {
+    if (node.type !== 'Cell' && node.type !== 'Button') continue;
+    const key = rowKey(node);
+    if (key && (node.type === 'Button' || indexes.get(key) !== node.index)) buttons.delete(key);
+  }
+  attachSnapshotCellButtons(presented.nodes, (node) => {
+    if (node.type !== 'Cell' || node.identifier?.trim()) return undefined;
+    const key = rowKey(node);
+    return key ? buttons.get(key) : undefined;
+  });
+}
+
+// Projection renumbers nodes. Resolve ancestry entirely in the complete tree, where
+// parents precede children, and join only unambiguous cells across the two views.
+function completeCellButtons(complete: readonly RawSnapshotNode[]) {
   const owners = new Map<number, string>();
   const buttons = new Map<string, string | undefined>();
   const ambiguous = new Set<string>();
@@ -35,16 +60,7 @@ export function retainIosCellButtons(
     }
   }
   for (const key of ambiguous) buttons.delete(key);
-  for (const node of presented) {
-    if (node.type !== 'Button') continue;
-    const key = rowKey(node);
-    if (key) buttons.delete(key);
-  }
-  attachSnapshotCellButtons(presented, (node) => {
-    if (node.type !== 'Cell' || node.identifier?.trim()) return undefined;
-    const key = rowKey(node);
-    return key ? buttons.get(key) : undefined;
-  });
+  return buttons;
 }
 
 // Within one acquisition the label and frame must match exactly.

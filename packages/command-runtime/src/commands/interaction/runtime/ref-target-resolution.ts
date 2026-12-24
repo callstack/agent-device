@@ -132,6 +132,9 @@ export async function resolveRefInteractionTarget(
   // A later observation may update the tap point, but cannot supply a new button for the ref.
   const cellButtonIdentifier =
     cellButton &&
+    visibleNode.index === resolved.node.index &&
+    visibleNode.type === 'Cell' &&
+    !visibleNode.identifier?.trim() &&
     visibleNode.label === cellButton.cell.label &&
     areCapturedRectsAtSamePosition(visibleNode.rect, cellButton.cell.rect)
       ? cellButton.identifier
