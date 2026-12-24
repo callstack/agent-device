@@ -610,8 +610,6 @@ async function confirmOwnedStartupIdentity(
   const startup = owned.startups.find(({ launch }) => launch.pid === observed.pid);
   if (!startup) throw unownedStartupError();
   const launched = await startup.launch.readRetirementIdentity();
-  // Retirement now holds the evidence the probe existed to deliver; the query is spent.
-  startup.launch.releaseRetirementProbe();
   const identity = observed.startTime ? observed : { ...observed, ...launched };
   if (launched.startTime && launched.startTime === identity.startTime) return identity;
   throw unownedStartupError();

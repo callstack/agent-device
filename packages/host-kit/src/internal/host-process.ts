@@ -218,7 +218,7 @@ async function readHostPsRows<Row>(
 }
 
 function parseHostProcessCommandRows(stdout: string): Array<{ pid: number; command: string }> {
-  return parseProcessTableRows<'command'>(stdout, /^\s*(?<pid>\d+)\s+(?<command>.+?)\s*$/s);
+  return parseProcessTableRows(stdout, /^\s*(?<pid>\d+)\s+(?<command>.+?)\s*$/s, ['command']);
 }
 
 /** State and start token from one `/proc/<pid>/stat` read, so a reused pid cannot mix lifetimes. */
@@ -551,10 +551,8 @@ async function readPosixIdentityRowsAsync(
 type PsIdentityRow = Readonly<{ pid: number; state: string; lstart: string }>;
 
 function parsePsIdentityRows(stdout: string): PsIdentityRow[] {
-  return parseProcessTableRows<'state' | 'lstart'>(
-    stdout,
-    /^\s*(?<pid>\d+)\s+(?<state>\S+)\s+(?<lstart>.+?)\s*$/,
-  );
+  const rowPattern = /^\s*(?<pid>\d+)\s+(?<state>\S+)\s+(?<lstart>.+?)\s*$/;
+  return parseProcessTableRows(stdout, rowPattern, ['state', 'lstart']);
 }
 
 /**
@@ -603,29 +601,31 @@ function readPosixProcessField(
 type ProcessTableRow<Field extends string> = Record<Field, string> &
   Readonly<{ pid: number; ppid: number | undefined }>;
 
-/**
- * Walks process-table stdout, keeping rows with a positive `pid` group. `rowPattern` names a group
- * for every `Field`, and one for `ppid` when the table has it.
- */
+const hasGroups = <Name extends string>(
+  groups: Record<string, string> | undefined,
+  names: readonly Name[],
+): groups is Record<Name, string> => names.every((name) => groups?.[name] !== undefined);
+
+/** Walks process-table stdout, keeping rows with a positive `pid` group and every named field. */
 function parseProcessTableRows<Field extends string>(
   stdout: string,
   rowPattern: RegExp,
+  fields: readonly Field[],
 ): ProcessTableRow<Field>[] {
   const rows: ProcessTableRow<Field>[] = [];
   for (const line of stdout.replace(/^\uFEFF/, '').split('\n')) {
     const groups = rowPattern.exec(line)?.groups;
     const pid = Number(groups?.pid);
-    if (!groups || !(pid > 0)) continue;
-    const ppid = Number(groups.ppid);
-    const fields = groups as Record<Field, string>;
-    rows.push({ ...fields, pid, ppid: ppid > 0 ? ppid : undefined });
+    const ppid = Number(groups?.ppid);
+    if (!(pid > 0) || !hasGroups(groups, fields)) continue;
+    rows.push({ ...groups, pid, ppid: ppid > 0 ? ppid : undefined });
   }
   return rows;
 }
 
 export function parseHostProcessList(stdout: string): HostProcessInfo[] {
   const rowPattern = /^\s*(?<pid>\d+)\s+(?<ppid>\d+)\s+(?<command>.+?)\s*$/s;
-  return parseProcessTableRows<'command'>(stdout, rowPattern);
+  return parseProcessTableRows(stdout, rowPattern, ['command']);
 }
 
 /* Windows branch (#3291): no `ps`; one CIM query gives CreationDate (PID-reuse proof) and
@@ -669,7 +669,7 @@ function windowsProcessQueryArgs(pids: readonly number[]): string[] {
 
 function parseWindowsProcessRows(stdout: string): WindowsProcessRow[] {
   const rowPattern = /^(?<pid>\d+)\|(?<ppid>\d+)\|(?<birth>[^|]*)\|(?<command>.*)\r?$/;
-  return parseProcessTableRows<'birth' | 'command'>(stdout, rowPattern).map(
+  return parseProcessTableRows(stdout, rowPattern, ['birth', 'command']).map(
     ({ pid, ppid, birth, command }) => ({
       pid,
       ...(ppid !== undefined ? { ppid } : {}),
