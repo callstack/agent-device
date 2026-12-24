@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { credentials } from './client.ts';
 import { createRegistration } from './runtime.ts';
 import { prepareAdb } from './tunnel.ts';
-import { fakeAndroidHost, lease, url } from './__tests__/runtime-fixtures.ts';
+import { fakeAndroidHost, fakeTunnel, lease, url } from './__tests__/runtime-fixtures.ts';
 
 vi.mock('./tunnel.ts', () => ({ prepareAdb: vi.fn() }));
 
@@ -44,15 +44,15 @@ it('releases a direct ADC booking when its tunnel fails', async () => {
 function mockTunnel(connect: () => Promise<void> = async () => {}) {
   const closed = new AbortController();
   const close = vi.fn(async () => closed.abort());
-  vi.mocked(prepareAdb).mockReturnValueOnce({
-    serial: 'localfilesystem:/test-device',
-    socketSpec: 'localfilesystem:/test-server',
-    connect,
-    closed: closed.signal,
-    close: async () => {
-      if (!closed.signal.aborted) await close();
-    },
-  });
+  vi.mocked(prepareAdb).mockReturnValueOnce(
+    fakeTunnel({
+      connect,
+      closed: closed.signal,
+      close: async () => {
+        if (!closed.signal.aborted) await close();
+      },
+    }),
+  );
   return close;
 }
 

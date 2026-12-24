@@ -1,5 +1,6 @@
 import type { DeviceLease } from '@agent-device/contracts/device';
 import { type Mock, vi } from 'vitest';
+import type { prepareAdb } from '../tunnel.ts';
 import type { createRegistration } from '../runtime.ts';
 
 type AndroidHost = Parameters<typeof createRegistration>[2];
@@ -30,3 +31,16 @@ export const lease: DeviceLease = {
   heartbeatAt: 1,
 };
 export const url = 'wss://adc.test/v2/leases/a0000000-0000-4000-8000-000000000001/adb';
+
+export function fakeTunnel(
+  overrides: Partial<ReturnType<typeof prepareAdb>> = {},
+): ReturnType<typeof prepareAdb> {
+  return {
+    serial: 'localfilesystem:/test-device',
+    socketSpec: 'localfilesystem:/test-server',
+    connect: async () => {},
+    closed: new AbortController().signal,
+    close: async () => {},
+    ...overrides,
+  };
+}

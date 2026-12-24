@@ -78,8 +78,7 @@ export function prepareAdb(access: Attach, env: NodeJS.ProcessEnv, signal: Abort
     socket.on('close', () => upstream.destroy());
     socket.pipe(upstream).pipe(socket);
   });
-  let supervisor: ChildProcess | undefined;
-  let stopped: Promise<unknown> | undefined;
+  let supervisor: { child: ChildProcess; stopped: Promise<void> } | undefined;
   let closing: Promise<void> | undefined;
   function close() {
     closing ??= teardown().catch((error) => {
@@ -90,6 +89,8 @@ export function prepareAdb(access: Attach, env: NodeJS.ProcessEnv, signal: Abort
   }
   let retired = false;
   async function teardown() {
+    // Before fork there is no supervisor exit to signal the end of startup.
+    if (!supervisor) fault();
     if (!retired) {
       // The supervisor can already have retired the paths after losing its parent.
       try {
@@ -104,34 +105,45 @@ export function prepareAdb(access: Attach, env: NodeJS.ProcessEnv, signal: Abort
         .filter((server) => server.listening)
         .map((server) => new Promise<void>((resolve) => server.close(() => resolve())));
       for (const socket of sockets) socket.destroy();
-      if (supervisor?.connected) supervisor.disconnect();
-      await Promise.all([...listeners, stopped]);
+      if (supervisor?.child.connected) supervisor.child.disconnect();
+      await Promise.all([...listeners, supervisor?.stopped]);
     } finally {
       await rm(directory + '-closed', { recursive: true, force: true });
     }
   }
+  const startup = AbortSignal.any([signal, closed.signal]);
   async function listen(server: Server, address: string) {
-    const listening = once(server, 'listening');
-    server.listen(address);
-    await listening;
+    // Close can suppress 'listening'. Caller cancellation must not detach the
+    // error handler before a failed bind emits its error on the next tick.
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    server.once('error', reject).once('close', resolve).once('listening', resolve);
+    try {
+      server.listen(address);
+      await promise;
+    } finally {
+      server.off('error', reject).off('close', resolve).off('listening', resolve);
+    }
   }
   async function connect() {
-    signal.throwIfAborted();
+    // Registration calls connect synchronously after prepareAdb checks the signal.
+    // Once we yield, teardown can retire the directory before either listener resumes.
     await listen(relay, devicePath);
+    startup.throwIfAborted();
     await listen(control, clientPath);
+    startup.throwIfAborted();
     const helper = new URL('./adb-server.mjs', import.meta.url);
-    supervisor = fork(helper, [adb, directory], {
+    const child = fork(helper, [adb, directory], {
       env: childEnv,
       detached: true,
       stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
       execArgv: [],
     });
-    const group = supervisor.pid;
+    const group = child.pid;
     // Failed spawns emit error without exit. There is no process to reap.
-    stopped =
+    const stopped =
       group === undefined
-        ? once(supervisor, 'error').then(fault)
-        : once(supervisor, 'exit').then(([, termination]) => {
+        ? once(child, 'error').then(fault)
+        : once(child, 'exit').then(([, termination]) => {
             // An unexpectedly killed supervisor cannot reap its foreground adb. Both belong to this group.
             if (termination) {
               try {
@@ -145,9 +157,12 @@ export function prepareAdb(access: Attach, env: NodeJS.ProcessEnv, signal: Abort
             }
             fault();
           });
-    const budget = AbortSignal.any([signal, closed.signal, AbortSignal.timeout(45_000)]);
+    // Wake a pending connect on reaping failure, but keep the rejection for close().
+    void stopped.catch(fault);
+    supervisor = { child, stopped };
+    const budget = AbortSignal.any([startup, AbortSignal.timeout(45_000)]);
     try {
-      await once(supervisor, 'message', { signal: budget });
+      await once(child, 'message', { signal: budget });
       const run = (args: string[]) =>
         exec(adb, ['-L', socketSpec, ...args], { env: childEnv, signal: budget, timeout: 15_000 });
       await run(['connect', serial]);
