@@ -11,8 +11,11 @@ const CRASH: ExitRecord = {
   process: 'com.example.app',
   reason: '4 (APP CRASH(EXCEPTION))',
 };
-const LAUNCHER = 'Window{1 u0 com.android.launcher/com.android.launcher.Home}';
-const CRASH_DIALOG = 'Window{2 u0 Application Error: com.example.app}';
+/** The crash dialog in `dumpsys window windows` of Android 15. */
+const CRASH_DIALOG = `  Window #5 Window{16ba674 u0 Application Error: com.example.app}:
+    mDisplayId=0 rootTaskId=1 mSession=Session{ace8ba6 576:1000} mClient=android.view.ViewRootImpl$W@1433586
+    mOwnerUid=1000 showForAllUsers=true package=android appop=SYSTEM_ALERT_WINDOW
+`;
 
 /** `ApplicationExitInfo.dump` of Android 13 to 15. */
 function exitRecord({ at, pid, user, process, reason }: ExitRecord): string {
@@ -46,46 +49,45 @@ type DeviceState = {
   records?: readonly string[];
   /** `UID PID` of the processes besides init. */
   alive?: string;
-  focus?: string;
+  windows?: string;
 };
 
-function deviceAnswer({
-  records = [exitRecord(CRASH)],
-  alive = '',
-  focus = LAUNCHER,
-}: DeviceState) {
+function exitAnswer({ records = [exitRecord(CRASH)], alive = '' }: DeviceState): string {
   const exits = records
     .map((record, index) => `        ApplicationExitInfo #${index}:\n${record}`)
     .join('');
   return (
     '2026-01-02 09:00:10.000\n0\n' +
     `ACTIVITY MANAGER PROCESS EXIT INFO (dumpsys activity exit-info)\n  package: com.example.app\n${exits}\n` +
-    `@processes\n  UID   PID\n    0     1\n${alive}\n@focus\n  mCurrentFocus=${focus}\n@end\n`
+    `@processes\n  UID   PID\n    0     1\n${alive}\n@end\n`
   );
 }
 
-async function launchEnded(stdout: string, exitCode = 0): Promise<boolean> {
+async function launchEnded(state: DeviceState, answer = exitAnswer(state)): Promise<boolean> {
   return await withFakeAdb(
-    () => ({ stdout, exitCode }),
-    async ({ device, calls }) => {
+    (args) => (args.includes('windows') ? (state.windows ?? '') : answer),
+    async ({ device }) => {
       // Three seconds before the read, so 09:00:07 on the device.
       const launch = {
         packageName: 'com.example.app',
         launchedAtMs: performance.now() - 3_000,
       };
-      const ended = await readAndroidLaunchEnded(device, launch, new AbortController().signal);
-      expect(calls).toHaveLength(1);
-      return ended;
+      return await readAndroidLaunchEnded(device, launch, new AbortController().signal);
     },
   );
 }
 
+const recoverable = exitRecord({ ...CRASH, reason: '5 (APP CRASH(NATIVE))' }).replace(
+  'description=crash',
+  'description=recoverable_crash',
+);
 const crashed = (change: Partial<ExitRecord>) => [exitRecord({ ...CRASH, ...change })];
 
 test.each<[string, DeviceState]>([
   ['a crash', {}],
   ['a crash on Android 11', { records: [ANDROID_11_RECORD] }],
-  ['a crash with its dialog', { alive: '10271 4242', focus: CRASH_DIALOG }],
+  ['a crash with its dialog', { alive: '10271 4242', windows: CRASH_DIALOG }],
+  ['a crash after a recoverable fault', { records: [recoverable, exitRecord(CRASH)] }],
   ['an exit by the app', { records: crashed({ reason: '1 (EXIT_SELF)' }) }],
   ['a crash of an app with a custom process name', { records: crashed({ process: 'app.main' }) }],
   [
@@ -93,40 +95,42 @@ test.each<[string, DeviceState]>([
     { records: [...crashed({ user: 10, reason: '10 (USER REQUESTED)' }), exitRecord(CRASH)] },
   ],
 ])('%s ends the launch', async (_label, state) => {
-  await expect(launchEnded(deviceAnswer(state))).resolves.toBe(true);
+  await expect(launchEnded(state)).resolves.toBe(true);
 });
 
 test.each<[string, DeviceState]>([
   ['an app that never started', { records: [] }],
-  [
-    'the system chooser after an earlier exit',
-    { focus: 'Window{3 u0 android/com.android.internal.app.ResolverActivity}' },
-  ],
-  [
-    'the share sheet',
-    { focus: 'Window{3 u0 com.android.intentresolver/com.android.intentresolver.ChooserActivity}' },
-  ],
-  ['an unknown focus', { focus: 'null' }],
   ['the force-stop of a relaunch', { records: crashed({ reason: '10 (USER REQUESTED)' }) }],
   ['a crash before this launch', { records: crashed({ at: '2026-01-02 09:00:06.400' }) }],
   ['a record from the future', { records: crashed({ at: '2026-01-02 09:00:10.001' }) }],
   ['a crash of another user', { records: crashed({ user: 10 }) }],
-  [
-    'a recoverable native fault',
-    { records: crashed({ reason: '5 (CRASH)' }), alive: '10271 4242' },
-  ],
+  ['a recoverable native fault', { records: [recoverable] }],
+  ['a crash record of a process that still runs', { alive: '10271 4242' }],
   ['an app that restarted', { alive: '10271 4300' }],
-  ['a crash dialog over a live process', { alive: '10271 4242\n10271 4300', focus: CRASH_DIALOG }],
+  [
+    'a crash dialog over another live process of the app',
+    { alive: '10271 4242\n10271 4300', windows: CRASH_DIALOG },
+  ],
   [
     'the crash dialog of another app',
-    { alive: '10271 4242', focus: 'Window{2 u0 Application Error: com.example.app.other}' },
+    { alive: '10271 4242', windows: CRASH_DIALOG.replace('.app}', '.app.other}') },
+  ],
+  [
+    'an app window with the title of a crash dialog',
+    {
+      alive: '10271 4242',
+      windows: CRASH_DIALOG.replace(
+        'mOwnerUid=1000 showForAllUsers=true package=android',
+        'mOwnerUid=10271 showForAllUsers=false package=com.example.app',
+      ),
+    },
   ],
   ['an incomplete record', { records: ['          timestamp=2026-01-02 09:00:08.500\n'] }],
 ])('%s does not end the launch', async (_label, state) => {
-  await expect(launchEnded(deviceAnswer(state))).resolves.toBe(false);
+  await expect(launchEnded(state)).resolves.toBe(false);
 });
 
 test('a partial read or a process list without init proves nothing', async () => {
-  await expect(launchEnded(deviceAnswer({}).replace('@end\n', ''))).resolves.toBe(false);
-  await expect(launchEnded(deviceAnswer({}).replace('    0     1\n', ''))).resolves.toBe(false);
+  await expect(launchEnded({}, exitAnswer({}).replace('@end\n', ''))).resolves.toBe(false);
+  await expect(launchEnded({}, exitAnswer({}).replace('    0     1\n', ''))).resolves.toBe(false);
 });

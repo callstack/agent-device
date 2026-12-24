@@ -33,7 +33,7 @@ function androidRepairAdbResult(
 } {
   if (args.join(' ') === 'shell am force-stop com.android.settings') {
     stoppedSettings.add(shellState);
-  } else if (args[0] === 'shell' && args.includes('am') && args.includes('start')) {
+  } else if (args[0] === 'shell' && args[1] === 'am' && args[2]?.startsWith('start')) {
     stoppedSettings.delete(shellState);
   }
   const ime = androidImeLifecycleAdbResult(args.join(' '), args, shellState);

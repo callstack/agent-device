@@ -1,4 +1,3 @@
-import { withoutAndroidLaunchWait } from '@agent-device/test-kit';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -105,7 +104,7 @@ export async function createAndroidSettingsWorld(options?: {
       return { x: 0, y: 0, width: 390, height: 600 };
     },
     exec: async (received) => {
-      const args = withoutAndroidLaunchWait(received);
+      const args = [...received];
       adbCalls.push(args);
       const override = options?.onAdbExec?.([...args]);
       if (override) return override;
@@ -245,7 +244,6 @@ export function respondToAndroidSettingsAdbCommand(
     pidof?: (packageName: string) => AndroidAdbResult | undefined;
   },
 ): { stdout: string; stderr: string; exitCode: number; stdoutBuffer?: Buffer } {
-  args = withoutAndroidLaunchWait(args);
   const key = args.join(' ');
   const result =
     androidDisplayRotationAdbResult(key, options.ime) ??

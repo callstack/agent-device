@@ -479,6 +479,26 @@ test('the owner inference receives the package the primary launch reported', asy
   expect(launchReports).toEqual(['com.android.settings']);
 });
 
+test.each<[string, string | undefined, string[], boolean]>([
+  ['the opened app', 'com.example.app', [], true],
+  ['the system resolver', 'android', [], false],
+  ['another app', 'com.example.other', [], false],
+  ['no app', undefined, [], false],
+  ['the opened app for a chosen user', 'com.example.app', ['--user', '10'], false],
+])('a launch that started %s is launch evidence only for the opened app', async (...row) => {
+  const [, launchedAppBundleId, launchArgs, evidence] = row;
+  const fixture = createLifecycle({ launchedAppBundleId });
+  const outcome = await fixture.lifecycle.openApplication(
+    openInput({
+      target: 'com.example.app',
+      positionals: ['com.example.app'],
+      appBundleId: 'com.example.app',
+      execution: { ...openInput().execution, launchArgs },
+    }),
+  );
+  expect(outcome.launchedAtMs !== undefined).toBe(evidence);
+});
+
 test('an Android intent relaunch that resumes no app closes nothing and stays unidentified', async () => {
   const { calls, lifecycle } = createLifecycle({ openedAppBundleId: undefined });
 

@@ -49,7 +49,7 @@ function deadlineAdbInfrastructureResponse(
   }
   const helperResponse = trustedInstalledSnapshotHelperResult(args);
   if (helperResponse) return helperResponse;
-  if (args[0] === 'shell' && args.includes('am') && args.includes('start'))
+  if (args[0] === 'shell' && args[1] === 'am' && args[2] === 'start')
     return { exitCode: 0, stdout: 'Starting: Intent', stderr: '' };
   return undefined;
 }
@@ -95,7 +95,7 @@ test('routed batch install reports its deadline and does not dispatch a later st
           actions.push('press');
           return { exitCode: 0, stdout: '', stderr: '' };
         }
-        if (args[0] === 'shell' && args.includes('am') && args.includes('start'))
+        if (args[0] === 'shell' && args[1] === 'am' && args[2] === 'start')
           return { exitCode: 0, stdout: 'Starting: Intent', stderr: '' };
         return respondToAndroidSettingsAdbCommand([...args], '', '', {});
       },
@@ -288,7 +288,7 @@ test('annotated replay capture aborts within its deadline without post-failure f
         }
         const helperResponse = trustedInstalledSnapshotHelperResult(args);
         if (helperResponse) return helperResponse;
-        if (args[0] === 'shell' && args.includes('am') && args.includes('start'))
+        if (args[0] === 'shell' && args[1] === 'am' && args[2] === 'start')
           return { exitCode: 0, stdout: 'Starting: Intent', stderr: '' };
         return respondToAndroidSettingsAdbCommand([...args], '', '', {});
       },

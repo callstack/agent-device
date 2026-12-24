@@ -231,7 +231,11 @@ async function openAndroidApplication(
   const settleStartedAtMs = Date.now();
   Object.assign(timing, await observeOpenedApp(binding, input, appBundleId));
   timing.postOpenSettleDurationMs = elapsed(settleStartedAtMs);
-  return { appBundleId, launchedAtMs, timing };
+  // Only a launch that `am` reports for this app and the current user tells how the app ended.
+  const launchedApp =
+    launch?.launchedAppBundleId === appBundleId &&
+    !input.execution.launchArgs?.some((arg) => arg.startsWith('--user'));
+  return { appBundleId, launchedAtMs: launchedApp ? launchedAtMs : undefined, timing };
 }
 
 /** A URL or deep-link open has no launched app of its own to observe, so it reports nothing. */
