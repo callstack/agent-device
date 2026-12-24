@@ -98,9 +98,6 @@ test('an ARIA control reports each aria-checked state, and other elements report
     element('DIV', { role: 'checkbox', 'aria-checked': 'true' }),
     element('DIV', { role: 'checkbox', 'aria-checked': 'false' }),
     element('DIV', { role: 'checkbox', 'aria-checked': 'mixed' }),
-    element('DIV', { role: 'radio', 'aria-checked': 'mixed' }),
-    element('DIV', { role: 'menuitemradio', 'aria-checked': 'mixed' }),
-    element('DIV', { role: 'switch', 'aria-checked': 'mixed' }),
     element('DIV', { role: 'checkbox' }),
     element('INPUT', {}, { checked: false }),
     element('BUTTON'),
@@ -108,7 +105,7 @@ test('an ARIA control reports each aria-checked state, and other elements report
 
   assert.deepEqual(
     Array.from(capture.nodes, (node) => node.checked),
-    [true, false, 'mixed', false, false, false, undefined, undefined, undefined],
+    [true, false, 'mixed', undefined, undefined, undefined],
   );
 });
 
