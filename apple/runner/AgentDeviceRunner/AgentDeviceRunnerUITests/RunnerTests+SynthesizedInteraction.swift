@@ -619,18 +619,21 @@ extension RunnerTests {
     }
   }
 
+  /// The oriented panel frame, or nil when the panel or the window has no usable numbers.
+  private static func comparablePanelFrame(portraitSize: CGSize, window: CGRect, orientation: Int) -> CGRect? {
+    guard window.minX.isFinite, window.minY.isFinite, window.maxX.isFinite, window.maxY.isFinite
+    else { return nil }
+    return SurfaceGeometry.panelFrame(nativeSize: portraitSize, orientation: orientation)
+  }
+
   /// Physical iPhones can report a test-host display smaller than the app window (#5804).
   static func panelContainsWindow(
     portraitSize: CGSize,
     window: CGRect,
     orientation: Int
   ) -> Bool {
-    guard let panel = SurfaceGeometry.panelFrame(nativeSize: portraitSize, orientation: orientation),
-      window.minX.isFinite, window.minY.isFinite,
-      window.maxX.isFinite, window.maxY.isFinite
-    else {
-      return false
-    }
+    guard let panel = comparablePanelFrame(portraitSize: portraitSize, window: window, orientation: orientation)
+    else { return false }
     let tolerance = SnapshotGeometrySpace.quarterTurnTolerance
     return panel.minX - tolerance <= window.minX
       && panel.minY - tolerance <= window.minY
@@ -646,13 +649,9 @@ extension RunnerTests {
     window: CGRect,
     orientation: Int
   ) -> Bool {
-    guard let panel = SurfaceGeometry.panelFrame(nativeSize: portraitSize, orientation: orientation),
-      window.minX.isFinite, window.minY.isFinite,
-      window.maxX.isFinite, window.maxY.isFinite,
+    guard let panel = comparablePanelFrame(portraitSize: portraitSize, window: window, orientation: orientation),
       window.size.width >= 0, window.size.height >= 0
-    else {
-      return false
-    }
+    else { return false }
     let tolerance = SnapshotGeometrySpace.quarterTurnTolerance
     return panel.width + tolerance >= window.width && panel.height + tolerance >= window.height
   }

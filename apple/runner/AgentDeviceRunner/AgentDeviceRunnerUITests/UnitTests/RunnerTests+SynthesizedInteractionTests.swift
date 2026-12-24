@@ -983,6 +983,27 @@ extension RunnerTests {
     XCTAssertEqual(unscopedDigitizerBasis(app: app, window: placedWindow, interfaceOrientation: landscape), measured)
   }
 
+  /// Reports a 320x568 pt sole display, smaller than the app window, until the returned closure runs.
+  @MainActor
+  private func reportUndersizedSoleDisplay() throws -> () -> Void {
+    let cached = mainOwned.soleDisplayPortraitSize
+    let cachedMeasurement = mainOwned.soleDisplayMeasurement
+    let restoreValues = try overrideSoleScreenValues([
+      "bounds": NSValue(cgRect: CGRect(x: 0, y: 0, width: 640, height: 1136)),
+      "scale": NSNumber(value: 2),
+    ])
+    mainOwned.soleDisplayPortraitSize = nil
+    return {
+      restoreValues()
+      self.mainOwned.soleDisplayPortraitSize = cached
+      self.mainOwned.soleDisplayMeasurement = cachedMeasurement
+    }
+  }
+
+  private func unmeasuredSurface(_ window: CGRect, orientation: Int) -> SurfaceGeometry {
+    SurfaceGeometry(windowOnScreen: SurfaceRect(window), panelNativeSize: nil, orientation: orientation)
+  }
+
   /// #5804: a smaller test-host display that cannot contain the landscape app window must not
   /// become the rotation basis. When the sole-screen route admits the app, it falls back to the
   /// window bounds so rotated taps remain inside the window.
@@ -993,18 +1014,8 @@ extension RunnerTests {
       soleScreenRouteIsOpen(for: app),
       "an app not proven full-screen must refuse instead of using window bounds; the placed-window test covers it"
     )
-    let cached = mainOwned.soleDisplayPortraitSize
-    let cachedMeasurement = mainOwned.soleDisplayMeasurement
-    defer {
-      mainOwned.soleDisplayPortraitSize = cached
-      mainOwned.soleDisplayMeasurement = cachedMeasurement
-    }
-    let restoreDisplay = try overrideSoleScreenValues([
-      "bounds": NSValue(cgRect: CGRect(x: 0, y: 0, width: 640, height: 1136)),
-      "scale": NSNumber(value: 2),
-    ])
+    let restoreDisplay = try reportUndersizedSoleDisplay()
     defer { restoreDisplay() }
-    mainOwned.soleDisplayPortraitSize = nil
     XCTAssertNil(mainOwned.soleDisplayMeasurement)
 
     let window = CGRect(x: 0, y: 0, width: 844, height: 390)
@@ -1014,11 +1025,7 @@ extension RunnerTests {
       (RunnerInterfaceOrientation.landscapeLeft, CGPoint(x: 330, y: 192)),
     ]
     for (orientation, expectedPoint) in expectations {
-      let surface = SurfaceGeometry(
-        windowOnScreen: SurfaceRect(window),
-        panelNativeSize: nil,
-        orientation: orientation
-      )
+      let surface = unmeasuredSurface(window, orientation: orientation)
       let geometry = try XCTUnwrap(digitizerGeometry(app: app, surface: surface))
       XCTAssertNil(geometry.panelNativeSize)
       XCTAssertEqual(geometry.digitizerBasis.rect, window)
@@ -1040,25 +1047,11 @@ extension RunnerTests {
       soleScreenRouteIsOpen(for: app),
       "an app not proven full-screen refuses instead of falling back to window bounds"
     )
-    let cached = mainOwned.soleDisplayPortraitSize
-    let cachedMeasurement = mainOwned.soleDisplayMeasurement
-    defer {
-      mainOwned.soleDisplayPortraitSize = cached
-      mainOwned.soleDisplayMeasurement = cachedMeasurement
-    }
-    let restoreDisplay = try overrideSoleScreenValues([
-      "bounds": NSValue(cgRect: CGRect(x: 0, y: 0, width: 640, height: 1136)),
-      "scale": NSNumber(value: 2),
-    ])
+    let restoreDisplay = try reportUndersizedSoleDisplay()
     defer { restoreDisplay() }
-    mainOwned.soleDisplayPortraitSize = nil
 
     let window = CGRect(x: 0, y: 0, width: 844, height: 390)
-    let surface = SurfaceGeometry(
-      windowOnScreen: SurfaceRect(window),
-      panelNativeSize: nil,
-      orientation: RunnerInterfaceOrientation.landscapeLeft
-    )
+    let surface = unmeasuredSurface(window, orientation: RunnerInterfaceOrientation.landscapeLeft)
     let geometry = try XCTUnwrap(digitizerGeometry(app: app, surface: surface))
     XCTAssertNil(geometry.panelNativeSize)
     XCTAssertEqual(geometry.digitizerBasis.rect, window)
@@ -1117,26 +1110,12 @@ extension RunnerTests {
       soleScreenRouteIsOpen(for: app),
       "an app proven full-screen turns about its window; the full-screen test covers it"
     )
-    let cached = mainOwned.soleDisplayPortraitSize
-    let cachedMeasurement = mainOwned.soleDisplayMeasurement
-    defer {
-      mainOwned.soleDisplayPortraitSize = cached
-      mainOwned.soleDisplayMeasurement = cachedMeasurement
-    }
-    let restoreDisplay = try overrideSoleScreenValues([
-      "bounds": NSValue(cgRect: CGRect(x: 0, y: 0, width: 640, height: 1136)),
-      "scale": NSNumber(value: 2),
-    ])
+    let restoreDisplay = try reportUndersizedSoleDisplay()
     defer { restoreDisplay() }
-    mainOwned.soleDisplayPortraitSize = nil
 
     let window = CGRect(x: 0, y: 0, width: 844, height: 390)
     for orientation in [RunnerInterfaceOrientation.landscapeRight, RunnerInterfaceOrientation.landscapeLeft] {
-      let surface = SurfaceGeometry(
-        windowOnScreen: SurfaceRect(window),
-        panelNativeSize: nil,
-        orientation: orientation
-      )
+      let surface = unmeasuredSurface(window, orientation: orientation)
       XCTAssertNil(digitizerGeometry(app: app, surface: surface))
     }
   }
@@ -1264,11 +1243,7 @@ extension RunnerTests {
       (RunnerInterfaceOrientation.landscapeLeft, CGPoint(x: 300, y: 166)),
     ]
     for (orientation, expectedPoint) in expectations {
-      let surface = SurfaceGeometry(
-        windowOnScreen: SurfaceRect(window),
-        panelNativeSize: nil,
-        orientation: orientation
-      )
+      let surface = unmeasuredSurface(window, orientation: orientation)
       let geometry = try XCTUnwrap(digitizerGeometry(app: app, surface: surface))
       XCTAssertEqual(geometry.panelNativeSize, ipadPortrait)
       XCTAssertEqual(geometry.digitizerBasis.rect, CGRect(x: 0, y: 0, width: 1366, height: 1024))
@@ -1292,11 +1267,7 @@ extension RunnerTests {
 
     let auxiliaryWindow = CGRect(x: 700, y: 50, width: 200, height: 300)
     let tap = SurfacePoint<InterfaceScreenSpace>(CGPoint(x: 750, y: 100))
-    let surface = SurfaceGeometry(
-      windowOnScreen: SurfaceRect(auxiliaryWindow),
-      panelNativeSize: nil,
-      orientation: RunnerInterfaceOrientation.landscapeLeft
-    )
+    let surface = unmeasuredSurface(auxiliaryWindow, orientation: RunnerInterfaceOrientation.landscapeLeft)
     let geometry = try XCTUnwrap(digitizerGeometry(app: app, surface: surface))
     XCTAssertEqual(geometry.panelNativeSize, phonePortrait)
     XCTAssertEqual(geometry.digitizerBasis.rect, CGRect(x: 0, y: 0, width: 844, height: 390))
