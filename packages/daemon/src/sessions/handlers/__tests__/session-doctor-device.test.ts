@@ -14,6 +14,7 @@ import {
   appendDeviceInventoryCheck,
   createDoctorLocalInventory,
   isDoctorInventoryDeadlineError,
+  resolveSolePhysicalIosDoctorDevice,
 } from '../session-doctor-device.ts';
 import { appendDoctorCheck } from '../session-doctor-output.ts';
 import { createDoctorDeadline } from '../session-doctor-deadline.ts';
@@ -517,4 +518,57 @@ test('a doctor check streams an uncolored line and its status as a marker', asyn
       marker: 'warn',
     },
   ]);
+});
+
+test('resolveSolePhysicalIosDoctorDevice returns the sole physical iOS device doctor can mean', () => {
+  const physicalIos: DeviceInfo = {
+    platform: 'apple',
+    appleOs: 'ios',
+    id: 'IPHONE-1',
+    name: 'iPhone',
+    kind: 'device',
+    booted: true,
+  };
+  assert.equal(
+    resolveSolePhysicalIosDoctorDevice({
+      devices: [physicalIos],
+      hostDevices: [physicalIos],
+      platform: 'ios',
+      target: 'mobile',
+    }),
+    physicalIos,
+  );
+  assert.equal(
+    resolveSolePhysicalIosDoctorDevice({
+      devices: [BOOTED_IOS_SIMULATOR],
+      hostDevices: [BOOTED_IOS_SIMULATOR],
+      platform: 'ios',
+      target: 'mobile',
+    }),
+    undefined,
+  );
+  assert.equal(
+    resolveSolePhysicalIosDoctorDevice({
+      devices: [physicalIos, BOOTED_IOS_SIMULATOR],
+      hostDevices: [physicalIos, BOOTED_IOS_SIMULATOR],
+      platform: 'ios',
+      target: 'mobile',
+    }),
+    undefined,
+  );
+  const unreachable: DeviceInfo = { ...physicalIos, id: 'IPHONE-2', booted: false };
+  const select = (...devices: DeviceInfo[]) =>
+    resolveSolePhysicalIosDoctorDevice({
+      devices,
+      hostDevices: devices,
+      platform: 'ios',
+      target: 'mobile',
+    });
+  assert.equal(select(unreachable), unreachable);
+  assert.equal(select(unreachable, physicalIos), physicalIos);
+  assert.equal(select(unreachable, BOOTED_IOS_SIMULATOR), undefined);
+  assert.equal(select(unreachable, { ...unreachable, id: 'IPHONE-3' }), undefined);
+  assert.equal(select({ ...BOOTED_IOS_SIMULATOR, booted: false }), undefined);
+  assert.equal(select(), undefined);
+  assert.equal(resolveSolePhysicalIosDoctorDevice(undefined), undefined);
 });

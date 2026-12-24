@@ -75,7 +75,7 @@ function acquisition(device: DeviceInfo, stateDir: string, session = 'owner') {
     device,
     command: 'open',
     session,
-    coveredBySession: session,
+    coveredBySessions: [session],
     coveredClaimIsOwnedByRequest: () => true,
     workspace: '/worktrees/owner',
     stateDir,

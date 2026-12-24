@@ -58,6 +58,32 @@ test('forwards the selector, app scope, and the full runner-execution projection
   );
 });
 
+test('forwards surface in runner call options for querySelector', async () => {
+  await bind().querySelector({
+    selector: { key: 'label', value: 'Settings' },
+    execution: { surface: 'springboard' },
+  });
+  expect(queryAppleRunnerSelector).toHaveBeenLastCalledWith(
+    IOS_SIMULATOR,
+    { key: 'label', value: 'Settings' },
+    undefined,
+    expect.objectContaining({ surface: 'springboard' }),
+    undefined,
+  );
+
+  await bind().querySelector({
+    selector: { key: 'label', value: 'Submit' },
+    options: { appBundleId: APP, surface: 'app' },
+  });
+  expect(queryAppleRunnerSelector).toHaveBeenLastCalledWith(
+    IOS_SIMULATOR,
+    { key: 'label', value: 'Submit' },
+    APP,
+    expect.objectContaining({ surface: 'app' }),
+    undefined,
+  );
+});
+
 test('the hittability probe forwards its mode and projects the runner reading', async () => {
   queryAppleRunnerSelector.mockResolvedValue({
     found: true,
@@ -150,11 +176,19 @@ function readTouchReceiver(data: Record<string, unknown>) {
 }
 
 test('the touch receiver probe forwards the point and target, and projects a measured chain', async () => {
+  const virtualContainer = {
+    identifier: 'photos_layout',
+    rect: { x: 0, y: 154, width: 440, height: 621 },
+  };
   const result = await readTouchReceiver({
     receiverRead: 'measured',
     receiverChain: [
       { identifier: 'increment', label: 'Increment', rect: TARGET_RECT },
-      { rect: { x: 0, y: 0, width: 402, height: 874 }, label: 7 },
+      { rect: { x: 0, y: 0, width: 402, height: 874 }, label: 7, virtualContainer },
+      {
+        rect: { x: 0, y: 72, width: 440, height: 884 },
+        virtualContainer: { identifier: '   ', rect: virtualContainer.rect },
+      },
     ],
   });
 
@@ -172,7 +206,8 @@ test('the touch receiver probe forwards the point and target, and projects a mea
       kind: 'measured',
       chain: [
         { identifier: 'increment', label: 'Increment', rect: TARGET_RECT },
-        { rect: { x: 0, y: 0, width: 402, height: 874 } },
+        { rect: { x: 0, y: 0, width: 402, height: 874 }, virtualContainer },
+        { rect: { x: 0, y: 72, width: 440, height: 884 } },
       ],
     },
   });

@@ -15,14 +15,24 @@ type PathResolutionOptions = {
   env?: EnvMap;
 };
 
+/** A single file name that both Windows and POSIX can use for a downloaded artifact. */
+export function portableArtifactFileName(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value === '' || Buffer.byteLength(value) > 255) return;
+  if (/[<>:"/\\|?*\p{Cc}\p{Surrogate}]/u.test(value) || /[. ]$/.test(value)) return;
+  const stem = value.split('.')[0]?.trimEnd() ?? '';
+  if (/^(?:CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³]|CONIN\$|CONOUT\$)$/i.test(stem)) return;
+  return value;
+}
+
 export function resolveHomeDirectory(env?: EnvMap): string {
   return env?.HOME?.trim() || os.homedir();
 }
 
 export function expandUserHomePath(inputPath: string, options: PathResolutionOptions = {}): string {
   if (inputPath === '~') return resolveHomeDirectory(options.env);
-  if (inputPath.startsWith('~/')) {
-    return hostPathRules().join(resolveHomeDirectory(options.env), inputPath.slice(2));
+  const rules = hostPathRules();
+  if (inputPath.startsWith('~/') || (rules === path.win32 && inputPath.startsWith('~\\'))) {
+    return rules.join(resolveHomeDirectory(options.env), inputPath.slice(2));
   }
   return inputPath;
 }

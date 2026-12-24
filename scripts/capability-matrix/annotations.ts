@@ -692,6 +692,12 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
         },
       },
       {
+        id: 'pull',
+        label: 'App Group file pull (iOS)',
+        commands: ['pull'],
+        link: docs('commands', 'app-group-file-pull-ios'),
+      },
+      {
         id: 'push',
         label: 'Push notification simulation',
         commands: ['push'],
@@ -821,7 +827,7 @@ export const SCOPE_ROWS: readonly ScopeRow[] = [
     label: 'Hosted device providers',
     commands: ['connect', 'artifacts'],
     scope:
-      'BrowserStack, AWS Device Farm, TestMu AI, Limrun, and Revyl appear as their own columns above. Provider artifact lookup after `close` works for the three WebDriver providers; Limrun and Revyl keep no artifacts.',
+      'BrowserStack, AWS Device Farm, TestMu AI, Limrun, and Revyl appear as their own columns above. Provider artifact lookup after `close` works for the three WebDriver providers. For a session `connect revyl` rents on the public Revyl backend, the Revyl lookup returns the session page, live while it runs and with its recording after `close`. Limrun keeps no artifacts.',
     link: docs('device-clouds', 'compare-providers'),
   },
   {

@@ -96,6 +96,12 @@ export const ANDROID_UNINSTALL_CONTRACT_EVIDENCE: AndroidContractEvidence =
     [C.uninstall],
     'Provider-backed integration Android uninstall removes an installed package and no-ops on a missing one',
   );
+export const ANDROID_PULL_CONTRACT_EVIDENCE: AndroidContractEvidence =
+  defineAndroidContractEvidence(
+    'packages/platform-android/src/deployment/runtime.test.ts',
+    [C.pull],
+    'classifies Android deployment facts for the %s denominator cell',
+  );
 export const ANDROID_TELEPHONY_RUNTIME_CONTRACT_EVIDENCE: AndroidContractEvidence =
   defineAndroidContractEvidence(
     'packages/platform-android/src/runtime.test.ts',

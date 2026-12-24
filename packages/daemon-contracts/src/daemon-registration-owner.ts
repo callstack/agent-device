@@ -114,6 +114,8 @@ type DaemonRegistrationRemoval =
   | Readonly<{ state: 'removed' }>
   | Exclude<RegisteredDaemonOwnership, { state: 'match' }>;
 export type DaemonRegistrationOwner = Readonly<{
+  /** Throws once another process holds this state directory's registration. */
+  assertHeld(): void;
   publish(fields: DaemonRegistrationFields): void;
   finish(
     outcome?: DaemonShutdownOutcome,
@@ -146,6 +148,7 @@ export async function tryAcquireDaemonRegistration(
   return {
     status: 'acquired',
     owner: Object.freeze({
+      assertHeld: () => acquisition.assertHeld(),
       publish({ socketPort, httpPort, ...fields }: DaemonRegistrationFields) {
         acquisition.assertHeld();
         truncateDaemonLog(boundPaths.logPath);

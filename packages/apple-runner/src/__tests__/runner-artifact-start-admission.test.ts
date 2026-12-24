@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, test, vi } from 'vitest';
-import { isRequestCanceledError } from '@agent-device/kernel/errors';
+import { AppError, discloseDispatch, isRequestCanceledError } from '@agent-device/kernel/errors';
 import type { ExecResult } from '@agent-device/host-kit/command';
 import { appleRunnerTestHost } from '../test-host.ts';
 import {
@@ -13,6 +14,7 @@ import {
   openRunnerStartAdmission,
   runnerStartAdmitsPreparation,
 } from '../runner-artifact.ts';
+import { stopRunnerPrepProcesses } from '../runner-disposal.ts';
 import { IOS_SIMULATOR } from './device-fixtures.ts';
 import { seedRunnerProductBundle, writeXctestrunFixture } from './runner-xctestrun.fixtures.ts';
 import { mkdtempForTestSync } from './tmp-dir.ts';
@@ -175,6 +177,78 @@ test('a spawn still admitted by a remaining waiter builds', async () => {
 
   assert.equal(runCmdStreaming.mock.calls.length, 1, 'the surviving waiter kept the build alive');
   assert.equal(built.artifact, 'rebuilt');
+});
+
+async function failedBuild(
+  buildRequest: AbortSignal,
+  device = IOS_SIMULATOR,
+  logPath: string | null = path.join(derived, 'runner.log'),
+): Promise<AppError> {
+  const build = ensureXctestrunArtifact(device, { buildRequest, logPath: logPath ?? undefined });
+  const failure = await build.catch((error: unknown) => error);
+  assert.ok(failure instanceof AppError);
+  return failure;
+}
+
+function failEveryBuild(): void {
+  runCmdStreaming.mockImplementation(async () => {
+    throw new AppError('COMMAND_FAILED', `build ${runCmdStreaming.mock.calls.length} failed`);
+  });
+}
+
+test('one request pays for one failed build of one destination', async () => {
+  const { signal: buildRequest } = new AbortController();
+  failEveryBuild();
+
+  const first = await failedBuild(buildRequest);
+  const { details } = first;
+  // A step stamps its own verdict on the failure it reports; the next step must not inherit it.
+  discloseDispatch(first, 'no');
+  const second = await failedBuild(buildRequest);
+  assert.equal(runCmdStreaming.mock.calls.length, 1);
+  assert.deepEqual(second.details, details);
+
+  await failedBuild(buildRequest, { ...IOS_SIMULATOR, id: 'other-sim' });
+  await failedBuild(buildRequest, { ...IOS_SIMULATOR, simulatorSetPath: '/tmp/other-set' });
+  await failedBuild(new AbortController().signal);
+  assert.equal(runCmdStreaming.mock.calls.length, 4);
+  // The derived directory is pinned here, so only the cache key can tell the inputs apart.
+  vi.stubEnv('AGENT_DEVICE_IOS_BUNDLE_ID', 'com.example.changed');
+  await failedBuild(buildRequest);
+  vi.unstubAllEnvs();
+  assert.equal(runCmdStreaming.mock.calls.length, 5);
+});
+
+test('a failed build without a log is not replayed', async () => {
+  const { signal: buildRequest } = new AbortController();
+  failEveryBuild();
+  await failedBuild(buildRequest, IOS_SIMULATOR, null);
+  assert.equal((await failedBuild(buildRequest)).details?.error, 'build 2 failed');
+});
+
+const buildStops: Record<string, (child: EventEmitter) => unknown> = {
+  'a host deadline': () => undefined,
+  'an outside signal': (child) => Object.assign(child, { signalCode: 'SIGKILL' }),
+  'a settled teardown': () => stopRunnerPrepProcesses(IOS_SIMULATOR.id),
+};
+
+test.each(Object.keys(buildStops))('a build stopped by %s is not a failed build', async (stop) => {
+  const { signal: buildRequest } = new AbortController();
+  const child = new EventEmitter();
+  appleRunnerTestHost.update({
+    runAppleToolCommand: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
+    isCommandTimeoutError: (_error): _error is AppError => stop === 'a host deadline',
+  });
+  runCmdStreaming.mockImplementationOnce(async (_command, _args, options) => {
+    options.onSpawn(child);
+    await buildStops[stop]!(child);
+    throw new AppError('COMMAND_FAILED', 'xcodebuild exited with code 1');
+  });
+  await failedBuild(buildRequest);
+
+  failEveryBuild();
+  const next = await failedBuild(buildRequest);
+  assert.equal(next.details?.error, 'build 2 failed');
 });
 
 /** Stands in for a successful `xcodebuild build-for-testing`: the products land under SYMROOT. */

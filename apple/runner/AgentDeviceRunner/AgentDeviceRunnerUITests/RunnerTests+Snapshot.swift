@@ -271,7 +271,8 @@ extension RunnerTests {
       evaluation: evaluateSnapshot(context.rootSnapshot),
       depth: 0,
       index: 0,
-      parentIndex: nil
+      parentIndex: nil,
+      isRemote: snapshotIsRemote(context.rootSnapshot)
     )
     Self.publishLitPanelRoot(&root, surface: context.litPanelSurface)
     let rootChildren = try Self.litPanelRootChildren(context.rootSnapshot, surface: context.litPanelSurface)
@@ -305,7 +306,8 @@ extension RunnerTests {
         evaluation: evaluation,
         depth: depth,
         index: nodes.count,
-        parentIndex: entry.parentIndex
+        parentIndex: entry.parentIndex,
+        isRemote: snapshotIsRemote(snapshot)
       )
       let included = regularTree.append(node, elementType: String(describing: snapshot.elementType), to: &nodes)
       let currentIndex = included ? node.index : entry.parentIndex
@@ -407,13 +409,20 @@ extension RunnerTests {
       }
       return blocking
     }
-    return try runSnapshotCapturePlan(
+    var payload = try runSnapshotCapturePlan(
       plan,
       target: target,
       options: options,
       terminal: terminal,
       deadline: deadline
     )
+    if target.checksSpringboardOverlay,
+      payload.runnerFatal != true,
+      detectSpringboardOverlayCovering(target: target, snapshotViewport: payload.snapshotViewport)
+    {
+      payload.springboardOverlay = true
+    }
+    return payload
   }
 
   /// Runs the pre-plan SpringBoard system-modal probe as a bounded capture tier sharing the plan
@@ -524,7 +533,8 @@ extension RunnerTests {
           evaluation: evaluation,
           depth: depth,
           index: currentIndex,
-          parentIndex: parentIndex
+          parentIndex: parentIndex,
+          isRemote: snapshotIsRemote(snapshot)
         )
       )
 

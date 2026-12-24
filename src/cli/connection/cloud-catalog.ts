@@ -84,7 +84,7 @@ export async function fetchCloudCatalogView(
       ? AbortSignal.any([AbortSignal.timeout(30_000), options.signal])
       : AbortSignal.timeout(30_000),
   });
-  const body = await readCloudJsonResponse<unknown>(response, {
+  const body = await readCloudJsonResponse(response, {
     origin: url.origin,
     rejectedMessage: 'Cloud session API could not list the catalog.',
     maxBytes: MAX_CATALOG_RESPONSE_BYTES,

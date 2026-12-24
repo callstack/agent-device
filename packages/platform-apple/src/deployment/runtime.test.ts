@@ -467,52 +467,43 @@ test('physical iOS uninstall failure surfaces the devicectl Developer Mode hint'
   expect(run.mock.calls.some(([request]) => request.args.includes('uninstall'))).toBe(true);
 });
 
-test.each([
-  [
-    'physical iOS CoreDevice',
-    appleDevice({ kind: 'device', iosPhysicalDeviceBackend: 'coredevice' }),
-  ],
-  ['iOS simulator', appleDevice()],
-] as const)(
-  'reinstall tolerates an already-missing %s uninstall with mixed-case stderr and still installs',
-  async (_name, device) => {
-    const resolveAppBundleId = vi.fn(async () => 'com.example.app');
-    const prepareArtifact = vi.fn(async () => ({
-      installablePath: '/tmp/App.app',
-      bundleId: 'com.example.app',
-      appName: 'Example',
-      cleanup: vi.fn(async () => {}),
-    }));
-    const executor = {
-      prepareArtifact,
-      resolveAppBundleId,
-      withInvalidatedAppResolutionCache: withoutInvalidatingAppResolutionCache,
-    } as AppleAppDeploymentExecutor;
-    const run = xcrunLikeRun((request) => {
-      if (request.args.includes('uninstall')) {
-        return { stdout: '', stderr: 'ERROR: App Not Installed', exitCode: 1 };
-      }
-      return bootedSimulatorListResult(request);
-    });
-    const host = deploymentHost(executor, run);
-    const operations = createAppleAppDeploymentOperations({
-      host,
-      device,
-      signal: new AbortController().signal,
-    });
+test('reinstall tolerates an already-missing iOS simulator uninstall with mixed-case stderr and still installs', async () => {
+  const resolveAppBundleId = vi.fn(async () => 'com.example.app');
+  const prepareArtifact = vi.fn(async () => ({
+    installablePath: '/tmp/App.app',
+    bundleId: 'com.example.app',
+    appName: 'Example',
+    cleanup: vi.fn(async () => {}),
+  }));
+  const executor = {
+    prepareArtifact,
+    resolveAppBundleId,
+    withInvalidatedAppResolutionCache: withoutInvalidatingAppResolutionCache,
+  } as AppleAppDeploymentExecutor;
+  const run = xcrunLikeRun((request) => {
+    if (request.args.includes('uninstall')) {
+      return { stdout: '', stderr: 'ERROR: App Not Installed', exitCode: 1 };
+    }
+    return bootedSimulatorListResult(request);
+  });
+  const host = deploymentHost(executor, run);
+  const operations = createAppleAppDeploymentOperations({
+    host,
+    device: appleDevice(),
+    signal: new AbortController().signal,
+  });
 
-    await expect(
-      operations.deployApp?.({
-        app: 'com.example.app',
-        appPath: '/tmp/App.app',
-        replaceExisting: true,
-      }),
-    ).resolves.toMatchObject({ bundleId: 'com.example.app' });
+  await expect(
+    operations.deployApp?.({
+      app: 'com.example.app',
+      appPath: '/tmp/App.app',
+      replaceExisting: true,
+    }),
+  ).resolves.toMatchObject({ bundleId: 'com.example.app' });
 
-    expect(run.mock.calls.some(([request]) => request.args.includes('uninstall'))).toBe(true);
-    expect(run.mock.calls.some(([request]) => request.args.includes('install'))).toBe(true);
-  },
-);
+  expect(run.mock.calls.some(([request]) => request.args.includes('uninstall'))).toBe(true);
+  expect(run.mock.calls.some(([request]) => request.args.includes('install'))).toBe(true);
+});
 
 function reinstallHarness(options: {
   prepare?: (signal: AbortSignal) => Promise<void>;
@@ -832,3 +823,78 @@ test.each([
     expect(run).not.toHaveBeenCalled();
   },
 );
+
+test('a physical uninstall that cannot find the phone fails and stops a reinstall', async () => {
+  const run = xcrunLikeRun(() => ({
+    stdout: '',
+    stderr: 'ERROR: The specified device was not found.',
+    exitCode: 1,
+  }));
+  const executor = {
+    prepareArtifact: async () => ({ installablePath: '/tmp/App.app', cleanup: async () => {} }),
+    resolveAppBundleId: async () => 'com.example.app',
+    withInvalidatedAppResolutionCache: withoutInvalidatingAppResolutionCache,
+  } as unknown as AppleAppDeploymentExecutor;
+  const operations = createAppleAppDeploymentOperations({
+    host: deploymentHost(executor, run),
+    device: appleDevice({ kind: 'device', iosPhysicalDeviceBackend: 'coredevice' }),
+    signal: new AbortController().signal,
+  });
+  const app = 'com.example.app';
+  const failure = {
+    code: 'COMMAND_FAILED',
+    hint: /available in Xcode > Devices/,
+    normalizedMessage: /device was not found/,
+  } as const;
+
+  await assertRejectsAppError(async () => await operations.uninstallApp?.({ app }), failure);
+  await assertRejectsAppError(
+    async () =>
+      await operations.deployApp?.({ app, appPath: '/tmp/App.app', replaceExisting: true }),
+    failure,
+  );
+  expect(run.mock.calls.some(([request]) => request.args.includes('install'))).toBe(false);
+});
+
+test('a phone lost between uninstall and install does not report an undispatched reinstall', async () => {
+  const executor = {
+    prepareArtifact: vi.fn(async () => ({
+      installablePath: '/tmp/App.app',
+      cleanup: async () => {},
+    })),
+    resolveAppBundleId: vi.fn(async () => 'com.example.app'),
+    withInvalidatedAppResolutionCache: withoutInvalidatingAppResolutionCache,
+  } as unknown as AppleAppDeploymentExecutor;
+  const refusal = () =>
+    new AppError('COMMAND_FAILED', 'iOS device is not ready for automation', { dispatched: 'no' });
+  const run = xcrunLikeRun(() => ({ stdout: '', stderr: '', exitCode: 0 }));
+  const reinstall = async (ensureConnected: () => Promise<void>) => {
+    const host = deploymentHost(executor, run);
+    const operations = createAppleAppDeploymentOperations({
+      host: {
+        ...host,
+        deviceReadiness: { ...host.deviceReadiness, applePhysical: { ensureConnected } },
+      },
+      device: appleDevice({ kind: 'device', iosPhysicalDeviceBackend: 'coredevice' }),
+      signal: new AbortController().signal,
+    });
+    await operations.deployApp?.({
+      app: 'com.example.app',
+      appPath: '/tmp/App.app',
+      replaceExisting: true,
+    });
+  };
+
+  await assertRejectsAppError(() => reinstall(vi.fn().mockRejectedValue(refusal())), {
+    code: 'COMMAND_FAILED',
+    dispatched: 'no',
+  });
+  expect(run).not.toHaveBeenCalled();
+  await assertRejectsAppError(
+    () => reinstall(vi.fn().mockResolvedValueOnce(undefined).mockRejectedValue(refusal())),
+    { code: 'COMMAND_FAILED', dispatched: 'unknown' },
+  );
+  expect(run.mock.calls.map(([request]) => request.args.slice(0, 2))).toEqual([
+    ['device', 'uninstall'],
+  ]);
+});

@@ -154,7 +154,7 @@ extension RunnerTests {
     let inertial = try XCTUnwrap(ScrollReleaseBehavior(rawValue: constants.edgeScrollReleaseBehavior))
     XCTAssertEqual(
       scrollDragProfile(releaseBehavior: nil),
-      .controlledScroll
+      .defaultScroll
     )
     XCTAssertEqual(
       scrollDragProfile(releaseBehavior: controlled),

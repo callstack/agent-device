@@ -21,6 +21,7 @@ import {
   ANDROID_INSTALL_SOURCE_CONTRACT_EVIDENCE,
   ANDROID_LIFECYCLE_CONTRACT_EVIDENCE,
   ANDROID_LOCK_SCREEN_CONTRACT_EVIDENCE,
+  ANDROID_PULL_CONTRACT_EVIDENCE,
   ANDROID_SHAKE_RUNTIME_CONTRACT_EVIDENCE,
   ANDROID_TELEPHONY_RUNTIME_CONTRACT_EVIDENCE,
   ANDROID_TV_REMOTE_RUNTIME_CONTRACT_EVIDENCE,
@@ -1619,6 +1620,36 @@ const COMMAND_COVERAGE_DECLARATIONS = {
       LINUX_RUNTIME_EVIDENCE.path,
       LINUX_RUNTIME_EVIDENCE.test,
       'the exact-owner runtime fact refuses a simulated call or SMS on the Linux desktop',
+    ),
+  },
+  [C.pull]: {
+    androidEmulator: androidEmulator.contract(
+      ANDROID_PULL_CONTRACT_EVIDENCE,
+      'Android deployment facts refuse iOS App Group container pulls',
+    ),
+    iosSimulator: iosSimulator.contract(
+      'test/integration/provider-scenarios/ios-lifecycle.test.ts',
+      'Provider-backed integration iOS Settings flow uses scripted simctl and runner providers',
+      'provider scenario verifies daemon-routed iOS simulator App Group file pull via simctl container lookup',
+    ),
+    macos: macos.contract(
+      'packages/platform-apple/src/deployment/runtime.test.ts',
+      'classifies deployment facts for the %s denominator cell',
+      'Apple deployment facts close App Group pulls on the macOS host',
+    ),
+    tvos: tvos.contract(
+      'packages/platform-apple/src/deployment/runtime.test.ts',
+      'classifies deployment facts for the %s denominator cell',
+      'shared Apple deployment facts admit App Group file pulls for tvOS simulators',
+    ),
+    web: web.contract(
+      'packages/platform-web/src/runtime.test.ts',
+      'push reports the runtime-owned unavailable readiness and push facts',
+      'the web runtime fact rejects iOS App Group container pulls',
+    ),
+    linux: linux.accepted(
+      'No Linux-specific App Group pull evidence exists',
+      'The Linux runtime declares App Group container pull unavailable (unsupported-platform-leaf): Linux has no iOS App Group container, so the command refuses at admission.',
     ),
   },
   [C.installFromSource]: {

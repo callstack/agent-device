@@ -4,9 +4,9 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { SCREENSHOT_FULLSCREEN_REASONS } from '@agent-device/contracts/capture';
 import type { PressPointOptions } from '@agent-device/contracts/interactor-types';
 import {
-  SESSION_SURFACES,
+  MACOS_SESSION_SURFACES,
+  type MacOsSessionSurface,
   type MacOsSurfaceBackend,
-  type SessionSurface,
 } from '@agent-device/contracts/session';
 
 // The installed macOS leaf, as the Apple owner reaches it: one recorded entry point per helper
@@ -66,7 +66,7 @@ const macOsDevice: DeviceInfo = {
   booted: true,
 };
 
-const MACOS_SURFACE_BACKENDS: Record<SessionSurface, MacOsSurfaceBackend> = {
+const MACOS_SURFACE_BACKENDS: Record<MacOsSessionSurface, MacOsSurfaceBackend> = {
   app: 'xctest',
   'frontmost-app': 'macos-helper',
   desktop: 'macos-helper',
@@ -74,11 +74,11 @@ const MACOS_SURFACE_BACKENDS: Record<SessionSurface, MacOsSurfaceBackend> = {
 };
 
 const SURFACE_ROWS = [
-  ...SESSION_SURFACES.map((surface) => [surface, MACOS_SURFACE_BACKENDS[surface]] as const),
+  ...MACOS_SESSION_SURFACES.map((surface) => [surface, MACOS_SURFACE_BACKENDS[surface]] as const),
   [undefined, 'xctest'] as const,
 ];
 
-const HELPER_ROWS = SESSION_SURFACES.filter(
+const HELPER_ROWS = MACOS_SESSION_SURFACES.filter(
   (surface) => MACOS_SURFACE_BACKENDS[surface] === 'macos-helper',
 );
 
@@ -199,4 +199,18 @@ test('keeps a macOS app session on the runner path with --fullscreen unchanged',
     '/tmp/out.png',
     expect.objectContaining({ fullscreen: true }),
   );
+});
+
+test('refuses the iOS-only springboard surface on macOS before touching any backend', async () => {
+  const interactor = createAppleInteractor(
+    macOsDevice,
+    {},
+    { env: process.env, cwd: process.cwd() },
+  );
+
+  await expect(interactor.snapshot({ surface: 'springboard' })).rejects.toMatchObject({
+    code: 'UNSUPPORTED_OPERATION',
+  });
+  expect(runMacOsSnapshotAction).not.toHaveBeenCalled();
+  expect(runAppleRunnerCommand).not.toHaveBeenCalled();
 });

@@ -609,7 +609,6 @@ async function captureAndroidHelperContentAttempt(params: {
   const { options, adb, adbProvider, artifact, helperDeviceKey, attempt } = params;
   let helperCapture: AndroidUiHierarchyCapture;
   try {
-    if (attempt === 0 || !params.ownsHelperSession) await params.installCheck.prepareForLaunch();
     const capture = await captureAndroidUiHierarchyFromHelper({
       idleWait: options.idleWait,
       signal: options.signal,
@@ -621,7 +620,7 @@ async function captureAndroidHelperContentAttempt(params: {
       installCheck: params.installCheck,
     });
     const installReason = attempt === 0 ? params.installCheck.firstReason() : 'current';
-    helperCapture = formatAndroidHelperCaptureResult(capture, artifact, installReason ?? 'current');
+    helperCapture = formatAndroidHelperCaptureResult(capture, artifact, installReason);
   } catch (error) {
     options.signal?.throwIfAborted();
     if (

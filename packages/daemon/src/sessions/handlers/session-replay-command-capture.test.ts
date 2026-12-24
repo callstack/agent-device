@@ -16,7 +16,7 @@ import type {
   CaptureSnapshotInput,
   SnapshotResult,
 } from '@agent-device/contracts/snapshot-runtime';
-import { IOS_SIMULATOR } from '@agent-device/test-kit';
+import { IOS_SIMULATOR, WEB_DESKTOP_DEVICE } from '@agent-device/test-kit';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { createRequestRuntimeBindings } from '../../core/request-runtime-binding.ts';
 import { createRequestDispatchLedger } from '../../core/request-dispatch-ledger.ts';
@@ -137,6 +137,53 @@ test('target verification captures through the request-bound capture and records
     producer: 'simulator-ax-bridge',
   });
   expect(disclosures()).toEqual([]);
+});
+
+test('web replay verifies clicks and ID-bearing reads with the geometry batch', async () => {
+  const fixture = selectorCaptureFixture({
+    snapshot: ({ options }) => ({
+      backend: 'web',
+      producer: 'agent-browser',
+      nodes: [
+        {
+          index: 0,
+          ref: 'e1',
+          type: 'button',
+          label: 'Save',
+          ...(options?.includeRects
+            ? { identifier: 'save', rect: { x: 10, y: 10, width: 40, height: 20 } }
+            : {}),
+        },
+      ],
+    }),
+  });
+  const scene = replayScriptScene(
+    'agent-device-replay-web-click-',
+    [
+      '# agent-device:target-v1 {"role":"button","label":"Save","ancestry":[],"sibling":0,"viewportOrder":0,"verification":"verified"}',
+      'click "role=button label=Save"',
+      SAVE_ANNOTATION,
+      'is visible label=Save',
+      SAVE_ANNOTATION,
+      'get attrs id=save',
+    ],
+    {
+      inspectFacts: fixture.inspectFacts,
+      platformServices: daemonPlatformServicesFixture(),
+      bindDevice: fixture.bindDevice,
+    },
+  );
+  scene.sessionStore.get(scene.sessionName)!.device = WEB_DESKTOP_DEVICE;
+
+  const response = await scene.replay();
+
+  expect(response.ok).toBe(true);
+  expect(scene.invoked.map((req) => req.command)).toEqual(['click', 'is', 'get']);
+  expect(fixture.captures.map(({ options }) => options?.interactiveOnly)).toEqual([
+    true,
+    false,
+    false,
+  ]);
 });
 
 test.each(['close and reopen', 'open with refreshed device'])(

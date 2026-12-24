@@ -13,7 +13,7 @@ vi.mock('./snapshot-helper-session-lifecycle.ts', () => ({
   trackAndroidHelperRouteOperation: async <T>(_key: string, run: () => Promise<T>) => await run(),
 }));
 vi.mock('./automation-helper-artifact.ts', () => ({
-  prepareAndroidAutomationHelper: vi.fn(async () => ({ artifact: {} })),
+  planAndroidAutomationHelper: vi.fn(async () => ({ artifact: {} })),
   androidAutomationHelperIdentity: vi.fn(() => SESSION_HELPER),
 }));
 // The real encoder, frame builder and byte cap own this scenario; only the socket is doubled.

@@ -408,6 +408,10 @@
       "types": "./src/platform-runtime-unavailable.ts",
       "default": "./src/platform-runtime-unavailable.ts"
     },
+    "./debug-crash-summary": {
+      "types": "./src/debug-crash-summary.ts",
+      "default": "./src/debug-crash-summary.ts"
+    },
     "./runtime-contract": {
       "types": "./src/runtime-contract.ts",
       "default": "./src/runtime-contract.ts"

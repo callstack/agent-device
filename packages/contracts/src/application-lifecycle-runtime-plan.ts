@@ -52,11 +52,18 @@ export const closeApplicationWithRuntimeHintClearUse = defineUse({
  */
 export const resolveCloseTargetRuntimeUse = defineUse({ required: ['resolveOpenTarget'] });
 
+// An app-only close must have a live app target, not just teardown-only lifecycle facts.
+export const closeAppOnlyRuntimeUse = defineUse({
+  required: [...resolveCloseTargetRuntimeUse.required, ...closeApplicationRuntimeUse.required],
+  conditional: closeApplicationRuntimeUse.conditional,
+});
+
 /** Every close plan is declared at the descriptor: hint cleanup is part of close, never a sibling reach-through. */
 export const closeApplicationRuntimePlanUses = Object.freeze([
   closeApplicationRuntimeUse,
   closeApplicationWithRuntimeHintClearUse,
   resolveCloseTargetRuntimeUse,
+  closeAppOnlyRuntimeUse,
 ] as const);
 
 /** Daemon shutdown finalizes durable lifecycle resources without issuing a second close. */

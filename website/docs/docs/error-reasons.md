@@ -146,6 +146,12 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `probe_unsupported` | The hosted daemon cannot answer the readiness read for this platform. |
 | `probe_invalid_reply` | The hosted daemon answered the readiness read with an invalid reply. |
 
+### `debug`
+
+| Reason | Meaning |
+| --- | --- |
+| `debug_crashes_none_copied` | `debug crashes --out` selected reports but saved none. `details.reports` gives the outcome and reason of each one. |
+
 ### `disconnect`
 
 | Reason | Meaning |
@@ -256,7 +262,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `keyboard_press_unverified` | XCTest could not confirm whether a hardware key reached the app. |
 | `keyboard_press_app_unavailable` | The runner could not confirm the app was in front with no blocking system prompt. |
 | `keyboard_press_app_session_required` | The session does not identify an app to receive the key. |
-| `keyboard_dismiss_unavailable` | The keyboard stayed up: the Apple runner leaves a visible keyboard alone and presses nothing, or the Android IME stayed visible after Escape key events, which may have reached the app. `details.dispatched` says which. |
+| `keyboard_dismiss_unavailable` | The keyboard stayed up: the Apple runner leaves a visible keyboard alone and presses nothing, or the Android IME stayed visible after one Escape key event, which may have reached the app. `details.dispatched` says which. |
 
 ### `lock-screen`
 
@@ -272,8 +278,10 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | Reason | Meaning |
 | --- | --- |
 | `app_log_redact_pattern_invalid` | A redaction pattern in `AGENT_DEVICE_APP_LOG_REDACT_PATTERNS` does not compile; `details.patternIndex` names the field and the pattern text is not echoed. |
+| `app_log_redaction_incomplete` | The configured patterns did not finish redacting a window within their deadline, so the window was refused rather than shown. |
 | `APP_LOG_CURSOR_EXPIRED` | The cursor names a position that `logs clear` or rotation removed. `details.earliestCursor` is the oldest position still readable. |
 | `simulator-log-stream-launch-timeout` | The simulator log stream did not start in time. |
+| `simulator-log-scope-unavailable` | The install path of the app could not be read, so the stream cannot be scoped to it. |
 
 ### `longpress`
 
@@ -299,10 +307,12 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | Reason | Meaning |
 | --- | --- |
 | `launch-console-owner-unadmitted` | --launch-console was asked for on an app-launch owner that cannot stream a console. |
+| `android_run_as_unavailable` | `adb shell run-as` cannot drop privileges on this Android device, so no app's dev-server preferences can be written. A forward on the default Metro port 8081 still opens and reports `data.metroPreferencesNotWritten`; any other port refuses with `UNSUPPORTED_OPERATION`. |
 | `boot-owner-unverified` | The session found a stopped device, but its open did not prove it booted the device. |
 | `app-device-scope` | This session drives one macOS app as its own device, so it cannot open or close another app or open a surface other than `app`. Open another app in a separate `--session`. A whole-Mac surface such as `--surface desktop` opens only after the sessions holding app devices on that Mac end. |
 | `metro_route_replacement_lost` | A failed open lost the previous Metro tunnel. If the failure already has a reason, metroRouteReason identifies the loss. lostPort and requestedPort name the two ports. |
 | `claim-lost-during-open` | The device lost the claim this open was made with; close the session and open the device again. |
+| `borrowed-claim-lost-during-open` | A test attempt can no longer prove the parent claim it borrowed: the parent's claim ended or was replaced, or the request carries no suite parent binding. Re-run the attempt from its suite so it borrows a fresh claim. |
 | `runtime-hints-operation-missing` | Runtime hints were requested, but the device runtime admitted no operation to apply or clear them. |
 | `android_port_reverse_rebind_refused` | The endpoint already has a device mapping, which a `--no-rebind` reverse never replaces. |
 | `android_apksim_link_not_opened` | APKSim did not open the link in the app. The app may declare no activity for that link. |
@@ -662,6 +672,8 @@ These reasons can come from more than one command.
 | --- | --- |
 | `android_apksim_control_unavailable` | The named APKSim instance has no available app control socket. |
 | `android_apksim_command_rejected` | APKSim answered a control command with an error. The text is withheld, as it can hold app text. |
+| `android_apksim_attachment_stale` | The attachment to the app ended, for example because its owner restarted it. Open the package again. |
+| `android_apksim_attached_app_stopped` | The attached app is not running. Its owner can be restarting it, so nothing launched a copy. |
 | `android_apksim_app_crashed` | The app crashed on APKSim. `details.crashReportPath` names the report, which can hold typed text. |
 
 ### Android helper install
@@ -1147,6 +1159,8 @@ These reasons can come from more than one command.
 | `limrun_download_endpoint_blocked` | An authenticated download requires HTTPS on the instance origin. |
 | `limrun_instance_command_failed` | The instance refused or could not answer the command; its text, with this session's credential removed, is the message. |
 | `limrun_file_response_invalid` | The instance returned an unreadable JSON reply for a simulator file operation. |
+| `limrun_perf_system_app_not_sampled` | The instance samples only apps you installed, so an iOS system app such as Settings has no figure. |
+| `limrun_perf_app_not_running` | The app has no process on the instance, so there is nothing to sample. |
 | `limrun_xctest_slot_occupied` | Another XCTest run holds the simulator's one run slot. |
 | `limrun_runner_launch_failed` | The remote XCTest run could not be started, or its run stream never arrived. |
 | `limrun_runner_products_invalid` | The runner app or its manifest does not match the instance this client rented. |

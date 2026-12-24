@@ -53,11 +53,6 @@ export async function runIosDevicectl(
   options: {
     signal?: AbortSignal;
     timeoutMs?: number;
-    /**
-     * Treat a non-zero exit as success when its output matches — e.g. an
-     * uninstall of an app that is already gone.
-     */
-    tolerateOutput?: (stdout: string, stderr: string) => boolean;
   } = {},
 ): Promise<void> {
   const fullArgs: ['devicectl', ...string[]] = ['devicectl', ...args];
@@ -68,7 +63,6 @@ export async function runIosDevicectl(
   });
   if (result.exitCode === 0) return;
   const { stdout, stderr } = result;
-  if (options.tolerateOutput?.(stdout, stderr)) return;
   throw new AppError(
     'COMMAND_FAILED',
     `Failed to ${context.action}`,
@@ -99,6 +93,91 @@ export async function listIosDeviceApps(
     signal: options.signal,
   });
   return filterIosDeviceApps(parseIosDeviceAppsPayload(payload), filter);
+}
+
+export async function verifyIosDeviceAppGroupMembership(
+  device: DeviceInfo,
+  bundleId: string,
+  appGroup: string,
+  options: { signal?: AbortSignal; timeoutMs?: number } = {},
+): Promise<void> {
+  if (options.signal?.aborted) {
+    throw createRequestCanceledError({ deviceId: device.id });
+  }
+  const payload = await runIosDevicectlJsonCommand(device, {
+    jsonPrefix: 'agent-device-ios-app-groups',
+    args: [
+      'devicectl',
+      'device',
+      'info',
+      'apps',
+      '--device',
+      device.id,
+      '--include-app-group-identifiers',
+      '--bundle-id',
+      bundleId,
+    ],
+    failureMessage: `Failed to inspect App Groups for ${bundleId}`,
+    parseFailureMessage: `Failed to parse App Group metadata for ${bundleId}`,
+    timeoutMs: options.timeoutMs,
+    signal: options.signal,
+  });
+  assertAppInAppGroupPayload(payload, device.id, bundleId, appGroup);
+}
+
+type IosDeviceAppGroupEntry = {
+  bundleIdentifier?: unknown;
+  containerAccessible?: unknown;
+  appGroupIdentifiers?: unknown;
+};
+
+function assertAppInAppGroupPayload(
+  payload: unknown,
+  deviceId: string,
+  bundleId: string,
+  appGroup: string,
+): void {
+  const apps = (payload as { result?: { apps?: unknown } } | null | undefined)?.result?.apps;
+  if (!Array.isArray(apps)) {
+    throw new AppError(
+      'COMMAND_FAILED',
+      `Could not verify App Group ${appGroup} membership for ${bundleId}: devicectl did not return result.apps.`,
+      { deviceId, appBundleId: bundleId, appGroup },
+    );
+  }
+  const entry = apps.find((candidate): candidate is IosDeviceAppGroupEntry => {
+    if (!candidate || typeof candidate !== 'object') return false;
+    const rawId = (candidate as IosDeviceAppGroupEntry).bundleIdentifier;
+    return typeof rawId === 'string' && rawId.trim() === bundleId;
+  });
+  if (!entry) {
+    throw new AppError(
+      'APP_NOT_INSTALLED',
+      `App ${bundleId} is not installed on iOS device ${deviceId}, so App Group ${appGroup} membership could not be verified.`,
+      { deviceId, appBundleId: bundleId, appGroup },
+    );
+  }
+  if (entry.containerAccessible !== true) {
+    throw new AppError(
+      'INVALID_ARGS',
+      `App ${bundleId} container is not accessible on iOS device ${deviceId}; cannot verify App Group ${appGroup} membership.`,
+      { deviceId, appBundleId: bundleId, appGroup },
+    );
+  }
+  if (!Array.isArray(entry.appGroupIdentifiers)) {
+    throw new AppError(
+      'COMMAND_FAILED',
+      `Could not verify App Group ${appGroup} membership for ${bundleId}: devicectl did not return appGroupIdentifiers.`,
+      { deviceId, appBundleId: bundleId, appGroup },
+    );
+  }
+  if (!entry.appGroupIdentifiers.some((id) => typeof id === 'string' && id === appGroup)) {
+    throw new AppError(
+      'INVALID_ARGS',
+      `App ${bundleId} does not belong to App Group ${appGroup} on iOS device ${deviceId}.`,
+      { deviceId, appBundleId: bundleId, appGroup },
+    );
+  }
 }
 
 async function listIosDeviceProcesses(device: DeviceInfo): Promise<IosDeviceProcessInfo[]> {
@@ -250,7 +329,7 @@ async function readIosDevicectlJsonPayload(
   }
 }
 
-async function runIosDevicectlJsonCommand(
+export async function runIosDevicectlJsonCommand(
   device: DeviceInfo,
   options: {
     jsonPrefix: string;
@@ -373,13 +452,21 @@ export const IOS_DEVICE_DEVELOPER_MODE_OFF_HINT =
 export const IOS_DEVICE_DEVELOPER_DISK_IMAGE_HINT =
   'Let Xcode finish preparing this device: keep it unlocked and connected by cable, open Xcode > Settings > Platforms (or Window > Devices and Simulators), wait for device support to install, then retry.';
 
+export const IOS_DEVICE_UNREACHABLE_HINT =
+  'CoreDevice cannot reach the device. Connect it by cable or to the same network as this Mac, unlock it, and wait until Xcode Devices lists it as available, then retry.';
+
 export function resolveIosDevicectlHint(stdout: string, stderr: string): string | null {
   const text = `${stdout}\n${stderr}`.toLowerCase();
+  // First, because this line quotes the path, and a name such as `PasscodeDemo.ips` must not read as
+  // a locked device.
+  if (/coredeviceerror error 7000\b/.test(text)) {
+    return 'That file does not exist on the iOS device. Check the path or list the current files, then retry.';
+  }
   if (text.includes('device is busy') && text.includes('connecting')) {
     return 'iOS device is still connecting. Keep it unlocked and connected by cable until it is fully available in Xcode Devices, then retry.';
   }
   if (text.includes('coredeviceservice') && text.includes('timed out')) {
-    return 'CoreDevice service timed out. Reconnect the device and retry; if it persists restart Xcode and the iOS device.';
+    return 'CoreDevice service timed out. Unlock the device, reconnect it, and retry; if it persists restart Xcode and the iOS device.';
   }
   // A device that is unlocked, trusted and `available (paired)` still cannot
   // mount its developer disk image while Developer Mode is off, which is the
@@ -398,6 +485,13 @@ export function resolveIosDevicectlHint(stdout: string, stderr: string): string 
   }
   if (text.includes('must be paired')) {
     return 'Pair the iOS device with this Mac: connect it by cable, unlock it, accept the Trust prompt, and enter the device passcode, then retry.';
+  }
+  if (
+    text.includes('device is locked') ||
+    text.includes('passcode') ||
+    text.includes('kamddevicelockederror')
+  ) {
+    return 'Unlock the device and retry.';
   }
   return null;
 }

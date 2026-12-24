@@ -310,6 +310,10 @@ export function createHarmonyPlatformRuntime(
         setFoldPose: harmonyPlatformLeafUnavailable,
         // HDC has no telephony control to simulate a call or text message.
         sendTelephonyEvent: harmonyPlatformLeafUnavailable,
+        pullDebugCrashes: unavailableFact(
+          PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
+          'debug crashes targets physical iOS devices.',
+        ),
         // HarmonyOS has no trigger-app-event implementation.
         ...appEventRuntimeOperationFacts({ triggerAppEvent: harmonyPlatformLeafUnavailable }),
         ...settingsRuntimeOperationFacts({

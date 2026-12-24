@@ -106,10 +106,8 @@ export async function listAndroidAppsWithAdb(
 }
 export {
   closeAndroidApp,
-  isAmStartError,
   openAndroidApp,
   openAndroidDevice,
-  parseAndroidLaunchComponent,
   type OpenAndroidAppOptions,
 } from './app-lifecycle.ts';
 export {
@@ -120,6 +118,8 @@ export {
   readAndroidBlockingDialogFocus,
   type AndroidBlockingDialogFocus,
   type AndroidBlockingDialogRead,
+  isAmStartError,
+  parseAndroidLaunchComponent,
 } from './app-parsers.ts';
 export async function loadAndroidClipboardSupport() {
   return await import('./clipboard-shell-response.ts');

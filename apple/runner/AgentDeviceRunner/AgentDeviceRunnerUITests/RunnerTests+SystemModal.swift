@@ -126,6 +126,9 @@ extension RunnerTests {
   struct HostedSystemModal {
     let root: XCUIElement
     let window: XCUIElement
+    /// The window's screen frame, read once for placement and carried so the labeled acquisition
+    /// normalizes its reported frame without another window read.
+    let screenFrame: CGRect
   }
 
   /// An alert in any window wins over a sheet. One windows query answers both types, so the
@@ -159,9 +162,13 @@ extension RunnerTests {
       let modals = try readModalElements(deadline: deadline) {
         window.descendants(matching: type).allElementsBoundByIndex
       }
+      guard !modals.isEmpty else { continue }
+      // The placement read is also the frame the labeled acquisition normalizes against, so it is
+      // read once per window here rather than per modal, and carried on the resolved modal.
+      let windowFrame = try readModalValue(deadline: deadline, { window.frame })
       for modal in modals {
-        if try readModalValue(deadline: deadline, { isBlockingSystemModal(modal, in: window) }) {
-          return HostedSystemModal(root: modal, window: window)
+        if try readModalValue(deadline: deadline, { isBlockingSystemModal(modal, inWindowFrame: windowFrame) }) {
+          return HostedSystemModal(root: modal, window: window, screenFrame: windowFrame)
         }
       }
     }
@@ -194,24 +201,27 @@ extension RunnerTests {
     safely("MODAL_QUERY", [], fetch)
   }
 
-  private func isBlockingSystemModal(_ element: XCUIElement, in window: XCUIElement) -> Bool {
-    element.exists && AlertSurface.isPlaced(element.frame, in: window.frame)
+  private func isBlockingSystemModal(_ element: XCUIElement, inWindowFrame frame: CGRect) -> Bool {
+    element.exists && AlertSurface.isPlaced(element.frame, in: frame)
   }
 
-  func readModalActions(in element: XCUIElement, deadline: Date) throws -> [XCUIElement] {
+  func readModalActions(in element: XCUIElement, deadline: Date, host: SystemModalHost? = nil) throws -> [XCUIElement] {
     var seen = Set<String>()
     var actions: [XCUIElement] = []
     for type in actionableTypes {
+      let scope = try type == .button ? modalButtonScope(in: element, host: host, deadline: deadline) : element
       let descendants = try readModalElements(deadline: deadline) {
-        element.descendants(matching: type).allElementsBoundByIndex
+        scope.descendants(matching: type).allElementsBoundByIndex
       }
       for candidate in descendants {
         let actionable = try readModalValue(deadline: deadline) {
           if !candidate.exists || !candidate.isHittable { return false }
           let frame = candidate.frame
           if frame.isNull || frame.isEmpty { return false }
+          // The query answered by this type, so the candidate's type is the type queried:
+          // reading it back is a host round trip for a known fact (#5793).
           let key = Self.modalActionDedupKey(
-            elementTypeRawValue: candidate.elementType.rawValue, frame: frame, label: candidate.label
+            elementTypeRawValue: type.rawValue, frame: frame, label: candidate.label
           )
           return seen.insert(key).inserted
         }
@@ -219,6 +229,24 @@ extension RunnerTests {
       }
     }
     return actions
+  }
+
+  // PineBoard puts the focus hint with the prompt text in a separate scroll view.
+  // Scope the live button query to its sibling so no label or frame has to identify the hint.
+  func modalButtonScope(in root: XCUIElement, host: SystemModalHost?, deadline: Date) throws -> XCUIElement {
+    guard host == .pineboard else { return root }
+    let panes = try readModalElements(deadline: deadline) {
+      root.scrollViews.containing(.button, identifier: nil).allElementsBoundByIndex
+    }
+    guard panes.count == 2 else { return root }
+    for (content, answers) in [(panes[0], panes[1]), (panes[1], panes[0])] {
+      let hasHint = try readModalValue(deadline: deadline) {
+        content.buttons.count == 1 && content.staticTexts.count > 1
+          && content.buttons.containing(.staticText, identifier: nil).firstMatch.exists
+      }
+      if hasHint { return answers }
+    }
+    return root
   }
 
   /// The identity a modal action candidate deduplicates on: its element type, its frame, and its
