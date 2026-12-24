@@ -200,12 +200,10 @@ extension RunnerTests {
     contentTranslation: TextEntryContentTranslation
   ) -> [ResolvedTextEntryInput] {
     let predicate = NSPredicate(format: "elementType IN %@", Self.textInputTypes.map { NSNumber(value: $0.rawValue) })
-    let sole = root.descendants(matching: .any).matching(predicate).element
-    guard let read = ResolvedTextEntryInput(reading: sole, contentTranslation: contentTranslation),
-          let type = read.snapshot?.elementType else {
+    let query = root.descendants(matching: .any).matching(predicate)
+    guard let input = ResolvedTextEntryInput(soleMatchOf: query, in: root, contentTranslation: contentTranslation) else {
       return queryTextInputs(in: [root], point: point, contentTranslation: contentTranslation, shouldStop: { false })
     }
-    let input = read.bound(to: root.descendants(matching: type).element(boundBy: 0))
     return textInput(input, holds: point) ? [input] : []
   }
 #endif
