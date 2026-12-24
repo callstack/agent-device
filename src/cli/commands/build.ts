@@ -5,6 +5,9 @@ import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import type { CliFlags } from '@agent-device/contracts/command';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
+import { asAppError } from '@agent-device/kernel/errors';
+import { writeStderr } from '../process-exit.ts';
+import { startBuildTimings } from './build-timings.ts';
 import { approvedBuild, checkBuildPlatform } from './build-run.ts';
 import { type Preview, withBuildSource } from './build-source.ts';
 import { writeCommandOutput } from './shared.ts';
@@ -47,12 +50,33 @@ export function sendBuild(host: HostEnvironment, flags: CliFlags, client: AgentD
             signal,
           })
       : undefined;
-    const data = await keepLeaseDuring(signal, renew, () =>
-      withBuildSource(host, extra, signal, (preview, dir, cleanup) => {
-        const message = `Approved ${summary(preview, flags.builder).total}. ${warning}`;
-        return approvedBuild(flags, host.env, preview, dir, signal, client, message, cleanup);
-      }),
-    );
+    const clock = startBuildTimings();
+    const result = await keepLeaseDuring(signal, renew, () =>
+      withBuildSource(
+        host,
+        extra,
+        signal,
+        (preview, sourceDir, cleanup) =>
+          approvedBuild({
+            flags,
+            env: host.env,
+            preview,
+            sourceDir,
+            signal,
+            client,
+            approval: `Approved ${summary(preview, flags.builder).total}. ${warning}`,
+            cleanup,
+            timings: clock,
+          }).finally(clock.end),
+        clock.end,
+      ),
+    ).catch((error: unknown) => {
+      const failure = asAppError(error);
+      failure.details = { ...failure.details, timings: clock.entries() };
+      throw failure;
+    });
+    const data = { ...result, timings: clock.entries() };
+    if (!flags.json) writeStderr(clock.summary() + '\n');
     const { buildId, bundleId, session } = data;
     await writeCommandOutput(flags, data, () =>
       data.stage === 'opened'

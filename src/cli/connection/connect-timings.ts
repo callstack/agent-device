@@ -1,3 +1,4 @@
+import { startStageTimings } from '../stage-timings.ts';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 
 /**
@@ -51,37 +52,12 @@ export type ConnectTimings = {
 };
 
 export function startConnectTimings(): ConnectTimings {
-  const totals = new Map<ConnectStage, number>();
-  const running = new Set<{ stage: ConnectStage; startedAt: number }>();
-  const begin = (stage: ConnectStage) => {
-    const run = { stage, startedAt: performance.now() };
-    running.add(run);
-    return () => {
-      if (!running.delete(run)) return;
-      totals.set(stage, (totals.get(stage) ?? 0) + performance.now() - run.startedAt);
-    };
-  };
-  const rounded = (durations: Map<ConnectStage, number>) =>
-    [...durations].map(([stage, ms]) => ({ stage, ms: Math.round(ms) }));
+  const timings = startStageTimings<ConnectStage>();
   return {
-    begin,
-    async measure(stage, run) {
-      const end = begin(stage);
-      try {
-        return await run();
-      } finally {
-        end();
-      }
-    },
-    entries: () => rounded(totals),
-    receiptTimings: () => {
-      const now = performance.now();
-      const durations = new Map(totals);
-      for (const { stage, startedAt } of running) {
-        durations.set(stage, (durations.get(stage) ?? 0) + now - startedAt);
-      }
-      return toReceiptTimings(rounded(durations)) ?? [];
-    },
+    begin: timings.begin,
+    measure: timings.measure,
+    entries: timings.entries,
+    receiptTimings: () => toReceiptTimings(timings.includingRunning()) ?? [],
   };
 }
 
@@ -98,11 +74,16 @@ export function toReceiptTimings(value: unknown): ReceiptTiming[] | undefined {
     if (!entry || typeof entry !== 'object') continue;
     const { stage, ms } = entry as Record<string, unknown>;
     if (!isReceiptStage(stage) || seen.has(stage)) continue;
-    if (!Number.isSafeInteger(ms) || (ms as number) < 0 || (ms as number) > RECEIPT_TIMING_MAX_MS) {
+    if (
+      typeof ms !== 'number' ||
+      !Number.isSafeInteger(ms) ||
+      ms < 0 ||
+      ms > RECEIPT_TIMING_MAX_MS
+    ) {
       continue;
     }
     seen.add(stage);
-    timings.push({ stage, ms: ms as number });
+    timings.push({ stage, ms });
   }
   return timings.length > 0 ? timings : undefined;
 }

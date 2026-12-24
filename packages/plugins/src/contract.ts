@@ -181,11 +181,21 @@ export type BuildRequest = Readonly<{
   outDir: string;
 }>;
 
+export const BUILDER_STAGES = [
+  'uploading',
+  'queued',
+  'preparing',
+  'compiling',
+  'downloading',
+] as const;
+
 export type BuildContext = Readonly<{
   /** Only the explicitly selected account key, under AGENT_DEVICE_BUILD_KEY. */
   env: Readonly<Record<string, string | undefined>>;
   /** After abort the CLI waits up to 10 seconds for the builder to stop compute and report ended(). */
   signal: AbortSignal;
+  /** End the previous stage. Supply a name to start the next observed stage. */
+  stage?(name?: (typeof BUILDER_STAGES)[number]): void;
   /** Report progress and retained files separately from compute. Never log credentials. */
   log(line: string): void;
   /** Report the vendor identity once, including while queued. */

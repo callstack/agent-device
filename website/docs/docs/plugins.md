@@ -186,6 +186,12 @@ List the environment variables the provider reads in `credentials.variables`. A 
 
 When `BuildContext.signal` aborts, stop the remote job and call `ended()` only after the provider confirms that billing has stopped. The CLI waits up to 10 seconds after abort.
 
+### Build stages
+
+A provider with `build.run(request, context)` can report [build stages](/docs/commands#build-timings) through `BuildContext`. Call `context.stage?.('uploading')` immediately before sending the source. Use `queued` while waiting for capacity, `preparing` for setup, `compiling` when compilation starts and `downloading` before fetching the app. Skip stages the builder cannot observe.
+
+A named call ends the previous stage and starts the next. Call `context.stage?.()` without a name to end a stage before cleanup or other unmeasured work. The CLI measures elapsed time locally and adds repeated intervals together. Optional chaining keeps the plugin compatible with older CLIs. Stage reporting does not replace `started({ id })` or `ended()`.
+
 ### Connect
 
 To support `agent-device connect example`, add a `connection` to the provider contribution:

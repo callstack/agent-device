@@ -8,6 +8,7 @@ import type { AgentDeviceClient } from '@agent-device/command-surface';
 import { prepareVerification, VERIFICATION } from './build-verify.ts';
 import type { BuildContext, BuildSupport } from '@agent-device/plugins/contract';
 import { writeStderr } from '../process-exit.ts';
+import type { BuildTimings } from './build-timings.ts';
 import type { BuildCleanup, Preview } from './build-source.ts';
 
 const JOB = {
@@ -30,6 +31,7 @@ const JOB = {
 const CANCEL_GRACE_MS = 10_000;
 
 type Job = { state: 'unknown' } | { state: 'running' | 'ended'; id: string };
+export type BuildFacts = { buildId: string; job: Job; warning: string | undefined };
 
 async function waitForBuild(
   signal: AbortSignal,
@@ -134,16 +136,20 @@ async function resolveBuilder(builder: string, env: NodeJS.ProcessEnv, key: stri
   );
 }
 
-export async function approvedBuild(
-  flags: CliFlags,
-  env: NodeJS.ProcessEnv,
-  preview: Preview,
-  sourceDir: string,
-  signal: AbortSignal,
-  client: AgentDeviceClient,
-  approval: string,
-  cleanup: BuildCleanup,
-) {
+type ApprovedBuild = {
+  flags: CliFlags;
+  env: NodeJS.ProcessEnv;
+  preview: Preview;
+  sourceDir: string;
+  signal: AbortSignal;
+  client: AgentDeviceClient;
+  approval: string;
+  cleanup: BuildCleanup;
+  timings: BuildTimings;
+};
+
+export async function approvedBuild(options: ApprovedBuild) {
+  const { flags, env, preview, sourceDir, signal, client, approval, cleanup, timings } = options;
   const { builder, platform, maxBuildMinutes: maxMinutes, buildKeyEnv } = flags;
   if (!builder || platform !== 'ios' || !maxMinutes)
     throw new AppError(
@@ -153,7 +159,7 @@ export async function approvedBuild(
     );
   const key = accountKey(env, buildKeyEnv);
   const build = await resolveBuilder(builder, env, key);
-  const verify = await prepareVerification(client, flags, signal);
+  const verify = await prepareVerification(client, flags, signal, timings.stage);
   const buildId = randomUUID();
   const { callbacks, current } = jobProgress(key);
   if (signal.aborted)
@@ -170,29 +176,42 @@ export async function approvedBuild(
     configuration: flags.configuration,
     outDir: cleanup.outDir,
   } as const;
-  const context = { ...callbacks, env: { AGENT_DEVICE_BUILD_KEY: key }, signal };
-  const output = await waitForBuild(signal, cleanup, () => build.run(request, context)).catch(
-    (error: unknown) => {
-      const failure = pluginFailure(error, key);
-      if (
-        current().state === 'unknown' &&
-        error instanceof AppError &&
-        error.details?.dispatched === 'no'
-      )
-        throw new AppError(
-          error.code,
-          `No build was started. ${failure.message}`,
-          {
-            ...JOB.refused,
-            job: { state: 'not-started' },
-            pluginReason: failure.pluginReason,
-            dispatched: 'no',
-          },
-          failure.cause,
-        );
-      throw jobFailure(current(), buildId, maxMinutes, signal.aborted, preview, failure);
-    },
-  );
+  const context = {
+    ...callbacks,
+    stage: timings.pluginStage,
+    env: { AGENT_DEVICE_BUILD_KEY: key },
+    signal,
+  };
+  const run = () =>
+    waitForBuild(signal, cleanup, async () => {
+      signal.addEventListener('abort', timings.endBuilder, { once: true });
+      try {
+        return await build.run(request, context);
+      } finally {
+        signal.removeEventListener('abort', timings.endBuilder);
+        timings.endBuilder();
+      }
+    });
+  const output = await run().catch((error: unknown) => {
+    const failure = pluginFailure(error, key);
+    if (
+      current().state === 'unknown' &&
+      error instanceof AppError &&
+      error.details?.dispatched === 'no'
+    )
+      throw new AppError(
+        error.code,
+        `No build was started. ${failure.message}`,
+        {
+          ...JOB.refused,
+          job: { state: 'not-started' },
+          pluginReason: failure.pluginReason,
+          dispatched: 'no',
+        },
+        failure.cause,
+      );
+    throw jobFailure(current(), buildId, maxMinutes, signal.aborted, preview, failure);
+  });
   const job = current();
   if (signal.aborted)
     throw jobFailure(job, buildId, maxMinutes, true, preview, pluginFailure(signal.reason, key));
