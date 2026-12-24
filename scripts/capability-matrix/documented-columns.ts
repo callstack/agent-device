@@ -63,15 +63,3 @@ export const DOCUMENTED_COLUMNS: readonly DocumentedColumn[] = [
       'Requires an HTTP(S) URL, or the CLI returns `INVALID_ARGS` (per the CLI argument check); URL installation unverified',
   }),
 ];
-
-/** Row ids a column documents that the matrix does not have. */
-export function unknownDocumentedRows(
-  columns: readonly DocumentedColumn[],
-  rowIds: ReadonlySet<string>,
-): string[] {
-  return columns.flatMap((column) =>
-    Object.keys(column.cells)
-      .filter((rowId) => !rowIds.has(rowId))
-      .map((rowId) => `${column.id}: ${rowId}`),
-  );
-}

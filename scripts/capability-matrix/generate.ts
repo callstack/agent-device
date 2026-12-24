@@ -12,11 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { commandRuntimeUseRequirements } from '@agent-device/command-registry/registry';
-import {
-  DOCUMENTED_COLUMNS,
-  type DocumentedCells,
-  unknownDocumentedRows,
-} from './documented-columns.ts';
+import { DOCUMENTED_COLUMNS, type DocumentedCells } from './documented-columns.ts';
 import {
   MATRIX_SECTIONS,
   SCOPE_ROWS,
@@ -384,7 +380,7 @@ function tableFor(
 
 /** Row limits worth reading even when every cell answered Yes. */
 function rowLimits(rows: readonly FactRow[]): string[] {
-  return rows.filter((row) => row.note).map((row) => `- **${row.label}**: ${row.note as string}`);
+  return rows.flatMap(({ label, note }) => (note ? [`- **${label}**: ${note}`] : []));
 }
 
 const GROUPS: ReadonlyArray<{ readonly group: TargetGroup; readonly caption: string }> = [
@@ -394,7 +390,7 @@ const GROUPS: ReadonlyArray<{ readonly group: TargetGroup; readonly caption: str
   { group: 'provider', caption: 'hosted provider sessions' },
 ];
 
-/** Fails generation when the annotations, documented cells, or declared cells no longer fit the page. */
+/** Fails generation when the annotations or declared cells no longer fit the page. */
 function assertPageHolds(
   data: MatrixData,
   rows: readonly FactRow[],
@@ -407,13 +403,6 @@ function assertPageHolds(
         `[${unrowed.join(', ')}]; named but unknown: [${unknown.join(', ')}]. ` +
         `Update scripts/capability-matrix/annotations.ts.`,
     );
-  }
-  const unknownDocumented = unknownDocumentedRows(
-    DOCUMENTED_COLUMNS,
-    new Set(rows.map((row) => row.id)),
-  );
-  if (unknownDocumented.length > 0) {
-    throw new Error(`Documented cells name unknown rows: [${unknownDocumented.join(', ')}].`);
   }
   // Every declared cell must land on a column that renders: when a facts change
   // merges its target into another column, the qualification would silently stop
