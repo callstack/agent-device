@@ -12,11 +12,12 @@ import {
   type AndroidSystemBarContentClip,
   serializeRegularSnapshotPresentationNode,
 } from './snapshot-presentation-node.ts';
-import type {
-  RawSnapshotNode,
-  Rect,
-  SnapshotOptions,
-  SnapshotQualityNote,
+import {
+  resolveSnapshotRole,
+  type RawSnapshotNode,
+  type Rect,
+  type SnapshotOptions,
+  type SnapshotQualityNote,
 } from '@agent-device/kernel/snapshot';
 import { isPositiveFiniteRect, pickLargestRect, rectContains } from '@agent-device/kernel/rect';
 import {
@@ -506,6 +507,7 @@ function createAndroidRawSnapshotNode(
     label: node.label ?? undefined,
     value: node.value ?? undefined,
     ...node.passiveFacts,
+    ...tappableRowCheckedState(state, node),
     ...(importantForAccessibility === undefined ? {} : { importantForAccessibility }),
     identifier: node.identifier ?? undefined,
     bundleId: node.packageName ?? undefined,
@@ -522,6 +524,38 @@ function createAndroidRawSnapshotNode(
       ? { keyboardOwned: true, inputMethodWindow: true as const }
       : {}),
   };
+}
+
+const TOGGLE_KINDS: ReadonlySet<string> = new Set(['switch', 'checkbox', 'radio']);
+
+function tappableRowCheckedState(
+  state: AndroidSnapshotBuildState,
+  row: AndroidNode,
+): Pick<RawSnapshotNode, 'checked'> {
+  if (!state.options.interactiveOnly || state.options.raw) return {};
+  if (!row.clickable || row.passiveFacts.checked !== undefined) return {};
+  const [control, ...others] = collectRowToggles(state, row);
+  if (!control || others.length > 0) return {};
+  if (shouldIncludeAndroidNode(control, state.options, true, false, false, false)) return {};
+  return { checked: control.passiveFacts.checked };
+}
+
+function collectRowToggles(state: AndroidSnapshotBuildState, row: AndroidNode): AndroidNode[] {
+  const toggles: AndroidNode[] = [];
+  const pending = [...row.children];
+  while (pending.length > 0) {
+    state.presentationBudget.check('work');
+    const node = pending.pop()!;
+    if (state.hidden.has(node) || node.clickable) continue;
+    if (
+      liesInside(node.rect, row.rect) &&
+      TOGGLE_KINDS.has(resolveSnapshotRole({ type: node.type ?? undefined }, 'android'))
+    ) {
+      toggles.push(node);
+    }
+    pending.push(...node.children);
+  }
+  return toggles;
 }
 
 function publishAndroidPresentationNode(
