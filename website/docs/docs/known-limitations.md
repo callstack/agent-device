@@ -40,7 +40,7 @@ iOS shows some prompts outside the app under test: an Apple ID password field, a
 ## iOS simulator: URLs longer than 2,047 bytes
 
 `xcrun simctl openurl` keeps only the first 2,047 bytes of a URL and still reports success. On an iOS
-simulator, `open` refuses a longer URL with `details.reason` `ios-simulator-url-too-long` and does not
+simulator, `open` percent-encodes the URL, refuses one that is longer in that form with `details.reason` `ios-simulator-url-too-long` and does not
 open it.
 
 ## iOS: `alert` recognizes English labels only

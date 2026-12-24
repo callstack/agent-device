@@ -144,3 +144,24 @@ test('a URL simctl would truncate is refused before the app is touched', async (
   }
   assert.equal(mockRunCmd.mock.calls.length, 0);
 });
+
+test('a simulator URL is sent percent-encoded, keeping existing escapes', async () => {
+  await openIosApp(IOS_TEST_SIMULATOR, 'myapp://x?q={"a":[1]}&n=zażółć&s=%20&p=100%#top#2', {});
+
+  assert.equal(
+    mockRunCmd.mock.calls.at(-1)?.[1].at(-1),
+    'myapp://x?q=%7B%22a%22:%5B1%5D%7D&n=za%C5%BC%C3%B3%C5%82%C4%87&s=%20&p=100%25#top%232',
+  );
+});
+
+test('a URL that fits raw but not encoded is refused', async () => {
+  const url = `myapp://x?q=${'{'.repeat(700)}`;
+
+  await assert.rejects(openIosApp(IOS_TEST_SIMULATOR, url, {}), (error: unknown) => {
+    assert.ok(error instanceof AppError);
+    assert.equal(error.details?.reason, APP_LAUNCH_REASONS.simulatorUrlTooLong.reason);
+    assert.equal(error.details?.length, 'myapp://x?q='.length + 700 * 3);
+    return true;
+  });
+  assert.equal(mockRunCmd.mock.calls.length, 0);
+});
