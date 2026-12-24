@@ -1759,7 +1759,7 @@ Use `--builder` to preview a destination offline. See [Build an iOS app with Lim
 
 For a paid build, pass the name of the build account key variable with `--build-key-env`. Device credentials do not select the build account. Select a booted iOS simulator with `--session`, `--device` or `--udid`. With `--send-source`, the CLI stages the current working files again, checks support for install and prepare, and sends that copy. It never books a simulator.
 
-If a builder fails to load, `build_plugin_load_failed` includes the load error and any available repair instructions. Run `agent-device plugins list --json` to inspect the installed plugins. If a loaded plugin lacks build support, update it or choose another builder.
+If the plugin store or a module registered for the builder fails to load, `build_plugin_load_failed` includes the load error and any available repair instructions. If the CLI cannot read a selected catalog plugin’s `package.json`, it reports `plugin-unavailable`. Run `agent-device plugins list --json` to inspect the installed plugins. If a loaded plugin lacks build support, update it or choose another builder.
 
 Limrun iOS simulators support `prepare`. Revyl iOS simulators do not. For hosted verification, connect to a Limrun iOS simulator and pass its `--session`. For local verification, use a separate local session with `--session` and select a booted simulator with `--udid`. A device selector cannot override a hosted session.
 

@@ -66,7 +66,10 @@ export async function pluginBuilder(provider: string, env: NodeJS.ProcessEnv) {
   const inventory = pluginConnectionInventory(env);
   const entry =
     inventory.find((item) => item.provider === provider) ??
-    inventory.find((item) => item.state === 'failed' && !item.package && !item.provider);
+    inventory.find(
+      (item) =>
+        item.state === 'failed' && item.package === undefined && item.provider === undefined,
+    );
   if (entry?.state === 'active') return { kind: 'no-builder' } as const;
   if (entry?.state !== 'failed') return { kind: 'absent' } as const;
   const { error } = entry;

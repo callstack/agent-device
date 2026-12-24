@@ -469,6 +469,18 @@ test('reports an unreadable plugin selection even without a provider claim', asy
   });
 });
 
+test('an empty package name preserves install advice for a missing builder', async () => {
+  const host = buildHost();
+  fs.writeFileSync(path.join(host.env.AGENT_DEVICE_HOME, 'config.json'), '{"plugins":{"":{}}}');
+  const flags = { ...approval, builder: 'limrun' };
+  await expect(sendBuild(host, flags, fakeDevice().client)).rejects.toMatchObject({
+    details: {
+      reason: 'plugin-not-installed',
+      hint: expect.stringContaining('agent-device plugins add @agent-device/limrun'),
+    },
+  });
+});
+
 test('distinguishes a loaded provider without a builder from an unavailable plugin', async () => {
   const host = fakeBuilder(undefined, 'limrun');
   await expect(
