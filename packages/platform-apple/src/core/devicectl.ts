@@ -35,12 +35,10 @@ type IosDeviceProcessesPayload = {
   };
 };
 
-/** The error that a failed devicectl command wrote with `--json-output`. */
-type IosDevicectlError = Readonly<{
-  domain?: string;
-  code?: number;
-  underlying?: IosDevicectlError;
-}>;
+type IosDevicectlErrorCode = Readonly<{ domain?: string; code?: number }>;
+
+/** The error that a failed devicectl command wrote with `--json-output`, and its direct cause. */
+type IosDevicectlError = IosDevicectlErrorCode & Readonly<{ underlying?: IosDevicectlErrorCode }>;
 
 export async function runIosDevicectl(
   args: string[],
@@ -129,19 +127,14 @@ export async function verifyIosDeviceAppGroupMembership(
   assertAppInAppGroupPayload(payload, device.id, bundleId, appGroup);
 }
 
-type IosDeviceAppGroupEntry = {
-  bundleIdentifier?: unknown;
-  containerAccessible?: unknown;
-  appGroupIdentifiers?: unknown;
-};
-
 function assertAppInAppGroupPayload(
   payload: unknown,
   deviceId: string,
   bundleId: string,
   appGroup: string,
 ): void {
-  const apps = (payload as { result?: { apps?: unknown } } | null | undefined)?.result?.apps;
+  const result = isRecord(payload) ? payload.result : undefined;
+  const apps = isRecord(result) ? result.apps : undefined;
   if (!Array.isArray(apps)) {
     throw new AppError(
       'COMMAND_FAILED',
@@ -149,11 +142,12 @@ function assertAppInAppGroupPayload(
       { deviceId, appBundleId: bundleId, appGroup },
     );
   }
-  const entry = apps.find((candidate): candidate is IosDeviceAppGroupEntry => {
-    if (!candidate || typeof candidate !== 'object') return false;
-    const rawId = (candidate as IosDeviceAppGroupEntry).bundleIdentifier;
-    return typeof rawId === 'string' && rawId.trim() === bundleId;
-  });
+  const entry = apps
+    .filter(isRecord)
+    .find(
+      ({ bundleIdentifier }) =>
+        typeof bundleIdentifier === 'string' && bundleIdentifier.trim() === bundleId,
+    );
   if (!entry) {
     throw new AppError(
       'APP_NOT_INSTALLED',
@@ -412,15 +406,21 @@ function isIosDeviceProcessesPayload(payload: unknown): payload is IosDeviceProc
   );
 }
 
-/** Reads `{ error: { domain, code, userInfo } }`, the shape devicectl also nests for its cause. */
 function parseIosDevicectlError(payload: unknown): IosDevicectlError | undefined {
   const error = isRecord(payload) ? payload.error : undefined;
   if (!isRecord(error)) return undefined;
-  const { domain, code, userInfo } = error;
+  const cause = isRecord(error.userInfo) ? error.userInfo.NSUnderlyingError : undefined;
+  const underlying = isRecord(cause) ? cause.error : undefined;
   return {
-    domain: typeof domain === 'string' ? domain : undefined,
-    code: typeof code === 'number' ? code : undefined,
-    underlying: isRecord(userInfo) ? parseIosDevicectlError(userInfo.NSUnderlyingError) : undefined,
+    ...readErrorCode(error),
+    ...(isRecord(underlying) ? { underlying: readErrorCode(underlying) } : {}),
+  };
+}
+
+function readErrorCode({ domain, code }: Record<string, unknown>): IosDevicectlErrorCode {
+  return {
+    ...(typeof domain === 'string' ? { domain } : {}),
+    ...(typeof code === 'number' ? { code } : {}),
   };
 }
 

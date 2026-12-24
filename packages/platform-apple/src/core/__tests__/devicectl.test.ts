@@ -264,7 +264,7 @@ test('runIosDevicectlJsonRequest parses the failure and its cause, and drops mis
   assert.deepEqual(outcome.error, {
     domain: 'D',
     code: 7000,
-    underlying: { domain: 'NSPOSIXErrorDomain', code: undefined, underlying: undefined },
+    underlying: { domain: 'NSPOSIXErrorDomain' },
   });
 });
 
