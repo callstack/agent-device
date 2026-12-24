@@ -124,6 +124,8 @@ function bookingWait(seconds: number): string {
   return `Wait ${seconds} s before retrying.`;
 }
 
+export class CloudBookingRefused extends AppError {}
+
 export function serverCreateRejection(
   status: number,
   reason: BookingRefusal,
@@ -133,7 +135,7 @@ export function serverCreateRejection(
   const { fallback, step, retriable } = BOOKING_REFUSALS[reason];
   const retry = delay === undefined ? '' : ' ' + bookingWait(delay);
   const makeError = (text: string) =>
-    new AppError('COMMAND_FAILED', `Booking refused (${reason}). ${text}`, {
+    new CloudBookingRefused('COMMAND_FAILED', `Booking refused (${reason}). ${text}`, {
       status,
       reason,
       ...(delay !== undefined && { retryAfterSeconds: delay }),
