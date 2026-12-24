@@ -222,7 +222,9 @@ function capabilitiesReply(scenario: string) {
       booted: scenario !== 'stopped',
       kind: scenario === 'physical' ? 'device' : 'simulator',
     },
-    availableCommands: ['install', 'prepare'].filter((cmd) => scenario !== 'no ' + cmd),
+    availableCommands: ['install', 'open', 'snapshot', 'prepare'].filter(
+      (cmd) => scenario !== 'no ' + cmd,
+    ),
   };
 }
 
@@ -260,6 +262,7 @@ function fakeDevice(scenario = '', controller = new AbortController()) {
       return ok(openReply(scenario));
     }
     if (command === 'prepare') {
+      if (scenario === 'prepare') throw new Error('runner unavailable');
       assert.equal(positionals?.[0], 'ios-runner');
       return ok({ action: 'ios-runner', deviceId: device.id });
     }
@@ -310,7 +313,7 @@ test.each([
     if (!ended)
       assert.equal(
         data.warning,
-        `Build ${data.buildId}. Job queued may still be running. It stops after at most 5 minutes.`,
+        `Build ${data.buildId}. Job queued may still be running. The build limit is 5 minutes. Queueing and preparation can add time.`,
       );
     assert.doesNotMatch(text, /failed|fixture-value/);
   });
@@ -321,6 +324,33 @@ test.each([
   assert.ok(!fs.existsSync(root));
 });
 
+test.each([true, false])(
+  'reports opened on a simulator without prepare (json=%s)',
+  async (json) => {
+    const { calls, sendToDaemon } = fakeDevice('no prepare');
+    const host = fakeBuilder(async ({ outDir }, ctx) => {
+      ctx.started({ id: 'job' });
+      ctx.ended();
+      return artifact(outDir);
+    });
+    await withCapturedStderrAsync(async () => {
+      const text = await withCapturedStdoutAsync(() =>
+        runCli(json ? [...approvalArgs, '--json'] : approvalArgs, { sendToDaemon }, host),
+      );
+      const message = /Installed and opened org.example.Demo in demo.*cannot confirm.*foreground/;
+      if (json)
+        expect(JSON.parse(text).data).toMatchObject({
+          stage: 'opened',
+          bundleId: id,
+          session: 'demo',
+          message: expect.stringMatching(message),
+        });
+      else assert.match(text, message);
+    });
+    assert.deepEqual(calls, ['capabilities', 'install', 'open']);
+  },
+);
+
 test.each([
   ['install', 'build_install_failed', 'built'],
   ['cancel install', 'build_canceled', 'built'],
@@ -330,7 +360,7 @@ test.each([
     'build_open_unconfirmed',
     'installed',
   ]),
-  ...['session', 'other app', 'background'].map((name) => [
+  ...['prepare', 'session', 'other app', 'background'].map((name) => [
     name,
     'build_foreground_unconfirmed',
     'installed',
@@ -408,7 +438,9 @@ test.each(['lost', 'download', 'duplicate start', 'early end'])(
         message:
           scenario === 'download'
             ? expect.stringMatching(/download \[redacted\].*\.env/)
-            : expect.stringMatching(/It stops after at most 5 minutes\..*\.env/),
+            : expect.stringMatching(
+                /The build limit is 5 minutes\. Queueing and preparation can add time\..*\.env/,
+              ),
         ...(scenario === 'download' && {
           cause: { message: expect.stringMatching(/^download \[redacted\]x{4000,4096}$/) },
         }),
@@ -597,7 +629,7 @@ test.each(['cancel', 'device cancel', 'failure', 'lost'])(
     await runCli(${JSON.stringify([...approvalArgs, '--json'])},{
       sendToDaemon:async()=>{
         if (${JSON.stringify(scenario)} === 'device cancel') { process.emit('SIGINT'); throw Error('aborted'); }
-        return {ok:true,data:{device:${JSON.stringify(device)},availableCommands:['install','prepare']}};
+        return {ok:true,data:{device:${JSON.stringify(device)},availableCommands:['install','open','snapshot','prepare']}};
       }
     });`;
     const result = await runCmd(
@@ -619,7 +651,7 @@ test.each(['cancel', 'device cancel', 'failure', 'lost'])(
   15000,
 );
 
-test.each(['missing', 'physical', 'stopped', 'no install', 'no prepare', 'account'])(
+test.each(['missing', 'physical', 'stopped', 'no install', 'no open', 'no snapshot', 'account'])(
   'refuses %s before starting a job',
   async (scenario) => {
     const run = vi.fn(async () => ({ artifactPath: 'unused' }));

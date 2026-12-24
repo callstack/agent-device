@@ -40,10 +40,10 @@ export function sendBuild(host: HostEnvironment, flags: CliFlags, client: AgentD
       return approvedBuild(flags, host.env, preview, dir, signal, client, message, cleanup);
     });
     const { buildId, bundleId, session } = data;
-    await writeCommandOutput(
-      flags,
-      data,
-      () => `Build ${buildId} confirmed ${bundleId} in ${session}.`,
+    await writeCommandOutput(flags, data, () =>
+      data.stage === 'opened'
+        ? `Build ${buildId}. ${data.message}`
+        : `Build ${buildId} confirmed ${bundleId} in ${session}.`,
     );
   });
 }

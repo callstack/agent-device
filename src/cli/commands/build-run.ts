@@ -209,7 +209,7 @@ function jobStatus(job: Job, maxMinutes: number) {
     job.state === 'unknown'
       ? 'A job may exist and still be running.'
       : `Job ${job.id} may still be running.`;
-  return `${status} It stops after at most ${maxMinutes} minute${maxMinutes === 1 ? '' : 's'}.`;
+  return `${status} The build limit is ${maxMinutes} minute${maxMinutes === 1 ? '' : 's'}. Queueing and preparation can add time.`;
 }
 
 function jobFailure(

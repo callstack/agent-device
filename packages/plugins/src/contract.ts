@@ -168,7 +168,10 @@ export type BuildRequest = Readonly<{
   platform: 'ios';
   target?: string;
   configuration?: 'debug' | 'release';
-  /** The vendor must enforce this hard limit even if the client loses contact. */
+  /**
+   * The vendor must enforce this limit on the build even if the client loses contact.
+   * Queueing and preparation may add time.
+   */
   maxMinutes: number;
   outDir: string;
 }>;
