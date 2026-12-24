@@ -1,6 +1,8 @@
 import type { DeviceInfo, DeviceTarget } from '@agent-device/kernel/device';
 import { runAndroidShell } from './adb.ts';
-import { throwIfAdbDeviceMissing } from './adb-failure.ts';
+import type { AndroidAdbExecutorResult } from './adb-transport.ts';
+import { parseAndroidLaunchablePackages } from './app-parsers.ts';
+import { androidAdbResultError, isAdbHostRefusal, throwIfAdbDeviceMissing } from './adb-failure.ts';
 
 const ANDROID_LAUNCHER_CATEGORY = 'android.intent.category.LAUNCHER';
 const ANDROID_LEANBACK_CATEGORY = 'android.intent.category.LEANBACK_LAUNCHER';
@@ -19,10 +21,10 @@ type AndroidLauncherQuery = 'mobile' | 'tv' | 'auto' | DeviceTarget | undefined;
  * can register under either TV launcher category, so a leanback-only probe misses LAUNCHER-only
  * apps, and an unknown-target probe keeps LAUNCHER first.
  */
-export function androidLauncherCategories(
+function androidLauncherCategories(
   target: AndroidLauncherQuery,
   options: { includeFallbackCategories?: boolean } = {},
-): string[] {
+): [string, ...string[]] {
   if (target === 'tv') {
     return options.includeFallbackCategories
       ? [ANDROID_LEANBACK_CATEGORY, ANDROID_LAUNCHER_CATEGORY]
@@ -38,11 +40,11 @@ export function androidLauncherCategories(
 
 /** The category a launch for this target starts with, without any fallback categories. */
 export function androidLaunchCategory(target: AndroidLauncherQuery): string {
-  return androidLauncherCategories(target)[0]!;
+  return androidLauncherCategories(target)[0];
 }
 
 /** The `cmd package` read of the MAIN activities under a category, of one package when named. */
-export function androidActivityQueryArgs(
+function androidActivityQueryArgs(
   category: string,
   { packageName, userArgs = [] }: Readonly<{ packageName?: string; userArgs?: string[] }> = {},
 ): string[] {
@@ -58,6 +60,25 @@ export function androidActivityQueryArgs(
     category,
     ...(packageName ? [packageName] : []),
   ];
+}
+
+/** The packages with a MAIN activity under a launcher category that counts for the target. */
+export async function listAndroidLaunchablePackages(
+  runShell: (args: string[], options: { allowFailure: true }) => Promise<AndroidAdbExecutorResult>,
+  target: AndroidLauncherQuery,
+): Promise<Set<string>> {
+  const packages = await Promise.all(
+    androidLauncherCategories(target, { includeFallbackCategories: true }).map(async (category) => {
+      const result = await runShell(androidActivityQueryArgs(category), { allowFailure: true });
+      if (result.exitCode === 0) return parseAndroidLaunchablePackages(result.stdout);
+      // A read the device never answered must not list as "no apps".
+      const error = androidAdbResultError('Android device unavailable', result);
+      if (isAdbHostRefusal(error) || error.details?.adbFailure === 'connection_dropped')
+        throw error;
+      return [];
+    }),
+  );
+  return new Set(packages.flat());
 }
 
 type AndroidLauncherResolution =
@@ -93,8 +114,8 @@ export async function resolveAndroidLauncher(
     matches.push({ category, components });
   }
   const chosen = matches.find((match) => match.components.length > 0);
-  if (!chosen) return { kind: 'no-activity' };
-  const component = chosen.components[0]!;
+  const component = chosen?.components[0];
+  if (!chosen || !component) return { kind: 'no-activity' };
   const launchers = matches
     .filter((match) => match.category !== ANDROID_INFO_CATEGORY)
     .flatMap((match) => match.components);
