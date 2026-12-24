@@ -43,10 +43,11 @@ const producer = { lifetimeId: 'lifetime', tenantId: undefined, leaseVerifier: n
 
 /** A killed daemon that its parent has not reaped. */
 async function readZombieIdentity() {
-  const parent = spawn('/bin/sh', ['-c', 'true & echo $!; exec sleep 30']);
+  // The child outlives the `exec`: a shell that sees it exit first reaps it, leaving no zombie.
+  const parent = spawn('/bin/sh', ['-c', 'sleep 1 & echo $!; exec sleep 30']);
   onTestFinished(() => void parent.kill('SIGKILL'));
   const pid = Number(String((await once(parent.stdout, 'data'))[0]));
-  await vi.waitFor(() => expect(isProcessZombie(pid)).toBe(true));
+  await vi.waitFor(() => expect(isProcessZombie(pid)).toBe(true), { timeout: 10_000 });
   const startTime = readProcessStartTime(pid);
   expect(startTime).not.toBeNull();
   return { pid, startTime };
@@ -165,15 +166,19 @@ test.skipIf(process.platform === 'win32').each([
   ['names a live daemon without a start time', () => ({ pid: process.pid, startTime: null }), true],
   ['names a daemon that ended', () => ({ pid: 999_999_999, startTime: 'ended' }), false],
   ['names a killed daemon that is a zombie', readZombieIdentity, false],
-])('a start judges the owner when daemon.json %s', async (_name, readOwner, kept) => {
-  const state = daemonState();
-  const unread = state.start().reserve();
-  const owner = await readOwner();
-  publishDaemonRegistration(state.stateDir, owner);
+])(
+  'a start judges the owner when daemon.json %s',
+  { timeout: 20_000 },
+  async (_name, readOwner, kept) => {
+    const state = daemonState();
+    const unread = state.start().reserve();
+    const owner = await readOwner();
+    publishDaemonRegistration(state.stateDir, owner);
 
-  expect(state.start().diagnostics).toHaveLength(kept ? 1 : 0);
-  expect(fs.existsSync(unread)).toBe(kept);
-});
+    expect(state.start().diagnostics).toHaveLength(kept ? 1 : 0);
+    expect(fs.existsSync(unread)).toBe(kept);
+  },
+);
 
 test.skipIf(process.platform === 'win32')(
   'a daemon sweeps before it listens, and starts when an output cannot be removed',
