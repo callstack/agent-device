@@ -62,6 +62,13 @@ type "Draft\n\n"
     expect(parseYamlDocs(result.yaml)).toEqual([[{ inputText: '   \n' }]]);
   });
 
+  test('keeps a single space on its own line in long text', () => {
+    const text = 'A long first paragraph in an editable note.\n \nNext paragraph.';
+    const result = exportReplayScriptToMaestro(`type ${JSON.stringify(text)}`);
+
+    expect(parseYamlDocs(result.yaml)).toEqual([[{ inputText: text }]]);
+  });
+
   test('exports each app target when a script switches apps and returns', () => {
     const result = exportReplayScriptToMaestro(`open com.example.shop
 open com.example.auth
