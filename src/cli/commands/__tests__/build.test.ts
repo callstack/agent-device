@@ -25,7 +25,7 @@ import {
   approval,
   approvalArgs,
 } from './build.fixtures.ts';
-import { AppError } from '@agent-device/kernel/errors';
+import type { AppError } from '@agent-device/kernel/errors';
 import limrun from '@agent-device/limrun';
 import { startBuildTimings } from '../build-timings.ts';
 import { approvedBuild } from '../build-run.ts';
@@ -590,13 +590,14 @@ test('reports definite refusal separately from a lost reply', async () => {
 });
 
 test('a cancel before dispatch leaves the job unstarted', async () => {
-  const host = fakeBuilder(async () => {
+  const host = fakeBuilder((request, context) => {
     process.listeners('SIGINT').at(-1)!('SIGINT');
-    throw new AppError('COMMAND_FAILED', 'Stopped', { dispatched: 'no' });
+    return limrun().contributes[0]!.build!.run(request, context);
   });
   await withCapturedStderrAsync(async () => {
     await expect(sendBuild(host, approval, fakeDevice().client)).rejects.toMatchObject({
-      details: { reason: 'build_canceled', job: { state: 'not-started' } },
+      code: 'INVALID_ARGS',
+      details: { reason: 'build_canceled', job: { state: 'not-started' }, dispatched: 'no' },
     });
   });
 });

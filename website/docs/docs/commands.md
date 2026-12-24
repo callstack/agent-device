@@ -1802,7 +1802,7 @@ When you build on a saved `connect cloud` session, the CLI sends one receipt to 
 
 The receipt contains a random attempt ID, the builder (`limrun`, `runcloud`, `revyl` or `other`), CLI version, platform, outcome, total milliseconds and nonzero stage times. It includes the configuration and known builder version when available. Failed and canceled builds can include the last stage, and failures can include a reason code.
 
-The receipt excludes project names, paths, file names, bundle IDs, scheme names, messages, vendor job IDs and keys. With a stored login, the CLI renews access before the build and skips the receipt if that access expires before the build finishes. The CLI waits up to one second for delivery. It never saves or retries a build receipt. Delivery does not affect the command result.
+The receipt excludes project names, paths, file names, bundle IDs, scheme names, messages, vendor job IDs and keys. With a stored login, the CLI renews access before the build and skips the receipt if that access expires before the build finishes. It also skips the receipt if another command is using the stored login or fewer than 15 seconds remain on the booking. The CLI waits up to one second for delivery. It never saves or retries a build receipt. Delivery does not affect the command result.
 
 Set `AGENT_DEVICE_NO_CLOUD_RECEIPTS=1` to disable both build and readiness receipts. The CLI still checks availability before booking a device.
 
