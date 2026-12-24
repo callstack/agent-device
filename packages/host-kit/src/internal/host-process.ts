@@ -218,7 +218,7 @@ async function readHostPsRows<Row>(
 }
 
 function parseHostProcessCommandRows(stdout: string): Array<{ pid: number; command: string }> {
-  return parseProcessTableRows(stdout, /^\s*(\d+)()\s+(.+?)\s*$/, (match, pid) => ({
+  return parseProcessTableRows(stdout, /^\s*(\d+)()\s+(.+?)\s*$/s, (match, pid) => ({
     pid,
     command: match[3]!,
   }));
@@ -343,11 +343,11 @@ const PERL_OPTIONS = { allowFailure: false, maxBuffer: 1 << 26 } as const;
 
 /**
  * `ps -o` through `sysctl`, which a macOS sandbox allows while it refuses the setuid `/bin/ps`. The
- * offsets are `struct kinfo_proc`, equal on arm64 and x86_64; every run proves them on its own
- * record, and a record of another size or process fails the read. `KERN_PROCARGS2` answers the
- * argument count, the zero-padded executable path and the arguments, split as `ps` splits them. A
- * named pid has no command when they are withheld, incomplete, or hold text `ps` would escape; the
- * whole list shows the process name. Taint mode ignores `PERL5OPT` and `PERL5LIB`.
+ * offsets are `struct kinfo_proc`, equal on arm64 and x86_64, proved on its own record in every run.
+ * `KERN_PROCARGS2` answers the argument count, the zero-padded executable path and the arguments,
+ * split as `ps` splits them. A named pid has no command when they are withheld, incomplete, or hold
+ * text `ps` would escape, a private-use character, or one this Perl does not know; the whole list
+ * shows the process name. Taint mode ignores `PERL5OPT` and `PERL5LIB`.
  */
 const PERL_PS_SCRIPT = String.raw`
 my ($columns, @pids) = map { /\A([a-z=,]+|[0-9]{1,9})\z/ ? $1 : exit 2 } @ARGV;
@@ -623,7 +623,7 @@ function parseProcessTableRows<T>(
 }
 
 export function parseHostProcessList(stdout: string): HostProcessInfo[] {
-  return parseProcessTableRows(stdout, /^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/, (match, pid, ppid) => ({
+  return parseProcessTableRows(stdout, /^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/s, (match, pid, ppid) => ({
     pid,
     ppid,
     command: match[3]!,

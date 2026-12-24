@@ -12,7 +12,10 @@ vi.mock('@agent-device/host-kit/process', async (importOriginal) => ({
 }));
 
 import { runCmd } from '@agent-device/host-kit/command';
-import { readProcessIdentities } from '@agent-device/host-kit/process';
+import {
+  type HostProcessIdentityFacts,
+  readProcessIdentities,
+} from '@agent-device/host-kit/process';
 import { IOS_DEVICE, IOS_SIMULATOR, MACOS_DEVICE } from './__tests__/device-fixtures.ts';
 import { observeSimulatorBootTimeMs } from './simulator-boot.ts';
 
@@ -23,13 +26,15 @@ const BOOTED_AT = Date.UTC(2024, 0, 15, 10, 20, 30);
 const LAUNCHD = '/usr/bin/coresimd/launchd_sim';
 const BOOTSTRAP = `/data/users/*/library/developer/core simulator/devices/${IOS_SIMULATOR.id}/data/var/run/launchd_bootstrap.plist`;
 
-function launchd(pid: number, bootedAtMs: number, udid: string) {
+type IdentityRow = readonly [pid: number, facts: HostProcessIdentityFacts];
+
+function launchd(pid: number, bootedAtMs: number, udid: string): IdentityRow {
   const command = `${LAUNCHD} -c ${BOOTSTRAP.replace(IOS_SIMULATOR.id, udid)}`;
-  return [pid, { startTime: `posix:${bootedAtMs}`, command, zombie: false }] as const;
+  return [pid, { startTime: `posix:${bootedAtMs}`, command, zombie: false }];
 }
 
 /** The host runs exactly these simulators. */
-function simulatorsRun(...rows: ReturnType<typeof launchd>[]) {
+function simulatorsRun(...rows: IdentityRow[]) {
   const stdout = rows.map(([pid]) => pid).join('\n');
   mockRunCmd.mockResolvedValueOnce({ exitCode: 0, stdout, stderr: '' });
   mockIdentities.mockResolvedValueOnce(new Map(rows));
@@ -95,6 +100,6 @@ test('an absent launchd_sim or a failed probe leaves the caller as cautious as i
   assert.deepEqual(await observeSimulatorBootTimeMs(IOS_SIMULATOR), UNOBSERVED);
   assert.equal(mockIdentities.mock.calls.length, 0);
 
-  simulatorsRun([4242, { startTime: null, command: null, zombie: null }] as never);
+  simulatorsRun([4242, { startTime: null, command: null, zombie: null }]);
   assert.deepEqual(await observeSimulatorBootTimeMs(IOS_SIMULATOR), UNOBSERVED);
 });

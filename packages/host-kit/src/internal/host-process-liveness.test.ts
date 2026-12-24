@@ -25,6 +25,7 @@ import {
   processStartTimesDiffer,
 } from './host-process.ts';
 import { mockLinuxProcessStatAbsent } from './host-proc.fixtures.ts';
+import { assertProcessTableNotRefused } from './owner-identity.ts';
 
 const readFile = fs.readFileSync;
 
@@ -671,9 +672,21 @@ for (const perl of ['answers', 'is refused'] as const) {
     assert.equal(readHostProcessIdentityObservations([4242]).size, 0);
     // Only a caller that asks for the refusal hears it; any other failed read stays unknown.
     assert.throws(() => readProcessStartTime(4242, true), isProcessTableRefused);
+    assert.throws(assertProcessTableNotRefused, isProcessTableRefused);
     mockRunCmdSync.mockImplementation(() => {
       throw new Error('ps timed out');
     });
     assert.equal(readProcessStartTime(4242, true), null);
+    assertProcessTableNotRefused();
   });
 }
+
+test('a command keeps its Unicode line and paragraph separators', async () => {
+  const command = '/tmp/a\u2028b\u2029c/launchd_sim x';
+  psAnswersIdentity({ command: `4242 ${command}\n` });
+  assert.equal((await readProcessIdentityFacts(4242)).command, command);
+  const runCommand = async () => ({ stdout: `4242 1 ${command}\n`, stderr: '', exitCode: 0 });
+  assert.deepEqual(await listHostProcesses({ timeoutMs: 1000, runCommand }), [
+    { pid: 4242, ppid: 1, command },
+  ]);
+});
