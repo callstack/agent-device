@@ -191,24 +191,25 @@ extension RunnerTests {
   private static let textInputTypes: [XCUIElement.ElementType] = [.textField, .secureTextField, .searchField, .textView]
 
 #if os(iOS) && targetEnvironment(simulator)
-  /// The inputs of one window at `point`. A window with one input is read through a single listing of
-  /// every input type. The first input of any type is also the first of its own type, so the handle
-  /// binds to index 0 of the type that read names. A later mixed index can name another input when the
-  /// tree changes between reads, so a window with several inputs is listed by type.
+  /// The inputs of one window at `point`. A query for every input type without an index snapshots only
+  /// when it matches one element, so that snapshot proves the window's sole input and names its type.
+  /// Any other window is listed by type. Existence is read first, because the snapshot of a query with
+  /// no match throws only after about two seconds; one with several matches throws at once.
   private func fillTextInputs(
     in root: XCUIElement,
     point: CGPoint,
     contentTranslation: TextEntryContentTranslation
   ) -> [ResolvedTextEntryInput] {
     let predicate = NSPredicate(format: "elementType IN %@", Self.textInputTypes.map { NSNumber(value: $0.rawValue) })
-    let listed = listTextInputs(root.descendants(matching: .any).matching(predicate))
-    guard listed.count == 1 else {
-      return listed.isEmpty
-        ? [] : queryTextInputs(in: [root], point: point, contentTranslation: contentTranslation, shouldStop: { false })
+    let sole = root.descendants(matching: .any).matching(predicate).element
+    guard sole.exists, let snapshot = try? sole.snapshot() else {
+      return queryTextInputs(in: [root], point: point, contentTranslation: contentTranslation, shouldStop: { false })
     }
-    guard let read = ResolvedTextEntryInput(readingListed: listed[0], contentTranslation: contentTranslation),
-          textInput(read, holds: point) else { return [] }
-    return [read.bound(to: root.descendants(matching: read.attributes.elementType).element(boundBy: 0))]
+    let input = ResolvedTextEntryInput(
+      element: root.descendants(matching: snapshot.elementType).element(boundBy: 0),
+      snapshot: snapshot, contentTranslation: contentTranslation
+    )
+    return textInput(input, holds: point) ? [input] : []
   }
 #endif
 

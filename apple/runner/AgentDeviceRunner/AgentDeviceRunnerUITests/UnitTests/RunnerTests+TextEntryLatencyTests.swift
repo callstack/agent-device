@@ -102,7 +102,7 @@ extension RunnerTests {
     let point = CGPoint(x: field.frame.midX, y: field.frame.midY)
     textInputListingsForTesting = 0
     let inputs = try textInputCandidatesAt(app: app, point: point, contentTranslation: .none, forFill: true)
-    XCTAssertEqual(textInputListingsForTesting, 1, "Fill lists the window once for every input type")
+    XCTAssertEqual(textInputListingsForTesting, 0, "Fill reads a window's sole input without a listing")
     let handle = try XCTUnwrap(inputs.first?.element)
     field.tap()
     let mixed = app.descendants(matching: .any).matching(NSPredicate(
@@ -112,12 +112,14 @@ extension RunnerTests {
     XCTAssertEqual(try handle.snapshot().identifier, "agent-device-hardware-keyboard-input")
   }
 
-  /// A text view that appears after the inputs are listed and before the first of them is read shifts
-  /// every index that spans input types. The lookup still names the field at the point. Two fields are
-  /// read one by one, and four are pruned by their recorded boxes first.
+  /// A text view that appears before the first input is read shifts every index that spans input types.
+  /// The lookup still names the field at the point. A sole field stops being the sole input, two fields
+  /// are read one by one, and four are pruned by their recorded boxes first.
   @MainActor
   func testFillLookupKeepsItsFieldWhenATextViewAppearsBeforeTheRead() throws {
-    for (extraFields, filled) in [(1, 1), (3, 2)] {
+    for (extraFields, filled) in [
+      (0, "agent-device-hardware-keyboard-input"), (1, "agent-device-extra-input-1"), (3, "agent-device-extra-input-2"),
+    ] {
       app.launchArguments = [
         "--agent-device-text-entry-regression", "--agent-device-insert-text-view-on-focus",
         "-agent-device-text-entry-extra-fields", "\(extraFields)",
@@ -125,7 +127,7 @@ extension RunnerTests {
       app.launch()
       defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
       let first = app.textFields["agent-device-hardware-keyboard-input"]
-      let field = app.textFields["agent-device-extra-input-\(filled)"]
+      let field = app.textFields[filled]
       XCTAssertTrue(field.waitForFixtureExistence(timeout: appExistenceTimeout))
       let point = CGPoint(x: field.frame.midX, y: field.frame.midY)
 
@@ -134,8 +136,8 @@ extension RunnerTests {
       }
 
       XCTAssertTrue(app.textViews["inserted-text-view"].exists, "the tree did not change during the lookup")
-      XCTAssertEqual(inputs.map { $0.identity?.identifier }, [field.identifier])
-      XCTAssertEqual(try inputs.first?.element.snapshot().identifier, field.identifier)
+      XCTAssertEqual(inputs.map { $0.identity?.identifier }, [filled])
+      XCTAssertEqual(try inputs.first?.element.snapshot().identifier, filled)
     }
   }
 
