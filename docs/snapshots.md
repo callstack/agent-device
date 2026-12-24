@@ -503,7 +503,7 @@ same native facts.
   view an app marked checkable. Android reports it as `true` or `false` on those nodes only; a node
   that cannot be checked, or an older helper APK, omits the field. Snapshot text marks the node
   `[checked]` or `[unchecked]`, so a toggle that reads as plain text is one Android did not report as
-  checkable. On iOS and the macOS runner, native switches, checkboxes, radio buttons, and toggles
+  checkable. On iOS and macOS, native switches, checkboxes, radio buttons, and toggles
   carry `checked` when their native value reports a boolean state; an unavailable or unrecognized
   state stays absent.
 - `editable` is the native text-entry capability when available. `is editable` returns false for a
