@@ -617,8 +617,8 @@ function parseProcessTableRows<Field extends string>(
     const groups = rowPattern.exec(line)?.groups;
     const pid = Number(groups?.pid);
     const ppid = Number(groups?.ppid);
-    if (!(pid > 0) || !hasGroups(groups, fields)) continue;
-    rows.push({ ...groups, pid, ppid: ppid > 0 ? ppid : undefined });
+    if (!Number.isInteger(pid) || pid <= 0 || !hasGroups(groups, fields)) continue;
+    rows.push({ ...groups, pid, ppid: Number.isInteger(ppid) && ppid > 0 ? ppid : undefined });
   }
   return rows;
 }
