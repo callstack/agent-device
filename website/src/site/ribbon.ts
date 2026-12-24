@@ -82,6 +82,14 @@ const script = `(() => {
   const el = document.currentScript && document.currentScript.previousElementSibling;
   if (!el || !el.hasAttribute('data-ribbon')) return;
   const key = el.dataset.key;
+  if (key === 'ribbon-dismissed:devicerouter-launch-2026-12') {
+    const link = el.querySelector('.ad-ribbon-link');
+    const track = () => window.gtag?.('event', 'devicerouter_ribbon_click');
+    link.addEventListener('click', track);
+    link.addEventListener('auxclick', (event) => {
+      if (event.button === 1) track();
+    });
+  }
   let closed = false;
   const stored = () => {
     try {
