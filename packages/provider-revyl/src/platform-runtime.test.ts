@@ -16,6 +16,7 @@ import type {
   MaterializedAppSource,
 } from '@agent-device/contracts/app-deployment-runtime';
 import { createRevylPlatformRuntimeOwner } from './platform-runtime.ts';
+import { liveSessionUnavailable } from './interaction-operations.ts';
 import type { RevylDeploymentSession } from './deployment.ts';
 import type { RevylClient } from './revyl-client.ts';
 
@@ -25,6 +26,15 @@ const IOS_DEVICE: DeviceInfo = {
   id: 'revyl:ios:lease-1',
   name: 'Revyl ios run-1',
   kind: 'simulator',
+  target: 'mobile',
+  booted: true,
+};
+
+const ANDROID_DEVICE: DeviceInfo = {
+  platform: 'android',
+  id: 'revyl:android:lease-1',
+  name: 'Revyl android run-1',
+  kind: 'emulator',
   target: 'mobile',
   booted: true,
 };
@@ -133,6 +143,27 @@ test('a live session binds settings and reaches the interactor with the setting 
   assert.ok(binding.operations.setSetting);
   await binding.operations.setSetting({ setting: 'appearance', state: 'dark' } as never);
   assert.deepEqual(calls[0]?.slice(0, 2), ['appearance', 'dark']);
+});
+
+test('a live Android session binds the display density read and returns the density', async () => {
+  const interactor = { readDisplayDensity: async () => 2.625 } as unknown as Interactor;
+  const binding = await bind(owner({ hasLiveSession: true, interactor }), ANDROID_DEVICE);
+  assert.ok(binding.operations.readDisplayDensity);
+  assert.equal(await binding.operations.readDisplayDensity({}), 2.625);
+});
+
+test('a live iOS session binds no display density read', async () => {
+  const interactor = { readDisplayDensity: async () => 3 } as unknown as Interactor;
+  const binding = await bind(owner({ hasLiveSession: true, interactor }));
+  assert.equal(binding.facts.operations.readDisplayDensity.available, false);
+  assert.equal(binding.operations.readDisplayDensity, undefined);
+});
+
+test('an ended Android session refuses the display density read for the missing session', async () => {
+  const interactor = { readDisplayDensity: async () => 2.625 } as unknown as Interactor;
+  const binding = await bind(owner({ hasLiveSession: false, interactor }), ANDROID_DEVICE);
+  assert.deepEqual(binding.facts.operations.readDisplayDensity, liveSessionUnavailable);
+  assert.equal(binding.operations.readDisplayDensity, undefined);
 });
 
 test('a session that has ended reports the refused facts and binds no device action', async () => {
@@ -248,17 +279,7 @@ test.each([
 ] as const)(
   'a live %s session forwards the daemon-derived materialization deadline to the executor',
   async (platform, executorKey) => {
-    const device: DeviceInfo =
-      platform === 'ios'
-        ? IOS_DEVICE
-        : {
-            platform: 'android',
-            id: 'revyl:android:lease-1',
-            name: 'Revyl android run-1',
-            kind: 'emulator',
-            target: 'mobile',
-            booted: true,
-          };
+    const device = platform === 'ios' ? IOS_DEVICE : ANDROID_DEVICE;
     const prepareArtifact = vi.fn(
       async (
         _input: MaterializeAppSourceInput,

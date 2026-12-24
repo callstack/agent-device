@@ -223,7 +223,7 @@ function revylOperationFacts(
       querySelector: elementTextUnavailable,
     }),
     ...viewportRuntimeOperationFacts({ setViewport: viewportUnavailable }),
-    ...revylInteractionOperationFacts(),
+    ...revylInteractionOperationFacts(device),
     ...elementTextRuntimeOperationFacts({ readTextAtPoint: elementTextUnavailable }),
     ...revylNavigationOperationFacts(device),
     ...revylUnsupportedOperationFacts(),

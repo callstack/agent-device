@@ -356,6 +356,20 @@ test('a direct attachment sends device actions and the upload straight to Revyl 
   assert.equal(revylBackend.seen[3]?.authorization, undefined);
 });
 
+test('a direct attachment reads the display density from its device session URL with the token', async () => {
+  const revylBackend = await fakeRevyl({
+    [`GET ${DEVICE_SESSION}`]: { body: { device_scale_factor: 2.625 } },
+  });
+  const runtime = await directRuntime();
+  const device = await liveDevice(runtime);
+
+  assert.equal(await runtime.getInteractor(device)?.readDisplayDensity?.(), 2.625);
+
+  const read = revylBackend.seen.at(-1);
+  assert.equal(`${read?.method} ${read?.url}`, `GET ${REVYL}${DEVICE_SESSION}`);
+  assert.equal(read?.authorization, `Bearer ${TOKEN}`);
+});
+
 test('the idle-clock refresh reaches Revyl through the device proxy', async () => {
   const revylBackend = await fakeRevyl();
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });

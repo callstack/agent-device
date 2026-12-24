@@ -28,10 +28,10 @@ const REVYL_ATTACHMENT_REASONS = {
 
 /**
  * Where an attached session's calls go, with the token they carry: device actions under
- * `deviceProxyUrl` on Revyl. The upload URL request goes to the Router's `router.uploadUrlEndpoint`
- * with `router.token` when the attachment names one, and under `deviceSessionUrl` on Revyl otherwise.
- * The install request goes to `router.installEndpoint` when the attachment names one, and to the
- * device proxy otherwise.
+ * `deviceProxyUrl` on Revyl, and the session read at `deviceSessionUrl`. The upload URL request goes
+ * to the Router's `router.uploadUrlEndpoint` with `router.token` when the attachment names one, and
+ * under `deviceSessionUrl` on Revyl otherwise. The install request goes to `router.installEndpoint`
+ * when the attachment names one, and to the device proxy otherwise.
  */
 export type RevylAttachedRoute = Readonly<{
   deviceProxyUrl: string;

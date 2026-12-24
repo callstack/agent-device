@@ -19,6 +19,7 @@ import {
 } from './credentials.ts';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type {
+  RevylDeviceSession,
   RevylDeviceSessionStopResponse,
   RevylInstallAccepted,
   RevylInstallStatus,
@@ -39,6 +40,7 @@ const REVYL_ATTRIBUTION = 'agent-device';
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 /** How long `start_device` may take to answer: Revyl assigns a worker and boots the device in it. */
 export const REVYL_START_DEVICE_TIMEOUT_MS = 120_000;
+const DEVICE_SESSION_READ_TIMEOUT_MS = 5_000;
 const RETRY_DELAYS_MS = [500, 1_500] as const;
 
 /** Device-proxy actions Revyl answers to a GET; every other action is a POST. */
@@ -159,6 +161,7 @@ export type RevylClient = Readonly<{
     body?: unknown,
     signal?: AbortSignal,
   ): Promise<RevylWorkerActionResponse>;
+  getDeviceSession(sessionId: string, signal?: AbortSignal): Promise<RevylDeviceSession | null>;
   stopDeviceSession(sessionId: string): Promise<RevylDeviceSessionStopResponse>;
   /** Presigned URLs for one build the session installs. */
   createSessionArtifactUpload(
@@ -218,6 +221,7 @@ export function createRevylActionClient(
     getWorkerHierarchy: client.getWorkerHierarchy,
     captureWorkerScreenshot: client.captureWorkerScreenshot,
     workerAction: client.workerAction,
+    getDeviceSession: client.getDeviceSession,
     createSessionArtifactUpload: client.createSessionArtifactUpload,
     uploadSessionArtifact: client.uploadSessionArtifact,
     startInstall: client.startInstall,
@@ -352,6 +356,19 @@ function createRoutedClient(options: RevylRouteOptions): RevylClient {
       });
       assertWorkerActionSuccess(request, response, errorText);
       return response;
+    },
+    getDeviceSession(sessionId, signal) {
+      return json<RevylDeviceSession | null>({
+        method: 'GET',
+        path:
+          attached?.sessionPath ??
+          `/api/v1/execution/device-sessions/${encodeURIComponent(sessionId)}`,
+        route: 'session',
+        // One budget with no resends, so a stalled route cannot hold the request that reads it.
+        timeoutMs: DEVICE_SESSION_READ_TIMEOUT_MS,
+        retry: false,
+        ...(signal === undefined ? {} : { signal }),
+      });
     },
     async stopDeviceSession(sessionId) {
       const response = await json<RevylDeviceSessionStopResponse>({
@@ -910,11 +927,12 @@ export function isRevylSessionGone(error: unknown): boolean {
 }
 
 /**
- * The paths an attached session's client calls: device actions under one base, and its upload URL
- * on Revyl, or the Router's routes when the attachment names them.
+ * The paths an attached session's client calls: device actions under one base, its session and
+ * upload URL on Revyl, or the Router's routes when the attachment names them.
  */
 type AttachedPaths = Readonly<{
   actionBase: string;
+  sessionPath: string;
   uploadUrlPath: string;
   router: RevylRouterRoute | undefined;
 }>;
@@ -934,9 +952,11 @@ function resolveRevylRoute(options: RevylRouteOptions): {
   }
   const route = options.attached;
   // The plugin admitted both URLs only on the Revyl origin, so their paths alone address them.
+  const sessionPath = new URL(route.deviceSessionUrl).pathname;
   const attached = {
     actionBase: new URL(route.deviceProxyUrl).pathname,
-    uploadUrlPath: `${new URL(route.deviceSessionUrl).pathname}/artifacts/upload-url`,
+    sessionPath,
+    uploadUrlPath: `${sessionPath}/artifacts/upload-url`,
     router: route.router,
   };
   return { attached, backendUrl: REVYL_DEFAULT_BACKEND_URL, bearer: route.token };
