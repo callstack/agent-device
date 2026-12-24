@@ -2964,7 +2964,9 @@ The scoped credential ends at its expiry time, or earlier if its issuer rejects 
 
 `vendor_unavailable` can mean a busy device or a provider outage. If the provider cannot preload the app from `--app-url`, you get `app_preload_failed`. Neither booking refusal starts a session. Check the service message and wait the reported delay before retrying. With `--json`, read `error.message`, `error.details.reason` and, when available, `error.details.retryAfterSeconds`. For these refusals, the CLI shows only short, plain service messages. It accepts `Retry-After` in whole seconds up to 86,400 (one day) and ignores HTTP dates.
 
-A failed renewal leaves an established session running. Connect again later or run `disconnect` to end it. If renewal fails during the first connection check, `connect` rolls back the new session. Follow any cleanup instructions before booking again.
+For a new booking that returns `vendor_unavailable`, run `connect` again or choose another `--vendor`. For `app_preload_failed`, check that `--app-url` serves the app archive and run `connect` again.
+
+If renewal of an established session returns `vendor_unavailable`, the session keeps running. Connect again later or run `disconnect` to end it. If renewal fails during the first connection check, `connect` rolls back the new session. Follow any cleanup instructions before booking again.
 
 `client_upgrade_required` means the cloud service needs a newer agent-device for the request. The hint shows the server's explanation, or a generic one when the server sends none, followed by the upgrade command, `npm install -g agent-device@latest`. `cloud_session_ended` means the cloud session ended or its deadline passed; run `disconnect --session <name>`, then `connect` to book a new session. Name `default` when you connected without `--session`.
 

@@ -3,7 +3,6 @@
 // refusal are micro-USD strings, shown as dollars (see cloud-account-blockers.ts).
 
 import { AppError, CLOUD_ATTACHMENT_REASONS } from '@agent-device/kernel/errors';
-import { matchSecretTokens } from '@agent-device/kernel/redaction';
 import { isCanonicalPackageName } from '@agent-device/contracts/hosted-attachment';
 import {
   cloudRejectionCode,
@@ -93,15 +92,33 @@ export function genericCreateRejection(
 }
 
 function bookingProse(value: unknown): string | undefined {
-  if (typeof value !== 'string' || value.length > 300) return;
+  if (typeof value !== 'string' || value.length > 300 || /\bbearer\b/i.test(value)) return;
   for (const word of value.split(' ')) {
     if (!word) continue;
     if (!/[\p{L}\p{Nd}]/u.test(word)) return;
     if (!/^(?:[\p{L}'’()-]{1,24}|\p{Nd}{1,4})(?:[.,?!;]|\.{3})?$/u.test(word)) return;
   }
-  if ([...matchSecretTokens(value)].length) return;
   return value.trim() || undefined;
 }
+
+type BookingRefusal = (typeof CLOUD_SESSION_API_REASONS)[
+  | 'vendorUnavailable'
+  | 'appPreloadFailed']['reason'];
+const BOOKING_REFUSALS: Record<
+  BookingRefusal,
+  { fallback: string; step: string; retriable: boolean }
+> = {
+  vendor_unavailable: {
+    fallback: 'A busy device or a provider outage may have prevented the booking.',
+    step: 'Run agent-device connect again, or choose another offering with --vendor.',
+    retriable: true,
+  },
+  app_preload_failed: {
+    fallback: 'The cloud provider could not preload the app from --app-url.',
+    step: 'Check that --app-url serves the app archive, then run agent-device connect again.',
+    retriable: false,
+  },
+};
 
 function bookingWait(seconds: number): string {
   return `Wait ${seconds} s before retrying.`;
@@ -109,25 +126,19 @@ function bookingWait(seconds: number): string {
 
 export function serverCreateRejection(
   status: number,
-  reason: (typeof CLOUD_SESSION_API_REASONS)['vendorUnavailable' | 'appPreloadFailed']['reason'],
+  reason: BookingRefusal,
   raw: unknown,
   delay?: number,
 ): AppError {
-  const vendor = reason === CLOUD_SESSION_API_REASONS.vendorUnavailable.reason;
-  const fallback = vendor
-    ? 'A busy device or a provider outage may have prevented the booking.'
-    : 'The cloud provider could not preload the app from --app-url.';
+  const { fallback, step, retriable } = BOOKING_REFUSALS[reason];
   const retry = delay === undefined ? '' : ' ' + bookingWait(delay);
-  const step = vendor
-    ? ' Run agent-device connect again, or choose another offering with --vendor.'
-    : '';
   const makeError = (text: string) =>
     new AppError('COMMAND_FAILED', `Booking refused (${reason}). ${text}`, {
       status,
       reason,
       ...(delay !== undefined && { retryAfterSeconds: delay }),
-      ...(vendor && { retriable: true }),
-      hint: `Nothing was booked.${retry}${step}`,
+      ...(retriable && { retriable }),
+      hint: `Nothing was booked.${retry} ${step}`,
     });
   const message = bookingProse(raw);
   const plain = makeError(fallback);

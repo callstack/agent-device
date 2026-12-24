@@ -242,9 +242,10 @@ reached Revyl, so check whether the app installed before you retry.
 - `client_upgrade_required` from `connect cloud`: this agent-device is too old to book Revyl
   through DeviceRouter. Run `npm install -g agent-device@latest`, then connect again.
 - `vendor_unavailable` can mean a busy device or a provider outage. A refused booking starts no
-  session. Wait the reported delay before retrying, or choose another `--vendor`. A failed renewal
-  leaves an established session running. If renewal fails during the first connection check,
-  `connect` rolls back the new session.
+  session. Wait the reported delay and run `connect` again, or choose another `--vendor`.
+  If renewal of an established session returns `vendor_unavailable`, the session keeps running.
+  Run `connect` again later or `disconnect` to end it. If renewal fails during the first connection
+  check, `connect` rolls back the new session.
 
 ## Use it from JavaScript
 

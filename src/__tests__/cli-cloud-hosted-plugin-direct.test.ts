@@ -438,6 +438,8 @@ test.each([
   'token=secret',
   '{"secret":"private"}',
   'Bearer another-secret',
+  "Rejected Bearer '-vQxK--jYpTuHLdWfYgH-A'.",
+  'Rejected bEaReR.',
   'cloud-api-test-key',
   token,
   'abcdefghijklmnopqrstuvwxy',
@@ -467,6 +469,7 @@ test.each([
       preload ? 'could not preload the app' : 'busy device or a provider outage',
     );
     expect(output).toContain('12 s');
+    if (preload) expect(output).toContain('Check that --app-url serves the app archive');
     if (json)
       expect(JSON.parse(refused.stdout).error.details).toMatchObject({
         reason: preload ? 'app_preload_failed' : 'vendor_unavailable',
