@@ -47,7 +47,8 @@ Expo Simulators and Simlock pools need no plugin. The table shows which capabili
 | Limrun | iOS | `app-install`, `viewer`, `startup-app-url`, `metro-tunnel` |
 | Limrun | Android | `app-install`, `viewer`, `startup-app-url`, `adb`, `metro-tunnel` |
 | Revyl | iOS and Android | `app-install`; no viewer and no start-time app URL |
-| ADC | Android phones and Android TV | `app-install`, `adb`, `viewer` |
+| ADC | Android phones | `app-install`, `adb`, `viewer`, `metro-tunnel` |
+| ADC | Android TV | `app-install`, `adb`, `viewer` |
 | run.cloud | iOS and Android | `viewer` |
 
 ### How do I choose an Android emulator for an AI agent?
@@ -119,13 +120,19 @@ Device Router shows waived amounts separately. It charges $0 for device pools an
 
 ### Metro hot reload
 
-With a local daemon and a Limrun device, start Metro in your project and run `agent-device open <app> --metro-port 8085` after `connect cloud`. Substitute your port. The client verifies the project before opening the app. No public tunnel is needed. Close or disconnect to remove the route. If your CI job cannot expose Metro publicly, use `--vendor limrun --needs metro-tunnel`. The capability alone also matches public tunnels.
+To book an ADC Android phone for Metro, use version 0.22.11 or later of both `agent-device` and `@agent-device/adc`. Without `--vendor adc`, DeviceRouter sends a `metro-tunnel` request to another provider even if you name the device. Replace `metro-phone` with a unique session name for each job.
+
+```bash
+agent-device connect cloud --platform android --max-minutes 10 --max-usd 0.50 --vendor adc --needs metro-tunnel --session metro-phone
+```
+
+With a local daemon and an ADC Android phone or a Limrun device, start Metro in your project and run `agent-device open <app> --metro-port 8085 --session metro-phone` after `connect cloud`. Substitute your port. The client verifies the project before opening the app. No public tunnel is needed. When you finish, run `agent-device disconnect --session metro-phone` to remove the route and release the device. For Limrun, book with `--vendor limrun --needs metro-tunnel`. The capability alone also matches public tunnels.
 
 - **Limrun Android:** verified live with a development client and Metro over `adb reverse`.
 - **Limrun iOS:** verified live. `--metro-port` forwards `localhost:<port>` through the instance's destination tunnel with network inspection off. Network capture uses the same tunnel, so a session that already captures traffic must route Metro through it. See [local Metro on Limrun](/docs/limrun#connect-an-app-to-local-metro).
 - **Expo Simulators iOS:** verified live. Run the app in Expo Go and start Metro with `expo start --tunnel`.
 - **Expo Simulators Android:** use a development APK that accepts a Metro URL. Start a [public Metro tunnel](https://docs.expo.dev/eas/simulators/how-to/iterate-on-your-code/) with `npx expo start --tunnel` before booking. Install the APK and open the development client link in the app. For example, run `agent-device open <package> "<scheme>://expo-development-client/?url=<encoded-public-metro-url>" --session <name>` with your app’s registered scheme and URL-encoded tunnel URL. Keep the custom scheme when naming a package. A plain HTTP URL can fail if the app has no matching handler. With no package, `agent-device open "http://localhost:8081" --session <name>` can open the browser instead. The emulator’s `10.0.2.2` reaches its remote host, so `--metro-port` alone cannot reach your CI container.
-- **ADC Android:** with a local daemon, `open --metro-port` forwards Metro through the lease’s private ADB server. See [local Metro on ADC](/docs/adc#connect-a-development-build-to-local-metro).
+- **ADC Android:** verified live on an Android phone. Fast Refresh preserved app state. `open --metro-port` forwards Metro through the lease’s private ADB server. Metro on ADC Android TV has not been verified. See [local Metro on ADC](/docs/adc#connect-a-development-build-to-local-metro).
 
 ## Bring your own account
 

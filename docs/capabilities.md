@@ -15,7 +15,7 @@ agent-device capabilities --platform ios --device "iPhone 17 Pro"
 agent-device capabilities --session my-session --json
 ```
 
-A provider column answers for that provider in its default configuration. Provider credentials, device selection, and artifact retrieval live on the provider pages. For the ADC, Expo Simulators, run.cloud, and Simlock pools columns of [DeviceRouter](https://agent-device.dev/router), a cell reads "per plugin docs" when it comes from the plugin documentation, "per the commands reference" and "per the CLI argument check" when it comes from that source, "verified live" with a date when a live run confirmed it, and **unverified** when no source covers it yet. The provider router capabilities are listed on [Device clouds](/docs/device-clouds#devicerouter).
+A provider column answers for that provider in its default configuration. Provider credentials, device selection, and artifact retrieval live on the provider pages. For the ADC, Expo Simulators, run.cloud, and Simlock pools columns of [DeviceRouter](https://agent-device.dev/router), a cell reads "per plugin docs" when it comes from the plugin documentation, "Supported by the plugin" when the plugin code confirms support, "per the commands reference" and "per the CLI argument check" when it comes from that source, "verified live" with a date when a live run confirmed it, and **unverified** when no source covers it yet. The provider router capabilities are listed on [Device clouds](/docs/device-clouds#devicerouter).
 
 ## Inspect and verify the UI
 
@@ -187,9 +187,9 @@ What a **Yes** does not claim:
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | [Open and close apps, URLs, and deep links](/docs/commands#navigation) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | unverified | unverified | unverified | unverified |
 | [Install and reinstall an app](/docs/commands#app-install-in-place) | Yes | Yes | No | No | Yes | Yes | Install only; reinstall refuses because Revyl cannot uninstall | Install only; reinstall refuses because Revyl cannot uninstall | Install: yes (per plugin docs) | Install: yes (per plugin docs) | Install: yes, verified live 2026-12-11 on iOS; reinstall unverified | Simlock refuses worker paths with `INVALID_ARGS` reason `REFUSED_BY_SIMLOCK` and requires an upload (per the Simlock proxy docs); a public agent-device daemon refuses host paths with `REMOTE_HOST_INPUT_DENIED` (per the commands reference); install itself unverified |
-| [Uninstall an app](/docs/commands#app-uninstall) | No | No | No | No | Yes | Yes | No | No | unverified | unverified | unverified | unverified |
-| [Install from a source URL](/docs/commands#app-install-from-source-url) | Yes | Yes | No | No | Yes | Yes | Yes | Yes | unverified | unverified | unverified | Requires an HTTP(S) URL, or the CLI returns `INVALID_ARGS` (per the CLI argument check); URL installation unverified |
-| [Installed app list](/docs/commands#app-state-and-app-lists) | No | No | No | No | Yes | Yes | No | No | unverified | unverified | unverified | unverified |
+| [Uninstall an app](/docs/commands#app-uninstall) | No | No | No | No | Yes | Yes | No | No | Supported by the plugin; unverified live | unverified | unverified | unverified |
+| [Install from a source URL](/docs/commands#app-install-from-source-url) | Yes | Yes | No | No | Yes | Yes | Yes | Yes | Supported by the plugin for APKs; unverified live | unverified | unverified | Requires an HTTP(S) URL, or the CLI returns `INVALID_ARGS` (per the CLI argument check); URL installation unverified |
+| [Installed app list](/docs/commands#app-state-and-app-lists) | No | No | No | No | Yes | Yes | No | No | Supported by the plugin; unverified live | unverified | unverified | unverified |
 | [Foreground app state](/docs/commands#app-state-and-app-lists) | No | No | No | No | XCTest foreground state; without runner state, checks the instance and returns session identity only | Yes | No | No | unverified | unverified | unverified | unverified |
 | [App switcher](/docs/commands#navigation) | Yes | Yes | Yes | Yes | Yes | Yes | No | No | unverified | unverified | unverified | unverified |
 | [Get the device ready and boot simulators and emulators](/docs/commands#navigation) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | unverified | unverified | unverified | unverified |

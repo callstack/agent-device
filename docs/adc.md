@@ -6,16 +6,15 @@ The private server sets `ADB_BURST_MODE=1` regardless of your shell setting. Whe
 
 `settings text-size` reads the device font scale. `settings location on|off`, `settings appearance` and `settings locale` change the leased device as they change a local Android phone. `settings permission` changes only the session app: open the app first, and do not name another app with `--app`. `settings location set` needs an emulator and fails with `UNSUPPORTED_OPERATION` and reason `unsupported-device-kind`. Other settings are unavailable on ADC devices.
 
-From a checkout containing the ADC plugin on `0.22`, you can build and install the plugin before its npm release.
+The features on this page require version 0.22.11 or later of both `agent-device` and `@agent-device/adc`. Install the ADC plugin from npm.
 
 ```bash
-pnpm --filter @agent-device/adc pack --pack-destination /tmp
-agent-device plugins add /tmp/agent-device-adc-0.22.0-dev.2.tgz
+agent-device plugins add @agent-device/adc
 ```
 
 ### Android builds
 
-Include `arm64-v8a` libraries for ARM64-only images. An x86_64-only APK cannot run on those images. The plugin gives `adb install` 120 seconds, including transfer. The largest APK that fits depends on upload speed. For large development builds, remove unused ABIs or use a smaller test APK.
+Include `arm64-v8a` libraries for ARM64-only images. An x86_64-only APK cannot run on those images. Starting with 0.22.11, the plugin sets the `adb install` timeout based on APK size, from 120 to 300 seconds including transfer. The largest APK that fits depends on upload speed. For large development builds, remove unused ABIs or use a smaller test APK.
 
 The lease uses a private ADB server. The device may be absent from your default `adb devices` list.
 
@@ -33,6 +32,8 @@ agent-device disconnect --session tv
 ```
 
 Use `--target mobile` for a phone. The provider verifies the workspace key at connect time, creates the lease on first use and releases it on teardown. Direct bookings have a two-hour maximum from creation. For a self-hosted ADC instance, set `ADC_API_URL` to its trusted HTTPS origin. Both connection modes verify the WebSocket endpoint against this origin.
+
+If the ADB tunnel drops, the daemon keeps ownership of the device until ADC confirms release.
 
 ### Attach to an existing lease
 
