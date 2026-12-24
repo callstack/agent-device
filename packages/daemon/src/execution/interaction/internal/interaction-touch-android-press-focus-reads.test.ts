@@ -227,8 +227,8 @@ test('an unknown focus after the press reads the blocking dialog again after the
   expect(response).toMatchObject({ ok: true });
   // The shared read walks both window dumps. The escape guard's foreground read walks both window
   // dumps and the activity dump. The after-command check walks both window dumps again, so it is not
-  // older than the guard's reads. Separate reads cost 9: the guard also read app focus over the same
-  // window dumps.
+  // older than the guard's reads. Separate reads cost 8: the guard also read app focus over the same
+  // three dumps.
   expect(dumps).toEqual({ pre: 1, post: 7 });
 });
 
