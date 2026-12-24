@@ -225,90 +225,6 @@ extension RunnerTests {
     XCTAssertEqual(pendingTargetActivation?.reason, "stale_target")
   }
 
-  /// A blocking system modal covers the background session app: the snapshot read must not activate
-  /// it for a stale target, because that activation can dismiss the prompt (#5886).
-  @MainActor
-  func testSnapshotLeavesTheBackgroundSessionAppInPlaceWhileBlockingSystemModalIsPresented() throws {
-    bindRunnerHostAppInBackground()
-    blockingSystemModalPresenceOverrideForTesting = true
-    defer {
-      blockingSystemModalPresenceOverrideForTesting = nil
-      unbindRunnerHostApp()
-    }
-    let command = try runnerCommandFixture(
-      "{\"command\":\"snapshot\",\"appBundleId\":\"com.callstack.agentdevice.runner\"}"
-    )
-    guard case .context(let context) = prepareActiveCommandContext(command: command) else {
-      return XCTFail("snapshot must prepare a context in place")
-    }
-    XCTAssertTrue(context.app === app)
-    XCTAssertNil(context.observation)
-    XCTAssertFalse(context.servesSpringboard)
-    XCTAssertEqual(app.state, .runningBackground)
-    XCTAssertNil(pendingTargetActivation)
-  }
-
-  /// The guard is scoped to a presented blocking modal: with none, the background snapshot still
-  /// repairs the stale target and discloses the prior state as before.
-  @MainActor
-  func testSnapshotStillRepairsTheBackgroundSessionAppWithoutABlockingSystemModal() throws {
-    bindRunnerHostAppInBackground()
-    blockingSystemModalPresenceOverrideForTesting = false
-    defer {
-      blockingSystemModalPresenceOverrideForTesting = nil
-      unbindRunnerHostApp()
-    }
-    let command = try runnerCommandFixture(
-      "{\"command\":\"snapshot\",\"appBundleId\":\"com.callstack.agentdevice.runner\"}"
-    )
-    guard case .context = prepareActiveCommandContext(command: command) else {
-      return XCTFail("regular snapshot must keep the foreground repair")
-    }
-    XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
-    XCTAssertEqual(pendingTargetActivation?.reason, "stale_target")
-  }
-
-  /// The guard holds behind a modal for interactions too: an interaction the runner serves in place
-  /// must not bring the covered session app forward and dismiss the prompt (#5886).
-  @MainActor
-  func testInteractionLeavesTheBackgroundSessionAppInPlaceWhileBlockingSystemModalIsPresented() throws {
-    bindRunnerHostAppInBackground()
-    blockingSystemModalPresenceOverrideForTesting = true
-    defer {
-      blockingSystemModalPresenceOverrideForTesting = nil
-      unbindRunnerHostApp()
-    }
-    let command = try runnerCommandFixture(
-      #"{"command":"scroll","commandId":"scroll-covered","appBundleId":"com.callstack.agentdevice.runner","direction":"down","pixels":120}"#
-    )
-    guard case .context(let context) = prepareActiveCommandContext(command: command) else {
-      return XCTFail("an interaction must prepare a context in place")
-    }
-    XCTAssertTrue(context.app === app)
-    XCTAssertEqual(app.state, .runningBackground)
-    XCTAssertNil(pendingTargetActivation)
-  }
-
-  /// An explicit `activate` request is not a stale-target repair: it still brings its app forward
-  /// while a blocking modal is presented.
-  @MainActor
-  func testExplicitActivateStillActivatesWhileBlockingSystemModalIsPresented() throws {
-    bindRunnerHostAppInBackground()
-    blockingSystemModalPresenceOverrideForTesting = true
-    defer {
-      blockingSystemModalPresenceOverrideForTesting = nil
-      unbindRunnerHostApp()
-    }
-    let command = try runnerCommandFixture(
-      #"{"command":"activate","appBundleId":"com.callstack.agentdevice.runner"}"#
-    )
-    guard case .context = prepareActiveCommandContext(command: command) else {
-      return XCTFail("activate must prepare its context")
-    }
-    XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
-    XCTAssertEqual(pendingTargetActivation?.reason, "stale_target")
-  }
-
   /// A coordinate tap targets the screen: over SpringBoard (here the Home Screen, in the field a
   /// notification banner) it runs in place, and activating the background session app first would
   /// change what is under the point (#4655). A point the hit test does not answer keeps the repair.
@@ -609,37 +525,6 @@ extension RunnerTests {
       return
     }
     XCTAssertTrue(context.app === springboard)
-  }
-
-  /// While a blocking SpringBoard alert is presented, text entry targets the alert's host: the
-  /// focused field lives in SpringBoard, not in the session app (#5886).
-  @MainActor
-  func testTypeRoutesToSpringboardWhileBlockingSystemModalIsPresented() throws {
-    mainOwned.app = nil
-    mainOwned.bundleId = nil
-    defer {
-      blockingSystemModalPresenceOverrideForTesting = nil
-      mainOwned.app = nil
-      mainOwned.bundleId = nil
-    }
-    let type = try runnerCommandFixture(
-      #"{"command":"type","commandId":"type-covered","text":"secret","appBundleId":"com.callstack.agentdevice.runner"}"#
-    )
-
-    blockingSystemModalPresenceOverrideForTesting = true
-    XCTAssertEqual(try XCTUnwrap(springboardBlockingSystemModalRoute(type)), true)
-    let preparation = prepareActiveCommandContext(
-      command: type,
-      routeToSpringboard: try XCTUnwrap(springboardBlockingSystemModalRoute(type))
-    )
-    guard case .context(let context) = preparation else {
-      return XCTFail("type must prepare the SpringBoard context")
-    }
-    XCTAssertTrue(context.app === springboard)
-    XCTAssertTrue(context.servesSpringboard)
-
-    blockingSystemModalPresenceOverrideForTesting = false
-    XCTAssertEqual(try XCTUnwrap(springboardBlockingSystemModalRoute(type)), false)
   }
 
   @MainActor

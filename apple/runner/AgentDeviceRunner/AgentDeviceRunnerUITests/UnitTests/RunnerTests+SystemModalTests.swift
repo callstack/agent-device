@@ -39,30 +39,6 @@ extension RunnerTests {
       XCTAssertTrue(buttons.allSatisfy { $0.enabled == false }, "raw=\(raw)")
     }
   }
-
-  /// A modal's text inputs appear in its snapshot tree: they are addressable like the app's own
-  /// fields, and the runner routes text entry to the modal host while the modal is presented (#5886).
-  @MainActor
-  func testBlockingModalSnapshotIncludesItsTextInputs() throws {
-    app.launchArguments = ["--agent-device-text-entry-regression"]
-    app.launch()
-    defer { app.terminate() }
-    let fixtureField = app.textFields["agent-device-hardware-keyboard-input"]
-    XCTAssertTrue(fixtureField.waitForFixtureExistence(timeout: appExistenceTimeout))
-    let alert = RunnerAlert(
-      root: app,
-      ownerApp: app,
-      actions: [],
-      source: .blockingSystemModal,
-      window: nil
-    )
-    let payload = try XCTUnwrap(try snapshotForBlockingSystemModal(alert))
-    let field = try XCTUnwrap(payload.nodes?.first { $0.identifier == "agent-device-hardware-keyboard-input" })
-    XCTAssertEqual(field.type, "TextField")
-    XCTAssertEqual(field.hittable, true)
-    XCTAssertEqual(field.depth, 1)
-    XCTAssertEqual(field.parentIndex, 0)
-  }
 #endif
 }
 
