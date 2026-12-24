@@ -4,6 +4,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { mkdtempForTestSync, selectPlugin } from '@agent-device/test-kit';
 import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
 import { replacePluginAttachment } from '../cli/connection/cloud-attachment.ts';
+import { lookupCloudSession } from '../cli/connection/cloud-session-api.ts';
 import {
   cloudAttachmentPath,
   readCloudConnection,
@@ -389,36 +390,46 @@ test('a reattach the vendor cannot serve keeps the session and the fence', async
   expect(readRemoteConnectionState(locationOf(env))?.cloudSession?.id).toBe(hostedDevice.id);
 });
 
+test('rejects a session state inherited from the object prototype', async () => {
+  const access = { cloudBaseUrl: 'https://cloud.example', accessToken: 'test-cloud-key' };
+  const body = { id: hostedDevice.id, state: 'constructor' };
+  stubCloudApi().mockResolvedValueOnce(Response.json(body));
+  await expect(lookupCloudSession(access, 'booking-key')).rejects.toMatchObject({
+    details: { reason: 'cloud_session_invalid' },
+  });
+});
+
 function refuseBooking(message: string, retryAfter = '37', preload = false) {
   const error = preload ? 'app_preload_failed' : 'vendor_unavailable';
   return stubCloud(() =>
     Response.json(
-      { error, message, attach: { uploadToken: token } },
+      { error, message },
       { status: preload ? 502 : 503, headers: { 'Retry-After': retryAfter } },
     ),
   );
 }
 
-test.each(['All matching devices are busy.', 'All devices are busy. Try again in 37 seconds.'])(
-  'shows plain service prose in text and JSON: %s',
-  async (message) => {
-    const env = fixtureEnv();
-    const cloud = refuseBooking(message);
-    const refused = await runCliCapture(connect, { env });
-    expect(JSON.parse(refused.stdout).error).toMatchObject({
-      message: expect.stringContaining(message),
-      details: { reason: 'vendor_unavailable', status: 503, retryAfterSeconds: 37 },
-      retriable: true,
-    });
-    expect(
-      cloud.calls.filter(({ method, url }) => method === 'POST' && url.pathname === '/v1/sessions'),
-    ).toHaveLength(1);
-    const text = await runCliCapture(connect.slice(0, -1), { env });
-    expect(text.stderr).toContain(message);
-    expect(text.stderr).toContain('vendor_unavailable');
-    expect(text.stderr).toContain('37 s');
-  },
-);
+test.each([
+  'All matching devices are busy.',
+  'All devices are busy. Try again in 37 seconds.',
+  'Busy? Try again soon; we’ll let you know!',
+])('shows plain service prose in text and JSON: %s', async (message) => {
+  const env = fixtureEnv();
+  const cloud = refuseBooking(message);
+  const refused = await runCliCapture(connect, { env });
+  expect(JSON.parse(refused.stdout).error).toMatchObject({
+    message: expect.stringContaining(message),
+    details: { reason: 'vendor_unavailable', status: 503, retryAfterSeconds: 37 },
+    retriable: true,
+  });
+  expect(
+    cloud.calls.filter(({ method, url }) => method === 'POST' && url.pathname === '/v1/sessions'),
+  ).toHaveLength(1);
+  const text = await runCliCapture(connect.slice(0, -1), { env });
+  expect(text.stderr).toContain(message);
+  expect(text.stderr).toContain('vendor_unavailable');
+  expect(text.stderr).toContain('37 s');
+});
 
 const appUrl = 'https://archives.example/app.zip';
 test.each([
@@ -430,7 +441,14 @@ test.each([
   'cloud-api-test-key',
   token,
   'abcdefghijklmnopqrstuvwxy',
-  'ab12345',
+  'A7-xQ9',
+  '482913',
+  'www.example.com',
+  'wait:now',
+  'busy,now',
+  'why?now',
+  'wait!now',
+  'wait;now',
   'broken\nline',
   'a '.repeat(150) + 'b',
   'x'.repeat(100_000),
@@ -459,7 +477,7 @@ test.each(['1.5', 'Wed, 21 Oct 2026 07:28:00 GMT', '9007199254740993', '86400', 
   'accepts the prose limits and bounds the retry delay %s',
   async (delay) => {
     const env = fixtureEnv();
-    const message = 'abcdefghijklmnopqrstuvwx '.repeat(11) + 'ab1234 try again later...';
+    const message = 'abcdefghijklmnopqrstuvwx '.repeat(11) + 'It’s busy: wait 1234 s...';
     expect(message).toHaveLength(300);
     refuseBooking(message, delay);
     const refused = await runCliCapture(connect, { env });
@@ -486,6 +504,7 @@ test('keeps the wait time beside unconfirmed cleanup when the refusal has no mes
   const refused = await runCliCapture(connect.slice(0, -1), { env });
   expect(refused.stderr).toContain('disconnect');
   expect(refused.stderr).toContain('23 s');
+  expect(refused.stderr).toContain('--vendor');
 });
 
 const UPGRADE_MESSAGE = 'Revyl needs a newer client: upgrade agent-device to 0.22.2 or later.';

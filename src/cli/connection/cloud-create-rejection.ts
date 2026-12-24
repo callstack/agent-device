@@ -94,14 +94,14 @@ export function genericCreateRejection(
 
 function bookingProse(value: unknown): string | undefined {
   if (typeof value !== 'string' || value.length > 300) return;
-  if (/[^\p{L}\p{Nd} .,'()?!-]/u.test(value) || [...matchSecretTokens(value)].length) return;
   for (const word of value.split(' ')) {
-    if (word.length > (/\p{Nd}/u.test(word) ? 6 : 24)) return;
+    if (word && !/^(?:[\p{L}'’()-]{1,24}|\p{Nd}{1,4})(?:[.,?!;:]|\.{3})?$/u.test(word)) return;
   }
+  if ([...matchSecretTokens(value)].length) return;
   return value.trim() || undefined;
 }
 
-export function bookingWait(seconds: number): string {
+function bookingWait(seconds: number): string {
   return `Wait ${seconds} s before retrying.`;
 }
 

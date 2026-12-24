@@ -737,7 +737,10 @@ function observeSession(
   access: CloudAccess,
   retryAfter: string | null,
 ): CloudSessionObservation | undefined {
-  const phase = typeof body?.state === 'string' ? SESSION_PHASES[body.state] : undefined;
+  const phase =
+    typeof body?.state === 'string' && Object.hasOwn(SESSION_PHASES, body.state)
+      ? SESSION_PHASES[body.state]
+      : undefined;
   if (!body || body.id !== id || !phase) return undefined;
   const credentials = sessionCredentials(access, body);
   checkStopError(body, credentials);

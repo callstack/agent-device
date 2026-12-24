@@ -85,7 +85,6 @@ import {
 } from '../connection/connect-timings.ts';
 import { resolveCloudSessionProfile } from '../connection/connect-provider-adapters.ts';
 import { inferVendorPlatform } from '../connection/cloud-catalog.ts';
-import { bookingWait } from '../connection/cloud-create-rejection.ts';
 import { prepareCloudSessionRequest } from '../connection/cloud-session-request.ts';
 import {
   removeGeneratedRemoteConfigIfUnused,
@@ -423,11 +422,10 @@ function unconfirmedCleanupHint(error: AppError): string {
   }
   // An account refusal's step follows the cleanup guidance in the terminal only (see failure-output.ts).
   if (error.code === 'ACCOUNT_ACTION_REQUIRED') return UNCONFIRMED_CLEANUP_HINT;
-  if (showsCloudServerProse(error) && typeof hint === 'string')
-    return `${hint} ${UNCONFIRMED_CLEANUP_HINT}`;
-  const delay = error.details?.retryAfterSeconds;
-  return typeof delay === 'number' && Number.isSafeInteger(delay) && delay >= 0
-    ? `${bookingWait(delay)} ${UNCONFIRMED_CLEANUP_HINT}`
+  const keepHint =
+    showsCloudServerProse(error) || typeof error.details?.retryAfterSeconds === 'number';
+  return keepHint && typeof hint === 'string'
+    ? `${hint} ${UNCONFIRMED_CLEANUP_HINT}`
     : UNCONFIRMED_CLEANUP_HINT;
 }
 
