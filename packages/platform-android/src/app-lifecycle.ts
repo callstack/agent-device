@@ -33,6 +33,7 @@ import {
   parseAndroidUserInstalledPackages,
 } from './app-parsers.ts';
 import {
+  androidActivityQueryArgs,
   androidLaunchCategory,
   androidLauncherCategories,
   resolveAndroidLauncher,
@@ -115,20 +116,9 @@ async function listAndroidLaunchablePackages(device: DeviceInfo): Promise<Set<st
   for (const category of androidLauncherCategories(device.target, {
     includeFallbackCategories: true,
   })) {
-    const result = await runAndroidShell(
-      device,
-      [
-        'cmd',
-        'package',
-        'query-activities',
-        '--brief',
-        '-a',
-        'android.intent.action.MAIN',
-        '-c',
-        category,
-      ],
-      { allowFailure: true },
-    );
+    const result = await runAndroidShell(device, androidActivityQueryArgs(category), {
+      allowFailure: true,
+    });
     if (result.exitCode !== 0 || result.stdout.trim().length === 0) {
       continue;
     }
@@ -243,9 +233,8 @@ function androidLaunchArgs(options: OpenAndroidAppOptions): string[] {
 export async function openAndroidApp(
   device: DeviceInfo,
   app: string,
-  optionsOrActivity?: OpenAndroidAppOptions | string,
+  options: OpenAndroidAppOptions = {},
 ): Promise<ApplicationLaunchReport> {
-  const options = normalizeOpenAndroidAppOptions(optionsOrActivity);
   const signal = options.signal ?? new AbortController().signal;
   signal.throwIfAborted();
   const result = await withRequiredAdbDevice(device.id, () =>
@@ -452,7 +441,8 @@ async function openAndroidPackage(
   options: AndroidLaunchOptions,
 ): Promise<AndroidLaunchResult> {
   const launcher = await resolveAndroidLauncher(device, packageName, options);
-  if (launcher.kind === 'no-activity') {
+  // Launch arguments can name their own target, so with any of them am decides.
+  if (launcher.kind === 'no-activity' && androidLaunchArgs(options).length === 0) {
     if (!(await isAndroidPackageInstalled(device, packageName, options.signal))) {
       throw buildAndroidPackageNotInstalledError(packageName);
     }
@@ -461,7 +451,7 @@ async function openAndroidPackage(
       hint: 'The app declares no enabled launcher activity for this device. Pass --activity to name the activity to open.',
     });
   }
-  if (launcher.kind === 'unanswered') {
+  if (launcher.kind !== 'activity') {
     const category = androidLaunchCategory(device.target);
     return await startAndroidPackage(device, packageName, category, ['-p', packageName], options);
   }
@@ -529,13 +519,6 @@ async function requireAndroidPackageForOpen(
     throw new AppError('INVALID_ARGS', `Android ${label} requires a package name, not an intent`);
   }
   return resolved.value;
-}
-
-function normalizeOpenAndroidAppOptions(
-  optionsOrActivity: OpenAndroidAppOptions | string | undefined,
-): OpenAndroidAppOptions {
-  if (typeof optionsOrActivity === 'string') return { activity: optionsOrActivity };
-  return optionsOrActivity ?? {};
 }
 
 function androidDeepLinkPackageArgs(packageName: string | undefined): string[] {

@@ -696,7 +696,7 @@ test.each([
     },
     async ({ calls, device }) => {
       const activity = stage === 'activity' ? '.Main' : undefined;
-      await assert.rejects(openAndroidApp(device, 'com.example.app', activity), (error) =>
+      await assert.rejects(openAndroidApp(device, 'com.example.app', { activity }), (error) =>
         assertMissingDevice(error, serial),
       );
       assert.equal(calls.length, count);
@@ -755,7 +755,7 @@ test('openAndroidApp keeps a no-devices refusal when the transport redacts stder
   );
 });
 
-test('openAndroidApp still resolves a component when the device itself reports an error', async () => {
+test('a device-side "error: device not found" is not a missing adb device', async () => {
   await withFakeAdb(
     (args) => {
       if (args.includes('android.intent.category.INFO')) {
@@ -767,9 +767,10 @@ test('openAndroidApp still resolves a component when the device itself reports a
       }
       return fakeActivityQuery(args) ?? 'Status: ok\nActivity: com.example.app/.Main';
     },
-    async ({ device }) => {
+    async ({ calls, device }) => {
       const opened = await openAndroidApp(device, 'com.example.app');
       assert.equal(opened.launchedAppBundleId, 'com.example.app');
+      assert.deepEqual(calls.at(-1)?.slice(-2), ['-p', 'com.example.app']);
     },
   );
 });

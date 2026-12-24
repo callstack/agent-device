@@ -18,7 +18,7 @@ test('openAndroidApp rejects activity override for deep link URLs', async () => 
   };
 
   await assertRejectsAppError(
-    () => openAndroidApp(device, '  https://example.com/path  ', '.MainActivity'),
+    () => openAndroidApp(device, '  https://example.com/path  ', { activity: '.MainActivity' }),
     { code: 'INVALID_ARGS' },
   );
 });
@@ -617,7 +617,7 @@ test('openAndroidApp normalizes missing package launch failures into APP_NOT_INS
     },
     async ({ device }) => {
       await assert.rejects(
-        openAndroidApp(device, 'com.example.missing', '.MainActivity'),
+        openAndroidApp(device, 'com.example.missing', { activity: '.MainActivity' }),
         (error: unknown) => {
           assert.ok(error instanceof AppError);
           assert.equal(error.code, 'APP_NOT_INSTALLED');
@@ -753,15 +753,19 @@ test.each([
   );
 });
 
-test('openAndroidApp launches by package when one of the queries is unanswered', async () => {
+test('openAndroidApp lets am decide when launch arguments may name the target', async () => {
   await withFakeAdb(
-    (args) => {
-      if (args.includes('android.intent.category.INFO')) return { exitCode: 1 };
-      return fakeActivityQuery(args) ?? 'Status: ok';
-    },
+    (args) => (args.includes('query-activities') ? 'No activities found' : 'Status: ok'),
     async ({ calls, device }) => {
-      await openAndroidApp(device, 'com.example.app');
-      assert.deepEqual(calls.at(-1)?.slice(-2), ['-p', 'com.example.app']);
+      await openAndroidApp(device, 'com.example.app', {
+        launchArgs: ['-n', 'com.example.app/.Debug'],
+      });
+      assert.deepEqual(calls.at(-1)?.slice(-4), [
+        '-p',
+        'com.example.app',
+        '-n',
+        'com.example.app/.Debug',
+      ]);
     },
   );
 });
@@ -851,7 +855,7 @@ test('openAndroidApp throws when activity override am start exits 0 with an Erro
     },
     async ({ device }) => {
       await assert.rejects(
-        openAndroidApp(device, 'com.example.app', '.MissingActivity'),
+        openAndroidApp(device, 'com.example.app', { activity: '.MissingActivity' }),
         (error: unknown) => {
           assert.ok(error instanceof AppError);
           assert.equal(error.code, 'COMMAND_FAILED');

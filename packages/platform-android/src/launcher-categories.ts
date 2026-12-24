@@ -41,6 +41,25 @@ export function androidLaunchCategory(target: AndroidLauncherQuery): string {
   return androidLauncherCategories(target)[0]!;
 }
 
+/** The `cmd package` read of the MAIN activities under a category, of one package when named. */
+export function androidActivityQueryArgs(
+  category: string,
+  { packageName, userArgs = [] }: Readonly<{ packageName?: string; userArgs?: string[] }> = {},
+): string[] {
+  return [
+    'cmd',
+    'package',
+    'query-activities',
+    '--brief',
+    ...userArgs,
+    '-a',
+    'android.intent.action.MAIN',
+    '-c',
+    category,
+    ...(packageName ? [packageName] : []),
+  ];
+}
+
 type AndroidLauncherResolution =
   /** A read did not answer, as on a device without `cmd` (Android 6), so it rules nothing out. */
   | { kind: 'unanswered' }
@@ -96,20 +115,10 @@ async function queryAndroidActivities(
 ): Promise<string[] | undefined> {
   // The launch args can name the user `am start` launches for, so the query reads that user.
   const userFlag = launchArgs.indexOf('--user');
+  const userArgs = userFlag === -1 ? [] : launchArgs.slice(userFlag, userFlag + 2);
   const result = await runAndroidShell(
     device,
-    [
-      'cmd',
-      'package',
-      'query-activities',
-      '--brief',
-      ...(userFlag === -1 ? [] : launchArgs.slice(userFlag, userFlag + 2)),
-      '-a',
-      'android.intent.action.MAIN',
-      '-c',
-      category,
-      packageName,
-    ],
+    androidActivityQueryArgs(category, { packageName, userArgs }),
     { allowFailure: true, signal },
   );
   throwIfAdbDeviceMissing(result);

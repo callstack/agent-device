@@ -8,8 +8,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.HashSet;
-import java.util.Set;
+import java.util.Arrays;
+import java.util.List;
 import java.util.regex.Pattern;
 import org.json.JSONObject;
 
@@ -34,9 +34,7 @@ final class ApplicationCommandHandler {
     // Choosing between activities is the host's job: launch only when there is nothing to choose.
     String query = "cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.";
     String[] answers = shell(automation, query + "INFO " + packageName + "\necho --\n" + query + "LAUNCHER " + packageName).split("(?m)^--$");
-    Set<String> info = components(answers[0], packageName);
-    Set<String> launchers = answers.length == 2 ? components(answers[1], packageName) : new HashSet<>();
-    String component = launchers.size() == 1 && launchers.containsAll(info) ? launchers.iterator().next() : "";
+    String component = answers.length == 2 ? onlyLauncher(answers[0], answers[1], packageName) : "";
     if (!component.matches(Pattern.quote(packageName) + "/[A-Za-z_.$][A-Za-z0-9_.$]*")) {
       result.putString("componentUnavailable", "true");
       return;
@@ -45,12 +43,19 @@ final class ApplicationCommandHandler {
     result.putString("launchOutputBase64", Base64.encodeToString(output.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP));
   }
 
-  private static Set<String> components(String answer, String packageName) {
-    Set<String> components = new HashSet<>();
-    for (String line : answer.split("\\n")) {
-      if (line.trim().startsWith(packageName + "/")) components.add(line.trim());
+  /** The one LAUNCHER activity of a package whose INFO query answered with none, else "". */
+  private static String onlyLauncher(String info, String launcher, String packageName) {
+    if (!lines(info).contains("No activities found")) return "";
+    List<String> answer = lines(launcher);
+    if (!answer.contains("1 activities found:")) return "";
+    for (String line : answer) {
+      if (line.startsWith(packageName + "/")) return line;
     }
-    return components;
+    return "";
+  }
+
+  private static List<String> lines(String answer) {
+    return Arrays.asList(answer.trim().split("\\s*\\n\\s*"));
   }
 
   private static String shell(UiAutomation automation, String command) throws Exception {
