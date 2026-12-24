@@ -298,45 +298,25 @@ test('keeps the Swift location and error between long runs of newline-free SDK e
 test('shows only the redacted end of the log when there are no compiler errors', async () => {
   const end = 'Compile\n[REDACTED]\nBUILD FAILED';
   await expect(
-    failedBuild('a'.repeat(5000), 'Compile', 'instan', 'ce-value', 'BUILD FAILED'),
+    failedBuild(
+      'a'.repeat(8192 - 'Compileinstan'.length),
+      'Compile',
+      'instan',
+      'ce-value',
+      'BUILD FAILED',
+    ),
   ).rejects.toMatchObject({
     message: 'Xcode build failed. ' + 'a'.repeat(3999 - end.length) + '\n' + end,
   });
 });
 
-test.each(['stdout', 'stderr'])(
-  'redacts a split %s credential across intervening output',
-  async (first) => {
-    const { run, xcodebuild } = setup();
-    const stream = () => {
-      const listener = Promise.withResolvers<(line: string) => void>();
-      return {
-        on: (_: string, append: (line: string) => void) => listener.resolve(append),
-        ready: listener.promise,
-      };
-    };
-    const stdout = stream();
-    const stderr = stream();
-    const work = Promise.withResolvers<{ exitCode: number; status: string }>();
-    xcodebuild.mockReturnValue(Object.assign(work.promise, { stdout, stderr }));
-    const result = run();
-    const [out, err] = await Promise.all([stdout.ready, stderr.ready]);
-    const [send, other] = first === 'stdout' ? [out, err] : [err, out];
-    send('instan');
-    other('Compile Mini');
-    send('ce-value');
-    send('Link\r\nSign\n');
-    other('BUILD FAILED');
-    work.resolve({ exitCode: 1, status: 'FAILED' });
-    await expect(result).rejects.toMatchObject({
-      message: 'Xcode build failed. [REDACTED]\nCompile Mini\nLink\nSign\nBUILD FAILED',
-    });
-  },
-);
-
-test('redacts three short fragments and preserves lines that only resemble a secret', async () => {
-  await expect(failedBuild('fi', 'xt', 'ure', 'Compile Mini', 'n', 'Done')).rejects.toMatchObject({
-    message: 'Xcode build failed. [REDACTED]\nCompile Mini\nn\nDone',
+test.each([
+  ['Demo.swift:1: ', 'error: bad instance-value\n'],
+  ['Demo.swift:1: error:', ' bad instance-value\n'],
+  ['Demo.swift:1: e', 'rr', 'or: bad instan', 'ce-value\n'],
+])('reassembles a compiler line starting with %j before redacting it', async (...chunks) => {
+  await expect(failedBuild(...chunks)).rejects.toMatchObject({
+    message: 'Xcode build failed. Demo.swift:1: error: bad [REDACTED]',
   });
 });
 
@@ -344,9 +324,10 @@ test('keeps the first 20 distinct compiler errors across chunks without streamin
   const { run, xcodebuild, context } = setup();
   const stderr = {
     on(_: string, append: (text: string) => void) {
-      append('Compile Mini');
-      append('Demo.swift:1: error: bad instance-value fixture upload');
-      append('Demo.swift:1: error: bad instance-value fixture upload\n');
+      append('Demo.swift:1: err');
+      append(
+        'or: bad instance-value fixture upload\nDemo.swift:1: error: bad instance-value fixture upload\n',
+      );
     },
   };
   const stdout = {

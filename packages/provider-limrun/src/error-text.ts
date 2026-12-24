@@ -65,43 +65,30 @@ function splitCredentialScheme(trimmed: string): { scheme?: string; credential?:
 // supplies complete records, so an ordinary suffix stays with its own line.
 export function createInstanceRecordScrubber(
   values: Iterable<string | undefined>,
-  emit: (line: string, order: number) => void,
+  emit: (line: string) => void,
 ) {
   const secrets = instanceSecrets(values);
-  const records: { line: string; order: number }[] = [];
   let pending = '';
-  function release(held = 0) {
-    while (records.length && pending.length - records[0]!.line.length >= held) {
-      const { line, order } = records.shift()!;
-      emit(line, order);
-      pending = pending.slice(line.length);
-    }
+  function flush() {
+    if (pending) emit(pending);
+    pending = '';
   }
-  function push(record: string, order: number) {
+  function push(record: string) {
     const combined = pending + record;
+    const held = longestCredentialPrefixAtTheEnd(combined, secrets);
     const crosses = (secret: string) => {
       const start = combined.indexOf(secret, Math.max(0, pending.length - secret.length + 1));
       return start >= 0 && start < pending.length;
     };
-    if (pending && secrets.some(crosses)) {
-      order = records[0]!.order;
-      record = combined;
-      records.length = 0;
-      pending = '';
-    }
-    const line = safeInstanceErrorText(record, secrets);
-    records.push({ line, order });
-    pending += line;
-    release(longestCredentialPrefixAtTheEnd(pending, secrets));
-    if (pending.length > 8192 + longestSecretLength(secrets)) {
-      const first = records[0]!;
-      const end = first.line.length - longestSecretLength(secrets);
-      emit(first.line.slice(0, end), first.order);
-      first.line = first.line.slice(end);
-      pending = pending.slice(end);
+    if (pending && held <= record.length && !secrets.some(crosses)) flush();
+    pending = safeInstanceErrorText(pending + record, secrets);
+    if (!held) flush();
+    else if (pending.length > 8192 + held) {
+      emit(pending.slice(0, -held));
+      pending = pending.slice(-held);
     }
   }
-  return { push, flush: release };
+  return { push, flush };
 }
 
 /**

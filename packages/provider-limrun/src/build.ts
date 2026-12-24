@@ -67,44 +67,49 @@ async function terminate(api: Limrun, id: string, context: BuildContext) {
 }
 
 function buildDiagnostics(secrets: (string | undefined)[]) {
-  const lines: { line: string; order: number }[] = [];
-  let sequence = 0;
-  let length = 0;
-  let errors = false;
-  function collect(text: string, order: number) {
-    const diagnostic = /error:|^\s*\[x\]\s/i.test(text);
-    if (errors && !diagnostic) return;
-    if (diagnostic && !errors) {
-      errors = true;
-      lines.length = length = 0;
-    }
-    const line = diagnostic ? text.trim().slice(0, 4000) : text.slice(-4000);
-    if (diagnostic && lines.some((entry) => entry.line === line)) return;
-    // A possible credential can hold one stream back while the other advances.
-    insert(line, order);
+  const errors = new Set<string>();
+  let tail = '';
+  let remaining = 4000;
+  function collect(line: string) {
+    if (!line) return;
+    tail = (tail ? tail + '\n' + line : line).slice(-4000);
+    if (remaining <= 0 || errors.size >= 20 || !/error:|^\s*\[x\]\s/i.test(line)) return;
+    const message = line.trim();
+    if (errors.has(message)) return;
+    errors.add(message.slice(0, remaining));
+    remaining -= message.length + 1;
   }
 
-  function insert(line: string, order: number) {
-    let index = lines.length;
-    while (index && lines[index - 1]!.order > order) index--;
-    lines.splice(index, 0, { line, order });
-    length += line.length + 1;
-    if (errors) {
-      while (lines.length > 20 || length - lines.at(-1)!.line.length > 4001)
-        length -= lines.pop()!.line.length + 1;
-    } else {
-      while (length - lines[0]!.line.length > 4001) length -= lines.shift()!.line.length + 1;
-    }
-  }
-
+  // The SDK forwards SSE records. Join fragments through a newline, but preserve
+  // record boundaries for Xcode output that never supplies line terminators.
   function stream() {
+    const records: string[] = [];
+    let length = 0;
     const scrubber = createInstanceRecordScrubber(secrets, collect);
-    function append(event: string) {
-      for (const line of event.split(/\r\n?|\n/)) {
-        if (line) scrubber.push(line, sequence++);
-      }
+    function flush() {
+      for (const record of records) scrubber.push(record);
+      records.length = length = 0;
     }
-    return { append, flush: scrubber.flush };
+    function append(chunk: string) {
+      const parts = chunk.split(/\r\n?|\n/);
+      const last = parts.pop()!;
+      for (const part of parts) {
+        scrubber.push(records.join('') + part);
+        scrubber.flush();
+        records.length = length = 0;
+      }
+      if (!last) return;
+      records.push(last);
+      length += last.length;
+      if (length >= 8192) flush();
+    }
+    return {
+      append,
+      flush() {
+        flush();
+        scrubber.flush();
+      },
+    };
   }
   const stdout = stream();
   const stderr = stream();
@@ -114,8 +119,7 @@ function buildDiagnostics(secrets: (string | undefined)[]) {
     failure() {
       stdout.flush();
       stderr.flush();
-      const text = lines.map((entry) => entry.line).join('\n');
-      const message = errors ? text.slice(0, 4000) : text.slice(-4000);
+      const message = errors.size ? [...errors].join('\n') : tail;
       return new AppError('COMMAND_FAILED', `Xcode build failed. ${message}`, BUILD.compile);
     },
   };
