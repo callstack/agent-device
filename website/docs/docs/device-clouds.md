@@ -135,7 +135,9 @@ To book Limrun Android instead of ADC, use this command with your unique session
 agent-device connect cloud --platform android --max-minutes 10 --max-usd 0.50 --vendor limrun --needs metro-tunnel --session metro-phone
 ```
 
-With either provider and a local daemon, start Metro in your project. Install your development APK and open it in the session you booked. Substitute your package name, APK path and Metro port.
+These steps are for Android on ADC and Limrun. For iOS, see [Connect an app to local Metro on Limrun](/docs/limrun#connect-an-app-to-local-metro).
+
+With a local daemon, start Metro in your project. Install your development APK and open it in the session you booked. Substitute your package name, APK path and Metro port.
 
 ```bash
 agent-device install com.example.app ./app.apk --session metro-phone
