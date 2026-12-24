@@ -1,5 +1,6 @@
 import type { CloudPlatform } from '@agent-device/contracts/hosted-attachment';
 import { writeCommandOutput } from './shared.ts';
+import { CloudBookingRefused } from '../connection/cloud-create-rejection.ts';
 import { renderCharge } from '../connection/cloud-session-charge.ts';
 import { AppError, asAppError } from '@agent-device/kernel/errors';
 import { sanitizeErrorCause } from '@agent-device/kernel/redaction';
@@ -425,7 +426,9 @@ function unconfirmedCleanupHint(error: AppError): string {
   // An account refusal's step follows the cleanup guidance in the terminal only (see failure-output.ts).
   if (error.code === 'ACCOUNT_ACTION_REQUIRED') return UNCONFIRMED_CLEANUP_HINT;
   const keepHint =
-    showsCloudServerProse(error) || typeof error.details?.retryAfterSeconds === 'number';
+    error instanceof CloudBookingRefused ||
+    showsCloudServerProse(error) ||
+    typeof error.details?.retryAfterSeconds === 'number';
   return keepHint && typeof hint === 'string'
     ? `${hint} ${UNCONFIRMED_CLEANUP_HINT}`
     : UNCONFIRMED_CLEANUP_HINT;
