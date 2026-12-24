@@ -578,7 +578,13 @@ test('stages internal links and omits links to excluded files', async () => {
   };
   for (const [name, target] of Object.entries(links)) fs.symlinkSync(target, path.join(cwd, name));
   git('add', '.');
+  const mkdir = vi.spyOn(fs.promises, 'mkdir');
+  const copy = vi.spyOn(fs.promises, 'copyFile');
+  const symlink = vi.spyOn(fs.promises, 'symlink');
   await withBuildSource(host, [], controller.signal, async ({ omitted }, dir) => {
+    const firstLink = symlink.mock.invocationCallOrder[0]!;
+    expect(mkdir.mock.invocationCallOrder.at(-1)).toBeLessThan(firstLink);
+    expect(copy.mock.invocationCallOrder.at(-1)).toBeLessThan(firstLink);
     assert.equal(fs.readlinkSync(path.join(dir, 'nested/a')), '../app');
     assert.equal(fs.readFileSync(path.join(dir, 'chain'), 'utf8'), 'a');
     assert.deepEqual(omitted, [
@@ -616,6 +622,7 @@ test.each(['saved', 'reverted', 'modified', 'deleted'])(
   'can retry a file %s during staging',
   async (change) => {
     const { write, cwd, preview } = checkout({ a: 'first', b: 'old' });
+    if (change === 'saved') vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
     if (change === 'reverted') write('b', 'new');
     // Keep the two writes in distinct timestamp ticks even on coarse filesystems.
     fs.utimesSync(path.join(cwd, 'b'), 1, 1);
@@ -636,11 +643,11 @@ test('rejects a link retargeted while it is staged', async () => {
   const link = path.join(cwd, 'link');
   fs.symlinkSync('a', link);
   git('add', 'link');
-  const symlink = fs.promises.symlink;
-  vi.spyOn(fs.promises, 'symlink').mockImplementationOnce(async (...args) => {
-    await symlink(...args);
+  vi.spyOn(fs.promises, 'readlink').mockImplementationOnce(async () => {
+    const target = fs.readlinkSync(link);
     fs.symlinkSync('b', link + '.new');
     fs.renameSync(link + '.new', link);
+    return target;
   });
   await assert.rejects(preview(), sourceChanged('link'));
 });

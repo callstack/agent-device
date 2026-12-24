@@ -101,10 +101,7 @@ async function sourceIndex(host: HostEnvironment, signal: AbortSignal, named: Se
   const index = await git(repo, signal, ['ls-files', '--stage', '-v', '-z']);
   const { tracked, hidden } = parseIndex(index);
   const entries = new Map<string, BigIntStats | undefined>();
-  for (const file of new Set([...tracked, ...named])) {
-    signal.throwIfAborted();
-    entries.set(file, inspect(root, file));
-  }
+  for (const file of new Set([...tracked, ...named])) entries.set(file, inspect(root, file));
   const statusFlags = ['--porcelain=v1', '-z', '--no-renames', '--untracked-files=all'];
   const attrs = ['check-attr', '-z', '--stdin', 'filter', 'ident'];
   const [status, attributes] = await Promise.all([
@@ -197,6 +194,11 @@ async function keepLink(root: string, link: Link) {
 async function stageLinks(preview: Preview, links: Set<Link>, dir: string, signal: AbortSignal) {
   if (!links.size) return;
   const root = await fs.realpath(dir);
+  // Finish all directory and file writes before a staged link can redirect them.
+  for (const link of links) {
+    signal.throwIfAborted();
+    await fs.symlink(link.target, path.join(root, link.path));
+  }
   // Removing the last child of a directory can invalidate an earlier link to it.
   let count: number;
   do {
@@ -211,26 +213,29 @@ async function stageLinks(preview: Preview, links: Set<Link>, dir: string, signa
   for (const link of links) preview.files.push(link);
 }
 
-async function stageEntry(root: string, dest: string, file: string, stat: BigIntStats) {
+async function stageEntry(
+  root: string,
+  dest: string,
+  file: string,
+  stat: BigIntStats,
+): Promise<{ target: string } | { bytes: number }> {
   const source = path.join(root, file);
   checkSource(source, file, stat);
   let target: string | undefined;
   try {
-    if (stat.isSymbolicLink()) {
-      target = await readLink(root, file);
-      await fs.symlink(target, dest);
-    } else await fs.copyFile(source, dest, constants.COPYFILE_EXCL);
+    if (stat.isSymbolicLink()) target = await readLink(root, file);
+    else await fs.copyFile(source, dest, constants.COPYFILE_EXCL);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') sourceChanged(file);
     checkSource(source, file, stat);
     throw error;
   }
   checkSource(source, file, stat);
-  if (target !== undefined) return target;
+  if (target !== undefined) return { target };
   const pointer = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\r?\n/;
   if (stat.size <= 1024n && pointer.test(await fs.readFile(dest, 'utf8')))
     refuse('pointer', 'Run git lfs pull to replace the Git LFS pointer in', file);
-  return Number(stat.size);
+  return { bytes: Number(stat.size) };
 }
 
 async function stageSources(
@@ -255,9 +260,9 @@ async function stageSources(
     const dest = path.join(sourceDir, file);
     await fs.mkdir(path.dirname(dest), { recursive: true });
     const value = await stageEntry(root, dest, file, stat);
-    if (typeof value === 'string')
-      links.add({ path: file, target: value, bytes: Buffer.byteLength(value), edited });
-    else preview.files.push({ path: file, bytes: value, edited });
+    if ('target' in value)
+      links.add({ path: file, ...value, bytes: Buffer.byteLength(value.target), edited });
+    else preview.files.push({ path: file, ...value, edited });
   }
   await stageLinks(preview, links, sourceDir, signal);
   return preview;
