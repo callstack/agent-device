@@ -219,6 +219,52 @@ test.each(['config', 'environment'])(
   },
 );
 
+test.each(['saved proxy UDID', 'renamed local simulator'])(
+  'accepts the resolved device for a %s',
+  async (source) => {
+    const builder = successfulBuilder();
+    const host = fakeBuilder(builder);
+    const env = {
+      ...host.env,
+      AGENT_DEVICE_STATE_DIR: path.join(host.cwd, '.git', 'state'),
+      AGENT_DEVICE_SESSION: 'demo',
+    };
+    const proxy = source === 'saved proxy UDID';
+    if (proxy) {
+      const remoteConfigPath = path.join(host.cwd, '.git', 'proxy.json');
+      fs.writeFileSync(
+        remoteConfigPath,
+        JSON.stringify({ daemonBaseUrl: 'https://daemon.example.test', udid: 'sim' }),
+      );
+      seedConnectionState({
+        stateDir: env.AGENT_DEVICE_STATE_DIR,
+        state: {
+          session: 'demo',
+          remoteConfigPath,
+          tenant: 'proxy',
+          runId: 'demo',
+          leaseProvider: 'proxy',
+          platform: 'ios',
+        },
+      });
+    }
+    const result = await runCliCapture([...unnamed, '--json'], {
+      cwd: host.cwd,
+      env: {
+        ...env,
+        AGENT_DEVICE_DEVICE: 'Old name',
+        AGENT_DEVICE_DAEMON_AUTH_TOKEN: proxy ? 'fixture' : undefined,
+      },
+      sendToDaemon: async (req) => buildReply(req, 'sim'),
+    });
+    expect(result.calls[0]?.flags?.device).toBe('Old name');
+    expect(result.calls[0]?.flags?.udid).toBe(proxy ? 'sim' : undefined);
+    expect(result.code, result.stdout).toBeNull();
+    expect(builder).toHaveBeenCalledOnce();
+    expect(JSON.parse(result.stdout).data).toMatchObject({ stage: 'opened', udid: 'sim' });
+  },
+);
+
 test.each(['proxy', 'plugin'])('matches every selector on a live %s booking', async (route) => {
   const builder = successfulBuilder();
   const plugin = route === 'plugin';
@@ -252,6 +298,8 @@ test.each(['proxy', 'plugin'])('matches every selector on a live %s booking', as
       expect(error.details.reason).toBe('build_device_unavailable');
       expect(error.message).toMatch(/--device "No Such Simulator".*iPhone 16/);
     }
+    if (selector[0] === '--ios-simulator-device-set')
+      expect(JSON.parse(refused.stdout).error.details.reason).toBe('build_device_unavailable');
   }
   const matched = await build('--device', 'IPHONE_16');
   expect(matched.code, matched.stdout).toBeNull();
@@ -261,6 +309,9 @@ test.each(['proxy', 'plugin'])('matches every selector on a live %s booking', as
   expect(selection?.udid).toBe(plugin ? undefined : data.udid);
   expect(builder).toHaveBeenCalledOnce();
   expect(data.stage).toBe('opened');
+  const byId = await build('--udid', data.udid, '--device', 'Old name');
+  expect(byId.code, byId.stdout).toBeNull();
+  expect(builder).toHaveBeenCalledTimes(2);
 });
 
 const expiredLease = {

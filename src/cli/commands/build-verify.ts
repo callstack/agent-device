@@ -94,7 +94,7 @@ export function installCommand(archive: string, flags: CliFlags, udid?: string) 
   return args.map(shellQuoteIfNeeded).join(' ');
 }
 
-function assertBuildSelectors(selected: AgentDeviceDevice, selectors: DeviceSelector) {
+function assertBookedDeviceMatches(selected: AgentDeviceDevice, selectors: DeviceSelector) {
   const simulator = { ...selected, ...deviceFieldsFromPublicPlatform(selected.platform) };
   for (const [key, value] of Object.entries(selectors)) {
     if (
@@ -111,7 +111,10 @@ function assertBuildSelectors(selected: AgentDeviceDevice, selectors: DeviceSele
   }
 }
 
-async function selectBuildDevice({ client, flags, signal }: ApprovedBuild, named: boolean) {
+async function selectBuildDevice(
+  { client, flags, signal, cloudSelectors }: ApprovedBuild,
+  named: boolean,
+) {
   const { session, device, udid, serial, target, iosSimulatorDeviceSet } = flags;
   const selection = {
     session,
@@ -143,8 +146,10 @@ async function selectBuildDevice({ client, flags, signal }: ApprovedBuild, named
   }
   if ('error' in ready) throw ready.error;
   const selected = ready.device;
+  if (cloudSelectors) assertBookedDeviceMatches(selected, cloudSelectors);
   if (
     !booted ||
+    (udid && selected.id !== udid) ||
     !['install', 'open', 'snapshot'].every((command) => ready.availableCommands.includes(command))
   ) {
     throw new AppError(
@@ -153,7 +158,6 @@ async function selectBuildDevice({ client, flags, signal }: ApprovedBuild, named
       VERIFICATION.device,
     );
   }
-  assertBuildSelectors(selected, { udid, serial, target, deviceName: device });
   return {
     kind: 'selected',
     scope: { ...selection, device: undefined, udid: selected.id },

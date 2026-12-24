@@ -86,7 +86,14 @@ export function sendBuild(
   flags: CliFlags,
   client: AgentDeviceClient,
   prepareReceipt?: PrepareBuildReceipt,
+  cloudFlagsBeforeRestore?: CliFlags,
 ) {
+  const cloudSelectors = cloudFlagsBeforeRestore && {
+    udid: cloudFlagsBeforeRestore.udid,
+    deviceName: cloudFlagsBeforeRestore.udid ? undefined : cloudFlagsBeforeRestore.device,
+    serial: cloudFlagsBeforeRestore.serial,
+    target: cloudFlagsBeforeRestore.target,
+  };
   return withBuildSignal(async (signal) => {
     const extra = flags.sendFile ?? [];
     const { leaseId } = flags;
@@ -118,6 +125,7 @@ export function sendBuild(
         (preview, sourceDir, cleanup) => {
           clock.staged();
           return approvedBuild({
+            cloudSelectors,
             flags,
             env: host.env,
             preview,
