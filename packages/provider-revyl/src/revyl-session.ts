@@ -5,12 +5,10 @@ import {
   type ReasonTable,
 } from '@agent-device/kernel/errors';
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { ProviderPluginHost } from 'agent-device/plugins';
 import type { DeviceLease } from '@agent-device/contracts/device';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { buildRevylDevice, type RevylPlatform } from './device.ts';
 import {
-  REVYL_OUTCOME_REASONS,
   REVYL_START_DEVICE_TIMEOUT_MS,
   isRevylSessionGone,
   revylFailureRefusedTheRequest,
@@ -576,14 +574,13 @@ async function sleepBefore(deadline: RevylDeadline, signal?: AbortSignal): Promi
 }
 
 /**
- * Refreshes a held session with a read that changes nothing on the device.
- * A failed refresh never interrupts work. A session that has ended stops the timer.
+ * Refreshes a held session's idle clock on a timer, with a read that changes nothing on the device:
+ * the worker counts a state read as device use and `health` as not. A failed refresh is not reported,
+ * since the next one or any command refreshes the clock again; only a holder gone for the whole idle
+ * timeout loses the device. A session Revyl reports gone stops the timer, since no later read can
+ * refresh it. The timer never keeps the process alive.
  */
-export function keepRevylSessionAlive(
-  client: RevylActionClient,
-  runId: string,
-  diagnostics?: ProviderPluginHost['diagnostics'],
-): () => void {
+export function keepRevylSessionAlive(client: RevylActionClient, runId: string): () => void {
   let refreshing = false;
   const timer = setInterval(() => {
     if (refreshing) return;
@@ -592,12 +589,6 @@ export function keepRevylSessionAlive(
       .workerAction(runId, 'appearance')
       .catch((error: unknown) => {
         if (endsRevylSession(error)) clearInterval(timer);
-        const reason = error instanceof AppError ? error.details?.reason : undefined;
-        diagnostics?.emit({
-          level: 'warn',
-          phase: 'revyl.refresh_failed',
-          data: { reason: reason ?? REVYL_OUTCOME_REASONS.unconfirmed.reason },
-        });
       })
       .finally(() => {
         refreshing = false;

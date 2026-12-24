@@ -1,3 +1,4 @@
+import { rethrowRevylAppFailure } from './revyl-client.ts';
 import { PLATFORM_RUNTIME_REASONS } from '@agent-device/contracts/platform-runtime';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -122,7 +123,7 @@ class RevylInteractor implements Interactor {
    * it is the app `/kill_app` will end.
    */
   private async launch(app: string): Promise<void> {
-    await this.workerAction('launch', app ? { bundle_id: app } : {});
+    await this.workerAction('launch', app ? { bundle_id: app } : {}).catch(rethrowRevylAppFailure);
     if (app) {
       this.session.launchedApp.bundleId = app;
       this.session.launchedApp.running = true;

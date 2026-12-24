@@ -38,11 +38,9 @@ type Seen = { method: string; url: string; authorization?: string; agent?: strin
 
 const servers: http.Server[] = [];
 const runtimes: RevylRuntime[] = [];
-const refreshDiagnostic = vi.fn();
 
 afterEach(async () => {
   vi.restoreAllMocks();
-  refreshDiagnostic.mockClear();
   await Promise.all(runtimes.splice(0).map(async (runtime) => await runtime.shutdown()));
   for (const server of servers.splice(0)) {
     server.closeAllConnections();
@@ -84,7 +82,6 @@ async function fakeRevyl(respond: Record<string, Answer> = {}) {
       body: { device_connected: true, screen_width: 1080, screen_height: 2400 },
     },
     [`POST ${PROXY}/tap`]: { body: { success: true } },
-    [`GET ${PROXY}/appearance`]: { body: { success: true, appearance: 'light' } },
     [`POST ${DEVICE_SESSION}/artifacts/upload-url`]: { body: UPLOAD_URL_ANSWER },
     [`POST ${ROUTER_UPLOAD}`]: { body: UPLOAD_URL_ANSWER },
     [`POST ${ROUTER_INSTALL}`]: { body: { install_id: 'install-1', status: 'accepted' } },
@@ -135,7 +132,6 @@ async function directRuntime(
 ) {
   const host = {
     env,
-    diagnostics: { emit: refreshDiagnostic },
     clientVersion: '0.0.0-test',
   } as unknown as ProviderPluginHost;
   const { runtime } = await hosted.bind(host, directInput(change));
@@ -159,15 +155,6 @@ async function liveDevice(runtime: RevylRuntime) {
 function details(error: unknown): { code?: string; reason?: unknown } {
   const typed = error as { code?: string; details?: { reason?: unknown } };
   return { code: typed.code, reason: typed.details?.reason };
-}
-
-/** Waits, in real time, until Revyl has seen `count` calls that end with `suffix`. */
-async function untilSeen(calls: () => string[], suffix: string, count: number) {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    if (calls().filter((call) => call.endsWith(suffix)).length >= count) return;
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  throw new Error(`Expected ${count} calls ending with ${suffix}.`);
 }
 
 /** Everything an error shows: its message, its details, and its cause chain. */
@@ -363,55 +350,6 @@ test('a direct attachment sends device actions and the upload straight to Revyl 
   assert.equal(revylBackend.seen[3]?.authorization, undefined);
 });
 
-test('a replacement iOS runtime refreshes on its first attachment and stops on shutdown', async () => {
-  const backend = await fakeRevyl();
-  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-  try {
-    for (let count = 1; count <= 2; count++) {
-      const runtime = await directRuntime({ platform: 'ios' });
-      await runtime.leaseLifecycle.allocate!(revylLease('ios'));
-      await vi.advanceTimersByTimeAsync(60_000);
-      assert.equal(backend.calls().filter((call) => call.endsWith('/appearance')).length, count);
-      await runtime.shutdown();
-      await vi.advanceTimersByTimeAsync(60_000);
-    }
-    assert.equal(backend.calls().length, 4);
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-test('a session route 404 on install identifies a lost device', async () => {
-  await fakeRevyl({ [`POST ${DEVICE_SESSION}/artifacts/upload-url`]: { status: 404 } });
-  const runtime = await directRuntime();
-  const session = runtime.getDeploymentSession(await liveDevice(runtime));
-  assert.ok(session);
-  const apk = path.join(mkdtempForTestSync('revyl-ended-'), 'app.apk');
-  fs.writeFileSync(apk, 'apk-bytes');
-  await assert.rejects(
-    deployRevylApp(session, apk, {}, new AbortController().signal),
-    isProviderInstanceEndedError,
-  );
-});
-
-test('the idle-clock refresh reaches Revyl through the device proxy', async () => {
-  const revylBackend = await fakeRevyl();
-  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-  try {
-    const runtime = await directRuntime();
-    await liveDevice(runtime);
-    vi.advanceTimersByTime(60_000);
-    for (let attempt = 0; attempt < 100 && revylBackend.seen.length < 2; attempt += 1)
-      await new Promise((resolve) => setTimeout(resolve, 5));
-  } finally {
-    vi.useRealTimers();
-  }
-  assert.deepEqual(revylBackend.calls(), [
-    `GET ${REVYL}${PROXY}/health`,
-    `GET ${REVYL}${PROXY}/appearance`,
-  ]);
-});
-
 test.each([
   { status: 401, code: 'UNAUTHORIZED', reason: 'cloud_attachment_token_rejected' },
   { status: 403, code: 'UNAUTHORIZED', reason: 'provider-auth-rejected' },
@@ -438,55 +376,12 @@ test.each([
   },
 );
 
-test('the idle-clock refresh outlives the lease and stops when the token expires', async () => {
-  const revylBackend = await fakeRevyl();
-  // Only the refresh interval is faked; the expiry below runs on a real timer.
-  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-  try {
-    const runtime = await directRuntime({ expiresAt: new Date(Date.now() + 300).toISOString() });
-    await liveDevice(runtime);
-    await runtime.leaseLifecycle?.release?.(revylLease('android'));
-
-    vi.advanceTimersByTime(60_000);
-    await untilSeen(revylBackend.calls, '/appearance', 1);
-
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    vi.advanceTimersByTime(180_000);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    assert.equal(revylBackend.calls().filter((call) => call.endsWith('/appearance')).length, 1);
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-test('the idle-clock refresh stops after a 401 from Revyl', async () => {
-  const revylBackend = await fakeRevyl({
-    [`GET ${PROXY}/appearance`]: { status: 401, body: { detail: TOKEN } },
-  });
-  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-  try {
-    const runtime = await directRuntime();
-    await liveDevice(runtime);
-
-    vi.advanceTimersByTime(60_000);
-    await untilSeen(revylBackend.calls, '/appearance', 1);
-    await vi.waitFor(() =>
-      assert.deepEqual(refreshDiagnostic.mock.calls, [
-        [
-          {
-            level: 'warn',
-            phase: 'revyl.refresh_failed',
-            data: { reason: 'cloud_attachment_token_rejected' },
-          },
-        ],
-      ]),
-    );
-    vi.advanceTimersByTime(180_000);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    assert.equal(revylBackend.calls().filter((call) => call.endsWith('/appearance')).length, 1);
-  } finally {
-    vi.useRealTimers();
-  }
+test('opening an app on an ended session identifies a lost device', async () => {
+  await fakeRevyl({ [`POST ${PROXY}/launch`]: { status: 404 } });
+  const runtime = await directRuntime();
+  const interactor = runtime.getInteractor(await liveDevice(runtime));
+  assert.ok(interactor);
+  await assert.rejects(interactor.open('com.example.app'), isProviderInstanceEndedError);
 });
 
 test('a Revyl 409 on a direct attachment is a Revyl conflict, not a session end', async () => {
@@ -739,7 +634,7 @@ const ROUTER_FAILURES = [
   { status: 401, error: 'upload_token_expired', reason: 'cloud_attachment_token_rejected' },
   { status: 401, error: 'upload_token_invalid', reason: 'cloud_attachment_token_rejected' },
   { status: 401, error: 'unauthorized', reason: 'cloud_attachment_token_rejected' },
-  { status: 401, error: 'upload_token_revoked', reason: 'cloud_session_ended' },
+  { status: 401, error: 'upload_token_revoked', reason: 'provider-instance-ended' },
   { status: 503, error: 'vendor_unavailable', reason: 'provider-unreachable' },
   { status: 400, error: 'invalid_request', reason: 'provider-request-failed' },
   { status: 403, error: 'edge_required', reason: 'provider-request-failed' },
@@ -773,6 +668,7 @@ test.each(
       async () => await deployRevylApp(session, apk, {}, new AbortController().signal),
       (failure: unknown) => {
         assert.equal(details(failure).reason, reason);
+        assert.equal(isProviderInstanceEndedError(failure), reason === 'provider-instance-ended');
         assert.doesNotMatch(shown(failure), /rut_|rdt_/);
         if (error === 'vendor_unavailable') {
           // Only an install request may have landed; an upload URL request installs nothing.

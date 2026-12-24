@@ -38,7 +38,6 @@ const state = vi.hoisted(() => ({
   })),
   tunnelClose: vi.fn(),
   disconnect: vi.fn(),
-  keepAlive: vi.fn(),
   connectionState: 'connected' as 'connected' | 'reconnecting' | 'disconnected',
 }));
 
@@ -145,7 +144,6 @@ vi.mock('@limrun/api/tunnel', () => ({
 vi.mock('@limrun/api/instance-client', () => ({
   createInstanceClient: vi.fn(async () => ({
     disconnect: state.disconnect,
-    keepAlive: state.keepAlive,
     getConnectionState: () => state.connectionState,
     tap: vi.fn(async () => {
       state.clientCalls.push('tap');

@@ -1,3 +1,4 @@
+import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
 import {
   AppError,
   CLOUD_ATTACHMENT_REASONS,
@@ -907,6 +908,25 @@ export function isRevylSessionGone(error: unknown): boolean {
   return (
     error instanceof AppError && error.details?.reason === REVYL_HTTP_REASONS.sessionGone.reason
   );
+}
+
+export function rethrowRevylAppFailure(error: unknown): never {
+  if (
+    error instanceof AppError &&
+    (isRevylSessionGone(error) ||
+      error.details?.reason === CLOUD_ATTACHMENT_REASONS.sessionEnded.reason)
+  )
+    throw new AppError(
+      'COMMAND_FAILED',
+      error.message,
+      {
+        ...error.details,
+        reason: LEASE_REASONS.instanceEnded.reason,
+        hint: 'Reconnect before retrying.',
+      },
+      error,
+    );
+  throw error;
 }
 
 /**

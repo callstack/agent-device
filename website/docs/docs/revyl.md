@@ -97,9 +97,8 @@ omit `appName` and `appBundleId`. With `open <url>`, the result and startup metr
 `appBundleId`. The Node client leaves `appId` unset. The session keeps the previous app for `close`.
 
 `close` ends the app on the device. `disconnect`, and any daemon shutdown, ends the Revyl session, so
-the device is returned. While the session is connected, the plugin tells Revyl it is still in use
-once a minute. If a refresh fails, the diagnostic `revyl.refresh_failed` records its reason. If the process exits without
-disconnecting, Revyl releases the session after five idle minutes.
+the device is returned. A hosted Revyl simulator can expire after five idle minutes during a long
+build. The CLI keeps the app. Reconnect and run the printed install command.
 
 ## Watch the session
 
@@ -273,7 +272,7 @@ work on the session and rent a device.
 - `snapshot` on iOS can fail with HTTP 500 while the simulator's accessibility service briefly
   returns nothing. The plugin retries the read; if it still fails, run `snapshot` again.
 - A device that Revyl released while your session was open reports `provider-session-gone`. Run
-  `close` and `open` again to rent a fresh one. During install, an ended session reports
+  `close` and `open` again to rent a fresh one. During install or launch, an ended session reports
   `provider-instance-ended`. Reconnect before retrying install.
 - An `open` still waiting for its device when its lease is released reports `provider-lease-releasing`.
   That lease is ending; run `open` again, which allocates a new lease and rents a fresh device. An

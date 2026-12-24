@@ -85,7 +85,7 @@ Use an HTTPS instance URL to download recordings and simulator files. These down
 
 ## Keep idle sessions alive
 
-Limrun ends an instance after its inactivity timeout, which an idle session can reach while a model thinks between steps. Set `LIMRUN_KEEP_ALIVE=1` (or `true`) to ping the instance every 30 seconds while a session is open. Idle keep-alive is off by default. An explicit lease heartbeat also pings the connected instance, including while `build` runs.
+Limrun ends an instance after its inactivity timeout, which an idle session can reach while a model thinks between steps. Set `LIMRUN_KEEP_ALIVE=1` (or `true`) to ping the instance every 30 seconds while a session is open. Keep-alive is off by default.
 
 Two timers can end an idle Limrun session.
 
