@@ -8,6 +8,7 @@ import {
   createRequestCanceledError,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
+import { isRecord } from '@agent-device/kernel/record';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { writeStderr } from '../process-exit.ts';
 
@@ -94,6 +95,14 @@ function parseIndex(index: string) {
   return { tracked, hidden };
 }
 
+function* parseAttributes(output: string) {
+  const fields = output.split('\0');
+  if (fields.pop() !== '' || fields.length % 3 !== 0)
+    throw new AppError('INVALID_ARGS', 'Incomplete Git attribute record.', BUILD_REASONS.git);
+  for (let i = 0; i < fields.length; i += 3)
+    yield { path: fields[i]!, attribute: fields[i + 1]!, value: fields[i + 2]! };
+}
+
 async function sourceIndex(host: HostEnvironment, signal: AbortSignal, named: Set<string>) {
   const top = await git(host, signal, ['rev-parse', '--show-toplevel']);
   const root = top.replace(process.platform === 'win32' ? /\r?\n$/ : /\n$/, '');
@@ -108,11 +117,9 @@ async function sourceIndex(host: HostEnvironment, signal: AbortSignal, named: Se
     git(repo, signal, ['--no-optional-locks', 'status', '--ignore-submodules=all', ...statusFlags]),
     git(repo, signal, attrs, [...tracked, ''].join('\0')),
   ]);
-  const fields = attributes.split('\0');
-  for (let i = 0; i < fields.length - 1; i += 3) {
-    const value = fields[i + 2];
+  for (const { path, attribute, value } of parseAttributes(attributes)) {
     if (value === 'unset' || value === 'unspecified') continue;
-    if (fields[i + 1] !== 'filter' || value !== 'lfs') hidden.add(fields[i]!);
+    if (attribute !== 'filter' || value !== 'lfs') hidden.add(path);
   }
   const changed = new Set([...named].filter((file) => !tracked.has(file)));
   const untracked: string[] = [];
@@ -124,8 +131,16 @@ async function sourceIndex(host: HostEnvironment, signal: AbortSignal, named: Se
   return { root, entries, changed, hidden, untracked };
 }
 
+function errno(error: unknown) {
+  return isRecord(error) && typeof error.code === 'string' ? error.code : '';
+}
+
 function sourceStat(source: string) {
-  return lstatSync(source, { bigint: true, throwIfNoEntry: false });
+  try {
+    return lstatSync(source, { bigint: true, throwIfNoEntry: false });
+  } catch (error) {
+    if (errno(error) !== 'ENOTDIR') throw error;
+  }
 }
 
 function inspect(root: string, file: string) {
@@ -183,8 +198,7 @@ async function keepLink(root: string, link: Link) {
     checkTarget(root, await fs.realpath(dest), link.path);
     return true;
   } catch (error) {
-    if (!['ENOENT', 'ELOOP', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? ''))
-      throw error;
+    if (!['ENOENT', 'ELOOP', 'ENOTDIR'].includes(errno(error))) throw error;
     await fs.unlink(dest);
     for (let dir = path.dirname(dest); dir !== root; dir = path.dirname(dir)) {
       if ((await fs.readdir(dir)).length) break;
@@ -228,12 +242,9 @@ async function stageEntry(
   try {
     if (stat.isSymbolicLink()) target = await readLink(root, file);
     else await fs.copyFile(source, dest, constants.COPYFILE_EXCL);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') sourceChanged(file);
+  } finally {
     checkSource(file, stat, sourceStat(source));
-    throw error;
   }
-  checkSource(file, stat, sourceStat(source));
   if (target !== undefined) return { target };
   const pointer = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\r?\n/;
   if (stat.size <= 1024n && pointer.test(await fs.readFile(dest, 'utf8')))

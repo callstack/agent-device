@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
-import { runCmd, runCmdSync } from '@agent-device/host-kit/command';
+import { runCmd, runCmdSync, withCommandExecutorOverride } from '@agent-device/host-kit/command';
 import {
   mkdtempForTestSync,
   pluginSource,
@@ -58,6 +58,17 @@ test('keeps ignored tracked Xcode settings without marking clean CRLF conversion
   assert.equal(git('status', '--porcelain').stdout, '');
   const settings = (await preview()).files.at(-1);
   assert.deepEqual(settings, { path: 'Debug.xcconfig', bytes: 3, edited: false });
+});
+
+test('refuses incomplete Git attribute records', async () => {
+  const { preview } = checkout({ app: 'source' });
+  await withCommandExecutorOverride(
+    (_, args) => {
+      if (args.includes('check-attr'))
+        return Promise.resolve({ stdout: 'app\0filter\0', stderr: '', exitCode: 0 });
+    },
+    () => assert.rejects(preview(), { details: { reason: 'build_git_unavailable' } }),
+  );
 });
 
 test('excludes files with global ident attributes and tracked secrets but keeps Google app configuration', async () => {
@@ -671,7 +682,11 @@ test('stages internal links and omits links to excluded files', async () => {
     ]);
     assert.deepEqual(fs.readdirSync(dir).sort(), ['app', 'chain', 'nested']);
   });
-  vi.spyOn(fs.promises, 'readlink').mockRejectedValueOnce({ code: 'ENOENT' });
+  const readlink = fs.promises.readlink;
+  vi.spyOn(fs.promises, 'readlink').mockImplementationOnce(async (file) => {
+    fs.unlinkSync(file);
+    return readlink(file);
+  });
   await assert.rejects(preview(), sourceChanged('alias'));
 });
 
@@ -712,6 +727,21 @@ test.each(['saved', 'reverted', 'modified', 'deleted'])(
     await assert.rejects(preview(), sourceChanged(file));
   },
 );
+
+test('can retry when a parent becomes a regular file during the copy', async () => {
+  const { cwd, git, write, preview } = checkout();
+  const parent = path.join(cwd, 'sub');
+  fs.mkdirSync(parent);
+  write('sub/b', 'source');
+  git('add', 'sub/b');
+  const copy = fs.promises.copyFile;
+  vi.spyOn(fs.promises, 'copyFile').mockImplementationOnce(async (...args) => {
+    await copy(...args);
+    fs.renameSync(parent, parent + '.moved');
+    write('sub', 'replacement');
+  });
+  await assert.rejects(preview(), sourceChanged('sub/b'));
+});
 
 test('refuses a parent replaced by a link to the moved directory during staging', async () => {
   const { cwd, git, write, preview } = checkout({ a: 'first' });
