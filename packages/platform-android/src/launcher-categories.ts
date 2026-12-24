@@ -1,8 +1,10 @@
-import type { DeviceTarget } from '@agent-device/kernel/device';
+import type { DeviceInfo, DeviceTarget } from '@agent-device/kernel/device';
+import { runAndroidShell } from './adb.ts';
+import { throwIfAdbDeviceMissing } from './adb-failure.ts';
 
 const ANDROID_LAUNCHER_CATEGORY = 'android.intent.category.LAUNCHER';
 const ANDROID_LEANBACK_CATEGORY = 'android.intent.category.LEANBACK_LAUNCHER';
-export const ANDROID_INFO_CATEGORY = 'android.intent.category.INFO';
+const ANDROID_INFO_CATEGORY = 'android.intent.category.INFO';
 
 /**
  * What a launcher probe may be keyed on: the discovered `DeviceInfo` targets plus the `auto`
@@ -39,14 +41,81 @@ export function androidLaunchCategory(target: AndroidLauncherQuery): string {
   return androidLauncherCategories(target)[0]!;
 }
 
+type AndroidLauncherResolution =
+  /** A read did not answer, as on a device without `cmd` (Android 6), so it rules nothing out. */
+  | { kind: 'unanswered' }
+  | { kind: 'no-activity' }
+  | { kind: 'activity'; component: string; category: string; otherLauncherActivities: string[] };
+
 /**
- * The categories Android reads to build an app's launch intent, in its order:
- * `getLeanbackLaunchIntentForPackage` reads LEANBACK_LAUNCHER, and `getLaunchIntentForPackage`
- * reads INFO, then LAUNCHER.
+ * The activity Android's own launch intent names for the package: the first match of the first
+ * category that has one. `getLeanbackLaunchIntentForPackage` reads LEANBACK_LAUNCHER, and
+ * `getLaunchIntentForPackage` reads INFO, then LAUNCHER.
  */
-export function androidLaunchIntentCategories(target: AndroidLauncherQuery): string[] {
-  return androidLauncherCategories(target, { includeFallbackCategories: true }).flatMap(
-    (category) =>
-      category === ANDROID_LAUNCHER_CATEGORY ? [ANDROID_INFO_CATEGORY, category] : [category],
+export async function resolveAndroidLauncher(
+  device: DeviceInfo,
+  packageName: string,
+  options: Readonly<{ signal: AbortSignal; launchArgs?: string[] }>,
+): Promise<AndroidLauncherResolution> {
+  const categories = androidLauncherCategories(device.target, {
+    includeFallbackCategories: true,
+  }).flatMap((category) =>
+    category === ANDROID_LAUNCHER_CATEGORY ? [ANDROID_INFO_CATEGORY, category] : [category],
   );
+  const reads = await Promise.all(
+    categories.map(async (category) => ({
+      category,
+      components: await queryAndroidActivities(device, packageName, category, options),
+    })),
+  );
+  const matches: { category: string; components: string[] }[] = [];
+  for (const { category, components } of reads) {
+    if (!components) return { kind: 'unanswered' };
+    matches.push({ category, components });
+  }
+  const chosen = matches.find((match) => match.components.length > 0);
+  if (!chosen) return { kind: 'no-activity' };
+  const component = chosen.components[0]!;
+  const launchers = matches
+    .filter((match) => match.category !== ANDROID_INFO_CATEGORY)
+    .flatMap((match) => match.components);
+  return {
+    kind: 'activity',
+    component,
+    category: chosen.category,
+    otherLauncherActivities: [...new Set(launchers)].filter((launcher) => launcher !== component),
+  };
+}
+
+/** The matching components in Android's order, or undefined when the device did not answer. */
+async function queryAndroidActivities(
+  device: DeviceInfo,
+  packageName: string,
+  category: string,
+  { signal, launchArgs = [] }: Readonly<{ signal: AbortSignal; launchArgs?: string[] }>,
+): Promise<string[] | undefined> {
+  // The launch args can name the user `am start` launches for, so the query reads that user.
+  const userFlag = launchArgs.indexOf('--user');
+  const result = await runAndroidShell(
+    device,
+    [
+      'cmd',
+      'package',
+      'query-activities',
+      '--brief',
+      ...(userFlag === -1 ? [] : launchArgs.slice(userFlag, userFlag + 2)),
+      '-a',
+      'android.intent.action.MAIN',
+      '-c',
+      category,
+      packageName,
+    ],
+    { allowFailure: true, signal },
+  );
+  throwIfAdbDeviceMissing(result);
+  const lines = result.stdout.split('\n').map((line) => line.trim());
+  // Before Android 7, adb reports exit 0 for a missing command, so only the list itself answers.
+  const answered = lines.some((line) => /^(No activities found|\d+ activities found:)$/.test(line));
+  if (result.exitCode !== 0 || !answered) return undefined;
+  return lines.filter((line) => line.startsWith(`${packageName}/`));
 }

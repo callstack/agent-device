@@ -70,29 +70,6 @@ export function isAmStartError(stdout: string, stderr: string): boolean {
   });
 }
 
-/** The components of `packageName` in a `query-activities --brief` list, in the list's order. */
-export function parseAndroidActivityComponents(stdout: string, packageName: string): string[] {
-  return stdout
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.startsWith(`${packageName}/`));
-}
-
-export function parseAndroidLaunchComponent(stdout: string): string | null {
-  const lines = stdout
-    .split('\n')
-    .map((line: string) => line.trim())
-    .filter(Boolean);
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const line = lines[index];
-    if (line === undefined) continue;
-    if (!line.includes('/')) continue;
-    const component = line.split(/\s+/)[0];
-    if (component !== undefined) return component;
-  }
-  return null;
-}
-
 export function parseAndroidLaunchablePackages(stdout: string): string[] {
   const packages = new Set<string>();
   for (const line of stdout.split('\n')) {

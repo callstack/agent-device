@@ -677,7 +677,9 @@ test('openAndroidApp prefers the INFO activity, as the platform launch intent do
   const launchers = ['com.example.app/.Main', 'com.example.app/.Second'];
   await withFakeAdb(
     (args) => {
-      if (args.includes('android.intent.category.INFO')) return '    com.example.app/.Front';
+      if (args.includes('android.intent.category.INFO')) {
+        return fakeActivityQuery(args, ['com.example.app/.Front'], 'android.intent.category.INFO');
+      }
       return fakeActivityQuery(args, launchers) ?? 'Status: ok';
     },
     async ({ calls, device }) => {
@@ -689,6 +691,106 @@ test('openAndroidApp prefers the INFO activity, as the platform launch intent do
     },
   );
 });
+
+test('openAndroidApp names the one launcher activity an INFO activity stands in front of', async () => {
+  await withFakeAdb(
+    (args) => {
+      if (args.includes('android.intent.category.INFO')) {
+        return fakeActivityQuery(args, ['com.example.app/.Front'], 'android.intent.category.INFO');
+      }
+      return fakeActivityQuery(args) ?? 'Status: ok';
+    },
+    async ({ device }) => {
+      assert.deepEqual((await openAndroidApp(device, 'com.example.app')).otherLauncherActivities, [
+        'com.example.app/.Main',
+      ]);
+    },
+  );
+});
+
+test('openAndroidApp names the TV and the phone launcher activities of a TV app', async () => {
+  await withFakeAdb(
+    (args) =>
+      (args.includes('android.intent.category.LEANBACK_LAUNCHER')
+        ? fakeActivityQuery(
+            args,
+            ['com.example.tvapp/.Tv'],
+            'android.intent.category.LEANBACK_LAUNCHER',
+          )
+        : fakeActivityQuery(args, ['com.example.tvapp/.Phone'])) ?? 'Status: ok',
+    async ({ device }) => {
+      assert.deepEqual(
+        (await openAndroidApp(device, 'com.example.tvapp')).otherLauncherActivities,
+        ['com.example.tvapp/.Phone'],
+      );
+    },
+    { device: { ...ANDROID_EMULATOR, target: 'tv' } },
+  );
+});
+
+// Android 6 has no `cmd`, and its adb reports exit 0 for the missing command.
+test.each([
+  ['a missing command on Android 6', { stdout: '/system/bin/sh: cmd: not found\n', exitCode: 0 }],
+  ['a missing command', { stderr: '/system/bin/sh: cmd: not found\n', exitCode: 127 }],
+])('openAndroidApp launches by package when the query is unanswered: %s', async (_label, read) => {
+  await withFakeAdb(
+    (args) => (args.includes('query-activities') ? read : 'Status: ok'),
+    async ({ calls, device }) => {
+      await openAndroidApp({ ...device, target: 'mobile' }, 'com.example.app');
+      assert.deepEqual(calls.at(-1), [
+        'shell',
+        'am',
+        'start',
+        '-W',
+        '-a',
+        'android.intent.action.MAIN',
+        '-c',
+        'android.intent.category.LAUNCHER',
+        '-p',
+        'com.example.app',
+      ]);
+    },
+  );
+});
+
+test('openAndroidApp launches by package when one of the queries is unanswered', async () => {
+  await withFakeAdb(
+    (args) => {
+      if (args.includes('android.intent.category.INFO')) return { exitCode: 1 };
+      return fakeActivityQuery(args) ?? 'Status: ok';
+    },
+    async ({ calls, device }) => {
+      await openAndroidApp(device, 'com.example.app');
+      assert.deepEqual(calls.at(-1)?.slice(-2), ['-p', 'com.example.app']);
+    },
+  );
+});
+
+test.each([
+  ['package:/data/app/base.apk', 'COMMAND_FAILED'],
+  ['', 'APP_NOT_INSTALLED'],
+])(
+  'openAndroidApp reports the am start failure of an unanswered launch (pm path "%s")',
+  async (path, code) => {
+    await withFakeAdb(
+      (args) => {
+        if (args[1] === 'pm') return path;
+        if (args[1] === 'cmd') return '/system/bin/sh: cmd: not found';
+        return 'Error: Activity not started, unable to resolve Intent';
+      },
+      async ({ device }) => {
+        await assert.rejects(openAndroidApp(device, 'com.example.app'), (error: unknown) => {
+          assert.ok(error instanceof AppError);
+          assert.equal(error.code, code);
+          if (code === 'COMMAND_FAILED') {
+            assert.match(String(error.details?.stdout), /unable to resolve Intent/);
+          }
+          return true;
+        });
+      },
+    );
+  },
+);
 
 test('openAndroidApp reads the launcher activities of the user the launch args name', async () => {
   await withFakeAdb(androidOpenFakeAdb, async ({ calls, device }) => {
@@ -715,9 +817,13 @@ test.each([
 
 test('openAndroidApp throws when component am start exits 0 with an Error line', async () => {
   await withFakeAdb(
-    (args) =>
-      fakeActivityQuery(args) ??
-      'Error type 3\nError: Activity class {com.example.app/.Main} does not exist.',
+    (args) => {
+      if (args[1] === 'pm') return 'package:/data/app/base.apk';
+      return (
+        fakeActivityQuery(args) ??
+        'Error type 3\nError: Activity class {com.example.app/.Main} does not exist.'
+      );
+    },
     async ({ device }) => {
       await assert.rejects(openAndroidApp(device, 'com.example.app'), (error: unknown) => {
         assert.ok(error instanceof AppError);
@@ -782,9 +888,8 @@ test('listAndroidApps on a TV target queries LEANBACK_LAUNCHER then LAUNCHER', a
   );
 });
 
-// In-process replacement for the old PATH-stub default adb script: any
-// `am start` succeeds with the "Status: ok" marker (so the primary launch
-// never falls back to resolve-activity), everything else is empty success.
+// In-process replacement for the old PATH-stub default adb script: any `am start` succeeds, the
+// package has one launcher activity, and everything else is empty success.
 function androidOpenFakeAdb(args: readonly string[]): FakeAdbResponse | undefined {
   if (args[0] === 'shell' && args[1] === 'am' && args[2] === 'start') return 'Status: ok';
   return fakeActivityQuery(args);

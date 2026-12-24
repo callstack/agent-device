@@ -60,7 +60,7 @@ test('Limrun Android memory sampling reaches the allocated session ADB through d
     if (args.join(' ') === 'reverse --list') return ok;
     if (
       args.join(' ') ===
-      'shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p com.android.settings'
+      'shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n com.android.settings/.Settings'
     ) {
       return { ...ok, stdout: 'Status: ok\nActivity: com.android.settings/.Settings\n' };
     }

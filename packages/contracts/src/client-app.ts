@@ -135,7 +135,7 @@ type AppOpenResultBase = {
   appName?: string;
   appBundleId?: string;
   appId?: string;
-  /** Android: the app's other launcher activities, when it has several. `activity` opens one. */
+  /** Android: the app's launcher activities other than the opened one. `activity` opens one. */
   otherLauncherActivities?: string[];
   startup?: StartupPerfSample;
   runtime?: SessionRuntimeHints;

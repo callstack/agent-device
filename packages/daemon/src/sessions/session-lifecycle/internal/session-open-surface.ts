@@ -106,7 +106,7 @@ function openActivationWarning(outcome?: OpenApplicationOutcome): string | undef
 
 function otherLauncherWarning(activities: readonly string[] | undefined): string | undefined {
   if (!activities) return undefined;
-  return `The app has more than one launcher activity. Others: ${activities.join(', ')}. Open one with --activity <component>.`;
+  return `The app has other launcher activities: ${activities.join(', ')}. Open one with --activity <component>.`;
 }
 
 function deviceResponseData(device: DeviceInfo): Record<string, unknown> {

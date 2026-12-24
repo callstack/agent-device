@@ -33,18 +33,24 @@ final class ApplicationCommandHandler {
   private static void open(UiAutomation automation, String packageName, Bundle result) throws Exception {
     // Choosing between activities is the host's job: launch only when there is nothing to choose.
     String query = "cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.";
-    String candidates = shell(automation, query + "INFO " + packageName + "\n" + query + "LAUNCHER " + packageName);
-    Set<String> components = new HashSet<>();
-    for (String line : candidates.split("\\n")) {
-      if (line.trim().matches(Pattern.quote(packageName) + "/[A-Za-z_.$][A-Za-z0-9_.$]*")) components.add(line.trim());
-    }
-    if (components.size() != 1) {
+    String[] answers = shell(automation, query + "INFO " + packageName + "\necho --\n" + query + "LAUNCHER " + packageName).split("(?m)^--$");
+    Set<String> info = components(answers[0], packageName);
+    Set<String> launchers = answers.length == 2 ? components(answers[1], packageName) : new HashSet<>();
+    String component = launchers.size() == 1 && launchers.containsAll(info) ? launchers.iterator().next() : "";
+    if (!component.matches(Pattern.quote(packageName) + "/[A-Za-z_.$][A-Za-z0-9_.$]*")) {
       result.putString("componentUnavailable", "true");
       return;
     }
-    String component = components.iterator().next();
     String output = shell(automation, "am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n '" + component + "'");
     result.putString("launchOutputBase64", Base64.encodeToString(output.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP));
+  }
+
+  private static Set<String> components(String answer, String packageName) {
+    Set<String> components = new HashSet<>();
+    for (String line : answer.split("\\n")) {
+      if (line.trim().startsWith(packageName + "/")) components.add(line.trim());
+    }
+    return components;
   }
 
   private static String shell(UiAutomation automation, String command) throws Exception {

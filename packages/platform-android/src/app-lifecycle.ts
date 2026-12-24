@@ -32,8 +32,11 @@ import {
   parseAndroidLaunchablePackages,
   parseAndroidUserInstalledPackages,
 } from './app-parsers.ts';
-import { resolveAndroidLauncher } from './launch-activity.ts';
-import { androidLaunchCategory, androidLauncherCategories } from './launcher-categories.ts';
+import {
+  androidLaunchCategory,
+  androidLauncherCategories,
+  resolveAndroidLauncher,
+} from './launcher-categories.ts';
 import {
   createAndroidWindowDumpReader,
   getAndroidAppState,
@@ -223,7 +226,7 @@ function requireAndroidActivityComponent(activity: string): void {
 }
 
 /** The `am start -n` component for an activity override, refused unless it is a component name. */
-export function androidActivityComponent(packageName: string, activity: string): string {
+function androidActivityComponent(packageName: string, activity: string): string {
   requireAndroidActivityComponent(activity);
   if (activity.includes('/')) return activity;
   return `${packageName}/${activity.startsWith('.') ? activity : `.${activity}`}`;
@@ -281,11 +284,11 @@ async function startAndroidApp(
   }
   if (options.terminateRunningApp) await stopAndroidPackage(device, resolved.value, options.signal);
   if (activity) {
-    return await openAndroidPackageActivity(
+    return await startAndroidPackage(
       device,
       resolved.value,
-      activity,
       androidLaunchCategory(device.target),
+      ['-n', androidActivityComponent(resolved.value, activity)],
       options,
     );
   }
@@ -443,22 +446,51 @@ async function openAndroidIntent(
   ]);
 }
 
-async function openAndroidPackageActivity(
+async function openAndroidPackage(
   device: DeviceInfo,
   packageName: string,
-  activity: string,
-  launchCategory: string,
+  options: AndroidLaunchOptions,
+): Promise<AndroidLaunchResult> {
+  const launcher = await resolveAndroidLauncher(device, packageName, options);
+  if (launcher.kind === 'no-activity') {
+    if (!(await isAndroidPackageInstalled(device, packageName, options.signal))) {
+      throw buildAndroidPackageNotInstalledError(packageName);
+    }
+    throw new AppError('COMMAND_FAILED', `Failed to launch ${packageName}`, {
+      packageName,
+      hint: 'The app declares no enabled launcher activity for this device. Pass --activity to name the activity to open.',
+    });
+  }
+  if (launcher.kind === 'unanswered') {
+    const category = androidLaunchCategory(device.target);
+    return await startAndroidPackage(device, packageName, category, ['-p', packageName], options);
+  }
+  const { category, component, otherLauncherActivities } = launcher;
+  const result = await startAndroidPackage(
+    device,
+    packageName,
+    category,
+    ['-n', component],
+    options,
+  );
+  return { ...result, otherLauncherActivities };
+}
+
+/** `am start` of one package under a launcher category; `target` names the package or component. */
+async function startAndroidPackage(
+  device: DeviceInfo,
+  packageName: string,
+  category: string,
+  target: string[],
   options: AndroidLaunchOptions,
 ): Promise<AndroidAdbExecutorResult> {
-  const component = androidActivityComponent(packageName, activity);
   try {
     const result = await launchAndroidActivity(device, options, [
       '-a',
       'android.intent.action.MAIN',
       '-c',
-      launchCategory,
-      '-n',
-      component,
+      category,
+      ...target,
     ]);
     if (isAmStartError(result.stdout, result.stderr)) {
       throw androidAdbResultError(`Failed to launch ${packageName}`, result);
@@ -472,48 +504,15 @@ async function openAndroidPackageActivity(
   }
 }
 
-async function openAndroidPackage(
-  device: DeviceInfo,
-  packageName: string,
-  options: AndroidLaunchOptions,
-): Promise<AndroidLaunchResult> {
-  const launcher = await resolveAndroidLauncher(device, packageName, options);
-  if (!launcher) {
-    if (!(await isAndroidPackageInstalled(device, packageName, options.signal))) {
-      throw buildAndroidPackageNotInstalledError(packageName);
-    }
-    throw new AppError('COMMAND_FAILED', `Failed to launch ${packageName}`, {
-      packageName,
-      hint: 'The app declares no enabled launcher activity for this device. Pass --activity to name the activity to open.',
-    });
-  }
-  const result = await launchAndroidActivity(device, options, [
-    '-a',
-    'android.intent.action.MAIN',
-    '-c',
-    launcher.category,
-    '-n',
-    launcher.component,
-  ]);
-  if (isAmStartError(result.stdout, result.stderr)) {
-    throw androidAdbResultError(`Failed to launch ${packageName}`, result);
-  }
-  return { ...result, otherLauncherActivities: launcher.otherLauncherActivities };
-}
-
 async function launchAndroidActivity(
   device: DeviceInfo,
   options: AndroidLaunchOptions,
   args: string[],
-  policy?: { allowFailure: true },
 ): Promise<AndroidAdbExecutorResult> {
   const result = await runAndroidShell(
     device,
     ['am', 'start', '-W', ...args, ...androidLaunchArgs(options)],
-    {
-      ...policy,
-      signal: options.signal,
-    },
+    { signal: options.signal },
   );
   throwIfAdbDeviceMissing(result);
   return result;

@@ -690,7 +690,8 @@ test.each([
   await withFakeAdb(
     (args) => {
       if (stage === 'launch' && args.includes('query-activities')) return fakeActivityQuery(args);
-      if (stage === 'package check' && args.includes('query-activities')) return '';
+      if (stage === 'package check' && args.includes('query-activities'))
+        return 'No activities found';
       return { exitCode: 1, stderr: `adb: device '${serial}' not found\n` };
     },
     async ({ calls, device }) => {

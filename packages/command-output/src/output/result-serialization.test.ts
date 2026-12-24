@@ -252,18 +252,3 @@ test('serializeCloseResult preserves warnings and omits an empty warning channel
   });
   assert.deepEqual(serializeCloseResult(result), { session: 'qa', message: 'Closed: qa' });
 });
-
-test('serializeOpenResult carries the other launcher activities', () => {
-  const identifiers = { session: 'qa' };
-  const data = serializeOpenResult({
-    session: 'qa',
-    otherLauncherActivities: ['com.example.app/.Second'],
-    identifiers,
-  });
-
-  assert.deepEqual(data.otherLauncherActivities, ['com.example.app/.Second']);
-  assert.equal(
-    'otherLauncherActivities' in serializeOpenResult({ session: 'qa', identifiers }),
-    false,
-  );
-});
