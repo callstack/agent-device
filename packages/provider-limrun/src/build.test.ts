@@ -306,19 +306,25 @@ test('shows only the redacted end of the log when there are no compiler errors',
 
 test('keeps mixed newline events in arrival order across stderr and stdout', async () => {
   const { run, xcodebuild } = setup();
-  const stream = (event: string) => ({
-    on(_: string, append: (text: string) => void) {
-      append(event);
-    },
-  });
-  xcodebuild.mockReturnValue({
-    stderr: stream('Compile Mini'),
-    stdout: stream('Link\r\nBUILD FAILED\n'),
-    exitCode: 1,
-    status: 'FAILED',
-  });
-  await expect(run()).rejects.toMatchObject({
-    message: 'Xcode build failed. Compile Mini\nLink\nBUILD FAILED',
+  const stream = () => {
+    const listener = Promise.withResolvers<(line: string) => void>();
+    return {
+      on: (_: string, append: (line: string) => void) => listener.resolve(append),
+      ready: listener.promise,
+    };
+  };
+  const stdout = stream();
+  const stderr = stream();
+  const work = Promise.withResolvers<{ exitCode: number; status: string }>();
+  xcodebuild.mockReturnValue(Object.assign(work.promise, { stdout, stderr }));
+  const result = run();
+  const [out, err] = await Promise.all([stdout.ready, stderr.ready]);
+  out('Compile Mini');
+  err('Link\r\nSign\n');
+  out('BUILD FAILED');
+  work.resolve({ exitCode: 1, status: 'FAILED' });
+  await expect(result).rejects.toMatchObject({
+    message: 'Xcode build failed. Compile Mini\nLink\nSign\nBUILD FAILED',
   });
 });
 
