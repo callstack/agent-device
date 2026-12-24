@@ -122,15 +122,14 @@ export async function approvedBuild(
   const key = accountKey(env, buildKeyEnv);
   const lookup = await pluginBuilder(builder, env);
   if (lookup.kind === 'no-builder')
-    throw new AppError(
-      'INVALID_ARGS',
-      `The ${builder} plugin does not support builds.`,
-      JOB.provider,
-    );
-  if (lookup.kind === 'unavailable') {
+    throw new AppError('INVALID_ARGS', `The ${builder} plugin does not support builds.`, {
+      ...JOB.provider,
+      hint: 'Run agent-device plugins list and update the plugin, or choose a builder that supports builds.',
+    });
+  if (lookup.kind !== 'ready') {
     const unavailable = unavailableProviderPluginError(builder, env);
     if (unavailable) throw unavailable;
-    if (!lookup.error)
+    if (lookup.kind === 'absent')
       throw new AppError('INVALID_ARGS', 'No installed builder for this provider.', JOB.provider);
     const { message, cause, pluginReason } = pluginFailure(lookup.error, key);
     const text = `Could not load builder ${builder}. ${message}`;

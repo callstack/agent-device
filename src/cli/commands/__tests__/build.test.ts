@@ -439,7 +439,10 @@ test('distinguishes a loaded provider without a builder from an unavailable plug
     sendBuild(host, { ...approval, builder: 'limrun' }, fakeDevice().client),
   ).rejects.toMatchObject({
     message: 'The limrun plugin does not support builds.',
-    details: { reason: 'build_provider_unavailable' },
+    details: {
+      reason: 'build_provider_unavailable',
+      hint: expect.stringMatching(/agent-device plugins list.*update.*choose a builder/),
+    },
   });
 });
 
