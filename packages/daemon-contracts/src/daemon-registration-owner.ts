@@ -301,13 +301,6 @@ export type DaemonStartupLaunch = Readonly<{
   readIdentity(): OwnerIdentity;
   /** Resolves the startup birth before retirement; this is not authorization to signal. */
   readRetirementIdentity(): Promise<OwnerIdentity>;
-  /**
-   * Ends the launch's Windows birth probe once its result can decide nothing, on a terminal
-   * path that retires or keeps nothing: readiness, or the connect-denied refusal that signals
-   * no daemon. Recorded birth evidence is kept either way; the in-flight CIM query is the one
-   * subprocess the launch owns.
-   */
-  releaseRetirementProbe(): void;
 }>;
 /** What a launch knows of its child's birth. A state with a `startTime` takes no later evidence. */
 type StartupState =
@@ -401,7 +394,6 @@ export function launchDaemonProcess(
           }
           return startupIdentity(startup);
         },
-        releaseRetirementProbe: () => settleStartupBirth(startup, null),
       }),
       state: { kind: 'unknown' },
     };
