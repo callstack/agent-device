@@ -146,6 +146,8 @@ test('the AT-SPI capture maps helper roles through the family role map', async (
       rect: { x: 4, y: 8, width: 40, height: 20 },
       enabled: undefined,
       selected: undefined,
+      checked: undefined,
+      focused: undefined,
       hittable: undefined,
       depth: 1,
       parentIndex: 5,
@@ -156,6 +158,34 @@ test('the AT-SPI capture maps helper roles through the family role map', async (
   ]);
   assert.equal(result.surface, 'desktop');
   assert.equal(result.truncated, false);
+});
+
+test('the AT-SPI capture keeps the checked and focused state the helper reads', async () => {
+  const states = [
+    { role: 'check box', checked: true, focused: true },
+    { role: 'radio button', checked: false, focused: false },
+    { role: 'check box', checked: 'mixed', focused: false },
+    { role: 'push button', checked: null, focused: null },
+  ];
+  const stub = stubPython(
+    JSON.stringify({
+      nodes: states.map((state, index) => ({ index, depth: 0, ...state })),
+      truncated: false,
+      surface: 'desktop',
+    }),
+  );
+
+  const result = await captureAtspi(stub);
+
+  assert.deepEqual(
+    result.nodes.map(({ checked, focused }) => ({ checked, focused })),
+    [
+      { checked: true, focused: true },
+      { checked: false, focused: false },
+      { checked: 'mixed', focused: false },
+      { checked: undefined, focused: undefined },
+    ],
+  );
 });
 
 test('the AT-SPI capture reports the missing PyGObject bindings as a missing tool', async () => {

@@ -29,6 +29,8 @@ type PythonNode = {
   rect?: Rect;
   enabled?: boolean;
   selected?: boolean;
+  checked?: boolean | 'mixed';
+  focused?: boolean;
   hittable?: boolean;
   depth: number;
   parentIndex?: number;
@@ -132,6 +134,8 @@ export function createLinuxAccessibilityProvider(
         rect: n.rect ?? undefined,
         enabled: n.enabled ?? undefined,
         selected: n.selected ?? undefined,
+        checked: n.checked ?? undefined,
+        focused: n.focused ?? undefined,
         hittable: n.hittable ?? undefined,
         depth: n.depth,
         parentIndex: n.parentIndex ?? undefined,

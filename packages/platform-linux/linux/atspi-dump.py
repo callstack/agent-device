@@ -115,6 +115,29 @@ def has_state(state_set, state_type):
         return False
 
 
+CHECKABLE_ROLES = frozenset(
+    ("check box", "check menu item", "radio button", "radio menu item", "switch", "toggle button")
+)
+
+
+def get_checked(role_name, state_set):
+    """True, False or "mixed" for a control that holds a check, None for every other node.
+
+    GTK3 gives a switch the "toggle button" role and sets CHECKED on it. GTK4 sets PRESSED, not
+    CHECKED, on a toggle button that is on. A GTK3 list checkbox is a "table cell" that sets CHECKED
+    but never CHECKABLE, so an unchecked one looks like a text cell and stays None.
+    """
+    if not state_set:
+        return None
+    if role_name not in CHECKABLE_ROLES and not has_state(state_set, Atspi.StateType.CHECKABLE):
+        return True if has_state(state_set, Atspi.StateType.CHECKED) else None
+    if has_state(state_set, Atspi.StateType.INDETERMINATE):
+        return "mixed"
+    if has_state(state_set, Atspi.StateType.CHECKED):
+        return True
+    return role_name == "toggle button" and has_state(state_set, Atspi.StateType.PRESSED)
+
+
 def traverse_node(accessible, depth, parent_index, ctx, app_info, window_title=None, frame_origin=None):
     if len(ctx["nodes"]) >= ctx["max_nodes"] or depth > ctx["max_depth"] or not accessible:
         return
@@ -150,6 +173,8 @@ def traverse_node(accessible, depth, parent_index, ctx, app_info, window_title=N
 
     enabled = has_state(state_set, Atspi.StateType.ENABLED) if state_set else None
     selected = has_state(state_set, Atspi.StateType.SELECTED) if state_set else None
+    checked = get_checked(role_name, state_set)
+    focused = has_state(state_set, Atspi.StateType.FOCUSED) if state_set else None
     visible = has_state(state_set, Atspi.StateType.VISIBLE) if state_set else True
     showing = has_state(state_set, Atspi.StateType.SHOWING) if state_set else True
     hittable = (enabled is not False) and visible and showing and (rect is not None)
@@ -170,6 +195,8 @@ def traverse_node(accessible, depth, parent_index, ctx, app_info, window_title=N
         "rect": rect,
         "enabled": enabled,
         "selected": selected,
+        "checked": checked,
+        "focused": focused,
         "hittable": hittable,
         "depth": depth,
         "parentIndex": parent_index,
