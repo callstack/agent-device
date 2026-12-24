@@ -160,7 +160,7 @@ export async function prepareVerification(options: ApprovedBuild) {
     const reason = signal.aborted ? VERIFICATION.canceled : VERIFICATION.device;
     const hint =
       flags.session && named.length === 1 && noSuitableDevice(error)
-        ? 'To build without a device, omit --session and unset AGENT_DEVICE_SESSION. Run agent-device disconnect if a connection is saved and remove any default session from agent-device.json.'
+        ? 'To build without a device, clear the session: omit --session, unset AGENT_DEVICE_SESSION, and remove any session default from the agent-device config in use. If a saved connection supplies the session, disconnect that connection first.'
         : error instanceof AppError
           ? error.details?.hint
           : undefined;

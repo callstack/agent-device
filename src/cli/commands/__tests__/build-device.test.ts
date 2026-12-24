@@ -204,7 +204,7 @@ test.each([
   expect(details.reason).toBe('build_device_unavailable');
   if (source === 'session' || source === 'saved')
     expect(hint).toMatch(
-      /omit --session and unset AGENT_DEVICE_SESSION.*agent-device disconnect.*agent-device.json/,
+      /omit --session, unset AGENT_DEVICE_SESSION, and remove any session default from the agent-device config in use\. If a saved connection supplies the session, disconnect that connection first\./,
     );
   else expect(hint).not.toContain('omit --session');
   expect(run).not.toHaveBeenCalled();
