@@ -58,6 +58,8 @@ export async function stopRecordedDaemon(
     throw daemonCleanRefusedForUnprovenOwner(target.paths, record);
   }
   if (record.ownership === 'unreadable') throw daemonRecordUnreadableError(target.paths);
+  // Retirement can remove state on a dead pid alone, so a refusal has to end the stop before it.
+  if (record.identity) assertProcessTableNotRefused();
   let stopped: DaemonStopResult;
   try {
     stopped = await stopDaemon({
@@ -65,7 +67,6 @@ export async function stopRecordedDaemon(
       observed: observedDaemonIdentityOfRegistration(record),
     });
   } catch (error) {
-    assertProcessTableNotRefused();
     const successor = expected && confirmedSuccessor(error, expected, target.paths);
     if (!successor) throw error;
     return successor;

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import type { ExecOptions, ExecResult } from './exec.ts';
 import {
   isCommandStartRefused,
+  isCommandTimeoutError,
   runCmd,
   runCmdSync,
   withoutCommandExecutorOverride,
@@ -51,9 +52,9 @@ export const PROCESS_STOP_REASONS = {
 } as const satisfies ReasonTable<'process stop'>;
 
 /** Why no process on this host could be identified. */
-export const PROCESS_READ_REASONS = {
-  // macOS refused to start `ps`, as every sandbox does, and the fallback reader `/usr/bin/perl` could
-  // not read the process table either, so no daemon can be started or stopped safely.
+const PROCESS_READ_REASONS = {
+  // macOS refused to start `ps`, as a sandbox around the command does, and `/usr/bin/perl` could not
+  // read the process table either, so no daemon can be started, stopped or replaced safely.
   refused: { reason: 'process-table-refused' },
 } as const satisfies ReasonTable<'process identity'>;
 
@@ -289,8 +290,8 @@ export async function runHostPs(
 ): Promise<ExecResult> {
   const run = options.runCommand ?? runCmd;
   const execOptions = { ...hostPsOptions(options.timeoutMs), signal: options.signal };
-  const ps = options.runCommand ? 'ps' : hostPsCommand();
   try {
+    const ps = options.runCommand ? 'ps' : hostPsCommand();
     return await run(ps, psArgs(pids, columns), execOptions);
   } catch (error) {
     if (!isPsRefusal(error)) throw error;
@@ -298,12 +299,12 @@ export async function runHostPs(
   try {
     return await run(PERL_COMMAND, perlPsArgs(pids, columns), { ...execOptions, ...PERL_OPTIONS });
   } catch (error) {
-    throw options.signal?.aborted ? error : processTableRefusedError(error);
+    throw options.signal?.aborted ? error : perlReadFailure(error);
   }
 }
 
 /** {@link runHostPs} for a caller that cannot await. */
-export function runHostPsSync(pids: readonly number[], columns: string): ExecResult {
+function runHostPsSync(pids: readonly number[], columns: string): ExecResult {
   const options = hostPsOptions(PS_TIMEOUT_MS);
   try {
     return runCmdSync(hostPsCommand(), psArgs(pids, columns), options);
@@ -313,7 +314,7 @@ export function runHostPsSync(pids: readonly number[], columns: string): ExecRes
   try {
     return runCmdSync(PERL_COMMAND, perlPsArgs(pids, columns), { ...options, ...PERL_OPTIONS });
   } catch (error) {
-    throw processTableRefusedError(error);
+    throw perlReadFailure(error);
   }
 }
 
@@ -326,7 +327,9 @@ const perlPsArgs = (pids: readonly number[] | 'all', columns: string): string[] 
 const isPsRefusal = (error: unknown): boolean =>
   hostPlatform() === 'darwin' && isCommandStartRefused(error);
 
-function processTableRefusedError(cause: unknown): AppError {
+/** A slow fallback says nothing about access, so its timeout stays one. */
+function perlReadFailure(cause: unknown): AppError {
+  if (isCommandTimeoutError(cause)) return cause;
   const [refusedTool] = HOST_PS_COMMANDS;
   return new AppError(
     'COMMAND_FAILED',
@@ -346,11 +349,10 @@ const PERL_OPTIONS = { allowFailure: false, maxBuffer: 1 << 26 } as const;
 
 /**
  * `ps -o` through `sysctl`, which a macOS sandbox allows while it refuses the setuid `/bin/ps`. The
- * offsets are `struct kinfo_proc`, equal on arm64 and x86_64. `KERN_PROCARGS2` answers the argument
- * count, the zero-padded executable path, the arguments and then the environment. The padding is
- * computed: skipping zeros would pass an empty first argument and print a variable. A process that
- * wrote a title over its arguments has fewer than it counts, so there the first `NAME=value` ends
- * them; `ps` prints the variables. Taint mode ignores `PERL5OPT` and `PERL5LIB`.
+ * offsets are `struct kinfo_proc`, equal on arm64 and x86_64; a record of another size or process
+ * fails the read. `KERN_PROCARGS2` answers the argument count, the zero-padded executable path and
+ * the arguments, counted as `ps` counts them. Arguments it withholds are no command for a named
+ * pid; the whole list shows the process name. Taint mode ignores `PERL5OPT` and `PERL5LIB`.
  */
 const PERL_PS_SCRIPT = String.raw`
 my ($columns, @pids) = map { /\A([a-z=,]+|[0-9]{1,9})\z/ ? $1 : exit 2 } @ARGV;
@@ -363,21 +365,28 @@ sub kernel {
 sub arguments {
   my $area = kernel(1 << 20, 1, 49, $_[0]) // return;
   my ($count, $path) = unpack 'i Z*', $area;
-  my $padding = 8 - length($path) % 8;
-  $area =~ s/\A.{4}\Q$path\E\0{$padding}//s or return;
-  my @arguments = (split /\0/, $area, $count + 1)[0 .. $count - 1];
-  my ($first, $name) = map { m{([^/]*)\z} } $arguments[0], $path;
-  return join ' ', @arguments if $first eq $name || $arguments[0] =~ m{\A/} && -f $arguments[0];
-  my ($variable) = grep { $arguments[$_] =~ /\A[^=\s-][^=\s]*=/ } 1 .. $#arguments;
-  return join ' ', @arguments[0 .. ($variable // @arguments) - 1];
+  $area =~ s/\A.{4}\Q$path\E\0+//s or return;
+  return join ' ', (split /\0/, $area, $count + 1)[0 .. $count - 1];
 }
-my @queries = @pids ? map { [648, 1, 14, 1, $_] } @pids : [1 << 24, 1, 14, 0];
-for (map { unpack '(a648)*', kernel(@$_) // exit 1 } @queries) {
+my @records = map { kernel(648, 1, 14, 1, $_) // exit 1 } @pids;
+for (0 .. $#pids) {
+  next if $records[$_] eq '';
+  exit 1 if 648 != length $records[$_] || $pids[$_] != unpack '@40 i', $records[$_];
+}
+if (!@pids) {
+  my $table = kernel(1 << 24, 1, 14, 0);
+  exit 1 if !$table || length($table) % 648;
+  @records = unpack '(a648)*', $table;
+  my ($own) = grep { $$ == unpack '@40 i', $_ } @records;
+  my ($start, $ppid) = unpack 'q @560 i', $own // exit 1;
+  exit 1 if $ppid != getppid || abs($start - $^T) > 60;
+}
+for (grep { $_ ne '' } @records) {
   my ($start, $status, $pid, $name, $ppid) = unpack 'q @36 C @40 i @243 Z17 @560 i', $_;
-  my %row = (pid => $pid, ppid => $ppid, lstart => scalar localtime $start);
-  $row{state} = $status == 5 ? 'Z' : $status == 4 ? 'T' : 'R';
+  my $state = $status == 5 ? 'Z' : $status == 4 ? 'T' : 'R';
+  my %row = (pid => $pid, ppid => $ppid, state => $state, lstart => scalar localtime $start);
   if ($columns =~ /command/) {
-    $row{command} = $status == 5 ? '<defunct>' : arguments($pid) // "($name)";
+    $row{command} = $status == 5 ? '<defunct>' : arguments($pid) // (@pids ? '' : "($name)");
     $row{command} =~ s/([\t\n])/sprintf '\%03o', ord $1/ge;
     $row{command} =~ s/([\0-\x1f\x7f])/'^' . chr(64 ^ ord $1)/ge;
   }
@@ -425,10 +434,14 @@ export function processStartTimesDiffer(
   return source !== undefined && source === startTimeTokenSource(right) && left !== right;
 }
 
-export function readProcessStartTime(pid: number): string | null {
+/** `throwRefusal` reports `process-table-refused`; every other failed read stays unknown. */
+export function readProcessStartTime(pid: number, throwRefusal = false): string | null {
   if (isWindowsHostPlatform()) return readWindowsProcessRow(pid)?.startTime ?? null;
-  return readPosixProcessField(pid, 'lstart=');
+  return readPosixProcessField(pid, 'lstart=', throwRefusal);
 }
+
+export const isProcessTableRefused = (error: unknown): boolean =>
+  error instanceof AppError && error.details?.reason === PROCESS_READ_REASONS.refused.reason;
 
 /** Check the supplied start time before returning a command. Windows supplies both in one row. */
 export function readProcessCommand(pid: number, expectedStartTime?: string): string | null {
@@ -571,7 +584,11 @@ function windowsProcessIdentityRows(
 
 type HostProcessField = 'lstart=' | 'command=' | 'state=';
 
-function readPosixProcessField(pid: number, field: HostProcessField): string | null {
+function readPosixProcessField(
+  pid: number,
+  field: HostProcessField,
+  throwRefusal = false,
+): string | null {
   if (!Number.isInteger(pid) || pid <= 0) return null;
   if (field === 'lstart=') {
     const token = readLinuxProcessStat(pid)?.startTime;
@@ -581,7 +598,8 @@ function readPosixProcessField(pid: number, field: HostProcessField): string | n
     const { exitCode, stdout } = runHostPsSync([pid], field);
     const value = (exitCode === 0 && stdout.trim()) || null;
     return field === 'lstart=' && value !== null ? posixStartTimeToken(value) : value;
-  } catch {
+  } catch (error) {
+    if (throwRefusal && isProcessTableRefused(error)) throw error;
     return null;
   }
 }
@@ -732,24 +750,6 @@ export async function listHostProcesses(
   const result = await runHostPs('all', 'pid=,ppid=,command=', options);
   if (result.exitCode !== 0) return [];
   return parseHostProcessList(result.stdout);
-}
-
-export function expandProcessTree(
-  rootPids: readonly number[],
-  processes: readonly HostProcessInfo[],
-): HostProcessInfo[] {
-  const selected = new Set(uniquePositivePids(rootPids));
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const processInfo of processes) {
-      if (processInfo.ppid === undefined || !selected.has(processInfo.ppid)) continue;
-      if (selected.has(processInfo.pid)) continue;
-      selected.add(processInfo.pid);
-      changed = true;
-    }
-  }
-  return processes.filter((processInfo) => selected.has(processInfo.pid));
 }
 
 export function uniquePositivePids(

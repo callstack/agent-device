@@ -4,7 +4,8 @@ import type { EnvMap } from '@agent-device/kernel/source-value';
 /**
  * What the host says about a process, what one process-table read needs, and what a stop is told
  * and concludes. Types only:
- * `host-process.ts` imports them and re-exports all but `StopSignal` and `WindowsProcessRow`. Nothing imports this
+ * `host-process.ts` imports them and re-exports all but `ConfirmedProcessStopDetails`, `StopSignal` and
+ * `WindowsProcessRow`. Nothing imports this
  * module at runtime, so it adds no module to any import closure.
  */
 export type HostProcessInfo = {
@@ -117,7 +118,7 @@ export type StopSignal = GracefulStopSignal | 'SIGKILL';
  * registration) may be forgotten only on `stopped`.
  *
  * - `stopped`: the host released the pid, or proved the pid now names a different process.
- *   `signal` is the last signal this stop sent before that proof, and is absent when the recorded
+ *   `signal` is the last signal this stop attempted before that proof, and is absent when the recorded
  *   process was already gone before anything was signaled. `reassigned` says the proof was a pid
  *   that now names a different process: the recorded process is gone, but nobody watched it leave.
  * - `retained` + `signal-failed`: `signal` was refused by `errno` while the process was there.

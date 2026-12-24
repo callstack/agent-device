@@ -1270,7 +1270,7 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
-| `process-table-refused` | macOS refused to start `ps`, as every sandbox does, and the fallback reader `/usr/bin/perl` could not read the process table either, so no daemon can be started or stopped safely. |
+| `process-table-refused` | macOS refused to start `ps`, as a sandbox around the command does, and `/usr/bin/perl` could not read the process table either, so no daemon can be started, stopped or replaced safely. |
 
 ### Process lock
 

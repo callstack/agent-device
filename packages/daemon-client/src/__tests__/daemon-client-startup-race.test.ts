@@ -213,6 +213,38 @@ test('a synchronous private startup failure removes its never-started owned dire
   assert.equal(spawn.mock.calls.length, 1);
 });
 
+test.for(['shared', 'private'])(
+  'a refused process table ends a %s start at once and leaves no daemon',
+  async (scope) => {
+    const refusal = new AppError('COMMAND_FAILED', 'refused', { reason: 'process-table-refused' });
+    const actual = await vi.importActual<typeof import('@agent-device/host-kit/command')>(
+      '@agent-device/host-kit/command',
+    );
+    let launched: ReturnType<typeof runCmdDetachedMonitored> | undefined;
+    let stateDir = '';
+    spawn.mockImplementation((_cmd, _args, options) => {
+      stateDir = String(options?.env?.AGENT_DEVICE_STATE_DIR);
+      launched = actual.runCmdDetachedMonitored(process.execPath, ['-e', 'setInterval(Date, 1e3)']);
+      return launched;
+    });
+    vi.mocked(readProcessStartTime).mockImplementation((_pid, throwRefusal) => {
+      if (throwRefusal) throw refusal;
+      return null;
+    });
+    const shared = resolveDaemonPaths(mkdtempForTestSync('daemon-start-refused-'));
+    const input =
+      scope === 'shared'
+        ? request(shared)
+        : { session: 'default', command: 'test', positionals: [], flags: {} };
+    await assert.rejects(sendToDaemon(input), refusal).finally(() => {
+      vi.mocked(readProcessStartTime).mockReset();
+    });
+    assert.equal(spawn.mock.calls.length, 1);
+    assert.equal((await launched!.exited).signal, 'SIGKILL');
+    assert.equal(fs.existsSync(stateDir), scope === 'shared');
+  },
+);
+
 test.for(['early exit', 'timeout'] as const)(
   'a private startup $0 retires its owned directory after joining the child',
   async (failure) => {

@@ -6,12 +6,13 @@ vi.mock('@agent-device/host-kit/command', async (importOriginal) => {
   return { ...actual, runCmd: vi.fn() };
 });
 
-// The process reader is the owner's; only its `ps` child is answered here.
-vi.mock('@agent-device/host-kit/process', async () => {
+// The owner's real reader, with only its command answered here.
+vi.mock('@agent-device/host-kit/process', async (importOriginal) => {
+  const { runHostPs } = await importOriginal<typeof import('@agent-device/host-kit/process')>();
   const { runCmd } = await import('@agent-device/host-kit/command');
   return {
-    runHostPs: async (pids: number[], columns: string, options: object) =>
-      await runCmd('ps', [pids.join(','), columns], options),
+    runHostPs: async (...[pids, columns, options]: Parameters<typeof runHostPs>) =>
+      await runHostPs(pids, columns, { ...options, runCommand: runCmd }),
   };
 });
 
@@ -61,7 +62,7 @@ test('reads the boot from the launchd_sim that names this device and no other', 
   });
   const [pgrep, ps] = mockRunCmd.mock.calls;
   assert.deepEqual(pgrep?.slice(0, 2), ['/usr/bin/pgrep', ['-x', 'launchd_sim']]);
-  assert.deepEqual(ps?.slice(0, 2), ['ps', ['4242', 'pid=,lstart=,command=']]);
+  assert.deepEqual(ps?.slice(0, 2), ['ps', ['-p', '4242', '-o', 'pid=,lstart=,command=']]);
 });
 
 test('the newest boot wins when a device appears in more than one row', async () => {

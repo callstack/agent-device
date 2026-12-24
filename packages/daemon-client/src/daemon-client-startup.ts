@@ -6,6 +6,7 @@ import {
   assertProcessTableNotRefused,
   classifyOwnerLiveness,
   isProcessAlive,
+  isProcessTableRefused,
   readProcessIdentityFacts,
   judgeProcessIdentity,
 } from '@agent-device/host-kit/process';
@@ -216,6 +217,7 @@ export async function readReusableLocalDaemon(
   // it may not retire was refused above. This is the first point a takeover would end the registered
   // daemon, and a configuration that cannot produce a usable one is not a reason to end it.
   assertServerModeAnswersClientTransport(settings);
+  assertProcessTableNotRefused();
   const notice = {
     stateDir: settings.paths.baseDir,
     previous: { pid: existing.pid, ...(existing.version ? { version: existing.version } : {}) },
@@ -292,10 +294,8 @@ export async function retireDaemonForTakeover(
   budgetMs?: number,
 ): Promise<void> {
   const retirement = await stopDaemonForTakeover(existing, paths, mode, budgetMs);
-  if (retirement.status === 'retained') {
-    assertProcessTableNotRefused();
+  if (retirement.status === 'retained')
     throw daemonTakeoverRetirementError(retirement, existing, paths);
-  }
 }
 
 /**
@@ -411,7 +411,6 @@ type FailedDaemonStartup = {
  * waits for an automatic plugin sync in any process instead of composing a half-made plugin set.
  */
 export async function startLocalDaemon(settings: DaemonClientSettings): Promise<EnsuredDaemon> {
-  assertProcessTableNotRefused();
   const { withPluginLaunchLock } = await import('@agent-device/plugins/plugin-sync');
   return await withPluginLaunchLock(settings.host.env, () => launchLocalDaemon(settings));
 }
@@ -509,7 +508,9 @@ async function attemptLocalDaemonStartup(
     // probe clamps it to 2–8 s and may outlast readiness.
     launch = startDaemon(settings, deadline);
   } catch (error) {
-    return await recoverFailedDaemonLaunch(settings, error);
+    const failure = await recoverFailedDaemonLaunch(settings, error);
+    if (isProcessTableRefused(error)) throw error;
+    return failure;
   }
   const observation: StartupPhaseObservation = { spawnedAtMs, receipts: {} };
   // Only this launch's own child can reach its channel. Each phase's first receipt on this

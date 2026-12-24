@@ -1,14 +1,18 @@
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
-import { PROCESS_STOP_REASONS, type ProcessStopReason } from './internal/host-process.ts';
+import {
+  PROCESS_STOP_REASONS,
+  type ProcessStopReason,
+  uniquePositivePids,
+} from './internal/host-process.ts';
 import type {
   ConfirmedProcessStop,
   ConfirmedProcessStopDetails,
+  HostProcessInfo,
 } from './internal/host-process-types.ts';
 
 export {
   type HostEnvironmentSource,
   type ConfirmedProcessStop,
-  expandProcessTree,
   type GracefulStopSignal,
   hostNodeExecutablePath,
   hostNodeVersion,
@@ -19,6 +23,7 @@ export {
   type HostProcessInfo,
   isProcessAlive,
   isProcessGroupAlive,
+  isProcessTableRefused,
   isProcessZombie,
   judgeProcessIdentity,
   listHostProcesses,
@@ -131,6 +136,24 @@ export function readConfirmedProcessStopDetails(
         : undefined,
     pid,
   };
+}
+
+export function expandProcessTree(
+  rootPids: readonly number[],
+  processes: readonly HostProcessInfo[],
+): HostProcessInfo[] {
+  const selected = new Set(uniquePositivePids(rootPids));
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const processInfo of processes) {
+      if (processInfo.ppid === undefined || !selected.has(processInfo.ppid)) continue;
+      if (selected.has(processInfo.pid)) continue;
+      selected.add(processInfo.pid);
+      changed = true;
+    }
+  }
+  return processes.filter((processInfo) => selected.has(processInfo.pid));
 }
 
 /** Observes actual executable paths. Missing entries are unknown, not proof of exit. */

@@ -13,6 +13,7 @@ vi.mock('./exec.ts', async () => {
 });
 
 import {
+  isProcessTableRefused,
   isProcessZombie,
   listHostProcesses,
   readHostProcessIdentityObservations,
@@ -651,3 +652,28 @@ test.each([
   assert.equal(processStartTimesDiffer('posix:1763493000000', stored), false);
   assert.equal(processStartTimesDiffer(stored, 'posix:corrupt-too'), false);
 });
+
+for (const perl of ['answers', 'is refused'] as const) {
+  test(`blocking reads after a refused ps when perl ${perl}`, () => {
+    Object.defineProperty(process, 'platform', { ...HOST_PLATFORM, value: 'darwin' });
+    const lstart = 'Mon Aug 10 20:00:00 2026';
+    mockRunCmdSync.mockImplementation((cmd: string) => {
+      if (cmd === '/usr/bin/perl' && perl === 'answers')
+        return { stdout: `${lstart}\n`, stderr: '', exitCode: 0 };
+      throw Object.assign(new Error('EPERM'), { code: 'EPERM', syscall: `spawnSync ${cmd}` });
+    });
+    if (perl === 'answers') {
+      assert.equal(readProcessStartTime(4242, true), posixToken(2026, 7, 10, 20, 0, 0));
+      return;
+    }
+    assert.equal(readProcessStartTime(4242), null);
+    assert.equal(readProcessCommand(4242), null);
+    assert.equal(readHostProcessIdentityObservations([4242]).size, 0);
+    // Only a caller that asks for the refusal hears it; any other failed read stays unknown.
+    assert.throws(() => readProcessStartTime(4242, true), isProcessTableRefused);
+    mockRunCmdSync.mockImplementation(() => {
+      throw new Error('ps timed out');
+    });
+    assert.equal(readProcessStartTime(4242, true), null);
+  });
+}

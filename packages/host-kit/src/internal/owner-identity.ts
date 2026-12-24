@@ -1,16 +1,12 @@
 import fs from 'node:fs';
-import { AppError } from '@agent-device/kernel/errors';
 import {
   isProcessAlive,
-  PROCESS_READ_REASONS,
   processStartTimesDiffer,
   isProcessZombie,
   readHostProcessIdentityObservations,
   readHostProcessIdentityObservationsAsync,
   readProcessIdentityFacts,
   readProcessStartTime,
-  hostPlatform,
-  runHostPsSync,
   type HostProcessIdentityObservation,
 } from './host-process.ts';
 
@@ -51,17 +47,11 @@ export async function readCurrentOwnerIdentityAsync(): Promise<OwnerIdentity> {
 }
 
 /**
- * Throws why macOS refuses every process read, so a caller that needs identities reports the refused
- * tool instead of waiting for one. A readable identity, and any other failed read, passes.
+ * {@link readCurrentOwnerIdentity} before a caller changes daemon state: it throws
+ * `process-table-refused` where a later identity read would only stay unknown.
  */
 export function assertProcessTableNotRefused(): void {
-  if (hostPlatform() !== 'darwin' || readCurrentOwnerIdentity().startTime !== null) return;
-  try {
-    runHostPsSync([process.pid], 'lstart=');
-  } catch (error) {
-    if (error instanceof AppError && error.details?.reason === PROCESS_READ_REASONS.refused.reason)
-      throw error;
-  }
+  if (!rememberedOwnerIdentity()) rememberOwnerIdentity(readProcessStartTime(process.pid, true));
 }
 
 function rememberedOwnerIdentity(): OwnerIdentity | undefined {
