@@ -3,6 +3,7 @@ import { createConnection, type Socket } from 'node:net';
 import { expect, it, vi } from 'vitest';
 import { WebSocketServer } from 'ws';
 import { hostedAttachment } from './client.ts';
+import { isProviderInstanceEndedError } from '@agent-device/contracts/lease-scope';
 import { hdcTunnel } from './harmony.ts';
 
 const path = '/v2/leases/a0000000-0000-4000-8000-000000000001/hdc';
@@ -28,7 +29,7 @@ it('binds only the mobile HDC endpoint on the lease origin', () => {
   }
 });
 
-it('relays binary HDC traffic and removes only the leased serial', async () => {
+it('reports a dropped HDC transport as an ended lease and stops only the private server', async () => {
   const upstream = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   await once(upstream, 'listening');
   const address = upstream.address();
@@ -50,7 +51,9 @@ it('relays binary HDC traffic and removes only the leased serial', async () => {
     }
     return { exitCode: 0, stdout: serial, stderr: '' };
   });
-  const tunnel = hdcTunnel({ url, token }, { launch });
+  const terminate = vi.fn(async () => {});
+  const startServer = async () => ({ wait: new Promise<void>(() => {}), terminate });
+  const tunnel = hdcTunnel({ url, token }, { launch, startServer });
   try {
     const controller = new AbortController();
     const id = await tunnel.connect(controller.signal);
@@ -62,9 +65,14 @@ it('relays binary HDC traffic and removes only the leased serial', async () => {
     socket.write(frame);
     const [result] = await data;
     expect(result).toEqual(frame);
+    const dropped = once(tunnel.closed, 'abort');
+    for (const ws of upstream.clients) ws.terminate();
+    await dropped;
+    const ended = isProviderInstanceEndedError(tunnel.closed.reason);
+    expect(ended).toBe(true);
   } finally {
     await tunnel.close();
     upstream.close();
   }
-  expect(launch).toHaveBeenLastCalledWith(['tconn', serial, '-remove'], expect.anything());
+  expect(terminate).toHaveBeenCalledOnce();
 });

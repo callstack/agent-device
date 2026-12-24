@@ -118,6 +118,22 @@ test('setup registers the HarmonyOS modules and operations', () => {
   assert.equal(typeof registration.operations.toolchainCheck, 'function');
 });
 
+test('a provider scopes its HDC commands without moving local discovery', async () => {
+  const commands: HostCommand[] = [];
+  const host = createPluginHost({ OHOS_HDC_SERVER_PORT: '8710' }, commands);
+  const registration = setupHarmonyPlatform(host);
+  assert.ok(registration.bindProvider);
+  const provider = await registration.bindProvider(49510, '/private/hdc');
+  await provider.launch(['tconn', '127.0.0.1:49511'], { timeoutMs: 1000 });
+  const inventory = await registration.inventoryModule.loadInventory();
+  await inventory.discover({}, scope);
+  assert.deepEqual(commands[0]?.args, ['-p', '-s', '127.0.0.1:49510', 'tconn', '127.0.0.1:49511']);
+  assert.equal(commands[0]?.env?.TMPDIR, '/private/hdc');
+  assert.equal(commands[0]?.env?.OHOS_HDC_SERVER_PORT, '49510');
+  assert.equal(commands[1]?.env?.OHOS_HDC_SERVER_PORT, '8710');
+  assert.equal(commands[1]?.env?.TMPDIR, undefined);
+});
+
 test('the HarmonyOS inventory loads with no host from the core', async () => {
   // The family owns its host: discovery runs over the setup host, so the core hands the inventory
   // module nothing. A signature that still demanded a core host would fail here.

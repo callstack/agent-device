@@ -22,7 +22,6 @@
     "./package.json": "./package.json"
   },
   "devDependencies": {
-    "@agent-device/harmonyos": "workspace:*",
     "@types/ws": "^8.18.1",
     "agent-device": "workspace:*",
     "ws": "^8.21.3",

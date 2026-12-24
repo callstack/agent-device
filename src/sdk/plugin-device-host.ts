@@ -187,7 +187,14 @@ export type ProviderHostKit = Readonly<{
 export type ProviderHostCapabilities = Readonly<{
   /** The daemon's own state directory. */
   stateDir: string;
-  platformHost?: import('agent-device/plugins').PlatformHost;
+  loadHarmony?(
+    port: number,
+    directory: string,
+  ): Promise<
+    import('@agent-device/contracts/platform-plugin').HarmonyProviderBinding & {
+      close(): Promise<void>;
+    }
+  >;
   loadAndroid(): Promise<ProviderAndroidHost>;
   loadApple(): Promise<ProviderAppleHost>;
   loadHostKit(): Promise<ProviderHostKit>;

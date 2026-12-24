@@ -2,7 +2,11 @@ import { once } from 'node:events';
 import { createServer, type Socket } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import WebSocket, { createWebSocketStream } from 'ws';
-import type { PlatformHost } from 'agent-device/plugins';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import type { ProviderHostCapabilities } from 'agent-device/plugins/device-host';
+import type { HarmonyProviderBinding } from '@agent-device/contracts/platform-plugin';
 import type { ProviderDeviceRuntime } from '@agent-device/contracts/device';
 import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
 import {
@@ -10,27 +14,24 @@ import {
   providerRuntimeOwner,
 } from '@agent-device/contracts/platform-runtime';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
-import {
-  createHarmonyInteractor,
-  createHarmonyPlatformRuntime,
-  createHarmonyToolbox,
-  type HarmonyToolbox,
-} from '@agent-device/harmonyos/mechanics';
 import { matchesPlatformSelector, type DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import { createProviderLeaseTable } from '@agent-device/provision-kit/provider-lease-table';
 import type { Attach } from './client.ts';
 
 function disconnected() {
-  return new AppError('DEVICE_NOT_FOUND', 'OpenHarmony lease connection ended.', {
+  return new AppError('COMMAND_FAILED', 'OpenHarmony lease connection ended.', {
     reason: LEASE_REASONS.instanceEnded.reason,
   });
 }
 
-export function hdcTunnel(access: Attach, hdc: Pick<HarmonyToolbox['hdc'], 'launch'>) {
+export function hdcTunnel(
+  access: Attach,
+  hdc: Pick<HarmonyProviderBinding, 'launch' | 'startServer'>,
+) {
   let socket: Socket | undefined;
   let ws: WebSocket | undefined;
-  let serial: string | undefined;
+  let process: Awaited<ReturnType<typeof hdc.startServer>> | undefined;
   const closed = new AbortController();
   const server = createServer((client) => {
     if (socket || closed.signal.aborted) {
@@ -61,7 +62,14 @@ export function hdcTunnel(access: Attach, hdc: Pick<HarmonyToolbox['hdc'], 'laun
       await once(server, 'listening', { signal });
       const address = server.address();
       if (!address || typeof address === 'string') throw disconnected();
-      serial = '127.0.0.1:' + address.port;
+      const serial = '127.0.0.1:' + address.port;
+      process = await hdc.startServer();
+      const ended = () => closed.abort(disconnected());
+      void process.wait.then(ended, ended);
+      if (closed.signal.aborted) {
+        await process.terminate();
+        throw disconnected();
+      }
       const budget = AbortSignal.any([signal, closed.signal, AbortSignal.timeout(20_000)]);
       const options = { signal: budget, timeoutMs: 5000 };
       await hdc.launch(['tconn', serial], options);
@@ -77,20 +85,45 @@ export function hdcTunnel(access: Attach, hdc: Pick<HarmonyToolbox['hdc'], 'laun
       closed.abort(disconnected());
       socket?.destroy();
       ws?.terminate();
-      if (serial) {
-        await hdc
-          .launch(['tconn', serial, '-remove'], { allowFailure: true, timeoutMs: 3000 })
-          .catch(() => {});
-        serial = undefined;
-      }
+      await process?.terminate();
       if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };
 }
 
 /** The Router owns billing and release. This runtime owns just the scoped HDC connection. */
-export function harmonyRegistration(access: Attach, host: PlatformHost) {
-  const toolbox = createHarmonyToolbox(host);
+export async function harmonyRegistration(
+  access: Attach,
+  loadHarmony: NonNullable<ProviderHostCapabilities['loadHarmony']>,
+) {
+  const reservation = createServer();
+  reservation.listen(0, '127.0.0.1');
+  await once(reservation, 'listening');
+  const address = reservation.address();
+  reservation.close();
+  if (!address || typeof address === 'string') throw disconnected();
+  const prefix = path.join(tmpdir(), 'adc-hdc-');
+  const directory = await mkdtemp(prefix);
+  const cleanup = () => rm(directory, { recursive: true, force: true });
+  try {
+    const binding = await loadHarmony(address.port, directory);
+    return {
+      ...registration(access, binding),
+      async dispose() {
+        try {
+          await binding.close();
+        } finally {
+          await cleanup();
+        }
+      },
+    };
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
+}
+
+function registration(access: Attach, binding: HarmonyProviderBinding) {
   const instance = providerRuntimeInstance('adc', [
     ['credential', access.token],
     ['endpoint', access.url.href],
@@ -102,7 +135,7 @@ export function harmonyRegistration(access: Attach, host: PlatformHost) {
     stopTimeoutMs: 5000,
     async start({ leaseId }, _, control) {
       if (current) throw new AppError('DEVICE_IN_USE', 'The ADC lease is already connected.');
-      const tunnel = hdcTunnel(access, toolbox.hdc);
+      const tunnel = hdcTunnel(access, binding);
       current = { leaseId, tunnel };
       control.rented(leaseId);
       const id = await tunnel.connect(control.signal);
@@ -166,7 +199,7 @@ export function harmonyRegistration(access: Attach, host: PlatformHost) {
     getInteractor(device, runner) {
       if (!ownsDevice(device)) return;
       if (current?.tunnel.closed.aborted) throw disconnected();
-      return createHarmonyInteractor(toolbox, device, runner);
+      return binding.getInteractor(device, runner);
     },
     shutdown: () => table.shutdown(),
   };
@@ -182,12 +215,7 @@ export function harmonyRegistration(access: Attach, host: PlatformHost) {
             return interactor;
           },
         };
-        return createHarmonyPlatformRuntime(
-          { ...platform, localInteractors },
-          toolbox,
-          owner,
-          ownsDevice,
-        );
+        return binding.loadRuntime({ ...platform, localInteractors }, owner, ownsDevice);
       },
     },
   };

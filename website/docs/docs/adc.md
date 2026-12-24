@@ -22,9 +22,10 @@ The lease uses a private ADB server. The device may be absent from your default 
 
 ### OpenHarmony through DeviceRouter
 
-If `agent-device connect cloud list --live` lists `openharmony-phone`, install the matching ADC plugin and put the OpenHarmony SDK's `hdc` on PATH. Use a DeviceRouter account to book a single-use OpenHarmony 7.0 ARM64 phone.
+If `agent-device connect cloud list --live` lists `openharmony-phone`, install the matching ADC and HarmonyOS plugins and put the OpenHarmony SDK's `hdc` on PATH. Use a DeviceRouter account to book a single-use OpenHarmony 7.0 ARM64 phone.
 
 ```sh
+agent-device plugins add @agent-device/harmonyos
 agent-device connect cloud --platform harmonyos --vendor adc --device openharmony-phone --needs device-eu --session oh
 agent-device screenshot --session oh
 agent-device disconnect --session oh

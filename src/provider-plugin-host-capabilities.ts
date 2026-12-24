@@ -1,4 +1,3 @@
-import { createPlatformPluginHost } from './platform-runtime/plugin-host.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { withMethodScope } from '@agent-device/kernel/scoped-provider';
@@ -28,7 +27,23 @@ export function createProviderHostCapabilities(host: HostEnvironment): ProviderH
   const stateDir = resolveDaemonPaths(host.env.AGENT_DEVICE_STATE_DIR, host).baseDir;
   return Object.freeze({
     stateDir,
-    platformHost: createPlatformPluginHost(host, stateDir),
+    async loadHarmony(port, directory) {
+      const { startInstalledPlatforms } = await import('./platform-runtime/installed-platforms.ts');
+      const installed = await startInstalledPlatforms(host, stateDir, 'harmonyos');
+      try {
+        const { bindProvider } = installed.platforms.harmony.get();
+        if (!bindProvider)
+          throw new AppError(
+            'COMMAND_FAILED',
+            'Update the HarmonyOS platform plugin to attach a hosted phone.',
+          );
+        const binding = await bindProvider(port, directory);
+        return { ...binding, close: installed.close };
+      } catch (error) {
+        await installed.close();
+        throw error;
+      }
+    },
     loadAndroid: once(async () => await createProviderAndroidHost(runOnHost)),
     loadApple: once(async () => await createProviderAppleHost(host, runOnHost)),
     loadHostKit: once(async () => {

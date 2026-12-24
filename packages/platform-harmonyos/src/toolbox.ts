@@ -21,8 +21,8 @@ export type HarmonyToolbox = Readonly<{
   withDiagnosticTimer: PlatformHost['withDiagnosticTimer'];
 }>;
 
-export function createHarmonyToolbox(host: PlatformHost): HarmonyToolbox {
-  const commands = createHarmonyCommandRunner(host);
+export function createHarmonyToolbox(host: PlatformHost, server?: string): HarmonyToolbox {
+  const commands = createHarmonyCommandRunner(host, server);
   return Object.freeze({
     commands,
     hdc: createHarmonyHdcRunner(commands),

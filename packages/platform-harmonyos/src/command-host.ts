@@ -80,13 +80,20 @@ export type HarmonyCommandRunner = Readonly<{
  * Binds the host the plugin was set up with. Toolchain roots are probed per command, so tooling
  * installed while a daemon runs is picked up without a restart.
  */
-export function createHarmonyCommandRunner(host: PlatformHost): HarmonyCommandRunner {
+export function createHarmonyCommandRunner(
+  host: PlatformHost,
+  server?: string,
+): HarmonyCommandRunner {
+  function commandArgs(executable: string, args: readonly string[]) {
+    if (server && path.basename(executable) === 'hdc') return ['-p', '-s', server, ...args];
+    return [...args];
+  }
   const env = host.env;
   const isExecutable = (candidate: string) => host.isFileExecutable(candidate);
   const spawnEnvironment = () => harmonySpawnEnvironment(env, isExecutable);
   return Object.freeze({
     run: async (executable, args, options) =>
-      await host.runCommand(executable, [...args], {
+      await host.runCommand(executable, commandArgs(executable, args), {
         ...options,
         env: await spawnEnvironment(),
       }),
@@ -95,7 +102,7 @@ export function createHarmonyCommandRunner(host: PlatformHost): HarmonyCommandRu
         {
           command: {
             executable,
-            args: [...args],
+            args: commandArgs(executable, args),
             env: await spawnEnvironment(),
             ...(options.allowFailure === undefined ? {} : { allowFailure: options.allowFailure }),
           },

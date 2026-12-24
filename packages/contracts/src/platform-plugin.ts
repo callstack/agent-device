@@ -3,7 +3,12 @@ import type { DoctorCheck } from './doctor.ts';
 import type { HostDiagnosticsContext } from './host-diagnostics.ts';
 import type { InventoryPlatformModule, PlatformModuleRegistry } from './platform-module.ts';
 import type { MacOsPlatformLeafSelection } from './macos-platform-leaf.ts';
-import type { PlatformRuntimeModule } from './platform-runtime-operations.ts';
+import type {
+  PlatformRuntimeHost,
+  PlatformRuntimeOwner,
+  PlatformRuntimeProviderModule,
+  PlatformRuntimeModule,
+} from './platform-runtime-operations.ts';
 import type { WebProvider } from './web-provider.ts';
 import type { VegaToolProvider } from './vega-tool-provider.ts';
 import type { AppError } from '@agent-device/kernel/errors';
@@ -124,7 +129,25 @@ export type HarmonyPlatformOperations = Readonly<{
   toolchainCheck(signal?: AbortSignal): Promise<DoctorCheck>;
 }>;
 
+export type HarmonyProviderBinding = Readonly<{
+  startServer(): Promise<{
+    wait: Promise<unknown>;
+    terminate(): Promise<void>;
+  }>;
+  launch(
+    args: readonly string[],
+    options: { signal?: AbortSignal; timeoutMs: number },
+  ): Promise<{ stdout: string }>;
+  getInteractor(device: DeviceInfo, runner?: RunnerContext): Interactor;
+  loadRuntime(
+    host: PlatformRuntimeHost,
+    owner: PlatformRuntimeProviderModule['owner'],
+    ownsDevice: PlatformRuntimeOwner['ownsDevice'],
+  ): Promise<PlatformRuntimeOwner>;
+}>;
+
 export type HarmonyPlatformRegistration = Readonly<{
+  bindProvider?(port: number, directory: string): Promise<HarmonyProviderBinding>;
   family: 'harmonyos';
   inventoryModule: InventoryPlatformModule<'harmonyos'>;
   runtimeModule: PlatformRuntimeModule & { readonly family: 'harmonyos' };
