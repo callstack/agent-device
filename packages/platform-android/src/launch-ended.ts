@@ -1,109 +1,78 @@
-import { sleep } from '@agent-device/host-kit/retry';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { deviceShellArgv, shellFragment, shellQuote } from '@agent-device/kernel/device-shell';
-import { runAndroidAdb } from './adb.ts';
-import type { AndroidAdbExecutorResult } from './adb-transport.ts';
-import type { AndroidCommandExecutor } from './app-state.ts';
+import { shellFragment, shellQuote } from '@agent-device/kernel/device-shell';
+import { runAndroidShell } from './adb.ts';
 
-/**
- * How often a pending launch is checked for a process that already ended. The first check comes
- * after an ordinary launch has returned, so that launch costs no extra device call.
- */
-const ANDROID_LAUNCH_ENDED_POLL_MS = 5_000;
-
-/**
- * `ApplicationExitInfo` reasons for a process that ended by itself: EXIT_SELF, CRASH, CRASH_NATIVE,
- * ANR and INITIALIZATION_FAILURE. The other reasons name a stop by the user or the system, such as
- * the force-stop of `open --relaunch`.
- */
+/** `ApplicationExitInfo`: EXIT_SELF, CRASH, CRASH_NATIVE, ANR and INITIALIZATION_FAILURE. */
 const SELF_ENDED_REASONS = new Set(['1', '4', '5', '6', '7']);
-const EXIT_RECORD = /timestamp=(\S+ \S+) pid=(\d+)[^\n]*\n\s*process=(\S+) reason=(\d+)/g;
+/** Android 11 and 12 print one field per line, later versions print several. */
+const EXIT_RECORD =
+  /^\s*timestamp=(\S+ \S+)\s+pid=(\d+)\s+realUid=\d+\s+packageUid=(\d+)\s+definingUid=\d+\s+user=(\d+)\s+process=\S+\s+reason=(\d+)\s/;
+const SYSTEM_CHOOSER = /\s(?:android\/|\S+\/\S*(?:Resolver|Chooser)Activity)/;
+/**
+ * The launch and the clock read reach the device with a different delay. An exit this shortly
+ * before the launch is no risk, because a launch that then started the app left a live process.
+ */
+const LAUNCH_TIME_MARGIN_MS = 500;
 
 /**
- * Whether the system recorded that the app process of the launch at `launchedAtMs` ended by itself.
- * Android 11 and later keep these records. A missing process alone proves nothing, because an app
- * that never started has none either, so a device without a record answers false.
+ * Whether the system recorded that the app of this launch ended by itself and nothing of it runs.
+ * A missing process alone proves nothing, because an app that never started has none either.
+ * Everything short of full proof answers false, such as a failed or partial read.
  */
 export async function readAndroidLaunchEnded(
-  run: AndroidCommandExecutor,
+  device: DeviceInfo,
   launch: Readonly<{ packageName: string; launchedAtMs: number }>,
-  signal?: AbortSignal,
+  signal: AbortSignal,
 ): Promise<boolean> {
-  signal?.throwIfAborted();
-  const packageName = shellQuote(launch.packageName);
-  const launchAgeMs = Date.now() - launch.launchedAtMs;
-  const result = await run(
-    deviceShellArgv('adb', 'shell', [
-      shellFragment(
-        `date '+%F %T.%3N'; echo "pids=$(pidof ${packageName})"; dumpsys activity exit-info ${packageName}`,
-      ),
-    ]),
-    { allowFailure: true, timeoutMs: 3000 },
-  );
-  signal?.throwIfAborted();
-  return parseAndroidLaunchEnded(result.stdout ?? '', launch.packageName, launchAgeMs);
+  const launchAgeMs = performance.now() - launch.launchedAtMs;
+  const script = [
+    "date '+%F %T.%3N'",
+    'am get-current-user',
+    `dumpsys activity exit-info ${shellQuote(launch.packageName)}`,
+    'echo @processes',
+    'ps -A -o UID,PID',
+    'echo @focus',
+    'dumpsys window | grep mCurrentFocus',
+    'echo @end',
+  ].join(' && ');
+  const { stdout } = await runAndroidShell(device, [shellFragment(script)], {
+    signal,
+    timeoutMs: 3_000,
+  });
+  return provesLaunchEnded(stdout.replaceAll('\r', ''), launch.packageName, launchAgeMs);
 }
 
-function parseAndroidLaunchEnded(
-  stdout: string,
-  packageName: string,
-  launchAgeMs: number,
-): boolean {
-  const [deviceTime = '', pids = ''] = stdout.split('\n');
-  const latest = [...stdout.matchAll(EXIT_RECORD)].find(
-    ([, , , process]) => process === packageName,
+function provesLaunchEnded(stdout: string, packageName: string, launchAgeMs: number): boolean {
+  const sections = /^(.+)\n(\d+)\n([^]*)\n@processes\n([^]*)\n@focus\n([^]*)\n@end\s*$/.exec(
+    stdout,
   );
-  if (!latest || !pids.startsWith('pids=')) return false;
-  const [, endedAt = '', pid, , reason = ''] = latest;
-  // Both times come from the device, so its clock and time zone need not match the host.
-  const endedDuringLaunch =
-    deviceTimeMs(endedAt) >= deviceTimeMs(deviceTime) - launchAgeMs &&
-    SELF_ENDED_REASONS.has(reason);
-  // A crash dialog keeps the ended process listed. Any other process is a restarted app.
-  const restarted = pids
-    .slice('pids='.length)
-    .split(/\s+/)
-    .some((running) => running !== '' && running !== pid);
-  return endedDuringLaunch && !restarted;
+  if (!sections) return false;
+  const [, clock = '', user, exits = '', processes = '', focus = ''] = sections;
+  if (SYSTEM_CHOOSER.test(focus) || !/mCurrentFocus=Window/.test(focus)) return false;
+
+  const records = exits
+    .split(/^\s*ApplicationExitInfo #\d+:$/m)
+    .slice(1)
+    .map((record) => EXIT_RECORD.exec(record));
+  // The system lists the newest record of a user first.
+  const latest = records.find((record) => record === null || record[4] === user);
+  if (!latest) return false;
+  const [, endedAt = '', pid, uid, , reason = ''] = latest;
+  const endedBeforeReadMs = deviceTimeMs(clock) - deviceTimeMs(endedAt);
+  const endedInLaunch =
+    endedBeforeReadMs >= 0 && endedBeforeReadMs <= launchAgeMs + LAUNCH_TIME_MARGIN_MS;
+  if (!endedInLaunch || !SELF_ENDED_REASONS.has(reason)) return false;
+
+  const running = processes.split('\n').map((line) => line.trim().split(/\s+/));
+  // Without init in the list, the read does not show the processes of other users.
+  if (!running.some(([, runningPid]) => runningPid === '1')) return false;
+  const alive = running.filter(([runningUid]) => runningUid === uid);
+  // The crash dialog keeps the ended process alive.
+  const crashDialog = focus.includes(` Application Error: ${packageName}}`);
+  return alive.every(([, runningPid]) => crashDialog && runningPid === pid);
 }
 
 /** NaN for an unreadable time, which no comparison accepts. */
 function deviceTimeMs(time: string): number {
-  return Date.parse(`${time.trim().replace(' ', 'T')}Z`);
-}
-
-/**
- * `am start -W` does not return while Android shows the crash dialog of an app that ended before
- * its first activity. Such a launch was dispatched and is over, so its wait stops here and the
- * result is `undefined`.
- */
-export async function startUntilLaunchEnded(
-  device: DeviceInfo,
-  packageName: string,
-  signal: AbortSignal,
-  start: (signal: AbortSignal) => Promise<AndroidAdbExecutorResult>,
-): Promise<AndroidAdbExecutorResult | undefined> {
-  const launch = { packageName, launchedAtMs: Date.now() };
-  const settled = new AbortController();
-  const ended = new AbortController();
-  const watch = async () => {
-    const watchSignal = AbortSignal.any([signal, settled.signal]);
-    while (!ended.signal.aborted) {
-      await sleep(ANDROID_LAUNCH_ENDED_POLL_MS, watchSignal);
-      watchSignal.throwIfAborted();
-      const run: AndroidCommandExecutor = async (args, options) =>
-        await runAndroidAdb(device, args, { ...options, signal: watchSignal });
-      if (await readAndroidLaunchEnded(run, launch, watchSignal).catch(() => false)) ended.abort();
-    }
-  };
-  const watching = watch().catch(() => {});
-  try {
-    return await start(AbortSignal.any([signal, ended.signal]));
-  } catch (error) {
-    if (ended.signal.aborted && !signal.aborted) return undefined;
-    throw error;
-  } finally {
-    settled.abort();
-    await watching;
-  }
+  return Date.parse(`${time.replace(' ', 'T')}Z`);
 }

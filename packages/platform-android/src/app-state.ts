@@ -12,7 +12,7 @@ const ACTIVITY_COMMANDS = [
 ] as const;
 export type AndroidCommandExecutor = (
   args: readonly string[],
-  options: { allowFailure: boolean; timeoutMs?: number },
+  options: { allowFailure: boolean },
 ) => Promise<{ exitCode: number; stdout?: string; stderr?: string }>;
 
 export async function readAndroidAppStateWithExecutor(

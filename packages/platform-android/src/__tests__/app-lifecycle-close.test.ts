@@ -1,3 +1,4 @@
+import { withoutAndroidLaunchWait } from '@agent-device/test-kit';
 import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import { closeAndroidApp, openAndroidApp } from '../app-lifecycle.ts';
@@ -21,7 +22,8 @@ test('closeAndroidApp waits until package is no longer foreground', async () => 
 
   await withAndroidAdbProvider(
     {
-      exec: async (args) => {
+      exec: async (received) => {
+        const args = withoutAndroidLaunchWait(received);
         calls.push(args);
         if (args.join(' ') === 'shell dumpsys window windows') {
           focusPolls += 1;
@@ -67,7 +69,8 @@ test('closeAndroidApp returns after force-stop when package is already not foreg
 
   await withAndroidAdbProvider(
     {
-      exec: async (args) => {
+      exec: async (received) => {
+        const args = withoutAndroidLaunchWait(received);
         calls.push(args);
         if (args.join(' ') === 'shell dumpsys window windows') {
           return {
@@ -109,7 +112,8 @@ test('closeAndroidApp waits until package process exits after force-stop', async
 
   await withAndroidAdbProvider(
     {
-      exec: async (args) => {
+      exec: async (received) => {
+        const args = withoutAndroidLaunchWait(received);
         calls.push(args);
         if (args.join(' ') === 'shell dumpsys window windows') {
           return {
@@ -151,7 +155,8 @@ test('closeAndroidApp waits past 2s for a killed process that exits slowly', asy
   try {
     await withAndroidAdbProvider(
       {
-        exec: async (args) => {
+        exec: async (received) => {
+          const args = withoutAndroidLaunchWait(received);
           const running = args[1] === 'pidof' && Date.now() < 3_000;
           return {
             stdout:
@@ -190,7 +195,8 @@ test.each([
     try {
       await withAndroidAdbProvider(
         {
-          exec: async (args) => {
+          exec: async (received) => {
+            const args = withoutAndroidLaunchWait(received);
             calls.push(args);
             const stopped = calls.some((call) => call[1] === 'am');
             const stdout =
@@ -256,7 +262,8 @@ test.each([
     try {
       await withAndroidAdbProvider(
         {
-          exec: async (args) => {
+          exec: async (received) => {
+            const args = withoutAndroidLaunchWait(received);
             if (args[1] === 'dumpsys') {
               await new Promise((resolve) => setTimeout(resolve, completionMs - Date.now()));
             }
@@ -302,7 +309,8 @@ test('openAndroidApp relaunches as soon as a slow app leaves the foreground', as
   try {
     await withAndroidAdbProvider(
       {
-        exec: async (args) => {
+        exec: async (received) => {
+          const args = withoutAndroidLaunchWait(received);
           if (args[2] === 'start') launches.push(Date.now());
           const focus =
             Date.now() < 3_000 ? 'com.example.app/.MainActivity' : 'com.android.launcher/.Launcher';
@@ -333,7 +341,8 @@ test('openAndroidApp refuses to relaunch a package whose stop fence expires', as
   try {
     await withAndroidAdbProvider(
       {
-        exec: async (args) => {
+        exec: async (received) => {
+          const args = withoutAndroidLaunchWait(received);
           calls.push(args);
           const stdout =
             args[1] === 'dumpsys'
@@ -368,7 +377,8 @@ test('openAndroidApp relaunches a package that Android restarts right after the 
   try {
     await withAndroidAdbProvider(
       {
-        exec: async (args) => {
+        exec: async (received) => {
+          const args = withoutAndroidLaunchWait(received);
           calls.push(args);
           const stdout =
             args[1] === 'pidof'
@@ -408,7 +418,8 @@ test.each([
     try {
       await withAndroidAdbProvider(
         {
-          exec: async (args) => {
+          exec: async (received) => {
+            const args = withoutAndroidLaunchWait(received);
             if (args[1] === 'pidof') processPolls += 1;
             if (args[1] === 'pidof' && processPolls === 2) {
               await new Promise((resolve) => setTimeout(resolve, completionMs - Date.now()));
@@ -458,7 +469,8 @@ test('closeAndroidApp accepts a new process once the killed ones have exited', a
   try {
     await withAndroidAdbProvider(
       {
-        exec: async (args) => {
+        exec: async (received) => {
+          const args = withoutAndroidLaunchWait(received);
           calls.push(args);
           // Android starts a new Settings process (67890) for a background client after the stop and
           // keeps it, while the process that ran before the close (12345) exits within 500ms.
@@ -497,7 +509,8 @@ test('closeAndroidApp refuses a new process that is foreground once the killed o
   try {
     await withAndroidAdbProvider(
       {
-        exec: async (args) => {
+        exec: async (received) => {
+          const args = withoutAndroidLaunchWait(received);
           const focus =
             Date.now() < 100 ? 'com.android.launcher/.Launcher' : 'com.example.app/.MainActivity';
           return {
@@ -549,7 +562,8 @@ test.each([
     const calls: (readonly string[])[] = [];
     await withAndroidAdbProvider(
       {
-        exec: async (args) => {
+        exec: async (received) => {
+          const args = withoutAndroidLaunchWait(received);
           calls.push(args);
           return await pidof();
         },
@@ -572,7 +586,8 @@ test('closeAndroidApp reports an unanswered pidof after force-stop instead of an
   let pidofCalls = 0;
   await withAndroidAdbProvider(
     {
-      exec: async (args) => {
+      exec: async (received) => {
+        const args = withoutAndroidLaunchWait(received);
         if (args[1] === 'dumpsys') {
           return {
             stdout: 'mCurrentFocus=Window{43 u0 com.android.launcher/.Launcher}\n',
@@ -616,7 +631,8 @@ test('foreground probe failure retains bounded history in request diagnostics an
     await withDiagnosticsScope({ logPath }, async () => {
       await withAndroidAdbProvider(
         {
-          exec: async (args) => {
+          exec: async (received) => {
+            const args = withoutAndroidLaunchWait(received);
             if (args[1] === 'dumpsys' && ++probes === 7) throw failure;
             return {
               stdout:

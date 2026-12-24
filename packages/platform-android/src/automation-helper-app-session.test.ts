@@ -42,7 +42,7 @@ test.each(['advertised', 'unsupported', 'ended', 'non-native-name'] as const)(
         ...provider,
         snapshotHelperArtifact: artifact,
         exec: async (args, options) => {
-          if (args[0] === 'shell' && args[1] === 'am' && args[2] === 'start') {
+          if (args[0] === 'shell' && args.includes('am') && args.includes('start')) {
             calls.push(args);
             return {
               stdout: `Status: ok\nActivity: ${pkg}/.MainActivity\n`,
@@ -69,7 +69,7 @@ test.each(['advertised', 'unsupported', 'ended', 'non-native-name'] as const)(
     const appRequests = requests.filter((request) => request.startsWith('app '));
     expect(appRequests).toHaveLength(mode === 'advertised' ? 1 : 0);
     expect(
-      calls.filter((args) => args[0] === 'shell' && args[1] === 'am' && args[2] === 'start'),
+      calls.filter((args) => args[0] === 'shell' && args.includes('am') && args.includes('start')),
     ).toHaveLength(mode === 'advertised' ? 0 : 1);
     if (mode === 'advertised')
       expect(JSON.parse(Buffer.from(appRequests[0]!.split(' ')[2]!, 'base64').toString())).toEqual({
@@ -131,6 +131,6 @@ test.each(['before', 'during'])(
     expect(sessionRequests.filter((request) => request.startsWith('app '))).toHaveLength(
       phase === 'before' ? 0 : 1,
     );
-    expect(calls.some((args) => args[1] === 'am' && args[2] === 'start')).toBe(false);
+    expect(calls.some((args) => args.includes('am') && args.includes('start'))).toBe(false);
   },
 );

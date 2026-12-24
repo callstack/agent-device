@@ -35,7 +35,9 @@ final class ApplicationCommandHandler {
       result.putString("componentUnavailable", "true");
       return;
     }
-    String output = shell(automation, "am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n '" + component + "'");
+    // am start -W has no limit while a crash dialog is up. See launchAndroidActivity in app-lifecycle.ts.
+    String output = shell(automation, "set -o pipefail; timeout 15 am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n '" + component
+        + "' </dev/null 2>&1 | timeout 15 cat || { [ $? -eq 124 ] && echo 'Status: wait limit'; }");
     result.putString("launchOutputBase64", Base64.encodeToString(output.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP));
   }
 

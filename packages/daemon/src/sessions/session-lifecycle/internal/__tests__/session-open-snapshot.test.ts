@@ -153,6 +153,7 @@ function openedApp(
   confirmation?: Record<string, unknown>,
   address = 'demo',
   device: Parameters<typeof makeSession>[1] = makeAppleSimulator(),
+  launchedAtMs: number | null = LAUNCHED_AT_MS,
 ) {
   sessionStore = makeSessionStore();
   const appBundleId = 'com.example.app';
@@ -170,7 +171,7 @@ function openedApp(
     ref: opened,
     logPath: '/tmp/daemon.log',
     sessionStore,
-    launchedAtMs: LAUNCHED_AT_MS,
+    launchedAtMs: launchedAtMs ?? undefined,
     openResponse: {
       ok: true,
       data: {
@@ -361,14 +362,24 @@ test.each([
 });
 
 test.each([
-  ['Android', { foregroundWindowPackage: 'com.example.app' }, makeAndroidEmulator],
-  ['Apple', undefined, makeAppleSimulator],
-])('a %s snapshot of the opened app never probes its state', async (_label, metadata, device) => {
-  dispatchSnapshotViaRuntime.mockResolvedValueOnce({
-    ok: true,
-    data: { nodes: [], ...(metadata ? { androidSnapshot: metadata } : {}) },
-  });
-  await openedApp(undefined, undefined, 'demo', device());
+  ['with window data', [], { foregroundWindowPackage: 'com.example.app' }],
+  ['without window data', [{ bundleId: 'com.example.app' }], {}],
+])(
+  'an Android snapshot of the opened app %s needs no state read',
+  async (_label, nodes, metadata) => {
+    dispatchSnapshotViaRuntime.mockResolvedValueOnce({
+      ok: true,
+      data: { nodes, androidSnapshot: metadata },
+    });
+    await openedApp(undefined, undefined, 'demo', makeAndroidEmulator());
+    expect(bindDevice).not.toHaveBeenCalled();
+  },
+);
+
+test('an Android owner that reports no launch is not asked how it ended', async () => {
+  dispatchSnapshotViaRuntime.mockResolvedValueOnce({ ok: true, data: launcherSnapshot });
+  const result = await openedApp(undefined, undefined, 'demo', makeAndroidEmulator(), null);
+  expect(result.ok && result.data?.snapshot).toBe(launcherSnapshot);
   expect(bindDevice).not.toHaveBeenCalled();
 });
 

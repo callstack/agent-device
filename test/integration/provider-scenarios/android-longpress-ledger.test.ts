@@ -98,7 +98,7 @@ function createLongPressLedgerAdbProvider(params: {
       if (args.includes('instrument') && args.includes('gesture')) {
         return { ...ok, stdout: gestureHelperOutput() };
       }
-      if (args[0] === 'shell' && args[1] === 'am' && args[2] === 'start') {
+      if (args[0] === 'shell' && args.includes('am') && args.includes('start')) {
         return { ...ok, stdout: 'Starting: Intent' };
       }
       return respondToAndroidSettingsAdbCommand([...args], '', '', {});

@@ -1,3 +1,4 @@
+import { withoutAndroidLaunchWait } from '@agent-device/test-kit';
 import { expect, test, vi } from 'vitest';
 import type { DeviceLease } from '@agent-device/contracts/device';
 import { createLimrunRuntime } from '@agent-device/limrun/runtime';
@@ -46,7 +47,7 @@ test('Limrun Android memory sampling reaches the allocated session ADB through d
   // Plain close stops the session app; the fake device then reports it gone.
   let settingsStopped = false;
   const sessionExec = vi.fn<typeof dependencies.host.runAdb>(async (invocation) => {
-    const args = [...invocation.command];
+    const args = withoutAndroidLaunchWait(invocation.command);
     const ok = { exitCode: 0, stdout: '', stderr: '' };
     if (args.join(' ') === 'shell am force-stop com.android.settings') {
       settingsStopped = true;

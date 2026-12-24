@@ -3,7 +3,7 @@ import type { LocalInteractorOperationResolver } from './interactor-operation-bi
 
 /**
  * A named app requests its live state. Android answers it only for one launch, which
- * `launchedAtMs` (host clock) identifies. An unscoped Android read asks for the foreground app.
+ * `launchedAtMs` of the open outcome identifies. An unscoped Android read asks for the foreground app.
  */
 export type AppStateRuntimeInput = Readonly<{ appBundleId?: string; launchedAtMs?: number }>;
 

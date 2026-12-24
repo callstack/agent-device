@@ -80,7 +80,7 @@ import { createAndroidAppLogRuntime } from './logs/runtime.ts';
 import { dumpAndroidNetworkTraffic } from './network/runtime.ts';
 import { bindAndroidScreenRecordingRuntime } from './recording/runtime.ts';
 import { ensureAndroidReady } from './readiness/runtime.ts';
-import { readAndroidAppStateWithExecutor, type AndroidCommandExecutor } from './app-state.ts';
+import { readAndroidAppStateWithExecutor } from './app-state.ts';
 import { bindAndroidApplicationLifecycle } from './lifecycle.ts';
 import type { AndroidClipboardShellSupport } from '@agent-device/contracts/android-clipboard-support';
 import {
@@ -535,18 +535,27 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
             ? {
                 appState: async (input?: AppStateRuntimeInput): Promise<AppStateRuntimeResult> => {
                   request.scope.signal.throwIfAborted();
-                  const { signal } = request.scope;
-                  const { runAndroidAdb } = await import('./adb.ts');
-                  const run: AndroidCommandExecutor = async (args, options) =>
-                    await runAndroidAdb(request.device, args, { ...options, signal });
                   const { appBundleId, launchedAtMs } = input ?? {};
-                  if (appBundleId === undefined || launchedAtMs === undefined)
-                    return await readAndroidAppStateWithExecutor(run, signal);
-                  const { readAndroidLaunchEnded } = await import('./launch-ended.ts');
-                  const launch = { packageName: appBundleId, launchedAtMs };
-                  return (await readAndroidLaunchEnded(run, launch, signal))
-                    ? { applicationState: 'notRunning' }
-                    : {};
+                  if (appBundleId && launchedAtMs !== undefined) {
+                    const { readAndroidLaunchEnded } = await import('./launch-ended.ts');
+                    const launch = { packageName: appBundleId, launchedAtMs };
+                    return (await readAndroidLaunchEnded(
+                      request.device,
+                      launch,
+                      request.scope.signal,
+                    ))
+                      ? { applicationState: 'notRunning' }
+                      : {};
+                  }
+                  const { runAndroidAdb } = await import('./adb.ts');
+                  return await readAndroidAppStateWithExecutor(
+                    async (args, options) =>
+                      await runAndroidAdb(request.device, args, {
+                        ...options,
+                        signal: request.scope.signal,
+                      }),
+                    request.scope.signal,
+                  );
                 },
               }
             : {}),

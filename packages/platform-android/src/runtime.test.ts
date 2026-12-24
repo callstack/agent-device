@@ -794,13 +794,16 @@ test('a launch state read asks for the exit records of that package only', async
     ANDROID_EMULATOR,
   );
   await expect(
-    binding.operations.appState?.({ appBundleId: 'com.example.app', launchedAtMs: Date.now() }),
+    binding.operations.appState?.({
+      appBundleId: 'com.example.app',
+      launchedAtMs: performance.now(),
+    }),
   ).resolves.toEqual({});
   expect(execAdb).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({
       command: ['shell', expect.stringContaining("dumpsys activity exit-info 'com.example.app'")],
     }),
-    expect.objectContaining({ allowFailure: true, signal: expect.any(AbortSignal) }),
+    expect.objectContaining({ timeoutMs: 3_000, signal: expect.any(AbortSignal) }),
   );
 });
 

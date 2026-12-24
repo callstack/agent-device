@@ -44,8 +44,7 @@ type OpenSnapshotParams = {
   logPath: string;
   sessionStore: SessionStore;
   openResponse: DaemonResponse;
-  /** When the open started its launch, on the host clock. */
-  launchedAtMs: number;
+  launchedAtMs: number | undefined;
   inspectFacts: InspectDeviceRuntimeFacts;
   platformServices: DaemonPlatformServices;
   bindDevice: BindDeviceRuntime;
@@ -121,7 +120,12 @@ function showsAnotherAndroidApp(
   appBundleId: string | undefined,
 ): boolean {
   const { androidSnapshot } = readSerializedSnapshotCaptureAnnotations(snapshot);
-  return androidSnapshot !== undefined && androidSnapshot.foregroundWindowPackage !== appBundleId;
+  if (!androidSnapshot) return false;
+  const foreground = androidSnapshot.foregroundWindowPackage;
+  if (foreground) return foreground !== appBundleId;
+  // A capture without window data can still hold the content of the opened app.
+  const nodes = Array.isArray(snapshot.nodes) ? snapshot.nodes : [];
+  return !nodes.some((node: { bundleId?: unknown }) => node.bundleId === appBundleId);
 }
 
 async function confirmedExit(
@@ -131,6 +135,8 @@ async function confirmedExit(
   const session = ref.session;
   if (!session.appBundleId || !data || session.appBundleId !== data.appBundleId) return;
   if (hasUnresolvedAppTarget(ref, req, data)) return;
+  // Only an owner that reports the launch can confirm how it ended on Android.
+  if (session.device.platform === 'android' && launchedAtMs === undefined) return;
   try {
     const { operations, facts } = await bindDevice(session.device, openSnapshotFailureUse);
     const state = await operations.appState?.({

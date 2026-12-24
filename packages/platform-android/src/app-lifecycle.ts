@@ -5,6 +5,7 @@ import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { isCommandTimeoutError } from '@agent-device/host-kit/command';
 import type { AppsFilter } from '@agent-device/contracts/device';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import { shellFragment } from '@agent-device/kernel/device-shell';
 import { isDeepLinkTarget, localhostUrlPort } from '@agent-device/contracts/command';
 
 import { waitForAndroidBoot } from './emulator-lifecycle.ts';
@@ -16,7 +17,6 @@ import {
   withRequiredAdbDevice,
 } from './adb-failure.ts';
 import type { AndroidAdbExecutorResult } from './adb-transport.ts';
-import { startUntilLaunchEnded } from './launch-ended.ts';
 import {
   androidAdbResultError,
   createAndroidPortReverseManager,
@@ -92,6 +92,16 @@ const ANDROID_CLOSE_PROCESS_GONE_STABLE_MS = 150;
  */
 const ANDROID_HELPER_OPEN_TIMEOUT_MS = 30_000;
 const ANDROID_HELPER_OPEN_FOREGROUND_POLL_MS = 250;
+/**
+ * `am start -W` ends the wait for a slow first frame about 10 s after the app process started. It
+ * never ends while Android shows the crash dialog of an app that ended before that. 15 s leaves
+ * time for a slow process start. Reaching the limit is not a failed launch. The system keeps the
+ * streams of a stopped `am` open, so it gets none of ours. The snapshot helper has the same limit.
+ */
+const LAUNCH_WAIT = shellFragment('set -o pipefail; timeout 15');
+const LAUNCH_WAIT_LIMIT = shellFragment(
+  "</dev/null 2>&1 | timeout 15 cat || { [ $? -eq 124 ] && echo 'Status: wait limit'; }",
+);
 
 export async function listAndroidApps(
   device: DeviceInfo,
@@ -239,16 +249,11 @@ export async function openAndroidApp(
   const options = normalizeOpenAndroidAppOptions(optionsOrActivity);
   const signal = options.signal ?? new AbortController().signal;
   signal.throwIfAborted();
-  const start = (launchSignal: AbortSignal) =>
-    withRequiredAdbDevice(device.id, () =>
-      startAndroidApp(device, app, { ...options, signal: launchSignal }),
-    );
-  const packageName = options.appBundleId;
-  const result = await (packageName
-    ? startUntilLaunchEnded(device, packageName, signal, start)
-    : start(signal));
+  const result = await withRequiredAdbDevice(device.id, () =>
+    startAndroidApp(device, app, { ...options, signal }),
+  );
   signal.throwIfAborted();
-  return result ? launchedAndroidPackage(result) : packageName;
+  return launchedAndroidPackage(result);
 }
 
 async function startAndroidApp(
@@ -317,7 +322,7 @@ async function tryAndroidHelperLaunch(
     throw buildAndroidPackageNotInstalledError(packageName);
   const stdout = result.kind === 'launched' ? result.output : '';
   const launch = { stdout, stderr: '', exitCode: 0 };
-  if (/^Status: ok\r?$/m.test(stdout)) return launch;
+  if (/^Status: (?:ok|wait limit)\r?$/m.test(stdout)) return launch;
   if (!isDispatchedAndroidLaunchTimeout(launch, packageName)) {
     throw new AppError('COMMAND_FAILED', 'Android helper could not launch the application', {
       packageName,
@@ -521,7 +526,7 @@ async function launchAndroidActivity(
 ): Promise<AndroidAdbExecutorResult> {
   const result = await runAndroidShell(
     device,
-    ['am', 'start', '-W', ...args, ...androidLaunchArgs(options)],
+    [LAUNCH_WAIT, 'am', 'start', '-W', ...args, ...androidLaunchArgs(options), LAUNCH_WAIT_LIMIT],
     {
       ...policy,
       signal: options.signal,

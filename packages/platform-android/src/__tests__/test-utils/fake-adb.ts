@@ -1,3 +1,4 @@
+import { withoutAndroidLaunchWait } from '@agent-device/test-kit';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import {
   androidAdbResultError,
@@ -38,9 +39,10 @@ export async function withFakeAdb<T>(
   bindAndroidAdbTestHost();
   const calls: (readonly string[])[] = [];
   const exec = async (
-    args: string[],
+    received: string[],
     execOptions?: AndroidAdbExecutorOptions,
   ): Promise<AndroidAdbExecutorResult> => {
+    const args = withoutAndroidLaunchWait(received);
     calls.push([...args]);
     const response = script(args, execOptions);
     if (response instanceof Error) throw response;

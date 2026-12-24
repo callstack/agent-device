@@ -1,3 +1,4 @@
+import { withoutAndroidLaunchWait } from '@agent-device/test-kit';
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { listAndroidApps, openAndroidApp } from '../app-lifecycle.ts';
@@ -38,7 +39,8 @@ test('openAndroidApp ensures Android reverse before localhost deep link launch',
 
   await withAndroidAdbProvider(
     {
-      exec: async (args) => {
+      exec: async (received) => {
+        const args = withoutAndroidLaunchWait(received);
         calls.push({ kind: 'exec', args });
         return { stdout: '', stderr: '', exitCode: 0 };
       },
@@ -91,7 +93,8 @@ test('openAndroidApp keeps the typed reason of a refused localhost reverse', asy
     () =>
       withAndroidAdbProvider(
         {
-          exec: async (args) => {
+          exec: async (received) => {
+            const args = withoutAndroidLaunchWait(received);
             launches.push(args);
             return { stdout: '', stderr: '', exitCode: 0 };
           },
@@ -128,7 +131,8 @@ test('openAndroidApp ensures Android reverse before localhost app-bound deep lin
 
   await withAndroidAdbProvider(
     {
-      exec: async (args) => {
+      exec: async (received) => {
+        const args = withoutAndroidLaunchWait(received);
         calls.push({ kind: 'exec', args });
         return {
           stdout: args.join(' ') === 'shell pm list packages' ? 'package:com.example.app\n' : '',
@@ -183,7 +187,8 @@ test('openAndroidApp ensures Android reverse before IPv6 localhost deep link lau
 
   await withAndroidAdbProvider(
     {
-      exec: async (args) => {
+      exec: async (received) => {
+        const args = withoutAndroidLaunchWait(received);
         calls.push({ kind: 'exec', args });
         return { stdout: '', stderr: '', exitCode: 0 };
       },
@@ -229,7 +234,8 @@ test('openAndroidApp leaves localhost deep links without a port unchanged', asyn
 
   await withAndroidAdbProvider(
     {
-      exec: async (args) => {
+      exec: async (received) => {
+        const args = withoutAndroidLaunchWait(received);
         calls.push(args);
         return { stdout: '', stderr: '', exitCode: 0 };
       },
@@ -271,7 +277,8 @@ test('openAndroidApp leaves non-localhost deep links unchanged', async () => {
 
   await withAndroidAdbProvider(
     {
-      exec: async (args) => {
+      exec: async (received) => {
+        const args = withoutAndroidLaunchWait(received);
         calls.push(args);
         return { stdout: '', stderr: '', exitCode: 0 };
       },
@@ -498,7 +505,8 @@ test('openAndroidApp refuses an activity outside the component grammar before an
   ]) {
     await withAndroidAdbProvider(
       {
-        exec: async (args) => {
+        exec: async (received) => {
+          const args = withoutAndroidLaunchWait(received);
           calls.push(args);
           return { stdout: '', stderr: '', exitCode: 0 };
         },
@@ -927,3 +935,22 @@ function androidOpenFakeAdb(args: readonly string[]): FakeAdbResponse | undefine
   if (args[0] === 'shell' && args[1] === 'am' && args[2] === 'start') return 'Status: ok';
   return undefined;
 }
+
+test('openAndroidApp limits the launch wait on the device and accepts a launch that reached it', async () => {
+  const commands: string[] = [];
+  await withAndroidAdbProvider(
+    {
+      exec: async (args) => {
+        commands.push(args.join(' '));
+        return { stdout: 'Starting: Intent\nStatus: wait limit\n', stderr: '', exitCode: 0 };
+      },
+    },
+    { serial: ANDROID_EMULATOR.id },
+    async () => await openAndroidApp(ANDROID_EMULATOR, 'com.example.app'),
+  );
+  assert.deepEqual(commands, [
+    'shell set -o pipefail; timeout 15 am start -W -a android.intent.action.MAIN' +
+      ' -c android.intent.category.LAUNCHER -p com.example.app' +
+      " </dev/null 2>&1 | timeout 15 cat || { [ $? -eq 124 ] && echo 'Status: wait limit'; }",
+  ]);
+});

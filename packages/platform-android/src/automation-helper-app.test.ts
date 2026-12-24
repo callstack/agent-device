@@ -136,53 +136,11 @@ test.each([true, false])(
   },
 );
 
-function launchPendingUntilAborted() {
-  helper.mockImplementation(
-    async (_device, request) =>
-      await new Promise((_resolve, reject) => {
-        if (!('signal' in request)) return;
-        request.signal.addEventListener('abort', () => reject(request.signal.reason));
-      }),
-  );
-}
-
-const exitInfo = (records: string) => ({
-  stdout: `2026-01-02 09:00:05.000\npids=42\n${records}`,
-  stderr: '',
-  exitCode: 0,
-});
-
-test('a launch held by the crash dialog of the app ends once the crash is recorded', async () => {
-  launchPendingUntilAborted();
-  hostShell
-    .mockResolvedValueOnce(exitInfo(''))
-    .mockResolvedValue(
-      exitInfo(
-        '  timestamp=2026-01-02 09:00:04.500 pid=42 user=0\n' +
-          `  process=${pkg} reason=4 (APP CRASH(EXCEPTION))\n`,
-      ),
-    );
-  vi.useFakeTimers();
-  const opened = isolated(() => openAndroidApp(ANDROID_EMULATOR, pkg, { appBundleId: pkg }));
-  await vi.advanceTimersByTimeAsync(4_900);
+test('a helper launch that reached its wait limit under a crash dialog is not a failure', async () => {
+  helper.mockResolvedValue({
+    kind: 'launched',
+    output: 'Starting: Intent { cmp=com.example.app/.MainActivity }\nStatus: wait limit\n',
+  });
+  await expect(isolated(() => openAndroidApp(ANDROID_EMULATOR, pkg))).resolves.toBeUndefined();
   expect(hostShell).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(5_200);
-  await expect(opened).resolves.toBe(pkg);
-  expect(hostShell).toHaveBeenCalledTimes(2);
-});
-
-test('a pending launch without a recorded exit keeps waiting until the caller cancels', async () => {
-  launchPendingUntilAborted();
-  hostShell.mockResolvedValue(exitInfo(''));
-  vi.useFakeTimers();
-  const controller = new AbortController();
-  const canceled = new DOMException('Canceled', 'AbortError');
-  const opened = isolated(() =>
-    openAndroidApp(ANDROID_EMULATOR, pkg, { appBundleId: pkg, signal: controller.signal }),
-  );
-  const rejected = expect(opened).rejects.toBe(canceled);
-  await vi.advanceTimersByTimeAsync(20_100);
-  expect(hostShell).toHaveBeenCalledTimes(4);
-  controller.abort(canceled);
-  await rejected;
 });
