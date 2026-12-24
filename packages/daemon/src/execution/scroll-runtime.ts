@@ -381,16 +381,16 @@ async function directionalMovementClaim(
  * The capture intent every scroll read shares: the session's app and the request's execution metadata,
  * and deliberately none of the caller's snapshot flags — a stop condition or a movement claim has to be
  * decided on the tree the platform answers by default, so `snapshot -i` on the same request cannot
- * change what this command reads.
+ * change what this command reads. An edge read adds the vertical scrollers that tree leaves out.
  */
 function scrollCaptureInput(
   context: DaemonCommandContext,
-  scoped?: { scope: string | undefined },
+  edge?: { scope: string | undefined },
 ): CaptureSnapshotInput {
   return {
     options: {
       ...(context.appBundleId === undefined ? {} : { appBundleId: context.appBundleId }),
-      ...scoped,
+      ...(edge && { ...edge, keepVerticalScrollers: true }),
     },
     execution: runtimeExecutionFromContext(context),
   };

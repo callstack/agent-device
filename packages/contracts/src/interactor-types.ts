@@ -192,6 +192,7 @@ export type SnapshotOptions = BaseSnapshotOptions & {
   signal?: AbortSignal;
   includeRects?: boolean;
   includeHiddenContentHints?: boolean;
+  keepVerticalScrollers?: true;
   surface?: SessionSurface;
   /** Internal capture purpose; action outcomes always require the full tree. */
   acquisitionIntent?: 'full' | 'surface-observation';

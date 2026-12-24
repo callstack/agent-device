@@ -146,6 +146,7 @@ export type AndroidSnapshotOptions = SnapshotOptions & {
   transient?: InteractorSnapshotOptions['transient'];
   helperAdb?: AndroidAdbExecutor | AndroidAdbProvider;
   includeHiddenContentHints?: boolean;
+  keepVerticalScrollers?: true;
   androidPresentation?: AndroidSnapshotPresentationOptions;
 };
 

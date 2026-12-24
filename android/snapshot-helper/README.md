@@ -228,6 +228,8 @@ the daemon uses it to annotate covered actions without adding it to normalized s
 On API 33+ an input method window root also carries `window-region-rect`, whether its touchable
 region is a single rectangle (`window-bounds` is that region's bounding box). It is omitted on other
 window types, on API 32 and lower, and when the region reads empty.
+A scrollable node carries `scroll-axis`, `vertical` or `horizontal`, when its directional scroll
+actions name one axis. It is omitted when they name both axes or neither.
 
 Each XML chunk is sent with:
 

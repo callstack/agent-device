@@ -265,6 +265,7 @@ test('bound scroll bottom scrolls only while a scoped capture confirms hidden co
   const bar = { x: 0, y: 620, width: 400, height: 80 };
   const calls: ScrollCall[] = [];
   const snapshotScopes: unknown[] = [];
+  const keptScrollers: unknown[] = [];
   const result = await runScroll(
     ['bottom'],
     {},
@@ -275,6 +276,7 @@ test('bound scroll bottom scrolls only while a scoped capture confirms hidden co
       },
       captureSnapshot: async (input) => {
         snapshotScopes.push(input.options?.scope);
+        keptScrollers.push(input.options?.keepVerticalScrollers);
         // Driven by scroll count, not capture count, so the rest-wait's own captures cannot move the
         // goalposts: content is hidden until both passes have run, then the edge is reached.
         const frame = makeScrollSnapshot({
@@ -314,6 +316,7 @@ test('bound scroll bottom scrolls only while a scoped capture confirms hidden co
   // The loop verifies against the scoped container it discovered, not the unscoped tree.
   assert.ok(snapshotScopes.includes('Messages'));
   assert.ok(!snapshotScopes.includes('shared-list'));
+  expect(new Set(keptScrollers)).toEqual(new Set([true]));
 });
 
 test('bound scroll bottom stops when the surface never shifts under hidden content', async () => {
@@ -517,12 +520,15 @@ test('bound scroll --until reports the passes it spent and the selector it stopp
     ['down'],
     { until: 'label=Email' },
     {
-      captureSnapshot: async () => ({
-        nodes: [
-          ...(frames[scrolls.length] ?? []),
-          { index: 3, type: 'Button', rect: bar(scrolls.length) },
-        ],
-      }),
+      captureSnapshot: async (input) => {
+        expect(input.options).not.toHaveProperty('keepVerticalScrollers');
+        return {
+          nodes: [
+            ...(frames[scrolls.length] ?? []),
+            { index: 3, type: 'Button', rect: bar(scrolls.length) },
+          ],
+        };
+      },
       scroll: async (direction, options) => {
         expect(options).toMatchObject({
           containerRect: { x: 0, y: 0, width: 400, height: 800 },

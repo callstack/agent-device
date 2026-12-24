@@ -21,7 +21,9 @@ import type {
 import { isPositiveFiniteRect, pickLargestRect, rectContains } from '@agent-device/kernel/rect';
 import {
   ANDROID_WINDOW_TYPE_INPUT_METHOD,
+  COMPOSE_CONTAINER_CLASS_NAME,
   isAgentTarget,
+  isVerticalComposeScroller,
   readAndroidScreenReaderFacts,
   readAndroidSiblingOrder,
   type AndroidNode,
@@ -50,6 +52,7 @@ export type AndroidSnapshotAnalysis = {
 };
 
 export type AndroidUiHierarchySnapshotOptions = SnapshotOptions & {
+  keepVerticalScrollers?: true;
   androidPresentation?: AndroidSnapshotPresentationOptions;
 };
 
@@ -391,6 +394,7 @@ function appendAndroidNodeIfPresented(
   }
   if (
     !state.options.raw &&
+    !isKeptComposeScroller(state.options, node) &&
     !shouldIncludeAndroidNode(
       node,
       state.options,
@@ -515,7 +519,7 @@ function createAndroidRawSnapshotNode(
     hittable: isAgentTarget(node) || undefined,
     depth: compactedAndroidNodeDepth(state.nodes, parentIndex),
     parentIndex,
-    ...androidScrollActionHints(node, state.hidden),
+    ...androidScrollActionHints(state, node),
     ...(systemChrome ? { systemChrome: true } : {}),
     ...(systemBar ? { systemBar } : {}),
     ...(state.inputMethodWindowNodes.has(node)
@@ -595,14 +599,21 @@ function hasInteractiveDescendant(state: AndroidSnapshotBuildState, node: Androi
  * regular projection hides, and raw must count them all.
  */
 function androidScrollActionHints(
+  { options, hidden }: AndroidSnapshotBuildState,
   node: AndroidNode,
-  hidden: ReadonlySet<AndroidNode>,
 ): { hiddenContentAbove?: true; hiddenContentBelow?: true } {
-  if (!isVerticalScrollableNode(node, hidden)) return {};
+  if (!isKeptComposeScroller(options, node) && !isVerticalScrollableNode(node, hidden)) return {};
   return {
     ...(node.canScrollBackward ? { hiddenContentAbove: true as const } : {}),
     ...(node.canScrollForward ? { hiddenContentBelow: true as const } : {}),
   };
+}
+
+function isKeptComposeScroller(
+  options: AndroidUiHierarchySnapshotOptions,
+  node: AndroidNode,
+): boolean {
+  return options.keepVerticalScrollers === true && isVerticalComposeScroller(node);
 }
 
 function isVerticalScrollableNode(node: AndroidNode, hidden: ReadonlySet<AndroidNode>): boolean {
@@ -660,7 +671,6 @@ const COMPOSE_ROLE_CLASS_NAMES = new Set([
   'android.widget.spinner',
   'android.widget.numberpicker',
 ]);
-const COMPOSE_CONTAINER_CLASS_NAME = 'android.view.view';
 
 /**
  * Whether a raw hierarchy node of `rawClass` can be the node the regular projection published as

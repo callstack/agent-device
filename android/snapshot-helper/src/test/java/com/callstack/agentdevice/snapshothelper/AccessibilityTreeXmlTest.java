@@ -10,7 +10,19 @@ public final class AccessibilityTreeXmlTest {
         " window-bounds=\"[-2147483648,-1][0,2147483647]\"");
     assertLongClickable(true, " long-clickable=\"true\"");
     assertLongClickable(false, " long-clickable=\"false\"");
+    assertScrollAxis(true, false, " scroll-axis=\"vertical\"");
+    assertScrollAxis(false, true, " scroll-axis=\"horizontal\"");
+    assertScrollAxis(true, true, "");
+    assertScrollAxis(false, false, "");
     assertTextClipping();
+  }
+
+  private static void assertScrollAxis(boolean vertical, boolean horizontal, String expected) {
+    StringBuilder xml = new StringBuilder();
+    AccessibilityTreeXml.appendScrollAxisAttribute(xml, vertical, horizontal);
+    if (!expected.equals(xml.toString())) {
+      throw new AssertionError("Expected " + expected + ", got " + xml);
+    }
   }
 
   private static void assertTextClipping() {
