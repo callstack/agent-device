@@ -36,7 +36,11 @@ function openReply(scenario: string) {
     snapshot: scenario === 'missing snapshot' ? undefined : snapshot,
     initialSnapshotError:
       scenario === 'snapshot ended'
-        ? bookingEnded
+        ? {
+            code: 'SESSION_NOT_FOUND',
+            message: 'Session gone',
+            details: { reason: 'provider-session-gone' },
+          }
         : scenario === 'capture'
           ? { code: 'COMMAND_FAILED', message: 'capture' }
           : undefined,

@@ -1,7 +1,7 @@
 import type { Lease } from '@agent-device/contracts/client';
 import { isRecord } from '@agent-device/kernel/record';
 import type { DaemonWireRequest } from '@agent-device/contracts/command';
-import { AppError, CLOUD_ATTACHMENT_REASONS } from '@agent-device/kernel/errors';
+import { AppError } from '@agent-device/kernel/errors';
 import { createRequestId, emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { INTERNAL_COMMANDS } from '@agent-device/command-registry/catalog';
 import { resolveCommandTimeoutPolicy } from '@agent-device/command-registry/registry';
@@ -9,8 +9,7 @@ import { resolveCommandRequestTimeoutMs } from '@agent-device/command-registry/t
 import {
   LEASE_REASONS,
   MIN_LEASE_WINDOW_MS,
-  isInactiveLeaseError,
-  isProviderInstanceEndedError,
+  isDeviceLostError,
   leaseScopeFromRequest,
   leaseScopeToRequestMeta,
   type LeaseScope,
@@ -51,7 +50,6 @@ type Heartbeat = (budgetMs: number, signal: AbortSignal) => Promise<LeaseWindow 
  * a lease that stops renewing — the #2946 failure with extra steps.
  */
 const UNRENEWABLE_LEASE_BEAT_REASONS: ReadonlySet<unknown> = new Set([
-  CLOUD_ATTACHMENT_REASONS.sessionEnded.reason,
   LEASE_REASONS.scopeRequired.reason,
   LEASE_REASONS.scopeMismatch.reason,
 ]);
@@ -68,8 +66,7 @@ const UNRENEWABLE_LEASE_BEAT_REASONS: ReadonlySet<unknown> = new Set([
  */
 function isTerminalLeaseBeatError(error: unknown): boolean {
   return (
-    isInactiveLeaseError(error) ||
-    isProviderInstanceEndedError(error) ||
+    isDeviceLostError(error) ||
     (error instanceof AppError &&
       (UNRENEWABLE_LEASE_BEAT_REASONS.has(error.details?.reason) || error.code === 'INVALID_ARGS'))
   );

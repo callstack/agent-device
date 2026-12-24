@@ -2,15 +2,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
 import type { AppOpenResult } from '@agent-device/contracts/client';
-import {
-  isInactiveLeaseError,
-  isLeaseConnectionClosedError,
-  isProviderInstanceEndedError,
-} from '@agent-device/contracts/lease-scope';
+import { isDeviceLostError } from '@agent-device/contracts/lease-scope';
 import type { CliFlags } from '@agent-device/contracts/command';
 import {
   AppError,
-  CLOUD_ATTACHMENT_REASONS,
   errorMessage,
   throwDaemonError,
   type ReasonTable,
@@ -172,13 +167,7 @@ function verificationFailure(
       reason: VERIFICATION.canceled,
       message: `Build verification canceled during ${step}.`,
     };
-  if (
-    isInactiveLeaseError(error) ||
-    isLeaseConnectionClosedError(error) ||
-    isProviderInstanceEndedError(error) ||
-    (error instanceof AppError &&
-      error.details?.reason === CLOUD_ATTACHMENT_REASONS.sessionEnded.reason)
-  )
+  if (isDeviceLostError(error))
     return {
       reason: VERIFICATION.lease,
       message:

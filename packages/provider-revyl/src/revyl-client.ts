@@ -86,8 +86,6 @@ const REVYL_HTTP_REASONS = {
   unreachable: { reason: 'provider-unreachable' },
   // Revyl rejected the credentials on the request.
   authRejected: { reason: 'provider-auth-rejected' },
-  // The session the request addresses no longer exists at Revyl.
-  sessionGone: { reason: 'provider-session-gone' },
   // Revyl rejected the request because its state conflicts with what it asks for.
   conflict: { reason: 'provider-conflict' },
   // Revyl refused a request it never routed, with a status that settles the failure.
@@ -100,6 +98,7 @@ const REVYL_HTTP_REASONS = {
 
 /** The `details.reason` spellings the Revyl client publishes: its HTTP rows and the shared outcomes. */
 type RevylProviderReason =
+  | typeof LEASE_REASONS.sessionGone.reason
   | (typeof REVYL_HTTP_REASONS)[keyof typeof REVYL_HTTP_REASONS]['reason']
   | (typeof REVYL_OUTCOME_REASONS)[keyof typeof REVYL_OUTCOME_REASONS]['reason'];
 
@@ -827,7 +826,7 @@ const REVYL_STATUS_VERDICTS: Readonly<Record<number, RevylStatusVerdict>> = {
   },
   404: {
     code: 'SESSION_NOT_FOUND',
-    reason: REVYL_HTTP_REASONS.sessionGone.reason,
+    reason: LEASE_REASONS.sessionGone.reason,
     uncertain: false,
     retryable: false,
   },
@@ -845,7 +844,7 @@ const REVYL_STATUS_VERDICTS: Readonly<Record<number, RevylStatusVerdict>> = {
   },
   410: {
     code: 'SESSION_NOT_FOUND',
-    reason: REVYL_HTTP_REASONS.sessionGone.reason,
+    reason: LEASE_REASONS.sessionGone.reason,
     uncertain: false,
     retryable: false,
   },
@@ -884,7 +883,7 @@ const REVYL_STATUS_VERDICTS: Readonly<Record<number, RevylStatusVerdict>> = {
 function revylFailure(route: RevylRoute, status: number): RevylStatusVerdict {
   const verdict =
     REVYL_STATUS_VERDICTS[status] ?? (status >= 500 ? REVYL_SERVER_ERROR : REVYL_REQUEST_FAILED);
-  if (verdict.reason === REVYL_HTTP_REASONS.sessionGone.reason && route !== 'session')
+  if (verdict.reason === LEASE_REASONS.sessionGone.reason && route !== 'session')
     return REVYL_REQUEST_FAILED;
   return verdict;
 }
@@ -905,28 +904,7 @@ export function revylFailureRefusedTheRequest(error: unknown): boolean {
  * Whether Revyl reported that a session is absent (a session route's 404 or 410).
  */
 export function isRevylSessionGone(error: unknown): boolean {
-  return (
-    error instanceof AppError && error.details?.reason === REVYL_HTTP_REASONS.sessionGone.reason
-  );
-}
-
-export function rethrowRevylAppFailure(error: unknown): never {
-  if (
-    error instanceof AppError &&
-    (isRevylSessionGone(error) ||
-      error.details?.reason === CLOUD_ATTACHMENT_REASONS.sessionEnded.reason)
-  )
-    throw new AppError(
-      'COMMAND_FAILED',
-      error.message,
-      {
-        ...error.details,
-        reason: LEASE_REASONS.instanceEnded.reason,
-        hint: 'Run agent-device disconnect in this session, then connect again before retrying.',
-      },
-      error,
-    );
-  throw error;
+  return error instanceof AppError && error.details?.reason === LEASE_REASONS.sessionGone.reason;
 }
 
 /**

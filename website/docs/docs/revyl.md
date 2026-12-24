@@ -232,7 +232,7 @@ The token can end before the session does. Device commands then fail with
 device. `connect cloud` also renews a token that ends within 5 minutes.
 
 `install` reports the same reason when DeviceRouter refuses the second token, and
-`provider-instance-ended` when the session ended. `provider-unreachable` from `install` means the plugin
+`cloud_session_ended` when the session ended. `provider-unreachable` from `install` means the plugin
 or DeviceRouter could not reach Revyl. The session keeps running, but the install request may have
 reached Revyl, so check whether the app installed before you retry.
 
@@ -277,8 +277,7 @@ work on the session and rent a device.
 - `snapshot` on iOS can fail with HTTP 500 while the simulator's accessibility service briefly
   returns nothing. The plugin retries the read; if it still fails, run `snapshot` again.
 - A device that Revyl released while your session was open reports `provider-session-gone`. Run
-  `close` and `open` again to rent a fresh one. During install or launch, an ended session reports
-  `provider-instance-ended`. Run `agent-device disconnect` in that session, then connect again before retrying.
+  `close` and `open` again to rent a fresh one.
 - An `open` still waiting for its device when its lease is released reports `provider-lease-releasing`.
   That lease is ending; run `open` again, which allocates a new lease and rents a fresh device. An
   `open` that names no deadline stops waiting for a device after 370 s.

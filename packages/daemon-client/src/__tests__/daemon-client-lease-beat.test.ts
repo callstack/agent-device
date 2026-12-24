@@ -42,7 +42,10 @@ function renewedLeaseResponse(windowMs: number) {
 test('cancellation while loading the beat preserves the work result without renewing', async () => {
   const caller = new AbortController();
   const renew = vi.fn();
-  const result = keepLeaseDuring(caller.signal, renew, async () => caller.signal.reason);
+  const result = keepLeaseDuring(caller.signal, renew, async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return caller.signal.reason;
+  });
   caller.abort('canceled');
   assert.equal(await result, 'canceled');
   assert.equal(renew.mock.calls.length, 0);
@@ -302,29 +305,31 @@ describe('runProtectedLeaseWork', () => {
     });
   }
 
-  test.each(['provider-instance-ended', 'cloud_session_ended'])(
-    'a beat that finds %s ends the phase with that error',
-    async (reason) => {
-      vi.useFakeTimers();
-      const heartbeat = vi.fn(async () => {
-        throw new AppError('COMMAND_FAILED', 'Ended', { reason });
-      });
-      const upload = deferred<string>();
-      const running = runProtectedLeaseWork({ task: () => upload.promise, heartbeat });
+  test.each([
+    'provider-instance-ended',
+    'cloud_session_ended',
+    'lease-connection-closed',
+    'provider-session-gone',
+  ])('a beat that finds %s ends the phase with that error', async (reason) => {
+    vi.useFakeTimers();
+    const heartbeat = vi.fn(async () => {
+      throw new AppError('COMMAND_FAILED', 'Ended', { reason });
+    });
+    const upload = deferred<string>();
+    const running = runProtectedLeaseWork({ task: () => upload.promise, heartbeat });
 
-      const rejected = assert.rejects(
-        running,
-        (error: unknown) =>
-          error instanceof AppError &&
-          error.code === 'COMMAND_FAILED' &&
-          error.details?.reason === reason,
-      );
-      await vi.advanceTimersByTimeAsync(0);
-      await rejected;
-      assert.equal(heartbeat.mock.calls.length, 1, 'an ended instance is not beaten again');
-      upload.resolve('too late');
-    },
-  );
+    const rejected = assert.rejects(
+      running,
+      (error: unknown) =>
+        error instanceof AppError &&
+        error.code === 'COMMAND_FAILED' &&
+        error.details?.reason === reason,
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    await rejected;
+    assert.equal(heartbeat.mock.calls.length, 1, 'an ended instance is not beaten again');
+    upload.resolve('too late');
+  });
 
   for (const reason of ['LEASE_SCOPE_REQUIRED', 'LEASE_SCOPE_MISMATCH']) {
     test(`a beat refused ${reason} ends the phase instead of beating to the lease's death`, async () => {

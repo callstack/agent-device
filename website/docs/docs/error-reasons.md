@@ -1150,6 +1150,7 @@ These reasons can come from more than one command.
 | `device-spec-unsupported` | The request picks a device by OS version, image tag, device mode, baseline, slim simulator features, or class, and nothing on its path honours a spec. |
 | `device-spec-invalid` | A device-spec key was given a value of the wrong type. |
 | `provider-instance-ended` | The device instance behind the lease ended outside the daemon, which ends the lease with it. |
+| `provider-session-gone` | The device session no longer exists at the provider. |
 | `lease-connection-closed` | The provider closed this lease's device connection for good; a later call cannot reach the device. |
 | `LEASE_SESSION_MISMATCH` | The lease scope of the request differs from the lease of its session; `details.field` names the field. |
 | `LEASE_OUTPUT_MISMATCH` | The request does not send the id of the lease that produced the artifact or diagnostics record. |
@@ -1408,7 +1409,6 @@ These reasons can come from more than one command.
 | `provider-unconfirmed` | agent-device could not confirm the outcome of the request; check the session before retrying. |
 | `provider-unreachable` | Revyl never answered the request, or the connection to its backend failed. |
 | `provider-auth-rejected` | Revyl rejected the credentials on the request. |
-| `provider-session-gone` | The session the request addresses no longer exists at Revyl. |
 | `provider-conflict` | Revyl rejected the request because its state conflicts with what it asks for. |
 | `provider-request-failed` | Revyl refused a request it never routed, with a status that settles the failure. |
 | `request_timeout` | Revyl gave no response before the request's own deadline passed. |

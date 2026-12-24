@@ -5,7 +5,6 @@ import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { afterEach, test, vi } from 'vitest';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
-import { isProviderInstanceEndedError } from '@agent-device/contracts/lease-scope';
 import type { AppError } from '@agent-device/kernel/errors';
 import type { AttachmentInput, ProviderPluginHost } from 'agent-device/plugins';
 import { revylLease } from './revyl-backend.fixtures.ts';
@@ -373,14 +372,6 @@ test.each([
   },
 );
 
-test('opening an app on an ended session identifies a lost device', async () => {
-  await fakeRevyl({ [`POST ${PROXY}/launch`]: { status: 404 } });
-  const runtime = await directRuntime();
-  const interactor = runtime.getInteractor(await liveDevice(runtime));
-  assert.ok(interactor);
-  await assert.rejects(interactor.open('com.example.app'), isProviderInstanceEndedError);
-});
-
 test('a Revyl 409 on a direct attachment is a Revyl conflict, not a session end', async () => {
   await fakeRevyl({
     [`POST ${PROXY}/tap`]: { status: 409, body: { error: 'session_not_running' } },
@@ -631,13 +622,13 @@ const ROUTER_FAILURES = [
   { status: 401, error: 'upload_token_expired', reason: 'cloud_attachment_token_rejected' },
   { status: 401, error: 'upload_token_invalid', reason: 'cloud_attachment_token_rejected' },
   { status: 401, error: 'unauthorized', reason: 'cloud_attachment_token_rejected' },
-  { status: 401, error: 'upload_token_revoked', reason: 'provider-instance-ended' },
+  { status: 401, error: 'upload_token_revoked', reason: 'cloud_session_ended' },
   { status: 503, error: 'vendor_unavailable', reason: 'provider-unreachable' },
   { status: 400, error: 'invalid_request', reason: 'provider-request-failed' },
   { status: 403, error: 'edge_required', reason: 'provider-request-failed' },
   { status: 413, error: 'payload_too_large', reason: 'provider-request-failed' },
   // Revyl's own answers pass through the Router and read through the Revyl status table.
-  { status: 404, error: undefined, reason: 'provider-instance-ended' },
+  { status: 404, error: undefined, reason: 'provider-session-gone' },
   { status: 503, error: undefined, reason: 'provider-unconfirmed' },
 ];
 
@@ -665,7 +656,6 @@ test.each(
       async () => await deployRevylApp(session, apk, {}, new AbortController().signal),
       (failure: unknown) => {
         assert.equal(details(failure).reason, reason);
-        assert.equal(isProviderInstanceEndedError(failure), reason === 'provider-instance-ended');
         assert.doesNotMatch(shown(failure), /rut_|rdt_/);
         if (error === 'vendor_unavailable') {
           // Only an install request may have landed; an upload URL request installs nothing.
