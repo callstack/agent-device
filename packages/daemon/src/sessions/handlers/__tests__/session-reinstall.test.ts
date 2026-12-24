@@ -275,26 +275,54 @@ test('install fails closed before binding when its provider owner lacks deployme
   expect(mockDeployAppRuntime).not.toHaveBeenCalled();
 });
 
-function installFixture(identity: string) {
+const artifactId = 'com.example.artifact';
+const installCases = [
+  { setup: 'provider', read: false, expected: 'com.example.app' },
+  { setup: 'artifact', read: true, expected: artifactId },
+  { setup: 'unreadable', read: true, expected: undefined },
+  { setup: 'replaced', read: false, expected: undefined },
+  { setup: 'during-read', read: true, expected: undefined },
+  { setup: 'alias', read: true, expected: artifactId },
+  { setup: 'retargeted', read: false, expected: undefined },
+  { setup: 'parent', read: true, expected: artifactId },
+  { setup: 'plist', read: false, expected: undefined },
+  { setup: 'link', read: false, expected: undefined },
+  { setup: 'timeout', read: true, expected: undefined },
+  { setup: 'expired', read: false, expected: undefined },
+] as const;
+
+function installFixture(identity: (typeof installCases)[number]['setup']) {
   const root = mkdtempForTestSync('agent-device-uploaded-artifact-');
   if (identity === 'parent') {
     fs.mkdirSync(path.join(root, 'nested', 'dir'), { recursive: true });
     fs.symlinkSync(path.join(root, 'nested', 'dir'), path.join(root, 'link'), 'dir');
   }
-  const appPath =
-    identity === 'parent' ? root + '/link/../Sample.zip' : path.join(root, 'Sample.app');
   const folder = identity === 'plist' || identity === 'link';
+  const alias = identity === 'alias' || identity === 'retargeted';
+  const appPath =
+    identity === 'parent'
+      ? root + '/link/../Sample.zip'
+      : path.join(root, folder ? 'Sample.app' : 'Sample.zip');
   if (folder) fs.mkdirSync(appPath);
   const file = folder ? path.join(appPath, 'Info.plist') : appPath;
   if (identity === 'link') fs.symlinkSync('elsewhere', file);
-  else if (identity === 'alias') {
-    fs.writeFileSync(file + '.ipa', 'placeholder');
-    fs.symlinkSync(file + '.ipa', file);
+  else if (alias) {
+    fs.writeFileSync(path.join(root, 'archive'), 'placeholder');
+    fs.symlinkSync('archive', file);
   } else fs.writeFileSync(file, 'placeholder');
-  const resolved = fs.realpathSync.native(appPath);
+  const resolved = path.join(
+    fs.realpathSync.native(root),
+    identity === 'parent' ? 'nested' : '',
+    path.basename(appPath),
+  );
   const uploadedArtifactId = trackUploadedArtifact({ artifactPath: appPath, tempDir: root });
   const supplied = identity === 'provider';
   mockDeployAppRuntime.mockImplementation(async () => {
+    if (identity === 'retargeted') {
+      fs.writeFileSync(path.join(root, 'another'), 'replacement');
+      fs.unlinkSync(file);
+      fs.symlinkSync('another', file);
+    }
     if (identity === 'replaced' || identity === 'plist') {
       fs.writeFileSync(file + '.new', 'placeholder');
       fs.renameSync(file + '.new', file);
@@ -329,19 +357,8 @@ function installFixture(identity: string) {
   };
 }
 
-test.each([
-  'provider',
-  'artifact',
-  'unreadable',
-  'replaced',
-  'during-read',
-  'alias',
-  'parent',
-  'plist',
-  'link',
-  'timeout',
-  'expired',
-])('iOS install keeps the %s result before upload cleanup', async (identity) => {
+test.each(installCases)('iOS install identity before cleanup ($setup)', async (row) => {
+  const { setup: identity, read, expected } = row;
   const store = makeStore();
   const session = makeSession('default', {
     platform: 'apple',
@@ -389,19 +406,15 @@ test.each([
   expect(response?.ok).toBe(true);
   if (identity === 'parent')
     expect(mockDeployAppRuntime).toHaveBeenCalledWith(expect.objectContaining({ appPath }));
-  if (['artifact', 'alias', 'parent', 'during-read', 'unreadable', 'timeout'].includes(identity))
+  if (read)
     expect(readIosInstallBundleId).toHaveBeenCalledWith(
       resolved,
       identity === 'artifact' ? 'com.example.app' : '',
       expect.any(AbortSignal),
     );
   else expect(readIosInstallBundleId).not.toHaveBeenCalled();
-  if (!supplied && !['artifact', 'alias', 'parent'].includes(identity))
-    expect(response).not.toHaveProperty('data.bundleId');
-  else {
-    const bundleId = supplied ? 'com.example.app' : 'com.example.artifact';
-    expect(response).toMatchObject({ data: { appId: bundleId, bundleId } });
-  }
+  if (expected === undefined) expect(response).not.toHaveProperty('data.bundleId');
+  else expect(response).toMatchObject({ data: { appId: expected, bundleId: expected } });
   expect(fs.existsSync(root)).toBe(false);
 });
 

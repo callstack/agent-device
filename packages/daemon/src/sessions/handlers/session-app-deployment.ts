@@ -459,7 +459,7 @@ function prepareInstallIdentity(
 
 function installIdentitySource(appPath: string) {
   try {
-    const file = fs.realpathSync.native(appPath);
+    const file = path.join(fs.realpathSync.native(path.dirname(appPath)), path.basename(appPath));
     const stamp = installIdentityStamp(file);
     return stamp && { file, stamp };
   } catch {

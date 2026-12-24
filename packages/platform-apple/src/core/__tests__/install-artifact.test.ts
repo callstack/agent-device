@@ -40,6 +40,12 @@ test.each(['app', 'tar.gz', 'ipa', 'zip'])(
     });
     await withAppleToolProvider(createLocalAppleToolProvider({ runCommand }), async () => {
       assert.equal(await readIosInstallBundleId(app), 'com.example.app');
+      if (extension === 'zip') {
+        const archive = path.join(root, 'archive');
+        await fs.rename(app, archive);
+        await fs.symlink(archive, app);
+        assert.equal(await readIosInstallBundleId(app), 'com.example.app');
+      }
     });
     if (extension === 'zip' || extension === 'ipa') {
       assert.ok(runCommand.mock.calls.length);
