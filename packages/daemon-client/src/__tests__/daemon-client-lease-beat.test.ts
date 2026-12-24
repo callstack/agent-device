@@ -43,7 +43,7 @@ test('cancellation while loading the beat preserves the work result without rene
   const caller = new AbortController();
   const renew = vi.fn();
   const result = keepLeaseDuring(caller.signal, renew, async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 20));
     return caller.signal.reason;
   });
   caller.abort('canceled');

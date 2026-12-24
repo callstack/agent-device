@@ -41,7 +41,7 @@ export type {
  * The refusals this module answers with when a host command cannot run or its result cannot be
  * attributed to a host.
  */
-const HOST_COMMAND_REASONS = {
+export const HOST_COMMAND_REASONS = {
   // A subprocess exceeded the maximum output the host buffers.
   outputLimit: { reason: 'command_output_limit' },
   // A command needed the host environment and no `withCommandHost` scope wrapped the call.
@@ -772,7 +772,11 @@ function createExitError(
 const XCRUN_TOOL_NOT_FOUND_STDERR = /xcrun: error: unable to find utility "([^"]+)"/;
 
 function xcrunToolNotFoundDetails(stderr: string): Record<string, unknown> {
-  const tool = XCRUN_TOOL_NOT_FOUND_STDERR.exec(stderr)?.[1];
+  const tool =
+    XCRUN_TOOL_NOT_FOUND_STDERR.exec(stderr)?.[1] ??
+    (/xcrun: error: (?:missing|invalid) (?:DEVELOPER_DIR|active developer) path/.test(stderr)
+      ? 'the developer tools'
+      : undefined);
   if (!tool) return {};
   const developerDir = commandDeveloperDir();
   const source = developerDir

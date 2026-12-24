@@ -5,7 +5,7 @@ import { loadProviderPlugin } from '../connection/provider-policy.ts';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
 import { AppError, errorMessage, type ReasonTable } from '@agent-device/kernel/errors';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
-import { prepareVerification, VERIFICATION } from './build-verify.ts';
+import { installCommand, keepDownload, prepareVerification, VERIFICATION } from './build-verify.ts';
 import type { BuildContext, BuildSupport } from '@agent-device/plugins/contract';
 import { writeStderr } from '../process-exit.ts';
 import type { BuildTimings } from './build-timings.ts';
@@ -53,8 +53,9 @@ async function waitForBuild(
     void work.then(resolve, reject);
     const output = await promise;
     if (output) return output;
-    if ((await settleWithin(() => work, CANCEL_GRACE_MS)).kind === 'deadline')
-      cleanup.pending = work;
+    const grace = await settleWithin(() => work, CANCEL_GRACE_MS);
+    if (grace.kind === 'settled') return grace.value;
+    cleanup.pending = work;
     throw signal.reason;
   } finally {
     signal.removeEventListener('abort', cancel);
@@ -136,7 +137,7 @@ async function resolveBuilder(builder: string, env: NodeJS.ProcessEnv, key: stri
   );
 }
 
-type ApprovedBuild = {
+export type ApprovedBuild = {
   flags: CliFlags;
   env: NodeJS.ProcessEnv;
   preview: Preview;
@@ -149,7 +150,7 @@ type ApprovedBuild = {
 };
 
 export async function approvedBuild(options: ApprovedBuild) {
-  const { flags, env, preview, sourceDir, signal, client, approval, cleanup, timings } = options;
+  const { flags, env, preview, sourceDir, signal, approval, cleanup, timings } = options;
   const { builder, platform, maxBuildMinutes: maxMinutes, buildKeyEnv } = flags;
   if (!builder || platform !== 'ios' || !maxMinutes)
     throw new AppError(
@@ -159,12 +160,16 @@ export async function approvedBuild(options: ApprovedBuild) {
     );
   const key = accountKey(env, buildKeyEnv);
   const build = await resolveBuilder(builder, env, key);
-  const verify = await prepareVerification(client, flags, signal, timings.stage);
+  const plan = await prepareVerification(options);
   const buildId = randomUUID();
   const { callbacks, current } = jobProgress(key);
   if (signal.aborted)
     throw new AppError('COMMAND_FAILED', 'Build canceled.', VERIFICATION.canceled);
-  callbacks.log(approval);
+  const next =
+    plan.kind === 'install'
+      ? 'Will install on the selected simulator.'
+      : `${plan.reason} Will save the app without installing it.`;
+  callbacks.log(`${approval} ${next}`);
   callbacks.log(`Build ${buildId}`);
   const request = {
     buildId,
@@ -213,13 +218,31 @@ export async function approvedBuild(options: ApprovedBuild) {
     throw jobFailure(current(), buildId, maxMinutes, signal.aborted, preview, failure);
   });
   const job = current();
-  if (signal.aborted)
-    throw jobFailure(job, buildId, maxMinutes, true, preview, pluginFailure(signal.reason, key));
   const warning =
     job.state === 'ended' ? undefined : `Build ${buildId}. ${jobStatus(job, maxMinutes)}`;
   if (warning) callbacks.log(warning);
-  const result = await verify(output.artifactPath, cleanup, { buildId, job, warning });
-  return { buildId, job, warning, ...result };
+  const facts = { buildId, job, warning };
+  const artifactPath = await keepDownload(output.artifactPath, cleanup.outDir, facts);
+  if (plan.kind === 'save') {
+    cleanup.keep = true;
+    const hint = installCommand(artifactPath, flags);
+    if (signal.aborted)
+      throw new AppError('COMMAND_FAILED', `Build canceled after download. Kept ${artifactPath}`, {
+        ...facts,
+        ...VERIFICATION.canceled,
+        stage: 'built',
+        artifactPath,
+        hint,
+      });
+    return {
+      ...facts,
+      stage: 'built' as const,
+      artifactPath,
+      installCommand: hint,
+      message: 'The app was not installed or opened.',
+    };
+  }
+  return { ...facts, ...(await plan.verify(artifactPath, cleanup, facts)) };
 }
 
 function jobStatus(job: Job, maxMinutes: number) {

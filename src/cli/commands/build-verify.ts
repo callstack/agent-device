@@ -1,7 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
-import type { AppOpenResult } from '@agent-device/contracts/client';
+import { HOST_COMMAND_REASONS } from '@agent-device/host-kit/command';
+import type { AgentDeviceDevice, AppOpenResult } from '@agent-device/contracts/client';
 import { isDeviceLostError } from '@agent-device/contracts/lease-scope';
 import type { CliFlags } from '@agent-device/contracts/command';
 import {
@@ -11,8 +12,7 @@ import {
   type ReasonTable,
 } from '@agent-device/kernel/errors';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
-import type { BuildFacts } from './build-run.ts';
-import type { BuildTimings } from './build-timings.ts';
+import type { ApprovedBuild, BuildFacts } from './build-run.ts';
 import type { BuildCleanup } from './build-source.ts';
 
 export const VERIFICATION = {
@@ -20,7 +20,7 @@ export const VERIFICATION = {
   output: { reason: 'build_output_unavailable' },
   // The caller canceled the build. After download, use artifactPath to retry install.
   canceled: { reason: 'build_canceled' },
-  // Select a booted iOS simulator that supports install, open and snapshot before starting a build.
+  // Device selection failed. Check the connection or select a booted iOS simulator with install, open and snapshot.
   device: { reason: 'build_device_unavailable' },
   // The simulator lease ended. Disconnect, connect again and install the download at artifactPath.
   lease: { reason: 'build_lease_lost' },
@@ -32,7 +32,7 @@ export const VERIFICATION = {
   foreground: { reason: 'build_foreground_unconfirmed' },
 } as const satisfies ReasonTable<'build'>;
 
-async function keepDownload(file: string, outDir: string, build: BuildFacts) {
+export async function keepDownload(file: string, outDir: string, build: BuildFacts) {
   try {
     if (path.dirname(file) !== outDir || !(await fs.lstat(file)).isFile())
       throw new Error('Expected a regular file in the build output directory.');
@@ -49,18 +49,54 @@ async function keepDownload(file: string, outDir: string, build: BuildFacts) {
   }
 }
 
-export async function prepareVerification(
-  client: AgentDeviceClient,
-  flags: CliFlags,
-  signal: AbortSignal,
-  startStage: BuildTimings['stage'],
-) {
-  const { session, device, udid, target, iosSimulatorDeviceSet } = flags;
+function bootedSimulator(device: AgentDeviceDevice) {
+  return (
+    device.platform === 'ios' &&
+    device.kind === 'simulator' &&
+    device.target === 'mobile' &&
+    (!device.appleOs || device.appleOs === 'ios' || device.appleOs === 'ipados') &&
+    device.booted === true
+  );
+}
+
+function missingSimulatorTools(error: unknown) {
+  return (
+    error instanceof AppError &&
+    (error.code === 'UNSUPPORTED_PLATFORM' ||
+      error.code === 'TOOL_MISSING' ||
+      (error.code === 'COMMAND_FAILED' &&
+        error.details?.reason === HOST_COMMAND_REASONS.xcrunToolNotFound.reason))
+  );
+}
+
+function noSuitableDevice(error: unknown) {
+  return (
+    missingSimulatorTools(error) ||
+    (error instanceof AppError &&
+      (error.code === 'DEVICE_NOT_FOUND' || error.code === 'AMBIGUOUS_MATCH'))
+  );
+}
+
+export function installCommand(archive: string, flags: CliFlags, udid?: string) {
+  const args = ['agent-device', 'install', archive, '--platform', 'ios'];
+  if (udid && !flags.leaseId) args.push('--udid', udid);
+  if (flags.session) args.push('--session', flags.session);
+  if (flags.iosSimulatorDeviceSet)
+    args.push('--ios-simulator-device-set', flags.iosSimulatorDeviceSet);
+  if (flags.stateDir) args.push('--state-dir', flags.stateDir);
+  if (flags.remoteConfig) args.push('--remote-config', flags.remoteConfig);
+  if (flags.daemonBaseUrl) args.push('--daemon-base-url', flags.daemonBaseUrl);
+  return args.map(shellQuoteIfNeeded).join(' ');
+}
+
+async function selectBuildDevice({ client, flags, signal }: ApprovedBuild, named: boolean) {
+  const { session, device, udid, serial, target, iosSimulatorDeviceSet } = flags;
   const selection = {
     session,
     platform: 'ios',
     device,
     udid,
+    serial,
     target,
     iosSimulatorDeviceSet,
     iosXctestrunFile: flags.iosXctestrunFile,
@@ -69,47 +105,76 @@ export async function prepareVerification(
     signal,
   } as const;
   const ready = await client.devices.capabilities(selection).catch((error: unknown) => {
+    if (named || !noSuitableDevice(error)) throw error;
+    return { error };
+  });
+  const booted = !('error' in ready) && bootedSimulator(ready.device);
+  if (!booted && !named && !signal.aborted) {
+    const devices = await client.devices.list(selection).catch((error: unknown) => {
+      if (!missingSimulatorTools(error)) throw error;
+      return undefined;
+    });
+    if (!devices)
+      return { kind: 'save', reason: 'Local iOS simulator tools are unavailable.' } as const;
+    if (!devices.some(bootedSimulator))
+      return { kind: 'save', reason: 'No iPhone or iPad simulator is booted.' } as const;
+  }
+  if ('error' in ready) throw ready.error;
+  const selected = ready.device;
+  if (
+    !booted ||
+    (udid && selected.id !== udid) ||
+    !['install', 'open', 'snapshot'].every((command) => ready.availableCommands.includes(command))
+  ) {
+    throw new AppError(
+      booted ? 'COMMAND_FAILED' : 'DEVICE_NOT_FOUND',
+      'Select a booted iOS simulator that supports install, open and snapshot.',
+      VERIFICATION.device,
+    );
+  }
+  return {
+    kind: 'selected',
+    scope: { ...selection, device: undefined, udid: selected.id },
+    canPrepare: ready.availableCommands.includes('prepare'),
+  } as const;
+}
+
+export async function prepareVerification(options: ApprovedBuild) {
+  const { client, flags, signal, timings } = options;
+  // Saved connections also supply their session in the effective flags.
+  const named = [
+    flags.session,
+    flags.device,
+    flags.udid,
+    flags.serial,
+    flags.target,
+    flags.iosSimulatorDeviceSet,
+    flags.leaseId,
+    flags.remoteConfig,
+    flags.daemonBaseUrl,
+  ].filter(Boolean);
+  const selected = await selectBuildDevice(options, named.length > 0).catch((error: unknown) => {
     const message = signal.aborted
       ? 'Build canceled during device selection.'
       : `Cannot select the build device. ${errorMessage(error)}`;
     const reason = signal.aborted ? VERIFICATION.canceled : VERIFICATION.device;
-    throw new AppError('COMMAND_FAILED', message, reason, error);
+    const hint =
+      flags.session && named.length === 1 && noSuitableDevice(error)
+        ? 'To build without a device, clear the session: omit --session, unset AGENT_DEVICE_SESSION, and remove any session default from the agent-device config in use. If a saved connection supplies the session, disconnect that connection first.'
+        : error instanceof AppError
+          ? error.details?.hint
+          : undefined;
+    throw new AppError('COMMAND_FAILED', message, { ...reason, hint }, error);
   });
-  const selected = ready.device;
-  if (
-    selected.platform !== 'ios' ||
-    selected.kind !== 'simulator' ||
-    (selected.appleOs && !['ios', 'ipados'].includes(selected.appleOs)) ||
-    (udid && selected.id !== udid) ||
-    selected.target !== 'mobile' ||
-    !selected.booted ||
-    !ready.availableCommands.includes('install') ||
-    !ready.availableCommands.includes('open') ||
-    !ready.availableCommands.includes('snapshot')
-  )
-    throw new AppError(
-      'COMMAND_FAILED',
-      'Select a booted iOS simulator that supports install, open and snapshot.',
-      VERIFICATION.device,
-    );
-  const scope = { ...selection, device: undefined, udid: selected.id };
-  function retry(archive: string) {
-    const args = ['agent-device', 'install', archive, '--platform', 'ios'];
-    if (!flags.leaseId) args.push('--udid', selected.id);
-    if (session) args.push('--session', session);
-    if (iosSimulatorDeviceSet) args.push('--ios-simulator-device-set', iosSimulatorDeviceSet);
-    if (flags.stateDir) args.push('--state-dir', flags.stateDir);
-    if (flags.remoteConfig) args.push('--remote-config', flags.remoteConfig);
-    if (flags.daemonBaseUrl) args.push('--daemon-base-url', flags.daemonBaseUrl);
-    return args.map(shellQuoteIfNeeded).join(' ');
-  }
-  return async (file: string, cleanup: BuildCleanup, build: BuildFacts) => {
-    const artifactPath = await keepDownload(file, cleanup.outDir, build);
+  if (selected.kind === 'save') return selected;
+  const { scope, canPrepare } = selected;
+  const { session, udid } = scope;
+  const verify = async (artifactPath: string, cleanup: BuildCleanup, build: BuildFacts) => {
     let step: 'install' | 'open' | 'foreground' = 'install';
     let bundleId: string | undefined;
     try {
       signal.throwIfAborted();
-      startStage('installing');
+      timings.stage('installing');
       const installed = await client.apps.install({ ...scope, appPath: artifactPath });
       bundleId = installed.bundleId;
       if (
@@ -120,28 +185,28 @@ export async function prepareVerification(
         throw new Error('Install did not identify an iOS bundle in the selected session.');
       step = 'open';
       signal.throwIfAborted();
-      startStage('opening');
+      timings.stage('opening');
       const opened = await client.apps.open({
         ...scope,
         app: bundleId,
         snapshot: true,
         postGestureStabilization: false,
       });
-      checkOpen(opened, bundleId, selected.id, installed.identifiers.session);
+      checkOpen(opened, bundleId, udid, installed.identifiers.session);
       step = 'foreground';
       signal.throwIfAborted();
-      const result = { bundleId, session: opened.session, udid: selected.id };
-      if (!ready.availableCommands.includes('prepare'))
+      const result = { bundleId, session: opened.session, udid };
+      if (!canPrepare)
         return {
           ...result,
           stage: 'opened' as const,
           message: `Installed and opened ${bundleId} in ${opened.session}. This simulator cannot confirm that the app stays in the foreground.`,
         };
-      startStage('verifying');
+      timings.stage('verifying');
       await client.command.prepare({ ...scope, action: 'ios-runner' });
       signal.throwIfAborted();
       const state = await client.command.appState(scope);
-      checkForeground(state, bundleId, selected.id);
+      checkForeground(state, bundleId, udid);
       return { ...result, stage: 'confirmed' as const };
     } catch (error) {
       cleanup.keep = true;
@@ -156,12 +221,13 @@ export async function prepareVerification(
           stage,
           bundleId,
           artifactPath,
-          hint: retry(artifactPath),
+          hint: installCommand(artifactPath, flags, udid),
         },
         error,
       );
     }
   };
+  return { kind: 'install', verify } as const;
 }
 
 function verificationFailure(

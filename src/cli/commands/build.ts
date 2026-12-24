@@ -77,12 +77,13 @@ export function sendBuild(host: HostEnvironment, flags: CliFlags, client: AgentD
     });
     const data = { ...result, timings: clock.entries() };
     if (!flags.json) writeStderr(clock.summary() + '\n');
-    const { buildId, bundleId, session } = data;
-    await writeCommandOutput(flags, data, () =>
-      data.stage === 'opened'
-        ? `Build ${buildId}. ${data.message}`
-        : `Build ${buildId} confirmed ${bundleId} in ${session}.`,
-    );
+    await writeCommandOutput(flags, data, () => {
+      if (data.stage === 'built')
+        return `Build ${data.buildId} finished. ${data.message} Saved ${data.artifactPath}\nAfter connecting, run this command. Add --session <name> for a named connection.\n${data.installCommand}`;
+      return data.stage === 'opened'
+        ? `Build ${data.buildId}. ${data.message}`
+        : `Build ${data.buildId} confirmed ${data.bundleId} in ${data.session}.`;
+    });
   });
 }
 
