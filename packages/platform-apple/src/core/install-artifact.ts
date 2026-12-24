@@ -17,6 +17,7 @@ import {
 } from '@agent-device/provision-kit/install-artifact-archive-context';
 import { materializeInstallablePath } from '@agent-device/provision-kit/install-source';
 import {
+  hostFileLstatSync,
   makeHostTemporaryDirectory,
   readHostDirectory,
   removeHostPath,
@@ -59,7 +60,10 @@ export async function prepareIosInstallArtifact(
 }
 
 function selectInfoPlist(entry: Readonly<ArchiveManifestEntry>) {
-  return entry.kind === 'file' && /\.app\/Info\.plist$/i.test(entry.name);
+  return (
+    entry.kind === 'file' &&
+    (/\.app\/Info\.plist$/i.test(entry.name) || archiveTypeFromPath(entry.name) !== undefined)
+  );
 }
 
 /** Resolve a missing provider identity from the daemon's local install artifact. */
@@ -103,7 +107,7 @@ async function prepareIosInstallArtifactInScope(
   try {
     resolved = await resolveIosInstallablePath(materialized.installablePath, options);
     const resolvedInstallable = resolved;
-    const bundleInfo = await readIosBundleInfo(resolvedInstallable.installPath, options.signal);
+    const bundleInfo = await installBundleInfo(resolvedInstallable.installPath, options);
     const archivePath =
       materialized.archivePath ??
       (materialized.installablePath.toLowerCase().endsWith('.ipa')
@@ -154,7 +158,7 @@ function iosUploadPath(materialized: {
 
 async function resolveIosInstallablePath(
   appPath: string,
-  options?: ArtifactOptions,
+  options: ArtifactOptions,
 ): Promise<{ installPath: string; cleanup: () => Promise<void> }> {
   if (!appPath.toLowerCase().endsWith('.ipa')) {
     return { installPath: appPath, cleanup: async () => {} };
@@ -165,7 +169,7 @@ async function resolveIosInstallablePath(
 
 async function resolveIosIpaInstallablePath(
   appPath: string,
-  options?: ArtifactOptions,
+  options: ArtifactOptions,
 ): Promise<{ installPath: string; cleanup: () => Promise<void> }> {
   const tempDir = await makeHostTemporaryDirectory('agent-device-ios-ipa-');
   const cleanup = async () => {
@@ -179,10 +183,10 @@ async function resolveIosIpaInstallablePath(
       archivePath: appPath,
       outputRoot,
       type: 'zip',
-      selectZipEntry: options?.selectZipEntry,
+      selectZipEntry: options.selectZipEntry,
       budget,
       depth,
-      signal: options?.signal,
+      signal: options.signal,
     });
     noteInstallArtifactArchiveDepth(depth);
     const payloadDir = path.join(outputRoot, 'Payload');
@@ -208,8 +212,8 @@ async function resolveIosIpaInstallablePath(
       );
     }
 
-    await ensureIosPayloadBundleDetails(appBundles, options?.signal);
-    const hint = options?.appIdentifierHint?.trim();
+    await ensureIosPayloadBundleDetails(appBundles, options);
+    const hint = options.appIdentifierHint?.trim();
     if (hint) {
       const resolved = resolveIosPayloadBundleByHint(appBundles, hint);
       if (resolved) return { installPath: resolved.installPath, cleanup };
@@ -229,13 +233,22 @@ async function resolveIosIpaInstallablePath(
   }
 }
 
+async function installBundleInfo(appPath: string, options: ArtifactOptions) {
+  if (options.selectZipEntry) {
+    const plist = hostFileLstatSync(path.join(appPath, 'Info.plist'));
+    if (!plist.isFile() || plist.size > 1024 * 1024)
+      throw new AppError('INVALID_ARGS', 'Expected a regular Info.plist of at most 1 MiB.');
+  }
+  return await readIosBundleInfo(appPath, options.signal);
+}
+
 async function ensureIosPayloadBundleDetails(
   bundles: IosPayloadAppBundle[],
-  signal?: AbortSignal,
+  options: ArtifactOptions,
 ): Promise<void> {
   await Promise.all(
     bundles.map(async (bundle) => {
-      const bundleInfo = await readIosBundleInfo(bundle.installPath, signal);
+      const bundleInfo = await installBundleInfo(bundle.installPath, options);
       bundle.bundleId = bundleInfo.bundleId;
       bundle.appName = bundleInfo.appName;
     }),

@@ -436,24 +436,35 @@ function prepareInstallIdentity(
   hint: string,
   { platformServices, req }: { platformServices: DaemonPlatformServices; req: DaemonRequest },
 ) {
-  const before = isIosFamily(device) ? installIdentityStamp(appPath) : undefined;
+  const ios = isIosFamily(device);
+  const before = ios ? installIdentityStamp(appPath) : undefined;
   return async (deployment: AppDeploymentResult) => {
-    if (deployment.bundleId || !before || before !== installIdentityStamp(appPath))
+    if (!ios || deployment.bundleId) return deployment;
+    if (!before || before !== installIdentityStamp(appPath)) {
+      reportIdentityFailure(before ? 'changed' : 'missing');
       return deployment;
+    }
     const bundleId = await installedBundleId(platformServices, appPath, hint, req.meta?.requestId);
-    return bundleId ? { ...deployment, bundleId } : deployment;
+    if (!bundleId) return deployment;
+    if (before === installIdentityStamp(appPath)) return { ...deployment, bundleId };
+    reportIdentityFailure('changed');
+    return deployment;
   };
 }
 
 function installIdentityStamp(appPath: string) {
   try {
-    let stat = fs.lstatSync(appPath, { bigint: true });
+    let stat = fs.statSync(appPath, { bigint: true });
     if (stat.isDirectory() && appPath.toLowerCase().endsWith('.app'))
       stat = fs.lstatSync(path.join(appPath, 'Info.plist'), { bigint: true });
-    if (stat.isFile()) return `${stat.ino}:${stat.size}:${stat.mtimeNs}`;
+    if (stat.isFile()) return `${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
   } catch {
     // Metadata is optional. Deployment decides whether the path is usable.
   }
+}
+
+function reportIdentityFailure(reason: unknown) {
+  emitDiagnostic({ level: 'warn', phase: 'install_bundle_id', data: { reason } });
 }
 
 async function installedBundleId(
@@ -465,7 +476,10 @@ async function installedBundleId(
   const deadline = getRequestDeadlineMs(requestId);
   // Leave time to return the successful deployment before the client times out.
   const budget = deadline === undefined ? 15_000 : Math.min(15_000, deadline - Date.now() - 250);
-  if (budget <= 0) return;
+  if (budget <= 0) {
+    reportIdentityFailure('timeout');
+    return;
+  }
   const controller = new AbortController();
   const request = getRequestSignal(requestId);
   const signal = request ? AbortSignal.any([controller.signal, request]) : controller.signal;
@@ -475,18 +489,10 @@ async function installedBundleId(
       budget,
     );
     if (result.kind === 'settled' && result.value) return result.value;
-    emitDiagnostic({
-      level: 'warn',
-      phase: 'install_bundle_id',
-      data: { reason: result.kind === 'deadline' ? 'timeout' : 'missing' },
-    });
+    reportIdentityFailure(result.kind === 'deadline' ? 'timeout' : 'missing');
   } catch (error) {
     const { code, details } = normalizeError(error);
-    emitDiagnostic({
-      level: 'warn',
-      phase: 'install_bundle_id',
-      data: { reason: details?.reason ?? code },
-    });
+    reportIdentityFailure(details?.reason ?? code);
   } finally {
     controller.abort();
   }

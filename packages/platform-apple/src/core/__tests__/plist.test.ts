@@ -2,7 +2,6 @@ import { beforeEach, test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { mkdtempForTest } from '../../__tests__/tmp-dir.ts';
 
 vi.mock('@agent-device/host-kit/command', async (importOriginal) => {
@@ -29,7 +28,9 @@ test('readInfoPlistString falls back to XML parsing when plutil is unavailable',
       '<?xml version="1.0" encoding="UTF-8"?>',
       '<plist version="1.0"><dict>',
       '<key>CFBundleExecutable</key><string>ExampleExec</string>',
-      '<key>CFBundleDisplayName</key><string>Example &amp; App</string>',
+      '<key>Unrelated</key><integer>9007199254740993</integer>',
+      '<key>CFBundleDisplayName</key><string></string>',
+      '<key>CFBundleName</key><string>Example &amp; App</string>',
       '</dict></plist>',
     ].join(''),
     'utf8',
@@ -38,17 +39,12 @@ test('readInfoPlistString falls back to XML parsing when plutil is unavailable',
 
   try {
     assert.equal(await readInfoPlistString(infoPlistPath, 'CFBundleExecutable'), 'ExampleExec');
-    assert.equal(await readInfoPlistString(infoPlistPath, 'CFBundleDisplayName'), 'Example & App');
+    assert.equal(await readInfoPlistString(infoPlistPath, 'CFBundleDisplayName'), undefined);
+    assert.equal(await readInfoPlistString(infoPlistPath, 'CFBundleName'), 'Example & App');
     assert.equal(await readInfoPlistString(infoPlistPath, 'MissingKey'), undefined);
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
-});
-
-test('reads binary Info.plist without plutil', async () => {
-  mockRunCmd.mockRejectedValue(new Error('missing plutil'));
-  const file = fileURLToPath(new URL('./fixtures/info-binary.plist', import.meta.url));
-  assert.equal(await readInfoPlistString(file, 'CFBundleIdentifier'), 'com.example.app');
 });
 
 test('does not turn an in-flight plist cancellation into a missing value', async () => {

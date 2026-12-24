@@ -51,6 +51,28 @@ test.each(['app', 'tar.gz', 'ipa', 'zip'])(
   },
 );
 
+test('reads an app inside a tar archive wrapped in a ZIP', async () => {
+  const root = await mkdtempForTest('installed-ios-nested-');
+  onTestFinished(() => fs.rm(root, { recursive: true, force: true }));
+  const tar = path.join(root, 'Demo.tar');
+  const zip = path.join(root, 'Demo.zip');
+  const data = await fs.readFile(new URL('./fixtures/info-xml.plist', import.meta.url), 'utf8');
+  await writeTarFixture(tar, [{ header: { name: 'Demo.app/Info.plist' }, data }]);
+  await writeZipFixture(zip, [
+    { name: 'Demo.tar', mode: 0o100644, data: await fs.readFile(tar, 'utf8') },
+  ]);
+  assert.equal(await readIosInstallBundleId(zip), 'com.example.app');
+});
+
+test('rejects an oversized plist before reading its install identity', async () => {
+  const root = await mkdtempForTest('installed-ios-limit-');
+  onTestFinished(() => fs.rm(root, { recursive: true, force: true }));
+  const app = path.join(root, 'Demo.app');
+  await fs.mkdir(app);
+  await fs.writeFile(path.join(app, 'Info.plist'), Buffer.alloc(1024 * 1024 + 1));
+  await assert.rejects(readIosInstallBundleId(app), { code: 'INVALID_ARGS' });
+});
+
 test('rejects an archive link for an install identity', async () => {
   const root = await mkdtempForTest('installed-ios-links-');
   onTestFinished(() => fs.rm(root, { recursive: true, force: true }));

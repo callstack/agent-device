@@ -1,4 +1,5 @@
 import { readHostBinaryFile } from '@agent-device/host-kit/host-file';
+import { parseXmlDocumentSync, visitXmlPlistEntries } from '@agent-device/xml';
 import {
   APPLE_PLIST_TIMEOUT_MS,
   readApplePlistJson,
@@ -43,11 +44,25 @@ export async function readInfoPlistString(
   }
 
   try {
+    const bytes = await readHostBinaryFile(infoPlistPath, { signal });
+    if (bytes.toString('utf8', 0, 6) !== 'bplist')
+      return readXmlPlistString(bytes.toString('utf8'), key);
     const { parseApplePlist } = await import('./plist-value.ts');
-    const value = parseApplePlist(await readHostBinaryFile(infoPlistPath, { signal }))?.[key];
-    return typeof value === 'string' ? value : undefined;
+    const value = parseApplePlist(bytes)?.[key];
+    return typeof value === 'string' && value.length > 0 ? value : undefined;
   } catch {
     signal?.throwIfAborted();
     return undefined;
   }
+}
+
+function readXmlPlistString(plist: string, key: string): string | undefined {
+  let result: string | undefined;
+  visitXmlPlistEntries(parseXmlDocumentSync(plist), (entryKey, valueNode) => {
+    if (result !== undefined || entryKey !== key || valueNode.name !== 'string') {
+      return;
+    }
+    result = valueNode.text || undefined;
+  });
+  return result;
 }

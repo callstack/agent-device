@@ -282,7 +282,10 @@ function installFixture(identity: string) {
   if (folder) fs.mkdirSync(appPath);
   const file = folder ? path.join(appPath, 'Info.plist') : appPath;
   if (identity === 'link') fs.symlinkSync('elsewhere', file);
-  else fs.writeFileSync(file, 'placeholder');
+  else if (identity === 'alias') {
+    fs.writeFileSync(file + '.ipa', 'placeholder');
+    fs.symlinkSync(file + '.ipa', file);
+  } else fs.writeFileSync(file, 'placeholder');
   const uploadedArtifactId = trackUploadedArtifact({ artifactPath: appPath, tempDir: root });
   const supplied = identity === 'provider';
   mockDeployAppRuntime.mockImplementation(async () => {
@@ -304,6 +307,7 @@ function installFixture(identity: string) {
     });
   }
   const readIosInstallBundleId = vi.fn(async (file: string) => {
+    if (identity === 'during-read') fs.writeFileSync(file, 'another build');
     if (identity === 'timeout') return await new Promise<string>(() => {});
     if (identity === 'unreadable' || !fs.existsSync(file)) throw new Error('unreadable');
     return 'com.example.artifact';
@@ -316,6 +320,8 @@ test.each([
   'artifact',
   'unreadable',
   'replaced',
+  'during-read',
+  'alias',
   'plist',
   'link',
   'timeout',
@@ -359,14 +365,15 @@ test.each([
   if (identity === 'timeout') await vi.advanceTimersByTimeAsync(15_000);
   const response = await pending;
   expect(response?.ok).toBe(true);
-  if (['artifact', 'unreadable', 'timeout'].includes(identity))
+  if (['artifact', 'alias', 'during-read', 'unreadable', 'timeout'].includes(identity))
     expect(readIosInstallBundleId).toHaveBeenCalledWith(
       appPath,
       identity === 'artifact' ? 'com.example.app' : '',
       expect.any(AbortSignal),
     );
   else expect(readIosInstallBundleId).not.toHaveBeenCalled();
-  if (!supplied && identity !== 'artifact') expect(response).not.toHaveProperty('data.bundleId');
+  if (!supplied && !['artifact', 'alias'].includes(identity))
+    expect(response).not.toHaveProperty('data.bundleId');
   else {
     const bundleId = supplied ? 'com.example.app' : 'com.example.artifact';
     expect(response).toMatchObject({ data: { appId: bundleId, bundleId } });
