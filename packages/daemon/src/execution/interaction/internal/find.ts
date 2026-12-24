@@ -306,6 +306,29 @@ function preresolvedTarget(match: ResolvedMatch): PreresolvedInteractionTarget {
   };
 }
 
+/**
+ * What the inner click says about its tap and the screen. Its other fields describe how it resolved
+ * the ref find handed it, and would replace find's account of its own match.
+ */
+const CLICK_DISCLOSURE_FIELDS = [
+  'warning',
+  'warningReason',
+  'warnings',
+  'targetActivation',
+  'postGestureOutcome',
+  'targetHittable',
+  'hint',
+] as const;
+
+function tappedPoint({ x, y }: Record<string, unknown>): Point | undefined {
+  return typeof x === 'number' && typeof y === 'number' ? { x, y } : undefined;
+}
+
+function matchedCenter(match: ResolvedMatch): Point | undefined {
+  const rect = match.resolvedNode.rect ?? match.node.rect;
+  return rect ? centerOfRect(rect) : undefined;
+}
+
 async function handleFindClick(ctx: FindContext, match: ResolvedMatch): Promise<DaemonResponse> {
   const { req, sessionName, invoke, locator, query } = ctx;
   const response = await invoke({
@@ -317,20 +340,24 @@ async function handleFindClick(ctx: FindContext, match: ResolvedMatch): Promise<
     internal: { findResolvedTarget: preresolvedTarget(match) },
   });
   if (!response.ok) return response;
-  const matchCoords = match.resolvedNode.rect
-    ? centerOfRect(match.resolvedNode.rect)
-    : match.node.rect
-      ? centerOfRect(match.node.rect)
-      : null;
-  const matchData: Record<string, unknown> = { ref: match.ref, locator, query };
-  if (matchCoords) {
-    matchData.x = matchCoords.x;
-    matchData.y = matchCoords.y;
-  }
-  const clickMessage =
-    readCommandMessage(response.data as Record<string, unknown>) ??
-    `Tapped ${match.ref}${matchCoords ? ` (${matchCoords.x}, ${matchCoords.y})` : ''}`;
-  Object.assign(matchData, successText(clickMessage));
+  const click = response.data ?? {};
+  const point = tappedPoint(click) ?? matchedCenter(match);
+  const message =
+    readCommandMessage(click) ?? `Tapped ${match.ref}${point ? ` (${point.x}, ${point.y})` : ''}`;
+  const disclosures = Object.fromEntries(
+    CLICK_DISCLOSURE_FIELDS.filter((field) => click[field] !== undefined).map((field) => [
+      field,
+      click[field],
+    ]),
+  );
+  const matchData = {
+    ref: match.ref,
+    locator,
+    query,
+    ...point,
+    ...successText(message),
+    ...disclosures,
+  };
   recordFindAction(ctx, match, 'click', { ref: match.ref, action: 'click', locator, query });
   return { ok: true, data: matchData };
 }
