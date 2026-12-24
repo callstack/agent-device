@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { ProviderPluginHost } from 'agent-device/plugins';
 import type {
   DeviceInventoryProvider,
   DeviceLease,
@@ -82,6 +83,7 @@ export type RevylRuntimeOptions = Readonly<
   {
     /** Sent in `User-Agent` so Revyl can attribute a session to the CLI that started it. */
     clientVersion: string;
+    diagnostics?: ProviderPluginHost['diagnostics'];
     /**
      * The device model and OS version to request, from the connect profile. Revyl picks a device from
      * them when they are set and from its own default pool when they are not.
@@ -166,14 +168,6 @@ class RevylRuntimeImplementation implements ProviderDeviceRuntime {
 
   readonly leaseLifecycle: LeaseLifecycleProvider = {
     allocate: (lease, context) => this.allocate(lease, context),
-    heartbeat: async (lease, context) => {
-      const session = this.leases.live(lease.leaseId);
-      if (session)
-        await session.client
-          .workerAction(session.runId, 'device_info', undefined, context?.signal)
-          .catch(() => undefined);
-      return undefined;
-    },
     recoverRental: async (lease, { reconciliationKey, instanceId }) => {
       requireRevylLease(lease, 'recover');
       // An attached runtime rents nothing: the session's own owner ends it.
@@ -234,6 +228,7 @@ class RevylRuntimeImplementation implements ProviderDeviceRuntime {
         createRevylActionClient(route, options.clientVersion),
         sessionId,
         endsAt,
+        options.diagnostics,
       );
       this.leases = createProviderLeaseTable(attached.driver);
       this.endAttachment = attached.end;
@@ -250,7 +245,7 @@ class RevylRuntimeImplementation implements ProviderDeviceRuntime {
     this.client = client;
     this.viewerUrl = (sessionId) => revylSessionViewerUrl(client.backendUrl, sessionId);
     this.rentalRecoveryPrincipal = resolveRevylRuntimeInstance(options);
-    this.leases = createProviderLeaseTable(createRevylLeaseDriver(client));
+    this.leases = createProviderLeaseTable(createRevylLeaseDriver(client, options.diagnostics));
   }
 
   ownsDevice(device: DeviceInfo): boolean {
@@ -416,6 +411,7 @@ class RevylRuntimeImplementation implements ProviderDeviceRuntime {
  */
 function createRevylLeaseDriver(
   client: RevylClient,
+  diagnostics: RevylRuntimeOptions['diagnostics'],
 ): ProviderLeaseDriver<RevylSession, RevylRentedSession, RevylLeaseRequest> {
   /** The idle-clock refresh of each ready session, by session id, ended before its `/stop`. */
   const keepAlives = new Map<string, () => void>();
@@ -447,7 +443,7 @@ function createRevylLeaseDriver(
       });
       if (started.status === 'failed') return started;
       const { runId, sessionId } = started.session;
-      keepAlives.set(sessionId, keepRevylSessionAlive(client, runId));
+      keepAlives.set(sessionId, keepRevylSessionAlive(client, runId, diagnostics));
       return {
         status: 'ready',
         session: started.session,
@@ -506,6 +502,7 @@ function createAttachedRevylLeaseDriver(
   client: RevylActionClient,
   sessionId: string,
   endsAt: number,
+  diagnostics: RevylRuntimeOptions['diagnostics'],
 ): {
   driver: ProviderLeaseDriver<RevylSession, RevylRentedSession, RevylLeaseRequest>;
   end: () => void;
@@ -527,7 +524,7 @@ function createAttachedRevylLeaseDriver(
     if (keepAlive !== undefined || ended) return;
     const remainingMs = endsAt - Date.now();
     if (remainingMs <= 0) return;
-    const stopRefresh = keepRevylSessionAlive(client, sessionId);
+    const stopRefresh = keepRevylSessionAlive(client, sessionId, diagnostics);
     const deadline = setTimeout(end, remainingMs);
     deadline.unref();
     keepAlive = () => {

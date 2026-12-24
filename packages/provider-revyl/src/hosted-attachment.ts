@@ -23,5 +23,6 @@ export async function bindRevylAttachment(
   return createRevylRuntime({
     attached: { sessionId: input.sessionId, route, endsAt },
     clientVersion: host.clientVersion,
+    diagnostics: host.diagnostics,
   });
 }

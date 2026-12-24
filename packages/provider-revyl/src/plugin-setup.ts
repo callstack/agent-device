@@ -23,5 +23,6 @@ export async function setupRevylPlugin(
     apiKey: credentials.apiKey,
     ...(credentials.apiUrl === undefined ? {} : { backendUrl: credentials.apiUrl }),
     clientVersion: host.clientVersion,
+    diagnostics: host.diagnostics,
   });
 }

@@ -38,9 +38,11 @@ type Seen = { method: string; url: string; authorization?: string; agent?: strin
 
 const servers: http.Server[] = [];
 const runtimes: RevylRuntime[] = [];
+const refreshDiagnostic = vi.fn();
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  refreshDiagnostic.mockClear();
   await Promise.all(runtimes.splice(0).map(async (runtime) => await runtime.shutdown()));
   for (const server of servers.splice(0)) {
     server.closeAllConnections();
@@ -131,7 +133,11 @@ async function directRuntime(
   change: Partial<AttachmentInput> = {},
   env: Record<string, string | undefined> = {},
 ) {
-  const host = { env, clientVersion: '0.0.0-test' } as unknown as ProviderPluginHost;
+  const host = {
+    env,
+    diagnostics: { emit: refreshDiagnostic },
+    clientVersion: '0.0.0-test',
+  } as unknown as ProviderPluginHost;
   const { runtime } = await hosted.bind(host, directInput(change));
   runtimes.push(runtime as RevylRuntime);
   return runtime as RevylRuntime;
@@ -357,22 +363,23 @@ test('a direct attachment sends device actions and the upload straight to Revyl 
   assert.equal(revylBackend.seen[3]?.authorization, undefined);
 });
 
-test.each([200, 501])(
-  'the first heartbeat after iOS attach reaches the worker before any app command (HTTP %i)',
-  async (status) => {
-    const backend = await fakeRevyl({
-      [`GET ${PROXY}/device_info`]: { status, body: { success: status === 200 } },
-    });
-    const runtime = await directRuntime({ platform: 'ios' });
-    const lease = revylLease('ios');
-    await runtime.leaseLifecycle.allocate!(lease);
-    await runtime.leaseLifecycle.heartbeat!(lease);
-    assert.deepEqual(backend.calls(), [
-      `GET ${REVYL}${PROXY}/health`,
-      `GET ${REVYL}${PROXY}/device_info`,
-    ]);
-  },
-);
+test('a replacement iOS runtime refreshes on its first attachment and stops on shutdown', async () => {
+  const backend = await fakeRevyl();
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  try {
+    for (let count = 1; count <= 2; count++) {
+      const runtime = await directRuntime({ platform: 'ios' });
+      await runtime.leaseLifecycle.allocate!(revylLease('ios'));
+      await vi.advanceTimersByTimeAsync(60_000);
+      assert.equal(backend.calls().filter((call) => call.endsWith('/appearance')).length, count);
+      await runtime.shutdown();
+      await vi.advanceTimersByTimeAsync(60_000);
+    }
+    assert.equal(backend.calls().length, 4);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 test('a session route 404 on install identifies a lost device', async () => {
   await fakeRevyl({ [`POST ${DEVICE_SESSION}/artifacts/upload-url`]: { status: 404 } });
@@ -454,7 +461,7 @@ test('the idle-clock refresh outlives the lease and stops when the token expires
 
 test('the idle-clock refresh stops after a 401 from Revyl', async () => {
   const revylBackend = await fakeRevyl({
-    [`GET ${PROXY}/appearance`]: { status: 401, body: { detail: 'unauthorized' } },
+    [`GET ${PROXY}/appearance`]: { status: 401, body: { detail: TOKEN } },
   });
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   try {
@@ -463,7 +470,17 @@ test('the idle-clock refresh stops after a 401 from Revyl', async () => {
 
     vi.advanceTimersByTime(60_000);
     await untilSeen(revylBackend.calls, '/appearance', 1);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await vi.waitFor(() =>
+      assert.deepEqual(refreshDiagnostic.mock.calls, [
+        [
+          {
+            level: 'warn',
+            phase: 'revyl.refresh_failed',
+            data: { reason: 'cloud_attachment_token_rejected' },
+          },
+        ],
+      ]),
+    );
     vi.advanceTimersByTime(180_000);
     await new Promise((resolve) => setTimeout(resolve, 50));
     assert.equal(revylBackend.calls().filter((call) => call.endsWith('/appearance')).length, 1);

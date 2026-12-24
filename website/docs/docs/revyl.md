@@ -98,7 +98,7 @@ omit `appName` and `appBundleId`. With `open <url>`, the result and startup metr
 
 `close` ends the app on the device. `disconnect`, and any daemon shutdown, ends the Revyl session, so
 the device is returned. While the session is connected, the plugin tells Revyl it is still in use
-once a minute. During a build, lease heartbeats also request device information from the worker. If the process exits without
+once a minute. If a refresh fails, the diagnostic `revyl.refresh_failed` records its reason. If the process exits without
 disconnecting, Revyl releases the session after five idle minutes.
 
 ## Watch the session
