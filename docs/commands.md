@@ -1728,6 +1728,50 @@ agent-device batch --steps '[{"command":"open","input":{"app":"settings"}}]'
 
 See [Batching](/docs/batching) for payload format, response shape, and usage guidelines.
 
+## Build and verify an iOS app
+
+<!-- generated:command build -->
+
+Preview sources or request an iOS build.
+
+```bash
+agent-device build [--platform apple|android|harmonyos|vega|linux|web|ios|macos] [--builder <id>] [--scheme <name>] [--configuration debug|release] [--max-build-minutes <n>] [--build-key-env <name>] [--send-source] [--send-file <path>]
+```
+
+| Option | What it does |
+| --- | --- |
+| `--platform apple\|android\|harmonyos\|vega\|linux\|web\|ios\|macos` | Platform to target (`apple` aliases the Apple automation backend) |
+| `--builder <id>` | build: select an installed provider by id |
+| `--scheme <name>` | build: Xcode scheme |
+| `--configuration debug\|release` | build: choose a configuration when the project needs one |
+| `--max-build-minutes <n>` | build: require a vendor-enforced time limit in minutes |
+| `--build-key-env <name>` | build: name the environment variable holding the build account key |
+| `--send-source` | build: approve uploading the staged source and starting a billable build |
+| `--send-file <path>` | build: include one exact repository-relative path, even if ignored or sensitive (repeatable) |
+
+Exact behavior: `agent-device help build`.
+
+<!-- /generated -->
+
+Use `--builder` to preview a destination offline. See [Build an iOS app with Limrun](/docs/limrun#build-an-ios-app) for an example. The secret check looks at file names only.
+
+For a paid build, pass the name of the build account key variable with `--build-key-env`. Device credentials do not select the build account. Select a booted iOS simulator with `--session`, `--device` or `--udid`. With `--send-source`, the CLI stages the current working files again, checks support for install and prepare, and sends that copy. It never books a simulator.
+
+Install checks the download and returns the bundle ID to open. The first snapshot must succeed without activating the target. The CLI then prepares the iOS runner. Only a runner report of `runningForeground` for the same bundle in the same session confirms success. A system sheet the app opens, such as a web sign-in, counts as success if the app remains in the foreground.
+
+If install or verification fails or you cancel during those steps, the CLI keeps the download in a private folder. Check the file before you retry with the printed `agent-device install` command. Remove it when you finish. With `--json`, read `error.details.stage`, `error.details.artifactPath` and `error.hint`. Success reports `data.stage` as `confirmed` and removes the download.
+
+A confirmed app can still have a job warning. Check the build and job IDs before retrying. The vendor enforces `--max-build-minutes` even if contact is lost. A lost create reply leaves `error.details.job.state` as `unknown` until the job ID is known. Only a definite refusal reports `not-started`. Warnings about retained files are separate from compute status.
+
+Run `build` inside a Git working tree. For example, use `agent-device build --send-file ios/LocalSettings.plist --send-file assets/local.png --json` to include two local files. The preview shows edited files, files you name with `--send-file`, omissions and totals. Text shows a count for missing files and up to 20 paths per other omission reason. Explicitly included untracked files count as edited. Use `--json` for the full list. If the preview cannot remove its temporary copy, a warning names the folder. The preview runs locally. It uploads nothing and incurs no charges.
+
+- The source includes the whole repository. `projectDir` gives the current directory relative to its root. The preview uses your working files, marks edits and keeps tracked files even when they match an ignore rule.
+- The preview counts omitted untracked files. With `--json`, `data.untracked` lists their paths. Both exclude ignored files. To include a file, repeat `--send-file` with its exact path relative to the repository root. Directories and globs do not select files.
+- Git filters other than `lfs` and the `ident` attribute can hide local edits, as can `--skip-worktree` and `--assume-unchanged`. The preview omits these files as `hidden-edits`. If you include one with `--send-file`, the preview marks it edited without comparing its contents.
+- The preview omits likely secrets even when tracked. The case-insensitive filename check covers `.env`, `.env.*`, `.envrc`, `*.env`, `credentials.json`, `.npmrc`, `.netrc`, `id_rsa`, `id_ecdsa`, `id_ed25519` and the extensions `.pem`, `.key`, `.p8`, `.p12`, `.pfx`, `.mobileprovision`, `.keystore` and `.jks`. `GoogleService-Info.plist` and `google-services.json` follow the ordinary tracking rules. Review all files for secrets. The check uses names only. A project `.npmrc` can contain a registry token.
+- Links need a target in the staged tree. A link outside the repository, a submodule or a selected Git LFS pointer stops the preview. For pointers, run `git lfs pull` and retry.
+- With `--json`, `data.files` lists each path, byte count, edit status and link target when applicable. `data.omitted` gives each omitted tracked path and its reason (`secret`, `missing`, `hidden-edits` or `target-omitted`).
+
 ## App install (in-place)
 
 <!-- generated:command install -->

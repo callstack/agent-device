@@ -3302,6 +3302,46 @@ agent-device batch --steps '[{"command":"open","input":{"app":"settings"}}]'
 
 See [Batching](/docs/batching) for payload format, response shape, and usage guidelines.
 
+## Build and verify an iOS app
+
+Preview sources or request an iOS build.
+
+```bash
+agent-device build [--platform apple|android|harmonyos|vega|linux|web|ios|macos] [--builder <id>] [--scheme <name>] [--configuration debug|release] [--max-build-minutes <n>] [--build-key-env <name>] [--send-source] [--send-file <path>]
+```
+
+| Option                                                               | What it does                                                                                 |
+| -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `--platform apple\|android\|harmonyos\|vega\|linux\|web\|ios\|macos` | Platform to target (`apple` aliases the Apple automation backend)                            |
+| `--builder <id>`                                                     | build: select an installed provider by id                                                    |
+| `--scheme <name>`                                                    | build: Xcode scheme                                                                          |
+| `--configuration debug\|release`                                     | build: choose a configuration when the project needs one                                     |
+| `--max-build-minutes <n>`                                            | build: require a vendor-enforced time limit in minutes                                       |
+| `--build-key-env <name>`                                             | build: name the environment variable holding the build account key                           |
+| `--send-source`                                                      | build: approve uploading the staged source and starting a billable build                     |
+| `--send-file <path>`                                                 | build: include one exact repository-relative path, even if ignored or sensitive (repeatable) |
+
+Exact behavior: `agent-device help build`.
+
+Use `--builder` to preview a destination offline. See [Build an iOS app with Limrun](/docs/limrun#build-an-ios-app) for an example. The secret check looks at file names only.
+
+For a paid build, pass the name of the build account key variable with `--build-key-env`. Device credentials do not select the build account. Select a booted iOS simulator with `--session`, `--device` or `--udid`. With `--send-source`, the CLI stages the current working files again, checks support for install and prepare, and sends that copy. It never books a simulator.
+
+Install checks the download and returns the bundle ID to open. The first snapshot must succeed without activating the target. The CLI then prepares the iOS runner. Only a runner report of `runningForeground` for the same bundle in the same session confirms success. A system sheet the app opens, such as a web sign-in, counts as success if the app remains in the foreground.
+
+If install or verification fails or you cancel during those steps, the CLI keeps the download in a private folder. Check the file before you retry with the printed `agent-device install` command. Remove it when you finish. With `--json`, read `error.details.stage`, `error.details.artifactPath` and `error.hint`. Success reports `data.stage` as `confirmed` and removes the download.
+
+A confirmed app can still have a job warning. Check the build and job IDs before retrying. The vendor enforces `--max-build-minutes` even if contact is lost. A lost create reply leaves `error.details.job.state` as `unknown` until the job ID is known. Only a definite refusal reports `not-started`. Warnings about retained files are separate from compute status.
+
+Run `build` inside a Git working tree. For example, use `agent-device build --send-file ios/LocalSettings.plist --send-file assets/local.png --json` to include two local files. The preview shows edited files, files you name with `--send-file`, omissions and totals. Text shows a count for missing files and up to 20 paths per other omission reason. Explicitly included untracked files count as edited. Use `--json` for the full list. If the preview cannot remove its temporary copy, a warning names the folder. The preview runs locally. It uploads nothing and incurs no charges.
+
+* The source includes the whole repository. `projectDir` gives the current directory relative to its root. The preview uses your working files, marks edits and keeps tracked files even when they match an ignore rule.
+* The preview counts omitted untracked files. With `--json`, `data.untracked` lists their paths. Both exclude ignored files. To include a file, repeat `--send-file` with its exact path relative to the repository root. Directories and globs do not select files.
+* Git filters other than `lfs` and the `ident` attribute can hide local edits, as can `--skip-worktree` and `--assume-unchanged`. The preview omits these files as `hidden-edits`. If you include one with `--send-file`, the preview marks it edited without comparing its contents.
+* The preview omits likely secrets even when tracked. The case-insensitive filename check covers `.env`, `.env.*`, `.envrc`, `*.env`, `credentials.json`, `.npmrc`, `.netrc`, `id_rsa`, `id_ecdsa`, `id_ed25519` and the extensions `.pem`, `.key`, `.p8`, `.p12`, `.pfx`, `.mobileprovision`, `.keystore` and `.jks`. `GoogleService-Info.plist` and `google-services.json` follow the ordinary tracking rules. Review all files for secrets. The check uses names only. A project `.npmrc` can contain a registry token.
+* Links need a target in the staged tree. A link outside the repository, a submodule or a selected Git LFS pointer stops the preview. For pointers, run `git lfs pull` and retry.
+* With `--json`, `data.files` lists each path, byte count, edit status and link target when applicable. `data.omitted` gives each omitted tracked path and its reason (`secret`, `missing`, `hidden-edits` or `target-omitted`).
+
 ## App install (in-place)
 
 Install an app binary from a path.
@@ -5479,6 +5519,31 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `fill_text_stdin_in_batch`               | A batch step asked `fill` to read its text from stdin, which a step does not have. Run that fill on its own with `--text-stdin`.                                                                                                                                                                          |
 | `bounded_composite_resource_unsupported` | The composite refused this step before dispatch because it must run as its own command, such as a recording, trace, log, audio or perf capture. `details.shape` names the refused operation or option, and `details.standaloneCommandName` the public command to run instead. Earlier steps may have run. |
 
+### `build`
+
+| Reason                         | Meaning                                                                                                                 |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| `build_invalid_options`        | Specify –send-source, a builder, iOS and a positive vendor time limit.                                                  |
+| `build_key_required`           | Name an environment variable that holds the build account key.                                                          |
+| `build_provider_unavailable`   | The selected provider has no installed builder.                                                                         |
+| `build_plugin_load_failed`     | The selected plugin could not load. Check pluginReason.                                                                 |
+| `build_not_started`            | The provider refused the request before starting a job. Check pluginReason.                                             |
+| `build_end_unconfirmed`        | The provider did not confirm the end of compute. Check the build and job IDs. The vendor still enforces the time limit. |
+| `build_run_failed`             | Compute ended but the build or download failed.                                                                         |
+| `build_git_unavailable`        | Git could not list the working tree or the index has unresolved conflicts.                                              |
+| `build_submodule`              | A tracked submodule requires a separate checkout.                                                                       |
+| `build_invalid_path`           | A source path is unsafe or an explicit file is missing.                                                                 |
+| `build_link_escape`            | A symbolic link leaves the source tree.                                                                                 |
+| `build_lfs_pointer`            | The working file is a Git LFS pointer. Run git lfs pull.                                                                |
+| `build_source_changed`         | A source file changed during staging. Retry after saving your work.                                                     |
+| `build_staging_failed`         | The working files could not be staged.                                                                                  |
+| `build_output_unavailable`     | The builder must return a regular file directly inside its private output directory.                                    |
+| `build_canceled`               | The caller canceled the build. After download, use artifactPath to retry install.                                       |
+| `build_device_unavailable`     | Select a booted iOS simulator that supports install and prepare before starting a build.                                |
+| `build_install_failed`         | Install failed or did not identify an iOS bundle in the selected session. Retry install with artifactPath.              |
+| `build_open_unconfirmed`       | Open did not capture the installed app without activating the target. The archive is at artifactPath.                   |
+| `build_foreground_unconfirmed` | The runner did not confirm the same app in the foreground. The archive is at artifactPath.                              |
+
 ### `click`
 
 | Reason                                  | Meaning                                                                                                                                                                                                                                                                                            |
@@ -6552,6 +6617,14 @@ These reasons can come from more than one command.
 
 | Reason                               | Meaning                                                                                                                 |
 | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| `limrun_build_unsupported`           | Specify an iOS scheme and select one workspace, Xcode project or Expo app in a subfolder.                               |
+| `limrun_build_input_unreadable`      | Check that the staged project is readable and its package.json is valid JSON.                                           |
+| `limrun_build_custom_headers`        | Clear LIMRUN\_CUSTOM\_HEADERS so the SDK cannot override the selected build account.                                    |
+| `limrun_build_missing_id`            | Limrun returned no usable machine ID. Check the build ID before retrying.                                               |
+| `limrun_build_time_limit`            | The Xcode machine reached the hard time limit. Increase –max-build-minutes to retry.                                    |
+| `limrun_build_stopped`               | The machine stopped or the SDK stopped receiving build results.                                                         |
+| `limrun_build_failed`                | The Xcode workspace could not sync or compile the project.                                                              |
+| `limrun_build_asset_unavailable`     | The build account needs permission to upload and download the app.                                                      |
 | `limrun_api_unauthorized`            | The account key was refused or lacks access to what was asked for.                                                      |
 | `limrun_api_not_found`               | The account API has nothing under the identifier the request named.                                                     |
 | `limrun_api_rate_limited`            | The account API is taking this key’s requests too fast to answer them.                                                  |
@@ -7480,6 +7553,21 @@ agent-device disconnect
 Use a selector from your app’s snapshot in place of `Continue`.
 
 For Android, install Android SDK Platform-Tools and put `adb` on PATH on the machine running agent-device. The CLI connects to Limrun over an ADB tunnel. Snapshots use the Android snapshot helper, local installs use HTTP delta sync, and port reverse runs over ADB, including the usual reverse setup for a local Metro server. `push` sends the same broadcast as on a local emulator, with the same payload format.
+
+## Build an iOS app
+
+Specify a scheme and a limit of 1 to 60 minutes. The Limrun SDK waits at most one hour. Preview the [build source](/docs/commands#build-and-verify-an-ios-app) offline, then approve a paid build with the name of your build account key variable.
+
+```bash
+agent-device build --builder limrun --platform ios --scheme Demo --max-build-minutes 15
+agent-device build --builder limrun --platform ios --scheme Demo --max-build-minutes 15 --session demo --build-key-env MY_BUILD_KEY --send-source
+```
+
+At the Git root, Limrun detects the project. In a subfolder, the builder looks for one staged Xcode workspace or project, an Expo dependency in `package.json`, then a workspace or project under `ios/`. A workspace takes precedence over a project in the same folder. For a subfolder app, include a `package.json` at the repository root (a workspace root with its lockfile works) to avoid `no .xcodeproj found`. The upload includes staged files from the whole repository.
+
+Each build uses a fresh Xcode machine with snapshots off. The builder requests machine deletion after compilation and app deletion after download. If the create reply is lost, it checks once for the build ID label and requests deletion if found. An empty lookup can miss a machine that appears later.
+
+A hard timeout reports `limrun_build_time_limit` in `error.details.pluginReason`. An interrupted SDK result reports `limrun_build_stopped`. Compiler failures show up to 20 distinct error lines or the end of the log.
 
 ## Use an iOS simulator
 
