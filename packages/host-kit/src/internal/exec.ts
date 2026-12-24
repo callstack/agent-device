@@ -745,6 +745,14 @@ export function isCommandTimeoutError(error: unknown): error is AppError {
   );
 }
 
+/** Whether the host refused to start the command at all, as a sandbox does; it then never ran. */
+export function isCommandStartRefused(error: unknown): boolean {
+  // Node throws an `EPERM` spawn synchronously, so it can arrive without this module's wrapper.
+  const cause = error instanceof AppError ? error.cause : error;
+  const { code, syscall } = (cause ?? {}) as NodeJS.ErrnoException;
+  return (code === 'EPERM' || code === 'EACCES') && syscall?.startsWith('spawn') === true;
+}
+
 function createExitError(
   executable: string,
   cmd: string,

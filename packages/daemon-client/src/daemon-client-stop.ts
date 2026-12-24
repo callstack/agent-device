@@ -17,7 +17,7 @@ import {
   ownerRefusal,
   type DaemonStopResult,
 } from '@agent-device/daemon-contracts/daemon-stop';
-import type { OwnerIdentity } from '@agent-device/host-kit/process';
+import { assertProcessTableNotRefused, type OwnerIdentity } from '@agent-device/host-kit/process';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { daemonRecordUnreadableError } from './daemon-lifecycle-errors.ts';
@@ -65,6 +65,7 @@ export async function stopRecordedDaemon(
       observed: observedDaemonIdentityOfRegistration(record),
     });
   } catch (error) {
+    assertProcessTableNotRefused();
     const successor = expected && confirmedSuccessor(error, expected, target.paths);
     if (!successor) throw error;
     return successor;

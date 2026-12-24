@@ -1,6 +1,6 @@
 import type { DeviceBootObservation } from '@agent-device/contracts/device-boot';
 import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
-import { runCmd } from '@agent-device/host-kit/command';
+import { runCmd, type ExecResult } from '@agent-device/host-kit/command';
 
 /**
  * CoreSimulator runs exactly one `launchd_sim` per booted device, naming that device's
@@ -12,9 +12,6 @@ const SIMULATOR_LAUNCHD_PROCESS = 'launchd_sim';
 
 /** The probe answers in tens of milliseconds and must not become the reason an `open` waits. */
 const BOOT_PROBE_TIMEOUT_MS = 2_000;
-
-/** `ps -o lstart` prints weekday and month names in the caller's locale; only the C form is parsed. */
-const C_LOCALE_ENV = { LC_ALL: 'C' };
 
 const PS_PROCESS_ROW =
   /^(\d+)\s+([A-Za-z]{3} [A-Za-z]{3} +\d{1,2} \d{2}:\d{2}:\d{2} \d{4})\s+(.+)$/;
@@ -51,7 +48,12 @@ export async function observeSimulatorBootTimeMs(
 }
 
 async function readLaunchdSimPids(): Promise<number[]> {
-  const result = await runProbe('/usr/bin/pgrep', ['-x', SIMULATOR_LAUNCHD_PROCESS]);
+  const result = await readProbe(() =>
+    runCmd('/usr/bin/pgrep', ['-x', SIMULATOR_LAUNCHD_PROCESS], {
+      allowFailure: true,
+      timeoutMs: BOOT_PROBE_TIMEOUT_MS,
+    }),
+  );
   if (result === undefined) return [];
   return result
     .split('\n')
@@ -60,26 +62,17 @@ async function readLaunchdSimPids(): Promise<number[]> {
 }
 
 async function readProcessRows(pids: readonly number[]): Promise<string> {
+  const { runHostPs } = await import('@agent-device/host-kit/process');
   return (
-    (await runProbe(
-      '/bin/ps',
-      ['-p', pids.join(','), '-o', 'pid=,lstart=,command='],
-      C_LOCALE_ENV,
+    (await readProbe(() =>
+      runHostPs(pids, 'pid=,lstart=,command=', { timeoutMs: BOOT_PROBE_TIMEOUT_MS }),
     )) ?? ''
   );
 }
 
-async function runProbe(
-  executable: string,
-  args: readonly string[],
-  env?: Record<string, string>,
-): Promise<string | undefined> {
+async function readProbe(run: () => Promise<ExecResult>): Promise<string | undefined> {
   try {
-    const result = await runCmd(executable, [...args], {
-      allowFailure: true,
-      timeoutMs: BOOT_PROBE_TIMEOUT_MS,
-      ...(env ? { env } : {}),
-    });
+    const result = await run();
     return result.exitCode === 0 ? result.stdout : undefined;
   } catch {
     return undefined;
@@ -116,18 +109,18 @@ function isLaunchdSimForDevice(command: string, udid: string): boolean {
   );
 }
 
-/** Reads the `Sun Sep 13 09:43:16 2026` form `ps -o lstart` prints under the C locale, in local time. */
+/** Reads the `Sun Sep 13 09:43:16 2026` form of the owner's pinned `ps` read, in UTC. */
 function parseProcessStartTimeMs(lstart: string): number | undefined {
   const [, month, day, hour, minute, second, year] = PS_PROCESS_START.exec(lstart.trim()) ?? [];
   const monthIndex = month === undefined ? undefined : PS_MONTHS.get(month);
   if (monthIndex === undefined) return undefined;
-  const startedAtMs = new Date(
+  const startedAtMs = Date.UTC(
     Number(year),
     monthIndex,
     Number(day),
     Number(hour),
     Number(minute),
     Number(second),
-  ).getTime();
+  );
   return Number.isFinite(startedAtMs) ? startedAtMs : undefined;
 }

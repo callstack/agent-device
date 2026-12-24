@@ -3,6 +3,7 @@ import { AppError, normalizeError, type NormalizedError } from '@agent-device/ke
 import type { EnvMap, HostEnvironment } from '@agent-device/kernel/source-value';
 import { inspectProcessLock, type ProcessLockInspection } from '@agent-device/host-kit/file';
 import {
+  assertProcessTableNotRefused,
   classifyOwnerLiveness,
   isProcessAlive,
   readProcessIdentityFacts,
@@ -291,8 +292,10 @@ export async function retireDaemonForTakeover(
   budgetMs?: number,
 ): Promise<void> {
   const retirement = await stopDaemonForTakeover(existing, paths, mode, budgetMs);
-  if (retirement.status === 'retained')
+  if (retirement.status === 'retained') {
+    assertProcessTableNotRefused();
     throw daemonTakeoverRetirementError(retirement, existing, paths);
+  }
 }
 
 /**
@@ -408,6 +411,7 @@ type FailedDaemonStartup = {
  * waits for an automatic plugin sync in any process instead of composing a half-made plugin set.
  */
 export async function startLocalDaemon(settings: DaemonClientSettings): Promise<EnsuredDaemon> {
+  assertProcessTableNotRefused();
   const { withPluginLaunchLock } = await import('@agent-device/plugins/plugin-sync');
   return await withPluginLaunchLock(settings.host.env, () => launchLocalDaemon(settings));
 }
