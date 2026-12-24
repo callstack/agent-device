@@ -19,6 +19,8 @@ import { AppError } from '@agent-device/kernel/errors';
 import {
   ANDROID_FOCUS_MARKERS,
   ANDROID_FOCUSED_WINDOW_MARKER,
+  ANDROID_RESUMED_ACTIVITY_DUMPS,
+  ANDROID_WINDOW_FOCUS_DUMPS,
   clearAndroidBlockingDialogObservation,
   parseAndroidComponent,
   parseAndroidProcessRecords,
@@ -26,14 +28,6 @@ import {
   resolveAndroidProcessOwner,
 } from './app-parsers.ts';
 
-const WINDOW_DUMPS: readonly (readonly string[])[] = [
-  ['dumpsys', 'window', 'windows'],
-  ['dumpsys', 'window'],
-];
-const ACTIVITY_DUMPS: readonly (readonly string[])[] = [
-  ['dumpsys', 'activity', 'activities'],
-  ['dumpsys', 'activity'],
-];
 const PROCESS_DUMP: readonly string[] = ['dumpsys', 'activity', 'processes'];
 const FOCUS_LINE = new RegExp(
   `(?:${ANDROID_FOCUS_MARKERS.map(escapeRegExp).join('|')})(.*)$`,
@@ -230,7 +224,10 @@ async function withProcessOwner(
 }
 
 function orderedDumps(device: DeviceInfo, question: Question): readonly (readonly string[])[] {
-  const tiers = question === 'foreground' ? [WINDOW_DUMPS, ACTIVITY_DUMPS] : [WINDOW_DUMPS];
+  const tiers: readonly (readonly (readonly string[])[])[] =
+    question === 'foreground'
+      ? [ANDROID_WINDOW_FOCUS_DUMPS, ANDROID_RESUMED_ACTIVITY_DUMPS]
+      : [ANDROID_WINDOW_FOCUS_DUMPS];
   const memo = everAnswered.get(device.id);
   return tiers.flatMap((tier) => {
     if (!memo) return tier;

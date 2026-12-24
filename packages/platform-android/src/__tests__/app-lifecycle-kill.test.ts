@@ -265,11 +265,8 @@ test('killAndroidApp fails closed when the resumed-activity probe cannot answer'
     },
   );
 
-  // Both AMS variants are asked before failing closed, and no kill is dispatched.
-  assert.deepEqual(calls, [
-    ['shell', 'dumpsys', 'activity', 'activities'],
-    ['shell', 'dumpsys', 'activity'],
-  ]);
+  // The activity dump is asked before failing closed, and no kill is dispatched.
+  assert.deepEqual(calls, [['shell', 'dumpsys', 'activity', 'activities']]);
 });
 
 test('killAndroidApp proceeds when an activity dump answers with nothing resumed', async () => {
