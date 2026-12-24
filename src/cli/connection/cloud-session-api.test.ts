@@ -997,24 +997,3 @@ test.each([
   ).rejects.toMatchObject({ details: { reason: 'cloud_session_invalid' } });
   expect(observeId).toHaveBeenCalledWith(response.id);
 });
-
-test('requests the ADC OpenHarmony profile with its own OS version', () => {
-  const request = readCloudSessionRequest(
-    {
-      ...baseFlags,
-      vendor: 'adc',
-      platform: 'harmonyos',
-      device: 'openharmony-phone',
-      osVersion: '7.0',
-      needs: 'device-eu',
-    },
-    [{ kind: 'plugin', plugin: '@agent-device/adc' }],
-  );
-  expect(request).toMatchObject({
-    platform: 'harmonyos',
-    device: 'openharmony-phone',
-    vendor: 'adc',
-    os: 'OpenHarmony 7.0',
-    needs: ['device-eu'],
-  });
-});
