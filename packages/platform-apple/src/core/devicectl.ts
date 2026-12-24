@@ -34,19 +34,11 @@ type IosDeviceProcessesPayload = {
   };
 };
 
-type IosDevicectlErrorPayload = {
-  error?: {
-    code?: unknown;
-    domain?: unknown;
-    userInfo?: {
-      NSUnderlyingError?: {
-        error?: {
-          code?: unknown;
-          domain?: unknown;
-        };
-      };
-    };
-  };
+/** The `error` that a failed devicectl command wrote with `--json-output`. */
+type IosDevicectlError = {
+  code?: unknown;
+  domain?: unknown;
+  userInfo?: { NSUnderlyingError?: { error?: { code?: unknown; domain?: unknown } } };
 };
 
 export async function runIosDevicectl(
@@ -69,10 +61,10 @@ export async function runIosDevicectl(
 export function createIosDevicectlFailure(
   message: string,
   deviceId: string,
-  failure: Readonly<{ args: string[]; result: ExecResult; payload?: unknown }>,
+  failure: Readonly<{ args: string[]; result: ExecResult; error?: IosDevicectlError }>,
   fallbackHint: string = IOS_DEVICECTL_DEFAULT_HINT,
 ): AppError {
-  const { args, result, payload } = failure;
+  const { args, result, error } = failure;
   const { stdout, stderr } = result;
   return new AppError(
     'COMMAND_FAILED',
@@ -83,7 +75,7 @@ export function createIosDevicectlFailure(
       stdout,
       stderr,
       deviceId,
-      hint: resolveIosDevicectlHint(stdout, stderr, payload) ?? fallbackHint,
+      hint: resolveIosDevicectlHint(stdout, stderr, error) ?? fallbackHint,
     }),
   );
 }
@@ -231,7 +223,7 @@ export async function terminateIosDeviceApp(device: DeviceInfo, bundleId: string
     failureMessage: 'Failed to terminate iOS app',
     parseFailureMessage: 'Failed to parse iOS process termination response',
     // The process may exit after discovery but before CoreDevice sends the signal.
-    tolerateFailurePayload: isMissingIosDeviceProcessPayload,
+    tolerateFailure: isMissingIosDeviceProcess,
   });
 }
 
@@ -283,6 +275,7 @@ export type IosDevicectlJsonOutcome =
       result: ExecResult;
       /** The JSON a failed command still wrote, when it was readable. */
       payload?: unknown;
+      error?: IosDevicectlError;
       cause?: string;
     };
 
@@ -301,7 +294,7 @@ export async function runIosDevicectlJsonRequest(options: {
   args: ['devicectl', ...string[]];
   timeoutMs?: number;
   signal?: AbortSignal;
-  tolerateFailurePayload?: (payload: unknown) => boolean;
+  tolerateFailure?: (error: IosDevicectlError) => boolean;
 }): Promise<IosDevicectlJsonOutcome> {
   const jsonPath = path.join(
     hostTemporaryDirectory(),
@@ -315,11 +308,10 @@ export async function runIosDevicectlJsonRequest(options: {
       timeoutMs: options.timeoutMs ?? IOS_DEVICECTL_TIMEOUT_MS,
     });
     if (result.exitCode !== 0) {
-      const failurePayload = await readJsonFile(jsonPath).catch(() => undefined);
-      if (failurePayload !== undefined && options.tolerateFailurePayload?.(failurePayload)) {
-        return { ok: true, payload: failurePayload };
-      }
-      return { ok: false, reason: 'command-failed', args, result, payload: failurePayload };
+      const payload = await readJsonFile(jsonPath).catch(() => undefined);
+      const error = (payload as { error?: IosDevicectlError } | null | undefined)?.error;
+      if (error && options.tolerateFailure?.(error)) return { ok: true, payload };
+      return { ok: false, reason: 'command-failed', args, result, payload, error };
     }
     return await readIosDevicectlJsonPayload(jsonPath, args, result);
   } finally {
@@ -386,7 +378,7 @@ export async function runIosDevicectlJsonCommand(
     failureMessage: string;
     parseFailureMessage: string;
     fallbackHint?: string;
-    tolerateFailurePayload?: (payload: unknown) => boolean;
+    tolerateFailure?: (error: IosDevicectlError) => boolean;
     timeoutMs?: number;
     signal?: AbortSignal;
   },
@@ -418,9 +410,8 @@ function isIosDeviceProcessesPayload(payload: unknown): payload is IosDeviceProc
   );
 }
 
-function isMissingIosDeviceProcessPayload(payload: unknown): boolean {
-  const underlyingError = (payload as IosDevicectlErrorPayload | null | undefined)?.error?.userInfo
-    ?.NSUnderlyingError?.error;
+function isMissingIosDeviceProcess(error: IosDevicectlError): boolean {
+  const underlyingError = error.userInfo?.NSUnderlyingError?.error;
   return underlyingError?.domain === 'NSPOSIXErrorDomain' && underlyingError.code === 3;
 }
 
@@ -494,13 +485,11 @@ export const IOS_DEVICE_DEVELOPER_DISK_IMAGE_HINT =
 export const IOS_DEVICE_UNREACHABLE_HINT =
   'CoreDevice cannot reach the device. Connect it by cable or to the same network as this Mac, unlock it, and wait until Xcode Devices lists it as available, then retry.';
 
-/** `payload` is the JSON that a command run with `--json-output` wrote when it failed. */
 export function resolveIosDevicectlHint(
   stdout: string,
   stderr: string,
-  payload?: unknown,
+  error?: IosDevicectlError,
 ): string | null {
-  const error = (payload as IosDevicectlErrorPayload | null | undefined)?.error;
   // First, because the text quotes the path, and a name such as `PasscodeDemo.ips` must not read as a
   // locked device. The code alone does not tell a missing file from a failed transfer.
   if (error?.domain === 'com.apple.dt.CoreDeviceError' && error.code === 7000) {

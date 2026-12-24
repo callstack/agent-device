@@ -58,11 +58,11 @@ export async function copyCoreDeviceRunnerFile(
       timeoutMs: resolveCopyTimeoutMs(deadline, timeoutMs),
       signal: options?.signal,
     }).catch((error: unknown) => {
-      if (isCommandTimeoutError(error) && error instanceof AppError) {
+      if (isCommandTimeoutError(error)) {
         throw new AppError(
           error.code,
           error.message,
-          { ...(error.details ?? {}), hint: IOS_COPY_UNLOCK_HINT },
+          { ...error.details, hint: IOS_COPY_UNLOCK_HINT },
           error,
         );
       }
@@ -83,7 +83,7 @@ export async function copyCoreDeviceRunnerFile(
     `Failed to copy ${isAppGroup ? 'App Group' : 'runner'} file from iOS device: ${copyError}`,
     {
       hint:
-        resolveIosDevicectlHint(stdout, stderr, failure?.payload) ??
+        resolveIosDevicectlHint(stdout, stderr, failure?.error) ??
         (isAppGroup ? APP_GROUP_COPY_HINT : IOS_COPY_UNLOCK_HINT),
     },
   );

@@ -160,12 +160,12 @@ test('resolveIosDevicectlHint explains how to pair an unpaired device', () => {
   assert.match(String(hint), /passcode/);
 });
 
-test('resolveIosDevicectlHint reads error 7000 from the typed payload, whatever the path contains', () => {
+test('resolveIosDevicectlHint reads error 7000 from the typed error, whatever the path contains', () => {
   // Domain, code and text captured from devicectl on a physical iPhone, with the name replaced.
   const stderr =
     'ERROR: Failed to retrieve the file node for Retired/PasscodeDemo.ips (com.apple.dt.CoreDeviceError error 7000 (0x1B58))';
   const hintFor = (domain: string, code: number) =>
-    String(resolveIosDevicectlHint('', stderr, { error: { domain, code } }));
+    String(resolveIosDevicectlHint('', stderr, { domain, code }));
 
   assert.match(hintFor('com.apple.dt.CoreDeviceError', 7000), /may not exist/);
   assert.doesNotMatch(hintFor('com.apple.dt.CoreDeviceError', 7000), /unlock/i);
@@ -235,18 +235,33 @@ test('runIosDevicectlJsonRequest lets an exec timeout stay a timeout', async () 
   mockRunXcrun.mockResolvedValue({ exitCode: 0, stdout: '', stderr: '' });
 });
 
-test('runIosDevicectlJsonRequest still tolerates a recognized failure payload', async () => {
+test('runIosDevicectlJsonRequest still tolerates a recognized failure', async () => {
   mockRunXcrun.mockResolvedValue({ exitCode: 1, stdout: '', stderr: '' });
   mockReadHostTextFile.mockResolvedValue('{"error":{"code":7}}');
 
   const outcome = await runIosDevicectlJsonRequest({
     jsonPrefix: 'agent-device-test',
     args: ['devicectl', 'device', 'process', 'terminate', '--device', 'UDID-1'],
-    tolerateFailurePayload: (payload) =>
-      (payload as { error?: { code?: number } }).error?.code === 7,
+    tolerateFailure: (error) => error.code === 7,
   });
 
   assert.equal(outcome.ok, true);
+});
+
+test.each([
+  'null',
+  '[]',
+  '"text"',
+  '{"error":null}',
+  '{"error":"text"}',
+  '{"error":{"userInfo":null}}',
+])('a failed command that wrote %s keeps its generic error', async (json) => {
+  mockRunXcrun.mockResolvedValue({ exitCode: 1, stdout: '', stderr: 'unknown failure' });
+  mockReadHostTextFile.mockResolvedValue(json);
+
+  await assert.rejects(listIosApps(PHYSICAL_DEVICE, 'all'), {
+    message: 'Failed to list iOS apps',
+  });
 });
 
 test('runIosDevicectlJsonRequest passes the caller signal to the launch boundary', async () => {
