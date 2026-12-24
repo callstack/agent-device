@@ -496,21 +496,24 @@ test.each(['1.5', 'Wed, 21 Oct 2026 07:28:00 GMT', '9007199254740993', '86400', 
   },
 );
 
-test('keeps the wait time beside unconfirmed cleanup when the refusal has no message', async () => {
-  const env = fixtureEnv();
-  const api = stubCloudApi();
-  api.mockResolvedValueOnce(
-    Response.json(
-      { error: 'vendor_unavailable' },
-      { status: 503, headers: { 'Retry-After': '23' } },
-    ),
-  );
-  api.mockResolvedValue(new Response(null, { status: 503 }));
-  const refused = await runCliCapture(connect.slice(0, -1), { env });
-  expect(refused.stderr).toContain('disconnect');
-  expect(refused.stderr).toContain('23 s');
-  expect(refused.stderr).toContain('--vendor');
-});
+test.each([undefined, '23'])(
+  'keeps booking advice at unconfirmed cleanup with no message and Retry-After %s',
+  async (delay) => {
+    const env = fixtureEnv();
+    const api = stubCloudApi();
+    api.mockResolvedValueOnce(
+      Response.json(
+        { error: 'vendor_unavailable' },
+        { status: 503, headers: delay ? { 'Retry-After': delay } : {} },
+      ),
+    );
+    api.mockResolvedValue(new Response(null, { status: 503 }));
+    const refused = await runCliCapture(connect.slice(0, -1), { env });
+    expect(refused.stderr).toContain('disconnect');
+    if (delay) expect(refused.stderr).toContain('23 s');
+    expect(refused.stderr).toContain('--vendor');
+  },
+);
 
 const UPGRADE_MESSAGE = 'Revyl needs a newer client: upgrade agent-device to 0.22.2 or later.';
 const UPGRADE_COMMAND = 'Run npm install -g agent-device@latest.';
