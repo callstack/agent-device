@@ -561,6 +561,10 @@ test.each(['missing', 'physical', 'stopped', 'no install', 'no prepare', 'accoun
   },
 );
 
+function sourceChanged(path: string) {
+  return { details: { reason: 'build_source_changed', retriable: true, path } };
+}
+
 test('stages internal links and omits links to excluded files', async () => {
   const { host, cwd, git, controller, preview } = checkout({ app: 'a', 'sign.key': 'fixture' });
   for (const dir of ['nested', 'empty']) fs.mkdirSync(path.join(cwd, dir));
@@ -574,7 +578,13 @@ test('stages internal links and omits links to excluded files', async () => {
   };
   for (const [name, target] of Object.entries(links)) fs.symlinkSync(target, path.join(cwd, name));
   git('add', '.');
+  const mkdir = vi.spyOn(fs.promises, 'mkdir');
+  const copy = vi.spyOn(fs.promises, 'copyFile');
+  const symlink = vi.spyOn(fs.promises, 'symlink');
   await withBuildSource(host, [], controller.signal, async ({ omitted }, dir) => {
+    const firstLink = symlink.mock.invocationCallOrder[0]!;
+    expect(mkdir.mock.invocationCallOrder.at(-1)).toBeLessThan(firstLink);
+    expect(copy.mock.invocationCallOrder.at(-1)).toBeLessThan(firstLink);
     assert.equal(fs.readlinkSync(path.join(dir, 'nested/a')), '../app');
     assert.equal(fs.readFileSync(path.join(dir, 'chain'), 'utf8'), 'a');
     assert.deepEqual(omitted, [
@@ -587,9 +597,7 @@ test('stages internal links and omits links to excluded files', async () => {
     assert.deepEqual(fs.readdirSync(dir).sort(), ['app', 'chain', 'nested']);
   });
   vi.spyOn(fs.promises, 'readlink').mockRejectedValueOnce({ code: 'ENOENT' });
-  await assert.rejects(preview(), {
-    details: { reason: 'build_source_changed', retriable: true, path: 'alias' },
-  });
+  await assert.rejects(preview(), sourceChanged('alias'));
 });
 
 test.each(['..', 'alias/..'])('refuses links outside the tree through %s', async (target) => {
@@ -610,22 +618,70 @@ test('rejects a submodule before copying', async () => {
   await assert.rejects(preview(), { details: { reason: 'build_submodule', path: 'library' } });
 });
 
-test.each(['saved', 'modified', 'deleted'])(
+test.each(['saved', 'reverted', 'modified', 'deleted'])(
   'can retry a file %s during staging',
   async (change) => {
     const { write, cwd, preview } = checkout({ a: 'first', b: 'old' });
+    if (change === 'saved') vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+    if (change === 'reverted') write('b', 'new');
+    // Keep the two writes in distinct timestamp ticks even on coarse filesystems.
+    fs.utimesSync(path.join(cwd, 'b'), 1, 1);
     const copy = fs.promises.copyFile;
     vi.spyOn(fs.promises, 'copyFile').mockImplementationOnce(async (...args) => {
       if (change === 'deleted') fs.unlinkSync(path.join(cwd, 'a'));
-      else write(change === 'saved' ? 'b' : 'a', 'updated');
+      else if (change === 'modified') write('a', 'updated');
+      else write('b', change === 'saved' ? 'new' : 'old');
       await copy(...args);
     });
-    const file = change === 'saved' ? 'b' : 'a';
-    await assert.rejects(preview(), {
-      details: { reason: 'build_source_changed', path: file, retriable: true },
-    });
+    const file = change === 'saved' || change === 'reverted' ? 'b' : 'a';
+    await assert.rejects(preview(), sourceChanged(file));
   },
 );
+
+test('refuses a parent replaced by a link to the moved directory during staging', async () => {
+  const { cwd, git, write, preview } = checkout({ a: 'first' });
+  const parent = path.join(cwd, 'sub');
+  const moved = path.join(mkdtempForTestSync('build-outside-'), 'sub');
+  fs.mkdirSync(parent);
+  write('sub/b', 'second');
+  git('add', 'sub/b');
+  const copy = fs.promises.copyFile;
+  const copies = vi.spyOn(fs.promises, 'copyFile').mockImplementationOnce(async (...args) => {
+    fs.renameSync(parent, moved);
+    fs.symlinkSync(moved, parent, 'dir');
+    await copy(...args);
+  });
+  await assert.rejects(preview(), { details: { reason: 'build_invalid_path', path: 'sub/b' } });
+  expect(copies).toHaveBeenCalledOnce();
+});
+
+test('rejects a link retargeted while it is staged', async () => {
+  const { cwd, git, preview } = checkout({ a: 'first', b: 'second' });
+  const link = path.join(cwd, 'link');
+  fs.symlinkSync('a', link);
+  git('add', 'link');
+  vi.spyOn(fs.promises, 'readlink').mockImplementationOnce(async () => {
+    const target = fs.readlinkSync(link);
+    fs.symlinkSync('b', link + '.new');
+    fs.renameSync(link + '.new', link);
+    return target;
+  });
+  await assert.rejects(preview(), sourceChanged('link'));
+});
+
+test('a later save to an already copied file leaves the staged bytes and preview unchanged', async () => {
+  const { host, write, controller } = checkout({ a: 'old', b: 'second' });
+  const copy = fs.promises.copyFile;
+  vi.spyOn(fs.promises, 'copyFile').mockImplementation(async (...args) => {
+    if (path.basename(String(args[0])) === 'b') write('a', 'new');
+    await copy(...args);
+  });
+  await withBuildSource(host, [], controller.signal, async ({ files }, dir) => {
+    assert.equal(fs.readFileSync(path.join(host.cwd, 'a'), 'utf8'), 'new');
+    assert.equal(fs.readFileSync(path.join(dir, 'a'), 'utf8'), 'old');
+    assert.deepEqual(files[0], { path: 'a', bytes: 3, edited: false });
+  });
+});
 
 test.each([true, false])(
   'warns without replacing the callback outcome (success=%s)',
