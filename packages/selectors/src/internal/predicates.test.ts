@@ -371,7 +371,7 @@ test('checked predicate passes only on an explicitly checked node', () => {
   // (ios-node-interpretation.ts), and an Android node without a `checked` fact
   // (not checkable) all fail `is checked`.
   assert.equal(evaluate({ ...base, checked: false }).pass, false);
-  assert.equal(evaluate({ ...base, checked: 'mixed' as unknown as boolean }).pass, false);
+  assert.equal(evaluate({ ...base, checked: 'mixed' }).pass, false);
   assert.equal(evaluate(base).pass, false);
 });
 

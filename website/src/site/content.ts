@@ -491,8 +491,8 @@ export const cloud = {
   values: [
     {
       icon: 'signpost',
-      title: 'Many providers, one booking',
-      body: 'Run `agent-device connect cloud` and the router picks a provider by price, availability and capabilities. Narrow the pick with `--device`, `--os` and `--needs`.',
+      title: 'Choose your provider',
+      body: 'Add `--vendor limrun` to `agent-device connect cloud` to use only Limrun, for example. Without `--vendor`, DeviceRouter tries matching providers at the lowest rate first.',
     },
     {
       icon: 'grid',
@@ -509,7 +509,7 @@ export const cloud = {
       title: 'Spending caps built in',
       body: '`--max-minutes` limits how long a session runs, and `--max-usd` caps what it can charge. Sessions settle on a confirmed `disconnect`.',
     },
-  ] as { icon: IconName; title: string; body: string }[],
+  ] satisfies { icon: IconName; title: string; body: string }[],
   quickstart: {
     file: 'quickstart.sh',
     script: [
@@ -522,7 +522,7 @@ export const cloud = {
     ].join('\n'),
     notes: [
       'Sign in to DeviceRouter and open iOS Settings. You don’t need Xcode or an app build.',
-      'This uses prepaid credit. The session is capped at 5 minutes and $0.50.',
+      'You pay the provider’s rate for up to 5 minutes. $0.50 is the spending cap for the whole session.',
       'Use a unique session name in place of `quickstart`. If you connect, run `disconnect` even if a command fails.',
     ],
   },
@@ -536,7 +536,7 @@ export const cloud = {
     },
   ],
   profiles:
-    '30 device profiles: 21 iOS and 9 Android, covering iPhone 15 to 18 Pro Max, iPads, Apple Watch, Pixels and Android TV. Out of the box `connect cloud` routes to providers agent-device supports natively (Expo Simulators). `connect cloud` installs `@agent-device/router`, which adds the Limrun, Revyl, ADC and run.cloud plugins.',
+    'After sign-in, run `agent-device connect cloud list` to see current models and OS versions. Out of the box `connect cloud` routes to providers agent-device supports natively (Expo Simulators). `connect cloud` installs `@agent-device/router`, which adds the Limrun, Revyl, ADC and run.cloud plugins.',
   anywhere: {
     headline: ['Same commands.', 'Any device, anywhere.'],
     lede: 'Your agent keeps the same agent-device workflow when it leaves your laptop: replay in CI, run from Linux against a Mac that hosts the simulators, or drive hosted devices.',
@@ -574,7 +574,14 @@ export const cloud = {
       cmd: 'agent-device connect cloud list --platform ios',
       href: docs.clouds,
     },
-  ] as { icon: IconName; label: string; title: string; body: string; cmd: string; href: string }[],
+  ] satisfies {
+    icon: IconName;
+    label: string;
+    title: string;
+    body: string;
+    cmd: string;
+    href: string;
+  }[],
   byo: {
     headline: ['Your device cloud,', 'same session model.'],
     lede: 'Already pay for a device cloud? Connect it with its provider plugin, and your agent opens, reads and drives its devices with the commands it already uses. Which evidence each provider returns differs; compare them before you pick.',

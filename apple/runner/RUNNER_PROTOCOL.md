@@ -403,15 +403,14 @@ Its shape is `{kind: "reported" | "derived", rect: {x, y, width, height}}` or
 `derived` and `missing` establish no screen origin.
 A root box used to validate presented nodes does not upgrade this evidence.
 
-A synthesized tap, long press, scroll, or planned gesture reports how far it got; on iOS the CLI `swipe` is
-a planned fling `gesture` that runs as a synthesized drag, so it reports the same way.
-`SYNTHESIZED_GESTURE_NOT_DISPATCHED` means the iOS event synthesis refused before its event record was
-handed to XCTest, so the command sent nothing. It also covers a planned gesture refused on iOS while
-its window or display is resolved (the window cannot be named, or the sole display cannot be
-measured), before any synthesis. Any other refusal keeps `UNSUPPORTED_OPERATION`. `SYNTHESIZED_GESTURE_OUTCOME_UNKNOWN` means it failed after its event
-record was handed to XCTest. That is not confirmed delivery: the record can still fail before its
-events run. The gesture may have run, so the runner does not repeat it. A synthesized gesture that
-fails refuses: the runner never replaces it with an XCTest coordinate gesture. A sequence long-press step reports the same two codes as the step's `errorCode`. The runner does not
+A synthesized tap, long press, scroll or planned gesture reports how far it got.
+On iOS, the CLI `swipe` runs as a planned fling through a synthesized drag.
+For XCTest, the dispatch boundary is handing the event record to XCTest.
+For simulator HID scrolls, the boundary is touch-down.
+Before that boundary, a synthesis failure, unavailable HID service or unresolved gesture window or display
+reports `SYNTHESIZED_GESTURE_NOT_DISPATCHED`. Other refusals keep `UNSUPPORTED_OPERATION`.
+After that boundary, a failure reports `SYNTHESIZED_GESTURE_OUTCOME_UNKNOWN` because delivery is uncertain.
+The runner never retries a failed HID scroll through XCTest or replaces failed synthesis with a coordinate gesture. A sequence long-press step reports the same two codes as the step's `errorCode`. The runner does not
 report a dispatch for the whole sequence: the daemon derives it from the step code when
 `completedSteps` is 0, and reports `dispatched: unknown` once an earlier step completed.
 

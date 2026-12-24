@@ -75,6 +75,7 @@ test('observability commands retain their route response and narrow facade input
         'platformServices',
         'req',
         'requestScope',
+        'resolveSessionRef',
         'sessionName',
         'sessionStore',
         'throwIfCanceled',

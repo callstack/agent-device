@@ -6,6 +6,7 @@ import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { type EnvMap } from '@agent-device/kernel/source-value';
 import { parseCliSessionRecord, type CliSessionRecord } from './cli-session-format.ts';
+import { isCloudText } from './cloud-response.ts';
 import { readDeviceAuthApproval, type DeviceAuthPollResponse } from './device-auth-approval.ts';
 import { writeStderrBestEffort } from '@agent-device/host-kit/stderr';
 
@@ -107,8 +108,8 @@ export async function resolveRemoteAuth(options: {
 }): Promise<RemoteAuthResolution> {
   const { env } = options;
   if (!options.flags.daemonBaseUrl) return { flags: options.flags, source: 'none' };
-  if (hasToken(options.flags.daemonAuthToken)) return { flags: options.flags, source: 'flag' };
-  if (hasToken(env.AGENT_DEVICE_DAEMON_AUTH_TOKEN)) {
+  if (isCloudText(options.flags.daemonAuthToken)) return { flags: options.flags, source: 'flag' };
+  if (isCloudText(env.AGENT_DEVICE_DAEMON_AUTH_TOKEN)) {
     return { flags: options.flags, source: 'env' };
   }
   if (!shouldUseCloudAuth(options.flags.daemonBaseUrl, env)) {
@@ -477,7 +478,7 @@ export async function resolveCliSessionAccess(options: {
     sessionExpiresAt: exchanged.session.expiresAt,
     catalogCredentials,
     credentialSaved: exchanged.credentialSaved,
-    ...(hasToken(exchanged.expiresAt) ? { expiresAt: exchanged.expiresAt } : {}),
+    ...(isCloudText(exchanged.expiresAt) ? { expiresAt: exchanged.expiresAt } : {}),
     // The refresh went to the stored URL. A same-origin override still names the connection.
     cloudBaseUrl: await resolveCloudBaseUrl(env, exchanged.session.cloudBaseUrl),
   };
@@ -614,7 +615,7 @@ function acceptRefresh(
   }
   const received: { accessToken: string; expiresAt?: string } = {
     accessToken: refreshed.accessToken,
-    ...(hasToken(refreshed.expiresAt) ? { expiresAt: refreshed.expiresAt } : {}),
+    ...(isCloudText(refreshed.expiresAt) ? { expiresAt: refreshed.expiresAt } : {}),
   };
   return { asked, saved, received };
 }
@@ -638,13 +639,13 @@ function readCredentialRotation(
   sentCredential: string,
 ): { refreshCredential: string; expiresAt?: string } | null {
   const refreshCredential = refreshed.refreshCredential;
-  if (!hasToken(refreshCredential) || refreshCredential === sentCredential) return null;
+  if (!isCloudText(refreshCredential) || refreshCredential === sentCredential) return null;
   // A timestamp that cannot be read would make `isExpired` call the session expired, so one bad
   // response would lock the CLI out of a working session. It is kept out of the record.
   const readable = (value: string) => Number.isFinite(Date.parse(value));
   return {
     refreshCredential,
-    ...(hasToken(refreshed.sessionExpiresAt) && readable(refreshed.sessionExpiresAt)
+    ...(isCloudText(refreshed.sessionExpiresAt) && readable(refreshed.sessionExpiresAt)
       ? { expiresAt: refreshed.sessionExpiresAt }
       : {}),
   };
@@ -740,14 +741,14 @@ async function refreshAgentToken(options: {
   // response-supplied text and can echo a credential back into the command's output.
   const revoked = readCliSessionRevocation(response);
   if (revoked) throw revoked;
-  if (hasToken(response.accessToken)) {
+  if (isCloudText(response.accessToken)) {
     return {
       accessToken: response.accessToken.trim(),
       expiresAt: response.expiresAt,
-      ...(hasToken(response.refreshCredential)
+      ...(isCloudText(response.refreshCredential)
         ? { refreshCredential: response.refreshCredential }
         : {}),
-      ...(hasToken(response.cliSession?.expiresAt)
+      ...(isCloudText(response.cliSession?.expiresAt)
         ? { sessionExpiresAt: response.cliSession.expiresAt }
         : {}),
     };
@@ -819,7 +820,7 @@ async function pollDeviceAuth(options: {
 
 function isDeviceAuthApproved({ status, error, accessToken }: DeviceAuthPollResponse): boolean {
   if (status === 'approved') return error === undefined || error === null || error === '';
-  return status === undefined && error === undefined && hasToken(accessToken);
+  return status === undefined && error === undefined && isCloudText(accessToken);
 }
 
 type UnusableDeviceAuthStartField =
@@ -833,13 +834,13 @@ type UnusableDeviceAuthStartField =
  * as it arrives rather than at each use.
  */
 async function assertDeviceAuthStart(response: DeviceAuthStartResponse): Promise<void> {
-  if (!hasToken(response.deviceCode)) {
+  if (!isCloudText(response.deviceCode)) {
     throw unusableDeviceAuthStartResponse('deviceCode');
   }
-  if (!hasToken(response.userCode)) {
+  if (!isCloudText(response.userCode)) {
     throw unusableDeviceAuthStartResponse('userCode');
   }
-  if (!hasToken(response.verificationUri)) {
+  if (!isCloudText(response.verificationUri)) {
     throw unusableDeviceAuthStartResponse('verificationUri');
   }
   const { isSafeBrowserUrl } = await import('./browser-launch.ts');
@@ -847,7 +848,7 @@ async function assertDeviceAuthStart(response: DeviceAuthStartResponse): Promise
     throw unusableDeviceAuthStartResponse('verificationUri');
   }
   if (
-    hasToken(response.verificationUriComplete) &&
+    isCloudText(response.verificationUriComplete) &&
     !isSafeBrowserUrl(response.verificationUriComplete)
   ) {
     throw unusableDeviceAuthStartResponse('verificationUriComplete');
@@ -909,7 +910,7 @@ async function resolveCloudBaseUrl(env: EnvMap, fallback?: string): Promise<stri
 
 function shouldUseCloudAuth(daemonBaseUrl: string, env: EnvMap): boolean {
   if (env.AGENT_DEVICE_CLOUD_AUTH === '1' || env.AGENT_DEVICE_CLOUD_AUTH === 'true') return true;
-  if (hasToken(env.AGENT_DEVICE_CLOUD_BASE_URL)) return true;
+  if (isCloudText(env.AGENT_DEVICE_CLOUD_BASE_URL)) return true;
   try {
     const hostname = new URL(daemonBaseUrl).hostname.toLowerCase();
     return hostname === 'agent-device.dev' || hostname.endsWith('.agent-device.dev');
@@ -931,7 +932,7 @@ async function presentVerificationUrl(
     );
     return;
   }
-  const verificationUrl = hasToken(start.verificationUriComplete)
+  const verificationUrl = isCloudText(start.verificationUriComplete)
     ? start.verificationUriComplete
     : start.verificationUri;
   writeStderr(io, `Opening ${verificationUrl}\n${describeUserCode(start.userCode)}`);
@@ -974,10 +975,6 @@ function isExpired(expiresAt: string | undefined, now: (() => number) | undefine
   const timestamp = Date.parse(expiresAt);
   if (!Number.isFinite(timestamp)) return true;
   return timestamp <= (now?.() ?? Date.now());
-}
-
-function hasToken(value: unknown): value is string {
-  return typeof value === 'string' && value.trim().length > 0;
 }
 
 async function sleep(ms: number): Promise<void> {

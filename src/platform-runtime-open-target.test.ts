@@ -5,7 +5,6 @@ import {
   resolveIosApp,
   resolveIosSimulatorDeepLinkBundleId,
 } from '@agent-device/platform-apple/app-resolution';
-import { AppError } from '@agent-device/kernel/errors';
 import {
   resolveRequestedOpenSurface,
   resolveSessionAppBundleIdForTarget,
@@ -197,24 +196,72 @@ test('resolveRequestedOpenSurface keeps a macOS app device on the app surface', 
   );
 });
 
-test('resolveRequestedOpenSurface rejects surface flag on iOS', () => {
-  const resolveDesktopSurface = () =>
-    resolveRequestedOpenSurface({
-      device: {
-        platform: 'apple',
-        id: 'sim-1',
-        name: 'iPhone 17',
-        kind: 'simulator',
-      },
-      surfaceFlag: 'desktop',
-      openTarget: undefined,
-    });
-
-  expect(resolveDesktopSurface).toThrow(AppError);
-  expect(resolveDesktopSurface).toThrow(/surface is only supported on macOS/i);
-  try {
-    resolveDesktopSurface();
-  } catch (error) {
-    expect((error as AppError).code).toBe('INVALID_ARGS');
+test('resolveRequestedOpenSurface validates iOS surfaces, targets, continuity, and platform guards', () => {
+  for (const surface of ['app', 'springboard'] as const) {
+    expect(
+      resolveRequestedOpenSurface({
+        device: iosSimulator,
+        surfaceFlag: surface,
+        openTarget: undefined,
+      }),
+    ).toBe(surface);
   }
+  for (const surface of ['frontmost-app', 'desktop', 'menubar'] as const) {
+    expect(() =>
+      resolveRequestedOpenSurface({
+        device: iosSimulator,
+        surfaceFlag: surface,
+        openTarget: undefined,
+      }),
+    ).toThrow(
+      expect.objectContaining({
+        code: 'UNSUPPORTED_OPERATION',
+        message: expect.stringMatching(/iOS supports --surface app and springboard/i),
+      }),
+    );
+  }
+  expect(() =>
+    resolveRequestedOpenSurface({
+      device: iosDevice,
+      surfaceFlag: 'springboard',
+      openTarget: 'com.apple.Preferences',
+    }),
+  ).toThrow(/does not accept an app target/i);
+  expect(
+    resolveRequestedOpenSurface({
+      device: iosSimulator,
+      surfaceFlag: undefined,
+      openTarget: undefined,
+      existingSurface: 'springboard',
+    }),
+  ).toBe('springboard');
+  expect(
+    resolveRequestedOpenSurface({
+      device: iosSimulator,
+      surfaceFlag: undefined,
+      openTarget: 'com.apple.Preferences',
+      existingSurface: 'springboard',
+    }),
+  ).toBe('app');
+  expect(() =>
+    resolveRequestedOpenSurface({
+      device: macOsDevice,
+      surfaceFlag: 'springboard',
+      openTarget: undefined,
+    }),
+  ).toThrow(
+    expect.objectContaining({
+      code: 'UNSUPPORTED_OPERATION',
+      message: expect.stringMatching(
+        /macOS supports --surface app, frontmost-app, desktop, and menubar/i,
+      ),
+    }),
+  );
+  expect(() =>
+    resolveRequestedOpenSurface({
+      device: androidEmulator,
+      surfaceFlag: 'springboard',
+      openTarget: undefined,
+    }),
+  ).toThrow(/surface is only supported on iOS, macOS, and Linux/i);
 });

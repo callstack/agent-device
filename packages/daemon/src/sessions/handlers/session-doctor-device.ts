@@ -12,6 +12,7 @@ import {
   type DeviceInventoryRequest,
 } from '@agent-device/contracts/device';
 import {
+  isIosFamily,
   matchesDeviceSelector,
   publicPlatformString,
   type DeviceInfo,
@@ -99,6 +100,17 @@ export async function appendDeviceInventoryCheck(
     });
     return { devices: [], hostDevices: [], platform: selector.platform, target: selector.target };
   }
+}
+
+/** The phone doctor means: the only booted device, or the only matching device when none is booted. */
+export function resolveSolePhysicalIosDoctorDevice(
+  inventory: DoctorDeviceInventory | undefined,
+): DeviceInfo | undefined {
+  if (!inventory) return undefined;
+  const booted = inventory.devices.filter((device) => device.booted === true);
+  const [candidate, ...others] = booted.length > 0 ? booted : inventory.devices;
+  if (others.length > 0) return undefined;
+  return candidate && isIosFamily(candidate) && candidate.kind === 'device' ? candidate : undefined;
 }
 
 export function resolveDoctorDeviceForAppCheck(

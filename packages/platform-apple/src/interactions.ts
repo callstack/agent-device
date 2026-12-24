@@ -82,6 +82,7 @@ export function iosRunnerOverrides(
     logPath: ctx.logPath,
     traceLogPath: ctx.traceLogPath,
     requestId: ctx.requestId,
+    ...(ctx.surface === undefined ? {} : { surface: ctx.surface }),
     iosXctestrunFile: ctx.iosXctestrunFile,
     iosXctestDerivedDataPath: ctx.iosXctestDerivedDataPath,
     iosXctestEnvDir: ctx.iosXctestEnvDir,
@@ -211,18 +212,22 @@ async function runApplePressPoint(
   if (helper) {
     return await runMacOsSurfacePress(context, point, options, helper, env);
   }
+  const opts =
+    options.surface === undefined || options.surface === runnerOpts.surface
+      ? runnerOpts
+      : { ...runnerOpts, surface: options.surface };
   if (options.button !== 'primary') {
-    return await runAppleAlternateClick(device, context, runnerOpts, point, options.button);
+    return await runAppleAlternateClick(device, context, opts, point, options.button);
   }
   if (options.count === 1) {
-    return await runSingleApplePress(device, context, runnerOpts, point, options);
+    return await runSingleApplePress(device, context, opts, point, options);
   }
   return await runApplePressSeries(
     device,
     point,
     options,
     context.appBundleId,
-    async (command) => await runAppleRunnerCommand(device, command, runnerOpts),
+    async (command) => await runAppleRunnerCommand(device, command, opts),
   );
 }
 

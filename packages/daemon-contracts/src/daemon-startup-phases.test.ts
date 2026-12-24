@@ -82,6 +82,7 @@ test('a failed send writes one stderr line and stops reporting', () => {
 test.each([
   'modules-loaded',
   'composition-loaded',
+  'guard-refused',
   'lock-acquired',
   'recovery-finished',
   'listening',

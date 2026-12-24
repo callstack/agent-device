@@ -12,8 +12,14 @@ import {
   buildRemoteTempArtifactDirPath,
   buildRemoteTempArtifactPath,
 } from '@agent-device/contracts/daemon-http';
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  isRequestCanceledError,
+  type ReasonTable,
+  TIMEOUT_REASONS,
+} from '@agent-device/kernel/errors';
 import { assertScriptTargetVacant, resolveScriptDestination } from '@agent-device/host-kit/file';
+import { portableArtifactFileName } from '@agent-device/host-kit/path-resolution';
 import { leaseScopeFromRequest } from '@agent-device/contracts/lease-scope';
 import {
   appendRecordingExtensionWhenMissing,
@@ -228,13 +234,21 @@ function applyRemoteArtifactCommand(
   if (remoteArtifact.positionalIndex !== undefined && remoteArtifact.positionalPath !== undefined) {
     positionals[remoteArtifact.positionalIndex] = remoteArtifact.positionalPath;
   }
-  const nextFlags = applyRemoteArtifactFlag(
-    flags,
-    remoteArtifact.flagKey ?? 'out',
-    remoteArtifact.flagPath,
-  );
+  const nextFlags = remoteArtifact.omitFlagKey
+    ? omitFlag(flags, remoteArtifact.omitFlagKey)
+    : applyRemoteArtifactFlag(flags, remoteArtifact.flagKey ?? 'out', remoteArtifact.flagPath);
   clientArtifactPaths[remoteArtifact.field] = remoteArtifact.localPath;
   return nextFlags;
+}
+
+function omitFlag(
+  flags: DaemonWireRequest['flags'] | undefined,
+  flagKey: keyof NonNullable<DaemonWireRequest['flags']>,
+): DaemonWireRequest['flags'] | undefined {
+  if (!flags || !(flagKey in flags)) return flags;
+  const next = { ...flags };
+  delete next[flagKey];
+  return next;
 }
 
 function applyRemoteArtifactFlag(
@@ -337,6 +351,7 @@ type RemoteArtifactCommand = {
   positionalPath?: string;
   flagKey?: string;
   flagPath?: string;
+  omitFlagKey?: keyof NonNullable<DaemonWireRequest['flags']>;
 };
 
 function prepareRemoteArtifactCommand(
@@ -354,6 +369,22 @@ function prepareRemoteArtifactCommand(
     case 'perf':
     case 'trace':
       return prepareRemotePerformance(req, positionals, host);
+    case 'pull':
+      return {
+        field: 'localPath',
+        localPath: resolveAbsoluteClientPath(
+          positionals[1] || path.basename(positionals[0] || 'pulled-file'),
+          req.meta?.cwd,
+          host,
+        ),
+        positionalIndex: 1,
+        positionalPath: buildRemoteTempArtifactPath(
+          'pull',
+          path.extname(positionals[1] || positionals[0] || '') || '.bin',
+        ),
+      };
+    case 'debug_crashes':
+      return prepareRemoteDebugCrashes(req, host);
     case 'test':
       return {
         field: 'artifactsDir',
@@ -434,6 +465,18 @@ function prepareRemotePerformance(
   return {
     field: 'outPath',
     localPath: resolveAbsoluteClientPath(requestedPath, req.meta?.cwd, host),
+  };
+}
+
+function prepareRemoteDebugCrashes(
+  req: Omit<DaemonWireRequest, 'token'>,
+  host: HostEnvironment,
+): RemoteArtifactCommand | null {
+  if (!hasNonEmptyString(req.flags?.out)) return null;
+  return {
+    field: 'outDir',
+    localPath: resolveAbsoluteClientPath(req.flags.out, req.meta?.cwd, host),
+    omitFlagKey: 'out',
   };
 }
 
@@ -563,12 +606,14 @@ async function downloadResponseArtifacts(
 ): Promise<DaemonResponse> {
   const artifacts = Array.isArray(response.data?.artifacts) ? response.data.artifacts : [];
   const data = withoutScriptFieldOwner(response.data);
-  if (artifacts.length === 0) return data === response.data ? response : { ok: true, data };
+  if (artifacts.length === 0) return await emptyArtifactsResponse(response, data, req);
   const nextData: Record<string, unknown> = { ...(data ?? {}) };
   const nextArtifacts: DaemonArtifact[] = [];
   const recording = isRecordStop(req) ? recordingDelivery() : undefined;
   const dropped: DroppedArtifact[] = [];
-  const delivery = { nextData, nextArtifacts, recording, dropped };
+  const crashReportPaths = new Map<string, string>();
+  let crashReportError: unknown;
+  const delivery = { nextData, nextArtifacts, recording, dropped, crashReportPaths };
   for (const artifact of artifacts) {
     if (isSessionScriptArtifact(artifact)) {
       await scripts?.publish(artifact, nextData, nextArtifacts);
@@ -578,12 +623,44 @@ async function downloadResponseArtifacts(
       nextArtifacts.push(artifact);
       continue;
     }
-    await downloadOneArtifact(endpoint, req, host, artifact, delivery);
+    try {
+      await downloadOneArtifact(endpoint, req, host, artifact, delivery);
+    } catch (error) {
+      crashReportError = error;
+      if (endsCrashPull(req, artifact, error)) break;
+    }
   }
   nextData.artifacts = nextArtifacts;
   recording?.report(nextData);
+  await finalizeDebugCrashReports(nextData, req, crashReportPaths, crashReportError);
   if (dropped.length > 0) discloseDroppedArtifacts(nextData, dropped);
   return { ok: true, data: nextData };
+}
+
+/** One unsaved crash report must not hide the others, nor stall each in turn. Else rethrows. */
+function endsCrashPull(req: DaemonWireRequest, artifact: DaemonArtifact, error: unknown): boolean {
+  if (!isDebugCrashArtifact(req, artifact) || isRequestCanceledError(error)) throw error;
+  const reason = error instanceof AppError ? error.details?.reason : undefined;
+  return reason === TIMEOUT_REASONS.operationDeadline.reason;
+}
+
+async function emptyArtifactsResponse(
+  response: Extract<DaemonResponse, { ok: true }>,
+  data: DaemonResponseData | undefined,
+  req: DaemonWireRequest,
+): Promise<DaemonResponse> {
+  if (data === response.data && req.command !== 'debug_crashes') return response;
+  const nextData: Record<string, unknown> = { ...(data ?? {}) };
+  await finalizeDebugCrashReports(nextData, req, new Map());
+  return { ok: true, data: nextData };
+}
+
+async function finalizeDebugCrashReports(
+  ...args: Parameters<typeof import('./debug-crashes-artifacts.ts').applyDebugCrashReportPaths>
+): Promise<void> {
+  if (args[1].command !== 'debug_crashes') return;
+  const { applyDebugCrashReportPaths } = await import('./debug-crashes-artifacts.ts');
+  applyDebugCrashReportPaths(...args);
 }
 
 /** Why a remote trace or perf capture is refused before any local path is prepared. */
@@ -602,11 +679,13 @@ async function downloadOneArtifact(
     nextArtifacts,
     recording,
     dropped,
+    crashReportPaths,
   }: {
     nextData: Record<string, unknown>;
     nextArtifacts: DaemonArtifact[];
     recording: { add(field: string, written: string, fallback: boolean): void } | undefined;
     dropped: DroppedArtifact[];
+    crashReportPaths: Map<string, string>;
   },
 ): Promise<void> {
   if (typeof artifact.field !== 'string' || isClientOwnedResponseField(artifact.field)) return;
@@ -622,6 +701,7 @@ async function downloadOneArtifact(
     dropped.push({ field: artifact.field, reason: 'artifact_name_invalid' });
     return;
   }
+  const isCrashReport = isDebugCrashArtifact(req, artifact);
   const materializedPath = await downloadRemoteArtifact({
     ...endpoint,
     artifactId: artifact.artifactId,
@@ -633,17 +713,27 @@ async function downloadOneArtifact(
     // `downloadRemoteArtifact`).
     isDirectory: recording === undefined && artifact.artifactType === 'test-artifacts',
     // A staged download replaces an existing destination only once every byte has arrived.
-    stagedFile: recording !== undefined || isPerfMemorySnapshot(req),
+    stagedFile: recording !== undefined || isPerfMemorySnapshot(req) || isCrashReport,
   });
   recording?.add(artifact.field, materializedPath, destination.fallback);
-  // Directory artifacts download into a caller-owned root, then atomically publish their one
-  // top-level entry beneath it. Use the path the download actually published rather than the
-  // root hint sent over the wire; otherwise `artifactsDir` loses its suite invocation segment.
-  nextData[artifact.field] = materializedPath;
+  if (isCrashReport) {
+    if (typeof artifact.fileName === 'string') {
+      crashReportPaths.set(artifact.fileName, materializedPath);
+    }
+  } else {
+    // Directory artifacts download into a caller-owned root, then atomically publish their one
+    // top-level entry beneath it. Use the path the download actually published rather than the
+    // root hint sent over the wire; otherwise `artifactsDir` loses its suite invocation segment.
+    nextData[artifact.field] = materializedPath;
+  }
   nextArtifacts.push({
     ...artifact,
     localPath: materializedPath,
   });
+}
+
+function isDebugCrashArtifact(req: DaemonWireRequest, artifact: DaemonArtifact): boolean {
+  return req.command === 'debug_crashes' && artifact.field === 'crashReport';
 }
 
 const RECORDING_DESTINATION_REASONS = {
@@ -765,6 +855,11 @@ async function resolveMaterializedArtifactPath(
   req: DaemonWireRequest,
   host: HostEnvironment,
 ): Promise<{ path: string; fallback: boolean } | undefined> {
+  if (isDebugCrashArtifact(req, artifact)) {
+    const { resolveDebugCrashArtifactPath } = await import('./debug-crashes-artifacts.ts');
+    const crashPath = await resolveDebugCrashArtifactPath(artifact, req, host);
+    return crashPath ? { path: crashPath, fallback: false } : undefined;
+  }
   const requestedPath = req.meta?.clientArtifactPaths?.[artifact.field];
   if (hasNonEmptyString(requestedPath)) return { path: requestedPath, fallback: false };
   if (isRecordStop(req)) return await resolveRecordStopPath(artifact, req, host);
@@ -803,7 +898,8 @@ async function resolveRecordStopPath(
     return { path: `${parent}${separator}${sibling}`, fallback: false };
   }
   if (typeof artifact.fileName === 'string' && artifact.fileName.includes('\0')) return undefined;
-  const fileName = localFileName(artifact.fileName) ?? `recording-${crypto.randomUUID()}`;
+  const fileName =
+    portableArtifactFileName(artifact.fileName) ?? `recording-${crypto.randomUUID()}`;
   return { path: path.resolve(req.meta?.cwd ?? host.cwd, fileName), fallback: true };
 }
 
@@ -845,14 +941,6 @@ function resolveOrdinaryArtifactFallbackPath(
       : `${pathRules.basename(artifact.field)}-${Date.now()}`;
   if (pathRules === path.win32 && /^[a-z]:/i.test(fileName)) return undefined;
   return pathRules.resolve(cwd, fileName);
-}
-
-function localFileName(value: unknown): string | undefined {
-  if (typeof value !== 'string' || value === '' || Buffer.byteLength(value) > 255) return;
-  if (/[<>:"/\\|?*\p{Cc}\p{Surrogate}]/u.test(value) || /[. ]$/.test(value)) return;
-  const stem = value.split('.')[0]?.trimEnd() ?? '';
-  if (/^(?:CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³]|CONIN\$|CONOUT\$)$/i.test(stem)) return;
-  return value;
 }
 
 type DownloadRemoteArtifactParams = {

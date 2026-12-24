@@ -44,7 +44,10 @@ import type {
   SessionSaveScriptResult,
   TransformGestureOptions,
 } from '@agent-device/contracts/client';
-import type { AgentArtifactsResult } from '@agent-device/contracts/observability';
+import type {
+  AgentArtifactsResult,
+  DebugCrashesResult,
+} from '@agent-device/contracts/observability';
 import type { MetroPrepareOptions } from '@agent-device/contracts/remote';
 import {
   isNonDefaultResponseLevel,
@@ -63,6 +66,7 @@ import {
   normalizeInstallFromSourceResult,
   normalizeLaunchConfirmation,
   normalizeMaterializationReleaseResult,
+  normalizeMetroPreferencesNotWritten,
   normalizeOpenDevice,
   normalizeRuntimeHints,
   normalizeSession,
@@ -449,6 +453,7 @@ export function createAgentDeviceClient(
           ...(typeof data.metroForwardedPort === 'number'
             ? { metroForwardedPort: data.metroForwardedPort }
             : {}),
+          ...normalizeMetroPreferencesNotWritten(data.metroPreferencesNotWritten),
           ...normalizeLaunchConfirmation(data),
           ...normalizeOpenSnapshotComposition(data),
           ...optionalCoordinates(data),
@@ -476,6 +481,7 @@ export function createAgentDeviceClient(
         };
       },
       push: async (options) => await executeCommand<CommandResult<'push'>>('push', options),
+      pull: async (options) => await executeCommand<CommandResult<'pull'>>('pull', options),
       triggerEvent: async (options) =>
         await executeCommand<CommandResult<'trigger-app-event'>>('trigger-app-event', options),
     },
@@ -608,6 +614,26 @@ export function createAgentDeviceClient(
           ...options,
           cwd: options.cwd ?? config.cwd ?? host.cwd,
         });
+      },
+      crashes: async (options = {}) => {
+        const { action: _action, match, limit, out, ...requestOptions } = options;
+        const metadataFlags: Partial<CommandFlags> = {};
+        if (match !== undefined) metadataFlags.match = match;
+        if (limit !== undefined) metadataFlags.limit = limit;
+        if (out !== undefined) metadataFlags.out = out;
+        const data = await execute(
+          INTERNAL_COMMANDS.debugCrashes,
+          [],
+          requestOptions,
+          metadataFlags,
+        );
+        const { artifacts: _artifacts, crashReport: _crashReport, ...result } = data;
+        const crashes = result as unknown as DebugCrashesResult;
+        // A 0.22.10 or older daemon sends no outcome. A path is there only for a pulled report.
+        const reports = crashes.reports.map((report) =>
+          Object.assign({ outcome: 'localPath' in report ? 'pulled' : 'listed' }, report),
+        );
+        return { ...crashes, reports };
       },
     },
     recording: {

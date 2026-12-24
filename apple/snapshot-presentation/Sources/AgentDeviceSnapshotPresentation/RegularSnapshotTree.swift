@@ -17,8 +17,9 @@ public struct RegularSnapshotTree {
       #endif
     }
 
-    public func identity(elementType: String, label: String, identifier: String, frame: CGRect) -> String {
-      let originIdentity = "\(elementType)-\(label)-\(identifier)-\(frame.origin.x)-\(frame.origin.y)"
+    public func identity(elementType: String, label: String, identifier: String, frame: CGRect, isRemote: Bool = false) -> String {
+      let prefix = isRemote ? "remote-" : ""
+      let originIdentity = "\(prefix)\(elementType)-\(label)-\(identifier)-\(frame.origin.x)-\(frame.origin.y)"
       if self == .fullBounds {
         return "\(originIdentity)-\(frame.width)-\(frame.height)"
       }
@@ -39,7 +40,8 @@ public struct RegularSnapshotTree {
       elementType: elementType,
       label: node.label ?? "",
       identifier: node.identifier ?? "",
-      frame: node.rect.cgRect
+      frame: node.rect.cgRect,
+      isRemote: node.isRemote
     )
     if let firstIndex = firstIndexByIdentity[identity] {
       if policy == .tvOS,

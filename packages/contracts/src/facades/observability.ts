@@ -12,6 +12,16 @@ export type {
   DaemonArtifactsResult,
 } from '../cloud-artifacts.ts';
 export type {
+  DebugCrashArtifact,
+  DebugCrashCategory,
+  DebugCrashesOptions,
+  DebugCrashesResult,
+  DebugCrashesRuntimeOperations,
+  DebugCrashFile,
+  DebugCrashOutcome,
+  PullDebugCrashesRuntimeInput,
+} from '../debug-crashes.ts';
+export type {
   DebugSymbolsCrashFrame,
   DebugSymbolsCrashSummary,
   DebugSymbolsImage,

@@ -6,10 +6,13 @@ import {
 } from './snapshot-helper-session-lifecycle.ts';
 import { emitDiagnostic, getDiagnosticsMeta } from '@agent-device/host-kit/diagnostics';
 import { getRequestDeadlineMs } from '@agent-device/host-kit/request';
-import { getAndroidSnapshotHelperSessionDeviceKey } from './snapshot-helper-retirement.ts';
+import {
+  bindAndroidHelperRoute,
+  getAndroidSnapshotHelperSessionDeviceKey,
+} from './snapshot-helper-retirement.ts';
 import { runAndroidSnapshotHelperSessionTouchCommand } from './snapshot-helper-session.ts';
 import {
-  prepareAndroidAutomationHelper,
+  planAndroidAutomationHelper,
   androidAutomationHelperIdentity,
 } from './automation-helper-artifact.ts';
 
@@ -87,13 +90,17 @@ export async function runAndroidAutomationHelper(
   const session = await getLiveAndroidSnapshotHelperSession(deviceKey);
   if (!session?.commands.has(action)) return undefined;
   const timeoutMs = action === 'input' ? admitInputTimeoutMs() : ACTION_POLICY[action].timeoutMs;
-  const prepared = await prepareAndroidAutomationHelper(device, signal);
+  const { artifact } = await planAndroidAutomationHelper(
+    bindAndroidHelperRoute(device, signal),
+    signal,
+  );
+  signal?.throwIfAborted();
   try {
     const headers = await runAndroidSnapshotHelperSessionTouchCommand({
       deviceKey,
       session,
       action,
-      helper: androidAutomationHelperIdentity(prepared.artifact),
+      helper: androidAutomationHelperIdentity(artifact),
       signal,
       payloadBase64: encodeHelperPayload(request, timeoutMs),
       timeoutMs,

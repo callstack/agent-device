@@ -77,6 +77,7 @@ export type RunnerCommand = {
   commandId?: string;
   statusCommandId?: string;
   appBundleId?: string;
+  surface?: 'springboard';
   keyboardPress?: KeyboardPress;
   text?: string;
   selectorKey?: ElementSelectorKey;

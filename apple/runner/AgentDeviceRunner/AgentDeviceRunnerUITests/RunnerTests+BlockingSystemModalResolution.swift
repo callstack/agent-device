@@ -71,7 +71,7 @@ extension RunnerTests {
       guard let modal = try firstBlockingSystemModal(in: hostApp, deadline: deadline) else {
         return .absent
       }
-      let actions = try readModalActions(in: modal.root, deadline: deadline)
+      let actions = try readModalActions(in: modal.root, deadline: deadline, host: systemModalHost)
       if RemoteHostedSystemModalPolicy.shouldProbeRemoteHost(host: systemModalHost, hostActionCount: actions.count) {
         guard let remote = try remoteHostedSystemModal(deadline: deadline) else { return .unresolved }
         return .resolved(remote)
@@ -81,7 +81,7 @@ extension RunnerTests {
       guard !actions.isEmpty else { return .unresolved }
       return .resolved(RunnerAlert(
         root: modal.root, ownerApp: hostApp, actions: actions,
-        source: .blockingSystemModal, window: modal.window
+        source: .blockingSystemModal, window: modal.window, windowFrame: modal.screenFrame
       ))
     } catch {
       if case ModalReadFailure.deadlineExceeded = error {

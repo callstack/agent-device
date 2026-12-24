@@ -4,7 +4,11 @@
 
 import { AppError, CLOUD_ATTACHMENT_REASONS } from '@agent-device/kernel/errors';
 import { isCanonicalPackageName } from '@agent-device/contracts/hosted-attachment';
-import { readCloudServerText, recordCloudServerProse } from '../cloud-response.ts';
+import {
+  cloudRejectionCode,
+  readCloudServerText,
+  recordCloudServerProse,
+} from '../cloud-response.ts';
 import { CLOUD_SESSION_API_REASONS } from './cloud-session-api-reasons.ts';
 import { hostedPluginRequiredError } from './cloud-plugin-attachment.ts';
 import { clientUpgradeRequired, isClientUpgradeRequired } from './cloud-client-upgrade.ts';
@@ -71,8 +75,10 @@ export function genericCreateRejection(
   reason?: 'invalid_request',
   body?: Record<string, unknown>,
 ): AppError {
-  const code = status === 401 || status === 403 ? 'UNAUTHORIZED' : 'COMMAND_FAILED';
-  const explanation = readCloudServerText(body?.message) ?? readCloudServerText(body?.detail);
+  const code = cloudRejectionCode(status);
+  const prose = readCloudServerText(body?.message) ?? readCloudServerText(body?.detail);
+  const fallback = code === 'UNAUTHORIZED' && !prose ? body?.error : undefined;
+  const explanation = prose ?? readCloudServerText(fallback);
   const hint = readCloudServerText(body?.hint);
   const plain = new AppError(code, CREATE_REJECTED_MESSAGE, {
     status,
@@ -82,7 +88,7 @@ export function genericCreateRejection(
   const shown = explanation ? `${CREATE_REJECTED_MESSAGE.slice(0, -1)}: ${explanation}` : null;
   const details = { ...plain.details, ...(hint ? { hint } : {}) };
   const error = new AppError(code, shown ?? CREATE_REJECTED_MESSAGE, details);
-  return recordCloudServerProse(error, [body?.message, body?.detail, body?.hint], plain);
+  return recordCloudServerProse(error, [body?.message, body?.detail, fallback, body?.hint], plain);
 }
 
 export function appSourceUnsupported(status: 400 | 404 | 405): AppError {

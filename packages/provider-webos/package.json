@@ -1,6 +1,6 @@
 {
   "name": "@agent-device/webos",
-  "version": "0.22.8-dev",
+  "version": "0.22.12-dev",
   "engines": {
     "node": ">=22.12"
   },

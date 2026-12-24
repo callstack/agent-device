@@ -12,7 +12,10 @@ import type {
   BindDeviceRuntime,
   InspectDeviceRuntimeFacts,
 } from '../core/request-runtime-binding.ts';
-import { admitAndBindSnapshotCapture } from '../core/snapshot-runtime-binding.ts';
+import {
+  admitAndBindSnapshotCapture,
+  hasActiveSessionTarget,
+} from '../core/snapshot-runtime-binding.ts';
 import type { SessionState } from '../core/session-state.ts';
 
 /** The selector commands that resolve their targets from the shared request-bound capture seam. */
@@ -65,7 +68,7 @@ export async function resolveBoundSelectorCapture(
   const bound = await admitAndBindSnapshotCapture({
     ...params,
     plan: resolveSelectorCaptureRuntimePlan({
-      hasActiveApp: params.session?.appBundleId !== undefined,
+      hasActiveApp: hasActiveSessionTarget(params.session),
       intent: selectorCaptureIntent(params.command),
     }),
     readinessScope: params.session ? undefined : params.requestScope,

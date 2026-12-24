@@ -11,6 +11,7 @@ import {
   acquireTransientDeviceClaim,
   clearDeviceClaim,
   claimMatchesOwnership,
+  type AttemptParentCoverage,
   type DeviceClaimReconciler,
   type DeviceClaimSessionOwnership,
   type InspectedDeviceClaim,
@@ -64,6 +65,11 @@ export function createDeviceClaimAdmission(params: {
    */
   resolveScopeRoot: (workspace: string | undefined) => string | undefined;
   stateDir: string;
+  /**
+   * #5129: the verified parent coverage of a test attempt; the device record must match the
+   * parent's live ownership, resolved when the coverage check runs under the claim lock.
+   */
+  attemptParent?: AttemptParentCoverage;
   unleasedLocal?: () => boolean;
   claimConflictError: (device: DeviceInfo, conflict: InspectedDeviceClaim) => AppError;
   env: EnvMap;
@@ -84,19 +90,36 @@ export function createDeviceClaimAdmission(params: {
     if (params.policy !== 'transient-exclusive' && observation === undefined) return;
     observation?.assertCurrent();
     const coverage = observation?.claimCoverage;
+    // A replay test attempt (#5129) runs under the claim its suite creator's parent session holds;
+    // the record is re-checked against the parent's own ownership in the callback, under the lock.
+    const attemptParent = params.attemptParent;
     const result = await acquireTransientDeviceClaim({
       device,
       command: params.command,
-      coveredBySession: coverage?.session ?? params.session,
+      coveredBySessions:
+        coverage?.session !== undefined
+          ? [coverage.session]
+          : attemptParent === undefined
+            ? [params.session]
+            : [params.session, attemptParent.parentSession],
       coveredClaimIsOwnedByRequest: (claim) => {
         if (observation) {
           observation.assertCurrent();
           return coverage !== undefined && claimMatchesOwnership(claim, coverage.ownership);
         }
-        return (
-          requestScopeRoot === undefined ||
-          params.resolveScopeRoot(claim.workspace) === requestScopeRoot
-        );
+        if (
+          requestScopeRoot !== undefined &&
+          params.resolveScopeRoot(claim.workspace) !== requestScopeRoot
+        ) {
+          return false;
+        }
+        if (attemptParent !== undefined && claim.session === attemptParent.parentSession) {
+          // The parent's ownership resolves now, under the claim lock: a parent that retired or
+          // re-acquired while the request was in flight cannot authorize this coverage.
+          const liveOwnership = attemptParent.resolveOwnership();
+          return liveOwnership !== undefined && claimMatchesOwnership(claim, liveOwnership);
+        }
+        return true;
       },
       workspace: params.workspace,
       stateDir: params.stateDir,

@@ -244,7 +244,8 @@ extension RunnerTests {
     evaluation: SnapshotEvaluation,
     depth: Int,
     index: Int,
-    parentIndex: Int?
+    parentIndex: Int?,
+    isRemote: Bool = false
   ) -> RawAXNode {
     // Acquisition carries the frame the platform reported; `SnapshotGeometrySpace.normalized` turns
     // it into the app's orientation space and recomputes `hittable` from that one pass (#2661).
@@ -263,8 +264,14 @@ extension RunnerTests {
       depth: depth,
       parentIndex: parentIndex,
       hiddenContentAbove: nil,
-      hiddenContentBelow: nil
+      hiddenContentBelow: nil,
+      isRemote: isRemote
     )
+  }
+
+  func snapshotIsRemote(_ snapshot: XCUIElementSnapshot) -> Bool {
+    guard let object = snapshot as? NSObject else { return false }
+    return kvcBool(object, forKey: "isRemote") == true
   }
 
   /// The app's own interface orientation: the fact that names which way the device's native space is

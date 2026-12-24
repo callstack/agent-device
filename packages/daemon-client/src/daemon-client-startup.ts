@@ -28,6 +28,7 @@ import {
   type DaemonStartupPhase,
 } from '@agent-device/daemon-contracts/daemon-startup-phases';
 import {
+  reclaimGuardRecoveryHint,
   serverModeAnswersTransport,
   type DaemonPaths,
   type DaemonTransportPreference,
@@ -477,9 +478,22 @@ async function launchLocalDaemon(settings: DaemonClientSettings): Promise<Ensure
       failure === undefined
         ? resolveStartupProgressHint(failureReason, startupTimeoutMs)
         : resolveStartupFailureHint(failure, startupTimeoutMs, settings.host.env, () =>
-            resolveDaemonStartupHint(state, settings.paths),
+            isGuardRefusal(failure)
+              ? reclaimGuardRecoveryHint(settings.paths.baseDir)
+              : resolveDaemonStartupHint(state, settings.paths),
           ),
   });
+}
+
+/**
+ * Whether the last launch exited because a standing reclaim guard refused its registration. Only that
+ * daemon's own report says so: the guard file can stand beside a startup that failed for another reason.
+ */
+function isGuardRefusal(failure: FailedDaemonStartup | undefined): boolean {
+  return (
+    failure?.reason === DAEMON_UNAVAILABLE_REASONS.startupExited.reason &&
+    failure.phases?.receipts['guard-refused'] !== undefined
+  );
 }
 
 function resolveStartupFailureHint(

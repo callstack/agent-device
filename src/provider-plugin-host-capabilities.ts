@@ -80,8 +80,8 @@ async function createProviderAndroidHost(runOnHost: RunOnHost): Promise<Provider
     createAdbRoute: (options) => mechanics.createAndroidAdbRoute(options),
     closeAdbRoute: async (route) => await runOnHost(() => mechanics.closeAndroidAdbRoute(route)),
     excludeHostSerial: (serial) => mechanics.excludeAndroidHostSerial(serial),
-    createLeaseInteractor: (device, adb) =>
-      withMethodScope(createAndroidInteractor(device, adb), runOnHost),
+    createLeaseInteractor: (device, adb, runner) =>
+      withMethodScope(createAndroidInteractor(device, adb, runner), runOnHost),
     bindRuntimeHints: (device, adb) =>
       withMethodScope<ReturnType<ProviderAndroidHost['bindRuntimeHints']>>(
         {

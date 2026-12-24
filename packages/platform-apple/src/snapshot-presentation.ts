@@ -72,6 +72,8 @@ export type AppleRunnerSnapshotResult = Readonly<{
   targetActivation?: IosTargetActivation;
   observation?: IosSnapshotObservation;
   viewportEvidence?: IosViewportEvidence;
+  /** Physical iOS probe saw SpringBoard covering the app; disclosure only, tree stays the app's. */
+  springboardOverlay?: true;
 }>;
 
 export function readAppleSnapshotResult(
@@ -107,6 +109,7 @@ export function readAppleSnapshotResult(
     ...(presentedSurface ? { presentedSurface } : {}),
     ...(targetActivation ? { targetActivation } : {}),
     ...(observation ? { observation } : {}),
+    ...(result.springboardOverlay === true ? { springboardOverlay: true as const } : {}),
     ...(result.snapshotViewport === undefined
       ? {}
       : { viewportEvidence: readRunnerViewportEvidence(result.snapshotViewport) }),

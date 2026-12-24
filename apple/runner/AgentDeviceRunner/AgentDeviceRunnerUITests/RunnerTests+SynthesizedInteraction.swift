@@ -37,6 +37,17 @@ extension RunnerTests {
     let frame = context.geometry.windowOnScreen.rect
     let start = geometry.digitizerPoint(from: SurfacePoint(CGPoint(x: x, y: y))).point
     let end = geometry.digitizerPoint(from: SurfacePoint(CGPoint(x: x2, y: y2))).point
+#if targetEnvironment(simulator)
+    if profile == .controlledScroll, y2 < y, Self.usesSimulatorScroll(
+      durationMs: durationMs, orientation: geometry.orientation,
+      screenCount: XCUIScreen.screens.count, hasLitPanel: requestLitPanel != nil
+    ) {
+      return try simulatorScroll(
+        app: app, context: context, start: start, end: end,
+        orientation: geometry.orientation, durationMs: durationMs
+      )
+    }
+#endif
     logSynthesizedDispatch(
       kind: "drag",
       start: start,
@@ -50,7 +61,7 @@ extension RunnerTests {
       resolvedWindow: context.dispatchWindow,
       interfaceOrientation: geometry.orientation,
       drag: RunnerSynthesizedDrag(start: start, end: end, durationMs: durationMs,
-                                  controlledScroll: ObjCBool(profile == .controlledScroll)),
+                                  controlledScroll: ObjCBool(profile != .fastSwipe)),
       dispatched: &dispatched
     )
     return try Self.synthesizedGestureOutcome(

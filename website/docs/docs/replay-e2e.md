@@ -162,6 +162,9 @@ agent-device replay ~/.agent-device/sessions/e2e-2026-02-09T12-00-00-000Z.ad --s
   needs time to load, add an explicit wait before the interaction, such as
   `wait 'label="Continue"' 5000`.
   Covered, off-screen, and ambiguous targets fail as they do in live commands.
+- Keep each recorded `target-v1` or `targets-v1` comment on the line immediately before its action.
+  Replay treats Unicode line and paragraph separators (U+2028 and U+2029) inside a target ID as part
+  of that ID. This also applies to both ends of a drag.
 - When the target is missing, replay stops with `REPLAY_DIVERGENCE`.
   For a step recorded with a target annotation (the `# agent-device:target-v1`
   line above it), `error.details.divergence.kind` is `selector-miss` and the step is never sent.
@@ -196,6 +199,7 @@ agent-device test ./workflows --record-video --hide-touches
 - Declare each of `platform`, `target`, `timeout` and `retries` at most once in the header. Repeating a key on one `context` line or across lines raises `INVALID_ARGS`. Quoted device names stay literal, so `context device="Pixel timeout=1 Lab" timeout=30000` sets a 30-second timeout.
 - By default, suite artifacts are written under `.agent-device/test-artifacts/<run-id>/...`. Each attempt writes `replay.ad`, `result.txt`, and `replay-timing.ndjson`. Failed attempts also keep copied logs and artifact files when the replay produced them.
 - With remote `test --record-video --json`, `recordingArtifacts` includes verified recordings collected before the suite responds. If the suite fails before returning a result, `error.details.recordingArtifacts` lists any recordings already published by the daemon. Each entry includes the attempt session, file name and `artifactId`. Use the producing lease to download each `artifactId`, even after downloading the suite archive. If cleanup finishes after the response or the suite warns that it could not include a recording, check the daemon host for the recording files.
+- In a remote `.ad` test, `screenshot "shots/01-home.png"` saves `01-home.png` in the attempt directory and lists it in `result.txt`. The client downloads the suite archive without writing a second copy at `shots/01-home.png`. An unnamed screenshot or a file name that cannot be used across platforms keeps the generated name.
 - Copied diagnostic artifacts receive numbered filenames when their names collide with another artifact, a replay source, timing trace, or attempt manifest. `result.txt` lists the retained names in `copiedArtifacts`.
 - `replay-timing.ndjson` records attempt, cleanup, and per-step start/stop events with durations. Upload it from CI even for passing runs when comparing local and CI performance.
 - `--record-video` writes `recording.mp4` in each attempt directory (`recording.webm` for web). On backends with a touch overlay, a macOS daemon host draws touches on the recording the way `record stop` does. Other hosts keep it raw, with gesture telemetry beside it. Add `--hide-touches` to skip that overlay pass and keep the raw recording; `recording.gesture-telemetry.json` still lists the gestures. Without `--record-video`, `--hide-touches` has no effect, and a `hideTouches` default from config or env does not reach `test`; only a typed `--hide-touches` does. Backends without a touch overlay (HarmonyOS, web, Limrun) refuse `--hide-touches` at record start, so `test --record-video --hide-touches` fails there.
@@ -293,6 +297,8 @@ export default createReporter;
 ```
 
 The CLI loads reporter modules with Node dynamic `import()`. Use `.mjs` or `.js` files at runtime; for TypeScript, compile the reporter to JavaScript before passing it to `--reporter`. Loading `.ts` files directly depends on Node's type-stripping behavior and is not part of the supported reporter contract.
+
+If a live hook throws, the CLI tries to report the error on stderr. Later reporters still receive the event even if the CLI cannot write the diagnostic.
 
 The live hooks `onSuiteStart`, `onTestStart`, `onTestStep`, and `onTestResult` run while the suite is running; reporters do not receive generic command progress. Live hooks run as events arrive and are not awaited, so keep their work synchronous and move anything async to `onSuiteEnd`, which the CLI awaits before exiting. `onSuiteEnd` receives the final suite result. `getExitCode` can only raise the suite exit code, never lower it: the highest reporter-provided code wins and failed tests still exit with `1` when no reporter raises it further, so a reporter cannot mask a failing suite. Return an integer from `0` to `255`, or `undefined` to leave the exit code unchanged. Other values fail with `INVALID_ARGS`; in particular, codes such as `256` are rejected before they can wrap to a successful process exit.
 

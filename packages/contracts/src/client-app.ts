@@ -4,6 +4,7 @@ import type { AppsFilter } from './app-inventory.ts';
 import type {
   LaunchConfirmationAbsent,
   LaunchConfirmationClientOutcome,
+  RuntimeHintWriteReason,
 } from './application-lifecycle-runtime.ts';
 import type { JsonObject } from './json.ts';
 import type { SessionSurface } from './session-surface.ts';
@@ -118,6 +119,8 @@ export type AppOpenResult = AppOpenResultBase &
 
 type AppOpenResultBase = {
   metroForwardedPort?: number;
+  /** The app's dev-server preferences were not written; it reaches Metro on its default port. */
+  metroPreferencesNotWritten?: { reason: RuntimeHintWriteReason };
   session: string;
   warnings?: string[];
   /**
@@ -213,6 +216,13 @@ export type AppListOptions = AgentDeviceRequestOverrides &
 export type AppPushOptions = DeviceCommandBaseOptions & {
   app: string;
   payload: string | JsonObject;
+};
+
+export type AppPullOptions = DeviceCommandBaseOptions & {
+  remotePath: string;
+  localPath: string;
+  appGroup: string;
+  targetApp?: string;
 };
 
 export type AppUninstallOptions = DeviceCommandBaseOptions &

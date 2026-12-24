@@ -18,7 +18,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { processStartTimesDiffer } from '@agent-device/host-kit/process';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
-import type { SessionStore } from '../../../core/session-store.ts';
+import { type SessionStore, ownsBootStop } from '../../../core/session-store.ts';
 import {
   claimHeldByAnotherOwner,
   holdsDeviceInAnotherSession,
@@ -176,7 +176,7 @@ function launchHasPublishedSessionOwner(params: {
   launch: OpenDeviceLaunch;
 }): boolean {
   const session = params.sessionStore.get(params.sessionName);
-  if (!session || session.bootedByOpen !== true) return false;
+  if (!session || !ownsBootStop(session.bootOwnership)) return false;
   const recorded = session.androidLaunchIdentity;
   if (params.launch.identity === undefined) return recorded === undefined;
   if (recorded?.pid !== params.launch.identity.pid) return false;

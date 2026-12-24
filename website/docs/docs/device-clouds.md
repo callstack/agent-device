@@ -1,6 +1,6 @@
 ---
 title: Device clouds
-description: Compare cloud simulators and physical device farms for agent testing. Run a capped iOS session from CI and capture a screenshot with agent-device.
+description: Compare cloud simulators and physical device farms for agent testing. Run iOS tests from Linux CI and save screenshots or video for pull requests.
 ---
 
 [Compare iOS simulator and Android emulator providers](https://router.agent-device.dev/providers) by price per minute, median time to connect, isolation and capabilities. You can compare offers without signing in.
@@ -19,9 +19,18 @@ For an iOS simulator, build the app for the simulator on a Mac or use an existin
 
 ## DeviceRouter
 
-[DeviceRouter by Callstack](https://agent-device.dev/router) is a hosted router for iOS and Android devices. Run `agent-device connect cloud`, and the router picks a provider by price, availability and capabilities. Narrow the pick with `--device`, `--os` and `--needs`. DeviceRouter is in paid Early Access: [join the waitlist](https://agent-device.dev/router) and wait for approval. It is for business use only.
+[DeviceRouter by Callstack](https://agent-device.dev/router) lets you choose a provider or have it find the lowest available rate for your iOS or Android device.
 
-Today the router picks from these providers:
+For CI, install the provider plugins with `agent-device plugins add @agent-device/router` before booking. If automatic installation fails, the CLI can still book a more expensive device. Use `--vendor` to require a specific provider. For Limrun Android, install Android SDK Platform-Tools on the machine running agent-device and put `adb` on PATH.
+
+- **Choose a provider.** [Compare rates and capabilities](https://router.agent-device.dev/providers). After sign-in, run `agent-device connect cloud list --live` to see provider IDs. Add `--vendor <id>` to `agent-device connect cloud` to use only that provider. For example, `--vendor limrun` keeps the request on Limrun even if another provider has capacity.
+- **Let DeviceRouter choose.** Leave out `--vendor`. DeviceRouter tries matching providers in order of price per minute, lowest first. Use `--device`, `--os` and `--needs` to narrow the matches.
+
+**What will I pay?** The provider sets the rate. `--max-usd 0.50` caps the entire session at $0.50. If the cheapest match is full, the next provider may cost more. The cap still applies. [See a 90-second example and how credit holds work](https://router.agent-device.dev/pricing#session-cost).
+
+DeviceRouter is in paid Early Access for business use. [Join the waitlist](https://agent-device.dev/router) and wait for approval.
+
+Available providers:
 
 | Provider | Platforms | Needs |
 | --- | --- | --- |
@@ -37,11 +46,12 @@ Expo Simulators and Simlock pools need no plugin. The table shows which capabili
 | Provider | Platform | Capabilities |
 | --- | --- | --- |
 | Expo Simulators | iOS | `app-install`, `viewer`, `startup-app-url`, `expo-go`, `metro-tunnel` |
-| Expo Simulators | Android | `app-install`, `viewer`, `startup-app-url`, `google-play-services` |
-| Limrun | iOS | `app-install`, `viewer`, `startup-app-url` |
+| Expo Simulators | Android | `app-install`, `viewer`, `startup-app-url`, `google-play-services`, `metro-tunnel` |
+| Limrun | iOS | `app-install`, `viewer`, `startup-app-url`, `metro-tunnel` |
 | Limrun | Android | `app-install`, `viewer`, `startup-app-url`, `adb`, `metro-tunnel` |
 | Revyl | iOS and Android | `app-install`; no viewer and no start-time app URL |
-| ADC | Android phones and Android TV | `app-install`, `adb`, `viewer` |
+| ADC | Android phones | `app-install`, `adb`, `viewer`, `metro-tunnel` |
+| ADC | Android TV | `app-install`, `adb`, `viewer` |
 | run.cloud | iOS and Android | `viewer` |
 
 ### How do I choose an Android emulator for an AI agent?
@@ -54,13 +64,25 @@ If `--platform` is missing, specify the offer’s platform. If `--os` is missing
 
 Use the same `--session <name>` for every device command. If you started the session, run `agent-device disconnect --session <name>` even on failure.
 
-The router offers 30 device profiles: 21 iOS and 9 Android, covering iPhone 15 to 18 Pro Max, iPads, Apple Watch, Pixels and Android TV. Out of the box `connect cloud` routes to providers agent-device supports natively (Expo Simulators). `@agent-device/router` adds the Limrun, Revyl, ADC and run.cloud plugins in one step. The plugins from this repository match your agent-device release, and the run.cloud plugin is pinned to a release the maintainers vetted. To install run.cloud on its own, use `agent-device plugins add @run-cloud/agent-device`, which picks the vetted release. Do not use `npm install @run-cloud/agent-device`: it does not register the plugin with agent-device.
+Out of the box `connect cloud` routes to providers agent-device supports natively (Expo Simulators). `@agent-device/router` adds the Limrun, Revyl, ADC and run.cloud plugins in one step. The plugins from this repository match your agent-device release, and the run.cloud plugin is pinned to a release the maintainers vetted. To install run.cloud on its own, use `agent-device plugins add @run-cloud/agent-device`, which picks the vetted release. Do not use `npm install @run-cloud/agent-device`: it does not register the plugin with agent-device.
 
-`connect cloud` installs `@agent-device/router` and keeps its vendor plugins installed. When one of them is missing, it installs them after sign-in and prints one progress line on stderr. A vendor you already installed keeps its version. Removing a single vendor is not supported: the next `connect cloud` installs it again. If the install fails, for example offline or without npm, `connect cloud` prints the command to run on stderr and books from the providers it already has. Copy that command as printed: a source build adds a release tag to it. The JSON output does not change.
+`connect cloud` installs `@agent-device/router` and keeps its vendor plugins installed. When one of them is missing, it installs them after sign-in and prints one progress line on stderr. A vendor you already installed keeps its version. Removing a single vendor is not supported: the next `connect cloud` installs it again. If the install fails, for example offline or without npm, `connect cloud` prints the command to run on stderr and books from the providers it already has. Copy that command as printed: a source build adds a release tag to it. When the cloud service reports cheaper offers skipped for a missing plugin, `--json` can include `data.cheaperOffers` with `vendor`, `requiredPackage` and `usdPerMinute` for each offer.
 
 ### How do I run an iOS simulator from a Linux sandbox?
 
 Run `agent-device` on Linux. The iOS Simulator runs on a remote Mac, so the Linux runner needs no Xcode installation. For your own app, build for the iOS Simulator on macOS and pass the extracted `.app` to the Linux job. An `.ipa` built for an iPhone won’t run in the simulator. To check the connection without an app build, [take a screenshot of Settings](https://router.agent-device.dev/docs/quickstart).
+
+### How can I keep screenshots and video for a pull request?
+
+For a layout change, [save a screenshot](#capture-an-ios-app-screenshot-for-a-pull-request). For a gesture or a transition, choose a device that supports screen recording. If you already have a Mac with a local simulator, you can [capture both files](/docs/commands#media-and-logs) there.
+
+For a hosted device, [check screen recording support](/docs/capabilities#evidence-and-diagnostics-hosted-provider-sessions) before you book. A live viewer does not guarantee a downloadable video. DeviceRouter has no recording filter in `--needs`. To select Limrun, add `--vendor limrun` to the capped `connect cloud` command below.
+
+- **During the session:** On [Limrun](/docs/limrun#record-the-screen), start recording before the interaction. Stop recording before you disconnect to download the MP4. The recording includes the whole screen.
+- **After the session:** If you use your own BrowserStack, AWS Device Farm, or TestMu AI account, [retrieve the video after you close the session](#retrieve-artifacts-after-close). The provider can take time to prepare it.
+- **Revyl session link:** If you book directly with `connect revyl` on Revyl’s public backend, keep the [session link](/docs/revyl#watch-the-session) from `close`. Members of your Revyl organization can watch the recording there. DeviceRouter sessions do not include this link.
+
+Upload the files you want reviewers to see as CI job artifacts. Check the files for sensitive data before you share them.
 
 ### Capture an iOS app screenshot for a pull request
 
@@ -101,12 +123,19 @@ Device Router shows waived amounts separately. It charges $0 for device pools an
 
 ### Metro hot reload
 
-With a local daemon and a Limrun device, start Metro in your project and run `agent-device open <app> --metro-port 8085` after `connect cloud`. Substitute your port. The client verifies the project before opening the app. No public tunnel is needed. Close or disconnect to remove the route. The capability table above lists what the cloud catalog schedules on, so `metro-tunnel` does not appear for Limrun iOS even though `--metro-port` forwards Metro there.
+To book an ADC Android phone for Metro, use version 0.22.11 or later of both `agent-device` and `@agent-device/adc`. Without `--vendor adc`, DeviceRouter sends a `metro-tunnel` request to another provider even if you name the device. Replace `metro-phone` with a unique session name for each job.
+
+```bash
+agent-device connect cloud --platform android --max-minutes 10 --max-usd 0.50 --vendor adc --needs metro-tunnel --session metro-phone
+```
+
+With a local daemon and an ADC Android phone or a Limrun device, start Metro in your project and run `agent-device open <app> --metro-port 8085 --session metro-phone` after `connect cloud`. Substitute your port. The client verifies the project before opening the app. No public tunnel is needed. When you finish, run `agent-device disconnect --session metro-phone` to remove the route and release the device. For Limrun, book with `--vendor limrun --needs metro-tunnel`. The capability alone also matches public tunnels.
 
 - **Limrun Android:** verified live with a development client and Metro over `adb reverse`.
 - **Limrun iOS:** verified live. `--metro-port` forwards `localhost:<port>` through the instance's destination tunnel with network inspection off. Network capture uses the same tunnel, so a session that already captures traffic must route Metro through it. See [local Metro on Limrun](/docs/limrun#connect-an-app-to-local-metro).
 - **Expo Simulators iOS:** verified live. Run the app in Expo Go and start Metro with `expo start --tunnel`.
-- **Expo Simulators Android:** not offered.
+- **Expo Simulators Android:** use a development APK that accepts a Metro URL. Start a [public Metro tunnel](https://docs.expo.dev/eas/simulators/how-to/iterate-on-your-code/) with `npx expo start --tunnel` before booking. Install the APK and open the development client link in the app. For example, run `agent-device open <package> "<scheme>://expo-development-client/?url=<encoded-public-metro-url>" --session <name>` with your app’s registered scheme and URL-encoded tunnel URL. Keep the custom scheme when naming a package. A plain HTTP URL can fail if the app has no matching handler. With no package, `agent-device open "http://localhost:8081" --session <name>` can open the browser instead. The emulator’s `10.0.2.2` reaches its remote host, so `--metro-port` alone cannot reach your CI container.
+- **ADC Android:** verified live on an Android phone. Fast Refresh preserved app state. `open --metro-port` forwards Metro through the lease’s private ADB server. Metro on ADC Android TV has not been verified. See [local Metro on ADC](/docs/adc#connect-a-development-build-to-local-metro).
 
 ## Bring your own account
 
@@ -127,7 +156,7 @@ Pick the provider whose account and devices you use:
 | Credentials | `BROWSERSTACK_USERNAME`, `BROWSERSTACK_ACCESS_KEY` | The AWS CLI credential chain, such as `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION` | `LT_USERNAME`, `LT_ACCESS_KEY` | `LIMRUN_API_KEY` (optional `LIMRUN_REGION`), or `LIM_*_INSTANCE_*` for an existing instance | `REVYL_API_KEY` (optional `REVYL_API_URL` for another Revyl backend) |
 | Device allocated on | `open` | `open` | `open` | First device command, such as `install` or `open` | First device command, such as `open` |
 | App source | `--provider-app`: `bs://` reference, HTTP(S) URL, or local path | `--aws-app-arn` upload ARN; no install after allocation | `--provider-app`: `lt://` reference, HTTP(S) URL, or local path | `install <id> <path-or-url>`, or `open <asset-name>` for an uploaded asset | `--provider-app`: a public HTTPS URL only, installed when the device starts |
-| Artifacts after `close` | Video, Appium and device logs, dashboard and public links | Video and log files, once AWS finalizes them | Video, Appium, device, network, and command logs, screenshots, dashboard link | None | None |
+| Artifacts after `close` | Video, Appium and device logs, dashboard and public links | Video and log files, once AWS finalizes them | Video, Appium, device, network, and command logs, screenshots, dashboard link | [HAR file if enabled](/docs/limrun#get-artifacts-and-troubleshoot). [Save the recording during the session](/docs/limrun#record-the-screen). | For a session `connect revyl` rents on the public backend (`https://backend.revyl.ai`), the session's Revyl page with its recording; the same link shows the device live while it runs |
 | Port reverse | No; use BrowserStack Local | No | No | Android over ADB; not on iOS | No; publish the app server at a public URL |
 | Live `network dump` | No; the provider owns the network path | No; the provider owns the network path | No; the provider owns the network path | Yes | No; the provider owns the network path |
 

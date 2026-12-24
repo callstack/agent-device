@@ -10,7 +10,17 @@ import { expect, test, vi } from 'vitest';
 import { PNG } from '@agent-device/capture-kit/png';
 import { screenRecordingResourceStore } from '@agent-device/capture-kit/screen-recording-resource-store';
 import { createTestDeviceInventoryGateways } from '@agent-device/device-selection/inventory-gateways-fixtures';
-import { createTestHostEnvironment, mkdtempForTestSync } from '@agent-device/test-kit';
+import type {
+  DebugCrashesResult,
+  PullDebugCrashesRuntimeInput,
+} from '@agent-device/contracts/observability';
+import { localRuntimeOwner } from '@agent-device/contracts/platform-runtime';
+import type { DeviceInfo } from '@agent-device/kernel/device';
+import {
+  createTestHostEnvironment,
+  createUnavailableRuntimeFactsForTest,
+  mkdtempForTestSync,
+} from '@agent-device/test-kit';
 import { createRequestHandler } from '../../__tests__/support/test-device-runtime-gateway.ts';
 import { makeAndroidSession } from '../../__tests__/support/session-factories.ts';
 import { makeSessionStore } from '../../__tests__/support/store-factory.ts';
@@ -209,6 +219,65 @@ test.each(['failure', 'cancellation'] as const)(
     });
   },
 );
+
+test('crash reports are discarded when the request is canceled during binding disposal', async () => {
+  const requestId = 'crash-cleanup-cancellation';
+  const sessionStore = makeSessionStore('canceled-crashes-session-');
+  sessionStore.publish('capture', makeAndroidSession('capture'));
+  const owner = localRuntimeOwner('apple');
+  const pullDebugCrashes = vi.fn(async ({ outDir }: PullDebugCrashesRuntimeInput) => {
+    const localPath = path.join(outDir!, 'A.ips');
+    fs.writeFileSync(localPath, '{}');
+    const report = { name: 'A.ips', relativePath: 'A.ips', category: 'crash', localPath } as const;
+    return {
+      kind: 'debugCrashes',
+      platform: 'apple',
+      deviceId: 'device',
+      matchedCount: 1,
+      pulledCount: 1,
+      reports: [{ ...report, outcome: 'pulled' }],
+      message: 'Pulled 1 crash report',
+    } satisfies DebugCrashesResult;
+  });
+  const factsFor = (device: DeviceInfo) => {
+    const facts = createUnavailableRuntimeFactsForTest(device, owner);
+    return {
+      ...facts,
+      operations: { ...facts.operations, pullDebugCrashes: { available: true } as const },
+    };
+  };
+  const handler = createRequestHandler({
+    host: createTestHostEnvironment(),
+    createCommandSurface: screenshotCommandSurface,
+    logPath: path.join(sessionStore.resolveDaemonStateDir(), 'daemon.log'),
+    token: 'test-token',
+    sessionStore,
+    leaseRegistry: new LeaseRegistry(),
+    deviceInventoryGateways: createTestDeviceInventoryGateways(),
+    deviceRuntimeGateway: {
+      inspectFacts: async (device) => factsFor(device),
+      bind: async ({ device }) => ({
+        device,
+        owner,
+        facts: factsFor(device),
+        operations: { pullDebugCrashes },
+        [Symbol.asyncDispose]: async () => markRequestCanceled(requestId),
+      }),
+      shutdown: async () => {},
+    },
+    trackDownloadableArtifact,
+  });
+  await withHttp(handler, async (post) => {
+    const result = await post({
+      command: 'debug_crashes',
+      session: 'capture',
+      positionals: [],
+      meta: { requestId, clientArtifactPaths: { outDir: '/client/crashes' } },
+    });
+    expect(pullDebugCrashes).toHaveBeenCalledOnce();
+    expect(result.error?.data?.details).toMatchObject({ reason: 'request_canceled' });
+  });
+});
 
 test('a leased screenshot uses the admitted tenant when the capture omits the tenant label', async () => {
   const sessionStore = makeSessionStore('screenshot-lease-tenant-');

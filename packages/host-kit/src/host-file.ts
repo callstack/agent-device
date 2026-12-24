@@ -4,6 +4,7 @@ export {
   removeEmptyHostDirectory,
   accessHostFile,
   chmodHostFile,
+  copyContainedHostFile,
   copyHostFile,
   copyHostPath,
   ensureHostDirectory,

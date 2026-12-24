@@ -8,6 +8,7 @@ import {
   type DeviceRuntimeGateway,
   type RuntimeFacts,
   type RuntimeOperationKey,
+  PLATFORM_RUNTIME_REASONS,
   narrowDeviceBinding,
 } from '@agent-device/contracts/platform-runtime';
 import type { PlatformRequestScope } from '@agent-device/contracts/platform-runtime-host';
@@ -36,15 +37,34 @@ async function finalizeSessionApplicationLifecycle(params: SessionFinalization):
     ...finalizationInput(session, stateDir),
     ...(params.daemonShutdown ? { daemonShutdown: true } : {}),
   };
-  if (!requiresRuntimeHintsClear(runtimeHints)) {
-    const use = finalizeApplicationCloseRuntimeUse;
-    assertLifecycleFacts(await inspectFacts(session.device), use.required, session);
-    await (await bind(session.device, use)).operations.finalizeApplicationClose(input);
+  const facts = await inspectFacts(session.device);
+  const clearHints = requiresRuntimeHintsClear(runtimeHints);
+  const required: readonly RuntimeOperationKey<PlatformRuntimeOperations>[] = clearHints
+    ? finalizeApplicationCloseWithRuntimeHintClearUse.required
+    : finalizeApplicationCloseRuntimeUse.required;
+  // Rebinding an ended provider session would prevent lease release. Skip native cleanup
+  // only when the owner reports that every required operation ended with the session.
+  if (
+    session.lease?.leaseProvider &&
+    facts.device.providerMode === 'provider-runtime' &&
+    required.every((key) => {
+      const fact = facts.operations[key];
+      return (
+        !fact.available &&
+        fact.reason === PLATFORM_RUNTIME_REASONS.providerSessionUnavailable.reason
+      );
+    })
+  ) {
+    if (clearHints) params.onRuntimeHintsCleared?.();
     return;
   }
-  const use = finalizeApplicationCloseWithRuntimeHintClearUse;
-  assertLifecycleFacts(await inspectFacts(session.device), use.required, session);
-  const runtime = await bind(session.device, use);
+  assertLifecycleFacts(facts, required, session);
+  if (!clearHints) {
+    const runtime = await bind(session.device, finalizeApplicationCloseRuntimeUse);
+    await runtime.operations.finalizeApplicationClose(input);
+    return;
+  }
+  const runtime = await bind(session.device, finalizeApplicationCloseWithRuntimeHintClearUse);
   await runtime.operations.finalizeApplicationClose(input);
   await runtime.operations.clearRuntimeHints(runtimeHints);
   params.onRuntimeHintsCleared?.();

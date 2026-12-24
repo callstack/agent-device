@@ -166,6 +166,17 @@ async function openAppleApplication(
   observation: LaunchObservationPort | undefined,
 ): Promise<OpenApplicationOutcome> {
   const timing: MutableOpenTiming = {};
+  if (isIosFamily(binding.device) && input.surface === 'springboard') {
+    const startedAtMs = Date.now();
+    await invokeApplicationOpen({
+      device: binding.device,
+      interactor: await binding.resolveInteractor(input.execution, undefined),
+      positionals: [],
+      execution: input.execution,
+    });
+    timing.openDispatchDurationMs = elapsed(startedAtMs);
+    return { timing };
+  }
   const localIosSimulator = isIosSimulator(binding.device);
   const runner = createRunnerPrewarm(host, binding, input, timing);
   const policy = resolveRunnerPrewarmPolicy(binding.device, input, host.runnerFreeObservation);

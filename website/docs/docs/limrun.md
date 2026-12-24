@@ -131,7 +131,7 @@ agent-device disconnect
 
 Use a selector from your app's snapshot in place of `Continue`.
 
-On Android, agent-device connects to Limrun over an ADB tunnel. Snapshots use the Android snapshot helper, local installs use HTTP delta sync, and port reverse runs over ADB, including the usual reverse setup for a local Metro server. `push` sends the same broadcast as on a local emulator, with the same payload format.
+For Android, install Android SDK Platform-Tools and put `adb` on PATH on the machine running agent-device. The CLI connects to Limrun over an ADB tunnel. Snapshots use the Android snapshot helper, local installs use HTTP delta sync, and port reverse runs over ADB, including the usual reverse setup for a local Metro server. `push` sends the same broadcast as on a local emulator, with the same payload format.
 
 ## Use an iOS simulator
 
@@ -185,7 +185,7 @@ agent-device disconnect
 
 Before launch, agent-device checks that `localhost:8085/status` reports a running Metro and a project root matching this directory or its parent or child. Android uses ADB reverse. It reuses an identical existing mapping and leaves it in place on close. It refuses to overwrite a different mapping. iOS uses the instance’s destination tunnel with only `localhost:8085` and inspection disabled. Neither route needs a public URL or a HAR capture. Close or disconnect releases the route that agent-device created. With `--json`, a successful forward includes `data.metroForwardedPort`. To keep local verification and supply your own route, add `--no-metro-reverse`. To skip Metro verification and forwarding, pass `--metro-host` with the port. Android still creates a reverse for a localhost URL unless `--no-metro-reverse` covers its port.
 
-For an Expo development client, agent-device reads the installed app’s `exp+` scheme on the device. On Android, the selected package supplies the scheme. If the scheme is missing or ambiguous, pass the app’s development URL with `--launch-url`. An explicit `<scheme>://expo-development-client/?url=...` opens without writing Android preferences. Encode the Metro address in the URL, for example `http%3A%2F%2Flocalhost%3A8085`. Bare React Native builds must allow writing their dev-server settings.
+For an Expo development client, agent-device reads the installed app’s `exp+` scheme on the device. On Android, the selected package supplies the scheme. If the scheme is missing or ambiguous, pass the app’s development URL with `--launch-url`. An explicit `<scheme>://expo-development-client/?url=...` opens without writing Android preferences. Encode the Metro address in the URL, for example `http%3A%2F%2Flocalhost%3A8085`. Bare React Native builds must allow writing their dev-server settings through `adb shell run-as`. The default Limrun Android image refuses `run-as` for every app. On such a device, run Metro on port 8081 and open with `--metro-port 8081`: the app uses its default dev-server port, so `open` writes no setting, forwards `tcp:8081` as usual, and reports `data.metroPreferencesNotWritten` with `reason: "android_run_as_unavailable"`. While that forward is active, later opens and deep links in the same session can omit `--metro-port`. Any other port fails with `UNSUPPORTED_OPERATION` and that reason.
 
 On iOS, automatic launch URL discovery for an installed Expo dev client requires an HTTPS Limrun instance URL, one installed owner for its `exp+` scheme, and Metro runtime information. For a plaintext attachment, pass the URL explicitly with `agent-device open <app> --launch-url <url>`. If a launch prompt appears, inspect it with `agent-device alert get` and answer it with `agent-device alert accept --label "<open button>"` or `agent-device alert dismiss --label "<cancel button>"`.
 
@@ -217,7 +217,7 @@ agent-device perf memory sample --json
 agent-device perf memory snapshot --kind memory-report --out ./memory-report.txt
 ```
 
-A memory sample waits up to five seconds for the next live sample of the session app. It reports the physical footprint and its peak in bytes, the figures Xcode's memory gauge shows. Footprint is not resident memory, so do not compare it with a local simulator sample. A memory report is a text file with the simulator's `leaks`, `heap -s`, and `vmmap --summary` output for the app process. The app must be running, and only apps you installed can be inspected. One report or stack sample runs at a time on an instance. Frame statistics, memgraph files, CPU profiles, and native traces remain unavailable on Limrun iOS.
+A memory sample waits up to five seconds for the next live sample of the session app. It reports the physical footprint and its peak in bytes, the figures Xcode's memory gauge shows. Footprint is not resident memory, so do not compare it with a local simulator sample. A memory report is a text file with the simulator's `leaks`, `heap -s`, and `vmmap --summary` output for the app process. The app must be running, and only apps you installed can be inspected. For an iOS system app such as Settings, a sample reports unavailable with the reason `limrun_perf_system_app_not_sampled`. One report or stack sample runs at a time on an instance. Frame statistics, memgraph files, CPU profiles, and native traces remain unavailable on Limrun iOS.
 
 ## Read iOS app logs
 

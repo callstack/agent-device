@@ -1,14 +1,16 @@
 import {
+  APP_LOG_REDACTION_INCOMPLETE_REASON,
   ensureAppLogPath,
-  redactAppLogText,
   resolveAppLogRedactionPatterns,
   resolveAppLogRotationConfig,
   rotateAppLogIfNeeded,
 } from '@agent-device/capture-kit/app-log-files';
+import { redactAppLogTextsBounded } from '@agent-device/capture-kit/bounded-redaction';
 import type { AppLogOutputSink } from '@agent-device/contracts/app-log-runtime';
 import fs from 'node:fs';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { openVerifiedFileForAppend, openVerifiedFileForRead } from '@agent-device/host-kit/file';
+import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { requireManagedSessionArtifactPath } from '@agent-device/daemon-contracts/session-artifact-paths';
 
 export async function openAppLogOutput(
@@ -40,14 +42,32 @@ export async function openAppLogOutput(
       output = openAppendOutput(pathname);
     }
   };
+  // A refused batch drops its lines silently to the app; the host hears once per sink, with the
+  // owner's reason and never the text or the patterns. The stream keeps serving rather than
+  // stalling the daemon on a slow rule.
+  let refusalReported = false;
+  const reportDroppedLines = () => {
+    if (refusalReported) return;
+    refusalReported = true;
+    emitDiagnostic({
+      level: 'warn',
+      phase: 'app_log_output_lines_dropped',
+      data: { reason: APP_LOG_REDACTION_INCOMPLETE_REASON },
+    });
+  };
+  const writeRedactedLines = async (lines: readonly string[]) => {
+    const results = await redactAppLogTextsBounded(
+      lines.map((line) => ({ text: `${line}\n`, complete: false })),
+      patterns,
+    );
+    if (results === undefined) reportDroppedLines();
+    else await writeOutput(output, results.map((result) => result.text).join(''));
+  };
   const writeText = async (text: string) => {
     const combined = `${pending}${text}`;
     const lines = combined.split('\n');
     pending = lines.pop() ?? '';
-    await writeOutput(
-      output,
-      lines.map((line) => redactAppLogText(`${line}\n`, patterns)).join(''),
-    );
+    await writeRedactedLines(lines);
     await rotateIfNeeded();
   };
   return {
@@ -56,7 +76,7 @@ export async function openAppLogOutput(
       disposal ??= enqueue(async () => {
         if (pending) {
           // Ended with its newline, so the next writer starts a line and a reader sees this one.
-          await writeOutput(output, redactAppLogText(`${pending}\n`, patterns));
+          await writeRedactedLines([pending]);
           pending = '';
         }
         await closeOutput(output);

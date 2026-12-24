@@ -116,7 +116,7 @@ extension RunnerTests {
     /// Set when `app` is a system surface served in place over the still-bound session app (#2438).
     var systemSurface: SystemSurfaceHost? = nil
     var observation: SnapshotObservationPayload? = nil
-    /// Set when `app` is SpringBoard serving a coordinate tap in place (iOS only).
+    /// Set when `app` is SpringBoard serving a command directly in place (iOS only).
     var servesSpringboard = false
   }
 
@@ -559,6 +559,41 @@ extension RunnerTests {
       )))
 #endif
     }
+    if let rawSurface = command.surface?.trimmedNonEmpty,
+      rawSurface.lowercased() != "app",
+      command.resolvedIosSurface == nil
+    {
+      return .response(Response(
+        ok: false,
+        error: ErrorPayload(
+          code: RunnerWireErrorCode.invalidArgs,
+          message: "Invalid runner surface: \(rawSurface). Use springboard."
+        )
+      ))
+    }
+    if command.resolvedIosSurface == .springboard {
+      if command.command == .terminate || command.command == .activate {
+        return .response(Response(
+          ok: false,
+          error: ErrorPayload(
+            code: RunnerWireErrorCode.invalidArgs,
+            message: "\(command.command.rawValue) does not accept surface 'springboard'"
+          )
+        ))
+      }
+#if os(iOS)
+      if command.traits.isInteraction { applyInteractionStabilizationIfNeeded() }
+      return .context(ActiveCommandContext(app: springboard, servesSpringboard: true))
+#else
+      return .response(Response(
+        ok: false,
+        error: ErrorPayload(
+          code: "UNSUPPORTED_OPERATION",
+          message: "surface 'springboard' is supported on iOS and iPadOS runners only"
+        )
+      ))
+#endif
+    }
     if routeToSpringboard {
       return .context(ActiveCommandContext(app: springboard, servesSpringboard: true))
     }
@@ -579,11 +614,11 @@ extension RunnerTests {
 #if os(iOS) || os(watchOS)
       return .context(ActiveCommandContext(app: resolveAppWithoutActivation(command: command)))
 #else
-      // The platform exception, written once: `SystemSurfaceHostRegistry` registers no hosts on tvOS,
-      // visionOS, or macOS, so nothing is ever served in place there and such a command keeps the
-      // activation route this axis found it on. The host never sends either command here on macOS —
-      // `alert` answers through the helper and `action-button` is refused by its owner fact before
-      // dispatch — so this route is reached only by the tvOS and visionOS runners.
+      // Activating a stopped target during the launch-confirmation poll starts it without
+      // the URL before PineBoard can present the prompt.
+      if systemModalHost == .pineboard, command.command == .alert {
+        return .context(ActiveCommandContext(app: resolveAppWithoutActivation(command: command)))
+      }
       return prepareActivatedTarget(command: command)
 #endif
     case .existingApp:
@@ -622,6 +657,21 @@ extension RunnerTests {
   /// `notRunningRefusal` because it is only meaningful once nothing is presented (#2890).
   @MainActor
   private func prepareActivatedTarget(command: Command) -> ActiveCommandPreparation {
+    if systemModalHost == .pineboard, command.command == .snapshot || command.command == .remotePress {
+      let target = resolveAppWithoutActivation(command: command)
+      if target.state != .runningForeground, let host = systemModalHostApp {
+        let deadline = Date().addingTimeInterval(systemModalProbeBudget)
+        let blocked = try? (firstBlockingSystemModal(in: host, deadline: deadline) != nil)
+        // Capture has its own bounded modal probe. A remote press goes straight to current focus.
+        if blocked == nil, command.command == .remotePress {
+          return .response(Response(ok: false, error: ErrorPayload(
+            code: RunnerWireErrorCode.observationUnavailable,
+            message: "Remote press not sent because the runner could not read the PineBoard prompt state."
+          )))
+        }
+        if blocked != false { return .context(ActiveCommandContext(app: target)) }
+      }
+    }
     if let presented = presentedSystemSurfaceHost() {
       // Serve and drive the presented surface IN PLACE: never activate it (that cancels what it
       // presents) and never adopt it as the cached session target, so once it is gone the next
@@ -787,6 +837,9 @@ extension RunnerTests {
     _ command: Command
   ) -> Bool? {
 #if os(iOS)
+    if command.resolvedIosSurface == .springboard && isCoordinateOnlyTap(command) {
+      return false
+    }
     guard command.command == .keyboardPress || command.needsVoiceOverForeground || isCoordinateOnlyTap(command) else {
       return false
     }
@@ -835,7 +888,18 @@ extension RunnerTests {
     guard CGRect(origin: .zero, size: screen).contains(point)
       || CGRect(x: 0, y: 0, width: screen.height, height: screen.width).contains(point)
     else { return false }
-    guard let springboardPid = Self.processIdentifier(of: springboard) else { return false }
+    return springboardOwns(point: point)
+#else
+    return false
+#endif
+  }
+
+  @MainActor
+  func springboardOwns(point: CGPoint) -> Bool {
+#if os(iOS)
+    guard let springboardPid = Self.processIdentifier(of: springboard), springboardPid > 0 else {
+      return false
+    }
     return RunnerAXSnapshotBridge.processIdentifierOfElement(at: point) == springboardPid
 #else
     return false
