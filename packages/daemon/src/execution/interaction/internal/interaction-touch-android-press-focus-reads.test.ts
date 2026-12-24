@@ -225,10 +225,11 @@ test('an unknown focus after the press reads the blocking dialog again after the
   const response = await pressInApp(observation);
 
   expect(response).toMatchObject({ ok: true });
-  // The shared read walks both window dumps. The escape guard's foreground read walks the window and
-  // activity dumps. The after-command check walks both window dumps again, so it is not older than
-  // the guard's reads. Separate reads cost 10: the guard also read app focus over the same dumps.
-  expect(dumps).toEqual({ pre: 1, post: 8 });
+  // The shared read walks both window dumps. The escape guard's foreground read walks both window
+  // dumps and the activity dump. The after-command check walks both window dumps again, so it is not
+  // older than the guard's reads. Separate reads cost 9: the guard also read app focus over the same
+  // window dumps.
+  expect(dumps).toEqual({ pre: 1, post: 7 });
 });
 
 test('a blocking dialog that appears during the escape guard reads after an unknown focus is reported', async () => {
