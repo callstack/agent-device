@@ -1,7 +1,7 @@
 import { createServer } from 'node:https';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { createConnection, createServer as createSocketServer } from 'node:net';
 import { mkdtempForTest } from '@agent-device/test-kit';
 import path from 'node:path';
@@ -89,6 +89,27 @@ it.skipIf(process.platform === 'win32')(
     const closing = tunnel.close();
     await expect(opening).rejects.toMatchObject({ code: 'DEVICE_NOT_FOUND' });
     await closing;
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
+  'consumes a failed bind even when the caller immediately cancels',
+  async () => {
+    const caller = new AbortController();
+    const tunnel = prepareAdb(
+      { url: new URL('wss://adc.test'), token: 'lease' },
+      {},
+      caller.signal,
+    );
+    // A missing parent makes the real socket bind emit an error on the next tick.
+    await rmdir(path.dirname(tunnel.serial.slice('localfilesystem:'.length)));
+    try {
+      const opening = tunnel.connect();
+      caller.abort();
+      await expect(opening).rejects.toMatchObject({ syscall: 'listen' });
+    } finally {
+      await tunnel.close();
+    }
   },
 );
 

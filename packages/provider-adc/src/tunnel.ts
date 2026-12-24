@@ -113,13 +113,15 @@ export function prepareAdb(access: Attach, env: NodeJS.ProcessEnv, signal: Abort
   }
   const startup = AbortSignal.any([signal, closed.signal]);
   async function listen(server: Server, address: string) {
-    const listening = once(server, 'listening', { signal: startup });
-    server.listen(address);
+    // Close can suppress 'listening'. Caller cancellation must not detach the
+    // error handler before a failed bind emits its error on the next tick.
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    server.once('error', reject).once('close', resolve).once('listening', resolve);
     try {
-      await listening;
-    } catch (error) {
-      startup.throwIfAborted();
-      throw error;
+      server.listen(address);
+      await promise;
+    } finally {
+      server.off('error', reject).off('close', resolve).off('listening', resolve);
     }
   }
   async function connect() {
