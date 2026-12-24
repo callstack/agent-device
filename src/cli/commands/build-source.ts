@@ -30,7 +30,7 @@ const BUILD_REASONS = {
 
 type FileEntry = { path: string; bytes: number; edited: boolean; target?: string };
 type Link = FileEntry & { target: string };
-type Preview = {
+export type Preview = {
   projectDir: string;
   files: FileEntry[];
   untracked: string[];
@@ -250,11 +250,13 @@ async function stageSources(
   return preview;
 }
 
+export type BuildCleanup = { outDir: string; keep?: boolean; pending?: Promise<unknown> };
+
 export async function withBuildSource<T>(
   host: HostEnvironment,
   extra: string[],
   signal: AbortSignal,
-  consume: (preview: Preview, sourceDir: string) => Promise<T>,
+  consume: (preview: Preview, sourceDir: string, cleanup: BuildCleanup) => Promise<T>,
 ) {
   function stagingError(error: unknown): never {
     if (signal.aborted) throw createRequestCanceledError();
@@ -262,14 +264,29 @@ export async function withBuildSource<T>(
     const message = 'Could not stage build source.';
     throw new AppError('COMMAND_FAILED', message, BUILD_REASONS.staging, error);
   }
-  const dir = await makeHostTemporaryDirectory('agent-device-build-').catch(stagingError);
+  const root = await makeHostTemporaryDirectory('agent-device-build-').catch(stagingError);
+  const source = path.join(root, 'source');
+  const cleanup: BuildCleanup = { outDir: path.join(root, 'output') };
+  const remove = async () => {
+    for (const dir of cleanup.keep ? [source, cleanup.outDir] : [root])
+      await fs
+        .rm(dir, { recursive: true, force: true })
+        .catch(() =>
+          writeStderr(`Warning: Could not remove temporary build folder ${JSON.stringify(dir)}.\n`),
+        );
+  };
   try {
-    const preview = await stageSources(host, new Set(extra), dir, signal).catch(stagingError);
+    await fs.mkdir(source).catch(stagingError);
+    await fs.mkdir(cleanup.outDir).catch(stagingError);
+    const preview = await stageSources(host, new Set(extra), source, signal).catch(stagingError);
     if (signal.aborted) throw createRequestCanceledError();
-    return await consume(preview, dir);
+    return await consume(preview, source, cleanup);
   } finally {
-    await fs.rm(dir, { recursive: true, force: true }).catch(() => {
-      writeStderr(`Warning: Could not remove temporary build folder ${JSON.stringify(dir)}.\n`);
-    });
+    if (cleanup.pending) {
+      writeStderr(
+        `Warning: Builder still using ${JSON.stringify(root)}. Remove it after the builder exits.\n`,
+      );
+      void cleanup.pending.then(remove, remove);
+    } else await remove();
   }
 }

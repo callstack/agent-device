@@ -157,7 +157,7 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
         registerDiagnosticSensitiveValue(ctx.effectiveFlags.daemonAuthToken);
       let logTailStopper: (() => void) | null = null;
       try {
-        if (command === 'build') {
+        if (isBuildPreview(command, parsed.flags)) {
           const { previewBuild } = await import('./cli/commands/build.ts');
           return await previewBuild(host, parsed.flags);
         }
@@ -223,6 +223,15 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
                 cloudLocation: { stateDir: ctx.daemonPaths.baseDir, session: ctx.sessionName },
               }),
             });
+            if (command === 'build') {
+              const { sendBuild } = await import('./cli/commands/build.ts');
+              const { stateDir, remoteConfig, daemonBaseUrl } = parsed.flags;
+              return await sendBuild(
+                host,
+                { ...ctx.effectiveFlags, stateDir, remoteConfig, daemonBaseUrl },
+                client,
+              );
+            }
             await dispatchCliCommand(ctx, client, replayTestReporterRuntime, commandProgress, {
               clientFor: (config, clientHost, attachment) => {
                 const raw = resolveRunTransport(deps, clientHost);
@@ -364,6 +373,14 @@ type CliRunContext = {
   devicePin: DevicePin | undefined;
 };
 
+function isBuildPreview(command: string, flags: CliFlags) {
+  return command === 'build' && !flags.sendSource;
+}
+
+function readsConnectionDefaults(command: string) {
+  return command !== 'connect' && command !== 'connection';
+}
+
 async function resolveRunContextOrExit(
   parsed: ReturnType<typeof resolveCliOptions>,
   base: {
@@ -378,10 +395,12 @@ async function resolveRunContextOrExit(
   try {
     const { resolveCommandConnection, selectCommandSession } =
       await import('./cli/connection/command-connection.ts');
+    const usesSessions =
+      !isBuildPreview(base.command, parsed.flags) && runsOnRemoteConnection(base.command);
     const session = selectCommandSession({
       ...base,
       flags: parsed.flags,
-      takesSession: runsOnRemoteConnection(base.command),
+      takesSession: usesSessions,
     });
     const binding = resolveBindingSettings({
       env: base.host.env,
@@ -401,8 +420,7 @@ async function resolveRunContextOrExit(
     }
     // A leased remote config, or a connect without one (it always leases through a provider), needs
     // an explicit session before anything is resolved or leased (#3931).
-    const leasedRemoteConfig =
-      parsed.remoteConfigLeaseProvider && runsOnRemoteConnection(base.command);
+    const leasedRemoteConfig = parsed.remoteConfigLeaseProvider && usesSessions;
     const leasedConnect = base.command === 'connect' && !flags.remoteConfig;
     if (flags.session === undefined && (leasedRemoteConfig || leasedConnect)) {
       throw remoteSessionRequiredError(parsed.remoteConfigLeaseProvider);
@@ -412,11 +430,8 @@ async function resolveRunContextOrExit(
       session,
       flags,
       explicitFlagKeys,
-      readDefaults:
-        base.command !== 'connect' &&
-        base.command !== 'connection' &&
-        runsOnRemoteConnection(base.command),
-      materializes: shouldMaterializeRemoteConnection(base.command),
+      readDefaults: usesSessions && readsConnectionDefaults(base.command),
+      materializes: usesSessions && shouldMaterializeRemoteConnection(base.command),
       command: base.command,
     });
     const cloud = await import('./cli/connection/active-connection.ts');
@@ -427,7 +442,7 @@ async function resolveRunContextOrExit(
           module.releaseExpiredProxyFrontLease(base.host, state, attachment),
         ),
       command: base.command,
-      usesSessions: runsOnRemoteConnection(base.command),
+      usesSessions,
       forget: effectiveFlags.forget,
       stateDir: daemonPaths.baseDir,
       host: base.host,

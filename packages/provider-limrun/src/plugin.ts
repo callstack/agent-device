@@ -54,6 +54,10 @@ export function limrunPlugin(options: LimrunPluginOptions = {}): ProviderAgentDe
         provider: LIMRUN_PROVIDER,
         credentials: limrunCredentialDeclaration(),
         connection: LIMRUN_CONNECTION,
+        build: {
+          run: async (request, context) =>
+            (await import('./build.ts')).runLimrunBuild(request, context),
+        },
         hostedAttachment: {
           inspect: (input) => {
             const { ios, android } = hostedLimrunCredentials(input).instances ?? {};

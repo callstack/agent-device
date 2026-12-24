@@ -61,6 +61,36 @@ function splitCredentialScheme(trimmed: string): { scheme?: string; credential?:
   return credential ? { scheme: trimmed.slice(0, gap), credential } : {};
 }
 
+// Keep a record boundary unless it would split a credential. The caller
+// supplies complete records, so an ordinary suffix stays with its own line.
+export function createInstanceRecordScrubber(
+  values: Iterable<string | undefined>,
+  emit: (line: string) => void,
+) {
+  const secrets = instanceSecrets(values);
+  let pending = '';
+  function flush() {
+    if (pending) emit(pending);
+    pending = '';
+  }
+  function push(record: string) {
+    const combined = pending + record;
+    const held = longestCredentialPrefixAtTheEnd(combined, secrets);
+    const crosses = (secret: string) => {
+      const start = combined.indexOf(secret, Math.max(0, pending.length - secret.length + 1));
+      return start >= 0 && start < pending.length;
+    };
+    if (pending && held <= record.length && !secrets.some(crosses)) flush();
+    pending = safeInstanceErrorText(pending + record, secrets);
+    if (!held) flush();
+    else if (pending.length > 8192 + held) {
+      emit(pending.slice(0, -held));
+      pending = pending.slice(-held);
+    }
+  }
+  return { push, flush };
+}
+
 /**
  * A scrubber for one authenticated stream, safe across chunk boundaries.
  *

@@ -2,6 +2,9 @@ export type { ProviderPluginHost, RunHostCommand } from '@agent-device/plugins/h
 export type { AttachmentInput, AttachmentJson } from '@agent-device/contracts/hosted-attachment';
 export type {
   AgentDevicePlugin,
+  BuildContext,
+  BuildRequest,
+  BuildSupport,
   HostedAttachmentSupport,
   MacOsPlatformLeafContribution,
   PlatformBackgroundProcess,

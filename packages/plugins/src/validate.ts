@@ -574,6 +574,11 @@ function readProviderContribution(value: Record<string, unknown>): string {
   assertCredentials(value.credentials);
   if (value.connection !== undefined) assertConnection(value.connection);
   if (
+    value.build !== undefined &&
+    (!isRecord(value.build) || typeof value.build.run !== 'function')
+  )
+    throw invalidPlugin('Plugin build must provide run(request, context)');
+  if (
     value.hostedAttachment !== undefined &&
     (!isRecord(value.hostedAttachment) ||
       typeof value.hostedAttachment.inspect !== 'function' ||

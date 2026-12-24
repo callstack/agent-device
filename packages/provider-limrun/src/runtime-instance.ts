@@ -28,18 +28,23 @@ export function resolveLimrunRuntimeInstance(options: {
   ]);
 }
 
-export async function resolveLimrunRentalRecoveryPrincipal(
-  client: Limrun,
-): Promise<string | undefined> {
+export async function limrunHeaderOptions(client: Limrun) {
   // The SDK retains its constructor-resolved overrides here, including those from its environment.
-  // If a future SDK no longer exposes this shape, the runtime cannot prove its recovery scope.
   const { isRecord } = await import('@agent-device/kernel/record');
   const options: unknown = Reflect.get(client, '_options');
   if (!isRecord(options)) return undefined;
-  const defaults = options.defaultHeaders;
-  if (defaults !== undefined && !isRecord(defaults)) return undefined;
+  const { defaultHeaders } = options;
+  if (defaultHeaders !== undefined && !isRecord(defaultHeaders)) return undefined;
+  return { defaultHeaders };
+}
+
+export async function resolveLimrunRentalRecoveryPrincipal(
+  client: Limrun,
+): Promise<string | undefined> {
+  const options = await limrunHeaderOptions(client);
+  if (!options) return undefined;
   const customHeaderNames = [
-    ...new Set(Object.keys(defaults ?? {}).map((name) => name.toLowerCase())),
+    ...new Set(Object.keys(options.defaultHeaders ?? {}).map((name) => name.toLowerCase())),
   ]
     .filter((name) => name !== 'authorization')
     .sort();

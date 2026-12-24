@@ -59,6 +59,12 @@ test('loads a local provider that declares holdsCloudDevice and forgetsEndedConn
   ).toHaveLength(1);
 });
 
+test('a provider builder must supply run', () => {
+  const plugin = providerWithCapabilities(localConnection);
+  const invalid = { ...plugin, contributes: [{ ...plugin.contributes[0], build: {} }] };
+  expect(appError(() => validateAgentDevicePlugin(invalid)).details?.reason).toBe('invalid_plugin');
+});
+
 function providerWithHostedAttachment(hostedAttachment: unknown) {
   const plugin = providerWithCapabilities(localConnection);
   return { ...plugin, contributes: [{ ...plugin.contributes[0], hostedAttachment }] };

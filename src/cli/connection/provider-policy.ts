@@ -91,7 +91,7 @@ export async function primeProviderConnection(
   if (provider === undefined || ROUTING_PROVIDER_IDENTITIES.includes(provider)) return;
   await primePluginConnections(env);
   if (pluginConnectionCapabilities(provider, env) !== undefined) return;
-  const unavailable = unavailableConnectPluginError(provider, env);
+  const unavailable = unavailableProviderPluginError(provider, env);
   if (unavailable) throw unavailable;
 }
 
@@ -119,7 +119,7 @@ export async function readConnectProvider(
   if (isConnectProviderName(provider, env)) {
     return provider;
   }
-  const pluginError = unavailableConnectPluginError(provider, env);
+  const pluginError = unavailableProviderPluginError(provider, env);
   if (pluginError) throw pluginError;
   throw new AppError(
     'INVALID_ARGS',
@@ -168,7 +168,7 @@ export async function admitProviderForRoute(
   await primePluginConnections(env);
   if (route !== 'drives-connection') return;
   if (pluginConnectionCapabilities(provider, env) !== undefined) return;
-  const unavailable = unavailableConnectPluginError(provider, env);
+  const unavailable = unavailableProviderPluginError(provider, env);
   if (unavailable) throw unavailable;
 }
 
@@ -186,7 +186,7 @@ export function providerRouteForConnection(options: {
     : 'drives-connection';
 }
 
-function unavailableConnectPluginError(
+export function unavailableProviderPluginError(
   provider: string,
   env: NodeJS.ProcessEnv,
 ): AppError | undefined {

@@ -1,16 +1,34 @@
+import { createAgentDeviceClient } from '@agent-device/client';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
-import { runCmdSync } from '@agent-device/host-kit/command';
+import { runCmd, runCmdSync } from '@agent-device/host-kit/command';
 import {
   mkdtempForTestSync,
+  pluginSource,
+  selectPlugin,
   withCapturedStderrAsync,
   withCapturedStdoutAsync,
 } from '@agent-device/test-kit';
+import * as store from '@agent-device/plugins/store';
+import type { AgentDeviceDaemonTransport } from '@agent-device/contracts/client';
+import type { BuildSupport } from '@agent-device/plugins/contract';
+import type { AppError } from '@agent-device/kernel/errors';
+import limrun from '@agent-device/limrun';
+import { approvedBuild } from '../build-run.ts';
+import { previewBuild, sendBuild } from '../build.ts';
+import { parseArgs } from '../../parser/args.ts';
 import { runCli } from '../../../cli.ts';
 import { withBuildSource } from '../build-source.ts';
 
+vi.mock('@limrun/api', () => ({
+  default: class {
+    constructor() {
+      assert.fail('unexpected vendor client');
+    }
+  },
+}));
 afterEach(() => vi.restoreAllMocks());
 
 function checkout(files: Record<string, string> = {}) {
@@ -87,7 +105,12 @@ test('lists all tracked omissions and accepts only explicit overrides through th
   write('extra', 'x');
   write('edited', 'new');
   const sendToDaemon = vi.fn();
-  const env = { ...host.env, AGENT_DEVICE_SEND_FILE: '.env.test', GIT_DIR: 'wrong' };
+  const env = {
+    ...host.env,
+    AGENT_DEVICE_SEND_FILE: '.env.test',
+    AGENT_DEVICE_SEND_SOURCE: 'true',
+    GIT_DIR: 'wrong',
+  };
   const run = (...args: string[]) =>
     withCapturedStdoutAsync(() => runCli(['build', ...args], { sendToDaemon }, { cwd, env }));
   const { data } = JSON.parse(await run('--json'));
@@ -102,7 +125,18 @@ test('lists all tracked omissions and accepts only explicit overrides through th
     { path: 'gone', reason: 'missing' },
     { path: 'local', reason: 'hidden-edits' },
   ]);
-  const summary = await run();
+  const summary = await run(
+    '--builder',
+    'fake',
+    '--platform',
+    'ios',
+    '--scheme',
+    'Demo',
+    '--max-build-minutes',
+    '5',
+  );
+  assert.match(summary, /Would send 2 files, 4 bytes to fake/);
+  assert.match(summary, /file names only/);
   assert.doesNotMatch(summary, /"clean"|"gone"/);
   assert.match(summary, /Omitted 1 \(missing\)/);
   assert.match(summary, /"edited".*\[edited\]/);
@@ -132,6 +166,400 @@ test('limits text omissions and keeps every path in JSON', async () => {
   assert.equal(text.match(/\.pem/g)?.length, 20);
   assert.equal((await preview()).omitted.length, 25);
 });
+
+const approvalArgs =
+  'build --builder fake --platform ios --max-build-minutes 5 --build-key-env FIXTURE --send-source --session demo --udid sim'.split(
+    ' ',
+  );
+const approval = parseArgs(approvalArgs).flags;
+
+function fakeBuilder(run: BuildSupport['run']) {
+  const provider = {
+    kind: 'provider',
+    provider: 'fake',
+    credentials: { variables: [] },
+    build: { run },
+    setup: () => assert.fail('device setup'),
+  };
+  vi.spyOn(store, 'storePluginCandidates').mockResolvedValue([
+    { source: 'store', load: () => ({ apiVersion: 3, contributes: [provider] }) },
+  ]);
+  return buildHost();
+}
+
+function buildHost() {
+  const { host } = checkout({ app: 'source', '.env': 'omitted' });
+  return { ...host, env: { ...host.env, FIXTURE: 'fixture-value', DEVICE: 'unrelated' } };
+}
+
+const id = 'org.example.Demo';
+const device = {
+  platform: 'ios',
+  name: 'iPhone',
+  kind: 'simulator',
+  target: 'mobile',
+  id: 'sim',
+  booted: true,
+};
+
+function openReply(scenario: string) {
+  const snapshot = { nodes: [], targetActivation: scenario === 'activation' || undefined };
+  return {
+    ...device,
+    device: device.name,
+    appBundleId: scenario === 'wrong open' ? 'other' : id,
+    snapshot: scenario === 'missing snapshot' ? undefined : snapshot,
+    initialSnapshotError:
+      scenario === 'capture' ? { code: 'COMMAND_FAILED', message: 'capture' } : undefined,
+  };
+}
+
+function capabilitiesReply(scenario: string) {
+  if (scenario === 'missing') throw new Error('device missing');
+  return {
+    device: {
+      ...device,
+      booted: scenario !== 'stopped',
+      kind: scenario === 'physical' ? 'device' : 'simulator',
+    },
+    availableCommands: ['install', 'prepare'].filter((cmd) => scenario !== 'no ' + cmd),
+  };
+}
+
+function stateReply(scenario: string, prepared: boolean) {
+  return {
+    platform: 'ios',
+    appBundleId: scenario === 'other app' ? 'other' : id,
+    source: prepared && scenario !== 'session' ? 'runner' : 'session',
+    state: scenario === 'background' ? 'runningBackground' : 'runningForeground',
+  };
+}
+
+function fakeDevice(scenario = '', controller = new AbortController()) {
+  const calls: string[] = [];
+  const sendToDaemon: AgentDeviceDaemonTransport = async (request) => {
+    const { command, positionals, session, flags } = request;
+    calls.push(command);
+    assert.equal(session, 'demo');
+    assert.equal(flags?.udid, 'sim');
+    const ok = (data: Record<string, unknown>) => ({ ok: true as const, data });
+    if (command === 'capabilities') return ok(capabilitiesReply(scenario));
+    if (scenario === `cancel ${command}`) {
+      controller.abort();
+      throw controller.signal.reason;
+    }
+    if (command === 'install') {
+      const appPath = positionals?.at(-1);
+      assert.equal(fs.readFileSync(appPath!, 'utf8'), 'download');
+      if (scenario === 'install') throw new Error('install refused');
+      return ok({ platform: 'ios', app: id, appPath, bundleId: id });
+    }
+    if (command === 'open') {
+      assert.equal(positionals?.[0], id);
+      assert.equal(flags?.postGestureStabilization, false);
+      return ok(openReply(scenario));
+    }
+    if (command === 'prepare') {
+      assert.equal(positionals?.[0], 'ios-runner');
+      return ok({ action: 'ios-runner', deviceId: device.id });
+    }
+    assert.equal(command, 'appstate');
+    return ok(stateReply(scenario, calls.includes('prepare')));
+  };
+  return { calls, sendToDaemon, client: createAgentDeviceClient({}, { transport: sendToDaemon }) };
+}
+
+function artifact(outDir: string) {
+  const artifactPath = path.join(outDir, 'app.tar.gz');
+  fs.writeFileSync(artifactPath, 'download');
+  return { artifactPath };
+}
+
+test.each([
+  [true, true],
+  [false, true],
+  [false, false],
+])('runs the approved CLI on the selected simulator (ended=%s, json=%s)', async (ended, json) => {
+  const { calls, sendToDaemon } = fakeDevice();
+  let root = '';
+  const host = fakeBuilder(async (request, ctx) => {
+    root = path.dirname(request.sourceDir);
+    assert.equal(request.outDir, path.join(root, 'output'));
+    assert.deepEqual(calls, ['capabilities']);
+    assert.equal(request.target, undefined);
+    assert.equal(request.maxMinutes, 5);
+    assert.deepEqual(ctx.env, { AGENT_DEVICE_BUILD_KEY: 'fixture-value' });
+    assert.deepEqual(fs.readdirSync(request.sourceDir), ['app']);
+    ctx.started({ id: 'queued' });
+    ctx.log('retained app ' + ctx.env.AGENT_DEVICE_BUILD_KEY);
+    if (ended) ctx.ended();
+    return artifact(request.outDir);
+  });
+  const log = await withCapturedStderrAsync(async () => {
+    const text = await withCapturedStdoutAsync(() =>
+      runCli(json ? [...approvalArgs, '--json'] : approvalArgs, { sendToDaemon }, host),
+    );
+    if (!json) return assert.match(text, /confirmed org.example.Demo in demo/);
+    const { data } = JSON.parse(text);
+    expect(data).toMatchObject({
+      stage: 'confirmed',
+      session: 'demo',
+      bundleId: id,
+      job: { id: 'queued', state: ended ? 'ended' : 'running' },
+    });
+    if (!ended)
+      assert.equal(
+        data.warning,
+        `Build ${data.buildId}. Job queued may still be running. It stops after at most 5 minutes.`,
+      );
+    assert.doesNotMatch(text, /failed|fixture-value/);
+  });
+  assert.match(log, /file names only.*\nBuild .*\nJob queued\nretained app \[redacted\]/);
+  if (!ended) assert.match(log, /Build .* Job queued may still be running/);
+  assert.doesNotMatch(log, /fixture-value|failed/);
+  assert.deepEqual(calls, ['capabilities', 'install', 'open', 'prepare', 'appstate']);
+  assert.ok(!fs.existsSync(root));
+});
+
+test.each([
+  ['install', 'build_install_failed', 'built'],
+  ['cancel install', 'build_canceled', 'built'],
+  ['cancel open', 'build_canceled', 'installed'],
+  ...['capture', 'missing snapshot', 'activation', 'wrong open'].map((name) => [
+    name,
+    'build_open_unconfirmed',
+    'installed',
+  ]),
+  ...['session', 'other app', 'background'].map((name) => [
+    name,
+    'build_foreground_unconfirmed',
+    'installed',
+  ]),
+])('keeps only the download after %s', async (scenario, reason, stage) => {
+  const controller = new AbortController();
+  const { client } = fakeDevice(scenario, controller);
+  let root = '';
+  const host = fakeBuilder(async (request, ctx) => {
+    root = path.dirname(request.outDir);
+    ctx.started({ id: 'job' });
+    ctx.ended();
+    fs.mkdirSync(path.join(request.outDir, 'sync'));
+    return artifact(request.outDir);
+  });
+  const flags = {
+    ...approval,
+    stateDir: 'a b',
+    remoteConfig: 'profile',
+    daemonBaseUrl: 'https://example.test',
+  };
+  await withCapturedStderrAsync(async () => {
+    const result = withBuildSource(host, [], controller.signal, async (preview, dir, cleanup) =>
+      approvedBuild(flags, host.env, preview, dir, controller.signal, client, 'approved', cleanup),
+    );
+    await assert.rejects(result, (error: AppError) => {
+      const file = path.join(root, 'app.tar.gz');
+      expect(error.details).toMatchObject({ reason, stage, artifactPath: file });
+      assert.ok(error.message.includes(file));
+      if (scenario === 'install') assert.match(error.message, /Build finished. Install failed/);
+      assert.equal(
+        error.details?.hint,
+        `agent-device install ${file} --platform ios --udid sim --session demo --state-dir 'a b' --remote-config profile --daemon-base-url https://example.test`,
+      );
+      assert.deepEqual(fs.readdirSync(root), ['app.tar.gz']);
+      fs.rmSync(root, { recursive: true });
+      return true;
+    });
+  });
+});
+
+test.each(['link', 'outside'])('rejects a builder output %s before install', async (scenario) => {
+  const { client, calls } = fakeDevice();
+  const host = fakeBuilder(async ({ outDir, sourceDir }, ctx) => {
+    ctx.started({ id: 'job' });
+    ctx.ended();
+    const file = path.join(sourceDir, 'app');
+    const link = path.join(outDir, 'link');
+    fs.symlinkSync(file, link);
+    return { artifactPath: scenario === 'link' ? link : file };
+  });
+  await withCapturedStderrAsync(async () => {
+    await expect(sendBuild(host, approval, client)).rejects.toHaveProperty(
+      'details.reason',
+      'build_output_unavailable',
+    );
+  });
+  assert.deepEqual(calls, ['capabilities']);
+});
+
+test.each(['lost', 'download', 'duplicate start', 'early end'])(
+  'reports %s and omitted paths',
+  async (scenario) => {
+    const host = fakeBuilder(async (_, ctx) => {
+      if (scenario === 'lost') throw new Error('lost');
+      if (scenario === 'early end') ctx.ended();
+      ctx.started({ id: 'remote' });
+      if (scenario === 'duplicate start') ctx.started({ id: 'other' });
+      ctx.ended();
+      throw new Error('download fixture-value' + 'x'.repeat(9000));
+    });
+    const { client, calls } = fakeDevice();
+    const log = await withCapturedStderrAsync(async () => {
+      await expect(sendBuild(host, approval, client)).rejects.toMatchObject({
+        message:
+          scenario === 'download'
+            ? expect.stringMatching(/download \[redacted\].*\.env/)
+            : expect.stringMatching(/It stops after at most 5 minutes\..*\.env/),
+        ...(scenario === 'download' && {
+          cause: { message: expect.stringMatching(/^download \[redacted\]x{4000,4096}$/) },
+        }),
+        details: {
+          reason: scenario === 'download' ? 'build_run_failed' : 'build_end_unconfirmed',
+          buildId: expect.any(String),
+        },
+      });
+    });
+    assert.match(log, /Build /);
+    assert.doesNotMatch(log, /fixture-value/);
+    assert.deepEqual(calls, ['capabilities']);
+  },
+);
+
+test('names the install command for a missing builder plugin', async () => {
+  const flags = { ...approval, builder: 'limrun' };
+  await expect(sendBuild(buildHost(), flags, fakeDevice().client)).rejects.toMatchObject({
+    details: {
+      installCommand: expect.stringMatching(/^agent-device plugins add @agent-device\/limrun/),
+    },
+  });
+});
+
+test('reports the load error for a broken plugin', async () => {
+  vi.spyOn(store, 'storePluginCandidates').mockResolvedValue([
+    {
+      source: 'store',
+      declaredClaims: [{ kind: 'provider', id: 'fake' }],
+      load: () => {
+        throw new Error('broken module');
+      },
+    },
+  ]);
+  await expect(sendBuild(buildHost(), approval, fakeDevice().client)).rejects.toMatchObject({
+    details: { reason: 'build_plugin_load_failed', pluginReason: 'plugin_load_failed' },
+    cause: expect.any(Error),
+  });
+});
+
+test('refuses another platform before reading the working tree', async () => {
+  await expect(
+    previewBuild({ cwd: 'nonexistent', env: {} }, { ...approval, platform: 'android' }),
+  ).rejects.toHaveProperty('details.reason', 'build_invalid_options');
+});
+
+test('reports definite refusal separately from a lost reply', async () => {
+  const host = fakeBuilder(limrun().contributes[0]!.build!.run);
+  await withCapturedStderrAsync(async () => {
+    await expect(sendBuild(host, approval, fakeDevice().client)).rejects.toMatchObject({
+      message: expect.stringMatching(/^No build was started. Limrun requires an iOS scheme/),
+      details: {
+        reason: 'build_not_started',
+        job: { state: 'not-started' },
+        pluginReason: 'limrun_build_unsupported',
+        dispatched: 'no',
+      },
+    });
+  });
+});
+
+test('bounds cancellation but keeps both directories until the builder settles', async () => {
+  const controller = new AbortController();
+  const pending = Promise.withResolvers<never>();
+  let dirs: string[] = [];
+  const host = fakeBuilder(async (request, ctx) => {
+    dirs = [request.sourceDir, request.outDir];
+    ctx.started({ id: 'stuck' });
+    controller.abort();
+    return pending.promise;
+  });
+  const log = await withCapturedStderrAsync(async () => {
+    const { signal } = controller;
+    const { client } = fakeDevice();
+    const result = withBuildSource(host, [], signal, async (preview, dir, cleanup) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      return approvedBuild(approval, host.env, preview, dir, signal, client, 'ok', cleanup);
+    });
+    try {
+      const checked = expect(result).rejects.toMatchObject({
+        message: expect.stringContaining('stuck may still be running'),
+        details: { reason: 'build_end_unconfirmed', job: { state: 'running', id: 'stuck' } },
+      });
+      await vi.waitFor(() => assert.ok(controller.signal.aborted));
+      await vi.advanceTimersByTimeAsync(3100);
+      await checked;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  for (const dir of dirs) assert.ok(fs.existsSync(dir) && log.includes(path.dirname(dir)));
+  pending.reject(new Error('stopped'));
+  await vi.waitFor(() => assert.ok(dirs.every((dir) => !fs.existsSync(dir))));
+});
+
+test.each(['cancel', 'device cancel', 'failure', 'lost'])(
+  'CLI exits on %s even with an open timer',
+  async (scenario) => {
+    const host = buildHost();
+    const extra = `build: {async run(request, context) {
+    if (${JSON.stringify(scenario)} === 'lost') throw new Error('lost');
+    context.started({id:'job'});
+    setInterval(()=>{},60000);
+    if (${JSON.stringify(scenario)} === 'cancel') process.emit('SIGINT');
+    context.ended();
+    throw new Error('compiler failure');
+  }},`;
+    selectPlugin(host.env.AGENT_DEVICE_HOME, 'fake', pluginSource('fake', { extra }));
+    const cli = new URL('../../../cli.ts', import.meta.url).href;
+    const script = `import {runCli} from ${JSON.stringify(cli)};
+    await runCli(${JSON.stringify([...approvalArgs, '--json'])},{
+      sendToDaemon:async()=>{
+        if (${JSON.stringify(scenario)} === 'device cancel') { process.emit('SIGINT'); throw Error('aborted'); }
+        return {ok:true,data:{device:${JSON.stringify(device)},availableCommands:['install','prepare']}};
+      }
+    });`;
+    const result = await runCmd(
+      process.execPath,
+      ['--experimental-strip-types', '--input-type=module', '-e', script],
+      {
+        cwd: host.cwd,
+        env: { ...host.env, AGENT_DEVICE_NO_UPDATE_NOTIFIER: '1' },
+        allowFailure: true,
+        timeoutMs: 10000,
+      },
+    );
+    assert.equal(result.exitCode, 1);
+    if (scenario === 'lost')
+      return assert.deepEqual(JSON.parse(result.stdout).error.details.job, { state: 'unknown' });
+    const reason = scenario.endsWith('cancel') ? 'build_canceled' : 'build_run_failed';
+    assert.equal(JSON.parse(result.stdout).error.details.reason, reason, result.stderr);
+  },
+  15000,
+);
+
+test.each(['missing', 'physical', 'stopped', 'no install', 'no prepare', 'account'])(
+  'refuses %s before starting a job',
+  async (scenario) => {
+    const run = vi.fn(async () => ({ artifactPath: 'unused' }));
+    const host = fakeBuilder(run);
+    const { client } = fakeDevice(scenario);
+    const account = scenario === 'account';
+    const flags = account ? { ...approval, buildKeyEnv: undefined } : approval;
+    const reason = account ? 'build_key_required' : 'build_device_unavailable';
+    const log = await withCapturedStderrAsync(async () => {
+      await expect(sendBuild(host, flags, client)).rejects.toHaveProperty('details.reason', reason);
+    });
+    assert.doesNotMatch(log, /Approved/);
+    assert.equal(run.mock.calls.length, 0);
+  },
+);
 
 test('stages internal links and omits links to excluded files', async () => {
   const { host, cwd, git, controller, preview } = checkout({ app: 'a', 'sign.key': 'fixture' });
@@ -215,8 +643,10 @@ test.each([true, false])(
       if (success) assert.equal(await result, 'done');
       else await expect(result).rejects.toBe(failure);
     });
-    fs.rmSync(staged, { recursive: true });
-    assert.ok(warning.includes(staged));
+    const root = path.dirname(staged);
+    assert.equal(path.basename(staged), 'source');
+    fs.rmSync(root, { recursive: true });
+    assert.ok(warning.includes(root));
   },
 );
 

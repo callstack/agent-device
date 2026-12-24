@@ -1,3 +1,4 @@
+import { AppError } from '@agent-device/kernel/errors';
 import type { ConnectionProviderCapabilities } from '@agent-device/contracts/remote';
 import { resolveUserConfigPath } from '@agent-device/host-kit/path-resolution';
 import type { PluginInventoryEntry } from '@agent-device/contracts/plugin-inventory';
@@ -25,6 +26,7 @@ type PrimedStore = Readonly<{
   connections: ReadonlyMap<string, RegisteredConnection>;
   inventory: readonly PluginInventoryEntry[];
   hostedAttachments: ResolvedProviderPlugins['hostedAttachments'];
+  builders: ResolvedProviderPlugins['builders'];
 }>;
 const primed = new Map<string, PrimedStore>();
 
@@ -42,6 +44,7 @@ export async function primePluginConnections(
   ]);
   primed.set(resolveUserConfigPath(env), {
     connections: resolved.connections,
+    builders: resolved.builders,
     inventory: resolved.inventory(),
     hostedAttachments: new Map(
       [...resolved.hostedAttachments.keys()].flatMap((name) => {
@@ -50,6 +53,21 @@ export async function primePluginConnections(
       }),
     ),
   });
+}
+
+export async function pluginBuilder(provider: string, env: NodeJS.ProcessEnv) {
+  await primePluginConnections(env);
+  const build = primed.get(resolveUserConfigPath(env))?.builders.get(provider);
+  if (build) return build;
+  const failed = pluginLoadFailures(env).find((f) => f.provider === provider);
+  if (failed)
+    throw new AppError(
+      'COMMAND_FAILED',
+      failed.error.message,
+      { reason: failed.error.reason },
+      failed.error,
+    );
+  return undefined;
 }
 
 /** Drops the primed store, so the next prime reads a plugin set that this process changed. */

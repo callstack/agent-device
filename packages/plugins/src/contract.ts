@@ -161,6 +161,40 @@ export type HostedAttachmentSupport = Readonly<{
   ): Promise<PluginRuntimeSetup> | PluginRuntimeSetup;
 }>;
 
+export type BuildRequest = Readonly<{
+  buildId: string;
+  sourceDir: string;
+  projectDir: string;
+  platform: 'ios';
+  target?: string;
+  configuration?: 'debug' | 'release';
+  /** The vendor must enforce this hard limit even if the client loses contact. */
+  maxMinutes: number;
+  outDir: string;
+}>;
+
+export type BuildContext = Readonly<{
+  /** Only the explicitly selected account key, under AGENT_DEVICE_BUILD_KEY. */
+  env: Readonly<Record<string, string | undefined>>;
+  signal: AbortSignal;
+  /** Report progress and retained files separately from compute. Never log credentials. */
+  log(line: string): void;
+  /** Report the vendor identity once, including while queued. */
+  started(job: Readonly<{ id: string }>): void;
+  /** Confirm that compute and billing have stopped, including on cancellation. */
+  ended(): void;
+}>;
+
+export type BuildSupport = Readonly<{
+  /**
+   * Later CLI versions may add platforms and values. Before contacting the vendor,
+   * refuse any platform, field or value the builder does not support. Send only sourceDir.
+   * Return a regular file directly inside outDir with a file extension that matches its contents.
+   * Only a definite refusal before a job starts may set AppError.details.dispatched to 'no'.
+   */
+  run(request: BuildRequest, context: BuildContext): Promise<Readonly<{ artifactPath: string }>>;
+}>;
+
 /** A `provider` contribution declares an id and builds a runtime with a provider host. */
 export type ProviderContribution = Readonly<{
   kind: 'provider';
@@ -168,6 +202,7 @@ export type ProviderContribution = Readonly<{
   provider: string;
   credentials: PluginCredentials;
   connection?: PluginConnection;
+  build?: BuildSupport;
   /** Lets core drive a cloud-booked session through this provider. */
   hostedAttachment?: HostedAttachmentSupport;
   /** Builds the runtime or reports an absent prerequisite. Keep it free of network I/O and device allocation. */
