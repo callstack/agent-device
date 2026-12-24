@@ -56,18 +56,27 @@ export async function primePluginConnections(
 }
 
 export async function pluginBuilder(provider: string, env: NodeJS.ProcessEnv) {
-  await primePluginConnections(env);
+  try {
+    await primePluginConnections(env);
+  } catch (error) {
+    return { kind: 'load-failed', error } as const;
+  }
   const build = primed.get(resolveUserConfigPath(env))?.builders.get(provider);
-  if (build) return build;
-  const failed = pluginLoadFailures(env).find((f) => f.provider === provider);
-  if (failed)
-    throw new AppError(
-      'COMMAND_FAILED',
-      failed.error.message,
-      { reason: failed.error.reason },
-      failed.error,
+  if (build) return { kind: 'ready', build } as const;
+  const inventory = pluginConnectionInventory(env);
+  const entry =
+    inventory.find((item) => item.provider === provider) ??
+    inventory.find(
+      (item) =>
+        item.state === 'failed' && item.package === undefined && item.provider === undefined,
     );
-  return undefined;
+  if (entry?.state === 'active') return { kind: 'no-builder' } as const;
+  if (entry?.state !== 'failed') return { kind: 'absent' } as const;
+  const { error } = entry;
+  return {
+    kind: 'load-failed',
+    error: new AppError('COMMAND_FAILED', error.message, { reason: error.reason }, error),
+  } as const;
 }
 
 /** Drops the primed store, so the next prime reads a plugin set that this process changed. */

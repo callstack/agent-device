@@ -1759,6 +1759,10 @@ Use `--builder` to preview a destination offline. See [Build an iOS app with Lim
 
 For a paid build, pass the name of the build account key variable with `--build-key-env`. Device credentials do not select the build account. Select a booted iOS simulator with `--session`, `--device` or `--udid`. With `--send-source`, the CLI stages the current working files again, checks support for install and prepare, and sends that copy. It never books a simulator.
 
+If the plugin store or a module registered for the builder fails to load, `build_plugin_load_failed` includes the load error and any available repair instructions. If the CLI cannot read a selected catalog plugin’s `package.json`, it reports `plugin-unavailable`. Run `agent-device plugins list --json` to inspect the installed plugins. If a loaded plugin lacks build support, update it or choose another builder.
+
+Limrun iOS simulators support `prepare`. Revyl iOS simulators do not. For hosted verification, connect to a Limrun iOS simulator and pass its `--session`. For local verification, use a separate local session with `--session` and select a booted simulator with `--udid`. A device selector cannot override a hosted session.
+
 Install checks the download and returns the bundle ID to open. The first snapshot must succeed without activating the target. The CLI then prepares the iOS runner. Only a runner report of `runningForeground` for the same bundle in the same session confirms success. A system sheet the app opens, such as a web sign-in, counts as success if the app remains in the foreground.
 
 If install or verification fails or you cancel during those steps, the CLI keeps the download in a private folder. Check the file before you retry with the printed `agent-device install` command. Remove it when you finish. With `--json`, read `error.details.stage`, `error.details.artifactPath` and `error.hint`. Success reports `data.stage` as `confirmed` and removes the download.

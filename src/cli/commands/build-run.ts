@@ -3,7 +3,12 @@ import type { CliFlags } from '@agent-device/contracts/command';
 import { registerDiagnosticSensitiveValue } from '@agent-device/host-kit/diagnostics';
 import { unavailableProviderPluginError } from '../connection/provider-policy.ts';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
-import { AppError, errorMessage, type ReasonTable } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  errorMessage,
+  PLUGIN_INSTALLATION_REASONS,
+  type ReasonTable,
+} from '@agent-device/kernel/errors';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
 import { prepareVerification, VERIFICATION } from './build-verify.ts';
 import { pluginBuilder } from '@agent-device/plugins/connection';
@@ -102,6 +107,33 @@ export function checkBuildPlatform(flags: CliFlags) {
     throw new AppError('INVALID_ARGS', 'Build supports --platform ios only.', JOB.options);
 }
 
+async function resolveBuilder(builder: string, env: NodeJS.ProcessEnv, key: string) {
+  const lookup = await pluginBuilder(builder, env);
+  if (lookup.kind === 'ready') return lookup.build;
+  if (lookup.kind === 'no-builder')
+    throw new AppError('INVALID_ARGS', `The ${builder} plugin does not support builds.`, {
+      ...JOB.provider,
+      hint: 'Run agent-device plugins list and update the plugin, or choose a builder that supports builds.',
+    });
+  const policy = unavailableProviderPluginError(builder, env);
+  const repair =
+    policy?.details?.reason === PLUGIN_INSTALLATION_REASONS.unavailable.reason ? policy : undefined;
+  const list = 'Run agent-device plugins list --json to see why a plugin is missing or failed.';
+  if (lookup.kind === 'load-failed') {
+    const { message, cause, pluginReason } = pluginFailure(lookup.error, key);
+    const text = `Could not load builder ${builder}. ${message}`;
+    const hint = repair?.details?.hint ?? list;
+    throw new AppError('COMMAND_FAILED', text, { ...JOB.load, pluginReason, hint }, cause);
+  }
+  if (repair) throw repair;
+  const hint = [policy?.details?.hint, list].filter(Boolean).join('\n');
+  throw new AppError(
+    policy?.code ?? 'INVALID_ARGS',
+    policy?.message ?? 'No installed builder for this provider.',
+    { ...(policy?.details ?? JOB.provider), hint },
+  );
+}
+
 export async function approvedBuild(
   flags: CliFlags,
   env: NodeJS.ProcessEnv,
@@ -120,18 +152,7 @@ export async function approvedBuild(
       JOB.options,
     );
   const key = accountKey(env, buildKeyEnv);
-  let loadError: AppError | undefined;
-  const build = await pluginBuilder(builder, env).catch((error: unknown) => {
-    const { message, cause, pluginReason } = pluginFailure(error, key);
-    const text = `Could not load builder ${builder}. ${message}`;
-    loadError = new AppError('COMMAND_FAILED', text, { ...JOB.load, pluginReason }, cause);
-  });
-  if (!build)
-    throw (
-      unavailableProviderPluginError(builder, env) ??
-      loadError ??
-      new AppError('INVALID_ARGS', 'No installed builder for this provider.', JOB.provider)
-    );
+  const build = await resolveBuilder(builder, env, key);
   const verify = await prepareVerification(client, flags, signal);
   const buildId = randomUUID();
   const { callbacks, current } = jobProgress(key);
