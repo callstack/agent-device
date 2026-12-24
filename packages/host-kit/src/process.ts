@@ -41,6 +41,7 @@ export {
   readProcessIdentities,
   readProcessIdentityFacts,
   readProcessStartTime,
+  posixStartTimeMs,
   runHostPs,
   processStartTimesDiffer,
   signalPidsBestEffort,

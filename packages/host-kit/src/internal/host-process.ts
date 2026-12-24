@@ -294,7 +294,7 @@ export async function runHostPs(
     const ps = options.runCommand ? 'ps' : hostPsCommand();
     return await run(ps, psArgs(pids, columns), execOptions);
   } catch (error) {
-    if (!isPsRefusal(error)) throw error;
+    if (hostPlatform() !== 'darwin' || !isCommandStartRefused(error)) throw error;
   }
   try {
     return await run(PERL_COMMAND, perlPsArgs(pids, columns), { ...execOptions, ...PERL_OPTIONS });
@@ -309,7 +309,7 @@ function runHostPsSync(pids: readonly number[], columns: string): ExecResult {
   try {
     return runCmdSync(hostPsCommand(), psArgs(pids, columns), options);
   } catch (error) {
-    if (!isPsRefusal(error)) throw error;
+    if (hostPlatform() !== 'darwin' || !isCommandStartRefused(error)) throw error;
   }
   try {
     return runCmdSync(PERL_COMMAND, perlPsArgs(pids, columns), { ...options, ...PERL_OPTIONS });
@@ -320,24 +320,18 @@ function runHostPsSync(pids: readonly number[], columns: string): ExecResult {
 
 const psArgs = (pids: readonly number[] | 'all', columns: string): string[] =>
   pids === 'all' ? ['-ax', '-o', columns] : ['-p', pids.join(','), '-o', columns];
-
 const perlPsArgs = (pids: readonly number[] | 'all', columns: string): string[] =>
   ['-TC0', '-e', PERL_PS_SCRIPT, columns].concat(pids === 'all' ? [] : pids.map(String));
-
-const isPsRefusal = (error: unknown): boolean =>
-  hostPlatform() === 'darwin' && isCommandStartRefused(error);
 
 /** A slow fallback says nothing about access, so its timeout stays one. */
 function perlReadFailure(cause: unknown): AppError {
   if (isCommandTimeoutError(cause)) return cause;
-  const [refusedTool] = HOST_PS_COMMANDS;
   return new AppError(
     'COMMAND_FAILED',
-    `macOS refused to run ${refusedTool}, and ${PERL_COMMAND} could not read the process table.`,
+    `macOS refused to run ${HOST_PS_COMMANDS[0]}, and ${PERL_COMMAND} could not read the process table.`,
     {
       reason: PROCESS_READ_REASONS.refused.reason,
-      refusedTool,
-      fallbackTool: PERL_COMMAND,
+      refusedTool: HOST_PS_COMMANDS[0],
       hint: `A sandbox likely blocks both. Allow ${PERL_COMMAND} and sysctl-read in its profile, or run agent-device outside it.`,
     },
     cause,
@@ -349,10 +343,11 @@ const PERL_OPTIONS = { allowFailure: false, maxBuffer: 1 << 26 } as const;
 
 /**
  * `ps -o` through `sysctl`, which a macOS sandbox allows while it refuses the setuid `/bin/ps`. The
- * offsets are `struct kinfo_proc`, equal on arm64 and x86_64; a record of another size or process
- * fails the read. `KERN_PROCARGS2` answers the argument count, the zero-padded executable path and
- * the arguments, counted as `ps` counts them. Arguments it withholds are no command for a named
- * pid; the whole list shows the process name. Taint mode ignores `PERL5OPT` and `PERL5LIB`.
+ * offsets are `struct kinfo_proc`, equal on arm64 and x86_64; every run proves them on its own
+ * record, and a record of another size or process fails the read. `KERN_PROCARGS2` answers the
+ * argument count, the zero-padded executable path and the arguments, split as `ps` splits them. A
+ * named pid has no command when they are withheld, incomplete, or hold text `ps` would escape; the
+ * whole list shows the process name. Taint mode ignores `PERL5OPT` and `PERL5LIB`.
  */
 const PERL_PS_SCRIPT = String.raw`
 my ($columns, @pids) = map { /\A([a-z=,]+|[0-9]{1,9})\z/ ? $1 : exit 2 } @ARGV;
@@ -362,33 +357,35 @@ sub kernel {
   return if syscall(202, $name, 0 + @mib, $out, $length, 0, 0);
   return substr $out, 0, unpack('Q', $length);
 }
-sub arguments {
+sub record {
+  my $record = kernel(648, 1, 14, 1, $_[0]) // exit 1;
+  exit 1 if $record ne '' && (648 != length $record || $_[0] != unpack '@40 i', $record);
+  return $record;
+}
+sub escaped {
+  my $text = $_[0] =~ s/([\t\n])/sprintf '\%03o', ord $1/ger;
+  return $text =~ s/([\0-\x1f\x7f])/'^' . chr(64 ^ ord $1)/ger;
+}
+sub command {
   my $area = kernel(1 << 20, 1, 49, $_[0]) // return;
   my ($count, $path) = unpack 'i Z*', $area;
   $area =~ s/\A.{4}\Q$path\E\0+//s or return;
-  return join ' ', (split /\0/, $area, $count + 1)[0 .. $count - 1];
+  my @arguments = split /\0/, $area, $count + 1;
+  return if $count < 1 || @arguments <= $count;
+  my $text = my $command = escaped(join ' ', @arguments[0 .. $count - 1]);
+  return utf8::decode($text) && $text !~ /\p{C}/ ? $command : undef;
 }
-my @records = map { kernel(648, 1, 14, 1, $_) // exit 1 } @pids;
-for (0 .. $#pids) {
-  next if $records[$_] eq '';
-  exit 1 if 648 != length $records[$_] || $pids[$_] != unpack '@40 i', $records[$_];
-}
-if (!@pids) {
-  my $table = kernel(1 << 24, 1, 14, 0);
-  exit 1 if !$table || length($table) % 648;
-  @records = unpack '(a648)*', $table;
-  my ($own) = grep { $$ == unpack '@40 i', $_ } @records;
-  my ($start, $ppid) = unpack 'q @560 i', $own // exit 1;
-  exit 1 if $ppid != getppid || abs($start - $^T) > 60;
-}
-for (grep { $_ ne '' } @records) {
+my @records = @pids ? map { record($_) } $$, @pids : unpack '(a648)*', kernel(1 << 24, 1, 14, 0) // '';
+exit 1 if grep { $_ ne '' && 648 != length } @records;
+my ($own) = grep { $_ ne '' && $$ == unpack '@40 i', $_ } @records;
+my ($birth, $parent) = unpack 'q @560 i', $own // exit 1;
+exit 1 if $parent != getppid || abs($birth - $^T) > 60;
+for (grep { $_ ne '' } @records[(@pids ? 1 : 0) .. $#records]) {
   my ($start, $status, $pid, $name, $ppid) = unpack 'q @36 C @40 i @243 Z17 @560 i', $_;
-  my $state = $status == 5 ? 'Z' : $status == 4 ? 'T' : 'R';
-  my %row = (pid => $pid, ppid => $ppid, state => $state, lstart => scalar localtime $start);
+  my %row = (pid => $pid, ppid => $ppid, lstart => scalar localtime $start);
+  $row{state} = $status == 5 ? 'Z' : $status == 4 ? 'T' : 'R';
   if ($columns =~ /command/) {
-    $row{command} = $status == 5 ? '<defunct>' : arguments($pid) // (@pids ? '' : "($name)");
-    $row{command} =~ s/([\t\n])/sprintf '\%03o', ord $1/ge;
-    $row{command} =~ s/([\0-\x1f\x7f])/'^' . chr(64 ^ ord $1)/ge;
+    $row{command} = $status == 5 ? '<defunct>' : command($pid) // (@pids ? '' : escaped("($name)"));
   }
   print join(' ', @row{split /=,?/, $columns}), "\n";
 }
@@ -413,11 +410,16 @@ function posixStartTimeToken(lstart: string): string | null {
 /** The last instant the four-digit-year `lstart` rendering can name: 9999-12-31T23:59:59Z. */
 const POSIX_TOKEN_MAX_EPOCH_MS = 253_402_300_799_000;
 
+/** The birth instant a `posix:` start token names, in the only form a read writes. */
+export function posixStartTimeMs(token: string): number | undefined {
+  const epochMs = Number(/^posix:(0|[1-9]\d*000)$/.exec(token)?.[1]);
+  return epochMs <= POSIX_TOKEN_MAX_EPOCH_MS ? epochMs : undefined;
+}
+
 /** The source of a start token. A `posix:` value has one only in the form a read writes. */
 function startTimeTokenSource(value: string): 'linux' | 'posix' | 'windows' | undefined {
   if (value.startsWith('linux:')) return 'linux';
-  const epochMs = /^posix:(0|[1-9]\d*000)$/.exec(value)?.[1];
-  if (epochMs !== undefined && Number(epochMs) <= POSIX_TOKEN_MAX_EPOCH_MS) return 'posix';
+  if (posixStartTimeMs(value) !== undefined) return 'posix';
   return /^\d{21}$/.test(value) ? 'windows' : undefined;
 }
 
@@ -582,11 +584,9 @@ function windowsProcessIdentityRows(
   );
 }
 
-type HostProcessField = 'lstart=' | 'command=' | 'state=';
-
 function readPosixProcessField(
   pid: number,
-  field: HostProcessField,
+  field: 'lstart=' | 'command=' | 'state=',
   throwRefusal = false,
 ): string | null {
   if (!Number.isInteger(pid) || pid <= 0) return null;

@@ -438,12 +438,33 @@ test.runIf(process.platform === 'darwin')(
   },
 );
 
+test.runIf(process.platform === 'darwin').for([
+  ['a home folder with accents', '/Users/Zoé Żak/Ü/日本語 🎉', true],
+  ['a decomposed accent', '/Users/Zoe\u0301', true],
+  ['a byte order mark', 'x/src/daemon.ts\uFEFFx', false],
+  ['a zero-width joiner', '/tmp/👩\u200D💻.mp4', false],
+  ['a C1 control', 'x\u0085', false],
+] as const)('%s reads as ps reads it, or not at all', async ([, argument, readable]) => {
+  const { pid } = await perlChild('print "up"; sleep 60;', [argument]);
+  const commandOf = async (runCommand?: HostProcessRunCommand) =>
+    (await runHostPs([pid], 'command=', { timeoutMs: 10_000, runCommand })).stdout.trim();
+  const rendered = await commandOf();
+  assert.equal(rendered.endsWith(argument), readable);
+  assert.equal(await commandOf(refusedPs.runCommand), readable ? rendered : '');
+});
+
 /** Runs the real script against kernel answers written as Perl, on any host that has Perl. */
-async function readKernelRecords(pids: number[] | 'all', table: string): Promise<string> {
+async function readKernelAnswers(
+  pids: readonly number[] | 'all',
+  answers: { table: string; own?: string; arguments?: string },
+): Promise<string> {
+  const { table, own = OWN_ROW, arguments: area = 'undef' } = answers;
   const prelude = `BEGIN {
-    sub record { pack 'q x28 C x3 i x199 Z17 x300 i x84', @_ }
+    sub answer { pack 'q x28 C x3 i x199 Z17 x300 i x84', @_ }
     *CORE::GLOBAL::syscall = sub {
-      my $data = ${table};
+      my ($kind, $scope, $pid) = unpack 'x4 i*', $_[1];
+      my $data = $kind == 49 ? ${area} : $scope == 1 && $pid == $$ ? ${own} : ${table};
+      return -1 unless defined $data;
       substr($_[3], 0, length $data) = $data;
       $_[4] = pack 'Q', length $data;
       return 0;
@@ -452,29 +473,45 @@ async function readKernelRecords(pids: number[] | 'all', table: string): Promise
   const { runCommand } = withoutPs('EPERM', async (cmd, [flags, e, script, ...rest], options) =>
     runCmd(cmd, [flags!, e!, prelude + script!, ...rest], options),
   );
-  const { stdout } = await runHostPs(pids, 'pid=,ppid=', { timeoutMs: 10_000, runCommand });
-  return stdout;
+  const columns = answers.arguments ? 'command=' : 'pid=,ppid=';
+  return (await runHostPs(pids, columns, { timeoutMs: 10_000, runCommand })).stdout;
 }
 
-const OWN_ROW = `record(time, 2, $$, 'perl', getppid)`;
+const OWN_ROW = `answer(time, 2, $$, 'perl', getppid)`;
+const ROW = `answer(1, 2, 42, 'a', 7)`;
 test.skipIf(process.platform === 'win32').for([
-  ['one complete record', [42], `record(1, 2, 42, 'a', 7)`, '42 7\n'],
-  ['no record', [42], `''`, ''],
-  ['a short record', [42], `substr(record(1, 2, 42, 'a', 7), 0, 640)`, undefined],
-  ['two records', [42], `record(1, 2, 42, 'a', 7) x 2`, undefined],
-  ['another process', [42], `record(1, 2, 43, 'a', 7)`, undefined],
-  ['a whole list', 'all', `record(1, 2, 42, 'a', 7) . ${OWN_ROW}`, /^42 7\n\d+ \d+\n$/],
-  ['a partial list', 'all', `${OWN_ROW} . 'x' x 640`, undefined],
-  ['a list without its reader', 'all', `record(1, 2, 42, 'a', 7)`, undefined],
-  ['a list with a wrong parent', 'all', `record(time, 2, $$, 'perl', 0)`, undefined],
-  ['a list with a wrong start', 'all', `record(1, 2, $$, 'perl', getppid)`, undefined],
-] as const)('the perl reader judges $0', async ([, pids, table, expected]) => {
+  ['one complete record', [42], { table: ROW }, '42 7\n'],
+  ['no record', [42], { table: `''` }, ''],
+  ['a short record', [42], { table: `substr(${ROW}, 0, 640)` }, undefined],
+  ['two records', [42], { table: `${ROW} x 2` }, undefined],
+  ['another process', [42], { table: `answer(1, 2, 43, 'a', 7)` }, undefined],
+  ['no record of its own', [42], { table: ROW, own: `''` }, undefined],
+  ['a moved birth field', [42], { table: ROW, own: OWN_ROW.replace('time', '0') }, undefined],
+  ['a whole list', 'all', { table: `${ROW} . ${OWN_ROW}` }, /^42 7\n\d+ \d+\n$/],
+  ['a partial list', 'all', { table: `${OWN_ROW} . 'x' x 640` }, undefined],
+  ['a refused list', 'all', { table: 'undef' }, undefined],
+  ['a list without its reader', 'all', { table: ROW }, undefined],
+  ['a list with a wrong parent', 'all', { table: `answer(time, 2, $$, 'perl', 0)` }, undefined],
+] as const)('the perl reader judges %s', async ([, pids, answers, expected]) => {
   onPlatform('darwin');
-  const read = readKernelRecords(pids === 'all' ? 'all' : [...pids], table);
+  const read = readKernelAnswers(pids, answers);
   if (expected === undefined) {
     await expect(read).rejects.toMatchObject({ details: { reason: 'process-table-refused' } });
   } else if (typeof expected === 'string') assert.equal(await read, expected);
   else assert.match(await read, expected);
+});
+
+test.skipIf(process.platform === 'win32').for([
+  ['every counted argument', 3, String.raw`node\0a\0\0HOME=/\0`, 'node a \n'],
+  ['a missing argument', 3, String.raw`node\0/x/src/daemon.ts\0`, '\n'],
+  ['an unterminated argument', 2, String.raw`node\0/x/src/daemon.ts`, '\n'],
+  ['no count', 0, String.raw`node\0a\0`, '\n'],
+  ['a negative count', -1, String.raw`node\0a\0`, '\n'],
+  ['invalid UTF-8', 2, String.raw`node\0\xff\0`, '\n'],
+] as const)('the perl reader judges an argument area with %s', async ([, count, text, command]) => {
+  onPlatform('darwin');
+  const area = String.raw`pack('i', ${count}) . "/bin/node\0\0\0\0${text}"`;
+  assert.equal(await readKernelAnswers([42], { table: ROW, arguments: area }), command);
 });
 
 test.runIf(process.platform === 'darwin')('a pid that does not exist has no row', async () => {

@@ -6,40 +6,38 @@ vi.mock('@agent-device/host-kit/command', async (importOriginal) => {
   return { ...actual, runCmd: vi.fn() };
 });
 
-// The owner's real reader, with only its command answered here.
-vi.mock('@agent-device/host-kit/process', async (importOriginal) => {
-  const { runHostPs } = await importOriginal<typeof import('@agent-device/host-kit/process')>();
-  const { runCmd } = await import('@agent-device/host-kit/command');
-  return {
-    runHostPs: async (...[pids, columns, options]: Parameters<typeof runHostPs>) =>
-      await runHostPs(pids, columns, { ...options, runCommand: runCmd }),
-  };
-});
+vi.mock('@agent-device/host-kit/process', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@agent-device/host-kit/process')>()),
+  readProcessIdentities: vi.fn(),
+}));
 
 import { runCmd } from '@agent-device/host-kit/command';
+import { readProcessIdentities } from '@agent-device/host-kit/process';
 import { IOS_DEVICE, IOS_SIMULATOR, MACOS_DEVICE } from './__tests__/device-fixtures.ts';
 import { observeSimulatorBootTimeMs } from './simulator-boot.ts';
 
 const mockRunCmd = vi.mocked(runCmd);
+const mockIdentities = vi.mocked(readProcessIdentities);
 
 const BOOTED_AT = Date.UTC(2024, 0, 15, 10, 20, 30);
 const LAUNCHD = '/usr/bin/coresimd/launchd_sim';
 const BOOTSTRAP = `/data/users/*/library/developer/core simulator/devices/${IOS_SIMULATOR.id}/data/var/run/launchd_bootstrap.plist`;
 
-function psRow(pid: number, lstart: string, command: string): string {
-  return `${pid} ${lstart} ${command}`;
+function launchd(pid: number, bootedAtMs: number, udid: string) {
+  const command = `${LAUNCHD} -c ${BOOTSTRAP.replace(IOS_SIMULATOR.id, udid)}`;
+  return [pid, { startTime: `posix:${bootedAtMs}`, command, zombie: false }] as const;
 }
 
-function launchdRow(pid: number, lstart: string, udid: string): string {
-  return psRow(pid, lstart, `${LAUNCHD} -c ${BOOTSTRAP.replace(IOS_SIMULATOR.id, udid)}`);
-}
-
-function succeed(...stdout: string[]) {
-  mockRunCmd.mockResolvedValueOnce({ exitCode: 0, stdout: stdout.join('\n'), stderr: '' } as never);
+/** The host runs exactly these simulators. */
+function simulatorsRun(...rows: ReturnType<typeof launchd>[]) {
+  const stdout = rows.map(([pid]) => pid).join('\n');
+  mockRunCmd.mockResolvedValueOnce({ exitCode: 0, stdout, stderr: '' });
+  mockIdentities.mockResolvedValueOnce(new Map(rows));
 }
 
 beforeEach(() => {
   mockRunCmd.mockReset();
+  mockIdentities.mockReset();
 });
 
 test('a device that is not an iOS Simulator is answered without probing the host', async () => {
@@ -53,63 +51,50 @@ test('a device that is not an iOS Simulator is answered without probing the host
 });
 
 test('reads the boot from the launchd_sim that names this device and no other', async () => {
-  succeed(String(4242));
-  succeed(launchdRow(4242, 'Mon Jan 15 10:20:30 2024', IOS_SIMULATOR.id));
+  simulatorsRun(launchd(4242, BOOTED_AT, IOS_SIMULATOR.id), launchd(7, BOOTED_AT + 1000, 'OTHER'));
 
   assert.deepEqual(await observeSimulatorBootTimeMs(IOS_SIMULATOR), {
     observed: true,
     bootedAtMs: BOOTED_AT,
   });
-  const [pgrep, ps] = mockRunCmd.mock.calls;
-  assert.deepEqual(pgrep?.slice(0, 2), ['/usr/bin/pgrep', ['-x', 'launchd_sim']]);
-  assert.deepEqual(ps?.slice(0, 2), ['ps', ['-p', '4242', '-o', 'pid=,lstart=,command=']]);
+  assert.deepEqual(mockRunCmd.mock.calls[0]?.slice(0, 2), [
+    '/usr/bin/pgrep',
+    ['-x', 'launchd_sim'],
+  ]);
+  assert.deepEqual(mockIdentities.mock.calls, [[[4242, 7], { timeoutMs: 2_000 }]]);
 });
 
 test('the newest boot wins when a device appears in more than one row', async () => {
-  succeed('4242\n4343');
-  succeed(
-    launchdRow(4242, 'Mon Jan 15 10:20:30 2024', IOS_SIMULATOR.id),
-    launchdRow(4343, 'Tue Jan 16 11:20:30 2024', IOS_SIMULATOR.id),
+  const newest = BOOTED_AT + 90_000;
+  simulatorsRun(
+    launchd(4343, newest, IOS_SIMULATOR.id),
+    launchd(4242, BOOTED_AT, IOS_SIMULATOR.id),
   );
-
-  const observation = await observeSimulatorBootTimeMs(IOS_SIMULATOR);
-  assert.equal(observation.observed, true);
-  if (!observation.observed) return;
-  assert.ok(observation.bootedAtMs > BOOTED_AT);
+  assert.deepEqual(await observeSimulatorBootTimeMs(IOS_SIMULATOR), {
+    observed: true,
+    bootedAtMs: newest,
+  });
 });
 
-test('another device launchd_sim answers nothing about this one', async () => {
-  succeed('4242');
-  succeed(launchdRow(4242, 'Mon Jan 15 10:20:30 2024', 'OTHER-UDID'));
+const UNOBSERVED = { observed: false, reason: 'unobserved' };
 
-  assert.deepEqual(await observeSimulatorBootTimeMs(IOS_SIMULATOR), {
-    observed: false,
-    reason: 'unobserved',
-  });
+test('another device launchd_sim answers nothing about this one', async () => {
+  simulatorsRun(launchd(4242, BOOTED_AT, 'OTHER-UDID'));
+  assert.deepEqual(await observeSimulatorBootTimeMs(IOS_SIMULATOR), UNOBSERVED);
 });
 
 test('a boot that begins after the probe instant is a moved clock, not evidence', async () => {
-  succeed('4242');
-  succeed(launchdRow(4242, 'Sat Jan 15 10:20:30 2099', IOS_SIMULATOR.id));
-
-  assert.deepEqual(await observeSimulatorBootTimeMs(IOS_SIMULATOR), {
-    observed: false,
-    reason: 'unobserved',
-  });
+  simulatorsRun(launchd(4242, Date.UTC(2099, 0, 15), IOS_SIMULATOR.id));
+  assert.deepEqual(await observeSimulatorBootTimeMs(IOS_SIMULATOR), UNOBSERVED);
 });
 
 test('an absent launchd_sim or a failed probe leaves the caller as cautious as it was', async () => {
-  mockRunCmd.mockResolvedValueOnce({ exitCode: 1, stdout: '', stderr: '' } as never);
-  assert.deepEqual(await observeSimulatorBootTimeMs(IOS_SIMULATOR), {
-    observed: false,
-    reason: 'unobserved',
-  });
-  assert.equal(mockRunCmd.mock.calls.length, 1);
+  mockRunCmd.mockResolvedValueOnce({ exitCode: 1, stdout: '', stderr: '' });
+  assert.deepEqual(await observeSimulatorBootTimeMs(IOS_SIMULATOR), UNOBSERVED);
+  mockRunCmd.mockRejectedValueOnce(new Error('pgrep unavailable'));
+  assert.deepEqual(await observeSimulatorBootTimeMs(IOS_SIMULATOR), UNOBSERVED);
+  assert.equal(mockIdentities.mock.calls.length, 0);
 
-  succeed('4242');
-  mockRunCmd.mockRejectedValueOnce(new Error('ps unavailable'));
-  assert.deepEqual(await observeSimulatorBootTimeMs(IOS_SIMULATOR), {
-    observed: false,
-    reason: 'unobserved',
-  });
+  simulatorsRun([4242, { startTime: null, command: null, zombie: null }] as never);
+  assert.deepEqual(await observeSimulatorBootTimeMs(IOS_SIMULATOR), UNOBSERVED);
 });

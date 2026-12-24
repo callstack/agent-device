@@ -217,16 +217,23 @@ test.for(['shared', 'private'])(
   'a refused process table ends a %s start at once and leaves no daemon',
   async (scope) => {
     const refusal = new AppError('COMMAND_FAILED', 'refused', { reason: 'process-table-refused' });
-    const actual = await vi.importActual<typeof import('@agent-device/host-kit/command')>(
-      '@agent-device/host-kit/command',
-    );
-    let launched: ReturnType<typeof runCmdDetachedMonitored> | undefined;
+    let launched: { exited: Promise<ExecDetachedExit> } | undefined;
     let stateDir = '';
-    spawn.mockImplementation((_cmd, _args, options) => {
-      stateDir = String(options?.env?.AGENT_DEVICE_STATE_DIR);
-      launched = actual.runCmdDetachedMonitored(process.execPath, ['-e', 'setInterval(Date, 1e3)']);
-      return launched;
-    });
+    spawn.mockImplementation(
+      planRegisteredDaemonLaunches([
+        (options) => {
+          stateDir = String(options?.env?.AGENT_DEVICE_STATE_DIR);
+          return {
+            kind: 'registered',
+            paths: resolveDaemonPaths(stateDir),
+            fields: fields(1),
+            observe(child) {
+              launched = child;
+            },
+          };
+        },
+      ]),
+    );
     vi.mocked(readProcessStartTime).mockImplementation((_pid, throwRefusal) => {
       if (throwRefusal) throw refusal;
       return null;

@@ -24,6 +24,7 @@ import {
   readCurrentOwnerIdentity,
   readProcessIdentityFacts,
   readProcessStartTime,
+  signalPidsBestEffort,
   type OwnerIdentity,
 } from '@agent-device/host-kit/process';
 import {
@@ -435,8 +436,8 @@ export function launchDaemonProcess(
         startup.startTime = readProcessStartTime(monitored.pid, true) ?? undefined;
       } catch (error) {
         // Nobody could prove this child is ready or stop it later. Node has not reaped it since the
-        // spawn above, so its pid still names it.
-        process.kill(monitored.pid, 'SIGKILL');
+        // spawn above, so its pid still names it. A failed signal must not hide the refusal.
+        signalPidsBestEffort([monitored.pid], 'SIGKILL');
         throw error;
       }
     }

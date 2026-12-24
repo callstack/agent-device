@@ -508,9 +508,7 @@ async function attemptLocalDaemonStartup(
     // probe clamps it to 2–8 s and may outlast readiness.
     launch = startDaemon(settings, deadline);
   } catch (error) {
-    const failure = await recoverFailedDaemonLaunch(settings, error);
-    if (isProcessTableRefused(error)) throw error;
-    return failure;
+    return await recoverFailedDaemonLaunch(settings, error);
   }
   const observation: StartupPhaseObservation = { spawnedAtMs, receipts: {} };
   // Only this launch's own child can reach its channel. Each phase's first receipt on this
@@ -580,6 +578,7 @@ async function recoverFailedDaemonLaunch(
         observed: null,
         lockTimeoutMs: 0,
       });
+  if (isProcessTableRefused(error)) throw error;
   return {
     cleanup,
     startError: normalizeError(error).message,
