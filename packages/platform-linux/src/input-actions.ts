@@ -218,9 +218,9 @@ export async function swipeLinux(
     await xdotool(provider, 'mouseup', '1');
   } else {
     // Relative, because ydotool's --absolute goes through the top-left corner first and would
-    // drag there. Rounded, because ydotool parses integers and would read 1.4e-14 as 1.
-    const dx = String(Math.round(x2 - x1));
-    const dy = String(Math.round(y2 - y1));
+    // drag there. Both ends are truncated, because ydotool truncated the start in moveTo.
+    const dx = String(Math.trunc(x2) - Math.trunc(x1));
+    const dy = String(Math.trunc(y2) - Math.trunc(y1));
     await ydotool(provider, 'click', YDOTOOL_LEFT_DOWN);
     await ydotool(provider, 'mousemove', '-x', dx, '-y', dy);
     await provider.sleep(durationMs);

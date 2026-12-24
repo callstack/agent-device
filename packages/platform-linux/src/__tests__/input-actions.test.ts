@@ -38,6 +38,16 @@ function providerOf(stub: LinuxHostStub): LinuxToolProvider {
   return createLinuxToolProvider(stub.toolbox);
 }
 
+/** Records each sleep between the commands, so a test can assert what the button was held for. */
+function recordingSleep(stub: LinuxHostStub): LinuxToolProvider {
+  const { runCommand } = providerOf(stub);
+  return createLinuxToolProvider(stub.toolbox, {
+    sleep: async (milliseconds) => {
+      await runCommand('sleep', [String(milliseconds)]);
+    },
+  });
+}
+
 // ── xdotool ──────────────────────────────────────────────────────────────
 
 test('typeLinux omits --delay when delayMs is 0', async () => {
@@ -122,25 +132,34 @@ test('typeLinux uses ydotool type', async () => {
 
 test('longPressLinux holds the left button between ydotool down and up codes', async () => {
   const stub = waylandStub();
-  await longPressLinux(providerOf(stub), 100, 200, 1);
+  await longPressLinux(recordingSleep(stub), 100, 200, 900);
 
   assert.deepEqual(calls(stub), [
     ['ydotool', ['mousemove', '--absolute', '-x', '100', '-y', '200']],
     ['ydotool', ['click', '0x40']],
+    ['sleep', ['900']],
     ['ydotool', ['click', '0x80']],
   ]);
 });
 
 test('swipeLinux drags by a relative move with the left button held on ydotool', async () => {
   const stub = waylandStub();
-  await swipeLinux(providerOf(stub), 10, 40, 30, 20, 1);
+  await swipeLinux(recordingSleep(stub), 10, 40, 30, 20, 400);
 
   assert.deepEqual(calls(stub), [
     ['ydotool', ['mousemove', '--absolute', '-x', '10', '-y', '40']],
     ['ydotool', ['click', '0x40']],
     ['ydotool', ['mousemove', '-x', '20', '-y', '-20']],
+    ['sleep', ['400']],
     ['ydotool', ['click', '0x80']],
   ]);
+});
+
+test('swipeLinux reaches the truncated end of a fractional swipe on ydotool', async () => {
+  const stub = waylandStub();
+  await swipeLinux(recordingSleep(stub), 10.8, 20.2, 11.2, 19.9);
+
+  assert.deepEqual(calls(stub)[2], ['ydotool', ['mousemove', '-x', '1', '-y', '-1']]);
 });
 
 test('scrollLinux uses ydotool mousemove --wheel for vertical scroll', async () => {
