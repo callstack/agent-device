@@ -55,9 +55,30 @@ extension RunnerTests {
       nodes.append(actionNode)
     }
 
-    // Action controls are the interaction contract. Informative text is useful context, but
-    // must not make a usable modal miss the bounded system-modal probe deadline.
+    // Action controls are the interaction contract. Text inputs, informative text, and anything
+    // after the controls share one bounded content window, so they must not make a usable modal
+    // miss the bounded system-modal probe deadline.
     let contentDeadline = deadline.addingTimeInterval(-0.5)
+    // A modal's text inputs are addressable like the app's own fields: while the modal is presented
+    // the runner routes text entry to this host, and the tree must name the field a ref or selector
+    // resolves to (#5886).
+    for type in [XCUIElement.ElementType.textField, .secureTextField, .searchField] {
+      guard Date() < contentDeadline else { break }
+      for field in modalDescendants(in: modal, matching: type, limit: 4) {
+        guard Date() < contentDeadline,
+              let fieldNode = safeMakeSnapshotNode(
+                element: field,
+                index: nodes.count,
+                type: elementTypeName(type),
+                depth: 1,
+                parentIndex: 0
+              )
+        else {
+          continue
+        }
+        nodes.append(fieldNode)
+      }
+    }
     for content in informativeElements(in: modal, deadline: contentDeadline) {
       guard Date() < contentDeadline,
             let contentNode = safeMakeSnapshotNode(

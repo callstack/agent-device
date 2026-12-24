@@ -211,8 +211,8 @@ extension RunnerTests {
     guard let routeToSpringboard = springboardRoute else {
       return Response(ok: false, error: ErrorPayload(
         code: RunnerWireErrorCode.alertUnresolved,
-        message: "Tap was not sent because the runner could not read the system prompt state.",
-        hint: "Inspect the screen before retrying the tap."
+        message: "\(command.command == .tap ? "Tap" : "Command") was not sent because the runner could not read the system prompt state.",
+        hint: "Inspect the screen before retrying."
       ))
     }
     // Past the last fast refusal, this command's work is going to the device, so its `commandId` is
@@ -701,10 +701,31 @@ extension RunnerTests {
       invalidateCachedTarget(reason: "missing_app_bundle")
     }
 
+    // A blocking system modal covers the session app, for example the SpringBoard confirmation a
+    // purchase sheet hands off to. Activating the app behind it would dismiss the modal and can
+    // interrupt the flow that presented it (#5886), so the activation marks below hold the target
+    // in place while one is presented. An explicit `activate` still asks for the app itself.
+    // One probe answers every mark this command can reach.
+    var blockingSystemModalBlocksActivation: Bool?
+    func activationBlockedBySystemModal() -> Bool {
+      if let blockingSystemModalBlocksActivation { return blockingSystemModalBlocksActivation }
+      let blocked = command.command != .activate && blockingSystemModalPresented() == true
+      blockingSystemModalBlocksActivation = blocked
+      return blocked
+    }
+
     // Read back after the bundle resolution above, which is what may have just bound a target.
     var activeApp = mainOwned.app ?? app
     if let bundleId = requestedBundleId, targetNeedsActivation(activeApp) {
-      activeApp = activateTarget(bundleId: bundleId, reason: "stale_target")
+      if activationBlockedBySystemModal() {
+        NSLog(
+          "AGENT_DEVICE_RUNNER_ACTIVATION_SKIPPED bundle=%@ command=%@ reason=blocking_system_modal",
+          bundleId,
+          command.command.rawValue
+        )
+      } else {
+        activeApp = activateTarget(bundleId: bundleId, reason: "stale_target")
+      }
     } else if requestedBundleId == nil, targetNeedsActivation(activeApp) {
       ensureRunnerHostAppActive(reason: "missing_app_bundle")
       activeApp = app
@@ -726,9 +747,13 @@ extension RunnerTests {
     }
 
     if command.traits.isInteraction {
-      if let bundleId = requestedBundleId, activeApp.state != .runningForeground {
-        activeApp = activateTarget(bundleId: bundleId, reason: "interaction_foreground_guard")
-      } else if requestedBundleId == nil, activeApp.state != .runningForeground {
+      if requestedBundleId != nil {
+        if let bundleId = requestedBundleId, activeApp.state != .runningForeground,
+          !activationBlockedBySystemModal()
+        {
+          activeApp = activateTarget(bundleId: bundleId, reason: "interaction_foreground_guard")
+        }
+      } else if activeApp.state != .runningForeground {
         ensureRunnerHostAppActive(reason: "interaction_missing_app_bundle")
         activeApp = app
       }
@@ -832,17 +857,10 @@ extension RunnerTests {
 #endif
   }
 
-  /// Nil means the probe could not establish whether a system prompt blocks the app.
-  func springboardBlockingSystemModalRoute(
-    _ command: Command
-  ) -> Bool? {
+  /// Whether a blocking system modal is presented on the platform's modal host right now. Nil means
+  /// the probe could not establish presence or absence.
+  func blockingSystemModalPresented() -> Bool? {
 #if os(iOS)
-    if command.resolvedIosSurface == .springboard && isCoordinateOnlyTap(command) {
-      return false
-    }
-    guard command.command == .keyboardPress || command.needsVoiceOverForeground || isCoordinateOnlyTap(command) else {
-      return false
-    }
     #if AGENT_DEVICE_RUNNER_UNIT_TESTS
     if let override = blockingSystemModalPresenceOverrideForTesting {
       return override
@@ -863,6 +881,28 @@ extension RunnerTests {
       case .unresolved: return nil
       }
     }
+#else
+    return false
+#endif
+  }
+
+  /// Whether the command must target the blocking system modal's host instead of the session app.
+  /// Nil means the probe could not establish whether a system prompt blocks the app.
+  func springboardBlockingSystemModalRoute(
+    _ command: Command
+  ) -> Bool? {
+#if os(iOS)
+    if command.resolvedIosSurface == .springboard && isCoordinateOnlyTap(command) {
+      return false
+    }
+    // Text entry addresses the focused field of whatever holds the keyboard: behind a blocking
+    // SpringBoard alert that field lives in SpringBoard, and the session app cannot see it (#5886).
+    guard command.command == .keyboardPress || command.command == .type || command.needsVoiceOverForeground
+      || isCoordinateOnlyTap(command)
+    else {
+      return false
+    }
+    return blockingSystemModalPresented()
 #else
     return false
 #endif
