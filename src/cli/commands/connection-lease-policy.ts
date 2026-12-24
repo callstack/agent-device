@@ -87,7 +87,7 @@ const DEFAULT_CONNECTION_LEASE_POLICY: ConnectionLeasePolicy = {
 };
 
 const PROXY_CONNECTION_LEASE_POLICY: ConnectionLeasePolicy = {
-  shouldAllocate: (command, state) => command !== 'devices' && shouldAllocate(command, state),
+  shouldAllocate: (command) => command !== 'devices' && !leaseDeferredCommands.has(command),
   ttlMs: remoteLeaseTtlMs,
   // Known before the daemon allocates, so a host in front of it can name the lease with the same id.
   newLeaseId: () => crypto.randomBytes(16).toString('hex'),

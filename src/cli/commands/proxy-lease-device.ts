@@ -64,7 +64,9 @@ export async function resolveProxyLeaseState(options: {
     return { state: options.state };
   }
   if (!acceptsLeaseDeviceSpec(options.command)) {
-    if (options.state.leaseId && options.state.deviceKey) return { state: options.state };
+    if (options.state.deviceKey && (options.state.leaseId || options.command === 'build')) {
+      return { state: options.state };
+    }
     throw new AppError(
       'INVALID_ARGS',
       'No active proxy device lease for this session; run open first.',

@@ -26,7 +26,6 @@ import {
   type Platform,
   type PlatformSelector,
 } from '@agent-device/kernel/device';
-import { leaseProviderRequiringRuntime } from '@agent-device/contracts/lease-scope';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 
 export function createComposedDeviceInventoryGateways(
@@ -71,8 +70,11 @@ export function createComposedDeviceInventoryGateways(
         };
       }
     }
-    const required = leaseProviderRequiringRuntime(request);
-    if (required) throw providerInstanceUnallocatedError(required);
+    if (request.leaseProvider) {
+      const { leaseProviderRequiringRuntime } = await import('@agent-device/contracts/lease-scope');
+      const required = leaseProviderRequiringRuntime(request);
+      if (required) throw providerInstanceUnallocatedError(required);
+    }
     return { devices: await localOnly.discover(request, scope), source: 'local' };
   };
   const providerFirst: ProviderAwareDeviceInventoryGateway = Object.freeze({

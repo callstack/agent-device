@@ -7,16 +7,19 @@ import type { AgentDeviceDaemonTransport } from '@agent-device/contracts/client'
 import { withCapturedStderrAsync, withCapturedStdoutAsync } from '@agent-device/test-kit';
 import {
   hashRemoteConfigFile,
+  readRemoteConnectionState,
   writeRemoteConnectionState,
 } from '@agent-device/remote/remote-connection-state';
 import { runCliCapture } from '../../../__tests__/cli-capture.ts';
 import {
   cloudEnv,
   connectArgs,
+  locationOf,
   proxyFrontDevice,
   stubCloudApi,
   withLeaseAllocation,
 } from '../../../__tests__/cli-cloud-session.fixtures.ts';
+import { proxyWorkspace } from '../../../__tests__/remote-connection.fixtures.ts';
 import { runCli } from '../../../cli.ts';
 import { sendBuild } from '../build.ts';
 import {
@@ -168,7 +171,12 @@ test.each([
   },
 );
 
-test.each(['expired lease', 'ended booking', 'preview'])(
+const expiredLease = {
+  ok: false,
+  error: { code: 'UNAUTHORIZED', message: 'Expired', details: { reason: 'LEASE_EXPIRED' } },
+} as const;
+
+test.each(['expired lease', 'after close', 'ended booking', 'preview'])(
   'build on a saved cloud session with %s',
   async (scenario) => {
     const builder = vi.fn<BuildSupport['run']>(async ({ outDir }, ctx) => {
@@ -179,11 +187,15 @@ test.each(['expired lease', 'ended booking', 'preview'])(
     const host = fakeBuilder(builder);
     const env = { ...host.env, ...cloudEnv() };
     const broker = stubCloudApi(proxyFrontDevice);
-    const connected = await runCliCapture(connectArgs, {
-      env,
-      sendToDaemon: withLeaseAllocation(),
-    });
+    const connection = { env, sendToDaemon: withLeaseAllocation() };
+    const connected = await runCliCapture(connectArgs, connection);
     expect(connected.code, connected.stdout).toBeNull();
+    if (scenario === 'after close') {
+      const closed = await runCliCapture(['close', '--json'], connection);
+      expect(closed.code, closed.stdout).toBeNull();
+      expect(readRemoteConnectionState(locationOf(env))?.leaseId).toBeUndefined();
+    }
+    const savedKey = readRemoteConnectionState(locationOf(env))?.deviceKey;
     broker.mockClear();
     const expiresAt = Date.now() + 60_000;
     const elapsed = scenario === 'ended booking' ? 3_700_000 : 75_000;
@@ -214,15 +226,7 @@ test.each(['expired lease', 'ended booking', 'preview'])(
       cwd: host.cwd,
       sendToDaemon: async (req) => {
         if (req.command === 'lease_allocate') active = true;
-        if (req.command === 'lease_heartbeat' && !active)
-          return {
-            ok: false,
-            error: {
-              code: 'UNAUTHORIZED',
-              message: 'Expired',
-              details: { reason: 'LEASE_EXPIRED' },
-            },
-          };
+        if (req.command === 'lease_heartbeat' && !active) return expiredLease;
         if (!active)
           return {
             ok: false,
@@ -235,13 +239,18 @@ test.each(['expired lease', 'ended booking', 'preview'])(
       },
     });
     expect(broker.mock.calls.map(([url]) => url.pathname)).not.toContain('/v1/sessions');
-    if (scenario === 'expired lease') {
+    if (scenario === 'expired lease' || scenario === 'after close') {
       expect(result.code, result.stdout).toBeNull();
       expect(JSON.parse(result.stdout).data.stage).toBe('opened');
-      expect(result.calls.slice(0, 2).map((call) => call.command)).toEqual([
-        'lease_heartbeat',
-        'lease_allocate',
-      ]);
+      const commands = result.calls.map((call) => call.command);
+      const restore =
+        scenario === 'after close' ? ['lease_allocate'] : ['lease_heartbeat', 'lease_allocate'];
+      expect(commands.slice(0, restore.length)).toEqual(restore);
+      expect(commands.indexOf('capabilities')).toBeGreaterThanOrEqual(restore.length);
+      expect(savedKey).toBeTruthy();
+      expect(result.calls.find((call) => call.command === 'lease_allocate')?.meta?.deviceKey).toBe(
+        savedKey,
+      );
       expect(builder).toHaveBeenCalledOnce();
     } else {
       expect(result.calls).toEqual([]);
@@ -253,46 +262,81 @@ test.each(['expired lease', 'ended booking', 'preview'])(
   },
 );
 
+test.each(['ios:mobile:sim', undefined])(
+  'an expired proxy lease can only be restored with its saved key (%s)',
+  async (deviceKey) => {
+    const { flags } = proxyWorkspace('build-proxy-', { leaseId: 'a'.repeat(32), deviceKey });
+    const run = vi.fn(async () => ({ artifactPath: 'unused' }));
+    const { cwd, env } = fakeBuilder(run);
+    const result = await runCliCapture([...unnamed, '--session', flags.session, '--json'], {
+      cwd,
+      env: {
+        ...env,
+        AGENT_DEVICE_STATE_DIR: flags.stateDir,
+        AGENT_DEVICE_DAEMON_AUTH_TOKEN: 'fixture',
+      },
+      sendToDaemon: async ({ command }) => {
+        if (command === 'lease_heartbeat') return expiredLease;
+        return { ok: false, error: { code: 'DEVICE_NOT_FOUND', message: 'Unavailable' } };
+      },
+    });
+    expect(
+      result.calls.map((c) => c.command),
+      result.stdout,
+    ).toEqual(deviceKey ? ['lease_heartbeat', 'lease_allocate'] : []);
+    if (deviceKey) expect(result.calls[1]?.meta?.deviceKey).toBe(deviceKey);
+    else expect(JSON.parse(result.stdout).error.code).toBe('INVALID_ARGS');
+    expect(run).not.toHaveBeenCalled();
+  },
+);
+
 test.each([
   ['saved', 'DEVICE_NOT_FOUND'],
   ['session', 'DEVICE_NOT_FOUND'],
   ['session', 'AMBIGUOUS_MATCH'],
   ['session', 'TOOL_MISSING'],
   ['session', 'UNSUPPORTED_PLATFORM'],
-  ['saved', 'UNSUPPORTED_PLATFORM'],
+  ['direct', 'DEVICE_NOT_FOUND'],
   ['daemon', 'DEVICE_NOT_FOUND'],
-] as const)('an unnamed CLI invocation honors a %s connection on %s', async (source, code) => {
+] as const)('the CLI honors a %s connection on %s', async (source, code) => {
   const run = vi.fn(async () => ({ artifactPath: 'unused' }));
   const { cwd, env } = fakeBuilder(run);
   const stateDir = path.join(cwd, '.git', 'state');
   const remoteConfigPath = path.join(cwd, '.git', 'remote.json');
   const daemonBaseUrl = 'https://daemon.example.test';
-  if (source === 'saved') {
+  if (source === 'saved' || source === 'direct') {
     fs.writeFileSync(remoteConfigPath, JSON.stringify({ daemonBaseUrl }));
     const now = new Date().toISOString();
     writeRemoteConnectionState({
       stateDir,
       state: {
         version: 1,
-        session: 'default',
+        session: source === 'direct' ? 'demo' : 'default',
         remoteConfigPath,
         remoteConfigHash: hashRemoteConfigFile(remoteConfigPath),
         tenant: 'test',
         runId: 'demo',
+        ...(source === 'direct'
+          ? { leaseProvider: 'limrun', deviceKey: 'ios:mobile:sim', platform: 'ios' as const }
+          : {}),
         connectedAt: now,
         updatedAt: now,
       },
     });
   }
   const override =
-    source === 'session'
+    source === 'session' || source === 'direct'
       ? { AGENT_DEVICE_SESSION: 'demo' }
       : source === 'daemon'
         ? { AGENT_DEVICE_DAEMON_BASE_URL: daemonBaseUrl }
         : {};
   const result = await runCliCapture([...unnamed, '--state-dir', stateDir, '--json'], {
     cwd,
-    env: { ...env, ...override },
+    env: {
+      ...env,
+      ...override,
+      AGENT_DEVICE_DAEMON_AUTH_TOKEN: source === 'direct' ? 'fixture' : undefined,
+    },
     defaultResponse: {
       ok: false,
       error: {
@@ -302,11 +346,15 @@ test.each([
       },
     },
   });
-  if (code === 'UNSUPPORTED_PLATFORM') expect(result.stdout).not.toContain('macOS');
-  expect(result.calls.map((c) => c.command)).toEqual(['capabilities']);
+  if (code === 'UNSUPPORTED_PLATFORM')
+    expect(result.stdout).toContain('Apple tools are only available on macOS');
+  expect(
+    result.calls.map((c) => c.command),
+    result.stdout,
+  ).toEqual(['capabilities']);
   const { details, hint } = JSON.parse(result.stdout).error;
   expect(details.reason).toBe('build_device_unavailable');
-  if (source === 'session' || source === 'saved')
+  if (source !== 'daemon')
     expect(hint).toMatch(
       /omit --session, unset AGENT_DEVICE_SESSION, and remove any session default from the agent-device config in use\. If a saved connection supplies the session, disconnect that connection first\./,
     );

@@ -105,15 +105,6 @@ async function selectBuildDevice({ client, flags, signal }: ApprovedBuild, named
     signal,
   } as const;
   const ready = await client.devices.capabilities(selection).catch((error: unknown) => {
-    if (
-      (session || flags.leaseId || flags.remoteConfig || flags.daemonBaseUrl) &&
-      missingSimulatorTools(error)
-    )
-      throw new AppError(
-        'DEVICE_NOT_FOUND',
-        'No iOS simulator is available for the selected target.',
-        VERIFICATION.device,
-      );
     if (named || !noSuitableDevice(error)) throw error;
     return { error };
   });
