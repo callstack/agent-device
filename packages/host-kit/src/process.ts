@@ -107,11 +107,7 @@ export function describeUnconfirmedProcessStop(pid: number, claimedAs: string): 
  * so an unrelated failure's details cannot be forwarded as one.
  */
 function isConfirmedProcessStopReason(value: unknown): value is ProcessStopReason {
-  return (
-    value === PROCESS_STOP_REASONS.signalFailed.reason ||
-    value === PROCESS_STOP_REASONS.exitTimeout.reason ||
-    value === PROCESS_STOP_REASONS.identityUnverified.reason
-  );
+  return Object.values(PROCESS_STOP_REASONS).some(({ reason }) => reason === value);
 }
 
 /**
