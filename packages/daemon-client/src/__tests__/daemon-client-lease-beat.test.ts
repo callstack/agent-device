@@ -34,11 +34,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function renewedLeaseResponse(windowMs: number): {
-  ok: true;
-  data: { lease: { heartbeatAt: number; expiresAt: number } };
-} {
-  return { ok: true, data: { lease: { heartbeatAt: 1_000_000, expiresAt: 1_000_000 + windowMs } } };
+function renewedLeaseResponse(windowMs: number) {
+  return { heartbeatAt: 1_000_000, expiresAt: 1_000_000 + windowMs };
 }
 
 describe('runProtectedLeaseWork', () => {
@@ -126,7 +123,7 @@ describe('runProtectedLeaseWork', () => {
     vi.useFakeTimers();
     // Slowing down here would have to rest on evidence about the lease, and an unreadable answer is
     // the absence of evidence: an older daemon renews happily without describing the window.
-    const heartbeat = vi.fn(async () => ({ ok: true, data: {} }));
+    const heartbeat = vi.fn(async () => undefined);
     const upload = deferred<string>();
     const running = runProtectedLeaseWork({
       task: () => upload.promise,
@@ -246,7 +243,7 @@ describe('runProtectedLeaseWork', () => {
     vi.useFakeTimers();
     // A reason from the same registry that is not a lost lease: contention says nothing about
     // whether this lease is still ours, so the upload keeps going and the next beat asks again.
-    const heartbeat = vi.fn<() => Promise<unknown>>(async () => {
+    const heartbeat = vi.fn<() => Promise<ReturnType<typeof renewedLeaseResponse>>>(async () => {
       throw new AppError('DEVICE_IN_USE', 'Device is already leased', {
         reason: 'DEVICE_LEASE_BUSY',
       });
@@ -431,7 +428,7 @@ describe('runProtectedLeaseWork', () => {
 
   test('a phase that throws synchronously still stops the beats', async () => {
     vi.useFakeTimers();
-    const heartbeat = vi.fn(async () => ({ ok: true }));
+    const heartbeat = vi.fn(async () => undefined);
     await assert.rejects(
       (async () =>
         await runProtectedLeaseWork({
@@ -474,7 +471,7 @@ describe('runProtectedLeaseWork', () => {
 
   test('a task rejection propagates and still stops the beats', async () => {
     vi.useFakeTimers();
-    const heartbeat = vi.fn(async () => ({ ok: true }));
+    const heartbeat = vi.fn(async () => undefined);
     const running = runProtectedLeaseWork({
       task: async () => {
         throw new AppError('COMMAND_FAILED', 'upload failed');
@@ -657,7 +654,7 @@ describe('buildUploadLeaseHeartbeat', () => {
           const payload = JSON.stringify({
             jsonrpc: '2.0',
             id: (JSON.parse(body) as { id: string }).id,
-            result: { ok: true },
+            result: { ok: true, data: { lease: renewedLeaseResponse(30_000) } },
           });
           socket.write(
             `HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: ${String(
@@ -676,7 +673,10 @@ describe('buildUploadLeaseHeartbeat', () => {
         installRequest,
       );
       assert.ok(beat);
-      await beat!(5_000, new AbortController().signal);
+      assert.deepEqual(
+        await beat!(5_000, new AbortController().signal),
+        renewedLeaseResponse(30_000),
+      );
       // Two beats, because a beat that times out is canceled under its own id: sharing one would
       // let a later beat inherit an earlier cancellation and stop renewing a live lease.
       await beat!(5_000, new AbortController().signal);

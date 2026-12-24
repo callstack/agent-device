@@ -62,16 +62,11 @@ export async function keepLeaseDuring<T>(
 ) {
   if (!renew) return await run();
   const { runProtectedLeaseWork } = await import('./daemon-client-lease-beat.ts');
-  const work = Promise.resolve().then(() => {
-    callerSignal.throwIfAborted();
-    return run();
-  });
+  const work = run();
   try {
     await runProtectedLeaseWork({
       callerSignal,
-      heartbeat: async (budget, signal) => ({
-        data: { lease: await renew(AbortSignal.any([signal, AbortSignal.timeout(budget)])) },
-      }),
+      heartbeat: (budget, signal) => renew(AbortSignal.any([signal, AbortSignal.timeout(budget)])),
       // Only a failed heartbeat should reject the wrapper. The caller gets the work's own result.
       task: () => Promise.allSettled([work]),
     });

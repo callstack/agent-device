@@ -8,7 +8,11 @@ import { unusedLimrunRuntimeHost, limrunRuntimeScope } from './runtime.fixtures.
 import { closeApplicationRuntimeUse } from '@agent-device/contracts/application-lifecycle-runtime-plan';
 import { narrowDeviceBinding } from '@agent-device/contracts/platform-runtime';
 
-const clients = vi.hoisted(() => ({ disconnect: vi.fn(), deleteInstance: vi.fn(async () => {}) }));
+const clients = vi.hoisted(() => ({
+  keepAlive: vi.fn(),
+  disconnect: vi.fn(),
+  deleteInstance: vi.fn(async () => {}),
+}));
 vi.mock('@limrun/api', () => ({
   default: class {
     iosInstances = {
@@ -24,6 +28,8 @@ vi.mock('@limrun/api/ios-client', () => ({
   createInstanceClient: async () => ({
     deviceInfo: { model: 'iPhone', osVersion: '27.2.1' },
     disconnect: clients.disconnect,
+    getConnectionState: () => 'connected',
+    keepAlive: clients.keepAlive,
   }),
 }));
 
@@ -68,6 +74,34 @@ for (const attached of [false, true]) {
     }
   });
 }
+
+test('the first lease beat after attach keeps an iOS instance active without idle keep-alive', async () => {
+  const runtime = createLimrunRuntime(
+    { instances: { ios: { apiUrl: 'https://sim.example/api', token: 'instance-token' } } },
+    stubLimrunRuntimeDependencies(),
+  );
+  const lease: DeviceLease = {
+    leaseId: 'lease-ios-beat',
+    tenantId: 'test',
+    runId: 'run',
+    backend: 'ios-instance',
+    leaseProvider: 'limrun',
+    createdAt: 1,
+    heartbeatAt: 1,
+    expiresAt: 60001,
+  };
+  try {
+    await runtime.leaseLifecycle.allocate!(lease);
+    await runtime.leaseLifecycle.heartbeat!(lease);
+    expect(clients.keepAlive).toHaveBeenCalledOnce();
+    clients.keepAlive.mockImplementationOnce(() => {
+      throw new Error('socket closing');
+    });
+    await expect(runtime.leaseLifecycle.heartbeat!(lease)).resolves.toBeUndefined();
+  } finally {
+    await runtime.shutdown();
+  }
+});
 
 test('a Limrun iPhone carries the reported OS version through to runner admission', async () => {
   const runtime = createLimrunRuntime({ apiKey: 'api-key' }, stubLimrunRuntimeDependencies());

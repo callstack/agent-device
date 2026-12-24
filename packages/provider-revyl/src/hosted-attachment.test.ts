@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { afterEach, test, vi } from 'vitest';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
+import { isProviderInstanceEndedError } from '@agent-device/contracts/lease-scope';
 import type { AppError } from '@agent-device/kernel/errors';
 import type { AttachmentInput, ProviderPluginHost } from 'agent-device/plugins';
 import { revylLease } from './revyl-backend.fixtures.ts';
@@ -356,6 +357,36 @@ test('a direct attachment sends device actions and the upload straight to Revyl 
   assert.equal(revylBackend.seen[3]?.authorization, undefined);
 });
 
+test.each([200, 501])(
+  'the first heartbeat after iOS attach reaches the worker before any app command (HTTP %i)',
+  async (status) => {
+    const backend = await fakeRevyl({
+      [`GET ${PROXY}/device_info`]: { status, body: { success: status === 200 } },
+    });
+    const runtime = await directRuntime({ platform: 'ios' });
+    const lease = revylLease('ios');
+    await runtime.leaseLifecycle.allocate!(lease);
+    await runtime.leaseLifecycle.heartbeat!(lease);
+    assert.deepEqual(backend.calls(), [
+      `GET ${REVYL}${PROXY}/health`,
+      `GET ${REVYL}${PROXY}/device_info`,
+    ]);
+  },
+);
+
+test('a session route 404 on install identifies a lost device', async () => {
+  await fakeRevyl({ [`POST ${DEVICE_SESSION}/artifacts/upload-url`]: { status: 404 } });
+  const runtime = await directRuntime();
+  const session = runtime.getDeploymentSession(await liveDevice(runtime));
+  assert.ok(session);
+  const apk = path.join(mkdtempForTestSync('revyl-ended-'), 'app.apk');
+  fs.writeFileSync(apk, 'apk-bytes');
+  await assert.rejects(
+    deployRevylApp(session, apk, {}, new AbortController().signal),
+    isProviderInstanceEndedError,
+  );
+});
+
 test('the idle-clock refresh reaches Revyl through the device proxy', async () => {
   const revylBackend = await fakeRevyl();
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
@@ -697,7 +728,7 @@ const ROUTER_FAILURES = [
   { status: 403, error: 'edge_required', reason: 'provider-request-failed' },
   { status: 413, error: 'payload_too_large', reason: 'provider-request-failed' },
   // Revyl's own answers pass through the Router and read through the Revyl status table.
-  { status: 404, error: undefined, reason: 'provider-session-gone' },
+  { status: 404, error: undefined, reason: 'provider-instance-ended' },
   { status: 503, error: undefined, reason: 'provider-unconfirmed' },
 ];
 

@@ -3,11 +3,16 @@ import type {
   AppDeploymentResult,
   MaterializedAppSource,
 } from '@agent-device/contracts/app-deployment-runtime';
+import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
 import { packGzipTar } from '@agent-device/host-kit/gzip-tar';
 import { Deadline, type DeadlineClock, pollUntilSettled } from '@agent-device/host-kit/retry';
 import { AppError, REQUEST_CANCELED_REASONS, type ReasonTable } from '@agent-device/kernel/errors';
 import type { EnvMap } from '@agent-device/kernel/source-value';
-import { REVYL_OUTCOME_REASONS, type RevylActionClient } from './revyl-client.ts';
+import {
+  isRevylSessionGone,
+  REVYL_OUTCOME_REASONS,
+  type RevylActionClient,
+} from './revyl-client.ts';
 import type { RevylWorkerActionResponse } from './revyl-types.ts';
 
 /** Why a Revyl app deployment is refused. */
@@ -72,6 +77,17 @@ export async function deployRevylApp(
         error,
       );
     if (budget.aborted) throw timedOut(error);
+    if (error instanceof AppError && isRevylSessionGone(error))
+      throw new AppError(
+        'COMMAND_FAILED',
+        error.message,
+        {
+          ...error.details,
+          reason: LEASE_REASONS.instanceEnded.reason,
+          hint: 'Reconnect before retrying install.',
+        },
+        error,
+      );
     throw error;
   }
 }

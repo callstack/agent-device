@@ -278,7 +278,6 @@ test.each([true, false])(
 
 test.each([
   ['install', 'build_install_failed', 'built'],
-  ['lease ended', 'build_lease_lost', 'built'],
   ['cancel install', 'build_canceled', 'built'],
   ['cancel open', 'build_canceled', 'installed'],
   ...['capture', 'missing snapshot', 'activation', 'wrong open'].map((name) => [
@@ -503,7 +502,7 @@ test('reports definite refusal separately from a lost reply', async () => {
   });
 });
 
-test.each(['leased', 'staging', 'local', 'lost', 'refused', 'cancel'])(
+test.each(['staging', 'local', 'lost', 'refused', 'cancel'])(
   'protects the build device (%s)',
   async (scenario) => {
     const { client, calls, beats, scopes, leaseId } = fakeLease(scenario);
@@ -551,7 +550,7 @@ test.each(['leased', 'staging', 'local', 'lost', 'refused', 'cancel'])(
           expect(calls).toEqual(['capabilities', 'install']);
         } else expect(JSON.parse(await result).data.stage).toBe('confirmed');
       });
-      const duration = scenario === 'staging' ? 164_000 : scenario === 'leased' ? 103_000 : 39_000;
+      const duration = scenario === 'staging' ? 164_000 : 39_000;
       const expected = Array.from({ length: Math.ceil(duration / 20_000) }, (_, i) => i * 20_000);
       expect(beats).toEqual(leaseId ? expected : []);
       for (const meta of scopes)

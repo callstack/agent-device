@@ -166,6 +166,14 @@ class RevylRuntimeImplementation implements ProviderDeviceRuntime {
 
   readonly leaseLifecycle: LeaseLifecycleProvider = {
     allocate: (lease, context) => this.allocate(lease, context),
+    heartbeat: async (lease, context) => {
+      const session = this.leases.live(lease.leaseId);
+      if (session)
+        await session.client
+          .workerAction(session.runId, 'device_info', undefined, context?.signal)
+          .catch(() => undefined);
+      return undefined;
+    },
     recoverRental: async (lease, { reconciliationKey, instanceId }) => {
       requireRevylLease(lease, 'recover');
       // An attached runtime rents nothing: the session's own owner ends it.

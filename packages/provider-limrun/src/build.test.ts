@@ -213,6 +213,29 @@ test('never retries a lost create or reports a known job', async () => {
   expect(context.ended).not.toHaveBeenCalled();
 });
 
+test('create recovery and termination together fit the cancellation grace', async () => {
+  const { run, api, controller } = setup();
+  vi.useFakeTimers();
+  try {
+    api.create.mockImplementation(async () => {
+      controller.abort();
+      throw new Error('lost');
+    });
+    api.list.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      return { items: [{ metadata: { id: 'machine', labels: { buildId: 'unique' } } }] };
+    });
+    api.get.mockResolvedValue({ status: { state: 'terminating' } });
+    const result = expect(run()).rejects.toHaveProperty('details.reason', 'limrun_api_failed');
+    await vi.advanceTimersByTimeAsync(9500);
+    expect(api.delete).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+    await result;
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test('shortens a pending delete on cancel and clears its timers', async () => {
   const { run, controller, api, context } = setup();
   api.get.mockResolvedValue({ status: { state: 'terminating' } });
@@ -223,7 +246,7 @@ test('shortens a pending delete on cancel and clears its timers', async () => {
     controller.abort();
     await vi.advanceTimersByTimeAsync(4000);
     expect(api.get.mock.calls.length).toBeGreaterThan(30);
-    await vi.advanceTimersByTimeAsync(5600);
+    await vi.advanceTimersByTimeAsync(3600);
     await result;
     expect(context.ended).not.toHaveBeenCalled();
     expect(sdk.download).not.toHaveBeenCalled();

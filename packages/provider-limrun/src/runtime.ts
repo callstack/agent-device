@@ -746,16 +746,16 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
     if (this.leases.get(owner.lease.leaseId) === owner) this.leases.delete(owner.lease.leaseId);
   }
 
+  private keepAlive(session: LimrunRuntimeSession): undefined {
+    try {
+      session.client.keepAlive();
+    } catch {
+      // A dead connection surfaces on the next real command.
+    }
+  }
+
   private startKeepAlive(owner: LimrunLeaseOwner, session: LimrunRuntimeSession): void {
-    const timer = setInterval(() => {
-      try {
-        session.client.keepAlive();
-      } catch {
-        // A dead connection surfaces on the next real command.
-      }
-    }, KEEP_ALIVE_INTERVAL_MS);
-    timer.unref();
-    owner.keepAlive = timer;
+    owner.keepAlive = setInterval(() => this.keepAlive(session), KEEP_ALIVE_INTERVAL_MS).unref();
   }
 
   readonly cloudArtifacts: CloudArtifactProvider = {
@@ -811,7 +811,7 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
   ): Promise<Record<string, unknown> | undefined> {
     const session = this.liveSessionForLease(lease.leaseId);
     if (!session) return undefined;
-    if (session.client.getConnectionState() === 'connected') return undefined;
+    if (session.client.getConnectionState() === 'connected') return this.keepAlive(session);
     let terminationReason: string | undefined;
     if (this.limrun && session.ownership === 'created') {
       terminationReason = await readLimrunTerminationReason(this.limrun, session, context?.signal);
