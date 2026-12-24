@@ -1814,6 +1814,7 @@ agent-device install ./build/entry-default-signed.hap --platform harmonyos
 
 - `install <app> <path>` installs without uninstalling first and keeps app data where the platform allows. Use it for upgrade flows.
 - It supports Android devices and emulators, iOS simulators, CoreDevice iOS devices, and HarmonyOS devices. On xctrace-only devices, install the app with Xcode before you open it by bundle ID.
+- On iOS, the provider’s bundle ID takes precedence. If the provider omits it, the daemon tries to read `CFBundleIdentifier` from the local or uploaded app. An unreadable identity does not undo a successful install.
 - Formats: Android `.apk`/`.aab`, iOS `.app`/`.ipa`, HarmonyOS `.hap`. For an `.ipa` with several app bundles, `<app>` picks one by bundle id or name.
 - `.aab` needs `bundletool` in `PATH`, or `AGENT_DEVICE_BUNDLETOOL_JAR=<absolute-path-to-bundletool-all.jar>` with `java` in `PATH`.
 - Remote daemons upload local app files for you. Prefix the path with `remote:` to use a path on the daemon host. A public remote daemon refuses host paths with `REMOTE_HOST_INPUT_DENIED`.

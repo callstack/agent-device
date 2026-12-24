@@ -39,6 +39,7 @@ export type DaemonPlatformServices = Readonly<{
     platform: string | undefined;
     surface?: SessionSurface;
   }): Promise<string | undefined>;
+  readIosInstallBundleId(appPath: string, signal?: AbortSignal): Promise<string | undefined>;
   resolveSessionAppBundleIdForTarget(
     device: DeviceInfo,
     openTarget: string | undefined,

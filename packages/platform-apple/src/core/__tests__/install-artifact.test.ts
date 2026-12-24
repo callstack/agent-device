@@ -1,12 +1,58 @@
-import { test } from 'vitest';
+import { onTestFinished, test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { writeZipFixture } from '@agent-device/host-kit/archive-fixtures';
+import { gzipSync } from 'node:zlib';
+import { writeTarFixture, writeZipFixture } from '@agent-device/host-kit/archive-fixtures';
 import { AppError } from '@agent-device/kernel/errors';
 import { createLocalAppleToolProvider, withAppleToolProvider } from '../tool-provider.ts';
-import { prepareIosInstallArtifact } from '../install-artifact.ts';
+import { prepareIosInstallArtifact, readIosInstallBundleId } from '../install-artifact.ts';
 import { mkdtempForTest } from '../../__tests__/tmp-dir.ts';
+
+test.each(['app', 'tar.gz', 'ipa'])(
+  'reads the installed .%s identity without Apple tools',
+  async (extension) => {
+    const root = await mkdtempForTest('installed-ios-');
+    onTestFinished(() => fs.rm(root, { recursive: true, force: true }));
+    const app = path.join(root, 'Demo.' + extension);
+    const name = 'Demo.app/Info.plist';
+    const data = await fs.readFile(new URL('./fixtures/info-xml.plist', import.meta.url), 'utf8');
+    if (extension === 'app') {
+      await fs.mkdir(app);
+      await fs.copyFile(
+        new URL('./fixtures/info-binary.plist', import.meta.url),
+        path.join(app, 'Info.plist'),
+      );
+    } else if (extension === 'ipa') {
+      await writeZipFixture(app, [{ name: 'Payload/' + name, mode: 0o100644, data }]);
+    } else {
+      await writeTarFixture(app, [{ header: { name }, data }]);
+      await fs.writeFile(app, gzipSync(await fs.readFile(app)));
+    }
+    const runCommand = vi.fn(async () => ({ exitCode: 1, stdout: '', stderr: 'no plutil' }));
+    await withAppleToolProvider(createLocalAppleToolProvider({ runCommand }), async () => {
+      assert.equal(await readIosInstallBundleId(app), 'com.example.app');
+    });
+    assert.equal(runCommand.mock.calls.length, 0);
+  },
+);
+
+test('does not follow a linked plist or an archive link for an install identity', async () => {
+  const root = await mkdtempForTest('installed-ios-links-');
+  onTestFinished(() => fs.rm(root, { recursive: true, force: true }));
+  const app = path.join(root, 'Demo.app');
+  await fs.mkdir(app);
+  await fs.symlink(
+    new URL('./fixtures/info-binary.plist', import.meta.url),
+    path.join(app, 'Info.plist'),
+  );
+  assert.equal(await readIosInstallBundleId(app), undefined);
+  const archive = path.join(root, 'Demo.zip');
+  await writeZipFixture(archive, [
+    { name: 'Demo.app/Info.plist', mode: 0o120777, data: '../outside' },
+  ]);
+  await assert.rejects(readIosInstallBundleId(archive), { code: 'INVALID_ARGS' });
+});
 
 /**
  * An IPA whose `Payload` holds more than one `.app` is legal on disk and ambiguous for the

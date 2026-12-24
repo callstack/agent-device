@@ -42,6 +42,7 @@ export function daemonPlatformServicesFixture(
     resolveRequestedOpenSurface: resolveRequestedOpenSurfaceFixture,
     requireLocalMetro: requireLocalMetroFixture,
     validateOpenRelaunchTarget: validateOpenRelaunchTargetFixture,
+    readIosInstallBundleId: readIosInstallBundleIdFixture,
     resolveSessionAppBundleIdForTarget: resolveSessionAppBundleIdForTargetFixture,
     prepareAppleRunnerCacheWithoutDevice: prepareAppleRunnerCacheWithoutDeviceFixture,
     ...overrides,
@@ -50,6 +51,7 @@ export function daemonPlatformServicesFixture(
 
 /** The canned runner-session observation: no live runner on any device. */
 const observeRunnerSessionFixture = vi.fn(async (_deviceId: string) => undefined);
+const readIosInstallBundleIdFixture = vi.fn(async () => undefined);
 const observeLocalAndroidAdbSerialsFixture = vi.fn(async () => undefined);
 /** The canned foreground answer: nothing observable to name a sole foreground app. */
 const resolveSoleForegroundAppFixture = vi.fn(

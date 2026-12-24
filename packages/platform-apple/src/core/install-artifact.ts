@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { DaemonInstallSource } from '@agent-device/kernel/contracts';
+import { parseApplePlist } from './plist-value.ts';
 import { readIosBundleInfo } from './bundle-info.ts';
 import { AppError } from '@agent-device/kernel/errors';
 import {
@@ -16,7 +17,9 @@ import {
 } from '@agent-device/provision-kit/install-artifact-archive-context';
 import { materializeInstallablePath } from '@agent-device/provision-kit/install-source';
 import {
+  hostFileLstatSync,
   makeHostTemporaryDirectory,
+  readHostBinaryFile,
   readHostDirectory,
   removeHostPath,
 } from '@agent-device/host-kit/host-file';
@@ -55,9 +58,34 @@ export async function prepareIosInstallArtifact(
   );
 }
 
+/** Read the local artifact after install without requiring Apple tools on the daemon host. */
+export async function readIosInstallBundleId(appPath: string, signal?: AbortSignal) {
+  const stat = hostFileLstatSync(appPath);
+  if (!stat.isFile() && !(stat.isDirectory() && appPath.toLowerCase().endsWith('.app'))) return;
+  const artifact = await withInstallArtifactArchiveScope(() =>
+    prepareIosInstallArtifactInScope(
+      { kind: 'path', path: appPath },
+      { environment: {}, signal },
+      async (bundle) => {
+        const file = path.join(bundle, 'Info.plist');
+        const info = hostFileLstatSync(file);
+        if (!info.isFile() || info.size > 16 * 1024 * 1024) return {};
+        const id = parseApplePlist(await readHostBinaryFile(file, { signal }))?.CFBundleIdentifier;
+        return typeof id === 'string' && /^[A-Za-z0-9.-]+$/.test(id) ? { bundleId: id } : {};
+      },
+    ),
+  );
+  try {
+    return artifact.bundleId;
+  } finally {
+    await artifact.cleanup();
+  }
+}
+
 async function prepareIosInstallArtifactInScope(
   source: DaemonInstallSource,
   options: InstallIosArtifactOptions,
+  readBundleInfo = readIosBundleInfo,
 ): Promise<PreparedIosInstallArtifact> {
   const materialized = await materializeInstallablePath({
     source,
@@ -76,7 +104,7 @@ async function prepareIosInstallArtifactInScope(
   try {
     resolved = await resolveIosInstallablePath(materialized.installablePath, options);
     const resolvedInstallable = resolved;
-    const bundleInfo = await readIosBundleInfo(resolvedInstallable.installPath, options?.signal);
+    const bundleInfo = await readBundleInfo(resolvedInstallable.installPath, options.signal);
     const archivePath =
       materialized.archivePath ??
       (materialized.installablePath.toLowerCase().endsWith('.ipa')

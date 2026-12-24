@@ -27,7 +27,7 @@ import { defineFieldCommandMetadata } from '../field-command-contract.ts';
 
 const installCommandMetadata = defineFieldCommandMetadata(
   'install',
-  'Install an app binary from a local path. An app identifier alongside the path selects the app explicitly when required by the target. Local Android and iOS install steps time out after 120s; the command allows 480s including device startup.',
+  'Install an app binary from a local path. An app identifier alongside the path selects the app explicitly when required by the target. If an iOS provider omits the bundle ID, the daemon reads it from the installed artifact when possible. Local Android and iOS install steps time out after 120s; the command allows 480s including device startup.',
   {
     app: stringField('Optional app identifier hint.'),
     appPath: requiredField(stringField('Path to app binary.')),

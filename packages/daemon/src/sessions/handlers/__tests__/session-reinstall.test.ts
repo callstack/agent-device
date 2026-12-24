@@ -271,45 +271,60 @@ test('install fails closed before binding when its provider owner lacks deployme
   expect(mockDeployAppRuntime).not.toHaveBeenCalled();
 });
 
-test('reinstall cleans an uploaded artifact after the request-scoped operation', async () => {
-  const store = makeStore();
-  const session = makeSession('default', {
-    platform: 'apple',
-    appleOs: 'ios',
-    id: 'sim-1',
-    name: 'iPhone',
-    kind: 'simulator',
-    booted: true,
-  });
-  store.publish(session.name, session);
-  const root = mkdtempForTestSync('agent-device-uploaded-artifact-');
-  const appPath = path.join(root, 'Sample.app');
-  fs.writeFileSync(appPath, 'placeholder');
-  const uploadedArtifactId = trackUploadedArtifact({ artifactPath: appPath, tempDir: root });
-  mockDeployAppRuntime.mockResolvedValue({ bundleId: 'com.example.app' });
-  vi.mocked(resolveTargetDevice).mockResolvedValue(session.device);
+test.each(['provider', 'artifact', 'unreadable'])(
+  'iOS install keeps the %s result before upload cleanup',
+  async (identity) => {
+    const store = makeStore();
+    const session = makeSession('default', {
+      platform: 'apple',
+      appleOs: 'ios',
+      id: 'sim-1',
+      name: 'iPhone',
+      kind: 'simulator',
+      booted: true,
+    });
+    store.publish(session.name, session);
+    const root = mkdtempForTestSync('agent-device-uploaded-artifact-');
+    const appPath = path.join(root, 'Sample.app');
+    fs.writeFileSync(appPath, 'placeholder');
+    const uploadedArtifactId = trackUploadedArtifact({ artifactPath: appPath, tempDir: root });
+    const supplied = identity === 'provider';
+    mockDeployAppRuntime.mockResolvedValue(supplied ? { bundleId: 'com.example.app' } : {});
+    const readIosInstallBundleId = vi.fn(async (file: string) => {
+      if (identity === 'unreadable' || !fs.existsSync(file)) throw new Error('unreadable');
+      return 'com.example.artifact';
+    });
+    vi.mocked(resolveTargetDevice).mockResolvedValue(session.device);
 
-  const response = await handleSessionCommands({
-    host: createTestHostEnvironment(),
-    createCommandSurface: fakeCreateCommandSurface,
-    platformServices: daemonPlatformServicesFixture(),
-    req: {
-      token: 't',
-      session: session.name,
-      command: 'reinstall',
-      positionals: ['com.example.app', '/Users/dev/Downloads/Sample.app'],
-      flags: {},
-      meta: { uploadedArtifactId },
-    },
-    sessionName: session.name,
-    logPath: '/tmp/daemon.log',
-    sessionStore: store,
-    invoke,
-  });
+    const response = await handleSessionCommands({
+      host: createTestHostEnvironment(),
+      createCommandSurface: fakeCreateCommandSurface,
+      platformServices: daemonPlatformServicesFixture({ readIosInstallBundleId }),
+      req: {
+        token: 't',
+        session: session.name,
+        command: supplied ? 'reinstall' : 'install',
+        positionals: [...(supplied ? ['com.example.app'] : []), '/Users/dev/Downloads/Sample.app'],
+        flags: {},
+        meta: { uploadedArtifactId },
+      },
+      sessionName: session.name,
+      logPath: '/tmp/daemon.log',
+      sessionStore: store,
+      invoke,
+    });
 
-  expect(response?.ok).toBe(true);
-  expect(fs.existsSync(root)).toBe(false);
-});
+    expect(response?.ok).toBe(true);
+    if (supplied) expect(readIosInstallBundleId).not.toHaveBeenCalled();
+    else expect(readIosInstallBundleId).toHaveBeenCalledWith(appPath, undefined);
+    if (identity === 'unreadable') expect(response).not.toHaveProperty('data.bundleId');
+    else {
+      const bundleId = supplied ? 'com.example.app' : 'com.example.artifact';
+      expect(response).toMatchObject({ data: { appId: bundleId, bundleId } });
+    }
+    expect(fs.existsSync(root)).toBe(false);
+  },
+);
 
 test('install with another tenant upload ID leaves that upload in place', async () => {
   const store = makeStore();
