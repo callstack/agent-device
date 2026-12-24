@@ -101,15 +101,8 @@ extension RunnerTests {
     XCTAssertTrue(field.waitForFixtureExistence(timeout: appExistenceTimeout))
     let point = CGPoint(x: field.frame.midX, y: field.frame.midY)
     textInputListingsForTesting = 0
-    _ = try textInputCandidatesAt(app: app, point: point, contentTranslation: .none)
-    let ordinaryListings = textInputListingsForTesting
-    let absentTypes = [app.secureTextFields, app.searchFields, app.textViews].filter { !$0.firstMatch.exists }.count
-    textInputListingsForTesting = 0
     let inputs = try textInputCandidatesAt(app: app, point: point, contentTranslation: .none, forFill: true)
-    XCTAssertEqual(
-      textInputListingsForTesting, ordinaryListings + 1 - absentTypes,
-      "Fill adds one discovery listing and skips one listing per absent input type"
-    )
+    XCTAssertEqual(textInputListingsForTesting, 0, "Fill reads a window's sole input without a listing")
     let handle = try XCTUnwrap(inputs.first?.element)
     field.tap()
     let mixed = app.descendants(matching: .any).matching(NSPredicate(
@@ -117,6 +110,57 @@ extension RunnerTests {
     ))
     XCTAssertEqual(mixed.element(boundBy: 0).identifier, "inserted-text-view")
     XCTAssertEqual(try handle.snapshot().identifier, "agent-device-hardware-keyboard-input")
+  }
+
+  /// A text view that appears before the first input is read shifts every index that spans input types.
+  /// The lookup still names the field at the point. A sole field stops being the sole input, two fields
+  /// are read one by one, and four are pruned by their recorded boxes first.
+  @MainActor
+  func testFillLookupKeepsItsFieldWhenATextViewAppearsBeforeTheRead() throws {
+    for (extraFields, filled) in [
+      (0, "agent-device-hardware-keyboard-input"), (1, "agent-device-extra-input-1"), (3, "agent-device-extra-input-2"),
+    ] {
+      app.launchArguments = [
+        "--agent-device-text-entry-regression", "--agent-device-insert-text-view-on-focus",
+        "-agent-device-text-entry-extra-fields", "\(extraFields)",
+      ]
+      app.launch()
+      defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+      let first = app.textFields["agent-device-hardware-keyboard-input"]
+      let field = app.textFields[filled]
+      XCTAssertTrue(field.waitForFixtureExistence(timeout: appExistenceTimeout))
+      let point = CGPoint(x: field.frame.midX, y: field.frame.midY)
+
+      let inputs = try beforeFirstSnapshot({ first.tap() }) {
+        try textInputCandidatesAt(app: app, point: point, contentTranslation: .none, forFill: true)
+      }
+
+      XCTAssertTrue(app.textViews["inserted-text-view"].exists, "the tree did not change during the lookup")
+      XCTAssertEqual(inputs.map { $0.identity?.identifier }, [filled])
+      XCTAssertEqual(try inputs.first?.element.snapshot().identifier, filled)
+    }
+  }
+
+  /// Runs `change` once, when `body` first snapshots an element and before that snapshot is taken.
+  private func beforeFirstSnapshot<T>(_ change: @escaping () -> Void, _ body: () throws -> T) throws -> T {
+    let selector = NSSelectorFromString("snapshotWithError:")
+    let method = try XCTUnwrap(class_getInstanceMethod(XCUIElement.self, selector))
+    let original = method_getImplementation(method)
+    var changed = false
+    let hooked = imp_implementationWithBlock({ (target: AnyObject, error: UnsafeMutablePointer<NSError?>?) -> AnyObject? in
+      if !changed {
+        changed = true
+        change()
+      }
+      typealias Read = @convention(c) (AnyObject, Selector, UnsafeMutablePointer<NSError?>?) -> AnyObject?
+      return unsafeBitCast(original, to: Read.self)(target, selector, error)
+    } as @convention(block) (AnyObject, UnsafeMutablePointer<NSError?>?) -> AnyObject?)
+    method_setImplementation(method, hooked)
+    defer {
+      method_setImplementation(method, original)
+      imp_removeBlock(hooked)
+    }
+    return try body()
   }
 #endif
 

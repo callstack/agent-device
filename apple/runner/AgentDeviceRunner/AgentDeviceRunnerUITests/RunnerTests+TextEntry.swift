@@ -272,7 +272,7 @@ extension RunnerTests {
     let snapshot: XCUIElementSnapshot?
     let contentTranslation: TextEntryContentTranslation
 
-    private init(element: XCUIElement, snapshot: XCUIElementSnapshot?, contentTranslation: TextEntryContentTranslation) {
+    init(element: XCUIElement, snapshot: XCUIElementSnapshot?, contentTranslation: TextEntryContentTranslation) {
       self.element = element
       self.snapshot = snapshot
       self.contentTranslation = contentTranslation

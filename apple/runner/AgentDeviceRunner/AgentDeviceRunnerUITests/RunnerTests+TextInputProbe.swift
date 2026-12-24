@@ -28,8 +28,13 @@ extension RunnerTests {
   ) throws -> [ResolvedTextEntryInput] {
     let roots = try elementSearchRoots(root: app, litDisplayID: requestLitPanel?.displayID)
     return safely("TEXT_INPUT_AT_POINT", []) {
-      let queries = textInputQueries(in: roots, forFill: forFill)
-      return queryTextInputs(queries: queries, point: point, contentTranslation: contentTranslation, shouldStop: { false })
+#if os(iOS) && targetEnvironment(simulator)
+      if forFill {
+        return roots.flatMap { fillTextInputs(in: $0, point: point, contentTranslation: contentTranslation) }
+          .sorted { smallestElementFirst($0.attributes, $1.attributes) }
+      }
+#endif
+      return queryTextInputs(in: roots, point: point, contentTranslation: contentTranslation, shouldStop: { false })
     }
   }
 
@@ -105,14 +110,14 @@ extension RunnerTests {
   }
 
   func probeTextInputs(app: XCUIApplication, point: CGPoint, contentTranslation: TextEntryContentTranslation) throws -> TextInputProbeOutcome {
-    let queries = textInputQueries(in: try elementSearchRoots(root: app, litDisplayID: requestLitPanel?.displayID), forFill: false)
+    let roots = try elementSearchRoots(root: app, litDisplayID: requestLitPanel?.displayID)
     switch containingTextInputProbeIssues(fallback: TextInputProbeOutcome.unavailable(.emptyTree), { shouldStop in
       var treeReadable = app.descendants(matching: .any).firstMatch.exists
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS
       if textInputProbeBlindForTesting { treeReadable = false }
 #endif
       guard treeReadable else { return .unavailable(.emptyTree) }
-      let inputs = queryTextInputs(queries: queries, point: point, contentTranslation: contentTranslation, shouldStop: shouldStop)
+      let inputs = queryTextInputs(in: roots, point: point, contentTranslation: contentTranslation, shouldStop: shouldStop)
       return inputs.isEmpty ? .absent : .matches(inputs)
     }) {
     case .success(let outcome):
@@ -183,29 +188,30 @@ extension RunnerTests {
     return true
   }
 
-  private func textInputQueries(in roots: [XCUIElement], forFill: Bool) -> [XCUIElementQuery] {
-    let types: [XCUIElement.ElementType] = [.textField, .secureTextField, .searchField, .textView]
+  private static let textInputTypes: [XCUIElement.ElementType] = [.textField, .secureTextField, .searchField, .textView]
+
 #if os(iOS) && targetEnvironment(simulator)
-    if forFill {
-      // A grouped index can name a different kind of input after the focus tap. Use one listing
-      // per window to rule out absent types, but bind every handle within its own type as before.
-      let predicate = NSPredicate(format: "elementType IN %@", types.map { NSNumber(value: $0.rawValue) })
-      let windows = roots.map { root in
-        var observed: [XCUIElement.ElementType] = []
-        let record = NSPredicate { object, _ in
-          if let attributes = object as? XCUIElementAttributes { observed.append(attributes.elementType) }
-          return true
-        }
-        let listed = listTextInputs(root.descendants(matching: .any).matching(predicate).matching(record))
-        return (root, observed.count == listed.count ? Set(observed) : Set(types))
-      }
-      return types.flatMap { type in
-        windows.compactMap { root, present in present.contains(type) ? root.descendants(matching: type) : nil }
-      }
+  /// The inputs of one window at `point`. A query for every input type without an index snapshots only
+  /// when it matches one element, so that snapshot proves the window's sole input and names its type.
+  /// Any other window is listed by type. Existence is read first, because the snapshot of a query with
+  /// no match throws only after about two seconds; one with several matches throws at once.
+  private func fillTextInputs(
+    in root: XCUIElement,
+    point: CGPoint,
+    contentTranslation: TextEntryContentTranslation
+  ) -> [ResolvedTextEntryInput] {
+    let predicate = NSPredicate(format: "elementType IN %@", Self.textInputTypes.map { NSNumber(value: $0.rawValue) })
+    let sole = root.descendants(matching: .any).matching(predicate).element
+    guard sole.exists, let snapshot = try? sole.snapshot() else {
+      return queryTextInputs(in: [root], point: point, contentTranslation: contentTranslation, shouldStop: { false })
     }
-#endif
-    return queries(matching: types, in: roots)
+    let input = ResolvedTextEntryInput(
+      element: root.descendants(matching: snapshot.elementType).element(boundBy: 0),
+      snapshot: snapshot, contentTranslation: contentTranslation
+    )
+    return textInput(input, holds: point) ? [input] : []
   }
+#endif
 
   private func listTextInputs(_ query: XCUIElementQuery) -> [XCUIElement] {
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS
@@ -284,14 +290,21 @@ extension RunnerTests {
     }
   }
 
+  /// Whether the live read puts `input` at `point`. A read with no screen box compares its own frame.
+  private func textInput(_ input: ResolvedTextEntryInput, holds point: CGPoint) -> Bool {
+    isCoordinateTextInputCandidate(
+      enabled: input.attributes.isEnabled, frame: input.frameOnScreen ?? input.element.frame, point: point
+    )
+  }
+
   private func queryTextInputs(
-    queries: [XCUIElementQuery],
+    in roots: [XCUIElement],
     point: CGPoint,
     contentTranslation: TextEntryContentTranslation,
     shouldStop: () -> Bool
   ) -> [ResolvedTextEntryInput] {
     var inputs: [ResolvedTextEntryInput] = []
-    for query in queries {
+    for query in queries(matching: Self.textInputTypes, in: roots) {
       if shouldStop() { break }
       let listing = textInputListing(of: query)
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS
@@ -304,10 +317,8 @@ extension RunnerTests {
         if shouldStop() { break }
         guard Self.textInputBox(candidate.box, holds: point, contentTranslation: contentTranslation) else { continue }
         guard let resolved = ResolvedTextEntryInput(readingListed: candidate.element, contentTranslation: contentTranslation) else { continue }
-        // A recorded box only refuses candidates, so the live read still decides every match, and a
-        // read with no screen box compares its own frame.
-        let frame = resolved.frameOnScreen ?? resolved.element.frame
-        if isCoordinateTextInputCandidate(enabled: resolved.attributes.isEnabled, frame: frame, point: point) {
+        // A recorded box only refuses candidates, so the live read still decides every match.
+        if textInput(resolved, holds: point) {
           inputs.append(resolved)
         }
       }
