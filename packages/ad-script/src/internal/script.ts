@@ -261,10 +261,8 @@ function assignReplayMetadataValue<Key extends keyof ReplayScriptMetadata>(
 function parseReplayScriptLine(line: string): SessionAction | null {
   const trimmed = line.trim();
   if (trimmed.length === 0 || trimmed.startsWith('#')) return null;
-  const tokens = tokenizeReplayLine(trimmed);
-  const [command, ...args] = tokens;
+  const [command, ...args] = tokenizeReplayAction(trimmed);
   if (command === undefined) return null;
-  if (command === 'context') return null;
 
   const action: SessionAction = {
     ts: Date.now(),
@@ -521,7 +519,7 @@ function isNumericToken(token: string | undefined): token is string {
   return !Number.isNaN(Number(token));
 }
 
-function tokenizeReplayLine(line: string): string[] {
+function tokenizeReplayAction(line: string): string[] {
   const tokens: string[] = [];
   let cursor = 0;
   while (cursor < line.length) {
@@ -531,6 +529,8 @@ function tokenizeReplayLine(line: string): string[] {
       line[cursor] === '"'
         ? readQuotedReplayToken(line, cursor)
         : (readSingleQuotedReplayToken(line, cursor) ?? readBareReplayToken(line, cursor));
+    // Only the metadata reader understands quotes inside fields such as device="Pixel QA ".
+    if (tokens.length === 0 && parsed.value === 'context') return [];
     tokens.push(parsed.value);
     cursor = parsed.nextCursor;
   }

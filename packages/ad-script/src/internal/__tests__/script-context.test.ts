@@ -1,5 +1,7 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
+import { parseReplayInput } from '../replay-input.ts';
+import { formatScriptStringLiteral } from '../script-utils.ts';
 import { readReplayScriptMetadata } from '../script.ts';
 
 test('a tab after context preserves the fields and the rest of the header', () => {
@@ -39,4 +41,16 @@ test('readReplayScriptMetadata ignores assignments inside a quoted device name',
   const metadata = readReplayScriptMetadata(`context platform=ios device=${device} timeout=30000`);
 
   assert.deepEqual(metadata, { platform: 'ios', timeoutMs: 30000 });
+});
+
+test('a recorded device name ending in a space does not break action parsing', () => {
+  const device = formatScriptStringLiteral('Pixel QA ');
+  const parsed = parseReplayInput(
+    `context platform=android device=${device} kind=emulator theme=unknown\nwait text "context"\n`,
+    undefined,
+  );
+
+  assert.deepEqual(parsed.metadata, { platform: 'android' });
+  assert.deepEqual(parsed.actionLines, [2]);
+  assert.deepEqual(parsed.actions[0]?.positionals, ['text', 'context']);
 });
