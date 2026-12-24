@@ -228,13 +228,13 @@ test('adds repeated builder stages in first-run order and ignores unknown and la
     ctx.ended();
     return artifact(outDir);
   });
-  const { sendToDaemon } = fakeDevice();
+  const { deviceTransport } = fakeDevice();
   const transport: AgentDeviceDaemonTransport = async (request) => {
     if (request.command === 'install') {
       lateStage();
       now += 12;
     }
-    return sendToDaemon(request);
+    return deviceTransport(request);
   };
   await withCapturedStderrAsync(async () => {
     const text = await withCapturedStdoutAsync(() =>
@@ -729,7 +729,10 @@ test.each(['cancel', 'device cancel', 'failure', 'lost'])(
     context.started({id:'job'});
     context.stage?.('compiling');
     setInterval(()=>{},60000);
-    if (${JSON.stringify(scenario)} === 'cancel') process.emit('SIGINT');
+    if (${JSON.stringify(scenario)} === 'cancel') {
+      process.emit('SIGINT');
+      context.stage?.('downloading');
+    }
     context.ended();
     throw new Error('compiler failure');
   }},`;

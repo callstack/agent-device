@@ -181,9 +181,11 @@ export async function approvedBuild(
   };
   const run = () =>
     waitForBuild(signal, cleanup, async () => {
+      signal.addEventListener('abort', timings.endBuilder, { once: true });
       try {
         return await build.run(request, context);
       } finally {
+        signal.removeEventListener('abort', timings.endBuilder);
         timings.endBuilder();
       }
     });
