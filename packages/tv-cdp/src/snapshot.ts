@@ -9,6 +9,8 @@ export const SNAPSHOT_EXPRESSION = `(function () {
   var MAX = ${MAX_NODES};
   var INTERACTIVE = { A: 1, BUTTON: 1, INPUT: 1, SELECT: 1, TEXTAREA: 1 };
   var TEXT_INPUT = { text: 1, search: 1, email: 1, url: 1, tel: 1, password: 1, number: 1 };
+  // ARIA has no mixed state for these roles, so Chromium's accessibility tree reads mixed as false.
+  var NO_MIXED = { radio: 1, menuitemradio: 1, switch: 1 };
   var nodes = [];
   var covers = {};
   var nodeIndexes = new WeakMap();
@@ -42,6 +44,19 @@ export const SNAPSHOT_EXPRESSION = `(function () {
 
   function labelOf(el) {
     return el.getAttribute('aria-label') || el.getAttribute('alt') || el.getAttribute('title');
+  }
+
+  // Chromium's accessibility tree ignores aria-checked on a native checkbox or radio.
+  function checkedOf(el, inputType) {
+    if (inputType === 'checkbox' && el.indeterminate) return 'mixed';
+    if (inputType === 'checkbox' || inputType === 'radio') return el.checked;
+    var checked = el.getAttribute('aria-checked');
+    if (checked === 'mixed') return NO_MIXED[el.getAttribute('role')] ? false : 'mixed';
+    if (checked === 'true' || checked === 'false') return checked === 'true';
+  }
+
+  function isSelected(el) {
+    return el.tagName === 'OPTION' ? el.selected : el.getAttribute('aria-selected') === 'true';
   }
 
   // A tap lands on whatever the page hit-tests at a node's centre, which can be an element on top.
@@ -109,8 +124,9 @@ export const SNAPSHOT_EXPRESSION = `(function () {
       if (editable) { node.editable = true; node.placeholder = el.getAttribute('placeholder') || undefined; }
       if (inputType === 'password') node.password = true;
       else if (editable && el.value !== undefined) node.value = el.value;
-      if (el.getAttribute('aria-selected') === 'true') node.selected = true;
-      if (el.getAttribute('aria-checked') === 'true') node.checked = true;
+      if (isSelected(el)) node.selected = true;
+      var checked = checkedOf(el, inputType);
+      if (checked !== undefined) node.checked = checked;
       if (interactive) {
         var cover = coverOf(el, rect, index);
         if (cover) covers[index] = cover;
