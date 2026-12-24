@@ -1,8 +1,17 @@
-import { isCloudPlatform, type AttachmentInput } from '@agent-device/contracts/hosted-attachment';
+import {
+  isCloudPlatform,
+  type AttachmentInput,
+  type CloudPlatform,
+} from '@agent-device/contracts/hosted-attachment';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
-import { AppError, cloudPluginRequiredError, type ReasonTable } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  CLOUD_ATTACHMENT_REASONS,
+  cloudPluginRequiredError,
+  type ReasonTable,
+} from '@agent-device/kernel/errors';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { lstatIfPresent } from '@agent-device/host-kit/file';
 import { pluginInstallCommand } from '@agent-device/contracts/plugin-installation';
@@ -32,17 +41,54 @@ async function primedPluginConnections(env: EnvMap) {
   return connection;
 }
 
+/** What a hosted attachment plugin that declares no platforms can attach. */
+const DEFAULT_ATTACHMENT_PLATFORMS: readonly CloudPlatform[] = ['ios', 'android'];
+
 /**
- * The `accepts` entries of the installed packages, sorted, that can drive a cloud-booked session:
- * each declares exactly one provider with hosted attachment support. Publication in a release catalog
- * plays no part. A package that declares `attachMode: 'direct'` asks for the direct attachment.
+ * The `accepts` entries of the installed packages, sorted, that can drive a cloud-booked session on
+ * the platform: each declares exactly one provider with hosted attachment support. Publication in a
+ * release catalog plays no part. A package that declares `attachMode: 'direct'` asks for the direct
+ * attachment.
  */
-export async function hostedPluginAccepts(env: EnvMap): Promise<PluginCloudAccept[]> {
+export async function hostedPluginAccepts(
+  env: EnvMap,
+  { platform, vendor }: { platform: CloudPlatform; vendor?: string },
+): Promise<PluginCloudAccept[]> {
   const connection = await primedPluginConnections(env);
-  return connection.hostedAttachmentPackages(env).map((plugin): PluginCloudAccept => {
-    const mode = connection.hostedAttachmentClaim(plugin, env)?.support.attachMode;
-    return { kind: 'plugin', plugin, ...(mode === 'direct' ? { mode } : {}) };
+  const installed = connection.hostedAttachmentPackages(env).flatMap((plugin) => {
+    const claim = connection.hostedAttachmentClaim(plugin, env);
+    if (!claim) return [];
+    const { attachMode: mode, platforms = DEFAULT_ATTACHMENT_PLATFORMS } = claim.support;
+    return [{ plugin, mode, provider: claim.provider, attaches: platforms.includes(platform) }];
   });
+  const wanted = vendor ? installed.filter(({ provider }) => provider === vendor) : installed;
+  // The service refuses an iOS or Android request that a provider does not offer.
+  if (!DEFAULT_ATTACHMENT_PLATFORMS.includes(platform) && wanted.length > 0) {
+    const packages = wanted.map(({ plugin }) => plugin);
+    if (!wanted.some(({ attaches }) => attaches)) throw platformNotAttachable(platform, packages);
+  }
+  return installed
+    .filter(({ attaches }) => attaches)
+    .map(({ plugin, mode }) => ({
+      kind: 'plugin',
+      plugin,
+      ...(mode === 'direct' ? { mode } : {}),
+    }));
+}
+
+/** Refuses a booking whose device the installed plugins could not attach. */
+function platformNotAttachable(platform: CloudPlatform, packages: readonly string[]): AppError {
+  const commands = packages.map((name) => pluginInstallCommand({ package: name }, readVersion()));
+  return new AppError(
+    'COMMAND_FAILED',
+    `The installed ${packages.join(', ')} cannot attach a ${platform} device.`,
+    {
+      reason: CLOUD_ATTACHMENT_REASONS.pluginRequired.reason,
+      platform,
+      packages,
+      hint: `Nothing was booked. Update the plugin of your provider, then retry: ${commands.join(' or ')}`,
+    },
+  );
 }
 
 /** The attach mode the installed package asks for on a reattach, if any. */

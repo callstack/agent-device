@@ -65,9 +65,9 @@ function harmonyPlatformPlugin() {
           return {
             family: 'harmonyos',
             inventoryModule,
-            async bindProvider(port, directory) {
+            async bindProvider(endpoint) {
               const { bindHarmonyProvider } = await import('./provider.ts');
-              return bindHarmonyProvider(host, port, directory);
+              return bindHarmonyProvider(host, endpoint);
             },
             runtimeModule,
             createInteractor: async (device, runnerContext) => {

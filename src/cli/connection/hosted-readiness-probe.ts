@@ -112,16 +112,14 @@ function readinessReads(
   client: ProbeClient,
   target: ReadTarget,
 ): Array<(signal: AbortSignal) => Promise<void>> {
-  const snapshot = async (signal: AbortSignal) => {
-    const reply = await client.capture.snapshot({ ...target, noRecord: true, signal });
-    assertSnapshotReply(reply);
-  };
-  if (target.platform === 'harmonyos') return [snapshot];
-  const textSize = async (signal: AbortSignal) => {
-    const reply = await client.settings.update({ ...target, setting: 'text-size', signal });
-    assertTextSizeReply(reply);
-  };
-  return [textSize, snapshot];
+  return [
+    async (signal) =>
+      assertTextSizeReply(
+        await client.settings.update({ ...target, setting: 'text-size', signal }),
+      ),
+    async (signal) =>
+      assertSnapshotReply(await client.capture.snapshot({ ...target, noRecord: true, signal })),
+  ];
 }
 
 function isProbeUnsupported(error: unknown): boolean {

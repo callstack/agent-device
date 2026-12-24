@@ -129,11 +129,19 @@ export type HarmonyPlatformOperations = Readonly<{
   toolchainCheck(signal?: AbortSignal): Promise<DoctorCheck>;
 }>;
 
+/** Where a private HDC server listens on loopback, and the directory for its PID file and log. */
+export type HarmonyServerEndpoint = Readonly<{ port: number; directory: string }>;
+
+/** HarmonyOS automation over an HDC server that the provider starts, supervises and stops. */
 export type HarmonyProviderBinding = Readonly<{
-  startServer(): Promise<{
-    wait: Promise<unknown>;
-    terminate(): Promise<void>;
-  }>;
+  /** The foreground server for the current endpoint. */
+  serverCommand(): Promise<
+    Readonly<{
+      executable: string;
+      args: readonly string[];
+      env: Readonly<Record<string, string>>;
+    }>
+  >;
   launch(
     args: readonly string[],
     options: { signal?: AbortSignal; timeoutMs: number },
@@ -147,7 +155,8 @@ export type HarmonyProviderBinding = Readonly<{
 }>;
 
 export type HarmonyPlatformRegistration = Readonly<{
-  bindProvider?(port: number, directory: string): Promise<HarmonyProviderBinding>;
+  /** Reads `endpoint` for every command, so one binding serves each lease the provider opens. */
+  bindProvider?(endpoint: () => HarmonyServerEndpoint): Promise<HarmonyProviderBinding>;
   family: 'harmonyos';
   inventoryModule: InventoryPlatformModule<'harmonyos'>;
   runtimeModule: PlatformRuntimeModule & { readonly family: 'harmonyos' };

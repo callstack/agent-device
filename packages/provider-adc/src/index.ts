@@ -56,6 +56,7 @@ function adc(): ProviderAgentDevicePlugin {
           },
         },
         hostedAttachment: {
+          platforms: ['android', 'harmonyos'],
           inspect: (input) => {
             const { target, credentials: attached } = hostedAttachment(input);
             // The lease endpoint names the assigned lease; the local tunnel serial does not.
@@ -64,8 +65,7 @@ function adc(): ProviderAgentDevicePlugin {
           async bind(host: DeviceProviderPluginHost, input) {
             const { credentials: attached } = hostedAttachment(input);
             if (input.platform === 'harmonyos') {
-              if (!host.loadHarmony)
-                throw new Error('OpenHarmony requires an updated agent-device host.');
+              if (!host.loadHarmony) throw new Error('ADC requires the HarmonyOS plugin host.');
               const { harmonyRegistration } = await import('./harmony.ts');
               return harmonyRegistration(attached.access, host.loadHarmony);
             }

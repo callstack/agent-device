@@ -1,25 +1,20 @@
-// The IPC channel closes even if the agent-device daemon is killed. Keep the
-// foreground adb process here so it can always be reaped before removing its sockets.
+// The IPC channel closes even if the agent-device daemon is killed. Keep the foreground device
+// server here so it can always be reaped before its directory is removed.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { statSync, renameSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
+import { createConnection } from 'node:net';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-const [adb, directory] = process.argv.slice(2);
-if (!process.send || !adb || !directory) throw new Error('Expected an ADC supervisor IPC channel.');
+// Without a loopback port, the server listens on the socket named "server" in its directory.
+const [executable, directory, port, ...args] = process.argv.slice(2);
+if (!process.send || !executable || !directory)
+  throw new Error('Expected an ADC supervisor IPC channel.');
 
 const socket = path.join(directory, 'server');
-const child = spawn(
-  adb,
-  ['-L', 'localfilesystem:' + socket, '--one-device', 'adc-no-usb', 'server', 'nodaemon'],
-  {
-    // ADB pipelines writes only when the device also advertises delayed_ack.
-    env: { ...process.env, ADB_BURST_MODE: '1' },
-    stdio: 'ignore',
-  },
-);
+const child = spawn(executable, args, { stdio: 'ignore' });
 const exited = once(child, 'close');
 let closed = false;
 function stop() {
@@ -34,10 +29,21 @@ function stop() {
 }
 process.once('disconnect', stop);
 if (!process.connected) stop();
+async function listening() {
+  if (!port) return statSync(socket, { throwIfNoEntry: false })?.isSocket();
+  const probe = createConnection({ host: '127.0.0.1', port });
+  try {
+    await once(probe, 'connect');
+    return true;
+  } catch {
+    return false;
+  } finally {
+    probe.destroy();
+  }
+}
 async function notifyReady() {
   while (!closed && process.connected) {
-    const ready = statSync(socket, { throwIfNoEntry: false });
-    if (ready?.isSocket()) {
+    if (await listening()) {
       process.send?.('ready', (error) => {
         if (error) stop();
       });

@@ -76,15 +76,25 @@ test('loads a provider whose hostedAttachment provides inspect and bind', () => 
   ).toHaveLength(1);
 });
 
-test.each([null, {}, { inspect() {} }, { bind() {} }, { inspect: 1, bind() {} }])(
-  'refuses a hostedAttachment without inspect and bind %j',
-  (hostedAttachment) => {
-    expect(
-      appError(() => validateAgentDevicePlugin(providerWithHostedAttachment(hostedAttachment)))
-        .details?.reason,
-    ).toBe('invalid_plugin');
-  },
-);
+test('loads a hostedAttachment that names a platform this core does not know', () => {
+  const hosted = { inspect() {}, bind() {}, platforms: ['harmonyos', 'later'] };
+  expect(validateAgentDevicePlugin(providerWithHostedAttachment(hosted))).toHaveLength(1);
+});
+
+test.each([
+  null,
+  {},
+  { inspect() {} },
+  { bind() {} },
+  { inspect: 1, bind() {} },
+  { inspect() {}, bind() {}, platforms: 'harmonyos' },
+  { inspect() {}, bind() {}, platforms: [1] },
+])('refuses an invalid hostedAttachment %j', (hostedAttachment) => {
+  expect(
+    appError(() => validateAgentDevicePlugin(providerWithHostedAttachment(hostedAttachment)))
+      .details?.reason,
+  ).toBe('invalid_plugin');
+});
 
 test.each([
   null,

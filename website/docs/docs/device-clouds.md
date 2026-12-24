@@ -19,9 +19,9 @@ For an iOS simulator, build the app for the simulator on a Mac or use an existin
 
 ## DeviceRouter
 
-[DeviceRouter by Callstack](https://agent-device.dev/router) lets you choose a provider or have it find the lowest available rate for your iOS or Android device.
+[DeviceRouter by Callstack](https://agent-device.dev/router) lets you choose a provider or have it find the lowest available rate for your iOS, Android or OpenHarmony device.
 
-For CI, install the provider plugins with `agent-device plugins add @agent-device/router` before booking. If automatic installation fails, the CLI can still book a more expensive device. Use `--vendor` to require a specific provider. For Limrun Android, install Android SDK Platform-Tools on the machine running agent-device and put `adb` on PATH.
+For CI, install the provider plugins with `agent-device plugins add @agent-device/router` before booking. If automatic installation fails, the CLI can still book a more expensive device. Use `--vendor` to require a specific provider. For Limrun Android, install Android SDK Platform-Tools on the machine running agent-device and put `adb` on PATH. For OpenHarmony, `connect cloud` adds the HarmonyOS plugin, and you install `hdc`.
 
 - **Choose a provider.** [Compare rates and capabilities](https://router.agent-device.dev/providers). After sign-in, run `agent-device connect cloud list --live` to see provider IDs. Add `--vendor <id>` to `agent-device connect cloud` to use only that provider. For example, `--vendor limrun` keeps the request on Limrun even if another provider has capacity.
 - **Let DeviceRouter choose.** Leave out `--vendor`. DeviceRouter tries matching providers in order of price per minute, lowest first. Use `--device`, `--os` and `--needs` to narrow the matches.
@@ -37,7 +37,8 @@ Available providers:
 | [Expo Simulators](#expo-simulators) | iOS and Android | Works out of the box |
 | Limrun | iOS and Android | `@agent-device/router` |
 | Revyl | iOS and Android | `@agent-device/router` |
-| ADC | Android, Android TV and OpenHarmony (when enabled) | `@agent-device/router`, plus `hdc` for OpenHarmony |
+| ADC | Android, including Android TV | `@agent-device/router` |
+| ADC | [OpenHarmony](/docs/adc#openharmony-through-devicerouter) (when enabled) | `@agent-device/router`, `@agent-device/harmonyos` and `hdc` |
 | run.cloud | iOS and Android | `@agent-device/router` |
 | Your own device pool, through Simlock | The devices in your pool | An explicit `--vendor` |
 
@@ -52,6 +53,7 @@ Expo Simulators and Simlock pools need no plugin. The table shows which capabili
 | Revyl | iOS and Android | `app-install`; no viewer and no start-time app URL |
 | ADC | Android phones | `app-install`, `adb`, `viewer`, `metro-tunnel` |
 | ADC | Android TV | `app-install`, `adb`, `viewer` |
+| ADC | OpenHarmony phones | `device-eu` |
 | run.cloud | iOS and Android | `viewer` |
 
 ### How do I choose an Android emulator for an AI agent?

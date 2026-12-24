@@ -7,6 +7,7 @@ import {
 } from '@agent-device/kernel/device-shell';
 import { AppError, asAppError } from '@agent-device/kernel/errors';
 import type {
+  HarmonyHdcCommand,
   HarmonyCommandResult,
   HarmonyCommandRunner,
   HarmonyRunOptions,
@@ -24,8 +25,8 @@ export type HarmonyHdcOptions = HarmonyRunOptions;
  * of the host kit.
  */
 export type HarmonyHdcRunner = Readonly<{
-  /** HDC from a documented toolchain root, or the bare name for the host `PATH` to resolve. */
-  executable(): Promise<string>;
+  /** HDC with the arguments that name its server, for a command another owner spawns. */
+  command(): Promise<HarmonyHdcCommand>;
   /** Runs HDC with no target selection, for the host-level command discovery starts from. */
   launch(args: readonly string[], options?: HarmonyHdcOptions): Promise<HarmonyCommandResult>;
   /** Runs a non-shell HDC command. A `shell` argv is refused here; it belongs to {@link runShell}. */
@@ -51,9 +52,9 @@ export type HarmonyHdcRunner = Readonly<{
  */
 export function createHarmonyHdcRunner(commands: HarmonyCommandRunner): HarmonyHdcRunner {
   const spawn = async (args: readonly string[], options?: HarmonyHdcOptions) => {
-    const executable = await commands.resolveHdc();
+    const { executable, args: server } = await commands.resolveHdc();
     try {
-      return await commands.run(executable, args, {
+      return await commands.run(executable, [...server, ...args], {
         timeoutMs: DEFAULT_HARMONY_HDC_TIMEOUT_MS,
         ...options,
       });
@@ -62,7 +63,7 @@ export function createHarmonyHdcRunner(commands: HarmonyCommandRunner): HarmonyH
     }
   };
   return Object.freeze({
-    executable: async () => await commands.resolveHdc(),
+    command: async () => await commands.resolveHdc(),
     launch: async (args, options) => await spawn(targetArgv(args), options),
     run: async (device, args, options) =>
       await spawn(targetArgv(args, deviceShellPrefix(device)), options),

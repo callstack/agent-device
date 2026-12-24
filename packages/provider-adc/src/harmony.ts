@@ -1,219 +1,128 @@
-import { once } from 'node:events';
-import { createServer, type Socket } from 'node:net';
+import { randomInt } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
-import WebSocket, { createWebSocketStream } from 'ws';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import type { ProviderHostCapabilities } from 'agent-device/plugins/device-host';
 import type { HarmonyProviderBinding } from '@agent-device/contracts/platform-plugin';
-import type { ProviderDeviceRuntime } from '@agent-device/contracts/device';
-import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
-import {
-  providerRuntimeInstance,
-  providerRuntimeOwner,
-} from '@agent-device/contracts/platform-runtime';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
-import { matchesPlatformSelector, type DeviceInfo } from '@agent-device/kernel/device';
-import { AppError } from '@agent-device/kernel/errors';
-import { createProviderLeaseTable } from '@agent-device/provision-kit/provider-lease-table';
+import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { Attach } from './client.ts';
+import { connectionClosed, preparePrivateServer } from './private-server.ts';
+import { createLeaseRegistration } from './runtime.ts';
 
-function disconnected() {
-  return new AppError('COMMAND_FAILED', 'OpenHarmony lease connection ended.', {
-    reason: LEASE_REASONS.instanceEnded.reason,
-  });
-}
+const BIND_ATTEMPTS = 3;
 
-function hdcTunnel(access: Attach, hdc: Pick<HarmonyProviderBinding, 'launch' | 'startServer'>) {
-  let socket: Socket | undefined;
-  let ws: WebSocket | undefined;
-  let process: Awaited<ReturnType<typeof hdc.startServer>> | undefined;
-  const closed = new AbortController();
-  const server = createServer((client) => {
-    if (socket || closed.signal.aborted) {
-      client.destroy();
-      return;
-    }
-    socket = client;
-    ws = new WebSocket(access.url, {
-      headers: { Authorization: 'Bearer ' + access.token },
-      handshakeTimeout: 10_000,
+type HdcCommands = Pick<HarmonyProviderBinding, 'serverCommand' | 'launch'>;
+
+/** HDC takes only TCP addresses, so its server and the relay listen on loopback ports. */
+function prepareHdc(access: Attach, hdc: HdcCommands, signal: AbortSignal) {
+  // HDC finds a taken port only when it starts, so every attempt gets a new port and directory.
+  function prepareAttempt() {
+    const server = preparePrivateServer(access, signal);
+    const attempt = { server, port: randomInt(49_152, 65_536), serial: '', dialed: false };
+    // The server dials the relay once. Another local process must not get a second connection.
+    server.relay.once('connection', (socket) => {
+      attempt.dialed = true;
+      server.relay.close();
+      socket.once('close', server.fault);
     });
-    const stream = createWebSocketStream(ws);
-    stream.on('error', () => client.destroy());
-    ws.on('close', () => client.destroy());
-    client.on('error', () => client.destroy());
-    client.on('close', () => {
-      closed.abort(disconnected());
-      ws?.terminate();
-    });
-    client.pipe(stream);
-    stream.pipe(client);
-  });
-  return {
-    closed: closed.signal,
-    async connect(signal: AbortSignal) {
-      signal.throwIfAborted();
-      server.listen(0, '127.0.0.1');
-      await once(server, 'listening', { signal });
-      const address = server.address();
-      if (!address || typeof address === 'string') throw disconnected();
-      const serial = '127.0.0.1:' + address.port;
-      process = await hdc.startServer();
-      const ended = () => closed.abort(disconnected());
-      void process.wait.then(ended, ended);
-      if (closed.signal.aborted) {
-        await process.terminate();
-        throw disconnected();
-      }
-      const budget = AbortSignal.any([signal, closed.signal, AbortSignal.timeout(20_000)]);
+    return attempt;
+  }
+  let current = prepareAttempt();
+  let closing = false;
+  async function open() {
+    const attempt = current;
+    const { server, port } = attempt;
+    const command = await hdc.serverCommand();
+    await server.start('HDC', { ...command, port }, async (budget) => {
       const options = { signal: budget, timeoutMs: 5000 };
-      await hdc.launch(['tconn', serial], options);
+      // Without its port HDC exits at once. An answer while it still runs comes from this server.
+      await hdc.launch(['list', 'targets'], options);
+      budget.throwIfAborted();
+      await server.listen(server.relay, { host: '127.0.0.1', port: 0 });
+      const relay = server.relay.address() as AddressInfo;
+      attempt.serial = '127.0.0.1:' + relay.port;
+      await hdc.launch(['tconn', attempt.serial], options);
       for (;;) {
-        budget.throwIfAborted();
-        const result = await hdc.launch(['list', 'targets'], options);
-        const targets = result.stdout.trim().split(/\s+/);
-        if (targets.includes(serial) && ws?.readyState === WebSocket.OPEN) return serial;
+        const { stdout } = await hdc.launch(['list', 'targets', '-v'], options);
+        if (isConnected(stdout, attempt.serial)) return;
         await delay(200, undefined, { signal: budget });
       }
+    });
+  }
+  return {
+    get serial() {
+      return current.serial;
     },
-    async close() {
-      closed.abort(disconnected());
-      socket?.destroy();
-      ws?.terminate();
-      await process?.terminate();
-      if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
+    get closed() {
+      return current.server.closed;
+    },
+    endpoint: () => ({ port: current.port, directory: current.server.directory }),
+    async connect() {
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          return await open();
+        } catch (error) {
+          const unbound = current.server.closed.aborted && !current.dialed;
+          if (!unbound || attempt === BIND_ATTEMPTS) throw error;
+          await current.server.close();
+          if (closing || signal.aborted) throw error;
+          current = prepareAttempt();
+        }
+      }
+    },
+    close() {
+      closing = true;
+      return current.server.close();
     },
   };
 }
 
-/** The Router owns billing and release. This runtime owns just the scoped HDC connection. */
+function isConnected(targets: string, serial: string) {
+  return targets.split('\n').some((line) => {
+    const [target, ...columns] = line.trim().split(/\s+/);
+    return target === serial && columns.includes('Connected');
+  });
+}
+
+/** A cloud-booked OpenHarmony phone. The cloud service owns its billing and release. */
 export async function harmonyRegistration(
   access: Attach,
-  loadHarmony: NonNullable<ProviderHostCapabilities['loadHarmony']>,
+  loadHarmony: ProviderHostCapabilities['loadHarmony'],
 ) {
-  const reservation = createServer();
-  reservation.listen(0, '127.0.0.1');
-  await once(reservation, 'listening');
-  const address = reservation.address();
-  reservation.close();
-  if (!address || typeof address === 'string') throw disconnected();
-  const prefix = path.join(tmpdir(), 'adc-hdc-');
-  const directory = await mkdtemp(prefix);
-  const cleanup = () => rm(directory, { recursive: true, force: true });
-  try {
-    const binding = await loadHarmony(address.port, directory);
-    return {
-      ...registration(access, binding),
-      async dispose() {
-        try {
-          await binding.close();
-        } finally {
-          await cleanup();
-        }
-      },
-    };
-  } catch (error) {
-    await cleanup();
-    throw error;
-  }
-}
-
-function registration(access: Attach, binding: HarmonyProviderBinding) {
-  const instance = providerRuntimeInstance('adc', [
-    ['credential', access.token],
-    ['endpoint', access.url.href],
-  ]);
-  const owner = providerRuntimeOwner('adc', instance);
-  let current: { leaseId: string; tunnel: ReturnType<typeof hdcTunnel> } | undefined;
-  const table = createProviderLeaseTable<DeviceInfo, string, void>({
-    startTimeoutMs: 25_000,
-    stopTimeoutMs: 5000,
-    async start({ leaseId }, _, control) {
-      if (current) throw new AppError('DEVICE_IN_USE', 'The ADC lease is already connected.');
-      const tunnel = hdcTunnel(access, binding);
-      current = { leaseId, tunnel };
-      control.rented(leaseId);
-      const id = await tunnel.connect(control.signal);
-      const session: DeviceInfo = {
-        platform: 'harmonyos',
-        kind: 'emulator',
-        target: 'mobile',
-        id,
-        booted: true,
-        name: 'ADC OpenHarmony phone',
-      };
-      return { status: 'ready', session, handle: leaseId };
-    },
-    async stop(id) {
-      if (current?.leaseId !== id) return;
-      await current.tunnel.close();
-      current = undefined;
-    },
-    handleKey: (id) => id,
-    findByLease: async (lease) => lease.leaseId,
-    shuttingDown: disconnected,
-    releasing: disconnected,
-    gaveUp: disconnected,
-    cleanupPending: disconnected,
+  let tunnel: ReturnType<typeof prepareHdc> | undefined;
+  const { close, ...binding } = await loadHarmony(() => {
+    if (!tunnel || tunnel.closed.aborted) throw connectionClosed('ADC lease is closed.');
+    return tunnel.endpoint();
   });
-  function ownsDevice(device: DeviceInfo) {
-    if (!current || device.platform !== 'harmonyos' || device.target !== 'mobile') return false;
-    const leased = table.live(current.leaseId);
-    return leased?.id === device.id;
-  }
-  const runtime: ProviderDeviceRuntime = {
-    provider: 'adc',
-    rentalRecoveryPrincipal: instance,
-    ownsDevice,
-    leaseLifecycle: {
-      async allocate(lease, context) {
-        if (lease.leaseProvider !== 'adc' || lease.backend !== 'harmonyos-instance') return;
-        const device = await table.allocate(lease, undefined, context);
-        if (current?.tunnel.closed.aborted) throw disconnected();
-        return { device };
+  const registration = createLeaseRegistration(
+    { kind: 'attached', access },
+    {
+      backend: 'harmonyos-instance',
+      isTv: () => false,
+      prepareTunnel: (attached, signal) => (tunnel = prepareHdc(attached, binding, signal)),
+      openSession({ leaseId, tunnel: { serial: id } }) {
+        const device: DeviceInfo = {
+          platform: 'harmonyos',
+          kind: 'emulator',
+          target: 'mobile',
+          id,
+          booted: true,
+          name: 'ADC OpenHarmony phone',
+        };
+        return { session: { leaseId, device } };
       },
-      async heartbeat(lease) {
-        if (lease.leaseId === current?.leaseId && current.tunnel.closed.aborted)
-          throw disconnected();
-      },
-      async release(lease) {
-        if (lease.leaseProvider !== 'adc') return;
-        await table.release(lease.leaseId);
-        return { release: 'confirmed' };
-      },
-      async recoverRental(lease) {
-        return lease.leaseProvider === 'adc';
-      },
-    },
-    async deviceInventoryProvider(request) {
-      if (request.leaseProvider !== 'adc' || !request.leaseId) return null;
-      const device = table.live(request.leaseId);
-      if (!device || current?.tunnel.closed.aborted) return [];
-      return matchesPlatformSelector(device, request.platform) ? [device] : [];
-    },
-    getInteractor(device, runner) {
-      if (!ownsDevice(device)) return;
-      if (current?.tunnel.closed.aborted) throw disconnected();
-      return binding.getInteractor(device, runner);
-    },
-    shutdown: () => table.shutdown(),
-  };
-  return {
-    runtime,
-    platformModule: {
-      owner,
-      async loadRuntime(platform: PlatformRuntimeHost) {
+      createInteractor: (device, _session, runner) => binding.getInteractor(device, runner),
+      loadRuntime(host, { owner, runtime }) {
         const localInteractors: PlatformRuntimeHost['localInteractors'] = {
           async resolve(device, runner) {
             const interactor = runtime.getInteractor(device, runner);
-            if (!interactor) throw disconnected();
+            if (!interactor) throw connectionClosed('ADC lease is closed.');
             return interactor;
           },
         };
-        return binding.loadRuntime({ ...platform, localInteractors }, owner, ownsDevice);
+        return binding.loadRuntime({ ...host, localInteractors }, owner, runtime.ownsDevice);
       },
     },
-  };
+  );
+  return { ...registration, dispose: close };
 }

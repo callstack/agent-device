@@ -584,10 +584,16 @@ function readProviderContribution(value: Record<string, unknown>): string {
       typeof value.hostedAttachment.inspect !== 'function' ||
       typeof value.hostedAttachment.bind !== 'function' ||
       (value.hostedAttachment.attachMode !== undefined &&
-        value.hostedAttachment.attachMode !== 'direct'))
+        value.hostedAttachment.attachMode !== 'direct') ||
+      // A later contract can name platforms that this core does not know.
+      (value.hostedAttachment.platforms !== undefined &&
+        !(
+          Array.isArray(value.hostedAttachment.platforms) &&
+          value.hostedAttachment.platforms.every((platform) => typeof platform === 'string')
+        )))
   ) {
     throw invalidPlugin(
-      'Plugin hostedAttachment must provide inspect and bind, and attachMode may only be "direct"',
+      'Plugin hostedAttachment must provide inspect and bind, attachMode may only be "direct", and platforms must be an array of names',
     );
   }
   if (typeof value.setup !== 'function') throw invalidPlugin('Plugin must provide setup(host)');

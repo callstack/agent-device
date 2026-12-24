@@ -1,3 +1,4 @@
+import { localRuntimeOwner, type RuntimeOwnerRef } from '@agent-device/contracts/platform-runtime';
 import { deviceShellArgv } from '@agent-device/kernel/device-shell';
 import type {
   AppLogBackgroundProcess,
@@ -23,9 +24,14 @@ const START_UNAVAILABLE_HINT =
  * and interaction. The runtime host's own process transport spawns with the core's environment,
  * which names none of this family's roots.
  */
-export function createHarmonyAppLogRuntime(host: AppLogRuntimeHost, toolbox: HarmonyToolbox) {
+export function createHarmonyAppLogRuntime(
+  host: AppLogRuntimeHost,
+  toolbox: HarmonyToolbox,
+  owner: RuntimeOwnerRef = localRuntimeOwner('harmonyos'),
+) {
   return createPidScopedAppLogRuntimeOwner(host, {
     family: 'harmonyos',
+    owner,
     backend: 'harmonyos',
     label: 'HarmonyOS',
     codec: harmonyAppLogDescriptorCodec,
@@ -50,14 +56,14 @@ export function createHarmonyAppLogRuntime(host: AppLogRuntimeHost, toolbox: Har
           ).stdout,
         ),
       // Resolved per start, so a toolchain installed while the daemon runs is streamed with too.
-      command: async (pid) => ({
-        kind: 'host',
-        request: {
-          executable: await toolbox.hdc.executable(),
-          args: deviceShellArgv('hdc', 'shell', ['hilog', '-P', pid], ['-t', device.id]),
-          allowFailure: true,
-        },
-      }),
+      command: async (pid) => {
+        const { executable, args: server } = await toolbox.hdc.command();
+        const args = deviceShellArgv('hdc', 'shell', ['hilog', '-P', pid], ['-t', device.id]);
+        return {
+          kind: 'host',
+          request: { executable, args: [...server, ...args], allowFailure: true },
+        };
+      },
       start: harmonyHilogProcessStart(toolbox),
     }),
     descriptor: ({ artifacts, lifetimeId }) =>

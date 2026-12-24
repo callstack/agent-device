@@ -1,4 +1,5 @@
 import path from 'node:path';
+import type { HarmonyServerEndpoint } from '@agent-device/contracts/platform-plugin';
 import type {
   PlatformBackgroundProcess,
   PlatformHost,
@@ -27,6 +28,9 @@ export type HarmonyStreamOptions = Readonly<{
   allowFailure?: boolean;
   signal?: AbortSignal;
 }>;
+
+/** HDC to spawn, and the arguments that name its server ahead of every command. */
+export type HarmonyHdcCommand = Readonly<{ executable: string; args: readonly string[] }>;
 
 /**
  * The plugin's route to host commands, bound to the `PlatformHost` the core handed `setup()`. The
@@ -65,7 +69,9 @@ export type HarmonyCommandRunner = Readonly<{
    * HDC to spawn: an absolute path from a documented toolchain root when one carries it, else the
    * bare `hdc` for the host `PATH` to resolve.
    */
-  resolveHdc(): Promise<string>;
+  resolveHdc(): Promise<HarmonyHdcCommand>;
+  /** The environment every command here runs with. */
+  environment(): Promise<Readonly<Record<string, string>>>;
   /** True when a documented root carries an executable HDC, so no `PATH` lookup is needed. */
   toolchainHdc(): Promise<string | undefined>;
   /**
@@ -82,28 +88,30 @@ export type HarmonyCommandRunner = Readonly<{
  */
 export function createHarmonyCommandRunner(
   host: PlatformHost,
-  server?: string,
+  server?: () => HarmonyServerEndpoint,
 ): HarmonyCommandRunner {
-  function commandArgs(executable: string, args: readonly string[]) {
-    if (server && path.basename(executable) === 'hdc') return ['-p', '-s', server, ...args];
-    return [...args];
-  }
   const env = host.env;
   const isExecutable = (candidate: string) => host.isFileExecutable(candidate);
-  const spawnEnvironment = () => harmonySpawnEnvironment(env, isExecutable);
+  const environment = async () => {
+    const base = await harmonySpawnEnvironment(env, isExecutable);
+    if (!server) return base;
+    // HDC locks its server PID file in TMPDIR even when the server port is unique.
+    const { port, directory } = server();
+    return { ...base, TMPDIR: directory, OHOS_HDC_SERVER_PORT: String(port) };
+  };
   return Object.freeze({
     run: async (executable, args, options) =>
-      await host.runCommand(executable, commandArgs(executable, args), {
+      await host.runCommand(executable, [...args], {
         ...options,
-        env: await spawnEnvironment(),
+        env: await environment(),
       }),
     start: async (executable, args, options) =>
       await host.startBackgroundCommand(
         {
           command: {
             executable,
-            args: commandArgs(executable, args),
-            env: await spawnEnvironment(),
+            args,
+            env: await environment(),
             ...(options.allowFailure === undefined ? {} : { allowFailure: options.allowFailure }),
           },
           output: options.output,
@@ -111,7 +119,12 @@ export function createHarmonyCommandRunner(
         },
         options.signal,
       ),
-    resolveHdc: async () => (await harmonyToolchainHdc(env, isExecutable)) ?? 'hdc',
+    resolveHdc: async () => ({
+      executable: (await harmonyToolchainHdc(env, isExecutable)) ?? 'hdc',
+      // Client-only mode keeps a command from starting a detached server after a disconnect.
+      args: server ? ['-p', '-s', '127.0.0.1:' + server().port] : [],
+    }),
+    environment,
     toolchainHdc: async () => await harmonyToolchainHdc(env, isExecutable),
     configuredToolchainRootEnvNames: () => harmonyConfiguredToolchainRootEnvNames(env),
   });

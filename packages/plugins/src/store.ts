@@ -76,13 +76,11 @@ export function validatePluginSelection(name: string, selection: PluginSelection
   }
 }
 
-/** Whether every DeviceRouter vendor plugin has a selection, read without the store lock. */
-export async function deviceRouterVendorsSelected(env: NodeJS.ProcessEnv): Promise<boolean> {
-  const { DEVICE_ROUTER_VENDOR_PACKAGES } =
-    await import('@agent-device/contracts/plugin-installation');
+/** Whether every named plugin has a selection, read without the store lock. */
+export function pluginsSelected(env: NodeJS.ProcessEnv, names: readonly string[]): boolean {
   try {
     const plugins = readPluginConfig(env).plugins ?? {};
-    return DEVICE_ROUTER_VENDOR_PACKAGES.every((name) => Object.hasOwn(plugins, name));
+    return names.every((name) => Object.hasOwn(plugins, name));
   } catch {
     return false;
   }

@@ -1,5 +1,10 @@
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { AppError } from '@agent-device/kernel/errors';
+import {
+  getOptionalPlatformPluginDeclaration,
+  pluginInstallationHint,
+} from '@agent-device/contracts/plugin-installation';
+import { readVersion } from '@agent-device/host-kit/version';
 import { startInstalledPlatforms } from './installed-platforms.ts';
 
 /** An attachment daemon must never load other store packages that claim this family. */
@@ -13,12 +18,11 @@ export async function startHostedHarmony(host: HostEnvironment) {
   try {
     const { bindProvider, operations } = installed.platforms.harmony.get();
     if (!bindProvider) {
+      const declaration = getOptionalPlatformPluginDeclaration('harmonyos')!;
       throw new AppError(
         'COMMAND_FAILED',
         'Update the HarmonyOS plugin before booking a hosted phone.',
-        {
-          hint: 'Run agent-device plugins add @agent-device/harmonyos.',
-        },
+        { package: declaration.package, ...pluginInstallationHint(declaration, readVersion()) },
       );
     }
     return { bindProvider, operations, close: installed.close };

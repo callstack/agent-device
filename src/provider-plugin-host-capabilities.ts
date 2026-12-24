@@ -27,11 +27,11 @@ export function createProviderHostCapabilities(host: HostEnvironment): ProviderH
   const stateDir = resolveDaemonPaths(host.env.AGENT_DEVICE_STATE_DIR, host).baseDir;
   return Object.freeze({
     stateDir,
-    async loadHarmony(port, directory) {
+    async loadHarmony(endpoint) {
       const { startHostedHarmony } = await import('./platform-runtime/hosted-harmony.ts');
       const installed = await startHostedHarmony(host);
       try {
-        const binding = await installed.bindProvider(port, directory);
+        const binding = await installed.bindProvider(endpoint);
         return { ...binding, close: installed.close };
       } catch (error) {
         await installed.close();

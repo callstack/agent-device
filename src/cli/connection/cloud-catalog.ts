@@ -321,7 +321,7 @@ function isTextArray(value: unknown): value is string[] {
 
 /**
  * The one platform a vendor offers that `connect cloud` can book, or a refusal that lists the
- * bookable ones, or says there are none. The catalog read spends the connect budget.
+ * bookable ones, or says there are none. An OpenHarmony offer does not compete with another one. The catalog read spends the connect budget.
  */
 export async function inferVendorPlatform(
   access: Parameters<typeof catalogVendorPlatforms>[0],
@@ -338,7 +338,10 @@ export async function inferVendorPlatform(
     throw budget.stopError('catalog', error) ?? error;
   }
   const bookable = platforms.filter(isCloudPlatform);
-  if (bookable.length === 1) return bookable[0]!;
+  // OpenHarmony needs its own plugin and hdc, so it is inferred only when nothing else is offered.
+  const usual = bookable.filter((platform) => platform !== 'harmonyos');
+  const [inferred, ...others] = usual.length > 0 ? usual : bookable;
+  if (inferred && others.length === 0) return inferred;
   throw new AppError(
     'INVALID_ARGS',
     'connect cloud requires --platform ios, android or harmonyos.',

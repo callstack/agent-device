@@ -235,13 +235,16 @@ export function createHarmonyPlatformRuntime(
   owner: RuntimeOwnerRef = localRuntimeOwner('harmonyos'),
   ownsDevice: PlatformRuntimeOwner['ownsDevice'] = (device) => device.platform === 'harmonyos',
 ): PlatformRuntimeOwner {
-  const appLogs = createHarmonyAppLogRuntime(host, toolbox);
+  const appLogs = createHarmonyAppLogRuntime(host, toolbox, owner);
   const inspectFacts = async (device: Parameters<typeof appLogs.inspectFacts>[0]) => {
     const logs = await appLogs.inspectFacts(device);
     const deployment = harmonyAppDeploymentFacts(device);
     const recordingFacts = harmonyScreenRecordingFacts(device);
     return Object.freeze({
-      device: logs.device,
+      device:
+        owner.kind === 'provider-runtime'
+          ? { ...logs.device, providerMode: owner.kind }
+          : logs.device,
       operations: {
         ...logs.operations,
         ...deployment,

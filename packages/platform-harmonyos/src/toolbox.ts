@@ -1,4 +1,5 @@
 import type { PlatformHost } from 'agent-device/plugins';
+import type { HarmonyServerEndpoint } from '@agent-device/contracts/platform-plugin';
 import { createHarmonyCommandRunner, type HarmonyCommandRunner } from './command-host.ts';
 import { createHarmonyHdcRunner, type HarmonyHdcRunner } from './hdc.ts';
 
@@ -21,7 +22,10 @@ export type HarmonyToolbox = Readonly<{
   withDiagnosticTimer: PlatformHost['withDiagnosticTimer'];
 }>;
 
-export function createHarmonyToolbox(host: PlatformHost, server?: string): HarmonyToolbox {
+export function createHarmonyToolbox(
+  host: PlatformHost,
+  server?: () => HarmonyServerEndpoint,
+): HarmonyToolbox {
   const commands = createHarmonyCommandRunner(host, server);
   return Object.freeze({
     commands,

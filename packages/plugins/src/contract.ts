@@ -6,7 +6,7 @@ import type { RuntimeOperationName } from '@agent-device/contracts/runtime-opera
 import type { ReasonTable } from '@agent-device/kernel/errors';
 import type { CliFlags } from '@agent-device/contracts/command';
 import type { ProviderRuntimeFacets } from '@agent-device/contracts/device';
-import type { AttachmentInput } from '@agent-device/contracts/hosted-attachment';
+import type { AttachmentInput, CloudPlatform } from '@agent-device/contracts/hosted-attachment';
 import type { PluginDormancy } from '@agent-device/contracts/plugin-inventory';
 import type {
   ConnectionProviderCapabilities,
@@ -143,6 +143,11 @@ export type HostedAttachmentSupport = Readonly<{
    * the vendor, with the vendor URLs in `data`.
    */
   attachMode?: 'direct';
+  /**
+   * The platforms this provider can attach. Without it, core offers the plugin for `ios` and
+   * `android` only.
+   */
+  platforms?: readonly CloudPlatform[];
   /**
    * Validates the input without I/O and returns the facts core cannot read from the booking: the
    * target, and `assignment`, a stable identity of the assigned device built from nonsecret `data`.
