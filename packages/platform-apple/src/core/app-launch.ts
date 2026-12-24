@@ -221,7 +221,8 @@ function percentEncodeUrl(url: string): string {
 // An `http(s)` host is sent as punycode; brackets stay for IPv6 addresses.
 function encodeAuthority(scheme: string, authority: string): string {
   const [, userInfo = '', host = '', port = ''] = /^(.*@)?(.*?)(:\d*)?$/s.exec(authority) ?? [];
-  const punycode = /^https?$/i.test(scheme) && /[^\u0020-\u007e]/.test(host) ? domainToASCII(host) : '';
+  const punycode =
+    /^https?$/i.test(scheme) && /[^\u0020-\u007e]/.test(host) ? domainToASCII(host) : '';
   const encode = (part: string) =>
     part.replaceAll(/%(?![0-9a-f]{2})|[^a-z0-9\-._~:@[\]!$&'()*+,;=%]+/gi, percentEncode);
   return `${encode(userInfo)}${punycode || encode(host)}${port}`;
