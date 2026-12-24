@@ -117,17 +117,13 @@ export function destructuredDynamicImportBindings(
         const properties = (id as Record<string, unknown>).properties;
         if (Array.isArray(properties)) {
           for (const property of properties) {
-            if (
-              property === null ||
-              typeof property !== 'object' ||
-              (property as Record<string, unknown>).type !== 'Property' ||
-              (property as Record<string, unknown>).computed === true
-            ) {
-              partial = true;
-              continue;
-            }
-            const name = propertyName((property as Record<string, unknown>).key);
-            if (name) symbols.push(name);
+            const entry = asNode(property);
+            const name =
+              entry?.type === 'Property' && entry.computed !== true
+                ? propertyName(entry.key)
+                : undefined;
+            if (typeof name === 'string' && name !== '') symbols.push(name);
+            else partial = true;
           }
         }
         captures.set(init.start, { symbols, partial });

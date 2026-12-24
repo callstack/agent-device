@@ -53,9 +53,8 @@ export function isTestFile(filePath: string): boolean {
 type ImportedModule = {
   target: string;
   spec: string;
+  /** The names imported as values; a type name is erased and runs no code. */
   symbols: readonly string[];
-  /** The `symbols` imported as types, which run no code. */
-  typeSymbols: readonly string[];
   /** The import takes more than `symbols` lists. */
   partial: boolean;
 };
@@ -87,7 +86,8 @@ function readModuleExports(module: string, source: string): ModuleExports {
     (declaration) => declaration.entries,
   );
   for (const entry of entries) {
-    const exported = nameOf(entry.exportName);
+    // `export default …` names no binding, yet an import takes it as `default`.
+    const exported = entry.exportName.kind === 'Default' ? 'default' : nameOf(entry.exportName);
     if (entry.moduleRequest) {
       reexports.push({
         spec: entry.moduleRequest.value,
@@ -120,7 +120,8 @@ function importIndex(repoRoot: string): ImportIndex {
     let targets = imports.get(edge.file);
     if (!targets) imports.set(edge.file, (targets = []));
     const { target, spec, symbols, typeSymbols = [], partialSymbols: partial = false } = edge;
-    targets.push({ target, spec, symbols, typeSymbols, partial });
+    const values = symbols.filter((name) => !typeSymbols.includes(name));
+    targets.push({ target, spec, symbols: values, partial });
   }
   const exports = new Map<string, ModuleExports>();
   const index: ImportIndex = {
@@ -199,17 +200,16 @@ export function importedBy(file: string, repoRoot: string): ReadonlySet<string> 
     visitedModules.add(module);
     for (const edge of imports.get(module) ?? []) {
       const declared = exportsOf(edge.target)?.local;
-      const values = edge.symbols.filter((name) => !edge.typeSymbols.includes(name));
       if (
         !declared ||
         edge.partial ||
-        values.length === 0 ||
-        values.some((name) => declared.has(name))
+        edge.symbols.length === 0 ||
+        edge.symbols.some((name) => declared.has(name))
       ) {
         reached.add(edge.target);
       }
       if (isTestSupportModule(edge.target)) visitModule(edge.target);
-      for (const name of values) visitName(edge.target, name);
+      for (const name of edge.symbols) visitName(edge.target, name);
     }
   };
   visitModule(normalizePath(file));

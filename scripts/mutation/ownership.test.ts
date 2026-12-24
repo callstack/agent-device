@@ -100,7 +100,7 @@ test('barrel re-exports reach the module each imported name comes from, and only
     write('src/helper.test.ts', "import { run } from './__tests__/helper.ts';");
     write(
       'src/hub.ts',
-      "export const own = 3;\nexport type Shape = object;\nexport { value } from './kernel.ts';",
+      "export const own = 3;\nexport default own;\nexport type Shape = object;\nexport { value } from './kernel.ts';",
     );
     write('src/hub-own.test.ts', "import { own } from './hub.ts';");
     write('src/hub-forwarded.test.ts', "import { type Shape, value } from './hub.ts';");
@@ -108,9 +108,14 @@ test('barrel re-exports reach the module each imported name comes from, and only
     write('src/hub-rest.test.ts', "const { value, ...rest } = await import('./hub.ts');");
     write('src/hub-computed.test.ts', "const { value, [key]: other } = await import('./hub.ts');");
     write('src/hub-default.test.ts', "import hub, { value } from './hub.ts';");
+    write('src/hub-default-name.test.ts', "import { default as hub, value } from './hub.ts';");
     write(
       'src/mixed.ts',
-      "export type { KernelShape } from './kernel.ts';\nexport { unrelated } from './other.ts';",
+      [
+        "export type { KernelShape } from './kernel.ts';",
+        "export { value } from './kernel.ts';",
+        "export { unrelated } from './other.ts';",
+      ].join('\n'),
     );
     write('src/mixed.test.ts', "import { type KernelShape, unrelated } from './mixed.ts';");
     runCmdSync('git', ['add', '.'], { cwd: root });
@@ -128,6 +133,7 @@ test('barrel re-exports reach the module each imported name comes from, and only
     assert.equal(reachesHub('src/hub-rest.test.ts'), true, 'a dynamic import with a rest element');
     assert.equal(reachesHub('src/hub-computed.test.ts'), true, 'a computed property');
     assert.equal(reachesHub('src/hub-default.test.ts'), true, 'a default beside a name');
+    assert.equal(reachesHub('src/hub-default-name.test.ts'), true, 'the default it declares');
     assert.equal(reaches('src/mixed.test.ts'), false, 'a type beside a value through a barrel');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
