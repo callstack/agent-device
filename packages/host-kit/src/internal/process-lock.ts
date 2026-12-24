@@ -7,7 +7,7 @@ import {
   createRequestCanceledError,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
-import { publishFileSync } from './atomic-publish.ts';
+import { isHardLinkRefusal, publishFileSync } from './atomic-publish.ts';
 import { emitDiagnostic } from './diagnostics.ts';
 import {
   isProcessAlive,
@@ -707,6 +707,30 @@ function createReclaimMutex(lockDirPath: string, holderStartTime: string | null)
     token: crypto.randomUUID(),
     pidNamespace: currentGuardPidNamespace(),
   };
+  const contents = JSON.stringify(holder);
+  // Published whole from a temporary sibling, so a holder that dies while taking the guard leaves
+  // either no guard or one that names it: never an empty guard nobody can attribute or reap.
+  try {
+    publishFileSync({
+      destination: mutexPath,
+      contents,
+      mode: 0o600,
+      exactMode: true,
+      publish: 'link-exclusive',
+    });
+    return true;
+  } catch (error) {
+    if (errorCode(error) === 'EEXIST') return false;
+    if (!isHardLinkRefusal(error)) throw error;
+  }
+  return createReclaimMutexInPlace(mutexPath, contents);
+}
+
+/**
+ * Takes the guard on a volume without hard links. The record follows the exclusive create, so only
+ * here can a holder killed between the two still leave an empty guard.
+ */
+function createReclaimMutexInPlace(mutexPath: string, contents: string): boolean {
   let descriptor: number;
   try {
     descriptor = fs.openSync(mutexPath, 'wx', 0o600);
@@ -715,7 +739,7 @@ function createReclaimMutex(lockDirPath: string, holderStartTime: string | null)
     return false;
   }
   try {
-    fs.writeSync(descriptor, JSON.stringify(holder));
+    fs.writeSync(descriptor, contents);
   } catch (error) {
     fs.closeSync(descriptor);
     fs.unlinkSync(mutexPath);
