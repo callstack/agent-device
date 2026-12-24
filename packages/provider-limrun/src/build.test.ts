@@ -52,6 +52,7 @@ function setup() {
   const context = {
     env: { AGENT_DEVICE_BUILD_KEY: 'fixture' },
     signal: controller.signal,
+    cancelGraceMs: 10_000,
     started: vi.fn(),
     ended: vi.fn(),
     log: vi.fn(),
@@ -221,7 +222,9 @@ test('shortens a pending delete on cancel and clears its timers', async () => {
     const result = expect(run()).rejects.toHaveProperty('name', 'AbortError');
     await vi.advanceTimersByTimeAsync(3200);
     controller.abort();
-    await vi.advanceTimersByTimeAsync(2600);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(api.get.mock.calls.length).toBeGreaterThan(30);
+    await vi.advanceTimersByTimeAsync(5600);
     await result;
     expect(context.ended).not.toHaveBeenCalled();
     expect(sdk.download).not.toHaveBeenCalled();

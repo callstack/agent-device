@@ -42,10 +42,12 @@ async function terminate(api: Limrun, id: string, context: BuildContext) {
   const deadline = new AbortController();
   const { signal } = deadline;
   const expire = () => deadline.abort();
-  let timer = setTimeout(expire, context.signal.aborted ? 2500 : 30000);
+  // Leave time for the CLI to receive the confirmation. Older CLIs allow three seconds.
+  const cancelMs = Math.max(0, (context.cancelGraceMs ?? 3000) - 500);
+  let timer = setTimeout(expire, context.signal.aborted ? cancelMs : 30000);
   const shorten = () => {
     clearTimeout(timer);
-    timer = setTimeout(expire, 2500);
+    timer = setTimeout(expire, cancelMs);
   };
   context.signal.addEventListener('abort', shorten, { once: true });
   try {

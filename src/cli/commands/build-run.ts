@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { keepLeaseDuring } from '@agent-device/daemon-client';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { registerDiagnosticSensitiveValue } from '@agent-device/host-kit/diagnostics';
 import { loadProviderPlugin } from '../connection/provider-policy.ts';
@@ -27,6 +28,8 @@ const JOB = {
   failed: { reason: 'build_run_failed' },
 } as const satisfies ReasonTable<'build'>;
 
+const CANCEL_GRACE_MS = 10_000;
+
 type Job = { state: 'unknown' } | { state: 'running' | 'ended'; id: string };
 
 async function waitForBuild(
@@ -37,14 +40,20 @@ async function waitForBuild(
   const { promise, resolve, reject } = Promise.withResolvers<
     Awaited<ReturnType<typeof run>> | undefined
   >();
-  const cancel = () => resolve(undefined);
+  const cancel = () => {
+    writeStderr(
+      `Waiting up to ${CANCEL_GRACE_MS / 1000} seconds for build cancellation confirmation. Press Ctrl-C again to stop waiting.\n`,
+    );
+    resolve(undefined);
+  };
   signal.addEventListener('abort', cancel, { once: true });
   try {
     const work = run();
     void work.then(resolve, reject);
     const output = await promise;
     if (output) return output;
-    if ((await settleWithin(() => work, 3000)).kind === 'deadline') cleanup.pending = work;
+    if ((await settleWithin(() => work, CANCEL_GRACE_MS)).kind === 'deadline')
+      cleanup.pending = work;
     throw signal.reason;
   } finally {
     signal.removeEventListener('abort', cancel);
@@ -162,8 +171,19 @@ export async function approvedBuild(
     configuration: flags.configuration,
     outDir: cleanup.outDir,
   } as const;
-  const context = { ...callbacks, env: { AGENT_DEVICE_BUILD_KEY: key }, signal };
-  const output = await waitForBuild(signal, cleanup, () => build.run(request, context)).catch(
+  const context = {
+    ...callbacks,
+    env: { AGENT_DEVICE_BUILD_KEY: key },
+    signal,
+    cancelGraceMs: CANCEL_GRACE_MS,
+  };
+  const run = () => waitForBuild(signal, cleanup, () => build.run(request, context));
+  const { leaseId, session } = flags;
+  const renew = leaseId
+    ? (signal: AbortSignal) =>
+        client.leases.heartbeat({ leaseId, session, requestId: randomUUID(), signal })
+    : undefined;
+  const { value: output, leaseLost } = await keepLeaseDuring(signal, renew, run).catch(
     (error: unknown) => {
       const failure = pluginFailure(error, key);
       if (
@@ -191,7 +211,7 @@ export async function approvedBuild(
   const warning =
     job.state === 'ended' ? undefined : `Build ${buildId}. ${jobStatus(job, maxMinutes)}`;
   if (warning) callbacks.log(warning);
-  const result = await verify(output.artifactPath, cleanup, { buildId, job, warning });
+  const result = await verify(output.artifactPath, cleanup, { buildId, job, warning }, leaseLost);
   return { buildId, job, warning, ...result };
 }
 

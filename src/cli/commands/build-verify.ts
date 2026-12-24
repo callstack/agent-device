@@ -2,6 +2,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
 import type { AppOpenResult } from '@agent-device/contracts/client';
+import {
+  isInactiveLeaseError,
+  isLeaseConnectionClosedError,
+  isProviderInstanceEndedError,
+} from '@agent-device/contracts/lease-scope';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { AppError, errorMessage, type ReasonTable } from '@agent-device/kernel/errors';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
@@ -14,6 +19,8 @@ export const VERIFICATION = {
   canceled: { reason: 'build_canceled' },
   // Select a booted iOS simulator that supports install, open and snapshot before starting a build.
   device: { reason: 'build_device_unavailable' },
+  // The simulator lease ended. Reconnect and install the download at artifactPath.
+  lease: { reason: 'build_lease_lost' },
   // Install failed or did not identify an iOS bundle in the selected session. Retry install with artifactPath.
   install: { reason: 'build_install_failed' },
   // Open did not capture the installed app without activating the target. The archive is at artifactPath.
@@ -91,11 +98,17 @@ export async function prepareVerification(
     if (flags.daemonBaseUrl) args.push('--daemon-base-url', flags.daemonBaseUrl);
     return args.map(shellQuoteIfNeeded).join(' ');
   }
-  return async (file: string, cleanup: BuildCleanup, build: Record<string, unknown>) => {
+  return async (
+    file: string,
+    cleanup: BuildCleanup,
+    build: Record<string, unknown>,
+    leaseLost: boolean,
+  ) => {
     const artifactPath = await keepDownload(file, cleanup.outDir, build);
     let step: 'install' | 'open' | 'foreground' = 'install';
     let bundleId: string | undefined;
     try {
+      if (leaseLost) throw new Error('The simulator lease ended during the build.');
       const installed = await client.apps.install({ ...scope, appPath: artifactPath });
       bundleId = installed.bundleId;
       if (
@@ -130,15 +143,23 @@ export async function prepareVerification(
     } catch (error) {
       cleanup.keep = true;
       const stage = step === 'install' ? 'built' : 'installed';
-      const progress =
-        step === 'install' ? 'Build finished. Install failed.' : 'App installed, not confirmed.';
+      const lost =
+        leaseLost ||
+        isInactiveLeaseError(error) ||
+        isLeaseConnectionClosedError(error) ||
+        isProviderInstanceEndedError(error);
+      const progress = lost
+        ? 'Build finished. The device is no longer available. Reconnect before retrying install.'
+        : step === 'install'
+          ? 'Build finished. Install failed.'
+          : 'App installed, not confirmed.';
       const message = signal.aborted ? `Build verification canceled during ${step}.` : progress;
       throw new AppError(
         'COMMAND_FAILED',
         `${message} ${errorMessage(error)} Kept ${artifactPath}`,
         {
           ...build,
-          ...VERIFICATION[signal.aborted ? 'canceled' : step],
+          ...VERIFICATION[signal.aborted ? 'canceled' : lost ? 'lease' : step],
           stage,
           bundleId,
           artifactPath,

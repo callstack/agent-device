@@ -1,4 +1,4 @@
-import type { DaemonConnection, EnsureDaemonOptions } from '@agent-device/contracts/client';
+import type { DaemonConnection, EnsureDaemonOptions, Lease } from '@agent-device/contracts/client';
 import type { RecordedDaemonStopOptions } from './daemon-client-stop.ts';
 import {
   assertDpCoordinatesCapability,
@@ -50,6 +50,36 @@ const REMOTE_PROXY_LEASE_ALLOCATE_TIMEOUT_MS = 405_000;
 export type { DaemonRequest, DaemonResponse, DaemonTransport };
 export { readRegisteredDaemon };
 export { formatDaemonTakeoverNotice } from './daemon-client-metadata.ts';
+
+/**
+ * Renew the device during paid work. Losing the device ends renewal, but the
+ * caller still needs the result of the work it already started.
+ */
+export async function keepLeaseDuring<T>(
+  callerSignal: AbortSignal,
+  renew: ((signal: AbortSignal) => Promise<Lease>) | undefined,
+  run: () => Promise<T>,
+) {
+  if (!renew) return { value: await run(), leaseLost: false };
+  const { runProtectedLeaseWork } = await import('./daemon-client-lease-beat.ts');
+  const work = Promise.resolve().then(() => {
+    callerSignal.throwIfAborted();
+    return run();
+  });
+  try {
+    const value = await runProtectedLeaseWork({
+      callerSignal,
+      heartbeat: async (budget, signal) => ({
+        data: { lease: await renew(AbortSignal.any([signal, AbortSignal.timeout(budget)])) },
+      }),
+      task: () => work,
+    });
+    return { value, leaseLost: false };
+  } catch {
+    // A work failure propagates here too. Only a beat failure leaves a usable result.
+    return { value: await work, leaseLost: true };
+  }
+}
 
 /** The released default: a process-level client, which reads the process's own host. */
 export async function sendToDaemon(

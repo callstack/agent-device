@@ -265,6 +265,15 @@ function fakeDevice(scenario = '', controller = new AbortController()) {
       const appPath = positionals?.at(-1);
       assert.equal(fs.readFileSync(appPath!, 'utf8'), 'download');
       if (scenario === 'install') throw new Error('install refused');
+      if (scenario === 'lease ended')
+        return {
+          ok: false,
+          error: {
+            code: 'UNAUTHORIZED',
+            message: 'Lease is not active',
+            details: { reason: 'LEASE_EXPIRED' },
+          },
+        };
       return ok({ platform: 'ios', app: id, appPath, bundleId: id });
     }
     if (command === 'open') {
@@ -364,6 +373,7 @@ test.each([true, false])(
 
 test.each([
   ['install', 'build_install_failed', 'built'],
+  ['lease ended', 'build_lease_lost', 'built'],
   ['cancel install', 'build_canceled', 'built'],
   ['cancel open', 'build_canceled', 'installed'],
   ...['capture', 'missing snapshot', 'activation', 'wrong open'].map((name) => [
@@ -588,6 +598,114 @@ test('reports definite refusal separately from a lost reply', async () => {
   });
 });
 
+test.each(['leased', 'local', 'lost', 'cancel'])(
+  'protects the build device (%s)',
+  async (scenario) => {
+    const controller = new AbortController();
+    const leaseId = scenario === 'local' ? undefined : 'a'.repeat(32);
+    const flags = { ...approval, leaseId };
+    const { sendToDaemon, calls } = fakeDevice();
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const beats: number[] = [];
+    const scopes: unknown[] = [];
+    let expiresAt = 60_000;
+    let root = '';
+    const transport: AgentDeviceDaemonTransport = async (request) => {
+      if (request.command !== 'lease_heartbeat') return sendToDaemon(request);
+      const heartbeatAt = Date.now();
+      beats.push(heartbeatAt);
+      scopes.push(request.meta);
+      if (heartbeatAt >= expiresAt || (scenario === 'lost' && beats.length === 2))
+        return {
+          ok: false,
+          error: {
+            code: 'UNAUTHORIZED',
+            message: 'Lease is not active',
+            details: { reason: 'LEASE_NOT_FOUND' },
+          },
+        };
+      expiresAt = heartbeatAt + 60_000;
+      return {
+        ok: true,
+        data: {
+          lease: {
+            leaseId,
+            tenantId: 'tenant',
+            runId: 'run',
+            backend: 'ios-simulator',
+            heartbeatAt,
+            expiresAt,
+          },
+        },
+      };
+    };
+    const client = createAgentDeviceClient(
+      { session: 'demo', tenant: 'tenant', runId: 'run', leaseId },
+      { transport },
+    );
+    const host = fakeBuilder(async ({ outDir }, ctx) => {
+      root = path.dirname(outDir);
+      ctx.started({ id: 'job' });
+      started.resolve();
+      await finish.promise;
+      ctx.ended();
+      ctx.signal.throwIfAborted();
+      return artifact(outDir);
+    });
+    await withCapturedStderrAsync(async () => {
+      const result = withBuildSource(host, [], controller.signal, async (preview, dir, cleanup) => {
+        vi.useFakeTimers({ now: 0, toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+        return approvedBuild(
+          flags,
+          host.env,
+          preview,
+          dir,
+          controller.signal,
+          client,
+          'ok',
+          cleanup,
+        );
+      });
+      try {
+        await started.promise;
+        await vi.advanceTimersByTimeAsync(39_000);
+        if (scenario === 'cancel') controller.abort();
+        await vi.advanceTimersByTimeAsync(scenario === 'cancel' ? 4000 : 64_000);
+        finish.resolve();
+        if (scenario === 'cancel') {
+          await expect(result).rejects.toHaveProperty('details.reason', 'build_canceled');
+          expect(beats).toEqual([0, 20_000]);
+        } else if (scenario === 'lost') {
+          const file = path.join(root, 'app.tar.gz');
+          await expect(result).rejects.toMatchObject({
+            message: expect.stringContaining('device is no longer available'),
+            details: {
+              reason: 'build_lease_lost',
+              stage: 'built',
+              artifactPath: file,
+              hint: expect.stringContaining('agent-device install'),
+            },
+          });
+          expect(fs.readFileSync(file, 'utf8')).toBe('download');
+          expect(calls).toEqual(['capabilities']);
+          expect(beats).toEqual([0, 20_000]);
+        } else {
+          await expect(result).resolves.toHaveProperty('stage', 'confirmed');
+          expect(beats).toEqual(leaseId ? [0, 20_000, 40_000, 60_000, 80_000, 100_000] : []);
+        }
+        for (const meta of scopes)
+          expect(meta).toMatchObject({ leaseId, tenantId: 'tenant', runId: 'run' });
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+        finish.resolve();
+        if (root) fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+  },
+);
+
 test('bounds cancellation but keeps both directories until the builder settles', async () => {
   const controller = new AbortController();
   const pending = Promise.withResolvers<never>();
@@ -611,12 +729,13 @@ test('bounds cancellation but keeps both directories until the builder settles',
         details: { reason: 'build_end_unconfirmed', job: { state: 'running', id: 'stuck' } },
       });
       await vi.waitFor(() => assert.ok(controller.signal.aborted));
-      await vi.advanceTimersByTimeAsync(3100);
+      await vi.advanceTimersByTimeAsync(10_000);
       await checked;
     } finally {
       vi.useRealTimers();
     }
   });
+  assert.match(log, /Waiting up to 10 seconds.*Ctrl-C again/);
   for (const dir of dirs) assert.ok(fs.existsSync(dir) && log.includes(path.dirname(dir)));
   pending.reject(new Error('stopped'));
   await vi.waitFor(() => assert.ok(dirs.every((dir) => !fs.existsSync(dir))));
