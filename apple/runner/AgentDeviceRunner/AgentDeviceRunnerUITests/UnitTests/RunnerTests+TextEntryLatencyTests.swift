@@ -132,7 +132,13 @@ extension RunnerTests {
       XCTAssertTrue(field.waitForFixtureExistence(timeout: appExistenceTimeout))
       let point = CGPoint(x: field.frame.midX, y: field.frame.midY)
 
-      let inputs = try beforeSnapshot(snapshot, { first.tap() }) {
+      textInputListingsForTesting = 0
+      let inputs = try beforeSnapshot(snapshot, {
+        if extraFields > 0 {
+          XCTAssertGreaterThan(self.textInputListingsForTesting, 0, "the tree changed before the fields were listed")
+        }
+        first.tap()
+      }) {
         try textInputCandidatesAt(app: app, point: point, contentTranslation: .none, forFill: true)
       }
 
