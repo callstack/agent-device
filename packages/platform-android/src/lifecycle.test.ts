@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
+import { fakeActivityQuery } from './__tests__/test-utils/fake-adb.ts';
 import type {
   CloseApplicationFinalizationInput,
   CloseApplicationInput,
@@ -644,7 +645,7 @@ test.each(['direct', 'app-bound', 'follow-up', 'unrelated', 'ipv6'])(
           commands.push(args.join(' '));
           return {
             exitCode: 0,
-            stdout: args[1] === 'pm' ? 'package:com.example.app' : '',
+            stdout: args[1] === 'pm' ? 'package:com.example.app' : (fakeActivityQuery(args) ?? ''),
             stderr: '',
           };
         },

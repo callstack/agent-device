@@ -200,3 +200,18 @@ test('buildOpenResult hides the previous claim owner when the disclosure decisio
     LEASE_TAKEOVER_RESULT.tookOverDeviceClaim.workspace,
   );
 });
+
+test('buildOpenResult names the other launcher activities and how to open one', () => {
+  const others = ['com.example.app/.Second'];
+  const base = { ...IOS_OPEN_RESULT_BASE, hidePreviousClaimOwner: false };
+  const result = buildOpenResult({
+    ...base,
+    outcome: { timing: {}, otherLauncherActivities: others },
+  });
+
+  expect(result.otherLauncherActivities).toEqual(others);
+  expect(result.warnings).toEqual([
+    'The app has more than one launcher activity. Others: com.example.app/.Second. Open one with --activity <component>.',
+  ]);
+  expect(buildOpenResult(base)).not.toHaveProperty('otherLauncherActivities');
+});

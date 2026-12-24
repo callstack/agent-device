@@ -92,8 +92,8 @@ export function createAndroidInteractor(
     },
   });
   const interactor: Interactor = {
-    open: async (app, options) => ({
-      launchedAppBundleId: await openAndroidApp(device, app, {
+    open: (app, options) =>
+      openAndroidApp(device, app, {
         signal: runnerContext?.signal,
         metroRoutePort: options?.metroRoutePort,
         activity: options?.activity,
@@ -102,7 +102,6 @@ export function createAndroidInteractor(
         terminateRunningApp: options?.terminateRunningApp,
         url: options?.url,
       }),
-    }),
     openDevice: () => openAndroidDevice(device),
     close: (app) => closeAndroidApp(device, app, runnerContext?.signal),
     tap: (x, y) => pressAndroid(device, x, y),

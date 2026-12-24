@@ -70,6 +70,14 @@ export function isAmStartError(stdout: string, stderr: string): boolean {
   });
 }
 
+/** The components of `packageName` in a `query-activities --brief` list, in the list's order. */
+export function parseAndroidActivityComponents(stdout: string, packageName: string): string[] {
+  return stdout
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith(`${packageName}/`));
+}
+
 export function parseAndroidLaunchComponent(stdout: string): string | null {
   const lines = stdout
     .split('\n')

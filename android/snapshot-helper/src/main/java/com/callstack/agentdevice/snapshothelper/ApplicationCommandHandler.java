@@ -8,6 +8,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.regex.Pattern;
 import org.json.JSONObject;
 
 final class ApplicationCommandHandler {
@@ -28,13 +31,18 @@ final class ApplicationCommandHandler {
   }
 
   private static void open(UiAutomation automation, String packageName, Bundle result) throws Exception {
-    String resolved = shell(automation, "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER " + packageName).trim();
-    String[] lines = resolved.split("\\n");
-    String component = lines[lines.length - 1].trim();
-    if (!component.matches(java.util.regex.Pattern.quote(packageName) + "/[A-Za-z_.$][A-Za-z0-9_.$]*")) {
+    // Choosing between activities is the host's job: launch only when there is nothing to choose.
+    String query = "cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.";
+    String candidates = shell(automation, query + "INFO " + packageName + "\n" + query + "LAUNCHER " + packageName);
+    Set<String> components = new HashSet<>();
+    for (String line : candidates.split("\\n")) {
+      if (line.trim().matches(Pattern.quote(packageName) + "/[A-Za-z_.$][A-Za-z0-9_.$]*")) components.add(line.trim());
+    }
+    if (components.size() != 1) {
       result.putString("componentUnavailable", "true");
       return;
     }
+    String component = components.iterator().next();
     String output = shell(automation, "am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n '" + component + "'");
     result.putString("launchOutputBase64", Base64.encodeToString(output.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP));
   }

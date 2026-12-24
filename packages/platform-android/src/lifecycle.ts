@@ -235,7 +235,14 @@ async function openAndroidApplication(
   const launchedApp =
     launch?.launchedAppBundleId === appBundleId &&
     !input.execution.launchArgs?.some((arg) => arg.startsWith('--user'));
-  return { appBundleId, launchedAtMs: launchedApp ? launchedAtMs : undefined, timing };
+  return {
+    appBundleId,
+    launchedAtMs: launchedApp ? launchedAtMs : undefined,
+    ...(launch?.otherLauncherActivities
+      ? { otherLauncherActivities: launch.otherLauncherActivities }
+      : {}),
+    timing,
+  };
 }
 
 /** A URL or deep-link open has no launched app of its own to observe, so it reports nothing. */

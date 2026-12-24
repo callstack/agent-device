@@ -1,21 +1,19 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { openAndroidApp } from '../app-lifecycle.ts';
-import { withFakeAdb } from './test-utils/fake-adb.ts';
+import { fakeActivityQuery, withFakeAdb } from './test-utils/fake-adb.ts';
 
-test('openAndroidApp shares the request signal across resolution and fallback', async () => {
+test('openAndroidApp shares the request signal across resolution and launch', async () => {
   const { signal } = new AbortController();
   await withFakeAdb(
     (args, options) => {
       assert.equal(options?.signal, signal);
-      if (args.includes('-p')) return { exitCode: 1 };
-      if (args.includes('resolve-activity')) return 'com.example.app/.Main';
-      return 'Status: timeout\nActivity: com.example.app/.Main';
+      return fakeActivityQuery(args) ?? 'Status: timeout\nActivity: com.example.app/.Main';
     },
     async ({ device, calls }) => {
       const opened = await openAndroidApp(device, 'com.example.app', { signal });
-      assert.equal(opened, 'com.example.app');
-      assert.equal(calls.length, 3);
+      assert.equal(opened.launchedAppBundleId, 'com.example.app');
+      assert.equal(calls.filter((args) => args[2] === 'start').length, 1);
     },
   );
 });
@@ -86,16 +84,15 @@ test('openAndroidApp does not launch a component resolved after cancellation', a
   const canceled = new DOMException('Canceled', 'AbortError');
   await withFakeAdb(
     (args) => {
-      if (args.includes('-p')) return { exitCode: 1 };
       controller.abort(canceled);
-      return 'com.example.app/.Main';
+      return fakeActivityQuery(args);
     },
     async ({ calls, device }) => {
       await assert.rejects(
         openAndroidApp(device, 'com.example.app', { signal: controller.signal }),
         (error) => error === canceled,
       );
-      assert.equal(calls.length, 2);
+      assert.equal(calls.filter((args) => args[2] === 'start').length, 0);
     },
   );
 });

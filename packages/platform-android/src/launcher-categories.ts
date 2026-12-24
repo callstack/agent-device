@@ -2,6 +2,7 @@ import type { DeviceTarget } from '@agent-device/kernel/device';
 
 const ANDROID_LAUNCHER_CATEGORY = 'android.intent.category.LAUNCHER';
 const ANDROID_LEANBACK_CATEGORY = 'android.intent.category.LEANBACK_LAUNCHER';
+export const ANDROID_INFO_CATEGORY = 'android.intent.category.INFO';
 
 /**
  * What a launcher probe may be keyed on: the discovered `DeviceInfo` targets plus the `auto`
@@ -36,4 +37,16 @@ export function androidLauncherCategories(
 /** The category a launch for this target starts with, without any fallback categories. */
 export function androidLaunchCategory(target: AndroidLauncherQuery): string {
   return androidLauncherCategories(target)[0]!;
+}
+
+/**
+ * The categories Android reads to build an app's launch intent, in its order:
+ * `getLeanbackLaunchIntentForPackage` reads LEANBACK_LAUNCHER, and `getLaunchIntentForPackage`
+ * reads INFO, then LAUNCHER.
+ */
+export function androidLaunchIntentCategories(target: AndroidLauncherQuery): string[] {
+  return androidLauncherCategories(target, { includeFallbackCategories: true }).flatMap(
+    (category) =>
+      category === ANDROID_LAUNCHER_CATEGORY ? [ANDROID_INFO_CATEGORY, category] : [category],
+  );
 }
