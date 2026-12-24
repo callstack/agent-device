@@ -32,6 +32,14 @@ test('the mint carries the system surface the nodes describe', () => {
   ).toEqual({ nodes, surfaceBundleId: 'com.apple.SafariViewService' });
 });
 
+test('the mint carries the StoreKit surface identity for the in-app-purchase kind', () => {
+  expect(
+    surfaceScopedNodes(
+      snapshot({ systemSurface: { bundleId: 'com.apple.ios.StoreKitUIService', kind: 'in-app-purchase' } }),
+    ),
+  ).toEqual({ nodes, surfaceBundleId: 'com.apple.ios.StoreKitUIService' });
+});
+
 test('a session with no stored snapshot still mints an empty baseline', () => {
   expect(surfaceScopedNodes(undefined)).toEqual({ nodes: [] });
 });
