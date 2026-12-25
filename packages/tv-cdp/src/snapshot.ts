@@ -44,6 +44,19 @@ export const SNAPSHOT_EXPRESSION = `(function () {
     return el.getAttribute('aria-label') || el.getAttribute('alt') || el.getAttribute('title');
   }
 
+  // Chromium's accessibility tree ignores aria-checked on a native checkbox or radio.
+  function checkedOf(el, inputType) {
+    if (inputType === 'checkbox' && el.indeterminate) return 'mixed';
+    if (inputType === 'checkbox' || inputType === 'radio') return el.checked;
+    var checked = el.getAttribute('aria-checked');
+    if (checked === 'mixed') return 'mixed';
+    if (checked === 'true' || checked === 'false') return checked === 'true';
+  }
+
+  function isSelected(el) {
+    return el.tagName === 'OPTION' ? el.selected : el.getAttribute('aria-selected') === 'true';
+  }
+
   // A tap lands on whatever the page hit-tests at a node's centre, which can be an element on top.
   function coverOf(el, rect, index) {
     var x = rect.left + rect.width / 2;
@@ -109,8 +122,9 @@ export const SNAPSHOT_EXPRESSION = `(function () {
       if (editable) { node.editable = true; node.placeholder = el.getAttribute('placeholder') || undefined; }
       if (inputType === 'password') node.password = true;
       else if (editable && el.value !== undefined) node.value = el.value;
-      if (el.getAttribute('aria-selected') === 'true') node.selected = true;
-      if (el.getAttribute('aria-checked') === 'true') node.checked = true;
+      if (isSelected(el)) node.selected = true;
+      var checked = checkedOf(el, inputType);
+      if (checked !== undefined) node.checked = checked;
       if (interactive) {
         var cover = coverOf(el, rect, index);
         if (cover) covers[index] = cover;
