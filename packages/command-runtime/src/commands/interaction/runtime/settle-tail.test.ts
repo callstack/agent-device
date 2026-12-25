@@ -128,6 +128,44 @@ test('a scroll-area-only settled diff still attaches the unchanged interactive t
   assert.equal(settle.tailTruncated, undefined);
 });
 
+test.each(['covered', 'unmeasured'] as const)(
+  'a newly %s button stays in the diff without hiding unchanged controls',
+  async (hint) => {
+    const next = {
+      index: 0,
+      depth: 0,
+      type: 'Button',
+      label: 'Next',
+      rect: { x: 16, y: 700, width: 300, height: 48 },
+      hittable: true,
+    };
+    const other = {
+      index: 1,
+      depth: 0,
+      type: 'Button',
+      label: 'View all',
+      rect: { x: 16, y: 80, width: 100, height: 44 },
+      hittable: false,
+    };
+    const before = makeSnapshotState([next, other]);
+    const after = makeSnapshotState([
+      next,
+      {
+        ...other,
+        presentationHints: [hint],
+        ...(hint === 'covered'
+          ? { interactionBlocked: 'covered' as const }
+          : { rect: { ...other.rect, width: 0 } }),
+      },
+    ]);
+
+    const { settle } = await pressWithTrees(before, after, ref('@e1'));
+    const added = settle?.diff?.lines.find((line) => line.kind === 'added');
+    assert.equal(added?.ref, 'e2');
+    assert.deepEqual(settle?.tail, [{ ref: 'e1', role: 'button', label: 'Next' }]);
+  },
+);
+
 test('an added actionable control still suppresses the unchanged interactive tail', async () => {
   const before = makeSnapshotState([
     {

@@ -1,3 +1,4 @@
+import { isPositiveFiniteRect } from '@agent-device/kernel/rect';
 import {
   hasSnapshotRef,
   isStaticTextNode,
@@ -317,9 +318,7 @@ function buildSettleDiffAndTail(
  * unchanged nodes and carries zero MEANINGFUL added-line refs (a
  * modal-dismiss/toast-only diff shows removals but nothing added, and a
  * text-only slide change adds only static copy, so the next actionable target
- * is otherwise invisible). "Meaningful" excludes three ref classes that are
- * provably not a NEW target (live-verified on the July 2026 React Navigation
- * benchmark flow and #5330):
+ * is otherwise invisible). These added refs do not offer a new target:
  *
  * - Keyboard chrome refs: a fill that summons the keyboard adds the keyboard
  *   container line, but that is not a next target the caller asked for.
@@ -327,6 +326,8 @@ function buildSettleDiffAndTail(
  *   point are re-descriptions of the element the caller JUST acted on (a
  *   filled field re-labels itself with its new value, and its ancestor
  *   wrappers inherit that label), not something new to press next.
+ * - Blocked refs: a covered node or one with invalid bounds can gain a
+ *   visible marker without becoming a target.
  * - Non-target refs: added static `[text]` and scroll-container refs
  *   (`scroll-area`, `list`, `collection`, `table`) do not hand back a new
  *   control to act on (#5330).
@@ -350,7 +351,9 @@ function buildSettleTail(
   const hasMeaningfulAddedRef = [...addedRefs].some((ref) => {
     if (ref === undefined || chromeRefs.has(ref)) return false;
     const node = byRef.get(ref);
-    return node !== undefined && !isSelfEchoNode(node, actionPoint) && !isNonTargetSettleNode(node);
+    if (!node || node.interactionBlocked === 'covered') return false;
+    if (node.rect && !isPositiveFiniteRect(node.rect)) return false;
+    return !isSelfEchoNode(node, actionPoint) && !isNonTargetSettleNode(node);
   });
   if (hasMeaningfulAddedRef) return {};
   return buildSettleTailEntries(settledNodes, addedRefs, appBundleId);
