@@ -270,7 +270,7 @@ function assignReplayMetadataValue<Key extends keyof ReplayScriptMetadata>(
         : `Conflicting replay test metadata "${key}" in context header: ${String(previous)} vs ${String(value)}.`;
     throw new AppError('INVALID_ARGS', duplicateMessage);
   }
-  metadata[key] = value as ReplayScriptMetadata[Key];
+  metadata[key] = value;
 }
 
 // fallow-ignore-next-line complexity

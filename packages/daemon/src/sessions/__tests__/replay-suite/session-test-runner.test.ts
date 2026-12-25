@@ -454,8 +454,9 @@ test('test returns invalid args when no replay scripts match the platform filter
 test('test rejects duplicate replay test metadata in the context header', async () => {
   const sessionStore = makeSessionStore();
   const root = mkdtempForTestSync('agent-device-test-suite-metadata-');
+  const source = path.join(root, '01-invalid.ad');
   fs.writeFileSync(
-    path.join(root, '01-invalid.ad'),
+    source,
     'context platform=ios timeout=1000\ncontext timeout=2000\nopen "Demo"\n',
   );
 
@@ -478,6 +479,6 @@ test('test rejects duplicate replay test metadata in the context header', async 
 
   assertInvalidArgsMessage(
     response,
-    'Conflicting replay test metadata "timeoutMs" in context header: 1000 vs 2000.',
+    `${source}: Conflicting replay test metadata "timeoutMs" in context header: 1000 vs 2000.`,
   );
 });
