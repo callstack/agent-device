@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { domainToASCII } from 'node:url';
 import { isIosFamily, isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { isCommandTimeoutError, execFailureDetails } from '@agent-device/host-kit/command';
@@ -38,12 +39,16 @@ import { resolveIosApp } from './app-resolution.ts';
 import { buildSimctlArgsForDevice } from './simctl.ts';
 
 const IOS_SIMULATOR_CONSOLE_CAPTURE_MS = 25_000;
+// `simctl openurl` keeps only this many bytes of a URL and still exits 0.
+const IOS_SIMULATOR_OPENURL_MAX_BYTES = 2_047;
 const IOS_SIMULATOR_LAUNCH_ARGS_WITH_URL_MESSAGE =
   '--launch-args is not supported with iOS simulator URL opens (simctl openurl ignores launch args). Launch the app first with --launch-args, then issue the URL open in a separate call.';
 
 export const APP_LAUNCH_REASONS = {
   // CoreSimulator did not answer `simctl openurl` in time, so the URL open failed.
   simulatorOpenUrlTimeout: { reason: 'ios-simulator-openurl-timeout' },
+  // `simctl openurl` would silently truncate the URL, so it is refused before the call.
+  simulatorUrlTooLong: { reason: 'ios-simulator-url-too-long' },
   // The bundle hosts an iOS system surface, which `open` refuses to launch as an app.
   systemSurfaceHostNotOpenable: { reason: 'system-surface-host-not-openable' },
 } as const satisfies ReasonTable<'open'>;
@@ -92,6 +97,7 @@ export async function openIosApp(
       throw new AppError('INVALID_ARGS', 'open <app> <url> requires a valid URL target');
     }
     if (device.kind === 'simulator') {
+      const sentUrl = toSimulatorUrl(explicitUrl);
       const shouldLaunchAppBeforeUrl = Boolean(launchArgs) || isWebUrl(explicitUrl);
       if (options?.terminateRunningApp || shouldLaunchAppBeforeUrl) {
         const bundleId = options?.appBundleId ?? (await resolveIosApp(device, app));
@@ -105,7 +111,7 @@ export async function openIosApp(
         }
       }
       // An app launched first has already marked the keyboard intros for this open.
-      await openIosSimulatorUrl(device, explicitUrl, undefined, options?.runnerOptions, {
+      await openIosSimulatorUrl(device, sentUrl, undefined, options?.runnerOptions, {
         keyboardPrepared: shouldLaunchAppBeforeUrl,
       });
       return;
@@ -132,7 +138,12 @@ export async function openIosApp(
       throw new AppError('INVALID_ARGS', LAUNCH_CONSOLE_DIRECT_APP_ONLY_MESSAGE);
     }
     if (device.kind === 'simulator') {
-      await openIosSimulatorUrl(device, deepLinkTarget, launchArgs, options?.runnerOptions);
+      await openIosSimulatorUrl(
+        device,
+        toSimulatorUrl(deepLinkTarget),
+        launchArgs,
+        options?.runnerOptions,
+      );
       return;
     }
     const bundleId = resolveIosDeviceDeepLinkBundleId(options?.appBundleId, deepLinkTarget);
@@ -164,6 +175,62 @@ export async function openIosApp(
     launchArgs,
     runnerOptions: options?.runnerOptions,
   });
+}
+
+// `simctl` sends Foundation's percent-encoded form, so encode here and measure what is sent. Runs
+// before any terminate or launch, so a refused URL leaves the app as it was.
+function toSimulatorUrl(url: string): string {
+  const sent = percentEncodeUrl(url);
+  const length = Buffer.byteLength(sent);
+  if (length <= IOS_SIMULATOR_OPENURL_MAX_BYTES) return sent;
+  throw new AppError(
+    'INVALID_ARGS',
+    `The encoded URL is ${length} bytes; iOS simulator URL opens are limited to ${IOS_SIMULATOR_OPENURL_MAX_BYTES} bytes.`,
+    {
+      reason: APP_LAUNCH_REASONS.simulatorUrlTooLong.reason,
+      length,
+      maxLength: IOS_SIMULATOR_OPENURL_MAX_BYTES,
+    },
+  );
+}
+
+// Keeps existing `%XX` sequences. Foundation also sends `scheme:/path` as `scheme:///path`.
+function percentEncodeUrl(url: string): string {
+  const [prefix = '', scheme = '', authority] =
+    /^([a-z][a-z0-9+.-]*):(?:\/\/([^/?#]*)|(?=\/))?/i.exec(url) ?? [];
+  const rest = url.slice(prefix.length);
+  const head =
+    authority !== undefined
+      ? `${scheme}://${encodeAuthority(scheme, authority)}`
+      : prefix && rest.startsWith('/')
+        ? `${scheme}://`
+        : prefix;
+  let inFragment = false;
+  return (
+    head +
+    rest.replaceAll(/%(?![0-9a-f]{2})|#|[^a-z0-9\-._~:/?@!$&'()*+,;=%#]+/gi, (match) => {
+      if (match === '#' && !inFragment) {
+        inFragment = true;
+        return match;
+      }
+      return percentEncode(match);
+    })
+  );
+}
+
+// An `http(s)` host is sent as punycode; brackets stay for IPv6 addresses.
+function encodeAuthority(scheme: string, authority: string): string {
+  const [, userInfo = '', host = '', port = ''] = /^(.*@)?(.*?)(:\d*)?$/s.exec(authority) ?? [];
+  const punycode =
+    /^https?$/i.test(scheme) && /[^\u0020-\u007e]/.test(host) ? domainToASCII(host) : '';
+  const encode = (part: string) =>
+    part.replaceAll(/%(?![0-9a-f]{2})|[^a-z0-9\-._~:@[\]!$&'()*+,;=%]+/gi, percentEncode);
+  return `${encode(userInfo)}${punycode || encode(host)}${port}`;
+}
+
+// The Buffer round trip replaces lone surrogates, which `encodeURIComponent` rejects.
+function percentEncode(text: string): string {
+  return encodeURIComponent(Buffer.from(text).toString());
 }
 
 async function openIosSimulatorUrl(
