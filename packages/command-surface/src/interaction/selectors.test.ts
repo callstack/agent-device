@@ -47,8 +47,9 @@ test('find CLI reader accepts press/tap aliases and the list action', () => {
 // #5973: a typed find with an absent or 'any' locator must never shift a query matching a locator
 // word ('text', 'label', 'value', 'role', 'id', 'any') into the locator slot.
 test('typed find round-trips every action when query equals a locator word (#5973)', () => {
+  type OmitFromUnion<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
   const cases: Array<{
-    options: Omit<FindOptions, 'query' | 'locator'>;
+    options: OmitFromUnion<FindOptions, 'query' | 'locator'>;
     expected: { action: string; value?: string; timeoutMs?: number };
   }> = [
     { options: {}, expected: { action: 'click' } },
