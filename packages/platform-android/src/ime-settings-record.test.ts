@@ -1,12 +1,37 @@
 import { expect, test } from 'vitest';
 import { bindAndroidAdbHostStub } from './adb-host.fixtures.ts';
 import {
+  ANDROID_TEST_IME_SETTINGS_KEYS,
   readAndroidDefaultInputMethod,
+  readAndroidTestImeDeviceRecord,
   readPersistedPreviousIme,
   restorePriorPersistedIme,
   writePersistedPreviousIme,
 } from './ime-settings-record.ts';
 import { fakeImeDeviceAdb } from './ime-device.fixtures.ts';
+
+const { previousIme, rebindDisplaced } = ANDROID_TEST_IME_SETTINGS_KEYS;
+
+test.each([previousIme, rebindDisplaced])(
+  'record reads overlap and both finish before a failure reading %s escapes recovery',
+  async (failedKey) => {
+    const failure = new Error('device disconnected');
+    const reads: string[] = [];
+    let siblingFinished = false;
+    const result = readAndroidTestImeDeviceRecord(async (args) => {
+      const key = args[4] ?? '';
+      reads.push(key);
+      if (key === failedKey) throw failure;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      siblingFinished = true;
+      return { exitCode: 0, stdout: 'null', stderr: '' };
+    });
+
+    expect(reads).toEqual([previousIme, rebindDisplaced]);
+    await expect(result).rejects.toBe(failure);
+    expect(siblingFinished).toBe(true);
+  },
+);
 
 test('the restore target only counts as persisted when it reads back', async () => {
   bindAndroidAdbHostStub();
