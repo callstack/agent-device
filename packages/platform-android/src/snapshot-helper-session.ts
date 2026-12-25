@@ -307,7 +307,7 @@ async function resolveSessionForTouchCommand(
       requestedHelper: params.helper,
     },
   });
-  await stopAndroidSnapshotHelperSession(session);
+  await stopSessionAfterCommand(session, params.action);
   return undefined;
 }
 
@@ -353,7 +353,7 @@ async function sendSessionTouchCommand(
     );
   } catch (error) {
     // Cancelled mid-exchange: the helper may still be running the command, so it is not reused.
-    await stopAndroidSnapshotHelperSession(session, { signal: params.signal, cause: error });
+    await stopSessionAfterCommand(session, params.action, params.signal, error);
     throw error;
   }
 }
@@ -385,14 +385,29 @@ async function retireUnreachedSession(
   await stopGoneSession(session, params.action, error, params.signal);
 }
 
+// Even an acknowledged quit can wait 11 s for adb to exit. A failed display read must
+// leave room for the host to verify the foreground within the same 10 s budget.
+export async function stopSessionAfterCommand(
+  session: AndroidSnapshotHelperSession,
+  command: AndroidTouchHelperAction | 'snapshot',
+  signal?: AbortSignal,
+  cause?: unknown,
+): Promise<boolean> {
+  return await stopAndroidSnapshotHelperSession(session, {
+    force: command === 'window-displays',
+    signal,
+    cause,
+  });
+}
+
 /** Stops a session whose helper is gone, with no backoff, so the next command may start anew. */
 async function stopGoneSession(
   session: AndroidSnapshotHelperSession,
-  command: string,
+  command: AndroidTouchHelperAction | 'snapshot',
   cause: unknown,
   signal?: AbortSignal,
 ): Promise<void> {
-  if (await stopAndroidSnapshotHelperSession(session, { signal, cause })) return;
+  if (await stopSessionAfterCommand(session, command, signal, cause)) return;
   signal?.throwIfAborted();
   throw androidSnapshotHelperSessionGenerationChanged(command, session.port);
 }
@@ -412,13 +427,7 @@ async function readSessionTouchAnswer(
     if (outcome.kind === 'sentUnknown') throw outcome.error;
     return parseAndroidSnapshotHelperSessionTouchResponse(outcome.response, requestId);
   } catch (error) {
-    const stopped = await stopAndroidSnapshotHelperSession(session, {
-      // An acknowledged quit can still wait 11 s for adb to exit, longer than the entire
-      // foreground observation. Retire a silent display session before the host read.
-      force: params.action === 'window-displays' && outcome.kind === 'sentUnknown',
-      signal: params.signal,
-      cause: error,
-    });
+    const stopped = await stopSessionAfterCommand(session, params.action, params.signal, error);
     // A replaced read must not fall back; a mutation reports what it may have done.
     if (!stopped && !MUTATING_TOUCH_ACTIONS.has(params.action)) {
       throw androidSnapshotHelperSessionGenerationChanged(params.action, session.port);

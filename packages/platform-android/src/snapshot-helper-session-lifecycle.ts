@@ -12,6 +12,7 @@ import {
   recordInstrumentationProcess,
   type AndroidInstrumentationProcessRecord,
 } from './instrumentation-helper.ts';
+import type { Deadline } from '@agent-device/host-kit/retry';
 import { runtimeSlot } from '@agent-device/host-kit/runtime-slots';
 import { requireAndroidAdbHost } from './adb-host.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -392,9 +393,11 @@ export async function acquireAndroidSnapshotHelperSession(
  */
 export async function getLiveAndroidSnapshotHelperSession(
   deviceKey: string,
+  deadline?: Deadline,
 ): Promise<AndroidSnapshotHelperSession | undefined> {
   if (helperOperationScope.getStore()) requireHelperAdmission(deviceKey);
   const session = sessions().get(deviceKey);
+  if (session && deadline?.isExpired()) return undefined;
   if (session && !isCurrentAndroidSnapshotHelperSession(session)) {
     await stopAndroidSnapshotHelperSession(session, { force: true });
     return undefined;

@@ -18,7 +18,11 @@ function payload(text: string) {
   return { payloadBase64: Buffer.from(text).toString('base64') };
 }
 
-function fixture(id: string, displays?: 'stall' | (() => Record<string, string>)) {
+function fixture(
+  id: string,
+  displays?: 'stall' | (() => Record<string, string>),
+  afterWindows?: () => void,
+) {
   const device = { ...ANDROID_EMULATOR, id };
   const dumps: string[] = [];
   let displayTimeoutMs: number | undefined;
@@ -26,6 +30,7 @@ function fixture(id: string, displays?: 'stall' | (() => Record<string, string>)
     async runAdb(_device, args, options) {
       if (args.includes('displays')) displayTimeoutMs = options?.timeoutMs;
       dumps.push(args.join(' '));
+      if (args.includes('windows')) afterWindows?.();
       const stdout = args.includes('displays') ? focusedWindow('com.host') : 'No focus marker';
       return { stdout, stderr: '', exitCode: 0 };
     },
@@ -79,19 +84,19 @@ test('a full window class matches the abbreviated activity name without another 
   });
 });
 
-test.each(['unsupported', 'malformed'])(
+test.each(['unsupported', 'malformed', 'mismatched-id'])(
   'the host still reads the display dump when the helper command is %s',
   async (mode) => {
-    const f = fixture(
-      `window-${mode}`,
-      mode === 'unsupported' ? undefined : () => ({ payloadBase64: 'bad!' }),
-    );
+    const response: Record<string, string> =
+      mode === 'malformed' ? { payloadBase64: 'bad!' } : { requestId: 'stale' };
+    const f = fixture(`window-${mode}`, mode === 'unsupported' ? undefined : () => response);
     await f.run(async (requests) => {
       await expect(f.foreground()).resolves.toMatchObject({ package: 'com.host' });
       expect(f.dumps).toEqual(hostReads);
       expect(requests.filter((r) => r.startsWith('window-displays '))).toHaveLength(
         mode === 'unsupported' ? 0 : 1,
       );
+      expect(requests.some((r) => r.startsWith('quit '))).toBe(false);
     });
   },
 );
@@ -101,6 +106,7 @@ const refusal = { ok: 'false', errorType: 'java.io.IOException' };
 test.each([
   ['unavailable', { windowDisplaysUnavailable: 'true' }],
   ['refused', refusal],
+  ['empty', payload('')],
 ] as const)(
   'a display dump reported as %s leaves the session ready for the next command',
   async (mode, reply) => {
@@ -119,6 +125,41 @@ test.each([
     });
   },
 );
+
+test('an expired display read cannot retire a session that just died', async () => {
+  let expire: () => void;
+  const f = fixture(
+    'window-expired',
+    () => payload(focusedWindow('com.old')),
+    () => expire(),
+  );
+  await f.run(async () => {
+    const session = await f.session();
+    expect(session).toBeDefined();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      expire = () => {
+        markAndroidSnapshotHelperSessionDead(session!);
+        vi.setSystemTime(Date.now() + 10_000);
+      };
+      await expect(f.foreground()).resolves.toEqual({});
+      expect(session?.state.kind).toBe('dead');
+      expect(f.dumps).toEqual(['shell dumpsys window windows']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+test('a disconnect before authentication does not wait for a graceful quit', async () => {
+  const f = fixture('window-unreached', () => payload(focusedWindow('com.old')));
+  await f.run(async (requests, server) => {
+    server.once('connection', (socket) => socket.destroy());
+    await expect(f.foreground()).resolves.toMatchObject({ package: 'com.host' });
+    expect(f.dumps).toEqual(hostReads);
+    expect(requests.map((request) => request.split(' ')[0])).toEqual(['snapshot-immediate']);
+  });
+});
 
 test('a display read cannot start if locating the helper consumes the observation budget', async () => {
   const f = fixture('window-admission', () => payload(focusedWindow('com.old')));
