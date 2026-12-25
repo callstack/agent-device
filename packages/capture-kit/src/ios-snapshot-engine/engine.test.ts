@@ -21,9 +21,43 @@ import {
   publishIosSnapshot,
 } from './index.ts';
 import { resolveIosViewportEvidenceFromRoots } from '@agent-device/capture-kit/ios-snapshot-acquisition';
+import { readSnapshotNodeFloatingBars } from '@agent-device/kernel/rect-center';
 import type { Rect, RawSnapshotNode } from '@agent-device/kernel/snapshot';
 
 const viewport: Rect = { x: 0, y: 0, width: 320, height: 240 };
+
+test('equal frames share clipped descendants but keep their own floating bar order', () => {
+  const request = createIosSnapshotRequest({ raw: true });
+  const row = { x: 20, y: 150, width: 280, height: 70 };
+  const bar = { x: 10, y: 184, width: 300, height: 36 };
+  const nodes = [
+    node(0, 'Application', 'App', viewport),
+    node(1, 'Cell', 'Row', row, 0),
+    node(2, 'Button', 'Info', { x: 10, y: 150, width: 30, height: 20 }, 1, 2),
+    node(3, 'Toolbar', undefined, viewport, 0),
+    node(4, 'Other', 'Lower bar', bar, 3, 2),
+    node(5, 'Button', 'Row', { ...row }, 0),
+    node(6, 'Button', 'Nearby', { ...row, x: 20.25 }, 0),
+    node(7, 'Toolbar', undefined, viewport, 0),
+    node(8, 'Other', 'Upper bar', { ...bar, y: 190 }, 7, 2),
+  ];
+  const presented = presentIosSnapshot(acquiredInput(request, nodes), request).nodes;
+  const first = readSnapshotNodeFloatingBars(presented[1]!);
+  const second = readSnapshotNodeFloatingBars(presented[5]!);
+  const nearby = readSnapshotNodeFloatingBars(presented[6]!);
+  assert.equal(first?.areas.length, 2);
+  assert.deepEqual(second?.areas, first?.areas.slice(1));
+  assert.deepEqual(
+    first?.inner?.map((child) => child.rect),
+    [{ x: 20, y: 150, width: 20, height: 20 }],
+  );
+  assert.equal(first?.inner, second?.inner);
+  assert.deepEqual(nearby?.inner?.[0]?.rect, { x: 20.25, y: 150, width: 19.75, height: 20 });
+
+  const changed = nodes.map((entry) => (entry.index === 2 ? { ...entry, label: 'New' } : entry));
+  const next = presentIosSnapshot(acquiredInput(request, changed), request).nodes;
+  assert.equal(readSnapshotNodeFloatingBars(next[5]!)?.inner?.[0]?.label, 'New');
+});
 
 test('regular presentation folds nested clips and keeps effective actionability', () => {
   const request = createIosSnapshotRequest();

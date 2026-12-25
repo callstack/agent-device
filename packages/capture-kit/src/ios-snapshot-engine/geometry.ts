@@ -268,6 +268,7 @@ export function markIosFloatingBarAreas(
   const bars = collectFloatingBars(complete);
   if (bars.length === 0) return [...nodes];
   const childrenByParent = collectChildrenByParent(complete);
+  const innerByFrame = new Map<string, readonly RawSnapshotNode[]>();
   return nodes.map((node) => {
     const { rect } = node;
     if (!isPositiveFiniteRect(rect)) return node;
@@ -277,7 +278,13 @@ export function markIosFloatingBarAreas(
       .filter(({ area }) => intersectRects(area, rect))
       .map(({ area }) => area);
     if (areas.length === 0) return node;
+    // Owners match approximately, but clipping depends on the exact frame. Bar order still
+    // depends on the node, even across wrappers that share the same frame.
+    const key = `${rect.x},${rect.y},${rect.width},${rect.height}`;
+    const known = innerByFrame.get(key);
+    if (known) return attachSnapshotNodeFloatingBars({ ...node }, { areas, inner: known });
     const owners = complete.filter((owner) => areRectsApproximatelyEqual(owner.rect, rect));
+    if (owners.length === 0) return attachSnapshotNodeFloatingBars({ ...node }, { areas });
     const held = owners.flatMap((owner) => collectSubtreeByParentLinks(owner, childrenByParent));
     const inner = held.flatMap((child) => {
       if (!isPositiveFiniteRect(child.rect) || areRectsApproximatelyEqual(child.rect, rect))
@@ -285,10 +292,8 @@ export function markIosFloatingBarAreas(
       const clipped = intersectRects(rect, child.rect);
       return clipped ? [{ ...child, rect: clipped }] : [];
     });
-    return attachSnapshotNodeFloatingBars(
-      { ...node },
-      owners.length > 0 ? { areas, inner } : { areas },
-    );
+    innerByFrame.set(key, inner);
+    return attachSnapshotNodeFloatingBars({ ...node }, { areas, inner });
   });
 }
 
