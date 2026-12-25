@@ -622,7 +622,7 @@ extension RunnerTests {
           visible: Self.keyboardVisibleAfterReturn(
             wasVisible: wasVisible,
             read: { keyboardStatus(app: activeApp)?.visible },
-            wait: { sleepFor(Self.keyboardReturnObservationDelay) }
+            wait: { sleepFor($0) }
           ),
           wasVisible: wasVisible
         )

@@ -284,28 +284,36 @@ extension RunnerTests {
     }
   }
 
-  func testKeyboardReturnSkipsTheWaitOnlyForAnObservedDismissal() {
-    let cases: [(wasVisible: Bool?, reads: [Bool?], visible: Bool?, waits: Int)] = [
-      (true, [false], false, 0),
-      (true, [true, false], false, 1),
-      (true, [true, true], true, 1),
-      (true, [nil, false], false, 1),
-      (false, [true], true, 1),
-      (false, [false], false, 1),
-      (nil, [false], false, 1),
-      (nil, [nil], nil, 1),
+  func testKeyboardReturnConfirmsDismissalBeforeAnsweringEarly() {
+    enum Event: Equatable {
+      case read
+      case wait(TimeInterval)
+    }
+    let cases: [(wasVisible: Bool?, reads: [Bool?], visible: Bool?, events: [Event])] = [
+      (true, [false, false], false, [.read, .wait(0.05), .read]),
+      (true, [false, true, true], true, [.read, .wait(0.05), .read, .wait(0.15), .read]),
+      (true, [false, nil, true], true, [.read, .wait(0.05), .read, .wait(0.15), .read]),
+      (true, [true, false], false, [.read, .wait(0.2), .read]),
+      (true, [true, true], true, [.read, .wait(0.2), .read]),
+      (true, [nil, false], false, [.read, .wait(0.2), .read]),
+      (false, [true], true, [.wait(0.2), .read]),
+      (false, [false], false, [.wait(0.2), .read]),
+      (nil, [false], false, [.wait(0.2), .read]),
+      (nil, [nil], nil, [.wait(0.2), .read]),
     ]
     for expected in cases {
-      var reads = expected.reads
-      var waits = 0
+      var reads = expected.reads.makeIterator()
+      var events: [Event] = []
       let visible = Self.keyboardVisibleAfterReturn(
         wasVisible: expected.wasVisible,
-        read: { reads.removeFirst() },
-        wait: { waits += 1 }
+        read: {
+          events.append(.read)
+          return reads.next() ?? nil
+        },
+        wait: { events.append(.wait($0)) }
       )
       XCTAssertEqual(visible, expected.visible, "\(expected)")
-      XCTAssertEqual(waits, expected.waits, "\(expected)")
-      XCTAssertTrue(reads.isEmpty, "\(expected)")
+      XCTAssertEqual(events, expected.events, "\(expected)")
     }
   }
 

@@ -334,16 +334,19 @@ extension RunnerTests {
     )
   }
 
-  static let keyboardReturnObservationDelay: TimeInterval = 0.2
-
-  /// Only a keyboard seen visible before Return and hidden after it answers without the wait.
+  /// A responder handoff can briefly hide the keyboard. Give the run loop time to publish it.
   static func keyboardVisibleAfterReturn(
     wasVisible: Bool?,
     read: () -> Bool?,
-    wait: () -> Void
+    wait: (TimeInterval) -> Void
   ) -> Bool? {
-    if wasVisible == true, read() == false { return false }
-    wait()
+    if wasVisible == true, read() == false {
+      wait(0.05)
+      if read() == false { return false }
+      wait(0.15)
+    } else {
+      wait(0.2)
+    }
     return read()
   }
 
