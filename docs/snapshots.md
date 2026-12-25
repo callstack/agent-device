@@ -96,6 +96,7 @@ and disclosure behavior ([#2682](https://github.com/callstack/agent-device/issue
 - On tvOS, regular snapshots can mark the outer tile as focused when duplicate accessibility
   wrappers collapse. Use `snapshot --raw` to see which wrapper the app reports as focused.
 - On Android, `snapshot -i` also keeps the title and message of a standard alert dialog, so you can see what its buttons confirm.
+- With the Android snapshot helper, `snapshot -i` shows `[checked]` or `[unchecked]` on a tappable row whose only switch, checkbox, or radio has no line of its own. When a regular snapshot lists the control on its own line, `is checked` reads the state there.
 - When the Android snapshot helper captures the tree, the `Page:` and `App:` lines (`appName` and `appBundleId` in `--json`) name the foreground application window: active or focused, at the highest layer, and not a system UI or keyboard window. After a failed `open`, for example, they name the launcher. An app other than the session app shows its package name in both lines. `androidSnapshot.foregroundWindowPackage` in `--json` carries it, and the session keeps its app. The UIAutomator fallback names the session app.
 - On Android, repeating an unfiltered snapshot when nothing on screen changed (content or bounds) returns a short acknowledgement instead of the tree. `-i`, `-d`, `-s`, `--json`, and `--raw` always print full output. Add `--force-full` to get the full tree anyway.
 - The default text output is a compact view for planning and targeting actions. It lists visible elements first and may collapse helper and accessibility noise. Use `--raw` or `--json` when you need the full provider tree. Keep `--raw` for troubleshooting, such as when you need the full off-screen tree that summaries abbreviate.
@@ -501,7 +502,8 @@ same native facts.
   selector, and a Maestro `selected:` qualifier all match on it.
 - `checked` is the checked state of a checkable control — a switch, a checkbox, a radio button, or a
   view an app marked checkable. Android reports it as `true` or `false` on those nodes only; a node
-  that cannot be checked, or an older helper APK, omits the field. Snapshot text marks the node
+  that cannot be checked, or an older helper APK, omits the field. The exception is `snapshot -i`,
+  where a tappable row can carry the state of its only control. Snapshot text marks the node
   `[checked]` or `[unchecked]`, so a toggle that reads as plain text is one Android did not report as
   checkable. On iOS and macOS, native switches, checkboxes, radio buttons, and toggles
   carry `checked` when their native value reports a boolean state; an unavailable or unrecognized
