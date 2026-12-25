@@ -14,23 +14,22 @@ const PROCESS_AGE = /\bstartElapsedTime=-(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d
 
 /** `unsupported`: Android 12 and older print no process start time, so no read can prove a crash. */
 type CrashDialogRead = 'proven' | 'unproven' | 'unsupported';
-type AndroidLaunch = Readonly<{ packageName: string; launchedAtMs: number }>;
+export type AndroidLaunch = Readonly<{ packageName: string; launchedAtMs: number }>;
 
 /**
  * Whether the system shows its crash dialog for the process of this launch. The proof is the
  * system's process record, never a window: the app's main process is its only one, started after
  * the launch, crashed, and waits for that dialog.
  */
-async function readLaunchCrashDialog(
+export async function readLaunchCrashDialog(
   device: DeviceInfo,
   launch: AndroidLaunch,
-  signal: AbortSignal,
+  options: Readonly<{ signal: AbortSignal; timeoutMs: number }>,
 ): Promise<CrashDialogRead> {
   const launchAgeMs = performance.now() - launch.launchedAtMs;
   // The process age counts until the dump, so the dump runs before anything else.
   const processes = `dumpsys activity processes ${shellQuote(launch.packageName)}`;
   const script = `${processes} && echo @user && am get-current-user && echo @end`;
-  const options = { signal, timeoutMs: 3_000 };
   const { stdout } = await runAndroidShell(device, [shellFragment(script)], options);
   const [, dump = '', currentUser] =
     /^([^]*)\n@user\n(\d+)\n@end\s*$/.exec(stdout.replaceAll('\r', '')) ?? [];
@@ -114,7 +113,8 @@ async function cancelOnCrashDialog(
     await sleep(CRASH_DIALOG_POLL_MS, signal);
     if (signal.aborted) return;
     // A failed read proves nothing, so the launch keeps its wait.
-    read = await readLaunchCrashDialog(device, launch, signal).catch(() => 'unproven' as const);
+    const options = { signal, timeoutMs: 3_000 };
+    read = await readLaunchCrashDialog(device, launch, options).catch(() => 'unproven' as const);
   }
   if (read === 'proven' && !signal.aborted) crashed.abort();
 }

@@ -3,10 +3,12 @@ import { AppError } from '@agent-device/kernel/errors';
 import './__tests__/test-utils/android-host-test-setup.ts';
 import { fakeActivityQuery, withFakeAdb } from './__tests__/test-utils/fake-adb.ts';
 import { ANDROID_EMULATOR } from './__tests__/test-utils/device-fixtures.ts';
+import { sleep } from './adb.ts';
 import { withAndroidAdbProvider } from './adb-executor.ts';
 import { openAndroidApp } from './app-lifecycle.ts';
 import { runAndroidAutomationHelper } from './automation-helper.ts';
 import { launchUntilCrashDialog } from './launch-crash-dialog.ts';
+import { readAndroidLaunchEnded } from './launch-ended.ts';
 
 vi.mock('./automation-helper.ts', () => ({ runAndroidAutomationHelper: vi.fn() }));
 const helper = vi.mocked(runAndroidAutomationHelper);
@@ -162,7 +164,7 @@ const routes = ['adb', 'helper'] as const;
 const onlyStart = (route: 'adb' | 'helper') => ({ adb: 0, helper: 0, [route]: 1 });
 
 beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] });
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -254,4 +256,68 @@ test.each(routes)('a canceled %s launch stays canceled', async (route) => {
   controller.abort(canceled);
   await failure;
   expect(device.starts).toEqual(onlyStart(route));
+});
+
+/** A device whose launch answers at once, with the process reads that it received. */
+function answeringDevice(route: 'adb' | 'helper', read: (command: string) => string | Error) {
+  helper.mockImplementation((async () =>
+    route === 'adb'
+      ? undefined
+      : {
+          kind: 'launched',
+          output: STARTED.stdout,
+        }) as unknown as typeof runAndroidAutomationHelper);
+  const reads: Array<{ command: string; timeoutMs?: number }> = [];
+  const exec = async (args: readonly string[], options?: { timeoutMs?: number }) => {
+    const query = fakeActivityQuery(args);
+    if (query) return { stdout: query, stderr: '', exitCode: 0 };
+    if (args[1] === 'am' && args[2] === 'start') return STARTED;
+    const command = args.join(' ');
+    reads.push({ command, timeoutMs: options?.timeoutMs });
+    await sleep(1_000);
+    const answer = read(command);
+    if (answer instanceof Error) throw answer;
+    return { stdout: answer, stderr: '', exitCode: 0 };
+  };
+  const run = <T>(action: () => Promise<T>) =>
+    withAndroidAdbProvider({ exec }, { serial: ANDROID_EMULATOR.id }, action);
+  return { reads, run };
+}
+
+const liveCrashRecord =
+  '2026-01-02 09:00:10.000\n0\n  package: com.example.app\n        ApplicationExitInfo #0:\n' +
+  '          timestamp=2026-01-02 09:00:09.500 pid=4242 realUid=10271 packageUid=10271 definingUid=10271 user=0\n' +
+  '          process=com.example.app reason=4 (APP CRASH(EXCEPTION)) subreason=0 (UNKNOWN) status=0\n' +
+  '@processes\n  UID   PID\n    0     1\n10271  4242\n@end\n';
+
+test.each(
+  routes.flatMap((route) => [
+    [route, 'while its process lives', liveCrashRecord] as const,
+    [
+      route,
+      'when the exit records cannot be read',
+      new AppError('COMMAND_FAILED', 'lost'),
+    ] as const,
+  ]),
+)('a crash after an answered %s launch ends it %s', async (route, _label, exits) => {
+  const device = answeringDevice(route, (command) =>
+    command.includes('exit-info') ? exits : dump(processRecord({ age: '-900ms' })),
+  );
+  const launchedAtMs = performance.now();
+  const report = await device.run(() => openAndroidApp(ANDROID_EMULATOR, pkg));
+  expect(report.launchedAppBundleId).toBe(pkg);
+  expect(report.endedBy).toBeUndefined();
+  // A launch that answers before the first poll costs no read.
+  expect(device.reads).toEqual([]);
+
+  const { signal } = new AbortController();
+  const ended = device.run(() =>
+    readAndroidLaunchEnded(ANDROID_EMULATOR, { packageName: pkg, launchedAtMs }, signal),
+  );
+  await vi.advanceTimersByTimeAsync(2_000);
+  await expect(ended).resolves.toBe(true);
+  expect(device.reads).toEqual([
+    { command: expect.stringContaining('exit-info'), timeoutMs: 3_000 },
+    { command: expect.stringContaining('activity processes'), timeoutMs: 2_000 },
+  ]);
 });
