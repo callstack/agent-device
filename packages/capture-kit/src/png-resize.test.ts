@@ -73,3 +73,10 @@ test.each([2, 3])(
     assert.deepEqual(readPngPixel(resized, 1, 1), [255, step + 1, step + 1, 3 * step - 1]);
   },
 );
+
+test('an unaligned 2x RGBA source keeps its own byte offset', () => {
+  const source = new PNG({ width: 2, height: 2 });
+  source.data = Buffer.alloc(17, 255).subarray(1);
+  setPngPixel(source, 1, 0, 0, 1, 2, 3);
+  assert.deepEqual(readPngPixel(resizePngBox(source, 1, 1), 0, 0), [191, 192, 192, 192]);
+});

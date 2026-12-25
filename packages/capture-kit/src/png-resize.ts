@@ -41,13 +41,8 @@ export async function resizePngFile(
 
 export function resizePngBox(source: PNG, width: number, height: number): PNG {
   const output = new PNG({ width, height });
-  const step = source.width / width;
-  if (
-    (step === 2 || step === 3) &&
-    height * step === source.height &&
-    source.data.byteOffset % 4 === 0 &&
-    source.data.length === source.width * source.height * 4
-  ) {
+  const step = wholePixelStep(source, width, height);
+  if (step) {
     downsampleWholePixels(source, output, step);
     return output;
   }
@@ -87,6 +82,22 @@ export function resizePngBox(source: PNG, width: number, height: number): PNG {
     }
   }
   return output;
+}
+
+function wholePixelStep(source: PNG, width: number, height: number): 2 | 3 | undefined {
+  const step = source.width / width;
+  if ((step !== 2 && step !== 3) || height * step !== source.height) return undefined;
+  // The weighted filter must be able to represent both right and bottom edges exactly.
+  if (
+    !Number.isSafeInteger(width * source.width) ||
+    !Number.isSafeInteger(height * source.height)
+  ) {
+    return undefined;
+  }
+  if (source.data.byteOffset % 4 || source.data.length !== source.width * source.height * 4) {
+    return undefined;
+  }
+  return step;
 }
 
 /**
