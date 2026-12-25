@@ -26,6 +26,7 @@ export {
   SCREENSHOT_FULLSCREEN_REASONS,
   SCREENSHOT_SCALE_LIMITS,
   SCREENSHOT_SCREEN_MASKS,
+  isSimulatorCaptureSource,
   readScreenshotScreenMask,
   SCREENSHOT_SPECIFIC_FLAG_DEFINITIONS,
   appendScreenshotScriptFlags,
@@ -38,6 +39,7 @@ export {
   validateScreenshotScale,
 } from '../screenshot.ts';
 export type {
+  SimulatorCaptureSource,
   ScreenshotCaptureBackend,
   ScreenshotCropReason,
   ScreenshotScreenMask,

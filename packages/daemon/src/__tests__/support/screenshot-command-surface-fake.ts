@@ -34,6 +34,9 @@ export const screenshotCommandSurface: CreateDaemonCommandSurface = async (confi
           await reserved.publish();
           return {
             path: reserved.publishedPath ?? reserved.path,
+            ...(captured?.simulatorCaptureSource
+              ? { simulatorCaptureSource: captured.simulatorCaptureSource }
+              : {}),
             ...(captured?.displayRotation ? { displayRotation: captured.displayRotation } : {}),
           };
         } catch (error) {

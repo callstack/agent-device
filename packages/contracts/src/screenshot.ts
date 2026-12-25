@@ -1,5 +1,12 @@
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 
+const SIMULATOR_CAPTURE_SOURCES = ['display', 'simctl', 'xctest'] as const;
+export type SimulatorCaptureSource = (typeof SIMULATOR_CAPTURE_SOURCES)[number];
+
+export function isSimulatorCaptureSource(value: unknown): value is SimulatorCaptureSource {
+  return SIMULATOR_CAPTURE_SOURCES.some((source) => source === value);
+}
+
 export const SCREENSHOT_SCREEN_MASKS = ['black'] as const;
 export type ScreenshotScreenMask = (typeof SCREENSHOT_SCREEN_MASKS)[number];
 

@@ -1,3 +1,4 @@
+import type { SimulatorCaptureSource } from './screenshot.ts';
 // The command surface a host injects into the daemon, stated as the daemon needs it: the
 // daemon's reach into the command surface without a type edge into the command layer. The
 // composition root assigns `createCommandSurfaceAgentDevice` to this type, so the compiler
@@ -74,6 +75,7 @@ export type DaemonScreenshotResult = Readonly<{
   path: string;
   artifacts?: ArtifactDescriptor[];
   displayRotation?: DeviceRotation;
+  simulatorCaptureSource?: SimulatorCaptureSource;
   message?: string;
   warnings?: string[];
 }>;

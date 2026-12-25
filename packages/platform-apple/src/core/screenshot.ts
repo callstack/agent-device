@@ -208,18 +208,18 @@ export async function captureSimulatorScreenshotWithFallback(
     return await observesSimulatorShutdown(device, error, options.runnerOptions?.signal);
   };
 
-  const captureWithFallback = async (): Promise<void> => {
+  const captureWithFallback = async (): Promise<'simctl' | 'xctest'> => {
     if (resolveAppleToolProvider().simulatorScreenshotBackend !== 'runner') {
       try {
         await captureAndNormalize();
-        return;
+        return 'simctl';
       } catch (error) {
         let screenshotError = error;
         if (await mayRecoverSkippedBootCheck(error)) {
           await deps.ensureBooted(device);
           try {
             await captureAndNormalize();
-            return;
+            return 'simctl';
           } catch (retryError) {
             screenshotError = retryError;
           }
@@ -243,14 +243,19 @@ export async function captureSimulatorScreenshotWithFallback(
     // A runner that reports nothing measured nothing: the probe stays the pre-panel answer rather
     // than borrowing a scale from a panel nobody captured (#2728).
     await deps.normalizeDensity(device, outPath, options.pixelDensity, captured?.pixelsPerPoint);
+    return 'xctest';
   };
 
   const holdStatusBar =
     options.normalizeStatusBar === true ? deps.withNormalizedStatusBar : deps.withStatusBarHeld;
   try {
-    await holdStatusBar(device, captureWithFallback, options.runnerOptions?.signal);
+    const simulatorCaptureSource = await holdStatusBar(
+      device,
+      captureWithFallback,
+      options.runnerOptions?.signal,
+    );
     // The rotation read is metadata, so its grace runs after the status bar is released.
-    return await readCaptureFacts();
+    return { ...(await readCaptureFacts()), simulatorCaptureSource };
   } finally {
     cancelRotationRead();
   }
