@@ -251,3 +251,87 @@ test('runtime diff refuses a screen mask for saved images before reading or capt
     { code: 'INVALID_ARGS', message: /requires a live screenshot/ },
   );
 });
+
+function screenshotFixture(matches: boolean) {
+  const dir = mkdtempForTestSync('runtime-diff-screenshot-');
+  const original = solidPngBuffer(10, 10, { r: 0, g: 0, b: 0 });
+  const next = matches ? original : solidPngBuffer(10, 10, { r: 255, g: 255, b: 255 });
+  const baseline = path.join(dir, 'diff.current-overlay.png');
+  const current = path.join(dir, 'current.png');
+  const diff = path.join(dir, 'diff.png');
+  fs.writeFileSync(baseline, original);
+  fs.writeFileSync(current, next);
+  const device = createAgentDevice({
+    backend: createScreenshotBackend((outPath) => {
+      fs.writeFileSync(outPath, next);
+      return { path: outPath };
+    }),
+    artifacts: createLocalArtifactAdapter({ cwd: dir }),
+    sessions,
+    policy: localCommandPolicy(),
+  });
+  return { device, baseline, current, diff, original, next };
+}
+
+test.each([
+  { output: 'baseline', matches: true },
+  { output: 'baseline', matches: false },
+  { output: 'current', matches: true },
+  { output: 'current', matches: false },
+  { output: 'hard link', matches: false },
+  { output: 'symlink', matches: false },
+])(
+  'diff screenshot preserves both inputs when out names $output (match: $matches)',
+  async ({ output, matches }) => {
+    const { device, baseline, current, diff, original, next } = screenshotFixture(matches);
+    if (output === 'hard link') fs.linkSync(baseline, diff);
+    if (output === 'symlink') fs.symlinkSync(current, diff);
+    const out = output === 'baseline' ? baseline : output === 'current' ? current : diff;
+    await assert.rejects(
+      device.capture.diffScreenshot({
+        baseline: { kind: 'path', path: baseline },
+        current: { kind: 'path', path: current },
+        out: { kind: 'path', path: out },
+      }),
+      { code: 'INVALID_ARGS' },
+    );
+    assert.deepEqual(fs.readFileSync(baseline), original);
+    assert.deepEqual(fs.readFileSync(current), next);
+  },
+);
+
+test.each([
+  { matches: true, explicit: false },
+  { matches: false, explicit: false },
+  { matches: false, explicit: true },
+])(
+  'live diff preserves a baseline at the overlay path (match: $matches, explicit: $explicit)',
+  async ({ matches, explicit }) => {
+    const { device, baseline, diff, original } = screenshotFixture(matches);
+    await assert.rejects(
+      device.capture.diffScreenshot({
+        baseline: { kind: 'path', path: baseline },
+        overlayRefs: true,
+        ...(explicit
+          ? { currentOverlayOut: { kind: 'path' as const, path: baseline } }
+          : { out: { kind: 'path' as const, path: diff } }),
+      }),
+      { code: 'INVALID_ARGS' },
+    );
+    assert.deepEqual(fs.readFileSync(baseline), original);
+    assert.equal(fs.existsSync(diff), false);
+  },
+);
+
+test('comparing a file with itself still removes a separate stale diff', async () => {
+  const { device, baseline, diff, original } = screenshotFixture(true);
+  fs.writeFileSync(diff, 'old diff');
+  const result = await device.capture.diffScreenshot({
+    baseline: { kind: 'path', path: baseline },
+    current: { kind: 'path', path: baseline },
+    out: { kind: 'path', path: diff },
+  });
+  assert.equal(result.match, true);
+  assert.equal(fs.existsSync(diff), false);
+  assert.deepEqual(fs.readFileSync(baseline), original);
+});

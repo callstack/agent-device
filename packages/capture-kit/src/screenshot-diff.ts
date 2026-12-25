@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { AppError } from '@agent-device/kernel/errors';
+import { readFileIdentity } from '@agent-device/host-kit/file';
 import type { Rect } from '@agent-device/kernel/snapshot';
 import { PNG } from './png.ts';
 import {
@@ -95,6 +96,7 @@ export async function compareScreenshots(
   await validateFileExists(currentPath, 'Current screenshot not found');
 
   const diffOutputPath = options.outputPath;
+  if (diffOutputPath) assertSeparateScreenshotOutput(diffOutputPath, baselinePath, currentPath);
 
   const [baselineBuffer, currentBuffer] = await Promise.all([
     fs.readFile(baselinePath),
@@ -170,6 +172,20 @@ export async function compareScreenshots(
     mismatchPercentage,
     match: differentPixels === 0,
   };
+}
+
+/** A matching comparison removes stale output, so both outcomes need a distinct destination. */
+export function assertSeparateScreenshotOutput(output: string, ...inputs: string[]): void {
+  const identity = readFileIdentity(output);
+  if (identity === undefined) return;
+  if (!inputs.some((input) => readFileIdentity(input) === identity)) return;
+  throw new AppError(
+    'INVALID_ARGS',
+    'A screenshot diff or overlay cannot replace an input image.',
+    {
+      hint: 'Choose a separate --out path for the diff and its current overlay.',
+    },
+  );
 }
 
 async function validateFileExists(filePath: string, errorMessage: string): Promise<void> {

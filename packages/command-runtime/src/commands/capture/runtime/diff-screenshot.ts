@@ -18,6 +18,7 @@ import {
 } from '@agent-device/contracts/capture';
 import { AppError } from '@agent-device/kernel/errors';
 import {
+  assertSeparateScreenshotOutput,
   compareScreenshots,
   type ScreenshotDiffResult,
 } from '@agent-device/capture-kit/screenshot-diff';
@@ -93,6 +94,10 @@ export const diffScreenshotCommand: RuntimeCommand<
         })
       : undefined;
 
+    if (options.overlayRefs && output && !options.currentOverlayOut) {
+      assertSeparateScreenshotOutput(deriveCurrentOverlayPath(output.path), baseline.path);
+    }
+
     let result: ScreenshotDiffResult = await compareScreenshots(baseline.path, currentPath, {
       threshold,
       outputPath: output?.path,
@@ -100,7 +105,14 @@ export const diffScreenshotCommand: RuntimeCommand<
     });
 
     if (isLiveCurrentRef(currentRef)) {
-      result = await maybeAttachCurrentOverlay(runtime, options, output?.path, result, artifacts);
+      result = await maybeAttachCurrentOverlay(
+        runtime,
+        options,
+        baseline.path,
+        output?.path,
+        result,
+        artifacts,
+      );
     }
 
     const diffArtifact = result.diffPath ? await output?.publish() : undefined;
@@ -171,13 +183,15 @@ async function captureLiveCurrentScreenshot(
 async function maybeAttachCurrentOverlay(
   runtime: AgentDeviceRuntime,
   options: DiffScreenshotCommandOptions,
+  baselinePath: string,
   diffOutputPath: string | undefined,
   result: ScreenshotDiffResult,
   artifacts: ArtifactDescriptor[],
 ): Promise<ScreenshotDiffResult> {
   if (!options.overlayRefs) return result;
   if (result.match) {
-    if (diffOutputPath) await removeStaleCurrentOverlay(diffOutputPath);
+    if (diffOutputPath && !options.currentOverlayOut)
+      await removeStaleCurrentOverlay(diffOutputPath);
     return result;
   }
 
@@ -189,6 +203,13 @@ async function maybeAttachCurrentOverlay(
   });
 
   try {
+    if (
+      options.currentOverlayOut ||
+      !diffOutputPath ||
+      overlayOutput.path !== deriveCurrentOverlayPath(diffOutputPath)
+    ) {
+      assertSeparateScreenshotOutput(overlayOutput.path, baselinePath);
+    }
     const overlayResult = await captureScreenshot(runtime, options, overlayOutput.path, {
       overlayRefs: true,
       ...liveDiffScreenshotOptions(options),

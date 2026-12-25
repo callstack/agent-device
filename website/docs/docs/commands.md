@@ -2648,6 +2648,7 @@ Exact behavior: `agent-device help diff`.
 <!-- /generated -->
 
 - `diff screenshot` compares a live capture, or a saved `current.png` with no session, against `--baseline`. It ranks changed regions; `--out` writes a diff PNG with changed pixels tinted red. It reads no text, so look at the images yourself for a qualitative review.
+- Choose an `--out` file distinct from both input images. With `--overlay-refs`, `--out diff.png` also reserves `diff.current-overlay.png`. Reusing an input for either output returns `INVALID_ARGS`, even when the images match.
 - Keep `--threshold` above `0` when either input is JPEG.
 - An image of another size is scaled to the baseline width. Extra or missing rows at the bottom count as differences, and system bars are not cropped.
 - `--overlay-refs` also lists the refs under changed regions. It needs a live capture.
