@@ -25,7 +25,8 @@ type AndroidAutomationRequest =
   | { action: 'input'; input: AndroidHelperInput }
   | { action: 'app'; input: { kind: 'open'; packageName: string }; signal: AbortSignal }
   | { action: 'screenshot' }
-  | { action: 'focus' };
+  | { action: 'focus' }
+  | { action: 'density'; signal?: AbortSignal };
 
 type AndroidHelperFocus = { focusedPackage?: string; windowType?: string };
 /**
@@ -48,6 +49,7 @@ const ACTION_POLICY = {
   app: { mutation: true, timeoutMs: 30_000 },
   screenshot: { mutation: false, timeoutMs: 30_000 },
   focus: { mutation: false, timeoutMs: 2_000 },
+  density: { mutation: false, timeoutMs: 2_000 },
 } as const;
 
 /** The helper must answer input this long before the host timeout so its typed result arrives. */
@@ -75,16 +77,20 @@ export function runAndroidAutomationHelper(
 ): Promise<AndroidHelperFocus | undefined>;
 export function runAndroidAutomationHelper(
   device: DeviceInfo,
+  request: Extract<AndroidAutomationRequest, { action: 'density' }>,
+): Promise<number | undefined>;
+export function runAndroidAutomationHelper(
+  device: DeviceInfo,
   request: Extract<AndroidAutomationRequest, { action: 'app' }>,
 ): Promise<AndroidHelperAppResult | undefined>;
 export async function runAndroidAutomationHelper(
   device: DeviceInfo,
   request: AndroidAutomationRequest,
 ): Promise<
-  true | AndroidHelperAppResult | AndroidHelperScreenshot | AndroidHelperFocus | undefined
+  true | number | AndroidHelperAppResult | AndroidHelperScreenshot | AndroidHelperFocus | undefined
 > {
   const { action } = request;
-  const signal = request.action === 'app' ? request.signal : undefined;
+  const signal = 'signal' in request ? request.signal : undefined;
   signal?.throwIfAborted();
   const deviceKey = getAndroidSnapshotHelperSessionDeviceKey(device);
   const session = await getLiveAndroidSnapshotHelperSession(deviceKey);
@@ -116,6 +122,8 @@ export async function runAndroidAutomationHelper(
         };
       case 'focus':
         return { focusedPackage: headers.focusedPackage, windowType: headers.windowType };
+      case 'density':
+        return decodeHelperDensity(headers);
       case 'app':
         return headers.componentUnavailable === 'true'
           ? { kind: 'component-unavailable' }
@@ -165,9 +173,12 @@ function decodeHelperDisplays(
   if (count === undefined) return undefined;
   const rotationIndex = decodeHelperIndex(headers.displayRotation);
   if (rotationIndex === undefined) return { count };
+  return { count, rotationIndex, pixelDensity: decodeHelperDensity(headers) };
+}
+
+function decodeHelperDensity(headers: Record<string, string>): number | undefined {
   const dpi = decodeHelperIndex(headers.densityDpi);
-  const pixelDensity = dpi === undefined ? undefined : dpi / 160;
-  return { count, rotationIndex, pixelDensity };
+  return dpi ? dpi / 160 : undefined;
 }
 
 function decodeHelperIndex(value: string | undefined): number | undefined {

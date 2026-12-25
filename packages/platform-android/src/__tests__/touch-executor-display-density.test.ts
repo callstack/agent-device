@@ -1,8 +1,14 @@
-import { expect, test } from 'vitest';
+import { afterEach, expect, test } from 'vitest';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import './test-utils/android-host-test-setup.ts';
 import { withAndroidAdbProvider } from '../adb-provider-scope.ts';
+import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
+import { snapshotAndroid } from '../snapshot.ts';
 import { parseAndroidWmDensity, readAndroidDisplayDensity } from '../touch-executor.ts';
+import { createPersistentSnapshotHelperProvider } from './snapshot-helper-session.fixtures.ts';
+import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from './test-utils/android-snapshot-helper.ts';
+
+afterEach(resetAndroidSnapshotHelperSessions);
 
 const device: DeviceInfo = {
   platform: 'android',
@@ -44,3 +50,54 @@ test.each([
     expect(calls[0]?.timeoutMs).toBe(5_000);
   },
 );
+
+async function readTwiceWithLiveHelper(
+  sessionCommands: string[],
+  answer: (read: number) => Record<string, string>,
+) {
+  const adbReads: string[] = [];
+  const sessionRequests: string[] = [];
+  let reads = 0;
+  const helper = createPersistentSnapshotHelperProvider({
+    calls: [],
+    spawnArgs: [],
+    processes: [],
+    sessionRequests,
+    sessionCommands,
+    sessionCommand: (command) => (command.startsWith('density ') ? answer(++reads) : undefined),
+  });
+  const provider = {
+    ...helper,
+    snapshotHelperArtifact: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
+    exec: async (...[args, options]: Parameters<typeof helper.exec>) => {
+      if (!args.join(' ').includes('wm density')) return await helper.exec(args, options);
+      adbReads.push(args.join(' '));
+      return { exitCode: 0, stdout: 'Physical density: 480\n', stderr: '' };
+    },
+  };
+  const densities = await withAndroidAdbProvider(provider, { serial: device.id }, async () => {
+    await snapshotAndroid(device, { helperSessionScope: 'daemon-session' });
+    return [await readAndroidDisplayDensity(device), await readAndroidDisplayDensity(device)];
+  });
+  const helperReads = sessionRequests.filter((request) => request.startsWith('density ')).length;
+  return { densities, adbReads: adbReads.length, helperReads };
+}
+
+test('a live helper answers each read afresh, so a density change reaches the next one', async () => {
+  const result = await readTwiceWithLiveHelper(['density', 'snapshot-immediate'], (read) => ({
+    densityDpi: read === 1 ? '420' : '320',
+  }));
+  expect(result).toEqual({ densities: [2.625, 2], adbReads: 0, helperReads: 2 });
+});
+
+test.each([
+  { helper: 'does not offer the read', commands: ['snapshot-immediate'], helperReads: 0 },
+  {
+    helper: 'cannot read its display',
+    commands: ['density', 'snapshot-immediate'],
+    helperReads: 2,
+  },
+])('adb answers when a live helper $helper', async ({ commands, helperReads }) => {
+  const result = await readTwiceWithLiveHelper(commands, () => ({}));
+  expect(result).toEqual({ densities: [3, 3], adbReads: 2, helperReads });
+});
