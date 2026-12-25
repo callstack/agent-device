@@ -93,22 +93,6 @@ test('direct lifecycle owners preserve the daemon runtime launch URL follow-up',
   expect(calls[1]?.options).toHaveProperty('launchArgs', undefined);
 });
 
-/** An interactor that records each open and close it receives, in order. */
-function lifecycleRecordingInteractor(calls: string[]): Interactor {
-  return {
-    open: async (app: string, options?: { terminateRunningApp?: boolean }) => {
-      calls.push(`open ${app} terminate=${String(options?.terminateRunningApp)}`);
-    },
-    openDevice: async () => undefined,
-    close: async (app: string) => {
-      calls.push(`close ${app}`);
-    },
-    setSetting: async () => undefined,
-  } as unknown as Interactor;
-}
-
-// The local direct owners (Linux, web, HarmonyOS, Vega) do not replace a running app on
-// open, so a relaunch that reached only `open` left the app running as it was.
 test('a direct owner reports a launch that ended in a crash and sends it no launch URL', async () => {
   const opened: string[] = [];
   const lifecycle = bindLocalDirectApplicationLifecycle({
@@ -131,6 +115,22 @@ test('a direct owner reports a launch that ended in a crash and sends it no laun
   expect(outcome).toMatchObject({ appBundleId: 'com.example.app', endedBy: 'crash-dialog' });
 });
 
+/** An interactor that records each open and close it receives, in order. */
+function lifecycleRecordingInteractor(calls: string[]): Interactor {
+  return {
+    open: async (app: string, options?: { terminateRunningApp?: boolean }) => {
+      calls.push(`open ${app} terminate=${String(options?.terminateRunningApp)}`);
+    },
+    openDevice: async () => undefined,
+    close: async (app: string) => {
+      calls.push(`close ${app}`);
+    },
+    setSetting: async () => undefined,
+  } as unknown as Interactor;
+}
+
+// The local direct owners (Linux, web, HarmonyOS, Vega) do not replace a running app on
+// open, so a relaunch that reached only `open` left the app running as it was.
 test('a local direct owner closes the running app before a relaunch open', async () => {
   const calls: string[] = [];
   const lifecycle = bindLocalDirectApplicationLifecycle({

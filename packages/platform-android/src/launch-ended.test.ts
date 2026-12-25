@@ -5,6 +5,7 @@ import {
   exitAnswer,
   exitRecord,
   processAnswer,
+  processRecord,
   type ExitAnswer,
   type ExitRecord,
 } from './launch-ended.fixtures.ts';
@@ -40,7 +41,7 @@ type Read = { stdout: string; tookMs?: number };
 /** Answers the reads of a launch that started at 09:00:07 on the device, three seconds ago. */
 async function launchEnd(
   exits: readonly Read[],
-  processes: Read = { stdout: processAnswer() },
+  processes: Read = { stdout: processAnswer(processRecord()) },
 ): Promise<{ end: 'exited' | 'crash-dialog' | undefined; timeouts: (number | undefined)[] }> {
   const timeouts: (number | undefined)[] = [];
   const end = await withFakeAdb(
@@ -103,22 +104,43 @@ test('a partial read or a process list without init proves nothing', async () =>
   }
 });
 
-test.each([
-  ['the crash dialog of the main process ends the launch', processAnswer(), 'crash-dialog'],
-  ['a live process without a dialog does not', processAnswer({ dialog: '' }), undefined],
-  ['a dialog of another process does not', processAnswer({ pid: 4300 }), undefined],
+const service = 'com.example.app:push';
+const android11 = processRecord().replace(' mCrashing=', 'mDebugging=false mCrashing=');
+
+test.each<[string, string[], 'crash-dialog' | undefined]>([
+  ['the crash dialog of the main process ends the launch', [processRecord()], 'crash-dialog'],
+  ['the crash dialog on Android 11 ends the launch', [android11], 'crash-dialog'],
   [
-    'a dialog of a service process does not',
-    processAnswer({ name: 'com.example.app:push' }),
-    undefined,
+    'the dialog ends it next to a process of another user',
+    [processRecord(), processRecord({ pid: 4300, user: 10, dialog: '' })],
+    'crash-dialog',
   ],
+  ['a live process without a dialog does not', [processRecord({ dialog: '' })], undefined],
+  ['a dialog of another process does not', [processRecord({ pid: 4300 })], undefined],
+  ['a dialog of a service process does not', [processRecord({ name: service })], undefined],
   [
     'a dialog class of the app does not',
-    processAnswer({ dialog: 'com.example.app.AppErrorDialog' }),
+    [processRecord({ dialog: 'com.example.app.AppErrorDialog' })],
     undefined,
   ],
-])('after a crash, %s', async (_label, stdout, expected) => {
-  const { end, timeouts } = await launchEnd([{ stdout: HELD_CRASH }], { stdout });
+  [
+    'the dialog next to a process that started since does not',
+    [processRecord(), processRecord({ pid: 4300, name: service, dialog: '' })],
+    undefined,
+  ],
+  [
+    'the dialog next to an isolated process does not',
+    [processRecord(), processRecord({ pid: 4300, name: service, uid: 99_000, dialog: '' })],
+    undefined,
+  ],
+  [
+    'the dialog next to a record that names no user does not',
+    [processRecord(), processRecord({ pid: 4300, dialog: '' }).replace(/ +user #.*\n/, '')],
+    undefined,
+  ],
+])('after a crash, %s', async (_label, records, expected) => {
+  const processes = { stdout: processAnswer(...records) };
+  const { end, timeouts } = await launchEnd([{ stdout: HELD_CRASH }], processes);
   expect(end).toBe(expected);
   expect(timeouts).toEqual([3_000, 3_000]);
 });

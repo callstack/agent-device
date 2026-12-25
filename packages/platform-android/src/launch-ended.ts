@@ -14,8 +14,9 @@ const CRASH_REASONS = new Set(['4', '5']);
 const EXIT_RECORD =
   /^\s*timestamp=(\S+ \S+)\s+pid=(\d+)\s+realUid=\d+\s+packageUid=(\d+)\s+definingUid=\d+\s+user=(\d+)\s+process=\S+\s+reason=(\d+)\s/;
 
-/** `ProcessErrorStateRecord` prints the dialogs that the system itself holds for the process. */
-const HELD_CRASH_DIALOG = /^ *mCrashing=true \[com\.android\.server\.am\.AppErrorDialog@/m;
+/** The dialogs that the system itself holds for the process. Android 11 prints `mDebugging` first. */
+const HELD_CRASH_DIALOG =
+  /^ *(?:mDebugging=(?:true|false) )?mCrashing=true \[com\.android\.server\.am\.AppErrorDialog@/m;
 
 export type AndroidLaunch = Readonly<{ packageName: string; launchedAtMs: number }>;
 type RunScript = (script: string) => Promise<string>;
@@ -46,12 +47,13 @@ export async function readAndroidLaunchEnd(
   }
   if (!exit?.dated) return undefined;
   if (!exit.alive) return 'exited';
-  return (await holdsCrashDialog(run, launch.packageName, exit.pid)) ? 'crash-dialog' : undefined;
+  return (await holdsCrashDialog(run, launch.packageName, exit)) ? 'crash-dialog' : undefined;
 }
 
 type LaunchExit = Readonly<{
   record: string;
   pid: string;
+  user: string;
   /** The ended process still exists, which only a crash dialog explains. */
   alive: boolean;
   /** False when the read took too long to tell whether the process ended before the launch. */
@@ -69,7 +71,7 @@ async function readLaunchExit(
   const ageBeforeReadMs = launchAgeMs();
   const stdout = await run(script);
   const ageAfterReadMs = launchAgeMs();
-  const [, clock = '', user, exits = '', processes = ''] =
+  const [, clock = '', currentUser, exits = '', processes = ''] =
     /^(.+)\n(\d+)\n([^]*)\n@processes\n([^]*)\n@end\s*$/.exec(stdout.replaceAll('\r', '')) ?? [];
 
   // The system lists the newest record of a user first.
@@ -78,9 +80,9 @@ async function readLaunchExit(
     .slice(1)
     .filter((record) => !record.includes('description=recoverable_crash'))
     .map((record) => EXIT_RECORD.exec(record))
-    .find((record) => record === null || record[4] === user);
+    .find((record) => record === null || record[4] === currentUser);
   if (!latest) return undefined;
-  const [, endedAt = '', pid = '', uid, , reason = ''] = latest;
+  const [, endedAt = '', pid = '', uid, user = '', reason = ''] = latest;
   // Without init in the list, the read does not show the processes of other users.
   if (!SELF_ENDED_REASONS.has(reason) || !/^ *0 +1$/m.test(processes)) return undefined;
   const alivePids = [...processes.matchAll(/^ *(\d+) +(\d+)$/gm)]
@@ -95,23 +97,29 @@ async function readLaunchExit(
   const endedBeforeReadMs = deviceTimeMs(clock) - deviceTimeMs(endedAt);
   if (!(endedBeforeReadMs >= 0 && endedBeforeReadMs <= ageAfterReadMs)) return undefined;
   const dated = endedBeforeReadMs <= ageBeforeReadMs;
-  return { record: `${pid} ${endedAt}`, pid, alive, dated };
+  return { record: `${pid} ${endedAt}`, pid, user, alive, dated };
 }
 
-/** Reads the system's process record of the app's main process, never a window an app can imitate. */
+/**
+ * Whether the app's only process is its crashed main process, held for the crash dialog. The proof
+ * is the system's process record, never a window, which an app can imitate.
+ */
 async function holdsCrashDialog(
   run: RunScript,
   packageName: string,
-  pid: string,
+  { pid, user }: LaunchExit,
 ): Promise<boolean> {
   const stdout = await run(`dumpsys activity processes ${shellQuote(packageName)}`);
-  return stdout
+  const [record, ...others] = stdout
     .split(/^ *\*[A-Z]+\* UID /m)
-    .some(
-      (record) =>
-        record.split('\n', 1)[0]?.includes(` ${pid}:${packageName}/`) &&
-        HELD_CRASH_DIALOG.test(record),
-    );
+    .slice(1)
+    // A record that names no user can be the running app.
+    .filter((entry) => (/^.*\n +user #(\d+) /.exec(entry)?.[1] ?? user) === user);
+  return (
+    others.length === 0 &&
+    record?.split('\n', 1)[0]?.includes(` ${pid}:${packageName}/`) === true &&
+    HELD_CRASH_DIALOG.test(record)
+  );
 }
 
 /** NaN for an unreadable time, which no comparison accepts. */

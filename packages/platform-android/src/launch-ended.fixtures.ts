@@ -38,19 +38,25 @@ export function exitAnswer({ records = [exitRecord()], alive = '' }: ExitAnswer 
   );
 }
 
-type ProcessState = { pid?: number; name?: string; dialog?: string };
+type ProcessState = { pid?: number; name?: string; uid?: number; user?: number; dialog?: string };
 
-/** `ProcessRecord.dump` of Android 15 for one process, less the lines no read looks at. */
-export function processAnswer({
+/** `ProcessRecord.dump` of Android 12 to 16 for one process, less the lines no read looks at. */
+export function processRecord({
   pid = 4242,
   name = 'com.example.app',
+  user = 0,
+  uid = user * 100_000 + 10_271,
   dialog = 'com.android.server.am.AppErrorDialog',
 }: ProcessState = {}): string {
   return (
-    'ACTIVITY MANAGER RUNNING PROCESSES (dumpsys activity processes)\n' +
-    `  *APP* UID 10271 ProcessRecord{34582dc ${pid}:${name}/u0a271}\n    user #0 uid=10271 gids={50271}\n` +
+    `  *APP* UID ${uid} ProcessRecord{34582dc ${pid}:${name}/u${user}a271}\n    user #${user} uid=${uid} gids={50271}\n` +
     (dialog && `     mCrashing=true [${dialog}@fa3774f] mNotResponding=false null bad=false\n`)
   );
+}
+
+export function processAnswer(...records: string[]): string {
+  const heading = 'ACTIVITY MANAGER RUNNING PROCESSES (dumpsys activity processes)\n';
+  return `${heading}  All known processes:\n${records.join('')}\n  Process LRU list:\n`;
 }
 
 /** The exit read while the system holds the crashed process for its dialog. */

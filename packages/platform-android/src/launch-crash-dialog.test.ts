@@ -8,7 +8,13 @@ import { openAndroidApp, type OpenAndroidAppOptions } from './app-lifecycle.ts';
 import { runAndroidAutomationHelper } from './automation-helper.ts';
 // Loaded here, because the lazy import of a launch does not wait for the fake clock.
 import './launch-crash-dialog.ts';
-import { HELD_CRASH, exitAnswer, exitRecord, processAnswer } from './launch-ended.fixtures.ts';
+import {
+  HELD_CRASH,
+  exitAnswer,
+  exitRecord,
+  processAnswer,
+  processRecord,
+} from './launch-ended.fixtures.ts';
 
 vi.mock('./automation-helper.ts', () => ({ runAndroidAutomationHelper: vi.fn() }));
 const helper = vi.mocked(runAndroidAutomationHelper);
@@ -19,7 +25,11 @@ type Route = 'adb' | 'helper';
 const routes = ['adb', 'helper'] as const;
 
 /** A device whose launch waits for `answer`, with its starts and the state reads it received. */
-function waitingDevice(route: Route, exits: () => string, processes = processAnswer()) {
+function waitingDevice(
+  route: Route,
+  exits: () => string,
+  processes = processAnswer(processRecord()),
+) {
   const starts = { adb: 0, helper: 0 };
   const reads: string[] = [];
   const launch = { answer: () => {}, answersCancellation: false };
