@@ -9,33 +9,30 @@ import { AsyncLocalStorage } from 'node:async_hooks';
  */
 export type DisplayDensityScope = Readonly<{
   run<T>(task: () => Promise<T>): Promise<T>;
-  /** What the latest capture of the device inside `run` measured; `undefined` if none did. */
+  /** Tree geometry takes precedence over screenshot pixels, in either capture order. */
   measured(deviceId: string): number | undefined;
 }>;
 
 type DensitySource = 'tree' | 'screenshot';
-const requestDensities = new AsyncLocalStorage<{
-  source: DensitySource;
-  measured: Map<string, number | undefined>;
-}>();
+const requestDensities = new AsyncLocalStorage<
+  Record<DensitySource, Map<string, number | undefined>>
+>();
 
-export function openDisplayDensityScope(source: DensitySource = 'tree'): DisplayDensityScope {
-  const measured = new Map<string, number | undefined>();
+export function openDisplayDensityScope(): DisplayDensityScope {
+  const tree = new Map<string, number | undefined>();
+  const screenshot = new Map<string, number | undefined>();
   return {
-    run: async (task) => await requestDensities.run({ source, measured }, task),
-    measured: (deviceId) => measured.get(deviceId),
+    run: async (task) => await requestDensities.run({ tree, screenshot }, task),
+    measured: (deviceId) => tree.get(deviceId) ?? screenshot.get(deviceId),
   };
 }
 
-/** Only the capture that owns the response geometry may record its density. */
 export function recordDisplayDensity(
   deviceId: string,
   pixelDensity: number | undefined,
   source: DensitySource = 'tree',
 ): void {
-  const scope = requestDensities.getStore();
-  if (scope?.source !== source) return;
   const usable =
     typeof pixelDensity === 'number' && Number.isFinite(pixelDensity) && pixelDensity > 0;
-  scope.measured.set(deviceId, usable ? pixelDensity : undefined);
+  requestDensities.getStore()?.[source].set(deviceId, usable ? pixelDensity : undefined);
 }

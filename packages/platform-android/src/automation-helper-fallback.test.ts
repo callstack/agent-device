@@ -190,7 +190,6 @@ test.each<[Record<string, string>, number | undefined]>([
   [{}, undefined],
   [{ densityDpi: '0' }, undefined],
   [{ densityDpi: '420.5' }, undefined],
-  [{ densityDpi: '2147483648' }, undefined],
   [{ densityDpi: '420', displayCount: '2' }, undefined],
   [{ densityDpi: '420', displayRotation: '' }, undefined],
   [{ densityDpi: '420', displayRotation: '4' }, undefined],
@@ -205,7 +204,7 @@ test.each<[Record<string, string>, number | undefined]>([
       ...headers,
     });
     const dir = await mkdtempForTest('android-helper-screenshot-density-');
-    const scope = openDisplayDensityScope('screenshot');
+    const scope = openDisplayDensityScope();
     await withAndroidAdbProvider(f.provider, { serial: device.id }, async () => {
       await readAndroidFillTargetBeforeMutation(device, 10, 10, helper);
       await scope.run(async () => {

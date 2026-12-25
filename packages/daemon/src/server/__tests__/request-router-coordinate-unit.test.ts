@@ -31,6 +31,12 @@ import { LeaseRegistry } from '../../resources/lease-registry.ts';
 
 vi.mock('../../core/device/device-ready.ts', () => ({ ensureDeviceReady: vi.fn(async () => {}) }));
 
+vi.mock('@agent-device/capture-kit/screenshot-overlay', () => ({
+  annotateScreenshotWithRefs: async () => [
+    { ref: 'e1', rect: RECT, overlayRect: RECT, center: { x: 300, y: 550 } },
+  ],
+}));
+
 const SESSION = 'coordinate-session';
 const SCREEN = { x: 0, y: 0, width: 1080, height: 2400 };
 const LABEL = { unit: 'dp', pixelDensity: 2.5 };
@@ -84,9 +90,11 @@ const record =
     return answer;
   };
 
+const captureSnapshot = vi.fn(capture);
+
 /** The owner operations these requests reach, on top of the lifecycle fixture's. */
 const OWNER: Partial<PlatformRuntimeOperations> = {
-  captureSnapshot: capture,
+  captureSnapshot,
   captureSnapshotWithoutActiveApp: capture,
   performGesturePlan: async () => ({}),
   performDirectionalFlingPlan: async () => ({}),
@@ -172,7 +180,6 @@ const surface = createTouchCommandSurface({
           path: '/tmp/coordinate-unit.png',
           width: 1080,
           height: 2400,
-          overlayRefs: [{ ref: 'e1', rect: RECT, overlayRect: RECT, center: { x: 300, y: 550 } }],
           ...screenshotExtra,
         };
       },
@@ -321,17 +328,6 @@ test.each([
     name: 'find list reports each match and what covers it in dp',
     req: request('find', { positionals: ['label', 'Name', 'list'] }),
     data: { matches: [{ node: { rect: RECT_DP, coveredBy: COVER_DP } }] },
-  },
-  {
-    name: 'screenshot reports overlay rects in dp and keeps the image space',
-    req: request('screenshot', { positionals: ['/tmp/coordinate-unit.png'] }),
-    data: {
-      width: 1080,
-      logicalWidth: 432,
-      logicalHeight: 960,
-      pixelDensity: 2.5,
-      overlayRefs: [{ rect: RECT_DP, overlayRect: RECT, center: { x: 300, y: 550 } }],
-    },
   },
   {
     name: 'open answers with its initial snapshot in dp',
@@ -572,6 +568,38 @@ test.each([undefined, 3])(
     expect(densityReads).toBe(0);
   },
 );
+
+test('a dp screenshot prefers the overlay tree density and keeps image coordinates', async () => {
+  capturedDensity = 3;
+  captureSnapshot.mockImplementationOnce(async () => {
+    recordDisplayDensity(ANDROID_EMULATOR.id, 2);
+    return await capture();
+  });
+  const { handler } = makeHandler();
+  const response = await handler(
+    request('screenshot', {
+      positionals: ['/tmp/coordinate-unit.png'],
+      flags: { noRecord: true, overlayRefs: true },
+    }),
+  );
+  expect(response).toMatchObject({
+    ok: true,
+    data: {
+      width: 1080,
+      logicalWidth: 540,
+      logicalHeight: 1200,
+      coordinates: { unit: 'dp', pixelDensity: 2 },
+      overlayRefs: [
+        {
+          rect: { x: 50, y: 250, width: 200, height: 50 },
+          overlayRect: RECT,
+          center: { x: 300, y: 550 },
+        },
+      ],
+    },
+  });
+  expect(densityReads).toBe(0);
+});
 
 test('a dp screenshot reads device density only when its own capture has none', async () => {
   const { handler } = makeHandler(ANDROID_EMULATOR);

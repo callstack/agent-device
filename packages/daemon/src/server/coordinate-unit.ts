@@ -54,10 +54,7 @@ export async function runInCoordinateUnit(
 ): Promise<DaemonResponse> {
   const invalid = invalidUnitRequest(scope.req);
   if (invalid) return invalid;
-  const { command, flags } = scope.req;
-  const plainScreenshot =
-    command === 'screenshot' && !flags?.overlayRefs && !flags?.screenshotCropOn;
-  const densities = openDisplayDensityScope(plainScreenshot ? 'screenshot' : 'tree');
+  const densities = openDisplayDensityScope();
   const dispatchInScope: Dispatch = async (routed) =>
     await densities.run(async () => await dispatch(routed));
   if (scope.req.command === 'batch') return await dispatchBatch(scope, dispatchInScope);

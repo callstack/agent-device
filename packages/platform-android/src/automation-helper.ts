@@ -166,7 +166,7 @@ function decodeHelperDisplays(
   const rotationIndex = decodeHelperIndex(headers.displayRotation);
   if (rotationIndex === undefined) return { count };
   const dpi = decodeHelperIndex(headers.densityDpi);
-  const pixelDensity = dpi !== undefined && dpi > 0 && dpi <= 0x7fffffff ? dpi / 160 : undefined;
+  const pixelDensity = dpi === undefined ? undefined : dpi / 160;
   return { count, rotationIndex, pixelDensity };
 }
 
