@@ -133,3 +133,26 @@ test('find value refusals are stated once', () => {
   });
   expect(checkFindArgs(['id="field"'])).toMatchObject({ ok: true });
 });
+
+test('parseFindArgs accepts explicit any locator with locator-word queries (#5973)', () => {
+  expect(parseFindArgs(['any', 'label', 'list'])).toEqual({
+    locator: 'any',
+    query: 'label',
+    action: 'list',
+  });
+  expect(parseFindArgs(['any', 'text', 'exists'])).toEqual({
+    locator: 'any',
+    query: 'text',
+    action: 'exists',
+  });
+  expect(parseFindArgs(['any', 'any', 'list'])).toEqual({
+    locator: 'any',
+    query: 'any',
+    action: 'list',
+  });
+  expect(parseFindArgs(['any'])).toEqual({
+    locator: 'any',
+    query: 'any',
+    action: 'click',
+  });
+});

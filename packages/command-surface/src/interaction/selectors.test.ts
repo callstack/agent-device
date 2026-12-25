@@ -1,8 +1,13 @@
 import { expect, test } from 'vitest';
-import { UNSUPPORTED_FIND_ACTION_HINT } from '@agent-device/selectors';
+import {
+  FIND_LOCATORS,
+  parseFindArgs,
+  UNSUPPORTED_FIND_ACTION_HINT,
+} from '@agent-device/selectors';
 import { AppError } from '@agent-device/kernel/errors';
 import type { CliFlags } from '@agent-device/contracts/command';
-import { selectorCliReaders } from './selectors.ts';
+import type { FindOptions } from '@agent-device/contracts/client';
+import { selectorCliReaders, selectorDaemonWriters } from './selectors.ts';
 
 const BASE_FLAGS: CliFlags = { json: false, help: false, version: false };
 
@@ -37,4 +42,55 @@ test('find CLI reader accepts press/tap aliases and the list action', () => {
   expect(selectorCliReaders.find(['text', 'Settings', 'list'], BASE_FLAGS)).toMatchObject({
     action: 'list',
   });
+});
+
+// #5973: a typed find with an absent or 'any' locator must never shift a query matching a locator
+// word ('text', 'label', 'value', 'role', 'id', 'any') into the locator slot.
+test('typed find round-trips every action when query equals a locator word (#5973)', () => {
+  const cases: Array<{
+    options: Omit<FindOptions, 'query' | 'locator'>;
+    expected: { action: string; value?: string; timeoutMs?: number };
+  }> = [
+    { options: {}, expected: { action: 'click' } },
+    { options: { action: 'click' }, expected: { action: 'click' } },
+    { options: { action: 'focus' }, expected: { action: 'focus' } },
+    { options: { action: 'exists' }, expected: { action: 'exists' } },
+    { options: { action: 'list' }, expected: { action: 'list' } },
+    { options: { action: 'getText' }, expected: { action: 'get_text' } },
+    { options: { action: 'getAttrs' }, expected: { action: 'get_attrs' } },
+    { options: { action: 'wait' }, expected: { action: 'wait', timeoutMs: undefined } },
+    { options: { action: 'wait', timeoutMs: 250 }, expected: { action: 'wait', timeoutMs: 250 } },
+    { options: { action: 'fill', value: 'hello' }, expected: { action: 'fill', value: 'hello' } },
+    { options: { action: 'type', value: 'world' }, expected: { action: 'type', value: 'world' } },
+  ];
+
+  for (const query of FIND_LOCATORS) {
+    for (const locator of [undefined, 'any'] as const) {
+      for (const { options, expected } of cases) {
+        const input = { ...options, query, ...(locator ? { locator } : {}) } as FindOptions;
+        const req = selectorDaemonWriters.find(input);
+        const parsed = parseFindArgs(req.positionals ?? []);
+        expect(parsed).toEqual({
+          locator: 'any',
+          query,
+          ...expected,
+        });
+      }
+    }
+  }
+});
+
+test('CLI find keeps explicit locator meaning and normal typed queries stay unchanged (#5973)', () => {
+  expect(selectorCliReaders.find(['label', 'Save'], BASE_FLAGS)).toMatchObject({
+    locator: 'label',
+    query: 'Save',
+  });
+  expect(selectorDaemonWriters.find({ locator: 'label', query: 'Save' }).positionals).toEqual([
+    'label',
+    'Save',
+  ]);
+  expect(selectorDaemonWriters.find({ query: 'Save', action: 'list' }).positionals).toEqual([
+    'Save',
+    'list',
+  ]);
 });

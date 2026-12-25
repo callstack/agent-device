@@ -4,6 +4,8 @@ import type { CliFlags } from '@agent-device/contracts/command';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   checkIsPredicate,
+  FIND_LOCATORS,
+  type FindLocator,
   normalizeIsPositionals,
   readFindActionToken,
   UNSUPPORTED_FIND_ACTION_HINT,
@@ -42,7 +44,11 @@ function isPositionals(input: IsOptions): string[] {
 // fallow-ignore-next-line complexity
 function findPositionals(input: FindOptions): string[] {
   const args =
-    input.locator && input.locator !== 'any' ? [input.locator, input.query] : [input.query];
+    input.locator && input.locator !== 'any'
+      ? [input.locator, input.query]
+      : FIND_LOCATORS.includes(input.query as FindLocator)
+        ? ['any', input.query]
+        : [input.query];
   switch (input.action) {
     case undefined:
     case 'click':

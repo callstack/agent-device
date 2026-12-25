@@ -199,7 +199,11 @@ function buildFillDisplayPositionals(action: SessionAction): string[] {
 }
 
 function buildFindDisplayPositionals(action: SessionAction): string[] | undefined {
-  const queryIndex = isFindLocator(action.positionals[0]) ? 1 : 0;
+  const queryIndex =
+    isFindLocator(action.positionals[0]) ||
+    (action.positionals[0] === 'any' && action.positionals.length >= 2)
+      ? 1
+      : 0;
   const query = action.positionals[queryIndex];
   if (query === undefined) return undefined;
   const actionIndex = queryIndex + 1;

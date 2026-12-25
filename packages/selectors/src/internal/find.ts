@@ -274,7 +274,10 @@ function isBareFindAction(action: string | undefined): action is BareFindAction 
 export function parseFindArgs(args: string[]): ParsedFindArgs {
   let locator: FindLocator = 'any';
   let queryIndex = 0;
-  if (FIND_LOCATOR_TOKENS.includes(args[0] as (typeof FIND_LOCATOR_TOKENS)[number])) {
+  if (
+    FIND_LOCATOR_TOKENS.includes(args[0] as (typeof FIND_LOCATOR_TOKENS)[number]) ||
+    (args[0] === 'any' && args.length >= 2)
+  ) {
     locator = args[0] as FindLocator;
     queryIndex = 1;
   }
