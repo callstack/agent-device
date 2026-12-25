@@ -8,7 +8,9 @@ import {
   pluginConnectionNames,
   primePluginConnections,
 } from '@agent-device/plugins/connection';
+import { offersBuildsOnly } from '@agent-device/contracts/plugin-inventory';
 import {
+  buildsOnlyProviderError,
   vettedPluginVersion,
   pluginInstallCommand,
   pluginInstallationHint,
@@ -92,6 +94,8 @@ export async function primeProviderConnection(
   if (provider === undefined || ROUTING_PROVIDER_IDENTITIES.includes(provider)) return;
   await primePluginConnections(env);
   if (pluginConnectionCapabilities(provider, env) !== undefined) return;
+  if (offersBuildsOnly(pluginConnectionInventory(env), provider))
+    throw buildsOnlyProviderError(provider);
   const unavailable = providerPlugin(provider, env).catalogError();
   if (unavailable) throw unavailable;
 }

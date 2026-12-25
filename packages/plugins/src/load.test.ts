@@ -3,8 +3,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'vitest';
 import { withPluginConnection } from './load.ts';
-import { pluginHome, selectPlugin, pluginSource } from '@agent-device/test-kit';
+import {
+  buildOnlyPluginSource,
+  pluginHome,
+  selectPlugin,
+  pluginSource,
+} from '@agent-device/test-kit';
 import { AppError } from '@agent-device/kernel/errors';
+import { readPluginInventory } from '@agent-device/contracts/plugin-inventory';
 import type { ProviderDeviceRuntime } from '@agent-device/contracts/device';
 
 async function startStore(env: NodeJS.ProcessEnv, builtin: readonly string[] = ['limrun']) {
@@ -196,6 +202,29 @@ test('the first plugin to name a provider claims it even when it fails, and late
   );
   assert.deepEqual(registry.claimedProviders, ['limrun', 'shared']);
   await registry.close();
+});
+
+test('a build-only provider holds its id and registers nothing to set up or clean up', async () => {
+  const { home, env } = pluginHome();
+  selectPlugin(home, 'a-builds', buildOnlyPluginSource('example-builds'));
+  selectPlugin(home, 'b-duplicate', pluginSource('example-builds'));
+  const registry = await startStore(env);
+
+  assert.deepEqual(registry.registrations, []);
+  assert.deepEqual(registry.claimedProviders, ['limrun', 'example-builds']);
+  const [builds, duplicate] = registry.inventory;
+  assert.deepEqual(builds, {
+    provider: 'example-builds',
+    source: 'store',
+    package: 'a-builds',
+    version: '2.0.0',
+    state: 'active',
+    credentials: { variables: [], byBackend: {} },
+    buildsOnly: true,
+  });
+  assert.equal(duplicate?.error?.reason, 'duplicate_provider');
+  assert.deepEqual(readPluginInventory(JSON.parse(JSON.stringify([builds]))), [builds]);
+  assert.deepEqual(await registry.close(), []);
 });
 
 test('a package whose factory returns the version 2 shape gets the typed incompatibility', async () => {

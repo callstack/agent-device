@@ -1,6 +1,12 @@
 import { PROVIDER_INVENTORY_REASONS } from '@agent-device/contracts/device';
-import { pluginInstallationHint } from '@agent-device/contracts/plugin-installation';
-import type { PluginInventoryEntry } from '@agent-device/contracts/plugin-inventory';
+import {
+  buildsOnlyProviderError,
+  pluginInstallationHint,
+} from '@agent-device/contracts/plugin-installation';
+import {
+  offersBuildsOnly,
+  type PluginInventoryEntry,
+} from '@agent-device/contracts/plugin-inventory';
 import { getProviderPluginDeclaration } from '@agent-device/contracts/provider-plugin-catalog';
 import { readVersion } from '@agent-device/host-kit/version';
 import { readLeaseProvider } from '@agent-device/kernel/contracts';
@@ -26,6 +32,7 @@ export function providerRuntimeAdmissionError(
   if (registeredProviders.includes(provider)) return undefined;
   const dormant = dormantProviderAdmissionError(provider, pluginInventory);
   if (dormant) return dormant;
+  if (offersBuildsOnly(pluginInventory, provider)) return buildsOnlyProviderError(provider);
   const declaration = getProviderPluginDeclaration(provider);
   const failures = pluginInventory.flatMap((plugin) =>
     plugin.state === 'failed' &&

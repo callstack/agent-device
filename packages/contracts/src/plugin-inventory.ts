@@ -35,7 +35,13 @@ type PluginInventoryIdentity = Readonly<{
 
 /** One plugin as the daemon sees it: published in `daemon.json` and shown by `daemon status`. */
 export type PluginInventoryEntry =
-  | (PluginInventoryIdentity & Readonly<{ state: 'active'; error?: undefined }>)
+  | (PluginInventoryIdentity &
+      Readonly<{
+        state: 'active';
+        /** The provider offers `agent-device build --builder` and no devices. */
+        buildsOnly?: true;
+        error?: undefined;
+      }>)
   | (PluginInventoryIdentity &
       Readonly<{ provider: string; state: 'dormant'; dormant: PluginDormancy; error?: undefined }>)
   | (PluginInventoryIdentity & Readonly<{ state: 'failed'; error: PluginInventoryError }>);
@@ -86,6 +92,15 @@ export function pluginCredentialVariables(
   );
 }
 
+/** Whether the plugin that holds `provider` offers builds and no devices. */
+export function offersBuildsOnly(
+  inventory: readonly PluginInventoryEntry[],
+  provider: string,
+): boolean {
+  const entry = inventory.find((candidate) => candidate.provider === provider);
+  return entry?.state === 'active' && entry.buildsOnly === true;
+}
+
 /** Reads the inventory a daemon published, dropping anything that is not a well-formed entry. */
 export function readPluginInventory(value: unknown): readonly PluginInventoryEntry[] {
   return Array.isArray(value) ? value.flatMap((entry) => readEntry(entry) ?? []) : [];
@@ -114,7 +129,13 @@ function readEntryState(
   value: Record<string, unknown>,
   identity: PluginInventoryIdentity,
 ): PluginInventoryEntry | undefined {
-  if (value.state === 'active') return { ...identity, state: 'active' };
+  if (value.state === 'active') {
+    return {
+      ...identity,
+      state: 'active',
+      ...(value.buildsOnly === true ? { buildsOnly: true } : {}),
+    };
+  }
   if (value.state === 'dormant' && identity.provider !== undefined) {
     const dormant = readPluginDormancy(value.dormant);
     return dormant

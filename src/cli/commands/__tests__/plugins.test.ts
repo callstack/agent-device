@@ -7,7 +7,15 @@ import { afterEach, test, vi } from 'vitest';
 import { runCli } from '../../../cli.ts';
 import * as pluginStore from '@agent-device/plugins/store';
 import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
-import { pluginHome, selectPlugin, pluginSource, beginStdoutCapture } from '@agent-device/test-kit';
+import {
+  beginStdoutCapture,
+  buildOnlyPluginSource,
+  pluginHome,
+  pluginSource,
+  selectPlugin,
+} from '@agent-device/test-kit';
+import { runCliCapture } from '../../../__tests__/cli-capture.ts';
+import { approvalArgs, buildHost, fakeDevice, id } from './build.fixtures.ts';
 import { parseArgs, parseRawArgs, usageForCommand } from '../../parser/args.ts';
 
 vi.mock('../../../provider-device-runtimes.ts', () => {
@@ -188,6 +196,14 @@ test('plugins list and daemon status distinguish dormancy from failure in text',
           credentials: { variables: [], byBackend: {} },
         },
         DORMANT_LIMRUN,
+        {
+          provider: 'example-builds',
+          source: 'store',
+          package: 'builds-package',
+          state: 'active',
+          buildsOnly: true,
+          credentials: { variables: [], byBackend: {} },
+        },
       ],
     }),
   );
@@ -203,6 +219,7 @@ test('plugins list and daemon status distinguish dormancy from failure in text',
   const status = await readPluginStatusText(home, stateDir, ['daemon', 'status']);
   assert.match(status, /example - failed: bad plugin/);
   assert.match(status, /@agent-device\/limrun - dormant \(missing_provider_credentials\)/);
+  assert.match(status, /example-builds \[store\] builds-package - active, builds only/);
 });
 
 test('plugins list says when the daemon record cannot be used instead of hiding it', async () => {
@@ -433,4 +450,71 @@ test('plugins add installs a scoped pinned registry selector through the store',
   } finally {
     capture.restore();
   }
+});
+
+test('a packed build-only plugin with an unknown id builds with and without a device and never connects', async () => {
+  const host = buildHost();
+  const home = host.env.AGENT_DEVICE_HOME;
+  const source = path.join(home, 'source');
+  fs.mkdirSync(source);
+  fs.writeFileSync(
+    path.join(source, 'package.json'),
+    JSON.stringify({
+      name: 'build-artifact',
+      version: '1.0.0',
+      type: 'module',
+      engines: { node: '>=22.12' },
+      'agent-device': { apiVersion: 3, provider: 'example-builds' },
+      exports: { './agent-device': './plugin.mjs' },
+    }),
+  );
+  fs.writeFileSync(
+    path.join(source, 'plugin.mjs'),
+    buildOnlyPluginSource(
+      'example-builds',
+      `async ({ outDir }, context) => {
+        context.started({ id: 'job' });
+        const artifactPath = outDir + '/app.tar.gz';
+        fs.writeFileSync(artifactPath, 'download');
+        context.ended();
+        return { artifactPath };
+      }`,
+    ),
+  );
+  const packed = runCmdSync('npm', ['pack', '--no-json', '--pack-destination', home], {
+    cwd: source,
+  });
+  const { deviceTransport } = fakeDevice();
+  const run = (args: string[], sendToDaemon = deviceTransport) =>
+    runCliCapture(args, { ...host, sendToDaemon });
+
+  const added = await run(['plugins', 'add', path.join(home, packed.stdout.trim()), '--json']);
+  assert.equal(added.code, null, added.stdout);
+  assert.match(
+    (await run(['plugins', 'list'])).stdout,
+    /build-artifact@1\.0\.0 \(example-builds, builds only\)/,
+  );
+  const listed = JSON.parse((await run(['plugins', 'list', '--json'])).stdout);
+  assert.equal(listed.data.plugins[0].buildsOnly, true);
+
+  const build = approvalArgs.map((arg) => (arg === 'fake' ? 'example-builds' : arg));
+  const installed = JSON.parse((await run([...build, '--json'])).stdout);
+  assert.equal(installed.data.bundleId, id);
+  const unselected = build.slice(0, build.indexOf('--session'));
+  const saved = await run([...unselected, '--json'], async ({ command }) =>
+    command === 'devices'
+      ? { ok: true, data: { devices: [] } }
+      : { ok: false, error: { code: 'DEVICE_NOT_FOUND', message: 'fixture' } },
+  );
+  const { data } = JSON.parse(saved.stdout);
+  assert.equal(data.stage, 'built');
+  fs.rmSync(path.dirname(data.artifactPath), { recursive: true });
+
+  const refused = await run(['connect', 'example-builds', '--session', 'ci', '--json']);
+  assert.deepEqual(refused.calls, []);
+  const { error } = JSON.parse(refused.stdout);
+  assert.equal(error.details.reason, 'provider-builds-only');
+  assert.match(error.hint, /agent-device build --builder example-builds/);
+  const unknown = await run(['connect', 'example-typo', '--session', 'ci', '--json']);
+  assert.match(JSON.parse(unknown.stdout).error.message, /Supported providers: cloud, proxy\./);
 });

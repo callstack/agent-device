@@ -742,6 +742,13 @@ test('only registered cleanup owners stay pending after a lazy backend failure',
         error: { code: 'COMMAND_FAILED', message: 'setup failed', reason: 'plugin_setup_failed' },
         credentials: { variables: [], byBackend: {} },
       },
+      {
+        provider: 'example-builds',
+        source: 'store',
+        state: 'active',
+        buildsOnly: true,
+        credentials: { variables: [], byBackend: {} },
+      },
     ];
     const owner = createPluginClose({
       close: () => new Promise(() => {}),

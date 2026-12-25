@@ -132,6 +132,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `cloud_session_ended` | The cloud session ended or its deadline passed; disconnect to clear it. |
 | `plugin-not-installed` | A command requires a plugin that is absent. |
 | `plugin-unavailable` | The selected plugin cannot supply the requested provider. |
+| `provider-builds-only` | The provider offers builds and no devices. Use it with agent-device build --builder. |
 | `cli_session_revoked` | The cloud answered a refresh by reporting the stored session revoked. |
 | `cli_session_refresh_unanswered` | The refresh answered without an access token, so the CLI has nothing to send. |
 | `cli_session_store_unwritable` | The directory holding the session file cannot be written, so its lock cannot be taken. |
@@ -375,6 +376,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | --- | --- |
 | `plugin-not-installed` | A command requires a plugin that is absent. |
 | `plugin-unavailable` | The selected plugin cannot supply the requested provider. |
+| `provider-builds-only` | The provider offers builds and no devices. Use it with agent-device build --builder. |
 | `duplicate_provider` | Two plugins claim one provider id, or a plugin claims an id that routing or a built-in provider owns. |
 | `duplicate_replay_backend` | Two plugins claim the same replay backend. |
 | `hosted_replay_unavailable` | The cloud session's provider package does not supply the requested replay backend. |

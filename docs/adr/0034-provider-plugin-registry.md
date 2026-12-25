@@ -44,8 +44,11 @@ Each contribution has one kind and a narrow host type for that kind.
 A `provider` declares its provider id, credentials, optional connection, and setup with a provider host.
 This extends the provider claim with optional `build.run(request, context)`.
 The CLI selects the provider by id without device setup because the build account is independent of the session.
+A provider that offers no devices declares `build` without credentials, connection, hosted attachment, or setup.
+The registry holds the claim of a build-only provider and sets nothing up for it, so version 3 needs no new kind or metadata field.
 A separate plugin kind would duplicate claim selection.
 The builder must honor the staged source, build id and vendor time limit or refuse before contacting the vendor.
+A client-side timer does not satisfy the vendor time limit.
 If the provider can prove that no job started, set `AppError.details.dispatched` to `no` on refusal.
 A lost reply leaves the job uncertain.
 Only `ended()` confirms that compute and billing stopped. Report retained files separately.
