@@ -1,11 +1,15 @@
 import {
   AppError,
   isRequestCanceledDetails,
-  type AppErrorCode,
   type AppErrorDetails,
   type DispatchDisclosure,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
+import {
+  matchesRunnerErrorRule,
+  type RunnerErrorDetailsMatch,
+  type RunnerErrorMatch,
+} from './runner-error-match.ts';
 import { isCommandTimeoutError } from './host.ts';
 import type {
   IosDeveloperDiskImageState,
@@ -22,13 +26,6 @@ import { isReadOnlyRunnerCommand } from './runner-command-traits.ts';
 
 export const RUNNER_CACHE_RECOVERY_HINT =
   'If runner build products look stale or corrupted, run `pnpm clean:xcuitest` in a local checkout, or remove ~/.agent-device/apple-runner/derived, then retry.';
-
-/**
- * Details evidence a rule requires beyond code and message. A predicate rather than a
- * fixed vocabulary because the useful evidence is a shape: a recorded deadline, a
- * preflight marker, a runner error code. Every predicate below names one.
- */
-type RunnerErrorDetailsMatch = (details: AppErrorDetails) => boolean;
 
 /**
  * Why agent-device's own runner connect path gave up, published in
@@ -57,19 +54,6 @@ export const RUNNER_EXCHANGE_REASONS = {
   // The HTTP forwarder in front of the runner answered 502, 503 or 504.
   forwardingUnavailable: { reason: 'runner_forwarding_unavailable' },
 } as const satisfies ReasonTable<'apple runner'>;
-
-type RunnerErrorMatch = {
-  /** Required `AppError.code`; absent = any AppError. */
-  code?: AppErrorCode;
-  /** Every entry must appear in lowercased message (for foreign runtime text copied into message). */
-  foreignMessageIncludesAll?: readonly string[];
-  /** Every entry must appear in lowercased runnerToolText (message plus tool stdout/stderr). */
-  toolTextIncludesAll?: readonly string[];
-  /** Every entry must appear in the SAME line of lowercased runnerToolText (#2688 review). */
-  toolTextLineIncludesAll?: readonly string[];
-  /** Required details evidence beyond code/message. */
-  details?: RunnerErrorDetailsMatch;
-};
 
 const hasRunnerReplyLostReason: RunnerErrorDetailsMatch = (details) =>
   details.reason === RUNNER_EXCHANGE_REASONS.replyLost.reason;
@@ -104,6 +88,11 @@ const hasRunnerConnectFailureReason =
  * the reason the launch paths publish, never on the tool sentence they quote, so foreign text carrying
  * Xcode's own wording cannot, on its own, mark a failure terminal.
  */
+/** The launch targeted a physical iOS device (`isIosFamily && kind === 'device'`). */
+const isPhysicalIosDevice: RunnerErrorDetailsMatch = (details) =>
+  details.isPhysicalIosDevice === true;
+const hasUiAutomationPromptPendingReason: RunnerErrorDetailsMatch = (details) =>
+  details.reason === RUNNER_STARTUP_FAILURE_REASONS.uiAutomationPromptPending.reason;
 const hasLaunchLogCauseFailure: RunnerErrorDetailsMatch = (details) =>
   details.reason === RUNNER_STARTUP_FAILURE_REASONS.simulatorServiceHubUnavailable.reason ||
   details.reason === RUNNER_STARTUP_FAILURE_REASONS.simulatorSetDestinationNotFound.reason;
@@ -185,6 +174,9 @@ export const RUNNER_STARTUP_FAILURE_REASONS = {
   deviceDeveloperModeDisabled: { reason: 'device_developer_mode_disabled' },
   // The physical device reports no developer disk image, and the runner build named no other cause.
   deviceDeveloperDiskImageUnavailable: { reason: 'device_developer_disk_image_unavailable' },
+  // A physical iOS device stalled after "Running tests..." without starting the runner; iOS may be
+  // waiting on the on-device "Enable UI Automation" passcode prompt.
+  uiAutomationPromptPending: { reason: 'ui_automation_prompt_pending' },
   /** An unclassified build is not evidence of a signing problem, so the hint names none. */
   // The runner did not start and no rule proves a cause; the hint gives the cache-recovery steps.
   buildFailedUnclassified: { reason: 'build_failed_unclassified' },
@@ -337,6 +329,21 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     verdicts: {
       retryable: false,
       connectRetry: false,
+      restartBeforeSend: false,
+      restartAfterReadinessPreflight: false,
+      artifactSuspect: false,
+    },
+  },
+  {
+    // A physical iOS device whose launch log paused at "Running tests..." may be waiting on the
+    // on-device "Enable UI Automation" passcode prompt. Keep connectRetry true so a normal launch
+    // or a user answering the prompt within the connect budget can succeed; once timed out, do not
+    // restart or rebuild the runner artifact.
+    reason: 'runner_ui_automation_prompt_pending',
+    match: { code: 'COMMAND_FAILED', details: hasUiAutomationPromptPendingReason },
+    verdicts: {
+      retryable: false,
+      connectRetry: true,
       restartBeforeSend: false,
       restartAfterReadinessPreflight: false,
       artifactSuspect: false,
@@ -594,58 +601,31 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
       hint: 'Run `sudo DevToolsSecurity -enable`, then retry the iOS runner. UI test runners start suspended until Xcode/testmanagerd can attach.',
     },
   },
+  {
+    // On a physical iOS device, iOS can stall `xcodebuild test-without-building` right after
+    // "Running tests..." on the on-device "Enter iPhone Passcode for 'XCTest' — Enable UI
+    // Automation" prompt before RunnerTests logs either startup marker.
+    reason: 'physical_device_ui_automation_prompt_pending',
+    match: {
+      details: isPhysicalIosDevice,
+      toolTextIncludesAll: ['running tests...'],
+      toolTextExcludesAny: [
+        'agent_device_runner_headless_startup',
+        'agent_device_runner_listener_ready',
+        'test execute failed',
+        'test build failed',
+        '0xe8008012',
+      ],
+    },
+    verdicts: {},
+    buildFailure: {
+      reason: RUNNER_STARTUP_FAILURE_REASONS.uiAutomationPromptPending.reason,
+      hint: 'Check the iOS device screen for an "Enter iPhone Passcode for \'XCTest\' — Enable UI Automation" prompt (or enable Settings > Developer > Enable UI Automation), then retry.',
+      messageSuffix: () =>
+        'physical iOS device may be waiting on the Enable UI Automation passcode prompt',
+    },
+  },
 ];
-
-function matchesRunnerErrorRule(error: AppError, match: RunnerErrorMatch): boolean {
-  if (match.code !== undefined && error.code !== match.code) return false;
-  if (!matchesRunnerErrorDetails(error, match.details)) return false;
-  if (!matchesRunnerToolText(error, match.toolTextIncludesAll)) return false;
-  if (!matchesRunnerToolTextLine(error, match.toolTextLineIncludesAll)) return false;
-  return matchesRunnerErrorMessage(error, match.foreignMessageIncludesAll);
-}
-
-function matchesRunnerErrorDetails(error: AppError, details: RunnerErrorMatch['details']): boolean {
-  if (details === undefined) return true;
-  return details(error.details ?? {});
-}
-
-function matchesRunnerErrorMessage(error: AppError, parts: readonly string[] | undefined): boolean {
-  if (!parts) return true;
-  const message = `${error.message ?? ''}`.toLowerCase();
-  return parts.every((part) => message.includes(part));
-}
-
-/**
- * The only text a startup rule may read: our message plus the tool's own `stdout` and `stderr`
- * (#2680). The rest of `details` is deliberately out of reach — `cmd`/`args` describe what we were
- * asked to run, and `reason`/`hint` are this classifier's own output, which a re-wrapped failure
- * would otherwise find and match again.
- */
-function runnerToolText(error: AppError): string {
-  const details = error.details ?? {};
-  return [error.message, details.stdout, details.stderr]
-    .filter((part): part is string => typeof part === 'string')
-    .join('\n')
-    .toLowerCase();
-}
-
-function matchesRunnerToolText(error: AppError, parts: readonly string[] | undefined): boolean {
-  if (!parts) return true;
-  const text = runnerToolText(error);
-  return parts.every((part) => text.includes(part));
-}
-
-/**
- * The same haystack read one line at a time, so a row can require its phrases to be in one sentence
- * rather than merely in one file (#2688 review). A captured build log is thousands of lines long, and
- * two unrelated lines can hold any pair of words.
- */
-function matchesRunnerToolTextLine(error: AppError, parts: readonly string[] | undefined): boolean {
-  if (!parts) return true;
-  return runnerToolText(error)
-    .split('\n')
-    .some((line) => parts.every((part) => line.includes(part)));
-}
 
 function runnerErrorVerdict<Axis extends keyof RunnerErrorVerdicts>(
   error: unknown,
