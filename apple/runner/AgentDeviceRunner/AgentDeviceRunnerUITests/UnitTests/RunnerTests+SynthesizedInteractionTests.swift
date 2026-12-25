@@ -134,7 +134,7 @@ extension RunnerTests {
 
   /// Sets the requested orientation and waits for the host app's interface to follow.
   @MainActor
-  private func rotateHostApp(landscape: Bool) throws -> () -> Void {
+  func rotateHostApp(landscape: Bool) throws -> () -> Void {
     XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
     let restore = { XCUIDevice.shared.orientation = .portrait }
     let expected = landscape
