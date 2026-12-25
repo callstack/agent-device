@@ -334,6 +334,19 @@ extension RunnerTests {
     )
   }
 
+  static let keyboardReturnObservationDelay: TimeInterval = 0.2
+
+  /// Only a keyboard seen visible before Return and hidden after it answers without the wait.
+  static func keyboardVisibleAfterReturn(
+    wasVisible: Bool?,
+    read: () -> Bool?,
+    wait: () -> Void
+  ) -> Bool? {
+    if wasVisible == true, read() == false { return false }
+    wait()
+    return read()
+  }
+
   func pressKeyboardReturn(app: XCUIApplication) -> Bool {
 #if os(tvOS)
     return pressTvRemote(.select)

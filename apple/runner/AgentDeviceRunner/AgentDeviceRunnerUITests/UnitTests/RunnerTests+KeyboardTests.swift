@@ -284,6 +284,31 @@ extension RunnerTests {
     }
   }
 
+  func testKeyboardReturnSkipsTheWaitOnlyForAnObservedDismissal() {
+    let cases: [(wasVisible: Bool?, reads: [Bool?], visible: Bool?, waits: Int)] = [
+      (true, [false], false, 0),
+      (true, [true, false], false, 1),
+      (true, [true, true], true, 1),
+      (true, [nil, false], false, 1),
+      (false, [true], true, 1),
+      (false, [false], false, 1),
+      (nil, [false], false, 1),
+      (nil, [nil], nil, 1),
+    ]
+    for expected in cases {
+      var reads = expected.reads
+      var waits = 0
+      let visible = Self.keyboardVisibleAfterReturn(
+        wasVisible: expected.wasVisible,
+        read: { reads.removeFirst() },
+        wait: { waits += 1 }
+      )
+      XCTAssertEqual(visible, expected.visible, "\(expected)")
+      XCTAssertEqual(waits, expected.waits, "\(expected)")
+      XCTAssertTrue(reads.isEmpty, "\(expected)")
+    }
+  }
+
 #if os(iOS)
   @MainActor
   func testKeyboardReturnWithNothingFocusedLeavesTheSoleTextInputAlone() throws {

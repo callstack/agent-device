@@ -617,10 +617,13 @@ extension RunnerTests {
       withBoundedInteractionIdleTimeoutIfSupported(activeApp, waits: .preEventSkipped) {
         let wasVisible = keyboardStatus(app: activeApp)?.visible
         guard pressKeyboardReturn(app: activeApp) else { return }
-        sleepFor(0.2)
         result = DataPayload(
           message: "keyboardReturn",
-          visible: keyboardStatus(app: activeApp)?.visible,
+          visible: Self.keyboardVisibleAfterReturn(
+            wasVisible: wasVisible,
+            read: { keyboardStatus(app: activeApp)?.visible },
+            wait: { sleepFor(Self.keyboardReturnObservationDelay) }
+          ),
           wasVisible: wasVisible
         )
       }
