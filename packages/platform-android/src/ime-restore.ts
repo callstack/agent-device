@@ -129,6 +129,11 @@ async function restoreAndroidTestImeFor(
   const { previousIme } = record;
   const currentIme = await readAndroidDefaultInputMethodSetting(adb);
   if (currentIme === undefined) {
+    emitAndroidAdbDiagnostic({
+      level: 'warn',
+      phase: 'android_test_ime_restore_selection_unreadable',
+      data: { device: deviceLabel },
+    });
     return { restored: false, previousIme, reason: 'record-unreadable' };
   }
   if (currentIme !== ANDROID_IME_HELPER_SERVICE_COMPONENT && !record.rebindDisplaced) {

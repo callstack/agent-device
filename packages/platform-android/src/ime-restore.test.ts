@@ -121,6 +121,10 @@ test('an unreadable selected keyboard keeps the marker for startup recovery', as
   expect(state.settings.get('default_input_method')).toBe(HELPER_SERVICE);
   expect(host.markerStore.get(STATE_DIR)?.has(DEVICE.id)).toBe(true);
   expect(result).toMatchObject({ restored: false, reason: 'record-unreadable' });
+  expect(host.diagnostics).toContainEqual({
+    phase: 'android_test_ime_restore_selection_unreadable',
+    level: 'warn',
+  });
 
   state.inputMethodReadFails = false;
   await withAndroidAdbProvider(

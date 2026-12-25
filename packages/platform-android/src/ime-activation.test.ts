@@ -114,6 +114,9 @@ test('activation leaves an unreadable current keyboard and its recovery record a
   });
   expect(isAndroidTestImeActive(DEVICE)).toBe(false);
   expect(writes).toEqual([]);
+  expect(host.diagnostics).toEqual([
+    { phase: 'android_test_ime_selection_unreadable', level: 'warn' },
+  ]);
   expect(state.settings.get('agent_device_ime_helper_previous_ime')).toBe('com.samsung/.Keyboard');
   expect(host.markerStore.get(STATE_DIR)?.has(DEVICE.id)).toBe(true);
 });
@@ -346,6 +349,7 @@ test.each([
     const deviceAdb = fakeImeDeviceAdb(state);
     const operations: string[] = [];
     let installed = false;
+    let nextSelectionRead = preInstallRead;
     const readError = new AppError('COMMAND_FAILED', 'settings transport failed');
     const exec: AndroidAdbExecutor = async (args) => {
       if (args.join(' ').includes('dumpsys package')) operations.push('version');
@@ -361,13 +365,9 @@ test.each([
       }
       if (args[4] === 'default_input_method') {
         operations.push(`read ${state.settings.get('default_input_method')}`);
-        if (!installed && preInstallRead === 'rejected') throw readError;
-        if (
-          (!installed && preInstallRead === 'unreadable') ||
-          (installed &&
-            postInstallRead === 'unreadable' &&
-            state.settings.get(args[4]) === fallback)
-        ) {
+        if (nextSelectionRead === 'rejected') throw readError;
+        if (nextSelectionRead === 'unreadable') {
+          nextSelectionRead = 'readable';
           return { exitCode: 1, stdout: '', stderr: 'adb error' };
         }
       }
@@ -376,6 +376,7 @@ test.each([
     const install = async () => {
       operations.push('install');
       installed = true;
+      nextSelectionRead = postInstallRead;
       state.settings.set('default_input_method', fallback);
       return { exitCode: 0, stdout: 'Success', stderr: '' };
     };

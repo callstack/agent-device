@@ -15,6 +15,7 @@ import {
   readAndroidTestImeDeviceRecord,
   restorePriorPersistedIme,
   writePersistedPreviousIme,
+  type AndroidTestImeDeviceRecord,
 } from './ime-settings-record.ts';
 import { activeTestImeDevices, withAndroidTestImeRecoveryLock } from './ime-state.ts';
 
@@ -117,15 +118,11 @@ async function activateAndroidTestImeAfterStartupRecovery(
   }
 
   const record = await readAndroidTestImeDeviceRecord(adb);
-  const priorPersistedIme = record.kind === 'owned' ? record.previousIme : undefined;
-  const previousIme =
-    record.kind === 'owned' && (record.rebindDisplaced || preserveRestoreTargetAfterInstall)
-      ? record.previousIme
-      : currentIme;
-  if (record.kind === 'unreadable' || previousIme === undefined) {
+  const target = activationRestoreTarget(record, currentIme, preserveRestoreTargetAfterInstall);
+  if (target.kind === 'unknown') {
     emitAndroidAdbDiagnostic({
       level: 'warn',
-      phase: 'android_test_ime_record_unreadable',
+      phase: target.phase,
       data: { device: device.id },
     });
     return {
@@ -137,6 +134,7 @@ async function activateAndroidTestImeAfterStartupRecovery(
       helperPackageName: manifest.packageName,
     };
   }
+  const { previousIme, priorPersistedIme, rebindDisplaced } = target;
   if (!(await writePersistedPreviousIme(adb, previousIme))) {
     await restorePriorPersistedIme(adb, priorPersistedIme, device.id);
     emitAndroidAdbDiagnostic({
@@ -213,9 +211,9 @@ async function activateAndroidTestImeAfterStartupRecovery(
   // active ownership after the helper is confirmed active on the device. Ownership is published
   // before settling an earlier rebind's record, so a settle that rejects still leaves an owner for
   // close-time restore.
-  const ownership = { stateDir: options.stateDir, rebindUnconfirmed: record.rebindDisplaced };
+  const ownership = { stateDir: options.stateDir, rebindUnconfirmed: rebindDisplaced };
   activeTestImeDevices.set(deviceKey, ownership);
-  if (record.rebindDisplaced) {
+  if (rebindDisplaced) {
     ownership.rebindUnconfirmed = !(await clearPersistedRebindDisplacement(adb));
   }
   emitAndroidAdbDiagnostic({
@@ -262,4 +260,34 @@ async function claimAlreadyActiveTestIme(
     helperServiceComponent: manifest.serviceComponent,
     helperPackageName: manifest.packageName,
   };
+}
+
+type ActivationRestoreTarget =
+  | Readonly<{
+      kind: 'unknown';
+      phase: 'android_test_ime_record_unreadable' | 'android_test_ime_selection_unreadable';
+    }>
+  | Readonly<{
+      kind: 'known';
+      previousIme: string;
+      priorPersistedIme: string | undefined;
+      rebindDisplaced: boolean;
+    }>;
+
+function activationRestoreTarget(
+  record: AndroidTestImeDeviceRecord,
+  currentIme: string | undefined,
+  preserveRestoreTargetAfterInstall: boolean,
+): ActivationRestoreTarget {
+  if (record.kind === 'unreadable') {
+    return { kind: 'unknown', phase: 'android_test_ime_record_unreadable' };
+  }
+  const { rebindDisplaced } = record;
+  const priorPersistedIme = record.kind === 'owned' ? record.previousIme : undefined;
+  const recordIsTarget = rebindDisplaced || preserveRestoreTargetAfterInstall;
+  const previousIme = recordIsTarget ? (priorPersistedIme ?? currentIme) : currentIme;
+  if (previousIme === undefined) {
+    return { kind: 'unknown', phase: 'android_test_ime_selection_unreadable' };
+  }
+  return { kind: 'known', previousIme, priorPersistedIme, rebindDisplaced };
 }
