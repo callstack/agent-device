@@ -56,6 +56,7 @@ function capture(fn: () => number): { code: number; out: string } {
 beforeEach(() => {
   repo = fs.mkdtempSync(path.join(os.tmpdir(), 'cov-changed-'));
   git('init', '-q');
+  git('config', 'core.hooksPath', '/dev/null');
   git('config', 'user.email', 'test@example.com');
   git('config', 'user.name', 'Test');
   git('checkout', '-q', '-b', 'main');

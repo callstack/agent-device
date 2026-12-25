@@ -14,6 +14,7 @@ function fixture(failingScript?: string) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'validation-cli-'));
   const git = (...args: string[]) => runCmdSync('git', args, { cwd }).stdout.trim();
   git('init', '-q');
+  git('config', 'core.hooksPath', '/dev/null');
   git('config', 'user.email', 'test@example.com');
   git('config', 'user.name', 'Test');
   const { scripts } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));

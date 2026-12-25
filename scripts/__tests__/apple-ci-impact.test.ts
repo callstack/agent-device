@@ -742,6 +742,7 @@ test('a shallow PR merge still yields a known change set for all Apple selectors
     execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
   try {
     git(source, 'init', '-q', '-b', 'main');
+    git(source, 'config', 'core.hooksPath', '/dev/null');
     git(source, 'config', 'user.email', 'test@example.com');
     git(source, 'config', 'user.name', 'Test');
     git(source, 'commit', '--allow-empty', '-qm', 'base');

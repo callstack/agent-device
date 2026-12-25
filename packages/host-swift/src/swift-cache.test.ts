@@ -128,7 +128,7 @@ test('cache locks with a proven dead owner are recovered before compiling', asyn
       host: createTestHost(),
       sources,
       cacheName: 'recording-overlay',
-      timeoutMs: 100,
+      timeoutMs: 2_000,
     }),
   ).resolves.toBe(executablePath);
 

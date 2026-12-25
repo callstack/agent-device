@@ -22,6 +22,7 @@ test('committed-state discovery rejects untracked production and ignores untrack
   );
   fs.writeFileSync(path.join(repo, 'packages/platform-apple/src/index.ts'), 'export {};\n');
   execFileSync('git', ['init', '-q'], { cwd: repo });
+  execFileSync('git', ['config', 'core.hooksPath', '/dev/null'], { cwd: repo });
   execFileSync('git', ['add', '.'], { cwd: repo });
   execFileSync(
     'git',

@@ -11,6 +11,7 @@ export function fixture() {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'validation-execution-'));
   const git = (...args: string[]) => runCmdSync('git', args, { cwd }).stdout.trim();
   git('init', '-q');
+  git('config', 'core.hooksPath', '/dev/null');
   git('config', 'user.email', 'test@example.com');
   git('config', 'user.name', 'Test');
   fs.writeFileSync(path.join(cwd, '.gitignore'), '.tmp\n.cache\n');

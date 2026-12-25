@@ -11,6 +11,7 @@ test('checkout fingerprint distinguishes edits with identical porcelain status a
   const git = (...args: string[]) => runCmdSync('git', args, { cwd });
   try {
     git('init', '-q');
+    git('config', 'core.hooksPath', '/dev/null');
     git('config', 'user.email', 'test@example.com');
     git('config', 'user.name', 'Test');
     fs.writeFileSync(path.join(cwd, 'source.ts'), 'base');
@@ -51,6 +52,7 @@ test('checkout fingerprint handles an untracked nested repository and detects it
   const git = (directory: string, ...args: string[]) => runCmdSync('git', args, { cwd: directory });
   try {
     git(cwd, 'init', '-q');
+    git(cwd, 'config', 'core.hooksPath', '/dev/null');
     git(cwd, 'config', 'user.email', 'test@example.com');
     git(cwd, 'config', 'user.name', 'Test');
     fs.writeFileSync(path.join(cwd, 'source.ts'), 'base');

@@ -36,6 +36,7 @@ export function mkGitFixtureRepo(prefix: string): string {
   fs.mkdirSync(path.join(repo, 'scripts'));
   fs.writeFileSync(path.join(repo, 'scripts/standalone.ts'), 'export const outside = 1;\n');
   execFileSync('git', ['init', '-q'], { cwd: repo });
+  execFileSync('git', ['config', 'core.hooksPath', '/dev/null'], { cwd: repo });
   // Pin identity and signing into the repo config rather than the run's `-c` flags or the
   // runner's global config: callers commit more than the base (e.g. the pad commit in
   // eager-closure-budgets.test.ts), and a CI runner without a global identity fails those

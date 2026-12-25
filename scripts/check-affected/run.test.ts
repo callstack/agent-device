@@ -22,6 +22,7 @@ function git(cwd: string, ...args: string[]): void {
 function makeRepo(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-affected-'));
   git(dir, 'init', '-q', '-b', 'main');
+  git(dir, 'config', 'core.hooksPath', '/dev/null');
   git(dir, 'config', 'user.email', 'test@example.com');
   git(dir, 'config', 'user.name', 'Test');
   return dir;

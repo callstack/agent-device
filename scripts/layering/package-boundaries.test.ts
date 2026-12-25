@@ -144,6 +144,7 @@ test('readWorkspacePackages reads tracked manifests only', () => {
   );
   fs.writeFileSync(path.join(committed, 'src/index.ts'), 'export const a = 1;\n');
   execFileSync('git', ['init', '-q'], { cwd: repo });
+  execFileSync('git', ['config', 'core.hooksPath', '/dev/null'], { cwd: repo });
   execFileSync('git', ['add', '.'], { cwd: repo });
   execFileSync(
     'git',
