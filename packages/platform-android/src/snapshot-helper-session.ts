@@ -413,6 +413,9 @@ async function readSessionTouchAnswer(
     return parseAndroidSnapshotHelperSessionTouchResponse(outcome.response, requestId);
   } catch (error) {
     const stopped = await stopAndroidSnapshotHelperSession(session, {
+      // An acknowledged quit can still wait 11 s for adb to exit, longer than the entire
+      // foreground observation. Retire a silent display session before the host read.
+      force: params.action === 'window-displays' && outcome.kind === 'sentUnknown',
       signal: params.signal,
       cause: error,
     });

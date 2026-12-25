@@ -135,7 +135,7 @@ test('a cancelled display read cannot start a second read over adb', async () =>
   });
 });
 
-test('a silent display command leaves time for the host foreground read', async () => {
+test('a silent display command leaves time for adb without waiting for a graceful exit', async () => {
   const f = fixture('window-stalled', 'stall');
   await f.run(async (requests) => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
@@ -147,6 +147,7 @@ test('a silent display command leaves time for the host foreground read', async 
       await vi.advanceTimersByTimeAsync(2_000);
       await vi.waitFor(() => expect(f.dumps).toEqual(hostReads));
       await expect(reading).resolves.toMatchObject({ package: 'com.host' });
+      expect(requests.some((r) => r.startsWith('quit '))).toBe(false);
       expect(f.displayTimeoutMs()).toBeGreaterThan(0);
       expect(f.displayTimeoutMs()).toBeLessThanOrEqual(8_000);
     } finally {
