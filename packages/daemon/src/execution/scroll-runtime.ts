@@ -37,6 +37,7 @@ import {
 import type { SnapshotResult } from '@agent-device/contracts/interactor-types';
 import {
   formatScrollUntilMessage,
+  listPassSwipe,
   runScrollUntilVisible,
   scrollCaptureRefusal,
 } from './scroll-until.ts';
@@ -435,6 +436,8 @@ async function executeUntilScroll(
   options: ResolvedScrollExecutionOptions,
   context: DaemonCommandContext,
 ): Promise<Record<string, unknown>> {
+  const usesListTravel =
+    device.platform === 'android' && options.amount === undefined && options.pixels === undefined;
   const untilResult = await runScrollUntilVisible({
     selector,
     direction: target.direction,
@@ -446,7 +449,7 @@ async function executeUntilScroll(
       await scrollOnce(
         runtime,
         target,
-        options,
+        usesListTravel ? { ...options, ...listPassSwipe(selected) } : options,
         context,
         isHandheldAppleDevice(device) ? selected : undefined,
       ),

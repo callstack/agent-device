@@ -8,7 +8,7 @@ import {
 import { SCROLL_REASONS } from '@agent-device/contracts/scroll-reasons';
 import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
 import type { Platform, PublicPlatform } from '@agent-device/kernel/device';
-import type { SnapshotNode } from '@agent-device/kernel/snapshot';
+import type { Rect, SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 import { sparseCaptureQuality } from '@agent-device/selectors/absence-observation';
 import { createSnapshotVisibility } from '@agent-device/contracts/snapshot';
@@ -74,7 +74,9 @@ export async function runScrollUntilVisible<TResult>(params: {
         if (await isSelectorVisible(nodes, selector, platform)) return { stop: true };
         // Horizontal scrolling has no edge analyzer and uses only the pass budget.
         if (!edge) return { stop: false };
-        const state = await readScrollEdgeState(nodes, edge, { avoidOverlays: platform === 'ios' });
+        const state = await readScrollEdgeState(nodes, edge, {
+          avoidOverlays: platform === 'ios' || platform === 'android',
+        });
         const container = state.containerRect && JSON.stringify([state.containerRect, state.scope]);
         if (container !== previousContainer) observedMovement = false;
         if (
@@ -106,6 +108,26 @@ export async function runScrollUntilVisible<TResult>(params: {
     if (!scrolled && error instanceof AppError) throw discloseDispatch(error, 'no');
     throw error;
   }
+}
+
+/** Leaves an eighth of the list on screen across a pass, so no row can cross it between two reads. */
+const LIST_TRAVEL_FRACTION = 7 / 8;
+
+/**
+ * The swipe one default-distance pass makes on the list its own capture measured. The planner caps
+ * the travel at the safe part of the viewport. Undefined when nothing was measured, or when a
+ * sibling covers part of the list: rows under it are not readable, so the height overstates what a
+ * pass may skip.
+ */
+export function listPassSwipe(
+  target: ScrollContainerTarget | undefined,
+): { containerRect: Rect; pixels: number } | undefined {
+  const containerRect = target?.containerRect;
+  if (!containerRect || target.startOccluders?.length) return undefined;
+  return {
+    containerRect,
+    pixels: Math.max(1, Math.floor(containerRect.height * LIST_TRAVEL_FRACTION)),
+  };
 }
 
 export function formatScrollUntilMessage(

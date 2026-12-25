@@ -68,6 +68,31 @@ test('Provider-backed integration scroll --until stops on the capture that bring
 });
 
 test.each([
+  { distance: 'most of the list by default', options: {}, pixels: 480 },
+  { distance: 'the amount that was asked for', options: { amount: 0.5 }, pixels: 300 },
+])(
+  'Provider-backed integration Android scroll --until travels $distance',
+  async ({ options, pixels }) => {
+    await withProviderScenarioResource(
+      async () =>
+        await createAndroidSettingsWorld({ snapshotXml: climbingHierarchy(climbingRow()) }),
+      async (world) => {
+        const client = world.daemon.client();
+        await client.apps.open({ app: 'settings', ...world.selection });
+        const result = await client.interactions.scroll({
+          direction: 'down',
+          until: 'text=Terms',
+          ...options,
+          ...world.selection,
+        });
+        assert.equal(result.pixels, pixels);
+        assert.equal(result.passes, ARRIVAL_PASSES);
+      },
+    );
+  },
+);
+
+test.each([
   { maxPasses: 14, arrivalPasses: 13 },
   { maxPasses: 1, arrivalPasses: 2 },
 ])(

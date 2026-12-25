@@ -4,7 +4,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { SnapshotResult } from '@agent-device/contracts/interactor-types';
 import { DEFAULT_SCROLL_UNTIL_PASSES } from '@agent-device/contracts/scroll-command';
-import { formatScrollUntilMessage, runScrollUntilVisible } from './scroll-until.ts';
+import { formatScrollUntilMessage, listPassSwipe, runScrollUntilVisible } from './scroll-until.ts';
 
 /** The provenance every `SnapshotResult` carries; the fields under test are the rest. */
 function capture(fields: Partial<SnapshotResult>): SnapshotResult {
@@ -413,4 +413,17 @@ test('the success message distinguishes an already visible target from a scrolle
     formatScrollUntilMessage('down', 'id=email', 3),
     'Scrolled down 3 passes until id=email was visible',
   );
+});
+
+test('a default pass travels less than the measured list and stays inside it', () => {
+  const containerRect = { x: 0, y: 100, width: 400, height: 640 };
+  assert.deepEqual(listPassSwipe({ containerRect }), { containerRect, pixels: 560 });
+});
+
+test('a list without a measured uncovered height keeps the default swipe', () => {
+  const containerRect = { x: 0, y: 100, width: 400, height: 640 };
+  const bar = { x: 0, y: 680, width: 400, height: 60 };
+  assert.equal(listPassSwipe({ containerRect, startOccluders: [bar] }), undefined);
+  assert.equal(listPassSwipe({}), undefined);
+  assert.equal(listPassSwipe(undefined), undefined);
 });
