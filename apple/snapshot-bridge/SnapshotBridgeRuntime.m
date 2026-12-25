@@ -336,7 +336,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
   NSMutableDictionary *node = [NSMutableDictionary dictionary];
   for (NSNumber *number in attributes) {
     NSString *name = namesByNumber[number];
-    if (!name || [name isEqualToString:kAttributeChildren]) continue;
+    if (!name) continue;
     id safe = [self jsonValue:attributes[number] name:name];
     if (safe) node[name] = safe;
   }
@@ -420,6 +420,8 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     return nil;
   }
 
+  // AX supplies the tree in UIAccessibilitySnapshotKeyChildren. Requesting the children
+  // attribute as well makes the app build a second list of element references at every node.
   NSArray<NSString *> *names = @[
     kAttributeElementType,
     kAttributeElementBaseType,
@@ -430,7 +432,6 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     kAttributeFrame,
     kAttributeAutomationType,
     kAttributeTraits,
-    kAttributeChildren,
   ];
   NSArray<NSNumber *> *numbers = _attributeNumbersForNames(names);
   if (![numbers isKindOfClass:NSArray.class] || numbers.count != names.count) {

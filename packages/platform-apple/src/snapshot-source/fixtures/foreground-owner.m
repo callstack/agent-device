@@ -12,6 +12,8 @@ static NSUInteger systemFrameLostAfterReads;
 static NSUInteger windowedAtRead;
 static id replacementApplication;
 static NSUInteger captureCount;
+static const NSUInteger childrenAttributeNumber = 5001;
+static NSArray<NSNumber *> *requestedAttributes;
 static NSUInteger primaryAppReads;
 static NSString *captureScenario;
 
@@ -59,6 +61,7 @@ static NSString *captureScenario;
 - (id)userTestingSnapshotForElement:(id)element options:(NSDictionary *)options error:(NSError **)error
 {
   captureCount++;
+  requestedAttributes = options[@"attributes"];
   if ([captureScenario isEqual:@"runtime-budget"]) {
     BOOL root = ![element isKindOfClass:NSNumber.class];
     NSMutableArray *children = [NSMutableArray array];
@@ -159,7 +162,9 @@ static NSDictionary *defaultParameters(void) { return @{}; }
 static NSArray *attributeNumbers(NSArray *names)
 {
   NSMutableArray *numbers = [NSMutableArray array];
-  for (NSUInteger index = 0; index < names.count; index++) [numbers addObject:@(index)];
+  for (NSUInteger index = 0; index < names.count; index++) {
+    [numbers addObject:[names[index] isEqual:@"XC_kAXXCAttributeChildren"] ? @(childrenAttributeNumber) : @(index)];
+  }
   return numbers;
 }
 static uint32_t valueType(const void *value) { return 0; }
@@ -342,6 +347,10 @@ int main(int argc, const char *argv[])
       } else require([result[@"tree"][@"XC_kAXXCAttributeLabel"] isEqual:@"fixture app"], @"stable capture must publish the materialized app tree");
     }
     require(captureCount == expectedCaptures, @"covered apps must be refused before native acquisition");
+    if ([scenario isEqual:@"wide-tree-children"]) {
+      require([requestedAttributes containsObject:@2], @"the native read must request labels");
+      require(![requestedAttributes containsObject:@(childrenAttributeNumber)], @"the native tree already supplies children without a second list of references");
+    }
     // One read answers ownership and window placement before acquisition, the first request needs no
     // read of its own, each later request reads once, and so does the check after acquisition.
     if ([scenario isEqual:@"stable"]) require(primaryAppReads == 2, @"a one-request capture reads the primary app twice");
