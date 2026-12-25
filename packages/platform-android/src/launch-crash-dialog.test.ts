@@ -371,3 +371,24 @@ test('a failed exit read confirms no exit', async () => {
   await read;
   expect(device.reads).toHaveLength(1);
 });
+
+// Every read takes a second, and the launch is one second old when the first one starts. So a crash
+// that the first read dates 1.8 s back can be older or younger than the launch.
+test.each<[string, string[], boolean]>([
+  ['is reported once a later read proves it', ['09:00:08.200', '09:00:08.100'], true],
+  [
+    'is not reported while no read decides',
+    ['09:00:08.500', '09:00:07.500', '09:00:06.500'],
+    false,
+  ],
+])('a crash that a slow read leaves undecided %s', async (_label, crashTimes, ended) => {
+  const device = answeringDevice('adb', () =>
+    exits({ at: crashTimes[device.reads.length - 1], alive: '' }),
+  );
+  const launch = { packageName: pkg, launchedAtMs: performance.now() - 1_000 };
+  const { signal } = new AbortController();
+  const answer = device.run(() => readAndroidLaunchEnded(ANDROID_EMULATOR, launch, signal));
+  await vi.advanceTimersByTimeAsync(5_000);
+  await expect(answer).resolves.toBe(ended);
+  expect(device.reads).toHaveLength(crashTimes.length);
+});
