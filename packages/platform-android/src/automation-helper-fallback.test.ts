@@ -3,6 +3,10 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { once } from 'node:events';
 import type net from 'node:net';
+import {
+  openDisplayDensityScope,
+  recordDisplayDensity,
+} from '@agent-device/host-kit/display-density-scope';
 import { withAndroidAdbProvider } from './adb-executor.ts';
 import { fillAndroid } from './text-input.ts';
 import { pressAndroid, backAndroid } from './input-actions.ts';
@@ -178,6 +182,38 @@ test.each<[string, Record<string, string>, object, number]>([
       dumpsysReads,
     );
     expect(f.calls.some((args) => args[0] === 'exec-out')).toBe(false);
+  },
+);
+
+test.each<[Record<string, string>, number | undefined]>([
+  [{ densityDpi: '421' }, 421 / 160],
+  [{}, undefined],
+  [{ densityDpi: '0' }, undefined],
+  [{ densityDpi: '420.5' }, undefined],
+  [{ densityDpi: '2147483648' }, undefined],
+  [{ densityDpi: '420', displayCount: '2' }, undefined],
+  [{ densityDpi: '420', displayRotation: '' }, undefined],
+  [{ densityDpi: '420', displayRotation: '4' }, undefined],
+])(
+  'a screenshot replaces prior density with its own usable reading for %j',
+  async (headers, expected) => {
+    const f = fixture({
+      ok: 'true',
+      payloadBase64: png.toString('base64'),
+      displayCount: '1',
+      displayRotation: '1',
+      ...headers,
+    });
+    const dir = await mkdtempForTest('android-helper-screenshot-density-');
+    const scope = openDisplayDensityScope();
+    await withAndroidAdbProvider(f.provider, { serial: device.id }, async () => {
+      await readAndroidFillTargetBeforeMutation(device, 10, 10, helper);
+      await scope.run(async () => {
+        recordDisplayDensity(device.id, 3);
+        await screenshotAndroid(device, path.join(dir, 'helper.png'));
+      });
+    });
+    expect(scope.measured(device.id)).toBe(expected);
   },
 );
 

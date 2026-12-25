@@ -49,7 +49,7 @@ const sent = {
 };
 let screenshotExtra: Record<string, number> = {};
 let failure: AppError | undefined;
-/** The density the press's own capture measures; `undefined` when it captures nothing. */
+/** The density a press or screenshot measures; `undefined` when it captures nothing. */
 let capturedDensity: number | undefined;
 /** What the owner's `readDisplayDensity` answers, and how often it was asked. */
 let deviceDensity: number | undefined;
@@ -149,13 +149,16 @@ const surface = createTouchCommandSurface({
         checks: { snapshot: 'complete' },
         limitations: [],
       }),
-      screenshot: async () => ({
-        path: '/tmp/coordinate-unit.png',
-        width: 1080,
-        height: 2400,
-        overlayRefs: [{ ref: 'e1', rect: RECT, overlayRect: RECT, center: { x: 300, y: 550 } }],
-        ...screenshotExtra,
-      }),
+      screenshot: async () => {
+        recordDisplayDensity(ANDROID_EMULATOR.id, capturedDensity);
+        return {
+          path: '/tmp/coordinate-unit.png',
+          width: 1080,
+          height: 2400,
+          overlayRefs: [{ ref: 'e1', rect: RECT, overlayRect: RECT, center: { x: 300, y: 550 } }],
+          ...screenshotExtra,
+        };
+      },
     },
     selectors: {
       find: async () => ({
@@ -532,6 +535,22 @@ test('a density one request measured never reaches the next request', async () =
   const response = await handler(request('press', { positionals: ['100', '200'] }));
 
   expect(response).toMatchObject({ ok: true, data: { coordinates: { pixelDensity: 2 } } });
+});
+
+test('a dp screenshot reads device density only when its own capture has none', async () => {
+  const { handler } = makeHandler(ANDROID_EMULATOR);
+  const shot = () => handler(request('screenshot', { positionals: ['/tmp/coordinate-unit.png'] }));
+  capturedDensity = 2;
+  expect(await shot()).toMatchObject({ ok: true, data: { logicalWidth: 540 } });
+  expect(densityReads).toBe(0);
+
+  capturedDensity = undefined;
+  expect(await shot()).toMatchObject({ ok: true, data: { logicalWidth: 432 } });
+  expect(densityReads).toBe(1);
+
+  deviceDensity = undefined;
+  expect(await shot()).toMatchObject({ ok: true, data: { coordinates: { unit: 'px' } } });
+  expect(densityReads).toBe(2);
 });
 
 test('an Android screenshot size stays fractional, a scaled one gets none, and a reported one stays', async () => {
