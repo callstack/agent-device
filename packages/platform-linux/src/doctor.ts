@@ -63,10 +63,12 @@ export async function linuxToolchainCheck(
     };
   }
 
+  signal?.throwIfAborted();
   const ydotoolVersion = found.includes('ydotool')
-    ? await probeYdotoolVersion(provider)
+    ? await probeYdotoolVersion(provider, signal)
     : undefined;
-  const pointerAcceleration = await probeWaylandPointerAcceleration(provider);
+  signal?.throwIfAborted();
+  const pointerAcceleration = await probeWaylandPointerAcceleration(provider, signal);
   const evidence = {
     display,
     tools: found,
@@ -111,24 +113,36 @@ export async function linuxToolchainCheck(
       ? `Linux desktop tools: ${display} session`
       : `Linux desktop tools: ${display} session with ${found.join(', ')}`;
   const summary = notes.length > 0 ? `${base}; ${notes.join('; ')}.` : `${base}.`;
+  const commandTool =
+    ydotoolVersion && 'source' in ydotoolVersion ? ydotoolVersion.source : inputToolFor(display);
   return {
     id: 'toolchain',
     status,
     summary,
     ...(hints.length > 0 ? { hint: hints.join(' ') } : {}),
-    command: 'ydotoold --version',
+    command: `${commandTool} --version`,
     evidence,
   };
 }
 
 async function probeWaylandPointerAcceleration(
   provider: LinuxToolProvider,
+  signal?: AbortSignal,
 ): Promise<PointerAccelerationCheck> {
+  signal?.throwIfAborted();
   if (!(await provider.whichCommand('swaymsg'))) return { status: 'unchecked' };
-  const result = await provider.runCommand('swaymsg', ['-t', 'get_inputs'], {
-    allowFailure: true,
-    timeoutMs: PROBE_TIMEOUT_MS,
-  });
+  signal?.throwIfAborted();
+  let result: Awaited<ReturnType<LinuxToolProvider['runCommand']>>;
+  try {
+    result = await provider.runCommand('swaymsg', ['-t', 'get_inputs'], {
+      allowFailure: true,
+      timeoutMs: PROBE_TIMEOUT_MS,
+      ...(signal ? { signal } : {}),
+    });
+  } catch {
+    signal?.throwIfAborted();
+    return { status: 'unchecked' };
+  }
   if (result.exitCode !== 0 || !result.stdout.trim()) return { status: 'unchecked' };
   let parsed: unknown;
   try {
@@ -146,9 +160,9 @@ async function probeWaylandPointerAcceleration(
       .toLowerCase()
       .includes('ydotool'),
   );
-  const targets = ydotoold.length > 0 ? ydotoold : pointers;
+  if (ydotoold.length === 0) return { status: 'unchecked' };
   let sawFlat = false;
-  for (const entry of targets) {
+  for (const entry of ydotoold) {
     const libinput = entry.libinput;
     if (typeof libinput !== 'object' || libinput === null) continue;
     const profile = (libinput as Record<string, unknown>).accel_profile;

@@ -32,23 +32,33 @@ export function parseYdotoolVersion(
 }
 
 /**
- * Probe the installed ydotool version. `ydotool` 1.x removed `--version` from the client binary on
- * some builds while `ydotoold --version` prints `v1.0.4-...`, so prefer `ydotoold` when available
- * and fall back to `ydotool --version`.
+ * Probe the installed ydotool version. Check the `ydotool` client first so a stale 0.1.x client
+ * cannot be masked by a newer `ydotoold`, and fall back to `ydotoold --version` when `ydotool`
+ * omits `--version` or fails to report a readable version (as some 1.x builds do).
  */
 export async function probeYdotoolVersion(
   provider: LinuxToolProvider,
+  signal?: AbortSignal,
 ): Promise<YdotoolVersionCheck> {
+  signal?.throwIfAborted();
   const candidates: ReadonlyArray<'ydotoold' | 'ydotool'> = (await provider.whichCommand(
     'ydotoold',
   ))
-    ? ['ydotoold', 'ydotool']
+    ? ['ydotool', 'ydotoold']
     : ['ydotool'];
   for (const binary of candidates) {
-    const result = await provider.runCommand(binary, ['--version'], {
-      allowFailure: true,
-      timeoutMs: PROBE_TIMEOUT_MS,
-    });
+    signal?.throwIfAborted();
+    let result: Awaited<ReturnType<LinuxToolProvider['runCommand']>>;
+    try {
+      result = await provider.runCommand(binary, ['--version'], {
+        allowFailure: true,
+        timeoutMs: PROBE_TIMEOUT_MS,
+        ...(signal ? { signal } : {}),
+      });
+    } catch {
+      signal?.throwIfAborted();
+      continue;
+    }
     const parsed = parseYdotoolVersion(`${result.stdout}\n${result.stderr}`);
     if (parsed) {
       return {
