@@ -1,6 +1,7 @@
 import { AppError } from '@agent-device/kernel/errors';
 import {
   type SimulatorCaptureSource,
+  readScreenshotCaptureFacts,
   validateScreenshotScale,
   readScreenshotScreenMask,
 } from '@agent-device/contracts/capture';
@@ -35,8 +36,7 @@ export const screenshotCommand: RuntimeCommand<
   });
 
   let artifact: ArtifactDescriptor | undefined;
-  let displayRotation: DeviceRotation | undefined;
-  let simulatorCaptureSource: SimulatorCaptureSource | undefined;
+  let facts: ReturnType<typeof readScreenshotCaptureFacts>;
   try {
     const captured = await runtime.backend.captureScreenshot(
       {
@@ -58,8 +58,7 @@ export const screenshotCommand: RuntimeCommand<
         surface: options.surface,
       },
     );
-    displayRotation = captured?.displayRotation;
-    simulatorCaptureSource = captured?.simulatorCaptureSource;
+    facts = readScreenshotCaptureFacts(captured ?? undefined);
     if (options.scale !== undefined) {
       await resizePngFileToScale(reserved.path, options.scale);
     }
@@ -76,8 +75,7 @@ export const screenshotCommand: RuntimeCommand<
   return {
     path: outputPath,
     ...(artifact ? { artifacts: [artifact] } : {}),
-    ...(displayRotation ? { displayRotation } : {}),
-    ...(simulatorCaptureSource ? { simulatorCaptureSource } : {}),
+    ...facts,
     ...successText(`Saved screenshot: ${outputPath}`),
   };
 };

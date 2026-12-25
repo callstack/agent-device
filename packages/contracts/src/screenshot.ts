@@ -1,10 +1,22 @@
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { isDeviceRotation, type DeviceRotation } from './device-rotation.ts';
 
 const SIMULATOR_CAPTURE_SOURCES = ['display', 'simctl', 'xctest'] as const;
 export type SimulatorCaptureSource = (typeof SIMULATOR_CAPTURE_SOURCES)[number];
 
-export function isSimulatorCaptureSource(value: unknown): value is SimulatorCaptureSource {
+function isSimulatorCaptureSource(value: unknown): value is SimulatorCaptureSource {
   return SIMULATOR_CAPTURE_SOURCES.some((source) => source === value);
+}
+
+/** The capture facts a screenshot result publishes; an absent or invalid fact is omitted. */
+export function readScreenshotCaptureFacts(
+  value: Readonly<{ displayRotation?: unknown; simulatorCaptureSource?: unknown }> | undefined,
+): { displayRotation?: DeviceRotation; simulatorCaptureSource?: SimulatorCaptureSource } {
+  const { displayRotation, simulatorCaptureSource } = value ?? {};
+  return {
+    ...(isDeviceRotation(displayRotation) ? { displayRotation } : {}),
+    ...(isSimulatorCaptureSource(simulatorCaptureSource) ? { simulatorCaptureSource } : {}),
+  };
 }
 
 export const SCREENSHOT_SCREEN_MASKS = ['black'] as const;

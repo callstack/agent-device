@@ -7,6 +7,7 @@ import {
 import { expandSessionPath } from '@agent-device/host-kit/session-paths';
 import type { CommandFlags } from '@agent-device/contracts/command';
 import {
+  readScreenshotCaptureFacts,
   type SimulatorCaptureSource,
   retiredScreenshotMaxSizeFlagError,
   SCREENSHOT_CAPTURE_BACKENDS,
@@ -488,12 +489,7 @@ function createBoundScreenshotBackend(
         });
         crop.run.warnings.push(...buildScreenshotCropWarnings(outcome));
       }
-      const { displayRotation, simulatorCaptureSource } = facts;
-      if (!displayRotation && !simulatorCaptureSource) return undefined;
-      return {
-        ...(displayRotation ? { displayRotation } : {}),
-        ...(simulatorCaptureSource ? { simulatorCaptureSource } : {}),
-      };
+      return readScreenshotCaptureFacts(facts);
     },
   };
 }
