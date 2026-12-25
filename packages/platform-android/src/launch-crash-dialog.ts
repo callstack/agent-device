@@ -12,48 +12,45 @@ const RECORD_IDENTITY = /^\d+ ProcessRecord\{\S+ (\d+):(\S+)\/\S+\}\n +user #(\d
 const HELD_CRASH_DIALOG = /^ *mCrashing=true \[com\.android\.server\.am\.AppErrorDialog@/m;
 const PROCESS_AGE = /\bstartElapsedTime=-(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?(\d+)ms\s*$/m;
 
-/** `unsupported`: Android 12 and older print no process start time, so no read can prove a crash. */
-type CrashDialogRead = 'proven' | 'unproven' | 'unsupported';
-export type AndroidLaunch = Readonly<{ packageName: string; launchedAtMs: number }>;
+type CrashDialogRead = Readonly<{
+  /** The app's main process, when it is the only one and the system holds its crash dialog. */
+  crashed?: Readonly<{ pid: string; ageMs: number }>;
+  /** Android 12 and older print no process start time. */
+  printsAge: boolean;
+}>;
 
-/**
- * Whether the system shows its crash dialog for the process of this launch. The proof is the
- * system's process record, never a window: the app's main process is its only one, started after
- * the launch, crashed, and waits for that dialog.
- */
-export async function readLaunchCrashDialog(
+/** Reads the system's process records, never a window, which an app can imitate. */
+export async function readCrashDialogProcess(
   device: DeviceInfo,
-  launch: AndroidLaunch,
+  packageName: string,
   options: Readonly<{ signal: AbortSignal; timeoutMs: number }>,
 ): Promise<CrashDialogRead> {
-  const launchAgeMs = performance.now() - launch.launchedAtMs;
   // The process age counts until the dump, so the dump runs before anything else.
-  const processes = `dumpsys activity processes ${shellQuote(launch.packageName)}`;
+  const processes = `dumpsys activity processes ${shellQuote(packageName)}`;
   const script = `${processes} && echo @user && am get-current-user && echo @end`;
   const { stdout } = await runAndroidShell(device, [shellFragment(script)], options);
   const [, dump = '', currentUser] =
     /^([^]*)\n@user\n(\d+)\n@end\s*$/.exec(stdout.replaceAll('\r', '')) ?? [];
   const records = dump.split(RECORD_START).slice(1).map(parseProcessRecord);
-  if (records.some((record) => record?.started && !record.printsAge)) return 'unsupported';
+  const printsAge = !records.some((record) => record && record.pid !== '0' && !record.printsAge);
   // A record that names no user can be the running app.
   const own = records.filter((record) => !record || record.user === currentUser);
   const [record] = own;
-  return own.length === 1 &&
-    record?.started &&
-    record.name === launch.packageName &&
-    record.holdsCrashDialog &&
-    record.ageMs <= launchAgeMs
-    ? 'proven'
-    : 'unproven';
+  const crashed =
+    own.length === 1 &&
+    record?.pid !== '0' &&
+    record?.name === packageName &&
+    record.holdsCrashDialog;
+  return crashed ? { crashed: record, printsAge } : { printsAge };
 }
 
 function parseProcessRecord(record: string) {
-  const [identity, pid, name, user] = RECORD_IDENTITY.exec(record) ?? [];
-  if (!identity) return undefined;
+  const [, pid, name, user] = RECORD_IDENTITY.exec(record) ?? [];
+  if (!pid) return undefined;
   return {
+    pid,
     name,
     user,
-    started: pid !== '0',
     holdsCrashDialog: HELD_CRASH_DIALOG.test(record),
     printsAge: record.includes('startElapsedTime='),
     ageMs: processAgeMs(record),
@@ -102,19 +99,21 @@ export async function launchUntilCrashDialog<T>(
   }
 }
 
+/** Cancels the launch once the process that holds the crash dialog started after the launch. */
 async function cancelOnCrashDialog(
   device: DeviceInfo,
-  launch: AndroidLaunch,
-  crashed: AbortController,
+  launch: Readonly<{ packageName: string; launchedAtMs: number }>,
+  crash: AbortController,
   signal: AbortSignal,
 ): Promise<void> {
-  let read: CrashDialogRead = 'unproven';
-  while (read === 'unproven') {
+  for (;;) {
     await sleep(CRASH_DIALOG_POLL_MS, signal);
     if (signal.aborted) return;
-    // A failed read proves nothing, so the launch keeps its wait.
+    const launchAgeMs = performance.now() - launch.launchedAtMs;
     const options = { signal, timeoutMs: 3_000 };
-    read = await readLaunchCrashDialog(device, launch, options).catch(() => 'unproven' as const);
+    // A failed read proves nothing, so the launch keeps its wait.
+    const read = await readCrashDialogProcess(device, launch.packageName, options).catch(() => {});
+    if (signal.aborted || read?.printsAge === false) return;
+    if (read?.crashed && read.crashed.ageMs <= launchAgeMs) return crash.abort();
   }
-  if (read === 'proven' && !signal.aborted) crashed.abort();
 }

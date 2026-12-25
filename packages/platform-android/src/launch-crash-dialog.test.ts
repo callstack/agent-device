@@ -284,40 +284,90 @@ function answeringDevice(route: 'adb' | 'helper', read: (command: string) => str
   return { reads, run };
 }
 
-const liveCrashRecord =
+/** The exit read of a crash 500 ms ago, whose process still lives. */
+const exits = (change: { at?: string; alive?: string } = {}) =>
   '2026-01-02 09:00:10.000\n0\n  package: com.example.app\n        ApplicationExitInfo #0:\n' +
-  '          timestamp=2026-01-02 09:00:09.500 pid=4242 realUid=10271 packageUid=10271 definingUid=10271 user=0\n' +
+  `          timestamp=2026-01-02 ${change.at ?? '09:00:09.500'} pid=4242 realUid=10271 packageUid=10271 definingUid=10271 user=0\n` +
   '          process=com.example.app reason=4 (APP CRASH(EXCEPTION)) subreason=0 (UNKNOWN) status=0\n' +
-  '@processes\n  UID   PID\n    0     1\n10271  4242\n@end\n';
+  `@processes\n  UID   PID\n    0     1\n${change.alive ?? '10271  4242'}\n@end\n`;
+// Reads are slower than starts here, so this process looks older than the launch.
+const held = dump(processRecord({ age: '-9s0ms' }));
 
 test.each(
   routes.flatMap((route) => [
-    [route, 'while its process lives', liveCrashRecord] as const,
+    [route, 'whose dialog is open is reported', exits(), held, true, 2] as const,
     [
       route,
-      'when the exit records cannot be read',
-      new AppError('COMMAND_FAILED', 'lost'),
+      'without a dialog is not reported while it runs',
+      exits(),
+      dump(healthy),
+      false,
+      2,
     ] as const,
+    [
+      route,
+      'with a dialog of another process is not reported',
+      exits(),
+      dump(processRecord({ pid: 4300 })),
+      false,
+      2,
+    ] as const,
+    [
+      route,
+      'before the launch is not reported',
+      exits({ at: '08:59:59.000' }),
+      held,
+      false,
+      1,
+    ] as const,
+    [
+      route,
+      'next to another live process is not reported',
+      exits({ alive: '10271  4242\n10271  4300' }),
+      held,
+      false,
+      1,
+    ] as const,
+    [route, 'that already exited needs no dialog', exits({ alive: '' }), held, true, 1] as const,
   ]),
-)('a crash after an answered %s launch ends it %s', async (route, _label, exits) => {
-  const device = answeringDevice(route, (command) =>
-    command.includes('exit-info') ? exits : dump(processRecord({ age: '-900ms' })),
-  );
-  const launchedAtMs = performance.now();
-  const report = await device.run(() => openAndroidApp(ANDROID_EMULATOR, pkg));
-  expect(report.launchedAppBundleId).toBe(pkg);
-  expect(report.endedBy).toBeUndefined();
-  // A launch that answers before the first poll costs no read.
-  expect(device.reads).toEqual([]);
+)(
+  'after an answered %s launch, a crash %s',
+  async (route, _label, exit, processes, ended, reads) => {
+    const device = answeringDevice(route, (command) =>
+      command.includes('exit-info') ? exit : processes,
+    );
+    const launchedAtMs = performance.now() - 1_000;
+    const report = await device.run(() => openAndroidApp(ANDROID_EMULATOR, pkg));
+    expect(report).toMatchObject({ launchedAppBundleId: pkg });
+    expect(report.endedBy).toBeUndefined();
+    // A launch that answers before the first poll costs no read.
+    expect(device.reads).toEqual([]);
 
-  const { signal } = new AbortController();
-  const ended = device.run(() =>
-    readAndroidLaunchEnded(ANDROID_EMULATOR, { packageName: pkg, launchedAtMs }, signal),
+    const { signal } = new AbortController();
+    const read = device.run(() =>
+      readAndroidLaunchEnded(ANDROID_EMULATOR, { packageName: pkg, launchedAtMs }, signal),
+    );
+    await vi.advanceTimersByTimeAsync(2_000);
+    await expect(read).resolves.toBe(ended);
+    expect(device.reads).toEqual(
+      [
+        { command: expect.stringContaining('exit-info'), timeoutMs: 3_000 },
+        { command: expect.stringContaining('activity processes'), timeoutMs: 2_000 },
+      ].slice(0, reads),
+    );
+  },
+);
+
+test('a failed exit read confirms no exit', async () => {
+  const device = answeringDevice('adb', (command) =>
+    command.includes('exit-info') ? new AppError('COMMAND_FAILED', 'lost') : held,
   );
+  const launch = { packageName: pkg, launchedAtMs: performance.now() };
+  const { signal } = new AbortController();
+  const read = expect(
+    device.run(() => readAndroidLaunchEnded(ANDROID_EMULATOR, launch, signal)),
+  ).rejects.toThrow('lost');
   await vi.advanceTimersByTimeAsync(2_000);
-  await expect(ended).resolves.toBe(true);
-  expect(device.reads).toEqual([
-    { command: expect.stringContaining('exit-info'), timeoutMs: 3_000 },
-    { command: expect.stringContaining('activity processes'), timeoutMs: 2_000 },
-  ]);
+  await read;
+  expect(device.reads).toHaveLength(1);
 });

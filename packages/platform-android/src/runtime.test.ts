@@ -786,7 +786,7 @@ test('only explicit clipboard inspections probe the active keyboard', async () =
   expect(probeClipboardRead.mock.calls).toEqual([[ANDROID_EMULATOR, 'live']]);
 });
 
-test('a launch state read asks for the exit records and processes of that package only', async () => {
+test('a launch state read asks for the exit records of that package only', async () => {
   const execAdb = vi.fn(async () => ({ exitCode: 0, stdout: '', stderr: '' }));
   bindAndroidAdbHostStub({ execAdb });
   const binding = await bindOrdinary(
@@ -799,16 +799,12 @@ test('a launch state read asks for the exit records and processes of that packag
       launchedAtMs: performance.now(),
     }),
   ).resolves.toEqual({});
-  expect(execAdb).toHaveBeenCalledTimes(2);
-  for (const [index, read] of ['exit-info', 'processes'].entries()) {
-    expect(execAdb).toHaveBeenNthCalledWith(
-      index + 1,
-      expect.objectContaining({
-        command: ['shell', expect.stringContaining(`dumpsys activity ${read} 'com.example.app'`)],
-      }),
-      expect.objectContaining({ timeoutMs: expect.any(Number), signal: expect.any(AbortSignal) }),
-    );
-  }
+  expect(execAdb).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      command: ['shell', expect.stringContaining("dumpsys activity exit-info 'com.example.app'")],
+    }),
+    expect.objectContaining({ timeoutMs: 3_000, signal: expect.any(AbortSignal) }),
+  );
 });
 
 test('a missing IME artifact leaves unrelated operations available without blaming adb', async () => {
