@@ -8,7 +8,7 @@ import { runnerSnapshotEntry, runnerTapEntry, withIosContractDaemon } from './da
 const screen = FIRST_SCREEN_NODES[0]!.rect;
 const row = { x: 16, y: 555, width: 370, height: 52 };
 const general = { identifier: 'com.apple.settings.general', label: 'General', rect: row };
-const cover = { identifier: 'loading-cover', rect: row };
+const cover = { identifier: 'loading-cover', label: 'Loading', rect: row };
 const inner = { x: 180, y: 560, width: 40, height: 40 };
 
 const cell = { index: 3, depth: 2, parentIndex: 1, type: 'Cell', label: 'General', rect: row };
