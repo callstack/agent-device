@@ -185,7 +185,8 @@ another frame. The session keeps serving the next connection:
   with the number of logical displays the helper can see in `displayCount` and the default
   display's logical `Surface.ROTATION_*` index in `displayRotation`. `displayRotation` is omitted
   when the rotation changed during the capture or could not be read. Both are omitted when the
-  helper could not read its displays.
+  helper could not read its displays. For one display with stable rotation, `densityDpi` reports
+  the effective density if positive readings before and after the capture agree.
 - `viewport <requestId>` — return interactive-window viewport bounds
 - `gesture <requestId> <payloadBase64>` — inject a planned touch gesture (same payload as the
   one-shot `gesture` mode)

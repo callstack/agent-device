@@ -35,7 +35,7 @@ type AndroidHelperFocus = { focusedPackage?: string; windowType?: string };
  */
 export type AndroidHelperScreenshot = {
   png: Buffer;
-  displays?: { count: number; rotationIndex?: number };
+  displays?: { count: number; rotationIndex?: number; pixelDensity?: number };
 };
 type AndroidHelperAppResult =
   | { kind: 'component-unavailable' }
@@ -164,7 +164,10 @@ function decodeHelperDisplays(
   const count = decodeHelperIndex(headers.displayCount);
   if (count === undefined) return undefined;
   const rotationIndex = decodeHelperIndex(headers.displayRotation);
-  return rotationIndex === undefined ? { count } : { count, rotationIndex };
+  if (rotationIndex === undefined) return { count };
+  const dpi = decodeHelperIndex(headers.densityDpi);
+  const pixelDensity = dpi === undefined ? undefined : dpi / 160;
+  return { count, rotationIndex, pixelDensity };
 }
 
 function decodeHelperIndex(value: string | undefined): number | undefined {
