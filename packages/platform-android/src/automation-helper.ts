@@ -5,6 +5,7 @@ import {
   stopAndroidSnapshotHelperSession,
 } from './snapshot-helper-session-lifecycle.ts';
 import { emitDiagnostic, getDiagnosticsMeta } from '@agent-device/host-kit/diagnostics';
+import type { Deadline } from '@agent-device/host-kit/retry';
 import { getRequestDeadlineMs } from '@agent-device/host-kit/request';
 import {
   bindAndroidHelperRoute,
@@ -25,7 +26,7 @@ type AndroidAutomationRequest =
   | { action: 'input'; input: AndroidHelperInput }
   | { action: 'app'; input: { kind: 'open'; packageName: string }; signal: AbortSignal }
   | { action: 'screenshot' }
-  | { action: 'window-displays'; timeoutMs: number; signal?: AbortSignal }
+  | { action: 'window-displays'; deadline: Deadline; signal?: AbortSignal }
   | { action: 'focus' }
   | { action: 'density'; signal?: AbortSignal };
 
@@ -108,21 +109,17 @@ export async function runAndroidAutomationHelper(
   const deviceKey = getAndroidSnapshotHelperSessionDeviceKey(device);
   const session = await getLiveAndroidSnapshotHelperSession(deviceKey);
   if (!session?.commands.has(action)) return undefined;
-  const timeoutMs = helperTimeoutMs(request);
+  const capMs = action === 'input' ? admitInputTimeoutMs() : ACTION_POLICY[action].timeoutMs;
   try {
-    const { artifact } = await planAndroidAutomationHelper(
-      bindAndroidHelperRoute(device, signal),
-      signal,
-    );
-    signal?.throwIfAborted();
+    const plan = await prepareHelperCall(device, request, capMs, signal);
+    if (!plan) return undefined;
     const headers = await runAndroidSnapshotHelperSessionTouchCommand({
       deviceKey,
       session,
       action,
-      helper: androidAutomationHelperIdentity(artifact),
+      ...plan,
       signal,
-      payloadBase64: encodeHelperPayload(request, timeoutMs),
-      timeoutMs,
+      payloadBase64: encodeHelperPayload(request, plan.timeoutMs),
     });
     return headers && decodeHelperAnswer(action, headers);
   } catch (error) {
@@ -171,10 +168,22 @@ function decodeHelperAnswer(
   }
 }
 
-function helperTimeoutMs(request: AndroidAutomationRequest): number {
-  if (request.action === 'input') return admitInputTimeoutMs();
-  const capMs = ACTION_POLICY[request.action].timeoutMs;
-  return request.action === 'window-displays' ? Math.min(request.timeoutMs, capMs) : capMs;
+async function prepareHelperCall(
+  device: DeviceInfo,
+  request: AndroidAutomationRequest,
+  capMs: number,
+  signal?: AbortSignal,
+) {
+  const deadline = request.action === 'window-displays' ? request.deadline : undefined;
+  if (deadline?.isExpired()) return undefined;
+  const { artifact } = await planAndroidAutomationHelper(
+    bindAndroidHelperRoute(device, signal),
+    signal,
+  );
+  signal?.throwIfAborted();
+  const timeoutMs = deadline ? Math.min(deadline.remainingMs(), capMs) : capMs;
+  if (timeoutMs <= 0) return undefined;
+  return { helper: androidAutomationHelperIdentity(artifact), timeoutMs };
 }
 
 const FILL_NO_EDITABLE_TARGET_MESSAGE = 'No editable field at the fill point';

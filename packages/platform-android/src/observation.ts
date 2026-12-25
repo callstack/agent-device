@@ -193,11 +193,9 @@ async function readHelperWindowDisplays(
 ): Promise<string | undefined> {
   try {
     const { runAndroidAutomationHelper } = await import('./automation-helper.ts');
-    const timeoutMs = budget.remainingMs();
-    if (timeoutMs <= 0) return undefined;
     return await runAndroidAutomationHelper(device, {
       action: 'window-displays',
-      timeoutMs,
+      deadline: budget,
       signal,
     });
   } catch {

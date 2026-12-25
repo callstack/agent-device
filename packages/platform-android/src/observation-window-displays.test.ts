@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest';
+import * as helperArtifact from './automation-helper-artifact.ts';
 import { createAndroidObservationAdapter } from './observation.ts';
 import { withAndroidObservationHelper } from './snapshot-capture.fixtures.ts';
 import {
@@ -118,6 +119,30 @@ test.each([
     });
   },
 );
+
+test('a display read cannot start if locating the helper consumes the observation budget', async () => {
+  const f = fixture('window-admission', () => payload(focusedWindow('com.old')));
+  await f.run(async (requests) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const plan = helperArtifact.planAndroidAutomationHelper;
+    const admission = vi
+      .spyOn(helperArtifact, 'planAndroidAutomationHelper')
+      .mockImplementationOnce(async (...args) => {
+        const result = await plan(...args);
+        vi.setSystemTime(Date.now() + 10_000);
+        return result;
+      });
+    try {
+      await expect(f.foreground()).resolves.toEqual({});
+      expect(admission).toHaveBeenCalledOnce();
+      expect(requests.map((request) => request.split(' ')[0])).toEqual(['snapshot-immediate']);
+      expect(f.dumps).toEqual(['shell dumpsys window windows']);
+    } finally {
+      admission.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+});
 
 test('a cancelled display read cannot start a second read over adb', async () => {
   const controller = new AbortController();
