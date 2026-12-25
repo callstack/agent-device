@@ -55,8 +55,15 @@ static BOOL checkInventory(void) {
   DisplayReader *(^bind)(void) = ^{
     return [[DisplayReader alloc] initWithDeveloperDir:@"/xcode" udid:context.deviceUDID];
   };
+  context.bootGeneration = 0;
+  if (!displayUnavailable(bind())) return NO;
+  context.bootGeneration = 1;
   DisplayReader *reader = bind();
   id facts;
+  integrated.powerState = 0;
+  if (!displayUnavailable(reader)) return NO;
+  integrated.powerState = 1;
+  if (displayUnavailable(reader)) return NO;
   if ([reader activeScreen:&facts] != integrated) return NO;
   external.powerState = 1;
   if ([reader activeScreen:&facts]) return NO;

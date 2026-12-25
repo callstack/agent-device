@@ -37,6 +37,7 @@ import {
   type AppleRunnerCommandOptions,
 } from '@agent-device/apple-runner';
 import {
+  pendingStatusBarRepaint,
   withNormalizedSimulatorStatusBar,
   withSimulatorStatusBarHeld,
 } from './screenshot-status-bar.ts';
@@ -258,6 +259,8 @@ export async function captureSimulatorScreenshotWithFallback(
       device,
       async () => {
         if (read && deps.isKnownSinglePanel(device)) {
+          await pendingStatusBarRepaint(device);
+          signal?.throwIfAborted();
           const frame = await read(device, options.pixelDensity ?? 1, signal);
           signal?.throwIfAborted();
           if (frame) {

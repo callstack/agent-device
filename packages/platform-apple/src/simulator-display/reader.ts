@@ -144,7 +144,10 @@ export function startDisplayReader(binary: string, developerDir: string, udid: s
         }
       };
       const abort = () => reject(createRequestCanceledError({ phase: 'simulator-display' }));
-      const timer = setTimeout(() => reject(new DisplayMiss('read-timeout')), 1_000);
+      const timer = setTimeout(
+        () => reject(new DisplayMiss('read-timeout')),
+        sequence === 1 ? 2_000 : 1_000,
+      );
       try {
         pending = reject;
         signal?.addEventListener('abort', abort, { once: true });

@@ -182,6 +182,11 @@ static BOOL readRequest(uint32_t *request) {
   return received == 12 && !memcmp(request, "ADP1", 4);
 }
 
+static BOOL displayUnavailable(DisplayReader *reader) {
+  id properties;
+  return ![reader activeScreen:&properties];
+}
+
 int main(int argc, char **argv) {
   @autoreleasepool {
     if (argc != 3 || !dlopen("/Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator",
@@ -189,7 +194,6 @@ int main(int argc, char **argv) {
     NSUUID *udid = [[NSUUID alloc] initWithUUIDString:@(argv[2])];
     if (!udid) return 2;
     DisplayReader *reader = [[DisplayReader alloc] initWithDeveloperDir:@(argv[1]) udid:udid];
-    if (!reader) return 3;
     uint32_t request[3];
     while (readRequest(request)) {
       @autoreleasepool {
@@ -203,8 +207,8 @@ int main(int argc, char **argv) {
             png = [reader capture:ntohl(request[2]) header:header changed:&changed];
           }
         } while (changed && NSProcessInfo.processInfo.systemUptime < deadline);
-        // A replaced display discards this reader. The next boot can bind immediately.
-        BOOL stale = !png && (changed || ![reader inventoryIsCurrent]);
+        // A simulator can boot, replace its display or wake between requests. Permit a fresh bind.
+        BOOL stale = !png && (changed || displayUnavailable(reader));
         if ((!stale && !png) || png.length > 32 * 1024 * 1024) return 4;
         header[2] = htonl(stale ? UINT32_MAX : (uint32_t)png.length);
         if (fwrite(header, sizeof(header), 1, stdout) != 1 ||

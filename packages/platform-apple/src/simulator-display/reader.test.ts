@@ -113,15 +113,24 @@ test('an exited child or a broken input pipe settles a pending capture without m
   }
 });
 
-test('a stalled response retires the reader at the capture bound', async () => {
-  vi.useFakeTimers();
-  try {
-    const { reader } = pipes();
-    const failed = assert.rejects(reader.read(1), { reason: 'read-timeout' });
-    await vi.advanceTimersByTimeAsync(1_000);
-    await failed;
-    await reader.stopped;
-  } finally {
-    vi.useRealTimers();
-  }
-});
+test.each([true, false])(
+  'the read deadline allows extra time only for the first frame (first=%s)',
+  async (first) => {
+    vi.useFakeTimers();
+    try {
+      const { reader, stdout } = pipes();
+      if (!first) {
+        const launch = reader.read(1);
+        await vi.advanceTimersByTimeAsync(1_500);
+        stdout.write(reply(1));
+        assert.ok(await launch);
+      }
+      const failed = assert.rejects(reader.read(1), { reason: 'read-timeout' });
+      await vi.advanceTimersByTimeAsync(first ? 2_000 : 1_000);
+      await failed;
+      await reader.stopped;
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);

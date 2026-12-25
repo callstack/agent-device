@@ -7,6 +7,9 @@ import { bindTestCommandHost } from '@agent-device/test-kit';
 import { IOS_TEST_SIMULATOR } from '../core/__tests__/apple-core-stub-helpers.ts';
 import { captureSimulatorScreenshotWithFallback } from '../core/screenshot.ts';
 import { mkdtempForTest } from '../__tests__/tmp-dir.ts';
+import { withFakeAppleTool } from '../__tests__/fake-apple-tool.ts';
+import { withNormalizedSimulatorStatusBar } from '../core/screenshot-status-bar.ts';
+import { createFakeStatusBarSimctl } from '../core/__tests__/fake-status-bar-simctl.ts';
 import { simulatorDisplay } from './runtime.ts';
 
 bindTestCommandHost();
@@ -81,6 +84,37 @@ test.each([
   assert.deepEqual(facts, { displayRotation: 'portrait', simulatorCaptureSource: 'simctl' });
   assert.equal(read.mock.calls.length, 0);
   assert.deepEqual(events, ['boot', 'table', 'simctl', 'normalize']);
+});
+
+test('an immediate display read waits for this simulator to repaint its restored bar', async () => {
+  const dir = await mkdtempForTest('simulator-display-repaint-');
+  const device = { ...IOS_TEST_SIMULATOR, id: 'restore' };
+  const statusBar = createFakeStatusBarSimctl(device.id, {});
+  const { read, options } = fixture(true);
+  vi.useFakeTimers();
+  try {
+    await withFakeAppleTool(statusBar.script, () =>
+      withNormalizedSimulatorStatusBar(device, async () => {}),
+    );
+    await simulatorDisplay.run(read, async () => {
+      const file = path.join(dir, 'frame.png');
+      const pending = captureSimulatorScreenshotWithFallback(device, file, options);
+      await captureSimulatorScreenshotWithFallback(
+        IOS_TEST_SIMULATOR,
+        path.join(dir, 'other.png'),
+        options,
+      );
+      await vi.advanceTimersByTimeAsync(16);
+      assert.equal(read.mock.calls.length, 1);
+      await vi.advanceTimersByTimeAsync(34);
+      await pending;
+      await captureSimulatorScreenshotWithFallback(device, file, options);
+      assert.equal(read.mock.calls.length, 3);
+    });
+  } finally {
+    vi.useRealTimers();
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test('a display miss retains the standard capture and its own rotation', async () => {
