@@ -8,10 +8,9 @@ export type AndroidBlockingDialogFocus = {
 };
 
 /**
- * The one marker that names the focused WINDOW. A blocking dialog is a window title, so this is the
- * only line that can carry one: `mFocusedApp=AppWindowToken{…}` names the focused app token and
- * `mResumedActivity:` names an activity record, and neither can hold "Application Not Responding:
- * …" (#592).
+ * A blocking dialog is a window title, so only the focused window can name it (#592).
+ * `mFocusedApp` names an ActivityRecord or an AppWindowToken. Neither that line nor
+ * `mResumedActivity` can hold the "Application Not Responding: …" title.
  */
 export const ANDROID_FOCUSED_WINDOW_MARKER = 'mCurrentFocus=Window{';
 

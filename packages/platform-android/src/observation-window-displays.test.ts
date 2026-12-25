@@ -70,15 +70,15 @@ test('a late switch after focus gets a fresh display dump without spawning adb f
 });
 
 test('a full window class matches the abbreviated activity name without another adb read', async () => {
-  const fullName = focusedWindow('com.example').replace(
-    '/.MainActivity}',
-    '/com.example.MainActivity}',
-  );
+  // Focus and top-activity lines from an API 35 helper's dumpsys window displays response.
+  const fullName = `mCurrentFocus=Window{4ab804c u0 com.android.settings/com.android.settings.homepage.SettingsHomepageActivity}
+mFocusedApp=ActivityRecord{5df7078 u0 com.android.settings/.homepage.SettingsHomepageActivity t347}
+  * ActivityRecord{5df7078 u0 com.android.settings/.homepage.SettingsHomepageActivity t347}`;
   const f = fixture('window-qualified', () => payload(fullName));
   await f.run(async () => {
     await expect(f.foreground()).resolves.toEqual({
-      package: 'com.example',
-      activity: 'com.example.MainActivity',
+      package: 'com.android.settings',
+      activity: 'com.android.settings.homepage.SettingsHomepageActivity',
     });
     expect(f.dumps).toEqual(['shell dumpsys window windows']);
   });
@@ -255,6 +255,13 @@ test.each(['answered', 'refused'])(
 
 test.each([
   ['unknown format', 'mCurrentFocus=Window{1 u0 com.example/.MainActivity}'],
+  [
+    'legacy focus token instead of a direct activity record',
+    focusedWindow('com.example').replace(
+      /mFocusedApp=(.*)/,
+      'mFocusedApp=AppWindowToken{d4e5f6 token=Token{aabbcc $1}}',
+    ),
+  ],
   [
     'notification shade over a resumed app',
     focusedWindow('com.example').replace('com.example/.MainActivity', 'NotificationShade') +
