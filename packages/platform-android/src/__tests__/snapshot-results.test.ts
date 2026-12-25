@@ -470,6 +470,48 @@ test('snapshotAndroid derives hidden content hints for interactive snapshots fro
   assert.equal(scrollArea?.hiddenContentBelow, true);
 });
 
+test('snapshotAndroid falls back to geometry when only node text contains a scroll attribute', async () => {
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<hierarchy rotation="0">
+  <node class="android.widget.FrameLayout" bounds="[0,0][390,844]" clickable="false" focusable="false">
+    <node class="android.widget.ScrollView" content-desc="Messages" bounds="[0,100][390,500]" clickable="false" focusable="false">
+      <node class="android.widget.Button" text="Set can-scroll-forward=true" bounds="[0,120][390,180]" clickable="true" focusable="true" />
+      <node class="android.widget.TextView" text="Offscreen message" bounds="[0,560][390,620]" clickable="false" focusable="false" />
+    </node>
+  </node>
+</hierarchy>`;
+
+  const result = await snapshotAndroidWithHelper(androidSnapshotHelperAdb(xml), {
+    interactiveOnly: true,
+  });
+  const scrollArea = result.nodes.find((node) => node.type === 'android.widget.ScrollView');
+
+  assert.ok(scrollArea);
+  assert.equal(scrollArea.hiddenContentAbove, undefined);
+  assert.equal(scrollArea.hiddenContentBelow, true);
+});
+
+test('snapshotAndroid skips the geometry fallback when both scroll actions are false', async () => {
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<hierarchy rotation="0">
+  <node class="android.widget.FrameLayout" bounds="[0,0][390,844]" clickable="false" focusable="false">
+    <node class="android.widget.ScrollView" content-desc="Messages" scrollable="true" can-scroll-forward="false" can-scroll-backward="false" bounds="[0,100][390,500]" clickable="false" focusable="false">
+      <node class="android.widget.Button" text="Visible message" bounds="[0,120][390,180]" clickable="true" focusable="true" />
+      <node class="android.widget.TextView" text="Offscreen message" bounds="[0,560][390,620]" clickable="false" focusable="false" />
+    </node>
+  </node>
+</hierarchy>`;
+
+  const result = await snapshotAndroidWithHelper(androidSnapshotHelperAdb(xml), {
+    interactiveOnly: true,
+  });
+  const scrollArea = result.nodes.find((node) => node.type === 'android.widget.ScrollView');
+
+  assert.ok(scrollArea);
+  assert.equal(scrollArea.hiddenContentAbove, undefined);
+  assert.equal(scrollArea.hiddenContentBelow, undefined);
+});
+
 test('snapshotAndroid omits zero-area interactive nodes from interactive snapshots', async () => {
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <hierarchy rotation="0">

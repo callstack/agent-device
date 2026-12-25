@@ -9,26 +9,14 @@ import {
 import { AppError } from '@agent-device/kernel/errors';
 import { fillAndroid, typeAndroid } from '../text-input.ts';
 import { withAndroidAdbProvider, type AndroidAdbExecutor } from '../adb-executor.ts';
-import {
-  androidFillFailureDetails,
-  androidFillFailureMessage,
-  readAndroidTextAtPointInHierarchy,
-  verifyAndroidFilledTextInHierarchy,
-} from '../fill-verification.ts';
+import { androidFillFailureDetails, androidFillFailureMessage } from '../fill-verification.ts';
 import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
 import {
   createPersistentSnapshotHelperProvider,
   isAndroidHelperForwardRemoval,
   type FakeAndroidProcess,
 } from './snapshot-helper-session.fixtures.ts';
-import { androidUiHierarchyEntries } from '../ui-hierarchy.ts';
-
-type TailOf<F> = F extends (first: never, ...rest: infer R) => unknown ? R : never;
-const verifyFilledXml = (xml: string, ...rest: TailOf<typeof verifyAndroidFilledTextInHierarchy>) =>
-  verifyAndroidFilledTextInHierarchy(androidUiHierarchyEntries(xml), ...rest);
-
-const readTextInXml = (xml: string, ...rest: TailOf<typeof readAndroidTextAtPointInHierarchy>) =>
-  readAndroidTextAtPointInHierarchy(androidUiHierarchyEntries(xml), ...rest);
+import { readTextInXml, verifyFilledXml } from './ui-hierarchy-fixtures.ts';
 
 test('fillAndroid reports when the IME captures input instead of the app field', async () => {
   const calls: (readonly string[])[] = [];

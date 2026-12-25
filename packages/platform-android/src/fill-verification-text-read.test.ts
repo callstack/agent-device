@@ -1,10 +1,6 @@
 import { expect, test } from 'vitest';
-import { readAndroidTextAtPointInHierarchy } from './fill-verification.ts';
-import { androidUiHierarchyEntries } from './ui-hierarchy.ts';
+import { readTextInXml } from './__tests__/ui-hierarchy-fixtures.ts';
 
-type TailOf<F> = F extends (first: never, ...rest: infer R) => unknown ? R : never;
-const readTextInXml = (xml: string, ...rest: TailOf<typeof readAndroidTextAtPointInHierarchy>) =>
-  readAndroidTextAtPointInHierarchy(androidUiHierarchyEntries(xml), ...rest);
 const row = (id: string, text: string, bounds: string) =>
   `<node package="com.example" resource-id="${id}" class="android.widget.TextView" text="${text}" bounds="${bounds}"/>`;
 const identity = {

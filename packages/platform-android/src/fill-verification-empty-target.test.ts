@@ -1,12 +1,8 @@
 import { expect, test } from 'vitest';
-import { verifyAndroidFilledTextInHierarchy } from './fill-verification.ts';
 import type { AndroidFillVerificationNode } from './fill-diagnostics.ts';
 import type { AndroidSnapshotBackendMetadata } from './snapshot-types.ts';
-import { androidUiHierarchyEntries } from './ui-hierarchy.ts';
+import { verifyFilledXml } from './__tests__/ui-hierarchy-fixtures.ts';
 
-type TailOf<F> = F extends (first: never, ...rest: infer R) => unknown ? R : never;
-const verifyFilledXml = (xml: string, ...rest: TailOf<typeof verifyAndroidFilledTextInHierarchy>) =>
-  verifyAndroidFilledTextInHierarchy(androidUiHierarchyEntries(xml), ...rest);
 const metadata: AndroidSnapshotBackendMetadata = {
   backend: 'android-helper',
   rootPresent: true,

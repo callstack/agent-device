@@ -146,6 +146,7 @@ function readNodeAttributes(node: string): Omit<AndroidUiNodeMetadata, 'rect'> {
     const value = boolAttr(name);
     return value === undefined ? {} : ({ [key]: value } as Pick<AndroidUiNodeMetadata, Key>);
   };
+  const axId = numberAttr('ax-id');
   return {
     text: getAttr('text'),
     ...optionalBoolAttr('textClipped', 'text-clipped'),
@@ -182,11 +183,11 @@ function readNodeAttributes(node: string): Omit<AndroidUiNodeMetadata, 'rect'> {
     ...optionalBoolAttr('windowFocused', 'window-focused'),
     ...optionalRectAttr('windowRect', 'window-bounds'),
     ...optionalBoolAttr('windowRegionRect', 'window-region-rect'),
-    ...(numberAttr('ax-id') === undefined
+    ...(axId === undefined
       ? {}
       : {
           screenReader: {
-            axId: numberAttr('ax-id')!,
+            axId,
             traversalBefore: numberAttr('traversal-before'),
             traversalAfter: numberAttr('traversal-after'),
             screenReaderFocusable: boolAttr('screen-reader-focusable') === true,
