@@ -188,7 +188,7 @@ function ingestContextField(
 }
 
 function parseContextCount(key: 'timeout' | 'retries', value: string, lineNumber: number): number {
-  const count = /^\d+$/.test(value) ? Number(value) : NaN;
+  const count = /^\d+$/.test(value) ? Number(value) : Number.NaN;
   if (!Number.isSafeInteger(count) || (key === 'timeout' && count === 0)) {
     const expected =
       key === 'timeout' ? 'a positive integer in milliseconds' : 'a nonnegative integer';
