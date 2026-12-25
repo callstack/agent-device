@@ -122,7 +122,8 @@ agent-device plugins add @agent-device/linux
 agent-device devices --platform linux
 ```
 
-- The Linux device is the machine the daemon runs on, so `devices --platform linux` answers one desktop only on a Linux host. An X11 session uses `xdotool`, `xclip` or `xsel`, and `scrot`, `import`, or `gnome-screenshot`. A Wayland session uses `ydotool`, `wl-clipboard`, and `grim` or `gnome-screenshot`.
+- The Linux device is the machine the daemon runs on, so `devices --platform linux` answers one desktop only on a Linux host. An X11 session uses `xdotool`, `xclip` or `xsel`, and `scrot`, `import`, or `gnome-screenshot`. A Wayland session uses `ydotool` (**1.0 or newer**), `wl-clipboard`, and `grim` or `gnome-screenshot`.
+- On Wayland, `ydotool` 0.1.x (packaged by Debian 11/12 and Ubuntu 22.04–25.10) ignores `--absolute`, `-x`/`-y`, `--wheel`, and v1 click codes while exiting 0; install `ydotool` >= 1.0 instead. Configure a `flat` pointer acceleration profile for the `ydotoold` virtual device (for example in Sway: `input "*:*:ydotoold_virtual_device" accel_profile flat`), because `adaptive` acceleration makes `ydotool mousemove --absolute` overshoot the target coordinates.
 - Snapshots read the AT-SPI2 tree through a Python helper the plugin ships, so install `python3-gi` and `gir1.2-atspi-2.0`, and keep an AT-SPI2 registry running on the session's D-Bus bus.
 - The plugin resolves every tool from the daemon host's `PATH`. Set that in the environment that starts the daemon.
 - Without the plugin, a command such as `devices` or `open` that names `--platform linux` fails with `details.reason: "plugin-not-installed"` and the install command. `doctor` does not fail: when its toolchain platform is Linux, the toolchain row in `data.checks` carries the same reason in `evidence.reason`. Commands that name no platform skip Linux.

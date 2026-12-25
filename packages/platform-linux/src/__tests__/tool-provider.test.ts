@@ -121,7 +121,9 @@ test('two providers built on different hosts keep separate display decisions (#3
     true,
   );
   assert.deepEqual(tuples(wayland.commands), [
+    ['ydotool', ['--version']],
     ['ydotool', ['mousemove', '--absolute', '-x', '3', '-y', '4']],
+    ['ydotool', ['--version']],
     ['ydotool', ['click', '0xC0']],
   ]);
 });

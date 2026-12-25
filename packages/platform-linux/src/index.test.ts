@@ -21,6 +21,10 @@ function createPluginHost(
     tools?: Iterable<string>;
     commands?: HostCommand[];
     launches?: Array<Readonly<{ executable: string; args: readonly string[] }>>;
+    respond?: (
+      executable: string,
+      args: readonly string[],
+    ) => Partial<{ stdout: string; stderr: string; exitCode: number }>;
   }> = {},
 ): PlatformHost {
   const tools = input.tools ? new Set(input.tools) : undefined;
@@ -60,7 +64,12 @@ function createPluginHost(
     } satisfies PlatformHost['processes'],
     runCommand: async (executable, args, options) => {
       commands.push({ executable, args, env: options.env });
-      return { stdout: '', stderr: '', exitCode: 0 };
+      const reply = input.respond?.(executable, args);
+      return {
+        stdout: reply?.stdout ?? '',
+        stderr: reply?.stderr ?? '',
+        exitCode: reply?.exitCode ?? 0,
+      };
     },
     isFileExecutable: async (candidate) =>
       tools === undefined ? false : tools.has(candidate.split('/').pop() ?? candidate),
@@ -238,7 +247,9 @@ test('the toolchain check reads the display decision from the host environment (
   const registration = setupLinuxPlatform(
     createPluginHost({
       env: { PATH: '/usr/bin', XDG_SESSION_TYPE: 'wayland', WAYLAND_DISPLAY: 'wayland-0' },
-      tools: ['ydotool', 'wl-paste', 'wl-copy', 'grim', 'python3'],
+      tools: ['ydotool', 'ydotoold', 'wl-paste', 'wl-copy', 'grim', 'python3'],
+      respond: (cmd, args) =>
+        cmd === 'ydotoold' && args[0] === '--version' ? { stdout: 'v1.0.4-0-g57ba7d0\n' } : {},
     }),
   );
 
@@ -246,6 +257,7 @@ test('the toolchain check reads the display decision from the host environment (
 
   assert.equal(check.status, 'pass');
   assert.match(check.summary, /wayland/);
+  assert.match(check.summary, /pointer acceleration was not checked/);
 });
 
 test('the Linux interactor drives the host the plugin was set up with', async () => {
@@ -321,6 +333,6 @@ test('two setups keep separate host environments', async () => {
   );
   assert.deepEqual(
     waylandCommands.map((command) => command.executable),
-    ['ydotool', 'ydotool'],
+    ['ydotool', 'ydotool', 'ydotool', 'ydotool'],
   );
 });

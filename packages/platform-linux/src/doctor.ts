@@ -1,6 +1,18 @@
 import type { DoctorCheck } from '@agent-device/contracts/observability';
+import {
+  probeYdotoolVersion,
+  unsupportedYdotoolMessage,
+  YDOTOOL_MIN_VERSION,
+} from './linux-env.ts';
 import type { LinuxToolProvider } from './tool-provider-types.ts';
 import { linuxToolSlotCommands } from './tool-provider.ts';
+
+const PROBE_TIMEOUT_MS = 2_000;
+
+type PointerAccelerationCheck =
+  | Readonly<{ status: 'flat' }>
+  | Readonly<{ status: 'adaptive'; device: string }>
+  | Readonly<{ status: 'unchecked' }>;
 
 /**
  * The toolchain row `doctor --platform linux` reports. The plugin answers it over the host command
@@ -30,28 +42,125 @@ export async function linuxToolchainCheck(
     if (present) found.push(present);
     else missing.push(slot.join(' or '));
   }
-  const evidence = {
-    display,
-    tools: found,
-    missingTools: missing,
-  };
-  if (missing.length > 0) {
+  if (display === 'x11') {
+    const evidence = { display, tools: found, missingTools: missing };
+    if (missing.length > 0) {
+      return {
+        id: 'toolchain',
+        status: missing.includes(inputToolFor(display)) ? 'fail' : 'warn',
+        summary: `Linux desktop tools: missing ${missing.join(', ')}.`,
+        hint: linuxInstallHint(display),
+        command: `${inputToolFor(display)} --version`,
+        evidence,
+      };
+    }
     return {
       id: 'toolchain',
-      status: missing.includes(inputToolFor(display)) ? 'fail' : 'warn',
-      summary: `Linux desktop tools: missing ${missing.join(', ')}.`,
-      hint: linuxInstallHint(display),
+      status: 'pass',
+      summary: `Linux desktop tools: ${display} session with ${found.join(', ')}.`,
       command: `${inputToolFor(display)} --version`,
       evidence,
     };
   }
+
+  const ydotoolVersion = found.includes('ydotool')
+    ? await probeYdotoolVersion(provider)
+    : undefined;
+  const pointerAcceleration = await probeWaylandPointerAcceleration(provider);
+  const evidence = {
+    display,
+    tools: found,
+    missingTools: missing,
+    ...(ydotoolVersion === undefined ? {} : { ydotoolVersion }),
+    pointerAcceleration: pointerAcceleration.status,
+  };
+  const notes: string[] = [];
+  const hints: string[] = [];
+  let status: DoctorCheck['status'] = 'pass';
+
+  if (missing.length > 0) {
+    status = missing.includes('ydotool') ? 'fail' : 'warn';
+    notes.push(`missing ${missing.join(', ')}`);
+    hints.push(linuxInstallHint(display));
+  }
+  if (ydotoolVersion?.status === 'unsupported') {
+    status = 'fail';
+    notes.push(unsupportedYdotoolMessage(ydotoolVersion.version));
+    hints.push(`Upgrade ydotool to >= ${YDOTOOL_MIN_VERSION}.`);
+  } else if (ydotoolVersion?.status === 'unreadable') {
+    if (status === 'pass') status = 'warn';
+    notes.push(`ydotool version could not be read (>= ${YDOTOOL_MIN_VERSION} required)`);
+    hints.push(
+      `Ensure ydotool >= ${YDOTOOL_MIN_VERSION} is installed (older 0.1.x builds ignore --absolute and v1 click codes).`,
+    );
+  }
+  if (pointerAcceleration.status === 'adaptive') {
+    if (status === 'pass') status = 'warn';
+    notes.push(
+      `pointer acceleration is adaptive on ${pointerAcceleration.device} (ydotool --absolute moves may overshoot)`,
+    );
+    hints.push(
+      'Set accel_profile flat for the pointer / ydotoold virtual device (for example in Sway: input "*:*:ydotoold_virtual_device" accel_profile flat).',
+    );
+  } else if (pointerAcceleration.status === 'unchecked') {
+    notes.push('pointer acceleration was not checked');
+  }
+
+  const base =
+    missing.length > 0
+      ? `Linux desktop tools: ${display} session`
+      : `Linux desktop tools: ${display} session with ${found.join(', ')}`;
+  const summary = notes.length > 0 ? `${base}; ${notes.join('; ')}.` : `${base}.`;
   return {
     id: 'toolchain',
-    status: 'pass',
-    summary: `Linux desktop tools: ${display} session with ${found.join(', ')}.`,
-    command: `${inputToolFor(display)} --version`,
+    status,
+    summary,
+    ...(hints.length > 0 ? { hint: hints.join(' ') } : {}),
+    command: 'ydotoold --version',
     evidence,
   };
+}
+
+async function probeWaylandPointerAcceleration(
+  provider: LinuxToolProvider,
+): Promise<PointerAccelerationCheck> {
+  if (!(await provider.whichCommand('swaymsg'))) return { status: 'unchecked' };
+  const result = await provider.runCommand('swaymsg', ['-t', 'get_inputs'], {
+    allowFailure: true,
+    timeoutMs: PROBE_TIMEOUT_MS,
+  });
+  if (result.exitCode !== 0 || !result.stdout.trim()) return { status: 'unchecked' };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(result.stdout);
+  } catch {
+    return { status: 'unchecked' };
+  }
+  if (!Array.isArray(parsed)) return { status: 'unchecked' };
+  const pointers = parsed.filter((entry): entry is Record<string, unknown> => {
+    if (typeof entry !== 'object' || entry === null) return false;
+    return entry.type === 'pointer' || entry.type === 'touchpad';
+  });
+  const ydotoold = pointers.filter((entry) =>
+    `${String(entry.identifier ?? '')} ${String(entry.name ?? '')}`
+      .toLowerCase()
+      .includes('ydotool'),
+  );
+  const targets = ydotoold.length > 0 ? ydotoold : pointers;
+  let sawFlat = false;
+  for (const entry of targets) {
+    const libinput = entry.libinput;
+    if (typeof libinput !== 'object' || libinput === null) continue;
+    const profile = (libinput as Record<string, unknown>).accel_profile;
+    if (profile === 'adaptive') {
+      return {
+        status: 'adaptive',
+        device: String(entry.identifier ?? entry.name ?? 'pointer'),
+      };
+    }
+    if (profile === 'flat') sawFlat = true;
+  }
+  return sawFlat ? { status: 'flat' } : { status: 'unchecked' };
 }
 
 function inputToolFor(display: 'wayland' | 'x11'): string {
@@ -66,6 +175,6 @@ function requiredLinuxToolSlots(display: 'wayland' | 'x11'): readonly (readonly 
 
 function linuxInstallHint(display: 'wayland' | 'x11'): string {
   return display === 'wayland'
-    ? 'Install ydotool, wl-clipboard, grim and python3-gi with your distribution package manager.'
+    ? `Install ydotool >= ${YDOTOOL_MIN_VERSION}, wl-clipboard, grim and python3-gi, and set pointer acceleration to flat for Wayland pointer commands.`
     : 'Install xdotool, xclip, scrot (or ImageMagick) and python3-gi with your distribution package manager.';
 }
