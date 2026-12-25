@@ -36,10 +36,17 @@ final class AutomationCommandHandler {
         sink,
         () -> {
           Bundle result = SessionResponseWriter.sessionResponseBundle(requestId);
+          byte[] body = new byte[0];
           if ("app".equals(action)) {
             ApplicationCommandHandler.execute(automation, new JSONObject(new String(Base64.decode(payload, Base64.DEFAULT), StandardCharsets.UTF_8)), result);
-          } else if ("screenshot".equals(action)) {
-            screenshot(result, automation, context);
+          } else if ("screenshot".equals(action) || "screenshot-png".equals(action)) {
+            byte[] png = screenshot(result, automation, context);
+            if ("screenshot-png".equals(action)) {
+              body = png;
+              result.putString("byteLength", Integer.toString(png.length));
+            } else {
+              result.putString("payloadBase64", Base64.encodeToString(png, Base64.NO_WRAP));
+            }
           } else if ("focus".equals(action)) {
             focus(result, automation);
           } else if ("density".equals(action)) {
@@ -48,7 +55,7 @@ final class AutomationCommandHandler {
             input(automation, new JSONObject(new String(Base64.decode(payload, Base64.DEFAULT), StandardCharsets.UTF_8)), dispatch);
           }
           result.putString("ok", "true");
-          return SessionResponseWriter.encodeSessionResponse(result, new byte[0]);
+          return SessionResponseWriter.encodeSessionResponse(result, body);
         },
         error -> errorFrame(requestId, action, dispatch.attempted, error));
   }
@@ -384,34 +391,37 @@ final class AutomationCommandHandler {
    * no rotation. The rotation is published only when a read before and a read after the capture
    * agree, so a rotation landing mid-capture reports none.
    */
-  private static void screenshot(Bundle result, UiAutomation automation, Context context) {
+  private static byte[] screenshot(Bundle result, UiAutomation automation, Context context) {
     DisplayManager displays = ScreenshotDisplay.displays(context);
     int rotationBefore = ScreenshotDisplay.rotation(displays);
     int densityBefore = ScreenshotDisplay.densityDpi(displays);
     Bitmap image = automation.takeScreenshot();
     if (image == null) throw new IllegalStateException("Screen capture was unavailable");
+    byte[] png;
     try {
       ByteArrayOutputStream bytes = new ByteArrayOutputStream();
       if (!image.compress(Bitmap.CompressFormat.PNG, 100, bytes)) {
         throw new IllegalStateException("PNG encoding failed");
       }
-      result.putString("payloadBase64", Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP));
+      png = bytes.toByteArray();
     } finally {
       image.recycle();
     }
     int count = ScreenshotDisplay.count(displays);
-    if (count == ScreenshotDisplay.UNKNOWN) return;
-    result.putString("displayCount", Integer.toString(count));
-    int rotation =
-        ScreenshotDisplay.whenBothAgree(rotationBefore, ScreenshotDisplay.rotation(displays));
-    if (rotation != ScreenshotDisplay.UNKNOWN) {
-      result.putString("displayRotation", Integer.toString(rotation));
+    if (count != ScreenshotDisplay.UNKNOWN) {
+      result.putString("displayCount", Integer.toString(count));
+      int rotation =
+          ScreenshotDisplay.whenBothAgree(rotationBefore, ScreenshotDisplay.rotation(displays));
+      if (rotation != ScreenshotDisplay.UNKNOWN) {
+        result.putString("displayRotation", Integer.toString(rotation));
+      }
       int density =
           ScreenshotDisplay.whenBothAgree(densityBefore, ScreenshotDisplay.densityDpi(displays));
       if (count == 1 && density > 0) {
         result.putString("densityDpi", Integer.toString(density));
       }
     }
+    return png;
   }
 
   /** Omits the density when the default display cannot be read. */

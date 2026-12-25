@@ -16,6 +16,7 @@ import {
   ANDROID_SNAPSHOT_HELPER_SESSION_MAX_COMMAND_BYTES,
   isAndroidSnapshotHelperSessionRequestTimeout,
   parseAndroidSnapshotHelperSessionTouchResponse,
+  parseAndroidSnapshotHelperScreenshotBody,
   requestAndroidSnapshotHelperSessionSnapshot,
   androidSnapshotHelperSessionGenerationChanged,
   isAndroidSnapshotHelperSessionGenerationChanged,
@@ -245,6 +246,7 @@ type AndroidSnapshotHelperSessionTouchCommand = {
   action: AndroidTouchHelperAction;
   helper: AndroidSnapshotHelperSessionHelperIdentity;
   payloadBase64?: string;
+  rawScreenshot?: (body: Buffer) => void;
   timeoutMs: number;
   signal?: AbortSignal;
 };
@@ -309,9 +311,13 @@ function frameSessionTouchCommand(
   params: AndroidSnapshotHelperSessionTouchCommand,
 ): { requestId: string; command: string } | undefined {
   const requestId = `${params.action}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const action =
+    params.action === 'screenshot' && params.session.commands.has('screenshot-png')
+      ? 'screenshot-png'
+      : params.action;
   const command = params.payloadBase64
-    ? `${params.action} ${requestId} ${params.payloadBase64}`
-    : `${params.action} ${requestId}`;
+    ? `${action} ${requestId} ${params.payloadBase64}`
+    : `${action} ${requestId}`;
   const commandBytes = Buffer.byteLength(command);
   if (commandBytes <= ANDROID_SNAPSHOT_HELPER_SESSION_MAX_COMMAND_BYTES)
     return { requestId, command };
@@ -403,7 +409,16 @@ async function readSessionTouchAnswer(
 ): Promise<Record<string, string>> {
   try {
     if (outcome.kind === 'sentUnknown') throw outcome.error;
-    return parseAndroidSnapshotHelperSessionTouchResponse(outcome.response, requestId);
+    const headers = parseAndroidSnapshotHelperSessionTouchResponse(outcome.response, requestId);
+    if (
+      params.action === 'screenshot' &&
+      session.commands.has('screenshot-png') &&
+      headers.ok === 'true'
+    ) {
+      const body = parseAndroidSnapshotHelperScreenshotBody(headers, outcome.body);
+      params.rawScreenshot?.(body);
+    }
+    return headers;
   } catch (error) {
     const stopped = await stopAndroidSnapshotHelperSession(session, {
       signal: params.signal,

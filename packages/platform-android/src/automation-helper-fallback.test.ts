@@ -28,7 +28,7 @@ const png = Buffer.from(
 const helper = { helperSessionScope: 'daemon-session' } as const;
 afterEach(resetAndroidSnapshotHelperSessions);
 
-function fixture(response: Record<string, string>) {
+function fixture(response: Record<string, string>, raw?: { body: Buffer; commands?: string[] }) {
   const calls: (readonly string[])[] = [];
   const requests: string[] = [];
   const processes: FakeAndroidProcess[] = [];
@@ -40,9 +40,17 @@ function fixture(response: Record<string, string>) {
     servers,
     spawnArgs: [],
     sessionRequests: requests,
-    sessionCommands: ['input', 'screenshot', 'focus', 'snapshot-immediate'],
+    sessionCommands: raw?.commands ?? [
+      'input',
+      'screenshot',
+      ...(raw ? ['screenshot-png'] : []),
+      'focus',
+      'snapshot-immediate',
+    ],
     sessionCommand: (command) =>
-      /^(input|screenshot|focus) /.test(command) ? response : undefined,
+      /^(input|screenshot|screenshot-png|focus) /.test(command) ? response : undefined,
+    sessionCommandBody: (command) =>
+      command.startsWith('screenshot-png ') ? raw?.body : undefined,
     sessionXml: () =>
       `<hierarchy><node package="com.example" resource-id="com.example:id/field" class="android.widget.EditText" focused="true" editable="true" text="${value}" bounds="[0,0][200,100]"/></hierarchy>`,
   });
@@ -178,12 +186,59 @@ test.each<[string, Record<string, string>, object, number]>([
       expect(await screenshotAndroid(device, output)).toEqual(facts);
     });
     expect(await fs.readFile(output)).toEqual(png);
+    expect(f.requests.filter((request) => request.startsWith('screenshot '))).toHaveLength(1);
     expect(f.calls.filter((args) => args[1] === 'dumpsys' && args[2] === 'display')).toHaveLength(
       dumpsysReads,
     );
     expect(f.calls.some((args) => args[0] === 'exec-out')).toBe(false);
   },
 );
+
+test('a helper that advertises raw screenshots returns the exact PNG and display facts', async () => {
+  const f = fixture(
+    { ok: 'true', displayCount: '1', displayRotation: '1', densityDpi: '421' },
+    { body: png },
+  );
+  const dir = await mkdtempForTest('android-helper-screenshot-raw-');
+  const output = path.join(dir, 'helper.png');
+  const scope = openDisplayDensityScope();
+  await withAndroidAdbProvider(f.provider, { serial: device.id }, async () => {
+    await readAndroidFillTargetBeforeMutation(device, 10, 10, helper);
+    await scope.run(async () => {
+      expect(await screenshotAndroid(device, output)).toEqual({
+        displayRotation: 'landscape-left',
+      });
+    });
+  });
+  expect(await fs.readFile(output)).toEqual(png);
+  expect(scope.measured(device.id)).toBe(421 / 160);
+  expect(f.requests.filter((request) => request.startsWith('screenshot-png '))).toHaveLength(1);
+  expect(f.requests.some((request) => request.startsWith('screenshot '))).toBe(false);
+  expect(f.calls.some((args) => args[0] === 'exec-out')).toBe(false);
+});
+
+test.each<Record<string, string>>([
+  { byteLength: '' },
+  { byteLength: 'abc' },
+  { byteLength: '01' },
+  { byteLength: String(png.length + 1) },
+  { byteLength: String(png.length - 1) },
+  { requestId: 'stale-request' },
+  { ok: 'false', message: 'Screen capture was unavailable' },
+])('a bad raw screenshot response %j falls back to screencap', async (response) => {
+  const f = fixture({ ok: 'true', ...response }, { body: png });
+  const dir = await mkdtempForTest('android-helper-screenshot-raw-fallback-');
+  const output = path.join(dir, 'fallback.png');
+  await withAndroidAdbProvider(f.provider, { serial: device.id }, async () => {
+    await readAndroidFillTargetBeforeMutation(device, 10, 10, helper);
+    await screenshotAndroid(device, output);
+  });
+  expect(await fs.readFile(output)).toEqual(png);
+  expect(f.requests.filter((request) => request.startsWith('screenshot-png '))).toHaveLength(1);
+  expect(
+    f.calls.filter((args) => args[0] === 'exec-out' && args.includes('screencap')),
+  ).toHaveLength(1);
+});
 
 test.each<[Record<string, string>, number | undefined]>([
   [{ densityDpi: '421' }, 421 / 160],

@@ -102,6 +102,7 @@ export async function runAndroidAutomationHelper(
       signal,
     );
     signal?.throwIfAborted();
+    let screenshotBody: Buffer | undefined;
     const headers = await runAndroidSnapshotHelperSessionTouchCommand({
       deviceKey,
       session,
@@ -109,6 +110,13 @@ export async function runAndroidAutomationHelper(
       helper: androidAutomationHelperIdentity(artifact),
       signal,
       payloadBase64: encodeHelperPayload(request, timeoutMs),
+      ...(action === 'screenshot'
+        ? {
+            rawScreenshot: (body: Buffer) => {
+              screenshotBody = body;
+            },
+          }
+        : {}),
       timeoutMs,
     });
     if (!headers) return undefined;
@@ -117,7 +125,7 @@ export async function runAndroidAutomationHelper(
         return true;
       case 'screenshot':
         return {
-          png: decodeHelperPayload(headers, 'payloadBase64', false),
+          png: screenshotBody ?? decodeHelperPayload(headers, 'payloadBase64', false),
           displays: decodeHelperDisplays(headers),
         };
       case 'focus':

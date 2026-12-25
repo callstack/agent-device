@@ -189,6 +189,9 @@ another frame. The session keeps serving the next connection:
   when the rotation changed during the capture or could not be read. Both are omitted when the
   helper could not read its displays. For one display with stable rotation, `densityDpi` reports
   the effective density if positive readings before and after the capture agree.
+- `screenshot-png <requestId>` — return the same PNG as raw bytes in the response body, with its
+  byte count in `byteLength` and the same display headers as `screenshot`. Send this command only
+  when it is advertised; otherwise use `screenshot`. Older hosts can continue to use `screenshot`.
 - `viewport <requestId>` — return interactive-window viewport bounds
 - `gesture <requestId> <payloadBase64>` — inject a planned touch gesture (same payload as the
   one-shot `gesture` mode)
