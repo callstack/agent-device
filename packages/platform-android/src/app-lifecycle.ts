@@ -25,8 +25,6 @@ import {
 } from './adb-executor.ts';
 import { androidAppsDiscoveryHint, resolveAndroidApp } from './app-deployment-resolution.ts';
 import { isAmStartError } from './app-parsers.ts';
-import { launchUntilCrashDialog } from './launch-crash-dialog.ts';
-import { launchesForChosenUser } from './launch-observation.ts';
 import { androidLaunchCategory, resolveAndroidLauncher } from './launcher-categories.ts';
 import {
   createAndroidWindowDumpReader,
@@ -270,6 +268,7 @@ async function tryAndroidHelperLaunch(
   )
     return undefined;
   const { runAndroidAutomationHelper } = await import('./automation-helper.ts');
+  const { launchUntilCrashDialog } = await import('./launch-crash-dialog.ts');
   const deadline = Deadline.fromTimeoutMs(ANDROID_HELPER_OPEN_TIMEOUT_MS);
   const launched = await launchUntilCrashDialog(device, packageName, options.signal, (signal) =>
     runAndroidAutomationHelper(device, {
@@ -451,13 +450,10 @@ async function startAndroidPackage(
 ): Promise<AndroidLaunchResult> {
   const args = ['-a', 'android.intent.action.MAIN', '-c', category, ...target];
   try {
-    const start = (signal: AbortSignal) =>
-      launchAndroidActivity(device, { ...options, signal }, args);
-    const launched = launchesForChosenUser(options.launchArgs)
-      ? ({ kind: 'answered', answer: await start(options.signal) } as const)
-      : await launchUntilCrashDialog(device, packageName, options.signal, start);
-    if (launched.kind === 'crash-dialog') return crashedLaunch(packageName);
-    const result = launched.answer;
+    const result = startsOnlyPackage(packageName, target, options)
+      ? await launchWatchedActivity(device, packageName, options, args)
+      : await launchAndroidActivity(device, options, args);
+    if ('endedBy' in result) return result;
     if (isAmStartError(result.stdout, result.stderr)) {
       throw androidAdbResultError(`Failed to launch ${packageName}`, result);
     }
@@ -468,6 +464,28 @@ async function startAndroidPackage(
     await maybeRethrowAndroidMissingPackageError(device, packageName, error, options.signal);
     throw error;
   }
+}
+
+/** Launch arguments and an activity of another package can start another app, or start twice. */
+function startsOnlyPackage(
+  packageName: string,
+  target: string[],
+  options: AndroidLaunchOptions,
+): boolean {
+  return androidLaunchArgs(options).length === 0 && target.at(-1)?.split('/')[0] === packageName;
+}
+
+async function launchWatchedActivity(
+  device: DeviceInfo,
+  packageName: string,
+  options: AndroidLaunchOptions,
+  args: string[],
+): Promise<AndroidAdbExecutorResult | AndroidCrashedLaunch> {
+  const { launchUntilCrashDialog } = await import('./launch-crash-dialog.ts');
+  const launched = await launchUntilCrashDialog(device, packageName, options.signal, (signal) =>
+    launchAndroidActivity(device, { ...options, signal }, args),
+  );
+  return launched.kind === 'crash-dialog' ? crashedLaunch(packageName) : launched.answer;
 }
 
 async function launchAndroidActivity(

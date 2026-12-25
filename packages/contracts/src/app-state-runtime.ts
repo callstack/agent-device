@@ -13,8 +13,7 @@ export type AppStateRuntimeResult = Readonly<{
   activity?: string;
   /**
    * Apple reports the named app's state from an already live runner. Android reports only
-   * `notRunning`, when the system recorded that the process of the named launch ended by itself, or
-   * that it crashed and waits for the system's crash dialog.
+   * `notRunning`, when the system recorded that the process of the named launch ended by itself.
    */
   applicationState?: AppleApplicationState;
 }>;

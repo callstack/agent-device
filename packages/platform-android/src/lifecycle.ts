@@ -13,7 +13,7 @@ import {
 } from '@agent-device/contracts/application-lifecycle-interaction';
 import { isDeepLinkTarget } from '@agent-device/contracts/command';
 import { withRequiredAdbDevice } from './adb-failure.ts';
-import { launchesForChosenUser, observeAndroidLaunch } from './launch-observation.ts';
+import { observeAndroidLaunch } from './launch-observation.ts';
 import { confirmAndroidDeviceOnline, ensureAndroidReady } from './readiness/runtime.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { Interactor } from '@agent-device/contracts/interactor-types';
@@ -201,7 +201,10 @@ async function openAndroidApplication(
     // The crashed process still exists but answers nothing, so no later step may ask it.
     return {
       appBundleId: launch.launchedAppBundleId,
-      launchedAtMs,
+      endedBy: launch.endedBy,
+      ...(launch.otherLauncherActivities
+        ? { otherLauncherActivities: launch.otherLauncherActivities }
+        : {}),
       timing: { ...timing, postOpenObservation: 'unobservable' },
     };
   }
@@ -242,7 +245,7 @@ async function openAndroidApplication(
   // Only a launch that `am` reports for this app and the current user tells how the app ended.
   const launchedApp =
     launch?.launchedAppBundleId === appBundleId &&
-    !launchesForChosenUser(input.execution.launchArgs);
+    !input.execution.launchArgs?.some((arg) => arg.startsWith('--user'));
   return {
     appBundleId,
     launchedAtMs: launchedApp ? launchedAtMs : undefined,

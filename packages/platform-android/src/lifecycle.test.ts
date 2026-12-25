@@ -504,7 +504,11 @@ test('a launch that ended in a crash dialog dispatches nothing more to the crash
   const { calls, framePerfResets, lifecycle } = createLifecycle({
     open: async (app) => {
       calls.push(`open:${app}`);
-      return { launchedAppBundleId: 'com.example.app', endedBy: 'crash-dialog' };
+      return {
+        launchedAppBundleId: 'com.example.app',
+        endedBy: 'crash-dialog',
+        otherLauncherActivities: ['com.example.app/.Second'],
+      };
     },
   });
   const outcome = await lifecycle.openApplication(
@@ -514,7 +518,8 @@ test('a launch that ended in a crash dialog dispatches nothing more to the crash
   expect(framePerfResets).toEqual([]);
   expect(outcome).toMatchObject({
     appBundleId: 'com.example.app',
-    launchedAtMs: expect.any(Number),
+    endedBy: 'crash-dialog',
+    otherLauncherActivities: ['com.example.app/.Second'],
     timing: { postOpenObservation: 'unobservable' },
   });
 });

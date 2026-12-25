@@ -109,6 +109,28 @@ function lifecycleRecordingInteractor(calls: string[]): Interactor {
 
 // The local direct owners (Linux, web, HarmonyOS, Vega) do not replace a running app on
 // open, so a relaunch that reached only `open` left the app running as it was.
+test('a direct owner reports a launch that ended in a crash and sends it no launch URL', async () => {
+  const opened: string[] = [];
+  const lifecycle = bindLocalDirectApplicationLifecycle({
+    device: LINUX_DEVICE,
+    owner: 'test',
+    openTargetIdentity: 'bundle-id',
+    signal: new AbortController().signal,
+    host: {
+      resolve: async () =>
+        interactorWithOpen(async (app) => {
+          opened.push(app);
+          return { launchedAppBundleId: app, endedBy: 'crash-dialog' };
+        }),
+    },
+  });
+  const outcome = await lifecycle.openApplication(
+    openInput({ runtimeLaunchUrl: 'example://after-open' }),
+  );
+  expect(opened).toEqual(['com.example.app']);
+  expect(outcome).toMatchObject({ appBundleId: 'com.example.app', endedBy: 'crash-dialog' });
+});
+
 test('a local direct owner closes the running app before a relaunch open', async () => {
   const calls: string[] = [];
   const lifecycle = bindLocalDirectApplicationLifecycle({

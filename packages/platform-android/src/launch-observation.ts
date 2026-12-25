@@ -19,11 +19,6 @@ export type AndroidLaunchObservation =
   | Readonly<{ observation: Extract<PostOpenObservation, 'observable' | 'unobservable'> }>
   | Readonly<{ observation: 'probe-failed'; failure: PostOpenObservationFailure }>;
 
-/** The launch arguments can name a user other than the current one, whom no launch evidence covers. */
-export function launchesForChosenUser(launchArgs: readonly string[] | undefined): boolean {
-  return launchArgs?.some((arg) => arg.startsWith('--user')) ?? false;
-}
-
 /**
  * `am start -W` returns at the first frame, which can precede the app's mounted views. This
  * captures the launched app transiently and lets the capture's content verdict and re-captures

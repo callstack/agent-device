@@ -6,7 +6,7 @@ import { ANDROID_EMULATOR } from './__tests__/test-utils/device-fixtures.ts';
 import { withAndroidAdbProvider } from './adb-executor.ts';
 import { openAndroidApp } from './app-lifecycle.ts';
 import { runAndroidAutomationHelper } from './automation-helper.ts';
-import { readAndroidLaunchCrashDialog } from './launch-crash-dialog.ts';
+import { launchUntilCrashDialog } from './launch-crash-dialog.ts';
 
 vi.mock('./automation-helper.ts', () => ({ runAndroidAutomationHelper: vi.fn() }));
 const helper = vi.mocked(runAndroidAutomationHelper);
@@ -25,7 +25,7 @@ type ProcessState = {
 
 /** `ProcessRecord.dump` of Android 15, less the lines no read looks at. */
 function processRecord(state: ProcessState = {}): string {
-  const { pid = 4242, name = pkg, user = 0, age = '-1s500ms', crash = HELD_DIALOG } = state;
+  const { pid = 4242, name = pkg, user = 0, age = '-900ms', crash = HELD_DIALOG } = state;
   const uid = user * 100_000 + 10_271;
   return (
     `  *APP* UID ${uid} ProcessRecord{34582dc ${pid}:${name}/u${user}a271}\n` +
@@ -39,32 +39,45 @@ function processRecord(state: ProcessState = {}): string {
 
 function dump(...records: string[]): string {
   return (
-    '0\nACTIVITY MANAGER RUNNING PROCESSES (dumpsys activity processes)\n  All known processes:\n' +
-    `${records.join('')}\n  Process OOM control (35 total, non-act at 2, non-svc at 2):\n@end\n`
+    'ACTIVITY MANAGER RUNNING PROCESSES (dumpsys activity processes)\n  All known processes:\n' +
+    `${records.join('')}\n  Process OOM control (35 total, non-act at 2, non-svc at 2):\n` +
+    '@user\n0\n@end\n'
   );
 }
 
-async function readDialog(stdout: string): Promise<boolean> {
+/** Whether the first read, one second after the launch, ends a launch that never answers. */
+async function endsLaunch(stdout: string): Promise<boolean> {
   return await withFakeAdb(
     () => stdout,
     async ({ device }) => {
-      const launch = { packageName: pkg, launchedAtMs: performance.now() - 3_000 };
-      return await readAndroidLaunchCrashDialog(device, launch, new AbortController().signal);
+      const canceled = new AbortController();
+      const launched = launchUntilCrashDialog(device, pkg, canceled.signal, waitForAbort).catch(
+        () => undefined,
+      );
+      await vi.advanceTimersByTimeAsync(1_100);
+      canceled.abort();
+      return (await launched)?.kind === 'crash-dialog';
     },
   );
+}
+
+function waitForAbort(signal: AbortSignal): Promise<never> {
+  return new Promise((_resolve, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason));
+  });
 }
 
 const healthy = processRecord({ crash: '' });
 
 test.each<[string, string]>([
   ['the crashed process of this launch', dump(processRecord())],
-  ['a process that started less than a second ago', dump(processRecord({ age: '-90ms' }))],
+  ['a process that started as late as the read', dump(processRecord({ age: '-0s90ms' }))],
   [
     'a crash next to the same app of another user',
     dump(processRecord(), processRecord({ user: 10, crash: '' })),
   ],
 ])('the system crash dialog for %s ends the launch', async (_label, stdout) => {
-  await expect(readDialog(stdout)).resolves.toBe(true);
+  await expect(endsLaunch(stdout)).resolves.toBe(true);
 });
 
 test.each<[string, string]>([
@@ -87,25 +100,37 @@ test.each<[string, string]>([
     'a crashed service process next to the running app',
     dump(processRecord({ name: `${pkg}:push` }), healthy),
   ],
+  ['a crashed service process alone', dump(processRecord({ name: `${pkg}:push` }))],
+  ['an age without its milliseconds', dump(processRecord({ age: '-' }))],
+  [
+    'a crash next to a record that names no user',
+    dump(processRecord(), healthy.replace(/ *user #0.*\n/, '')),
+  ],
   ['the crash of another user', dump(processRecord({ user: 10 }))],
   ['a process that has not started', dump(processRecord({ pid: 0 }))],
   ['a system that prints no start time', dump(processRecord({ age: null }))],
   ['an app without a process', dump()],
   ['a partial read', dump(processRecord()).replace('@end\n', '')],
 ])('%s does not end the launch', async (_label, stdout) => {
-  await expect(readDialog(stdout)).resolves.toBe(false);
+  await expect(endsLaunch(stdout)).resolves.toBe(false);
 });
 
 const STARTED = { stdout: `Status: ok\nActivity: ${pkg}/.Main\n`, stderr: '', exitCode: 0 };
 
+/** The window that every device below shows: its title alone proves nothing. */
+const IMITATED_DIALOG = `mCurrentFocus=Window{1 u0 Application Error: ${pkg}}\n`;
+
 /** One device whose launch waits, and how often each route started the app. */
-function waitingDevice(route: 'adb' | 'helper', processes: () => string, windows = '') {
+function waitingDevice(route: 'adb' | 'helper', processes: () => string) {
   const starts = { adb: 0, helper: 0 };
   let answer = () => {};
+  let cancellationAnswers = false;
   const waits = (signal: AbortSignal | undefined) =>
     new Promise<void>((resolve, reject) => {
       answer = resolve;
-      signal?.addEventListener('abort', () => reject(new AppError('COMMAND_FAILED', 'Canceled')));
+      signal?.addEventListener('abort', () =>
+        cancellationAnswers ? resolve() : reject(signal.reason),
+      );
     });
   helper.mockImplementation((async (_device: unknown, request: { signal: AbortSignal }) => {
     if (route === 'adb') return undefined;
@@ -119,14 +144,18 @@ function waitingDevice(route: 'adb' | 'helper', processes: () => string, windows
       await waits(options?.signal);
       return STARTED;
     }
-    const stdout = fakeActivityQuery(args) ?? (args.includes('window') ? windows : processes());
+    const stdout =
+      fakeActivityQuery(args) ?? (args.includes('window') ? IMITATED_DIALOG : processes());
     return { stdout, stderr: '', exitCode: 0 };
   };
-  const open = (options: { launchArgs?: string[]; signal?: AbortSignal } = {}) =>
+  const open = (options: { launchArgs?: string[]; activity?: string; signal?: AbortSignal } = {}) =>
     withAndroidAdbProvider({ exec }, { serial: ANDROID_EMULATOR.id }, () =>
       openAndroidApp(ANDROID_EMULATOR, pkg, options),
     );
-  return { open, starts, answer: () => answer() };
+  const answerCancellation = () => {
+    cancellationAnswers = true;
+  };
+  return { open, starts, answer: () => answer(), answerCancellation };
 }
 
 const routes = ['adb', 'helper'] as const;
@@ -156,7 +185,7 @@ test.each(routes)(
 
 test.each(
   routes.flatMap((route) => [
-    [route, 'a slow healthy app', () => dump(healthy)] as const,
+    [route, 'a slow healthy app whose window imitates the dialog', () => dump(healthy)] as const,
     [
       route,
       'an app behind an older dialog',
@@ -184,35 +213,43 @@ test.each(
   expect(device.starts).toEqual(onlyStart(route));
 });
 
-test.each(routes)('a window that imitates the dialog does not end the %s launch', async (route) => {
-  const title = `mCurrentFocus=Window{1 u0 Application Error: ${pkg}}\n`;
-  const device = waitingDevice(route, () => dump(healthy), title);
-  const settled = vi.fn();
-  const opened = device.open();
-  void opened.finally(settled);
-  await vi.advanceTimersByTimeAsync(25_000);
-  expect(settled).not.toHaveBeenCalled();
-  device.answer();
-  expect((await opened).endedBy).toBeUndefined();
-});
-
-test('a launch for a chosen user reads no state of the current user', async () => {
-  const processes = vi.fn(() => dump(processRecord({ age: '-900ms' })));
+test.each<[string, { launchArgs?: string[]; activity?: string }]>([
+  ['with launch arguments', { launchArgs: ['-R', '2', '-S'] }],
+  ['of an activity in another package', { activity: 'com.example.other/.Main' }],
+])('a launch %s keeps its wait and reads no process', async (_label, options) => {
+  const processes = vi.fn(() => dump(processRecord()));
   const device = waitingDevice('adb', processes);
-  const opened = device.open({ launchArgs: ['--user', '10'] });
+  const opened = device.open(options);
   await vi.advanceTimersByTimeAsync(5_000);
   device.answer();
-  const report = await opened;
-  expect(report.launchedAppBundleId).toBe(pkg);
-  expect(report.endedBy).toBeUndefined();
+  expect((await opened).endedBy).toBeUndefined();
   expect(processes).not.toHaveBeenCalled();
+});
+
+test('a system that prints no process start time is asked only once', async () => {
+  const processes = vi.fn(() => dump(processRecord({ age: null })));
+  const device = waitingDevice('adb', processes);
+  const opened = device.open();
+  await vi.advanceTimersByTimeAsync(10_000);
+  device.answer();
+  expect((await opened).endedBy).toBeUndefined();
+  expect(processes).toHaveBeenCalledOnce();
+});
+
+test('a canceled transport that answers with a result starts nothing again', async () => {
+  const device = waitingDevice('helper', () => dump(processRecord()));
+  device.answerCancellation();
+  const opened = device.open();
+  await vi.advanceTimersByTimeAsync(1_100);
+  await expect(opened).resolves.toMatchObject({ endedBy: 'crash-dialog' });
+  expect(device.starts).toEqual(onlyStart('helper'));
 });
 
 test.each(routes)('a canceled %s launch stays canceled', async (route) => {
   const controller = new AbortController();
   const canceled = new DOMException('Canceled', 'AbortError');
   const device = waitingDevice(route, () => dump(healthy));
-  const failure = expect(device.open({ signal: controller.signal })).rejects.toBeDefined();
+  const failure = expect(device.open({ signal: controller.signal })).rejects.toBe(canceled);
   await vi.advanceTimersByTimeAsync(1_500);
   controller.abort(canceled);
   await failure;
