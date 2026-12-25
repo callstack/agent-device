@@ -197,7 +197,7 @@ test('discloseDispatchAfterSteps keeps no only while no step of the series was d
 });
 
 test('bundled plugin errors preserve codes and details without changing subclass checks', async () => {
-  const copyPath = './errors.ts?plugin-copy';
+  const copyPath = './app-error.ts?plugin-copy';
   const { AppError: PluginError } = await import(copyPath);
   assert.notEqual(PluginError, AppError);
   const foreign = new PluginError('INVALID_ARGS', 'bad plugin profile', { provider: 'example' });

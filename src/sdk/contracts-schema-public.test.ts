@@ -40,13 +40,13 @@ const node = {
 } satisfies SnapshotNode;
 
 test('public contracts error helpers do not load diagnostics module', () => {
-  const errorsSource = fs.readFileSync(
-    path.join(import.meta.dirname, '..', '..', 'packages', 'kernel', 'src', 'errors.ts'),
-    'utf8',
-  );
+  const kernelSource = path.join(import.meta.dirname, '..', '..', 'packages', 'kernel', 'src');
+  for (const file of ['errors.ts', 'app-error.ts']) {
+    const source = fs.readFileSync(path.join(kernelSource, file), 'utf8');
 
-  assert.doesNotMatch(errorsSource, /['"]\.\/diagnostics\.ts['"]/);
-  assert.doesNotMatch(errorsSource, /node:/);
+    assert.doesNotMatch(source, /['"]\.\/diagnostics\.ts['"]/, file);
+    assert.doesNotMatch(source, /node:/, file);
+  }
 });
 
 test('public contract facade does not expose parser schemas', async () => {

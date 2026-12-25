@@ -32,6 +32,11 @@ export type ImportEdge = {
   /** A module namespace binding, an unqualified import type, or a wildcard re-export. */
   wholeModule?: true;
   /**
+   * The import takes more than `symbols` lists: a default specifier, or a rest element or computed
+   * key in a destructured dynamic import.
+   */
+  partialSymbols?: true;
+  /**
    * The `symbols` written with a per-specifier `type` marker (`import { type A, b } from …`). Those
    * names are erased at runtime, so a rule that polices what an import loads judges the rest. An edge
    * whose every name is like this is reported as `typeOnly`, and `symbols` still lists them: that list
@@ -285,6 +290,7 @@ export function parseImports(source: string): ImportEdge[] {
           line: sourceLine(source, start),
           symbols: capture ? [...capture.symbols] : [],
           typeSymbols: [],
+          ...(capture?.partial ? { partialSymbols: true as const } : {}),
         },
       });
       return;
@@ -303,6 +309,9 @@ export function parseImports(source: string): ImportEdge[] {
         namedSymbols(specifiers, 'imported'),
         specifiers.some((specifier) => specifier.type === 'ImportNamespaceSpecifier'),
       );
+      if (edge && specifiers.some((specifier) => specifier.type === 'ImportDefaultSpecifier')) {
+        edge.partialSymbols = true;
+      }
     } else if (node.type === 'ExportNamedDeclaration' && node.source) {
       const specifiers = Array.isArray(node.specifiers)
         ? (node.specifiers as Record<string, unknown>[])

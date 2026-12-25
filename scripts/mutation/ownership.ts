@@ -11,8 +11,11 @@
 // to 1,471 related files in one week and outran its job (weekly run 40164641005).
 //
 // So a test owns a kernel when its own code, or the test support code it
-// imports, has an executable (value or dynamic) import of one of the kernel's
-// mutated sources, directly or through a barrel's re-export. A mutant that only
+// imports, has an executable (value or dynamic) import that takes something one
+// of the kernel's mutated sources declares, directly or through a barrel's
+// re-export. An import that names nothing, or not everything it takes, owns the
+// module it imports. A module that only forwards the names taken is not owned,
+// even when it is a mutated source with declarations of its own. A mutant that only
 // a distant test can kill shows up as a survivor in the kernel's own tests —
 // work for a test-strengthening PR, never a silent pass. The scope the weekly
 // sweep runs and the PR lane's derived selection read this one rule.
@@ -47,7 +50,14 @@ export function isTestFile(filePath: string): boolean {
   );
 }
 
-type ImportedModule = { target: string; spec: string; symbols: readonly string[] };
+type ImportedModule = {
+  target: string;
+  spec: string;
+  /** The names imported as values; a type name is erased and runs no code. */
+  symbols: readonly string[];
+  /** The import takes more than `symbols` lists. */
+  partial: boolean;
+};
 
 /** One `export … from` entry: the name taken from `spec`, and the name it is exported as. */
 type Reexport = { spec: string; imported: string | typeof ALL; exported: string | typeof ALL };
@@ -76,7 +86,8 @@ function readModuleExports(module: string, source: string): ModuleExports {
     (declaration) => declaration.entries,
   );
   for (const entry of entries) {
-    const exported = nameOf(entry.exportName);
+    // `export default …` names no binding, yet an import takes it as `default`.
+    const exported = entry.exportName.kind === 'Default' ? 'default' : nameOf(entry.exportName);
     if (entry.moduleRequest) {
       reexports.push({
         spec: entry.moduleRequest.value,
@@ -108,7 +119,9 @@ function importIndex(repoRoot: string): ImportIndex {
     if (!EXECUTABLE_EDGES.has(edgeKind(edge))) continue;
     let targets = imports.get(edge.file);
     if (!targets) imports.set(edge.file, (targets = []));
-    targets.push({ target: edge.target, spec: edge.spec, symbols: edge.symbols });
+    const { target, spec, symbols, typeSymbols = [], partialSymbols: partial = false } = edge;
+    const values = symbols.filter((name) => !typeSymbols.includes(name));
+    targets.push({ target, spec, symbols: values, partial });
   }
   const exports = new Map<string, ModuleExports>();
   const index: ImportIndex = {
@@ -140,9 +153,11 @@ function isTestSupportModule(file: string): boolean {
 }
 
 /**
- * The modules whose code `file` runs: each executable import of the test and of its test support
- * code, and the module each imported name comes from through barrel re-exports (`export { a as b }
- * from`, `export * from`, or an imported name exported again).
+ * The modules whose code `file` runs: for each executable import of the test and of its test support
+ * code, the module each imported name comes from, through barrel re-exports (`export { a as b }
+ * from`, `export * from`, or an imported name exported again). The imported module itself counts
+ * when it declares one of those names, when the import names none (a namespace, side-effect or
+ * undestructured dynamic import), or when it takes more than it names.
  */
 export function importedBy(file: string, repoRoot: string): ReadonlySet<string> {
   const { imports, exportsOf } = importIndex(repoRoot);
@@ -184,7 +199,15 @@ export function importedBy(file: string, repoRoot: string): ReadonlySet<string> 
     if (visitedModules.has(module)) return;
     visitedModules.add(module);
     for (const edge of imports.get(module) ?? []) {
-      reached.add(edge.target);
+      const declared = exportsOf(edge.target)?.local;
+      if (
+        !declared ||
+        edge.partial ||
+        edge.symbols.length === 0 ||
+        edge.symbols.some((name) => declared.has(name))
+      ) {
+        reached.add(edge.target);
+      }
       if (isTestSupportModule(edge.target)) visitModule(edge.target);
       for (const name of edge.symbols) visitName(edge.target, name);
     }
