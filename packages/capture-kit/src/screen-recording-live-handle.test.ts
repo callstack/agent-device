@@ -185,6 +185,31 @@ test('retains markers on the live handle and ignores markers after finish', asyn
   expect(handle.inspect().markers).toEqual([{ tMs: 120, label: 'step-1' }]);
 
   await handle.finish();
+  expect(finish).toHaveBeenCalledWith(
+    expect.objectContaining({ markers: [{ tMs: 120, label: 'step-1' }] }),
+    undefined,
+    undefined,
+  );
   handle.appendMarker({ tMs: 400, label: 'late' });
   expect(handle.inspect().markers).toEqual([{ tMs: 120, label: 'step-1' }]);
+});
+
+test('isolates and freezes initial markers against caller mutation', async () => {
+  const initialMarker = { tMs: 50, label: 'initial' };
+  const finish = vi.fn(async () => completed());
+  const handle = createScreenRecordingLiveHandle(
+    { ...snapshot(), markers: [initialMarker] },
+    { finish, forceCleanup: async () => ({ status: 'cleaned' }) },
+  );
+
+  initialMarker.label = 'mutated';
+  expect(handle.inspect().markers).toEqual([{ tMs: 50, label: 'initial' }]);
+  expect(Object.isFrozen(handle.inspect().markers?.[0])).toBe(true);
+
+  await handle.finish();
+  expect(finish).toHaveBeenCalledWith(
+    expect.objectContaining({ markers: [{ tMs: 50, label: 'initial' }] }),
+    undefined,
+    undefined,
+  );
 });

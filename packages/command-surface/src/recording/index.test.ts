@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { CliFlags } from '@agent-device/contracts/command';
-import { getCliCommandSchema } from '../schema/command-schema.ts';
+import { assertCommandPositionalArity, getCliCommandSchema } from '../schema/command-schema.ts';
 import {
   recordCliReader,
   recordCommandFacet,
@@ -61,11 +61,23 @@ describe('recording command interface', () => {
   });
 
   test('reads and writes record mark input', () => {
+    expect(getCliCommandSchema('record').allowsExtraPositionals).toBe(true);
+    expect(() =>
+      assertCommandPositionalArity('record', ['mark', 'checkout', 'done']),
+    ).not.toThrow();
     expect(recordCliReader(['mark', 'checkout', 'done'], NO_FLAGS)).toEqual({
       action: 'mark',
       label: 'checkout done',
     });
     expectInvalidArgs(() => recordCliReader(['mark'], NO_FLAGS), 'non-empty label');
+    expectInvalidArgs(
+      () => recordCliReader(['start', './a.mp4', './b.mp4'], NO_FLAGS),
+      'record start accepts at most 1 path argument',
+    );
+    expectInvalidArgs(
+      () => recordCliReader(['stop', './a.mp4', './b.mp4'], NO_FLAGS),
+      'record stop accepts at most 1 path argument',
+    );
     expect(recordDaemonWriter({ action: 'mark', label: 'checkout done' })).toMatchObject({
       command: 'record',
       positionals: ['mark', 'checkout done'],

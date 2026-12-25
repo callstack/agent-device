@@ -330,6 +330,13 @@ test('get accepts a snapshot ref with a multiword label', () => {
   assert.deepEqual(parsed.positionals, ['text', '@e5-s3', 'World', 'Clock']);
 });
 
+test('record mark accepts a multi-token label', () => {
+  const parsed = parseArgs(['record', 'mark', 'checkout', 'done'], { strictFlags: true });
+
+  assert.equal(parsed.command, 'record');
+  assert.deepEqual(parsed.positionals, ['mark', 'checkout', 'done']);
+});
+
 test('bounded commands reject excess positionals from their CLI schema', () => {
   for (const command of listCliCommandNames()) {
     const schema = getCliCommandSchema(command);

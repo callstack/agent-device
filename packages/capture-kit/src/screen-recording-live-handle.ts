@@ -117,7 +117,9 @@ function freezeSnapshot(snapshot: ScreenRecordingLiveSnapshot): ScreenRecordingL
   return Object.freeze({
     ...snapshot,
     gestureEvents: Object.freeze([...snapshot.gestureEvents]),
-    ...(snapshot.markers === undefined ? {} : { markers: Object.freeze([...snapshot.markers]) }),
+    ...(snapshot.markers === undefined
+      ? {}
+      : { markers: Object.freeze(snapshot.markers.map((marker) => Object.freeze({ ...marker }))) }),
   });
 }
 

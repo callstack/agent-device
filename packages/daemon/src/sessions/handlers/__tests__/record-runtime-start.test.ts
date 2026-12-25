@@ -144,6 +144,7 @@ test('record mark stamps a marker on the active recording and refuses inactive o
     ok: false,
     error: { code: 'INVALID_ARGS', message: 'no active recording' },
   });
+  expect(harness.runtime.handle.appendMarker).not.toHaveBeenCalled();
 
   const outPath = path.join(mkdtempForTestSync('record-runtime-output-'), 'capture.mp4');
   await harness.run(['start', outPath]);
@@ -152,6 +153,7 @@ test('record mark stamps a marker on the active recording and refuses inactive o
     ok: false,
     error: { code: 'INVALID_ARGS', message: 'record mark requires a non-empty label' },
   });
+  expect(harness.runtime.handle.appendMarker).not.toHaveBeenCalled();
 
   const marked = await harness.run(['mark', 'checkout', 'complete']);
   expect(marked).toMatchObject({
