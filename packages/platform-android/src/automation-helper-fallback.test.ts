@@ -205,11 +205,11 @@ test.each<[Record<string, string>, number | undefined]>([
       ...headers,
     });
     const dir = await mkdtempForTest('android-helper-screenshot-density-');
-    const scope = openDisplayDensityScope();
+    const scope = openDisplayDensityScope('screenshot');
     await withAndroidAdbProvider(f.provider, { serial: device.id }, async () => {
       await readAndroidFillTargetBeforeMutation(device, 10, 10, helper);
       await scope.run(async () => {
-        recordDisplayDensity(device.id, 3);
+        recordDisplayDensity(device.id, 3, 'screenshot');
         await screenshotAndroid(device, path.join(dir, 'helper.png'));
       });
     });

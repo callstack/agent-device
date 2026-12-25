@@ -47,6 +47,7 @@ const sent = {
   gestures: [] as GestureCommandInput[],
   scrolls: [] as ScrollDirectionInput[],
 };
+let sparse = false;
 let screenshotExtra: Record<string, number> = {};
 let failure: AppError | undefined;
 /** The density a press or screenshot measures; `undefined` when it captures nothing. */
@@ -59,6 +60,7 @@ let onlyFirstReadAnswers = false;
 
 beforeEach(() => {
   for (const list of Object.values(sent)) list.length = 0;
+  sparse = false;
   screenshotExtra = {};
   failure = undefined;
   capturedDensity = undefined;
@@ -130,11 +132,26 @@ const gateway: DeviceRuntimeGateway<PlatformRuntimeOperations> = {
 const surface = createTouchCommandSurface({
   members: (config) => ({
     capture: {
-      snapshot: async (options) => ({
-        ...(await (await forwardingCreateCommandSurface(config)).capture.snapshot(options)),
-        keyboard: { kind: 'visible', frame: { x: 0, y: 1500, width: 1080, height: 900 } },
-        viewport: snapshotViewportSizeFrom(SCREEN),
-      }),
+      snapshot: async (options) => {
+        if (sparse) {
+          recordDisplayDensity(ANDROID_EMULATOR.id, 2);
+          return {
+            nodes: [],
+            viewport: snapshotViewportSizeFrom(SCREEN),
+            snapshotQuality: {
+              state: 'sparse',
+              backend: 'android-helper',
+              reason: 'sparse',
+              reasonCode: 'sparse-tree',
+            },
+          };
+        }
+        return {
+          ...(await (await forwardingCreateCommandSurface(config)).capture.snapshot(options)),
+          keyboard: { kind: 'visible', frame: { x: 0, y: 1500, width: 1080, height: 900 } },
+          viewport: snapshotViewportSizeFrom(SCREEN),
+        };
+      },
       auditSnapshot: async () => ({
         findings: [
           {
@@ -150,7 +167,7 @@ const surface = createTouchCommandSurface({
         limitations: [],
       }),
       screenshot: async () => {
-        recordDisplayDensity(ANDROID_EMULATOR.id, capturedDensity);
+        recordDisplayDensity(ANDROID_EMULATOR.id, capturedDensity, 'screenshot');
         return {
           path: '/tmp/coordinate-unit.png',
           width: 1080,
@@ -536,6 +553,25 @@ test('a density one request measured never reaches the next request', async () =
 
   expect(response).toMatchObject({ ok: true, data: { coordinates: { pixelDensity: 2 } } });
 });
+
+test.each([undefined, 3])(
+  'a sparse snapshot keeps its tree density with evidence density %s',
+  async (density) => {
+    sparse = true;
+    deviceDensity = undefined;
+    capturedDensity = density;
+    const { handler } = makeHandler(ANDROID_EMULATOR);
+    expect(await handler(request('snapshot'))).toMatchObject({
+      ok: true,
+      data: {
+        fallbackScreenshotPath: '/tmp/coordinate-unit.png',
+        viewport: { width: 540 },
+        coordinates: { unit: 'dp', pixelDensity: 2 },
+      },
+    });
+    expect(densityReads).toBe(0);
+  },
+);
 
 test('a dp screenshot reads device density only when its own capture has none', async () => {
   const { handler } = makeHandler(ANDROID_EMULATOR);
