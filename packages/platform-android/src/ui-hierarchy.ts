@@ -9,8 +9,10 @@ import { decodeXmlCharacterReferences } from '@agent-device/xml';
 import {
   attachAndroidScreenReaderFacts,
   attachAndroidSiblingOrder,
+  hostsWebContent,
   type AndroidNode,
   type AndroidScreenReaderFacts,
+  type AndroidScrollAxis,
   type AndroidUiHierarchy,
 } from './ui-hierarchy-node.ts';
 
@@ -60,6 +62,7 @@ export type AndroidUiNodeMetadata = {
   scrollable?: boolean;
   canScrollForward?: boolean;
   canScrollBackward?: boolean;
+  scrollAxis?: AndroidScrollAxis;
   windowIndex?: number;
   windowType?: number;
   windowLayer?: number;
@@ -192,6 +195,7 @@ function readNodeAttributes(node: string): Omit<AndroidUiNodeMetadata, 'rect'> {
     ...optionalBoolAttr('scrollable', 'scrollable'),
     ...optionalBoolAttr('canScrollForward', 'can-scroll-forward'),
     ...optionalBoolAttr('canScrollBackward', 'can-scroll-backward'),
+    ...scrollAxisAttr(getAttr('scroll-axis')),
     ...optionalNumberAttr('windowIndex', 'window-index'),
     ...optionalNumberAttr('windowType', 'window-type'),
     ...optionalNumberAttr('windowLayer', 'window-layer'),
@@ -215,6 +219,10 @@ function readNodeAttributes(node: string): Omit<AndroidUiNodeMetadata, 'rect'> {
           },
         }),
   };
+}
+
+function scrollAxisAttr(value: string | null): { scrollAxis?: AndroidScrollAxis } {
+  return value === 'vertical' || value === 'horizontal' ? { scrollAxis: value } : {};
 }
 
 function parseXmlNodeAttributes(node: string): Map<string, string> {
@@ -382,6 +390,8 @@ function normalizeAndroidUiHierarchyNode(
       scrollable: attrs.scrollable,
       canScrollForward: attrs.canScrollForward,
       canScrollBackward: attrs.canScrollBackward,
+      scrollAxis: attrs.scrollAxis,
+      webContent: hostsWebContent(parent),
       windowIndex: attrs.windowIndex,
       windowType: attrs.windowType,
       windowLayer: attrs.windowLayer,
