@@ -9,7 +9,8 @@
     "@agent-device/command-registry": "workspace:*",
     "@agent-device/contracts": "workspace:*",
     "@agent-device/host-kit": "workspace:*",
-    "@agent-device/kernel": "workspace:*"
+    "@agent-device/kernel": "workspace:*",
+    "@agent-device/selectors": "workspace:*"
   },
   "exports": {
     "./session-event-log": {

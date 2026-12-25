@@ -38,6 +38,7 @@ import {
   readFindActionToken,
   parseFindArgs,
   parseFindSelectorExpression,
+  splitFindLocator,
   FIND_LOCATORS,
   FIND_NO_MATCH_HINT,
   FIND_NO_MATCH_MESSAGE,
@@ -96,6 +97,7 @@ export {
   selectorFailureHint,
   selectorContainsValue,
   selectorContainsKey,
+  splitFindLocator,
   splitSelectorFromArgs,
   validateSelectorExpression,
 };
