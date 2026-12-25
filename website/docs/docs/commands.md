@@ -1798,7 +1798,7 @@ Each entry has a `stage` and a duration in whole milliseconds, for example `{"st
 
 ### Cloud build receipts
 
-When you build on a saved `connect cloud` session, the CLI sends one receipt to the cloud session API after printing the result. Previews, builds without a device, local simulators and direct vendor connections send no build receipt.
+When a build starts on a saved `connect cloud` session, the CLI sends one receipt to the cloud session API after printing the result. The CLI sends no receipt for a build it refuses before starting. This happens when it cannot restore the booking or a device option conflicts with it. Previews, builds without a device, local simulators and direct vendor connections send no build receipt.
 
 The receipt contains a random attempt ID, the builder (`limrun`, `runcloud`, `revyl` or `other`), CLI version, platform, outcome, total milliseconds and nonzero stage times. It includes the configuration and known builder version when available. Failed and canceled builds can include the last stage, and failures can include a reason code.
 
