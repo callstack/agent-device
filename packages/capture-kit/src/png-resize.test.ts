@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PNG } from './png.ts';
-import { resizePngFileToScale } from './png-resize.ts';
+import { resizePngBox, resizePngFileToScale } from './png-resize.ts';
 import { terminatePngWorker } from './png-worker-client.ts';
 import { mkdtempForTestSync } from './tmp-dir.fixtures.ts';
 
@@ -56,3 +56,20 @@ function readPngPixel(png: PNG, x: number, y: number): number[] {
     png.data[offset + 3] ?? 0,
   ];
 }
+
+test.each([2, 3])(
+  'integer %ix boxes preserve independent RGBA rounding and row boundaries',
+  (step) => {
+    const source = new PNG({ width: 2 * step, height: 2 * step });
+    for (let y = 0; y < source.height; y++) {
+      for (let x = 0; x < source.width; x++) {
+        setPngPixel(source, x, y, 255, x, y, x + y);
+      }
+    }
+    const resized = resizePngBox(source, 2, 2);
+    assert.deepEqual(readPngPixel(resized, 0, 0), [255, 1, 1, step - 1]);
+    assert.deepEqual(readPngPixel(resized, 1, 0), [255, step + 1, 1, 2 * step - 1]);
+    assert.deepEqual(readPngPixel(resized, 0, 1), [255, 1, step + 1, 2 * step - 1]);
+    assert.deepEqual(readPngPixel(resized, 1, 1), [255, step + 1, step + 1, 3 * step - 1]);
+  },
+);
