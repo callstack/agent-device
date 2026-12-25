@@ -292,6 +292,9 @@ function otherReceiverRefusal(
   receiver: TouchReceiverElement,
 ): AppError | undefined {
   const nodes = resolved.preAction?.nodes;
+  if (resolved.kind === 'ref' && isCapturedCellButton(resolved.completeTree, node, receiver)) {
+    return undefined;
+  }
   if (
     nodes &&
     (isVirtualContainerHost(nodes, node, receiver) ||
@@ -308,6 +311,49 @@ function otherReceiverRefusal(
     INTERACTION_ERROR_REASONS.targetNotHittable.reason,
     'is not hittable: a tap would land on another element.',
     'Reveal the control (for example swipe its row), then take a fresh snapshot -i.',
+  );
+}
+
+function isCapturedCellButton(
+  completeTree: readonly SnapshotNode[] | undefined,
+  node: SnapshotNode,
+  receiver: TouchReceiverElement,
+): boolean {
+  if (!completeTree || node.type !== 'Cell' || normalizeReceiverText(node.identifier)) return false;
+  const label = normalizeReceiverText(node.label);
+  const identifier = normalizeReceiverText(receiver.identifier);
+  if (!label || !identifier) return false;
+  const cells = completeTree.filter(
+    (candidate) =>
+      candidate.type === 'Cell' && areCapturedRectsAtSamePosition(candidate.rect, node.rect),
+  );
+  const cell = cells[0];
+  if (
+    cells.length !== 1 ||
+    !cell ||
+    normalizeReceiverText(cell.label) !== label ||
+    normalizeReceiverText(cell.identifier)
+  )
+    return false;
+  const nodes = [...completeTree];
+  const byIndex = buildSnapshotNodeMap(nodes);
+  return (
+    nodes.filter((candidate) => {
+      if (candidate.type !== 'Button' || normalizeReceiverText(candidate.identifier) !== identifier)
+        return false;
+      if (
+        normalizeReceiverText(candidate.label) !== label ||
+        normalizeReceiverText(candidate.label) !== normalizeReceiverText(receiver.label) ||
+        !areCapturedRectsAtSamePosition(candidate.rect, cell.rect) ||
+        !areCapturedRectsAtSamePosition(candidate.rect, receiver.rect)
+      )
+        return false;
+      return (
+        findSnapshotAncestor(nodes, candidate, byIndex, (ancestor) =>
+          ancestor.type === 'Cell' || normalizeReceiverText(ancestor.identifier) ? ancestor : null,
+        ) === cell
+      );
+    }).length === 1
   );
 }
 

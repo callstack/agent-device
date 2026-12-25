@@ -349,6 +349,8 @@ export type ApplicationLaunchReport = Readonly<{
   launchedAppBundleId?: string;
   /** Android: the app's launcher activities other than the one just opened, when it has any. */
   otherLauncherActivities?: readonly string[];
+  /** Android: the app crashed before its first screen and the system shows its crash dialog. */
+  endedBy?: 'crash-dialog';
 }>;
 
 export type InteractorAppActions = {

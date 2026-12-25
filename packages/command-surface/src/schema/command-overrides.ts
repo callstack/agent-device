@@ -95,7 +95,7 @@ const SCHEMA_ONLY_CLI_COMMAND_SCHEMAS = {
     text: {
       summary: 'Manage cloud login state',
       description:
-        'Manage cloud login state used by remote daemon and cloud device workflows. login keeps a stored, unexpired CLI session for the configured cloud and reports it; use --force to sign in again.',
+        'Manage cloud login state used by remote daemon and cloud device workflows. login keeps a stored, unexpired CLI session for the configured cloud and reports it; use --force to sign in again. logout removes the local login first, then tries to end the cloud session. Revoking the login ends all devices booked with it. If logout cannot end the session, revoke it in the cloud dashboard.',
     },
     usageOverride: 'auth status|login [--force]|logout',
     listUsageOverride: 'auth',

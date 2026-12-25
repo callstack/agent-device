@@ -524,8 +524,6 @@ extension RunnerTests {
     case refused(ambiguous: Bool, labels: [String])
   }
 
-  // Internal, not private: the dismiss-popup wiring is pinned by
-  // RunnerTests+AlertTests, and the label rule itself by RunnerAlertButtonChoice.
   func chooseAlertButton(_ alert: RunnerAlert, action: String, label: String? = nil, deadline: Date) throws -> AlertButtonSelection {
     if let label {
       return try chooseLabeledAlertButton(alert, label: label, deadline: deadline)
@@ -534,8 +532,7 @@ extension RunnerTests {
     let labels = try readModalValue(deadline: deadline) {
       buttons.map { $0.label.trimmingCharacters(in: .whitespacesAndNewlines) }
     }
-    let choice = RunnerAlertButtonChoice.choice(for: labels, action: action, popupMarkerSurface: alert.source == .dismissPopup)
-    switch choice {
+    switch RunnerAlertButtonChoice.choice(for: labels, action: action) {
     case .chosen(let index): return .button(buttons[index], label: labels[index])
     case .unrecognized: return .refused(ambiguous: false, labels: labels)
     case .ambiguous: return .refused(ambiguous: true, labels: labels)
@@ -692,12 +689,12 @@ extension RunnerTests {
   }
 
   /// The choice refused before any activation, so this discloses dispatched: no like the runner's
-  /// other pre-run refusals. It names the alert and its buttons, so the caller can pick one by label.
+  /// other pre-run refusals. It names the alert and its buttons, so the caller can pick one.
   func alertChoiceRefusal(
     _ alert: RunnerAlert, action: String, label: String?, ambiguous: Bool, labels: [String]
   ) -> Response {
     let message: String
-    var nextStep = "Pick the intended button from details.alertButtons and run alert \(action) --label \"<button>\"."
+    let nextStep: String
     if let label {
       message = ambiguous
         ? "alert \(action) found several enabled buttons labeled \"\(label)\""
@@ -707,6 +704,7 @@ extension RunnerTests {
         : "Pick a label from details.alertButtons, or read the current alert with alert get."
     } else {
       message = ambiguous ? "alert \(action) found buttons that rank equally" : "alert \(action) recognized no button label"
+      nextStep = unlabeledAlertNextStep(alert, action: action)
     }
     var error = ErrorPayload(
       code: ambiguous ? RunnerWireErrorCode.alertButtonAmbiguous : RunnerWireErrorCode.alertButtonNotFound,
@@ -716,6 +714,16 @@ extension RunnerTests {
     error.alertTitle = safely("ALERT_TITLE", "Alert") { preferredAlertTitle(alert.root, buttons: alert.actions) }
     error.alertButtons = labels
     return Response(ok: false, error: error)
+  }
+
+  private func unlabeledAlertNextStep(_ alert: RunnerAlert, action: String) -> String {
+    if alert.ownerApp === systemModalHostApp {
+      return "Pick the intended button from details.alertButtons and run alert \(action) --label \"<button>\"."
+    }
+    let pressByRef = "Take snapshot -i and press the intended button by @ref"
+    return alert.source == .dismissPopup
+      ? "\(pressByRef). To close the popup without a button, take a screenshot and press an empty point outside the popup."
+      : "\(pressByRef)."
   }
 
   /// The alert's own title: the first non-empty static text inside the alert that is neither a

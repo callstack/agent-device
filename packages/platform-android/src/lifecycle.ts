@@ -197,6 +197,17 @@ async function openAndroidApplication(
       stateDir: input.stateDir,
     });
   }
+  if (launch?.endedBy === 'crash-dialog') {
+    // The crashed process still exists but answers nothing, so no later step may ask it.
+    return {
+      appBundleId: launch.launchedAppBundleId,
+      endedBy: launch.endedBy,
+      ...(launch.otherLauncherActivities
+        ? { otherLauncherActivities: launch.otherLauncherActivities }
+        : {}),
+      timing: { ...timing, postOpenObservation: 'unobservable' },
+    };
+  }
   const runtimeLaunchUrl = followUpRuntimeLaunchUrl(input);
   if (runtimeLaunchUrl) {
     const launchUrlStartedAtMs = Date.now();

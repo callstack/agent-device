@@ -1,18 +1,18 @@
 import type { DeviceRotation } from '@agent-device/contracts/device';
 import type { GesturePlan } from '@agent-device/contracts/gesture-plan-types';
-import {
-  type ScrollContainerTarget,
-  DEFAULT_MOBILE_SCROLL_DURATION_MS,
-} from '@agent-device/contracts/scroll-command';
+import type { ScrollContainerTarget } from '@agent-device/contracts/scroll-command';
 import {
   type ScrollDirection,
   buildScrollGesturePlan,
 } from '@agent-device/contracts/scroll-gesture';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
+import type { Point } from '@agent-device/kernel/snapshot';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { HarmonyHdcRunner } from './hdc.ts';
 import { invalidateHarmonyGestureViewport, readHarmonyGestureViewport } from './snapshot.ts';
+
+const DEFAULT_SCROLL_VELOCITY_PX_PER_SECOND = 300;
 
 export async function pressHarmony(
   hdc: HarmonyHdcRunner,
@@ -93,9 +93,17 @@ export async function scrollHarmony(
     plan.y1,
     plan.x2,
     plan.y2,
-    options?.durationMs ?? DEFAULT_MOBILE_SCROLL_DURATION_MS,
+    options?.durationMs === undefined
+      ? DEFAULT_SCROLL_VELOCITY_PX_PER_SECOND
+      : uiInputVelocity({ x: plan.x1, y: plan.y1 }, { x: plan.x2, y: plan.y2 }, options.durationMs),
   ]);
   return plan;
+}
+
+/** `uiInput` takes px/s, and replaces a value outside 200-40000 with its own default. */
+function uiInputVelocity(start: Point, end: Point, durationMs: number): number {
+  const distance = Math.hypot(end.x - start.x, end.y - start.y);
+  return Math.max(200, Math.min(40_000, Math.round((distance / durationMs) * 1_000)));
 }
 
 /** Lowers HDC's public one-pointer primitives from a shared semantic plan. */
@@ -116,11 +124,7 @@ export async function performHarmonyGesture(
   if (!start || !end) {
     throw new AppError('COMMAND_FAILED', 'HarmonyOS gesture plan has no pointer endpoints');
   }
-  const distance = Math.hypot(end.point.x - start.point.x, end.point.y - start.point.y);
-  const velocity = Math.max(
-    200,
-    Math.min(40_000, Math.round((distance / plan.durationMs) * 1_000)),
-  );
+  const velocity = uiInputVelocity(start.point, end.point, plan.durationMs);
   const command = plan.intent === 'fling' ? 'fling' : 'swipe';
   await hdc.runShell(device, [
     'uitest',

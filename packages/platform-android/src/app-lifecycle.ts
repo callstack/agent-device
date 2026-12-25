@@ -142,8 +142,15 @@ async function ensureAndroidLocalhostReverse(
 
 type AndroidLaunchOptions = OpenAndroidAppOptions & { signal: AbortSignal };
 
-type AndroidLaunchResult = AndroidAdbExecutorResult &
+/** The launch never answered: the app crashed first and the system shows its crash dialog. */
+type AndroidCrashedLaunch = Readonly<{ endedBy: 'crash-dialog'; launchedAppBundleId: string }>;
+
+type AndroidLaunchResult = (AndroidAdbExecutorResult | AndroidCrashedLaunch) &
   Pick<ApplicationLaunchReport, 'otherLauncherActivities'>;
+
+function crashedLaunch(launchedAppBundleId: string): AndroidCrashedLaunch {
+  return { endedBy: 'crash-dialog', launchedAppBundleId };
+}
 
 export type OpenAndroidAppOptions = {
   signal?: AbortSignal;
@@ -205,7 +212,7 @@ export async function openAndroidApp(
   signal.throwIfAborted();
   const { otherLauncherActivities } = result;
   return {
-    launchedAppBundleId: launchedAndroidPackage(result),
+    ...('endedBy' in result ? result : { launchedAppBundleId: launchedAndroidPackage(result) }),
     ...(otherLauncherActivities?.length ? { otherLauncherActivities } : {}),
   };
 }
@@ -250,7 +257,7 @@ async function tryAndroidHelperLaunch(
   device: DeviceInfo,
   app: string,
   options: AndroidLaunchOptions,
-): Promise<AndroidAdbExecutorResult | undefined> {
+): Promise<AndroidLaunchResult | undefined> {
   const packageName = app.trim();
   if (
     device.target === 'tv' ||
@@ -261,12 +268,17 @@ async function tryAndroidHelperLaunch(
   )
     return undefined;
   const { runAndroidAutomationHelper } = await import('./automation-helper.ts');
+  const { launchUntilCrashDialog } = await import('./launch-crash-dialog.ts');
   const deadline = Deadline.fromTimeoutMs(ANDROID_HELPER_OPEN_TIMEOUT_MS);
-  const result = await runAndroidAutomationHelper(device, {
-    action: 'app',
-    signal: options.signal,
-    input: { kind: 'open', packageName },
-  });
+  const launched = await launchUntilCrashDialog(device, packageName, options.signal, (signal) =>
+    runAndroidAutomationHelper(device, {
+      action: 'app',
+      signal,
+      input: { kind: 'open', packageName },
+    }),
+  );
+  if (launched.kind === 'crash-dialog') return crashedLaunch(packageName);
+  const result = launched.answer;
   // The helper launches only an app with a single candidate activity. Otherwise it started
   // nothing, and the adb route chooses the activity or reports why there is none.
   if (!result || result.kind === 'component-unavailable') return undefined;
@@ -435,15 +447,13 @@ async function startAndroidPackage(
   category: string,
   target: string[],
   options: AndroidLaunchOptions,
-): Promise<AndroidAdbExecutorResult> {
+): Promise<AndroidLaunchResult> {
+  const args = ['-a', 'android.intent.action.MAIN', '-c', category, ...target];
   try {
-    const result = await launchAndroidActivity(device, options, [
-      '-a',
-      'android.intent.action.MAIN',
-      '-c',
-      category,
-      ...target,
-    ]);
+    const result = startsOnlyPackage(packageName, target, options)
+      ? await launchWatchedActivity(device, packageName, options, args)
+      : await launchAndroidActivity(device, options, args);
+    if ('endedBy' in result) return result;
     if (isAmStartError(result.stdout, result.stderr)) {
       throw androidAdbResultError(`Failed to launch ${packageName}`, result);
     }
@@ -454,6 +464,28 @@ async function startAndroidPackage(
     await maybeRethrowAndroidMissingPackageError(device, packageName, error, options.signal);
     throw error;
   }
+}
+
+/** Launch arguments and an activity of another package can start another app, or start twice. */
+function startsOnlyPackage(
+  packageName: string,
+  target: string[],
+  options: AndroidLaunchOptions,
+): boolean {
+  return androidLaunchArgs(options).length === 0 && target.at(-1)?.split('/')[0] === packageName;
+}
+
+async function launchWatchedActivity(
+  device: DeviceInfo,
+  packageName: string,
+  options: AndroidLaunchOptions,
+  args: string[],
+): Promise<AndroidAdbExecutorResult | AndroidCrashedLaunch> {
+  const { launchUntilCrashDialog } = await import('./launch-crash-dialog.ts');
+  const launched = await launchUntilCrashDialog(device, packageName, options.signal, (signal) =>
+    launchAndroidActivity(device, { ...options, signal }, args),
+  );
+  return launched.kind === 'crash-dialog' ? crashedLaunch(packageName) : launched.answer;
 }
 
 async function launchAndroidActivity(
