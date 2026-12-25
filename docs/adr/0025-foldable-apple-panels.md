@@ -789,9 +789,14 @@ Rejected alternatives:
 
 This amendment limits the parallel table read and the scale probe to the standard capture path.
 After a resolved table identifies one integrated panel, the local default simulator set can use the live display for an unmasked, unnormalized iPhone or iPad screenshot at 1× or native density.
-Under the status-bar lock, verify the boot, ports, lit panel, orientation, scale and surface for each capture.
-Use the frame's rotation and scale to save an upright image.
-A frame carries its own rotation, so it needs no further CoreDevice read.
+Use the frame's rotation and scale to save an upright image without a second CoreDevice read.
+
+| Condition | Required action |
+| --- | --- |
+| The local runtime reads a display | Require one integrated panel in the default simulator set. Refuse scoped tool and runner providers. Bind the reader to the selected developer directory and the exact device UUID. |
+| A request uses the reader | Hold the simulator status-bar lock. Verify the boot and port inventory. Check each screen's power and the lit panel's scale. Copy only visible opaque pixels from a supported surface. Discard a frame if the surface, screen or orientation changes during the read. |
+| The reader returns a frame | Check the sequence, byte limit and upright PNG dimensions. Keep paths on the host. Write only to the reserved destination. |
+| A read fails before the write | If the request is still active, use the standard capture path. On cancellation or a write error, stop. |
 
 Starting two tools per capture costs more than reading and encoding the frame.
 A cached frame or rotation can miss changes outside the session.
@@ -800,6 +805,4 @@ The host display includes visible system chrome, including an idle Dynamic Islan
 Report `simulatorCaptureSource` so callers can distinguish those images.
 Normalized comparisons keep the standard path.
 
-If the display cannot prove a frame before the write, use the standard capture path.
-That path still resolves other panels and handles unavailable host features.
-Cancellation and write failures are terminal.
+The standard path still resolves other panels and handles unavailable host features.
