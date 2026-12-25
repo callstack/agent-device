@@ -74,44 +74,35 @@ export type AndroidUiNodeMetadata = {
   screenReader?: AndroidScreenReaderFacts;
 } & AndroidSystemChromeProvenance;
 
-/**
- * Membership of the status-bar/nav-bar subtree over a `<node>` token stream: the
- * container id is the only chrome signal in the tree, its clock/battery/wifi
- * leaves carrying no marker of their own.
- */
-function createAndroidChromeSubtreeTracker() {
-  const openElements: boolean[] = [];
-  const inChromeNow = (): boolean => openElements.at(-1) === true;
-  return {
-    /** Enters an opening tag; returns whether that node is inside the chrome subtree. */
-    open(resourceId: string | null | undefined, selfClosing: boolean): boolean {
-      const inChrome = inChromeNow() || isAndroidSystemChromeWindowResourceId(resourceId);
-      if (!selfClosing) openElements.push(inChrome);
-      return inChrome;
-    },
-    /** Handles `</node>`. */
-    close(): void {
-      openElements.pop();
-    },
-  };
+export type AndroidUiHierarchyEntry = Readonly<{ depth: number; node: AndroidUiNodeMetadata }>;
+export type AndroidUiHierarchySource = string | readonly AndroidUiHierarchyEntry[];
+
+/** A bar's resource ID marks the whole subtree, including clock and battery leaves with no marker. */
+export function* androidUiHierarchyEntries(xml: string): IterableIterator<AndroidUiHierarchyEntry> {
+  const chrome: boolean[] = [];
+  for (const [token] of xml.matchAll(/<node\b[^>]*>|<\/node>/g)) {
+    if (token.startsWith('</node')) {
+      chrome.pop();
+      continue;
+    }
+    const node = readAndroidUiNodeMetadata(token);
+    const depth = chrome.length;
+    const inChrome =
+      chrome.at(-1) === true || isAndroidSystemChromeWindowResourceId(node.resourceId);
+    if (!token.endsWith('/>')) chrome.push(inChrome);
+    yield { depth, node: inChrome ? { ...node, systemChrome: true } : node };
+  }
 }
 
-/** Streams `<node>` metadata in document order, carrying status-bar/nav-bar provenance. */
-export function* androidUiNodes(xml: string): IterableIterator<AndroidUiNodeMetadata> {
-  const tokenRegex = /<node\b[^>]*>|<\/node>/g;
-  const chrome = createAndroidChromeSubtreeTracker();
-  let match = tokenRegex.exec(xml);
-  while (match) {
-    const token = match[0];
-    if (token.startsWith('</node')) {
-      chrome.close();
-    } else {
-      const metadata = readAndroidUiNodeMetadata(token);
-      const inChrome = chrome.open(metadata.resourceId, token.endsWith('/>'));
-      yield inChrome ? { ...metadata, systemChrome: true } : metadata;
-    }
-    match = tokenRegex.exec(xml);
-  }
+function hierarchyEntries(source: AndroidUiHierarchySource): Iterable<AndroidUiHierarchyEntry> {
+  return typeof source === 'string' ? androidUiHierarchyEntries(source) : source;
+}
+
+/** Streams raw metadata in document order, before presentation normalizes labels and roles. */
+export function* androidUiNodes(
+  source: AndroidUiHierarchySource,
+): IterableIterator<AndroidUiNodeMetadata> {
+  for (const entry of hierarchyEntries(source)) yield entry.node;
 }
 
 function readAndroidUiNodeMetadata(node: string): AndroidUiNodeMetadata {
@@ -309,7 +300,7 @@ function readXmlAttr(attrs: Map<string, string>, name: string): string | null {
   return attrs.get(name) ?? null;
 }
 
-export function parseUiHierarchyTree(xml: string): AndroidUiHierarchy {
+export function parseUiHierarchyTree(source: AndroidUiHierarchySource): AndroidUiHierarchy {
   const root: AndroidUiHierarchy = {
     type: null,
     label: null,
@@ -323,23 +314,11 @@ export function parseUiHierarchyTree(xml: string): AndroidUiHierarchy {
     children: [],
   };
   const stack: AndroidNode[] = [root];
-  const tokenRegex = /<node\b[^>]*>|<\/node>/g;
-  let match = tokenRegex.exec(xml);
-  while (match) {
-    const token = match[0];
-    if (token.startsWith('</node')) {
-      if (stack.length > 1) stack.pop();
-      match = tokenRegex.exec(xml);
-      continue;
-    }
-    const attrs = readAndroidUiNodeMetadata(token);
-    const parent = stack.at(-1)!;
-    const node = normalizeAndroidUiHierarchyNode(attrs, parent.depth + 1, parent);
+  for (const { depth, node: attrs } of hierarchyEntries(source)) {
+    const parent = stack[depth]!;
+    const node = normalizeAndroidUiHierarchyNode(attrs, depth, parent);
     parent.children.push(node);
-    if (!token.endsWith('/>')) {
-      stack.push(node);
-    }
-    match = tokenRegex.exec(xml);
+    stack[depth + 1] = node;
   }
   return root;
 }
