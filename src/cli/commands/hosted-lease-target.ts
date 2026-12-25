@@ -15,6 +15,10 @@ import type { LeaseLedger } from './connection-lease-transaction.ts';
 /** The cap of one hosted lease release, so a rollback never waits on an unreachable front. */
 export const HOSTED_LEASE_RELEASE_TIMEOUT_MS = 5_000;
 
+export function restoresBookedDeviceOnly(command: string): boolean {
+  return command === 'build';
+}
+
 const HOSTED_LEASE_REASONS = {
   // The hosted lease reply named no recognized device, or a device on another target than the connection.
   grantRefused: { reason: 'hosted_lease_grant_refused' },

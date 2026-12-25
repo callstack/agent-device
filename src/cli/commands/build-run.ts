@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { DeviceSelector } from '@agent-device/kernel/device';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { registerDiagnosticSensitiveValue } from '@agent-device/host-kit/diagnostics';
 import { loadProviderPlugin } from '../connection/provider-policy.ts';
@@ -138,6 +139,7 @@ async function resolveBuilder(builder: string, env: NodeJS.ProcessEnv, key: stri
 }
 
 export type ApprovedBuild = {
+  cloudSelectors?: DeviceSelector;
   flags: CliFlags;
   env: NodeJS.ProcessEnv;
   preview: Preview;

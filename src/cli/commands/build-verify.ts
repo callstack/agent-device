@@ -11,6 +11,11 @@ import {
   throwDaemonError,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
+import {
+  deviceFieldsFromPublicPlatform,
+  matchesDeviceSelector,
+  type DeviceSelector,
+} from '@agent-device/kernel/device';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
 import type { ApprovedBuild, BuildFacts } from './build-run.ts';
 import type { BuildCleanup } from './build-source.ts';
@@ -89,7 +94,27 @@ export function installCommand(archive: string, flags: CliFlags, udid?: string) 
   return args.map(shellQuoteIfNeeded).join(' ');
 }
 
-async function selectBuildDevice({ client, flags, signal }: ApprovedBuild, named: boolean) {
+function assertBookedDeviceMatches(selected: AgentDeviceDevice, selectors: DeviceSelector) {
+  const simulator = { ...selected, ...deviceFieldsFromPublicPlatform(selected.platform) };
+  for (const [key, value] of Object.entries(selectors)) {
+    if (
+      !value ||
+      matchesDeviceSelector(simulator, { [key]: value }, { includeExplicitSelectors: true })
+    )
+      continue;
+    const flag = key === 'deviceName' ? 'device' : key;
+    throw new AppError(
+      'DEVICE_NOT_FOUND',
+      `--${flag} ${JSON.stringify(value)} does not match the selected simulator ${JSON.stringify(selected.name)} (${selected.id}).`,
+      VERIFICATION.device,
+    );
+  }
+}
+
+async function selectBuildDevice(
+  { client, flags, signal, cloudSelectors }: ApprovedBuild,
+  named: boolean,
+) {
   const { session, device, udid, serial, target, iosSimulatorDeviceSet } = flags;
   const selection = {
     session,
@@ -121,6 +146,7 @@ async function selectBuildDevice({ client, flags, signal }: ApprovedBuild, named
   }
   if ('error' in ready) throw ready.error;
   const selected = ready.device;
+  if (cloudSelectors) assertBookedDeviceMatches(selected, cloudSelectors);
   if (
     !booted ||
     (udid && selected.id !== udid) ||

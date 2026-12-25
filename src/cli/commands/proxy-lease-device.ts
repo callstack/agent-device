@@ -25,6 +25,7 @@ import type { LeaseBackend } from '@agent-device/kernel/contracts';
 import type { CliFlags } from '@agent-device/contracts/command';
 import type { AgentDeviceClient } from '@agent-device/command-surface';
 import type { LeaseLedger } from './connection-lease-transaction.ts';
+import { restoresBookedDeviceOnly } from './hosted-lease-target.ts';
 import { INTERNAL_COMMANDS, PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
 import { resolveDaemonCommandName } from '@agent-device/command-registry/registry';
 
@@ -64,11 +65,7 @@ export async function resolveProxyLeaseState(options: {
     return { state: options.state };
   }
   if (!acceptsLeaseDeviceSpec(options.command)) {
-    if (options.state.leaseId && options.state.deviceKey) return { state: options.state };
-    throw new AppError(
-      'INVALID_ARGS',
-      'No active proxy device lease for this session; run open first.',
-    );
+    return savedProxyLease(options.command, options.state, options.flags);
   }
   // A device spec is only for the backend behind the proxy to read, so the device is never picked
   // here from an inventory that cannot answer it.
@@ -87,6 +84,26 @@ export async function resolveProxyLeaseState(options: {
     return { state: options.state, allocateBySpec: true };
   }
   return await resolveProxyLeaseStateLocally(options);
+}
+
+function savedProxyLease(
+  command: string,
+  state: RemoteConnectionState,
+  flags: CliFlags,
+): ResolvedLeaseState {
+  if (restoresBookedDeviceOnly(command)) {
+    const booked = parseConnectionDeviceKey(state.deviceKey);
+    if (booked?.identityFlag) {
+      const conflict = leasedIdentityConflict(state, flags, booked);
+      if (conflict) throw conflict;
+      flags[booked.identityFlag] = booked.id;
+      return { state };
+    }
+  } else if (state.leaseId && state.deviceKey) return { state };
+  throw new AppError(
+    'INVALID_ARGS',
+    'No active proxy device lease for this session; run open first.',
+  );
 }
 
 function selectsLeasedDevice(deviceKey: string | undefined, flags: CliFlags): boolean {
