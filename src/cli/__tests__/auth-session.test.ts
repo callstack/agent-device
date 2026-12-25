@@ -5,12 +5,12 @@ import path from 'node:path';
 import {
   loginWithDeviceAuth,
   readCliSession,
-  removeCliSession,
   resolveRemoteAuth,
   resolveCliSessionPath,
   summarizeCliSession,
   writeCliSession,
 } from '../auth-session.ts';
+import { removeCliSession } from '../auth-session-logout.ts';
 import * as hostKitFile from '@agent-device/host-kit/file';
 import { AppError, normalizeError, type NormalizedError } from '@agent-device/kernel/errors';
 import {

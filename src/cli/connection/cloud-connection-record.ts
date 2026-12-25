@@ -816,7 +816,7 @@ export const CLOUD_CONNECTION_FORGET_HINT =
 
 /** How a caller whose credential forget refuses still clears local state. */
 export const CLOUD_CONNECTION_DROP_CREDENTIAL_HINT =
-  'If forget refuses your credential, unset AGENT_DEVICE_CLOUD_API_KEY. If the stored login still blocks forget, agent-device auth logout with the same --state-dir attempts to revoke that login. Revocation ends devices booked with that login.';
+  'If forget refuses your credential, unset AGENT_DEVICE_CLOUD_API_KEY and retry disconnect --forget. If a stored login still blocks it, revoking that login ends devices booked with it. Run agent-device auth logout with the same --state-dir, then run disconnect --forget again.';
 
 function cloudConnectionRecoveryHint(
   reason: Parameters<typeof cloudConnectionUnavailable>[0],

@@ -147,7 +147,7 @@ test.each(sessions.flatMap((session) => mismatches.map((row) => [session, ...row
       expect(JSON.parse(result.stdout).error, label).toMatchObject({
         details: { reason: 'cloud_connection_credential_mismatch' },
         hint: expect.stringMatching(
-          /API key or the CLI login that booked it\..*disconnect --forget.*auth logout.*ends devices booked with that login/,
+          /API key or the CLI login that booked it\..*disconnect --forget.*unset AGENT_DEVICE_CLOUD_API_KEY and retry disconnect --forget.*ends devices booked with it.*Run agent-device auth logout with the same --state-dir, then run disconnect --forget again/,
         ),
       });
       expect(result.calls, label).toEqual([]);
