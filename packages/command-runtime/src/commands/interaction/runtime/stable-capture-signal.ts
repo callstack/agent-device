@@ -23,37 +23,54 @@ export function stableCaptureSignal(
   return { captureBackend, nodes };
 }
 
-function withoutIgnoredSubtrees(
+export function withoutIgnoredSubtrees(
   nodes: SnapshotNode[],
   isIgnored: (node: SnapshotNode) => boolean,
 ): SnapshotNode[] {
   const matched = new Set<SnapshotNode>();
-  const ignoredIndexes = new Set<number>();
+  const resolved = new Map<number, boolean>();
   for (const node of nodes) {
     if (!isIgnored(node)) continue;
     matched.add(node);
-    ignoredIndexes.add(node.index);
+    resolved.set(node.index, true);
   }
   if (matched.size === 0) return nodes;
   const byIndex = new Map<number, SnapshotNode>(nodes.map((node) => [node.index, node]));
-  return nodes.filter(
-    (node) => !matched.has(node) && !hasIgnoredAncestor(node, byIndex, ignoredIndexes),
-  );
+  return nodes.filter((node) => {
+    if (matched.has(node)) return false;
+    const ignored = isIndexInIgnoredSubtree(node.parentIndex, byIndex, resolved);
+    if (!resolved.has(node.index)) resolved.set(node.index, ignored);
+    return !ignored;
+  });
 }
 
-function hasIgnoredAncestor(
-  node: SnapshotNode,
+function isIndexInIgnoredSubtree(
+  startIndex: number | undefined,
   byIndex: ReadonlyMap<number, SnapshotNode>,
-  ignoredIndexes: ReadonlySet<number>,
+  resolved: Map<number, boolean>,
 ): boolean {
-  let parentIndex = node.parentIndex;
-  const visited = new Set<number>([node.index]);
-  while (parentIndex !== undefined && !visited.has(parentIndex)) {
-    if (ignoredIndexes.has(parentIndex)) return true;
-    visited.add(parentIndex);
-    parentIndex = byIndex.get(parentIndex)?.parentIndex;
+  if (startIndex === undefined) return false;
+  const cachedStart = resolved.get(startIndex);
+  if (cachedStart !== undefined) return cachedStart;
+  const chain: number[] = [];
+  const visiting = new Set<number>();
+  let currentIndex: number | undefined = startIndex;
+  let ignored = false;
+  while (currentIndex !== undefined) {
+    const cached = resolved.get(currentIndex);
+    if (cached !== undefined) {
+      ignored = cached;
+      break;
+    }
+    if (visiting.has(currentIndex)) break;
+    visiting.add(currentIndex);
+    chain.push(currentIndex);
+    currentIndex = byIndex.get(currentIndex)?.parentIndex;
   }
-  return false;
+  for (const index of chain) {
+    resolved.set(index, ignored);
+  }
+  return ignored;
 }
 
 function stableVisibleXCTestNodes(nodes: SnapshotNode[]): SnapshotNode[] {

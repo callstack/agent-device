@@ -555,6 +555,9 @@ importers:
       '@agent-device/apple-runner':
         specifier: workspace:*
         version: link:../apple-runner
+      '@agent-device/command-runtime':
+        specifier: workspace:*
+        version: link:../command-runtime
       '@agent-device/maestro':
         specifier: workspace:*
         version: link:../maestro

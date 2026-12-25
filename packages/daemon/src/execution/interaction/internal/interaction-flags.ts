@@ -21,6 +21,7 @@ function orphanedSettleFlagsResponse(command: string, flags: CommandFlags): Daem
   return interactionErrorResponse(
     'INVALID_ARGS',
     `${command}: ${orphaned.join(', ')} require${orphaned.length === 1 ? 's' : ''} --settle.`,
+    { dispatched: 'no' },
   );
 }
 
@@ -37,6 +38,7 @@ function invalidSettleIgnoreResponse(
     return interactionErrorResponse(
       'INVALID_ARGS',
       `${command}: invalid --settle-ignore selector: ${reason}`,
+      { dispatched: 'no' },
     );
   }
 }

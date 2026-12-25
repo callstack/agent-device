@@ -21,6 +21,7 @@ import {
   stableCaptureSignal,
   stableCaptureSignalsHaveBroadReplacement,
   stableCaptureSignalsEqual,
+  withoutIgnoredSubtrees,
   type StableCaptureSignal,
 } from './stable-capture-signal.ts';
 import { preferredSnapshotBackendForVerdict } from '@agent-device/capture-kit/snapshot-quality-verdict';
@@ -474,13 +475,21 @@ function stableCaptureComparisonSignal(
   appBundleId: string | undefined,
   isIgnored?: (node: SnapshotNode) => boolean,
 ): StableCaptureSignal {
-  return stableCaptureSignal(
-    {
-      ...snapshot,
-      nodes: withoutSettleChrome(nodes, appBundleId),
-    },
-    isIgnored,
-  );
+  const chromeFree = withoutSettleChrome(nodes, appBundleId);
+  if (!isIgnored) {
+    return stableCaptureSignal({ ...snapshot, nodes: chromeFree });
+  }
+  // Evaluate ignore ancestry on the intact tree so an ignored chrome marker still suppresses its
+  // surviving descendants while chrome classification still sees intact keyboard/system structure.
+  const nonIgnored = withoutIgnoredSubtrees(nodes, isIgnored);
+  const filtered =
+    nonIgnored === nodes
+      ? chromeFree
+      : (() => {
+          const kept = new Set(nonIgnored);
+          return chromeFree.filter((node) => kept.has(node));
+        })();
+  return stableCaptureSignal({ ...snapshot, nodes: filtered });
 }
 
 function resolveIgnorePredicate(

@@ -258,7 +258,7 @@ export const ACTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     type: 'string',
     usageLabel: '--settle-ignore <selector>',
     usageDescription:
-      'Settle: exclude nodes matching this selector (and their descendants) from quiet stability checks so ticking timers or animations do not prevent settling',
+      'Settle (requires `--settle`): exclude nodes matching this selector (and their descendants) from quiet stability checks so ticking timers or animations do not prevent settling',
     projectConfig: true,
     recorded: false,
   },

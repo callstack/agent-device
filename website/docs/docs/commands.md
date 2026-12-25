@@ -24,7 +24,7 @@ These options are allowed by 5 or more commands, so they are documented here onc
 | --- | --- |
 | `--settle` | After the action, wait for the UI to go quiet and return the settled diff vs the pre-action tree in the same response (best-effort; never fails the action) |
 | `--settle-quiet <ms>` | Settle: quiet window the UI must hold to count as settled (default 500ms; 300ms when the settled tree comes from the iOS simulator snapshot bridge). On iOS, a broad screen replacement such as a modal dismissal is confirmed for at least 1500ms whatever window is asked for, within the --timeout settle deadline; a replacement from a screen the pre-action capture read as presenting nothing, such as a tab switch, gets no 1500ms confirmation and keeps the asked window |
-| `--settle-ignore <selector>` | Settle: exclude nodes matching this selector (and their descendants) from quiet stability checks so ticking timers or animations do not prevent settling |
+| `--settle-ignore <selector>` | Settle (requires `--settle`): exclude nodes matching this selector (and their descendants) from quiet stability checks so ticking timers or animations do not prevent settling |
 | `--timeout <ms>` | Boot/Open/Prepare: startup budget covering the device boot (and runner preparation for prepare). Replay/Snapshot/Test: maximum wall-clock time for the command or attempt. With --settle: the settle-wait deadline (default 10s) |
 | `--depth, -d <depth>` | Snapshot: limit snapshot depth |
 | `--scope, -s <scope>` | Snapshot: scope snapshot to label/identifier |

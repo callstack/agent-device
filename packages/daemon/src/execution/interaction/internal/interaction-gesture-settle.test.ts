@@ -210,7 +210,7 @@ test('swipe rejects orphaned or invalid --settle-ignore before gesture dispatch'
   const orphaned = await runWithFlags({ settleIgnore: 'id="countdown_pill"' });
   expect(orphaned).toMatchObject({
     ok: false,
-    error: { code: 'INVALID_ARGS' },
+    error: { code: 'INVALID_ARGS', details: { dispatched: 'no' } },
   });
   if (!orphaned || orphaned.ok) throw new Error('expected rejected gesture response');
   expect(orphaned.error.message).toMatch(/--settle-ignore requires --settle/);
@@ -218,7 +218,7 @@ test('swipe rejects orphaned or invalid --settle-ignore before gesture dispatch'
   const invalid = await runWithFlags({ settle: true, settleIgnore: 'bogus="countdown_pill"' });
   expect(invalid).toMatchObject({
     ok: false,
-    error: { code: 'INVALID_ARGS' },
+    error: { code: 'INVALID_ARGS', details: { dispatched: 'no' } },
   });
   if (!invalid || invalid.ok) throw new Error('expected rejected gesture response');
   expect(invalid.error.message).toMatch(/invalid --settle-ignore selector/i);
