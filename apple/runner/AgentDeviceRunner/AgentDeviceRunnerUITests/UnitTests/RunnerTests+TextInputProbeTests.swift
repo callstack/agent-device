@@ -319,9 +319,6 @@ extension RunnerTests {
     textInputProbeIssueForTesting = issue
     XCTAssertNil(try coordinateTapTextInputAt(app: app, x: frame.midX, y: frame.midY))
     XCTAssertNil(textInputProbeIssueForTesting, "The tap must exercise the failing lookup")
-    textInputProbeBlindForTesting = true
-    defer { textInputProbeBlindForTesting = false }
-    XCTAssertNil(try coordinateTapTextInputAt(app: app, x: frame.midX, y: frame.midY))
   }
 
   @MainActor

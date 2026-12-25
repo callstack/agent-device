@@ -7,10 +7,10 @@ final class TextInputProbeIssues {
   var held: [XCTIssue] = []
 }
 
-enum TextInputProbeFailure: String, Error {
-  case recordedIssue = "text_input_probe_recorded_issue"
-  case exception = "text_input_probe_exception"
-  case emptyTree = "text_input_probe_empty_tree"
+enum TextInputProbeFailure: Error {
+  case recordedIssue
+  case exception
+  case emptyTree
 }
 
 enum TextInputProbeOutcome {
@@ -43,21 +43,17 @@ extension RunnerTests {
     let point = CGPoint(x: x, y: y)
 #if os(iOS) && targetEnvironment(simulator)
     if requestLitPanel == nil, UIDevice.current.userInterfaceIdiom == .phone {
-      let probe = containingTextInputProbeIssues(fallback: nil as [ResolvedTextEntryInput]?) { shouldStop in
+      let probe = containingTextInputProbeIssues(fallback: [ResolvedTextEntryInput]()) { shouldStop in
         simulatorPhoneTapInputs(app: app, point: point, shouldStop: shouldStop)
       }
       guard case .success(let inputs) = probe else { return nil }
-      if let inputs { return inputs.first?.element }
+      return inputs.first?.element
     }
 #endif
-    switch try probeTextInputs(app: app, point: point, contentTranslation: liveContentTranslation(app: app)) {
-    case .matches(let inputs):
-      return inputs.first?.element
-    case .absent:
-      return nil
-    case .unavailable:
-      return nil
-    }
+    guard case .matches(let inputs) = try probeTextInputs(
+      app: app, point: point, contentTranslation: liveContentTranslation(app: app)
+    ) else { return nil }
+    return inputs.first?.element
   }
 
   /// What the point's text-input lookup can say before a coordinate gesture is dispatched: the
@@ -202,18 +198,14 @@ extension RunnerTests {
   private static let textInputTypes: [XCUIElement.ElementType] = [.textField, .secureTextField, .searchField, .textView]
 
 #if os(iOS) && targetEnvironment(simulator)
-  /// A listed window proves a readable tree. Only a full-screen window proves that the input
-  /// frames are in screen space. A mixed listing cannot supply a handle because focus can insert
-  /// another input type ahead of the field. Nil leaves an inconclusive listing to the usual lookup.
+  /// Only a full-screen window proves that the input frames are in screen space. A mixed listing
+  /// cannot supply a handle because focus can insert another input type ahead of the field.
   @MainActor
   private func simulatorPhoneTapInputs(
     app: XCUIApplication,
     point: CGPoint,
     shouldStop: () -> Bool
-  ) -> [ResolvedTextEntryInput]? {
-#if AGENT_DEVICE_RUNNER_UNIT_TESTS
-    if textInputProbeBlindForTesting { return nil }
-#endif
+  ) -> [ResolvedTextEntryInput] {
     var windows: [CGRect] = []
     var present: [XCUIElement.ElementType] = []
     var candidates: [XCUIElement.ElementType] = []
@@ -234,11 +226,12 @@ extension RunnerTests {
       return true
     }
     let listed = listTextInputs(app.descendants(matching: .any).matching(predicate))
-    guard !shouldStop(), !windows.isEmpty, listed.count == windows.count + present.count else { return nil }
-    let fullScreen = Self.fullScreenWindowFrame(
+    let complete = listed.count == windows.count + present.count
+    let fullScreen = complete && Self.fullScreenWindowFrame(
       windowFrames: windows, fullScreenFrame: CGRect(origin: .zero, size: commandSoleScreenSize())
     ) != nil
-    let types = Self.textInputTypes.filter((fullScreen ? candidates : present).contains)
+    let possible = fullScreen ? candidates : present
+    let types = complete ? Self.textInputTypes.filter(possible.contains) : Self.textInputTypes
     let translation: TextEntryContentTranslation = fullScreen ? .none : liveContentTranslation(app: app)
     return queryTextInputs(in: [app], types: types, point: point, contentTranslation: translation, shouldStop: shouldStop)
   }
