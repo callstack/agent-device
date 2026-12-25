@@ -47,9 +47,10 @@ test('equal frames share clipped descendants but keep their own floating bar ord
   const nearby = readSnapshotNodeFloatingBars(presented[6]!);
   assert.equal(first?.areas.length, 2);
   assert.deepEqual(second?.areas, first?.areas.slice(1));
-  assert.deepEqual(first?.inner?.map((child) => child.rect), [
-    { x: 20, y: 150, width: 20, height: 20 },
-  ]);
+  assert.deepEqual(
+    first?.inner?.map((child) => child.rect),
+    [{ x: 20, y: 150, width: 20, height: 20 }],
+  );
   assert.equal(first?.inner, second?.inner);
   assert.deepEqual(nearby?.inner?.[0]?.rect, { x: 20.25, y: 150, width: 19.75, height: 20 });
 
