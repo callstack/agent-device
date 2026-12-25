@@ -19,6 +19,10 @@ import {
   isViewportRootNode,
 } from '@agent-device/contracts/snapshot';
 import type { SnapshotProducerIdentity } from '@agent-device/contracts/snapshot-producers';
+import {
+  enclosingNavigationBar,
+  isDuplicateOfTargetNavigationBar,
+} from './snapshot-occlusion-duplicate-nav-bar.ts';
 
 const COVERED_PRESENTATION_HINT = 'covered';
 const OVERLAY_KIND_FRAGMENTS = [
@@ -437,6 +441,8 @@ function visibleCoverRect(
   if (!candidateRect || areRectsApproximatelyEqual(targetRect, candidateRect)) return null;
   if (isInToolbarHostOwnPresentation(candidate, target, scan)) return null;
   if (isToolbarInsideTargetNavigationBar(candidate, candidateRect, target, byIndex)) return null;
+  if (isDuplicateOfTargetNavigationBar(candidate, candidateRect, target, scan.neighbourhood))
+    return null;
   if (isNestedSheetControl(candidate, target, scan)) return null;
   if (findCoveringNode(scan, candidatePosition, candidate, options)) return null;
   return candidateRect;
@@ -744,17 +750,8 @@ function isToolbarInsideTargetNavigationBar(
   byIndex: NeighbourhoodIndex['byIndex'],
 ): boolean {
   if (!nodeKindIncludesAny(candidate, TOOLBAR_HOST_KIND_FRAGMENTS)) return false;
-  let current: RawSnapshotNode | undefined = target;
-  const visited = new Set<number>();
-  while (current && !visited.has(current.index)) {
-    if (nodeKindIncludesAny(current, NAVIGATION_BAR_KIND_FRAGMENTS)) {
-      return isNavigationBarAround(current, candidateRect);
-    }
-    visited.add(current.index);
-    current =
-      typeof current.parentIndex === 'number' ? byIndex.get(current.parentIndex) : undefined;
-  }
-  return false;
+  const targetNavBar = enclosingNavigationBar(target, byIndex);
+  return targetNavBar !== undefined && isNavigationBarAround(targetNavBar, candidateRect);
 }
 
 /** The target itself or its ancestor that is a direct child of `parentIndex`. */
