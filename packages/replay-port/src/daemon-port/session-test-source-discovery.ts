@@ -56,13 +56,7 @@ function inspectReplayTestSource(
   const filePath = bundle.entry;
   const script = readReplayScriptSourceFile(bundle, filePath);
   const flowBackend = resolveReplayFormat(filePath, replayBackend) === 'ad' ? undefined : backend;
-  let metadata;
-  try {
-    metadata = readReplayScriptMetadata(script);
-  } catch (error) {
-    if (!(error instanceof AppError) || error.code !== 'INVALID_ARGS') throw error;
-    throw new AppError(error.code, `${filePath}: ${error.message}`, error.details, error);
-  }
+  const metadata = readSuiteMetadata(script, filePath);
   const manifest: ReplayTestManifest = {
     ...(flowBackend ? { title: flowBackend.inspectSource(script, filePath).title } : {}),
     device: {
@@ -87,4 +81,13 @@ function inspectReplayTestSource(
       : {}),
   };
   return { path: filePath, manifest, sourceText: script };
+}
+
+function readSuiteMetadata(script: string, filePath: string) {
+  try {
+    return readReplayScriptMetadata(script);
+  } catch (error) {
+    if (!(error instanceof AppError) || error.code !== 'INVALID_ARGS') throw error;
+    throw new AppError(error.code, `${filePath}: ${error.message}`, error.details, error);
+  }
 }
