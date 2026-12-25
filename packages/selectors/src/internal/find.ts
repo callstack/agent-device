@@ -27,15 +27,22 @@ export type FindAction =
 export type ReadOnlyFindAction = 'exists' | 'wait' | 'get_text' | 'get_attrs' | 'list';
 
 /**
- * `press` and `tap` are the same action as `click` everywhere else in this CLI
- * (the interaction layer treats them as synonyms), so `find` accepts them as
- * aliases of its click action instead of rejecting the vocabulary agents
- * already use. longpress/swipe stay real exclusions — they are different
- * gestures with no find form.
+ * Normalize click aliases and reject surplus arguments before either reader
+ * discards them while building the action.
  */
-export function normalizeFindActionToken(token: string | undefined): string | undefined {
-  const lowered = token?.toLowerCase();
-  return lowered === 'press' || lowered === 'tap' ? 'click' : lowered;
+export function readFindActionToken(tokens: readonly string[]): string | undefined {
+  const lowered = tokens[0]?.toLowerCase();
+  const action = lowered === 'press' || lowered === 'tap' ? 'click' : lowered;
+  if (isBareFindAction(action) && tokens.length > 1) {
+    throw new AppError('INVALID_ARGS', `find ${action} does not accept additional arguments.`);
+  }
+  if (action === 'get' && tokens.length > 2) {
+    throw new AppError('INVALID_ARGS', 'find get accepts only text or attrs.');
+  }
+  if (action === 'wait' && tokens.length > 2) {
+    throw new AppError('INVALID_ARGS', 'find wait accepts at most one timeout.');
+  }
+  return action;
 }
 
 /**
@@ -276,7 +283,7 @@ export function parseFindArgs(args: string[]): ParsedFindArgs {
   if (actionTokens.length === 0) {
     return { locator, query, action: 'click' };
   }
-  const action = normalizeFindActionToken(actionTokens[0]);
+  const action = readFindActionToken(actionTokens);
   if (isBareFindAction(action)) return { locator, query, action };
   if (action === 'get') {
     return { locator, query, action: parseFindGetSubAction(actionTokens[1]) };

@@ -712,6 +712,8 @@ const findCommandFacet = defineCommandFacet({
   text: {
     summary: 'Find an element and act',
     searchHint: 'search locate',
+    cliDetail:
+      'Only fill and type take free-form text after the action. Use get text, get attrs, or wait [timeoutMs]. Extra arguments are refused before dispatch.',
   },
   metadata: metadata('find'),
   run: (client, input) => client.interactions.find(input as FindOptions),
