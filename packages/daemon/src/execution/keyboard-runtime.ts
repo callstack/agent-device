@@ -255,8 +255,8 @@ async function executeKeyboardEnter(
 export async function resolveBoundKeyboardRuntime(
   params: {
     device: DeviceInfo;
-    hasLocalAppSession?: boolean;
-    readinessScope?: PlatformRequestScope;
+    hasLocalAppSession: boolean;
+    readinessScope: PlatformRequestScope;
   } & RuntimeAdmissionBindings & { positionals: readonly string[]; modifiers?: string },
 ): Promise<ResolvedKeyboardExecution> {
   const action = readKeyboardAction(params.positionals);
@@ -334,8 +334,8 @@ export async function resolveBoundKeyboardRuntime(
     (runtime, context) => executeKeyboardEnter(runtime, context),
   );
   if (resolved.ok && useRunnerReadiness) {
-    readinessScope?.signal.throwIfAborted();
-    readinessScope?.checkDeadline?.();
+    readinessScope.signal.throwIfAborted();
+    readinessScope.checkDeadline?.();
   }
   return resolved;
 }
