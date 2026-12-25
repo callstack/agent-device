@@ -315,11 +315,18 @@ export function parseUiHierarchyTree(source: AndroidUiHierarchySource): AndroidU
     children: [],
   };
   const stack: AndroidNode[] = [root];
+  let maxDepth = 0;
   for (const { depth, node: attrs } of hierarchyEntries(source)) {
-    const parent = stack[depth]!;
+    const parent = stack[depth];
+    if (!parent || depth > maxDepth) {
+      throw new RangeError(
+        `Android hierarchy depth ${depth} has no open parent (expected 0 to ${maxDepth})`,
+      );
+    }
     const node = normalizeAndroidUiHierarchyNode(attrs, depth, parent);
     parent.children.push(node);
-    stack[depth + 1] = node;
+    maxDepth = depth + 1;
+    stack[maxDepth] = node;
   }
   return root;
 }
