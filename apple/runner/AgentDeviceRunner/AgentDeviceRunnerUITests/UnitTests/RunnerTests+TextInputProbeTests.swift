@@ -105,6 +105,71 @@ extension RunnerTests {
     XCTAssertEqual(scope.count, 1)
   }
 
+  /// Simulator HID returns at finger-up, which can precede the button's action.
+  @MainActor
+  private func assertSingleTapWitnessPress(file: StaticString = #filePath, line: UInt = #line) {
+    let count = app.staticTexts["agent-device-tap-witness-presses"]
+    let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != %@", "presses=0"), object: count)
+    XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: appExistenceTimeout), .completed, file: file, line: line)
+    XCTAssertEqual(count.label, "presses=1", file: file, line: line)
+  }
+
+#if targetEnvironment(simulator)
+  @MainActor
+  func testPhoneCoordinateTapListsOnlyInputTypesAtThePoint() throws {
+    try XCTSkipUnless(
+      UIDevice.current.userInterfaceIdiom == .phone && XCUIScreen.screens.count == 1,
+      "Requires a single-screen iPhone"
+    )
+    app.launchArguments = [
+      "--agent-device-text-entry-regression", "--agent-device-text-entry-tap-witness",
+      "--agent-device-insert-text-view-on-focus",
+    ]
+    app.launch()
+    defer {
+      invalidateCachedTarget(reason: "unit_test_cleanup")
+      app.terminate()
+    }
+    let field = app.textFields["agent-device-hardware-keyboard-input"]
+    XCTAssertTrue(field.waitForFixtureExistence(timeout: appExistenceTimeout))
+    mainOwned.app = app
+    mainOwned.bundleId = "com.callstack.agentdevice.runner"
+    mainOwned.processIdentifier = try XCTUnwrap(Self.processIdentifier(of: app))
+    clearSnapshotXCTestChannelPenalty(reason: "fresh-runner")
+
+    func tap(_ element: XCUIElement) throws -> Int {
+      let frame = element.frame
+      let command = try runnerCommandFixture(
+        #"{"command":"tap","x":\#(frame.midX),"y":\#(frame.midY),"synthesized":true}"#
+      )
+      let (response, queries) = try countingElementQueries {
+        try executeOnMainPrepared(command: command, activeApp: app)
+      }
+      XCTAssertTrue(response.ok, String(describing: response.error))
+      return queries
+    }
+
+    let button = app.buttons["agent-device-tap-witness"]
+    let frame = button.frame
+    let (input, listings) = try countingElementQueries {
+      mainOwned.soleDisplayPortraitSize = CGSize(width: 1, height: 1)
+      defer { mainOwned.soleDisplayPortraitSize = nil }
+      return try coordinateTapTextInputAt(app: app, x: frame.midX, y: frame.midY)
+    }
+    XCTAssertEqual(listings, 3, "Without a full-screen window the tap must read the live window and the field")
+    XCTAssertNil(input)
+
+    XCTAssertEqual(try tap(field), 2, "One combined listing and one listing for the matching type")
+    XCTAssertTrue(app.textViews["inserted-text-view"].waitForFixtureExistence(timeout: appExistenceTimeout))
+    let witness = try XCTUnwrap(textEntryTapWitness)
+    XCTAssertEqual(try witness.element.snapshot().identifier, "agent-device-hardware-keyboard-input")
+
+    XCTAssertEqual(try tap(button), 1, "The combined listing rules out all inputs")
+    XCTAssertNil(textEntryTapWitness)
+    assertSingleTapWitnessPress()
+  }
+#endif
+
   @MainActor
   func testHealthyCoordinateTapPreservesBareTypingWitness() throws {
     app.launchArguments = ["--agent-device-text-entry-regression"]
@@ -170,7 +235,7 @@ extension RunnerTests {
     XCTAssertNotNil(textInputProbeIssueForTesting, "skipping must bypass all optional text-input queries")
     textInputProbeIssueForTesting = nil
     XCTAssertNil(textEntryTapWitness, "a skipped probe must clear the preceding field's typing authorization")
-    XCTAssertEqual(app.staticTexts["agent-device-tap-witness-presses"].label, "presses=1")
+    assertSingleTapWitnessPress()
     try XCTSkipIf(isKeyboardVisible(app: app), "software keyboard is up; hidden-keyboard authorization cannot be exercised")
     let type = try runnerCommandFixture(#"{"appBundleId":"com.callstack.agentdevice.runner","command":"type","commandId":"type-after-exclusion","text":"must-not-type","textEntryMode":"append"}"#)
     let typed = try execute(command: type)
@@ -234,6 +299,7 @@ extension RunnerTests {
     XCTAssertEqual(observed, 2)
   }
 
+  @MainActor
   func testSuppressedAxIssueMakesTextInputProbeUnavailable() throws {
     app.launchArguments = ["--agent-device-text-entry-regression"]
     app.launch()
@@ -244,11 +310,18 @@ extension RunnerTests {
     let field = app.textFields["agent-device-hardware-keyboard-input"]
     XCTAssertTrue(field.waitForFixtureExistence(timeout: appExistenceTimeout))
     let frame = field.frame
-    textInputProbeIssueForTesting = XCTIssue(type: .assertionFailure, compactDescription: "Failed to get matching snapshot: kAXErrorIllegalArgument")
+    let issue = XCTIssue(type: .assertionFailure, compactDescription: "Failed to get matching snapshot: kAXErrorIllegalArgument")
+    textInputProbeIssueForTesting = issue
     let outcome = try probeTextInputs(app: app, point: CGPoint(x: frame.midX, y: frame.midY), contentTranslation: .none)
     guard case .unavailable = outcome else {
       return XCTFail("A suppressed AX issue must discard the matching candidate")
     }
+    textInputProbeIssueForTesting = issue
+    XCTAssertNil(try coordinateTapTextInputAt(app: app, x: frame.midX, y: frame.midY))
+    XCTAssertNil(textInputProbeIssueForTesting, "The tap must exercise the failing lookup")
+    textInputProbeBlindForTesting = true
+    defer { textInputProbeBlindForTesting = false }
+    XCTAssertNil(try coordinateTapTextInputAt(app: app, x: frame.midX, y: frame.midY))
   }
 
   @MainActor
