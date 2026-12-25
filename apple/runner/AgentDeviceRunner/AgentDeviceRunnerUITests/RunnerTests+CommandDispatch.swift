@@ -459,9 +459,14 @@ extension RunnerTests {
       return executeStatus(command: command)
     case .targetReset:
       return resetTargetAfterExternalRelaunch()
-    case .shutdown:
-      stopRecordingIfNeeded()
-      return Response(ok: true, data: DataPayload(message: "shutdown"))
+    case .shutdown, .recordStop:
+      return Response(
+        ok: false,
+        error: ErrorPayload(
+          code: "UNSUPPORTED_OPERATION",
+          message: "\(command.command.rawValue) is dispatched off the main thread"
+        )
+      )
     case .recordStart:
       guard
         let requestedOutPath = command.outPath?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -506,8 +511,6 @@ extension RunnerTests {
         activeRecording = nil
         return Response(ok: false, error: Self.recordingStartErrorPayload(for: error))
       }
-    case .recordStop:
-      return executeRecordStop()
     case .uptime:
       return executeUptime()
     case .appState:
