@@ -334,22 +334,6 @@ extension RunnerTests {
     )
   }
 
-  /// A responder handoff can briefly hide the keyboard. Give the run loop time to publish it.
-  static func keyboardVisibleAfterReturn(
-    wasVisible: Bool?,
-    read: () -> Bool?,
-    wait: (TimeInterval) -> Void
-  ) -> Bool? {
-    if wasVisible == true, read() == false {
-      wait(0.05)
-      if read() == false { return false }
-      wait(0.15)
-    } else {
-      wait(0.2)
-    }
-    return read()
-  }
-
   func pressKeyboardReturn(app: XCUIApplication) -> Bool {
 #if os(tvOS)
     return pressTvRemote(.select)

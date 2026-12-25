@@ -159,7 +159,8 @@ type SessionRouteRuntimeResolver = (
     host: HostEnvironment;
     device: DeviceInfo;
     positionals: string[];
-    readinessScope?: PlatformRequestScope;
+    readinessScope: PlatformRequestScope;
+    hasLocalAppSession: boolean;
     inspectFacts?: InspectDeviceRuntimeFacts;
     platformServices: DaemonPlatformServices;
     bindDevice?: BindDeviceRuntime;
@@ -203,12 +204,13 @@ async function runBoundSessionRoute(
     positionals,
     platformServices,
     ...(params.updateSession ? { updateSession: params.updateSession } : {}),
-    prepare: async (device, ref) => {
+    prepare: async (device, ref, admittedSession) => {
       const bound = await params.resolveRuntime({
         host: params.host,
         device,
         positionals,
         readinessScope: createPlatformRequestScope(req),
+        hasLocalAppSession: Boolean(admittedSession?.appBundleId && !admittedSession.lease),
         inspectFacts,
         bindDevice,
         platformServices,
