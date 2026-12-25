@@ -364,7 +364,9 @@ test.each([
         if (!installed && preInstallRead === 'rejected') throw readError;
         if (
           (!installed && preInstallRead === 'unreadable') ||
-          (installed && postInstallRead === 'unreadable' && state.settings.get(args[4]) === fallback)
+          (installed &&
+            postInstallRead === 'unreadable' &&
+            state.settings.get(args[4]) === fallback)
         ) {
           return { exitCode: 1, stdout: '', stderr: 'adb error' };
         }
