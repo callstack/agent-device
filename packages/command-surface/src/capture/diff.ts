@@ -65,7 +65,7 @@ export const DIFF_COMMAND_OUTPUT_SCHEMAS = {
 } satisfies Pick<Record<keyof CommandResultMap, JsonSchema>, 'diff'>;
 
 const diffCommandDescription =
-  'Compare accessibility snapshots or screenshots to identify UI changes. Snapshot comparisons report semantic tree changes; screenshot comparisons report pixel differences.';
+  'Compare accessibility snapshots or screenshots to identify UI changes. Snapshot comparisons use the session baseline and take no file arguments. They report semantic tree changes. Screenshot comparisons report pixel differences.';
 
 const diffCommandMetadata = defineFieldCommandMetadata(DIFF_COMMAND_NAME, diffCommandDescription, {
   kind: requiredField(jsonSchemaField<'snapshot'>({ type: 'string', const: 'snapshot' })),
@@ -96,6 +96,12 @@ const diffCliSchema = {
 export const diffCliReader: CliReader = (positionals, flags) => {
   if (positionals[0] !== 'snapshot') {
     throw new AppError('INVALID_ARGS', 'Only diff snapshot is available through this parser.');
+  }
+  if (positionals.length > 1) {
+    throw new AppError(
+      'INVALID_ARGS',
+      'diff snapshot uses the session baseline. Remove the extra positional argument.',
+    );
   }
   return {
     ...commonInputFromFlags(flags),
