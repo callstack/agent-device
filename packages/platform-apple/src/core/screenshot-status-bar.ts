@@ -1,4 +1,5 @@
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import { sleep } from '@agent-device/host-kit/retry';
 import { requireExecSuccess } from '@agent-device/host-kit/command';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { AppError } from '@agent-device/kernel/errors';
@@ -61,6 +62,22 @@ const devicesKnownWithoutStatusBarOverrides = new Set<string>();
 /** One entry per simulator whose status bar a capture is holding right now. */
 const simulatorStatusBarTransactions = new Map<string, Promise<unknown>>();
 
+// simctl can finish restoring the bar before SpringBoard presents it. Only a live display
+// read can outrun that repaint. Allow three 60 Hz frames without holding up the restore.
+const pendingRepaints = new Map<string, Promise<void>>();
+
+export function pendingStatusBarRepaint(device: DeviceInfo): Promise<void> | undefined {
+  return pendingRepaints.get(statusBarSimulatorKey(device));
+}
+
+function noteStatusBarChange(device: DeviceInfo): void {
+  const key = statusBarSimulatorKey(device);
+  const repaint = sleep(50).then(() => {
+    if (pendingRepaints.get(key) === repaint) pendingRepaints.delete(key);
+  });
+  pendingRepaints.set(key, repaint);
+}
+
 /** Bounds one `simctl status_bar` step so a wedged tool cannot hold a simulator's captures. */
 export const STATUS_BAR_COMMAND_TIMEOUT_MS = 10_000;
 
@@ -111,6 +128,7 @@ export async function withNormalizedSimulatorStatusBar<T>(
           device,
           snapshot.canRestore ? snapshot.overrides : null,
         ).catch((error) => emitSimulatorStatusBarDiagnostic(device, 'restore_failed', error));
+        noteStatusBarChange(device);
       }
     },
     signal,
@@ -139,6 +157,29 @@ export async function withSimulatorStatusBarHeld<T>(
     key,
     capture,
     holdsOwnWindow ? undefined : signal,
+  );
+}
+
+export async function setSimulatorStatusBar(
+  device: DeviceInfo,
+  args: ['clear'] | ['override', ...string[]],
+  signal?: AbortSignal,
+): Promise<void> {
+  await withSimulatorStatusBarHeld(
+    device,
+    async () => {
+      // A timed-out write may have reached simctl. Only a confirmed clear restores the cache.
+      invalidateSimulatorStatusBarOverrideCache(device);
+      try {
+        await runSimctlForDevice(device, ['status_bar', device.id, ...args], {
+          timeoutMs: STATUS_BAR_COMMAND_TIMEOUT_MS,
+        });
+        if (args[0] === 'clear') rememberClearedStatusBarOverrides(device);
+      } finally {
+        noteStatusBarChange(device);
+      }
+    },
+    signal,
   );
 }
 
@@ -198,7 +239,7 @@ export function invalidateSimulatorStatusBarOverrideCache(device: DeviceInfo): v
   devicesKnownWithoutStatusBarOverrides.delete(statusBarSimulatorKey(device));
 }
 
-export function rememberClearedStatusBarOverrides(device: DeviceInfo): void {
+function rememberClearedStatusBarOverrides(device: DeviceInfo): void {
   devicesKnownWithoutStatusBarOverrides.add(statusBarSimulatorKey(device));
 }
 
