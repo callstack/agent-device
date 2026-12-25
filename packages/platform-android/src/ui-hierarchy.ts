@@ -222,11 +222,12 @@ function parseXmlNodeAttributes(node: string): Map<string, string> {
   const end = node.lastIndexOf('>');
   if (start < 0 || end <= start) return attrs;
 
+  const escaped = node.includes('&');
   let cursor = start;
   while (cursor < end) {
     const parsed = readNextXmlAttribute(node, cursor, end);
     if (!parsed) break;
-    attrs.set(parsed.name, parsed.value);
+    attrs.set(parsed.name, escaped ? decodeXmlCharacterReferences(parsed.value) : parsed.value);
     cursor = parsed.nextCursor;
   }
 
@@ -261,7 +262,7 @@ function readNextXmlAttribute(
   if (valueEnd < 0 || valueEnd >= end) return undefined;
   return {
     name,
-    value: decodeXmlCharacterReferences(node.slice(valueStart, valueEnd)),
+    value: node.slice(valueStart, valueEnd),
     nextCursor: valueEnd + 1,
   };
 }
