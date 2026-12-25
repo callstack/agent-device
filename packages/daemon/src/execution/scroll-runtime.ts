@@ -36,12 +36,16 @@ import {
 } from '@agent-device/capture-kit/scroll-edge-state';
 import type { SnapshotResult } from '@agent-device/contracts/interactor-types';
 import {
+  defaultListPass,
   formatScrollUntilMessage,
-  listPassSwipe,
   runScrollUntilVisible,
   scrollCaptureRefusal,
 } from './scroll-until.ts';
-import { isHandheldAppleDevice, publicPlatformString } from '@agent-device/kernel/device';
+import {
+  isHandheldAppleDevice,
+  isMobilePlatform,
+  publicPlatformString,
+} from '@agent-device/kernel/device';
 import type { CommandFlags } from '@agent-device/contracts/command';
 import { withSuccessText } from '@agent-device/kernel/success-text';
 import type { DaemonCommandContext } from '../core/context.ts';
@@ -436,12 +440,12 @@ async function executeUntilScroll(
   options: ResolvedScrollExecutionOptions,
   context: DaemonCommandContext,
 ): Promise<Record<string, unknown>> {
-  const usesListTravel =
-    device.platform === 'android' && options.amount === undefined && options.pixels === undefined;
+  const avoidOverlays = isMobilePlatform(device);
   const untilResult = await runScrollUntilVisible({
     selector,
     direction: target.direction,
     platform: publicPlatformString(device),
+    avoidOverlays,
     passLimit: context.maxPasses,
     signal: context.signal,
     capture: async () => await runtime.operations.captureSnapshot(scrollCaptureInput(context)),
@@ -449,7 +453,7 @@ async function executeUntilScroll(
       await scrollOnce(
         runtime,
         target,
-        usesListTravel ? { ...options, ...listPassSwipe(selected) } : options,
+        avoidOverlays ? { ...options, ...defaultListPass(options, selected) } : options,
         context,
         isHandheldAppleDevice(device) ? selected : undefined,
       ),

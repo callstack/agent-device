@@ -4,7 +4,11 @@ import { AppError } from '@agent-device/kernel/errors';
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { SnapshotResult } from '@agent-device/contracts/interactor-types';
 import { DEFAULT_SCROLL_UNTIL_PASSES } from '@agent-device/contracts/scroll-command';
-import { formatScrollUntilMessage, listPassSwipe, runScrollUntilVisible } from './scroll-until.ts';
+import {
+  defaultListPass,
+  formatScrollUntilMessage,
+  runScrollUntilVisible,
+} from './scroll-until.ts';
 
 /** The provenance every `SnapshotResult` carries; the fields under test are the rest. */
 function capture(fields: Partial<SnapshotResult>): SnapshotResult {
@@ -79,6 +83,7 @@ async function run(params: {
     selector: params.selector ?? 'label=Email',
     direction: 'down',
     platform: 'ios',
+    avoidOverlays: true,
     ...(params.passLimit === undefined ? {} : { passLimit: params.passLimit }),
     capture: async () => params.captures[Math.min(index++, params.captures.length - 1)]!,
     scroll: async () => {
@@ -295,6 +300,7 @@ test('a horizontal scroll has no edge signal and is bounded by the budget alone'
         selector: 'label=Missing',
         direction: 'right',
         platform: 'ios',
+        avoidOverlays: true,
         passLimit: 3,
         capture: async () => capture({ nodes: tree(200) }),
         scroll: async () => {
@@ -319,6 +325,7 @@ test('the default budget is the shared constant', async () => {
         selector: 'label=Missing',
         direction: 'right',
         platform: 'ios',
+        avoidOverlays: true,
         capture: async () => capture({ nodes: tree(200) }),
         scroll: async () => ({}),
       }),
@@ -415,15 +422,13 @@ test('the success message distinguishes an already visible target from a scrolle
   );
 });
 
-test('a default pass travels less than the measured list and stays inside it', () => {
-  const containerRect = { x: 0, y: 100, width: 400, height: 640 };
-  assert.deepEqual(listPassSwipe({ containerRect }), { containerRect, pixels: 560 });
-});
-
-test('a list without a measured uncovered height keeps the default swipe', () => {
+test('only a default pass over an uncovered measured list is offered for sizing', () => {
   const containerRect = { x: 0, y: 100, width: 400, height: 640 };
   const bar = { x: 0, y: 680, width: 400, height: 60 };
-  assert.equal(listPassSwipe({ containerRect, startOccluders: [bar] }), undefined);
-  assert.equal(listPassSwipe({}), undefined);
-  assert.equal(listPassSwipe(undefined), undefined);
+  assert.deepEqual(defaultListPass({}, { containerRect }), { listPassRect: containerRect });
+  assert.deepEqual(defaultListPass({}, { containerRect, startOccluders: [bar] }), {});
+  assert.deepEqual(defaultListPass({}, undefined), {});
+  for (const explicit of [{ amount: 0.5 }, { pixels: 300 }, { durationMs: 16 }]) {
+    assert.deepEqual(defaultListPass(explicit, { containerRect }), {});
+  }
 });

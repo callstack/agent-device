@@ -68,10 +68,10 @@ test('Provider-backed integration scroll --until stops on the capture that bring
 });
 
 test.each([
-  { distance: 'most of the list by default', options: {}, pixels: 480 },
+  { distance: 'the default swipe when the provider injects it', options: {}, pixels: 360 },
   { distance: 'the amount that was asked for', options: { amount: 0.5 }, pixels: 300 },
 ])(
-  'Provider-backed integration Android scroll --until travels $distance',
+  'Provider-backed integration Android scroll --until keeps $distance',
   async ({ options, pixels }) => {
     await withProviderScenarioResource(
       async () =>

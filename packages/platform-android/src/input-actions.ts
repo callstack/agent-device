@@ -25,9 +25,11 @@ import {
 import { type TvRemoteButton, toAndroidTvRemoteKeyevent } from '@agent-device/contracts/tv-remote';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
+import { intersectRects } from '@agent-device/kernel/rect';
 import type { Rect } from '@agent-device/kernel/snapshot';
 import { sleep } from '@agent-device/host-kit/retry';
 import { runAndroidShell } from './adb.ts';
+import { resolveAndroidTouchProvider } from './adb-executor.ts';
 import { androidAdbResultError, discloseAdbInputDispatch } from './adb-failure.ts';
 import { parseAndroidDisplaySize } from './app-parsers.ts';
 import { executeAndroidTouchPlan, readAndroidGestureViewportReading } from './touch-executor.ts';
@@ -325,6 +327,7 @@ export async function scrollAndroid(
     pixels?: number;
     durationMs?: number;
     releaseBehavior?: ScrollReleaseBehavior;
+    listPassRect?: Rect;
   } & ScrollContainerTarget &
     AndroidHelperSessionOptions,
 ): Promise<Record<string, unknown>> {
@@ -334,14 +337,16 @@ export async function scrollAndroid(
     helperSessionScope: options?.helperSessionScope,
   });
   const swipeSurface = resolveAndroidScrollSurface(direction, viewport, keyboard);
+  const listPass = resolveAndroidListPass(device, options, swipeSurface.viewport);
+  const container = listPass?.container ?? options?.containerRect;
   const plan = buildScrollGesturePlan({
     direction,
     amount: options?.amount,
-    pixels: options?.pixels,
+    pixels: listPass?.pixels ?? options?.pixels,
     referenceWidth: swipeSurface.viewport.width,
     referenceHeight: swipeSurface.viewport.height,
     referenceOrigin: { x: swipeSurface.viewport.x, y: swipeSurface.viewport.y },
-    ...(options?.containerRect === undefined ? {} : { container: options.containerRect }),
+    ...(container === undefined ? {} : { container }),
   });
   const scrollPlan = {
     ...plan,
@@ -377,6 +382,26 @@ export async function scrollAndroid(
     ...(options?.durationMs !== undefined ? { durationMs } : {}),
     ...backend,
   };
+}
+
+/** Leaves an eighth of the list on screen across a pass, so no row can cross it between two reads. */
+const LIST_TRAVEL_FRACTION = 7 / 8;
+
+/**
+ * The travel a default list pass requests, measured on the part of the list above the keyboard. The
+ * planner may shorten it to the safe part of the viewport. Only the helper is known to replay the
+ * eased release this margin depends on, so a provider that injects touches keeps the default swipe.
+ */
+function resolveAndroidListPass(
+  device: DeviceInfo,
+  options: { listPassRect?: Rect; releaseBehavior?: ScrollReleaseBehavior } | undefined,
+  viewport: Rect,
+): { container: Rect; pixels: number } | undefined {
+  if (!options?.listPassRect || options.releaseBehavior === 'inertial') return undefined;
+  if (resolveAndroidTouchProvider(device)) return undefined;
+  const container = intersectRects(options.listPassRect, viewport);
+  if (!container) return undefined;
+  return { container, pixels: Math.max(1, Math.floor(container.height * LIST_TRAVEL_FRACTION)) };
 }
 
 /**

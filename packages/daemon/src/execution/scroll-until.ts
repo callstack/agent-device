@@ -1,4 +1,7 @@
-import type { ScrollContainerTarget } from '@agent-device/contracts/scroll-command';
+import type {
+  ScrollCommandOptions,
+  ScrollContainerTarget,
+} from '@agent-device/contracts/scroll-command';
 import type { SnapshotResult } from '@agent-device/contracts/interactor-types';
 import type { ScrollDirection } from '@agent-device/contracts/scroll-gesture';
 import {
@@ -50,6 +53,8 @@ export async function runScrollUntilVisible<TResult>(params: {
   selector: string;
   direction: ScrollDirection;
   platform: Platform | PublicPlatform;
+  /** Whether each pass measures the siblings that cover the list it hands to `scroll`. */
+  avoidOverlays: boolean;
   signal?: AbortSignal;
   passLimit?: number;
   capture: () => Promise<SnapshotResult>;
@@ -75,7 +80,7 @@ export async function runScrollUntilVisible<TResult>(params: {
         // Horizontal scrolling has no edge analyzer and uses only the pass budget.
         if (!edge) return { stop: false };
         const state = await readScrollEdgeState(nodes, edge, {
-          avoidOverlays: platform === 'ios' || platform === 'android',
+          avoidOverlays: params.avoidOverlays,
         });
         const container = state.containerRect && JSON.stringify([state.containerRect, state.scope]);
         if (container !== previousContainer) observedMovement = false;
@@ -110,24 +115,18 @@ export async function runScrollUntilVisible<TResult>(params: {
   }
 }
 
-/** Leaves an eighth of the list on screen across a pass, so no row can cross it between two reads. */
-const LIST_TRAVEL_FRACTION = 7 / 8;
-
 /**
- * The swipe one default-distance pass makes on the list its own capture measured. The planner caps
- * the travel at the safe part of the viewport. Undefined when nothing was measured, or when a
- * sibling covers part of the list: rows under it are not readable, so the height overstates what a
- * pass may skip.
+ * The list one default pass may be sized to. Absent when the request names its own distance or
+ * duration, when nothing was measured, or when a sibling covers part of the list: rows under it are
+ * not readable, so the height overstates what a pass may skip.
  */
-export function listPassSwipe(
+export function defaultListPass(
+  options: ScrollCommandOptions,
   target: ScrollContainerTarget | undefined,
-): { containerRect: Rect; pixels: number } | undefined {
-  const containerRect = target?.containerRect;
-  if (!containerRect || target.startOccluders?.length) return undefined;
-  return {
-    containerRect,
-    pixels: Math.max(1, Math.floor(containerRect.height * LIST_TRAVEL_FRACTION)),
-  };
+): { listPassRect?: Rect } {
+  const explicit = options.amount ?? options.pixels ?? options.durationMs;
+  if (explicit !== undefined || !target?.containerRect || target.startOccluders?.length) return {};
+  return { listPassRect: target.containerRect };
 }
 
 export function formatScrollUntilMessage(
@@ -214,7 +213,7 @@ function scrollUntilNotFoundError(
       selector,
       direction,
       passes,
-      hint: `Allow more gestures with --max-passes <n> (up to ${SCROLL_UNTIL_MAX_PASSES}), raise the step with an amount (scroll ${direction} 0.8 --until <selector>), or run snapshot -i to inspect the current screen.`,
+      hint: `Allow more gestures with --max-passes <n> (up to ${SCROLL_UNTIL_MAX_PASSES}), or run snapshot -i to inspect the current screen.`,
     },
   );
 }
