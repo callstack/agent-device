@@ -11,7 +11,7 @@ import {
 import {
   clearPersistedPreviousIme,
   clearPersistedRebindDisplacement,
-  readAndroidDefaultInputMethod,
+  readAndroidDefaultInputMethodSetting,
   readAndroidTestImeDeviceRecord,
 } from './ime-settings-record.ts';
 import {
@@ -136,7 +136,10 @@ async function restoreAndroidTestImeFor(
     return { restored: false, reason: 'no-record' };
   }
   const { previousIme } = record;
-  const currentIme = await readAndroidDefaultInputMethod(adb);
+  const currentIme = await readAndroidDefaultInputMethodSetting(adb);
+  if (currentIme === undefined) {
+    return { restored: false, previousIme, reason: 'record-unreadable' };
+  }
   if (currentIme !== ANDROID_IME_HELPER_SERVICE_COMPONENT && !record.rebindDisplaced) {
     // Helper is not active — the user switched away, or the helper was never really set. Do not
     // overwrite the current IME, and do not clear the device record (a concurrent activation could
@@ -163,7 +166,7 @@ async function restoreAndroidTestImeFor(
       allowFailure: true,
       timeoutMs: 10_000,
     });
-    const afterIme = await readAndroidDefaultInputMethod(adb);
+    const afterIme = await readAndroidDefaultInputMethodSetting(adb);
     if (afterIme !== previousIme) {
       // Restore did not take effect. Keep the persisted value so recovery can retry — clearing
       // it now would permanently strand the user on the helper IME.

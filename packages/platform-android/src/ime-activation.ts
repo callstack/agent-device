@@ -11,7 +11,6 @@ import {
 } from './ime-helper.ts';
 import {
   clearPersistedRebindDisplacement,
-  readAndroidDefaultInputMethod,
   readAndroidDefaultInputMethodSetting,
   readAndroidTestImeDeviceRecord,
   restorePriorPersistedIme,
@@ -113,13 +112,13 @@ async function activateAndroidTestImeAfterStartupRecovery(
   }
   const { manifest } = artifact;
 
-  const currentIme = await readAndroidDefaultInputMethod(adb);
+  const currentIme = await readAndroidDefaultInputMethodSetting(adb);
   if (currentIme === manifest.serviceComponent) {
     return await claimAlreadyActiveTestIme(device, manifest, options.stateDir);
   }
 
   const record = await readAndroidTestImeDeviceRecord(adb);
-  if (record.kind === 'unreadable') {
+  if (currentIme === undefined || record.kind === 'unreadable') {
     emitAndroidAdbDiagnostic({
       level: 'warn',
       phase: 'android_test_ime_record_unreadable',
@@ -186,15 +185,16 @@ async function activateAndroidTestImeAfterStartupRecovery(
     timeoutMs: 10_000,
   });
   // Confirm the switch actually took effect by reading it back; do not trust the exit code alone.
-  const activeIme = await readAndroidDefaultInputMethod(adb);
+  const activeIme = await readAndroidDefaultInputMethodSetting(adb);
   if (activeIme !== manifest.serviceComponent) {
-    // Switch never took effect, so the helper is not the active IME and the record/marker are
-    // stale. Roll back only records this activation changed; a valid pre-existing marker remains
-    // authoritative for its prior owner even when this attempted switch did not take effect.
-    activeTestImeDevices.delete(deviceKey);
-    await restorePriorPersistedIme(adb, priorPersistedIme, device.id);
-    if (!hadRecoveryMarker) {
-      await markers.clear(options.stateDir, device.id);
+    // An unreadable selection can hide a successful switch. Only a confirmed mismatch
+    // permits rollback of this activation's recovery records.
+    if (activeIme !== undefined) {
+      activeTestImeDevices.delete(deviceKey);
+      await restorePriorPersistedIme(adb, priorPersistedIme, device.id);
+      if (!hadRecoveryMarker) {
+        await markers.clear(options.stateDir, device.id);
+      }
     }
     emitAndroidAdbDiagnostic({
       level: 'warn',

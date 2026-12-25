@@ -86,6 +86,55 @@ test('activation records the restore target and marker, then switches and claims
   expect(isAndroidTestImeActive(DEVICE)).toBe(true);
 });
 
+test('activation leaves an unreadable current keyboard and its recovery record alone', async () => {
+  const host = activationHost();
+  const state = {
+    settings: new Map([
+      ['default_input_method', HELPER_SERVICE],
+      ['agent_device_ime_helper_previous_ime', 'com.samsung/.Keyboard'],
+    ]),
+    inputMethodReadFails: true,
+  };
+  await host.imeRecoveryMarkers.write(STATE_DIR, DEVICE.id);
+
+  const adb = fakeImeDeviceAdb(state);
+  const writes: string[] = [];
+  await withDeviceAdb(
+    async (args) => {
+      if (args[2] !== 'get') writes.push(args.join(' '));
+      return await adb(args);
+    },
+    async () => await activateAndroidTestIme(DEVICE, { stateDir: STATE_DIR }),
+  );
+  expect(writes).toEqual([]);
+  expect(state.settings.get('agent_device_ime_helper_previous_ime')).toBe('com.samsung/.Keyboard');
+  expect(host.markerStore.get(STATE_DIR)?.has(DEVICE.id)).toBe(true);
+});
+
+test('an unreadable switch confirmation preserves the restore target and marker', async () => {
+  const host = activationHost();
+  const state: FakeImeDeviceState = {
+    settings: new Map([['default_input_method', 'com.samsung/.Keyboard']]),
+  };
+  const adb = fakeImeDeviceAdb(state);
+  const exec: AndroidAdbExecutor = async (args) => {
+    const result = await adb(args);
+    if (args[1] === 'ime' && args[2] === 'set') state.inputMethodReadFails = true;
+    return result;
+  };
+
+  const result = await withDeviceAdb(
+    exec,
+    async () => await activateAndroidTestIme(DEVICE, { stateDir: STATE_DIR }),
+  );
+
+  expect(result).toMatchObject({ activated: false, alreadyActive: false });
+  expect(isAndroidTestImeActive(DEVICE)).toBe(false);
+  expect(state.settings.get('default_input_method')).toBe(HELPER_SERVICE);
+  expect(state.settings.get('agent_device_ime_helper_previous_ime')).toBe('com.samsung/.Keyboard');
+  expect(host.markerStore.get(STATE_DIR)?.has(DEVICE.id)).toBe(true);
+});
+
 test('a switch that never takes effect rolls back records and claims nothing', async () => {
   const host = activationHost();
   const state: FakeImeDeviceState = {

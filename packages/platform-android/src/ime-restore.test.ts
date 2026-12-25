@@ -109,6 +109,33 @@ test('an unreadable rebind record keeps the restore record and the marker for a 
   expect([...(host.markerStore.get(STATE_DIR) ?? [])]).toEqual([DEVICE.id]);
 });
 
+test('an unreadable selected keyboard keeps the marker for startup recovery', async () => {
+  const host = bindAndroidAdbHostStub();
+  await host.imeRecoveryMarkers.write(STATE_DIR, DEVICE.id);
+  setAndroidTestImeActiveForTests(DEVICE, true);
+  const state = stuckDeviceState();
+  state.inputMethodReadFails = true;
+
+  const result = await restoreWith(state);
+
+  expect(state.settings.get('default_input_method')).toBe(HELPER_SERVICE);
+  expect(host.markerStore.get(STATE_DIR)?.has(DEVICE.id)).toBe(true);
+  expect(result).toMatchObject({ restored: false, reason: 'record-unreadable' });
+
+  state.inputMethodReadFails = false;
+  await withAndroidAdbProvider(
+    { exec: fakeImeDeviceAdb(state) },
+    { serial: DEVICE.id },
+    async () =>
+      await restoreOrphanedAndroidTestImeOnDaemonStartup({
+        stateDir: STATE_DIR,
+        listSerials: async () => [DEVICE.id],
+      }),
+  );
+  expect(state.settings.get('default_input_method')).toBe('com.samsung/.Keyboard');
+  expect([...(host.markerStore.get(STATE_DIR) ?? [])]).toEqual([]);
+});
+
 test('a failed restore keeps the record and the marker for a later retry', async () => {
   const host = bindAndroidAdbHostStub();
   await host.imeRecoveryMarkers.write(STATE_DIR, DEVICE.id);
