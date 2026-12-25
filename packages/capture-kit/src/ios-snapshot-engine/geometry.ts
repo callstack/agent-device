@@ -256,8 +256,9 @@ type FloatingBar = { index: number; area: Rect; frames: Rect[] };
 
 /**
  * Marks the areas where a floating toolbar takes touches. Only whole-tree indexes give drawing
- * order. A reduced tree can be renumbered. A node sharing a frame with a bar's content belongs
- * to that bar. Tab bars take no touches outside their frames.
+ * order. A bar listed before a node is beneath it. A reduced tree can be renumbered.
+ * A node sharing a frame with a bar's content belongs to that bar. Tab bars take no touches
+ * outside their frames.
  */
 export function markIosFloatingBarAreas(tree: {
   whole: readonly RawSnapshotNode[];

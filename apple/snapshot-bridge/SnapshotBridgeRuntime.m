@@ -374,12 +374,12 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
   BOOL requireFullScreenWindow = read.requireFullScreenWindow;
   XCAccessibilityElement *root = [_elementClass elementWithProcessIdentifier:pid];
   if (!root) {
-    if (error) *error = failureResponse(requestId, @"application_unavailable", @"application-element-missing", @"application element is unavailable");
+    *error = failureResponse(requestId, @"application_unavailable", @"application-element-missing", @"application element is unavailable");
     return nil;
   }
   void *raw = [root AXUIElement];
   if (!raw) {
-    if (error) *error = failureResponse(requestId, @"application_unavailable", @"application-element-missing", @"application element is unavailable");
+    *error = failureResponse(requestId, @"application_unavailable", @"application-element-missing", @"application element is unavailable");
     return nil;
   }
 
@@ -406,7 +406,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     numbers = _attributeNumbersForNames(names);
   }
   if (![numbers isKindOfClass:NSArray.class] || numbers.count != names.count) {
-    if (error) *error = failureResponse(requestId, @"reader_unavailable", @"attribute-vocabulary-mismatch", @"AX attribute vocabulary is incompatible");
+    *error = failureResponse(requestId, @"reader_unavailable", @"attribute-vocabulary-mismatch", @"AX attribute vocabulary is incompatible");
     return nil;
   }
   NSMutableDictionary<NSNumber *, NSString *> *namesByNumber = [NSMutableDictionary dictionary];
@@ -438,18 +438,18 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     // One primary-app read answers both checks before acquisition.
     id<AgentDeviceForegroundElement> application = [self primaryForegroundApplication];
     if (!AgentDeviceApplicationHasPid(application, pid)) {
-      if (error) *error = failureResponse(requestId, @"unsupported", @"foreground-owner-unverified", @"target app is not the primary foreground accessibility owner");
+      *error = failureResponse(requestId, @"unsupported", @"foreground-owner-unverified", @"target app is not the primary foreground accessibility owner");
       return nil;
     }
     NSString *geometry = [self windowGeometryOfApplication:application];
     if ([geometry isEqualToString:@"windowed"]) {
-      if (error) *error = failureResponse(requestId, @"unsupported", @"app-window-not-full-screen", @"target app window does not fill the screen");
+      *error = failureResponse(requestId, @"unsupported", @"app-window-not-full-screen", @"target app window does not fill the screen");
       return nil;
     }
     // A proof-required read accepts only a window measured to fill the screen; ordinary reads keep
     // the unknown-frame fallback above.
     if (requireFullScreenWindow && ![geometry isEqualToString:@"fullScreen"]) {
-      if (error) *error = failureResponse(requestId, @"unsupported", @"app-window-geometry-unproven", @"target app window was not measured to fill the screen");
+      *error = failureResponse(requestId, @"unsupported", @"app-window-geometry-unproven", @"target app window was not measured to fill the screen");
       return nil;
     }
     // The check above covers the first request; every later request checks again, and so does the
@@ -474,15 +474,15 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     // change, never a failed read, and nothing more is read from it.
     NSError *ownerFailure = [self proofFailureForProcess:pid requireFullScreenWindow:requireFullScreenWindow];
     if (ownerFailure) {
-      if (error) *error = captureFailureResponse(requestId, (SnapshotCaptureError)ownerFailure.code, ownerFailure.localizedDescription);
+      *error = captureFailureResponse(requestId, (SnapshotCaptureError)ownerFailure.code, ownerFailure.localizedDescription);
       return nil;
     }
   } @catch (NSException *exception) {
-    if (error) *error = failureResponse(requestId, @"reader_unavailable", @"private-api-exception", exception.reason ?: @"AX snapshot raised an exception");
+    *error = failureResponse(requestId, @"reader_unavailable", @"private-api-exception", exception.reason ?: @"AX snapshot raised an exception");
     return nil;
   }
   if (!snapshot && [runtimeError.domain isEqualToString:SnapshotCaptureErrorDomain]) {
-    if (error) *error = captureFailureResponse(requestId, (SnapshotCaptureError)runtimeError.code, runtimeError.localizedDescription);
+    *error = captureFailureResponse(requestId, (SnapshotCaptureError)runtimeError.code, runtimeError.localizedDescription);
     return nil;
   }
   if (!snapshot) {
@@ -490,7 +490,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     NSInteger code = [axError respondsToSelector:@selector(integerValue)] ? axError.integerValue : runtimeError.code;
     NSString *kind = code == -25216 ? @"application_not_responding" : @"application_unavailable";
     NSString *message = runtimeError.localizedDescription ?: @"AX snapshot returned no tree";
-    if (error) *error = failureResponse(requestId, kind, code == -25216 ? @"application-timeout" : @"application-server-unavailable", message);
+    *error = failureResponse(requestId, kind, code == -25216 ? @"application-timeout" : @"application-server-unavailable", message);
     return nil;
   }
   NSDictionary *tree = [self nodeFromSnapshot:snapshot
@@ -502,11 +502,11 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
   @try {
     if (requireFullScreenWindow) finalProofFailure = [self proofFailureForProcess:pid requireFullScreenWindow:YES];
   } @catch (NSException *exception) {
-    if (error) *error = failureResponse(requestId, @"reader_unavailable", @"private-api-exception", exception.reason ?: @"AX snapshot raised an exception");
+    *error = failureResponse(requestId, @"reader_unavailable", @"private-api-exception", exception.reason ?: @"AX snapshot raised an exception");
     return nil;
   }
   if (finalProofFailure) {
-    if (error) *error = captureFailureResponse(requestId, (SnapshotCaptureError)finalProofFailure.code, finalProofFailure.localizedDescription);
+    *error = captureFailureResponse(requestId, (SnapshotCaptureError)finalProofFailure.code, finalProofFailure.localizedDescription);
     return nil;
   }
   return @{

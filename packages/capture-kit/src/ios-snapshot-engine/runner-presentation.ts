@@ -24,7 +24,8 @@ export function presentIosRunnerSnapshot(
     foldPolicy,
     hittabilityAvailable,
   );
-  // The runner sends the whole tree as the quality payload when it applies scope or depth.
+  // The runner sends the whole tree as the quality payload
+  // when it applies scope or a regular depth cut.
   const { payload, qualityPayload } = input.presentation;
   const tree = qualityPayload
     ? { whole: qualityPayload.nodes, reduced: payload.nodes }
