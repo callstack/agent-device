@@ -127,6 +127,8 @@ export function shouldFallbackToRunnerForIosScreenshot(error: unknown): boolean 
   return (
     combined.includes("unknown option '--device'") ||
     (combined.includes('unknown subcommand') && combined.includes('screenshot')) ||
-    (combined.includes('unrecognized subcommand') && combined.includes('screenshot'))
+    (combined.includes('unrecognized subcommand') && combined.includes('screenshot')) ||
+    combined.includes('does not support screenshot capture') ||
+    (combined.includes('coredeviceerror error 1001') && combined.includes('screenshot'))
   );
 }
