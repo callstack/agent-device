@@ -100,6 +100,17 @@ export function createSimulatorDisplayRuntime() {
     return reader;
   };
 
+  const recordReaderFailure = (key: string, toolchainKey: string, error: unknown) => {
+    const reason = error instanceof DisplayMiss ? error.reason : 'unavailable';
+    if (reason === 'stale-display') return;
+    if (reason === 'unsupported-layout') {
+      unsupportedSince.set(key, Date.now());
+      return;
+    }
+    if (reason === 'spawn-failed') binaries.delete(toolchainKey);
+    retryAt.set(key, Date.now() + RETRY_AFTER_MS);
+  };
+
   const capture = async (device: DeviceInfo, density: number, signal?: AbortSignal) => {
     const selection = selectedDisplayToolchain();
     const udid = device.id;
@@ -118,13 +129,7 @@ export function createSimulatorDisplayRuntime() {
     } catch (error) {
       await reader.close();
       if (closed || signal?.aborted) throw cancelled();
-      const reason = error instanceof DisplayMiss ? error.reason : 'unavailable';
-      if (reason === 'unsupported-layout') {
-        unsupportedSince.set(key, Date.now());
-        throw error;
-      }
-      if (reason === 'spawn-failed') binaries.delete(selection.key);
-      if (reason !== 'stale-display') retryAt.set(key, Date.now() + RETRY_AFTER_MS);
+      recordReaderFailure(key, selection.key, error);
       throw error;
     }
   };

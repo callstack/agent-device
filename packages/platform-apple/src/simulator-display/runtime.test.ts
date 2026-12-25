@@ -183,6 +183,23 @@ test('an unsupported layout skips only that device until a later boot is observe
   await runtime.close();
 });
 
+test('cancellation during the boot probe leaves the unsupported layout blocked', async () => {
+  const { runtime, read, capture } = fixture();
+  read.mockRejectedValueOnce(new DisplayMiss('unsupported-layout'));
+  assert.deepEqual(await capture(), {});
+  const controller = new AbortController();
+  const boot = vi.mocked(observeSimulatorBootTimeMs);
+  boot.mockImplementationOnce(async () => {
+    controller.abort();
+    return { observed: true, bootedAtMs: Date.now() + 1000 };
+  });
+  await assert.rejects(capture(device, controller.signal), isRequestCanceledError);
+  boot.mockResolvedValueOnce({ observed: false, reason: 'unobserved' });
+  assert.deepEqual(await capture(), {});
+  assert.equal(start.mock.calls.length, 1);
+  await runtime.close();
+});
+
 test.each(['spawn-failed', 'read-timeout', 'pipe-closed', 'invalid-frame'] as const)(
   'a %s backs off and only a failed spawn invalidates the cached binary',
   async (reason) => {
