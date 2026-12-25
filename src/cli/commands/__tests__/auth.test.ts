@@ -411,16 +411,144 @@ test.each([
   assert.match(result.stderr, /cannot perform interactive login in CI/);
 });
 
-test('auth logout removes a stored session and reports it', async () => {
-  const stateDir = mkdtempForTestSync('agent-device-auth-logout-removed-');
+const logoutEnded = 'Removed the local login. The cloud session has ended.\n';
+const logoutLocal =
+  'Removed the local login, but could not end the cloud session. Revoke it in the cloud dashboard.\n';
+
+test('auth logout removes and unlocks before refreshing and deleting only at the saved issuer', async () => {
+  const stateDir = mkdtempForTestSync('agent-device-auth-logout-');
   writeStoredCliSession(stateDir);
-
-  const result = await runCliCapture(['auth', 'logout', '--state-dir', stateDir]);
-
+  const file = path.join(stateDir, 'auth', 'cli-session.json');
+  const request = vi.fn(async (_url: URL, init: RequestInit) => {
+    assert.equal(fs.existsSync(file), false);
+    assert.equal(fs.existsSync(`${file}.lock`), false);
+    return init.method === 'POST'
+      ? jsonResponse({ accessToken: 'secret-token' })
+      : jsonResponse({ revoked: true });
+  });
+  vi.stubGlobal('fetch', request);
+  const result = await runCliCapture(['auth', 'logout', '--state-dir', stateDir, '--json'], {
+    env: { AGENT_DEVICE_CLOUD_BASE_URL: 'https://other.example.test' },
+  });
   assert.equal(result.code, null);
-  assert.equal(result.stdout, 'Removed stored cloud CLI session.\n');
+  assert.deepEqual(JSON.parse(result.stdout).data, {
+    authenticated: false,
+    removed: true,
+    cloudSessionEnded: true,
+  });
+  assert.equal(result.stderr, '');
+  assert.deepEqual(
+    request.mock.calls.map(([url, init]) => [url.href, init.method, init.redirect]),
+    [
+      ['https://cloud.example.test/api/control-plane/cli-session/refresh', 'POST', 'manual'],
+      ['https://cloud.example.test/v1/cli-session', 'DELETE', 'manual'],
+    ],
+  );
+  const refresh = request.mock.calls[0]![1];
+  const revoke = request.mock.calls[1]![1];
+  assert.deepEqual(JSON.parse(String(refresh.body)), { refreshCredential: 'refresh-credential' });
+  assert.equal(new Headers(revoke.headers).get('authorization'), 'Bearer secret-token');
+  assert.ok(refresh.signal);
+  assert.equal(refresh.signal, revoke.signal);
+  assert.equal(fs.existsSync(file), false);
+});
+
+test.each([
+  ['revoked', true],
+  ['expired', true],
+  ['invalid', false],
+] as const)('auth logout skips DELETE when refresh reports %s', async (status, ended) => {
+  const stateDir = mkdtempForTestSync('agent-device-auth-ended-');
+  writeStoredCliSession(stateDir);
+  const request = vi.fn(async () =>
+    Response.json({ error: status, accessToken: 'secret-token' }, { status: 401 }),
+  );
+  vi.stubGlobal('fetch', request);
+  const result = await runCliCapture(['auth', 'logout', '--state-dir', stateDir]);
+  assert.equal(result.code, null);
+  assert.equal(result.stdout, ended ? logoutEnded : logoutLocal);
+  assert.equal(result.stderr, '');
+  assert.equal(request.mock.calls.length, 1);
   assert.equal(fs.existsSync(path.join(stateDir, 'auth', 'cli-session.json')), false);
 });
+
+test.each([200, 202, 307, 404, 429, 503])(
+  'auth logout needs confirmation from DELETE (%i)',
+  async (status) => {
+    const stateDir = mkdtempForTestSync('agent-device-auth-delete-');
+    writeStoredCliSession(stateDir);
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ accessToken: 'secret-token' }))
+      .mockResolvedValueOnce(
+        Response.json(
+          { revoked: status !== 200, message: 'secret-token refresh-credential' },
+          { status, headers: { location: '/elsewhere' } },
+        ),
+      );
+    vi.stubGlobal('fetch', request);
+    const result = await runCliCapture(['auth', 'logout', '--state-dir', stateDir]);
+    assert.equal(result.code, null);
+    assert.equal(result.stdout, logoutLocal);
+    assert.equal(result.stderr, '');
+    assert.equal(request.mock.calls.length, 2);
+    assert.equal(fs.existsSync(path.join(stateDir, 'auth', 'cli-session.json')), false);
+  },
+);
+
+test('auth logout stops on the shared five-second deadline', async () => {
+  const stateDir = mkdtempForTestSync('agent-device-auth-timeout-');
+  writeStoredCliSession(stateDir);
+  const controller = new AbortController();
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(controller.signal);
+  try {
+    const request = vi.fn(async (_url: URL, init: RequestInit) => {
+      controller.abort();
+      init.signal?.throwIfAborted();
+      return jsonResponse({ accessToken: 'secret-token' });
+    });
+    vi.stubGlobal('fetch', request);
+    const result = await runCliCapture(['auth', 'logout', '--state-dir', stateDir]);
+    assert.equal(result.code, null);
+    assert.equal(result.stdout, logoutLocal);
+    assert.equal(result.stderr, '');
+    assert.equal(request.mock.calls.length, 1);
+    assert.deepEqual(timeout.mock.calls, [[5_000]]);
+    assert.equal(fs.existsSync(path.join(stateDir, 'auth', 'cli-session.json')), false);
+  } finally {
+    timeout.mockRestore();
+  }
+});
+
+test.each(['offline', 'unverified', 'insecure', 'redirect'])(
+  'auth logout keeps local removal on %s',
+  async (scenario) => {
+    const stateDir = mkdtempForTestSync('agent-device-auth-local-');
+    const file = path.join(stateDir, 'auth', 'cli-session.json');
+    writeStoredCliSession(
+      stateDir,
+      scenario === 'insecure' ? { cloudBaseUrl: 'http://cloud.example.test' } : {},
+    );
+    if (scenario === 'unverified') {
+      fs.writeFileSync(
+        file,
+        JSON.stringify({ version: 1, refreshCredential: 'refresh-credential' }),
+      );
+    }
+    const request = vi.fn(async () => {
+      if (scenario === 'redirect')
+        return Response.redirect('https://cloud.example.test/other', 307);
+      throw new Error('offline refresh-credential');
+    });
+    vi.stubGlobal('fetch', request);
+    const result = await runCliCapture(['auth', 'logout', '--state-dir', stateDir]);
+    assert.equal(result.code, null);
+    assert.equal(result.stdout, logoutLocal);
+    assert.equal(result.stderr, '');
+    assert.equal(request.mock.calls.length, ['unverified', 'insecure'].includes(scenario) ? 0 : 1);
+    assert.equal(fs.existsSync(file), false);
+  },
+);
 
 test('auth logout without a stored session reports nothing to remove', async () => {
   const stateDir = mkdtempForTestSync('agent-device-auth-logout-none-');

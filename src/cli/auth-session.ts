@@ -6,7 +6,12 @@ import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { type EnvMap } from '@agent-device/kernel/source-value';
 import { parseCliSessionRecord, type CliSessionRecord } from './cli-session-format.ts';
-import { isCloudText } from './cloud-response.ts';
+import {
+  asCloudRecord,
+  fetchCloudApi,
+  isCloudText,
+  readBoundedCloudJson,
+} from './cloud-response.ts';
 import { readDeviceAuthApproval, type DeviceAuthPollResponse } from './device-auth-approval.ts';
 import { writeStderrBestEffort } from '@agent-device/host-kit/stderr';
 
@@ -16,6 +21,7 @@ const postCloudAuthJson: typeof import('./cloud-auth-request.ts').postCloudAuthJ
 export const DEFAULT_CLOUD_BASE_URL = 'https://cloud.agent-device.dev';
 const DEVICE_AUTH_START_PATH = '/api/control-plane/device-auth/start';
 const DEVICE_AUTH_POLL_PATH = '/api/control-plane/device-auth/poll';
+const MAX_LOGOUT_RESPONSE_BYTES = 64 * 1024;
 const CLI_SESSION_REFRESH_PATH = '/api/control-plane/cli-session/refresh';
 const API_KEYS_PATH = '/api-keys';
 const DEVICE_POLL_TIMEOUT_MS = 10 * 60 * 1000;
@@ -285,14 +291,52 @@ export function writeCliSession(options: { stateDir: string; session: CliSession
   });
 }
 
-export async function removeCliSession(options: { stateDir: string }): Promise<boolean> {
+type LogoutResult = { removed: boolean; cloudSessionEnded: boolean };
+
+export async function removeCliSession(options: {
+  stateDir: string;
+  env: EnvMap;
+}): Promise<LogoutResult> {
   const filePath = resolveCliSessionPath(options.stateDir);
-  if (!fs.existsSync(filePath)) return false;
-  return await withCliSessionLock(options.stateDir, () => {
-    if (!fs.existsSync(filePath)) return false;
+  const absent = { removed: false, cloudSessionEnded: false };
+  if (!fs.existsSync(filePath)) return absent;
+  const session = await withCliSessionLock(options.stateDir, () => {
+    if (!fs.existsSync(filePath)) return undefined;
+    const stored = readCliSession(options);
     fs.rmSync(filePath, { force: true });
-    return true;
+    return stored;
   });
+  if (session === undefined) return absent;
+  const cloudSessionEnded = session
+    ? await endCloudSession(session, options.env).catch(() => false)
+    : false;
+  return { removed: true, cloudSessionEnded };
+}
+
+async function endCloudSession(session: CliSessionRecord, env: EnvMap): Promise<boolean> {
+  // Logout always targets the saved issuer, even when the next login targets another cloud.
+  await assertStoredSessionDestination(session, { ...env, AGENT_DEVICE_CLOUD_BASE_URL: undefined });
+  const signal = AbortSignal.timeout(5_000);
+  const refresh = await fetchCloudApi(new URL(CLI_SESSION_REFRESH_PATH, session.cloudBaseUrl), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ refreshCredential: session.refreshCredential }),
+    signal,
+  });
+  const body = asCloudRecord(await readBoundedCloudJson(refresh, MAX_LOGOUT_RESPONSE_BYTES));
+  if (!body || (!refresh.ok && ![400, 401, 403].includes(refresh.status))) return false;
+  if (body.status === 'invalid' || body.error === 'invalid') return false;
+  if (readCliSessionRevocation(body) || body.status === 'expired' || body.error === 'expired') {
+    return true;
+  }
+  if (!refresh.ok || !isCloudText(body.accessToken)) return false;
+  const response = await fetchCloudApi(new URL('/v1/cli-session', session.cloudBaseUrl), {
+    method: 'DELETE',
+    headers: { authorization: `Bearer ${body.accessToken.trim()}` },
+    signal,
+  });
+  const result = asCloudRecord(await readBoundedCloudJson(response, MAX_LOGOUT_RESPONSE_BYTES));
+  return response.status === 200 && result?.revoked === true;
 }
 
 type SessionLockOptions = { io?: AuthIo; keepWaiting?: boolean; skipIfBusy?: boolean };

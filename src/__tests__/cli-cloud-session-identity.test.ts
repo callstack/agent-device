@@ -4,7 +4,7 @@ import {
   removeRemoteConnectionState,
   writeRemoteConnectionState,
 } from '@agent-device/remote/remote-connection-state';
-import { removeCliSession, writeCliSession } from '../cli/auth-session.ts';
+import { resolveCliSessionPath, writeCliSession } from '../cli/auth-session.ts';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -147,7 +147,7 @@ test.each(sessions.flatMap((session) => mismatches.map((row) => [session, ...row
       expect(JSON.parse(result.stdout).error, label).toMatchObject({
         details: { reason: 'cloud_connection_credential_mismatch' },
         hint: expect.stringMatching(
-          /API key or the CLI login that booked it\. Without it, unset AGENT_DEVICE_CLOUD_API_KEY and run agent-device auth logout with the same --state-dir as this command, then continue\. To clear local state only, run agent-device disconnect --forget/,
+          /API key or the CLI login that booked it\..*disconnect --forget.*auth logout.*ends devices booked with that login/,
         ),
       });
       expect(result.calls, label).toEqual([]);
@@ -198,8 +198,8 @@ test.each(sessions.flatMap((session) => (['api-key', 'login'] as const).map((b) 
   'session %s booked with %s can be forgotten by a caller with no cloud credential',
   async (session, booking) => {
     const { env, fetchMock, location } = await book(session, booking as Booking);
-    // The credential is lost or rotated: the user signed out and has no API key.
-    await removeCliSession({ stateDir: env.AGENT_DEVICE_STATE_DIR });
+    // Simulate a lost credential without revoking the booking.
+    fs.rmSync(resolveCliSessionPath(env.AGENT_DEVICE_STATE_DIR), { force: true });
     const bare = { AGENT_DEVICE_STATE_DIR: env.AGENT_DEVICE_STATE_DIR } as Env;
 
     const forgotten = await runCliCapture(

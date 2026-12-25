@@ -50,10 +50,13 @@ export const authCommand: ClientCommandHandler = async ({ positionals, flags, ho
     return true;
   }
   if (subcommand === 'logout') {
-    const removed = await removeCliSession({ stateDir });
-    await writeCommandOutput(flags, { authenticated: false, removed }, () =>
-      removed ? 'Removed stored cloud CLI session.' : 'No stored cloud CLI session.',
-    );
+    const result = await removeCliSession({ stateDir, env: host.env });
+    await writeCommandOutput(flags, { authenticated: false, ...result }, () => {
+      if (!result.removed) return 'No stored cloud CLI session.';
+      return result.cloudSessionEnded
+        ? 'Removed the local login. The cloud session has ended.'
+        : 'Removed the local login, but could not end the cloud session. Revoke it in the cloud dashboard.';
+    });
     return true;
   }
   throw new AppError('INVALID_ARGS', 'auth accepts only: status, login, logout');
