@@ -50,7 +50,7 @@ export const REPLAY_METADATA_PLATFORMS = PLATFORM_SELECTORS.filter(
 );
 
 // Consume quoted values as a unit so a device label can contain text like "timeout=1".
-const CONTEXT_FIELD_RE = /\s([^\s=]+)=("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)/g;
+const CONTEXT_FIELD_RE = /\s([^\s=]+)=("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S*)/g;
 
 export type ParsedReplayScript = {
   actions: SessionAction[];
@@ -164,24 +164,40 @@ export function readReplayScriptMetadata(script: string): ReplayScriptMetadata {
     }
     if (!/^context\s/.test(trimmed)) break;
     for (const field of trimmed.matchAll(CONTEXT_FIELD_RE)) {
-      ingestContextField(metadata, field[1]!, field[2]!);
+      ingestContextField(metadata, field[1]!, field[2]!, index + 1);
     }
   }
   return metadata;
 }
 
-function ingestContextField(metadata: ReplayScriptMetadata, key: string, value: string): void {
+function ingestContextField(
+  metadata: ReplayScriptMetadata,
+  key: string,
+  value: string,
+  lineNumber: number,
+): void {
   if (key === 'platform') {
     const platform = REPLAY_METADATA_PLATFORMS.find((candidate) => candidate === value);
     if (platform) assignReplayMetadataValue(metadata, 'platform', platform);
   } else if (key === 'target' && isDeviceTarget(value)) {
     assignReplayMetadataValue(metadata, 'target', value);
   } else if (key === 'timeout' || key === 'retries') {
-    const count = Number(/^\d+/.exec(value)?.[0]);
-    if (!Number.isFinite(count)) return;
-    if (key === 'retries') assignReplayMetadataValue(metadata, 'retries', count);
-    else if (count >= 1) assignReplayMetadataValue(metadata, 'timeoutMs', count);
+    const count = parseContextCount(key, value, lineNumber);
+    assignReplayMetadataValue(metadata, key === 'timeout' ? 'timeoutMs' : 'retries', count);
   }
+}
+
+function parseContextCount(key: 'timeout' | 'retries', value: string, lineNumber: number): number {
+  const count = /^\d+$/.test(value) ? Number(value) : NaN;
+  if (!Number.isSafeInteger(count) || (key === 'timeout' && count === 0)) {
+    const expected =
+      key === 'timeout' ? 'a positive integer in milliseconds' : 'a nonnegative integer';
+    throw new AppError(
+      'INVALID_ARGS',
+      `Invalid context ${key} on line ${lineNumber}. Expected ${expected}.`,
+    );
+  }
+  return count;
 }
 
 function isReplayEnvLine(trimmed: string): boolean {

@@ -36,6 +36,28 @@ test('readReplayScriptMetadata checks every assignment on the same context line'
   }
 });
 
+test.each([
+  ['timeout', '30s'],
+  ['timeout', '1.5'],
+  ['timeout', '0'],
+  ['timeout', '9007199254740993'],
+  ['retries', '2oops'],
+  ['retries', '1e2'],
+  ['retries', '-1'],
+  ['retries', ''],
+])('rejects invalid context %s=%s at the header line', (key, value) => {
+  const script = `# flow\ncontext ${key}=${value} platform=ios\nwait 100`;
+  assert.throws(() => parseReplayInput(script, undefined), {
+    code: 'INVALID_ARGS',
+    message: new RegExp(`${key} on line 2`),
+  });
+});
+
+test('context accepts the minimum timeout and zero retries outside a quoted device name', () => {
+  const metadata = readReplayScriptMetadata('context device="Lab timeout=30s" timeout=1 retries=0');
+  assert.deepEqual(metadata, { timeoutMs: 1, retries: 0 });
+});
+
 test('readReplayScriptMetadata ignores assignments inside a quoted device name', () => {
   const device = JSON.stringify('Test "QA" timeout=1 platform=android Lab');
   const metadata = readReplayScriptMetadata(`context platform=ios device=${device} timeout=30000`);
