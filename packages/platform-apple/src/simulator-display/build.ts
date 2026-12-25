@@ -1,5 +1,7 @@
 import path from 'node:path';
-import { hostHomeDirectory } from '@agent-device/host-kit/host-file';
+import { resolveSelectedDeveloperDir } from '@agent-device/apple-runner';
+import { commandDeveloperDir } from '@agent-device/host-kit/command';
+import { hostFileStatSync, hostHomeDirectory } from '@agent-device/host-kit/host-file';
 import { findProjectRoot } from '@agent-device/host-kit/version';
 import { runAppleToolCommand } from '../core/tool-provider.ts';
 import { createNativeBuildDeadline } from '../native-build/deadline.ts';
@@ -37,7 +39,22 @@ function displayCompileArgs(root: string, binary: string) {
   ];
 }
 
-export async function buildDisplayReader(developerDir: string, signal: AbortSignal) {
+export function selectedDisplayToolchain() {
+  const developerDir = resolveSelectedDeveloperDir(commandDeveloperDir());
+  const { dev, ino, mtimeMs } = hostFileStatSync(path.join(developerDir, '..', 'version.plist'));
+  return { developerDir, key: JSON.stringify([developerDir, dev, ino, Math.trunc(mtimeMs)]) };
+}
+
+export type DisplayToolchain = ReturnType<typeof selectedDisplayToolchain>;
+
+export function verifyDisplayToolchain(selection: DisplayToolchain) {
+  if (selectedDisplayToolchain().key !== selection.key) {
+    throw nativeBuildError('unsupported', 'simulator-display-toolchain-changed');
+  }
+}
+
+export async function buildDisplayReader(selection: DisplayToolchain, signal: AbortSignal) {
+  const { developerDir } = selection;
   const host = createNativeBuildHost((cmd, args, options) =>
     runAppleToolCommand(cmd, args, { ...options, envOverrides: { DEVELOPER_DIR: developerDir } }),
   );
@@ -56,7 +73,12 @@ export async function buildDisplayReader(developerDir: string, signal: AbortSign
     cacheRoot: path.join(hostHomeDirectory(), '.agent-device', 'simulator-framebuffer'),
     lockDescription: 'iOS Simulator display reader cache',
     binaryFilename: 'simulator-display',
-    keyInputs: { sourceHash, developerDir, toolchain, compileArgv: displayCompileArgs('', '') },
+    keyInputs: {
+      sourceHash,
+      selection: selection.key,
+      toolchain,
+      compileArgv: displayCompileArgs('', ''),
+    },
     build: async (outputPath) => {
       const result = await execNativeBuildClang({
         host,
@@ -68,6 +90,7 @@ export async function buildDisplayReader(developerDir: string, signal: AbortSign
       if (result.exitCode !== 0 || !host.exists(outputPath)) {
         throw nativeBuildError('unsupported', 'simulator-display-build-failed');
       }
+      verifyDisplayToolchain(selection);
     },
   });
   return entry.path;

@@ -1,9 +1,5 @@
-import {
-  hasScopedAppleRunnerProvider,
-  resolveSelectedDeveloperDir,
-} from '@agent-device/apple-runner';
+import { hasScopedAppleRunnerProvider } from '@agent-device/apple-runner';
 import type { ScreenshotRuntimeOperations } from '@agent-device/contracts/screenshot-runtime';
-import { commandDeveloperDir } from '@agent-device/host-kit/command';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { isHandheldAppleSimulator, type DeviceInfo } from '@agent-device/kernel/device';
 import { createRequestCanceledError } from '@agent-device/kernel/errors';
@@ -17,7 +13,12 @@ import {
   type DisplayFrame,
   type DisplayReader,
 } from './reader.ts';
-import { buildDisplayReader } from './build.ts';
+import {
+  buildDisplayReader,
+  selectedDisplayToolchain,
+  verifyDisplayToolchain,
+  type DisplayToolchain,
+} from './build.ts';
 
 const RETRY_AFTER_MS = 60_000;
 const cancelled = () => createRequestCanceledError({ phase: 'simulator-display' });
@@ -53,9 +54,10 @@ export function createSimulatorDisplayRuntime() {
   });
   let closed = false;
 
-  const start = (dir: string) => (signal: AbortSignal) => {
-    const work = buildDisplayReader(dir, signal).then((binary) => {
-      if (!closed) binaries.set(dir, binary);
+  const start = (selection: DisplayToolchain) => (signal: AbortSignal) => {
+    const work = buildDisplayReader(selection, signal).then((binary) => {
+      verifyDisplayToolchain(selection);
+      if (!closed) binaries.set(selection.key, binary);
       return binary;
     });
     building.add(work);
@@ -63,24 +65,29 @@ export function createSimulatorDisplayRuntime() {
     return work;
   };
 
-  const acquire = async (dir: string, udid: string, key: string, signal?: AbortSignal) => {
+  const acquire = async (
+    selection: DisplayToolchain,
+    udid: string,
+    key: string,
+    signal?: AbortSignal,
+  ) => {
     const previous = readers.get(key);
     if (previous) return previous;
     if ((retryAt.get(key) ?? 0) > Date.now()) throw new DisplayMiss('cooldown');
     retryAt.delete(key);
     const binary =
-      binaries.get(dir) ??
-      (await attempts.value(dir, {
-        start: start(dir),
+      binaries.get(selection.key) ??
+      (await attempts.value(selection.key, {
+        start: start(selection),
         wait: (waitMs, stop) => waitForDetachedAttempt({ waitMs, stop, signal, cancelled }),
         pending: () => new DisplayMiss('preparing'),
       }));
     if (closed || signal?.aborted) throw cancelled();
     let reader: DisplayReader;
     try {
-      reader = startDisplayReader(binary, dir, udid);
+      reader = startDisplayReader(binary, selection.developerDir, udid);
     } catch (error) {
-      binaries.delete(dir);
+      binaries.delete(selection.key);
       retryAt.set(key, Date.now() + RETRY_AFTER_MS);
       throw error;
     }
@@ -92,16 +99,16 @@ export function createSimulatorDisplayRuntime() {
   };
 
   const capture = async (udid: string, density: number, signal?: AbortSignal) => {
-    const dir = resolveSelectedDeveloperDir(commandDeveloperDir());
-    const key = JSON.stringify([dir, udid]);
-    const reader = await acquire(dir, udid, key, signal);
+    const selection = selectedDisplayToolchain();
+    const key = JSON.stringify([selection.key, udid]);
+    const reader = await acquire(selection, udid, key, signal);
     try {
       return await reader.read(density, signal);
     } catch (error) {
       await reader.close();
       if (closed || signal?.aborted) throw cancelled();
       const reason = error instanceof DisplayMiss ? error.reason : 'unavailable';
-      if (reason === 'pipe-closed') binaries.delete(dir);
+      if (reason === 'pipe-closed') binaries.delete(selection.key);
       if (reason !== 'stale-display') retryAt.set(key, Date.now() + RETRY_AFTER_MS);
       throw error;
     }
@@ -136,8 +143,8 @@ export function createSimulatorDisplayRuntime() {
     prewarm(device: DeviceInfo) {
       try {
         if (closed || !eligible(device)) return;
-        const dir = resolveSelectedDeveloperDir(commandDeveloperDir());
-        if (!binaries.has(dir)) attempts.prewarm(dir, start(dir));
+        const selection = selectedDisplayToolchain();
+        if (!binaries.has(selection.key)) attempts.prewarm(selection.key, start(selection));
       } catch {
         // A missing or unreadable Xcode cannot invalidate an already completed open.
       }

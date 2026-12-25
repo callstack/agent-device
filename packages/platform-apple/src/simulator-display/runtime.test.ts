@@ -1,15 +1,20 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, test, vi } from 'vitest';
 import { withAppleRunnerProvider } from '@agent-device/apple-runner';
 import { isRequestCanceledError } from '@agent-device/kernel/errors';
-import { bindTestCommandHost } from '@agent-device/test-kit';
+import { bindTestCommandHost, mkdtempForTestSync } from '@agent-device/test-kit';
 import { IOS_TEST_SIMULATOR } from '../core/__tests__/apple-core-stub-helpers.ts';
 import { createLocalAppleToolProvider, withAppleToolProvider } from '../core/tool-provider.ts';
 import { buildDisplayReader } from './build.ts';
 import { DisplayMiss, startDisplayReader } from './reader.ts';
 import { createSimulatorDisplayRuntime, simulatorDisplay } from './runtime.ts';
 
-vi.mock('./build.ts', () => ({ buildDisplayReader: vi.fn() }));
+vi.mock('./build.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./build.ts')>()),
+  buildDisplayReader: vi.fn(),
+}));
 vi.mock('./reader.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./reader.ts')>()),
   startDisplayReader: vi.fn(),
@@ -22,10 +27,17 @@ const build = vi.mocked(buildDisplayReader);
 const start = vi.mocked(startDisplayReader);
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
   vi.resetAllMocks();
 });
 
 function fixture() {
+  const contents = mkdtempForTestSync('display-xcode-');
+  const version = path.join(contents, 'version.plist');
+  fs.writeFileSync(version, 'same build');
+  const dir = path.join(contents, 'Developer');
+  fs.mkdirSync(dir);
+  vi.stubEnv('DEVELOPER_DIR', dir);
   const runtime = createSimulatorDisplayRuntime();
   const read = vi.fn(async () => ({
     png: Buffer.from('ok'),
@@ -54,7 +66,7 @@ function fixture() {
         },
       })
       .captureScreenshot({ outPath: 'unused' });
-  return { runtime, read, capture, closed };
+  return { runtime, read, capture, closed, version };
 }
 
 test('prewarm and capture share a build, each device owns a reader, and each capture reads again', async () => {
@@ -77,6 +89,40 @@ test('prewarm and capture share a build, each device owns a reader, and each cap
   assert.equal(build.mock.calls.length, 1);
   await runtime.close();
   assert.deepEqual(closed, [device.id, other.id]);
+});
+
+test('replacing or rewriting Xcode at the same path invalidates the reader and its binary', async () => {
+  const { runtime, capture, version } = fixture();
+  const time = new Date('2026-01-02T03:04:05Z');
+  fs.utimesSync(version, time, time);
+  await capture();
+  const replacement = version + '.new';
+  fs.writeFileSync(replacement, 'same build');
+  fs.utimesSync(replacement, time, time);
+  fs.renameSync(replacement, version);
+  await capture();
+  fs.utimesSync(version, time, new Date(time.getTime() + 2000));
+  await capture();
+  await capture();
+  assert.equal(build.mock.calls.length, 3);
+  assert.equal(start.mock.calls.length, 3);
+  fs.unlinkSync(version);
+  assert.deepEqual(await capture(), {});
+  await runtime.close();
+});
+
+test('a toolchain change during a build cannot start the previous generation', async () => {
+  const { runtime, capture, version } = fixture();
+  const pending = Promise.withResolvers<string>();
+  build.mockReturnValueOnce(pending.promise);
+  const shot = capture();
+  fs.utimesSync(version, new Date(0), new Date(0));
+  pending.resolve('/stale');
+  assert.deepEqual(await shot, {});
+  assert.equal(start.mock.calls.length, 0);
+  assert.deepEqual(await capture(), { displayRotation: 'portrait' });
+  assert.equal(start.mock.calls[0]?.[0], '/compiled');
+  await runtime.close();
 });
 
 test('scoped providers, custom sets and invalid target ids cannot start or use a local reader', async () => {
