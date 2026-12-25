@@ -35,12 +35,7 @@ import { setIosLocale } from './settings-locale.ts';
 import { resolveIosApp } from './app-resolution.ts';
 import { buildSimctlArgsForDevice } from './simctl.ts';
 import { runSimctlForDevice } from './simctl-execution.ts';
-import {
-  invalidateSimulatorStatusBarOverrideCache,
-  rememberClearedStatusBarOverrides,
-  STATUS_BAR_COMMAND_TIMEOUT_MS,
-  withSimulatorStatusBarHeld,
-} from './screenshot-status-bar.ts';
+import { setSimulatorStatusBar } from './screenshot-status-bar.ts';
 import { ensureBootedSimulator, requireSimulatorDevice } from './simulator.ts';
 import { resolveAppleToolProvider, runXcrun } from './tool-provider.ts';
 
@@ -136,63 +131,30 @@ export async function setIosSetting(
     case 'wifi': {
       const enabled = parseSettingState(state);
       const mode = enabled ? 'active' : 'failed';
-      // The write waits for the simulator's status bar window: a capture restores the bar it
-      // snapshotted, so a write that landed inside that window would be reverted by that restore.
-      await withSimulatorStatusBarHeld(
-        device,
-        async () => {
-          // Dropped before the command, not after it: a write that hits its deadline may still have
-          // reached `simctl`, so no answer about the bar survives the attempt either way.
-          invalidateSimulatorStatusBarOverrideCache(device);
-          await runSimctlForDevice(
-            device,
-            ['status_bar', device.id, 'override', '--wifiMode', mode],
-            { timeoutMs: STATUS_BAR_COMMAND_TIMEOUT_MS },
-          );
-        },
-        signal,
-      );
+      await setSimulatorStatusBar(device, ['override', '--wifiMode', mode], signal);
       return statusBarOnlyWarnings('wifi');
     }
     case 'airplane': {
       const enabled = parseSettingState(state);
-      // Same reason as `wifi`: the write waits for the capture window so a restore cannot undo it,
-      // and the command is bounded so a wedged `simctl` cannot hold the simulator's captures.
-      await withSimulatorStatusBarHeld(
+      await setSimulatorStatusBar(
         device,
-        async () => {
-          // Dropped before the command, as for `wifi`: a write that hits its deadline may still have
-          // reached `simctl`, so no answer about the bar survives the attempt.
-          invalidateSimulatorStatusBarOverrideCache(device);
-          if (enabled) {
-            await runSimctlForDevice(
-              device,
-              [
-                'status_bar',
-                device.id,
-                'override',
-                '--dataNetwork',
-                'hide',
-                '--wifiMode',
-                'failed',
-                '--wifiBars',
-                '0',
-                '--cellularMode',
-                'failed',
-                '--cellularBars',
-                '0',
-                '--operatorName',
-                '',
-              ],
-              { timeoutMs: STATUS_BAR_COMMAND_TIMEOUT_MS },
-            );
-          } else {
-            await runSimctlForDevice(device, ['status_bar', device.id, 'clear'], {
-              timeoutMs: STATUS_BAR_COMMAND_TIMEOUT_MS,
-            });
-            rememberClearedStatusBarOverrides(device);
-          }
-        },
+        enabled
+          ? [
+              'override',
+              '--dataNetwork',
+              'hide',
+              '--wifiMode',
+              'failed',
+              '--wifiBars',
+              '0',
+              '--cellularMode',
+              'failed',
+              '--cellularBars',
+              '0',
+              '--operatorName',
+              '',
+            ]
+          : ['clear'],
         signal,
       );
       return statusBarOnlyWarnings('airplane');

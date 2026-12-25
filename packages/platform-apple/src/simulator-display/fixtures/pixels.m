@@ -45,25 +45,25 @@ static SimServiceContext *context;
 
 static BOOL checkInventory(void) {
   context = [SimServiceContext new];
-  context.bootGeneration = 1;
   context.deviceUDID = [NSUUID UUID];
   Panel *original = [Panel new], *integrated = [Panel new], *external = [Panel new];
   original.powerState = integrated.powerState = 1;
   external.screenType = 4;
   context.deviceIOPorts = @[original];
-  context.replacement = @[integrated, external];
   DisplayReader *(^bind)(void) = ^{
     return [[DisplayReader alloc] initWithDeveloperDir:@"/xcode" udid:context.deviceUDID];
   };
-  context.bootGeneration = 0;
-  if (!displayUnavailable(bind())) return NO;
+  if (bind()) return NO;
   context.bootGeneration = 1;
+  context.replacement = @[integrated, external];
   DisplayReader *reader = bind();
   id facts;
   integrated.powerState = 0;
-  if (!displayUnavailable(reader)) return NO;
+  uint32_t header[8] = {};
+  BOOL changed = NO;
+  NSData *miss = [reader capture:1 header:header changed:&changed];
+  if (!miss || miss.length || changed) return NO;
   integrated.powerState = 1;
-  if (displayUnavailable(reader)) return NO;
   if ([reader activeScreen:&facts] != integrated) return NO;
   external.powerState = 1;
   if ([reader activeScreen:&facts]) return NO;

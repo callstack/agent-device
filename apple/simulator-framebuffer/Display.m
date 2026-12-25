@@ -118,10 +118,12 @@ static NSData *copyVisibleRows(IOSurfaceRef surface, size_t width, size_t height
   CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false);
   id before;
   id screen = [self activeScreen:&before];
+  // A dark panel or powered external display can change without replacing the ports.
+  if (!screen) return [self inventoryIsCurrent] ? [NSData data] : nil;
   id identity = [before uniqueId];
   const unsigned orientation = [before uiOrientation];
   const double scale = [[before currentMode] preferredUIScale];
-  if (!screen || !identity || orientation < 1 || orientation > 4 ||
+  if (!identity || orientation < 1 || orientation > 4 ||
       (scale != 2 && scale != 3)) return nil;
   // A non-integral resize belongs to the standard path. This request does not break the pipe.
   if (density != 1 && density != scale) return [NSData data];
@@ -182,11 +184,6 @@ static BOOL readRequest(uint32_t *request) {
   return received == 12 && !memcmp(request, "ADP1", 4);
 }
 
-static BOOL displayUnavailable(DisplayReader *reader) {
-  id properties;
-  return ![reader activeScreen:&properties];
-}
-
 int main(int argc, char **argv) {
   @autoreleasepool {
     if (argc != 3 || !dlopen("/Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator",
@@ -208,7 +205,7 @@ int main(int argc, char **argv) {
           }
         } while (changed && NSProcessInfo.processInfo.systemUptime < deadline);
         // A simulator can boot, replace its display or wake between requests. Permit a fresh bind.
-        BOOL stale = !png && (changed || displayUnavailable(reader));
+        BOOL stale = !png && (changed || ![reader inventoryIsCurrent]);
         if ((!stale && !png) || png.length > 32 * 1024 * 1024) return 4;
         header[2] = htonl(stale ? UINT32_MAX : (uint32_t)png.length);
         if (fwrite(header, sizeof(header), 1, stdout) != 1 ||

@@ -70,7 +70,7 @@ export function pendingStatusBarRepaint(device: DeviceInfo): Promise<void> | und
   return pendingRepaints.get(statusBarSimulatorKey(device));
 }
 
-function noteStatusBarRestore(device: DeviceInfo): void {
+function noteStatusBarChange(device: DeviceInfo): void {
   const key = statusBarSimulatorKey(device);
   const repaint = sleep(50).then(() => {
     if (pendingRepaints.get(key) === repaint) pendingRepaints.delete(key);
@@ -128,7 +128,7 @@ export async function withNormalizedSimulatorStatusBar<T>(
           device,
           snapshot.canRestore ? snapshot.overrides : null,
         ).catch((error) => emitSimulatorStatusBarDiagnostic(device, 'restore_failed', error));
-        noteStatusBarRestore(device);
+        noteStatusBarChange(device);
       }
     },
     signal,
@@ -157,6 +157,29 @@ export async function withSimulatorStatusBarHeld<T>(
     key,
     capture,
     holdsOwnWindow ? undefined : signal,
+  );
+}
+
+export async function setSimulatorStatusBar(
+  device: DeviceInfo,
+  args: ['clear'] | ['override', ...string[]],
+  signal?: AbortSignal,
+): Promise<void> {
+  await withSimulatorStatusBarHeld(
+    device,
+    async () => {
+      // A timed-out write may have reached simctl. Only a confirmed clear restores the cache.
+      invalidateSimulatorStatusBarOverrideCache(device);
+      try {
+        await runSimctlForDevice(device, ['status_bar', device.id, ...args], {
+          timeoutMs: STATUS_BAR_COMMAND_TIMEOUT_MS,
+        });
+        if (args[0] === 'clear') rememberClearedStatusBarOverrides(device);
+      } finally {
+        noteStatusBarChange(device);
+      }
+    },
+    signal,
   );
 }
 
@@ -216,7 +239,7 @@ export function invalidateSimulatorStatusBarOverrideCache(device: DeviceInfo): v
   devicesKnownWithoutStatusBarOverrides.delete(statusBarSimulatorKey(device));
 }
 
-export function rememberClearedStatusBarOverrides(device: DeviceInfo): void {
+function rememberClearedStatusBarOverrides(device: DeviceInfo): void {
   devicesKnownWithoutStatusBarOverrides.add(statusBarSimulatorKey(device));
 }
 
