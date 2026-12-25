@@ -5861,6 +5861,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `android-app-close-timeout`              | A stop fence ended before the app left the foreground or its killed processes exited.                                                                                                                                                                                                          |
 | `android-process-probe-unavailable`      | `adb pidof` or the resumed-activity read did not answer, so process state is unknown.                                                                                                                                                                                                          |
 | `ios-simulator-openurl-timeout`          | CoreSimulator did not answer `simctl openurl` in time, so the URL open failed.                                                                                                                                                                                                                 |
+| `ios-simulator-url-too-long`             | `simctl openurl` would silently truncate the URL, so it is refused before the call.                                                                                                                                                                                                            |
 | `system-surface-host-not-openable`       | The bundle hosts an iOS system surface, which `open` refuses to launch as an app.                                                                                                                                                                                                              |
 | `launch_confirmation_foreign_app`        | iOS asks to open another app’s URL scheme instead of the session app’s.                                                                                                                                                                                                                        |
 | `launch_confirmation_unanswered`         | The Simulator has not completed the launch URL; an “Open in” prompt may still be waiting.                                                                                                                                                                                                      |
@@ -7418,6 +7419,10 @@ iOS shows some prompts outside the app under test: an Apple ID password field, a
 
 * **Avoid the prompt** with the `settings` channel: `settings permission grant <permission>` pre-grants a permission before the flow, and `settings faceid match` passes a biometric check without the passcode prompt. `settings` on iOS is simulator-only.
 * **Answer without typing** with the `alert` channel: `alert accept` and `alert dismiss` press a recognized button, and `alert accept --label "<button>"` or `alert dismiss --label "<button>"` presses a button by its exact label.
+
+## iOS simulator: URLs longer than 2,047 bytes
+
+`xcrun simctl openurl` keeps only the first 2,047 bytes of a URL and still reports success. On an iOS simulator, `open` percent-encodes the URL, refuses one that is longer in that form with `details.reason` `ios-simulator-url-too-long` and does not open it.
 
 ## iOS: `alert` recognizes English labels only
 
