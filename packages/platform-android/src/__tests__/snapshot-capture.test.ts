@@ -9,6 +9,7 @@ import {
   androidSnapshotViewportFromHelperMetadata,
 } from '../snapshot-capture.ts';
 import { openDisplayDensityScope } from '@agent-device/host-kit/display-density-scope';
+import { withAndroidAdbProvider } from '../adb-executor.ts';
 import { snapshotAndroid } from '../snapshot.ts';
 import { readAndroidTextAtPoint } from '../fill-verification.ts';
 import { resetAndroidSnapshotHelperInstallCache } from '../snapshot-helper-install.ts';
@@ -54,10 +55,11 @@ test('reading an editable field reuses the bounds from that helper reply', async
   onTestFinished(() => reads.mockRestore());
   const xml =
     '<hierarchy><node class="android.widget.EditText" editable="true" text="A &amp; B" bounds="[10,10][90,90]" /></hierarchy>';
-  const value = await readAndroidTextAtPoint(device, 40, 40, {
-    helperAdb: helperAdbServing({}, xml),
-    helperArtifact,
-  });
+  const value = await withAndroidAdbProvider(
+    { exec: helperAdbServing({}, xml), snapshotHelperArtifact: helperArtifact },
+    { serial: device.id },
+    () => readAndroidTextAtPoint(device, 40, 40),
+  );
   expect(value).toBe('A & B');
   expect(reads.mock.calls.filter(([value]) => value === '[10,10][90,90]')).toHaveLength(1);
 });
