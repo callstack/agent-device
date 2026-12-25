@@ -68,6 +68,7 @@ export type PersistentSnapshotHelperProviderOptions = {
   sockets?: net.Socket[];
   /** Commands the session reads but never answers. */
   stalledCommands?: string[];
+  onStalledCommand?: () => void;
   sessionResponseMode?: 'ok' | 'malformed';
   sessionXml?: (sessionIndex: number, snapshotCount: number) => string;
   sessionRequests?: string[];
@@ -106,7 +107,10 @@ export function createPersistentSnapshotHelperProvider(
         options.sockets?.push(socket);
         onSessionCommand(socket, (command) => {
           options.sessionRequests?.push(command);
-          if (options.stalledCommands?.some((prefix) => command.startsWith(prefix))) return;
+          if (options.stalledCommands?.some((prefix) => command.startsWith(prefix))) {
+            options.onStalledCommand?.();
+            return;
+          }
           const [, requestId = ''] = command.split(/\s+/, 2);
           if (command.startsWith('quit')) {
             socket.end(sessionResponse({ requestId, body: '' }));
