@@ -214,10 +214,17 @@ test('press coordinates on Android recording uses physical screen size when no s
   expect(event?.referenceHeight).toBe(2992);
 });
 
-test('press coordinates on Android recording stores the frame each tap used across rotations', async () => {
+test.each([undefined, 'proxy', 'cloud'])('rotated Android taps, lease: %s', async (provider) => {
   const sessionStore = makeSessionStore();
   const sessionName = 'android-direct-press-frame-rotation';
-  const session = makeAndroidSession(sessionName);
+  const lease = {
+    leaseId: 'lease-1',
+    tenantId: 'tenant-1',
+    runId: 'run-1',
+    backend: 'android-instance' as const,
+    leaseProvider: provider,
+  };
+  const session = { ...makeAndroidSession(sessionName), ...(provider ? { lease } : {}) };
   installTestScreenRecording(session, {
     backend: 'adb screenrecord',
     outPath: '/tmp/demo.mp4',

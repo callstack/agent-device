@@ -1,5 +1,6 @@
 import type { CommandFlags } from '@agent-device/contracts/command';
 import type { AndroidObservationAdapter } from '@agent-device/contracts/android-observation';
+import { leaseProviderRequiringRuntime } from '@agent-device/contracts/lease-scope';
 import type { GestureReferenceFrame } from '@agent-device/contracts/scroll-gesture';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import type { SessionStore } from '../../../core/session-store.ts';
@@ -25,7 +26,7 @@ export type PointFrameResolver = () => Promise<GestureReferenceFrame | undefined
 function readsFrameFromScreen(session: SessionState): boolean {
   return (
     session.device.platform === 'android' &&
-    !session.lease?.leaseProvider &&
+    leaseProviderRequiringRuntime(session.lease ?? {}) === undefined &&
     !isActiveProviderDevice(session.device)
   );
 }
@@ -41,21 +42,18 @@ async function resolveDirectTouchReferenceFrame(
   if (!resource) {
     return undefined;
   }
+  if (readsFrameFromScreen(session)) {
+    if (!observation) throw new Error('Android observation was not injected into the request');
+    const size = await observation.readScreenSize(session.device);
+    return { referenceWidth: size.width, referenceHeight: size.height };
+  }
+
   const recording = resource.handle;
   const rememberFrame = (frame: GestureReferenceFrame | undefined) => {
     if (!frame || sessionStore.resolveCurrent(ref)?.screenRecording !== resource) return undefined;
     recording.setTouchReferenceFrame(frame);
     return frame;
   };
-  if (readsFrameFromScreen(session)) {
-    if (!observation) throw new Error('Android observation was not injected into the request');
-    const size = await observation.readScreenSize(session.device);
-    return rememberFrame({
-      referenceWidth: size.width,
-      referenceHeight: size.height,
-    });
-  }
-
   const currentFrame = recording.inspect().touchReferenceFrame;
   if (currentFrame) {
     return currentFrame;
