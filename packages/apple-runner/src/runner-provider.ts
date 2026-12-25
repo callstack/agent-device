@@ -115,6 +115,10 @@ type AppleRunnerProviderScope = {
 
 const appleRunnerProviderScope = new AsyncLocalStorage<AppleRunnerProviderScope>();
 
+export function hasScopedAppleRunnerProvider(): boolean {
+  return appleRunnerProviderScope.getStore() !== undefined;
+}
+
 export function createLocalAppleRunnerProvider(
   runCommand: AppleRunnerCommandExecutor,
   lifecycle: Pick<

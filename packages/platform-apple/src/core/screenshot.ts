@@ -5,7 +5,8 @@ import { assertScreenshotCaptureSupport } from '@agent-device/contracts/screensh
 import { appleScreenshotCaptureCapabilities } from '../screenshot-support.ts';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
-import { copyHostFile } from '@agent-device/host-kit/host-file';
+import { copyHostFile, writeHostBinaryFile } from '@agent-device/host-kit/host-file';
+import { simulatorDisplay } from '../simulator-display/runtime.ts';
 import { copySimulatorFileToHost } from './simulator-files.ts';
 import { Deadline, retryWithPolicy } from '@agent-device/host-kit/retry';
 import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
@@ -189,12 +190,14 @@ export async function captureSimulatorScreenshotWithFallback(
   if (!options.skipIosSimulatorBootCheck) {
     await deps.ensureBooted(device);
   }
-  const { display, readCaptureFacts, cancelRotationRead } = await planCaptureTarget(
-    device,
-    deps,
-    options.runnerOptions?.signal,
-  );
-  const captureAndNormalize = async () => {
+  const signal = options.runnerOptions?.signal;
+  const read =
+    options.normalizeStatusBar || options.screenMask ? undefined : simulatorDisplay.resolve();
+  let plan =
+    read && deps.isKnownSinglePanel(device)
+      ? undefined
+      : await planCaptureTarget(device, deps, signal);
+  const captureAndNormalize = async (display: AppleDeviceDisplay | undefined) => {
     await deps.captureWithRetry(device, outPath, options.screenMask, display);
     await deps.normalizeDensity(device, outPath, options.pixelDensity, display?.pointScale);
   };
@@ -208,17 +211,19 @@ export async function captureSimulatorScreenshotWithFallback(
     return await observesSimulatorShutdown(device, error, options.runnerOptions?.signal);
   };
 
-  const captureWithFallback = async (): Promise<'simctl' | 'xctest'> => {
+  const captureWithFallback = async (
+    display: AppleDeviceDisplay | undefined,
+  ): Promise<'simctl' | 'xctest'> => {
     if (resolveAppleToolProvider().simulatorScreenshotBackend !== 'runner') {
       try {
-        await captureAndNormalize();
+        await captureAndNormalize(display);
         return 'simctl';
       } catch (error) {
         let screenshotError = error;
         if (await mayRecoverSkippedBootCheck(error)) {
           await deps.ensureBooted(device);
           try {
-            await captureAndNormalize();
+            await captureAndNormalize(display);
             return 'simctl';
           } catch (retryError) {
             screenshotError = retryError;
@@ -249,15 +254,27 @@ export async function captureSimulatorScreenshotWithFallback(
   const holdStatusBar =
     options.normalizeStatusBar === true ? deps.withNormalizedStatusBar : deps.withStatusBarHeld;
   try {
-    const simulatorCaptureSource = await holdStatusBar(
+    const facts = await holdStatusBar<ScreenshotCaptureFacts>(
       device,
-      captureWithFallback,
-      options.runnerOptions?.signal,
+      async () => {
+        if (read && deps.isKnownSinglePanel(device)) {
+          const frame = await read(device, options.pixelDensity ?? 1, signal);
+          signal?.throwIfAborted();
+          if (frame) {
+            await writeHostBinaryFile(outPath, frame.png);
+            return { simulatorCaptureSource: 'display', displayRotation: frame.displayRotation };
+          }
+        }
+        plan ??= await planCaptureTarget(device, deps, signal);
+        return { simulatorCaptureSource: await captureWithFallback(plan.display) };
+      },
+      signal,
     );
-    // The rotation read is metadata, so its grace runs after the status bar is released.
-    return { ...(await readCaptureFacts()), simulatorCaptureSource };
+    // A display frame reports its own rotation. The standard path waits outside the lock.
+    if (facts.simulatorCaptureSource === 'display') return facts;
+    return { ...(await plan?.readCaptureFacts()), ...facts };
   } finally {
-    cancelRotationRead();
+    plan?.cancelRotationRead();
   }
 }
 
