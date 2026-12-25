@@ -15,7 +15,6 @@ import {
   readAndroidTestImeDeviceRecord,
   restorePriorPersistedIme,
   writePersistedPreviousIme,
-  type AndroidTestImeDeviceRecord,
 } from './ime-settings-record.ts';
 import { activeTestImeDevices, withAndroidTestImeRecoveryLock } from './ime-state.ts';
 
@@ -118,7 +117,12 @@ async function activateAndroidTestImeAfterStartupRecovery(
   }
 
   const record = await readAndroidTestImeDeviceRecord(adb);
-  if (currentIme === undefined || record.kind === 'unreadable') {
+  const priorPersistedIme = record.kind === 'owned' ? record.previousIme : undefined;
+  const previousIme =
+    record.kind === 'owned' && (record.rebindDisplaced || preserveRestoreTargetAfterInstall)
+      ? record.previousIme
+      : currentIme;
+  if (record.kind === 'unreadable' || previousIme === undefined) {
     emitAndroidAdbDiagnostic({
       level: 'warn',
       phase: 'android_test_ime_record_unreadable',
@@ -133,11 +137,6 @@ async function activateAndroidTestImeAfterStartupRecovery(
       helperPackageName: manifest.packageName,
     };
   }
-  const { previousIme, priorPersistedIme } = activationRestoreTarget(
-    record,
-    currentIme,
-    preserveRestoreTargetAfterInstall,
-  );
   if (!(await writePersistedPreviousIme(adb, previousIme))) {
     await restorePriorPersistedIme(adb, priorPersistedIme, device.id);
     emitAndroidAdbDiagnostic({
@@ -262,18 +261,5 @@ async function claimAlreadyActiveTestIme(
     previousIme,
     helperServiceComponent: manifest.serviceComponent,
     helperPackageName: manifest.packageName,
-  };
-}
-
-function activationRestoreTarget(
-  record: Exclude<AndroidTestImeDeviceRecord, { kind: 'unreadable' }>,
-  currentIme: string,
-  preserveRestoreTargetAfterInstall: boolean,
-): { previousIme: string; priorPersistedIme: string | undefined } {
-  if (record.kind === 'absent') return { previousIme: currentIme, priorPersistedIme: undefined };
-  return {
-    previousIme:
-      record.rebindDisplaced || preserveRestoreTargetAfterInstall ? record.previousIme : currentIme,
-    priorPersistedIme: record.previousIme,
   };
 }

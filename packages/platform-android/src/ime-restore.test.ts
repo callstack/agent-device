@@ -251,9 +251,6 @@ describe('a close cancelled mid-settle', () => {
         }),
     );
 
-    // The owned flag is gone, so this close inspects nothing — yet the kill it precedes must
-    // still wait for the window the aborted close left open, and consuming that deadline is what
-    // earns the marker clear (a nothing-inspected close could never clear it on its own).
     sleep.mockClear();
     const second = new AbortController();
     const result = await withAndroidAdbProvider(
@@ -272,7 +269,7 @@ describe('a close cancelled mid-settle', () => {
     expect(sleep.mock.calls[0]?.[0]).toBeGreaterThan(0);
     expect(sleep.mock.calls[0]?.[1]).toBe(second.signal);
     expect(flushRecordSerials(host)).toEqual([]);
-    expect([...(host.markerStore.get(STATE_DIR) ?? [])]).toEqual([]);
+    expect([...(host.markerStore.get(STATE_DIR) ?? [])]).toEqual([DEVICE.id]);
   });
 
   test('a restore while a window is open coalesces into one deadline, not two waits', async () => {
@@ -318,9 +315,7 @@ describe('a close cancelled mid-settle', () => {
     expect(result).toEqual({ restored: false, reason: 'not-activated-here' });
     expect(sleep).not.toHaveBeenCalled();
     expect(flushRecordSerials(host)).toEqual([]);
-    // Load-bearing on this close: it inspected nothing (not-activated-here), and covering the
-    // window a confirmed restore had opened is the only thing that earns clearing this marker.
-    expect([...(host.markerStore.get(STATE_DIR) ?? [])]).toEqual([]);
+    expect([...(host.markerStore.get(STATE_DIR) ?? [])]).toEqual([DEVICE.id]);
   });
 
   test('an ordinary close never waits on a pending window it cannot race', async () => {

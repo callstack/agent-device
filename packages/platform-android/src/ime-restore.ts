@@ -41,22 +41,13 @@ export type AndroidTestImeRestoreResult = {
   reason: AndroidTestImeRestoreReason;
 };
 
-// One marker-clear rule, owned here and used by both callers of the inner restore. A reason
-// from an inspected device proves recovery complete once this call's flush wait is not
-// abandoned: a kill-bound close must reach a covered outcome (an aborted wait is never a
-// completed settle), while an ordinary close or the startup scan owe no wait at all — neither
-// kills, and the device's window stays registered for the next kill-bound path to wait out. A
-// nothing-inspected `not-activated-here` close earns the clear only on 'covered-confirmed':
-// it saw no device, so the sole evidence that retrying is safe is that the covered window
-// belonged to a write that confirmed. An issued-but-unconfirmed write leaves the helper
-// possibly displaced and its persisted target intact, and the marker must survive for the
-// startup scan to retry.
+// A covered flush window can belong to an earlier activation. Only this inspection
+// can establish that the current recovery marker is safe to clear.
 function isRecoveryMarkerClearEarned(
   reason: AndroidTestImeRestoreReason,
   settleOutcome: TestImeFlushWait,
 ): boolean {
-  if (isDeviceRecoveryComplete(reason)) return settleOutcome !== 'aborted';
-  return reason === 'not-activated-here' && settleOutcome === 'covered-confirmed';
+  return isDeviceRecoveryComplete(reason) && settleOutcome !== 'aborted';
 }
 
 export async function restoreAndroidTestIme(
@@ -177,9 +168,6 @@ async function restoreAndroidTestImeFor(
       });
       return { restored: false, previousIme, reason: 'set-failed' };
     }
-    // Confirmed back on the previous IME — the only outcome that earns clearing the persisted
-    // record and the only record provenance that may justify clearing another close's marker.
-    // The flush hold attaches to the ISSUED write regardless (see the `finally`).
     writeConfirmed = true;
     // Now it is safe to drop the recovery value.
     await clearPersistedPreviousIme(adb).catch(() => {});
@@ -192,9 +180,7 @@ async function restoreAndroidTestImeFor(
   } finally {
     // An issued emulator restore owes the kill-bound flush hold whatever the outcome: a
     // readback mismatch or post-dispatch throw cannot prove the provider never accepted the
-    // write. Registering here, before the pending entry closes, keeps "a drained waiter never
-    // sees closed-but-unregistered" a property of this one site; the record carries whether
-    // this write confirmed, which is the only fact that may retire retry evidence.
+    // write. Register the window before releasing pending waiters.
     try {
       if (device.kind === 'emulator') {
         await registerTestImeRestore(stateDir, device.id, writeConfirmed);
