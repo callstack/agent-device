@@ -2,6 +2,7 @@ import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 import {
   areCapturedRectsAtSamePosition,
   isCapturedRectWithin,
+  readSnapshotNodeCutControls,
 } from '@agent-device/kernel/rect-center';
 import type { TouchReceiverTarget, TouchReceiverVerdict } from '@agent-device/contracts/backend';
 import type {
@@ -17,7 +18,8 @@ type TargetNode = TouchReceiverTarget['node'];
 /**
  * The touch reaches the target when an element of the chain is the target and no element below it
  * carries another identifier. An unnamed target that only nests with an unnamed element cannot be
- * told apart from it, so that read is unknown.
+ * told apart from it, so that read is unknown. A control that a depth limit cut from the target is
+ * the target too.
  */
 export function classifyTouchReceiverReading(
   reading: TouchReceiverReading | undefined,
@@ -45,12 +47,25 @@ export function classifyTouchReceiverReading(
     }
     return { kind: 'other', receiver: hit };
   }
+  if (isCutControl(hit, node)) return { kind: 'target' };
   const reachable = reachableElements(chain, node);
   if (reachable.some((element) => isTargetElement(element, node))) return { kind: 'target' };
   if (!hasName(node) && reachable.some((element) => !hasName(element) && nests(element, node))) {
     return { kind: 'unknown' };
   }
   return { kind: 'other', receiver: hit };
+}
+
+function isCutControl(hit: TouchReceiverElement, node: TargetNode): boolean {
+  return (
+    hasName(hit) &&
+    readSnapshotNodeCutControls(node).some(
+      (control) =>
+        normalizedText(control.identifier) === normalizedText(hit.identifier) &&
+        normalizedText(control.label) === normalizedText(hit.label) &&
+        areCapturedRectsAtSamePosition(control.rect, hit.rect),
+    )
+  );
 }
 
 function matchesMenuWrapper(

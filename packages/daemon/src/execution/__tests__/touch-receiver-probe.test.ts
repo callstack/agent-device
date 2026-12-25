@@ -1,6 +1,7 @@
 import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import { AppError } from '@agent-device/kernel/errors';
+import { attachSnapshotNodeCutControls } from '@agent-device/kernel/rect-center';
 import { IOS_DEVICE, IOS_SIMULATOR } from '@agent-device/test-kit';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type {
@@ -294,4 +295,44 @@ test('a same-frame menu must be the identified hit or the anonymous hit’s imme
     classifyTouchReceiverReading(measured(hit), { ...button, identifier: 'edit' }, menu).kind,
     'other',
   );
+});
+
+// The chain a physical iPhone 17 Pro, iOS 27.3, answered for the Settings row "General" (#5914).
+const ROW = { x: 16, y: 755, width: 370, height: 52 };
+const GENERAL = { identifier: 'com.apple.settings.general', label: 'General', rect: ROW };
+const ROW_CHAIN = [
+  GENERAL,
+  ...Array.from({ length: 4 }, () => ({ rect: ROW })),
+  { identifier: 'com.apple.settings.sidebar.collectionView', rect: SCREEN },
+];
+
+function cutRow(controls: Array<{ identifier?: string; label?: string; rect: typeof ROW }>) {
+  return attachSnapshotNodeCutControls(
+    { index: 3, type: 'Cell', label: 'General', rect: ROW },
+    controls.map((control, index) => ({ index: index + 4, type: 'Button', ...control })),
+  );
+}
+
+test('classifyTouchReceiverReading: the control a depth limit cut from the target is the target', () => {
+  const reading = measured(...ROW_CHAIN);
+  assert.deepEqual(classifyTouchReceiverReading(reading, cutRow([GENERAL])), { kind: 'target' });
+  assert.deepEqual(classifyTouchReceiverReading(reading, cutRow([])), {
+    kind: 'other',
+    receiver: GENERAL,
+  });
+});
+
+test('classifyTouchReceiverReading: a hit that differs from the cut control is the receiver', () => {
+  const row = cutRow([GENERAL]);
+  for (const blocker of [
+    { ...GENERAL, identifier: 'settle-blocker' },
+    { ...GENERAL, label: 'Overlay' },
+    { identifier: GENERAL.identifier, rect: ROW },
+    { ...GENERAL, rect: { ...ROW, y: ROW.y + 2 } },
+  ]) {
+    assert.deepEqual(classifyTouchReceiverReading(measured(blocker, ...ROW_CHAIN), row), {
+      kind: 'other',
+      receiver: blocker,
+    });
+  }
 });

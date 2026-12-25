@@ -16,6 +16,7 @@ import {
 } from '@agent-device/kernel/snapshot';
 import { buildIosInteractiveSnapshotPresentation } from './semantic-index.ts';
 import { validateIosSnapshotGraph } from './graph.ts';
+import { markIosCutControls } from './cut-controls.ts';
 import { foldIosSnapshot, markIosFloatingBarAreas } from './geometry.ts';
 import { collectPresentedSurface, type PresentedSurfaceCompleteness } from './geometry-policy.ts';
 import { resolveIosViewport, validateIosPayload } from './invariants.ts';
@@ -153,10 +154,20 @@ function presentAcquiredSnapshot(
     foldPolicy,
   };
   const projected = projectIosSnapshot(foldedInput);
+  const qualityNodes =
+    request.scope === null && request.depth === null
+      ? undefined
+      : projectIosQualitySnapshot({
+          nodes: folded.nodes,
+          projection: 'regular',
+          depth: null,
+          foldPolicy,
+        }).nodes;
+  const marked = markIosCutControls(projected.nodes, qualityNodes, request.depth);
   const compacted = request.interactiveOnly
-    ? buildIosInteractiveSnapshotPresentation(projected.nodes)
+    ? buildIosInteractiveSnapshotPresentation(marked)
     : {
-        nodes: projected.nodes,
+        nodes: marked,
         presentedIndexesBySourceIndex: identityMapping(projected.nodes),
       };
   const validation = validateIosPayload(
@@ -167,15 +178,6 @@ function presentAcquiredSnapshot(
     foldPolicy,
     hittabilityAvailable,
   );
-  const qualityNodes =
-    request.scope === null && request.depth === null
-      ? undefined
-      : projectIosQualitySnapshot({
-          nodes: folded.nodes,
-          projection: 'regular',
-          depth: null,
-          foldPolicy,
-        }).nodes;
   return {
     nodes: compacted.nodes,
     validatedViewport: viewport,

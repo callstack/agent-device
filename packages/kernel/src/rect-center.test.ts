@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { expect, test } from 'vitest';
 import {
   areCapturedRectsAtSamePosition,
+  attachSnapshotNodeCutControls,
   attachSnapshotNodeFloatingBars,
   attachSnapshotNodeInteractionBounds,
+  readSnapshotNodeCutControls,
   readSnapshotNodeFloatingBars,
   readSnapshotNodeInteractionBounds,
   copySnapshotNodeInteractionBounds,
@@ -105,4 +107,15 @@ test('input bounds and bar areas survive node spreads and explicit clone restora
   assert.deepEqual(JSON.parse(JSON.stringify(source)), [
     { index: 0, rect: { x: 0, y: 70, width: 100, height: 30 } },
   ]);
+});
+
+test('cut controls survive node spreads and explicit clone restoration without changing JSON', () => {
+  const controls = [{ index: 1, identifier: 'general', rect: CAPTURED }];
+  const source = [attachSnapshotNodeCutControls({ index: 0, rect: CAPTURED }, controls)];
+  assert.deepEqual(readSnapshotNodeCutControls({ ...source[0]! }), controls);
+  const cloned = structuredClone(source);
+  assert.deepEqual(readSnapshotNodeCutControls(cloned[0]!), []);
+  copySnapshotNodeInteractionBounds(source, cloned);
+  assert.deepEqual(readSnapshotNodeCutControls(cloned[0]!), controls);
+  assert.deepEqual(JSON.parse(JSON.stringify(source)), [{ index: 0, rect: CAPTURED }]);
 });

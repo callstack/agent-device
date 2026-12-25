@@ -108,9 +108,11 @@ export function interiorCoordinate(origin: number, size: number): number {
 
 const nodeInteractionBounds = Symbol('snapshotNodeInteractionBounds');
 const nodeFloatingBars = Symbol('snapshotNodeFloatingBars');
+const nodeCutControls = Symbol('snapshotNodeCutControls');
 type NodeWithInteractionBounds = RawSnapshotNode & {
   [nodeInteractionBounds]?: Rect;
   [nodeFloatingBars]?: SnapshotNodeFloatingBars;
+  [nodeCutControls]?: readonly RawSnapshotNode[];
 };
 
 /** Enumerable symbols survive node spreads while staying outside JSON snapshot output. */
@@ -151,6 +153,21 @@ export function readSnapshotNodeFloatingBars(
   return (node as NodeWithInteractionBounds)[nodeFloatingBars];
 }
 
+/** Keeps the descendants with this node's frame that a depth limit cut from the presented tree. */
+export function attachSnapshotNodeCutControls<T extends RawSnapshotNode>(
+  node: T,
+  controls: readonly RawSnapshotNode[],
+): T {
+  Object.defineProperty(node, nodeCutControls, { value: controls, enumerable: true });
+  return node;
+}
+
+export function readSnapshotNodeCutControls(
+  node: Partial<RawSnapshotNode>,
+): readonly RawSnapshotNode[] {
+  return (node as NodeWithInteractionBounds)[nodeCutControls] ?? [];
+}
+
 /** structuredClone omits symbol properties, so cloned session nodes need their input authority restored. */
 export function copySnapshotNodeInteractionBounds(
   source: readonly RawSnapshotNode[],
@@ -162,5 +179,7 @@ export function copySnapshotNodeInteractionBounds(
     if (bounds && copy) attachSnapshotNodeInteractionBounds(copy, bounds);
     const bars = readSnapshotNodeFloatingBars(node);
     if (bars && copy) attachSnapshotNodeFloatingBars(copy, bars);
+    const controls = readSnapshotNodeCutControls(node);
+    if (controls.length > 0 && copy) attachSnapshotNodeCutControls(copy, controls);
   }
 }
