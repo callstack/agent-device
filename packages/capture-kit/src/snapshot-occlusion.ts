@@ -10,7 +10,7 @@ import {
   snapshotNodeKind,
   SNAPSHOT_COVERING_LABEL_MAX_LENGTH,
 } from '@agent-device/kernel/snapshot';
-import { areRectsApproximatelyEqual, normalizeRect } from '@agent-device/kernel/rect-center';
+import { areRectsApproximatelyEqual } from '@agent-device/kernel/rect-center';
 import { containsPoint, rectContains } from '@agent-device/kernel/rect';
 import {
   isScrollableNodeLike,
@@ -19,6 +19,14 @@ import {
   isViewportRootNode,
 } from '@agent-device/contracts/snapshot';
 import type { SnapshotProducerIdentity } from '@agent-device/contracts/snapshot-producers';
+import {
+  ANONYMOUS_CONTAINER_KINDS,
+  NAVIGATION_BAR_KIND_FRAGMENTS,
+  TOOLBAR_HOST_KIND_FRAGMENTS,
+  isNavigationBarAround,
+  isTargetNavigationBarChrome,
+  positiveRect,
+} from './snapshot-occlusion-navigation-bar.ts';
 
 const COVERED_PRESENTATION_HINT = 'covered';
 const OVERLAY_KIND_FRAGMENTS = [
@@ -42,9 +50,7 @@ const FLOATING_BAR_CONTAINER_ROLE = '_UIFloatingBarContainerView';
  * exemption from this check.
  */
 const VIEWPORT_CHROME_TOP_INSET_PT = 4;
-const TOOLBAR_HOST_KIND_FRAGMENTS = ['toolbar'];
 const TAB_BAR_KIND_FRAGMENTS = ['tabbar'];
-const NAVIGATION_BAR_KIND_FRAGMENTS = ['navigationbar'];
 const SEMANTIC_TOUCH_KIND_FRAGMENTS = [
   'button',
   'link',
@@ -157,8 +163,6 @@ export function annotateCoveredSnapshotNodes(
 }
 
 /** Presented roles that name a box rather than a surface a reader would recognize and dismiss. */
-const ANONYMOUS_CONTAINER_KINDS = new Set(['element', 'group', 'other']);
-
 const VIEWPORT_CHROME_KIND_FRAGMENTS = [
   ...TAB_BAR_KIND_FRAGMENTS,
   ...TOOLBAR_HOST_KIND_FRAGMENTS,
@@ -436,7 +440,8 @@ function visibleCoverRect(
   const candidateRect = positiveRect(candidate.rect);
   if (!candidateRect || areRectsApproximatelyEqual(targetRect, candidateRect)) return null;
   if (isInToolbarHostOwnPresentation(candidate, target, scan)) return null;
-  if (isToolbarInsideTargetNavigationBar(candidate, candidateRect, target, byIndex)) return null;
+  if (isTargetNavigationBarChrome(candidate, candidateRect, target, scan.neighbourhood))
+    return null;
   if (isNestedSheetControl(candidate, target, scan)) return null;
   if (findCoveringNode(scan, candidatePosition, candidate, options)) return null;
   return candidateRect;
@@ -732,31 +737,6 @@ function independentOverlayObstructsTarget(
   return false;
 }
 
-/**
- * A toolbar drawn inside the navigation bar that holds the target backs that bar, not covers it.
- * Accepted limit: a stacked presentation whose top bar is a toolbar inside the frame of the
- * navigation bar beneath it does not cover that bar.
- */
-function isToolbarInsideTargetNavigationBar(
-  candidate: RawSnapshotNode,
-  candidateRect: Rect,
-  target: RawSnapshotNode,
-  byIndex: NeighbourhoodIndex['byIndex'],
-): boolean {
-  if (!nodeKindIncludesAny(candidate, TOOLBAR_HOST_KIND_FRAGMENTS)) return false;
-  let current: RawSnapshotNode | undefined = target;
-  const visited = new Set<number>();
-  while (current && !visited.has(current.index)) {
-    if (nodeKindIncludesAny(current, NAVIGATION_BAR_KIND_FRAGMENTS)) {
-      return isNavigationBarAround(current, candidateRect);
-    }
-    visited.add(current.index);
-    current =
-      typeof current.parentIndex === 'number' ? byIndex.get(current.parentIndex) : undefined;
-  }
-  return false;
-}
-
 /** The target itself or its ancestor that is a direct child of `parentIndex`. */
 function branchUnderParent(
   node: RawSnapshotNode,
@@ -811,15 +791,6 @@ function isNestedEmptyFloatingBarContainer(
     candidateRect &&
     !areRectsApproximatelyEqual(hostRect, candidateRect) &&
     rectContains(hostRect, candidateRect),
-  );
-}
-
-function isNavigationBarAround(bar: RawSnapshotNode, rect: Rect): boolean {
-  const barRect = positiveRect(bar.rect);
-  return Boolean(
-    barRect &&
-    nodeKindIncludesAny(bar, NAVIGATION_BAR_KIND_FRAGMENTS) &&
-    rectContains(barRect, rect),
   );
 }
 
@@ -975,11 +946,6 @@ function isSnapshotAncestor(
       typeof current.parentIndex === 'number' ? byIndex.get(current.parentIndex) : undefined;
   }
   return false;
-}
-
-function positiveRect(rect: RawSnapshotNode['rect']): Rect | null {
-  const normalized = normalizeRect(rect);
-  return normalized && normalized.width > 0 && normalized.height > 0 ? normalized : null;
 }
 
 function mergeCoveredHint(hints: string[] | undefined): string[] {
