@@ -303,6 +303,7 @@ test.each([
 test.each([
   { matches: true, explicit: false },
   { matches: false, explicit: false },
+  { matches: true, explicit: true },
   { matches: false, explicit: true },
 ])(
   'live diff preserves a baseline at the overlay path (match: $matches, explicit: $explicit)',
@@ -312,14 +313,32 @@ test.each([
       device.capture.diffScreenshot({
         baseline: { kind: 'path', path: baseline },
         overlayRefs: true,
-        ...(explicit
-          ? { currentOverlayOut: { kind: 'path' as const, path: baseline } }
-          : { out: { kind: 'path' as const, path: diff } }),
+        out: { kind: 'path', path: diff },
+        currentOverlayOut: explicit ? { kind: 'path', path: baseline } : undefined,
       }),
       { code: 'INVALID_ARGS' },
     );
     assert.deepEqual(fs.readFileSync(baseline), original);
     assert.equal(fs.existsSync(diff), false);
+  },
+);
+
+test.each([false, true])(
+  'a live match removes the stale overlay (explicit: %s)',
+  async (explicit) => {
+    const { device, current, diff, baseline: overlay, original } = screenshotFixture(true);
+    fs.writeFileSync(overlay, 'old overlay');
+    fs.writeFileSync(diff, 'old diff');
+    const result = await device.capture.diffScreenshot({
+      baseline: { kind: 'path', path: current },
+      overlayRefs: true,
+      out: { kind: 'path', path: diff },
+      currentOverlayOut: explicit ? { kind: 'path', path: overlay } : undefined,
+    });
+    assert.equal(result.match, true);
+    assert.equal(fs.existsSync(overlay), false);
+    assert.equal(fs.existsSync(diff), false);
+    assert.deepEqual(fs.readFileSync(current), original);
   },
 );
 
