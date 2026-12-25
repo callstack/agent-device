@@ -162,12 +162,7 @@ function createDumpReader(
     try {
       let text: string | undefined;
       if (key === 'dumpsys window displays') {
-        const { runAndroidAutomationHelper } = await import('./automation-helper.ts');
-        text = await runAndroidAutomationHelper(device, {
-          action: 'window-displays',
-          deadline: budget,
-          signal,
-        });
+        text = await readHelperWindowDisplays(device, budget, signal);
         signal?.throwIfAborted();
       }
       if (text === undefined || !hasSettledWindowFocus(text)) {
@@ -191,15 +186,41 @@ function createDumpReader(
   }
 }
 
+async function readHelperWindowDisplays(
+  device: DeviceInfo,
+  budget: Deadline,
+  signal?: AbortSignal,
+): Promise<string | undefined> {
+  try {
+    const { runAndroidAutomationHelper } = await import('./automation-helper.ts');
+    const timeoutMs = budget.remainingMs();
+    if (timeoutMs <= 0) return undefined;
+    return await runAndroidAutomationHelper(device, {
+      action: 'window-displays',
+      timeoutMs,
+      signal,
+    });
+  } catch {
+    // Session admission and artifact lookup can fail before the helper command starts.
+    signal?.throwIfAborted();
+    return undefined;
+  }
+}
+
 // During a launch Android can still report the old window and focused app after placing
 // the new activity on top. Keep the host read when the faster dump cannot rule this out.
 function hasSettledWindowFocus(text: string): boolean {
-  if (!text.includes(ANDROID_FOCUSED_WINDOW_MARKER)) return false;
+  const first = text.matchAll(FOCUS_LINE).next().value;
+  if (!first?.[0].startsWith(ANDROID_FOCUSED_WINDOW_MARKER)) return false;
+  const window = parseAndroidComponent(first[1]?.split('}', 1)[0] ?? '');
+  if (!window) return false;
   const focused = /^[ \t]*mFocusedApp=(ActivityRecord\{[^}\r\n]+\})/m.exec(text)?.[1];
   const top = /^[ \t]*\* (ActivityRecord\{[^}\r\n]+\})/m.exec(text)?.[1];
   if (!focused || focused !== top) return false;
   const activity = parseAndroidComponent(focused);
-  return activity !== null && parseForeground(text)?.package === activity.package;
+  if (activity?.package !== window.package) return false;
+  const fullName = (name: string) => (name.startsWith('.') ? window.package + name : name);
+  return fullName(window.activity) === fullName(activity.activity);
 }
 
 async function readAppState(device: DeviceInfo, read: DumpReader): Promise<AppStateRuntimeResult> {

@@ -6,6 +6,7 @@ import type {
   AndroidObservationHost,
 } from '@agent-device/contracts/android-observation';
 import { createAndroidObservationAdapter } from '@agent-device/platform-android';
+import { withAndroidObservationHelper } from '@agent-device/platform-android/snapshot-capture-fixtures';
 import {
   clearRequestCanceled,
   markRequestCanceled,
@@ -154,6 +155,43 @@ test('a press that keeps the app focused makes one shared helper read and one fo
   expect(mockTapPoint).toHaveBeenCalledTimes(1);
   expect(readAppState).toHaveBeenCalledTimes(1);
   expect(focusReads).toEqual({ pre: 1, post: 1 });
+});
+
+test('a failed helper display read still detects Settings through adb without replaying the press', async () => {
+  const settings = 'com.android.settings';
+  const device = makeAndroidSession('android-press-focus-reads').device;
+  const dumps: string[] = [];
+  const observation = createAndroidObservationAdapter({
+    runAdb: async (_device, args) => {
+      dumps.push(args.join(' '));
+      return {
+        exitCode: 0,
+        stdout: args.includes('displays') ? focusDump(settings) : '',
+        stderr: '',
+      };
+    },
+    readSnapshotNodes: async () => [],
+    openApp: async () => undefined,
+  });
+  await withAndroidObservationHelper(
+    device,
+    APP,
+    () => ({ ok: 'false', errorType: 'java.io.IOException' }),
+    async (requests) => {
+      await expect(pressInApp(observation)).rejects.toMatchObject({
+        code: 'COMMAND_FAILED',
+        details: { expectedPackage: APP, foregroundPackage: settings },
+      });
+      expect(requests.map((request) => request.split(' ')[0])).toEqual([
+        'snapshot-immediate',
+        'focus',
+        'focus',
+        'window-displays',
+      ]);
+      expect(dumps).toEqual(['shell dumpsys window windows', 'shell dumpsys window displays']);
+      expect(mockTapPoint).toHaveBeenCalledTimes(1);
+    },
+  );
 });
 
 test('a switch to Settings after the shared sample refuses the press without replaying it', async () => {

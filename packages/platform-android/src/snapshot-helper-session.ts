@@ -276,6 +276,12 @@ async function runSessionTouchCommand(
     return undefined;
   }
   const headers = await readSessionTouchAnswer(session, outcome, frame.requestId, params);
+  if (
+    params.action === 'window-displays' &&
+    (!isCurrentAndroidSnapshotHelperSession(session) || headers.ok === 'false')
+  ) {
+    return undefined;
+  }
   if (headers.ok !== 'true') throw sessionTouchFailure(headers, params.action);
   return headers;
 }

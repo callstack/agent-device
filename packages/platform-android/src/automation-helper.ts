@@ -2,23 +2,15 @@ import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import {
   getLiveAndroidSnapshotHelperSession,
-  isCurrentAndroidSnapshotHelperSession,
-  requireHelperAdmission,
   stopAndroidSnapshotHelperSession,
 } from './snapshot-helper-session-lifecycle.ts';
 import { emitDiagnostic, getDiagnosticsMeta } from '@agent-device/host-kit/diagnostics';
 import { getRequestDeadlineMs } from '@agent-device/host-kit/request';
-import type { DeadlineClock } from '@agent-device/host-kit/retry';
 import {
   bindAndroidHelperRoute,
   getAndroidSnapshotHelperSessionDeviceKey,
-  isAndroidHelperAdmissionRevoked,
 } from './snapshot-helper-retirement.ts';
 import { runAndroidSnapshotHelperSessionTouchCommand } from './snapshot-helper-session.ts';
-import {
-  androidSnapshotHelperSessionGenerationChanged,
-  isAndroidSnapshotHelperSessionGenerationChanged,
-} from './snapshot-helper-session-protocol.ts';
 import {
   planAndroidAutomationHelper,
   androidAutomationHelperIdentity,
@@ -33,9 +25,9 @@ type AndroidAutomationRequest =
   | { action: 'input'; input: AndroidHelperInput }
   | { action: 'app'; input: { kind: 'open'; packageName: string }; signal: AbortSignal }
   | { action: 'screenshot' }
+  | { action: 'window-displays'; timeoutMs: number; signal?: AbortSignal }
   | { action: 'focus' }
-  | { action: 'density'; signal?: AbortSignal }
-  | { action: 'window-displays'; deadline: DeadlineClock; signal?: AbortSignal };
+  | { action: 'density'; signal?: AbortSignal };
 
 type AndroidHelperFocus = { focusedPackage?: string; windowType?: string };
 /**
@@ -51,6 +43,15 @@ type AndroidHelperAppResult =
   | { kind: 'component-unavailable' }
   | { kind: 'launched'; output: string };
 
+type AndroidAutomationResult =
+  | true
+  | number
+  | string
+  | AndroidHelperAppResult
+  | AndroidHelperScreenshot
+  | AndroidHelperFocus
+  | undefined;
+
 const ACTION_POLICY = {
   // Less the 5 s answer margin, a 40 s helper budget lets a start refused at once still afford its
   // one retry (PressSequence.RETRY_WORST_CASE_MS, 35 s); a later refusal is not retried.
@@ -59,7 +60,7 @@ const ACTION_POLICY = {
   screenshot: { mutation: false, timeoutMs: 30_000 },
   focus: { mutation: false, timeoutMs: 2_000 },
   density: { mutation: false, timeoutMs: 2_000 },
-  'window-displays': { mutation: false },
+  'window-displays': { mutation: false, timeoutMs: 2_000 },
 } as const;
 
 /** The helper must answer input this long before the host timeout so its typed result arrives. */
@@ -100,34 +101,20 @@ export function runAndroidAutomationHelper(
 export async function runAndroidAutomationHelper(
   device: DeviceInfo,
   request: AndroidAutomationRequest,
-): Promise<
-  | true
-  | number
-  | string
-  | AndroidHelperAppResult
-  | AndroidHelperScreenshot
-  | AndroidHelperFocus
-  | undefined
-> {
+): Promise<AndroidAutomationResult> {
   const { action } = request;
   const signal = 'signal' in request ? request.signal : undefined;
   signal?.throwIfAborted();
   const deviceKey = getAndroidSnapshotHelperSessionDeviceKey(device);
   const session = await getLiveAndroidSnapshotHelperSession(deviceKey);
   if (!session?.commands.has(action)) return undefined;
-  if (request.action === 'window-displays' && request.deadline.isExpired()) return undefined;
-  const inputTimeoutMs = action === 'input' ? admitInputTimeoutMs() : undefined;
+  const timeoutMs = helperTimeoutMs(request);
   try {
     const { artifact } = await planAndroidAutomationHelper(
       bindAndroidHelperRoute(device, signal),
       signal,
     );
     signal?.throwIfAborted();
-    const timeoutMs =
-      request.action === 'window-displays'
-        ? request.deadline.remainingMs()
-        : (inputTimeoutMs ?? ACTION_POLICY[request.action].timeoutMs);
-    if (timeoutMs <= 0) return undefined;
     const headers = await runAndroidSnapshotHelperSessionTouchCommand({
       deviceKey,
       session,
@@ -137,40 +124,11 @@ export async function runAndroidAutomationHelper(
       payloadBase64: encodeHelperPayload(request, timeoutMs),
       timeoutMs,
     });
-    if (action === 'window-displays') {
-      requireHelperAdmission(deviceKey, session.epoch);
-      if (headers && !isCurrentAndroidSnapshotHelperSession(session)) {
-        throw androidSnapshotHelperSessionGenerationChanged(action, session.port);
-      }
-    }
-    if (!headers) return undefined;
-    switch (action) {
-      case 'input':
-        return true;
-      case 'screenshot':
-        return {
-          png: decodeHelperPayload(headers, 'payloadBase64', false),
-          displays: decodeHelperDisplays(headers),
-        };
-      case 'focus':
-        return { focusedPackage: headers.focusedPackage, windowType: headers.windowType };
-      case 'density':
-        return decodeHelperDensity(headers);
-      case 'window-displays':
-        return decodeHelperPayload(headers, 'payloadBase64', false).toString('utf8');
-      case 'app':
-        return headers.componentUnavailable === 'true'
-          ? { kind: 'component-unavailable' }
-          : {
-              kind: 'launched',
-              output: decodeHelperPayload(headers, 'launchOutputBase64', true).toString('utf8'),
-            };
-    }
+    return headers && decodeHelperAnswer(action, headers);
   } catch (error) {
     if (shouldRethrowHelperError(request, error)) throw error;
     signal?.throwIfAborted();
     await stopAndroidSnapshotHelperSession(session);
-    if (action === 'window-displays') requireHelperAdmission(deviceKey, session.epoch);
     emitDiagnostic({
       level: 'warn',
       phase: `android_helper_${action}_fallback`,
@@ -181,6 +139,42 @@ export async function runAndroidAutomationHelper(
     });
     return undefined;
   }
+}
+
+function decodeHelperAnswer(
+  action: AndroidAutomationRequest['action'],
+  headers: Record<string, string>,
+): AndroidAutomationResult {
+  switch (action) {
+    case 'input':
+      return true;
+    case 'screenshot':
+      return {
+        png: decodeHelperPayload(headers, 'payloadBase64', false),
+        displays: decodeHelperDisplays(headers),
+      };
+    case 'focus':
+      return { focusedPackage: headers.focusedPackage, windowType: headers.windowType };
+    case 'density':
+      return decodeHelperDensity(headers);
+    case 'window-displays':
+      return headers.windowDisplaysUnavailable === 'true'
+        ? undefined
+        : decodeHelperPayload(headers, 'payloadBase64', false).toString('utf8');
+    case 'app':
+      return headers.componentUnavailable === 'true'
+        ? { kind: 'component-unavailable' }
+        : {
+            kind: 'launched',
+            output: decodeHelperPayload(headers, 'launchOutputBase64', true).toString('utf8'),
+          };
+  }
+}
+
+function helperTimeoutMs(request: AndroidAutomationRequest): number {
+  if (request.action === 'input') return admitInputTimeoutMs();
+  const capMs = ACTION_POLICY[request.action].timeoutMs;
+  return request.action === 'window-displays' ? Math.min(request.timeoutMs, capMs) : capMs;
 }
 
 const FILL_NO_EDITABLE_TARGET_MESSAGE = 'No editable field at the fill point';
@@ -195,13 +189,6 @@ function isFinalFillRefusal(request: AndroidAutomationRequest, error: unknown): 
 }
 
 function shouldRethrowHelperError(request: AndroidAutomationRequest, error: unknown): boolean {
-  if (request.action === 'window-displays') {
-    return (
-      request.signal?.aborted === true ||
-      isAndroidHelperAdmissionRevoked(error) ||
-      isAndroidSnapshotHelperSessionGenerationChanged(error)
-    );
-  }
   if (isFinalFillRefusal(request, error)) return true;
   return (
     ACTION_POLICY[request.action].mutation &&

@@ -426,14 +426,18 @@ final class AutomationCommandHandler {
 
   private static void windowDisplays(Bundle result, UiAutomation automation) throws IOException {
     ParcelFileDescriptor pipe = automation.executeShellCommand("dumpsys window displays");
-    if (pipe == null) throw new IOException("Window display dump unavailable");
+    if (pipe == null) {
+      result.putString("windowDisplaysUnavailable", "true");
+      return;
+    }
     try (InputStream input = new ParcelFileDescriptor.AutoCloseInputStream(pipe)) {
       ByteArrayOutputStream bytes = new ByteArrayOutputStream();
       byte[] buffer = new byte[8192];
       int count;
       while ((count = input.read(buffer)) != -1) {
         if (bytes.size() + count > 1024 * 1024) {
-          throw new IOException("Window display dump exceeded its limit");
+          result.putString("windowDisplaysUnavailable", "true");
+          return;
         }
         bytes.write(buffer, 0, count);
       }
