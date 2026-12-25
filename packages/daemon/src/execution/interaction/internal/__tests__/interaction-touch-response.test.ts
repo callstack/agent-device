@@ -13,6 +13,7 @@ import {
   buildTargetedTouchResponsePayloads,
   transformTouchResponseData,
 } from '../interaction-touch-response.ts';
+import { resolveDirectTouchReferenceFrameSafely } from '../interaction-touch-reference-frame.ts';
 import type { PressCommandResult } from '@agent-device/contracts/interaction';
 import { daemonPlatformServicesFixture } from '../../../../__tests__/support/platform-services-fixture.ts';
 import { fakeCreateCommandSurface as testCreateCommandSurface } from '../../../../__tests__/support/command-surface-fake.ts';
@@ -193,6 +194,12 @@ test.each([
         },
       },
     };
+    const captureSnapshotForSession = async () => {
+      startProbe();
+      await released;
+      if (fails) throw new Error('frame capture failed');
+      return sessionStore.requireCurrent(ref).snapshot!;
+    };
     const logPath = path.join(mkdtempForTestSync('held-point-'), 'request.log');
     const running = withDiagnosticsScope(
       { command: 'press', session: address, logPath, debug: true },
@@ -212,14 +219,17 @@ test.each([
             sessionStore,
             contextFromFlags,
             platformServices: daemonPlatformServicesFixture(),
-            captureSnapshotForSession: async () => {
-              startProbe();
-              await released;
-              if (fails) throw new Error('frame capture failed');
-              return sessionStore.requireCurrent(ref).snapshot!;
-            },
+            captureSnapshotForSession,
           },
           result,
+          resolvePointFrame: async () =>
+            await resolveDirectTouchReferenceFrameSafely({
+              ref,
+              flags: {},
+              sessionStore,
+              contextFromFlags,
+              captureSnapshotForSession,
+            }),
           staleRefsWarning: undefined,
           extra: {},
         });
@@ -280,6 +290,14 @@ test('an already retired coordinate touch skips its frame probe without a warnin
           captureSnapshotForSession: capture,
         },
         result: { kind: 'point', point: { x: 1, y: 2 } },
+        resolvePointFrame: async () =>
+          await resolveDirectTouchReferenceFrameSafely({
+            ref,
+            flags: undefined,
+            sessionStore,
+            contextFromFlags,
+            captureSnapshotForSession: capture,
+          }),
         staleRefsWarning: undefined,
         extra: {},
       });

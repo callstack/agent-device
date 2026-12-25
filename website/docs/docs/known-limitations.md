@@ -47,7 +47,7 @@ open it.
 
 On iOS simulators and devices, `alert accept` and `alert dismiss` recognize English button labels only. When `open` answers the `Open in "<App>"?` prompt, it still does so in a simulator's preferred languages. For other prompts, when the device runs in another language, the prompt's buttons carry localized labels, so `alert` fails with `alert_button_not_found` and presses nothing. The error lists the buttons in `details.alertButtons`.
 
-**Workaround:** pick the button from `details.alertButtons` and run `alert accept --label "<button>"` or `alert dismiss --label "<button>"`.
+**Workaround:** for a system prompt, pick the button from `details.alertButtons` and run `alert accept --label "<button>"` or `alert dismiss --label "<button>"`. For an app's own alert, run `snapshot -i` and `press @ref`.
 
 ## Android: non-ASCII text on real devices needs `--test-ime`
 

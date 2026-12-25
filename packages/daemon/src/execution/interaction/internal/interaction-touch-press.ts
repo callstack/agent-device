@@ -28,6 +28,10 @@ import { dispatchRuntimeInteraction } from './interaction-touch-runtime.ts';
 import { formatTouchTargetLabel } from './interaction-touch-targets.ts';
 import { refreshAndroidRefSnapshotIfFreshnessActive } from './interaction-touch-android-freshness.ts';
 import { prepareTouchDispatch } from './interaction-touch-prepare.ts';
+import {
+  prepareDirectTouchReferenceFrame,
+  type PointFrameResolver,
+} from './interaction-touch-reference-frame.ts';
 
 /**
  * How an admitted targeted `press`/`click`/`longpress`/`hover` executes: the direct-iOS
@@ -82,8 +86,21 @@ export async function dispatchTargetedTouchViaRuntime(
     if (directResponse) return directResponse;
   }
 
+  // Before the action starts: its start time places the touch marker in the recording.
+  const resolvePointFrame =
+    admitted.target.kind === 'point'
+      ? await prepareDirectTouchReferenceFrame(admitted.session, {
+          ref: params.sessionRef!,
+          flags: params.req.flags,
+          sessionStore: params.sessionStore,
+          contextFromFlags: params.contextFromFlags,
+          captureSnapshotForSession: params.captureSnapshotForSession,
+          observation: params.androidObservation,
+        })
+      : undefined;
+
   return await dispatchRuntimeInteraction(params, {
-    ...buildTargetedRuntimeOptions(params, command, boundAdmitted),
+    ...buildTargetedRuntimeOptions(params, command, { ...boundAdmitted, resolvePointFrame }),
     touchExecutor,
     settleObservationCapture: prepared.settleObservationCapture,
   });
@@ -94,6 +111,7 @@ function buildTargetedRuntimeOptions(
   command: TargetedTouchCommand,
   admitted: AdmittedTargetedTouch & {
     androidFreshnessBaseline: AdmittedTargetedTouch['session']['snapshot'];
+    resolvePointFrame: PointFrameResolver | undefined;
   },
 ): Omit<Parameters<typeof dispatchRuntimeInteraction<TargetedTouchResult>>[1], 'touchExecutor'> {
   const { req, sessionName } = params;
@@ -142,6 +160,7 @@ function buildTargetedRuntimeOptions(
         params,
         result,
         staleRefsWarning,
+        resolvePointFrame: admitted.resolvePointFrame,
         publicData: transformTouchResponseData({
           command: command === 'longpress' || command === 'hover' ? undefined : command,
           flags: req.flags,

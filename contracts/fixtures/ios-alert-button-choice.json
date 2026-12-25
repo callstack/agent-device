@@ -240,28 +240,16 @@
     "expected": 0
   },
   {
-    "name": "popup-marker-single",
-    "labels": ["Close popover"],
+    "name": "dismiss-refusal-lone-destructive",
+    "labels": ["Delete"],
     "action": "dismiss",
-    "expected": null,
-    "xctestPopupMarkerExpected": 0,
-    "xctestPopupMarker": true
+    "expected": null
   },
   {
-    "name": "popup-marker-multiple",
-    "labels": ["Details", "Close popover"],
+    "name": "dismiss-refusal-last-button",
+    "labels": ["Remove", "Archive"],
     "action": "dismiss",
-    "expected": null,
-    "xctestPopupMarkerExpected": 1,
-    "xctestPopupMarker": true
-  },
-  {
-    "name": "popup-marker-never-accepts",
-    "labels": ["Close popover"],
-    "action": "accept",
-    "expected": null,
-    "xctestPopupMarkerExpected": null,
-    "xctestPopupMarker": true
+    "expected": null
   },
   {
     "name": "accept-label-allow-all",

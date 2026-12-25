@@ -154,6 +154,7 @@ function openedApp(
   address = 'demo',
   device: Parameters<typeof makeSession>[1] = makeAppleSimulator(),
   launchedAtMs: number | null = LAUNCHED_AT_MS,
+  endedBy?: 'crash-dialog',
 ) {
   sessionStore = makeSessionStore();
   const appBundleId = 'com.example.app';
@@ -172,6 +173,7 @@ function openedApp(
     logPath: '/tmp/daemon.log',
     sessionStore,
     launchedAtMs: launchedAtMs ?? undefined,
+    endedBy,
     openResponse: {
       ok: true,
       data: {
@@ -339,6 +341,26 @@ test('a crash behind the launcher reports the exit instead of the launcher', asy
     },
   });
   expect(result.ok && result.data).not.toHaveProperty('snapshot');
+});
+
+test('a crash that the launch already proved is reported without a state read', async () => {
+  dispatchSnapshotViaRuntime.mockResolvedValue({ ok: true, data: launcherSnapshot });
+  const appState = bindAndroidAppState(async () => {
+    throw new Error('exit records unreadable');
+  });
+  const result = await openedApp(
+    undefined,
+    undefined,
+    'demo',
+    makeAndroidEmulator(),
+    null,
+    'crash-dialog',
+  );
+  expect(result).toMatchObject({
+    ok: true,
+    data: { initialSnapshotError: { details: { reason: 'app_exited_after_launch' } } },
+  });
+  expect(appState).not.toHaveBeenCalled();
 });
 
 test.each([

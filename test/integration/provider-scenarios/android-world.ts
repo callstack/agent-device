@@ -560,9 +560,6 @@ function androidForegroundWindowDump(foreground: string | null): string {
 }
 
 function androidMetricsAdbResult(key: string): AndroidAdbResult | undefined {
-  if (key === 'shell wm size') {
-    return { stdout: 'Physical size: 1080x1920\n', stderr: '', exitCode: 0 };
-  }
   if (key === 'shell dumpsys cpuinfo') {
     return {
       stdout: [
@@ -709,8 +706,11 @@ function androidForegroundReadAdbResult(
     key === 'shell dumpsys window displays' ||
     key === 'shell dumpsys activity activities'
   ) {
+    const focus =
+      dumpsysWindow?.() ?? 'mCurrentFocus=Window{42 u0 com.android.settings/.Settings}\n';
+    const display = '  Display: mDisplayId=0\n    init=1080x1920 420dpi cur=1080x1920\n';
     return {
-      stdout: dumpsysWindow?.() ?? 'mCurrentFocus=Window{42 u0 com.android.settings/.Settings}\n',
+      stdout: key === 'shell dumpsys window displays' ? `${display}${focus}` : focus,
       stderr: '',
       exitCode: 0,
     };

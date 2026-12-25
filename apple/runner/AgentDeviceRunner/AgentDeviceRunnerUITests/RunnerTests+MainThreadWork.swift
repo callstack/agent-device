@@ -6,8 +6,8 @@ import XCTest
 // thread through testmanagerd and cannot be cancelled. Every off-main caller dispatches it through
 // `runMainThreadWork` under a slice; a block that outlives its slice is abandoned and counted until
 // it drains. While any abandoned block is outstanding the main thread is occupied: new commands
-// answer RUNNER_BUSY, capture plans skip XCTest-backed tiers, and post-capture bookkeeping stays
-// off main instead of queueing behind work that cannot be cancelled.
+// that need the main thread answer RUNNER_BUSY, capture plans skip XCTest-backed tiers, and
+// post-capture bookkeeping stays off main instead of queueing behind work that cannot be cancelled.
 
 extension RunnerTests {
   /// Tracks one main-queue dispatch so the watchdog and the dispatched block can agree, under

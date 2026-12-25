@@ -419,5 +419,6 @@ export async function handleSessionOpenCommands(
     openResponse,
     ref: result.ref,
     launchedAtMs: result.launchedAtMs,
+    endedBy: result.endedBy,
   });
 }
