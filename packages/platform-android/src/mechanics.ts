@@ -372,7 +372,7 @@ export {
   type AndroidTouchPlan,
 } from './touch-plan-lowering.ts';
 export {
-  androidUiNodes,
+  androidUiHierarchyEntries,
   buildUiHierarchySnapshot,
   parseUiHierarchyTree,
   type AndroidBuiltSnapshot,

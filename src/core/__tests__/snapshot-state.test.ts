@@ -6,6 +6,7 @@ import { snapshotViewportSizeFrom } from '@agent-device/kernel/rect';
 import { attachSnapshotOcclusionContextEvidence } from '@agent-device/contracts/capture';
 import {
   buildUiHierarchySnapshot,
+  androidUiHierarchyEntries,
   parseUiHierarchyTree,
 } from '@agent-device/platform-android/mechanics';
 
@@ -98,7 +99,11 @@ test('buildSnapshotState preserves Android effective geometry for post-wire cons
     </node>
   </node>
 </hierarchy>`;
-  const built = buildUiHierarchySnapshot(parseUiHierarchyTree(xml), undefined, {});
+  const built = buildUiHierarchySnapshot(
+    parseUiHierarchyTree(androidUiHierarchyEntries(xml)),
+    undefined,
+    {},
+  );
   const state = buildSnapshotState(
     { nodes: built.nodes, backend: 'android', producer: 'android-uiautomator' },
     undefined,

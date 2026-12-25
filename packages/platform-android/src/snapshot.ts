@@ -162,7 +162,6 @@ export async function snapshotAndroid(
   // the same box the tree was measured against, and a display the helper could not address stays
   // absent rather than becoming a zero.
   const viewport = androidSnapshotViewportFromHelperMetadata(capture.helperMetadata);
-  const xml = capture.xml;
   const tree = parseUiHierarchyTree(capture.entries);
   const androidSnapshot = withOcclusionScanDisclosure(capture.metadata, tree);
   const keyboard = androidSnapshotKeyboardFromTree(tree, capture.metadata);
@@ -183,7 +182,7 @@ export async function snapshotAndroid(
       applyHiddenContentHintsToInteractiveSnapshot({
         options: presentationOptions,
         tree,
-        xml,
+        entries: capture.entries,
         interactiveSnapshot: built,
       });
     }
@@ -293,12 +292,12 @@ function androidSnapshotTruncationFields(
 function applyHiddenContentHintsToInteractiveSnapshot(params: {
   options: AndroidSnapshotOptions;
   tree: AndroidUiHierarchy;
-  xml: string;
+  entries: AndroidUiHierarchyCapture['entries'];
   interactiveSnapshot: AndroidBuiltSnapshot;
 }): void {
   if (
     collectExistingHiddenContentHints(params.interactiveSnapshot.nodes).size > 0 ||
-    hasAndroidScrollActionAttributes(params.xml)
+    hasAndroidScrollActionAttributes(params.entries)
   ) {
     return;
   }
@@ -660,7 +659,6 @@ async function captureAndroidHelperContentAttempt(params: {
     outcome: 'captured',
     capture: {
       entries,
-      xml: helperCapture.xml,
       helperMetadata: helperCapture.helperMetadata,
       metadata: {
         ...helperCapture.metadata,
@@ -869,8 +867,10 @@ function androidSnapshotHelperUnavailableError(errorReason: string | undefined):
 // therefore means the hints parsed from those attributes are already authoritative, and callers
 // fall back to guessing hidden content from geometry only when the helper reported no scrollable
 // node at all.
-function hasAndroidScrollActionAttributes(xml: string): boolean {
-  return xml.includes(' can-scroll-forward=') || xml.includes(' can-scroll-backward=');
+function hasAndroidScrollActionAttributes(entries: AndroidUiHierarchyCapture['entries']): boolean {
+  return entries.some(
+    ({ node }) => node.canScrollForward !== undefined || node.canScrollBackward !== undefined,
+  );
 }
 
 function collectExistingHiddenContentHints(

@@ -1,5 +1,6 @@
 import {
   buildUiHierarchySnapshot,
+  androidUiHierarchyEntries,
   parseUiHierarchyTree,
   type AndroidUiHierarchySnapshotOptions,
 } from '../ui-hierarchy.ts';
@@ -12,7 +13,7 @@ export function parseUiHierarchy(
   maxNodes: number | undefined,
   options: AndroidUiHierarchySnapshotOptions,
 ): ReturnType<typeof createAndroidSnapshotCapture> {
-  const built = buildUiHierarchySnapshot(parseUiHierarchyTree(xml), maxNodes, options);
+  const built = buildUiHierarchySnapshot(parseUiHierarchyXml(xml), maxNodes, options);
   const { sourceNodes: _sourceNodes, occlusionContext, ...snapshot } = built;
   return createAndroidSnapshotCapture(
     {
@@ -25,4 +26,8 @@ export function parseUiHierarchy(
       occlusionContext,
     },
   );
+}
+
+export function parseUiHierarchyXml(xml: string): ReturnType<typeof parseUiHierarchyTree> {
+  return parseUiHierarchyTree(androidUiHierarchyEntries(xml));
 }

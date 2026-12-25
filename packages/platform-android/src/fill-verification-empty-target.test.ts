@@ -2,6 +2,11 @@ import { expect, test } from 'vitest';
 import { verifyAndroidFilledTextInHierarchy } from './fill-verification.ts';
 import type { AndroidFillVerificationNode } from './fill-diagnostics.ts';
 import type { AndroidSnapshotBackendMetadata } from './snapshot-types.ts';
+import { androidUiHierarchyEntries } from './ui-hierarchy.ts';
+
+type TailOf<F> = F extends (first: never, ...rest: infer R) => unknown ? R : never;
+const verifyFilledXml = (xml: string, ...rest: TailOf<typeof verifyAndroidFilledTextInHierarchy>) =>
+  verifyAndroidFilledTextInHierarchy(androidUiHierarchyEntries(xml), ...rest);
 const metadata: AndroidSnapshotBackendMetadata = {
   backend: 'android-helper',
   rootPresent: true,
@@ -31,7 +36,7 @@ function verify(
   before: AndroidFillVerificationNode = target,
   captureMetadata: AndroidSnapshotBackendMetadata | undefined = metadata,
 ) {
-  return verifyAndroidFilledTextInHierarchy(
+  return verifyFilledXml(
     `<hierarchy>${nodes}</hierarchy>`,
     50,
     20,
@@ -100,7 +105,7 @@ test('requires the captured target identity before confirming a moved empty fiel
     field('app:id/decoy', 'D', 0, false) +
     field('app:id/target', '', 200, true) +
     '</hierarchy>';
-  expect(verifyAndroidFilledTextInHierarchy(xml, 50, 20, '').ok).toBe(false);
+  expect(verifyFilledXml(xml, 50, 20, '').ok).toBe(false);
 });
 
 test('does not confirm a moved empty field without an identified pre-action target', () => {
@@ -141,7 +146,7 @@ test('does not corroborate a moved empty field without a unique pre-action ident
     field('app:id/target', '', 200, true) +
     '</hierarchy>';
   expect(
-    verifyAndroidFilledTextInHierarchy(
+    verifyFilledXml(
       xml,
       50,
       20,

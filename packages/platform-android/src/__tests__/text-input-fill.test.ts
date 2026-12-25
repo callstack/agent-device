@@ -21,6 +21,14 @@ import {
   isAndroidHelperForwardRemoval,
   type FakeAndroidProcess,
 } from './snapshot-helper-session.fixtures.ts';
+import { androidUiHierarchyEntries } from '../ui-hierarchy.ts';
+
+type TailOf<F> = F extends (first: never, ...rest: infer R) => unknown ? R : never;
+const verifyFilledXml = (xml: string, ...rest: TailOf<typeof verifyAndroidFilledTextInHierarchy>) =>
+  verifyAndroidFilledTextInHierarchy(androidUiHierarchyEntries(xml), ...rest);
+
+const readTextInXml = (xml: string, ...rest: TailOf<typeof readAndroidTextAtPointInHierarchy>) =>
+  readAndroidTextAtPointInHierarchy(androidUiHierarchyEntries(xml), ...rest);
 
 test('fillAndroid reports when the IME captures input instead of the app field', async () => {
   const calls: (readonly string[])[] = [];
@@ -403,7 +411,7 @@ test('fillAndroid waits for settled app text before reporting success', async ()
 });
 
 test('verifyAndroidFilledTextInHierarchy accepts matching-length masked password verification', () => {
-  const verification = verifyAndroidFilledTextInHierarchy(
+  const verification = verifyFilledXml(
     passwordHierarchy(maskBullets('Test@123')),
     10,
     10,
@@ -415,7 +423,7 @@ test('verifyAndroidFilledTextInHierarchy accepts matching-length masked password
 });
 
 test('verifyAndroidFilledTextInHierarchy accepts Android sentence autocapitalization', () => {
-  const verification = verifyAndroidFilledTextInHierarchy(
+  const verification = verifyFilledXml(
     androidInputXml({ text: 'Sent the update' }),
     10,
     10,
@@ -429,15 +437,10 @@ test('verifyAndroidFilledTextInHierarchy accepts Android sentence autocapitaliza
 // attribute at all, so the dump reads back as null while the expectation is "": without an
 // explicit empty rule the clear succeeds on the device and is still reported as text_mismatch.
 test('verifyAndroidFilledTextInHierarchy accepts a cleared field for an empty expectation', () => {
-  const clearedByAttribute = verifyAndroidFilledTextInHierarchy(
-    androidInputXml({ text: '' }),
-    10,
-    10,
-    '',
-  );
+  const clearedByAttribute = verifyFilledXml(androidInputXml({ text: '' }), 10, 10, '');
   assert.equal(clearedByAttribute.ok, true);
 
-  const clearedWithoutAttribute = verifyAndroidFilledTextInHierarchy(
+  const clearedWithoutAttribute = verifyFilledXml(
     '<?xml version="1.0" encoding="UTF-8"?><hierarchy><node package="com.example" class="android.widget.EditText" focused="true" bounds="[0,0][200,100]"/></hierarchy>',
     10,
     10,
@@ -450,7 +453,7 @@ test('verifyAndroidFilledTextInHierarchy refuses an empty expectation when no in
   // `actual` is null both for a cleared field and for NO field: a wrong point or lost focus
   // must not satisfy the empty expectation, or three such samples become a stable success for
   // a clear that never touched an app input.
-  const noInputAnywhere = verifyAndroidFilledTextInHierarchy(
+  const noInputAnywhere = verifyFilledXml(
     '<?xml version="1.0" encoding="UTF-8"?><hierarchy><node package="com.example" class="android.widget.FrameLayout" bounds="[0,0][1080,1920]"/></hierarchy>',
     10,
     10,
@@ -459,7 +462,7 @@ test('verifyAndroidFilledTextInHierarchy refuses an empty expectation when no in
   assert.equal(noInputAnywhere.ok, false);
   assert.equal(noInputAnywhere.actualInput, null);
 
-  const inputElsewhere = verifyAndroidFilledTextInHierarchy(
+  const inputElsewhere = verifyFilledXml(
     '<?xml version="1.0" encoding="UTF-8"?><hierarchy><node package="com.example" class="android.widget.EditText" bounds="[500,500][700,600]"/></hierarchy>',
     10,
     10,
@@ -473,7 +476,7 @@ test('verifyAndroidFilledTextInHierarchy refuses an empty expectation when no in
 // modern Android. The helper's hint-showing fact is the only way to tell that apart from a
 // field whose VALUE equals the hint string.
 test('verifyAndroidFilledTextInHierarchy accepts hint-only text for an empty expectation', () => {
-  const hintShowing = verifyAndroidFilledTextInHierarchy(
+  const hintShowing = verifyFilledXml(
     '<?xml version="1.0" encoding="UTF-8"?><hierarchy><node package="com.example" class="android.widget.EditText" text="Search settings" hint-showing="true" focused="true" bounds="[0,0][200,100]"/></hierarchy>',
     10,
     10,
@@ -482,17 +485,12 @@ test('verifyAndroidFilledTextInHierarchy accepts hint-only text for an empty exp
   assert.equal(hintShowing.ok, true);
 
   // Without the fact, identical text is a real value and the clear must NOT verify.
-  const valueEqualsHint = verifyAndroidFilledTextInHierarchy(
-    androidInputXml({ text: 'Search settings' }),
-    10,
-    10,
-    '',
-  );
+  const valueEqualsHint = verifyFilledXml(androidInputXml({ text: 'Search settings' }), 10, 10, '');
   assert.equal(valueEqualsHint.ok, false);
 });
 
 test('verifyAndroidFilledTextInHierarchy treats hint-only text as an empty value for a non-empty expectation', () => {
-  const verification = verifyAndroidFilledTextInHierarchy(
+  const verification = verifyFilledXml(
     '<?xml version="1.0" encoding="UTF-8"?><hierarchy><node package="com.example" class="android.widget.EditText" text="Search settings" hint-showing="true" focused="true" bounds="[0,0][200,100]"/></hierarchy>',
     10,
     10,
@@ -505,7 +503,7 @@ test('verifyAndroidFilledTextInHierarchy treats hint-only text as an empty value
 });
 
 test('verifyAndroidFilledTextInHierarchy carries the helper hint onto the observed node', () => {
-  const verification = verifyAndroidFilledTextInHierarchy(
+  const verification = verifyFilledXml(
     '<?xml version="1.0" encoding="UTF-8"?><hierarchy><node package="com.example" class="android.widget.EditText" text="Acme" hint="e.g. Merchant" hint-showing="false" focused="true" bounds="[0,0][200,100]"/></hierarchy>',
     10,
     10,
@@ -517,19 +515,14 @@ test('verifyAndroidFilledTextInHierarchy carries the helper hint onto the observ
 });
 
 test('verifyAndroidFilledTextInHierarchy still refuses a non-empty field for an empty expectation', () => {
-  const verification = verifyAndroidFilledTextInHierarchy(
-    androidInputXml({ text: 'still here' }),
-    10,
-    10,
-    '',
-  );
+  const verification = verifyFilledXml(androidInputXml({ text: 'still here' }), 10, 10, '');
 
   assert.equal(verification.ok, false);
   assert.equal(verification.actual, 'still here');
 });
 
 test('verifyAndroidFilledTextInHierarchy rejects near-complete prefixes', () => {
-  const verification = verifyAndroidFilledTextInHierarchy(
+  const verification = verifyFilledXml(
     androidInputXml({ text: 'filed the expens' }),
     10,
     10,
@@ -547,17 +540,12 @@ test('a clipped text prefix does not verify an equal-length fill or answer a tex
     'text="filed the expense" text-clipped="true"',
   );
 
-  assert.equal(verifyAndroidFilledTextInHierarchy(complete, 10, 10, 'filed the expense').ok, true);
-  const clippedVerification = verifyAndroidFilledTextInHierarchy(
-    clipped,
-    10,
-    10,
-    'filed the expense',
-  );
+  assert.equal(verifyFilledXml(complete, 10, 10, 'filed the expense').ok, true);
+  const clippedVerification = verifyFilledXml(clipped, 10, 10, 'filed the expense');
   assert.equal(clippedVerification.ok, false);
   assert.equal(clippedVerification.actual, null);
-  assert.equal(readAndroidTextAtPointInHierarchy(complete, 10, 10), 'filed the expense');
-  assert.equal(readAndroidTextAtPointInHierarchy(clipped, 10, 10), null);
+  assert.equal(readTextInXml(complete, 10, 10), 'filed the expense');
+  assert.equal(readTextInXml(clipped, 10, 10), null);
 });
 
 test('a clipped text prefix verifies a longer expected value only when it is that value prefix', () => {
@@ -566,12 +554,12 @@ test('a clipped text prefix verifies a longer expected value only when it is tha
     'text="abcde" text-clipped="true"',
   );
 
-  assert.equal(verifyAndroidFilledTextInHierarchy(clipped, 10, 10, 'abcdefgh').ok, true);
-  assert.equal(verifyAndroidFilledTextInHierarchy(clipped, 10, 10, 'abcxefgh').ok, false);
+  assert.equal(verifyFilledXml(clipped, 10, 10, 'abcdefgh').ok, true);
+  assert.equal(verifyFilledXml(clipped, 10, 10, 'abcxefgh').ok, false);
 });
 
 test('verifyAndroidFilledTextInHierarchy does not treat inputmethod substring as IME ownership', () => {
-  const verification = verifyAndroidFilledTextInHierarchy(
+  const verification = verifyFilledXml(
     appPackageWithInputMethodSubstringHierarchy(),
     10,
     10,
@@ -585,13 +573,9 @@ test('verifyAndroidFilledTextInHierarchy does not treat inputmethod substring as
 });
 
 test('verifyAndroidFilledTextInHierarchy treats active unknown IME package as IME ownership', () => {
-  const verification = verifyAndroidFilledTextInHierarchy(
-    vendorImeCaptureHierarchy('chips'),
-    10,
-    10,
-    'chips',
-    { activeInputMethodPackage: 'com.vendor.keyboard' },
-  );
+  const verification = verifyFilledXml(vendorImeCaptureHierarchy('chips'), 10, 10, 'chips', {
+    activeInputMethodPackage: 'com.vendor.keyboard',
+  });
 
   assert.equal(verification.ok, false);
   assert.equal(verification.reason, 'ime_capture');
@@ -600,18 +584,13 @@ test('verifyAndroidFilledTextInHierarchy treats active unknown IME package as IM
 });
 
 test('verifyAndroidFilledTextInHierarchy rejects reverse sentence autocapitalization mismatch', () => {
-  const verification = verifyAndroidFilledTextInHierarchy(
-    androidInputXml({ text: 'john' }),
-    10,
-    10,
-    'John',
-  );
+  const verification = verifyFilledXml(androidInputXml({ text: 'john' }), 10, 10, 'John');
 
   assert.equal(verification.ok, false);
 });
 
 test('verifyAndroidFilledTextInHierarchy does not ignore broader case mismatches', () => {
-  const verification = verifyAndroidFilledTextInHierarchy(
+  const verification = verifyFilledXml(
     androidInputXml({ text: 'SENT THE UPDATE' }),
     10,
     10,
@@ -650,16 +629,11 @@ test('fillAndroid sizes the empty clear from the field content, not the empty te
 // Matches iOS, where clearing a secure field succeeds unverified instead of failing after the
 // clear worked.
 test('verifyAndroidFilledTextInHierarchy accepts a cleared masked field for an empty expectation', () => {
-  const cleared = verifyAndroidFilledTextInHierarchy(passwordHierarchy(''), 10, 10, '');
+  const cleared = verifyFilledXml(passwordHierarchy(''), 10, 10, '');
   assert.equal(cleared.ok, true);
   assert.equal(cleared.masked, true);
 
-  const residue = verifyAndroidFilledTextInHierarchy(
-    passwordHierarchy(maskBullets('Test@123')),
-    10,
-    10,
-    '',
-  );
+  const residue = verifyFilledXml(passwordHierarchy(maskBullets('Test@123')), 10, 10, '');
   assert.equal(residue.ok, false);
   assert.equal(residue.reason, 'masked_unverified');
 });
@@ -681,12 +655,7 @@ test('fillAndroid accepts matching-length masked password verification', async (
 
 test('verifyAndroidFilledTextInHierarchy redacts masked password values on wrong-length failure', () => {
   const exposedPasswordValue = 'secret-value';
-  const verification = verifyAndroidFilledTextInHierarchy(
-    passwordHierarchy(exposedPasswordValue),
-    10,
-    10,
-    'Test@123',
-  );
+  const verification = verifyFilledXml(passwordHierarchy(exposedPasswordValue), 10, 10, 'Test@123');
 
   assert.equal(verification.ok, false);
   assertMaskedPasswordFailure(
@@ -702,8 +671,8 @@ test('readAndroidTextAtPointInHierarchy reads the EditText under the requested p
 <node package="com.example" class="android.widget.EditText" text="fallback@example.com" resource-id="com.example:id/field-email" focused="true" bounds="[0,200][200,300]"/>
 </hierarchy>`;
 
-  assert.equal(readAndroidTextAtPointInHierarchy(hierarchy, 100, 50), 'Ada Lovelace');
-  assert.equal(readAndroidTextAtPointInHierarchy(hierarchy, 100, 250), 'fallback@example.com');
+  assert.equal(readTextInXml(hierarchy, 100, 50), 'Ada Lovelace');
+  assert.equal(readTextInXml(hierarchy, 100, 250), 'fallback@example.com');
 });
 
 test('fillAndroid confirms a moved clear through one warm helper', async () => {
@@ -941,13 +910,7 @@ test('a live text read keeps the resolved identity when its old point covers a s
     bundleId: 'com.example',
     type: 'android.widget.TextView',
   };
-  assert.equal(readAndroidTextAtPointInHierarchy(xml, 50, 50, target), 'portrait');
-  assert.equal(
-    readAndroidTextAtPointInHierarchy(xml, 50, 50, { ...target, bundleId: 'other.app' }),
-    null,
-  );
-  assert.equal(
-    readAndroidTextAtPointInHierarchy(xml.replace('app-state', 'window-state'), 50, 50, target),
-    'active',
-  );
+  assert.equal(readTextInXml(xml, 50, 50, target), 'portrait');
+  assert.equal(readTextInXml(xml, 50, 50, { ...target, bundleId: 'other.app' }), null);
+  assert.equal(readTextInXml(xml.replace('app-state', 'window-state'), 50, 50, target), 'active');
 });

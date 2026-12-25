@@ -14,7 +14,7 @@ import { bindMissingAndroidHelperHost } from './test-utils/android-host-test-set
 
 import { snapshotAndroid } from '../snapshot.ts';
 
-import { buildUiHierarchySnapshot, parseUiHierarchyTree } from '../ui-hierarchy.ts';
+import { buildUiHierarchySnapshot } from '../ui-hierarchy.ts';
 
 import * as diagnosticsModule from '@agent-device/host-kit/diagnostics';
 import { AppError } from '@agent-device/kernel/errors';
@@ -35,6 +35,7 @@ import {
   captureDiagnostics,
   resetSnapshotTestState,
 } from './test-utils/android-snapshot-test-world.ts';
+import { parseUiHierarchyXml } from './ui-hierarchy-fixtures.ts';
 
 beforeEach(resetSnapshotTestState);
 afterEach(async () => {
@@ -539,7 +540,7 @@ test('buildUiHierarchySnapshot derives hidden content hints from can-scroll-* on
   </node>
 </hierarchy>`;
 
-  const tree = parseUiHierarchyTree(xml);
+  const tree = parseUiHierarchyXml(xml);
   const scrollNode = tree.children[0]?.children[0];
   assert.ok(scrollNode);
 

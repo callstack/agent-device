@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
-import { buildUiHierarchySnapshot, parseUiHierarchyTree } from '../ui-hierarchy.ts';
+import { buildUiHierarchySnapshot } from '../ui-hierarchy.ts';
+import { parseUiHierarchyXml } from './ui-hierarchy-fixtures.ts';
 
 // The bottom-tab shape from #2462: sibling tabs whose type, label, and identifier are all
 // present and differ only in which one the app marked selected.
@@ -25,7 +26,7 @@ const UNREPORTED_SELECTION_XML =
 
 function tabNodes(raw: boolean, interactiveOnly = false) {
   const { nodes } = buildUiHierarchySnapshot(
-    parseUiHierarchyTree(tabBarXml(true, false)),
+    parseUiHierarchyXml(tabBarXml(true, false)),
     undefined,
     { raw, interactiveOnly },
   );
@@ -36,7 +37,7 @@ function tabNodes(raw: boolean, interactiveOnly = false) {
 }
 
 function unreportedSelectionNode() {
-  return buildUiHierarchySnapshot(parseUiHierarchyTree(UNREPORTED_SELECTION_XML), undefined, {
+  return buildUiHierarchySnapshot(parseUiHierarchyXml(UNREPORTED_SELECTION_XML), undefined, {
     raw: false,
   }).nodes.find((node) => node.identifier === 'legacy-tab');
 }
@@ -71,7 +72,7 @@ test.each([
   'selection, not the label, is what names the active tab ($selectedTabs)',
   ({ homeSelected, localSelected, selectedTabs }) => {
     const { nodes } = buildUiHierarchySnapshot(
-      parseUiHierarchyTree(tabBarXml(homeSelected, localSelected)),
+      parseUiHierarchyXml(tabBarXml(homeSelected, localSelected)),
       undefined,
       { raw: false },
     );

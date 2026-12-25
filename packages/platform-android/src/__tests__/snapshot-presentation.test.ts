@@ -8,8 +8,8 @@ import {
   isAndroidSnapshotPresentationFailure,
   validateAndroidRegularPresentation,
 } from '../snapshot-presentation.ts';
-import { buildUiHierarchySnapshot, parseUiHierarchyTree } from '../ui-hierarchy.ts';
-import { parseUiHierarchy } from './ui-hierarchy-fixtures.ts';
+import { buildUiHierarchySnapshot } from '../ui-hierarchy.ts';
+import { parseUiHierarchyXml, parseUiHierarchy } from './ui-hierarchy-fixtures.ts';
 
 test('regular Android snapshots publish cumulative effective geometry while raw keeps reported bounds', () => {
   const xml = `<hierarchy>
@@ -138,7 +138,7 @@ test('hostile nested Android presentation stays under a deterministic linear wor
       }`,
   ).join('');
   const closing = '</node>'.repeat(depth - 1);
-  const tree = parseUiHierarchyTree(`<hierarchy>${opening}${closing}</hierarchy>`);
+  const tree = parseUiHierarchyXml(`<hierarchy>${opening}${closing}</hierarchy>`);
 
   const built = buildUiHierarchySnapshot(tree, undefined, {
     androidPresentation: {
@@ -160,7 +160,7 @@ test('default budget admits a bounded flat hierarchy', () => {
     (_, index) =>
       `<node class="android.widget.Button" text="Sibling ${index}" bounds="[0,0][100,100]" clickable="true" drawing-order="1" visible-to-user="true" />`,
   ).join('');
-  const tree = parseUiHierarchyTree(
+  const tree = parseUiHierarchyXml(
     `<hierarchy><node class="android.widget.FrameLayout" bounds="[0,0][100,100]" visible-to-user="true">${siblings}</node></hierarchy>`,
   );
 
