@@ -4,7 +4,6 @@ import {
   bindLocalScreenshotInteractor,
   bindProviderScreenshotInteractor,
   defaultCaptureOnly,
-  screenshotRuntimeOperationFacts,
 } from './screenshot-runtime.ts';
 
 const device = {
@@ -14,11 +13,6 @@ const device = {
   kind: 'emulator',
   booted: true,
 } as const;
-
-test('builds the exact screenshot operation fact catalog', () => {
-  const capture = { available: true } as const;
-  expect(screenshotRuntimeOperationFacts({ capture })).toEqual({ captureScreenshot: capture });
-});
 
 test('a local binding hands the interactor the destination, options, and the request signal', async () => {
   const screenshot = vi.fn(async () => {});

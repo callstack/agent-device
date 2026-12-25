@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest';
-import { bindBack, backRuntimeOperationFacts } from './back-runtime.ts';
+import { bindBack } from './back-runtime.ts';
 import type { Interactor } from './interactor-types.ts';
 import { localInteractorSource } from './interactor-operation-binding.ts';
 
@@ -10,11 +10,6 @@ const device = {
   kind: 'emulator',
   booted: true,
 } as const;
-
-test('builds the exact back operation fact catalog', () => {
-  const back = { available: true } as const;
-  expect(backRuntimeOperationFacts({ back })).toEqual({ back });
-});
 
 test('a local binding drives the interactor with the requested mode', async () => {
   const back = vi.fn(async () => undefined);

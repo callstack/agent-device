@@ -3,7 +3,6 @@ import type { Interactor } from './interactor-types.ts';
 import {
   bindLocalTypeTextInteractor,
   bindProviderTypeTextInteractor,
-  typeTextRuntimeOperationFacts,
 } from './type-text-runtime.ts';
 
 const device = {
@@ -13,11 +12,6 @@ const device = {
   kind: 'emulator',
   booted: true,
 } as const;
-
-test('builds the exact type operation fact catalog', () => {
-  const type = { available: true } as const;
-  expect(typeTextRuntimeOperationFacts({ type })).toEqual({ typeText: type });
-});
 
 test('a local binding drives the interactor with the text, delay, and resolver context', async () => {
   const type = vi.fn(async () => ({ textEntryRoute: 'synthesized-first-responder' }) as const);

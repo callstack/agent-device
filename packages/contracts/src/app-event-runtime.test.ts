@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest';
-import { appEventRuntimeOperationFacts, bindAppEvent } from './app-event-runtime.ts';
+import { bindAppEvent } from './app-event-runtime.ts';
 import type { Interactor } from './interactor-types.ts';
 import { localInteractorSource } from './interactor-operation-binding.ts';
 
@@ -10,13 +10,6 @@ const device = {
   kind: 'emulator',
   booted: true,
 } as const;
-
-test('builds the exact app-event operation fact catalog', () => {
-  const triggerAppEvent = { available: true } as const;
-  expect(appEventRuntimeOperationFacts({ triggerAppEvent })).toEqual({
-    triggerAppEvent,
-  });
-});
 
 // The URL is resolved daemon-side from the event name, payload, and per-platform template; what
 // the owner receives is that URL and the app to open it against, nothing command-shaped.

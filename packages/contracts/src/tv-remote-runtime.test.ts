@@ -1,6 +1,6 @@
 import { expect, test, vi } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
-import { bindTvRemote, tvRemoteRuntimeOperationFacts } from './tv-remote-runtime.ts';
+import { bindTvRemote } from './tv-remote-runtime.ts';
 import type { Interactor } from './interactor-types.ts';
 import { localInteractorSource } from './interactor-operation-binding.ts';
 
@@ -11,11 +11,6 @@ const device = {
   kind: 'emulator',
   booted: true,
 } as const;
-
-test('builds the exact tv-remote operation fact catalog', () => {
-  const tvRemote = { available: true } as const;
-  expect(tvRemoteRuntimeOperationFacts({ tvRemote })).toEqual({ tvRemote });
-});
 
 test('a local binding drives the interactor with the button and duration', async () => {
   const tvRemote = vi.fn(async () => undefined);

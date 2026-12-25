@@ -127,22 +127,19 @@ test('client exposes narrowed result types for closed daemon projections', async
     TraceCommandResult
   > = true;
 
-  assert.deepEqual(
-    [
-      waitType,
-      prepareType,
-      pushType,
-      triggerType,
-      clientWaitType,
-      doctorType,
-      diffType,
-      replayType,
-      replayTestType,
-      recordType,
-      traceType,
-    ],
-    [true, true, true, true, true, true, true, true, true, true, true],
-  );
+  void [
+    waitType,
+    prepareType,
+    pushType,
+    triggerType,
+    clientWaitType,
+    doctorType,
+    diffType,
+    replayType,
+    replayTestType,
+    recordType,
+    traceType,
+  ];
   assert.deepEqual(waitResult, { waitedMs: 25, text: 'Ready' });
   assert.equal(prepareResult.timing.additiveParts.connectAfterBuildMs, 10);
   assert.equal(pushResult.platform, 'android');
@@ -1160,10 +1157,7 @@ test('interactions expose targetKind-discriminated public response data', async 
   assert.equal(find.refsGeneration, 42);
   assert.equal(find.text, 'Hello');
 
-  assert.deepEqual(
-    [pressType, clickType, fillType, longPressType, findType],
-    [true, true, true, true, true],
-  );
+  void [pressType, clickType, fillType, longPressType, findType];
 });
 
 // #1625: `find … list` through the typed client — `matches` is part of the

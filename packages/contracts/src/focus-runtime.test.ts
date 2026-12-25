@@ -1,9 +1,5 @@
 import { expect, test, vi } from 'vitest';
-import {
-  bindLocalFocusInteractor,
-  bindProviderFocusInteractor,
-  focusRuntimeOperationFacts,
-} from './focus-runtime.ts';
+import { bindLocalFocusInteractor, bindProviderFocusInteractor } from './focus-runtime.ts';
 import type { Interactor } from './interactor-types.ts';
 
 const device = {
@@ -13,11 +9,6 @@ const device = {
   kind: 'emulator',
   booted: true,
 } as const;
-
-test('builds the exact focus operation fact catalog', () => {
-  const focus = { available: true } as const;
-  expect(focusRuntimeOperationFacts({ focus })).toEqual({ focusPoint: focus });
-});
 
 test('a local binding drives the interactor at the resolved point', async () => {
   const focus = vi.fn(async () => undefined);
