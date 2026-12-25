@@ -1249,7 +1249,7 @@ After an action that animated the screen, a `click` or `press` on a ref or selec
 A raw-coordinate press has no ref to wait on and skips that check. To confirm that a coordinate press changed the screen, capture before and after, then diff:
 
 ```bash
-agent-device screenshot --out before.png
+agent-device screenshot --normalize-status-bar --out before.png
 agent-device press 201 500
 agent-device diff screenshot --baseline before.png --out diff.png --json
 ```

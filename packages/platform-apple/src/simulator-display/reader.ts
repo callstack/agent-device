@@ -1,17 +1,17 @@
 import type { DeviceRotation } from '@agent-device/contracts/device';
 import { hasPngSignature } from '@agent-device/capture-kit/png';
-import { computeDensityScaledScreenshotSize } from '@agent-device/capture-kit/screenshot-density';
 import { runCmdBackground } from '@agent-device/host-kit/command';
 import { createRequestCanceledError } from '@agent-device/kernel/errors';
 
 import { panelContentRotation } from '../core/display-inventory.ts';
 
 const MAGIC = Buffer.from('ADP1');
-const END = Buffer.from('0000000049454e44ae426082', 'hex');
 export class DisplayMiss extends Error {
   readonly reason:
     | 'invalid-frame'
     | 'stale-display'
+    | 'unsupported-layout'
+    | 'spawn-failed'
     | 'pipe-closed'
     | 'read-timeout'
     | 'preparing'
@@ -24,27 +24,7 @@ export class DisplayMiss extends Error {
 
 export type DisplayFrame = Readonly<{ png: Buffer; displayRotation: DeviceRotation }>;
 
-function wholePixelGrid(
-  width: number,
-  height: number,
-  scale: number,
-  step: number,
-  density: number,
-) {
-  return (
-    width > 0 &&
-    width < height &&
-    height <= 8192 &&
-    width * height <= 16 * 1024 * 1024 &&
-    (scale === 2 || scale === 3) &&
-    (step === 1 || step === scale) &&
-    density * step === scale &&
-    width % step === 0 &&
-    height % step === 0
-  );
-}
-
-function readFrameHeader(header: Buffer, sequence: number, density: number) {
+function readFrameHeader(header: Buffer, sequence: number) {
   if (
     header.length !== 32 ||
     !header.subarray(0, 4).equals(MAGIC) ||
@@ -55,39 +35,19 @@ function readFrameHeader(header: Buffer, sequence: number, density: number) {
   const size = header.readUInt32BE(8);
   if (size === 0) return undefined;
   if (size === 0xffffffff) throw new DisplayMiss('stale-display');
-  const width = header.readUInt32BE(12);
-  const height = header.readUInt32BE(16);
-  const scale = header.readUInt32BE(20);
+  if (size === 0xfffffffe) throw new DisplayMiss('unsupported-layout');
   const turn = header.readUInt32BE(24);
-  const step = header.readUInt32BE(28);
   const displayRotation = panelContentRotation(`rot${turn * 90}`);
-  if (
-    size < 57 ||
-    size > 32 * 1024 * 1024 ||
-    !displayRotation ||
-    !wholePixelGrid(width, height, scale, step, density)
-  ) {
+  if (size < 57 || size > 32 * 1024 * 1024 || !displayRotation)
     throw new DisplayMiss('invalid-frame');
-  }
-  const upright = turn % 2 ? { width: height, height: width } : { width, height };
-  const expected = computeDensityScaledScreenshotSize(upright, scale, density) ?? upright;
-  return { size, displayRotation, ...expected };
+  return { size, displayRotation };
 }
 
 function acceptFrame(
   header: NonNullable<ReturnType<typeof readFrameHeader>>,
   png: Buffer,
 ): DisplayFrame {
-  if (
-    png.length !== header.size ||
-    !hasPngSignature(png) ||
-    png.readUInt32BE(8) !== 13 ||
-    png.toString('latin1', 12, 16) !== 'IHDR' ||
-    png.readUInt32BE(16) !== header.width ||
-    png.readUInt32BE(20) !== header.height ||
-    !png.subarray(-END.length).equals(END)
-  )
-    throw new DisplayMiss('invalid-frame');
+  if (png.length !== header.size || !hasPngSignature(png)) throw new DisplayMiss('invalid-frame');
   return { png, displayRotation: header.displayRotation };
 }
 
@@ -121,6 +81,7 @@ export function startDisplayReader(binary: string, developerDir: string, udid: s
     },
     // The simulator status bar lock serializes captures. A failed transfer retires both pipes.
     async read(density: number, signal?: AbortSignal): Promise<DisplayFrame | undefined> {
+      if (child.pid === undefined) throw new DisplayMiss('spawn-failed');
       if (!input || !output || pending || lifetime.signal.aborted)
         throw new DisplayMiss('pipe-closed');
       const request = Buffer.alloc(12);
@@ -134,7 +95,7 @@ export function startDisplayReader(binary: string, developerDir: string, udid: s
           if (!header) {
             const bytes: Buffer | null = output.read(32);
             if (!bytes) return;
-            header = readFrameHeader(bytes, sequence, density);
+            header = readFrameHeader(bytes, sequence);
             if (!header) return resolve(undefined);
           }
           const png: Buffer | null = output.read(header.size);

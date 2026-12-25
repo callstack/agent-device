@@ -138,8 +138,11 @@ static NSData *copyVisibleRows(IOSurfaceRef surface, size_t width, size_t height
   @try {
     const CGSize size = [before pixelSize];
     if (!width || width >= height || height > 8192 || width * height > 16 * 1024 * 1024 ||
-        size.width != width || size.height != height || width % step || height % step ||
-        !supportedLayout(surface)) return nil;
+        size.width != width || size.height != height || width % step || height % step) return nil;
+    if (!supportedLayout(surface)) {
+      header[2] = htonl(UINT32_MAX - 1);
+      return nil;
+    }
     copy = copyVisibleRows(surface, width, height, changed);
     if (!copy) return nil;
     __block BOOL matched = NO;
@@ -206,8 +209,9 @@ int main(int argc, char **argv) {
         } while (changed && NSProcessInfo.processInfo.systemUptime < deadline);
         // A simulator can boot, replace its display or wake between requests. Permit a fresh bind.
         BOOL stale = !png && (changed || ![reader inventoryIsCurrent]);
-        if ((!stale && !png) || png.length > 32 * 1024 * 1024) return 4;
-        header[2] = htonl(stale ? UINT32_MAX : (uint32_t)png.length);
+        if (stale) header[2] = htonl(UINT32_MAX);
+        else if (png && png.length <= 32 * 1024 * 1024) header[2] = htonl((uint32_t)png.length);
+        else if (!header[2]) return 4;
         if (fwrite(header, sizeof(header), 1, stdout) != 1 ||
             (png.length && fwrite(png.bytes, png.length, 1, stdout) != 1) || fflush(stdout)) return 5;
       }

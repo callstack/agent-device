@@ -23,10 +23,10 @@ function reply(sequence: number) {
   return Buffer.concat([header, png]);
 }
 
-function pipes() {
+function pipes(spawned = true) {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
-  const child = Object.assign(new ChildProcess(), { stdin, stdout });
+  const child = Object.assign(new ChildProcess(), { stdin, stdout, pid: spawned ? 42 : undefined });
   const stopped = Promise.withResolvers<void>();
   vi.mocked(runCmdBackground).mockImplementationOnce((_, args, options) => {
     assert.deepEqual(args, ['/xcode', 'target']);
@@ -64,12 +64,8 @@ test.each([
   ['protocol', 0, 0],
   ['sequence', 4, 2],
   ['oversize', 8, 32 * 1024 * 1024 + 1],
-  ['native size', 12, 5],
   ['orientation', 24, 4],
-  ['scale', 28, 1],
   ['signature', 32, 0],
-  ['upright width', 48, 2],
-  ['terminator', 32 + png.length - 4, 0],
 ] as const)('rejects a bad %s and refuses to reuse that pipe', async (_, offset, value) => {
   const { reader, stdout } = pipes();
   const frame = reader.read(1);
@@ -79,6 +75,22 @@ test.each([
   await assert.rejects(frame, { reason: 'invalid-frame' });
   await reader.stopped;
   await assert.rejects(reader.read(1), { reason: 'pipe-closed' });
+});
+
+test('the helper distinguishes an unsupported layout from a stale boot', async () => {
+  const { reader, stdout } = pipes();
+  const frame = reader.read(1);
+  const bytes = reply(1).subarray(0, 32);
+  bytes.writeUInt32BE(0xfffffffe, 8);
+  stdout.write(bytes);
+  await assert.rejects(frame, { reason: 'unsupported-layout' });
+  await reader.stopped;
+});
+
+test('a process without a pid failed to spawn', async () => {
+  const { reader } = pipes(false);
+  await assert.rejects(reader.read(1), { reason: 'spawn-failed' });
+  await reader.close();
 });
 
 test('an invalidated boot or unstable surface retires the reader as a transient miss', async () => {

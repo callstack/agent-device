@@ -1,4 +1,3 @@
-import type { SimulatorCaptureSource } from './screenshot.ts';
 // The command surface a host injects into the daemon, stated as the daemon needs it: the
 // daemon's reach into the command surface without a type edge into the command layer. The
 // composition root assigns `createCommandSurfaceAgentDevice` to this type, so the compiler
@@ -7,6 +6,7 @@ import type { SimulatorCaptureSource } from './screenshot.ts';
 import type { DeviceTarget } from '@agent-device/kernel/device';
 import type { SessionSurface } from './session-surface.ts';
 import type { ArtifactDescriptor, FileOutputRef } from './artifact-adapter.ts';
+import type { SimulatorCaptureSource } from './screenshot.ts';
 import type { DeviceRotation } from './device-rotation.ts';
 import type { ClickButton } from './click-button.ts';
 import type { AuditSnapshotCommandResult } from './audit.ts';

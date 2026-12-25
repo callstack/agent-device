@@ -7,6 +7,7 @@ import { isRequestCanceledError } from '@agent-device/kernel/errors';
 import { bindTestCommandHost, mkdtempForTestSync } from '@agent-device/test-kit';
 import { IOS_TEST_SIMULATOR } from '../core/__tests__/apple-core-stub-helpers.ts';
 import { createLocalAppleToolProvider, withAppleToolProvider } from '../core/tool-provider.ts';
+import { observeSimulatorBootTimeMs } from '../simulator-boot.ts';
 import { buildDisplayReader } from './build.ts';
 import { DisplayMiss, startDisplayReader } from './reader.ts';
 import { createSimulatorDisplayRuntime, simulatorDisplay } from './runtime.ts';
@@ -19,6 +20,8 @@ vi.mock('./reader.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./reader.ts')>()),
   startDisplayReader: vi.fn(),
 }));
+
+vi.mock('../simulator-boot.ts', () => ({ observeSimulatorBootTimeMs: vi.fn() }));
 
 bindTestCommandHost();
 
@@ -155,8 +158,33 @@ test('a stale display retires the reader without penalizing a new boot at the sa
   await runtime.close();
 });
 
-test.each(['read-timeout', 'pipe-closed', 'invalid-frame'] as const)(
-  'a %s backs off and only a missing pipe invalidates the cached binary',
+test('an unsupported layout skips only that device until a later boot is observed', async () => {
+  vi.useFakeTimers();
+  const { runtime, read, capture } = fixture();
+  const now = Date.now();
+  const boot = vi.mocked(observeSimulatorBootTimeMs);
+  read.mockRejectedValueOnce(new DisplayMiss('unsupported-layout'));
+  assert.deepEqual(await capture(), {});
+  await vi.advanceTimersByTimeAsync(120_000);
+  assert.deepEqual(await capture({ ...device, id: device.id.slice(0, -1) + '3' }), {
+    displayRotation: 'portrait',
+  });
+  assert.equal(boot.mock.calls.length, 0);
+  boot
+    .mockResolvedValueOnce({ observed: false, reason: 'unobserved' })
+    .mockResolvedValueOnce({ observed: true, bootedAtMs: now - 1000 })
+    .mockResolvedValueOnce({ observed: true, bootedAtMs: now + 1000 });
+  assert.deepEqual(await capture(), {});
+  assert.deepEqual(await capture(), {});
+  assert.equal(start.mock.calls.length, 2);
+  assert.deepEqual(await capture(), { displayRotation: 'portrait' });
+  assert.equal(start.mock.calls.length, 3);
+  assert.equal(build.mock.calls.length, 1);
+  await runtime.close();
+});
+
+test.each(['spawn-failed', 'read-timeout', 'pipe-closed', 'invalid-frame'] as const)(
+  'a %s backs off and only a failed spawn invalidates the cached binary',
   async (reason) => {
     vi.useFakeTimers();
     const { runtime, read, capture } = fixture();
@@ -168,7 +196,7 @@ test.each(['read-timeout', 'pipe-closed', 'invalid-frame'] as const)(
     await vi.advanceTimersByTimeAsync(1);
     assert.deepEqual(await capture(), { displayRotation: 'portrait' });
     assert.equal(start.mock.calls.length, 2);
-    assert.equal(build.mock.calls.length, reason === 'pipe-closed' ? 2 : 1);
+    assert.equal(build.mock.calls.length, reason === 'spawn-failed' ? 2 : 1);
     await runtime.close();
   },
 );

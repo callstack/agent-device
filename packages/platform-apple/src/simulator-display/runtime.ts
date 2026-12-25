@@ -4,6 +4,7 @@ import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { isHandheldAppleSimulator, type DeviceInfo } from '@agent-device/kernel/device';
 import { createRequestCanceledError } from '@agent-device/kernel/errors';
 import { createScopedProvider } from '@agent-device/kernel/scoped-provider';
+import { observeSimulatorBootTimeMs } from '../simulator-boot.ts';
 import { simulatorAddressFor } from '../core/simctl.ts';
 import { hasScopedAppleToolProvider } from '../core/tool-provider.ts';
 import { createDetachedAttempts, waitForDetachedAttempt } from '../detached-attempt.ts';
@@ -44,6 +45,7 @@ export const simulatorDisplay = createScopedProvider<ReadDisplay | undefined>(un
 
 export function createSimulatorDisplayRuntime() {
   const readers = new Map<string, DisplayReader>();
+  const unsupportedSince = new Map<string, number>();
   const retryAt = new Map<string, number>();
   const binaries = new Map<string, string>();
   const building = new Set<Promise<string>>();
@@ -98,9 +100,18 @@ export function createSimulatorDisplayRuntime() {
     return reader;
   };
 
-  const capture = async (udid: string, density: number, signal?: AbortSignal) => {
+  const capture = async (device: DeviceInfo, density: number, signal?: AbortSignal) => {
     const selection = selectedDisplayToolchain();
+    const udid = device.id;
     const key = JSON.stringify([selection.key, udid]);
+    const unsupported = unsupportedSince.get(key);
+    if (unsupported !== undefined) {
+      const boot = await observeSimulatorBootTimeMs(device);
+      if (closed || signal?.aborted) throw cancelled();
+      if (!boot.observed || boot.bootedAtMs <= unsupported)
+        throw new DisplayMiss('unsupported-layout');
+      unsupportedSince.delete(key);
+    }
     const reader = await acquire(selection, udid, key, signal);
     try {
       return await reader.read(density, signal);
@@ -108,7 +119,11 @@ export function createSimulatorDisplayRuntime() {
       await reader.close();
       if (closed || signal?.aborted) throw cancelled();
       const reason = error instanceof DisplayMiss ? error.reason : 'unavailable';
-      if (reason === 'pipe-closed') binaries.delete(selection.key);
+      if (reason === 'unsupported-layout') {
+        unsupportedSince.set(key, Date.now());
+        throw error;
+      }
+      if (reason === 'spawn-failed') binaries.delete(selection.key);
       if (reason !== 'stale-display') retryAt.set(key, Date.now() + RETRY_AFTER_MS);
       throw error;
     }
@@ -118,7 +133,7 @@ export function createSimulatorDisplayRuntime() {
     if (closed || signal?.aborted) throw cancelled();
     try {
       if (!eligible(device) || ![1, 2, 3].includes(density)) return undefined;
-      return await capture(device.id, density, signal);
+      return await capture(device, density, signal);
     } catch (error) {
       if (closed || signal?.aborted) throw cancelled();
       emitDiagnostic({
@@ -158,6 +173,7 @@ export function createSimulatorDisplayRuntime() {
       ]);
       binaries.clear();
       retryAt.clear();
+      unsupportedSince.clear();
     },
   };
 }
