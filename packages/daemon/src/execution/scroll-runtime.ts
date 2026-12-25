@@ -43,7 +43,7 @@ import {
 } from './scroll-until.ts';
 import {
   isHandheldAppleDevice,
-  isMobilePlatform,
+  isIosFamily,
   publicPlatformString,
 } from '@agent-device/kernel/device';
 import type { CommandFlags } from '@agent-device/contracts/command';
@@ -440,7 +440,7 @@ async function executeUntilScroll(
   options: ResolvedScrollExecutionOptions,
   context: DaemonCommandContext,
 ): Promise<Record<string, unknown>> {
-  const avoidOverlays = isMobilePlatform(device);
+  const avoidOverlays = device.platform === 'android' || isIosFamily(device);
   const untilResult = await runScrollUntilVisible({
     selector,
     direction: target.direction,
