@@ -1,12 +1,15 @@
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import './test-utils/android-host-test-setup.ts';
 import { withAndroidAdbProvider } from '../adb-provider-scope.ts';
+import { planAndroidAutomationHelper } from '../automation-helper-artifact.ts';
 import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
 import { snapshotAndroid } from '../snapshot.ts';
 import { parseAndroidWmDensity, readAndroidDisplayDensity } from '../touch-executor.ts';
 import { createPersistentSnapshotHelperProvider } from './snapshot-helper-session.fixtures.ts';
 import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from './test-utils/android-snapshot-helper.ts';
+
+vi.mock('../automation-helper-artifact.ts', { spy: true });
 
 afterEach(resetAndroidSnapshotHelperSessions);
 
@@ -54,6 +57,7 @@ test.each([
 async function readTwiceWithLiveHelper(
   sessionCommands: string[],
   answer: (read: number) => Record<string, string>,
+  { signal, failPlan }: { signal?: AbortSignal; failPlan?: () => never } = {},
 ) {
   const adbReads: string[] = [];
   const sessionRequests: string[] = [];
@@ -77,27 +81,66 @@ async function readTwiceWithLiveHelper(
   };
   const densities = await withAndroidAdbProvider(provider, { serial: device.id }, async () => {
     await snapshotAndroid(device, { helperSessionScope: 'daemon-session' });
-    return [await readAndroidDisplayDensity(device), await readAndroidDisplayDensity(device)];
+    if (failPlan) vi.mocked(planAndroidAutomationHelper).mockImplementationOnce(failPlan);
+    const read = () => readAndroidDisplayDensity(device, signal).catch((error: unknown) => error);
+    return [await read(), await read()];
   });
   const helperReads = sessionRequests.filter((request) => request.startsWith('density ')).length;
-  return { densities, adbReads: adbReads.length, helperReads };
+  const sessionStopped = sessionRequests.some((request) => request.startsWith('quit '));
+  return { densities, adbReads: adbReads.length, helperReads, sessionStopped };
 }
 
 test('a live helper answers each read afresh, so a density change reaches the next one', async () => {
   const result = await readTwiceWithLiveHelper(['density', 'snapshot-immediate'], (read) => ({
     densityDpi: read === 1 ? '420' : '320',
   }));
-  expect(result).toEqual({ densities: [2.625, 2], adbReads: 0, helperReads: 2 });
+  expect(result).toEqual({
+    densities: [2.625, 2],
+    adbReads: 0,
+    helperReads: 2,
+    sessionStopped: false,
+  });
 });
+
+const offered = ['density', 'snapshot-immediate'];
 
 test.each([
   { helper: 'does not offer the read', commands: ['snapshot-immediate'], helperReads: 0 },
+  { helper: 'cannot read its display', helperReads: 2 },
   {
-    helper: 'cannot read its display',
-    commands: ['density', 'snapshot-immediate'],
-    helperReads: 2,
+    helper: 'answers ok=false',
+    answer: { ok: 'false', errorType: 'java.lang.IllegalStateException' },
+    helperReads: 1,
   },
-])('adb answers when a live helper $helper', async ({ commands, helperReads }) => {
-  const result = await readTwiceWithLiveHelper(commands, () => ({}));
-  expect(result).toEqual({ densities: [3, 3], adbReads: 2, helperReads });
+  {
+    helper: 'has an artifact the host can no longer read',
+    failPlan: () => {
+      throw new Error('The helper artifact could not be read');
+    },
+    helperReads: 0,
+  },
+])(
+  'adb answers when a live helper $helper',
+  async ({ commands = offered, answer = {}, failPlan, helperReads }) => {
+    const result = await readTwiceWithLiveHelper(commands, () => answer, { failPlan });
+    expect(result).toMatchObject({ densities: [3, 3], adbReads: 2, helperReads });
+  },
+);
+
+test('a read the caller cancels rejects without an adb read and keeps the session', async () => {
+  const controller = new AbortController();
+  const canceled = new Error('canceled by the caller');
+  const result = await readTwiceWithLiveHelper(offered, () => ({}), {
+    signal: controller.signal,
+    failPlan: () => {
+      controller.abort(canceled);
+      throw canceled;
+    },
+  });
+  expect(result).toEqual({
+    densities: [canceled, canceled],
+    adbReads: 0,
+    helperReads: 0,
+    sessionStopped: false,
+  });
 });
