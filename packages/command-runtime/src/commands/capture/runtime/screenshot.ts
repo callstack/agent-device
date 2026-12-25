@@ -58,7 +58,7 @@ export const screenshotCommand: RuntimeCommand<
         surface: options.surface,
       },
     );
-    facts = readScreenshotCaptureFacts(captured ?? undefined);
+    facts = readScreenshotCaptureFacts(captured);
     if (options.scale !== undefined) {
       await resizePngFileToScale(reserved.path, options.scale);
     }

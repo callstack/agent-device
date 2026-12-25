@@ -1,4 +1,5 @@
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { isRecord } from '@agent-device/kernel/record';
 import { isDeviceRotation, type DeviceRotation } from './device-rotation.ts';
 
 const SIMULATOR_CAPTURE_SOURCES = ['display', 'simctl', 'xctest'] as const;
@@ -9,10 +10,12 @@ function isSimulatorCaptureSource(value: unknown): value is SimulatorCaptureSour
 }
 
 /** The capture facts a screenshot result publishes; an absent or invalid fact is omitted. */
-export function readScreenshotCaptureFacts(
-  value: Readonly<{ displayRotation?: unknown; simulatorCaptureSource?: unknown }> | undefined,
-): { displayRotation?: DeviceRotation; simulatorCaptureSource?: SimulatorCaptureSource } {
-  const { displayRotation, simulatorCaptureSource } = value ?? {};
+export function readScreenshotCaptureFacts(value: unknown): {
+  displayRotation?: DeviceRotation;
+  simulatorCaptureSource?: SimulatorCaptureSource;
+} {
+  if (!isRecord(value)) return {};
+  const { displayRotation, simulatorCaptureSource } = value;
   return {
     ...(isDeviceRotation(displayRotation) ? { displayRotation } : {}),
     ...(isSimulatorCaptureSource(simulatorCaptureSource) ? { simulatorCaptureSource } : {}),
