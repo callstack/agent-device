@@ -422,6 +422,42 @@ test('a full-screen cover with the same title still covers the lower navigation 
         },
       ],
     },
+    {
+      name: 'same-height cover with a hittable identifier-only Other control',
+      coverHeight: 106,
+      coverParentIndex: 10,
+      extraNodes: [
+        {
+          index: 20,
+          parentIndex: 19,
+          type: 'Other',
+          identifier: 'close-btn',
+          hittable: true,
+          rect: { x: 20, y: 66, width: 36, height: 36 },
+        },
+      ],
+    },
+    {
+      name: 'same-height cover with a labelled Other container wrapping a hittable child',
+      coverHeight: 106,
+      coverParentIndex: 10,
+      extraNodes: [
+        {
+          index: 20,
+          parentIndex: 19,
+          type: 'Other',
+          label: 'Close',
+          rect: { x: 20, y: 66, width: 52, height: 36 },
+        },
+        {
+          index: 21,
+          parentIndex: 20,
+          type: 'Other',
+          hittable: true,
+          rect: { x: 20, y: 66, width: 52, height: 36 },
+        },
+      ],
+    },
   ];
 
   for (const coverCase of coverCases) {

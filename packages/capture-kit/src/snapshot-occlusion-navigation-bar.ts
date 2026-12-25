@@ -99,7 +99,7 @@ export function isTargetNavigationBarChrome(
       visited.add(node.index);
       const children = childrenByParent.get(node.index);
       const isAnonymous = ANONYMOUS_CONTAINER_KINDS.has(snapshotNodeKind(node));
-      if (!isAnonymous || (!children?.length && normalizeBarText(node.label).length > 0)) {
+      if (!isAnonymous || node.hittable === true || normalizeBarText(node.label).length > 0) {
         items.push(node);
       }
       if (children) stack.push(...children);
