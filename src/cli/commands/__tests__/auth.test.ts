@@ -456,6 +456,22 @@ test('auth logout removes and unlocks before refreshing and deleting only at the
   assert.equal(fs.existsSync(file), false);
 });
 
+test.each([{ status: 'ok' }, { error: '' }])(
+  'auth logout sends DELETE with a token and refresh metadata %j',
+  async (metadata) => {
+    const stateDir = mkdtempForTestSync('agent-device-auth-token-');
+    writeStoredCliSession(stateDir);
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ ...metadata, accessToken: 'secret-token' }))
+      .mockResolvedValueOnce(jsonResponse({ revoked: true }));
+    vi.stubGlobal('fetch', request);
+    const result = await runCliCapture(['auth', 'logout', '--state-dir', stateDir]);
+    assert.equal(result.stdout, logoutEnded);
+    assert.equal(request.mock.calls[1]![1].method, 'DELETE');
+  },
+);
+
 test.each([
   ['revoked', true, 401],
   ['expired', true, 401],
@@ -471,7 +487,10 @@ test.each([
     writeStoredCliSession(stateDir);
     const request = vi.fn(async () =>
       Response.json(
-        { [code === 200 ? 'status' : 'error']: status, accessToken: 'secret-token' },
+        {
+          ...(code === 200 ? { status } : { status: 'denied', error: status }),
+          ...(ended ? { accessToken: 'secret-token' } : {}),
+        },
         { status: code },
       ),
     );

@@ -91,8 +91,9 @@ async function endCloudSession(session: CliSessionRecord, env: EnvMap): Promise<
   });
   const body = asCloudRecord(await readBoundedCloudJson(refresh, MAX_LOGOUT_RESPONSE_BYTES));
   if (!body || (!refresh.ok && ![400, 401, 403].includes(refresh.status))) return false;
-  const marker = body.status ?? body.error;
-  if (marker !== undefined) return marker === 'revoked' || marker === 'expired';
+  for (const marker of [body.status, body.error]) {
+    if (marker === 'revoked' || marker === 'expired') return true;
+  }
   if (!refresh.ok || !isCloudText(body.accessToken)) return false;
   const response = await fetchCloudApi(new URL('/v1/cli-session', session.cloudBaseUrl), {
     method: 'DELETE',
