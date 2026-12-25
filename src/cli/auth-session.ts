@@ -16,7 +16,7 @@ const postCloudAuthJson: typeof import('./cloud-auth-request.ts').postCloudAuthJ
 export const DEFAULT_CLOUD_BASE_URL = 'https://cloud.agent-device.dev';
 const DEVICE_AUTH_START_PATH = '/api/control-plane/device-auth/start';
 const DEVICE_AUTH_POLL_PATH = '/api/control-plane/device-auth/poll';
-const CLI_SESSION_REFRESH_PATH = '/api/control-plane/cli-session/refresh';
+export const CLI_SESSION_REFRESH_PATH = '/api/control-plane/cli-session/refresh';
 const API_KEYS_PATH = '/api-keys';
 const DEVICE_POLL_TIMEOUT_MS = 10 * 60 * 1000;
 const MIN_POLL_INTERVAL_MS = 1_000;
@@ -285,16 +285,6 @@ export function writeCliSession(options: { stateDir: string; session: CliSession
   });
 }
 
-export async function removeCliSession(options: { stateDir: string }): Promise<boolean> {
-  const filePath = resolveCliSessionPath(options.stateDir);
-  if (!fs.existsSync(filePath)) return false;
-  return await withCliSessionLock(options.stateDir, () => {
-    if (!fs.existsSync(filePath)) return false;
-    fs.rmSync(filePath, { force: true });
-    return true;
-  });
-}
-
 type SessionLockOptions = { io?: AuthIo; keepWaiting?: boolean; skipIfBusy?: boolean };
 
 /**
@@ -306,7 +296,7 @@ type SessionLockOptions = { io?: AuthIo; keepWaiting?: boolean; skipIfBusy?: boo
  * sibling. A change that took effect is reported as done even when the lock is not given back
  * cleanly: that release failure is a warning, and the next contender reclaims the spent claim.
  */
-async function withCliSessionLock<Result>(
+export async function withCliSessionLock<Result>(
   stateDir: string,
   task: () => Result | Promise<Result>,
   options: SessionLockOptions = {},
