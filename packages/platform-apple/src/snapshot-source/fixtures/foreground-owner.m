@@ -313,9 +313,12 @@ int main(int argc, const char *argv[])
     BridgeRuntime *runtime = [[FixtureRuntime alloc] initWithError:&setupError];
     require(runtime != nil, setupError ?: @"fixture initialization failed");
     NSDictionary *error = nil;
+    BOOL exactFit = [scenario isEqual:@"wide-exact"];
+    NSUInteger maxNodes = [scenario isEqual:@"runtime-budget"] ? 1000 : 10;
+    if ([scenario hasPrefix:@"wide-"] || [scenario isEqual:@"depth-nodes"]) maxNodes = exactFit ? 11 : 3;
     SnapshotBridgeRead read = {
       .maxDepth = [scenario isEqual:@"zero-depth"] ? 0 : [scenario isEqual:@"depth-bound"] ? 4 : 8,
-      .maxNodes = ([scenario isEqual:@"depth-nodes"] || [scenario hasPrefix:@"wide-"]) ? 3 : [scenario isEqual:@"runtime-budget"] ? 1000 : 10,
+      .maxNodes = maxNodes,
       .nativeLevelsHint = 0,
       .maxDurationMs = 4000,
       .requireFullScreenWindow = [scenario containsString:@"proof"],
@@ -329,10 +332,12 @@ int main(int argc, const char *argv[])
     } else {
       require(error == nil && [result[@"ok"] boolValue], @"stable foreground must publish successfully");
       if ([scenario hasPrefix:@"wide-"] || [scenario isEqual:@"zero-depth"]) {
-        require([result[@"truncated"] boolValue], @"bounded capture must disclose omitted content");
+        require([result[@"truncated"] isEqual:@(!exactFit)], @"only omitted content makes the tree truncated");
         NSArray *children = result[@"tree"][@"XC_kAXXCAttributeChildren"];
-        require(children.count == ([scenario isEqual:@"zero-depth"] ? 0 : 2), @"bounded capture must retain the permitted children");
-        if (children.count) require([children[1][@"XC_kAXXCAttributeLabel"] isEqual:@"1"], @"bounded capture must preserve sibling order");
+        require(children.count == (read.maxDepth ? read.maxNodes - 1 : 0), @"bounded capture must retain the permitted children");
+        for (NSUInteger i = 0; i < children.count; i++) {
+          require([children[i][@"XC_kAXXCAttributeLabel"] isEqual:@(i).stringValue], @"bounded capture must preserve sibling order");
+        }
       } else if ([scenario isEqual:@"depth-bound"] || [scenario isEqual:@"depth-nodes"]) {
         require([result[@"truncated"] boolValue], @"bounded capture must disclose omitted content");
         NSDictionary *node = result[@"tree"];
