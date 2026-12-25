@@ -212,7 +212,9 @@ test('interaction runtime inherits the registered daemon request signal', async 
   }
 });
 
-function mockCommandDispatch(params: { snapshots: Array<typeof BEFORE_NODES> }) {
+function mockCommandDispatch(params: {
+  snapshots: Array<Array<Partial<SnapshotNode> & { index: number; type: string }>>;
+}) {
   let snapshotCalls = 0;
   legacyDispatchCapture.mockImplementation(async (_device, command) => {
     if (command === 'snapshot') {
@@ -659,6 +661,93 @@ test('settle-specific tuning flags without --settle are rejected', async () => {
 
   const error = expectInvalidArgs(response);
   expect(error.message).toMatch(/--settle-quiet requires --settle/);
+});
+
+test('orphaned or invalid --settle-ignore is rejected before dispatch', async () => {
+  const sessionStore = makeSessionStore();
+  const sessionName = 'settle-ignore-guard';
+  seedSession(sessionName, sessionStore);
+  mockCommandDispatch({ snapshots: [BEFORE_NODES] });
+
+  const orphaned = await handleInteractionCommands({
+    createCommandSurface: settlingSurface,
+    req: {
+      token: 't',
+      session: sessionName,
+      command: 'press',
+      positionals: ['label=Continue'],
+      flags: { settleIgnore: 'id="countdown_pill"' },
+    },
+    sessionName,
+    sessionStore,
+    contextFromFlags,
+    captureSnapshotForSession: mockCaptureSnapshotForSession,
+    ...getRuntimeBindings(),
+  });
+  expect(expectInvalidArgs(orphaned).message).toMatch(/--settle-ignore requires --settle/);
+
+  const invalid = await handleInteractionCommands({
+    createCommandSurface: settlingSurface,
+    req: {
+      token: 't',
+      session: sessionName,
+      command: 'press',
+      positionals: ['label=Continue'],
+      flags: { settle: true, settleIgnore: 'unknown="countdown_pill"' },
+    },
+    sessionName,
+    sessionStore,
+    contextFromFlags,
+    captureSnapshotForSession: mockCaptureSnapshotForSession,
+    ...getRuntimeBindings(),
+  });
+  expect(expectInvalidArgs(invalid).message).toMatch(/invalid --settle-ignore selector/i);
+});
+
+test('press --settle --settle-ignore settles over a ticking volatile node end to end', async () => {
+  const sessionStore = makeSessionStore();
+  const sessionName = 'settle-ignore-e2e';
+  seedSession(sessionName, sessionStore);
+  let tick = 0;
+  mockCommandDispatch({
+    snapshots: [
+      BEFORE_NODES,
+      ...Array.from({ length: 8 }, () => {
+        tick += 1;
+        return [
+          ...AFTER_NODES,
+          {
+            index: 9,
+            parentIndex: 0,
+            type: 'StaticText',
+            identifier: 'countdown_pill',
+            label: `04:${String(60 - tick).padStart(2, '0')} left`,
+            rect: { x: 10, y: 120, width: 100, height: 24 },
+            hittable: false,
+          },
+        ];
+      }),
+    ],
+  });
+
+  const response = await handleInteractionCommands({
+    createCommandSurface: settlingSurface,
+    req: {
+      token: 't',
+      session: sessionName,
+      command: 'press',
+      positionals: ['label=Continue'],
+      flags: { ...SETTLE_FLAGS, settleIgnore: 'id="countdown_pill"' },
+    },
+    sessionName,
+    sessionStore,
+    contextFromFlags,
+    captureSnapshotForSession: mockCaptureSnapshotForSession,
+    ...getRuntimeBindings(),
+  });
+
+  const settle = expectOkData(response).settle as SettlePayload;
+  expect(settle.settled).toBe(true);
 });
 
 test('fill @ref --settle carries the settle payload on the ref wire shape', async () => {

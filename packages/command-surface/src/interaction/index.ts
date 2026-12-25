@@ -752,6 +752,7 @@ const gestureCommandFacet = defineCommandFacet({
       ...commonToClientOptions(input),
       ...(input.settle !== undefined ||
       input.settleQuietMs !== undefined ||
+      input.settleIgnore !== undefined ||
       input.timeoutMs !== undefined
         ? toSettleOptions(input)
         : undefined),
@@ -842,11 +843,13 @@ function toHoverOptions(input: HoverInput): HoverOptions {
 function toSettleOptions(input: {
   settle?: boolean;
   settleQuietMs?: number;
+  settleIgnore?: string;
   timeoutMs?: number;
-}): Pick<PressOptions, 'settle' | 'settleQuietMs' | 'timeoutMs'> {
+}): Pick<PressOptions, 'settle' | 'settleQuietMs' | 'settleIgnore' | 'timeoutMs'> {
   return {
     settle: input.settle,
     settleQuietMs: input.settleQuietMs,
+    settleIgnore: input.settleIgnore,
     timeoutMs: input.timeoutMs,
   };
 }

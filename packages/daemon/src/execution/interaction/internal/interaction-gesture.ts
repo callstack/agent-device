@@ -331,10 +331,8 @@ async function dispatchGestureInteraction(
 ): Promise<DaemonResponse> {
   const session = params.sessionStore.get(params.sessionName);
   if (!session) return noActiveSessionError();
-  if (params.req.flags?.settleQuietMs !== undefined) {
-    const invalidSettleFlags = settleFlagGuardResponse(command, params.req.flags);
-    if (invalidSettleFlags) return invalidSettleFlags;
-  }
+  const invalidSettleFlags = settleFlagGuardResponse(command, params.req.flags);
+  if (invalidSettleFlags) return invalidSettleFlags;
   const settle = readSettleRequest(params.req.flags);
   const baseline = settle ? await lastObservedGestureBaseline(session) : undefined;
   const actionStartedAt = Date.now();

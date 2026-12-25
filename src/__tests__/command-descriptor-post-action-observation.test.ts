@@ -55,6 +55,7 @@ const SETTLE_OBSERVATION_COMMANDS = [
 const SETTLE_FLAGS_SNAPSHOT = {
   settle: true,
   settleQuietMs: 250,
+  settleIgnore: 'id="countdown_pill"',
   timeoutMs: 4000,
 } as CliFlags;
 
@@ -104,6 +105,7 @@ test('post-action observation CLI flags follow descriptor traits', () => {
     const allowedFlags = new Set(schema.allowedFlags ?? []);
     assert.equal(allowedFlags.has('settle'), true, `${command}: missing --settle`);
     assert.equal(allowedFlags.has('settleQuietMs'), true, `${command}: missing --settle-quiet`);
+    assert.equal(allowedFlags.has('settleIgnore'), true, `${command}: missing --settle-ignore`);
     assert.equal(allowedFlags.has('timeoutMs'), true, `${command}: missing settle --timeout`);
     assert.equal(
       allowedFlags.has('verify'),
@@ -140,6 +142,11 @@ test('post-action observation CLI reader input follows descriptor traits', () =>
     const input = readInputFromCli(command as CommandName, positionals, SETTLE_FLAGS_SNAPSHOT);
     assert.equal(input.settle, true, `${command}: --settle must reach daemon input`);
     assert.equal(input.settleQuietMs, 250, `${command}: --settle-quiet must reach daemon input`);
+    assert.equal(
+      input.settleIgnore,
+      'id="countdown_pill"',
+      `${command}: --settle-ignore must reach daemon input`,
+    );
     assert.equal(input.timeoutMs, 4000, `${command}: settle --timeout must reach daemon input`);
   }
   // Readers outside the trait must not leak the triple even when raw flags
@@ -155,6 +162,11 @@ test('post-action observation CLI reader input follows descriptor traits', () =>
       'settleQuietMs' in input,
       false,
       `${command}: non-settle reader must ignore --settle-quiet`,
+    );
+    assert.equal(
+      'settleIgnore' in input,
+      false,
+      `${command}: non-settle reader must ignore --settle-ignore`,
     );
   }
 });
@@ -185,6 +197,11 @@ test('post-action observation client options follow descriptor traits', async ()
       calls[0]?.settleQuietMs,
       250,
       `${command}: settle quiet window must survive projection`,
+    );
+    assert.equal(
+      calls[0]?.settleIgnore,
+      'id="countdown_pill"',
+      `${command}: settle ignore selector must survive projection`,
     );
     assert.equal(calls[0]?.timeoutMs, 4000, `${command}: settle deadline must survive projection`);
   }

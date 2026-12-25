@@ -7,7 +7,7 @@ import {
 import { settleInputFromFlags } from './cli-grammar/common.ts';
 import { SETTLE_FLAGS } from '@agent-device/command-registry/flag-groups';
 import type { FlagKey } from '@agent-device/command-registry/flag-types';
-import { booleanField, integerField } from './command-input.ts';
+import { booleanField, integerField, stringField } from './command-input.ts';
 
 /**
  * The caller-facing surfaces a command's post-action observation trait
@@ -36,6 +36,9 @@ const settleFields = () => ({
   settleQuietMs: integerField(
     'Settle: quiet window in ms (default 500, 300 on iOS simulator; broad iOS screen swaps hold at least 1500).',
     { min: 0 },
+  ),
+  settleIgnore: stringField(
+    'Settle: selector for volatile nodes (and their descendants) to exclude from quiet stability checks.',
   ),
   timeoutMs: integerField('Settle: wait deadline in milliseconds (default 10000).', { min: 1 }),
 });

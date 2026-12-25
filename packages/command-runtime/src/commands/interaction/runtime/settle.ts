@@ -157,6 +157,7 @@ async function settleAfterAction(
   try {
     outcome = await runStableCaptureLoop(runtime, options, {
       ...(params.quietMs === undefined ? {} : { quietMs: params.quietMs }),
+      ...(params.ignoreSelector === undefined ? {} : { ignoreSelector: params.ignoreSelector }),
       timeoutMs,
       resetBudgetOnPrivateAxRecovery: true,
       broadTransitionBaseline: params.baseline,

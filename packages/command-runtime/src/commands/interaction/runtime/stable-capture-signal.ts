@@ -11,15 +11,49 @@ type SignalNode = { identity: string; rect?: Rect };
 
 export function stableCaptureSignal(
   snapshot: Pick<SnapshotState, 'backend' | 'nodes' | 'snapshotQuality'>,
+  isIgnored?: (node: SnapshotNode) => boolean,
 ): StableCaptureSignal {
   const captureBackend = snapshot.snapshotQuality?.backend;
   // XCTest backends can retain offscreen descendants. Settle compares their visible semantic
   // projection so internal scroll churn does not restart the quiet window.
-  const source =
-    snapshot.backend === 'xctest' ? stableVisibleXCTestNodes(snapshot.nodes) : snapshot.nodes;
+  const filtered = isIgnored ? withoutIgnoredSubtrees(snapshot.nodes, isIgnored) : snapshot.nodes;
+  const source = snapshot.backend === 'xctest' ? stableVisibleXCTestNodes(filtered) : filtered;
   const nodes = source.map(stableCaptureNodeSignal);
   nodes.sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
   return { captureBackend, nodes };
+}
+
+function withoutIgnoredSubtrees(
+  nodes: SnapshotNode[],
+  isIgnored: (node: SnapshotNode) => boolean,
+): SnapshotNode[] {
+  const matched = new Set<SnapshotNode>();
+  const ignoredIndexes = new Set<number>();
+  for (const node of nodes) {
+    if (!isIgnored(node)) continue;
+    matched.add(node);
+    ignoredIndexes.add(node.index);
+  }
+  if (matched.size === 0) return nodes;
+  const byIndex = new Map<number, SnapshotNode>(nodes.map((node) => [node.index, node]));
+  return nodes.filter(
+    (node) => !matched.has(node) && !hasIgnoredAncestor(node, byIndex, ignoredIndexes),
+  );
+}
+
+function hasIgnoredAncestor(
+  node: SnapshotNode,
+  byIndex: ReadonlyMap<number, SnapshotNode>,
+  ignoredIndexes: ReadonlySet<number>,
+): boolean {
+  let parentIndex = node.parentIndex;
+  const visited = new Set<number>([node.index]);
+  while (parentIndex !== undefined && !visited.has(parentIndex)) {
+    if (ignoredIndexes.has(parentIndex)) return true;
+    visited.add(parentIndex);
+    parentIndex = byIndex.get(parentIndex)?.parentIndex;
+  }
+  return false;
 }
 
 function stableVisibleXCTestNodes(nodes: SnapshotNode[]): SnapshotNode[] {

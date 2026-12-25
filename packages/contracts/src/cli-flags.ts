@@ -150,6 +150,7 @@ export type CliFlags = CloudProviderProfileFields &
     verify?: boolean;
     settle?: boolean;
     settleQuietMs?: number;
+    settleIgnore?: string;
     postGestureStabilization?: boolean;
     clickButton?: ClickButton;
     backMode?: BackMode;

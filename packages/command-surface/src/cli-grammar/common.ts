@@ -134,6 +134,7 @@ export function settleInputFromFlags(flags: CliFlags): Record<string, unknown> {
   return compactRecord({
     settle: flags.settle,
     settleQuietMs: flags.settleQuietMs,
+    settleIgnore: flags.settleIgnore,
     timeoutMs: flags.timeoutMs,
   });
 }

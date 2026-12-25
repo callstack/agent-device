@@ -33,11 +33,12 @@ export type RepeatedPressOptions = {
  * quiet window (default 500ms, or 300ms when the settled tree comes from the iOS
  * simulator snapshot bridge); `timeoutMs` bounds the settle wait (default
  * 10s) when `settle` is true. A bare `timeoutMs` without `settle` is ignored
- * for compatibility; `settleQuietMs` still requires `settle`.
+ * for compatibility; `settleQuietMs` and `settleIgnore` still require `settle`.
  */
 export type SettleCommandOptions = {
   settle?: boolean;
   settleQuietMs?: number;
+  settleIgnore?: string;
   timeoutMs?: number;
 };
 

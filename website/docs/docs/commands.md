@@ -18,12 +18,13 @@ For persistent defaults and project-scoped CLI settings, see [Configuration](/do
 
 <!-- generated:common-options -->
 
-These options are allowed by 5 or more commands, so they are documented here once: `--settle`, `--settle-quiet <ms>`, `--timeout <ms>`, `--depth, -d <depth>`, `--scope, -s <scope>`, `--raw`, `--out <path>`. A command's own entry omits them and names them in its `Also accepts` line. The shared row is the general case: where a command's semantics differ, that command states its own row.
+These options are allowed by 5 or more commands, so they are documented here once: `--settle`, `--settle-quiet <ms>`, `--settle-ignore <selector>`, `--timeout <ms>`, `--depth, -d <depth>`, `--scope, -s <scope>`, `--raw`, `--out <path>`. A command's own entry omits them and names them in its `Also accepts` line. The shared row is the general case: where a command's semantics differ, that command states its own row.
 
 | Option | What it does |
 | --- | --- |
 | `--settle` | After the action, wait for the UI to go quiet and return the settled diff vs the pre-action tree in the same response (best-effort; never fails the action) |
 | `--settle-quiet <ms>` | Settle: quiet window the UI must hold to count as settled (default 500ms; 300ms when the settled tree comes from the iOS simulator snapshot bridge). On iOS, a broad screen replacement such as a modal dismissal is confirmed for at least 1500ms whatever window is asked for, within the --timeout settle deadline; a replacement from a screen the pre-action capture read as presenting nothing, such as a tab switch, gets no 1500ms confirmation and keeps the asked window |
+| `--settle-ignore <selector>` | Settle: exclude nodes matching this selector (and their descendants) from quiet stability checks so ticking timers or animations do not prevent settling |
 | `--timeout <ms>` | Boot/Open/Prepare: startup budget covering the device boot (and runner preparation for prepare). Replay/Snapshot/Test: maximum wall-clock time for the command or attempt. With --settle: the settle-wait deadline (default 10s) |
 | `--depth, -d <depth>` | Snapshot: limit snapshot depth |
 | `--scope, -s <scope>` | Snapshot: scope snapshot to label/identifier |
@@ -384,7 +385,7 @@ agent-device back [--in-app|--system] [--settle]
 | `--in-app` | Back: use app-provided back UI when available; on iOS, the one hittable navigation bar back button, confirmed by a bar change, else the verified left-edge back swipe |
 | `--system` | Back: use system back input or gesture when available; on iOS, the same back as --in-app |
 
-Also accepts: [common options](#common-options): `--settle`, `--settle-quiet <ms>`, `--timeout <ms>`.
+Also accepts: [common options](#common-options): `--settle`, `--settle-quiet <ms>`, `--settle-ignore <selector>`, `--timeout <ms>`.
 
 Supported targets: [Back](/docs/capabilities#system-and-hardware).
 
@@ -1153,7 +1154,7 @@ agent-device click <x y|@ref|@ref,...|selector>
 | `--verify` | Capture cheap post-action evidence (AX digest, node counts, changedFromBefore) instead of a follow-up snapshot |
 | `--button primary\|secondary\|middle` | Click: choose mouse button (middle reserved for future macOS support) |
 
-Also accepts: [common options](#common-options): `--settle`, `--settle-quiet <ms>`, `--timeout <ms>`, `--depth, -d <depth>`, `--scope, -s <scope>`, `--raw`.
+Also accepts: [common options](#common-options): `--settle`, `--settle-quiet <ms>`, `--settle-ignore <selector>`, `--timeout <ms>`, `--depth, -d <depth>`, `--scope, -s <scope>`, `--raw`.
 
 Supported targets: [Tap, press, and fill](/docs/capabilities#interact-with-the-app).
 
@@ -1180,7 +1181,7 @@ Aliases: `tap`.
 | `--double-tap` | Use double-tap gesture per press iteration |
 | `--verify` | Capture cheap post-action evidence (AX digest, node counts, changedFromBefore) instead of a follow-up snapshot |
 
-Also accepts: [common options](#common-options): `--settle`, `--settle-quiet <ms>`, `--timeout <ms>`, `--depth, -d <depth>`, `--scope, -s <scope>`, `--raw`.
+Also accepts: [common options](#common-options): `--settle`, `--settle-quiet <ms>`, `--settle-ignore <selector>`, `--timeout <ms>`, `--depth, -d <depth>`, `--scope, -s <scope>`, `--raw`.
 
 Supported targets: [Tap, press, and fill](/docs/capabilities#interact-with-the-app).
 
@@ -1280,7 +1281,7 @@ agent-device fill <x> <y> <text> | fill <@ref|selector> <text> | fill <x y|@ref|
 | `--text-stdin` | Fill: read the text from stdin (max 64 KiB, one trailing newline removed) instead of argv |
 | `--verify` | Capture cheap post-action evidence (AX digest, node counts, changedFromBefore) instead of a follow-up snapshot |
 
-Also accepts: [common options](#common-options): `--settle`, `--settle-quiet <ms>`, `--timeout <ms>`, `--depth, -d <depth>`, `--scope, -s <scope>`, `--raw`.
+Also accepts: [common options](#common-options): `--settle`, `--settle-quiet <ms>`, `--settle-ignore <selector>`, `--timeout <ms>`, `--depth, -d <depth>`, `--scope, -s <scope>`, `--raw`.
 
 Supported targets: [Tap, press, and fill](/docs/capabilities#interact-with-the-app).
 
@@ -1347,7 +1348,7 @@ agent-device longpress <x y|@ref|selector> [durationMs]
 
 Aliases: `long-press`.
 
-Also accepts: [common options](#common-options): `--settle`, `--settle-quiet <ms>`, `--timeout <ms>`, `--depth, -d <depth>`, `--scope, -s <scope>`, `--raw`.
+Also accepts: [common options](#common-options): `--settle`, `--settle-quiet <ms>`, `--settle-ignore <selector>`, `--timeout <ms>`, `--depth, -d <depth>`, `--scope, -s <scope>`, `--raw`.
 
 Supported targets: [Long press](/docs/capabilities#interact-with-the-app).
 
@@ -1363,7 +1364,7 @@ Hover the pointer over a UI target (web only).
 agent-device hover <x y|@ref|selector>
 ```
 
-Also accepts: [common options](#common-options): `--settle`, `--settle-quiet <ms>`, `--timeout <ms>`, `--depth, -d <depth>`, `--scope, -s <scope>`, `--raw`.
+Also accepts: [common options](#common-options): `--settle`, `--settle-quiet <ms>`, `--settle-ignore <selector>`, `--timeout <ms>`, `--depth, -d <depth>`, `--scope, -s <scope>`, `--raw`.
 
 Supported targets: [Hover and viewport size](/docs/capabilities#interact-with-the-app).
 
@@ -1376,7 +1377,7 @@ Exact behavior: `agent-device help hover`.
 Fling between coordinates.
 
 ```bash
-agent-device swipe <x1> <y1> <x2> <y2> [--count <n>] [--pause-ms <ms>] [--pattern one-way|ping-pong] [--settle] [--settle-quiet <ms>] [--timeout <ms>]
+agent-device swipe <x1> <y1> <x2> <y2> [--count <n>] [--pause-ms <ms>] [--pattern one-way|ping-pong] [--settle] [--settle-quiet <ms>] [--settle-ignore <selector>] [--timeout <ms>]
 ```
 
 | Option | What it does |
@@ -1386,7 +1387,7 @@ agent-device swipe <x1> <y1> <x2> <y2> [--count <n>] [--pause-ms <ms>] [--patter
 | `--pause-ms <ms>` | Delay between swipe or gesture tap iterations |
 | `--pattern one-way\|ping-pong` | Swipe repeat pattern |
 
-Also accepts: [common options](#common-options): `--settle`, `--settle-quiet <ms>`, `--timeout <ms>`.
+Also accepts: [common options](#common-options): `--settle`, `--settle-quiet <ms>`, `--settle-ignore <selector>`, `--timeout <ms>`.
 
 Supported targets: [Gesture plans and swipes](/docs/capabilities#interact-with-the-app).
 
@@ -1447,7 +1448,7 @@ Reads no options.
 
 Reads no options.
 
-Also accepts: [common options](#common-options): `--settle`, `--settle-quiet <ms>`, `--timeout <ms>`.
+Also accepts: [common options](#common-options): `--settle`, `--settle-quiet <ms>`, `--settle-ignore <selector>`, `--timeout <ms>`.
 
 Supported targets: [Gesture plans and swipes](/docs/capabilities#interact-with-the-app).
 
@@ -1486,7 +1487,7 @@ agent-device scroll <direction|top|bottom|refresh> [amount] [--until <selector>]
 | `--max-passes <n>` | Scroll --until: maximum gestures |
 | `--no-post-gesture-stabilization` | Scroll, swipe, gesture swipe, open: skip the movement check and the stabilization wait that follow a gesture, and on a local iOS simulator the first-screen wait after an app launch; use it only when your own polling verifies the screen |
 
-Also accepts: [common options](#common-options): `--settle`, `--settle-quiet <ms>`, `--timeout <ms>`.
+Also accepts: [common options](#common-options): `--settle`, `--settle-quiet <ms>`, `--settle-ignore <selector>`, `--timeout <ms>`.
 
 Supported targets: [Scroll](/docs/capabilities#interact-with-the-app).
 

@@ -627,6 +627,48 @@ test('an orphaned --settle-quiet is rejected before the command dispatches', asy
   expect(response.error?.message).toContain('--settle-quiet');
 });
 
+test('orphaned or invalid --settle-ignore is rejected before generic dispatch', async () => {
+  const sessionStore = makeSessionStore();
+  const sessionName = 'generic-settle-ignore-guard';
+  seedSession(sessionName, sessionStore);
+  mockDispatch.mockRejectedValue(new Error('dispatch must not run for invalid settle ignore'));
+
+  const orphaned = await dispatchGeneric({
+    sessionName,
+    sessionStore,
+    command: 'scroll',
+    positionals: ['down'],
+    flags: { settleIgnore: 'id="countdown_pill"' },
+  });
+  expect(orphaned.ok).toBe(false);
+  if (orphaned.ok !== false) throw new Error('expected rejected daemon response');
+  expect(orphaned.error?.code).toBe('INVALID_ARGS');
+  expect(orphaned.error?.message).toContain('--settle-ignore');
+
+  const invalid = await dispatchGeneric({
+    sessionName,
+    sessionStore,
+    command: 'scroll',
+    positionals: ['down'],
+    flags: { settle: true, settleIgnore: 'unknown="countdown_pill"' },
+  });
+  expect(invalid.ok).toBe(false);
+  if (invalid.ok !== false) throw new Error('expected rejected daemon response');
+  expect(invalid.error?.code).toBe('INVALID_ARGS');
+  expect(invalid.error?.message).toMatch(/invalid --settle-ignore selector/i);
+
+  mockCommandDispatch([AFTER_NODES]);
+  const valid = await dispatchGeneric({
+    sessionName,
+    sessionStore,
+    command: 'scroll',
+    positionals: ['down'],
+    flags: { ...SETTLE_FLAGS, settleIgnore: 'id="countdown_pill"' },
+  });
+  expect(expectOkData(valid).settle).toMatchObject(SETTLE_OBSERVATION);
+  expect(settleObservationCalls.at(-1)?.ignoreSelector).toBe('id="countdown_pill"');
+});
+
 test('scroll stays successful when its lifetime retires during optional settle observation', async () => {
   const store = makeSessionStore();
   const name = 'generic-settle-retired';

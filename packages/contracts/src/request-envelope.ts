@@ -48,6 +48,7 @@ export type CommandExecutionOptions = Partial<ScreenshotRequestFlags> &
     verify?: boolean;
     settle?: boolean;
     settleQuietMs?: number;
+    settleIgnore?: string;
     clickButton?: ClickButton;
     pauseMs?: number;
     pattern?: SwipePattern;
