@@ -4,6 +4,7 @@ import {
   readReplayScriptMetadata,
   resolveReplayFormat,
 } from '@agent-device/ad-script';
+import { AppError } from '@agent-device/kernel/errors';
 import { readReplayScriptSourceFile } from '@agent-device/replay-port/script-source';
 import type {
   ReplayTestDiscoverSources,
@@ -55,7 +56,13 @@ function inspectReplayTestSource(
   const filePath = bundle.entry;
   const script = readReplayScriptSourceFile(bundle, filePath);
   const isBackendSource = resolveReplayFormat(filePath, replayBackend) !== 'ad';
-  const metadata = readReplayScriptMetadata(script);
+  let metadata;
+  try {
+    metadata = readReplayScriptMetadata(script);
+  } catch (error) {
+    if (!(error instanceof AppError) || error.code !== 'INVALID_ARGS') throw error;
+    throw new AppError(error.code, `${filePath}: ${error.message}`, error.details, error);
+  }
   const manifest: ReplayTestManifest = {
     ...(isBackendSource ? { title: backend?.inspectSource(script, filePath).title } : {}),
     device: {
