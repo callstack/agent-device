@@ -104,7 +104,28 @@ final class RunnerTests: XCTestCase {
   /// elsewhere (an agent's round trip is 190-260 ms) has satisfied it and waits for nothing.
   /// `nil` = no activation is pending stabilization.
   var firstInteractionWindow: FirstInteractionWindow?
-  var activeRecording: ScreenRecorder?
+  let recordingLock = NSLock()
+  private var _activeRecording: ScreenRecorder?
+  var activeRecording: ScreenRecorder? {
+    get {
+      recordingLock.lock()
+      defer { recordingLock.unlock() }
+      return _activeRecording
+    }
+    set {
+      recordingLock.lock()
+      _activeRecording = newValue
+      recordingLock.unlock()
+    }
+  }
+
+  func takeActiveRecording() -> ScreenRecorder? {
+    recordingLock.lock()
+    defer { recordingLock.unlock() }
+    let recorder = _activeRecording
+    _activeRecording = nil
+    return recorder
+  }
   let commandJournal = RunnerCommandJournal()
   let inFlightCommandLock = NSLock()
   /// Waits of an execution whose `commandId` is in flight, keyed by the execution's identity so the one
