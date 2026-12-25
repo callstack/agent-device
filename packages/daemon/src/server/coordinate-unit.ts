@@ -44,7 +44,7 @@ type Scale = (value: number) => number;
  * The density is never carried from one request to the next. Every routed request, native and
  * nested ones included, dispatches inside its own density scope (`openDisplayDensityScope`), so a
  * capture records only for the request that made it, never for the request around it. A dp
- * request converts with the density its own captures measured, else one `wm density` read made
+ * request converts with the density its own captures measured, else one density read made
  * for it, else the `coordinateDensity` its caller sent. A request that sends geometry finds it
  * before dispatch, and is refused when none answers; the rest stay in pixels, labeled `px`.
  */
@@ -446,7 +446,7 @@ function screenshotDensity(
 
 /**
  * The density a running dp batch's preflight read for this device, else the device owner's own
- * density read (`readDisplayDensity`): `wm density` over the device's adb,
+ * density read (`readDisplayDensity`): the live helper or `wm density` over the device's adb,
  * the provider's own route on a hosted device, or the WebDriver hub's device info. A read that
  * fails is not a refusal: the caller asked for a unit, not for this read, so the response names
  * the unit it is in instead. A canceled request stays canceled.

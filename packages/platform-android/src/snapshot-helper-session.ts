@@ -135,6 +135,7 @@ export type AndroidTouchHelperAction =
   | 'input'
   | 'screenshot'
   | 'focus'
+  | 'density'
   | 'app';
 
 /**
