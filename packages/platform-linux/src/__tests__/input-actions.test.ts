@@ -135,8 +135,7 @@ test('longPressLinux holds the left button between ydotool down and up codes', a
   await longPressLinux(recordingSleep(stub), 100, 200, 900);
 
   assert.deepEqual(calls(stub), [
-    ['ydotool', ['--version']],
-    ['ydotool', ['--version']],
+    ['ydotool', ['help']],
     ['ydotool', ['mousemove', '--absolute', '-x', '100', '-y', '200']],
     ['ydotool', ['click', '0x40']],
     ['sleep', ['900']],
@@ -149,8 +148,7 @@ test('swipeLinux drags by a relative move with the left button held on ydotool',
   await swipeLinux(recordingSleep(stub), 10, 40, 30, 20, 400);
 
   assert.deepEqual(calls(stub), [
-    ['ydotool', ['--version']],
-    ['ydotool', ['--version']],
+    ['ydotool', ['help']],
     ['ydotool', ['mousemove', '--absolute', '-x', '10', '-y', '40']],
     ['ydotool', ['click', '0x40']],
     ['ydotool', ['mousemove', '-x', '20', '-y', '-20']],
@@ -163,7 +161,7 @@ test('swipeLinux reaches the truncated end of a fractional swipe on ydotool', as
   const stub = waylandStub();
   await swipeLinux(recordingSleep(stub), 10.8, 20.2, 11.2, 19.9);
 
-  assert.deepEqual(calls(stub)[4], ['ydotool', ['mousemove', '-x', '1', '-y', '-1']]);
+  assert.deepEqual(calls(stub)[3], ['ydotool', ['mousemove', '-x', '1', '-y', '-1']]);
 });
 
 test('scrollLinux uses ydotool mousemove --wheel for vertical scroll', async () => {
@@ -171,7 +169,7 @@ test('scrollLinux uses ydotool mousemove --wheel for vertical scroll', async () 
   const result = await scrollLinux(providerOf(stub), 'up', { pixels: 80, durationMs: 1 });
 
   const step = ['ydotool', ['mousemove', '--wheel', '-x', '0', '-y', '1']];
-  assert.deepEqual(calls(stub), [['ydotool', ['--version']], step, step]);
+  assert.deepEqual(calls(stub), [['ydotool', ['help']], step, step]);
   assert.equal(result.durationMs, 1);
 });
 
@@ -185,7 +183,7 @@ test.each([
   await scrollLinux(providerOf(stub), direction);
 
   assert.deepEqual(calls(stub), [
-    ['ydotool', ['--version']],
+    ['ydotool', ['help']],
     ['ydotool', ['mousemove', '--wheel', '-x', x, '-y', y]],
   ]);
 });

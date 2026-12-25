@@ -9,70 +9,38 @@
 import { AppError } from '@agent-device/kernel/errors';
 import type { LinuxInputSelection, LinuxToolProvider } from './tool-provider-types.ts';
 
-export const YDOTOOL_MIN_MAJOR = 1;
 export const YDOTOOL_MIN_VERSION = '1.0';
 const PROBE_TIMEOUT_MS = 2_000;
-const YDOTOOL_VERSION_RE = /(?:^|[\s(])v?(\d+)\.(\d+)(?:\.(\d+))?(?:[-+][\w.-]+)?(?=$|[\s),])/;
 
-export type YdotoolVersionCheck =
-  | Readonly<{ status: 'supported'; version: string; source: 'ydotoold' | 'ydotool' }>
-  | Readonly<{ status: 'unsupported'; version: string; source: 'ydotoold' | 'ydotool' }>
-  | Readonly<{ status: 'unreadable' }>;
-
-export function parseYdotoolVersion(
-  output: string,
-): { version: string; major: number } | undefined {
-  const match = YDOTOOL_VERSION_RE.exec(output);
-  if (!match) return undefined;
-  const major = Number(match[1]);
-  if (!Number.isSafeInteger(major)) return undefined;
-  const version =
-    match[3] === undefined ? `${match[1]}.${match[2]}` : `${match[1]}.${match[2]}.${match[3]}`;
-  return { version, major };
-}
+export type YdotoolCapability = 'supported' | 'unsupported' | 'unreadable';
 
 /**
- * Probe the installed ydotool version. Check the `ydotool` client first so a stale 0.1.x client
- * cannot be masked by a newer `ydotoold`, and fall back to `ydotoold --version` when `ydotool`
- * omits `--version` or fails to report a readable version (as some 1.x builds do).
+ * Check whether the `ydotool` client is 1.x or newer without contacting the daemon or executing
+ * `ydotoold`. `ydotool help` exits 0 on 1.x, and exits 1 (or dies with a signal on 0.2.0) on
+ * pre-1.0 releases. Never invoke `ydotoold` for probing: releases before 1.0.3 unlink
+ * `/tmp/.ydotool_socket` and start serving even when passed `--version`.
  */
-export async function probeYdotoolVersion(
+export async function probeYdotoolCapability(
   provider: LinuxToolProvider,
   signal?: AbortSignal,
-): Promise<YdotoolVersionCheck> {
+): Promise<YdotoolCapability> {
   signal?.throwIfAborted();
-  const candidates: ReadonlyArray<'ydotoold' | 'ydotool'> = (await provider.whichCommand(
-    'ydotoold',
-  ))
-    ? ['ydotool', 'ydotoold']
-    : ['ydotool'];
-  for (const binary of candidates) {
+  let result: Awaited<ReturnType<LinuxToolProvider['runCommand']>>;
+  try {
+    result = await provider.runCommand('ydotool', ['help'], {
+      allowFailure: true,
+      timeoutMs: PROBE_TIMEOUT_MS,
+      ...(signal ? { signal } : {}),
+    });
+  } catch {
     signal?.throwIfAborted();
-    let result: Awaited<ReturnType<LinuxToolProvider['runCommand']>>;
-    try {
-      result = await provider.runCommand(binary, ['--version'], {
-        allowFailure: true,
-        timeoutMs: PROBE_TIMEOUT_MS,
-        ...(signal ? { signal } : {}),
-      });
-    } catch {
-      signal?.throwIfAborted();
-      continue;
-    }
-    const parsed = parseYdotoolVersion(`${result.stdout}\n${result.stderr}`);
-    if (parsed) {
-      return {
-        status: parsed.major >= YDOTOOL_MIN_MAJOR ? 'supported' : 'unsupported',
-        version: parsed.version,
-        source: binary,
-      };
-    }
+    return 'unreadable';
   }
-  return { status: 'unreadable' };
+  return result.exitCode === 0 ? 'supported' : 'unsupported';
 }
 
-export function unsupportedYdotoolMessage(version: string): string {
-  return `ydotool ${version} is too old for Wayland input synthesis; ydotool >= ${YDOTOOL_MIN_VERSION} is required (older versions ignore --absolute and v1 click codes and can exit 0).`;
+export function unsupportedYdotoolMessage(): string {
+  return `ydotool is too old for Wayland input synthesis; ydotool >= ${YDOTOOL_MIN_VERSION} is required (older versions ignore --absolute and v1 click codes and can exit 0).`;
 }
 
 export async function ensureInputTool(provider: LinuxToolProvider): Promise<LinuxInputSelection> {
@@ -85,9 +53,9 @@ export async function ensureInputTool(provider: LinuxToolProvider): Promise<Linu
         `ydotool >= ${YDOTOOL_MIN_VERSION} is required for input synthesis on Wayland (xdotool does not work on Wayland). Install ydotool >= ${YDOTOOL_MIN_VERSION}.`,
       );
     }
-    const version = await probeYdotoolVersion(provider);
-    if (version.status === 'unsupported') {
-      throw new AppError('TOOL_MISSING', unsupportedYdotoolMessage(version.version));
+    const capability = await probeYdotoolCapability(provider);
+    if (capability === 'unsupported') {
+      throw new AppError('TOOL_MISSING', unsupportedYdotoolMessage());
     }
     return { tool: 'ydotool', display };
   }

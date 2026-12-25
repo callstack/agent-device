@@ -2,8 +2,8 @@ import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { AppError } from '@agent-device/kernel/errors';
 import { linuxToolchainCheck } from '../doctor.ts';
-import { pressLinux } from '../input-actions.ts';
-import { ensureInputTool, parseYdotoolVersion } from '../linux-env.ts';
+import { fillLinux, pressLinux } from '../input-actions.ts';
+import { ensureInputTool, probeYdotoolCapability } from '../linux-env.ts';
 import { createLinuxToolProvider } from '../tool-provider.ts';
 import { createLinuxHostStub } from '../toolbox.fixtures.ts';
 
@@ -25,21 +25,27 @@ function waylandProvider(input: {
     ...(input.reject ? { reject: input.reject } : {}),
     respond: input.respond ?? (() => ({})),
   });
-  return { stub, provider: createLinuxToolProvider(stub.toolbox) };
+  return { stub, provider: createLinuxToolProvider(stub.toolbox, { sleep: async () => {} }) };
 }
 
-test('parseYdotoolVersion handles v1 git tags, plain semver, and unreadable text', () => {
-  assert.deepEqual(parseYdotoolVersion('v1.0.4-0-g57ba7d0\n'), { version: '1.0.4', major: 1 });
-  assert.deepEqual(parseYdotoolVersion('ydotool 0.1.8'), { version: '0.1.8', major: 0 });
-  assert.deepEqual(parseYdotoolVersion('1.2'), { version: '1.2', major: 1 });
-  assert.equal(parseYdotoolVersion('Unknown command: --version'), undefined);
-  assert.equal(parseYdotoolVersion(''), undefined);
-});
+const YDOTOOL_0_1_8_HELP =
+  'Usage: ydotool <cmd> <args>\nAvailable commands:\n  type\n  recorder\n  mousemove\n  key\n  click\n';
 
-test('ensureInputTool refuses ydotool below 1.0 before sending any Wayland pointer input', async () => {
+test('pressLinux refuses ydotool 0.1.8 (help exits 1) before sending input and never runs ydotoold', async () => {
   const { stub, provider } = waylandProvider({
-    respond: (cmd, args) =>
-      cmd === 'ydotool' && args[0] === '--version' ? { stdout: 'ydotool 0.1.8\n' } : {},
+    tools: ['ydotool', 'ydotoold', 'wl-paste', 'wl-copy', 'grim', 'python3'],
+    respond: (cmd, args) => {
+      if (cmd === 'ydotool' && args[0] === 'help') {
+        return { stderr: YDOTOOL_0_1_8_HELP, exitCode: 1 };
+      }
+      if (cmd === 'ydotool' && args[0] === '--version') {
+        return {
+          stderr: "ydotool: Unknown tool: --version\nRun 'ydotool help' if you want a tools list\n",
+          exitCode: 1,
+        };
+      }
+      return {};
+    },
   });
 
   await assert.rejects(
@@ -47,113 +53,117 @@ test('ensureInputTool refuses ydotool below 1.0 before sending any Wayland point
     (error: unknown) => {
       assert.ok(error instanceof AppError);
       assert.equal(error.code, 'TOOL_MISSING');
-      assert.match(error.message, /0\.1\.8/);
       assert.match(error.message, /1\.0/);
       return true;
     },
   );
   assert.deepEqual(
     stub.commands.map((c) => [c.executable, c.args]),
-    [['ydotool', ['--version']]],
+    [['ydotool', ['help']]],
   );
 });
 
-test('ensureInputTool accepts supported ydotool >= 1.0 reported by ydotoold', async () => {
-  const { stub, provider } = waylandProvider({
+test('probeYdotoolCapability treats only exit 0 as supported and never executes ydotoold', async () => {
+  const supported = waylandProvider({
     tools: ['ydotool', 'ydotoold'],
-    respond: (cmd, args) =>
-      cmd === 'ydotoold' && args[0] === '--version' ? { stdout: 'v1.0.4-0-g57ba7d0\n' } : {},
+    respond: (cmd, args) => (cmd === 'ydotool' && args[0] === 'help' ? { exitCode: 0 } : {}),
   });
-
-  assert.deepEqual(await ensureInputTool(provider), { tool: 'ydotool', display: 'wayland' });
-  assert.deepEqual(
-    stub.commands.map((c) => [c.executable, c.args]),
-    [
-      ['ydotool', ['--version']],
-      ['ydotoold', ['--version']],
-    ],
+  assert.equal(await probeYdotoolCapability(supported.provider), 'supported');
+  assert.deepEqual(await ensureInputTool(supported.provider), {
+    tool: 'ydotool',
+    display: 'wayland',
+  });
+  assert.equal(
+    supported.stub.commands.some((c) => c.executable === 'ydotoold'),
+    false,
   );
+
+  // Pre-1.0 releases exit 1 (0.1.8/0.1.9/0.2.0) or can terminate with a signal (0.2.0).
+  for (const exitCode of [1, 2, 139, -1]) {
+    const unsupported = waylandProvider({
+      tools: ['ydotool', 'ydotoold'],
+      respond: (cmd, args) => (cmd === 'ydotool' && args[0] === 'help' ? { exitCode } : {}),
+    });
+    assert.equal(await probeYdotoolCapability(unsupported.provider), 'unsupported');
+    assert.equal(
+      unsupported.stub.commands.some((c) => c.executable === 'ydotoold'),
+      false,
+    );
+  }
 });
 
-test('probeYdotoolVersion rejects an old ydotool client even when ydotoold reports >= 1.0', async () => {
-  const { provider } = waylandProvider({
-    tools: ['ydotool', 'ydotoold', 'wl-paste', 'wl-copy', 'grim', 'python3'],
-    respond: (cmd, args) => {
-      if (cmd === 'ydotool' && args[0] === '--version') return { stdout: 'ydotool 0.1.8\n' };
-      if (cmd === 'ydotoold' && args[0] === '--version') return { stdout: 'v1.0.4\n' };
-      return {};
-    },
-  });
-
-  await assert.rejects(
-    () => ensureInputTool(provider),
-    (error: unknown) => {
-      assert.ok(error instanceof AppError);
-      assert.equal(error.code, 'TOOL_MISSING');
-      assert.match(error.message, /0\.1\.8/);
-      return true;
-    },
-  );
-  const check = await linuxToolchainCheck(provider);
-  assert.equal(check.status, 'fail');
-  assert.equal(check.command, 'ydotool --version');
-});
-
-test('probeYdotoolVersion catches probe timeouts or spawn errors and keeps runtime allowed', async () => {
+test('probeYdotoolCapability returns unreadable on timeout or spawn error and keeps runtime allowed', async () => {
   const { stub, provider } = waylandProvider({
     tools: ['ydotool', 'ydotoold', 'wl-paste', 'wl-copy', 'grim', 'python3'],
     reject: (cmd) => new Error(`${cmd} timed out`),
   });
 
+  assert.equal(await probeYdotoolCapability(provider), 'unreadable');
   assert.deepEqual(await ensureInputTool(provider), { tool: 'ydotool', display: 'wayland' });
-  assert.deepEqual(
-    stub.commands.map((c) => [c.executable, c.args]),
-    [
-      ['ydotool', ['--version']],
-      ['ydotoold', ['--version']],
-    ],
+  assert.equal(
+    stub.commands.every((c) => c.executable === 'ydotool' && c.args[0] === 'help'),
+    true,
   );
   const check = await linuxToolchainCheck(provider);
   assert.equal(check.status, 'warn');
-  assert.equal(check.command, 'ydotool --version');
-});
-
-test('ensureInputTool allows Wayland when version cannot be read while doctor warns', async () => {
-  const { provider } = waylandProvider({
-    respond: () => ({ stdout: 'Unknown command: --version\n', exitCode: 1 }),
-  });
-
-  assert.deepEqual(await ensureInputTool(provider), { tool: 'ydotool', display: 'wayland' });
-  const check = await linuxToolchainCheck(provider);
-  assert.equal(check.status, 'warn');
-  assert.equal(check.command, 'ydotool --version');
-  assert.match(check.summary, /could not be read/);
-  assert.match(check.summary, /1\.0/);
+  assert.equal(check.command, 'ydotool help');
+  assert.match(check.summary, /capability probe could not run/);
   assert.match(check.summary, /pointer acceleration was not checked/);
 });
 
-test('doctor fails on ydotool below 1.0 and names the minimum version', async () => {
-  const { provider } = waylandProvider({
+test('pressLinux and fillLinux resolve ydotool capability once per public action', async () => {
+  const press = waylandProvider({
+    tools: ['ydotool', 'ydotoold'],
+    respond: (cmd, args) => (cmd === 'ydotool' && args[0] === 'help' ? { exitCode: 0 } : {}),
+  });
+  await pressLinux(press.provider, 10, 20);
+  assert.deepEqual(
+    press.stub.commands.map((c) => [c.executable, c.args]),
+    [
+      ['ydotool', ['help']],
+      ['ydotool', ['mousemove', '--absolute', '-x', '10', '-y', '20']],
+      ['ydotool', ['click', '0xC0']],
+    ],
+  );
+
+  const fill = waylandProvider({
+    tools: ['ydotool', 'ydotoold'],
+    respond: (cmd, args) => (cmd === 'ydotool' && args[0] === 'help' ? { exitCode: 0 } : {}),
+  });
+  await fillLinux(fill.provider, 10, 20, 'hello');
+  assert.equal(
+    fill.stub.commands.filter((c) => c.executable === 'ydotool' && c.args[0] === 'help').length,
+    1,
+  );
+});
+
+test('doctor fails on pre-1.0 ydotool help exit code and never executes ydotoold', async () => {
+  const { stub, provider } = waylandProvider({
+    tools: ['ydotool', 'ydotoold', 'wl-paste', 'wl-copy', 'grim', 'python3'],
     respond: (cmd, args) =>
-      cmd === 'ydotool' && args[0] === '--version' ? { stdout: '0.1.8\n' } : {},
+      cmd === 'ydotool' && args[0] === 'help' ? { stderr: YDOTOOL_0_1_8_HELP, exitCode: 1 } : {},
   });
 
   const check = await linuxToolchainCheck(provider);
   assert.equal(check.status, 'fail');
-  assert.match(check.summary, /0\.1\.8/);
+  assert.equal(check.command, 'ydotool help');
   assert.match(check.summary, /1\.0/);
+  assert.equal(
+    stub.commands.some((c) => c.executable === 'ydotoold'),
+    false,
+  );
 });
 
-test('doctor warns when sway reports adaptive pointer acceleration and passes on flat', async () => {
+test('doctor warns with the exact Sway identifier on adaptive acceleration and passes on flat', async () => {
   const adaptive = waylandProvider({
     tools: ['ydotool', 'ydotoold', 'wl-paste', 'wl-copy', 'grim', 'python3', 'swaymsg'],
     respond: (cmd, args) => {
-      if (cmd === 'ydotoold' && args[0] === '--version') return { stdout: 'v1.0.4\n' };
+      if (cmd === 'ydotool' && args[0] === 'help') return { exitCode: 0 };
       if (cmd === 'swaymsg') {
         return {
           stdout: JSON.stringify([
             {
-              identifier: '0:0:ydotoold_virtual_device',
+              identifier: '9011:26214:ydotoold_virtual_device',
               name: 'ydotoold virtual device',
               type: 'pointer',
               libinput: { accel_profile: 'adaptive' },
@@ -166,18 +176,22 @@ test('doctor warns when sway reports adaptive pointer acceleration and passes on
   });
   const warnCheck = await linuxToolchainCheck(adaptive.provider);
   assert.equal(warnCheck.status, 'warn');
-  assert.match(warnCheck.summary, /adaptive/);
-  assert.match(warnCheck.hint ?? '', /flat/);
+  assert.equal(warnCheck.command, 'ydotool help');
+  assert.match(warnCheck.summary, /9011:26214:ydotoold_virtual_device/);
+  assert.match(
+    warnCheck.hint ?? '',
+    /input "9011:26214:ydotoold_virtual_device" accel_profile flat/,
+  );
 
   const flat = waylandProvider({
     tools: ['ydotool', 'ydotoold', 'wl-paste', 'wl-copy', 'grim', 'python3', 'swaymsg'],
     respond: (cmd, args) => {
-      if (cmd === 'ydotoold' && args[0] === '--version') return { stdout: 'v1.0.4\n' };
+      if (cmd === 'ydotool' && args[0] === 'help') return { exitCode: 0 };
       if (cmd === 'swaymsg') {
         return {
           stdout: JSON.stringify([
             {
-              identifier: '0:0:ydotoold_virtual_device',
+              identifier: '9011:26214:ydotoold_virtual_device',
               name: 'ydotoold virtual device',
               type: 'pointer',
               libinput: { accel_profile: 'flat' },
@@ -190,13 +204,13 @@ test('doctor warns when sway reports adaptive pointer acceleration and passes on
   });
   const passCheck = await linuxToolchainCheck(flat.provider);
   assert.equal(passCheck.status, 'pass');
-  assert.equal(passCheck.command, 'ydotoold --version');
+  assert.equal(passCheck.command, 'ydotool help');
   assert.equal((passCheck.evidence as Record<string, unknown>).pointerAcceleration, 'flat');
 
   const physicalOnly = waylandProvider({
     tools: ['ydotool', 'ydotoold', 'wl-paste', 'wl-copy', 'grim', 'python3', 'swaymsg'],
     respond: (cmd, args) => {
-      if (cmd === 'ydotoold' && args[0] === '--version') return { stdout: 'v1.0.4\n' };
+      if (cmd === 'ydotool' && args[0] === 'help') return { exitCode: 0 };
       if (cmd === 'swaymsg') {
         return {
           stdout: JSON.stringify([
@@ -218,14 +232,14 @@ test('doctor warns when sway reports adaptive pointer acceleration and passes on
   assert.match(unchecked.summary, /pointer acceleration was not checked/);
 });
 
-test('linuxToolchainCheck threads abort signal into version and swaymsg probes', async () => {
+test('linuxToolchainCheck threads abort signal into ydotool help and swaymsg probes', async () => {
   const controller = new AbortController();
   const { stub, provider } = waylandProvider({
     tools: ['ydotool', 'ydotoold', 'wl-paste', 'wl-copy', 'grim', 'python3', 'swaymsg'],
     respond: (cmd, args) => {
-      if (cmd === 'ydotoold' && args[0] === '--version') {
+      if (cmd === 'ydotool' && args[0] === 'help') {
         controller.abort(new Error('cancelled'));
-        return { stdout: 'v1.0.4\n' };
+        return { exitCode: 0 };
       }
       return {};
     },

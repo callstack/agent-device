@@ -1,6 +1,6 @@
 import type { DoctorCheck } from '@agent-device/contracts/observability';
 import {
-  probeYdotoolVersion,
+  probeYdotoolCapability,
   unsupportedYdotoolMessage,
   YDOTOOL_MIN_VERSION,
 } from './linux-env.ts';
@@ -11,7 +11,7 @@ const PROBE_TIMEOUT_MS = 2_000;
 
 type PointerAccelerationCheck =
   | Readonly<{ status: 'flat' }>
-  | Readonly<{ status: 'adaptive'; device: string }>
+  | Readonly<{ status: 'adaptive'; device: string; identifier?: string }>
   | Readonly<{ status: 'unchecked' }>;
 
 /**
@@ -64,8 +64,8 @@ export async function linuxToolchainCheck(
   }
 
   signal?.throwIfAborted();
-  const ydotoolVersion = found.includes('ydotool')
-    ? await probeYdotoolVersion(provider, signal)
+  const ydotoolCapability = found.includes('ydotool')
+    ? await probeYdotoolCapability(provider, signal)
     : undefined;
   signal?.throwIfAborted();
   const pointerAcceleration = await probeWaylandPointerAcceleration(provider, signal);
@@ -73,7 +73,7 @@ export async function linuxToolchainCheck(
     display,
     tools: found,
     missingTools: missing,
-    ...(ydotoolVersion === undefined ? {} : { ydotoolVersion }),
+    ...(ydotoolCapability === undefined ? {} : { ydotoolCapability }),
     pointerAcceleration: pointerAcceleration.status,
   };
   const notes: string[] = [];
@@ -85,24 +85,27 @@ export async function linuxToolchainCheck(
     notes.push(`missing ${missing.join(', ')}`);
     hints.push(linuxInstallHint(display));
   }
-  if (ydotoolVersion?.status === 'unsupported') {
+  if (ydotoolCapability === 'unsupported') {
     status = 'fail';
-    notes.push(unsupportedYdotoolMessage(ydotoolVersion.version));
+    notes.push(unsupportedYdotoolMessage());
     hints.push(`Upgrade ydotool to >= ${YDOTOOL_MIN_VERSION}.`);
-  } else if (ydotoolVersion?.status === 'unreadable') {
+  } else if (ydotoolCapability === 'unreadable') {
     if (status === 'pass') status = 'warn';
-    notes.push(`ydotool version could not be read (>= ${YDOTOOL_MIN_VERSION} required)`);
+    notes.push(`ydotool capability probe could not run (>= ${YDOTOOL_MIN_VERSION} required)`);
     hints.push(
       `Ensure ydotool >= ${YDOTOOL_MIN_VERSION} is installed (older 0.1.x builds ignore --absolute and v1 click codes).`,
     );
   }
   if (pointerAcceleration.status === 'adaptive') {
     if (status === 'pass') status = 'warn';
+    const swayHint = pointerAcceleration.identifier
+      ? `input "${pointerAcceleration.identifier}" accel_profile flat or input type:pointer accel_profile flat`
+      : 'input type:pointer accel_profile flat';
     notes.push(
       `pointer acceleration is adaptive on ${pointerAcceleration.device} (ydotool --absolute moves may overshoot)`,
     );
     hints.push(
-      'Set accel_profile flat for the pointer / ydotoold virtual device (for example in Sway: input "*:*:ydotoold_virtual_device" accel_profile flat).',
+      `Set accel_profile flat for the ydotoold virtual device (for example in Sway: ${swayHint}).`,
     );
   } else if (pointerAcceleration.status === 'unchecked') {
     notes.push('pointer acceleration was not checked');
@@ -113,14 +116,12 @@ export async function linuxToolchainCheck(
       ? `Linux desktop tools: ${display} session`
       : `Linux desktop tools: ${display} session with ${found.join(', ')}`;
   const summary = notes.length > 0 ? `${base}; ${notes.join('; ')}.` : `${base}.`;
-  const commandTool =
-    ydotoolVersion && 'source' in ydotoolVersion ? ydotoolVersion.source : inputToolFor(display);
   return {
     id: 'toolchain',
     status,
     summary,
     ...(hints.length > 0 ? { hint: hints.join(' ') } : {}),
-    command: `${commandTool} --version`,
+    command: 'ydotool help',
     evidence,
   };
 }
@@ -167,9 +168,15 @@ async function probeWaylandPointerAcceleration(
     if (typeof libinput !== 'object' || libinput === null) continue;
     const profile = (libinput as Record<string, unknown>).accel_profile;
     if (profile === 'adaptive') {
+      const identifier =
+        typeof entry.identifier === 'string' && entry.identifier.length > 0
+          ? entry.identifier
+          : undefined;
       return {
         status: 'adaptive',
-        device: String(entry.identifier ?? entry.name ?? 'pointer'),
+        device:
+          identifier ?? (typeof entry.name === 'string' && entry.name ? entry.name : 'pointer'),
+        ...(identifier ? { identifier } : {}),
       };
     }
     if (profile === 'flat') sawFlat = true;

@@ -248,8 +248,7 @@ test('the toolchain check reads the display decision from the host environment (
     createPluginHost({
       env: { PATH: '/usr/bin', XDG_SESSION_TYPE: 'wayland', WAYLAND_DISPLAY: 'wayland-0' },
       tools: ['ydotool', 'ydotoold', 'wl-paste', 'wl-copy', 'grim', 'python3'],
-      respond: (cmd, args) =>
-        cmd === 'ydotoold' && args[0] === '--version' ? { stdout: 'v1.0.4-0-g57ba7d0\n' } : {},
+      respond: (cmd, args) => (cmd === 'ydotool' && args[0] === 'help' ? { exitCode: 0 } : {}),
     }),
   );
 
@@ -333,6 +332,6 @@ test('two setups keep separate host environments', async () => {
   );
   assert.deepEqual(
     waylandCommands.map((command) => command.executable),
-    ['ydotool', 'ydotool', 'ydotool', 'ydotool'],
+    ['ydotool', 'ydotool', 'ydotool'],
   );
 });
