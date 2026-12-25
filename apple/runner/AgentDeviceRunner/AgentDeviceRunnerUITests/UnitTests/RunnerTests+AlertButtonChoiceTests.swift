@@ -214,7 +214,8 @@ extension RunnerTests {
       XCTAssertEqual(response.error?.code, RunnerWireErrorCode.alertButtonNotFound)
       XCTAssertEqual(response.error?.alertButtons, ["Delete"])
       let hint = try XCTUnwrap(response.error?.hint)
-      XCTAssertTrue(hint.contains("press \"dismiss popup\" by @ref"), hint)
+      XCTAssertTrue(hint.contains("take a screenshot and press an empty point outside the popup"), hint)
+      XCTAssertFalse(hint.contains("dismiss popup"), hint)
       XCTAssertFalse(hint.contains("--label"), hint)
     }
     XCTAssertEqual(answer, "Unanswered")

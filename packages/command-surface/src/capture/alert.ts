@@ -57,7 +57,7 @@ export const alertCommandFacet = defineCommandFacet({
     summary: 'Inspect, accept, or dismiss a platform alert',
     searchHint: 'dialog',
     cliDetail:
-      'Answer a system prompt in another language by its button: pick a label from details.alertButtons and run alert accept --label "<button>" or alert dismiss --label "<button>". On iOS, answer an app\'s own alert or popup with snapshot -i and press @ref. To close an iOS popup without a button, press "dismiss popup" by @ref. If that press is refused as covered, press an empty point outside the popup.',
+      'Answer a system prompt in another language by its button: pick a label from details.alertButtons and run alert accept --label "<button>" or alert dismiss --label "<button>". On iOS, answer an app\'s own alert or popup with snapshot -i and press @ref. To close an iOS popup without a button, take a screenshot and press an empty point outside the popup.',
   },
   metadata: alertCommandMetadata,
   run: (client, input) => client.command.alert(input),

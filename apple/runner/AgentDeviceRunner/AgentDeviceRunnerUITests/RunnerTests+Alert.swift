@@ -722,7 +722,7 @@ extension RunnerTests {
     }
     let pressByRef = "Take snapshot -i and press the intended button by @ref"
     return alert.source == .dismissPopup
-      ? "\(pressByRef). To close the popup without a button, press \"dismiss popup\" by @ref. If that press is refused as covered, press an empty point outside the popup."
+      ? "\(pressByRef). To close the popup without a button, take a screenshot and press an empty point outside the popup."
       : "\(pressByRef)."
   }
 
