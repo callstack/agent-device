@@ -55,7 +55,7 @@ function inspectReplayTestSource(
 ): ReplayTestSource {
   const filePath = bundle.entry;
   const script = readReplayScriptSourceFile(bundle, filePath);
-  const isBackendSource = resolveReplayFormat(filePath, replayBackend) !== 'ad';
+  const flowBackend = resolveReplayFormat(filePath, replayBackend) === 'ad' ? undefined : backend;
   let metadata;
   try {
     metadata = readReplayScriptMetadata(script);
@@ -64,7 +64,7 @@ function inspectReplayTestSource(
     throw new AppError(error.code, `${filePath}: ${error.message}`, error.details, error);
   }
   const manifest: ReplayTestManifest = {
-    ...(isBackendSource ? { title: backend?.inspectSource(script, filePath).title } : {}),
+    ...(flowBackend ? { title: flowBackend.inspectSource(script, filePath).title } : {}),
     device: {
       // A declared platform wins for either format. Without one, a backend flow takes its
       // platform from the invocation (`caller-bound`) while a native source has simply declared
@@ -72,7 +72,7 @@ function inspectReplayTestSource(
       // `resolveReplayFormat(...) === 'maestro'` branch was making inside the filter.
       platform: metadata.platform
         ? { kind: 'declared', value: metadata.platform }
-        : isBackendSource
+        : flowBackend
           ? { kind: 'caller-bound' }
           : { kind: 'unspecified' },
       ...(metadata.target !== undefined ? { target: metadata.target } : {}),
