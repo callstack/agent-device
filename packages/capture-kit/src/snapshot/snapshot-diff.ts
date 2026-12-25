@@ -4,8 +4,7 @@ import {
   buildSnapshotDisplayLines,
   displayLabel,
   formatSnapshotLine,
-  stateMarkers,
-  valueMarker,
+  snapshotLineMarkers,
 } from './snapshot-lines.ts';
 
 export type SnapshotDiffResult = {
@@ -28,10 +27,7 @@ type SnapshotComparableLine = {
 function snapshotNodeToComparableLine(node: SnapshotNode, depthOverride?: number): string {
   const role = snapshotNodeKind(node);
   const textPart = displayLabel(node, role);
-  // The states the rendered line prints are the states the key compares, from one function, so a
-  // fact the diff weighs is always visible in the line it prints.
-  const statePart = stateMarkers(node).join(',');
-  const valuePart = valueMarker(node, role) ?? '';
+  const markers = JSON.stringify(snapshotLineMarkers(node, role));
   const hittablePart = node.hittable === true ? 'hittable' : 'not-hittable';
   const depthPart = String(depthOverride ?? node.depth ?? 0);
   // The rendered line carries the actions list, so the comparable key has to as
@@ -39,7 +35,7 @@ function snapshotNodeToComparableLine(node: SnapshotNode, depthOverride?: number
   // silently differs from the baseline's. JSON-encoded because the names are
   // app-authored and may contain the field separator.
   const actionsPart = node.actions ? JSON.stringify(node.actions) : '';
-  return [depthPart, role, textPart, statePart, valuePart, hittablePart, actionsPart].join('|');
+  return [depthPart, role, textPart, markers, hittablePart, actionsPart].join('|');
 }
 
 export function buildSnapshotDiff(
