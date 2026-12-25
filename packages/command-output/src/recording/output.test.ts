@@ -32,6 +32,16 @@ describe('recordCliOutput', () => {
     );
   });
 
+  test('prints stamped marker label and timestamp for record mark', () => {
+    const output = recordCliOutput({
+      recording: 'marked',
+      label: 'checkout complete',
+      tMs: 1420,
+    });
+
+    expect(output.text).toBe('Marked "checkout complete" at 1420ms');
+  });
+
   test('prints chunked Android recording paths clearly for human stdout', async () => {
     const output = await printRecord({
       recording: 'stopped',

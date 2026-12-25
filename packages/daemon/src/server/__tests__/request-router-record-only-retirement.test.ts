@@ -535,6 +535,7 @@ function createRecordingHandle(
       gestureEvents: [],
     }),
     appendGestureEvents: () => {},
+    appendMarker: () => {},
     setTouchReferenceFrame: () => {},
     setRunnerSessionId: () => {},
     invalidate: () => {},

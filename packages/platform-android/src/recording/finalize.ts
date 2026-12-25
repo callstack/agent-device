@@ -237,6 +237,7 @@ async function exportCollectedChunks(
       outputPath: exportPath,
       showTouches: chunked || recording.overlaySkipped ? false : recording.showTouches,
       gestureEvents: recording.gestureEvents,
+      ...(recording.markers?.length ? { markers: recording.markers } : {}),
       exportQuality: recording.exportQuality ?? 'medium',
       ...(recording.fps === undefined ? {} : { fps: recording.fps }),
       targetLabel: TARGET_LABEL,

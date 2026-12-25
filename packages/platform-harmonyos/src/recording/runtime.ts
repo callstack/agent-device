@@ -366,6 +366,7 @@ async function exportHarmonyRecording(
       outputPath: snapshot.outPath,
       showTouches: false,
       gestureEvents: snapshot.gestureEvents,
+      ...(snapshot.markers?.length ? { markers: snapshot.markers } : {}),
       targetLabel: 'HarmonyOS recording',
     });
     if (progress) {

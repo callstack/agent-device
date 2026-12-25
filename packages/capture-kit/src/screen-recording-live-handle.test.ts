@@ -173,3 +173,18 @@ test('a stop that skips the overlay finishes with the start choice left as it wa
     undefined,
   );
 });
+
+test('retains markers on the live handle and ignores markers after finish', async () => {
+  const finish = vi.fn(async () => completed());
+  const handle = createScreenRecordingLiveHandle(snapshot(), {
+    finish,
+    forceCleanup: async () => ({ status: 'cleaned' }),
+  });
+
+  handle.appendMarker({ tMs: 120, label: 'step-1' });
+  expect(handle.inspect().markers).toEqual([{ tMs: 120, label: 'step-1' }]);
+
+  await handle.finish();
+  handle.appendMarker({ tMs: 400, label: 'late' });
+  expect(handle.inspect().markers).toEqual([{ tMs: 120, label: 'step-1' }]);
+});

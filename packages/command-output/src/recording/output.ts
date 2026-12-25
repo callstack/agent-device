@@ -9,6 +9,13 @@ import {
 
 export function recordCliOutput(result: CommandRequestResult): CliOutput {
   const data = result as Record<string, unknown>;
+  if (
+    data.recording === 'marked' &&
+    typeof data.label === 'string' &&
+    typeof data.tMs === 'number'
+  ) {
+    return { data, text: `Marked "${data.label}" at ${data.tMs}ms` };
+  }
   const outPath = typeof data.outPath === 'string' ? data.outPath : '';
   const chunks = readRecordingChunks(data);
   if (chunks.length <= 1) {

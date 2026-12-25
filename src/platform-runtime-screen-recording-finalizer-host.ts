@@ -39,7 +39,11 @@ async function finalizeScreenRecording(
     throw unplayableRecording(input.outputPath);
   }
   const telemetryPath = persistRecordingTelemetry({
-    recording: { outPath: input.outputPath, gestureEvents: [...input.gestureEvents] },
+    recording: {
+      outPath: input.outputPath,
+      gestureEvents: [...input.gestureEvents],
+      ...(input.markers?.length ? { markers: [...input.markers] } : {}),
+    },
   });
   if (!input.showTouches || input.gestureEvents.length === 0) return { telemetryPath };
   return await overlayTouches(host, input, telemetryPath, finalizeDeadline);

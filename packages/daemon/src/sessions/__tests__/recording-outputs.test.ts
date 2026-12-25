@@ -122,6 +122,7 @@ function publishRecordingSession(
   const handle: ScreenRecordingLiveHandle = {
     inspect: () => ({ ...completion, gestureEvents: [] }),
     appendGestureEvents: () => {},
+    appendMarker: () => {},
     setTouchReferenceFrame: () => {},
     setRunnerSessionId: () => {},
     invalidate: () => {},

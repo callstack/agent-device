@@ -14,7 +14,10 @@ import {
   screenRecordingRecoveryUse,
   screenRecordingStartUse,
 } from '@agent-device/contracts/screen-recording-runtime-plan';
-import { isWholeScreenRecordingScope } from '@agent-device/contracts/recording';
+import {
+  isWholeScreenRecordingScope,
+  type RecordingCommandResult,
+} from '@agent-device/contracts/recording';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import { namesSessionExplicitly } from '@agent-device/kernel/record';
 import {
@@ -125,6 +128,7 @@ async function handleRecordCommandUnsafe(
   const existingRef = params.sessionRef ?? sessionStore.lookup(sessionName);
   const existingSession = existingRef?.session;
   const { plan, scope } = resolveRecordPlan(req, existingSession);
+  if (plan.kind === 'mark') return markRecording(params, existingRef);
   // The app-scope refusal states what a start needs beyond a device, so it answers only for a
   // request that can still reach one: a start naming a session this daemon does not hold is
   // answered on the session first, at resolveRecordingSession below, where every record lane
@@ -159,6 +163,32 @@ async function handleRecordCommandUnsafe(
     resolvedSession.needsReadiness,
     authorized,
   );
+}
+
+function markRecording(
+  params: RecordRuntimeHandlerParams,
+  ref: SessionRef | undefined,
+): DaemonResponse {
+  const label = (params.req.positionals?.slice(1).join(' ') ?? '').trim();
+  if (!label) throw new AppError('INVALID_ARGS', 'record mark requires a non-empty label');
+  const active = ref ? bindSessionScreenRecording(params.sessionStore, ref).read() : undefined;
+  if (!ref || !active) throw new AppError('INVALID_ARGS', 'no active recording');
+  if (active.envelope.metadata?.suiteRecordingArchivePath && !params.suiteRecording)
+    throw leasedOutputRefusal('Recording');
+  assertRequestMayStopRecording(params, active.envelope, ref);
+  const snapshot = active.handle.inspect();
+  const previousTMs = snapshot.markers?.at(-1)?.tMs ?? 0;
+  const tMs = Math.max(previousTMs, Date.now() - snapshot.startedAt);
+  active.handle.appendMarker({ tMs, label });
+  recordSessionAction(params.sessionStore, ref, params.req, params.req.command, {
+    action: 'mark',
+    label,
+    tMs,
+  });
+  return {
+    ok: true,
+    data: { recording: 'marked', label, tMs } satisfies RecordingCommandResult,
+  };
 }
 
 function resolveRecordPlan(req: DaemonRequest, session: SessionState | undefined) {

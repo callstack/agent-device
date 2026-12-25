@@ -190,6 +190,7 @@ function makeIosSimulatorRecordingSession(
       gestureEvents: [],
     }),
     appendGestureEvents: () => {},
+    appendMarker: () => {},
     setTouchReferenceFrame: () => {},
     setRunnerSessionId: () => {},
     invalidate: () => {},
