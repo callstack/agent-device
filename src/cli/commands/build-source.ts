@@ -12,7 +12,7 @@ import { isRecord } from '@agent-device/kernel/record';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { writeStderr } from '../process-exit.ts';
 
-const BUILD_REASONS = {
+export const BUILD_REASONS = {
   // Git could not list the working tree or the index has unresolved conflicts.
   git: { reason: 'build_git_unavailable' },
   // A tracked submodule requires a separate checkout.

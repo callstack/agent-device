@@ -331,12 +331,12 @@ function failedBuild(...events: string[]) {
 test('keeps the Swift location and error between long runs of newline-free SDK events', async () => {
   const noise = Array<string>(150).fill('Compile ' + 'a'.repeat(160));
   const problem = "cannot convert value of type 'String' to specified type 'Int'";
-  const location = `[x] /app/ContentView.swift:72:19: ${problem}`;
+  const location = `[x] /Users/limrun/work/source/app/ContentView.swift:72:19: ${problem}`;
   const diagnostic = '   |                   `- error: ' + problem;
   await expect(
     failedBuild(...noise, 'Compile Mini', location, diagnostic, ...noise, 'BUILD FAILED'),
   ).rejects.toMatchObject({
-    message: `Xcode build failed. ${location}\n${diagnostic.trim()}`,
+    message: `Xcode build failed. [x] app/ContentView.swift:72:19: ${problem}\n${diagnostic.trim()}`,
     details: { reason: 'limrun_build_failed' },
   });
 });

@@ -212,16 +212,22 @@ export async function prepareVerification(options: ApprovedBuild) {
       cleanup.keep = true;
       const stage = step === 'install' ? 'built' : 'installed';
       const { message, reason } = verificationFailure(step, signal.aborted, error);
+      const lost = reason === VERIFICATION.lease;
+      const install = installCommand(artifactPath, flags, lost ? undefined : udid);
       throw new AppError(
         'COMMAND_FAILED',
-        `${message} ${errorMessage(error)} Kept ${artifactPath}`,
+        lost
+          ? `Build finished. Kept ${artifactPath}. ${message}`
+          : `${message} ${errorMessage(error)} Kept ${artifactPath}`,
         {
           ...build,
           ...reason,
           stage,
           bundleId,
           artifactPath,
-          hint: installCommand(artifactPath, flags, udid),
+          hint: lost
+            ? `Run agent-device disconnect in this session, then connect again. Then run: ${install}`
+            : install,
         },
         error,
       );
@@ -243,8 +249,7 @@ function verificationFailure(
   if (isDeviceLostError(error))
     return {
       reason: VERIFICATION.lease,
-      message:
-        'Build finished. The device is no longer available. Run agent-device disconnect in this session, then connect again before retrying.',
+      message: 'The device is no longer available.',
     };
   return {
     reason: VERIFICATION[step],

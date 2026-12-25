@@ -79,6 +79,8 @@ Some targets require local permissions or developer setup:
 
 ## Network and updates
 
+Set `AGENT_DEVICE_NO_CLOUD_RECEIPTS=1` to disable [build and readiness receipts](/docs/commands#cloud-build-receipts) while keeping the availability check before a cloud booking.
+
 Interactive CLI runs may check npm for newer `agent-device` releases and print an upgrade suggestion. Set `AGENT_DEVICE_NO_UPDATE_NOTIFIER=1` to turn off the notice.
 
 Network inspection commands collect only the traffic that the active app or session tooling can see. Review network artifacts before sharing, because headers and payloads can contain secrets.

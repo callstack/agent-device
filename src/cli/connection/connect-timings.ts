@@ -1,4 +1,5 @@
 import { startStageTimings } from '../stage-timings.ts';
+import { isRecord } from '@agent-device/kernel/record';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 
 /**
@@ -69,10 +70,10 @@ export function toReceiptTimings(value: unknown): ReceiptTiming[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const seen = new Set<ReceiptStage>();
   const timings: ReceiptTiming[] = [];
-  for (const entry of value as unknown[]) {
+  for (const entry of value) {
     if (timings.length === RECEIPT_TIMINGS_MAX_ENTRIES) break;
-    if (!entry || typeof entry !== 'object') continue;
-    const { stage, ms } = entry as Record<string, unknown>;
+    if (!isRecord(entry)) continue;
+    const { stage, ms } = entry;
     if (!isReceiptStage(stage) || seen.has(stage)) continue;
     if (
       typeof ms !== 'number' ||

@@ -360,11 +360,17 @@ test.each([
         expect(timings.entries().map((t) => t.stage)).not.toContain('installing');
       }
       if (scenario === 'install') assert.match(error.message, /Build finished. Install failed/);
-      if (reason === 'build_lease_lost')
-        assert.match(error.message, /disconnect .*then connect again/);
+      const lost = reason === 'build_lease_lost';
+      if (lost) {
+        assert.match(error.message, /The device is no longer available\.$/);
+        assert.doesNotMatch(error.message, /disconnect/);
+      }
+      const install = `agent-device install ${file} --platform ios${lost ? '' : ' --udid sim'} --session demo --state-dir 'a b' --remote-config profile --daemon-base-url https://example.test`;
       assert.equal(
         error.details?.hint,
-        `agent-device install ${file} --platform ios --udid sim --session demo --state-dir 'a b' --remote-config profile --daemon-base-url https://example.test`,
+        lost
+          ? `Run agent-device disconnect in this session, then connect again. Then run: ${install}`
+          : install,
       );
       assert.deepEqual(fs.readdirSync(root), ['app.tar.gz']);
       fs.rmSync(root, { recursive: true });
@@ -583,6 +589,19 @@ test('reports definite refusal separately from a lost reply', async () => {
   });
 });
 
+test('a cancel before dispatch leaves the job unstarted', async () => {
+  const host = fakeBuilder((request, context) => {
+    process.listeners('SIGINT').at(-1)!('SIGINT');
+    return limrun().contributes[0]!.build!.run(request, context);
+  });
+  await withCapturedStderrAsync(async () => {
+    await expect(sendBuild(host, approval, fakeDevice().client)).rejects.toMatchObject({
+      code: 'INVALID_ARGS',
+      details: { reason: 'build_canceled', job: { state: 'not-started' }, dispatched: 'no' },
+    });
+  });
+});
+
 test.each(['staging', 'local', 'lost', 'refused', 'cancel'])(
   'protects the build device (%s)',
   async (scenario) => {
@@ -624,7 +643,7 @@ test.each(['staging', 'local', 'lost', 'refused', 'cancel'])(
               reason: 'build_lease_lost',
               stage: 'built',
               artifactPath: file,
-              hint: `agent-device install ${file} --platform ios --session demo`,
+              hint: `Run agent-device disconnect in this session, then connect again. Then run: agent-device install ${file} --platform ios --session demo`,
             },
           });
           expect(fs.readFileSync(file, 'utf8')).toBe('download');

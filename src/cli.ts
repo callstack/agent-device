@@ -20,6 +20,7 @@ import { createCommandProgressState } from './commands/command-progress.ts';
 import { createAgentDeviceClient } from '@agent-device/client';
 import type { BatchStep, LeaseDevice } from '@agent-device/contracts/client';
 import { tryRunClientBackedCommand } from './cli/commands/router.ts';
+import type { PrepareBuildReceipt } from './cli/commands/build.ts';
 import type { ClientCommandParams } from './cli/commands/router-types.ts';
 import { runAgentCdpCommand } from './cli/commands/agent-cdp.ts';
 import {
@@ -230,6 +231,7 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
                 host,
                 { ...ctx.effectiveFlags, stateDir, remoteConfig, daemonBaseUrl },
                 client,
+                ctx.prepareBuildReceipt,
               );
             }
             await dispatchCliCommand(ctx, client, replayTestReporterRuntime, commandProgress, {
@@ -260,11 +262,14 @@ async function runCliOnHost(argv: string[], deps: CliDeps, host: HostEnvironment
             });
           },
         });
+        logTailStopper?.();
+        logTailStopper = null;
+        await ctx.afterBuild?.();
       } catch (error) {
         await handleRunCliFailure(error, ctx, logTailStopper);
       } finally {
         if (logTailStopper) logTailStopper();
-        await pendingReadinessReceipt;
+        await ctx.pendingReadinessReceipt;
       }
     },
   );
@@ -357,6 +362,9 @@ type CliRunContext = {
   claimedCloudGeneration?: string;
   commandConnection: CommandConnection | null;
   cloudSession?: CloudSessionBinding;
+  pendingReadinessReceipt?: Promise<unknown>;
+  prepareBuildReceipt?: PrepareBuildReceipt;
+  afterBuild?: () => Promise<void>;
   cloudAttachmentToken?: string;
   cloudDaemonStateDir?: string;
   hostedLease?: import('./cli/commands/connection-lease-policy.ts').HostedConnectionLease;
@@ -530,7 +538,22 @@ async function applySavedCloudAttachment(ctx: CliRunContext): Promise<void> {
     location,
     session,
   });
-  sendSavedReadinessReceipts(ctx.host, location);
+  const { host, command } = ctx;
+  const prepare: PrepareBuildReceipt = async () => {
+    const receipts = await import('./cli/connection/cloud-receipts.ts')
+      .then(({ startSessionReceipts }) =>
+        startSessionReceipts(host, location, session, command === 'build'),
+      )
+      .catch(() => undefined);
+    ctx.pendingReadinessReceipt = receipts?.readiness;
+    const send = await receipts?.build;
+    if (send)
+      return (receipt) => {
+        ctx.afterBuild = () => send(receipt);
+      };
+  };
+  if (command === 'build') ctx.prepareBuildReceipt = prepare;
+  else await prepare();
   ctx.host = attachment.host;
   ctx.cloudAttachmentToken = attachment.token;
   ctx.cloudDaemonStateDir = attachment.daemonStateDir;
@@ -540,20 +563,6 @@ async function applySavedCloudAttachment(ctx: CliRunContext): Promise<void> {
     ctx.connectionMetadata = undefined;
     ctx.commandConnection = null;
   }
-}
-
-/**
- * Retries the session's committed readiness receipt beside the command. The command's exit waits
- * for it within its one-second cap.
- */
-let pendingReadinessReceipt: Promise<void> | undefined;
-function sendSavedReadinessReceipts(
-  host: HostEnvironment,
-  location: { stateDir: string; session: string },
-): void {
-  pendingReadinessReceipt = import('./cli/connection/cloud-connect.ts')
-    .then(({ retryHostedReceipt }) => retryHostedReceipt(location, host))
-    .catch(() => undefined);
 }
 
 async function resolveRemoteContext(
@@ -829,6 +838,7 @@ async function handleRunCliFailure(
         : undefined,
     });
   }
+  await ctx.afterBuild?.();
   // #1596: a bare `process.exit()` right after these writes can drop them —
   // Node flushes stdout/stderr synchronously only to a file or TTY, and this
   // CLI is commonly piped by whatever is driving it. `exitAfterFlush` waits
