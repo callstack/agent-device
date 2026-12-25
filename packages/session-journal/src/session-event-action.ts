@@ -11,6 +11,7 @@ import {
 } from '@agent-device/kernel/device';
 import { INTERNAL_COMMANDS, PUBLIC_COMMANDS } from '@agent-device/command-registry/catalog';
 import { commandSupportsSettleObservation } from '@agent-device/command-registry/registry';
+import { splitFindLocator } from '@agent-device/selectors';
 import {
   buildInstallActionSummary,
   buildStructuredActionDetails,
@@ -199,11 +200,7 @@ function buildFillDisplayPositionals(action: SessionAction): string[] {
 }
 
 function buildFindDisplayPositionals(action: SessionAction): string[] | undefined {
-  const queryIndex =
-    isFindLocator(action.positionals[0]) ||
-    (action.positionals[0] === 'any' && action.positionals.length >= 2)
-      ? 1
-      : 0;
+  const { queryIndex } = splitFindLocator(action.positionals);
   const query = action.positionals[queryIndex];
   if (query === undefined) return undefined;
   const actionIndex = queryIndex + 1;
@@ -269,12 +266,6 @@ function readSafeDisplayPositional(value: string | undefined): string | undefine
 
 function hiddenValue(label: string): string {
   return `<${label}>`;
-}
-
-function isFindLocator(value: string | undefined): boolean {
-  return (
-    value === 'text' || value === 'label' || value === 'value' || value === 'role' || value === 'id'
-  );
 }
 
 function readStringArray(value: unknown): string[] | undefined {

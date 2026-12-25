@@ -271,16 +271,33 @@ function isBareFindAction(action: string | undefined): action is BareFindAction 
   return BARE_FIND_ACTIONS.includes(action as BareFindAction);
 }
 
-export function parseFindArgs(args: string[]): ParsedFindArgs {
-  let locator: FindLocator = 'any';
-  let queryIndex = 0;
+function isExplicitFindLocatorToken(
+  token: string | undefined,
+): token is (typeof FIND_LOCATOR_TOKENS)[number] {
+  return FIND_LOCATOR_TOKENS.includes(token as (typeof FIND_LOCATOR_TOKENS)[number]);
+}
+
+/**
+ * Split an optional leading locator token from `find` positionals. A leading `any` counts as an
+ * explicit locator only when followed by one of the five locator words so inputs like
+ * `find any list`, `find any exists`, and `find any wait 5` keep searching for `"any"`.
+ */
+export function splitFindLocator(args: readonly string[]): {
+  locator: FindLocator;
+  queryIndex: 0 | 1;
+} {
+  const first = args[0];
   if (
-    FIND_LOCATOR_TOKENS.includes(args[0] as (typeof FIND_LOCATOR_TOKENS)[number]) ||
-    (args[0] === 'any' && args.length >= 2)
+    isExplicitFindLocatorToken(first) ||
+    (first === 'any' && isExplicitFindLocatorToken(args[1]))
   ) {
-    locator = args[0] as FindLocator;
-    queryIndex = 1;
+    return { locator: first as FindLocator, queryIndex: 1 };
   }
+  return { locator: 'any', queryIndex: 0 };
+}
+
+export function parseFindArgs(args: string[]): ParsedFindArgs {
+  const { locator, queryIndex } = splitFindLocator(args);
   const query = args[queryIndex] ?? '';
   const actionTokens = args.slice(queryIndex + 1);
   if (actionTokens.length === 0) {

@@ -93,4 +93,13 @@ test('CLI find keeps explicit locator meaning and normal typed queries stay unch
     'Save',
     'list',
   ]);
+  expect(selectorDaemonWriters.find({ query: 'any', action: 'list' }).positionals).toEqual([
+    'any',
+    'list',
+  ]);
+  expect(selectorDaemonWriters.find({ query: 'label', action: 'list' }).positionals).toEqual([
+    'any',
+    'label',
+    'list',
+  ]);
 });

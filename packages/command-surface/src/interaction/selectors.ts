@@ -4,10 +4,9 @@ import type { CliFlags } from '@agent-device/contracts/command';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   checkIsPredicate,
-  FIND_LOCATORS,
-  type FindLocator,
   normalizeIsPositionals,
   readFindActionToken,
+  splitFindLocator,
   UNSUPPORTED_FIND_ACTION_HINT,
 } from '@agent-device/selectors';
 import {
@@ -46,7 +45,7 @@ function findPositionals(input: FindOptions): string[] {
   const args =
     input.locator && input.locator !== 'any'
       ? [input.locator, input.query]
-      : FIND_LOCATORS.includes(input.query as FindLocator)
+      : splitFindLocator([input.query]).queryIndex === 1
         ? ['any', input.query]
         : [input.query];
   switch (input.action) {

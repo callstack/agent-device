@@ -134,7 +134,7 @@ test('find value refusals are stated once', () => {
   expect(checkFindArgs(['id="field"'])).toMatchObject({ ok: true });
 });
 
-test('parseFindArgs accepts explicit any locator with locator-word queries (#5973)', () => {
+test('parseFindArgs accepts explicit any locator only before the five locator words (#5973)', () => {
   expect(parseFindArgs(['any', 'label', 'list'])).toEqual({
     locator: 'any',
     query: 'label',
@@ -145,11 +145,28 @@ test('parseFindArgs accepts explicit any locator with locator-word queries (#597
     query: 'text',
     action: 'exists',
   });
-  expect(parseFindArgs(['any', 'any', 'list'])).toEqual({
+  expect(parseFindArgs(['any', 'list'])).toEqual({
     locator: 'any',
     query: 'any',
     action: 'list',
   });
+  expect(parseFindArgs(['any', 'exists'])).toEqual({
+    locator: 'any',
+    query: 'any',
+    action: 'exists',
+  });
+  expect(parseFindArgs(['any', 'wait', '5'])).toEqual({
+    locator: 'any',
+    query: 'any',
+    action: 'wait',
+    timeoutMs: 5,
+  });
+  expect(() => parseFindArgs(['any', 'any', 'list'])).toThrow(
+    expect.objectContaining({
+      code: 'INVALID_ARGS',
+      message: expect.stringContaining('Unsupported find action: any'),
+    }),
+  );
   expect(parseFindArgs(['any'])).toEqual({
     locator: 'any',
     query: 'any',
