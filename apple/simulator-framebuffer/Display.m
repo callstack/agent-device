@@ -130,7 +130,7 @@ static NSData *copyVisibleRows(IOSurfaceRef surface, size_t width, size_t height
   const unsigned turns[] = {0, 0, 2, 1, 3};
   const unsigned turn = turns[orientation], step = (unsigned)scale / density;
   IOSurfaceRef surface = [screen framebufferSurface];
-  if (!surface) return nil;
+  if (!surface) return [self inventoryIsCurrent] ? [NSData data] : nil;
   CFRetain(surface);
   __block NSData *encoded = nil;
   NSData *copy = nil;

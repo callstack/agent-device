@@ -15,6 +15,11 @@
 @implementation Panel
 - (id)screenProperties { return self; }
 - (id)descriptor { return self; }
+- (id)uniqueId { return self; }
+- (unsigned int)uiOrientation { return 1; }
+- (id)currentMode { return self; }
+- (double)preferredUIScale { return 3; }
+- (IOSurfaceRef)framebufferSurface { self.powerState = 0; return NULL; }
 - (id<ScreenBacklight>)backlight { return [Light new]; }
 @end
 
@@ -65,6 +70,9 @@ static BOOL checkInventory(void) {
   if (!miss || miss.length || changed) return NO;
   integrated.powerState = 1;
   if ([reader activeScreen:&facts] != integrated) return NO;
+  miss = [reader capture:1 header:header changed:&changed];
+  if (!miss || miss.length || changed || integrated.powerState) return NO;
+  integrated.powerState = 1;
   external.powerState = 1;
   if ([reader activeScreen:&facts]) return NO;
   external.powerState = 0;
