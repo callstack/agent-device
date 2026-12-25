@@ -114,8 +114,8 @@ function deviceStatusResponse(command: string): AdbResult | undefined {
   if (command === 'shell getprop sys.boot_completed') {
     return adbResult('1\n');
   }
-  if (command === 'shell wm size') {
-    return adbResult('Physical size: 1080x1920\n');
+  if (command === 'shell dumpsys window displays') {
+    return adbResult('  Display: mDisplayId=0\n    init=1080x1920 420dpi cur=1080x1920\n');
   }
   return undefined;
 }

@@ -23,8 +23,8 @@ import {
   ANDROID_WINDOW_FOCUS_DUMPS,
   clearAndroidBlockingDialogObservation,
   parseAndroidComponent,
+  parseAndroidDisplaySize,
   parseAndroidProcessRecords,
-  parseAndroidWmSize,
   readAndroidBlockingDialogFocus,
   resolveAndroidProcessOwner,
 } from './app-parsers.ts';
@@ -115,8 +115,12 @@ export function createAndroidObservationAdapter(
     async readScreenSize(device) {
       const control = simulatorControl(device);
       if (control) return (await readDisplay(control)).viewport;
-      const result = await host.runAdb(device, deviceShellArgv('adb', 'shell', ['wm', 'size']));
-      const size = parseAndroidWmSize(result.stdout);
+      const result = await host.runAdb(
+        device,
+        deviceShellArgv('adb', 'shell', ['dumpsys', 'window', 'displays']),
+        { timeoutMs: DUMP_OBSERVATION_BUDGET_MS },
+      );
+      const size = parseAndroidDisplaySize(result.stdout);
       if (!size) throw new AppError('COMMAND_FAILED', 'Unable to read screen size');
       return size;
     },

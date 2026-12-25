@@ -38,7 +38,7 @@ test.each(
     })),
   ),
 )(
-  '$platform frame probe after $change writes only to its current recording resource',
+  '$platform frame probe after $change stores only a snapshot frame, on its current recording resource',
   async ({ platform, change }) => {
     const store = makeSessionStore();
     const session = { android: makeAndroidSession, ios: makeIosAppSession }[platform]('default');
@@ -72,12 +72,11 @@ test.each(
     }
     probe.release();
     const frame = await running;
-    const expected =
-      change === 'none' || change === 'rebuild'
-        ? { referenceWidth: 390, referenceHeight: 844 }
-        : undefined;
-    expect(frame, change).toEqual(expected);
-    expect(resource.handle.inspect().touchReferenceFrame, change).toEqual(expected);
+    const probed = { referenceWidth: 390, referenceHeight: 844 };
+    const stored =
+      platform === 'ios' && (change === 'none' || change === 'rebuild') ? probed : undefined;
+    expect(frame, change).toEqual(platform === 'android' ? probed : stored);
+    expect(resource.handle.inspect().touchReferenceFrame, change).toEqual(stored);
     expect(replacement?.handle.inspect().touchReferenceFrame, change).toBeUndefined();
     expect(probe.read).toHaveBeenCalledOnce();
     expect(capture.read.mock.calls.length + screenSize.read.mock.calls.length).toBe(1);
