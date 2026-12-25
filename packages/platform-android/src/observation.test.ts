@@ -206,6 +206,20 @@ test('owns touch rounding and screen-size parsing behind raw host commands', asy
   });
 });
 
+test('reads the overridden display size, the space touch coordinates use', async () => {
+  const observer = createAndroidObservationAdapter(
+    hostFor(new Map([['shell wm size', 'Physical size: 1440x3120\nOverride size: 1080x2340\n']])),
+  );
+
+  await expect(observer.readScreenSize(device)).resolves.toEqual({ width: 1080, height: 2340 });
+});
+
+test('refuses a screen-size read that prints no size', async () => {
+  const observer = createAndroidObservationAdapter(hostFor(new Map()));
+
+  await expect(observer.readScreenSize(device)).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
+});
+
 test('a transient empty dump never demotes a variant that previously answered', async () => {
   const calls: string[] = [];
   let primaryReads = 0;
