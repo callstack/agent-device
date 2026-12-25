@@ -551,3 +551,97 @@ for (const [type, label, hittable, heading] of NON_TARGET_ROLE_CASES) {
     assert.equal(ranked.tail?.[1]?.label, label);
   });
 }
+
+test.each(['covered', 'unmeasured'] as const)(
+  'more than 80 %s rows cannot displace a new sheet button or real removals',
+  async (hint) => {
+    const rows = Array.from({ length: 90 }, (_, index) => ({
+      index,
+      depth: 0,
+      type: 'StaticText',
+      label: `Row ${index}`,
+      rect: { x: 16, y: 80 + index * 4, width: 300, height: 4 },
+    }));
+    const trigger = {
+      index: 90,
+      depth: 0,
+      type: 'Button',
+      label: 'Open sheet',
+      rect: { x: 16, y: 700, width: 120, height: 48 },
+      hittable: true,
+    };
+    const obsolete = {
+      index: 91,
+      depth: 0,
+      type: 'StaticText',
+      label: 'Previous status',
+      rect: { x: 16, y: 660, width: 100, height: 20 },
+    };
+    const before = makeSnapshotState([...rows, trigger, obsolete]);
+    const after = makeSnapshotState([
+      ...rows.map((row) => ({
+        ...row,
+        presentationHints: [hint],
+        ...(hint === 'covered'
+          ? { interactionBlocked: 'covered' as const }
+          : { rect: { ...row.rect, width: 0 } }),
+      })),
+      trigger,
+      {
+        index: 91,
+        depth: 0,
+        type: 'Button',
+        label: 'Sheet action',
+        rect: { x: 16, y: 500, width: 100, height: 44 },
+        hittable: true,
+      },
+    ]);
+    const { settle } = await pressWithTrees(before, after, ref('@e91'));
+    const diff = settle?.diff;
+    assert.ok(diff);
+    assert.deepEqual(diff.summary, { additions: 91, removals: 91, unchanged: 1 });
+    const added = diff.lines.filter((line) => line.kind === 'added');
+    assert.equal(added.length, 9);
+    assert.ok(added.some((line) => line.ref === 'e92' && line.text.includes('Sheet action')));
+    assert.deepEqual(
+      diff.lines.filter((line) => line.kind === 'removed').map((line) => line.text),
+      ['@e92 [text] "Previous status"'],
+    );
+    assert.equal(diff.truncated, true);
+    assert.equal(settle?.tail, undefined);
+  },
+);
+
+test('unchanged unmeasured controls and omitted additions do not appear in the tail', async () => {
+  const before = makeSnapshotState([
+    {
+      index: 0,
+      depth: 0,
+      type: 'Button',
+      label: 'Next',
+      rect: { x: 16, y: 700, width: 300, height: 48 },
+      hittable: true,
+    },
+    {
+      index: 1,
+      depth: 0,
+      type: 'Button',
+      label: 'Unmeasured',
+      rect: { x: 16, y: 80, width: 0, height: 44 },
+      presentationHints: ['unmeasured'],
+    },
+  ]);
+  const after = makeSnapshotState([
+    ...before.nodes,
+    ...Array.from({ length: 90 }, (_, offset) => ({
+      index: offset + 2,
+      depth: 0,
+      type: 'StaticText',
+      label: `New copy ${offset}`,
+      rect: { x: 16, y: 120 + offset * 4, width: 300, height: 4 },
+    })),
+  ]);
+  const { settle } = await pressWithTrees(before, after, ref('@e1'));
+  assert.equal(settle?.diff?.truncated, true);
+  assert.deepEqual(settle?.tail, [{ ref: 'e1', role: 'button', label: 'Next' }]);
+});

@@ -24,10 +24,17 @@ type SnapshotComparableLine = {
   ref?: string;
 };
 
-function snapshotNodeToComparableLine(node: SnapshotNode, depthOverride?: number): string {
+function snapshotNodeToComparableLine(
+  node: SnapshotNode,
+  depthOverride?: number,
+  ignoreBlockingHints = false,
+): string {
   const role = snapshotNodeKind(node);
   const textPart = displayLabel(node, role);
-  const markers = JSON.stringify(snapshotLineMarkers(node, role));
+  const lineMarkers = snapshotLineMarkers(node, role);
+  const markers = JSON.stringify(
+    ignoreBlockingHints ? lineMarkers.filter((marker) => !isBlockingHint(marker)) : lineMarkers,
+  );
   const hittablePart = node.hittable === true ? 'hittable' : 'not-hittable';
   const depthPart = String(depthOverride ?? node.depth ?? 0);
   // The rendered line carries the actions list, so the comparable key has to as
@@ -53,6 +60,57 @@ export function buildSnapshotDiff(
     if (line.kind === 'unchanged') summary.unchanged += 1;
   }
   return { summary, lines };
+}
+
+function isBlockingHint(marker: string): boolean {
+  return marker === 'covered' || marker === 'unmeasured';
+}
+
+function blockingHintMask(node: SnapshotNode): number {
+  const hints = node.presentationHints ?? [];
+  return Number(hints.includes('covered')) + 2 * Number(hints.includes('unmeasured'));
+}
+
+/**
+ * On a flattened diff, identify removed halves of coverage/measurement-only replacements.
+ * Match changed nodes by the same comparable key as the diff, ignoring only those two hints.
+ * Count occurrences so repeated labels cannot consume more removals than additions.
+ */
+export function markerOnlyRemovedLines(
+  previous: SnapshotNode[],
+  current: SnapshotNode[],
+  lines: SnapshotDiffLine[],
+): ReadonlySet<SnapshotDiffLine> {
+  const additions = new Map<string, number[]>();
+  const removals: Array<{ line: SnapshotDiffLine; node: SnapshotNode }> = [];
+  let previousIndex = 0;
+  let currentIndex = 0;
+  for (const line of lines) {
+    if (line.kind === 'added') {
+      const node = current[currentIndex++]!;
+      const key = snapshotNodeToComparableLine(node, 0, true);
+      const counts = additions.get(key) ?? [0, 0, 0, 0];
+      const mask = blockingHintMask(node);
+      counts[mask] = counts[mask]! + 1;
+      additions.set(key, counts);
+    } else if (line.kind === 'removed') {
+      removals.push({ line, node: previous[previousIndex++]! });
+    } else {
+      previousIndex += 1;
+      currentIndex += 1;
+    }
+  }
+  const paired = new Set<SnapshotDiffLine>();
+  for (const { line, node } of removals) {
+    const counts = additions.get(snapshotNodeToComparableLine(node, 0, true));
+    const mask = blockingHintMask(node);
+    const match = counts?.findIndex((count, index) => count > 0 && index !== mask) ?? -1;
+    if (counts && match >= 0) {
+      counts[match] = counts[match]! - 1;
+      paired.add(line);
+    }
+  }
+  return paired;
 }
 
 export function countSnapshotComparableLines(

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { buildSnapshotState } from '../../snapshot-state.ts';
-import { buildSnapshotDiff } from '../snapshot-diff.ts';
+import { buildSnapshotDiff, markerOnlyRemovedLines } from '../snapshot-diff.ts';
 
 function capture(width: number, toolbarY = 90) {
   return buildSnapshotState(
@@ -62,4 +62,34 @@ test('a duplicate presentation hint still prints and compares as one marker', ()
   current[0]!.presentationHints = ['unmeasured', 'unmeasured'];
   const diff = buildSnapshotDiff(capture(0), current);
   expect(diff.lines[0]).toEqual({ kind: 'unchanged', text: `${button} [unmeasured]` });
+});
+
+test.each([
+  { beforeWidth: 100, beforeY: 90, afterWidth: 0, afterY: 90 },
+  { beforeWidth: 100, beforeY: 0, afterWidth: 100, afterY: 90 },
+])('only the old marker line is paired for a blocked-marker transition', (args) => {
+  const previous = capture(args.beforeWidth, args.beforeY);
+  const current = capture(args.afterWidth, args.afterY);
+  const diff = buildSnapshotDiff(previous, current, { flatten: true, withRefs: true });
+  expect([...markerOnlyRemovedLines(previous, current, diff.lines)]).toEqual([diff.lines[0]]);
+});
+
+test('marker-only removals are counted by occurrence and never consume a real change', () => {
+  const [row] = capture(100);
+  const previous = [
+    { ...row!, ref: 'e1' },
+    { ...row!, ref: 'e2' },
+    { ...row!, ref: 'e3', label: 'Different [covered]' },
+    { ...row!, ref: 'e4', label: 'Changed state', enabled: true },
+  ];
+  const current = [
+    { ...row!, ref: 'e5', presentationHints: ['covered'] },
+    { ...row!, ref: 'e6', label: 'Different' },
+    { ...row!, ref: 'e7', label: 'Changed state', enabled: false, presentationHints: ['covered'] },
+  ];
+  const diff = buildSnapshotDiff(previous, current, { flatten: true, withRefs: true });
+  const paired = [...markerOnlyRemovedLines(previous, current, diff.lines)];
+  expect(paired).toHaveLength(1);
+  expect(paired[0]?.text).toMatch(/@e[12] \[button\] "View all"/);
+  expect(diff.summary).toEqual({ additions: 3, removals: 4, unchanged: 0 });
 });
