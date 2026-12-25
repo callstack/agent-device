@@ -81,6 +81,16 @@ test.each([
   await assert.rejects(reader.read(1), { reason: 'pipe-closed' });
 });
 
+test('an invalidated boot or unstable surface retires the reader as a transient miss', async () => {
+  const { reader, stdout } = pipes();
+  const frame = reader.read(1);
+  const bytes = reply(1).subarray(0, 32);
+  bytes.writeUInt32BE(0xffffffff, 8);
+  stdout.write(bytes);
+  await assert.rejects(frame, { reason: 'stale-display' });
+  await reader.stopped;
+});
+
 test('cancellation discards a partial transfer and cannot answer a later request', async () => {
   const { reader, stdout } = pipes();
   const controller = new AbortController();

@@ -76,7 +76,14 @@ export function createSimulatorDisplayRuntime() {
         pending: () => new DisplayMiss('preparing'),
       }));
     if (closed || signal?.aborted) throw cancelled();
-    const reader = startDisplayReader(binary, dir, udid);
+    let reader: DisplayReader;
+    try {
+      reader = startDisplayReader(binary, dir, udid);
+    } catch (error) {
+      binaries.delete(dir);
+      retryAt.set(key, Date.now() + RETRY_AFTER_MS);
+      throw error;
+    }
     readers.set(key, reader);
     void reader.stopped.then(() => {
       if (readers.get(key) === reader) readers.delete(key);
@@ -84,20 +91,29 @@ export function createSimulatorDisplayRuntime() {
     return reader;
   };
 
-  const read: ReadDisplay = async (device, density, signal) => {
-    if (closed || signal?.aborted) throw cancelled();
-    if (!eligible(device) || ![1, 2, 3].includes(density)) return undefined;
-    let key: string | undefined;
-    let reader: DisplayReader | undefined;
+  const capture = async (udid: string, density: number, signal?: AbortSignal) => {
+    const dir = resolveSelectedDeveloperDir(commandDeveloperDir());
+    const key = JSON.stringify([dir, udid]);
+    const reader = await acquire(dir, udid, key, signal);
     try {
-      const dir = resolveSelectedDeveloperDir(commandDeveloperDir());
-      key = JSON.stringify([dir, device.id]);
-      reader = await acquire(dir, device.id, key, signal);
       return await reader.read(density, signal);
     } catch (error) {
-      if (reader) await reader.close();
+      await reader.close();
       if (closed || signal?.aborted) throw cancelled();
-      if (reader && key) retryAt.set(key, Date.now() + RETRY_AFTER_MS);
+      const reason = error instanceof DisplayMiss ? error.reason : 'unavailable';
+      if (reason === 'pipe-closed') binaries.delete(dir);
+      if (reason !== 'stale-display') retryAt.set(key, Date.now() + RETRY_AFTER_MS);
+      throw error;
+    }
+  };
+
+  const read: ReadDisplay = async (device, density, signal) => {
+    if (closed || signal?.aborted) throw cancelled();
+    try {
+      if (!eligible(device) || ![1, 2, 3].includes(density)) return undefined;
+      return await capture(device.id, density, signal);
+    } catch (error) {
+      if (closed || signal?.aborted) throw cancelled();
       emitDiagnostic({
         level: 'debug',
         phase: 'simulator_display_miss',
@@ -118,8 +134,8 @@ export function createSimulatorDisplayRuntime() {
       };
     },
     prewarm(device: DeviceInfo) {
-      if (closed || !eligible(device)) return;
       try {
+        if (closed || !eligible(device)) return;
         const dir = resolveSelectedDeveloperDir(commandDeveloperDir());
         if (!binaries.has(dir)) attempts.prewarm(dir, start(dir));
       } catch {

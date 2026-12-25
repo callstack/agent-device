@@ -9,7 +9,7 @@ import { copyHostFile, writeHostBinaryFile } from '@agent-device/host-kit/host-f
 import { simulatorDisplay } from '../simulator-display/runtime.ts';
 import { copySimulatorFileToHost } from './simulator-files.ts';
 import { Deadline, retryWithPolicy } from '@agent-device/host-kit/retry';
-import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
+import { AppError, asAppError, isRequestCanceledError } from '@agent-device/kernel/errors';
 import {
   readRunnerScreenCaptureMetadata,
   type RunnerScreenCaptureMetadata,
@@ -261,7 +261,11 @@ export async function captureSimulatorScreenshotWithFallback(
           const frame = await read(device, options.pixelDensity ?? 1, signal);
           signal?.throwIfAborted();
           if (frame) {
-            await writeHostBinaryFile(outPath, frame.png);
+            try {
+              await writeHostBinaryFile(outPath, frame.png);
+            } catch (error) {
+              throw asAppError(error, 'COMMAND_FAILED');
+            }
             return { simulatorCaptureSource: 'display', displayRotation: frame.displayRotation };
           }
         }

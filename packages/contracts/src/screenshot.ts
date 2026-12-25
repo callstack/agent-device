@@ -236,7 +236,7 @@ export const SCREENSHOT_SPECIFIC_FLAG_DEFINITIONS: readonly ScreenshotSpecificFl
     enumValues: SCREENSHOT_CAPTURE_BACKENDS,
     usageLabel: '--capture-backend runner',
     usageDescription:
-      'Screenshot: on Apple targets capture through the XCTest runner (XCUIScreen), which leaves out the simulator-drawn Dynamic Island, instead of simctl; refused on other platforms, provider sessions and macOS surfaces the helper captures, and with --pixel-density, --screen-mask and --normalize-status-bar',
+      'Use XCTest on local Apple targets to leave out the simulator-drawn Dynamic Island. Unavailable for provider sessions, helper-captured macOS surfaces and requests with --pixel-density, --screen-mask or --normalize-status-bar',
     projectConfig: true,
     recorded: false,
   },

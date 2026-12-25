@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { test, vi } from 'vitest';
+import { AppError } from '@agent-device/kernel/errors';
 import { bindTestCommandHost } from '@agent-device/test-kit';
 import { IOS_TEST_SIMULATOR } from '../core/__tests__/apple-core-stub-helpers.ts';
 import { captureSimulatorScreenshotWithFallback } from '../core/screenshot.ts';
@@ -104,7 +105,13 @@ test('cancellation after a frame and a failed destination write are terminal', a
       simulatorDisplay.run(read, () =>
         captureSimulatorScreenshotWithFallback(IOS_TEST_SIMULATOR, dir, options),
       ),
-      { code: 'EISDIR' },
+      (error: unknown) => {
+        assert(error instanceof AppError);
+        assert.equal(error.code, 'COMMAND_FAILED');
+        return (
+          error.cause instanceof Error && 'code' in error.cause && error.cause.code === 'EISDIR'
+        );
+      },
     );
     await assert.rejects(
       simulatorDisplay.run(

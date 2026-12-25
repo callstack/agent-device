@@ -9,7 +9,13 @@ import { panelContentRotation } from '../core/display-inventory.ts';
 const MAGIC = Buffer.from('ADP1');
 const END = Buffer.from('0000000049454e44ae426082', 'hex');
 export class DisplayMiss extends Error {
-  readonly reason: 'invalid-frame' | 'pipe-closed' | 'read-timeout' | 'preparing' | 'cooldown';
+  readonly reason:
+    | 'invalid-frame'
+    | 'stale-display'
+    | 'pipe-closed'
+    | 'read-timeout'
+    | 'preparing'
+    | 'cooldown';
   constructor(reason: DisplayMiss['reason']) {
     super(reason);
     this.reason = reason;
@@ -17,6 +23,26 @@ export class DisplayMiss extends Error {
 }
 
 export type DisplayFrame = Readonly<{ png: Buffer; displayRotation: DeviceRotation }>;
+
+function wholePixelGrid(
+  width: number,
+  height: number,
+  scale: number,
+  step: number,
+  density: number,
+) {
+  return (
+    width > 0 &&
+    width < height &&
+    height <= 8192 &&
+    width * height <= 16 * 1024 * 1024 &&
+    (scale === 2 || scale === 3) &&
+    (step === 1 || step === scale) &&
+    density * step === scale &&
+    width % step === 0 &&
+    height % step === 0
+  );
+}
 
 function readFrameHeader(header: Buffer, sequence: number, density: number) {
   if (
@@ -28,6 +54,7 @@ function readFrameHeader(header: Buffer, sequence: number, density: number) {
   }
   const size = header.readUInt32BE(8);
   if (size === 0) return undefined;
+  if (size === 0xffffffff) throw new DisplayMiss('stale-display');
   const width = header.readUInt32BE(12);
   const height = header.readUInt32BE(16);
   const scale = header.readUInt32BE(20);
@@ -38,15 +65,7 @@ function readFrameHeader(header: Buffer, sequence: number, density: number) {
     size < 57 ||
     size > 32 * 1024 * 1024 ||
     !displayRotation ||
-    !width ||
-    width >= height ||
-    height > 8192 ||
-    width * height > 16 * 1024 * 1024 ||
-    (scale !== 2 && scale !== 3) ||
-    (step !== 1 && step !== scale) ||
-    density * step !== scale ||
-    width % step ||
-    height % step
+    !wholePixelGrid(width, height, scale, step, density)
   ) {
     throw new DisplayMiss('invalid-frame');
   }

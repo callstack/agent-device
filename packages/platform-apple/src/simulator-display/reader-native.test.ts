@@ -7,7 +7,7 @@ import { runCmd } from '@agent-device/host-kit/command';
 import { mkdtempForTest } from '../__tests__/tmp-dir.ts';
 
 test.skipIf(process.platform !== 'darwin')(
-  'the simulator encoder rotates padded opaque BGRA rows, averages whole pixels and rejects nonopaque frames',
+  'the display reader checks the boot and panels, rotates only opaque pixels and averages whole blocks',
   async () => {
     const dir = await mkdtempForTest('simulator-display-');
     try {
@@ -25,6 +25,8 @@ test.skipIf(process.platform !== 'darwin')(
           '-Werror',
           '-framework',
           'Foundation',
+          '-framework',
+          'IOSurface',
           '-lz',
           '-I',
           path.resolve(import.meta.dirname, '../../../../apple/simulator-framebuffer'),

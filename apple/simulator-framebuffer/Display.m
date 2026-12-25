@@ -79,12 +79,13 @@ static NSData *copyVisibleRows(IOSurfaceRef surface, size_t width, size_t height
     if ([[device UDID] isEqual:udid]) _device = device;
   }
   _io = [_device io];
-  NSArray *ports = [_io ioPorts];
+  // Opening the IO ports populates bootGeneration. Pin the inventory before resolving descriptors.
+  if (![[_io ioPorts] count]) return nil;
   _generation = [_io bootGeneration];
   if (!_generation || ![[_io deviceUDID] isEqual:udid]) return nil;
   NSMutableArray *screens = [NSMutableArray array];
   _ports = [_io deviceIOPorts];
-  for (id port in ports) {
+  for (id port in [_io ioPorts]) {
     id descriptor = [port descriptor];
     if ([descriptor respondsToSelector:@selector(screenProperties)]) [screens addObject:descriptor];
   }
@@ -94,9 +95,13 @@ static NSData *copyVisibleRows(IOSurfaceRef surface, size_t width, size_t height
 }
 
 // Screen descriptors belong to one boot and one port inventory. Their properties are always live.
+- (BOOL)inventoryIsCurrent {
+  return [(NSObject *)_device state] == 3 && [_device io] == _io &&
+    [_io bootGeneration] == _generation && [_io deviceIOPorts] == _ports;
+}
+
 - (id)activeScreen:(id *)properties {
-  if ([(NSObject *)_device state] != 3 || [_device io] != _io ||
-      [_io bootGeneration] != _generation || [_io deviceIOPorts] != _ports) return nil;
+  if (![self inventoryIsCurrent]) return nil;
   id screen = nil;
   for (id descriptor in _screens) {
     id p = [descriptor screenProperties];
@@ -113,9 +118,10 @@ static NSData *copyVisibleRows(IOSurfaceRef surface, size_t width, size_t height
   CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false);
   id before;
   id screen = [self activeScreen:&before];
+  id identity = [before uniqueId];
   const unsigned orientation = [before uiOrientation];
   const double scale = [[before currentMode] preferredUIScale];
-  if (!screen || ![before uniqueId] || orientation < 1 || orientation > 4 ||
+  if (!screen || !identity || orientation < 1 || orientation > 4 ||
       (scale != 2 && scale != 3)) return nil;
   // A non-integral resize belongs to the standard path. This request does not break the pipe.
   if (density != 1 && density != scale) return [NSData data];
@@ -134,7 +140,7 @@ static NSData *copyVisibleRows(IOSurfaceRef surface, size_t width, size_t height
         !supportedLayout(surface)) return nil;
     copy = copyVisibleRows(surface, width, height, changed);
     if (!copy) return nil;
-    __block BOOL matched = NO, replaced = NO;
+    __block BOOL matched = NO;
     dispatch_apply(2, DISPATCH_APPLY_AUTO, ^(size_t work) {
       @autoreleasepool {
         if (work) {
@@ -143,15 +149,14 @@ static NSData *copyVisibleRows(IOSurfaceRef surface, size_t width, size_t height
         }
         id after;
         if ([self activeScreen:&after] != screen ||
-            ![[before uniqueId] isEqual:[after uniqueId]] || orientation != [after uiOrientation] ||
+            ![identity isEqual:[after uniqueId]] || orientation != [after uiOrientation] ||
             scale != [[after currentMode] preferredUIScale] || !CGSizeEqualToSize(size, [after pixelSize])) return;
         IOSurfaceRef current = [screen framebufferSurface];
-        replaced = !current || IOSurfaceGetID(current) != IOSurfaceGetID(surface);
-        matched = !replaced;
+        matched = current && IOSurfaceGetID(current) == IOSurfaceGetID(surface);
       }
     });
     if (!matched) {
-      *changed = replaced;
+      *changed = YES;
       return nil;
     }
   } @finally {
@@ -198,8 +203,10 @@ int main(int argc, char **argv) {
             png = [reader capture:ntohl(request[2]) header:header changed:&changed];
           }
         } while (changed && NSProcessInfo.processInfo.systemUptime < deadline);
-        if (!png || png.length > 32 * 1024 * 1024) return 4;
-        header[2] = htonl((uint32_t)png.length);
+        // A replaced display discards this reader. The next boot can bind immediately.
+        BOOL stale = !png && (changed || ![reader inventoryIsCurrent]);
+        if ((!stale && !png) || png.length > 32 * 1024 * 1024) return 4;
+        header[2] = htonl(stale ? UINT32_MAX : (uint32_t)png.length);
         if (fwrite(header, sizeof(header), 1, stdout) != 1 ||
             (png.length && fwrite(png.bytes, png.length, 1, stdout) != 1) || fflush(stdout)) return 5;
       }

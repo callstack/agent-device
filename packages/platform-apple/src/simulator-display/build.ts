@@ -17,7 +17,7 @@ import {
 
 const BUILD_MS = 30_000;
 
-export function displayCompileArgs(root: string, binary: string) {
+function displayCompileArgs(root: string, binary: string) {
   return [
     '--sdk',
     'macosx',

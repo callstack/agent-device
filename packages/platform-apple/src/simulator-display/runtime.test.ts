@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict';
+import { afterEach, test, vi } from 'vitest';
+import { withAppleRunnerProvider } from '@agent-device/apple-runner';
+import { isRequestCanceledError } from '@agent-device/kernel/errors';
+import { bindTestCommandHost } from '@agent-device/test-kit';
+import { IOS_TEST_SIMULATOR } from '../core/__tests__/apple-core-stub-helpers.ts';
+import { createLocalAppleToolProvider, withAppleToolProvider } from '../core/tool-provider.ts';
+import { buildDisplayReader } from './build.ts';
+import { DisplayMiss, startDisplayReader } from './reader.ts';
+import { createSimulatorDisplayRuntime, simulatorDisplay } from './runtime.ts';
+
+vi.mock('./build.ts', () => ({ buildDisplayReader: vi.fn() }));
+vi.mock('./reader.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./reader.ts')>()),
+  startDisplayReader: vi.fn(),
+}));
+
+bindTestCommandHost();
+
+const device = { ...IOS_TEST_SIMULATOR, id: '00000000-0000-0000-0000-000000000042' };
+const build = vi.mocked(buildDisplayReader);
+const start = vi.mocked(startDisplayReader);
+afterEach(() => {
+  vi.useRealTimers();
+  vi.resetAllMocks();
+});
+
+function fixture() {
+  const runtime = createSimulatorDisplayRuntime();
+  const read = vi.fn(async () => ({
+    png: Buffer.from('ok'),
+    displayRotation: 'portrait' as const,
+  }));
+  const closed: string[] = [];
+  build.mockResolvedValue('/compiled');
+  start.mockImplementation((_, __, id) => {
+    const stopped = Promise.withResolvers<void>();
+    return {
+      read,
+      stopped: stopped.promise,
+      close() {
+        closed.push(id);
+        stopped.resolve();
+        return stopped.promise;
+      },
+    };
+  });
+  const capture = (target = device, signal?: AbortSignal) =>
+    runtime
+      .bind({
+        async captureScreenshot() {
+          const frame = await simulatorDisplay.resolve()!(target, 1, signal);
+          return frame ? { displayRotation: frame.displayRotation } : {};
+        },
+      })
+      .captureScreenshot({ outPath: 'unused' });
+  return { runtime, read, capture, closed };
+}
+
+test('prewarm and capture share a build, each device owns a reader, and each capture reads again', async () => {
+  const { runtime, read, capture, closed } = fixture();
+  const other = { ...device, id: device.id.slice(0, -1) + '3' };
+  const pending = Promise.withResolvers<string>();
+  build.mockReturnValueOnce(pending.promise);
+  runtime.prewarm(device);
+  const shot = capture();
+  assert.equal(build.mock.calls.length, 1);
+  pending.resolve('/compiled');
+  assert.deepEqual(await shot, { displayRotation: 'portrait' });
+  await capture();
+  await capture(other);
+  assert.deepEqual(
+    start.mock.calls.map(([, , id]) => id),
+    [device.id, other.id],
+  );
+  assert.equal(read.mock.calls.length, 3);
+  assert.equal(build.mock.calls.length, 1);
+  await runtime.close();
+  assert.deepEqual(closed, [device.id, other.id]);
+});
+
+test('scoped providers, custom sets and invalid target ids cannot start or use a local reader', async () => {
+  const { runtime, capture } = fixture();
+  const check = async (target = device) => {
+    runtime.prewarm(target);
+    assert.deepEqual(await capture(target), {});
+  };
+  await withAppleToolProvider(createLocalAppleToolProvider(), () => check());
+  await withAppleRunnerProvider(
+    async () => ({}),
+    { deviceId: device.id },
+    () => check(),
+  );
+  await check({ ...device, simulatorSetPath: '/private/another' });
+  await check({ ...device, id: 'booted' });
+  assert.equal(build.mock.calls.length, 0);
+  assert.equal(start.mock.calls.length, 0);
+  await runtime.close();
+});
+
+test('a stale display retires the reader without penalizing a new boot at the same address', async () => {
+  const { runtime, read, capture, closed } = fixture();
+  read.mockRejectedValueOnce(new DisplayMiss('stale-display'));
+  assert.deepEqual(await capture(), {});
+  assert.deepEqual(closed, [device.id]);
+  assert.deepEqual(await capture(), { displayRotation: 'portrait' });
+  assert.equal(start.mock.calls.length, 2);
+  assert.equal(build.mock.calls.length, 1);
+  await runtime.close();
+});
+
+test.each(['read-timeout', 'pipe-closed', 'invalid-frame'] as const)(
+  'a %s backs off and only a missing pipe invalidates the cached binary',
+  async (reason) => {
+    vi.useFakeTimers();
+    const { runtime, read, capture } = fixture();
+    read.mockRejectedValueOnce(new DisplayMiss(reason));
+    assert.deepEqual(await capture(), {});
+    await vi.advanceTimersByTimeAsync(59_999);
+    assert.deepEqual(await capture(), {});
+    assert.equal(start.mock.calls.length, 1);
+    await vi.advanceTimersByTimeAsync(1);
+    assert.deepEqual(await capture(), { displayRotation: 'portrait' });
+    assert.equal(start.mock.calls.length, 2);
+    assert.equal(build.mock.calls.length, reason === 'pipe-closed' ? 2 : 1);
+    await runtime.close();
+  },
+);
+
+test('cancelling a caller leaves the detached build alive until runtime shutdown', async () => {
+  const { runtime, capture } = fixture();
+  const controller = new AbortController();
+  build.mockImplementationOnce(
+    (_, signal) =>
+      new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      }),
+  );
+  const shot = capture(device, controller.signal);
+  controller.abort();
+  await assert.rejects(shot, isRequestCanceledError);
+  const signal = build.mock.calls.at(0)?.[1];
+  assert(signal);
+  assert.equal(signal.aborted, false);
+  await runtime.close();
+  assert.equal(signal.aborted, true);
+  assert.equal(start.mock.calls.length, 0);
+});
