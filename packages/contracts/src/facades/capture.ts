@@ -85,6 +85,8 @@ export {
   assertSnapshotScreenOrigin,
   attachSnapshotViewportEvidence,
   copySnapshotViewportEvidence,
+  attachSnapshotCompleteTree,
+  readSnapshotCompleteTree,
   attachSnapshotTextInputGeometry,
   readSnapshotTextInputGeometry,
   attachSnapshotClickabilityEvidence,

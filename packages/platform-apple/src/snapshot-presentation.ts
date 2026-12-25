@@ -2,6 +2,7 @@ import { isHandheldAppleDevice, type DeviceInfo } from '@agent-device/kernel/dev
 import type {
   IosRunnerQualityPayloadFacts,
   IosSnapshotInput,
+  IosSnapshotRequest,
   IosViewportEvidence,
 } from '@agent-device/contracts/ios-snapshot';
 import type { SnapshotOptions } from '@agent-device/contracts/interactor-types';
@@ -48,6 +49,7 @@ import {
 import { TARGET_ACTIVATION_WIRE_KEY, readTargetActivationFact } from './target-activation.ts';
 import {
   attachSnapshotViewportEvidence,
+  attachSnapshotCompleteTree,
   readSnapshotObservation,
   readSnapshotQualityNotes,
 } from '@agent-device/contracts/capture';
@@ -225,6 +227,7 @@ export function presentAppleRunnerSnapshot(
     // for raw — deriving it here would only repeat that rule (#3182).
     const presentation = presentIosRunnerSnapshot(input, request, runnerFoldPolicy(device));
     attachSnapshotViewportEvidence(presentation.nodes, viewportEvidence);
+    retainDepthLimitedCompleteTree(presentation.nodes, request, result);
     const validatedViewport =
       viewportEvidence.kind === 'reported'
         ? snapshotViewportSizeFrom(presentation.validatedViewport)
@@ -235,6 +238,21 @@ export function presentAppleRunnerSnapshot(
     };
   } catch (error) {
     throwSnapshotPresentationError(error, result);
+  }
+}
+
+function retainDepthLimitedCompleteTree(
+  nodes: RawSnapshotNode[],
+  request: IosSnapshotRequest,
+  result: AppleRunnerSnapshotResult,
+): void {
+  if (
+    request.projection === 'regular' &&
+    request.depth !== null &&
+    result.truncated === false &&
+    result.qualityPayload?.truncated === false
+  ) {
+    attachSnapshotCompleteTree(nodes, result.qualityPayload.nodes);
   }
 }
 

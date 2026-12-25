@@ -2,6 +2,7 @@ import type {
   IosTargetActivation,
   PresentedSurface,
   Point,
+  RawSnapshotNode,
   SnapshotKeyboardBandFact,
   SnapshotNode,
   SnapshotPresentation,
@@ -197,6 +198,8 @@ export type ResolvedInteractionTarget =
        * (#1654), which no reconciliation chose.
        */
       adoptedFrom?: RefObservationSource;
+      /** Private complete capture that issued the ref, not a later observation. */
+      completeTree?: readonly RawSnapshotNode[];
     }
   | {
       kind: 'selector';
