@@ -84,11 +84,14 @@ test('a command capture leaves another owner helper running after cancellation',
 
   stalledCommands.push('snapshot');
   const capture = snapshotAndroid(device, { ...options, signal: controller.signal });
-  await vi.waitFor(() =>
-    assert.equal(sessionRequests.filter((command) => command.startsWith('snapshot')).length, 2),
-  );
-  controller.abort(cancellation);
-  await assert.rejects(capture, cancellation);
+  await Promise.all([
+    assert.rejects(capture, cancellation),
+    vi
+      .waitFor(() =>
+        assert.equal(sessionRequests.filter((command) => command.startsWith('snapshot')).length, 2),
+      )
+      .finally(() => controller.abort(cancellation)),
+  ]);
   stalledCommands.length = 0;
   assert.equal(answers.mock.calls.length, 1);
   const next = await snapshotAndroid(device, { ...options, helperSessionScope: 'daemon-session' });
