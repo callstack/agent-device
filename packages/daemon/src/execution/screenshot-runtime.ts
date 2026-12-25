@@ -489,7 +489,8 @@ function createBoundScreenshotBackend(
         });
         crop.run.warnings.push(...buildScreenshotCropWarnings(outcome));
       }
-      return readScreenshotCaptureFacts(facts);
+      const metadata = readScreenshotCaptureFacts(facts);
+      return Object.keys(metadata).length ? metadata : undefined;
     },
   };
 }
