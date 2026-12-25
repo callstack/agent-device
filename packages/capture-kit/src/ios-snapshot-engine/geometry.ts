@@ -7,6 +7,8 @@ import {
 import {
   areRectsApproximatelyEqual,
   attachSnapshotNodeFloatingBars,
+  findSameFrameControl,
+  withSnapshotNodeCutControl,
 } from '@agent-device/kernel/rect-center';
 import { normalizeType } from '@agent-device/contracts/snapshot';
 import { validateIosSnapshotGraph } from './graph.ts';
@@ -327,4 +329,47 @@ function isBarContent(type: string | undefined): boolean {
 function touchReachOf({ x, y, width, height }: Rect): Rect {
   const reach = FLOATING_BAR_TOUCH_CLEARANCE;
   return { x: x - reach, y: y - reach, width: width + 2 * reach, height: height + 2 * reach };
+}
+
+/**
+ * Keeps on each row without an identifier the identified control that `maximumDepth` cut from it.
+ * `complete` is the whole tree. A row that has no single counterpart there keeps none.
+ */
+export function markIosCutControls(
+  nodes: readonly RawSnapshotNode[],
+  complete: readonly RawSnapshotNode[] | undefined,
+  maximumDepth: number | null,
+): RawSnapshotNode[] {
+  if (!complete || maximumDepth === null) return [...nodes];
+  const childrenByParent = collectChildrenByParent(complete);
+  const counterparts = new Map<string, RawSnapshotNode | null>();
+  for (const node of complete) {
+    const key = capturedIdentity(node);
+    counterparts.set(key, counterparts.has(key) ? null : node);
+  }
+  return nodes.map((node) => {
+    const owner = node.identifier?.trim() ? null : counterparts.get(capturedIdentity(node));
+    if (!owner) return node;
+    const control = findSameFrameControl(
+      owner,
+      (parent) => childrenByParent.get(parent.index) ?? [],
+    );
+    const deepestKept = depthOf(owner) + maximumDepth - depthOf(node);
+    if (!control?.identifier?.trim() || depthOf(control) <= deepestKept) return node;
+    return withSnapshotNodeCutControl(node, control);
+  });
+}
+
+function depthOf(node: RawSnapshotNode): number {
+  return node.depth ?? 0;
+}
+
+function capturedIdentity({ type, identifier, label, value, rect }: RawSnapshotNode): string {
+  return JSON.stringify([
+    type,
+    identifier,
+    label,
+    value,
+    rect && [rect.x, rect.y, rect.width, rect.height],
+  ]);
 }

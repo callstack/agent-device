@@ -108,11 +108,12 @@ export function interiorCoordinate(origin: number, size: number): number {
 
 const nodeInteractionBounds = Symbol('snapshotNodeInteractionBounds');
 const nodeFloatingBars = Symbol('snapshotNodeFloatingBars');
-const nodeCutControls = Symbol('snapshotNodeCutControls');
-type NodeWithInteractionBounds = RawSnapshotNode & {
+const nodeCutControl = Symbol('snapshotNodeCutControl');
+const PRIVATE_FACTS = [nodeInteractionBounds, nodeFloatingBars, nodeCutControl] as const;
+type NodeWithPrivateFacts = RawSnapshotNode & {
   [nodeInteractionBounds]?: Rect;
   [nodeFloatingBars]?: SnapshotNodeFloatingBars;
-  [nodeCutControls]?: readonly RawSnapshotNode[];
+  [nodeCutControl]?: RawSnapshotNode;
 };
 
 /** Enumerable symbols survive node spreads while staying outside JSON snapshot output. */
@@ -125,7 +126,7 @@ export function attachSnapshotNodeInteractionBounds<T extends RawSnapshotNode>(
 }
 
 export function readSnapshotNodeInteractionBounds(node: RawSnapshotNode): Rect | undefined {
-  return (node as NodeWithInteractionBounds)[nodeInteractionBounds];
+  return (node as NodeWithPrivateFacts)[nodeInteractionBounds];
 }
 
 /** What a floating bar means for one node, kept the same way as its input bounds. */
@@ -150,36 +151,63 @@ export function attachSnapshotNodeFloatingBars<T extends RawSnapshotNode>(
 export function readSnapshotNodeFloatingBars(
   node: RawSnapshotNode,
 ): SnapshotNodeFloatingBars | undefined {
-  return (node as NodeWithInteractionBounds)[nodeFloatingBars];
+  return (node as NodeWithPrivateFacts)[nodeFloatingBars];
 }
 
-/** Keeps the descendants with this node's frame that a depth limit cut from the presented tree. */
-export function attachSnapshotNodeCutControls<T extends RawSnapshotNode>(
+/**
+ * Keeps on a row the control that a depth limit cut from it, kept the same way as its input bounds.
+ * A press of the row in the whole tree resolves to this control.
+ */
+export function withSnapshotNodeCutControl<T extends RawSnapshotNode>(
   node: T,
-  controls: readonly RawSnapshotNode[],
+  control: RawSnapshotNode | undefined,
 ): T {
-  Object.defineProperty(node, nodeCutControls, { value: controls, enumerable: true });
-  return node;
+  if (control === readSnapshotNodeCutControl(node)) return node;
+  return { ...node, [nodeCutControl]: control };
 }
 
-export function readSnapshotNodeCutControls(
+export function readSnapshotNodeCutControl(
   node: Partial<RawSnapshotNode>,
-): readonly RawSnapshotNode[] {
-  return (node as NodeWithInteractionBounds)[nodeCutControls] ?? [];
+): RawSnapshotNode | undefined {
+  return (node as NodeWithPrivateFacts)[nodeCutControl];
 }
 
-/** structuredClone omits symbol properties, so cloned session nodes need their input authority restored. */
-export function copySnapshotNodeInteractionBounds(
+/** structuredClone omits symbol properties, so cloned session nodes need their private facts restored. */
+export function copySnapshotNodePrivateFacts(
   source: readonly RawSnapshotNode[],
   target: readonly RawSnapshotNode[],
 ): void {
   for (const [index, node] of source.entries()) {
-    const bounds = readSnapshotNodeInteractionBounds(node);
     const copy = target[index];
-    if (bounds && copy) attachSnapshotNodeInteractionBounds(copy, bounds);
-    const bars = readSnapshotNodeFloatingBars(node);
-    if (bars && copy) attachSnapshotNodeFloatingBars(copy, bars);
-    const controls = readSnapshotNodeCutControls(node);
-    if (controls.length > 0 && copy) attachSnapshotNodeCutControls(copy, controls);
+    if (!copy) continue;
+    for (const fact of PRIVATE_FACTS) {
+      const value = (node as NodeWithPrivateFacts)[fact];
+      if (value) Object.defineProperty(copy, fact, { value, enumerable: true });
+    }
   }
+}
+
+/**
+ * The control a touch on `node` reaches: the end of the chain where each step has exactly one
+ * hittable child with the node's frame. Null when the first step has none, or several.
+ */
+export function findSameFrameControl<T extends RawSnapshotNode>(
+  node: T,
+  childrenOf: (node: T) => readonly T[],
+): T | null {
+  const frame = normalizeRect(node.rect);
+  if (!frame) return null;
+  let current = node;
+  const visited = new Set<number>();
+  while (!visited.has(current.index)) {
+    visited.add(current.index);
+    const [child, ...others] = childrenOf(current).filter(
+      (candidate) =>
+        candidate.hittable &&
+        areRectsApproximatelyEqual(normalizeRect(candidate.rect) ?? undefined, frame),
+    );
+    if (!child || others.length > 0) break;
+    current = child;
+  }
+  return current === node ? null : current;
 }

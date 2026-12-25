@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import { expect, test } from 'vitest';
 import {
   areCapturedRectsAtSamePosition,
-  attachSnapshotNodeCutControls,
   attachSnapshotNodeFloatingBars,
   attachSnapshotNodeInteractionBounds,
-  readSnapshotNodeCutControls,
+  readSnapshotNodeCutControl,
   readSnapshotNodeFloatingBars,
   readSnapshotNodeInteractionBounds,
-  copySnapshotNodeInteractionBounds,
+  withSnapshotNodeCutControl,
+  copySnapshotNodePrivateFacts,
   interiorCoordinate,
   pointInsideRect,
 } from './rect-center.ts';
@@ -87,35 +87,29 @@ test('the comparison is symmetric', () => {
   );
 });
 
-test('input bounds and bar areas survive node spreads and explicit clone restoration without changing JSON', () => {
+test('input bounds, bar areas and a cut control survive node spreads and explicit clone restoration without changing JSON', () => {
   const bounds = { x: 0, y: 0, width: 100, height: 80 };
   const bars = { areas: [{ x: 0, y: 60, width: 100, height: 20 }], inner: [] };
+  const control = { index: 1, identifier: 'general' };
   const source = [
-    attachSnapshotNodeFloatingBars(
-      attachSnapshotNodeInteractionBounds(
-        { index: 0, rect: { x: 0, y: 70, width: 100, height: 30 } },
-        bounds,
+    withSnapshotNodeCutControl(
+      attachSnapshotNodeFloatingBars(
+        attachSnapshotNodeInteractionBounds(
+          { index: 0, rect: { x: 0, y: 70, width: 100, height: 30 } },
+          bounds,
+        ),
+        bars,
       ),
-      bars,
+      control,
     ),
   ];
   assert.deepEqual(readSnapshotNodeInteractionBounds({ ...source[0]! }), bounds);
   const cloned = structuredClone(source);
-  copySnapshotNodeInteractionBounds(source, cloned);
+  copySnapshotNodePrivateFacts(source, cloned);
   assert.deepEqual(readSnapshotNodeInteractionBounds(cloned[0]!), bounds);
   assert.deepEqual(readSnapshotNodeFloatingBars(cloned[0]!), bars);
+  assert.deepEqual(readSnapshotNodeCutControl(cloned[0]!), control);
   assert.deepEqual(JSON.parse(JSON.stringify(source)), [
     { index: 0, rect: { x: 0, y: 70, width: 100, height: 30 } },
   ]);
-});
-
-test('cut controls survive node spreads and explicit clone restoration without changing JSON', () => {
-  const controls = [{ index: 1, identifier: 'general', rect: CAPTURED }];
-  const source = [attachSnapshotNodeCutControls({ index: 0, rect: CAPTURED }, controls)];
-  assert.deepEqual(readSnapshotNodeCutControls({ ...source[0]! }), controls);
-  const cloned = structuredClone(source);
-  assert.deepEqual(readSnapshotNodeCutControls(cloned[0]!), []);
-  copySnapshotNodeInteractionBounds(source, cloned);
-  assert.deepEqual(readSnapshotNodeCutControls(cloned[0]!), controls);
-  assert.deepEqual(JSON.parse(JSON.stringify(source)), [{ index: 0, rect: CAPTURED }]);
 });

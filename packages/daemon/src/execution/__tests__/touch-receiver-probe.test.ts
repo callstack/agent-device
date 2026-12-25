@@ -1,7 +1,7 @@
 import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import { AppError } from '@agent-device/kernel/errors';
-import { attachSnapshotNodeCutControls } from '@agent-device/kernel/rect-center';
+import { withSnapshotNodeCutControl } from '@agent-device/kernel/rect-center';
 import { IOS_DEVICE, IOS_SIMULATOR } from '@agent-device/test-kit';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type {
@@ -306,31 +306,29 @@ const ROW_CHAIN = [
   { identifier: 'com.apple.settings.sidebar.collectionView', rect: SCREEN },
 ];
 
-function cutRow(controls: Array<{ identifier?: string; label?: string; rect: typeof ROW }>) {
-  return attachSnapshotNodeCutControls(
+function cutRow(control?: { identifier?: string; label?: string; rect: typeof ROW }) {
+  return withSnapshotNodeCutControl(
     { index: 3, type: 'Cell', label: 'General', rect: ROW },
-    controls.map((control, index) => ({ index: index + 4, type: 'Button', ...control })),
+    control && { index: 4, type: 'Button', ...control },
   );
 }
 
-test('classifyTouchReceiverReading: the control a depth limit cut from the target is the target', () => {
+test('classifyTouchReceiverReading: a row is judged as the control a depth limit cut from it', () => {
   const reading = measured(...ROW_CHAIN);
-  assert.deepEqual(classifyTouchReceiverReading(reading, cutRow([GENERAL])), { kind: 'target' });
-  assert.deepEqual(classifyTouchReceiverReading(reading, cutRow([])), {
+  assert.deepEqual(classifyTouchReceiverReading(reading, cutRow(GENERAL)), { kind: 'target' });
+  assert.deepEqual(classifyTouchReceiverReading(reading, cutRow()), {
     kind: 'other',
     receiver: GENERAL,
   });
 });
 
-test('classifyTouchReceiverReading: a hit that differs from the cut control is the receiver', () => {
-  const row = cutRow([GENERAL]);
+test('classifyTouchReceiverReading: a control of another identity than the cut one is the receiver', () => {
   for (const blocker of [
     { ...GENERAL, identifier: 'settle-blocker' },
-    { ...GENERAL, label: 'Overlay' },
-    { identifier: GENERAL.identifier, rect: ROW },
-    { ...GENERAL, rect: { ...ROW, y: ROW.y + 2 } },
+    { identifier: 'settle-blocker', rect: ROW },
+    { label: 'Overlay', rect: ROW },
   ]) {
-    assert.deepEqual(classifyTouchReceiverReading(measured(blocker, ...ROW_CHAIN), row), {
+    assert.deepEqual(classifyTouchReceiverReading(measured(blocker), cutRow(GENERAL)), {
       kind: 'other',
       receiver: blocker,
     });

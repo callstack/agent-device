@@ -6,7 +6,11 @@ import type {
 } from '@agent-device/kernel/snapshot';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 import { findNodeByRef, hasSnapshotRef, normalizeRef } from '@agent-device/kernel/snapshot';
-import { resolveRectCenter } from '@agent-device/kernel/rect-center';
+import {
+  readSnapshotNodeCutControl,
+  resolveRectCenter,
+  withSnapshotNodeCutControl,
+} from '@agent-device/kernel/rect-center';
 import type {
   AgentDeviceRuntime,
   CommandContext,
@@ -223,7 +227,16 @@ function reconcileFreshObservation(params: {
       readNodeLocalIdentity(observed.resolved.node),
     )
   ) {
-    return { snapshot: observation, resolved: observed.resolved, adoptedFrom: 'observation' };
+    // The control a depth limit cut is evidence of the capture that issued the ref, not of this one.
+    const node = withSnapshotNodeCutControl(
+      observed.resolved.node,
+      readSnapshotNodeCutControl(authorized.node),
+    );
+    return {
+      snapshot: observation,
+      resolved: { ...observed.resolved, node },
+      adoptedFrom: 'observation',
+    };
   }
   return { snapshot: frameTree, resolved: authorized, adoptedFrom: 'authorized-frame' };
 }

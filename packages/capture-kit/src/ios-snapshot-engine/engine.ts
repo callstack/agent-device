@@ -16,8 +16,7 @@ import {
 } from '@agent-device/kernel/snapshot';
 import { buildIosInteractiveSnapshotPresentation } from './semantic-index.ts';
 import { validateIosSnapshotGraph } from './graph.ts';
-import { markIosCutControls } from './cut-controls.ts';
-import { foldIosSnapshot, markIosFloatingBarAreas } from './geometry.ts';
+import { foldIosSnapshot, markIosCutControls, markIosFloatingBarAreas } from './geometry.ts';
 import { collectPresentedSurface, type PresentedSurfaceCompleteness } from './geometry-policy.ts';
 import { resolveIosViewport, validateIosPayload } from './invariants.ts';
 import { projectIosQualitySnapshot, projectIosSnapshot } from './projection.ts';

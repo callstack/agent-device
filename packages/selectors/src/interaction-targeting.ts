@@ -9,6 +9,7 @@ import {
 import { isSnapshotNodeInteractionBlocked } from '@agent-device/capture-kit/snapshot-occlusion';
 import {
   areRectsApproximatelyEqual,
+  findSameFrameControl,
   normalizeRect,
   resolveRectCenter,
 } from '@agent-device/kernel/rect-center';
@@ -334,28 +335,12 @@ function findPreferredActionableDescendant(
   node: SnapshotNode,
   index: ActionableTouchIndex | undefined,
 ): SnapshotNode | null {
-  const targetRect = normalizeRect(node.rect);
-  if (!targetRect) return null;
-
-  let current = node;
-  const visited = new Set<number>();
-  while (!visited.has(current.index)) {
-    visited.add(current.index);
-    const children = index
-      ? (index.childrenByParentIndex.get(current.index) ?? [])
-      : nodes.filter((candidate) => candidate.parentIndex === current.index);
-    const sameRectChildren = children.filter((candidate) => {
-      if (!candidate.hittable || isSnapshotNodeInteractionBlocked(candidate)) return false;
-      const candidateRect = normalizeRect(candidate.rect);
-      return candidateRect ? areRectsApproximatelyEqual(candidateRect, targetRect) : false;
-    });
-    if (sameRectChildren.length !== 1) {
-      break;
-    }
-    current = sameRectChildren[0]!;
-  }
-
-  return current === node ? null : current;
+  return findSameFrameControl(node, (parent) =>
+    (index
+      ? (index.childrenByParentIndex.get(parent.index) ?? [])
+      : nodes.filter((candidate) => candidate.parentIndex === parent.index)
+    ).filter((candidate) => !isSnapshotNodeInteractionBlocked(candidate)),
+  );
 }
 
 function isOverlyBroadAncestor(
