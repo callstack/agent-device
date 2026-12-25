@@ -25,6 +25,8 @@ import {
 } from './adb-executor.ts';
 import { androidAppsDiscoveryHint, resolveAndroidApp } from './app-deployment-resolution.ts';
 import { isAmStartError } from './app-parsers.ts';
+import { launchUntilCrashDialog } from './launch-crash-dialog.ts';
+import { launchesForChosenUser } from './launch-observation.ts';
 import { androidLaunchCategory, resolveAndroidLauncher } from './launcher-categories.ts';
 import {
   createAndroidWindowDumpReader,
@@ -142,8 +144,15 @@ async function ensureAndroidLocalhostReverse(
 
 type AndroidLaunchOptions = OpenAndroidAppOptions & { signal: AbortSignal };
 
-type AndroidLaunchResult = AndroidAdbExecutorResult &
+/** The launch never answered: the app crashed first and the system shows its crash dialog. */
+type AndroidCrashedLaunch = Readonly<{ endedBy: 'crash-dialog'; launchedAppBundleId: string }>;
+
+type AndroidLaunchResult = (AndroidAdbExecutorResult | AndroidCrashedLaunch) &
   Pick<ApplicationLaunchReport, 'otherLauncherActivities'>;
+
+function crashedLaunch(launchedAppBundleId: string): AndroidCrashedLaunch {
+  return { endedBy: 'crash-dialog', launchedAppBundleId };
+}
 
 export type OpenAndroidAppOptions = {
   signal?: AbortSignal;
@@ -205,7 +214,7 @@ export async function openAndroidApp(
   signal.throwIfAborted();
   const { otherLauncherActivities } = result;
   return {
-    launchedAppBundleId: launchedAndroidPackage(result),
+    ...('endedBy' in result ? result : { launchedAppBundleId: launchedAndroidPackage(result) }),
     ...(otherLauncherActivities?.length ? { otherLauncherActivities } : {}),
   };
 }
@@ -250,7 +259,7 @@ async function tryAndroidHelperLaunch(
   device: DeviceInfo,
   app: string,
   options: AndroidLaunchOptions,
-): Promise<AndroidAdbExecutorResult | undefined> {
+): Promise<AndroidLaunchResult | undefined> {
   const packageName = app.trim();
   if (
     device.target === 'tv' ||
@@ -262,11 +271,15 @@ async function tryAndroidHelperLaunch(
     return undefined;
   const { runAndroidAutomationHelper } = await import('./automation-helper.ts');
   const deadline = Deadline.fromTimeoutMs(ANDROID_HELPER_OPEN_TIMEOUT_MS);
-  const result = await runAndroidAutomationHelper(device, {
-    action: 'app',
-    signal: options.signal,
-    input: { kind: 'open', packageName },
-  });
+  const launched = await launchUntilCrashDialog(device, packageName, options.signal, (signal) =>
+    runAndroidAutomationHelper(device, {
+      action: 'app',
+      signal,
+      input: { kind: 'open', packageName },
+    }),
+  );
+  if (launched.kind === 'crash-dialog') return crashedLaunch(packageName);
+  const result = launched.answer;
   // The helper launches only an app with a single candidate activity. Otherwise it started
   // nothing, and the adb route chooses the activity or reports why there is none.
   if (!result || result.kind === 'component-unavailable') return undefined;
@@ -435,15 +448,16 @@ async function startAndroidPackage(
   category: string,
   target: string[],
   options: AndroidLaunchOptions,
-): Promise<AndroidAdbExecutorResult> {
+): Promise<AndroidLaunchResult> {
+  const args = ['-a', 'android.intent.action.MAIN', '-c', category, ...target];
   try {
-    const result = await launchAndroidActivity(device, options, [
-      '-a',
-      'android.intent.action.MAIN',
-      '-c',
-      category,
-      ...target,
-    ]);
+    const start = (signal: AbortSignal) =>
+      launchAndroidActivity(device, { ...options, signal }, args);
+    const launched = launchesForChosenUser(options.launchArgs)
+      ? ({ kind: 'answered', answer: await start(options.signal) } as const)
+      : await launchUntilCrashDialog(device, packageName, options.signal, start);
+    if (launched.kind === 'crash-dialog') return crashedLaunch(packageName);
+    const result = launched.answer;
     if (isAmStartError(result.stdout, result.stderr)) {
       throw androidAdbResultError(`Failed to launch ${packageName}`, result);
     }

@@ -3,17 +3,23 @@ import assert from 'node:assert/strict';
 import { openAndroidApp } from '../app-lifecycle.ts';
 import { fakeActivityQuery, withFakeAdb } from './test-utils/fake-adb.ts';
 
-test('openAndroidApp shares the request signal across resolution and launch', async () => {
-  const { signal } = new AbortController();
+test('openAndroidApp shares the request cancellation across resolution and launch', async () => {
+  const controller = new AbortController();
+  const signals: Array<AbortSignal | undefined> = [];
   await withFakeAdb(
     (args, options) => {
-      assert.equal(options?.signal, signal);
+      signals.push(options?.signal);
       return fakeActivityQuery(args) ?? 'Status: timeout\nActivity: com.example.app/.Main';
     },
     async ({ device, calls }) => {
-      const opened = await openAndroidApp(device, 'com.example.app', { signal });
+      const opened = await openAndroidApp(device, 'com.example.app', {
+        signal: controller.signal,
+      });
       assert.equal(opened.launchedAppBundleId, 'com.example.app');
       assert.equal(calls.filter((args) => args[2] === 'start').length, 1);
+      assert.equal(signals.length, calls.length);
+      controller.abort();
+      assert.ok(signals.every((signal) => signal?.aborted));
     },
   );
 });
@@ -35,7 +41,7 @@ test('an aborted open does not start a boot poll', async () => {
 });
 
 test('activity launch and its missing-package probe share cancellation', async () => {
-  const { signal } = new AbortController();
+  const controller = new AbortController();
   const signals: Array<AbortSignal | undefined> = [];
   await withFakeAdb(
     (args, options) => {
@@ -44,10 +50,17 @@ test('activity launch and its missing-package probe share cancellation', async (
     },
     async ({ device }) => {
       await assert.rejects(
-        openAndroidApp(device, 'com.example.app', { activity: '.Main', signal }),
+        openAndroidApp(device, 'com.example.app', {
+          activity: '.Main',
+          signal: controller.signal,
+        }),
         { code: 'APP_NOT_INSTALLED' },
       );
-      assert.deepEqual(signals, [signal, signal]);
+      controller.abort();
+      assert.deepEqual(
+        signals.map((signal) => signal?.aborted),
+        [true, true],
+      );
     },
   );
 });

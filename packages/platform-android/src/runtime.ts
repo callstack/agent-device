@@ -538,14 +538,14 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
                   const { appBundleId, launchedAtMs } = input ?? {};
                   if (appBundleId && launchedAtMs !== undefined) {
                     const { readAndroidLaunchEnded } = await import('./launch-ended.ts');
+                    const { readAndroidLaunchCrashDialog } =
+                      await import('./launch-crash-dialog.ts');
                     const launch = { packageName: appBundleId, launchedAtMs };
-                    return (await readAndroidLaunchEnded(
-                      request.device,
-                      launch,
-                      request.scope.signal,
-                    ))
-                      ? { applicationState: 'notRunning' }
-                      : {};
+                    const { signal } = request.scope;
+                    const ended =
+                      (await readAndroidLaunchEnded(request.device, launch, signal)) ||
+                      (await readAndroidLaunchCrashDialog(request.device, launch, signal));
+                    return ended ? { applicationState: 'notRunning' } : {};
                   }
                   const { runAndroidAdb } = await import('./adb.ts');
                   return await readAndroidAppStateWithExecutor(

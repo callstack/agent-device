@@ -500,6 +500,25 @@ test.each<[string, string | undefined, string[], boolean]>([
   expect(outcome.launchedAtMs !== undefined).toBe(evidence);
 });
 
+test('a launch that ended in a crash dialog dispatches nothing more to the crashed app', async () => {
+  const { calls, framePerfResets, lifecycle } = createLifecycle({
+    open: async (app) => {
+      calls.push(`open:${app}`);
+      return { launchedAppBundleId: 'com.example.app', endedBy: 'crash-dialog' };
+    },
+  });
+  const outcome = await lifecycle.openApplication(
+    openInput({ runtimeLaunchUrl: 'example://after-open', enableTestIme: true }),
+  );
+  expect(calls).toEqual(['open:com.example.app', 'activate-test-ime']);
+  expect(framePerfResets).toEqual([]);
+  expect(outcome).toMatchObject({
+    appBundleId: 'com.example.app',
+    launchedAtMs: expect.any(Number),
+    timing: { postOpenObservation: 'unobservable' },
+  });
+});
+
 test('an Android intent relaunch that resumes no app closes nothing and stays unidentified', async () => {
   const { calls, lifecycle } = createLifecycle({ openedAppBundleId: undefined });
 

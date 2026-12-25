@@ -786,25 +786,38 @@ test('only explicit clipboard inspections probe the active keyboard', async () =
   expect(probeClipboardRead.mock.calls).toEqual([[ANDROID_EMULATOR, 'live']]);
 });
 
-test('a launch state read asks for the exit records of that package only', async () => {
-  const execAdb = vi.fn(async () => ({ exitCode: 0, stdout: '', stderr: '' }));
+test.each([
+  ['no evidence', '', {}],
+  [
+    'the crash dialog that the system holds for its process',
+    '0\n  *APP* UID 10271 ProcessRecord{34582dc 4242:com.example.app/u0a271}\n' +
+      '    user #0 uid=10271 gids={50271}\n    startElapsedTime=-1s500ms\n' +
+      '     mCrashing=true [com.android.server.am.AppErrorDialog@fa3774f] mNotResponding=false\n@end\n',
+    { applicationState: 'notRunning' },
+  ],
+])('a launch state read of one package reports %s', async (_label, processes, state) => {
+  const execAdb = vi.fn(async ({ command }: { command: readonly string[] }) => ({
+    exitCode: 0,
+    stdout: command[1]?.includes('activity processes') ? processes : '',
+    stderr: '',
+  }));
   bindAndroidAdbHostStub({ execAdb });
   const binding = await bindOrdinary(
     createAndroidPlatformRuntime(androidRuntimeHost()),
     ANDROID_EMULATOR,
   );
-  await expect(
-    binding.operations.appState?.({
-      appBundleId: 'com.example.app',
-      launchedAtMs: performance.now(),
-    }),
-  ).resolves.toEqual({});
-  expect(execAdb).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({
-      command: ['shell', expect.stringContaining("dumpsys activity exit-info 'com.example.app'")],
-    }),
-    expect.objectContaining({ timeoutMs: 3_000, signal: expect.any(AbortSignal) }),
-  );
+  const launch = { appBundleId: 'com.example.app', launchedAtMs: performance.now() - 3_000 };
+  await expect(binding.operations.appState?.(launch)).resolves.toEqual(state);
+  for (const [index, read] of ['exit-info', 'processes'].entries()) {
+    expect(execAdb).toHaveBeenNthCalledWith(
+      index + 1,
+      expect.objectContaining({
+        command: ['shell', expect.stringContaining(`dumpsys activity ${read} 'com.example.app'`)],
+      }),
+      expect.objectContaining({ timeoutMs: 3_000, signal: expect.any(AbortSignal) }),
+    );
+  }
+  expect(execAdb).toHaveBeenCalledTimes(2);
 });
 
 test('a missing IME artifact leaves unrelated operations available without blaming adb', async () => {
