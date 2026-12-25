@@ -1,4 +1,4 @@
-import { expect, test, vi } from 'vitest';
+import { expect, onTestFinished, test, vi } from 'vitest';
 import type { Interactor } from '@agent-device/contracts/interactor-types';
 import {
   HARDWARE_BUTTON_NAMES,
@@ -787,6 +787,10 @@ test('only explicit clipboard inspections probe the active keyboard', async () =
 });
 
 test('a launch state read asks for the exit records of that package only', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
   const execAdb = vi.fn(async () => ({ exitCode: 0, stdout: '', stderr: '' }));
   bindAndroidAdbHostStub({ execAdb });
   const binding = await bindOrdinary(
