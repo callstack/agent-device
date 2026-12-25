@@ -12,6 +12,7 @@ The runner surface amendment is dated 2026-10-31.
 The pose panel acceptance amendment is dated 2026-11-23. It adds an exception to the rejected pose-to-panel map.
 This ADR covers iPhone Duo (iOS 27.1, `iPhone19,4`) and Apple devices with more than one integrated CoreDevice display.
 The amendment below also covers foldable Android emulators.
+The single-panel capture amendment dated 2026-12-25 also covers local iPhone and iPad simulators.
 
 An iPhone Duo has Apple's **outer display** and **inner display**.
 It lights one panel at a time according to device pose.
@@ -28,7 +29,7 @@ Only inference answers the second question.
 | More than one integrated panel | Pass `--display=<panel name>` on every `simctl io screenshot`. Never use the implicit default. |
 | Zero or multiple lit panels with a `primary` panel | Name the `primary` panel. Emit `apple_display_capture_ambiguous`. Report pose as `unknown`. |
 | No sole lit panel and no `primary` panel | Refuse with `COMMAND_FAILED` and `details.reason: capture-panel-unidentified`. Never choose a panel by array order. |
-| One integrated panel | Preserve pre-panel behavior exactly: no display flag, no pose, unchanged scale probe. Once a resolved table shows one panel, read the table beside the capture for `displayRotation` only. |
+| One integrated panel | Omit the display flag and pose. For eligible local simulators, read rotation and scale from the live display. For `simctl`, keep the scale probe and parallel rotation read. |
 | Density normalization | Use the captured panel's `pointScale`. For runner fallback, use that capture's reported pixels-per-point. |
 | Pose report | From panel power alone, report only `closed`, `fully-open`, or `unknown`, never a narrower pose. `fold` reports an exact pose only after hinge readings verify it. |
 | Pose request | `agent-device fold <closed\|half-open\|open>` sends private HID inside the simulator. Then it reads the hinge angle back inside the simulator until the angle agrees. For `half-open`, two consecutive readings must agree. If the readings never agree, refuse the pose. |
@@ -772,7 +773,7 @@ Consequences:
 
 This amendment narrows the capture rule "first resolve the panel table" to devices known to be single-panel.
 The display inventory caches each device's multi-panel verdict from its latest resolved table for the daemon's lifetime; an unresolved read does not change it.
-When the verdict is single-panel, the capture names no display, so the table read only supplies `displayRotation`.
+When the verdict is single-panel, a `simctl` capture names no display, so the table read only supplies `displayRotation`.
 That read then starts beside `simctl io screenshot` with a 2s budget, in both simulator sets.
 A read still running 250ms after the image is written and the status bar is released is aborted, and the capture reports no rotation, as for an unresolved table.
 A multi-panel device or a device with no resolved verdict keeps the read before the capture, so a fold still names the lit panel.
@@ -783,3 +784,22 @@ Rejected alternatives:
 
 - **A cached panel table: rejected.** The lit panel changes on a fold, and rotation changes without an agent-device command.
 - **Waiting for the read without a bound: rejected.** Rotation is optional metadata and must not delay the image.
+
+## Amendment: read a single live simulator display (2026-12-25)
+
+This amendment limits the parallel table read and the scale probe to the standard capture path.
+After a resolved table identifies one integrated panel, the local default simulator set can use the live display for an unmasked, unnormalized iPhone or iPad screenshot at 1× or native density.
+Under the status-bar lock, verify the boot, ports, lit panel, orientation, scale and surface for each capture.
+Use the frame's rotation and scale to save an upright image.
+A frame carries its own rotation, so it needs no further CoreDevice read.
+
+Starting two tools per capture costs more than reading and encoding the frame.
+A cached frame or rotation can miss changes outside the session.
+The guest compositor omitted content visible in Simulator.
+The host display includes visible system chrome, including an idle Dynamic Island that some versions of `simctl` omit.
+Report `simulatorCaptureSource` so callers can distinguish those images.
+Normalized comparisons keep the standard path.
+
+If the display cannot prove a frame before the write, use the standard capture path.
+That path still resolves other panels and handles unavailable host features.
+Cancellation and write failures are terminal.

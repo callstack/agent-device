@@ -34,6 +34,15 @@ Use a local daemon with trusted APKs only.
 | A stopped daemon owns an instance | Check the absolute home path from the root. Reject links and replaceable ancestors before storage access. Verify that the home, APKSim storage and owner directories belong to the process user and reject links and group or world write access. Send `quit` only through the hard link to the registered socket in the directory for that daemon PID and start time. |
 | An APK supplies native libraries | Validate all ZIP entries before selection. Stage only direct `lib/<host ABI>/*.so` files. Check the install directory and its parents. Reject links and other writable owners. Preserve existing libraries. Rename the staged directory into the empty ABI directory. On failure, remove only owned staging. Keep the installation and skip launch. |
 
+## iOS simulator screenshots
+
+| Condition | Required action |
+| --- | --- |
+| The local runtime reads a display | Require one integrated panel in the default simulator set. Refuse scoped tool and runner providers. Bind the reader to the selected developer directory and the exact device UUID. |
+| A request uses the reader | Hold the simulator status-bar lock. Verify the boot and port inventory. Check the power of every screen. Copy only visible opaque pixels from a supported surface. Discard a frame if the surface, screen or orientation changes during the read. |
+| The reader returns a frame | Check the sequence, byte limit and upright PNG dimensions. Keep paths in the host. Write only to the reserved destination. |
+| A read fails before the write | If the caller is still active, use the standard capture path. On cancellation or a write error, stop. |
+
 ## Proposed in #4669
 
 #4669 proposes private writes for credentials, client state, and daemon state (#4649): create each under a verified state root, and never write through a link at the final name.

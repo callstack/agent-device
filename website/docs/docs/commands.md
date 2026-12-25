@@ -2575,7 +2575,7 @@ agent-device screenshot [path] [--out <path>] [--overlay-refs] [--crop-on <selec
 | `--scale <0.01-1>` | Screenshot: resize both dimensions by this factor (or use AGENT_DEVICE_SCREENSHOT_SCALE) |
 | `--no-stabilize` | Screenshot: capture immediately without Android status-bar stabilization (the default) |
 | `--normalize-status-bar` | Screenshot: temporarily normalize iOS simulator or ADB-backed Android status-bar chrome for deterministic screenshot diffs; ADB-backed Android waits for transient UI to fade |
-| `--capture-backend runner` | Screenshot: on Apple targets capture through the XCTest runner (XCUIScreen), which leaves out the simulator-drawn Dynamic Island, instead of simctl; refused on other platforms, provider sessions and macOS surfaces the helper captures, and with --pixel-density, --screen-mask and --normalize-status-bar |
+| `--capture-backend runner` | Use XCTest on local Apple targets to leave out the simulator-drawn Dynamic Island. Unavailable for provider sessions, helper-captured macOS surfaces and requests with --pixel-density, --screen-mask or --normalize-status-bar |
 
 Also accepts: [common options](#common-options): `--out <path>`.
 
@@ -2619,7 +2619,8 @@ agent-device record stop
 - `--overlay-refs` takes a new snapshot and draws refs on the image. With `--json`, each ref also has a screenshot-space `center` for a `press <x> <y>` fallback. At small scales, labels can become unreadable.
 - `--crop-on` works on iOS simulators, Android emulators, physical iPhones in portrait, and the Tizen and webOS TV plugins. It needs exactly one framed node, and the crop is re-encoded, so do not byte-compare it with an older crop.
 - On macOS, `--fullscreen` applies only to app sessions. Other surfaces always capture the main display.
-- On iOS simulators with a Dynamic Island, use `--capture-backend runner` to leave the island out of the capture.
+- On iOS simulators, check `simulatorCaptureSource` in the JSON result. A live `display` capture includes the visible Dynamic Island. If the display is unavailable, `simctl` can omit the idle island. Use `--capture-backend runner` (`xctest`) to leave the island out.
+- For repeatable iOS simulator comparisons, use `--normalize-status-bar` when you save the baseline. Live screenshot diffs normalize the status bar by default.
 - `--screen-mask black` blacks out the screen's rounded corners on handheld iOS simulators. It does not redact app content.
 - The result can report `displayRotation`. The saved image is always upright.
 
