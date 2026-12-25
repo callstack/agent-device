@@ -23,6 +23,7 @@ import { deriveMobileSnapshotHiddenContentHints } from '@agent-device/capture-ki
 import { findProjectRoot, readVersion } from '@agent-device/host-kit/version';
 import {
   buildUiHierarchySnapshot,
+  androidUiHierarchyEntries,
   parseUiHierarchyTree,
   type AndroidBuiltSnapshot,
   type AndroidUiHierarchySnapshotOptions,
@@ -76,6 +77,7 @@ import { parseAndroidSnapshotHelperManifest } from './snapshot-helper-artifact.t
 import type {
   AndroidSnapshotBackendMetadata,
   AndroidUiHierarchyCapture,
+  AndroidUiHierarchyReply,
 } from './snapshot-types.ts';
 import {
   classifyAndroidHelperContent,
@@ -150,13 +152,6 @@ export type AndroidSnapshotOptions = SnapshotOptions & {
   androidPresentation?: AndroidSnapshotPresentationOptions;
 };
 
-export async function captureAndroidUiHierarchyXml(
-  device: DeviceInfo,
-  options: AndroidSnapshotOptions = {},
-): Promise<string> {
-  return (await captureAndroidUiHierarchy(device, options)).xml;
-}
-
 export async function snapshotAndroid(
   device: DeviceInfo,
   options: AndroidSnapshotOptions = {},
@@ -168,7 +163,7 @@ export async function snapshotAndroid(
   // absent rather than becoming a zero.
   const viewport = androidSnapshotViewportFromHelperMetadata(capture.helperMetadata);
   const xml = capture.xml;
-  const tree = parseUiHierarchyTree(xml);
+  const tree = parseUiHierarchyTree(capture.entries);
   const androidSnapshot = withOcclusionScanDisclosure(capture.metadata, tree);
   const keyboard = androidSnapshotKeyboardFromTree(tree, capture.metadata);
   const presentationOptions: AndroidUiHierarchySnapshotOptions = {
@@ -562,7 +557,7 @@ function formatAndroidHelperCaptureResult(
   capture: AndroidSnapshotHelperOutput,
   artifact: AndroidSnapshotHelperArtifact,
   installReason: AndroidSnapshotHelperInstallResult['reason'],
-): AndroidUiHierarchyCapture {
+): AndroidUiHierarchyReply {
   return {
     xml: capture.xml,
     helperMetadata: capture.metadata,
@@ -608,7 +603,7 @@ async function captureAndroidHelperContentAttempt(params: {
   previousContentReason: AndroidContentRecoveryReason | undefined;
 }): Promise<AndroidHelperContentAttempt> {
   const { options, adb, adbProvider, artifact, helperDeviceKey, attempt } = params;
-  let helperCapture: AndroidUiHierarchyCapture;
+  let helperCapture: AndroidUiHierarchyReply;
   try {
     const capture = await captureAndroidUiHierarchyFromHelper({
       idleWait: options.idleWait,
@@ -644,7 +639,8 @@ async function captureAndroidHelperContentAttempt(params: {
   // here, on the capture path, to keep the module out of this package's eager import closure.
   const { recordDisplayDensity } = await import('@agent-device/host-kit/display-density-scope');
   recordDisplayDensity(params.device.id, helperCapture.metadata.pixelDensity);
-  const content = classifyAndroidHelperContent(helperCapture.xml, helperCapture.metadata, {
+  const entries = [...androidUiHierarchyEntries(helperCapture.xml)];
+  const content = classifyAndroidHelperContent(entries, helperCapture.metadata, {
     foregroundAppPackage: options.appBundleId,
   });
   if (content.outcome === 'unusable') {
@@ -663,6 +659,7 @@ async function captureAndroidHelperContentAttempt(params: {
   return {
     outcome: 'captured',
     capture: {
+      entries,
       xml: helperCapture.xml,
       helperMetadata: helperCapture.helperMetadata,
       metadata: {

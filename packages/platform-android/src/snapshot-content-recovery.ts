@@ -3,7 +3,11 @@ import type { AndroidContentRecoveryReason } from '@agent-device/contracts/andro
 import { hasAndroidSystemChromeProvenance } from '@agent-device/contracts/android-system-chrome';
 import { classifyAndroidAlertIdentifier } from './alert-detection.ts';
 import type { AndroidSnapshotBackendMetadata } from './snapshot-types.ts';
-import { androidUiNodes, type AndroidUiNodeMetadata } from './ui-hierarchy.ts';
+import {
+  androidUiNodes,
+  type AndroidUiHierarchySource,
+  type AndroidUiNodeMetadata,
+} from './ui-hierarchy.ts';
 import { ANDROID_WINDOW_TYPE_APPLICATION } from './ui-hierarchy-node.ts';
 import { isAndroidForegroundWindow } from './ui-hierarchy-visibility.ts';
 
@@ -42,12 +46,12 @@ export type AndroidHelperContentClassification =
   | { outcome: 'unusable'; decision: AndroidHelperContentRecoveryDecision };
 
 export function classifyAndroidHelperContent(
-  xml: string,
+  source: AndroidUiHierarchySource,
   metadata: AndroidSnapshotBackendMetadata,
   options: { foregroundAppPackage?: string } = {},
 ): AndroidHelperContentClassification & { foregroundWindowPackage?: string } {
   if (metadata.backend !== 'android-helper') return { outcome: 'ok' };
-  const summary = summarizeAndroidHelperXml(xml, options.foregroundAppPackage);
+  const summary = summarizeAndroidHelperXml(source, options.foregroundAppPackage);
   const content = classifyAndroidHelperSummary(summary, metadata);
   return summary.foregroundWindow
     ? { ...content, foregroundWindowPackage: summary.foregroundWindow.packageName }
@@ -226,12 +230,12 @@ type AndroidHelperXmlSummaryState = Omit<AndroidHelperXmlSummary, 'windowTypes'>
 };
 
 function summarizeAndroidHelperXml(
-  xml: string,
+  source: AndroidUiHierarchySource,
   foregroundAppPackage: string | undefined,
 ): AndroidHelperXmlSummary {
   const summary = createAndroidHelperXmlSummaryState(foregroundAppPackage);
 
-  for (const node of androidUiNodes(xml)) {
+  for (const node of androidUiNodes(source)) {
     recordAndroidHelperSummaryNode(summary, node);
   }
 
