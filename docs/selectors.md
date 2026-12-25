@@ -33,6 +33,9 @@ Actions:
 - `wait [timeoutMs]`
 - `get text`, `get attrs`
 
+Extra arguments after an action return `INVALID_ARGS` before dispatch. For example,
+`find "Save" click list` sends no click. Only `fill` and `type` combine multiple words into a text value.
+
 `list` is read-only: it returns every match with its `@ref` and never taps, so use it to inspect
 matches before you act. `find` has no `longpress` or `swipe` action; run `list`, then run the gesture
 on the ref you picked, for example `longpress @e14`.

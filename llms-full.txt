@@ -9794,6 +9794,8 @@ Actions:
 * `wait [timeoutMs]`
 * `get text`, `get attrs`
 
+Extra arguments after an action return `INVALID_ARGS` before dispatch. For example, `find "Save" click list` sends no click. Only `fill` and `type` combine multiple words into a text value.
+
 `list` is read-only: it returns every match with its `@ref` and never taps, so use it to inspect matches before you act. `find` has no `longpress` or `swipe` action; run `list`, then run the gesture on the ref you picked, for example `longpress @e14`.
 
 When more than one element matches, the actions that bind one element (`click`, `focus`, `fill`, `type`, `get text`, `get attrs`) reject the query and list the candidates. This applies to text queries and selector expressions alike. `exists` and `wait` only ask whether something matches, so they accept any match, and `list` returns every match. Add `--first` or `--last` to pick a match by position instead.
