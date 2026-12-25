@@ -183,6 +183,9 @@ another frame. The session keeps serving the next connection:
 - `focus <requestId>` — read the focused window type and root package after clearing the accessibility cache
 - `density <requestId>` — read the default display's effective density now, a `wm density` override
   included, into `densityDpi`; omitted when the display could not be read
+- `window-displays <requestId>` — run `dumpsys window displays` afresh and return stdout in
+  `payloadBase64`. The helper rejects dumps over 1 MiB. If the dump lacks a focused window
+  or the focused activity cannot be matched to the top activity, the host keeps its adb read.
 - `screenshot <requestId>` — return a PNG of the default display in the `payloadBase64` header,
   with the number of logical displays the helper can see in `displayCount` and the default
   display's logical `Surface.ROTATION_*` index in `displayRotation`. `displayRotation` is omitted

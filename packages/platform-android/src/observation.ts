@@ -149,29 +149,57 @@ function createDumpReader(
     const cached = dumps.get(key);
     if (cached) return cached;
     deadline ??= Deadline.fromTimeoutMs(DUMP_OBSERVATION_BUDGET_MS);
-    const remainingMs = deadline.remainingMs();
-    if (remainingMs <= 0) return Promise.resolve('');
-    const pending = host
-      .runAdb(device, deviceShellArgv('adb', 'shell', words), {
-        allowFailure: true,
-        timeoutMs: remainingMs,
-        ...(signal ? { signal } : {}),
-      })
-      .then(
-        (result) => {
-          signal?.throwIfAborted();
-          recordSections(device, key, result.stdout);
-          return result.stdout;
-        },
-        (error: unknown) => {
-          signal?.throwIfAborted();
-          if (!isCommandTimeoutError(error)) throw error;
-          return '';
-        },
-      );
+    const pending = readDump(words, key, deadline);
     dumps.set(key, pending);
     return pending;
   };
+
+  async function readDump(
+    words: readonly string[],
+    key: string,
+    budget: Deadline,
+  ): Promise<string> {
+    try {
+      let text: string | undefined;
+      if (key === 'dumpsys window displays') {
+        const { runAndroidAutomationHelper } = await import('./automation-helper.ts');
+        text = await runAndroidAutomationHelper(device, {
+          action: 'window-displays',
+          deadline: budget,
+          signal,
+        });
+        signal?.throwIfAborted();
+      }
+      if (text === undefined || !hasSettledWindowFocus(text)) {
+        const remainingMs = budget.remainingMs();
+        if (remainingMs <= 0) return '';
+        const result = await host.runAdb(device, deviceShellArgv('adb', 'shell', words), {
+          allowFailure: true,
+          timeoutMs: remainingMs,
+          ...(signal ? { signal } : {}),
+        });
+        signal?.throwIfAborted();
+        text = result.stdout;
+      }
+      recordSections(device, key, text);
+      return text;
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (!isCommandTimeoutError(error)) throw error;
+      return '';
+    }
+  }
+}
+
+// During a launch Android can still report the old window and focused app after placing
+// the new activity on top. Keep the host read when the faster dump cannot rule this out.
+function hasSettledWindowFocus(text: string): boolean {
+  if (!text.includes(ANDROID_FOCUSED_WINDOW_MARKER)) return false;
+  const focused = /^[ \t]*mFocusedApp=(ActivityRecord\{[^}\r\n]+\})/m.exec(text)?.[1];
+  const top = /^[ \t]*\* (ActivityRecord\{[^}\r\n]+\})/m.exec(text)?.[1];
+  if (!focused || focused !== top) return false;
+  const activity = parseAndroidComponent(focused);
+  return activity !== null && parseForeground(text)?.package === activity.package;
 }
 
 async function readAppState(device: DeviceInfo, read: DumpReader): Promise<AppStateRuntimeResult> {

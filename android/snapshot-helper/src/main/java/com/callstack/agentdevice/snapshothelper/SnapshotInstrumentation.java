@@ -199,8 +199,10 @@ public final class SnapshotInstrumentation extends Instrumentation {
       ready.putString("sessionReady", "true");
       ready.putString("sessionSocket", launchedSocketName);
       ready.putString("sessionSecret", SessionPeerPolicy.hex(secret));
-      ready.putString("sessionCommands", "input,screenshot,focus,density,snapshot-immediate,snapshot-short-idle"
-          + (android.os.Build.VERSION.SDK_INT >= 31 ? ",app" : ""));
+      ready.putString(
+          "sessionCommands",
+          "input,screenshot,focus,density,window-displays,snapshot-immediate,snapshot-short-idle"
+              + (android.os.Build.VERSION.SDK_INT >= 31 ? ",app" : ""));
       sendStatus(2, ready);
 
       while (!Thread.currentThread().isInterrupted()) {
@@ -248,7 +250,7 @@ public final class SnapshotInstrumentation extends Instrumentation {
             boolean automationCommand =
                 "input".equals(action) || "screenshot".equals(action)
                     || "focus".equals(action) || "density".equals(action)
-                    || "app".equals(action);
+                    || "window-displays".equals(action) || "app".equals(action);
             if (automationCommand || "viewport".equals(action) || "gesture".equals(action)) {
               UiAutomation automation;
               try {
