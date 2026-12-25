@@ -24,15 +24,12 @@ export function presentIosRunnerSnapshot(
     foldPolicy,
     hittabilityAvailable,
   );
-  const compacted = compactRunnerPayload(
-    // The runner applies scope and depth itself and sends the whole tree as the quality payload.
-    markIosFloatingBarAreas(
-      input.presentation.payload.nodes,
-      input.presentation.qualityPayload?.nodes,
-    ),
-    projection,
-    request,
-  );
+  // The runner sends the whole tree as the quality payload when it applies scope or depth.
+  const { payload, qualityPayload } = input.presentation;
+  const tree = qualityPayload
+    ? { whole: qualityPayload.nodes, reduced: payload.nodes }
+    : { whole: payload.nodes };
+  const compacted = compactRunnerPayload(markIosFloatingBarAreas(tree), projection, request);
   const validationStats = compacted.compacted
     ? validateRunnerOutput(
         compacted.nodes,
@@ -46,13 +43,11 @@ export function presentIosRunnerSnapshot(
   return {
     nodes: compacted.nodes,
     ...(viewport ? { validatedViewport: viewport } : {}),
-    ...(input.presentation.qualityPayload
-      ? { qualityNodes: [...input.presentation.qualityPayload.nodes] }
-      : {}),
+    ...(qualityPayload ? { qualityNodes: [...qualityPayload.nodes] } : {}),
     presentedIndexesBySourceIndex: compacted.presentedIndexesBySourceIndex,
     stats: {
       presentedNodeCount: compacted.nodes.length,
-      sourceNodeCount: input.presentation.payload.nodes.length,
+      sourceNodeCount: payload.nodes.length,
       parentClipLookups: validationStats.parentClipLookups,
       modalContainedNodeCount: 0,
     },

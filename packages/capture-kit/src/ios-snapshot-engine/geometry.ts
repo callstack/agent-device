@@ -255,25 +255,24 @@ const FLOATING_BAR_TOUCH_CLEARANCE = 32;
 type FloatingBar = { index: number; area: Rect; frames: Rect[] };
 
 /**
- * Marks each node with the areas over it where a floating toolbar takes touches. `complete` is the
- * whole tree, which scoping or compaction may have reduced to `nodes`. A node that shares a frame
- * with something the bar draws is that bar's own control, wherever the tree lists it. Tree order is
- * drawing order, so a bar listed before a node is beneath it; a scoped tree is renumbered and cannot
- * tell. A tab bar is not marked: it takes no touches outside its frame.
+ * Marks the areas where a floating toolbar takes touches. Only whole-tree indexes give drawing
+ * order. A reduced tree can be renumbered. A node sharing a frame with a bar's content belongs
+ * to that bar. Tab bars take no touches outside their frames.
  */
-export function markIosFloatingBarAreas(
-  nodes: readonly RawSnapshotNode[],
-  complete: readonly RawSnapshotNode[] = nodes,
-): RawSnapshotNode[] {
-  const bars = collectFloatingBars(complete);
+export function markIosFloatingBarAreas(tree: {
+  whole: readonly RawSnapshotNode[];
+  reduced?: readonly RawSnapshotNode[];
+}): RawSnapshotNode[] {
+  const nodes = tree.reduced ?? tree.whole;
+  const bars = collectFloatingBars(tree.whole);
   if (bars.length === 0) return [...nodes];
-  const childrenByParent = collectChildrenByParent(complete);
+  const childrenByParent = collectChildrenByParent(tree.whole);
   const innerByFrame = new Map<string, readonly RawSnapshotNode[]>();
   return nodes.map((node) => {
     const { rect } = node;
     if (!isPositiveFiniteRect(rect)) return node;
     const areas = bars
-      .filter((bar) => complete !== nodes || bar.index > node.index)
+      .filter((bar) => tree.reduced !== undefined || bar.index > node.index)
       .filter(({ frames }) => !frames.some((frame) => areRectsApproximatelyEqual(frame, rect)))
       .filter(({ area }) => intersectRects(area, rect))
       .map(({ area }) => area);
@@ -283,7 +282,7 @@ export function markIosFloatingBarAreas(
     const key = `${rect.x},${rect.y},${rect.width},${rect.height}`;
     const known = innerByFrame.get(key);
     if (known) return attachSnapshotNodeFloatingBars({ ...node }, { areas, inner: known });
-    const owners = complete.filter((owner) => areRectsApproximatelyEqual(owner.rect, rect));
+    const owners = tree.whole.filter((owner) => areRectsApproximatelyEqual(owner.rect, rect));
     if (owners.length === 0) return attachSnapshotNodeFloatingBars({ ...node }, { areas });
     const held = owners.flatMap((owner) => collectSubtreeByParentLinks(owner, childrenByParent));
     const inner = held.flatMap((child) => {

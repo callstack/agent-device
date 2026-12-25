@@ -13,6 +13,7 @@ import {
   deriveIosCaptureHint,
 } from '@agent-device/capture-kit/ios-snapshot-planning';
 import { toIosSnapshotEngineErrorDetails } from './types.ts';
+import { markIosFloatingBarAreas } from './geometry.ts';
 import { validateIosPayload } from './invariants.ts';
 import {
   IosSnapshotEngineError,
@@ -47,6 +48,8 @@ test('equal frames share clipped descendants but keep their own floating bar ord
   const nearby = readSnapshotNodeFloatingBars(presented[6]!);
   assert.equal(first?.areas.length, 2);
   assert.deepEqual(second?.areas, first?.areas.slice(1));
+  const reduced = markIosFloatingBarAreas({ whole: nodes, reduced: nodes });
+  assert.deepEqual(readSnapshotNodeFloatingBars(reduced[5]!)?.areas, first?.areas);
   assert.deepEqual(
     first?.inner?.map((child) => child.rect),
     [{ x: 20, y: 150, width: 20, height: 20 }],
