@@ -1,0 +1,34 @@
+{
+  "name": "@agent-device/agent-sim",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Optional provider for running agent-sim phones on Linux.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "agent-device": {
+    "apiVersion": 3,
+    "provider": "agent-sim"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsdown --config tsdown.config.ts",
+    "prepack": "pnpm build"
+  },
+  "exports": {
+    ".": "./dist/agent-device.mjs",
+    "./agent-device": "./dist/agent-device.mjs"
+  },
+  "devDependencies": {
+    "@agent-device/build-config": "workspace:*",
+    "@agent-device/capture-kit": "workspace:*",
+    "@agent-device/contracts": "workspace:*",
+    "@agent-device/host-kit": "workspace:*",
+    "@agent-device/kernel": "workspace:*",
+    "agent-device": "workspace:*"
+  },
+  "license": "MIT"
+}

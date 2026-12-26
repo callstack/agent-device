@@ -143,6 +143,7 @@ export const UNRANKED_ZONES: ReadonlySet<string> = new Set([
   'provider-aws-device-farm',
   'provider-browserstack',
   'provider-adc',
+  'provider-agent-sim',
   'provider-limrun',
   'provider-revyl',
   'provider-testmu',

@@ -312,6 +312,7 @@ export const ARCHITECTURE_OWNERSHIP = {
         'packages/provider-aws-device-farm/',
         'packages/provider-browserstack/',
         'packages/provider-adc/',
+        'packages/provider-agent-sim/',
         'packages/provider-limrun/',
         'packages/provider-revyl/',
         'packages/provider-testmu/',

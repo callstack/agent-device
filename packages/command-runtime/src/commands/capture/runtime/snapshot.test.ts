@@ -76,6 +76,7 @@ test('runtime snapshot upgrades an absent truncation flag only for producers tha
     'apple-runner': false,
     'simulator-ax-bridge': false,
     'appium-source': undefined,
+    'agent-sim-ax': undefined,
     'revyl-ios-tree': undefined,
   } as const satisfies Record<KnownIosSnapshotProducer, boolean | undefined>;
 

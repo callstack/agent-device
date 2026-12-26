@@ -999,6 +999,27 @@ importers:
         specifier: ^8.21.3
         version: 8.21.3
 
+  packages/provider-agent-sim:
+    devDependencies:
+      '@agent-device/build-config':
+        specifier: workspace:*
+        version: link:../build-config
+      '@agent-device/capture-kit':
+        specifier: workspace:*
+        version: link:../capture-kit
+      '@agent-device/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@agent-device/host-kit':
+        specifier: workspace:*
+        version: link:../host-kit
+      '@agent-device/kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      agent-device:
+        specifier: workspace:*
+        version: link:../..
+
   packages/provider-aws-device-farm:
     devDependencies:
       '@agent-device/build-config':
