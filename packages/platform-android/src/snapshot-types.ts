@@ -20,7 +20,7 @@ export type AndroidUiHierarchyReply = {
   helperMetadata: AndroidSnapshotHelperMetadata;
 };
 
-export type AndroidUiHierarchyCapture = AndroidUiHierarchyReply & {
+export type AndroidUiHierarchyCapture = Omit<AndroidUiHierarchyReply, 'xml'> & {
   entries: readonly AndroidUiHierarchyEntry[];
 };
 

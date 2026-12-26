@@ -6,7 +6,7 @@ import {
   type SnapshotClickabilityEvidence,
 } from '@agent-device/contracts/capture';
 import { snapshotAndroid } from '../snapshot.ts';
-import { buildUiHierarchySnapshot, parseUiHierarchyTree } from '../ui-hierarchy.ts';
+import { buildUiHierarchySnapshot } from '../ui-hierarchy.ts';
 import { buildAndroidSnapshotClickabilityEvidence } from '../snapshot-clickability.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { AndroidAdbExecutor } from '../snapshot-helper.ts';
@@ -17,6 +17,7 @@ import {
 import { resetAndroidSnapshotHelperInstallCache } from '../snapshot-helper-install.ts';
 import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
 import { androidSnapshotPublicationInput } from '../snapshot-capture.ts';
+import { parseUiHierarchyXml } from './ui-hierarchy-fixtures.ts';
 
 vi.mock('@agent-device/host-kit/command', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@agent-device/host-kit/command')>();
@@ -44,7 +45,7 @@ afterEach(() => {
 
 test('retains Android helper clickable facts from the same hierarchy projection', () => {
   const built = buildUiHierarchySnapshot(
-    parseUiHierarchyTree(`<hierarchy>
+    parseUiHierarchyXml(`<hierarchy>
       <node resource-id="true-node" bounds="[0,0][20,20]" clickable="true" long-clickable="true" />
       <node resource-id="false-node" bounds="[0,20][20,40]" clickable="false" long-clickable="false" focusable="true" />
       <node resource-id="absent-node" bounds="[0,40][20,60]" scrollable="true" />
@@ -91,7 +92,7 @@ test('retains Android helper clickable facts from the same hierarchy projection'
 });
 
 test('only raw Android nodes report observed accessibility importance', () => {
-  const tree = parseUiHierarchyTree(`<hierarchy>
+  const tree = parseUiHierarchyXml(`<hierarchy>
     <node ax-id="0" text="Shown" bounds="[0,0][80,40]" clickable="true" important="true" />
     <node ax-id="1" text="Hidden" bounds="[0,40][80,80]" clickable="true" important="false" />
     <node ax-id="2" text="Unknown" bounds="[0,80][80,120]" clickable="true" />
@@ -113,7 +114,7 @@ test('only raw Android nodes report observed accessibility importance', () => {
 
 test('the regular projection keeps the clickability facts off the node', () => {
   const built = buildUiHierarchySnapshot(
-    parseUiHierarchyTree(`<hierarchy>
+    parseUiHierarchyXml(`<hierarchy>
       <node class="android.widget.ScrollView" resource-id="list" bounds="[0,0][100,100]" scrollable="true">
         <node class="android.widget.Button" resource-id="visible-row" text="Visible" bounds="[0,0][100,40]" clickable="true" long-clickable="false" focusable="true" />
         <node class="android.widget.Button" resource-id="clipped-row" text="Clipped" bounds="[0,200][100,240]" clickable="true" long-clickable="true" />

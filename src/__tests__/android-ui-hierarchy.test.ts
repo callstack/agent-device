@@ -6,7 +6,7 @@ import { SELECTOR_PIPELINE_POLICIES } from '@agent-device/selectors/selector-pip
 import { resolveSelectorPipeline } from '@agent-device/selectors/selector-pipeline';
 import {
   androidSnapshotPublicationInput,
-  androidUiNodes,
+  androidUiHierarchyEntries,
   parseUiHierarchyTree,
 } from '@agent-device/platform-android/mechanics';
 import { parseUiHierarchy } from '@agent-device/platform-android/ui-hierarchy-fixtures';
@@ -189,37 +189,46 @@ test('parseUiHierarchy reads Android bounds with negative coordinates', () => {
   assert.deepEqual(result.nodes[0]!.rect, { x: 0, y: 935, width: 0, height: 59 });
 });
 
-test('androidUiNodes exposes decoded Android hierarchy metadata', () => {
+test('androidUiHierarchyEntries exposes decoded Android hierarchy metadata', () => {
   const xml =
     '<hierarchy><node package="com.example.app" class="android.widget.EditText" text="Fish &amp; Chips" content-desc="Search&#10;field" resource-id="com.example.app:id/search" bounds="[10,20][110,70]" clickable="false" enabled="true" visible-to-user="true" drawing-order="4" focusable="true" focused="true" selected="true" password="true" window-index="0" window-type="1" window-layer="3" window-active="true" window-focused="false" window-bounds="[0,0][390,844]"/></hierarchy>';
 
-  assert.deepEqual(Array.from(androidUiNodes(xml)), [
-    {
-      text: 'Fish & Chips',
-      desc: 'Search\nfield',
-      resourceId: 'com.example.app:id/search',
-      packageName: 'com.example.app',
-      className: 'android.widget.EditText',
-      bounds: '[10,20][110,70]',
-      rect: { x: 10, y: 20, width: 100, height: 50 },
-      clickable: false,
-      enabled: true,
-      visibleToUser: true,
-      drawingOrder: 4,
-      focusable: true,
-      focused: true,
-      selected: true,
-      password: true,
-      windowIndex: 0,
-      windowType: 1,
-      windowLayer: 3,
-      windowActive: true,
-      windowFocused: false,
-      windowRect: { x: 0, y: 0, width: 390, height: 844 },
-    },
-  ]);
-  assert.equal('drawingOrder' in parseUiHierarchyTree(xml).children[0]!, false);
-  assert.equal(parseUiHierarchyTree(xml).children[0]!.passiveFacts.selected, true);
+  assert.deepEqual(
+    Array.from(androidUiHierarchyEntries(xml), ({ node }) => node),
+    [
+      {
+        text: 'Fish & Chips',
+        desc: 'Search\nfield',
+        resourceId: 'com.example.app:id/search',
+        packageName: 'com.example.app',
+        className: 'android.widget.EditText',
+        bounds: '[10,20][110,70]',
+        rect: { x: 10, y: 20, width: 100, height: 50 },
+        clickable: false,
+        enabled: true,
+        visibleToUser: true,
+        drawingOrder: 4,
+        focusable: true,
+        focused: true,
+        selected: true,
+        password: true,
+        windowIndex: 0,
+        windowType: 1,
+        windowLayer: 3,
+        windowActive: true,
+        windowFocused: false,
+        windowRect: { x: 0, y: 0, width: 390, height: 844 },
+      },
+    ],
+  );
+  assert.equal(
+    'drawingOrder' in parseUiHierarchyTree(androidUiHierarchyEntries(xml)).children[0]!,
+    false,
+  );
+  assert.equal(
+    parseUiHierarchyTree(androidUiHierarchyEntries(xml)).children[0]!.passiveFacts.selected,
+    true,
+  );
 });
 
 // The #2462 screen: a bottom tab bar where the only difference between the selected tab and its
@@ -278,7 +287,7 @@ test('a published Android snapshot carries the heading flag and the role descrip
   assert.equal(byId('com.example.app:id/label').heading, undefined);
   assert.equal(byId('com.example.app:id/label').roleDescription, undefined);
   assert.deepEqual(
-    Array.from(androidUiNodes(ANDROID_ROLE_FACTS_XML)).map((node) => [
+    Array.from(androidUiHierarchyEntries(ANDROID_ROLE_FACTS_XML), ({ node }) => [
       node.heading,
       node.roleDescription,
     ]),
@@ -310,7 +319,7 @@ test('a published Android snapshot carries the checked state of checkable contro
   assert.equal(byId('com.example.app:id/size-small').checked, false);
   assert.equal(byId('com.example.app:id/wifi-label').checked, undefined);
   assert.deepEqual(
-    Array.from(androidUiNodes(ANDROID_TOGGLES_XML)).map((node) => node.checked),
+    Array.from(androidUiHierarchyEntries(ANDROID_TOGGLES_XML), ({ node }) => node.checked),
     [undefined, undefined, true, false],
   );
 });

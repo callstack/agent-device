@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
-import { buildUiHierarchySnapshot, parseUiHierarchyTree } from '../ui-hierarchy.ts';
+import { buildUiHierarchySnapshot } from '../ui-hierarchy.ts';
+import { parseUiHierarchyXml } from './ui-hierarchy-fixtures.ts';
 
 // A form: an empty field shows its hint (and reports the hint as its text), a filled field no longer
 // shows it but still has one, and a label has none.
@@ -19,7 +20,7 @@ const PLACEHOLDER_XML = `<hierarchy>
 </hierarchy>`;
 
 function nodesById(raw: boolean, interactiveOnly = false) {
-  const { nodes } = buildUiHierarchySnapshot(parseUiHierarchyTree(PLACEHOLDER_XML), undefined, {
+  const { nodes } = buildUiHierarchySnapshot(parseUiHierarchyXml(PLACEHOLDER_XML), undefined, {
     raw,
     interactiveOnly,
   });

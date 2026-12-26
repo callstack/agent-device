@@ -3,6 +3,7 @@ import { withoutSettleChrome } from '@agent-device/capture-kit/snapshot-chrome';
 import { expect, test } from 'vitest';
 import { androidUiHierarchyEntries, parseUiHierarchyTree } from '../ui-hierarchy.ts';
 import { buildUiHierarchySnapshot } from '../ui-hierarchy-builder.ts';
+import { parseUiHierarchyXml } from './ui-hierarchy-fixtures.ts';
 
 test('a decoded hierarchy must keep the parent of each retained node', () => {
   const entries = [
@@ -18,7 +19,7 @@ test('a decoded hierarchy must keep the parent of each retained node', () => {
 test('builder clips each Android node to its owning window before regular presentation', () => {
   // Planted red on the pre-#1968 builder: the dialog descendant inherited the largest application
   // viewport instead of the dialog window and kept a positive rectangle outside that window.
-  const tree = parseUiHierarchyTree(`<hierarchy>
+  const tree = parseUiHierarchyXml(`<hierarchy>
     <node class="android.widget.FrameLayout" bounds="[0,0][400,800]"
       window-bounds="[0,0][400,800]" window-index="0" window-type="1"
       window-layer="1" window-active="true" window-focused="true" visible-to-user="true">
@@ -38,7 +39,7 @@ test('builder clips each Android node to its owning window before regular presen
 });
 
 test('system-bar membership survives omitted containers and stays separate from the shade and overlays', () => {
-  const tree = parseUiHierarchyTree(`<hierarchy>
+  const tree = parseUiHierarchyXml(`<hierarchy>
     <node class="android.widget.FrameLayout" package="com.android.systemui" resource-id="com.android.systemui:id/status_bar_container" bounds="[0,0][400,24]">
       <node class="android.widget.TextView" package="com.android.systemui" text="Clock" bounds="[0,0][40,24]" />
       <node class="android.widget.Button" package="com.example" text="Foreign action" bounds="[40,0][80,24]" clickable="true" />
@@ -86,7 +87,7 @@ test('system-bar membership survives omitted containers and stays separate from 
 });
 
 test('launcher-hosted navigation survives omitted wrappers while taskbar app icons stay separate', () => {
-  const tree = parseUiHierarchyTree(`<hierarchy>
+  const tree = parseUiHierarchyXml(`<hierarchy>
     <node class="android.widget.FrameLayout" package="com.google.android.apps.nexuslauncher" resource-id="com.google.android.apps.nexuslauncher:id/taskbar_container" bounds="[0,760][400,800]">
       <node class="android.widget.FrameLayout" package="com.google.android.apps.nexuslauncher" resource-id="com.google.android.apps.nexuslauncher:id/navbuttons_view" bounds="[0,760][200,800]">
         <node class="android.widget.Button" package="com.google.android.apps.nexuslauncher" text="Back" bounds="[0,760][40,800]" clickable="true" />
@@ -106,7 +107,7 @@ test('launcher-hosted navigation survives omitted wrappers while taskbar app ico
 });
 
 test('folds a Compose role node into its clickable parent only when every guard holds', () => {
-  const tree = parseUiHierarchyTree(`<hierarchy>
+  const tree = parseUiHierarchyXml(`<hierarchy>
     <node class="android.widget.FrameLayout" bounds="[0,0][1000,1000]" visible-to-user="true">
       <node class="android.view.View" resource-id="compose-container" bounds="[0,0][1000,100]"
         clickable="true" visible-to-user="true">
@@ -214,7 +215,7 @@ test('folds a Compose role node into its clickable parent only when every guard 
 test('every node of the input method window is keyboard-owned, whatever its package', () => {
   // The input method is an unlisted package, and it draws its own back button with a framework
   // resource id; the status bar and app windows sit beside it.
-  const tree = parseUiHierarchyTree(`<hierarchy>
+  const tree = parseUiHierarchyXml(`<hierarchy>
     <node class="android.widget.FrameLayout" package="com.android.systemui"
       resource-id="com.android.systemui:id/status_bar_container" bounds="[0,0][400,24]"
       window-bounds="[0,0][400,24]" window-index="0" window-type="3" visible-to-user="true">

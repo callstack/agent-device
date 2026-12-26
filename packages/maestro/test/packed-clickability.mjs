@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  androidUiHierarchyEntries,
   parseUiHierarchyTree,
   buildUiHierarchySnapshot,
 } from '../../platform-android/src/ui-hierarchy.ts';
@@ -40,7 +41,11 @@ try {
     const source = `appId: com.example.app\n---\n- tapOn:\n    id: ${target}\n${indexed ? '    index: 0\n' : ''}- assertVisible:\n    text: "Maestro selection: ${expectedSelection}"\n`;
     const capture = () => {
       const xml = `<hierarchy rotation="0"><node class="android.widget.TextView" text="Inert duplicate target" resource-id="${target}" clickable="false" enabled="true" visible-to-user="true" bounds="[0,0][40,40]"/><node class="android.widget.Button" text="Clickable duplicate target" resource-id="${target}" clickable="true" enabled="true" visible-to-user="true" bounds="[0,60][40,100]"/><node class="android.widget.TextView" text="Maestro selection: ${selection}" clickable="false" enabled="true" visible-to-user="true" bounds="[0,120][200,160]"/></hierarchy>`;
-      const built = buildUiHierarchySnapshot(parseUiHierarchyTree(xml), undefined, {});
+      const built = buildUiHierarchySnapshot(
+        parseUiHierarchyTree(androidUiHierarchyEntries(xml)),
+        undefined,
+        {},
+      );
       const { sourceNodes: _sourceNodes, occlusionContext, ...snapshot } = built;
       const data = androidSnapshotPublicationInput(
         createAndroidSnapshotCapture(

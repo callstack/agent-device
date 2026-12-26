@@ -75,7 +75,6 @@ export type AndroidUiNodeMetadata = {
 } & AndroidSystemChromeProvenance;
 
 export type AndroidUiHierarchyEntry = Readonly<{ depth: number; node: AndroidUiNodeMetadata }>;
-export type AndroidUiHierarchySource = string | readonly AndroidUiHierarchyEntry[];
 
 /** A bar's resource ID marks the whole subtree, including clock and battery leaves with no marker. */
 export function* androidUiHierarchyEntries(xml: string): IterableIterator<AndroidUiHierarchyEntry> {
@@ -92,17 +91,6 @@ export function* androidUiHierarchyEntries(xml: string): IterableIterator<Androi
     if (!token.endsWith('/>')) chrome.push(inChrome);
     yield { depth, node: inChrome ? { ...node, systemChrome: true } : node };
   }
-}
-
-function hierarchyEntries(source: AndroidUiHierarchySource): Iterable<AndroidUiHierarchyEntry> {
-  return typeof source === 'string' ? androidUiHierarchyEntries(source) : source;
-}
-
-/** Streams raw metadata in document order, before presentation normalizes labels and roles. */
-export function* androidUiNodes(
-  source: AndroidUiHierarchySource,
-): IterableIterator<AndroidUiNodeMetadata> {
-  for (const entry of hierarchyEntries(source)) yield entry.node;
 }
 
 function readAndroidUiNodeMetadata(node: string): AndroidUiNodeMetadata {
@@ -158,6 +146,7 @@ function readNodeAttributes(node: string): Omit<AndroidUiNodeMetadata, 'rect'> {
     const value = boolAttr(name);
     return value === undefined ? {} : ({ [key]: value } as Pick<AndroidUiNodeMetadata, Key>);
   };
+  const axId = numberAttr('ax-id');
   return {
     text: getAttr('text'),
     ...optionalBoolAttr('textClipped', 'text-clipped'),
@@ -194,11 +183,11 @@ function readNodeAttributes(node: string): Omit<AndroidUiNodeMetadata, 'rect'> {
     ...optionalBoolAttr('windowFocused', 'window-focused'),
     ...optionalRectAttr('windowRect', 'window-bounds'),
     ...optionalBoolAttr('windowRegionRect', 'window-region-rect'),
-    ...(numberAttr('ax-id') === undefined
+    ...(axId === undefined
       ? {}
       : {
           screenReader: {
-            axId: numberAttr('ax-id')!,
+            axId,
             traversalBefore: numberAttr('traversal-before'),
             traversalAfter: numberAttr('traversal-after'),
             screenReaderFocusable: boolAttr('screen-reader-focusable') === true,
@@ -301,7 +290,9 @@ function readXmlAttr(attrs: Map<string, string>, name: string): string | null {
   return attrs.get(name) ?? null;
 }
 
-export function parseUiHierarchyTree(source: AndroidUiHierarchySource): AndroidUiHierarchy {
+export function parseUiHierarchyTree(
+  entries: Iterable<AndroidUiHierarchyEntry>,
+): AndroidUiHierarchy {
   const root: AndroidUiHierarchy = {
     type: null,
     label: null,
@@ -315,18 +306,17 @@ export function parseUiHierarchyTree(source: AndroidUiHierarchySource): AndroidU
     children: [],
   };
   const stack: AndroidNode[] = [root];
-  let maxDepth = 0;
-  for (const { depth, node: attrs } of hierarchyEntries(source)) {
+  for (const { depth, node: attrs } of entries) {
     const parent = stack[depth];
-    if (!parent || depth > maxDepth) {
+    if (!parent) {
       throw new RangeError(
-        `Android hierarchy depth ${depth} has no open parent (expected 0 to ${maxDepth})`,
+        `Android hierarchy depth ${depth} has no open parent (expected 0 to ${stack.length - 1})`,
       );
     }
     const node = normalizeAndroidUiHierarchyNode(attrs, depth, parent);
     parent.children.push(node);
-    maxDepth = depth + 1;
-    stack[maxDepth] = node;
+    stack.length = depth + 1;
+    stack.push(node);
   }
   return root;
 }

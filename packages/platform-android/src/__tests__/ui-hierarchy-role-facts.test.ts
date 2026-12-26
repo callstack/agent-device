@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
-import { buildUiHierarchySnapshot, parseUiHierarchyTree } from '../ui-hierarchy.ts';
+import { buildUiHierarchySnapshot } from '../ui-hierarchy.ts';
+import { parseUiHierarchyXml } from './ui-hierarchy-fixtures.ts';
 
 // A React Native screen: `accessibilityRole="header"` is a plain View the helper flags as a heading,
 // a tab bar is a View with the role description the app set, and a label carries neither.
@@ -20,7 +21,7 @@ const ROLE_FACTS_XML = `<hierarchy>
 </hierarchy>`;
 
 function nodesById(raw: boolean, interactiveOnly = false) {
-  const { nodes } = buildUiHierarchySnapshot(parseUiHierarchyTree(ROLE_FACTS_XML), undefined, {
+  const { nodes } = buildUiHierarchySnapshot(parseUiHierarchyXml(ROLE_FACTS_XML), undefined, {
     raw,
     interactiveOnly,
   });
