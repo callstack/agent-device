@@ -20,5 +20,6 @@ public final class SnapshotHelperTestSuite {
     GestureViewportReaderTest.run();
     DisplayExtentTest.run();
     ScreenshotDisplayTest.run();
+    ScreenshotPngTest.run();
   }
 }
