@@ -594,6 +594,77 @@ test('settle keeps the default quiet window when only keyboard chrome arrives', 
   assert.ok(outcome.waitedMs < 800, `keyboard arrival settled after ${outcome.waitedMs}ms`);
 });
 
+test('settle waits through a transient missing keyboard window', async () => {
+  const { runtime, keyboardUp } = keyboardDisappearanceRuntime(900);
+  const outcome = await runStableCaptureLoop(
+    runtime,
+    { session: 'default' },
+    {
+      quietMs: 500,
+      timeoutMs: 5_000,
+      broadTransitionBaseline: { nodes: keyboardUp.nodes },
+    },
+  );
+
+  assert.equal(outcome.settled, true);
+  assert.ok(outcome.waitedMs >= 900, `settled on a missing keyboard after ${outcome.waitedMs}ms`);
+  assert.ok(outcome.lastCapture?.snapshot.nodes.some((node) => node.type === 'Keyboard'));
+});
+
+test('settle still confirms a real keyboard dismissal', async () => {
+  const { runtime, keyboardUp } = keyboardDisappearanceRuntime(Number.POSITIVE_INFINITY);
+  const outcome = await runStableCaptureLoop(
+    runtime,
+    { session: 'default' },
+    {
+      quietMs: 500,
+      timeoutMs: 5_000,
+      broadTransitionBaseline: { nodes: keyboardUp.nodes },
+    },
+  );
+
+  assert.equal(outcome.settled, true);
+  assert.ok(outcome.waitedMs >= 1_500, `dismissal settled after ${outcome.waitedMs}ms`);
+  assert.equal(
+    outcome.lastCapture?.snapshot.nodes.some((node) => node.type === 'Keyboard'),
+    false,
+  );
+});
+
+function keyboardDisappearanceRuntime(keyboardReturnsAtMs: number) {
+  const keyboardUp = makeSnapshotState(iosInteractiveKeyboardCaptureNodes(), {
+    backend: 'xctest',
+    snapshotQuality: { state: 'healthy', backend: 'tree' },
+  });
+  const missingKeyboard = makeSnapshotState(
+    keyboardUp.nodes.filter((node) => node.index <= 30),
+    {
+      backend: 'xctest',
+      snapshotQuality: { state: 'healthy', backend: 'tree' },
+      keyboard: { kind: 'absent', treeBound: true },
+    },
+  );
+  let elapsedMs = 0;
+  const runtime = createAgentDevice({
+    backend: {
+      platform: 'ios',
+      captureSnapshot: async () => ({
+        snapshot: elapsedMs < keyboardReturnsAtMs ? missingKeyboard : keyboardUp,
+      }),
+    } satisfies AgentDeviceBackend,
+    artifacts: createLocalArtifactAdapter(),
+    sessions: createMemorySessionStore([{ name: 'default', snapshot: keyboardUp }]),
+    policy: localCommandPolicy(),
+    clock: {
+      now: () => elapsedMs,
+      sleep: async (ms: number) => {
+        elapsedMs += ms;
+      },
+    },
+  });
+  return { runtime, keyboardUp };
+}
+
 function staticSnapshotRuntime(snapshot: SnapshotState) {
   let elapsedMs = 0;
   const runtime = createAgentDevice({
