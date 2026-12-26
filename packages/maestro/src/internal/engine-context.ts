@@ -1,4 +1,5 @@
 import { AppError } from '@agent-device/kernel/errors';
+import { tryEvaluateMaestroBooleanExpression } from './engine-expression.ts';
 import type { MaestroObservation } from './engine-types.ts';
 
 export type MaestroExecutionContext = ReturnType<typeof createMaestroExecutionContext>;
@@ -151,7 +152,8 @@ function assertNoUnsupportedInterpolation(value: string): void {
 }
 
 function isMaestroPlatformExpression(value: string): boolean {
-  const expression =
-    /^\$\{\s*maestro\.platform\s*(?:==|!=)\s*(['"]).*\1(?:\s*(?:&&|\|\|).*)?\s*\}$/;
-  return expression.test(value);
+  return (
+    /\bmaestro\.platform\b/.test(value) &&
+    tryEvaluateMaestroBooleanExpression(value, undefined) !== undefined
+  );
 }

@@ -177,6 +177,31 @@ describe('repeat and condition execution', () => {
     expect(port.execute).toHaveBeenCalledTimes(2);
   });
 
+  test('repeat while true accepts parenthesized and boolean-prefixed platform expressions without scripts', async () => {
+    const port = makePort();
+    const program = parseMaestroProgram(
+      [
+        '---',
+        '- repeat:',
+        '    times: 1',
+        '    while:',
+        `      true: "\${(maestro.platform == 'ios' || maestro.platform == 'android')}"`,
+        '    commands:',
+        '      - inputText: parens',
+        '- repeat:',
+        '    times: 1',
+        '    while:',
+        `      true: "\${true && maestro.platform == 'ios'}"`,
+        '    commands:',
+        '      - inputText: bool-prefix',
+      ].join('\n'),
+    );
+
+    await executeMaestroProgram(program, port, { platform: 'ios', trustedScripts: false });
+
+    expect(port.execute).toHaveBeenCalledTimes(2);
+  });
+
   test('runFlow when true shares the repeat while JavaScript evaluator', async () => {
     const port = makePort();
     const program = parseMaestroProgram(

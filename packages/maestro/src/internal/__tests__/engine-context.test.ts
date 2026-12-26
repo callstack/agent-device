@@ -51,7 +51,7 @@ test('rejects cyclic references instead of recursing indefinitely', () => {
   expect(() => context.resolve('${FIRST}')).toThrow(/cyclic reference/i);
 });
 
-test.each(['${MISSING}', '${1 + 1}'])(
+test.each(['${MISSING}', '${1 + 1}', '${true}', "${maestro.platform == 'ios' && 1 + 1}"])(
   'fails loudly with source context for unsupported interpolation %s',
   async (value) => {
     const port: MaestroRuntimePort = {
