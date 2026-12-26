@@ -41,7 +41,7 @@ A live probe result is separate evidence with its own producer, surface and gene
 **Cost.** A target is idle when no earlier mutation left a motion baseline in `deferredSurface`.
 On the accept path, an idle target adds no capture or sleep.
 The touch receiver read is the one exception to this rule ([#5367](https://github.com/callstack/agent-device/issues/5367)).
-On an iPhone or iPad, simulator or physical, each press or click on a daemon-resolved element target gets one live hit test at the tap point, idle or not.
+On an iPhone or iPad, simulator or physical, each press or click on a daemon-resolved element target gets one live hit test at the tap point, idle or not. The exceptions are under Receiver verdicts.
 Long-press, fill and hover do not run the read, so their no-growth rule below holds.
 Document order is not z-order, so no capture shows what covers the target. A live hit test can show it.
 The read walks from the hit element up to the first element that holds the target, not the whole tree.

@@ -81,7 +81,7 @@ test('usageForCommand resolves manual QA help topic', async () => {
   );
   assert.match(
     help,
-    /The hit test can miss a cover: .* Before a retry, take a screenshot and verify whether the intended effect happened/,
+    /presses in an app whose window does not fill the screen also skip it, so no hit test looks for a cover there\. A hit test that runs can also miss a cover: .* Before a retry, take a screenshot and verify whether the intended effect happened/,
   );
   assert.match(
     help,
