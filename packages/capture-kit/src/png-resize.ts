@@ -41,6 +41,12 @@ export async function resizePngFile(
 
 export function resizePngBox(source: PNG, width: number, height: number): PNG {
   const output = new PNG({ width, height });
+  const step = wholePixelStep(source, width, height);
+  if (step) {
+    downsampleWholePixels(source, output, step);
+    return output;
+  }
+
   for (let y = 0; y < height; y += 1) {
     const sourceTop = (y * source.height) / height;
     const sourceBottom = ((y + 1) * source.height) / height;
@@ -76,4 +82,55 @@ export function resizePngBox(source: PNG, width: number, height: number): PNG {
     }
   }
   return output;
+}
+
+function wholePixelStep(source: PNG, width: number, height: number): 2 | 3 | undefined {
+  const step = source.width / width;
+  if ((step !== 2 && step !== 3) || height * step !== source.height) return undefined;
+  // The weighted filter must be able to represent both right and bottom edges exactly.
+  if (
+    !Number.isSafeInteger(width * source.width) ||
+    !Number.isSafeInteger(height * source.height)
+  ) {
+    return undefined;
+  }
+  if (source.data.byteOffset % 4 || source.data.length !== source.width * source.height * 4) {
+    return undefined;
+  }
+  return step;
+}
+
+/**
+ * At exact 2x and 3x densities each source pixel has unit weight in one box.
+ * Add alternating bytes in two 16-bit lanes. Even nine 255s cannot carry into
+ * the adjacent lane. Reading and writing in native order preserves either endianness.
+ */
+function downsampleWholePixels(source: PNG, output: PNG, step: 2 | 3): void {
+  const input = new Uint32Array(source.data.buffer, source.data.byteOffset, source.data.length / 4);
+  const target = new Uint32Array(
+    output.data.buffer,
+    output.data.byteOffset,
+    output.data.length / 4,
+  );
+  const count = step * step;
+  let dest = 0;
+  for (let y = 0; y < source.height; y += step) {
+    for (let x = 0; x < source.width; x += step) {
+      let even = 0;
+      let odd = 0;
+      for (let row = y; row < y + step; row++) {
+        const start = row * source.width + x;
+        for (let i = start; i < start + step; i++) {
+          const pixel = input[i]!;
+          even += pixel & 0x00ff00ff;
+          odd += (pixel >>> 8) & 0x00ff00ff;
+        }
+      }
+      target[dest++] =
+        Math.round((even & 0xffff) / count) |
+        (Math.round((odd & 0xffff) / count) << 8) |
+        (Math.round((even >>> 16) / count) << 16) |
+        (Math.round((odd >>> 16) / count) << 24);
+    }
+  }
 }
