@@ -128,6 +128,7 @@ export async function startTransportScreenRecording<Collectible>(params: {
           outputPath: current.outPath,
           showTouches: false,
           gestureEvents: current.gestureEvents,
+          ...(current.markers?.length ? { markers: current.markers } : {}),
           ...(current.exportQuality === undefined ? {} : { exportQuality: current.exportQuality }),
           targetLabel: transport.targetLabel,
         });

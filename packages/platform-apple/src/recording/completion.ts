@@ -34,6 +34,7 @@ export async function completeAppleRecording(params: {
       showTouches:
         snapshot.invalidatedReason || snapshot.overlaySkipped ? false : snapshot.showTouches,
       gestureEvents: snapshot.gestureEvents,
+      ...(snapshot.markers?.length ? { markers: snapshot.markers } : {}),
       exportQuality: snapshot.exportQuality ?? 'medium',
       ...(snapshot.fps === undefined ? {} : { fps: snapshot.fps }),
       targetLabel,
@@ -97,6 +98,7 @@ export async function finalizeAppleRecordingFromCollected(
         showTouches:
           overlayUnavailability === undefined && !snapshot.overlaySkipped && snapshot.showTouches,
         gestureEvents: snapshot.gestureEvents,
+        ...(snapshot.markers?.length ? { markers: snapshot.markers } : {}),
         exportQuality: snapshot.exportQuality ?? 'medium',
         ...(snapshot.fps === undefined ? {} : { fps: snapshot.fps }),
         targetLabel,

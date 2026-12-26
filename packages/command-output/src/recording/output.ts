@@ -1,5 +1,6 @@
 import type { CommandName } from '@agent-device/command-surface';
 import type { CommandRequestResult } from '@agent-device/contracts/client';
+import { escapeTerminalText } from '@agent-device/kernel/redaction';
 import {
   collapseWarningText,
   resultOutput,
@@ -9,6 +10,16 @@ import {
 
 export function recordCliOutput(result: CommandRequestResult): CliOutput {
   const data = result as Record<string, unknown>;
+  if (
+    data.recording === 'marked' &&
+    typeof data.label === 'string' &&
+    typeof data.tMs === 'number'
+  ) {
+    return {
+      data,
+      text: `Marked ${escapeTerminalText(JSON.stringify(data.label))} at ${data.tMs}ms`,
+    };
+  }
   const outPath = typeof data.outPath === 'string' ? data.outPath : '';
   const chunks = readRecordingChunks(data);
   if (chunks.length <= 1) {

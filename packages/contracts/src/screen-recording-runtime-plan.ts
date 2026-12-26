@@ -34,6 +34,10 @@ export type ScreenRecordingRuntimePlan =
   | Readonly<{
       kind: 'stop-recovery';
       use: typeof screenRecordingRecoveryUse;
+    }>
+  | Readonly<{
+      kind: 'mark';
+      use: typeof screenRecordingNoRuntimeUse;
     }>;
 
 export type ScreenRecordingRuntimePlanInput = Readonly<{
@@ -68,8 +72,13 @@ export function resolveScreenRecordingRuntimePlan(
         kind: 'stop-recovery',
         use: screenRecordingRecoveryUse,
       });
+    case 'mark':
+      return Object.freeze({
+        kind: 'mark',
+        use: screenRecordingNoRuntimeUse,
+      });
     default:
-      throw new AppError('INVALID_ARGS', 'record requires start or stop');
+      throw new AppError('INVALID_ARGS', 'record requires start, stop, or mark');
   }
 }
 

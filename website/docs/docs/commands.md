@@ -2669,10 +2669,10 @@ Exact behavior: `agent-device help diff`.
 
 <!-- generated:command record -->
 
-Start or stop screen recording.
+Start, stop, or mark a screen recording.
 
 ```bash
-agent-device record start [path] [--scope <app|device|system>] [--fps <n>] [--quality <medium|high>] [--hide-touches] | record stop [path] [--hide-touches] | record contact-sheet <video.mp4> [--out <sheet.png>]
+agent-device record start [path] [--scope <app|device|system>] [--fps <n>] [--quality <medium|high>] [--hide-touches] | record stop [path] [--hide-touches] | record mark <label...> | record contact-sheet <video.mp4> [--out <sheet.png>]
 ```
 
 **`record start`**
@@ -2689,6 +2689,10 @@ agent-device record start [path] [--scope <app|device|system>] [--fps <n>] [--qu
 | Option | What it does |
 | --- | --- |
 | `--hide-touches` | Record, test --record-video: skip touch-overlay post-processing for faster raw videos; on record stop it skips the overlay for that recording only |
+
+**`record mark`**
+
+Reads no options.
 
 **`record contact-sheet`**
 

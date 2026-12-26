@@ -200,6 +200,7 @@ function remoteCapturePositionals(request: DaemonRequest): string[] {
     case 'screenshot':
       return [];
     case 'record':
+      return positionals[0]?.toLowerCase() === 'mark' ? positionals : positionals.slice(0, 1);
     case 'trace':
     case 'pull':
       return positionals.slice(0, 1);

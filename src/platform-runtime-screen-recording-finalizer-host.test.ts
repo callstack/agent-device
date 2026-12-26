@@ -60,6 +60,24 @@ test('requires stable playable media before publishing finalization telemetry', 
   expect(result).toEqual({ telemetryPath: '/tmp/capture.telemetry.json' });
 });
 
+test('forwards recorded markers into telemetry persistence', async () => {
+  await createScreenRecordingFinalizer(createLiveTestHostEnvironment()).complete({
+    outputPath: '/tmp/capture.mp4',
+    showTouches: false,
+    gestureEvents: [],
+    markers: [{ tMs: 250, label: 'login' }],
+    targetLabel: 'test recording',
+  });
+
+  expect(telemetry).toHaveBeenCalledWith({
+    recording: {
+      outPath: '/tmp/capture.mp4',
+      gestureEvents: [],
+      markers: [{ tMs: 250, label: 'login' }],
+    },
+  });
+});
+
 test('names the retry and the escape for a recording that never became playable', async () => {
   video.playable.mockResolvedValueOnce(false);
 

@@ -32,6 +32,29 @@ describe('recordCliOutput', () => {
     );
   });
 
+  test('prints stamped marker label and timestamp for record mark', () => {
+    const output = recordCliOutput({
+      recording: 'marked',
+      label: 'checkout complete',
+      tMs: 1420,
+    });
+
+    expect(output.text).toBe('Marked "checkout complete" at 1420ms');
+  });
+
+  test('escapes newlines and terminal escape sequences in record mark labels', () => {
+    const output = recordCliOutput({
+      recording: 'marked',
+      label: 'step\n\u001b[31mred\u001b[0m\u009b2J',
+      tMs: 250,
+    });
+
+    expect(output.text).toBe(String.raw`Marked "step\n\u001b[31mred\u001b[0m\u009b2J" at 250ms`);
+    expect(output.text).not.toContain('\n');
+    expect(output.text).not.toContain('\u001b');
+    expect(output.text).not.toContain('\u009b');
+  });
+
   test('prints chunked Android recording paths clearly for human stdout', async () => {
     const output = await printRecord({
       recording: 'stopped',

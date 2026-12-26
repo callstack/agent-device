@@ -134,3 +134,42 @@ test('record stop skips the overlay only when it carries --hide-touches', async 
     expect(harness.runtime.handle.skipOverlay).toHaveBeenCalledTimes(calls);
   }
 });
+
+test('record mark stamps a marker on the active recording and refuses inactive or blank marks', async () => {
+  const harness = makeRecordRuntimeHarness('record-runtime-mark-', {
+    appBundleId: 'com.example.app',
+  });
+
+  expect(await harness.run(['mark', 'before-start'])).toMatchObject({
+    ok: false,
+    error: { code: 'INVALID_ARGS', message: 'no active recording' },
+  });
+  expect(harness.runtime.handle.appendMarker).not.toHaveBeenCalled();
+
+  const outPath = path.join(mkdtempForTestSync('record-runtime-output-'), 'capture.mp4');
+  await harness.run(['start', outPath]);
+
+  expect(await harness.run(['mark', '   '])).toMatchObject({
+    ok: false,
+    error: { code: 'INVALID_ARGS', message: 'record mark requires a non-empty label' },
+  });
+  expect(harness.runtime.handle.appendMarker).not.toHaveBeenCalled();
+
+  const marked = await harness.run(['mark', 'checkout', 'complete']);
+  expect(marked).toMatchObject({
+    ok: true,
+    data: { recording: 'marked', label: 'checkout complete', tMs: expect.any(Number) },
+  });
+  const firstTMs = (marked as { ok: true; data: { tMs: number } }).data.tMs;
+  expect(harness.runtime.handle.appendMarker).toHaveBeenCalledWith({
+    label: 'checkout complete',
+    tMs: firstTMs,
+  });
+
+  const second = await harness.run(['mark', 'receipt']);
+  expect(second).toMatchObject({
+    ok: true,
+    data: { recording: 'marked', label: 'receipt', tMs: expect.any(Number) },
+  });
+  expect((second as { ok: true; data: { tMs: number } }).data.tMs).toBeGreaterThanOrEqual(firstTMs);
+});

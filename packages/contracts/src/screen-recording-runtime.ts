@@ -33,6 +33,11 @@ type RecordingTelemetryTravel = RecordingTelemetryBase &
     durationMs: number;
   }>;
 
+export type RecordingMarker = Readonly<{
+  tMs: number;
+  label: string;
+}>;
+
 /** Neutral touch-overlay event data retained by a live screen-recording handle. */
 export type RecordingGestureEvent =
   | (RecordingTelemetryBase &
@@ -82,6 +87,7 @@ export type ScreenRecordingLiveSnapshot = Readonly<{
    */
   fps?: number;
   gestureEvents: readonly RecordingGestureEvent[];
+  markers?: readonly RecordingMarker[];
   touchReferenceFrame?: GestureReferenceFrame;
   gestureClockOriginAtMs?: number;
   gestureClockOriginUptimeMs?: number;
@@ -144,6 +150,7 @@ export type ScreenRecordingLiveHandle = LiveResourceHandle<ScreenRecordingComple
   Readonly<{
     inspect(): ScreenRecordingLiveSnapshot;
     appendGestureEvents(events: readonly RecordingGestureEvent[]): void;
+    appendMarker(marker: RecordingMarker): void;
     setTouchReferenceFrame(frame: GestureReferenceFrame | undefined): void;
     setRunnerSessionId(sessionId: string): void;
     invalidate(reason: string): void;

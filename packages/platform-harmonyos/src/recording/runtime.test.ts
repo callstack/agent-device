@@ -357,3 +357,46 @@ test('keeps cleanup pending after the recorder target disconnects', async () => 
   hdc.answer({ stdout: 'find 0 result' });
   await expect(handle.forceCleanup()).resolves.toEqual({ status: 'cleaned' });
 });
+
+test('preserves recording markers across durable Harmony stop recovery', async () => {
+  let failPull = true;
+  const complete = vi.fn(async () => ({}));
+  const operations = createHarmonyScreenRecordingOperations({
+    host: harmonyHost({
+      pull: async () => ({ stdout: '', stderr: '', exitCode: failPull ? 1 : 0 }),
+      complete,
+    }),
+    device,
+    owner: localRuntimeOwner('harmonyos'),
+    signal: new AbortController().signal,
+  });
+  const started = await operations.screenRecordingStart(input());
+  const handle = started.pendingHandle.transfer();
+  handle.appendMarker({ tMs: 250, label: 'checkout' });
+
+  const checkpoint: Record<string, unknown> = {};
+  const progress = {
+    learned: checkpoint,
+    record: (fact: Record<string, unknown>) => {
+      Object.assign(checkpoint, fact);
+    },
+  };
+  await expect(handle.finish(progress as Parameters<typeof handle.finish>[0])).rejects.toThrow(
+    'failed to retrieve HarmonyOS recording',
+  );
+  expect(checkpoint.markers).toEqual([{ tMs: 250, label: 'checkout' }]);
+
+  failPull = false;
+  const reattached = await operations.screenRecordingReattach({
+    envelope: {
+      ...started.envelope,
+      metadata: checkpoint as typeof started.envelope.metadata,
+    },
+  });
+  expect(reattached.status).toBe('active');
+  if (reattached.status !== 'active') return;
+  await expect(reattached.handle.finish()).resolves.toMatchObject({ status: 'completed' });
+  expect(complete).toHaveBeenCalledWith(
+    expect.objectContaining({ markers: [{ tMs: 250, label: 'checkout' }] }),
+  );
+});

@@ -170,6 +170,7 @@ function recordingHandle(outPath: string): ScreenRecordingLiveHandle {
       gestureEvents: [],
     }),
     appendGestureEvents: () => {},
+    appendMarker: () => {},
     setTouchReferenceFrame: () => {},
     setRunnerSessionId: () => {},
     invalidate: () => {},
