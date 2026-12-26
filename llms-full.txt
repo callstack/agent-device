@@ -4160,7 +4160,7 @@ agent-device diff snapshot [-i] [-d <depth>] [-s <scope>] [--raw] | diff screens
 | `--out <path>`          | Output path                                                                                                                                          |
 | `--overlay-refs`        | Screenshot: draw current snapshot refs and target rectangles onto the saved PNG; diff screenshot: also write a separate current-screen overlay guide |
 | `--screen-mask <black>` | Screenshot or live screenshot diff: fill the iOS simulator screen outline with black; requires simctl capture                                        |
-| `--baseline, -b <path>` | Diff screenshot: path to baseline image file                                                                                                         |
+| `--baseline, -b <path>` | Baseline image for diff screenshot. Omit current.png for a live capture. An empty current path is invalid.                                           |
 | `--threshold <0-1>`     | Diff screenshot: color distance threshold (default 0.1)                                                                                              |
 
 Supported targets: [Accessibility snapshot, snapshot diff, and audit](/docs/capabilities#inspect-and-verify-the-ui).
