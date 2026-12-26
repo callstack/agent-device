@@ -1,4 +1,7 @@
-import type { ScrollContainerTarget } from '@agent-device/contracts/scroll-command';
+import type {
+  ScrollCommandOptions,
+  ScrollContainerTarget,
+} from '@agent-device/contracts/scroll-command';
 import type { SnapshotResult } from '@agent-device/contracts/interactor-types';
 import type { ScrollDirection } from '@agent-device/contracts/scroll-gesture';
 import {
@@ -8,7 +11,7 @@ import {
 import { SCROLL_REASONS } from '@agent-device/contracts/scroll-reasons';
 import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
 import type { Platform, PublicPlatform } from '@agent-device/kernel/device';
-import type { SnapshotNode } from '@agent-device/kernel/snapshot';
+import type { Rect, SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 import { sparseCaptureQuality } from '@agent-device/selectors/absence-observation';
 import { createSnapshotVisibility } from '@agent-device/contracts/snapshot';
@@ -50,6 +53,8 @@ export async function runScrollUntilVisible<TResult>(params: {
   selector: string;
   direction: ScrollDirection;
   platform: Platform | PublicPlatform;
+  /** Whether each pass measures the siblings that cover the list it hands to `scroll`. */
+  avoidOverlays: boolean;
   signal?: AbortSignal;
   passLimit?: number;
   capture: () => Promise<SnapshotResult>;
@@ -74,7 +79,9 @@ export async function runScrollUntilVisible<TResult>(params: {
         if (await isSelectorVisible(nodes, selector, platform)) return { stop: true };
         // Horizontal scrolling has no edge analyzer and uses only the pass budget.
         if (!edge) return { stop: false };
-        const state = await readScrollEdgeState(nodes, edge, { avoidOverlays: platform === 'ios' });
+        const state = await readScrollEdgeState(nodes, edge, {
+          avoidOverlays: params.avoidOverlays,
+        });
         const container = state.containerRect && JSON.stringify([state.containerRect, state.scope]);
         if (container !== previousContainer) observedMovement = false;
         if (
@@ -106,6 +113,20 @@ export async function runScrollUntilVisible<TResult>(params: {
     if (!scrolled && error instanceof AppError) throw discloseDispatch(error, 'no');
     throw error;
   }
+}
+
+/**
+ * The list one default pass may be sized to. Absent when the request names its own distance or
+ * duration, when nothing was measured, or when a sibling covers part of the list: rows under it are
+ * not readable, so the height overstates what a pass may skip.
+ */
+export function defaultListPass(
+  options: ScrollCommandOptions,
+  target: ScrollContainerTarget | undefined,
+): { listPassRect?: Rect } {
+  const explicit = options.amount ?? options.pixels ?? options.durationMs;
+  if (explicit !== undefined || !target?.containerRect || target.startOccluders?.length) return {};
+  return { listPassRect: target.containerRect };
 }
 
 export function formatScrollUntilMessage(
@@ -192,7 +213,7 @@ function scrollUntilNotFoundError(
       selector,
       direction,
       passes,
-      hint: `Allow more gestures with --max-passes <n> (up to ${SCROLL_UNTIL_MAX_PASSES}), raise the step with an amount (scroll ${direction} 0.8 --until <selector>), or run snapshot -i to inspect the current screen.`,
+      hint: `Allow more gestures with --max-passes <n> (up to ${SCROLL_UNTIL_MAX_PASSES}), or run snapshot -i to inspect the current screen.`,
     },
   );
 }

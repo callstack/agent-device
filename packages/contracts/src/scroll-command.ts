@@ -54,13 +54,23 @@ export type ScrollContainerTarget = {
   startOccluders?: Rect[];
 };
 
+/**
+ * Set on a `--until` pass whose request names no distance or duration: the uncovered list that
+ * pass's capture measured. An owner that stops the finger before it lifts may size the swipe to
+ * this list. Every other owner ignores it and keeps its default swipe, because content that coasts
+ * after the lift can carry a row past two reads.
+ */
+type ScrollListPass = { listPassRect?: Rect };
+
 export type ScrollExecutionOptions = ScrollCommandOptions &
-  ScrollContainerTarget & {
+  ScrollContainerTarget &
+  ScrollListPass & {
     releaseBehavior?: ScrollReleaseBehavior;
   };
 
 export type ResolvedScrollExecutionOptions = ScrollCommandOptions &
-  ScrollContainerTarget & {
+  ScrollContainerTarget &
+  ScrollListPass & {
     releaseBehavior: ScrollReleaseBehavior;
   };
 
