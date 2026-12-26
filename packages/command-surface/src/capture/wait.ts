@@ -199,7 +199,7 @@ function waitPositionals(options: WaitCommandOptions): string[] {
     options.ref !== undefined ? 'ref' : undefined,
     options.selector !== undefined ? 'selector' : undefined,
     options.absent !== undefined ? 'absent' : undefined,
-    options.stable !== undefined ? 'stable' : undefined,
+    options.stable === true ? 'stable' : undefined,
   ].filter(Boolean);
   if (targets.length !== 1) {
     throw new AppError(
@@ -219,7 +219,7 @@ function waitPositionals(options: WaitCommandOptions): string[] {
     }
     return ['absent', options.absent, ...timeout];
   }
-  if (options.stable !== undefined) {
+  if (options.stable === true) {
     const quiet = optionalNumber(options.quietMs);
     if (quiet.length === 0 && timeout.length > 0) {
       throw new AppError('INVALID_ARGS', 'wait stable requires quietMs before timeoutMs.');
