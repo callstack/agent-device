@@ -188,6 +188,9 @@ test('proxy command help describes tunnel usage', async () => {
   assert.match(help, /\/agent-device\/\*/);
   assert.match(help, /https:\/\/example\.trycloudflare\.com\/agent-device/);
   assert.match(help, /does not use agent-device auth/);
+  assert.match(help, /AGENT_DEVICE_DAEMON_IDLE_TIMEOUT_MS=0 agent-device proxy --state-dir/);
+  assert.match(help, /reused daemon keeps its original timeout/i);
+  assert.match(help, /agent-device daemon stop --state-dir/);
   assert.doesNotMatch(help, /agent-device-proxy/);
 });
 
