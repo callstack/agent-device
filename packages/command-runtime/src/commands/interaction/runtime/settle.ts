@@ -1,3 +1,4 @@
+import { isPositiveFiniteRect } from '@agent-device/kernel/rect';
 import {
   hasSnapshotRef,
   isStaticTextNode,
@@ -15,7 +16,8 @@ import {
   postActionBaseline,
   surfaceScopedNodes,
 } from '@agent-device/capture-kit/snapshot-baseline';
-import { buildSnapshotDiff } from '@agent-device/capture-kit/snapshot-diff';
+import { buildSnapshotDiff, markerOnlyRemovedLines } from '@agent-device/capture-kit/snapshot-diff';
+import type { SnapshotDiffLine } from '@agent-device/contracts/capture';
 import { displayLabel } from '@agent-device/capture-kit/snapshot-lines';
 import {
   collectSettleChromeRefs,
@@ -79,6 +81,7 @@ const MAX_SETTLE_DIFF_LINES = 80;
 // Removed-lines bound: removals describe a tree the caller already read, and a screen transition
 // removes all of it. A few lines still show what left the screen; the summary counts the rest.
 const MAX_SETTLE_REMOVED_LINES = 8;
+const MAX_SETTLE_BLOCKED_LINES = 8;
 
 // Unchanged-interactive-tail bound: same token-budget principle as the diff
 // line cap, sized smaller since the tail is a fallback list, not the primary
@@ -276,30 +279,23 @@ function withoutPresentedSurface(baseline: SurfaceScopedNodes): SurfaceScopedNod
   return stored;
 }
 
-function buildSettleDiff(
-  baselineNodes: SnapshotNode[],
-  settledNodes: SnapshotNode[],
+type SettleNodeKind = 'blocked' | 'excluded' | 'non-target' | 'target';
+
+function classifySettleNodes(
+  nodes: SnapshotNode[],
   appBundleId: string | undefined,
-): NonNullable<SettleObservation['diff']> {
-  // Flattened compare, like `diff -i`: both sides are captures in one presentation
-  // (postActionBaseline picks the baseline, and the settle loop captures in its view), and
-  // depth jitter across captures should not read as change.
-  const diff = buildSnapshotDiff(
-    withoutSettleChrome(baselineNodes, appBundleId),
-    withoutSettleChrome(settledNodes, appBundleId),
-    { flatten: true, withRefs: true },
-  );
-  const changed = diff.lines.filter((line) => line.kind !== 'unchanged');
-  const lines = capSettleDiffLines(changed).map((line) => ({
-    kind: line.kind as 'added' | 'removed',
-    text: line.text,
-    ...(line.ref ? { ref: line.ref } : {}),
-  }));
-  return {
-    summary: diff.summary,
-    lines,
-    ...(changed.length > lines.length ? { truncated: true as const } : {}),
-  };
+): Map<SnapshotNode, SettleNodeKind> {
+  const chromeRefs = collectSettleChromeRefs(nodes, appBundleId);
+  return new Map(nodes.map((node) => [node, classifySettleNode(node, chromeRefs)]));
+}
+
+function classifySettleNode(node: SnapshotNode, chromeRefs: ReadonlySet<string>): SettleNodeKind {
+  if (node.interactionBlocked === 'covered' || (node.rect && !isPositiveFiniteRect(node.rect))) {
+    return 'blocked';
+  }
+  if (!node.ref || chromeRefs.has(node.ref) || STRUCTURAL_TAIL_ROLES.has(snapshotNodeKind(node)))
+    return 'excluded';
+  return isNonTargetSettleNode(node) ? 'non-target' : 'target';
 }
 
 function buildSettleDiffAndTail(
@@ -308,52 +304,61 @@ function buildSettleDiffAndTail(
   actionPoint: Point | undefined,
   appBundleId: string | undefined,
 ): Pick<SettleObservation, 'diff' | 'tail' | 'tailTruncated'> {
-  const diff = buildSettleDiff(baselineNodes, settledNodes, appBundleId);
-  return { diff, ...buildSettleTail(diff, settledNodes, actionPoint, appBundleId) };
+  // Flattened compare, like `diff -i`: depth jitter across captures should not read as change.
+  const previous = withoutSettleChrome(baselineNodes, appBundleId);
+  const current = withoutSettleChrome(settledNodes, appBundleId);
+  const diff = buildSnapshotDiff(previous, current, { flatten: true, withRefs: true });
+  const changed = diff.lines.filter((line) => line.kind !== 'unchanged');
+  const kinds = classifySettleNodes(settledNodes, appBundleId);
+  const additions = classifySettleAdditions(diff.lines, current, kinds, actionPoint);
+  const lines = capSettleDiffLines(
+    changed,
+    additions,
+    markerOnlyRemovedLines(previous, current, diff.lines),
+  ).map((line) => ({
+    kind: line.kind as 'added' | 'removed',
+    text: line.text,
+    ...(line.ref ? { ref: line.ref } : {}),
+  }));
+  return {
+    diff: {
+      summary: diff.summary,
+      lines,
+      ...(changed.length > lines.length ? { truncated: true as const } : {}),
+    },
+    // Use every added ref, not just the capped output. Omitted new targets must never
+    // trigger or reappear as an unchanged tail. Self-echo, blocked, chrome and static
+    // additions do not offer new targets, so only the surviving controls form the tail.
+    ...(diff.summary.unchanged > 0 && additions.targets.size === 0
+      ? settleTailEntries(settledNodes, additions.refs, kinds)
+      : {}),
+  };
 }
 
-/**
- * Unchanged interactive refs tail: attached ONLY when the settled diff leaves
- * unchanged nodes and carries zero MEANINGFUL added-line refs (a
- * modal-dismiss/toast-only diff shows removals but nothing added, and a
- * text-only slide change adds only static copy, so the next actionable target
- * is otherwise invisible). "Meaningful" excludes three ref classes that are
- * provably not a NEW target (live-verified on the July 2026 React Navigation
- * benchmark flow and #5330):
- *
- * - Keyboard chrome refs: a fill that summons the keyboard adds the keyboard
- *   container line, but that is not a next target the caller asked for.
- * - Self-echo refs: added lines whose settled node's rect contains the action
- *   point are re-descriptions of the element the caller JUST acted on (a
- *   filled field re-labels itself with its new value, and its ancestor
- *   wrappers inherit that label), not something new to press next.
- * - Non-target refs: added static `[text]` and scroll-container refs
- *   (`scroll-area`, `list`, `collection`, `table`) do not hand back a new
- *   control to act on (#5330).
- *
- * Refs already present on the diff's added lines (meaningful or not) are also
- * excluded from the tail itself so it never repeats what the diff already
- * handed the caller.
- */
-function buildSettleTail(
-  diff: NonNullable<SettleObservation['diff']>,
-  settledNodes: SnapshotNode[],
+type SettleAdditions = {
+  refs: Set<string>;
+  targets: Set<SnapshotDiffLine>;
+  blocked: Set<SnapshotDiffLine>;
+};
+
+function classifySettleAdditions(
+  lines: SnapshotDiffLine[],
+  current: SnapshotNode[],
+  kinds: ReadonlyMap<SnapshotNode, SettleNodeKind>,
   actionPoint: Point | undefined,
-  appBundleId: string | undefined,
-): Pick<SettleObservation, 'tail' | 'tailTruncated'> {
-  if (diff.summary.unchanged === 0) return {};
-  const addedRefs = new Set(
-    diff.lines.filter((line) => line.kind === 'added' && line.ref).map((line) => line.ref),
-  );
-  const chromeRefs = collectSettleChromeRefs(settledNodes, appBundleId);
-  const byRef = new Map(settledNodes.filter((node) => node.ref).map((node) => [node.ref, node]));
-  const hasMeaningfulAddedRef = [...addedRefs].some((ref) => {
-    if (ref === undefined || chromeRefs.has(ref)) return false;
-    const node = byRef.get(ref);
-    return node !== undefined && !isSelfEchoNode(node, actionPoint) && !isNonTargetSettleNode(node);
-  });
-  if (hasMeaningfulAddedRef) return {};
-  return buildSettleTailEntries(settledNodes, addedRefs, appBundleId);
+): SettleAdditions {
+  const result: SettleAdditions = { refs: new Set(), targets: new Set(), blocked: new Set() };
+  let currentIndex = 0;
+  for (const line of lines) {
+    if (line.kind === 'removed') continue;
+    const node = current[currentIndex++]!;
+    if (line.kind !== 'added') continue;
+    if (line.ref) result.refs.add(line.ref);
+    if (kinds.get(node) === 'blocked') result.blocked.add(line);
+    else if (kinds.get(node) === 'target' && !isSelfEchoNode(node, actionPoint))
+      result.targets.add(line);
+  }
+  return result;
 }
 
 // Published kinds for scroll containers; static copy (`isStaticTextNode`) joins them. Excluded from
@@ -369,11 +374,14 @@ function isNonTargetSettleNode(node: SnapshotNode): boolean {
   return !(node.hittable === true && /textview$/i.test(type));
 }
 
-function rankSettleTailCandidates<T extends SnapshotNode>(candidates: readonly T[]): T[] {
+function rankSettleTailCandidates<T extends SnapshotNode & { ref: string }>(
+  candidates: readonly T[],
+  kinds: ReadonlyMap<SnapshotNode, SettleNodeKind>,
+): T[] {
   const targets: T[] = [];
   const nonTargets: T[] = [];
   for (const node of candidates) {
-    if (isNonTargetSettleNode(node)) {
+    if (kinds.get(node) === 'non-target') {
       nonTargets.push(node);
     } else {
       targets.push(node);
@@ -422,17 +430,24 @@ export function buildSettleTailEntries(
   excludeRefs: ReadonlySet<string | undefined>,
   appBundleId?: string,
 ): Pick<SettleObservation, 'tail' | 'tailTruncated'> {
-  const chromeRefs = collectSettleChromeRefs(settledNodes, appBundleId);
-  const candidates = settledNodes
-    .filter(
-      (node) =>
-        node.interactionBlocked !== 'covered' && !STRUCTURAL_TAIL_ROLES.has(snapshotNodeKind(node)),
-    )
-    // The tail is a list of next actionable targets, so only addressable nodes enter it.
-    .filter(hasSnapshotRef)
-    .filter((node) => !excludeRefs.has(node.ref) && !chromeRefs.has(node.ref));
+  return settleTailEntries(
+    settledNodes,
+    excludeRefs,
+    classifySettleNodes(settledNodes, appBundleId),
+  );
+}
+
+function settleTailEntries(
+  settledNodes: SnapshotNode[],
+  excludeRefs: ReadonlySet<string | undefined>,
+  kinds: ReadonlyMap<SnapshotNode, SettleNodeKind>,
+): Pick<SettleObservation, 'tail' | 'tailTruncated'> {
+  const candidates = settledNodes.filter(hasSnapshotRef).filter((node) => {
+    const kind = kinds.get(node);
+    return !excludeRefs.has(node.ref) && (kind === 'target' || kind === 'non-target');
+  });
   if (candidates.length === 0) return {};
-  const ranked = rankSettleTailCandidates(candidates);
+  const ranked = rankSettleTailCandidates(candidates, kinds);
   const tail: SettleTailEntry[] = ranked.slice(0, MAX_SETTLE_TAIL_ENTRIES).map((node) => {
     const role = snapshotNodeKind(node);
     const label = displayLabel(node, role);
@@ -444,30 +459,27 @@ export function buildSettleTailEntries(
   };
 }
 
-/**
- * Truncation policy: added lines win. They carry the settled tree's fresh
- * refs — the actionable half of the diff — while removals only describe what
- * left the screen (the summary still counts them). Relative order within each
- * kind is preserved; removals fill at most MAX_SETTLE_REMOVED_LINES of the budget the additions
- * leave.
- */
-function capSettleDiffLines<T extends { kind: string }>(changed: T[]): T[] {
-  const added = changed.filter((line) => line.kind === 'added');
-  const keptAdded = new Set(added.slice(0, MAX_SETTLE_DIFF_LINES));
-  let removedBudget = Math.min(MAX_SETTLE_REMOVED_LINES, MAX_SETTLE_DIFF_LINES - keptAdded.size);
-  if (changed.length - added.length <= removedBudget && added.length === keptAdded.size) {
-    return changed;
-  }
-  const kept: T[] = [];
-  for (const line of changed) {
-    if (keptAdded.has(line)) {
-      kept.push(line);
-    } else if (line.kind === 'removed' && removedBudget > 0) {
-      kept.push(line);
-      removedBudget -= 1;
-    }
-  }
-  return kept;
+/** New actionable refs get first claim on the cap; blocked and removed lines each have a small budget. */
+function capSettleDiffLines(
+  changed: SnapshotDiffLine[],
+  additions: SettleAdditions,
+  markerRemovals: ReadonlySet<SnapshotDiffLine>,
+): SnapshotDiffLine[] {
+  const ordinary = changed.filter(
+    (line) => line.kind === 'added' && !additions.targets.has(line) && !additions.blocked.has(line),
+  );
+  const kept = new Set(
+    [
+      ...additions.targets,
+      ...ordinary,
+      ...[...additions.blocked].slice(0, MAX_SETTLE_BLOCKED_LINES),
+    ].slice(0, MAX_SETTLE_DIFF_LINES),
+  );
+  const removedBudget = Math.min(MAX_SETTLE_REMOVED_LINES, MAX_SETTLE_DIFF_LINES - kept.size);
+  const removals = changed.filter((line) => line.kind === 'removed' && !markerRemovals.has(line));
+  for (const line of removals.slice(0, removedBudget)) kept.add(line);
+  // Preserve tree order in the displayed lines. Summary counts every change, even omitted pairs.
+  return changed.filter((line) => kept.has(line));
 }
 
 /**
