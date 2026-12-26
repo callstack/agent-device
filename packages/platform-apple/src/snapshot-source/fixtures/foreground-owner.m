@@ -10,6 +10,9 @@ static id systemApplicationElement;
 static NSUInteger systemFrameLostAfterReads;
 // The primary app's window reads as windowed at exactly this primary-app read, full screen otherwise.
 static NSUInteger windowedAtRead;
+// The device reads as folded, with the app on the primary panel, at exactly this primary-app read.
+static NSUInteger foldedAtRead;
+static void showFoldedDevice(BOOL folded);
 static id replacementApplication;
 static NSUInteger captureCount;
 static const NSUInteger childrenAttributeNumber = 5001;
@@ -32,6 +35,7 @@ static NSString *captureScenario;
     AXElement *app = primaryApplication;
     app.frame = primaryAppReads == windowedAtRead ? CGRectMake(223, 290, 375, 486) : CGRectMake(0, 0, 820, 1180);
   }
+  if (foldedAtRead > 0) showFoldedDevice(primaryAppReads == foldedAtRead);
   return primaryApplication;
 }
 + (id)systemApplication
@@ -147,6 +151,15 @@ static NSString *captureScenario;
               @"UIAccessibilitySnapshotKeyChildren": @[] };
   }
   if (replacementApplication) primaryApplication = replacementApplication;
+  if ([captureScenario hasPrefix:@"duo-"]) {
+    // The dimming view's interaction probe is the last native read, after the acquisition's proof.
+    BOOL dimming = [captureScenario isEqual:@"duo-folded-at-final-proof"];
+    if (dimming && [options[@"maxDepth"] isEqual:@0]) return @{ @"UIAccessibilitySnapshotKeyAttributes": @{ @0: @YES } };
+    return @{ @"UIAccessibilitySnapshotKeyAttributes": dimming ? @{ @0: @"UIDimmingView", @2: @"fixture app" } : @{ @2: @"fixture app" },
+              @"UIAccessibilitySnapshotKeyElement": element,
+              @"UIAccessibilitySnapshotKeyChildren": @[ @{ @"UIAccessibilitySnapshotKeyAttributes": @{ @6: [NSObject new] },
+                                                           @"UIAccessibilitySnapshotKeyChildren": @[] } ] };
+  }
   return @{ @"UIAccessibilitySnapshotKeyAttributes": @{ @2: @"fixture app" },
             @"UIAccessibilitySnapshotKeyChildren": @[] };
 }
@@ -154,7 +167,44 @@ static NSString *captureScenario;
 
 @interface FixtureRuntime : BridgeRuntime
 @end
+// The panels an iOS 27.2 iPhone Duo Simulator reports; nil is a runtime that cannot measure them.
+static NSArray<SnapshotBridgePanel *> *fixturePanels;
+static NSUInteger panelReads;
+static BOOL foldsDuringRead;
+static void require(BOOL condition, NSString *message);
+static BOOL turnsDuringRead;
+static NSUInteger orientationReads;
+
+static SnapshotBridgePanel *fixturePanel(CGSize points, BOOL primary, BOOL lit)
+{
+  SnapshotBridgePanel *panel = [SnapshotBridgePanel new];
+  panel.displayId = primary ? 1 : 3;
+  panel.points = points;
+  panel.primary = primary;
+  panel.lit = lit;
+  return panel;
+}
+
+static void showFoldedDevice(BOOL folded)
+{
+  [systemApplicationElement setFrame:folded ? CGRectMake(0, 0, 466, 678) : CGRectMake(0, 0, 155.333, 226)];
+  [primaryApplication setFrame:folded ? CGRectMake(0, 0, 466, 678) : CGRectMake(0, 0, 223, 317)];
+  fixturePanels = @[ fixturePanel(CGSizeMake(466, 678), YES, folded), fixturePanel(CGSizeMake(669, 951), NO, !folded) ];
+}
+
 @implementation FixtureRuntime
+- (NSArray<SnapshotBridgePanel *> *)builtInPanels
+{
+  panelReads++;
+  if (foldsDuringRead && panelReads > 1) fixturePanels.firstObject.lit = YES;
+  return fixturePanels;
+}
+- (BOOL)contentIsTurnedOnPanel:(SnapshotBridgePanel *)panel
+{
+  require(panel == fixturePanels.lastObject, @"only the matched secondary panel may be asked for its orientation");
+  orientationReads++;
+  return [captureScenario isEqual:@"duo-turned"] || (turnsDuringRead && orientationReads > 1);
+}
 - (BOOL)assertAutomationMode:(BOOL)wanted { return YES; }
 @end
 
@@ -167,8 +217,68 @@ static NSArray *attributeNumbers(NSArray *names)
   }
   return numbers;
 }
-static uint32_t valueType(const void *value) { return 0; }
-static Boolean valueGet(const void *value, uint32_t type, void *out) { return false; }
+// The app window's own box, which turns with the interface while the AXRuntime frames stay upright.
+static CGRect fixtureWindowFrame;
+static uint32_t valueType(const void *value) { return CGRectIsEmpty(fixtureWindowFrame) ? 0 : 3; }
+static Boolean valueGet(const void *value, uint32_t type, void *out)
+{
+  *(CGRect *)out = fixtureWindowFrame;
+  return true;
+}
+
+// Stands in for CADisplay, BLSDisplayReference and BLSBacklight, so the real panel read runs here.
+@interface FixtureDisplay : NSObject
+@property(nonatomic) unsigned displayId;
+@property(nonatomic) long displayType;
+@property(nonatomic) CGSize nativeSize;
+@property(nonatomic) unsigned long pointScale;
+@property(nonatomic) long backlightState;
+// CADisplay keeps the orientation it first read until an update, because the guest runs no run loop.
+@property(nonatomic) id currentOrientation;
+@property(nonatomic) id shownOrientation;
+- (void)update;
+@end
+static BOOL displayCannotUpdate;
+static NSUInteger displayUpdates;
+static NSArray<FixtureDisplay *> *fixtureDisplays;
+@implementation FixtureDisplay
+- (void)update
+{
+  displayUpdates++;
+  self.currentOrientation = self.shownOrientation;
+}
+- (BOOL)respondsToSelector:(SEL)selector
+{
+  return !(displayCannotUpdate && selector == @selector(update)) && [super respondsToSelector:selector];
+}
++ (id)displays { return fixtureDisplays; }
++ (id)mainDisplay { return fixtureDisplays.firstObject; }
++ (id)referenceForCADisplay:(id)display { return display; }
++ (id)sharedBacklightForDisplay:(id)reference { return reference; }
+@end
+
+static FixtureDisplay *fixtureDisplay(unsigned displayId, long type, CGSize size, long backlight)
+{
+  FixtureDisplay *display = [FixtureDisplay new];
+  display.displayId = displayId;
+  display.displayType = type;
+  display.nativeSize = size;
+  display.pointScale = 3;
+  display.backlightState = backlight;
+  display.currentOrientation = @"rot0";
+  display.shownOrientation = @"rot0";
+  return display;
+}
+
+static NSString *unavailableClass;
+static NSString *classWithoutSelectors;
+Class fixtureLookUpClass(const char *name)
+{
+  if ([@(name) isEqual:unavailableClass]) return Nil;
+  if ([@(name) isEqual:classWithoutSelectors]) return NSObject.class;
+  BOOL panelClass = [@[@"CADisplay", @"BLSDisplayReference", @"BLSBacklight"] containsObject:@(name)];
+  return panelClass ? FixtureDisplay.class : NSClassFromString(@(name));
+}
 
 void *fixtureDlopen(const char *path, int mode) { return NULL; }
 void *fixtureDlsym(void *handle, const char *symbol)
@@ -197,6 +307,39 @@ int main(int argc, const char *argv[])
   @autoreleasepool {
     require(argc == 2, @"one capture scenario is required");
     NSString *scenario = @(argv[1]);
+    if ([scenario hasPrefix:@"panels-"]) {
+      // The displays an unfolded iPhone Duo Simulator lists; the TV output is not a built-in panel.
+      fixtureDisplays = @[ fixtureDisplay(1, 0, CGSizeMake(1398, 2034), 0), fixtureDisplay(2, 1, CGSizeZero, 0),
+                           fixtureDisplay(3, 0, CGSizeMake(2007, 2853), 2) ];
+      NSArray<NSString *> *parts = [scenario componentsSeparatedByString:@":"];
+      if ([parts[0] isEqual:@"panels-no-class"]) unavailableClass = parts[1];
+      if ([parts[0] isEqual:@"panels-no-selector"]) classWithoutSelectors = parts[1];
+      if ([scenario isEqual:@"panels-unlisted"]) fixtureDisplays = nil;
+      if ([scenario isEqual:@"panels-none"]) fixtureDisplays = @[];
+      if ([scenario isEqual:@"panels-none-built-in"]) fixtureDisplays = @[ fixtureDisplays[1] ];
+      if ([scenario isEqual:@"panels-unknown-power"]) fixtureDisplays[0].backlightState = 9;
+      if ([scenario isEqual:@"panels-no-size"]) fixtureDisplays[2].nativeSize = CGSizeZero;
+      if ([scenario isEqual:@"panels-no-identity"]) fixtureDisplays[2].displayId = 0;
+      BOOL oriented = [parts[0] isEqual:@"panels-orientation"];
+      if (oriented) fixtureDisplays[2].shownOrientation = [parts[1] isEqual:@"none"] ? nil : [parts[1] isEqual:@"number"] ? @90 : parts[1];
+      if ([scenario isEqual:@"panels-stale-orientation"]) {
+        // A cached turn proves nothing about the screen now.
+        oriented = displayCannotUpdate = YES;
+        fixtureDisplays[2].currentOrientation = @"rot90";
+      }
+      BOOL turned = [@[@"rot90", @"rot270"] containsObject:parts.lastObject];
+      NSArray<SnapshotBridgePanel *> *panels = [[BridgeRuntime alloc] builtInPanels];
+      if (!oriented && ![scenario isEqual:@"panels-measured"]) {
+        require(panels == nil, @"an unmeasured panel must read as nil, never as a shorter list");
+        return 0;
+      }
+      require(panels.count == 2 && panels[0].displayId == 1 && panels[0].primary && !panels[0].lit &&
+              panels[1].displayId == 3 && !panels[1].primary && panels[1].lit && displayUpdates == 0 &&
+              CGSizeEqualToSize(panels[1].points, CGSizeMake(669, 951)), @"both panels must be measured, without a display update");
+      require([[BridgeRuntime alloc] contentIsTurnedOnPanel:panels[1]] == turned, @"only a fresh quarter turn is a turn");
+      require(displayUpdates == (displayCannotUpdate ? 0 : 1), @"one orientation read updates one display");
+      return 0;
+    }
     if ([scenario isEqual:@"identity"] || [scenario isEqual:@"request-budget"] || [scenario hasPrefix:@"api-depth-"]) {
       BOOL budget = [scenario isEqual:@"request-budget"];
       NSUInteger depth = [scenario hasPrefix:@"api-depth-"] ? [[scenario substringFromIndex:10] integerValue] : kMaximumRequestLevels - 1;
@@ -251,6 +394,16 @@ int main(int argc, const char *argv[])
       windowedAtRead = 2;
       expectedCode = @"app-window-geometry-unproven";
       expectedCaptures = 1;
+    } else if ([scenario hasPrefix:@"duo-folded-"] || [scenario hasPrefix:@"duo-proof-unfolds"] ||
+               [scenario isEqual:@"wide-duo-folded-continuation"]) {
+      // Each proof reads the primary app once: before the read, before a continuation, after the
+      // acquisition, and after the last native read. Only the named one sees the other panel.
+      systemApplicationElement = system;
+      fixtureWindowFrame = CGRectMake(0, 0, 669, 951);
+      foldedAtRead = [scenario isEqual:@"duo-proof-unfolds-during-read"] ? 1 :
+          [scenario isEqual:@"duo-folded-at-final-proof"] ? 3 : 2;
+      expectedCode = @"app-window-geometry-unproven";
+      expectedCaptures = [scenario isEqual:@"duo-folded-at-final-proof"] ? 2 : 1;
     } else if ([scenario hasPrefix:@"wide-"] || [scenario isEqual:@"zero-depth"]) {
       expectedCaptures = [scenario isEqual:@"wide-continuation"] ? 2 : 1;
     } else if ([scenario hasPrefix:@"depth-"]) {
@@ -278,6 +431,29 @@ int main(int argc, const char *argv[])
       target.frame = windowed ? CGRectMake(223, 290, 375, 486) : system.frame;
       expectedCode = windowed ? @"app-window-not-full-screen" : nil;
       expectedCaptures = windowed ? 0 : 1;
+    } else if ([scenario hasPrefix:@"duo-"]) {
+      // Unfolded: the system app keeps the outer panel's box while the app fills the inner panel.
+      BOOL opening = [scenario isEqual:@"duo-opening"];
+      system.frame = opening ? CGRectMake(0, 0, 466, 678) : CGRectMake(0, 0, 155.333, 226);
+      target.frame = CGRectMake(0, 0, 223, 317);
+      if ([scenario isEqual:@"duo-split"]) target.frame = CGRectMake(0, 0, 223, 158);
+      if ([scenario isEqual:@"duo-offset"]) target.frame = CGRectMake(20, 0, 223, 317);
+      if ([scenario isEqual:@"duo-unscaled"]) system.frame = CGRectMake(0, 0, 155.333, 317);
+      systemApplicationElement = system;
+      fixturePanels = @[ fixturePanel(CGSizeMake(466, 678), YES, opening),
+                         fixturePanel(CGSizeMake(669, 951), NO, ![scenario isEqual:@"duo-dark"]) ];
+      if ([scenario isEqual:@"duo-one-panel"]) fixturePanels = @[ fixturePanel(CGSizeMake(466, 678), YES, YES) ];
+      if ([scenario isEqual:@"duo-unmeasured"]) fixturePanels = nil;
+      foldsDuringRead = [scenario isEqual:@"duo-folds-during-read"];
+      turnsDuringRead = [scenario isEqual:@"duo-turns-during-read"];
+      BOOL turned = [scenario isEqual:@"duo-turned"];
+      // AXRuntime reports the full panel for a Split View pane too; only the pane's own window is narrow.
+      BOOL pane = [scenario isEqual:@"duo-split-pane"];
+      BOOL landscape = pane || [scenario isEqual:@"duo-landscape"];
+      fixtureWindowFrame = pane ? CGRectMake(0, 0, 469, 669) : landscape ? CGRectMake(0, 0, 951, 669) : CGRectMake(0, 0, 669, 951);
+      BOOL served = [@[@"duo-unfolded", @"duo-proof-unfolded"] containsObject:scenario];
+      expectedCode = served ? nil : landscape || turned ? @"window-coordinate-space-unresolved" : foldsDuringRead || turnsDuringRead ? @"app-window-geometry-unproven" : @"app-window-not-full-screen";
+      expectedCaptures = served || landscape || foldsDuringRead || turnsDuringRead ? 1 : 0;
     } else if ([scenario hasPrefix:@"owner-lost-"]) {
       replacementApplication = system;
       expectedCode = @"foreground-owner-changed";
@@ -358,6 +534,9 @@ int main(int argc, const char *argv[])
     }
     // One read answers ownership and window placement before acquisition, the first request needs no
     // read of its own, each later request reads once, and so does the check after acquisition.
+    if (expectedCode && [expectedCode isEqual:@"app-window-not-full-screen"]) require(orientationReads == 0, @"a window that fills no secondary panel must not cost an orientation read");
+    if ([scenario isEqual:@"duo-turned"]) require(orientationReads == 1, @"a turned panel is refused by its first orientation read");
+    if ([scenario isEqual:@"full-screen"]) require(panelReads == 0, @"an app that fills the system app's screen must not cost a panel read");
     if ([scenario isEqual:@"stable"]) require(primaryAppReads == 2, @"a one-request capture reads the primary app twice");
     if ([scenario isEqual:@"wide-continuation"]) require(primaryAppReads == 3, @"a continuation reads the primary app once more");
   }
