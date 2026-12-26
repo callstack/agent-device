@@ -1,5 +1,10 @@
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { asAppError, normalizeError } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  asAppError,
+  isRequestCanceledError,
+  normalizeError,
+} from '@agent-device/kernel/errors';
 import { waitForStartupRecoveryFence } from '@agent-device/contracts/startup-recovery-fence';
 import { emitAndroidAdbDiagnostic, requireAndroidAdbHost } from './adb-host.ts';
 import { resolveAndroidAdbExecutor, resolveAndroidAdbProvider } from './adb-provider-scope.ts';
@@ -15,6 +20,7 @@ import {
   readAndroidTestImeDeviceRecord,
   restorePriorPersistedIme,
   writePersistedPreviousIme,
+  writePersistedRebindDisplacement,
   type AndroidTestImeDeviceRecord,
 } from './ime-settings-record.ts';
 import { activeTestImeDevices, withAndroidTestImeRecoveryLock } from './ime-state.ts';
@@ -25,10 +31,8 @@ import { activeTestImeDevices, withAndroidTestImeRecoveryLock } from './ime-stat
 export type AndroidTestImeActivationResult =
   | Readonly<{
       /**
-       * The helper could not be obtained for this device: no bundled or provider artifact, or the
-       * device refused the install. Nothing was mutated, so the caller falls back to ordinary text
-       * entry. Every other failure — startup fence, recovery lock, or anything after the durable
-       * records are touched — rejects instead of reporting an outcome.
+       * The helper could not be obtained or safely replaced. If removal was attempted,
+       * the saved keyboard stays protected until recovery or a confirmed switch.
        */
       outcome: 'helper-unavailable';
       reason: string;
@@ -105,8 +109,19 @@ async function activateAndroidTestImeAfterStartupRecovery(
         preserveRestoreTargetAfterInstall =
           previousIme === undefined || previousIme === artifact.manifest.serviceComponent;
       },
+      beforeUninstall: async () => {
+        // Only removal can displace the helper. Protect the target across an interrupted install.
+        const selected = await readAndroidDefaultInputMethodSetting(adb);
+        if (selected !== undefined && selected !== artifact.manifest.serviceComponent) return;
+        if (!(await writePersistedRebindDisplacement(adb))) {
+          throw new AppError('COMMAND_FAILED', 'Could not protect the keyboard restore target');
+        }
+        const owner = activeTestImeDevices.get(deviceKey);
+        if (owner) owner.rebindUnconfirmed = true;
+      },
     });
   } catch (error) {
+    if (isRequestCanceledError(error)) throw error;
     if (error instanceof PreInstallImeReadError) throw error.cause;
     return androidTestImeUnavailableOutcome(error);
   }
