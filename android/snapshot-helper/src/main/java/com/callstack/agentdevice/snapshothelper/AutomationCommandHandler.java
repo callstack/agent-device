@@ -39,14 +39,9 @@ final class AutomationCommandHandler {
           byte[] body = new byte[0];
           if ("app".equals(action)) {
             ApplicationCommandHandler.execute(automation, new JSONObject(new String(Base64.decode(payload, Base64.DEFAULT), StandardCharsets.UTF_8)), result);
-          } else if ("screenshot".equals(action) || "screenshot-png".equals(action)) {
-            byte[] png = screenshot(result, automation, context);
-            if ("screenshot-png".equals(action)) {
-              body = png;
-              result.putString("byteLength", Integer.toString(png.length));
-            } else {
-              result.putString("payloadBase64", Base64.encodeToString(png, Base64.NO_WRAP));
-            }
+          } else if ("screenshot".equals(action)) {
+            body = screenshot(result, automation, context);
+            result.putString("byteLength", Integer.toString(body.length));
           } else if ("focus".equals(action)) {
             focus(result, automation);
           } else if ("density".equals(action)) {

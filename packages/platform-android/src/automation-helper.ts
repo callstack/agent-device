@@ -124,8 +124,11 @@ export async function runAndroidAutomationHelper(
       case 'input':
         return true;
       case 'screenshot':
+        if (!screenshotBody) {
+          throw new AppError('COMMAND_FAILED', 'Android screenshot helper returned no body');
+        }
         return {
-          png: screenshotBody ?? decodeHelperPayload(headers, 'payloadBase64', false),
+          png: screenshotBody,
           displays: decodeHelperDisplays(headers),
         };
       case 'focus':

@@ -382,7 +382,7 @@ export function sendAndroidSnapshotHelperSessionCommand(
       if (responseBytes === 0) return sentUnknown();
       cleanup();
       const response = Buffer.concat(chunks);
-      if (commandName === 'screenshot-png') {
+      if (commandName === 'screenshot') {
         const separator = response.indexOf('\n\n');
         if (separator >= 0) {
           return resolve({
