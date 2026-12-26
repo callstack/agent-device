@@ -72,8 +72,9 @@ static NSDictionary *siblingNode(id element, NSString *label, NSArray *children)
 
 static NSArray *siblingNodes(NSString *scenario)
 {
-  FixtureElement *first = [FixtureElement new], *second = [FixtureElement new];
+  FixtureElement *first = [FixtureElement new], *second = [FixtureElement new], *unrelated = [FixtureElement new];
   first.token = 1;
+  unrelated.token = 3;
   second.token = [scenario isEqual:@"siblings-distinct-elements"] ? 2 : 1;
   if ([scenario isEqual:@"siblings-null-element"]) first = second = (id)[NSNull null];
   if ([scenario isEqual:@"siblings-no-element"]) first = second = nil;
@@ -84,7 +85,9 @@ static NSArray *siblingNodes(NSString *scenario)
   if ([scenario isEqual:@"siblings-two-parents"]) {
     return @[siblingNode(nil, @"left", @[one]), siblingNode(nil, @"right", @[other])];
   }
-  return @[one, siblingNode(nil, @"Search", @[]), other];
+  // One element read as two contents: neither is known to be current, so the repeat stays ambiguous.
+  if ([scenario isEqual:@"siblings-changed-and-back"]) return @[one, siblingNode(first, @"Stop", @[]), other];
+  return @[one, siblingNode(unrelated, @"Search", @[]), other];
 }
 
 @interface XCTAccessibilityFramework : NSObject
@@ -396,6 +399,7 @@ int main(int argc, const char *argv[])
         NSDictionary *expected = @{
           @"siblings-same-element": @[@"Dictate", @"Search"],
           @"siblings-changed-content": @[@"Dictate", @"Search", @"Stop"],
+          @"siblings-changed-and-back": @[@"Dictate", @"Stop", @"Dictate"],
           @"siblings-two-parents": @[@"left", @"right"],
         };
         require([labels isEqual:expected[scenario] ?: @[@"Dictate", @"Search", @"Dictate"]], @"only one element listed twice under one parent is published once");
