@@ -81,7 +81,7 @@ test('usageForCommand resolves manual QA help topic', async () => {
   );
   assert.match(
     help,
-    /presses in an app whose window does not fill the screen also skip it, so no hit test looks for a cover there\. A hit test that runs can also miss a cover: .* Before a retry, take a screenshot and verify whether the intended effect happened/,
+    /WebDriver and Revyl cloud sessions, and presses in an app whose window does not fill the screen also skip it, so no hit test looks for a cover there\. A hit test that runs can also miss a cover: .* A reported success does not prove the effect: take a screenshot and verify that the intended effect happened/,
   );
   assert.match(
     help,
