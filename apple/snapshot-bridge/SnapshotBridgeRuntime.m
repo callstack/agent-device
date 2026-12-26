@@ -293,8 +293,25 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
   if (AgentDeviceForegroundWindowFillsScreen(window, screen)) return @"fullScreen";
   SnapshotBridgePanel *panel = litSecondaryPanel([self builtInPanels], window, screen);
   if (!panel) return @"windowed";
-  if (secondaryPanel) *secondaryPanel = panel;
+  if (secondaryPanel) {
+    panel.turned = [self contentIsTurnedOnPanel:panel];
+    *secondaryPanel = panel;
+  }
   return @"fullScreen";
+}
+
+- (BOOL)contentIsTurnedOnPanel:(SnapshotBridgePanel *)panel
+{
+  // CADisplay caches the orientation until an update, and the guest runs no run loop to deliver one.
+  id<AgentDeviceDisplay> display = panel.display;
+  @try {
+    if (![display respondsToSelector:@selector(update)] || ![display respondsToSelector:@selector(currentOrientation)]) return NO;
+    [display update];
+    return [@[@"rot90", @"rot270"] containsObject:[display currentOrientation] ?: @""];
+  } @catch (NSException *exception) {
+    (void)exception;
+    return NO;
+  }
 }
 
 - (nullable NSArray<SnapshotBridgePanel *> *)builtInPanels
@@ -323,13 +340,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
       if (!panel.displayId || !AgentDeviceForegroundFrameIsMeasurable((CGRect){CGPointZero, panel.points})) return nil;
       panel.primary = [display isEqual:mainDisplay];
       panel.lit = state != kBacklightOff;
-      // CADisplay caches the orientation until an update, and the guest runs no run loop to deliver one.
-      id orientation = nil;
-      if ([display respondsToSelector:@selector(update)] && [display respondsToSelector:@selector(currentOrientation)]) {
-        [display update];
-        orientation = [display currentOrientation];
-      }
-      panel.turned = [@[@"rot90", @"rot270"] containsObject:orientation ?: @""];
+      panel.display = display;
       [panels addObject:panel];
     }
     return panels.count > 0 ? panels : nil;

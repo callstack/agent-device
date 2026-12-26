@@ -116,7 +116,8 @@ continuation and after acquisition. If the app then fills another panel, the rea
 The two frames stay upright when the interface turns, but the app's windows turn.
 If the lit panel reports `rot90` or `rot270`, the reader returns `window-coordinate-space-unresolved` before
 it reads the tree, and landscape stays on XCTest.
-`CADisplay` caches this orientation, so the reader updates the display before each read of it.
+`CADisplay` caches this orientation, so the reader updates that panel's display before each read of it.
+The reader reads the orientation only of the secondary panel that the app fills, never on another frame mismatch.
 An unknown orientation proves nothing. The reader then reads the tree, and returns the same refusal if the first
 window does not span the upright panel.
 

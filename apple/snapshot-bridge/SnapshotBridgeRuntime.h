@@ -30,14 +30,15 @@ typedef struct {
   BOOL requireFullScreenWindow;
 } SnapshotBridgeRead;
 
-/// One built-in panel, measured now: its portrait size in points, whether its backlight is on, and
-/// whether it reports content turned through a quarter. An unknown orientation is not turned.
+/// One built-in panel, measured now: its portrait size in points and whether its backlight is on.
+/// `turned` is read only for the secondary panel that the app fills.
 @interface SnapshotBridgePanel : NSObject
 @property(nonatomic) unsigned displayId;
 @property(nonatomic) CGSize points;
 @property(nonatomic) BOOL primary;
 @property(nonatomic) BOOL lit;
 @property(nonatomic) BOOL turned;
+@property(nonatomic, strong, nullable) id display;
 @end
 
 @interface BridgeRuntime : NSObject
@@ -52,6 +53,8 @@ typedef struct {
 - (NSDictionary *)foregroundOwnerForRequestId:(NSString *)requestId;
 /// Every built-in panel, or nil when the runtime cannot measure one of them.
 - (nullable NSArray<SnapshotBridgePanel *> *)builtInPanels;
+/// Whether `panel` shows content turned through a quarter now. An unknown orientation is not a turn.
+- (BOOL)contentIsTurnedOnPanel:(SnapshotBridgePanel *)panel;
 @end
 
 BridgeRuntime *_Nullable sharedRuntime(NSString *_Nullable *_Nullable error);

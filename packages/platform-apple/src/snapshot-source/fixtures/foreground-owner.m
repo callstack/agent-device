@@ -171,7 +171,9 @@ static NSString *captureScenario;
 static NSArray<SnapshotBridgePanel *> *fixturePanels;
 static NSUInteger panelReads;
 static BOOL foldsDuringRead;
+static void require(BOOL condition, NSString *message);
 static BOOL turnsDuringRead;
+static NSUInteger orientationReads;
 
 static SnapshotBridgePanel *fixturePanel(CGSize points, BOOL primary, BOOL lit)
 {
@@ -195,8 +197,13 @@ static void showFoldedDevice(BOOL folded)
 {
   panelReads++;
   if (foldsDuringRead && panelReads > 1) fixturePanels.firstObject.lit = YES;
-  if (turnsDuringRead && panelReads > 1) fixturePanels.lastObject.turned = YES;
   return fixturePanels;
+}
+- (BOOL)contentIsTurnedOnPanel:(SnapshotBridgePanel *)panel
+{
+  require(panel == fixturePanels.lastObject, @"only the matched secondary panel may be asked for its orientation");
+  orientationReads++;
+  return [captureScenario isEqual:@"duo-turned"] || (turnsDuringRead && orientationReads > 1);
 }
 - (BOOL)assertAutomationMode:(BOOL)wanted { return YES; }
 @end
@@ -232,9 +239,14 @@ static Boolean valueGet(const void *value, uint32_t type, void *out)
 - (void)update;
 @end
 static BOOL displayCannotUpdate;
+static NSUInteger displayUpdates;
 static NSArray<FixtureDisplay *> *fixtureDisplays;
 @implementation FixtureDisplay
-- (void)update { self.currentOrientation = self.shownOrientation; }
+- (void)update
+{
+  displayUpdates++;
+  self.currentOrientation = self.shownOrientation;
+}
 - (BOOL)respondsToSelector:(SEL)selector
 {
   return !(displayCannotUpdate && selector == @selector(update)) && [super respondsToSelector:selector];
@@ -322,8 +334,10 @@ int main(int argc, const char *argv[])
         return 0;
       }
       require(panels.count == 2 && panels[0].displayId == 1 && panels[0].primary && !panels[0].lit &&
-              panels[1].displayId == 3 && !panels[1].primary && panels[1].lit && panels[1].turned == turned && !panels[0].turned &&
-              CGSizeEqualToSize(panels[1].points, CGSizeMake(669, 951)), @"both panels must be measured");
+              panels[1].displayId == 3 && !panels[1].primary && panels[1].lit && displayUpdates == 0 &&
+              CGSizeEqualToSize(panels[1].points, CGSizeMake(669, 951)), @"both panels must be measured, without a display update");
+      require([[BridgeRuntime alloc] contentIsTurnedOnPanel:panels[1]] == turned, @"only a fresh quarter turn is a turn");
+      require(displayUpdates == (displayCannotUpdate ? 0 : 1), @"one orientation read updates one display");
       return 0;
     }
     if ([scenario isEqual:@"identity"] || [scenario isEqual:@"request-budget"] || [scenario hasPrefix:@"api-depth-"]) {
@@ -433,7 +447,6 @@ int main(int argc, const char *argv[])
       foldsDuringRead = [scenario isEqual:@"duo-folds-during-read"];
       turnsDuringRead = [scenario isEqual:@"duo-turns-during-read"];
       BOOL turned = [scenario isEqual:@"duo-turned"];
-      fixturePanels.lastObject.turned = turned;
       BOOL landscape = [scenario isEqual:@"duo-landscape"];
       fixtureWindowFrame = landscape ? CGRectMake(0, 0, 951, 669) : CGRectMake(0, 0, 669, 951);
       BOOL served = [@[@"duo-unfolded", @"duo-proof-unfolded"] containsObject:scenario];
@@ -519,6 +532,8 @@ int main(int argc, const char *argv[])
     }
     // One read answers ownership and window placement before acquisition, the first request needs no
     // read of its own, each later request reads once, and so does the check after acquisition.
+    if (expectedCode && [expectedCode isEqual:@"app-window-not-full-screen"]) require(orientationReads == 0, @"a window that fills no secondary panel must not cost an orientation read");
+    if ([scenario isEqual:@"duo-turned"]) require(orientationReads == 1, @"a turned panel is refused by its first orientation read");
     if ([scenario isEqual:@"full-screen"]) require(panelReads == 0, @"an app that fills the system app's screen must not cost a panel read");
     if ([scenario isEqual:@"stable"]) require(primaryAppReads == 2, @"a one-request capture reads the primary app twice");
     if ([scenario isEqual:@"wide-continuation"]) require(primaryAppReads == 3, @"a continuation reads the primary app once more");
