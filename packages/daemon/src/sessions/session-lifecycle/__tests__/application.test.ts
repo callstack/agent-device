@@ -173,6 +173,7 @@ test.each([true, false])(
         'platformResourceCleanup',
         'platformServices',
         'req',
+        'retainDeviceExecutionLock',
         'sessionName',
         'sessionStore',
       ].sort(),

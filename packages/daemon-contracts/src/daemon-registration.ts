@@ -317,3 +317,10 @@ export function isSupersededDaemonOwner(owner: OwnerIdentity & { stateDir: strin
   const registered = readRegisteredDaemonIdentity(resolveDaemonPaths(owner.stateDir).infoPath);
   return registered !== null && ownerIdentityDiffers(registered, owner);
 }
+
+/** Whether a client that addresses `owner`'s state dir reaches that daemon. */
+export function isDaemonOwnerReachable(owner: OwnerIdentity & { stateDir: string }): boolean {
+  if (owner.pid === process.pid) return true;
+  const registered = readRegisteredDaemonIdentity(resolveDaemonPaths(owner.stateDir).infoPath);
+  return registered !== null && !ownerIdentityDiffers(registered, owner);
+}

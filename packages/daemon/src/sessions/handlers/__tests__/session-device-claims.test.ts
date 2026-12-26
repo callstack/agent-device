@@ -324,7 +324,7 @@ test('failed local open after dispatch retains its device claim for recovery', a
     (error: unknown) => error === rejectionError,
   );
   const retained = inspectDeviceClaims({ serial: android.id }, process.env)[0];
-  assert.equal(retained?.classification, 'live');
+  assert.equal(retained?.classification, 'abandoned');
   assert.equal(typeof retained?.claim?.abandonedAtMs, 'number');
 });
 
@@ -360,7 +360,10 @@ test('failed local runtime-hint setup retains its device claim before open dispa
 
   assert.equal(mockApplyRuntimeHints.mock.calls.length, 1);
   assert.equal(mockDispatch.mock.calls.length, 0);
-  assert.equal(inspectDeviceClaims({ serial: android.id }, process.env)[0]?.classification, 'live');
+  assert.equal(
+    inspectDeviceClaims({ serial: android.id }, process.env)[0]?.classification,
+    'abandoned',
+  );
   assert.equal(store.get('claim-runtime-hint-failure'), undefined);
 });
 
@@ -472,7 +475,7 @@ test('cancellation after local device setup retains the device claim for recover
     assert.equal(response.ok, false);
     assert.equal(mockDispatch.mock.calls.length, 1);
     const retainedClaim = inspectDeviceClaims({ serial: android.id }, process.env)[0];
-    assert.equal(retainedClaim?.classification, 'live');
+    assert.equal(retainedClaim?.classification, 'abandoned');
     assert.equal(typeof retainedClaim?.claim?.abandonedAtMs, 'number');
     assert.equal(store.get('claim-canceled-after-dispatch'), undefined);
   } finally {
@@ -828,4 +831,123 @@ test('closing another app from an app device session is refused before teardown,
     inspectDeviceClaims({}, process.env).map((entry) => entry.claim?.session),
     ['text-edit'],
   );
+});
+
+const FAILED_OPEN_SESSION = 'failed-open';
+
+async function failOpen(store: SessionStore, stateDir: string): Promise<void> {
+  mockResolveTargetDevice.mockResolvedValue(android);
+  mockDispatch.mockRejectedValue(new AppError('APP_NOT_INSTALLED', 'missing'));
+  await assert.rejects(
+    handleOpenCommand({
+      host: createTestHostEnvironment(),
+      createCommandSurface: fakeCreateCommandSurface,
+      platformServices: daemonPlatformServicesFixture(),
+      req: {
+        command: 'open',
+        token: 'test',
+        session: FAILED_OPEN_SESSION,
+        positionals: ['Demo'],
+        flags: { platform: 'android' },
+      },
+      sessionName: FAILED_OPEN_SESSION,
+      logPath: path.join(stateDir, 'daemon.log'),
+      sessionStore: store,
+    }),
+  );
+}
+
+async function closeFailedOpen(
+  store: SessionStore,
+  stateDir: string,
+  request: {
+    sessionExplicit?: boolean;
+    flags?: { serial?: string; shutdown?: boolean; saveScript?: boolean };
+  } = {},
+  retainDeviceExecutionLock: (deviceId: string) => Promise<void> = async () => {},
+) {
+  return await handleCloseCommand({
+    host: createTestHostEnvironment(),
+    req: {
+      command: 'close',
+      token: 'test',
+      session: FAILED_OPEN_SESSION,
+      positionals: [],
+      flags: request.flags ?? {},
+      meta: { sessionExplicit: request.sessionExplicit ?? true },
+    },
+    sessionName: FAILED_OPEN_SESSION,
+    logPath: path.join(stateDir, 'daemon.log'),
+    sessionStore: store,
+    leaseRegistry: new LeaseRegistry(),
+    platformServices: daemonPlatformServicesFixture(),
+    retainDeviceExecutionLock,
+  });
+}
+
+function classifications(): string[] {
+  return inspectDeviceClaims({}, process.env).map((entry) => entry.classification);
+}
+
+test('close by the recorded session waits for the device, then frees it for another daemon', async () => {
+  const { store, stateDir } = setup();
+  await failOpen(store, stateDir);
+  const lockedWith: unknown[] = [];
+
+  const response = await closeFailedOpen(store, stateDir, {}, async (deviceId) => {
+    lockedWith.push(deviceId, classifications());
+  });
+
+  assert.equal(response.ok, true);
+  assert.deepEqual(lockedWith, [android.id, ['abandoned']]);
+  assert.deepEqual(classifications(), []);
+  const next = await acquireDeviceClaim({
+    device: android,
+    session: 'other',
+    workspace: '/other',
+    stateDir: path.join(stateDir, 'other-daemon'),
+    env: process.env,
+  });
+  assert.equal(next.status, 'acquired');
+});
+
+test.each([
+  ['a bare close', { sessionExplicit: false }],
+  ['a close for another device', { flags: { serial: 'emulator-9999' } }],
+  ['a close that asks for a shutdown', { flags: { shutdown: true } }],
+  ['a close that asks for a script', { flags: { saveScript: true } }],
+] as const)('%s keeps an abandoned claim', async (_label, request) => {
+  const { store, stateDir } = setup();
+  await failOpen(store, stateDir);
+  const closed = await closeFailedOpen(store, stateDir, request).catch(() => ({ ok: false }));
+  assert.equal(closed.ok, false);
+  assert.deepEqual(classifications(), ['abandoned']);
+});
+
+test('another daemon cannot close an abandoned claim', async () => {
+  const { store, stateDir } = setup();
+  await failOpen(store, stateDir);
+  const other = new SessionStore(
+    path.join(stateDir, 'other', 'sessions'),
+    createLiveTestHostEnvironment(),
+  );
+  await assert.rejects(closeFailedOpen(other, stateDir), { code: 'SESSION_NOT_FOUND' });
+  assert.deepEqual(classifications(), ['abandoned']);
+});
+
+test('close keeps a claim that a new open took while it waited for the device', async () => {
+  const { store, stateDir } = setup();
+  await failOpen(store, stateDir);
+  const response = closeFailedOpen(store, stateDir, {}, async () => {
+    const taken = await acquireDeviceClaim({
+      device: android,
+      session: FAILED_OPEN_SESSION,
+      workspace: '/next',
+      stateDir: store.resolveDaemonStateDir(),
+      env: process.env,
+    });
+    assert.equal(taken.status, 'acquired');
+  });
+  await assert.rejects(response, { code: 'SESSION_NOT_FOUND' });
+  assert.deepEqual(classifications(), ['live']);
 });

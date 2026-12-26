@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import path from 'node:path';
 import { test } from 'vitest';
+import { mkdtempForTestSync, publishDaemonRegistration } from '@agent-device/test-kit';
 import { hostAppDevice, type DeviceInfo } from '@agent-device/kernel/device';
 import {
   buildDeviceClaimConflictError,
@@ -8,6 +10,7 @@ import {
 } from '../device-claim-conflict.ts';
 import {
   INCONSISTENT_DEVICE_CLAIM_RECOVERY_NOTE,
+  type DeviceClaim,
   type InspectedDeviceClaim,
 } from '@agent-device/daemon-contracts/device-claims';
 
@@ -190,4 +193,36 @@ test('unreadable unknown claim conflict surfaces path and read error without man
   assert.ok(String(response.error.hint).includes('`agent-device device status`.'));
   assert.ok(String(response.error.hint).includes(filePath));
   assert.ok(String(response.error.hint).includes(readError));
+});
+
+function abandonedConflict(overrides: Partial<DeviceClaim> = {}): InspectedDeviceClaim {
+  const entry = conflict('abandoned');
+  const stateDir = path.join(mkdtempForTestSync('agent-device-claim-conflict-'), 'state dir');
+  publishDaemonRegistration(stateDir, { pid: 4242, startTime: 'start' });
+  return { ...entry, claim: { ...entry.claim!, stateDir, unleasedLocal: true, ...overrides } };
+}
+
+test.each([
+  ['an Android device', { family: 'android', id: 'emulator-5554' }, '--serial emulator-5554 '],
+  ['an iOS simulator', { family: 'apple', appleOs: 'ios', id: 'SIM-1' }, '--udid SIM-1 '],
+  ['a Mac', { family: 'apple', appleOs: 'macos', id: 'host-macos-local' }, ''],
+] as const)('an abandoned claim of %s names the close that releases it', (_label, target, flag) => {
+  const abandoned = abandonedConflict({ device: { name: 'x', kind: 'device', ...target } });
+  const visible = buildDeviceClaimConflictError(device, abandoned, () => true);
+  const hidden = buildDeviceClaimConflictError(device, abandoned, () => false);
+  assert.ok(!visible.ok && !hidden.ok);
+  const command = `agent-device close ${flag}--session checkout --state-dir '${abandoned.claim!.stateDir}'`;
+  assert.deepEqual(visible.error.details?.recovery, { command });
+  assert.equal(visible.error.hint, `Release the claim with: ${command}`);
+  assert.doesNotMatch(visible.error.message, /owned by/);
+  assert.doesNotMatch(JSON.stringify(hidden.error), /state dir|agent-device close/);
+});
+
+test.each([
+  ['a leased caller took', { unleasedLocal: undefined }],
+  ['an unregistered daemon holds', { stateDir: '/state/unregistered' }],
+] as const)('an abandoned claim %s names no close', (_label, overrides) => {
+  const response = buildDeviceClaimConflictError(device, abandonedConflict(overrides), () => true);
+  assert.ok(!response.ok);
+  assert.match(String(response.error.hint), /^Inspect the owner with: agent-device device status/);
 });

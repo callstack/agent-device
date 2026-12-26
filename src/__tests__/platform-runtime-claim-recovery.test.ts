@@ -34,14 +34,24 @@ function writeClaim(
     ownerPid: number;
     ownerStartTime: string | null;
     stateDir: string;
+    abandonedAtMs?: number;
+    unleasedLocal?: boolean;
   },
 ): void {
   fs.writeFileSync(
     hashedClaimPath(claimsDir, params.deviceKey),
     JSON.stringify({
-      schemaVersion: 1,
+      ...(params.unleasedLocal
+        ? { schemaVersion: 3, claimOwnerKind: 'open-session', unleasedLocal: true }
+        : { schemaVersion: 1 }),
       deviceKey: params.deviceKey,
-      device: { platform: 'android', id: params.id, name: params.name, kind: 'emulator' },
+      device: {
+        family: 'android',
+        platform: 'android',
+        id: params.id,
+        name: params.name,
+        kind: 'emulator',
+      },
       session: params.session,
       workspace: '/worktrees/release-test',
       stateDir: params.stateDir,
@@ -50,6 +60,7 @@ function writeClaim(
       ownerToken: `${params.session}-token`,
       createdAtMs: 1,
       updatedAtMs: 1,
+      abandonedAtMs: params.abandonedAtMs,
     }),
   );
 }
@@ -136,6 +147,50 @@ test('device status --stale offers the exact release command for reclaimable own
     fs.rmSync(claimsDir, { recursive: true, force: true });
   }
 });
+
+test.each([
+  [
+    'a local caller',
+    true,
+    /agent-device close --serial emulator-5554 --session failed-open --state-dir/,
+  ],
+  [
+    'a leased or unrecorded caller',
+    false,
+    /close cannot release it; stop its daemon: agent-device daemon stop --state-dir/,
+  ],
+] as const)(
+  'device release --stale over a claim abandoned by %s',
+  async (_label, unleasedLocal, hint) => {
+    const claimsDir = mkdtempForTestSync('agent-device-cli-release-');
+    const owner = readCurrentOwnerIdentity();
+    try {
+      writeClaim(claimsDir, {
+        deviceKey: 'local:android:none:emulator-5554',
+        id: 'emulator-5554',
+        name: 'Abandoned Pixel',
+        session: 'failed-open',
+        ownerPid: owner.pid,
+        ownerStartTime: owner.startTime,
+        stateDir: process.cwd(),
+        abandonedAtMs: 1,
+        unleasedLocal,
+      });
+
+      const result = await runCliCapture(['device', 'release', '--stale'], {
+        env: { AGENT_DEVICE_CLAIMS_DIR: claimsDir },
+      });
+      assert.match(result.stdout, /refused android Abandoned Pixel[^\n]*live-owner/);
+      assert.match(result.stdout, hint);
+      assert.equal(
+        fs.existsSync(hashedClaimPath(claimsDir, 'local:android:none:emulator-5554')),
+        true,
+      );
+    } finally {
+      fs.rmSync(claimsDir, { recursive: true, force: true });
+    }
+  },
+);
 
 test('device release --stale renders per-claim outcomes with refusal hints in text mode', async () => {
   const claimsDir = mkdtempForTestSync('agent-device-cli-release-');

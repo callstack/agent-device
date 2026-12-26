@@ -1027,7 +1027,7 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
-| `DEVICE_CLAIM_LIVE_OWNER` | A live session in another workspace or daemon owns the device. |
+| `DEVICE_CLAIM_LIVE_OWNER` | A live session in another workspace or daemon owns the device, or a failed operation left a claim that its running daemon can still release. |
 | `DEVICE_CLAIM_RECOVERY_PENDING` | The owner is reclaimable (its process exited, or a newer daemon replaced it, even if the replaced daemon still runs), and its resources still need settling before the claim is released. |
 | `DEVICE_CLAIM_OWNER_UNCERTAIN` | A claim exists, but its owner is neither verified live nor reclaimable, for example its PID was reused or its state directory is gone. |
 
