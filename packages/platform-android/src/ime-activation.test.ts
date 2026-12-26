@@ -86,6 +86,65 @@ test('activation records the restore target and marker, then switches and claims
   expect(isAndroidTestImeActive(DEVICE)).toBe(true);
 });
 
+test('activation leaves an unreadable current keyboard and its recovery record alone', async () => {
+  const host = activationHost();
+  const state = {
+    settings: new Map([
+      ['default_input_method', HELPER_SERVICE],
+      ['agent_device_ime_helper_previous_ime', 'com.samsung/.Keyboard'],
+    ]),
+    inputMethodReadFails: true,
+  };
+  await host.imeRecoveryMarkers.write(STATE_DIR, DEVICE.id);
+
+  const adb = fakeImeDeviceAdb(state);
+  const writes: string[] = [];
+  const result = await withDeviceAdb(
+    async (args) => {
+      if (args[2] !== 'get') writes.push(args.join(' '));
+      return await adb(args);
+    },
+    async () => await activateAndroidTestIme(DEVICE, { stateDir: STATE_DIR }),
+  );
+  expect(result).toMatchObject({
+    outcome: 'settled',
+    activated: false,
+    alreadyActive: false,
+    persistFailed: true,
+  });
+  expect(isAndroidTestImeActive(DEVICE)).toBe(false);
+  expect(writes).toEqual([]);
+  expect(host.diagnostics).toEqual([
+    { phase: 'android_test_ime_selection_unreadable', level: 'warn' },
+  ]);
+  expect(state.settings.get('agent_device_ime_helper_previous_ime')).toBe('com.samsung/.Keyboard');
+  expect(host.markerStore.get(STATE_DIR)?.has(DEVICE.id)).toBe(true);
+});
+
+test('an unreadable switch confirmation preserves the restore target and marker', async () => {
+  const host = activationHost();
+  const state: FakeImeDeviceState = {
+    settings: new Map([['default_input_method', 'com.samsung/.Keyboard']]),
+  };
+  const adb = fakeImeDeviceAdb(state);
+  const exec: AndroidAdbExecutor = async (args) => {
+    const result = await adb(args);
+    if (args[1] === 'ime' && args[2] === 'set') state.inputMethodReadFails = true;
+    return result;
+  };
+
+  const result = await withDeviceAdb(
+    exec,
+    async () => await activateAndroidTestIme(DEVICE, { stateDir: STATE_DIR }),
+  );
+
+  expect(result).toMatchObject({ activated: false, alreadyActive: false });
+  expect(isAndroidTestImeActive(DEVICE)).toBe(false);
+  expect(state.settings.get('default_input_method')).toBe(HELPER_SERVICE);
+  expect(state.settings.get('agent_device_ime_helper_previous_ime')).toBe('com.samsung/.Keyboard');
+  expect(host.markerStore.get(STATE_DIR)?.has(DEVICE.id)).toBe(true);
+});
+
 test('a switch that never takes effect rolls back records and claims nothing', async () => {
   const host = activationHost();
   const state: FakeImeDeviceState = {
@@ -204,6 +263,29 @@ test('an idempotent activation keeps a rebind the device record marks as unconfi
   expect(getAndroidTestImeOwnership(DEVICE)?.rebindUnconfirmed).toBe(true);
 });
 
+test('a displaced rebind retains its target when the selected keyboard is unreadable', async () => {
+  activationHost();
+  const state: FakeImeDeviceState = {
+    settings: new Map([
+      ['default_input_method', 'com.android.inputmethod.latin/.LatinIME'],
+      ['agent_device_ime_helper_previous_ime', 'com.samsung/.Keyboard'],
+      [REBIND_DISPLACED, '1'],
+    ]),
+    inputMethodReadFails: true,
+  };
+  const adb = fakeImeDeviceAdb(state);
+  const result = await withDeviceAdb(
+    async (args) => {
+      if (args[1] === 'ime' && args[2] === 'set') state.inputMethodReadFails = false;
+      return await adb(args);
+    },
+    async () => await activateAndroidTestIme(DEVICE, { stateDir: STATE_DIR }),
+  );
+
+  expect(result).toMatchObject({ activated: true, previousIme: 'com.samsung/.Keyboard' });
+  expect(state.settings.has(REBIND_DISPLACED)).toBe(false);
+});
+
 test('a confirmed activation clears a rebind record left without a restore record', async () => {
   activationHost();
   const state: FakeImeDeviceState = {
@@ -244,9 +326,14 @@ test('activation claims ownership before settling an earlier rebind record', asy
   expect(getAndroidTestImeOwnership(DEVICE)?.rebindUnconfirmed).toBe(true);
 });
 
-test.each(['readable', 'unreadable', 'rejected'])(
-  'activation reads the default IME around replacement and once when current (%s pre-install read)',
-  async (preInstallRead) => {
+test.each([
+  ['readable', 'readable'],
+  ['unreadable', 'readable'],
+  ['rejected', 'readable'],
+  ['readable', 'unreadable'],
+])(
+  'activation reads the default IME around replacement (%s before, %s after) and once when current',
+  async (preInstallRead, postInstallRead) => {
     bindAndroidAdbHostStub({
       files: createAndroidFileHost(),
       ensureHelperInstalled: (config, request) => makeEnsureAndroidHelperInstalled(config)(request),
@@ -262,6 +349,7 @@ test.each(['readable', 'unreadable', 'rejected'])(
     const deviceAdb = fakeImeDeviceAdb(state);
     const operations: string[] = [];
     let installed = false;
+    let nextSelectionRead = preInstallRead;
     const readError = new AppError('COMMAND_FAILED', 'settings transport failed');
     const exec: AndroidAdbExecutor = async (args) => {
       if (args.join(' ').includes('dumpsys package')) operations.push('version');
@@ -277,15 +365,18 @@ test.each(['readable', 'unreadable', 'rejected'])(
       }
       if (args[4] === 'default_input_method') {
         operations.push(`read ${state.settings.get('default_input_method')}`);
-        if (!installed && preInstallRead === 'rejected') throw readError;
-        if (!installed && preInstallRead === 'unreadable')
+        if (nextSelectionRead === 'rejected') throw readError;
+        if (nextSelectionRead === 'unreadable') {
+          nextSelectionRead = 'readable';
           return { exitCode: 1, stdout: '', stderr: 'adb error' };
+        }
       }
       return await deviceAdb(args);
     };
     const install = async () => {
       operations.push('install');
       installed = true;
+      nextSelectionRead = postInstallRead;
       state.settings.set('default_input_method', fallback);
       return { exitCode: 0, stdout: 'Success', stderr: '' };
     };

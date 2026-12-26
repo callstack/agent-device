@@ -11,7 +11,6 @@ import {
 } from './ime-helper.ts';
 import {
   clearPersistedRebindDisplacement,
-  readAndroidDefaultInputMethod,
   readAndroidDefaultInputMethodSetting,
   readAndroidTestImeDeviceRecord,
   restorePriorPersistedIme,
@@ -113,16 +112,17 @@ async function activateAndroidTestImeAfterStartupRecovery(
   }
   const { manifest } = artifact;
 
-  const currentIme = await readAndroidDefaultInputMethod(adb);
+  const currentIme = await readAndroidDefaultInputMethodSetting(adb);
   if (currentIme === manifest.serviceComponent) {
     return await claimAlreadyActiveTestIme(device, manifest, options.stateDir);
   }
 
   const record = await readAndroidTestImeDeviceRecord(adb);
-  if (record.kind === 'unreadable') {
+  const target = activationRestoreTarget(record, currentIme, preserveRestoreTargetAfterInstall);
+  if (target.kind === 'unknown') {
     emitAndroidAdbDiagnostic({
       level: 'warn',
-      phase: 'android_test_ime_record_unreadable',
+      phase: target.phase,
       data: { device: device.id },
     });
     return {
@@ -134,11 +134,7 @@ async function activateAndroidTestImeAfterStartupRecovery(
       helperPackageName: manifest.packageName,
     };
   }
-  const { previousIme, priorPersistedIme } = activationRestoreTarget(
-    record,
-    currentIme,
-    preserveRestoreTargetAfterInstall,
-  );
+  const { previousIme, priorPersistedIme, rebindDisplaced } = target;
   if (!(await writePersistedPreviousIme(adb, previousIme))) {
     await restorePriorPersistedIme(adb, priorPersistedIme, device.id);
     emitAndroidAdbDiagnostic({
@@ -186,15 +182,16 @@ async function activateAndroidTestImeAfterStartupRecovery(
     timeoutMs: 10_000,
   });
   // Confirm the switch actually took effect by reading it back; do not trust the exit code alone.
-  const activeIme = await readAndroidDefaultInputMethod(adb);
+  const activeIme = await readAndroidDefaultInputMethodSetting(adb);
   if (activeIme !== manifest.serviceComponent) {
-    // Switch never took effect, so the helper is not the active IME and the record/marker are
-    // stale. Roll back only records this activation changed; a valid pre-existing marker remains
-    // authoritative for its prior owner even when this attempted switch did not take effect.
-    activeTestImeDevices.delete(deviceKey);
-    await restorePriorPersistedIme(adb, priorPersistedIme, device.id);
-    if (!hadRecoveryMarker) {
-      await markers.clear(options.stateDir, device.id);
+    // An unreadable selection can hide a successful switch. Only a confirmed mismatch
+    // permits rollback of this activation's recovery records.
+    if (activeIme !== undefined) {
+      activeTestImeDevices.delete(deviceKey);
+      await restorePriorPersistedIme(adb, priorPersistedIme, device.id);
+      if (!hadRecoveryMarker) {
+        await markers.clear(options.stateDir, device.id);
+      }
     }
     emitAndroidAdbDiagnostic({
       level: 'warn',
@@ -214,9 +211,9 @@ async function activateAndroidTestImeAfterStartupRecovery(
   // active ownership after the helper is confirmed active on the device. Ownership is published
   // before settling an earlier rebind's record, so a settle that rejects still leaves an owner for
   // close-time restore.
-  const ownership = { stateDir: options.stateDir, rebindUnconfirmed: record.rebindDisplaced };
+  const ownership = { stateDir: options.stateDir, rebindUnconfirmed: rebindDisplaced };
   activeTestImeDevices.set(deviceKey, ownership);
-  if (record.rebindDisplaced) {
+  if (rebindDisplaced) {
     ownership.rebindUnconfirmed = !(await clearPersistedRebindDisplacement(adb));
   }
   emitAndroidAdbDiagnostic({
@@ -265,15 +262,32 @@ async function claimAlreadyActiveTestIme(
   };
 }
 
+type ActivationRestoreTarget =
+  | Readonly<{
+      kind: 'unknown';
+      phase: 'android_test_ime_record_unreadable' | 'android_test_ime_selection_unreadable';
+    }>
+  | Readonly<{
+      kind: 'known';
+      previousIme: string;
+      priorPersistedIme: string | undefined;
+      rebindDisplaced: boolean;
+    }>;
+
 function activationRestoreTarget(
-  record: Exclude<AndroidTestImeDeviceRecord, { kind: 'unreadable' }>,
-  currentIme: string,
+  record: AndroidTestImeDeviceRecord,
+  currentIme: string | undefined,
   preserveRestoreTargetAfterInstall: boolean,
-): { previousIme: string; priorPersistedIme: string | undefined } {
-  if (record.kind === 'absent') return { previousIme: currentIme, priorPersistedIme: undefined };
-  return {
-    previousIme:
-      record.rebindDisplaced || preserveRestoreTargetAfterInstall ? record.previousIme : currentIme,
-    priorPersistedIme: record.previousIme,
-  };
+): ActivationRestoreTarget {
+  if (record.kind === 'unreadable') {
+    return { kind: 'unknown', phase: 'android_test_ime_record_unreadable' };
+  }
+  const { rebindDisplaced } = record;
+  const priorPersistedIme = record.kind === 'owned' ? record.previousIme : undefined;
+  const recordIsTarget = rebindDisplaced || preserveRestoreTargetAfterInstall;
+  const previousIme = recordIsTarget ? (priorPersistedIme ?? currentIme) : currentIme;
+  if (previousIme === undefined) {
+    return { kind: 'unknown', phase: 'android_test_ime_selection_unreadable' };
+  }
+  return { kind: 'known', previousIme, priorPersistedIme, rebindDisplaced };
 }
