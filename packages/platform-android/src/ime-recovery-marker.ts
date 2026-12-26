@@ -131,6 +131,10 @@ function parseAndroidTestImeRecoveryMarker(raw: string): AndroidTestImeRecoveryM
 // a dead process opened has passed (#3346). ime-state.ts owns the clock and the window rules.
 const FLUSH_RECORD_DIR = 'android-test-ime-flush';
 const RECORD_VERSION = 1;
+// Released version 1 readers reject a record without these fields and then skip the kill wait.
+// `confirmed: false` makes them wait without treating the restore as confirmed. This reader
+// needs only the deadline, so it accepts records with or without them.
+const VERSION_1_READER_FIELDS = { confirmed: false, writer: 'deadline-only' } as const;
 
 export type AndroidTestImeFlushRecord = Readonly<{
   /** Host monotonic time (ms) after which the provider's delayed write has landed. */
@@ -150,7 +154,7 @@ export async function writeAndroidTestImeFlushRecord(
   await files.ensureDirectory(path.join(stateDir, FLUSH_RECORD_DIR));
   await files.writeAtomicText(
     flushRecordFile(stateDir, serial),
-    `${JSON.stringify({ version: RECORD_VERSION, serial, ...record })}\n`,
+    `${JSON.stringify({ version: RECORD_VERSION, serial, ...VERSION_1_READER_FIELDS, ...record })}\n`,
     0o600,
   );
 }

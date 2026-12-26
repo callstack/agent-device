@@ -93,12 +93,23 @@ async function awaitUntilAborted(pending: Promise<void>, signal?: AbortSignal): 
   });
 }
 
-export type TestImeFlushWait = 'idle' | 'covered' | 'aborted';
+export type TestImeFlushWait =
+  /** No flush deadline existed to wait for. */
+  | 'idle'
+  /** The newest flush deadline has passed. This does not confirm the restore. */
+  | 'covered'
+  /** Cancelled first: the caller must skip the kill, and the deadline stays for the next one. */
+  | 'aborted';
 
 // Deadlines whose flush record could not be written, keyed by serial. They cannot outlive
 // this process, which is the most an unwritable state dir allows.
 const unrecordedTestImeFlushDeadlines = new Map<string, number>();
 
+/**
+ * Opens a new flush window for an emulator restore, whatever that restore's outcome. A later
+ * kill-bound caller waits it out. A failed record write never blocks the restore: it warns and
+ * keeps the deadline in this process.
+ */
 export async function registerTestImeRestore(stateDir: string, serial: string): Promise<void> {
   const host = requireAndroidAdbHost();
   const deadlineMs = host.monotonicNowMs() + SETTINGS_PROVIDER_FLUSH_SETTLE_MS;
@@ -138,6 +149,8 @@ export async function awaitTestImeFlushWindow(
   }
 }
 
+// Sleeps out this process's fallback deadline, then rechecks it. A write opened or a deadline
+// moved while sleeping means a newer window, so the caller must run another round.
 async function awaitUnrecordedTestImeFlushDeadline(
   serial: string,
   signal?: AbortSignal,
@@ -190,6 +203,8 @@ async function quietTestImeRestoreWrites(serial: string, signal?: AbortSignal): 
   return !signal?.aborted;
 }
 
+// Rechecks the record after the wait. Every registration stamps a fresh deadline, so an equal
+// deadline is the one waited on; a different deadline or a pending write needs another round.
 // Registration takes the same lock so a waiter cannot erase a newer deadline.
 async function consumeTestImeFlushRecord(
   stateDir: string,
