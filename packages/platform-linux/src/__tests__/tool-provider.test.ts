@@ -17,6 +17,7 @@ function waylandStub(tools: readonly string[] = ['ydotool']) {
   return createLinuxHostStub({
     env: { PATH: '/usr/bin', XDG_SESSION_TYPE: 'wayland', WAYLAND_DISPLAY: 'wayland-0' },
     tools,
+    respond: () => ({}),
   });
 }
 
@@ -121,6 +122,7 @@ test('two providers built on different hosts keep separate display decisions (#3
     true,
   );
   assert.deepEqual(tuples(wayland.commands), [
+    ['ydotool', ['help']],
     ['ydotool', ['mousemove', '--absolute', '-x', '3', '-y', '4']],
     ['ydotool', ['click', '0xC0']],
   ]);
