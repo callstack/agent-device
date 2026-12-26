@@ -385,8 +385,8 @@ async function retireUnreachedSession(
   await stopGoneSession(session, params.action, error, params.signal);
 }
 
-// Even an acknowledged quit can wait 11 s for adb to exit. A failed display read must
-// leave room for the host to verify the foreground within the same 10 s budget.
+// Even an acknowledged quit can wait 11 s for adb to exit. A failed display or density read must
+// reach its adb fallback without that wait.
 export async function stopSessionAfterCommand(
   session: AndroidSnapshotHelperSession,
   command: AndroidTouchHelperAction | 'snapshot',
@@ -394,7 +394,7 @@ export async function stopSessionAfterCommand(
   cause?: unknown,
 ): Promise<boolean> {
   return await stopAndroidSnapshotHelperSession(session, {
-    force: command === 'window-displays',
+    force: command === 'window-displays' || command === 'density',
     signal,
     cause,
   });
