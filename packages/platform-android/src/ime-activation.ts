@@ -79,6 +79,21 @@ function androidTestImeUnavailableOutcome(error: unknown): AndroidTestImeActivat
   };
 }
 
+async function protectRestoreTargetBeforeUninstall(
+  adb: ReturnType<typeof resolveAndroidAdbExecutor>,
+  deviceKey: string,
+  helperServiceComponent: string,
+): Promise<void> {
+  // Only removal can displace the helper. Protect the target across an interrupted install.
+  const selected = await readAndroidDefaultInputMethodSetting(adb);
+  if (selected !== undefined && selected !== helperServiceComponent) return;
+  if (!(await writePersistedRebindDisplacement(adb))) {
+    throw new AppError('COMMAND_FAILED', 'Could not protect the keyboard restore target');
+  }
+  const owner = activeTestImeDevices.get(deviceKey);
+  if (owner) owner.rebindUnconfirmed = true;
+}
+
 async function activateAndroidTestImeAfterStartupRecovery(
   device: DeviceInfo,
   options: { stateDir: string },
@@ -109,16 +124,12 @@ async function activateAndroidTestImeAfterStartupRecovery(
         preserveRestoreTargetAfterInstall =
           previousIme === undefined || previousIme === artifact.manifest.serviceComponent;
       },
-      beforeUninstall: async () => {
-        // Only removal can displace the helper. Protect the target across an interrupted install.
-        const selected = await readAndroidDefaultInputMethodSetting(adb);
-        if (selected !== undefined && selected !== artifact.manifest.serviceComponent) return;
-        if (!(await writePersistedRebindDisplacement(adb))) {
-          throw new AppError('COMMAND_FAILED', 'Could not protect the keyboard restore target');
-        }
-        const owner = activeTestImeDevices.get(deviceKey);
-        if (owner) owner.rebindUnconfirmed = true;
-      },
+      beforeUninstall: async () =>
+        await protectRestoreTargetBeforeUninstall(
+          adb,
+          deviceKey,
+          artifact.manifest.serviceComponent,
+        ),
     });
   } catch (error) {
     if (isRequestCanceledError(error)) throw error;
