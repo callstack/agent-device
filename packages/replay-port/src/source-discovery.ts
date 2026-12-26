@@ -23,6 +23,12 @@ export function discoverReplaySourcePaths(params: {
   cwd: string;
   replayBackend?: string;
 }): string[] {
+  if (params.inputs.includes('')) {
+    throw new AppError(
+      'INVALID_ARGS',
+      "Test paths and globs cannot be empty. Use 'agent-device test .' to search the working directory recursively.",
+    );
+  }
   const extensions =
     params.replayBackend === 'maestro' ? new Set(['.yaml', '.yml', '.ad']) : new Set(['.ad']);
   const explicitFiles: string[] = [];
