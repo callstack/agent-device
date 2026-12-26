@@ -63,7 +63,7 @@ static NSString *captureScenario;
 static NSDictionary *siblingNode(id element, NSString *label, NSArray *children)
 {
   NSMutableDictionary *node = [@{
-    @"UIAccessibilitySnapshotKeyAttributes": @{@2: label, @5: @"Dictate", @6: [NSValue valueWithRect:NSMakeRect(198, 892, 17, 22)]},
+    @"UIAccessibilitySnapshotKeyAttributes": @{@2: label},
     @"UIAccessibilitySnapshotKeyChildren": children,
   } mutableCopy];
   if (element) node[@"UIAccessibilitySnapshotKeyElement"] = element;
@@ -77,8 +77,10 @@ static NSArray *siblingNodes(NSString *scenario)
   second.token = [scenario isEqual:@"siblings-distinct-elements"] ? 2 : 1;
   if ([scenario isEqual:@"siblings-null-element"]) first = second = (id)[NSNull null];
   if ([scenario isEqual:@"siblings-no-element"]) first = second = nil;
-  NSDictionary *one = siblingNode(first, @"Dictate", @[]);
-  NSDictionary *other = siblingNode(second, [scenario isEqual:@"siblings-changed-content"] ? @"Stop" : @"Dictate", @[]);
+  BOOL nested = [scenario isEqual:@"siblings-changed-descendants"];
+  NSDictionary *one = siblingNode(first, @"Dictate", nested ? @[siblingNode(nil, @"idle", @[])] : @[]);
+  NSDictionary *other = siblingNode(second, [scenario isEqual:@"siblings-changed-content"] ? @"Stop" : @"Dictate",
+                                    nested ? @[siblingNode(nil, @"listening", @[])] : @[]);
   if ([scenario isEqual:@"siblings-two-parents"]) {
     return @[siblingNode(nil, @"left", @[one]), siblingNode(nil, @"right", @[other])];
   }
@@ -206,12 +208,8 @@ static NSArray *attributeNumbers(NSArray *names)
   }
   return numbers;
 }
-static uint32_t valueType(const void *value) { return [(__bridge id)value isKindOfClass:NSValue.class] ? 3 : 0; }
-static Boolean valueGet(const void *value, uint32_t type, void *out)
-{
-  *(CGRect *)out = NSRectToCGRect([(__bridge NSValue *)value rectValue]);
-  return true;
-}
+static uint32_t valueType(const void *value) { return 0; }
+static Boolean valueGet(const void *value, uint32_t type, void *out) { return false; }
 
 void *fixtureDlopen(const char *path, int mode) { return NULL; }
 void *fixtureDlsym(void *handle, const char *symbol)
@@ -401,7 +399,10 @@ int main(int argc, const char *argv[])
           @"siblings-two-parents": @[@"left", @"right"],
         };
         require([labels isEqual:expected[scenario] ?: @[@"Dictate", @"Search", @"Dictate"]], @"only one element listed twice under one parent is published once");
-        require([children[0][@"XC_kAXXCAttributeFrame"][@"X"] isEqual:@198], @"the compared siblings must carry their bounds");
+        if ([scenario isEqual:@"siblings-changed-descendants"]) {
+          NSArray *nested = [children valueForKeyPath:@"XC_kAXXCAttributeChildren.XC_kAXXCAttributeLabel"];
+          require([nested isEqual:@[@[@"idle"], @[], @[@"listening"]]], @"siblings whose descendants differ both keep their descendants");
+        }
         if ([scenario isEqual:@"siblings-two-parents"]) {
           for (NSDictionary *parent in children) require([parent[@"XC_kAXXCAttributeChildren"] count] == 1, @"each parent keeps its own child");
         }

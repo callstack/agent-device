@@ -77,6 +77,7 @@ describe.skipIf(process.platform !== 'darwin')('native snapshot capture', () => 
     'siblings-no-element',
     'siblings-null-element',
     'siblings-changed-content',
+    'siblings-changed-descendants',
     'siblings-two-parents',
     'covered',
     'changed',
