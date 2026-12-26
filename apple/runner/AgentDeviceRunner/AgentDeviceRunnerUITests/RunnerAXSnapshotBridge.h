@@ -102,13 +102,13 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
 /// snapshot target match uses; pids only — the client resolves no bundle id for an arbitrary app.
 + (NSArray<NSNumber *> *)activeApplicationProcessIdentifiers;
 
-/// Pid of the accessibility element that testmanagerd hit-tests at a screen point, or 0 when the hit
-/// test does not answer within one second.
+/// Pid of the accessibility element that testmanagerd hit-tests at a portrait-native screen point, or
+/// 0 when the hit test does not answer within one second.
 + (NSInteger)processIdentifierOfElementAtPoint:(CGPoint)point
   NS_SWIFT_NAME(processIdentifierOfElement(at:));
 
-/// The element that testmanagerd hit-tests at a screen point, then its accessibility ancestors,
-/// nearest first. Each entry holds `rect` and, when set, `identifier`, `label`, `automationType`
+/// The element that testmanagerd hit-tests at a portrait-native screen point, then its accessibility
+/// ancestors, nearest first. Each entry holds `rect` and, when set, `identifier`, `label`, `automationType`
 /// (`XCUIElement.ElementType` raw value), and `isRemote` (when the element belongs to a process
 /// other than `appProcessID`). While no remote element has been seen, the walk ends at the first
 /// element larger than `targetFrame` that holds it; once a remote element is seen, it keeps

@@ -541,8 +541,8 @@ extension RunnerTests {
 
   /// The pre-dispatch touch receiver read: what testmanagerd hit-tests at the tap point, walked up to
   /// the first element that holds the target's frame. Snapshot rects and tap points are in the app's
-  /// space and the hit test is in screen space, so the read is measured only while the app fills
-  /// the screen.
+  /// space and the hit test takes a portrait-native screen point, so the point and the frame box turn
+  /// with the app, and the read is measured only while the app fills the screen.
   @MainActor
   func probeTouchReceiver(app: XCUIApplication, point: CGPoint, targetFrame: CGRect) -> Response {
 #if os(iOS)
@@ -557,19 +557,32 @@ extension RunnerTests {
     }
     let appPid = Self.processIdentifier(of: app) ?? 0
     let interfaceOrientation = capturedInterfaceOrientation(app: app)
+    let screen = Self.touchReceiverGeometry(
+      fullScreenFrame: fullScreenFrame, interfaceOrientation: interfaceOrientation)
     if let chain = RunnerAXSnapshotBridge.touchReceiverChain(
-      at: point,
+      at: screen.digitizerPoint(from: SurfacePoint(point)).point,
       targetFrame: targetFrame,
       appProcessID: appPid
     ), let elements = Self.normalizedTouchReceiverChain(
       chain,
       targetFrame: targetFrame,
-      viewport: .reported(box: fullScreenFrame, interfaceOrientation: interfaceOrientation)
+      viewport: .reported(box: screen.digitizerBasis.rect, interfaceOrientation: interfaceOrientation)
     ) {
       return Response(ok: true, data: DataPayload(receiverRead: "measured", receiverChain: elements))
     }
 #endif
     return Response(ok: true, data: DataPayload(receiverRead: "failed"))
+  }
+
+  /// The proof frame is the screen in its portrait-native space, also while the app is turned.
+  static func touchReceiverGeometry(fullScreenFrame: CGRect, interfaceOrientation: Int) -> SurfaceGeometry {
+    let size = fullScreenFrame.size
+    return SurfaceGeometry(
+      windowOnScreen: SurfaceRect(
+        SurfaceGeometry.panelFrame(nativeSize: size, orientation: interfaceOrientation) ?? fullScreenFrame),
+      panelNativeSize: size,
+      orientation: interfaceOrientation
+    )
   }
 
   /// Normalizes a hit-first `touchReceiver` chain through `SnapshotGeometrySpace.normalized` so
