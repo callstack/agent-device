@@ -216,6 +216,14 @@ describe('capture command interface', () => {
     expectInvalidArgs(() => waitDaemonWriter({ stable: true, text: 'Ready' }), 'exactly one');
   });
 
+  test('treats stable: false as inactive rather than a wait stable target', () => {
+    expectInvalidArgs(() => waitDaemonWriter({ stable: false }), 'exactly one');
+    expect(waitDaemonWriter({ stable: false, text: 'Ready', timeoutMs: 5000 })).toMatchObject({
+      command: 'wait',
+      positionals: ['text', 'Ready', '5000'],
+    });
+  });
+
   test('rejects wait stable timeoutMs without quietMs', () => {
     expectInvalidArgs(
       () => waitDaemonWriter({ stable: true, timeoutMs: 10_000 }),
