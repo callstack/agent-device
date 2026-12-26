@@ -114,8 +114,11 @@ During a fold, both panels are lit, so the reader refuses.
 For such a read, the reader keeps the identity of the accepted panel, and proves the same panel again before each
 continuation and after acquisition. If the app then fills another panel, the reader refuses the read.
 The two frames stay upright when the interface turns, but the app's windows turn.
-If the first window does not span the upright panel, the reader returns
-`window-coordinate-space-unresolved`, and landscape stays on XCTest.
+If the lit panel reports `rot90` or `rot270`, the reader returns `window-coordinate-space-unresolved` before
+it reads the tree, and landscape stays on XCTest.
+`CADisplay` caches this orientation, so the reader updates the display before each read of it.
+An unknown orientation proves nothing. The reader then reads the tree, and returns the same refusal if the first
+window does not span the upright panel.
 
 ## Remote content
 

@@ -30,12 +30,14 @@ typedef struct {
   BOOL requireFullScreenWindow;
 } SnapshotBridgeRead;
 
-/// One built-in panel, measured now: its portrait size in points and whether its backlight is on.
+/// One built-in panel, measured now: its portrait size in points, whether its backlight is on, and
+/// whether it reports content turned through a quarter. An unknown orientation is not turned.
 @interface SnapshotBridgePanel : NSObject
 @property(nonatomic) unsigned displayId;
 @property(nonatomic) CGSize points;
 @property(nonatomic) BOOL primary;
 @property(nonatomic) BOOL lit;
+@property(nonatomic) BOOL turned;
 @end
 
 @interface BridgeRuntime : NSObject

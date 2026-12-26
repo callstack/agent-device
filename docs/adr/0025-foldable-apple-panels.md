@@ -831,5 +831,6 @@ Rejected alternatives:
 - **A repeat of only the full-screen check: rejected.** After a fold, the app fills the primary panel and passes, but the tree comes from the inner panel.
 
 Consequence: each portrait capture on an unfolded device reads the panels again. A single-panel full-screen capture reads none.
-In unfolded landscape, the bridge can acquire a tree before it refuses, so XCTest starts later than after a refusal by frames alone.
-Open gap: no live split or partial window on iPhone Duo was available. Fixtures cover those refusals.
+In unfolded landscape, a fresh `currentOrientation` of the lit panel refuses the capture before the bridge reads a tree.
+If the orientation is unknown, the bridge reads a tree and refuses by the app's first window.
+Open gap: no live split on iPhone Duo was available. A letterboxed portrait-only app is refused.

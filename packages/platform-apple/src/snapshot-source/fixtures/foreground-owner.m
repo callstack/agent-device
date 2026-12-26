@@ -171,6 +171,7 @@ static NSString *captureScenario;
 static NSArray<SnapshotBridgePanel *> *fixturePanels;
 static NSUInteger panelReads;
 static BOOL foldsDuringRead;
+static BOOL turnsDuringRead;
 
 static SnapshotBridgePanel *fixturePanel(CGSize points, BOOL primary, BOOL lit)
 {
@@ -194,6 +195,7 @@ static void showFoldedDevice(BOOL folded)
 {
   panelReads++;
   if (foldsDuringRead && panelReads > 1) fixturePanels.firstObject.lit = YES;
+  if (turnsDuringRead && panelReads > 1) fixturePanels.lastObject.turned = YES;
   return fixturePanels;
 }
 - (BOOL)assertAutomationMode:(BOOL)wanted { return YES; }
@@ -224,9 +226,19 @@ static Boolean valueGet(const void *value, uint32_t type, void *out)
 @property(nonatomic) CGSize nativeSize;
 @property(nonatomic) unsigned long pointScale;
 @property(nonatomic) long backlightState;
+// CADisplay keeps the orientation it first read until an update, because the guest runs no run loop.
+@property(nonatomic) id currentOrientation;
+@property(nonatomic) id shownOrientation;
+- (void)update;
 @end
+static BOOL displayCannotUpdate;
 static NSArray<FixtureDisplay *> *fixtureDisplays;
 @implementation FixtureDisplay
+- (void)update { self.currentOrientation = self.shownOrientation; }
+- (BOOL)respondsToSelector:(SEL)selector
+{
+  return !(displayCannotUpdate && selector == @selector(update)) && [super respondsToSelector:selector];
+}
 + (id)displays { return fixtureDisplays; }
 + (id)mainDisplay { return fixtureDisplays.firstObject; }
 + (id)referenceForCADisplay:(id)display { return display; }
@@ -241,6 +253,8 @@ static FixtureDisplay *fixtureDisplay(unsigned displayId, long type, CGSize size
   display.nativeSize = size;
   display.pointScale = 3;
   display.backlightState = backlight;
+  display.currentOrientation = @"rot0";
+  display.shownOrientation = @"rot0";
   return display;
 }
 
@@ -294,13 +308,21 @@ int main(int argc, const char *argv[])
       if ([scenario isEqual:@"panels-unknown-power"]) fixtureDisplays[0].backlightState = 9;
       if ([scenario isEqual:@"panels-no-size"]) fixtureDisplays[2].nativeSize = CGSizeZero;
       if ([scenario isEqual:@"panels-no-identity"]) fixtureDisplays[2].displayId = 0;
+      BOOL oriented = [parts[0] isEqual:@"panels-orientation"];
+      if (oriented) fixtureDisplays[2].shownOrientation = [parts[1] isEqual:@"none"] ? nil : [parts[1] isEqual:@"number"] ? @90 : parts[1];
+      if ([scenario isEqual:@"panels-stale-orientation"]) {
+        // A cached turn proves nothing about the screen now.
+        oriented = displayCannotUpdate = YES;
+        fixtureDisplays[2].currentOrientation = @"rot90";
+      }
+      BOOL turned = [@[@"rot90", @"rot270"] containsObject:parts.lastObject];
       NSArray<SnapshotBridgePanel *> *panels = [[BridgeRuntime alloc] builtInPanels];
-      if (![scenario isEqual:@"panels-measured"]) {
+      if (!oriented && ![scenario isEqual:@"panels-measured"]) {
         require(panels == nil, @"an unmeasured panel must read as nil, never as a shorter list");
         return 0;
       }
       require(panels.count == 2 && panels[0].displayId == 1 && panels[0].primary && !panels[0].lit &&
-              panels[1].displayId == 3 && !panels[1].primary && panels[1].lit &&
+              panels[1].displayId == 3 && !panels[1].primary && panels[1].lit && panels[1].turned == turned && !panels[0].turned &&
               CGSizeEqualToSize(panels[1].points, CGSizeMake(669, 951)), @"both panels must be measured");
       return 0;
     }
@@ -409,11 +431,14 @@ int main(int argc, const char *argv[])
       if ([scenario isEqual:@"duo-one-panel"]) fixturePanels = @[ fixturePanel(CGSizeMake(466, 678), YES, YES) ];
       if ([scenario isEqual:@"duo-unmeasured"]) fixturePanels = nil;
       foldsDuringRead = [scenario isEqual:@"duo-folds-during-read"];
+      turnsDuringRead = [scenario isEqual:@"duo-turns-during-read"];
+      BOOL turned = [scenario isEqual:@"duo-turned"];
+      fixturePanels.lastObject.turned = turned;
       BOOL landscape = [scenario isEqual:@"duo-landscape"];
       fixtureWindowFrame = landscape ? CGRectMake(0, 0, 951, 669) : CGRectMake(0, 0, 669, 951);
       BOOL served = [@[@"duo-unfolded", @"duo-proof-unfolded"] containsObject:scenario];
-      expectedCode = served ? nil : landscape ? @"window-coordinate-space-unresolved" : foldsDuringRead ? @"app-window-geometry-unproven" : @"app-window-not-full-screen";
-      expectedCaptures = served || landscape || foldsDuringRead ? 1 : 0;
+      expectedCode = served ? nil : landscape || turned ? @"window-coordinate-space-unresolved" : foldsDuringRead || turnsDuringRead ? @"app-window-geometry-unproven" : @"app-window-not-full-screen";
+      expectedCaptures = served || landscape || foldsDuringRead || turnsDuringRead ? 1 : 0;
     } else if ([scenario hasPrefix:@"owner-lost-"]) {
       replacementApplication = system;
       expectedCode = @"foreground-owner-changed";

@@ -154,6 +154,8 @@ static dispatch_source_t startRequestWatchdog(NSUInteger durationMs, SnapshotWat
 - (unsigned)displayId;
 - (CGSize)nativeSize;
 - (unsigned long)pointScale;
+- (void)update;
+- (nullable NSString *)currentOrientation;
 @end
 
 @protocol AgentDeviceBacklight <NSObject>
@@ -321,6 +323,13 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
       if (!panel.displayId || !AgentDeviceForegroundFrameIsMeasurable((CGRect){CGPointZero, panel.points})) return nil;
       panel.primary = [display isEqual:mainDisplay];
       panel.lit = state != kBacklightOff;
+      // CADisplay caches the orientation until an update, and the guest runs no run loop to deliver one.
+      id orientation = nil;
+      if ([display respondsToSelector:@selector(update)] && [display respondsToSelector:@selector(currentOrientation)]) {
+        [display update];
+        orientation = [display currentOrientation];
+      }
+      panel.turned = [@[@"rot90", @"rot270"] containsObject:orientation ?: @""];
       [panels addObject:panel];
     }
     return panels.count > 0 ? panels : nil;
@@ -441,7 +450,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
   SnapshotBridgePanel *current = nil;
   if (requireFullScreenWindow &&
       (![[self windowGeometryOfApplication:owner secondaryPanel:&current] isEqualToString:@"fullScreen"] ||
-       current.displayId != secondaryPanel.displayId)) {
+       current.displayId != secondaryPanel.displayId || current.turned)) {
     return [NSError errorWithDomain:SnapshotCaptureErrorDomain code:SnapshotCaptureErrorWindowGeometryUnproven
         userInfo:@{NSLocalizedDescriptionKey: @"target app window was not measured to fill the screen"}];
   }
@@ -547,6 +556,11 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     NSString *geometry = [self windowGeometryOfApplication:application secondaryPanel:&secondaryPanel];
     if ([geometry isEqualToString:@"windowed"]) {
       *error = failureResponse(requestId, @"unsupported", @"app-window-not-full-screen", @"target app window does not fill the screen");
+      return nil;
+    }
+    // A turned panel refuses before the tree is read. `firstWindowSpans` still decides for the others.
+    if (secondaryPanel.turned) {
+      *error = failureResponse(requestId, @"unsupported", @"window-coordinate-space-unresolved", @"target app is not upright on the lit panel");
       return nil;
     }
     // A proof-required read accepts only a window measured to fill the screen; ordinary reads keep
