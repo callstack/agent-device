@@ -12,6 +12,7 @@ The runner surface amendment is dated 2026-10-31.
 The pose panel acceptance amendment is dated 2026-11-23. It adds an exception to the rejected pose-to-panel map.
 This ADR covers iPhone Duo (iOS 27.1, `iPhone19,4`) and Apple devices with more than one integrated CoreDevice display.
 The amendment below also covers foldable Android emulators.
+The snapshot bridge amendment is dated 2026-12-26.
 The single-panel capture amendment dated 2026-12-25 also covers local iPhone and iPad simulators.
 
 An iPhone Duo has Apple's **outer display** and **inner display**.
@@ -42,7 +43,8 @@ Only inference answers the second question.
 ## Contracts
 
 `packages/platform-apple/src/core/display-inventory.ts` owns the panel model.
-It is the only reader of panel tables, and it selects the source.
+It is the only reader of panel tables on the host, and it selects the source.
+The 2026-12-26 amendment lets the snapshot bridge measure panels for its own read.
 
 - **Authority.**
   `xcrun devicectl device info displays --json-output` (`jsonVersion` 5) is the screen authority in the default device set.
@@ -807,3 +809,27 @@ Report `simulatorCaptureSource` so callers can distinguish those images.
 Normalized comparisons keep the standard path.
 
 The standard path still resolves other panels and handles unavailable host features.
+
+## Amendment: the snapshot bridge proves the panel of its own read (2026-12-26)
+
+This amendment adds a narrow exception to the single reader of panel tables.
+`packages/platform-apple/src/core/display-inventory.ts` still owns host panel selection and identity.
+The Simulator snapshot bridge can measure the built-in panels in its own process, but only when the app's frame differs from the system app's frame.
+It uses the measurement only to accept or refuse that capture. It does not select, cache, or report a panel.
+
+The bridge accepts a secondary panel only when that panel is the sole lit panel and both frames prove the geometry.
+A read that it accepts on a secondary panel, or a read that requires the full-screen proof, proves the same panel again, by display ID, before each continuation and before it returns the tree.
+An ordinary read that starts on the primary panel does not check the geometry again.
+A changed or ambiguous panel refuses the capture, and XCTest serves it.
+A turned interface also stays on XCTest, because the bridge cannot name the app's orientation.
+
+The system app keeps the dark outer panel's box on an unfolded iPhone Duo, so that box alone refused every full-screen app.
+
+Rejected alternatives:
+
+- **A lit panel from the host with each request: rejected.** It costs a process launch and can be stale when the read starts.
+- **A repeat of only the full-screen check: rejected.** After a fold, the app fills the primary panel and passes, but the tree comes from the inner panel.
+
+Consequence: each portrait capture on an unfolded device reads the panels again. A single-panel full-screen capture reads none.
+In unfolded landscape, the bridge can acquire a tree before it refuses, so XCTest starts later than after a refusal by frames alone.
+Open gap: no live split or partial window on iPhone Duo was available. Fixtures cover those refusals.

@@ -10,6 +10,9 @@ static id systemApplicationElement;
 static NSUInteger systemFrameLostAfterReads;
 // The primary app's window reads as windowed at exactly this primary-app read, full screen otherwise.
 static NSUInteger windowedAtRead;
+// The device reads as folded, with the app on the primary panel, at exactly this primary-app read.
+static NSUInteger foldedAtRead;
+static void showFoldedDevice(BOOL folded);
 static id replacementApplication;
 static NSUInteger captureCount;
 static const NSUInteger childrenAttributeNumber = 5001;
@@ -32,6 +35,7 @@ static NSString *captureScenario;
     AXElement *app = primaryApplication;
     app.frame = primaryAppReads == windowedAtRead ? CGRectMake(223, 290, 375, 486) : CGRectMake(0, 0, 820, 1180);
   }
+  if (foldedAtRead > 0) showFoldedDevice(primaryAppReads == foldedAtRead);
   return primaryApplication;
 }
 + (id)systemApplication
@@ -148,7 +152,11 @@ static NSString *captureScenario;
   }
   if (replacementApplication) primaryApplication = replacementApplication;
   if ([captureScenario hasPrefix:@"duo-"]) {
-    return @{ @"UIAccessibilitySnapshotKeyAttributes": @{ @2: @"fixture app" },
+    // The dimming view's interaction probe is the last native read, after the acquisition's proof.
+    BOOL dimming = [captureScenario isEqual:@"duo-folded-at-final-proof"];
+    if (dimming && [options[@"maxDepth"] isEqual:@0]) return @{ @"UIAccessibilitySnapshotKeyAttributes": @{ @0: @YES } };
+    return @{ @"UIAccessibilitySnapshotKeyAttributes": dimming ? @{ @0: @"UIDimmingView", @2: @"fixture app" } : @{ @2: @"fixture app" },
+              @"UIAccessibilitySnapshotKeyElement": element,
               @"UIAccessibilitySnapshotKeyChildren": @[ @{ @"UIAccessibilitySnapshotKeyAttributes": @{ @6: [NSObject new] },
                                                            @"UIAccessibilitySnapshotKeyChildren": @[] } ] };
   }
@@ -167,10 +175,18 @@ static BOOL foldsDuringRead;
 static SnapshotBridgePanel *fixturePanel(CGSize points, BOOL primary, BOOL lit)
 {
   SnapshotBridgePanel *panel = [SnapshotBridgePanel new];
+  panel.displayId = primary ? 1 : 3;
   panel.points = points;
   panel.primary = primary;
   panel.lit = lit;
   return panel;
+}
+
+static void showFoldedDevice(BOOL folded)
+{
+  [systemApplicationElement setFrame:folded ? CGRectMake(0, 0, 466, 678) : CGRectMake(0, 0, 155.333, 226)];
+  [primaryApplication setFrame:folded ? CGRectMake(0, 0, 466, 678) : CGRectMake(0, 0, 223, 317)];
+  fixturePanels = @[ fixturePanel(CGSizeMake(466, 678), YES, folded), fixturePanel(CGSizeMake(669, 951), NO, !folded) ];
 }
 
 @implementation FixtureRuntime
@@ -201,6 +217,43 @@ static Boolean valueGet(const void *value, uint32_t type, void *out)
   return true;
 }
 
+// Stands in for CADisplay, BLSDisplayReference and BLSBacklight, so the real panel read runs here.
+@interface FixtureDisplay : NSObject
+@property(nonatomic) unsigned displayId;
+@property(nonatomic) long displayType;
+@property(nonatomic) CGSize nativeSize;
+@property(nonatomic) unsigned long pointScale;
+@property(nonatomic) long backlightState;
+@end
+static NSArray<FixtureDisplay *> *fixtureDisplays;
+@implementation FixtureDisplay
++ (id)displays { return fixtureDisplays; }
++ (id)mainDisplay { return fixtureDisplays.firstObject; }
++ (id)referenceForCADisplay:(id)display { return display; }
++ (id)sharedBacklightForDisplay:(id)reference { return reference; }
+@end
+
+static FixtureDisplay *fixtureDisplay(unsigned displayId, long type, CGSize size, long backlight)
+{
+  FixtureDisplay *display = [FixtureDisplay new];
+  display.displayId = displayId;
+  display.displayType = type;
+  display.nativeSize = size;
+  display.pointScale = 3;
+  display.backlightState = backlight;
+  return display;
+}
+
+static NSString *unavailableClass;
+static NSString *classWithoutSelectors;
+Class fixtureLookUpClass(const char *name)
+{
+  if ([@(name) isEqual:unavailableClass]) return Nil;
+  if ([@(name) isEqual:classWithoutSelectors]) return NSObject.class;
+  BOOL panelClass = [@[@"CADisplay", @"BLSDisplayReference", @"BLSBacklight"] containsObject:@(name)];
+  return panelClass ? FixtureDisplay.class : NSClassFromString(@(name));
+}
+
 void *fixtureDlopen(const char *path, int mode) { return NULL; }
 void *fixtureDlsym(void *handle, const char *symbol)
 {
@@ -228,6 +281,29 @@ int main(int argc, const char *argv[])
   @autoreleasepool {
     require(argc == 2, @"one capture scenario is required");
     NSString *scenario = @(argv[1]);
+    if ([scenario hasPrefix:@"panels-"]) {
+      // The displays an unfolded iPhone Duo Simulator lists; the TV output is not a built-in panel.
+      fixtureDisplays = @[ fixtureDisplay(1, 0, CGSizeMake(1398, 2034), 0), fixtureDisplay(2, 1, CGSizeZero, 0),
+                           fixtureDisplay(3, 0, CGSizeMake(2007, 2853), 2) ];
+      NSArray<NSString *> *parts = [scenario componentsSeparatedByString:@":"];
+      if ([parts[0] isEqual:@"panels-no-class"]) unavailableClass = parts[1];
+      if ([parts[0] isEqual:@"panels-no-selector"]) classWithoutSelectors = parts[1];
+      if ([scenario isEqual:@"panels-unlisted"]) fixtureDisplays = nil;
+      if ([scenario isEqual:@"panels-none"]) fixtureDisplays = @[];
+      if ([scenario isEqual:@"panels-none-built-in"]) fixtureDisplays = @[ fixtureDisplays[1] ];
+      if ([scenario isEqual:@"panels-unknown-power"]) fixtureDisplays[0].backlightState = 9;
+      if ([scenario isEqual:@"panels-no-size"]) fixtureDisplays[2].nativeSize = CGSizeZero;
+      if ([scenario isEqual:@"panels-no-identity"]) fixtureDisplays[2].displayId = 0;
+      NSArray<SnapshotBridgePanel *> *panels = [[BridgeRuntime alloc] builtInPanels];
+      if (![scenario isEqual:@"panels-measured"]) {
+        require(panels == nil, @"an unmeasured panel must read as nil, never as a shorter list");
+        return 0;
+      }
+      require(panels.count == 2 && panels[0].displayId == 1 && panels[0].primary && !panels[0].lit &&
+              panels[1].displayId == 3 && !panels[1].primary && panels[1].lit &&
+              CGSizeEqualToSize(panels[1].points, CGSizeMake(669, 951)), @"both panels must be measured");
+      return 0;
+    }
     if ([scenario isEqual:@"identity"] || [scenario isEqual:@"request-budget"] || [scenario hasPrefix:@"api-depth-"]) {
       BOOL budget = [scenario isEqual:@"request-budget"];
       NSUInteger depth = [scenario hasPrefix:@"api-depth-"] ? [[scenario substringFromIndex:10] integerValue] : kMaximumRequestLevels - 1;
@@ -282,6 +358,16 @@ int main(int argc, const char *argv[])
       windowedAtRead = 2;
       expectedCode = @"app-window-geometry-unproven";
       expectedCaptures = 1;
+    } else if ([scenario hasPrefix:@"duo-folded-"] || [scenario hasPrefix:@"duo-proof-unfolds"] ||
+               [scenario isEqual:@"wide-duo-folded-continuation"]) {
+      // Each proof reads the primary app once: before the read, before a continuation, after the
+      // acquisition, and after the last native read. Only the named one sees the other panel.
+      systemApplicationElement = system;
+      fixtureWindowFrame = CGRectMake(0, 0, 669, 951);
+      foldedAtRead = [scenario isEqual:@"duo-proof-unfolds-during-read"] ? 1 :
+          [scenario isEqual:@"duo-folded-at-final-proof"] ? 3 : 2;
+      expectedCode = @"app-window-geometry-unproven";
+      expectedCaptures = [scenario isEqual:@"duo-folded-at-final-proof"] ? 2 : 1;
     } else if ([scenario hasPrefix:@"wide-"] || [scenario isEqual:@"zero-depth"]) {
       expectedCaptures = [scenario isEqual:@"wide-continuation"] ? 2 : 1;
     } else if ([scenario hasPrefix:@"depth-"]) {

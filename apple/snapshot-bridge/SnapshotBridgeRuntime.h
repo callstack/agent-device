@@ -32,6 +32,7 @@ typedef struct {
 
 /// One built-in panel, measured now: its portrait size in points and whether its backlight is on.
 @interface SnapshotBridgePanel : NSObject
+@property(nonatomic) unsigned displayId;
 @property(nonatomic) CGSize points;
 @property(nonatomic) BOOL primary;
 @property(nonatomic) BOOL lit;

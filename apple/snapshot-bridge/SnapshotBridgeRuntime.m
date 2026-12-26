@@ -151,6 +151,7 @@ static dispatch_source_t startRequestWatchdog(NSUInteger durationMs, SnapshotWat
 + (nullable NSArray<id<AgentDeviceDisplay>> *)displays;
 + (nullable id<AgentDeviceDisplay>)mainDisplay;
 - (long)displayType;
+- (unsigned)displayId;
 - (CGSize)nativeSize;
 - (unsigned long)pointScale;
 @end
@@ -314,14 +315,15 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
       long state = backlight ? [backlight backlightState] : -1;
       if (state < kBacklightOff || state > kBacklightLastLitState) return nil;
       SnapshotBridgePanel *panel = [SnapshotBridgePanel new];
+      panel.displayId = [display displayId];
       CGFloat pointScale = [display pointScale];
       panel.points = CGSizeMake([display nativeSize].width / pointScale, [display nativeSize].height / pointScale);
-      if (!AgentDeviceForegroundFrameIsMeasurable((CGRect){CGPointZero, panel.points})) return nil;
+      if (!panel.displayId || !AgentDeviceForegroundFrameIsMeasurable((CGRect){CGPointZero, panel.points})) return nil;
       panel.primary = [display isEqual:mainDisplay];
       panel.lit = state != kBacklightOff;
       [panels addObject:panel];
     }
-    return panels;
+    return panels.count > 0 ? panels : nil;
   } @catch (NSException *exception) {
     (void)exception;
     return nil;
@@ -425,16 +427,21 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
   return node;
 }
 
-// Whether `pid` still owns the screen, with a window measured to fill it when the read requires that
-// proof: nil while the proof holds, otherwise the capture error that ends the read.
-- (nullable NSError *)proofFailureForProcess:(pid_t)pid requireFullScreenWindow:(BOOL)requireFullScreenWindow
+// Whether `pid` still owns the screen, with a window measured to fill the panel that the read accepted
+// (`secondaryPanel`, or the system app's screen when nil) when the read requires that proof: nil while the proof holds, otherwise the capture error that ends the read.
+- (nullable NSError *)proofFailureForProcess:(pid_t)pid
+                    requireFullScreenWindow:(BOOL)requireFullScreenWindow
+                             secondaryPanel:(nullable SnapshotBridgePanel *)secondaryPanel
 {
   id<AgentDeviceForegroundElement> owner = [self primaryForegroundApplication];
   if (!AgentDeviceApplicationHasPid(owner, pid)) {
     return [NSError errorWithDomain:SnapshotCaptureErrorDomain code:SnapshotCaptureErrorForegroundOwnerChanged
         userInfo:@{NSLocalizedDescriptionKey: @"foreground accessibility ownership changed during acquisition"}];
   }
-  if (requireFullScreenWindow && ![[self windowGeometryOfApplication:owner secondaryPanel:NULL] isEqualToString:@"fullScreen"]) {
+  SnapshotBridgePanel *current = nil;
+  if (requireFullScreenWindow &&
+      (![[self windowGeometryOfApplication:owner secondaryPanel:&current] isEqualToString:@"fullScreen"] ||
+       current.displayId != secondaryPanel.displayId)) {
     return [NSError errorWithDomain:SnapshotCaptureErrorDomain code:SnapshotCaptureErrorWindowGeometryUnproven
         userInfo:@{NSLocalizedDescriptionKey: @"target app window was not measured to fill the screen"}];
   }
@@ -548,8 +555,8 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
       *error = failureResponse(requestId, @"unsupported", @"app-window-geometry-unproven", @"target app window was not measured to fill the screen");
       return nil;
     }
-    // A fold moves the app to the other panel, so a tree from a secondary panel needs the proof again
-    // after each read.
+    // A fold moves the app to the other panel, so a tree from a secondary panel needs the proof that
+    // the app still fills that panel after each read.
     if (secondaryPanel) requireFullScreenWindow = YES;
     // The check above covers the first request; every later request checks again, and so does the
     // read after acquisition.
@@ -558,7 +565,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
         ^id(id element, NSUInteger depth, NSUInteger nodes, NSError **captureError) {
           BOOL checked = ownershipChecked;
           ownershipChecked = NO;
-          NSError *proofFailure = checked ? nil : [self proofFailureForProcess:pid requireFullScreenWindow:requireFullScreenWindow];
+          NSError *proofFailure = checked ? nil : [self proofFailureForProcess:pid requireFullScreenWindow:requireFullScreenWindow secondaryPanel:secondaryPanel];
           if (proofFailure) {
             if (captureError) *captureError = proofFailure;
             return nil;
@@ -571,7 +578,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
         }, &acquisitionTruncated, &recovery, &runtimeError);
     // Whatever the acquisition returned, a target that lost the screen during it is an ownership
     // change, never a failed read, and nothing more is read from it.
-    NSError *ownerFailure = [self proofFailureForProcess:pid requireFullScreenWindow:requireFullScreenWindow];
+    NSError *ownerFailure = [self proofFailureForProcess:pid requireFullScreenWindow:requireFullScreenWindow secondaryPanel:secondaryPanel];
     if (ownerFailure) {
       *error = captureFailureResponse(requestId, (SnapshotCaptureError)ownerFailure.code, ownerFailure.localizedDescription);
       return nil;
@@ -605,7 +612,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
   // probe included.
   NSError *finalProofFailure = nil;
   @try {
-    if (requireFullScreenWindow) finalProofFailure = [self proofFailureForProcess:pid requireFullScreenWindow:YES];
+    if (requireFullScreenWindow) finalProofFailure = [self proofFailureForProcess:pid requireFullScreenWindow:YES secondaryPanel:secondaryPanel];
   } @catch (NSException *exception) {
     *error = failureResponse(requestId, @"reader_unavailable", @"private-api-exception", exception.reason ?: @"AX snapshot raised an exception");
     return nil;

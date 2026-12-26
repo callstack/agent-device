@@ -104,10 +104,15 @@ frame, the reader keeps the capture.
 On an unfolded iPhone Duo, the app fills the inner panel, but the system app keeps the box of the dark
 outer panel. Only when the frames differ, the reader measures the built-in panels in its own process:
 `CADisplay` for size and `BLSBacklight` for power, the guest sources of ADR 0025. The app is full screen
-only if exactly one panel is lit, that panel is not the primary panel, and the app's frame matches that
-panel in the scale that the system app's frame gives.
+only if all of these conditions are true:
+
+- Exactly one panel is lit, and it is not the primary panel.
+- The system app's frame fills the primary panel in one scale.
+- The app's frame fills the lit panel in the same scale.
+
 During a fold, both panels are lit, so the reader refuses.
-The reader proves the panel again after acquisition.
+For such a read, the reader keeps the identity of the accepted panel, and proves the same panel again before each
+continuation and after acquisition. If the app then fills another panel, the reader refuses the read.
 The two frames stay upright when the interface turns, but the app's windows turn.
 If the first window does not span the upright panel, the reader returns
 `window-coordinate-space-unresolved`, and landscape stays on XCTest.
