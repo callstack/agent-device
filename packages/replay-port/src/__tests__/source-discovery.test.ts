@@ -15,6 +15,20 @@ import { mkdtempForTestSync } from '../tmp-dir.fixtures.ts';
 const discover = (inputs: string[], cwd: string, replayBackend?: string) =>
   discoverReplaySourcePaths({ inputs, cwd, replayBackend });
 
+test.each([{ inputs: [''] }, { inputs: ['login.ad', ''] }])(
+  'rejects an empty suite path in $inputs before it can select the working directory',
+  ({ inputs }) => {
+    const cwd = mkdtempForTestSync('agent-device-discovery-empty-');
+    fs.writeFileSync(path.join(cwd, 'login.ad'), 'wait 100\n');
+    fs.writeFileSync(path.join(cwd, 'logout.ad'), 'wait 200\n');
+
+    assert.throws(() => discover(inputs, cwd), {
+      code: 'INVALID_ARGS',
+      message: /test \./,
+    });
+  },
+);
+
 test.each([
   ['@(login|logout).ad', ['login.ad', 'logout.ad']],
   ['+(login).ad', ['login.ad', 'loginlogin.ad']],
