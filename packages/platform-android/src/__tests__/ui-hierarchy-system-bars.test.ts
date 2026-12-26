@@ -3,7 +3,7 @@ import { createSnapshotVisibility } from '@agent-device/contracts/snapshot';
 import { readSnapshotNodeInteractionBounds } from '@agent-device/kernel/rect-center';
 import { expect, test } from 'vitest';
 import fc from 'fast-check';
-import { parseUiHierarchy } from './ui-hierarchy-fixtures.ts';
+import { parseUiHierarchy } from '../ui-hierarchy.fixtures.ts';
 
 function hierarchy(
   options: {
