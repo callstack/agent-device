@@ -1,10 +1,37 @@
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { isRecord } from '@agent-device/kernel/record';
+import type { DeviceRotation } from './device-rotation.ts';
 
 const SIMULATOR_CAPTURE_SOURCES = ['display', 'simctl', 'xctest'] as const;
 export type SimulatorCaptureSource = (typeof SIMULATOR_CAPTURE_SOURCES)[number];
 
-export function isSimulatorCaptureSource(value: unknown): value is SimulatorCaptureSource {
+function isSimulatorCaptureSource(value: unknown): value is SimulatorCaptureSource {
   return SIMULATOR_CAPTURE_SOURCES.some((source) => source === value);
+}
+
+/** A runtime import of `device-rotation.ts` would load it with every capture entry (ADR 0027). */
+const DISPLAY_ROTATIONS = {
+  portrait: true,
+  'portrait-upside-down': true,
+  'landscape-left': true,
+  'landscape-right': true,
+} as const satisfies Record<DeviceRotation, true>;
+
+export function isDeviceRotation(value: unknown): value is DeviceRotation {
+  return typeof value === 'string' && Object.hasOwn(DISPLAY_ROTATIONS, value);
+}
+
+/** The capture facts a screenshot result publishes; an absent or invalid fact is omitted. */
+export function readScreenshotCaptureFacts(value: unknown): {
+  displayRotation?: DeviceRotation;
+  simulatorCaptureSource?: SimulatorCaptureSource;
+} {
+  if (!isRecord(value)) return {};
+  const { displayRotation, simulatorCaptureSource } = value;
+  return {
+    ...(isDeviceRotation(displayRotation) ? { displayRotation } : {}),
+    ...(isSimulatorCaptureSource(simulatorCaptureSource) ? { simulatorCaptureSource } : {}),
+  };
 }
 
 export const SCREENSHOT_SCREEN_MASKS = ['black'] as const;

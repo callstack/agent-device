@@ -2,9 +2,9 @@ import { describe, expect, test } from 'vitest';
 import {
   DEVICE_ROTATIONS,
   deviceRotationFromSurfaceIndex,
-  isDeviceRotation,
   parseOrientationRequest,
 } from './device-rotation.ts';
+import { isDeviceRotation } from './screenshot.ts';
 
 describe('parseOrientationRequest', () => {
   test('accepts the canonical orientation names', () => {

@@ -158,7 +158,7 @@ test('a stale display retires the reader without penalizing a new boot at the sa
   await runtime.close();
 });
 
-test('an unsupported layout skips only that device until a later boot is observed', async () => {
+test('an unsupported layout skips only that device and probes for a later boot once per cooldown', async () => {
   vi.useFakeTimers();
   const { runtime, read, capture } = fixture();
   const now = Date.now();
@@ -175,8 +175,14 @@ test('an unsupported layout skips only that device until a later boot is observe
     .mockResolvedValueOnce({ observed: true, bootedAtMs: now - 1000 })
     .mockResolvedValueOnce({ observed: true, bootedAtMs: now + 1000 });
   assert.deepEqual(await capture(), {});
+  await vi.advanceTimersByTimeAsync(59_999);
   assert.deepEqual(await capture(), {});
+  assert.equal(boot.mock.calls.length, 1);
+  await vi.advanceTimersByTimeAsync(1);
+  assert.deepEqual(await capture(), {});
+  assert.equal(boot.mock.calls.length, 2);
   assert.equal(start.mock.calls.length, 2);
+  await vi.advanceTimersByTimeAsync(60_000);
   assert.deepEqual(await capture(), { displayRotation: 'portrait' });
   assert.equal(start.mock.calls.length, 3);
   assert.equal(build.mock.calls.length, 1);
@@ -194,8 +200,8 @@ test('cancellation during the boot probe leaves the unsupported layout blocked',
     return { observed: true, bootedAtMs: Date.now() + 1000 };
   });
   await assert.rejects(capture(device, controller.signal), isRequestCanceledError);
-  boot.mockResolvedValueOnce({ observed: false, reason: 'unobserved' });
   assert.deepEqual(await capture(), {});
+  assert.equal(boot.mock.calls.length, 1);
   assert.equal(start.mock.calls.length, 1);
   await runtime.close();
 });

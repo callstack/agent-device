@@ -1,9 +1,8 @@
 import {
-  isSimulatorCaptureSource,
+  readScreenshotCaptureFacts,
   type ScreenshotResultData,
 } from '@agent-device/contracts/capture';
 import type { CaptureScreenshotResult } from '@agent-device/contracts/client';
-import { isDeviceRotation } from '@agent-device/contracts/device';
 import { readScriptDeliveryDisclosure } from './client-normalizers.ts';
 import { readResponseCoordinates } from '@agent-device/kernel/contracts';
 import { isRecord, parsePoint, parseRect, readRequiredString } from '@agent-device/kernel/record';
@@ -18,10 +17,7 @@ export function pickScreenshotResultData(value: ScreenshotResultData): Screensho
     ...(typeof value.logicalWidth === 'number' ? { logicalWidth: value.logicalWidth } : {}),
     ...(typeof value.logicalHeight === 'number' ? { logicalHeight: value.logicalHeight } : {}),
     ...(typeof value.pixelDensity === 'number' ? { pixelDensity: value.pixelDensity } : {}),
-    ...(isDeviceRotation(value.displayRotation) ? { displayRotation: value.displayRotation } : {}),
-    ...(isSimulatorCaptureSource(value.simulatorCaptureSource)
-      ? { simulatorCaptureSource: value.simulatorCaptureSource }
-      : {}),
+    ...readScreenshotCaptureFacts(value),
     ...(value.overlayRefs ? { overlayRefs: value.overlayRefs } : {}),
     ...(value.warnings && value.warnings.length > 0 ? { warnings: value.warnings } : {}),
   };
@@ -42,10 +38,7 @@ export function normalizeScreenshotCaptureResult(
     logicalWidth: screenshot?.logicalWidth,
     logicalHeight: screenshot?.logicalHeight,
     pixelDensity: screenshot?.pixelDensity,
-    ...(screenshot?.displayRotation ? { displayRotation: screenshot.displayRotation } : {}),
-    ...(screenshot?.simulatorCaptureSource
-      ? { simulatorCaptureSource: screenshot.simulatorCaptureSource }
-      : {}),
+    ...readScreenshotCaptureFacts(screenshot),
     overlayRefs: screenshot?.overlayRefs,
     // `screenshot.warnings` is read from this same response, so it already carries the warning a
     // failed script delivery adds. Only the typed field needs adding here.
@@ -74,10 +67,7 @@ function readScreenshotResultData(value: unknown): ScreenshotResultData | undefi
     logicalWidth: readNumberField(value, 'logicalWidth'),
     logicalHeight: readNumberField(value, 'logicalHeight'),
     pixelDensity: readNumberField(value, 'pixelDensity'),
-    simulatorCaptureSource: isSimulatorCaptureSource(value.simulatorCaptureSource)
-      ? value.simulatorCaptureSource
-      : undefined,
-    displayRotation: isDeviceRotation(value.displayRotation) ? value.displayRotation : undefined,
+    ...readScreenshotCaptureFacts(value),
     overlayRefs: readScreenshotOverlayRefs(value.overlayRefs),
     ...(warnings !== undefined ? { warnings } : {}),
   });
