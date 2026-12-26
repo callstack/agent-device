@@ -352,11 +352,13 @@ wait ${WAIT_MS:-500}
 
 `${VAR:-default}` yields `default` when `VAR` is unset.
 
-```sh
-echo "Price: \${APP}"
+To match the literal text `Price: ${APP}` in a replay, put a backslash before the dollar sign. Single quotes preserve the backslash until replay resolves variables.
+
+```text
+wait text 'Price: \${APP}'
 ```
 
-`\${APP}` emits a literal `${APP}` with no substitution.
+Double quotes use JSON escaping, so the equivalent step is `wait text "Price: \\${APP}"`.
 
 ### Recipes
 
