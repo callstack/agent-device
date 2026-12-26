@@ -6,6 +6,7 @@ import android.graphics.Bitmap;
 import android.graphics.Rect;
 import android.hardware.display.DisplayManager;
 import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.util.Base64;
 import android.view.InputDevice;
@@ -16,6 +17,7 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import org.json.JSONObject;
 
@@ -44,6 +46,8 @@ final class AutomationCommandHandler {
             focus(result, automation);
           } else if ("density".equals(action)) {
             density(result, context);
+          } else if ("window-displays".equals(action)) {
+            windowDisplays(result, automation);
           } else {
             input(automation, new JSONObject(new String(Base64.decode(payload, Base64.DEFAULT), StandardCharsets.UTF_8)), dispatch);
           }
@@ -418,6 +422,27 @@ final class AutomationCommandHandler {
   private static void density(Bundle result, Context context) {
     int density = ScreenshotDisplay.densityDpi(ScreenshotDisplay.displays(context));
     if (density > 0) result.putString("densityDpi", Integer.toString(density));
+  }
+
+  private static void windowDisplays(Bundle result, UiAutomation automation) throws IOException {
+    ParcelFileDescriptor pipe = automation.executeShellCommand("dumpsys window displays");
+    if (pipe == null) {
+      result.putString("windowDisplaysUnavailable", "true");
+      return;
+    }
+    try (InputStream input = new ParcelFileDescriptor.AutoCloseInputStream(pipe)) {
+      ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+      byte[] buffer = new byte[8192];
+      int count;
+      while ((count = input.read(buffer)) != -1) {
+        if (bytes.size() + count > 1024 * 1024) {
+          result.putString("windowDisplaysUnavailable", "true");
+          return;
+        }
+        bytes.write(buffer, 0, count);
+      }
+      result.putString("payloadBase64", Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP));
+    }
   }
 
   private static void focus(Bundle result, UiAutomation automation) throws Exception {

@@ -136,6 +136,7 @@ export type AndroidTouchHelperAction =
   | 'screenshot'
   | 'focus'
   | 'density'
+  | 'window-displays'
   | 'app';
 
 /**
@@ -275,6 +276,12 @@ async function runSessionTouchCommand(
     return undefined;
   }
   const headers = await readSessionTouchAnswer(session, outcome, frame.requestId, params);
+  if (
+    params.action === 'window-displays' &&
+    (!isCurrentAndroidSnapshotHelperSession(session) || headers.ok === 'false')
+  ) {
+    return undefined;
+  }
   if (headers.ok !== 'true') throw sessionTouchFailure(headers, params.action);
   return headers;
 }
@@ -300,7 +307,7 @@ async function resolveSessionForTouchCommand(
       requestedHelper: params.helper,
     },
   });
-  await stopAndroidSnapshotHelperSession(session);
+  await stopSessionAfterCommand(session, params.action);
   return undefined;
 }
 
@@ -346,7 +353,7 @@ async function sendSessionTouchCommand(
     );
   } catch (error) {
     // Cancelled mid-exchange: the helper may still be running the command, so it is not reused.
-    await stopAndroidSnapshotHelperSession(session, { signal: params.signal, cause: error });
+    await stopSessionAfterCommand(session, params.action, params.signal, error);
     throw error;
   }
 }
@@ -378,14 +385,29 @@ async function retireUnreachedSession(
   await stopGoneSession(session, params.action, error, params.signal);
 }
 
+// Even an acknowledged quit can wait 11 s for adb to exit. A failed display or density read must
+// reach its adb fallback without that wait.
+export async function stopSessionAfterCommand(
+  session: AndroidSnapshotHelperSession,
+  command: AndroidTouchHelperAction | 'snapshot',
+  signal?: AbortSignal,
+  cause?: unknown,
+): Promise<boolean> {
+  return await stopAndroidSnapshotHelperSession(session, {
+    force: command === 'window-displays' || command === 'density',
+    signal,
+    cause,
+  });
+}
+
 /** Stops a session whose helper is gone, with no backoff, so the next command may start anew. */
 async function stopGoneSession(
   session: AndroidSnapshotHelperSession,
-  command: string,
+  command: AndroidTouchHelperAction | 'snapshot',
   cause: unknown,
   signal?: AbortSignal,
 ): Promise<void> {
-  if (await stopAndroidSnapshotHelperSession(session, { signal, cause })) return;
+  if (await stopSessionAfterCommand(session, command, signal, cause)) return;
   signal?.throwIfAborted();
   throw androidSnapshotHelperSessionGenerationChanged(command, session.port);
 }
@@ -405,10 +427,7 @@ async function readSessionTouchAnswer(
     if (outcome.kind === 'sentUnknown') throw outcome.error;
     return parseAndroidSnapshotHelperSessionTouchResponse(outcome.response, requestId);
   } catch (error) {
-    const stopped = await stopAndroidSnapshotHelperSession(session, {
-      signal: params.signal,
-      cause: error,
-    });
+    const stopped = await stopSessionAfterCommand(session, params.action, params.signal, error);
     // A replaced read must not fall back; a mutation reports what it may have done.
     if (!stopped && !MUTATING_TOUCH_ACTIONS.has(params.action)) {
       throw androidSnapshotHelperSessionGenerationChanged(params.action, session.port);

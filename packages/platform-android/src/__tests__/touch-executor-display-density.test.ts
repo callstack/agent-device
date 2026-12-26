@@ -3,7 +3,11 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import './test-utils/android-host-test-setup.ts';
 import { withAndroidAdbProvider } from '../adb-provider-scope.ts';
 import { planAndroidAutomationHelper } from '../automation-helper-artifact.ts';
-import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
+import { getAndroidSnapshotHelperSessionDeviceKey } from '../snapshot-helper-retirement.ts';
+import {
+  getLiveAndroidSnapshotHelperSession,
+  resetAndroidSnapshotHelperSessions,
+} from '../snapshot-helper-session-lifecycle.ts';
 import { snapshotAndroid } from '../snapshot.ts';
 import { parseAndroidWmDensity, readAndroidDisplayDensity } from '../touch-executor.ts';
 import { createPersistentSnapshotHelperProvider } from './snapshot-helper-session.fixtures.ts';
@@ -62,6 +66,7 @@ async function readTwiceWithLiveHelper(
   const adbReads: string[] = [];
   const sessionRequests: string[] = [];
   let reads = 0;
+  let sessionStopped = false;
   const helper = createPersistentSnapshotHelperProvider({
     calls: [],
     spawnArgs: [],
@@ -83,11 +88,14 @@ async function readTwiceWithLiveHelper(
     await snapshotAndroid(device, { helperSessionScope: 'daemon-session' });
     if (failPlan) vi.mocked(planAndroidAutomationHelper).mockImplementationOnce(failPlan);
     const read = () => readAndroidDisplayDensity(device, signal).catch((error: unknown) => error);
-    return [await read(), await read()];
+    const results = [await read(), await read()];
+    const deviceKey = getAndroidSnapshotHelperSessionDeviceKey(device);
+    sessionStopped = (await getLiveAndroidSnapshotHelperSession(deviceKey)) === undefined;
+    return results;
   });
   const helperReads = sessionRequests.filter((request) => request.startsWith('density ')).length;
-  const sessionStopped = sessionRequests.some((request) => request.startsWith('quit '));
-  return { densities, adbReads: adbReads.length, helperReads, sessionStopped };
+  const quitRequested = sessionRequests.some((request) => request.startsWith('quit '));
+  return { densities, adbReads: adbReads.length, helperReads, sessionStopped, quitRequested };
 }
 
 test('a live helper answers each read afresh, so a density change reaches the next one', async () => {
@@ -99,6 +107,7 @@ test('a live helper answers each read afresh, so a density change reaches the ne
     adbReads: 0,
     helperReads: 2,
     sessionStopped: false,
+    quitRequested: false,
   });
 });
 
@@ -111,6 +120,7 @@ test.each([
     helper: 'answers ok=false',
     answer: { ok: 'false', errorType: 'java.lang.IllegalStateException' },
     helperReads: 1,
+    sessionStopped: true,
   },
   {
     helper: 'has an artifact the host can no longer read',
@@ -118,12 +128,19 @@ test.each([
       throw new Error('The helper artifact could not be read');
     },
     helperReads: 0,
+    sessionStopped: true,
   },
 ])(
-  'adb answers when a live helper $helper',
-  async ({ commands = offered, answer = {}, failPlan, helperReads }) => {
+  'adb answers without a graceful quit when a live helper $helper',
+  async ({ commands = offered, answer = {}, failPlan, helperReads, sessionStopped = false }) => {
     const result = await readTwiceWithLiveHelper(commands, () => answer, { failPlan });
-    expect(result).toMatchObject({ densities: [3, 3], adbReads: 2, helperReads });
+    expect(result).toEqual({
+      densities: [3, 3],
+      adbReads: 2,
+      helperReads,
+      sessionStopped,
+      quitRequested: false,
+    });
   },
 );
 
@@ -142,5 +159,6 @@ test('a read the caller cancels rejects without an adb read and keeps the sessio
     adbReads: 0,
     helperReads: 0,
     sessionStopped: false,
+    quitRequested: false,
   });
 });
