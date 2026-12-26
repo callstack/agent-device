@@ -135,10 +135,6 @@ const RECORD_VERSION = 1;
 export type AndroidTestImeFlushRecord = Readonly<{
   /** Host monotonic time (ms) after which the provider's delayed write has landed. */
   deadlineMs: number;
-  /** True only when a read-back confirmed the newest write. */
-  confirmed: boolean;
-  /** Token of the daemon process that wrote the record. */
-  writer: string;
 }>;
 
 function flushRecordFile(stateDir: string, serial: string): string {
@@ -196,9 +192,7 @@ function parseAndroidTestImeFlushRecord(
   return record.version === RECORD_VERSION &&
     record.serial === serial &&
     typeof record.deadlineMs === 'number' &&
-    Number.isFinite(record.deadlineMs) &&
-    typeof record.confirmed === 'boolean' &&
-    typeof record.writer === 'string'
-    ? { deadlineMs: record.deadlineMs, confirmed: record.confirmed, writer: record.writer }
+    Number.isFinite(record.deadlineMs)
+    ? { deadlineMs: record.deadlineMs }
     : undefined;
 }

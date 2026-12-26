@@ -1,6 +1,5 @@
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { withKeyedLock } from '@agent-device/kernel/keyed-lock';
-import { randomUUID } from 'node:crypto';
 import { sleep } from '@agent-device/host-kit/retry';
 import { normalizeError } from '@agent-device/kernel/errors';
 import { emitAndroidAdbDiagnostic, requireAndroidAdbHost } from './adb-host.ts';
@@ -34,12 +33,7 @@ export const SETTINGS_PROVIDER_FLUSH_SETTLE_MS = 2_500;
 // the remaining wait is capped at one window, so a record from an earlier boot over-waits by
 // at most SETTINGS_PROVIDER_FLUSH_SETTLE_MS once and is then retired. Expiry rule: a record
 // whose deadline has passed costs no wait; the first kill-bound reader retires it, so a
-// removed AVD never strands a shutdown. The kill-side wait consumes only the deadline: every
-// issued emulator write owes the hold. Marker clearing consumes `confirmed`, and only from a
-// record this process wrote: a covered CONFIRMED window lets an uninspected close retire
-// another close's retry evidence (see isRecoveryMarkerClearEarned), but a dead process's
-// provenance cannot speak for activations that may have followed it.
-const FLUSH_RECORD_WRITER = randomUUID();
+// removed AVD never strands a shutdown.
 const androidTestImeFlushRecordLocks = new Map<string, Promise<unknown>>();
 
 function withTestImeFlushRecordLock<T>(
@@ -99,41 +93,18 @@ async function awaitUntilAborted(pending: Promise<void>, signal?: AbortSignal): 
   });
 }
 
-export type TestImeFlushWait =
-  /** No flush record existed to wait for. */
-  | 'idle'
-  /** Cancelled before covering; the record stays for the next kill-bound caller. */
-  | 'aborted'
-  /** Covered a window whose newest write issued a restore that never confirmed here. */
-  | 'covered-issued'
-  /** Covered a window whose newest write this process confirmed by read-back. */
-  | 'covered-confirmed';
+export type TestImeFlushWait = 'idle' | 'covered' | 'aborted';
 
 // Deadlines whose flush record could not be written, keyed by serial. They cannot outlive
 // this process, which is the most an unwritable state dir allows.
 const unrecordedTestImeFlushDeadlines = new Map<string, number>();
 
-// Every issued emulator restore registers its record from the registrar's finally, whatever
-// the outcome; `confirmed` carries that write's own provenance. A later write REPLACES the
-// provenance rather than inheriting it: an issued-unconfirmed write after a confirmed one can
-// have re-displaced the IME, and only the newest write's confirmation justifies clearing
-// another close's retry evidence. A new deadline is always the latest one, so windows
-// coalesce. A failed write never blocks the restore: it warns and keeps the deadline as this
-// process's fallback, so any later kill-bound path in this daemon still waits it out.
-export async function registerTestImeRestore(
-  stateDir: string,
-  serial: string,
-  confirmed: boolean,
-): Promise<void> {
+export async function registerTestImeRestore(stateDir: string, serial: string): Promise<void> {
   const host = requireAndroidAdbHost();
   const deadlineMs = host.monotonicNowMs() + SETTINGS_PROVIDER_FLUSH_SETTLE_MS;
   try {
     await withTestImeFlushRecordLock(stateDir, serial, async () => {
-      await host.imeFlushRecords.write(stateDir, serial, {
-        deadlineMs,
-        confirmed,
-        writer: FLUSH_RECORD_WRITER,
-      });
+      await host.imeFlushRecords.write(stateDir, serial, { deadlineMs });
     });
   } catch (error) {
     unrecordedTestImeFlushDeadlines.set(
@@ -148,12 +119,6 @@ export async function registerTestImeRestore(
   }
 }
 
-// Wait until the device's newest restore write is older than the flush window. Returns 'idle'
-// when the state dir holds no record (nothing to wait for), 'covered-issued' or
-// 'covered-confirmed' once the newest record's window has elapsed — retiring the record, since
-// nothing older can still be unflushed, and reporting that record's provenance — and
-// 'aborted' when cancelled first: the caller must then skip the kill, and the record stays so
-// the next kill-bound path derives the same remaining wait.
 // Rounds repeat until nothing newer appears: a restore landing (or even ISSUING a write) while
 // a round sleeps carries a newer deadline, and this caller owns the kill, so reporting covered
 // on an older record would release it inside the newer window — #3318 again.
@@ -164,29 +129,21 @@ export async function awaitTestImeFlushWindow(
 ): Promise<TestImeFlushWait> {
   if (signal?.aborted) return 'aborted';
   for (;;) {
-    const recorded: { deadlineMs?: number } = {};
-    const outcome = await runTestImeFlushRound(stateDir, serial, recorded, signal);
+    const outcome = await runTestImeFlushRound(stateDir, serial, signal);
     if (outcome === 'extended') continue;
     if (outcome === 'aborted') return outcome;
     const unrecorded = await awaitUnrecordedTestImeFlushDeadline(serial, signal);
     if (unrecorded === 'extended') continue;
-    if (unrecorded === 'aborted') return 'aborted';
-    // A fallback newer than the record belongs to the newest write, and it proves only that
-    // the write was issued.
-    const fallbackIsNewest =
-      unrecorded !== 'none' && unrecorded > (recorded.deadlineMs ?? Number.NEGATIVE_INFINITY);
-    return fallbackIsNewest ? 'covered-issued' : outcome;
+    return unrecorded === 'idle' ? outcome : unrecorded;
   }
 }
 
-// Sleeps out this process's fallback deadline after the recorded one, retires it and returns it. A
-// write opened or a fallback moved while sleeping means a newer window and another round.
 async function awaitUnrecordedTestImeFlushDeadline(
   serial: string,
   signal?: AbortSignal,
-): Promise<number | 'none' | 'aborted' | 'extended'> {
+): Promise<TestImeFlushWait | 'extended'> {
   const deadlineMs = unrecordedTestImeFlushDeadlines.get(serial);
-  if (deadlineMs === undefined) return 'none';
+  if (deadlineMs === undefined) return 'idle';
   const remainingMs = Math.min(
     deadlineMs - requireAndroidAdbHost().monotonicNowMs(),
     SETTINGS_PROVIDER_FLUSH_SETTLE_MS,
@@ -198,7 +155,7 @@ async function awaitUnrecordedTestImeFlushDeadline(
   if (pendingTestImeRestoreWrite(serial)) return 'extended';
   if (unrecordedTestImeFlushDeadlines.get(serial) !== deadlineMs) return 'extended';
   unrecordedTestImeFlushDeadlines.delete(serial);
-  return deadlineMs;
+  return 'covered';
 }
 
 // One round: drain in-flight writes, then sleep out the newest record's remainder and consume
@@ -206,13 +163,11 @@ async function awaitUnrecordedTestImeFlushDeadline(
 async function runTestImeFlushRound(
   stateDir: string,
   serial: string,
-  recorded: { deadlineMs?: number },
   signal?: AbortSignal,
 ): Promise<TestImeFlushWait | 'extended'> {
   if (!(await quietTestImeRestoreWrites(serial, signal))) return 'aborted';
   const record = await requireAndroidAdbHost().imeFlushRecords.read(stateDir, serial);
   if (record === undefined) return 'idle';
-  recorded.deadlineMs = record.deadlineMs;
   const remainingMs = Math.min(
     record.deadlineMs - requireAndroidAdbHost().monotonicNowMs(),
     SETTINGS_PROVIDER_FLUSH_SETTLE_MS,
@@ -235,11 +190,7 @@ async function quietTestImeRestoreWrites(serial: string, signal?: AbortSignal): 
   return !signal?.aborted;
 }
 
-// Consume the record one round waited for. Every registration stamps a fresh deadline, so an
-// equal record is the one waited on. Unchanged or already retired means covered with that
-// record's provenance; a newly opened write or a replaced record means a newer deadline
-// exists and the caller must loop. Registration takes the same lock, so the clear cannot
-// erase a record the round has not waited for, and an extension survives to its own round.
+// Registration takes the same lock so a waiter cannot erase a newer deadline.
 async function consumeTestImeFlushRecord(
   stateDir: string,
   serial: string,
@@ -250,26 +201,13 @@ async function consumeTestImeFlushRecord(
     if (pendingTestImeRestoreWrite(serial)) return 'extended';
     const current = await records.read(stateDir, serial);
     if (current !== undefined) {
-      if (!isSameFlushRecord(current, waited)) return 'extended';
+      if (current.deadlineMs !== waited.deadlineMs) return 'extended';
       await records.clear(stateDir, serial);
       // A write issued during that file I/O registers after this clear; its round drains it.
       if (pendingTestImeRestoreWrite(serial)) return 'extended';
     }
-    return waited.confirmed && waited.writer === FLUSH_RECORD_WRITER
-      ? 'covered-confirmed'
-      : 'covered-issued';
+    return 'covered';
   });
-}
-
-function isSameFlushRecord(
-  left: AndroidTestImeFlushRecord,
-  right: AndroidTestImeFlushRecord,
-): boolean {
-  return (
-    left.deadlineMs === right.deadlineMs &&
-    left.confirmed === right.confirmed &&
-    left.writer === right.writer
-  );
 }
 
 // Per-daemon-process cache of devices with the test IME active; input-actions.ts reads this to

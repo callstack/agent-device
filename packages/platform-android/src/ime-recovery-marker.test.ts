@@ -11,7 +11,7 @@ import {
 } from './ime-recovery-marker.ts';
 
 const SERIAL = 'emulator-5554';
-const RECORD = { deadlineMs: 1234.5, confirmed: true, writer: 'daemon-a' } as const;
+const RECORD = { deadlineMs: 1234.5 } as const;
 
 beforeEach(() => {
   bindAndroidAdbHostStub({ files: createAndroidFileHost() });
@@ -25,6 +25,16 @@ test('a written flush record reads back from the state dir and clears', async ()
 
   await clearAndroidTestImeFlushRecord(stateDir, SERIAL);
   expect(await readAndroidTestImeFlushRecord(stateDir, SERIAL)).toBeUndefined();
+});
+
+test('reads the deadline from a legacy flush record', async () => {
+  const stateDir = await mkdtempForTest('ime-flush-record-');
+  await writeAndroidTestImeFlushRecord(stateDir, SERIAL, RECORD);
+  const file = path.join(stateDir, 'android-test-ime-flush', SERIAL);
+  const stored = JSON.parse(await fs.readFile(file, 'utf8')) as Record<string, unknown>;
+  expect(stored).toEqual({ version: 1, serial: SERIAL, ...RECORD });
+  await fs.writeFile(file, JSON.stringify({ ...stored, confirmed: false, writer: 'daemon-a' }));
+  expect(await readAndroidTestImeFlushRecord(stateDir, SERIAL)).toEqual(RECORD);
 });
 
 test('a record naming another serial or version is not read as this device', async () => {

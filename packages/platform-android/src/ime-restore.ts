@@ -151,13 +151,12 @@ async function restoreAndroidTestImeFor(
   // opens before issuing it: a kill-bound waiter drains in-flight writes before consulting
   // records and never reads the gap as "nothing owed". A `finally` close runs after the try
   // body's registration, so a waiter never sees the entry closed while its record is absent.
-  // An unconfirmed record lands before the write is issued, so a daemon that dies mid-restore
+  // A deadline is recorded before the write is issued, so a daemon that dies mid-restore
   // still leaves the next process a window to wait out. A record that cannot be written never
   // blocks the restore: the write is still issued, and the daemon holds the window in memory.
   const pendingWriteOpens = beginTestImeRestoreWrite(device.id);
-  let writeConfirmed = false;
   try {
-    if (device.kind === 'emulator') await registerTestImeRestore(stateDir, device.id, false);
+    if (device.kind === 'emulator') await registerTestImeRestore(stateDir, device.id);
     await runAdbShell(adb, ['ime', 'set', previousIme], {
       allowFailure: true,
       timeoutMs: 10_000,
@@ -173,7 +172,6 @@ async function restoreAndroidTestImeFor(
       });
       return { restored: false, previousIme, reason: 'set-failed' };
     }
-    writeConfirmed = true;
     // Now it is safe to drop the recovery value.
     await clearPersistedPreviousIme(adb).catch(() => {});
     await clearPersistedRebindDisplacement(adb).catch(() => {});
@@ -188,7 +186,7 @@ async function restoreAndroidTestImeFor(
     // write. Register the window before releasing pending waiters.
     try {
       if (device.kind === 'emulator') {
-        await registerTestImeRestore(stateDir, device.id, writeConfirmed);
+        await registerTestImeRestore(stateDir, device.id);
       }
     } finally {
       pendingWriteOpens();
