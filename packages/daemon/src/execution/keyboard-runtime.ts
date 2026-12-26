@@ -18,13 +18,14 @@ import type {
   RuntimeOperationKey,
   RuntimeUse,
 } from '@agent-device/contracts/platform-runtime';
-import type { DeviceInfo } from '@agent-device/kernel/device';
+import { isHandheldAppleSimulator, type DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   isKeyboardAction,
   type KeyboardAction,
 } from '@agent-device/session-journal/keyboard-actions';
 import { successText } from '@agent-device/kernel/success-text';
+import { isActiveProviderDevice } from '../core/provider-device-admission.ts';
 import type { DaemonCommandContext } from '../core/context.ts';
 import {
   admitRuntimeUse,
@@ -254,7 +255,8 @@ async function executeKeyboardEnter(
 export async function resolveBoundKeyboardRuntime(
   params: {
     device: DeviceInfo;
-    readinessScope?: PlatformRequestScope;
+    hasLocalAppSession: boolean;
+    readinessScope: PlatformRequestScope;
   } & RuntimeAdmissionBindings & { positionals: readonly string[]; modifiers?: string },
 ): Promise<ResolvedKeyboardExecution> {
   const action = readKeyboardAction(params.positionals);
@@ -313,7 +315,13 @@ export async function resolveBoundKeyboardRuntime(
       (runtime, context) => executeKeyboardDismiss(runtime, context),
     );
   }
-  return await admitKeyboardAction(
+  // A bound simulator app sends Return through the live runner, which owns reconnect
+  // and boot recovery.
+  const useRunnerReadiness =
+    params.hasLocalAppSession &&
+    isHandheldAppleSimulator(device) &&
+    !isActiveProviderDevice(device);
+  const resolved = await admitKeyboardAction(
     {
       command: 'keyboard enter',
       device,
@@ -321,10 +329,15 @@ export async function resolveBoundKeyboardRuntime(
       inspectFacts,
       bindDevice,
       platformServices,
-      readinessScope,
+      readinessScope: useRunnerReadiness ? undefined : readinessScope,
     },
     (runtime, context) => executeKeyboardEnter(runtime, context),
   );
+  if (resolved.ok && useRunnerReadiness) {
+    readinessScope.signal.throwIfAborted();
+    readinessScope.checkDeadline?.();
+  }
+  return resolved;
 }
 
 // Discloses which mechanism actually resigned the keyboard (#1598): a bare "dismissed" would
