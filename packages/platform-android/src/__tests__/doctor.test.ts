@@ -121,6 +121,12 @@ test('reports warn instead of failing the doctor when the reverse probe errors',
   assert.match(check?.hint ?? '', /adb server died/);
 });
 
+test('warns when settings cannot read the default keyboard', async () => {
+  const check = await runImeCheck(async () => ({ exitCode: 1, stdout: '', stderr: 'denied' }));
+  assert.equal(check?.status, 'warn');
+  assert.equal(check?.summary, 'Could not inspect the Android test IME helper state.');
+});
+
 test('reports pass when the normal IME is active', async () => {
   const check = await runImeCheck(fakeAdb(NORMAL_IME));
   assert.equal(check?.status, 'pass');

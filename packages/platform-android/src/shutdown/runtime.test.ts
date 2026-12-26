@@ -37,7 +37,6 @@ const seededElapsedMs = Math.round(SETTINGS_PROVIDER_FLUSH_SETTLE_MS * 0.4);
 const seededRemainderMs = SETTINGS_PROVIDER_FLUSH_SETTLE_MS - seededElapsedMs;
 
 const STATE_DIR = '/state';
-const PREVIOUS_DAEMON = 'previous-daemon';
 let host: AndroidAdbHostStub;
 
 beforeEach(() => {
@@ -177,7 +176,7 @@ test('a kill started while a restore write is in flight waits for it to register
 
   // The write lands and registers its window, closing the in-flight entry exactly as the
   // registrar's finally block does.
-  await registerTestImeRestore(STATE_DIR, device.id, true);
+  await registerTestImeRestore(STATE_DIR, device.id);
   closeInFlightWrite();
   await drainMicrotasks();
 
@@ -237,8 +236,8 @@ test('a restore landing mid-wait extends the pending kill instead of releasing i
   expect(sleep.mock.calls[0]?.[0]).toBeGreaterThan(seededRemainderMs - WINDOW_TOLERANCE_MS);
   expect(sleep.mock.calls[0]?.[0]).toBeLessThanOrEqual(seededRemainderMs);
 
-  // A second confirmed restore lands while this kill sleeps — a newer write, a newer deadline.
-  await registerTestImeRestore(STATE_DIR, device.id, true);
+  // A second restore lands while this kill sleeps — a newer write, a newer deadline.
+  await registerTestImeRestore(STATE_DIR, device.id);
   firstSettling.resolve();
   await drainMicrotasks();
 
@@ -282,7 +281,7 @@ test('a forward host wall-clock jump cannot shorten a registered flush window', 
 // record the previous process left in the state dir must still hold the kill.
 test('a kill after a daemon restart waits out the window the previous daemon recorded', async () => {
   const device = androidDevice();
-  await seedRestoreRecord(host, device.id, seededElapsedMs, { writer: PREVIOUS_DAEMON });
+  await seedRestoreRecord(host, device.id, seededElapsedMs);
   const settling = deferred();
   sleep.mockImplementationOnce(() => settling.promise);
 
@@ -305,9 +304,7 @@ test('a kill after a daemon restart waits out the window the previous daemon rec
 
 test('an expired flush record costs no wait and is retired by the kill', async () => {
   const device = androidDevice();
-  await seedRestoreRecord(host, device.id, SETTINGS_PROVIDER_FLUSH_SETTLE_MS + 1, {
-    writer: PREVIOUS_DAEMON,
-  });
+  await seedRestoreRecord(host, device.id, SETTINGS_PROVIDER_FLUSH_SETTLE_MS + 1);
 
   await expect(
     createAndroidShutdownRuntime({ commands, stateDir: STATE_DIR }).shutdownTarget(
@@ -325,9 +322,7 @@ test('a record whose deadline reads far ahead over-waits by at most one window',
   // A host reboot resets the monotonic clock, so a record from an earlier boot can read as far
   // in the future. The cap keeps that skew bounded: one window, then the record is retired.
   const device = androidDevice();
-  await seedRestoreRecord(host, device.id, -SETTINGS_PROVIDER_FLUSH_SETTLE_MS * 1_000, {
-    writer: PREVIOUS_DAEMON,
-  });
+  await seedRestoreRecord(host, device.id, -SETTINGS_PROVIDER_FLUSH_SETTLE_MS * 1_000);
 
   await expect(
     createAndroidShutdownRuntime({ commands, stateDir: STATE_DIR }).shutdownTarget(

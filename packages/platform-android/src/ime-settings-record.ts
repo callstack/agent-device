@@ -18,10 +18,6 @@ export const ANDROID_TEST_IME_SETTINGS_KEYS = {
   defaultInputMethod: DEFAULT_INPUT_METHOD_KEY,
 };
 
-export async function readAndroidDefaultInputMethod(adb: AndroidAdbExecutor): Promise<string> {
-  return (await readAndroidDefaultInputMethodSetting(adb)) ?? '';
-}
-
 export async function readAndroidDefaultInputMethodSetting(
   adb: AndroidAdbExecutor,
 ): Promise<string | undefined> {
