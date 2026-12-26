@@ -81,6 +81,10 @@ test('usageForCommand resolves manual QA help topic', async () => {
   );
   assert.match(
     help,
+    /The hit test can miss a cover: .* Before a retry, take a screenshot and verify whether the intended effect happened/,
+  );
+  assert.match(
+    help,
     /dismiss or close the cover only when it is dismissible \(sheet, dialog, alert\)/,
   );
   assert.match(

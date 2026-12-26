@@ -43,12 +43,12 @@ On the accept path, an idle target adds no capture or sleep.
 The touch receiver read is the one exception to this rule ([#5367](https://github.com/callstack/agent-device/issues/5367)).
 On an iPhone or iPad, simulator or physical, each press or click on a daemon-resolved element target gets one live hit test at the tap point, idle or not.
 Long-press, fill and hover do not run the read, so their no-growth rule below holds.
-Document order is not z-order, so no capture shows what covers the target. Only a live hit test shows it.
+Document order is not z-order, so no capture shows what covers the target. A live hit test can show it.
 The read walks from the hit element up to the first element that holds the target, not the whole tree.
 On a physical iPhone over Wi-Fi, the read took a median of 25 ms (max 30, N=13) against a median tap of 943 ms ([#5370](https://github.com/callstack/agent-device/pull/5370)).
 
 **Receiver verdicts.** Another receiver refuses with `target_covered`. A nested touch control refuses with `target_not_hittable` instead, because revealing it is the recovery.
-A read that cannot tell refuses with `target_receiver_unconfirmed`: a press reports success only for a target that it could confirm.
+A read that cannot tell refuses with `target_receiver_unconfirmed`. A pass does not prove that the target receives the touch.
 An app proven not to fill the screen is admitted without the read, since the hit test and the tap point are in different spaces. A failed proof refuses as unconfirmed.
 Maestro replay taps resolved bounds by policy, so it skips the read.
 
@@ -70,9 +70,10 @@ A refusal before any send reports `dispatched: no`. A failure after a send repor
 The moving-target gate's waits move into admission. No other wait loop exists for these interactions.
 Long-press, fill and hover gain the motion check, and their accept-path latency must not grow. A daemon-resolved double-tap already has the check through the press path.
 Target-authored drag runs admission without the motion check. ADR 0011 marks its target stability as inapplicable, because re-pointing one endpoint would split the gesture plan.
-On an iPhone or iPad, an overlay that the app shows on its own timer is detected on an idle press. Other platforms keep this blind spot until they have a hit test at the same cost.
+On an iPhone or iPad, an idle press can detect an overlay that the app shows on its own timer. Other platforms keep this blind spot until they have a hit test at the same cost.
 The read and the tap are separate runner requests, so an overlay that appears between them is not detected.
 Presses that skip admission, including coordinate presses, get no receiver read.
-Partial custom covers (#4347) are detected at the tap point on an iPhone or iPad only. Safe regions for coordinate-authored trajectories stay open. Admission gives them a place but does not solve them.
+Known gap ([#5981](https://github.com/callstack/agent-device/issues/5981)): for a button in a SwiftUI `List`, a cover in the same hosting view can receive the touch while the hit test names the button. The read was the same for a cover that lets touches through, so it gave no reason to refuse. This was seen on iOS 26.2 and 27.1 simulators. iOS 27.0 and physical devices are untested.
+Partial custom covers (#4347) can be detected at the tap point on an iPhone or iPad only. Safe regions for coordinate-authored trajectories stay open. Admission gives them a place but does not solve them.
 
 Decision history: 2026-12-03, the cost rule gained the touch receiver exception ([#5367](https://github.com/callstack/agent-device/issues/5367)), because no capture shows z-order. 2026-12-04, the read extends to physical iPhones and iPads after hardware measurement.
