@@ -321,10 +321,19 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
 
   NSArray *children = snapshot[kSnapshotChildren];
   NSMutableArray *builtChildren = [NSMutableArray arrayWithCapacity:children.count];
+  NSMapTable<id, NSDictionary *> *builtByElement = children.count > 1 ? [NSMapTable strongToStrongObjectsMapTable] : nil;
   for (NSDictionary *child in children) {
-    [builtChildren addObject:[self nodeFromSnapshot:child
-                                     namesByNumber:namesByNumber
-                                interactionOptions:interactionOptions]];
+    NSDictionary *built = [self nodeFromSnapshot:child
+                                   namesByNumber:namesByNumber
+                              interactionOptions:interactionOptions];
+    // An app can list one element twice under one parent. Only equal element references prove that:
+    // distinct controls can share every published fact.
+    id element = child[kSnapshotElement];
+    if (element && element != [NSNull null]) {
+      if ([[builtByElement objectForKey:element] isEqual:built]) continue;
+      [builtByElement setObject:built forKey:element];
+    }
+    [builtChildren addObject:built];
   }
   node[kAttributeChildren] = builtChildren;
   return node;

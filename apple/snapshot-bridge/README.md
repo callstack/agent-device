@@ -134,6 +134,14 @@ The reader then refuses with `snapshot-tree-changed`.
 If the node budget is the smaller bound, the reader keeps the children that fit and marks the capture truncated.
 This refusal has capture scope, so the next capture of the same app uses the bridge again.
 
+## Elements listed twice
+
+An app can list one element twice under one parent.
+The reader publishes such an element once.
+It compares the native element references, because distinct controls can have equal types, labels, identifiers, and frames.
+If the references differ, or a node has no reference, the reader publishes both nodes.
+If two nodes with one reference differ in a published fact, the reader also publishes both.
+
 ## Trait typing
 
 An iPadOS floating tab bar draws each item as a collection-view cell that holds an item view.
