@@ -32,6 +32,7 @@ import { trackTestArtifact } from '../../__tests__/support/track-test-artifact.t
 
 const tenantId = 'report-tenant';
 const positionals = ['cpu', 'profile', 'report', 'xctrace'];
+const invalidKindFlags = [false, '', null, 'invalid'];
 
 function reportFixture() {
   const root = mkdtempForTestSync('daemon-perf-report-');
@@ -118,23 +119,24 @@ function reportFixture() {
 function fixtureCapture(device: DeviceInfo): PerfRuntimeOperations['perfNativeCaptureStart'] {
   return async (input) => {
     let outPath = input.outPath;
-    const snapshot = (): PerfNativeCaptureSnapshot =>
-      input.kind === 'simpleperf'
-        ? simpleperfHandoff(outPath)
-        : {
-            kind: 'xctrace',
-            mode: 'cpu-profile',
-            appBundleId: input.appId,
-            template: 'Time Profiler',
-            outPath,
-          };
+    const snapshot = (): PerfNativeCaptureSnapshot => {
+      if (input.kind === 'simpleperf') return simpleperfHandoff(outPath);
+      if (input.kind === 'perfetto') return { kind: 'perfetto', mode: 'trace', outPath };
+      return {
+        kind: 'xctrace',
+        mode: input.mode,
+        appBundleId: input.appId,
+        template: 'Time Profiler',
+        outPath,
+      };
+    };
     const handle: PerfNativeCaptureLiveHandle = {
       inspect: snapshot,
       setOutputPath: (value) => {
         outPath = value;
       },
       finish: async () => {
-        if (input.kind === 'simpleperf') {
+        if (input.kind !== 'xctrace') {
           fs.writeFileSync(outPath, 'fixture');
         } else {
           fs.mkdirSync(outPath, { recursive: true });
@@ -169,6 +171,90 @@ function captureRequest(action: 'start' | 'stop', meta = {}, kind = 'xctrace') {
     meta,
   };
 }
+
+test.each(['xctrace', 'simpleperf'] as const)(
+  'CPU stop and report infer %s only from the matching session capture',
+  async (kind) => {
+    const fixture = reportFixture();
+    const makeSession = kind === 'xctrace' ? makeIosAppSession : makeAndroidSession;
+    fixture.sessionStore.publish(
+      'capture',
+      makeSession('capture', { appBundleId: 'com.example.app' }),
+    );
+    const other = kind === 'xctrace' ? 'simpleperf' : 'xctrace';
+    await withHttp(fixture.handler, async (post) => {
+      const profile = (args: string[], flags?: { kind: unknown }) =>
+        post(
+          { command: 'perf', session: 'capture', positionals: ['cpu', 'profile', ...args], flags },
+          false,
+        );
+      for (const action of ['start', 'stop', 'report']) {
+        expect((await profile([action])).error?.data?.code).toBe('INVALID_ARGS');
+      }
+      expect((await profile(['start', kind], { kind: other })).error?.data?.code).toBe(
+        'INVALID_ARGS',
+      );
+      successfulData(await profile(['start', kind], { kind: kind.toUpperCase() }));
+      expect((await profile(['stop', other])).error?.data?.code).toBe('INVALID_ARGS');
+      expect((await profile(['stop', kind], { kind: other })).error?.data?.code).toBe(
+        'INVALID_ARGS',
+      );
+      for (const invalid of invalidKindFlags) {
+        expect((await profile(['stop'], { kind: invalid })).error?.data?.code).toBe('INVALID_ARGS');
+      }
+      expect((await profile(['report'])).error?.data?.code).toBe('INVALID_ARGS');
+      expect(fixture.perfProfileReport).not.toHaveBeenCalled();
+      expect(successfulData(await profile(['stop'])).kind).toBe(kind);
+      expect((await profile(['stop'])).error?.data?.code).toBe('INVALID_ARGS');
+      expect((await profile(['report', other])).error?.data?.code).toBe('INVALID_ARGS');
+      expect((await profile(['report', kind], { kind: other })).error?.data?.code).toBe(
+        'INVALID_ARGS',
+      );
+      for (const invalid of invalidKindFlags) {
+        expect((await profile(['report'], { kind: invalid })).error?.data?.code).toBe(
+          'INVALID_ARGS',
+        );
+      }
+      expect(fixture.perfProfileReport).not.toHaveBeenCalled();
+      successfulData(await profile(['report']));
+    });
+    expect(fixture.perfProfileReport).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ kind, profile: expect.objectContaining({ kind }) }),
+    );
+  },
+);
+
+test.each(['xctrace', 'perfetto'] as const)(
+  'trace stop infers the active %s kind',
+  async (kind) => {
+    const fixture = reportFixture();
+    const makeSession = kind === 'xctrace' ? makeIosAppSession : makeAndroidSession;
+    fixture.sessionStore.publish(
+      'capture',
+      makeSession('capture', { appBundleId: 'com.example.app' }),
+    );
+    await withHttp(fixture.handler, async (post) => {
+      const trace = (args: string[], flags?: { kind: unknown }) =>
+        post(
+          { command: 'perf', session: 'capture', positionals: ['trace', ...args], flags },
+          false,
+        );
+      const other = kind === 'xctrace' ? 'perfetto' : 'xctrace';
+      expect((await trace(['start'])).error?.data?.code).toBe('INVALID_ARGS');
+      expect((await trace(['stop'])).error?.data?.code).toBe('INVALID_ARGS');
+      expect((await trace(['start', kind], { kind: other })).error?.data?.code).toBe(
+        'INVALID_ARGS',
+      );
+      successfulData(await trace(['start', kind], { kind: kind.toUpperCase() }));
+      expect((await trace(['stop', other])).error?.data?.code).toBe('INVALID_ARGS');
+      expect((await trace(['stop', kind], { kind: other })).error?.data?.code).toBe('INVALID_ARGS');
+      for (const invalid of invalidKindFlags) {
+        expect((await trace(['stop'], { kind: invalid })).error?.data?.code).toBe('INVALID_ARGS');
+      }
+      expect(successfulData(await trace(['stop'])).kind).toBe(kind);
+    });
+  },
+);
 
 test.each(['xctrace', 'simpleperf'] as const)(
   'explicit %s reports check the path and identity of an older daemon-owned source',

@@ -2303,14 +2303,12 @@ agent-device perf frames --json
 agent-device perf memory sample --json
 agent-device perf memory snapshot [--kind android-hprof|memgraph|memory-report] [--out <path>]
 agent-device perf cpu profile start --kind xctrace [--template <name>] --out <profile.trace>
-agent-device perf cpu profile stop --kind xctrace --out <profile.trace>
-agent-device perf cpu profile report --kind xctrace [--template <name>] --out <report.json>
-agent-device perf trace start --kind xctrace [--template <name>] --out <path>
-agent-device perf trace stop --kind xctrace --out <path>
 agent-device perf cpu profile start --kind simpleperf --out <cpu.perf.data>
-agent-device perf cpu profile stop --kind simpleperf
-agent-device perf cpu profile report --kind simpleperf --out <cpu-report.json>
-agent-device perf trace start|stop --kind perfetto [--out <path>]
+agent-device perf cpu profile stop [--kind xctrace|simpleperf] [--out <path>]
+agent-device perf cpu profile report [--kind xctrace|simpleperf] [--template <name>] [--out <report.json>]
+agent-device perf trace start --kind xctrace [--template <name>] --out <path>
+agent-device perf trace start --kind perfetto [--out <path>]
+agent-device perf trace stop [--kind xctrace|perfetto] [--out <path>]
 ```
 
 **`perf frames`**
