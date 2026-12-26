@@ -21,14 +21,13 @@ import {
   stringField,
   stringSchema,
 } from '../command-input.ts';
-import { optionalEnum } from '../input-readers.ts';
 import {
   direct,
   optionalNumber,
   selectionOptionsFromFlags,
   selectorSnapshotOptionsFromFlags,
 } from '../cli-grammar/common.ts';
-import type { CliReader, DaemonWriter } from '../cli-grammar/types.ts';
+import type { CliReader, CommandInput, DaemonWriter } from '../cli-grammar/types.ts';
 import type { JsonSchema } from '../command-contract.ts';
 import { defineCommandFacet } from '../family/types.ts';
 import { defineFieldCommandMetadata } from '../field-command-contract.ts';
@@ -94,7 +93,7 @@ export const waitCliReader: CliReader = (positionals, flags) =>
 export const waitDaemonWriter: DaemonWriter = direct(PUBLIC_COMMANDS.wait, (input) => {
   const refusal = waitBudgetRefusal(input.durationMs) ?? waitBudgetRefusal(input.timeoutMs);
   if (refusal) throw new AppError('INVALID_ARGS', refusal.message);
-  return waitPositionals(input as WaitCommandOptions);
+  return waitPositionals(input);
 });
 
 export const waitCommandFacet = defineCommandFacet({
@@ -110,18 +109,11 @@ export const waitCommandFacet = defineCommandFacet({
     cliDetail: `Use wait text 0042 to match the text "0042". Add a timeout after the text, for example wait text 0042 2500. The text wait matches a substring. In .ad scripts, wait text @e12-s3 searches for the full string, while wait @e12-s3 replays against @e12. To wait for exact text to disappear, use a selector such as wait absent 'text="Refreshing content"'. The wait stable durations are nonnegative milliseconds: in wait stable 500 2000, the quiet window is 500 ms and the timeout is 2000 ms.`,
   },
   metadata: waitCommandMetadata,
-  run: (client, input) => client.command.wait(waitInputToOptions(input)),
+  run: (client, { kind: _kind, ...options }) => client.command.wait(options as WaitCommandOptions),
   cliSchema: waitCliSchema,
   cliReader: waitCliReader,
   daemonWriter: waitDaemonWriter,
 });
-
-function waitInputToOptions(input: Record<string, unknown>): WaitCommandOptions {
-  optionalEnum(input, 'kind', WAIT_KIND_VALUES);
-  const options = { ...input };
-  delete options.kind;
-  return options as WaitCommandOptions & { kind?: never };
-}
 
 function readWaitOptionsFromPositionals(
   positionals: string[],
@@ -192,45 +184,38 @@ function readTextWaitOptions(
 }
 
 // fallow-ignore-next-line complexity
-function waitPositionals(options: WaitCommandOptions): string[] {
-  const targets = [
-    options.durationMs !== undefined ? 'durationMs' : undefined,
-    options.text !== undefined ? 'text' : undefined,
-    options.ref !== undefined ? 'ref' : undefined,
-    options.selector !== undefined ? 'selector' : undefined,
-    options.absent !== undefined ? 'absent' : undefined,
-    options.stable === true ? 'stable' : undefined,
-  ].filter(Boolean);
-  if (targets.length !== 1) {
+function waitPositionals(input: CommandInput): string[] {
+  const { durationMs, text, ref, selector, absent, quietMs, timeoutMs } = input;
+  const stable = input.stable === true;
+  const timeout = optionalNumber(timeoutMs);
+  const [target, ...otherTargets] = [
+    durationMs !== undefined && [String(durationMs)],
+    text !== undefined && ['text', text, ...timeout],
+    ref !== undefined && [ref, ...timeout],
+    selector !== undefined && [selector, ...timeout],
+    absent !== undefined && ['absent', absent, ...timeout],
+    stable && ['stable', ...optionalNumber(quietMs), ...timeout],
+  ].filter((positionals) => positionals !== false);
+  if (!target || otherTargets.length > 0) {
     throw new AppError(
       'INVALID_ARGS',
       'wait command requires exactly one of durationMs, text, ref, selector, absent, or stable.',
     );
   }
-  if (options.durationMs !== undefined) return [String(options.durationMs)];
-  const timeout = optionalNumber(options.timeoutMs);
-  if (options.text !== undefined) return ['text', options.text, ...timeout];
-  if (options.ref !== undefined) return [options.ref, ...timeout];
-  if (options.absent !== undefined) {
-    const refusedOption = absenceCaptureOptionRefusal(options);
+  if (absent !== undefined) {
+    const refusedOption = absenceCaptureOptionRefusal(input);
     if (refusedOption) throw absenceCaptureOptionError(refusedOption, 'wait');
-    if (!isValidSelectorExpression(options.absent)) {
-      throw new AppError('INVALID_ARGS', `Invalid wait absent selector: ${options.absent}`);
+    if (!isValidSelectorExpression(absent)) {
+      throw new AppError('INVALID_ARGS', `Invalid wait absent selector: ${absent}`);
     }
-    return ['absent', options.absent, ...timeout];
   }
-  if (options.stable === true) {
-    const quiet = optionalNumber(options.quietMs);
-    if (quiet.length === 0 && timeout.length > 0) {
-      throw new AppError('INVALID_ARGS', 'wait stable requires quietMs before timeoutMs.');
-    }
-    return ['stable', ...quiet, ...timeout];
-  }
-  const selector = options.selector;
-  if (!isValidSelectorExpression(selector)) {
+  if (selector !== undefined && !isValidSelectorExpression(selector)) {
     throw new AppError('INVALID_ARGS', `Invalid wait selector: ${selector}`);
   }
-  return [selector, ...timeout];
+  if (stable && quietMs === undefined && timeoutMs !== undefined) {
+    throw new AppError('INVALID_ARGS', 'wait stable requires quietMs before timeoutMs.');
+  }
+  return target;
 }
 
 function readTimeoutOption(timeoutMs: number | null): { timeoutMs?: number } {

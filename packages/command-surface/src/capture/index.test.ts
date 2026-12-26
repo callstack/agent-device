@@ -143,6 +143,11 @@ describe('capture command interface', () => {
       command: 'wait',
       positionals: ['text', 'Ready', '5000'],
     });
+    expect(waitDaemonWriter({ durationMs: 0 }).positionals).toEqual(['0']);
+    expect(waitDaemonWriter({ ref: '@e1', timeoutMs: 5000 }).positionals).toEqual(['@e1', '5000']);
+    expect(waitDaemonWriter({ selector: 'id=a' }).positionals).toEqual(['id=a']);
+    expectInvalidArgs(() => waitDaemonWriter({ selector: '' }), 'Invalid wait selector');
+    expectInvalidArgs(() => waitDaemonWriter({ absent: '' }), 'Invalid wait absent selector');
     expectInvalidArgs(() => waitDaemonWriter({ text: 'Ready', ref: '@e1' }), 'exactly one');
   });
 
