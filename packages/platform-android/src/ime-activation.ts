@@ -68,7 +68,9 @@ export async function activateAndroidTestIme(
 
 class PreInstallImeReadError extends Error {}
 
-function androidTestImeUnavailableOutcome(error: unknown): AndroidTestImeActivationResult {
+function helperUnavailableOutcomeOrThrow(error: unknown): AndroidTestImeActivationResult {
+  if (isRequestCanceledError(error)) throw error;
+  if (error instanceof PreInstallImeReadError) throw error.cause;
   // `normalizeError` always resolves a hint, defaulting per code, so the curated one is read off
   // the error itself: only curated advice earns a field of its own in the caller's log.
   const curatedHint = asAppError(error).details?.hint;
@@ -77,21 +79,6 @@ function androidTestImeUnavailableOutcome(error: unknown): AndroidTestImeActivat
     reason: normalizeError(error).message,
     ...(typeof curatedHint === 'string' ? { hint: curatedHint } : {}),
   };
-}
-
-async function protectRestoreTargetBeforeUninstall(
-  adb: ReturnType<typeof resolveAndroidAdbExecutor>,
-  deviceKey: string,
-  helperServiceComponent: string,
-): Promise<void> {
-  // Only removal can displace the helper. Protect the target across an interrupted install.
-  const selected = await readAndroidDefaultInputMethodSetting(adb);
-  if (selected !== undefined && selected !== helperServiceComponent) return;
-  if (!(await writePersistedRebindDisplacement(adb))) {
-    throw new AppError('COMMAND_FAILED', 'Could not protect the keyboard restore target');
-  }
-  const owner = activeTestImeDevices.get(deviceKey);
-  if (owner) owner.rebindUnconfirmed = true;
 }
 
 async function activateAndroidTestImeAfterStartupRecovery(
@@ -124,17 +111,19 @@ async function activateAndroidTestImeAfterStartupRecovery(
         preserveRestoreTargetAfterInstall =
           previousIme === undefined || previousIme === artifact.manifest.serviceComponent;
       },
-      beforeUninstall: async () =>
-        await protectRestoreTargetBeforeUninstall(
-          adb,
-          deviceKey,
-          artifact.manifest.serviceComponent,
-        ),
+      beforeUninstall: async () => {
+        // Only removal can displace the helper. Protect the target across an interrupted install.
+        const selected = await readAndroidDefaultInputMethodSetting(adb);
+        if (selected !== undefined && selected !== artifact.manifest.serviceComponent) return;
+        if (!(await writePersistedRebindDisplacement(adb))) {
+          throw new AppError('COMMAND_FAILED', 'Could not protect the keyboard restore target');
+        }
+        const owner = activeTestImeDevices.get(deviceKey);
+        if (owner) owner.rebindUnconfirmed = true;
+      },
     });
   } catch (error) {
-    if (isRequestCanceledError(error)) throw error;
-    if (error instanceof PreInstallImeReadError) throw error.cause;
-    return androidTestImeUnavailableOutcome(error);
+    return helperUnavailableOutcomeOrThrow(error);
   }
   const { manifest } = artifact;
 
