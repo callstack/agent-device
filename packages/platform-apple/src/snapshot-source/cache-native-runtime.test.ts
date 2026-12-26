@@ -55,6 +55,7 @@ describe.skipIf(process.platform !== 'darwin')('native snapshot capture', () => 
     'duo-unfolded',
     'duo-proof-unfolded',
     'duo-landscape',
+    'duo-split-pane',
     'duo-turned',
     'duo-turns-during-read',
     'duo-split',

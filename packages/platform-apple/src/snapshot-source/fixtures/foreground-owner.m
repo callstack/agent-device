@@ -447,8 +447,10 @@ int main(int argc, const char *argv[])
       foldsDuringRead = [scenario isEqual:@"duo-folds-during-read"];
       turnsDuringRead = [scenario isEqual:@"duo-turns-during-read"];
       BOOL turned = [scenario isEqual:@"duo-turned"];
-      BOOL landscape = [scenario isEqual:@"duo-landscape"];
-      fixtureWindowFrame = landscape ? CGRectMake(0, 0, 951, 669) : CGRectMake(0, 0, 669, 951);
+      // AXRuntime reports the full panel for a Split View pane too; only the pane's own window is narrow.
+      BOOL pane = [scenario isEqual:@"duo-split-pane"];
+      BOOL landscape = pane || [scenario isEqual:@"duo-landscape"];
+      fixtureWindowFrame = pane ? CGRectMake(0, 0, 469, 669) : landscape ? CGRectMake(0, 0, 951, 669) : CGRectMake(0, 0, 669, 951);
       BOOL served = [@[@"duo-unfolded", @"duo-proof-unfolded"] containsObject:scenario];
       expectedCode = served ? nil : landscape || turned ? @"window-coordinate-space-unresolved" : foldsDuringRead || turnsDuringRead ? @"app-window-geometry-unproven" : @"app-window-not-full-screen";
       expectedCaptures = served || landscape || foldsDuringRead || turnsDuringRead ? 1 : 0;

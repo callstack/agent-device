@@ -120,6 +120,8 @@ it reads the tree, and landscape stays on XCTest.
 The reader reads the orientation only of the secondary panel that the app fills, never on another frame mismatch.
 An unknown orientation proves nothing. The reader then reads the tree, and returns the same refusal if the first
 window does not span the upright panel.
+The host cannot replace this check: it accepts a turned SwiftUI app and a Split View pane, because neither has a
+window that is the quarter turn of the viewport that the host reads.
 
 ## Remote content
 
