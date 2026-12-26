@@ -56,16 +56,21 @@ export async function installAndroidHelperReplacingInstalled(
   options: AndroidAdbPackageInstallOptions & {
     uninstallFirst?: boolean;
     checkAdmission?: () => void;
+    beforeUninstall?: () => Promise<void>;
   },
 ): Promise<AndroidAdbExecutorResult> {
-  const { uninstallFirst, checkAdmission, ...installOptions } = options;
-  const uninstall = admittedAdbCommand(checkAdmission, () =>
-    adb(['uninstall', packageName], {
+  const { uninstallFirst, checkAdmission, beforeUninstall, ...installOptions } = options;
+  const uninstall = admittedAdbCommand(checkAdmission, async () => {
+    if (beforeUninstall) {
+      await beforeUninstall();
+      checkAdmission?.();
+    }
+    return await adb(['uninstall', packageName], {
       allowFailure: true,
       timeoutMs: options.timeoutMs,
       signal: options.signal,
-    }),
-  );
+    });
+  });
   if (uninstallFirst) await uninstall();
   const install = admittedAdbCommand(checkAdmission, () =>
     installAndroidHelperPackage(apkPath, { ...installOptions, replace: true, allowFailure: true }),
@@ -100,6 +105,7 @@ async function ensureAndroidHelperPackageInstalled(options: {
   cache: Map<string, string>;
   deviceKey: string;
   beforeInstall?: () => Promise<void>;
+  beforeUninstall?: () => Promise<void>;
   installTimeoutMs: number;
   helperLabel: string;
 }): Promise<AndroidHelperInstallDecision> {
@@ -158,6 +164,7 @@ async function ensureAndroidHelperPackageInstalled(options: {
     uninstallFirst: state.reason === ANDROID_HELPER_INSTALL_STATE_REASONS.newer.reason,
     provider: adbProvider,
     timeoutMs: installTimeoutMs,
+    beforeUninstall: options.beforeUninstall,
   });
   if (result.exitCode !== 0) {
     throw androidAdbResultError(`Failed to install ${helperLabel}`, result, {
@@ -283,6 +290,7 @@ export function makeEnsureAndroidHelperInstalled<
   artifact: Artifact;
   deviceKey: string;
   beforeInstall?: () => Promise<void>;
+  beforeUninstall?: () => Promise<void>;
 }) => Promise<AndroidHelperInstallDecision> {
   return async (options) => {
     return await ensureAndroidHelperPackageInstalled({
@@ -295,6 +303,7 @@ export function makeEnsureAndroidHelperInstalled<
       cache: params.cache,
       deviceKey: options.deviceKey,
       beforeInstall: options.beforeInstall,
+      beforeUninstall: options.beforeUninstall,
       installTimeoutMs: params.installTimeoutMs,
       helperLabel: params.helperLabel,
     });

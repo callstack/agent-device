@@ -109,6 +109,7 @@ export type AndroidAdbHost = Readonly<{
       artifact: AndroidImeHelperArtifact;
       deviceKey: string;
       beforeInstall?: () => Promise<void>;
+      beforeUninstall?: () => Promise<void>;
     }>,
   ): Promise<AndroidHelperInstallDecision>;
 }>;
