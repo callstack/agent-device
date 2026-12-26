@@ -174,3 +174,54 @@ function seedGestureBaseline(session: SessionState, outdated: boolean) {
   if (outdated) markSessionSnapshotOutdated(session);
   return { nodes, presentedSurface: outdated ? undefined : presentedSurface };
 }
+
+test('swipe rejects orphaned or invalid --settle-ignore before gesture dispatch', async () => {
+  const sessionName = 'gesture-settle-ignore-guard';
+  const session = makeIosSession(sessionName, { appBundleId: 'com.example.app' });
+  const sessionStore = makeSessionStore();
+  sessionStore.publish(sessionName, session);
+  const gestures = gestureRuntimeBindingsFixture();
+  const from = { x: 120, y: 220 };
+  const to = { x: 120, y: 320 };
+
+  const runWithFlags = (flags: Record<string, unknown>) =>
+    handleInteractionCommands({
+      createCommandSurface: createTouchCommandSurface(),
+      captureSnapshotForSession: async () => {
+        throw new Error('capture must not run on invalid settle flags');
+      },
+      platformServices: daemonPlatformServicesFixture(),
+      androidObservation: clearAndroidObservationFixture,
+      req: {
+        token: 't',
+        session: sessionName,
+        command: 'swipe',
+        positionals: [],
+        flags,
+        input: { from, to },
+      },
+      sessionName,
+      sessionStore,
+      contextFromFlags: () => ({}),
+      inspectFacts: gestures.inspectFacts,
+      bindDevice: gestures.bindDevice,
+    });
+
+  const orphaned = await runWithFlags({ settleIgnore: 'id="countdown_pill"' });
+  expect(orphaned).toMatchObject({
+    ok: false,
+    error: { code: 'INVALID_ARGS', details: { dispatched: 'no' } },
+  });
+  if (!orphaned || orphaned.ok) throw new Error('expected rejected gesture response');
+  expect(orphaned.error.message).toMatch(/--settle-ignore requires --settle/);
+
+  const invalid = await runWithFlags({ settle: true, settleIgnore: 'bogus="countdown_pill"' });
+  expect(invalid).toMatchObject({
+    ok: false,
+    error: { code: 'INVALID_ARGS', details: { dispatched: 'no' } },
+  });
+  if (!invalid || invalid.ok) throw new Error('expected rejected gesture response');
+  expect(invalid.error.message).toMatch(/invalid --settle-ignore selector/i);
+  expect(gestures.inspectFacts).not.toHaveBeenCalled();
+  expect(gestures.bindDevice).not.toHaveBeenCalled();
+});

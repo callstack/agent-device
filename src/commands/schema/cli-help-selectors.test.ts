@@ -118,6 +118,51 @@ const OTHER_SELECTOR_INPUTS = [
     field: 'destination',
     argv: ['gesture', 'drag', 'id="bin"', SELECTOR],
   },
+  {
+    spelling: '--settle-ignore',
+    field: 'settleIgnore',
+    argv: ['click', '10', '20', '--settle', '--settle-ignore', SELECTOR],
+  },
+  {
+    spelling: '--settle-ignore',
+    field: 'settleIgnore',
+    argv: ['press', '10', '20', '--settle', '--settle-ignore', SELECTOR],
+  },
+  {
+    spelling: '--settle-ignore',
+    field: 'settleIgnore',
+    argv: ['longpress', '10', '20', '--settle', '--settle-ignore', SELECTOR],
+  },
+  {
+    spelling: '--settle-ignore',
+    field: 'settleIgnore',
+    argv: ['hover', '10', '20', '--settle', '--settle-ignore', SELECTOR],
+  },
+  {
+    spelling: '--settle-ignore',
+    field: 'settleIgnore',
+    argv: ['fill', '10', '20', 'hi', '--settle', '--settle-ignore', SELECTOR],
+  },
+  {
+    spelling: '--settle-ignore',
+    field: 'settleIgnore',
+    argv: ['scroll', 'down', '--settle', '--settle-ignore', SELECTOR],
+  },
+  {
+    spelling: '--settle-ignore',
+    field: 'settleIgnore',
+    argv: ['swipe', '10', '20', '30', '40', '--settle', '--settle-ignore', SELECTOR],
+  },
+  {
+    spelling: '--settle-ignore',
+    field: 'settleIgnore',
+    argv: ['gesture', 'swipe', 'left', '--settle', '--settle-ignore', SELECTOR],
+  },
+  {
+    spelling: '--settle-ignore',
+    field: 'settleIgnore',
+    argv: ['back', '--settle', '--settle-ignore', SELECTOR],
+  },
 ] as const;
 
 test.each(OTHER_SELECTOR_INPUTS)(

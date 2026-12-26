@@ -244,9 +244,13 @@ async function planGenericSettleObservation(params: {
   return settle.planGenericSettleObservation(params);
 }
 
-/** Any settle flag at all — `--settle-quiet` alone still owes the caller its rejection. */
+/** Any settle flag at all — `--settle-quiet` / `--settle-ignore` alone still owe the caller a rejection. */
 function usesSettleFlags(flags: CommandFlags | undefined): boolean {
-  return flags?.settle === true || flags?.settleQuietMs !== undefined;
+  return (
+    flags?.settle === true ||
+    flags?.settleQuietMs !== undefined ||
+    flags?.settleIgnore !== undefined
+  );
 }
 
 type AndroidDialogReadiness =

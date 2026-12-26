@@ -21,10 +21,12 @@ import {
   stableCaptureSignal,
   stableCaptureSignalsHaveBroadReplacement,
   stableCaptureSignalsEqual,
+  withoutIgnoredSubtrees,
   type StableCaptureSignal,
 } from './stable-capture-signal.ts';
 import { preferredSnapshotBackendForVerdict } from '@agent-device/capture-kit/snapshot-quality-verdict';
 import { withoutSettleChrome } from '@agent-device/capture-kit/snapshot-chrome';
+import { createSelectorNodeMatcher } from '@agent-device/selectors';
 
 /**
  * The quiet-window stable-capture loop shared by `wait stable` and the
@@ -103,6 +105,7 @@ export async function runStableCaptureLoop(
      * ({@link defaultQuietMsForCapture}); a caller with its own default passes it explicitly.
      */
     quietMs?: number;
+    ignoreSelector?: string;
     timeoutMs: number;
     resetBudgetOnPrivateAxRecovery?: boolean;
     /**
@@ -123,10 +126,12 @@ export async function runStableCaptureLoop(
   // therefore shorten the window; a confirmed broad replacement never drops below its own floor.
   // A window the caller asked for is fixed.
   let quietMs = params.quietMs ?? DEFAULT_STABLE_QUIET_MS;
+  const isIgnored = resolveIgnorePredicate(params.ignoreSelector, runtime.backend.platform);
   const confirmation = broadTransitionConfirmation({
     baseline: params.broadTransitionBaseline,
     platform: runtime.backend.platform,
     appBundleId: session?.appBundleId,
+    isIgnored,
   });
   // The first capture is routed afresh rather than pinned to the producer of the session's last
   // read. That read may come from a runner fallback the route no longer needs, such as a system
@@ -176,7 +181,7 @@ export async function runStableCaptureLoop(
     const window = stableCaptureWindow(capture.snapshot, params.quietMs, confirmation);
     quietMs = window.quietMs;
     const { requiredQuietMs, pollMs } = window;
-    const signal = stableCaptureSignal(capture.snapshot);
+    const signal = stableCaptureSignal(capture.snapshot, isIgnored);
     preferredBackend ??= preferredSnapshotBackendForVerdict(capture.snapshot.snapshotQuality);
     const nowMs = now(runtime);
     const nodeCount = capture.snapshot.nodes.length;
@@ -368,8 +373,9 @@ function broadTransitionConfirmation(params: {
   baseline: SurfaceScopedNodes | undefined;
   platform: AgentDeviceRuntime['backend']['platform'];
   appBundleId: string | undefined;
+  isIgnored?: (node: SnapshotNode) => boolean;
 }): StableCaptureConfirmation {
-  const { platform, appBundleId } = params;
+  const { platform, appBundleId, isIgnored } = params;
   const baseline = params.baseline?.presentedSurface === 'absent' ? undefined : params.baseline;
   // Open question, not a ruling: `undefined` is the state a capture that cannot support the
   // comparison leaves behind, so arming never depends on which capture happens to land first.
@@ -389,11 +395,17 @@ function broadTransitionConfirmation(params: {
           capture: snapshot,
           platform,
           appBundleId,
+          isIgnored,
         });
       }
       if (!transitionBaseline) return currentQuietMs;
       if (confirmedQuietMs === undefined) {
-        const candidate = stableCaptureComparisonSignal(snapshot, snapshot.nodes, appBundleId);
+        const candidate = stableCaptureComparisonSignal(
+          snapshot,
+          snapshot.nodes,
+          appBundleId,
+          isIgnored,
+        );
         if (stableCaptureSignalsHaveBroadReplacement(transitionBaseline, candidate)) {
           confirmedQuietMs = Math.max(currentQuietMs, BROAD_TRANSITION_CONFIRMATION_QUIET_MS);
         }
@@ -428,8 +440,9 @@ function broadTransitionBaseline(params: {
   capture: Parameters<typeof stableCaptureSignal>[0];
   platform: AgentDeviceRuntime['backend']['platform'];
   appBundleId: string | undefined;
+  isIgnored?: (node: SnapshotNode) => boolean;
 }): StableCaptureSignal | undefined {
-  const { baseline, capture, platform, appBundleId } = params;
+  const { baseline, capture, platform, appBundleId, isIgnored } = params;
   if (!isBoundIosXCTestCapture(capture.backend, platform)) return undefined;
   // A broad *screen* replacement needs a complete post-action viewport projection. The baseline
   // comes from settle's authoritative pre-action capture, but a presented iOS modal can omit its
@@ -445,7 +458,7 @@ function broadTransitionBaseline(params: {
     baseline.presentedSurface === 'presented' ||
     baseline.nodes.length <= TINY_STABLE_TREE_NODE_COUNT;
   if (!hasCompleteViewportProjection && !hasPresentedBaseline) return undefined;
-  return stableCaptureComparisonSignal(capture, baseline.nodes, appBundleId);
+  return stableCaptureComparisonSignal(capture, baseline.nodes, appBundleId, isIgnored);
 }
 
 /**
@@ -460,11 +473,32 @@ function stableCaptureComparisonSignal(
   snapshot: Parameters<typeof stableCaptureSignal>[0],
   nodes: SnapshotNode[],
   appBundleId: string | undefined,
+  isIgnored?: (node: SnapshotNode) => boolean,
 ): StableCaptureSignal {
-  return stableCaptureSignal({
-    ...snapshot,
-    nodes: withoutSettleChrome(nodes, appBundleId),
-  });
+  const chromeFree = withoutSettleChrome(nodes, appBundleId);
+  if (!isIgnored) {
+    return stableCaptureSignal({ ...snapshot, nodes: chromeFree });
+  }
+  // Evaluate ignore ancestry on the intact tree so an ignored chrome marker still suppresses its
+  // surviving descendants while chrome classification still sees intact keyboard/system structure.
+  const nonIgnored = withoutIgnoredSubtrees(nodes, isIgnored);
+  const filtered =
+    nonIgnored === nodes
+      ? chromeFree
+      : (() => {
+          const kept = new Set(nonIgnored);
+          return chromeFree.filter((node) => kept.has(node));
+        })();
+  return stableCaptureSignal({ ...snapshot, nodes: filtered });
+}
+
+function resolveIgnorePredicate(
+  ignoreSelector: string | undefined,
+  platform: AgentDeviceRuntime['backend']['platform'],
+): ((node: SnapshotNode) => boolean) | undefined {
+  if (ignoreSelector === undefined) return undefined;
+  const match = createSelectorNodeMatcher(ignoreSelector);
+  return (node) => match(node, platform);
 }
 
 function isBoundIosXCTestCapture(

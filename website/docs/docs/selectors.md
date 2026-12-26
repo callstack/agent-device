@@ -95,7 +95,7 @@ These commands take a selector:
 - `gesture drag`, as its source and destination
 - `gesture pinch`, as the element to pinch
 - `find`, as its query
-- `scroll --until` and `screenshot --crop-on`, as the flag value
+- `scroll --until`, `screenshot --crop-on`, and `--settle-ignore`, as the flag value
 
 ```bash
 agent-device press 'role=button label="Continue"'

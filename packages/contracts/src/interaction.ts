@@ -283,6 +283,7 @@ export type SettleTailEntry = {
 /** Tuning for the settle wait; defaults live with the loop (stable-capture.ts). */
 export type SettleParams = {
   quietMs?: number;
+  ignoreSelector?: string;
   timeoutMs?: number;
 };
 

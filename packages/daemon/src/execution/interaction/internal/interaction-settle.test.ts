@@ -28,6 +28,8 @@ import {
 import { daemonPlatformServicesFixture } from '../../../__tests__/support/platform-services-fixture.ts';
 import { installLegacyCaptureInteractorResolution } from '../../../__tests__/support/legacy-capture-interactor-resolution.ts';
 import { createTouchCommandSurface } from '../../../__tests__/support/touch-command-surface-fake.ts';
+import { createCommandSurfaceAgentDevice } from '@agent-device/command-runtime';
+import type { CreateDaemonCommandSurface } from '@agent-device/contracts/daemon-command-surface';
 import type { SettleObservation } from '@agent-device/contracts/interaction';
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 
@@ -212,7 +214,9 @@ test('interaction runtime inherits the registered daemon request signal', async 
   }
 });
 
-function mockCommandDispatch(params: { snapshots: Array<typeof BEFORE_NODES> }) {
+function mockCommandDispatch(params: {
+  snapshots: Array<Array<Partial<SnapshotNode> & { index: number; type: string }>>;
+}) {
   let snapshotCalls = 0;
   legacyDispatchCapture.mockImplementation(async (_device, command) => {
     if (command === 'snapshot') {
@@ -659,6 +663,116 @@ test('settle-specific tuning flags without --settle are rejected', async () => {
 
   const error = expectInvalidArgs(response);
   expect(error.message).toMatch(/--settle-quiet requires --settle/);
+});
+
+test('orphaned or invalid --settle-ignore is rejected before dispatch', async () => {
+  const sessionStore = makeSessionStore();
+  const sessionName = 'settle-ignore-guard';
+  seedSession(sessionName, sessionStore);
+  mockCommandDispatch({ snapshots: [BEFORE_NODES] });
+  const press = (flags: CommandFlags) =>
+    handleInteractionCommands({
+      createCommandSurface: settlingSurface,
+      req: {
+        token: 't',
+        session: sessionName,
+        command: 'press',
+        positionals: ['label=Continue'],
+        flags,
+      },
+      sessionName,
+      sessionStore,
+      contextFromFlags,
+      captureSnapshotForSession: mockCaptureSnapshotForSession,
+      ...getRuntimeBindings(),
+    });
+
+  const orphaned = await press({ settleIgnore: 'id="countdown_pill"' });
+  expect(expectInvalidArgs(orphaned).message).toMatch(/--settle-ignore requires --settle/);
+  expect(legacyDispatchCapture).not.toHaveBeenCalled();
+  expect(mockCaptureSnapshotForSession).not.toHaveBeenCalled();
+
+  const invalid = await press({ settle: true, settleIgnore: 'unknown="countdown_pill"' });
+  expect(expectInvalidArgs(invalid).message).toMatch(/invalid --settle-ignore selector/i);
+  expect(legacyDispatchCapture).not.toHaveBeenCalled();
+  expect(mockCaptureSnapshotForSession).not.toHaveBeenCalled();
+});
+
+test('press --settle --settle-ignore settles over a ticking volatile node end to end', async () => {
+  const sessionStore = makeSessionStore();
+  const realSurface: CreateDaemonCommandSurface = async (config) => {
+    let elapsedMs = 0;
+    return createCommandSurfaceAgentDevice({
+      ...config,
+      clock: {
+        now: () => elapsedMs,
+        sleep: async (ms) => {
+          elapsedMs += ms;
+        },
+      },
+    });
+  };
+  const runPress = async (sessionName: string, flags: CommandFlags) => {
+    seedSession(sessionName, sessionStore);
+    let snapshotCalls = 0;
+    legacyDispatchCapture.mockImplementation(async (_device, command) => {
+      if (command !== 'snapshot') return {};
+      snapshotCalls += 1;
+      const nodes =
+        snapshotCalls === 1
+          ? BEFORE_NODES
+          : [
+              ...AFTER_NODES,
+              {
+                index: 9,
+                parentIndex: 0,
+                type: 'StaticText',
+                identifier: 'countdown_pill',
+                label: `04:${String(61 - snapshotCalls).padStart(2, '0')} left`,
+                rect: { x: 10, y: 120, width: 100, height: 24 },
+                hittable: false,
+              },
+            ];
+      return { nodes, backend: 'xctest', producer: 'apple-runner' };
+    });
+    return await handleInteractionCommands({
+      createCommandSurface: realSurface,
+      req: {
+        token: 't',
+        session: sessionName,
+        command: 'press',
+        positionals: ['label=Continue'],
+        flags,
+      },
+      sessionName,
+      sessionStore,
+      contextFromFlags,
+      captureSnapshotForSession: mockCaptureSnapshotForSession,
+      ...getRuntimeBindings(),
+    });
+  };
+
+  const withoutIgnore = expectOkData(
+    await runPress('settle-ignore-e2e-without', { ...SETTLE_FLAGS }),
+  ).settle as SettlePayload;
+  expect(withoutIgnore.settled).toBe(false);
+  expect(withoutIgnore.captures).toBeGreaterThanOrEqual(2);
+  expect(withoutIgnore.diff).toBeUndefined();
+
+  const withIgnore = expectOkData(
+    await runPress('settle-ignore-e2e-with', {
+      ...SETTLE_FLAGS,
+      settleIgnore: 'id="countdown_pill"',
+    }),
+  ).settle as SettlePayload;
+  expect(withIgnore.settled).toBe(true);
+  expect(withIgnore.captures).toBeGreaterThanOrEqual(2);
+  expect(
+    withIgnore.diff?.lines.some((line) => line.kind === 'added' && /Welcome!/.test(line.text)),
+  ).toBe(true);
+  const storedNodes = sessionStore.get('settle-ignore-e2e-with')?.snapshot?.nodes ?? [];
+  expect(storedNodes.some((node) => node.identifier === 'countdown_pill')).toBe(true);
+  expect(storedNodes.some((node) => node.label === 'Welcome!')).toBe(true);
 });
 
 test('fill @ref --settle carries the settle payload on the ref wire shape', async () => {

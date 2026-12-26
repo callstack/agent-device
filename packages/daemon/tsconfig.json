@@ -30,6 +30,9 @@
       "path": "../command-registry"
     },
     {
+      "path": "../command-runtime"
+    },
+    {
       "path": "../contracts"
     },
     {

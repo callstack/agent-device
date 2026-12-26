@@ -7,7 +7,7 @@ import {
 import { settleInputFromFlags } from './cli-grammar/common.ts';
 import { SETTLE_FLAGS } from '@agent-device/command-registry/flag-groups';
 import type { FlagKey } from '@agent-device/command-registry/flag-types';
-import { booleanField, integerField } from './command-input.ts';
+import { booleanField, integerField, stringField } from './command-input.ts';
 
 /**
  * The caller-facing surfaces a command's post-action observation trait
@@ -25,19 +25,16 @@ import { booleanField, integerField } from './command-input.ts';
  */
 
 const verifyField = () =>
-  booleanField(
-    'Capture cheap post-action evidence (AX digest, node counts, changedFromBefore) instead of a follow-up snapshot.',
-  );
+  booleanField('Cheap post-action evidence (AX digest, node counts, changedFromBefore).');
 
 const settleFields = () => ({
-  settle: booleanField(
-    'Once the UI goes quiet, return the diff vs the pre-action tree. Best-effort; never fails the action.',
-  ),
+  settle: booleanField('Return diff vs pre-action tree once quiet; best-effort, never fails.'),
   settleQuietMs: integerField(
-    'Settle: quiet window in ms (default 500, 300 on iOS simulator; broad iOS screen swaps hold at least 1500).',
+    'Settle quiet window in ms (default 500, 300 iOS sim; 1500+ broad iOS swap).',
     { min: 0 },
   ),
-  timeoutMs: integerField('Settle: wait deadline in milliseconds (default 10000).', { min: 1 }),
+  settleIgnore: stringField('Selector for subtrees excluded from settle.'),
+  timeoutMs: integerField('Settle deadline in ms (default 10000).', { min: 1 }),
 });
 
 type VerifyFieldMap = { verify: ReturnType<typeof verifyField> };

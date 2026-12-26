@@ -1,4 +1,7 @@
+import type { Platform, PublicPlatform } from '@agent-device/kernel/device';
+import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { Selector } from './internal/parse.ts';
+import { matchesSelector } from './internal/match.ts';
 import {
   checkElementTargetArgs,
   checkGetFormat,
@@ -71,6 +74,7 @@ export {
   checkIsArgs,
   checkIsPredicate,
   checkWaitText,
+  createSelectorNodeMatcher,
   detectUnknownSelectorKeyToken,
   evaluateIsPredicate,
   findAmbiguousMatchMessage,
@@ -258,6 +262,15 @@ function isValidSelectorExpression(expression: string): boolean {
 /** Throw the same INVALID_ARGS parser failure while keeping the AST private. */
 function validateSelectorExpression(expression: string): void {
   parseSelectorChain(expression);
+}
+
+/** Compile a selector expression into a node predicate without exposing the AST. */
+function createSelectorNodeMatcher(
+  expression: string,
+): (node: SnapshotNode, platform: Platform | PublicPlatform) => boolean {
+  const chain = parseSelectorChain(expression);
+  return (node, platform) =>
+    chain.selectors.some((selector) => matchesSelector(node, selector, platform));
 }
 
 export { SELECTOR_RESOLUTION_POLICIES } from './internal/resolution-policy.ts';

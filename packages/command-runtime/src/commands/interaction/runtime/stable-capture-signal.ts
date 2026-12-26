@@ -11,15 +11,66 @@ type SignalNode = { identity: string; rect?: Rect };
 
 export function stableCaptureSignal(
   snapshot: Pick<SnapshotState, 'backend' | 'nodes' | 'snapshotQuality'>,
+  isIgnored?: (node: SnapshotNode) => boolean,
 ): StableCaptureSignal {
   const captureBackend = snapshot.snapshotQuality?.backend;
   // XCTest backends can retain offscreen descendants. Settle compares their visible semantic
   // projection so internal scroll churn does not restart the quiet window.
-  const source =
-    snapshot.backend === 'xctest' ? stableVisibleXCTestNodes(snapshot.nodes) : snapshot.nodes;
+  const filtered = isIgnored ? withoutIgnoredSubtrees(snapshot.nodes, isIgnored) : snapshot.nodes;
+  const source = snapshot.backend === 'xctest' ? stableVisibleXCTestNodes(filtered) : filtered;
   const nodes = source.map(stableCaptureNodeSignal);
   nodes.sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
   return { captureBackend, nodes };
+}
+
+export function withoutIgnoredSubtrees(
+  nodes: SnapshotNode[],
+  isIgnored: (node: SnapshotNode) => boolean,
+): SnapshotNode[] {
+  const matched = new Set<SnapshotNode>();
+  const resolved = new Map<number, boolean>();
+  for (const node of nodes) {
+    if (!isIgnored(node)) continue;
+    matched.add(node);
+    resolved.set(node.index, true);
+  }
+  if (matched.size === 0) return nodes;
+  const byIndex = new Map<number, SnapshotNode>(nodes.map((node) => [node.index, node]));
+  return nodes.filter((node) => {
+    if (matched.has(node)) return false;
+    const ignored = isIndexInIgnoredSubtree(node.parentIndex, byIndex, resolved);
+    if (!resolved.has(node.index)) resolved.set(node.index, ignored);
+    return !ignored;
+  });
+}
+
+function isIndexInIgnoredSubtree(
+  startIndex: number | undefined,
+  byIndex: ReadonlyMap<number, SnapshotNode>,
+  resolved: Map<number, boolean>,
+): boolean {
+  if (startIndex === undefined) return false;
+  const cachedStart = resolved.get(startIndex);
+  if (cachedStart !== undefined) return cachedStart;
+  const chain: number[] = [];
+  const visiting = new Set<number>();
+  let currentIndex: number | undefined = startIndex;
+  let ignored = false;
+  while (currentIndex !== undefined) {
+    const cached = resolved.get(currentIndex);
+    if (cached !== undefined) {
+      ignored = cached;
+      break;
+    }
+    if (visiting.has(currentIndex)) break;
+    visiting.add(currentIndex);
+    chain.push(currentIndex);
+    currentIndex = byIndex.get(currentIndex)?.parentIndex;
+  }
+  for (const index of chain) {
+    resolved.set(index, ignored);
+  }
+  return ignored;
 }
 
 function stableVisibleXCTestNodes(nodes: SnapshotNode[]): SnapshotNode[] {

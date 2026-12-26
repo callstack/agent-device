@@ -340,6 +340,7 @@ function readGestureCommandInput(input: unknown): GestureCommandInput {
   const gesture =
     record.settle === undefined &&
     record.settleQuietMs === undefined &&
+    record.settleIgnore === undefined &&
     record.timeoutMs === undefined
       ? readGestureInput(record)
       : { ...readFieldInput(record, gestureSettleFields), ...readGesturePayload(record) };
