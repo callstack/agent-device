@@ -147,6 +147,11 @@ static NSString *captureScenario;
               @"UIAccessibilitySnapshotKeyChildren": @[] };
   }
   if (replacementApplication) primaryApplication = replacementApplication;
+  if ([captureScenario hasPrefix:@"duo-"]) {
+    return @{ @"UIAccessibilitySnapshotKeyAttributes": @{ @2: @"fixture app" },
+              @"UIAccessibilitySnapshotKeyChildren": @[ @{ @"UIAccessibilitySnapshotKeyAttributes": @{ @6: [NSObject new] },
+                                                           @"UIAccessibilitySnapshotKeyChildren": @[] } ] };
+  }
   return @{ @"UIAccessibilitySnapshotKeyAttributes": @{ @2: @"fixture app" },
             @"UIAccessibilitySnapshotKeyChildren": @[] };
 }
@@ -154,7 +159,27 @@ static NSString *captureScenario;
 
 @interface FixtureRuntime : BridgeRuntime
 @end
+// The panels an iOS 27.2 iPhone Duo Simulator reports; nil is a runtime that cannot measure them.
+static NSArray<SnapshotBridgePanel *> *fixturePanels;
+static NSUInteger panelReads;
+static BOOL foldsDuringRead;
+
+static SnapshotBridgePanel *fixturePanel(CGSize points, BOOL primary, BOOL lit)
+{
+  SnapshotBridgePanel *panel = [SnapshotBridgePanel new];
+  panel.points = points;
+  panel.primary = primary;
+  panel.lit = lit;
+  return panel;
+}
+
 @implementation FixtureRuntime
+- (NSArray<SnapshotBridgePanel *> *)builtInPanels
+{
+  panelReads++;
+  if (foldsDuringRead && panelReads > 1) fixturePanels.firstObject.lit = YES;
+  return fixturePanels;
+}
 - (BOOL)assertAutomationMode:(BOOL)wanted { return YES; }
 @end
 
@@ -167,8 +192,14 @@ static NSArray *attributeNumbers(NSArray *names)
   }
   return numbers;
 }
-static uint32_t valueType(const void *value) { return 0; }
-static Boolean valueGet(const void *value, uint32_t type, void *out) { return false; }
+// The app window's own box, which turns with the interface while the AXRuntime frames stay upright.
+static CGRect fixtureWindowFrame;
+static uint32_t valueType(const void *value) { return CGRectIsEmpty(fixtureWindowFrame) ? 0 : 3; }
+static Boolean valueGet(const void *value, uint32_t type, void *out)
+{
+  *(CGRect *)out = fixtureWindowFrame;
+  return true;
+}
 
 void *fixtureDlopen(const char *path, int mode) { return NULL; }
 void *fixtureDlsym(void *handle, const char *symbol)
@@ -278,6 +309,25 @@ int main(int argc, const char *argv[])
       target.frame = windowed ? CGRectMake(223, 290, 375, 486) : system.frame;
       expectedCode = windowed ? @"app-window-not-full-screen" : nil;
       expectedCaptures = windowed ? 0 : 1;
+    } else if ([scenario hasPrefix:@"duo-"]) {
+      // Unfolded: the system app keeps the outer panel's box while the app fills the inner panel.
+      BOOL opening = [scenario isEqual:@"duo-opening"];
+      system.frame = opening ? CGRectMake(0, 0, 466, 678) : CGRectMake(0, 0, 155.333, 226);
+      target.frame = CGRectMake(0, 0, 223, 317);
+      if ([scenario isEqual:@"duo-split"]) target.frame = CGRectMake(0, 0, 223, 158);
+      if ([scenario isEqual:@"duo-offset"]) target.frame = CGRectMake(20, 0, 223, 317);
+      if ([scenario isEqual:@"duo-unscaled"]) system.frame = CGRectMake(0, 0, 155.333, 317);
+      systemApplicationElement = system;
+      fixturePanels = @[ fixturePanel(CGSizeMake(466, 678), YES, opening),
+                         fixturePanel(CGSizeMake(669, 951), NO, ![scenario isEqual:@"duo-dark"]) ];
+      if ([scenario isEqual:@"duo-one-panel"]) fixturePanels = @[ fixturePanel(CGSizeMake(466, 678), YES, YES) ];
+      if ([scenario isEqual:@"duo-unmeasured"]) fixturePanels = nil;
+      foldsDuringRead = [scenario isEqual:@"duo-folds-during-read"];
+      BOOL landscape = [scenario isEqual:@"duo-landscape"];
+      fixtureWindowFrame = landscape ? CGRectMake(0, 0, 951, 669) : CGRectMake(0, 0, 669, 951);
+      BOOL served = [@[@"duo-unfolded", @"duo-proof-unfolded"] containsObject:scenario];
+      expectedCode = served ? nil : landscape ? @"window-coordinate-space-unresolved" : foldsDuringRead ? @"app-window-geometry-unproven" : @"app-window-not-full-screen";
+      expectedCaptures = served || landscape || foldsDuringRead ? 1 : 0;
     } else if ([scenario hasPrefix:@"owner-lost-"]) {
       replacementApplication = system;
       expectedCode = @"foreground-owner-changed";
@@ -358,6 +408,7 @@ int main(int argc, const char *argv[])
     }
     // One read answers ownership and window placement before acquisition, the first request needs no
     // read of its own, each later request reads once, and so does the check after acquisition.
+    if ([scenario isEqual:@"full-screen"]) require(panelReads == 0, @"an app that fills the system app's screen must not cost a panel read");
     if ([scenario isEqual:@"stable"]) require(primaryAppReads == 2, @"a one-request capture reads the primary app twice");
     if ([scenario isEqual:@"wide-continuation"]) require(primaryAppReads == 3, @"a continuation reads the primary app once more");
   }

@@ -66,6 +66,9 @@ static NSString *const kXctAutomationSupportPath =
     @"/Developer/Library/PrivateFrameworks/XCTAutomationSupport.framework/XCTAutomationSupport";
 static NSString *const kAxRuntimePath =
     @"/System/Library/PrivateFrameworks/AXRuntime.framework/AXRuntime";
+static NSString *const kQuartzCorePath = @"/System/Library/Frameworks/QuartzCore.framework/QuartzCore";
+static NSString *const kBacklightServicesPath =
+    @"/System/Library/PrivateFrameworks/BacklightServices.framework/BacklightServices";
 static NSString *const kAccessibilityErrorKey = @"accessibility-error";
 
 typedef NSDictionary<NSString *, id> *_Nullable (*DefaultSnapshotParametersFn)(void);
@@ -144,6 +147,58 @@ static dispatch_source_t startRequestWatchdog(NSUInteger durationMs, SnapshotWat
   return watchdog;
 }
 
+@protocol AgentDeviceDisplay <NSObject>
++ (nullable NSArray<id<AgentDeviceDisplay>> *)displays;
++ (nullable id<AgentDeviceDisplay>)mainDisplay;
+- (long)displayType;
+- (CGSize)nativeSize;
+- (unsigned long)pointScale;
+@end
+
+@protocol AgentDeviceBacklight <NSObject>
++ (nullable id)referenceForCADisplay:(id)display;
++ (nullable id<AgentDeviceBacklight>)sharedBacklightForDisplay:(id)reference;
+- (long)backlightState;
+@end
+
+static const long kBuiltInDisplayType = 0;
+// BLSBacklightState: off, then the three states in which the panel shows content.
+static const long kBacklightOff = 0;
+static const long kBacklightLastLitState = 3;
+
+@implementation SnapshotBridgePanel
+@end
+
+// The panel of an unfolded device that `window` fills, or nil when the panels do not prove one. The
+// system app keeps the primary panel's box while that panel is dark, so the box against the panel's
+// points gives the scale of the AXRuntime frames. During a fold both panels are lit.
+static SnapshotBridgePanel *_Nullable litSecondaryPanel(NSArray<SnapshotBridgePanel *> *_Nullable panels,
+                                                        CGRect window, CGRect systemFrame)
+{
+  SnapshotBridgePanel *primary = nil;
+  SnapshotBridgePanel *lit = nil;
+  for (SnapshotBridgePanel *panel in panels) {
+    if (panel.primary) primary = panel;
+    if (!panel.lit) continue;
+    if (lit) return nil;
+    lit = panel;
+  }
+  if (!primary || !lit || lit == primary) return nil;
+  CGFloat scale = primary.points.width / systemFrame.size.width;
+  CGRect primaryFrame = CGRectMake(0, 0, primary.points.width / scale, primary.points.height / scale);
+  CGRect litFrame = CGRectMake(0, 0, lit.points.width / scale, lit.points.height / scale);
+  return AgentDeviceForegroundWindowFillsScreen(systemFrame, primaryFrame) &&
+      AgentDeviceForegroundWindowFillsScreen(window, litFrame) ? lit : nil;
+}
+
+static BOOL firstWindowSpans(NSDictionary *tree, CGSize points)
+{
+  NSDictionary *box = [tree[kAttributeChildren] firstObject][kAttributeFrame];
+  CGRect window = CGRectNull;
+  return box && CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)box, &window) &&
+      AgentDeviceForegroundWindowFillsScreen(window, (CGRect){CGPointZero, points});
+}
+
 @implementation BridgeRuntime {
   XCTAccessibilityFramework *_framework;
   Class<XCAccessibilityElementFactory> _elementClass;
@@ -218,8 +273,10 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
 // window, so its tree cannot be placed on the screen. AXRuntime reports the primary app's window and
 // the system app, which spans the screen, in one native space: `fullScreen` and `windowed` are
 // measured, and `unknown` is a runtime that reported no usable frame for the window or the screen.
-// A windowed app is refused; an ordinary read keeps an unknown one.
+// A windowed app is refused; an ordinary read keeps an unknown one. An unfolded device shows the app
+// on a panel that the system app does not span, so only a mismatch reads the panels.
 - (NSString *)windowGeometryOfApplication:(id<AgentDeviceForegroundElement>)application
+                          secondaryPanel:(SnapshotBridgePanel *_Nullable *_Nullable)secondaryPanel
 {
   Class<AgentDeviceForegroundElement> elementClass = (Class<AgentDeviceForegroundElement>)objc_lookUpClass("AXElement");
   if (![elementClass respondsToSelector:@selector(systemApplication)]) return @"unknown";
@@ -230,7 +287,45 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
   CGRect window = [application frame];
   CGRect screen = [system frame];
   if (!AgentDeviceForegroundFramesAreMeasurable(window, screen)) return @"unknown";
-  return AgentDeviceForegroundWindowFillsScreen(window, screen) ? @"fullScreen" : @"windowed";
+  if (AgentDeviceForegroundWindowFillsScreen(window, screen)) return @"fullScreen";
+  SnapshotBridgePanel *panel = litSecondaryPanel([self builtInPanels], window, screen);
+  if (!panel) return @"windowed";
+  if (secondaryPanel) *secondaryPanel = panel;
+  return @"fullScreen";
+}
+
+- (nullable NSArray<SnapshotBridgePanel *> *)builtInPanels
+{
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    dlopen(kQuartzCorePath.UTF8String, RTLD_NOW);
+    dlopen(kBacklightServicesPath.UTF8String, RTLD_NOW);
+  });
+  Class<AgentDeviceDisplay> displayClass = (Class<AgentDeviceDisplay>)objc_lookUpClass("CADisplay");
+  Class<AgentDeviceBacklight> referenceClass = (Class<AgentDeviceBacklight>)objc_lookUpClass("BLSDisplayReference");
+  Class<AgentDeviceBacklight> backlightClass = (Class<AgentDeviceBacklight>)objc_lookUpClass("BLSBacklight");
+  @try {
+    id<AgentDeviceDisplay> mainDisplay = [displayClass mainDisplay];
+    NSMutableArray<SnapshotBridgePanel *> *panels = [NSMutableArray array];
+    for (id<AgentDeviceDisplay> display in [displayClass displays]) {
+      if ([display displayType] != kBuiltInDisplayType) continue;
+      id reference = [referenceClass referenceForCADisplay:display];
+      id<AgentDeviceBacklight> backlight = reference ? [backlightClass sharedBacklightForDisplay:reference] : nil;
+      long state = backlight ? [backlight backlightState] : -1;
+      if (state < kBacklightOff || state > kBacklightLastLitState) return nil;
+      SnapshotBridgePanel *panel = [SnapshotBridgePanel new];
+      CGFloat pointScale = [display pointScale];
+      panel.points = CGSizeMake([display nativeSize].width / pointScale, [display nativeSize].height / pointScale);
+      if (!AgentDeviceForegroundFrameIsMeasurable((CGRect){CGPointZero, panel.points})) return nil;
+      panel.primary = [display isEqual:mainDisplay];
+      panel.lit = state != kBacklightOff;
+      [panels addObject:panel];
+    }
+    return panels;
+  } @catch (NSException *exception) {
+    (void)exception;
+    return nil;
+  }
 }
 
 // Names the screen's owner without reading any tree: a caller with no app yet learns which process
@@ -251,7 +346,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
       kRequestIdKey : requestId ?: @"",
       @"ok" : @YES,
       @"pid" : @(pid),
-      @"windowGeometry" : [self windowGeometryOfApplication:application],
+      @"windowGeometry" : [self windowGeometryOfApplication:application secondaryPanel:NULL],
     };
   } @catch (NSException *exception) {
     return failureResponse(requestId, @"reader_unavailable", @"private-api-exception", exception.reason ?: @"foreground owner read raised an exception");
@@ -339,7 +434,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
     return [NSError errorWithDomain:SnapshotCaptureErrorDomain code:SnapshotCaptureErrorForegroundOwnerChanged
         userInfo:@{NSLocalizedDescriptionKey: @"foreground accessibility ownership changed during acquisition"}];
   }
-  if (requireFullScreenWindow && ![[self windowGeometryOfApplication:owner] isEqualToString:@"fullScreen"]) {
+  if (requireFullScreenWindow && ![[self windowGeometryOfApplication:owner secondaryPanel:NULL] isEqualToString:@"fullScreen"]) {
     return [NSError errorWithDomain:SnapshotCaptureErrorDomain code:SnapshotCaptureErrorWindowGeometryUnproven
         userInfo:@{NSLocalizedDescriptionKey: @"target app window was not measured to fill the screen"}];
   }
@@ -434,6 +529,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
   NSDictionary *snapshot = nil;
   BOOL acquisitionTruncated = NO;
   SnapshotCaptureRecovery recovery = {0, 0, 0, 0};
+  SnapshotBridgePanel *secondaryPanel = nil;
   @try {
     // One primary-app read answers both checks before acquisition.
     id<AgentDeviceForegroundElement> application = [self primaryForegroundApplication];
@@ -441,7 +537,7 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
       *error = failureResponse(requestId, @"unsupported", @"foreground-owner-unverified", @"target app is not the primary foreground accessibility owner");
       return nil;
     }
-    NSString *geometry = [self windowGeometryOfApplication:application];
+    NSString *geometry = [self windowGeometryOfApplication:application secondaryPanel:&secondaryPanel];
     if ([geometry isEqualToString:@"windowed"]) {
       *error = failureResponse(requestId, @"unsupported", @"app-window-not-full-screen", @"target app window does not fill the screen");
       return nil;
@@ -452,6 +548,9 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
       *error = failureResponse(requestId, @"unsupported", @"app-window-geometry-unproven", @"target app window was not measured to fill the screen");
       return nil;
     }
+    // A fold moves the app to the other panel, so a tree from a secondary panel needs the proof again
+    // after each read.
+    if (secondaryPanel) requireFullScreenWindow = YES;
     // The check above covers the first request; every later request checks again, and so does the
     // read after acquisition.
     __block BOOL ownershipChecked = YES;
@@ -496,6 +595,12 @@ static BOOL AgentDeviceApplicationHasPid(id<AgentDeviceForegroundElement> applic
   NSDictionary *tree = [self nodeFromSnapshot:snapshot
                                 namesByNumber:namesByNumber
                            interactionOptions:interactionOptions];
+  // The AXRuntime frames and the app's root box stay upright when the interface turns; the app's
+  // windows turn. A secondary panel's tree is placed only when its first window spans the upright panel.
+  if (secondaryPanel && !firstWindowSpans(tree, secondaryPanel.points)) {
+    *error = failureResponse(requestId, @"unsupported", @"window-coordinate-space-unresolved", @"target app is not upright on the lit panel");
+    return nil;
+  }
   // A proof-required read checks again after the last native read, the dimming views' interaction
   // probe included.
   NSError *finalProofFailure = nil;

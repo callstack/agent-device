@@ -96,10 +96,21 @@ The snapshot API reports the frames of an app that runs in an iPadOS window
 (Windowed Apps or Stage Manager) relative to that window, not to the screen.
 Before acquisition, the reader compares the AXRuntime frame of the primary app
 with the frame of the system app. Both frames use the native space of the
-screen, also in landscape. If they differ, the reader returns `app-window-not-full-screen` without
-the app tree. Like an ownership refusal, this is evidence about the screen, so
+screen, also in landscape. If they differ, and no lit secondary panel explains the difference, the
+reader returns `app-window-not-full-screen` without the app tree. Like an ownership refusal, this is evidence about the screen, so
 the route sends only that capture to XCTest. If the runtime cannot report either
 frame, the reader keeps the capture.
+
+On an unfolded iPhone Duo, the app fills the inner panel, but the system app keeps the box of the dark
+outer panel. Only when the frames differ, the reader measures the built-in panels in its own process:
+`CADisplay` for size and `BLSBacklight` for power, the guest sources of ADR 0025. The app is full screen
+only if exactly one panel is lit, that panel is not the primary panel, and the app's frame matches that
+panel in the scale that the system app's frame gives.
+During a fold, both panels are lit, so the reader refuses.
+The reader proves the panel again after acquisition.
+The two frames stay upright when the interface turns, but the app's windows turn.
+If the first window does not span the upright panel, the reader returns
+`window-coordinate-space-unresolved`, and landscape stays on XCTest.
 
 ## Remote content
 

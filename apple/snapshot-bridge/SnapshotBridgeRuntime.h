@@ -1,3 +1,4 @@
+#import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 
 #define SNAPSHOT_BRIDGE_PROTOCOL_VERSION 1
@@ -29,6 +30,13 @@ typedef struct {
   BOOL requireFullScreenWindow;
 } SnapshotBridgeRead;
 
+/// One built-in panel, measured now: its portrait size in points and whether its backlight is on.
+@interface SnapshotBridgePanel : NSObject
+@property(nonatomic) CGSize points;
+@property(nonatomic) BOOL primary;
+@property(nonatomic) BOOL lit;
+@end
+
 @interface BridgeRuntime : NSObject
 - (nullable instancetype)initWithError:(NSString *_Nullable *_Nullable)error;
 - (nullable NSDictionary *)snapshotForProcess:(pid_t)pid
@@ -39,6 +47,8 @@ typedef struct {
 /// The primary foreground accessibility owner's pid, and its window geometry: `fullScreen`,
 /// `windowed`, or `unknown` when the runtime reports no usable frame.
 - (NSDictionary *)foregroundOwnerForRequestId:(NSString *)requestId;
+/// Every built-in panel, or nil when the runtime cannot measure one of them.
+- (nullable NSArray<SnapshotBridgePanel *> *)builtInPanels;
 @end
 
 BridgeRuntime *_Nullable sharedRuntime(NSString *_Nullable *_Nullable error);
