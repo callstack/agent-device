@@ -71,6 +71,7 @@ const HINT_FOR_REASON: Record<RunnerStartupFailureReason, string> = {
   // `runner-device-readiness.test.ts` is where the preflight publishing them is asserted.
   device_developer_mode_disabled: IOS_DEVICE_DEVELOPER_MODE_OFF_HINT,
   device_developer_disk_image_unavailable: IOS_DEVICE_DEVELOPER_DISK_IMAGE_HINT,
+  ui_automation_prompt_pending: 'Enable UI Automation',
   build_failed_unclassified: 'clean:xcuitest',
 };
 

@@ -430,6 +430,16 @@ export const RUNNER_STARTUP_FAILURE_FIXTURES: readonly RunnerStartupFailureFixtu
     output: 'Developer mode is currently disabled for development tools.\n',
     note: "Host-side refusal. It says nothing about the device's Developer Mode toggle (#2683 reads that).",
   },
+  {
+    id: 'physical-device-ui-automation-prompt-pending',
+    reason: 'ui_automation_prompt_pending',
+    site: 'launch-test-without-building',
+    xcodeVersion: UNOBSERVED,
+    provenance: 'reported-log-excerpt',
+    output:
+      'Testing started\n2026-12-22 10:00:00.000 xcodebuild[1234:5678] [Default] Running tests...\n',
+    note: 'Physical iOS device stalled after "Running tests..." while waiting on the on-device "Enter iPhone Passcode for \'XCTest\' — Enable UI Automation" modal before RunnerTests emitted its startup markers.',
+  },
 ];
 
 export function buildForTestingFixtures(): RunnerStartupFailureFixture[] {

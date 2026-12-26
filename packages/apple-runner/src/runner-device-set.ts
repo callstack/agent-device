@@ -1,4 +1,4 @@
-import type { DeviceInfo } from '@agent-device/kernel/device';
+import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import { simulatorAddressFor } from './host.ts';
 import { readRunnerXcodeVersion } from './runner-toolchain-identity.ts';
 
@@ -52,6 +52,10 @@ export function runnerSimulatorSetFailureDetails(
  */
 export function runnerLaunchLogClassificationDetails(
   device: DeviceInfo,
-): RunnerSimulatorSetFailureDetails & { simulatorUdid: string } {
-  return { ...runnerSimulatorSetFailureDetails(device), simulatorUdid: device.id };
+): RunnerSimulatorSetFailureDetails & { simulatorUdid: string; isPhysicalIosDevice: boolean } {
+  return {
+    ...runnerSimulatorSetFailureDetails(device),
+    simulatorUdid: device.id,
+    isPhysicalIosDevice: isIosFamily(device) && device.kind === 'device',
+  };
 }
