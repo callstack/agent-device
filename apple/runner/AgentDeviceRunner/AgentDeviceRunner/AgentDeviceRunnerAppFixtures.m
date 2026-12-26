@@ -74,6 +74,9 @@ static UIAlertController *RunnerAlertPopupDialogFixture(UIView *anchor, UILabel 
 // bottom of the detail screen, which is not the system back button; `--moving-content-back` also moves
 // it every 0.05 s; `--top-content-back` puts it just below the bar instead. The root's label reports
 // what happened. `--alert-back` makes the back press present an alert over the screen instead of popping.
+// `--same-back-title` sets `backButtonDisplayMode = .minimal` on the root and the detail screen and
+// pushes a third screen. On iOS 27 every such back button reads "Back", so a pop between the two
+// pushed screens keeps the back button's label and only the bar title changes.
 @interface AgentDeviceBackNavigationFixture : UINavigationController <UINavigationControllerDelegate>
 @property(nonatomic, strong) UILabel *status;
 @property(nonatomic, strong) NSTimer *titleTimer;
@@ -192,6 +195,14 @@ static UIAlertController *RunnerAlertPopupDialogFixture(UIView *anchor, UILabel 
       }];
     }
     [self pushViewController:detail animated:NO];
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--same-back-title"]) {
+      root.navigationItem.backButtonDisplayMode = UINavigationItemBackButtonDisplayModeMinimal;
+      detail.navigationItem.backButtonDisplayMode = UINavigationItemBackButtonDisplayModeMinimal;
+      UIViewController *third = [UIViewController new];
+      third.title = @"Third";
+      third.view.backgroundColor = UIColor.systemIndigoColor;
+      [self pushViewController:third animated:NO];
+    }
   }
   return self;
 }
