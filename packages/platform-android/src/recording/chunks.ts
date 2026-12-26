@@ -44,16 +44,35 @@ export function candidateRemotePaths(
   return [...new Set(dirs)].map((directory) => `${directory}/agent-device-recording-${now}.mp4`);
 }
 
+/**
+ * Starts a chunk at the screen's native size. A device whose encoder refuses that resolution says
+ * so in the recorder's startup refusal, and the chunk is retried once at a reduced size.
+ */
 export async function startChunkAt(
   transport: Transport,
   remotePath: string,
   input: ScreenRecordingStartInput,
   signal?: AbortSignal,
 ): Promise<NativeChunk> {
+  try {
+    return await startChunkOnce(transport, remotePath, input, undefined, signal);
+  } catch (error) {
+    if (!(error instanceof AppError) || error.details?.encoderRefused !== true) throw error;
+    return await startChunkOnce(transport, remotePath, input, 'reduced', signal);
+  }
+}
+
+async function startChunkOnce(
+  transport: Transport,
+  remotePath: string,
+  input: ScreenRecordingStartInput,
+  size: 'reduced' | undefined,
+  signal?: AbortSignal,
+): Promise<NativeChunk> {
   let nativeProcess: Awaited<ReturnType<Transport['start']>>['process'] | undefined;
   try {
     nativeProcess = (
-      await transport.start({ remotePath, quality: input.exportQuality ?? 'medium' }, signal)
+      await transport.start({ remotePath, quality: input.exportQuality ?? 'medium', size }, signal)
     ).process;
     if (
       !/^\d+$/.test(nativeProcess.pid) ||

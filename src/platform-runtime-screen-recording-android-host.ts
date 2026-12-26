@@ -40,9 +40,10 @@ export async function createAndroidScreenRecordingTransport(
   };
   return Object.freeze({
     mode: scoped.mode,
-    start: async ({ remotePath, quality = 'medium' }, signal) => {
+    start: async ({ remotePath, quality = 'medium', size }, signal) => {
+      const videoSize = size === 'reduced' ? await readReducedVideoSize(shell, signal) : undefined;
       const launch = await shell(
-        [shellFragment(buildScreenrecordStartCommand(remotePath, BIT_RATE[quality]))],
+        [shellFragment(buildScreenrecordStartCommand(remotePath, BIT_RATE[quality], videoSize))],
         signal,
       );
       const remotePid = parseScreenrecordLaunchPid(launch.stdout);
@@ -275,10 +276,50 @@ function screenrecordStartupLogPath(remotePath: string): string {
  * capture outlives the launch: the chunk owner discards it once readiness proves frames, and reads
  * it back once when the recorder is gone.
  */
-function buildScreenrecordStartCommand(remotePath: string, bitRate: number): string {
+function buildScreenrecordStartCommand(
+  remotePath: string,
+  bitRate: number,
+  videoSize?: string,
+): string {
   const startupLog = shellQuote(screenrecordStartupLogPath(remotePath));
-  return `screenrecord --bit-rate ${bitRate} ${shellQuote(remotePath)} >/dev/null 2>${startupLog} & echo ${STARTUP_PID_MARKER}:$!`;
+  const sizeFlag = videoSize ? ` --size ${videoSize}` : '';
+  return `screenrecord --bit-rate ${bitRate}${sizeFlag} ${shellQuote(remotePath)} >/dev/null 2>${startupLog} & echo ${STARTUP_PID_MARKER}:$!`;
 }
+
+const REDUCED_LONG_SIDE = 1280;
+
+/**
+ * The size a recorder whose encoder refused the native resolution is retried at: the screen's
+ * aspect ratio with the longer side at most 1280, both sides rounded down to even numbers.
+ */
+export function reducedVideoSize(width: number, height: number): string | undefined {
+  if (!(width > 0 && height > 0)) return undefined;
+  const scale = Math.min(1, REDUCED_LONG_SIDE / Math.max(width, height));
+  const even = (side: number) => Math.max(2, Math.floor((side * scale) / 2) * 2);
+  return `${even(width)}x${even(height)}`;
+}
+
+async function readReducedVideoSize(shell: AndroidShell, signal?: AbortSignal): Promise<string> {
+  const wm = await shell(['wm', 'size'], signal);
+  // `wm size` prints the override after the physical size, and the override is what is on screen.
+  const match = [...wm.stdout.matchAll(/(?:Physical|Override) size:\s*(\d+)x(\d+)/g)].at(-1);
+  const size = match && reducedVideoSize(Number(match[1]), Number(match[2]));
+  if (!size) {
+    throw new AppError(
+      'COMMAND_FAILED',
+      'Unable to read the Android screen size for a smaller recording',
+    );
+  }
+  return size;
+}
+
+/**
+ * The recorder's own refusal text names an encoder that would not configure at this resolution
+ * (`Unable to configure codec`, `Encoder failed`, `err=-38`). Only the host sees that text, so it
+ * classifies it once here and everything above reads the typed `encoderRefused` detail.
+ */
+const ENCODER_REFUSAL =
+  /unable to (?:configure|create|start) (?:codec|encoder)|encoder failed|configure(?:d)? .*codec|err=-38/i;
 
 /**
  * Reads the recorder's bounded startup capture back and removes it. A message there means the
@@ -325,6 +366,7 @@ async function readScreenrecordStartupFailure(
       },
       {
         reason: ANDROID_SCREEN_RECORDING_REASONS.startupFailed.reason,
+        encoderRefused: ENCODER_REFUSAL.test(stderr),
         remotePath,
         hint: 'Android refused the recorder at startup and its own message is in the details. Report that message to the device manufacturer; agent-device has no alternative Android recording backend.',
       },
