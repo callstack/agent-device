@@ -18,6 +18,7 @@ import {
 } from '@agent-device/contracts/capture';
 import { AppError } from '@agent-device/kernel/errors';
 import {
+  assertSeparateScreenshotOutput,
   compareScreenshots,
   type ScreenshotDiffResult,
 } from '@agent-device/capture-kit/screenshot-diff';
@@ -70,6 +71,7 @@ export const diffScreenshotCommand: RuntimeCommand<
   let current: ResolvedInputFile | undefined;
   let liveCurrent: ResolvedInputFile | undefined;
   let output: ReservedOutputFile | undefined;
+  let overlay: ReservedOutputFile | undefined;
   const artifacts: ArtifactDescriptor[] = [];
 
   try {
@@ -93,15 +95,28 @@ export const diffScreenshotCommand: RuntimeCommand<
         })
       : undefined;
 
+    const overlayRef = options.overlayRefs
+      ? resolveCurrentOverlayOutputRef(options, output?.path)
+      : undefined;
+    if (overlayRef?.kind === 'path') {
+      overlay = await reserveOverlayOutput(runtime, overlayRef);
+      assertSeparateScreenshotOutput(overlay.path, baseline.path);
+    }
+
     let result: ScreenshotDiffResult = await compareScreenshots(baseline.path, currentPath, {
       threshold,
       outputPath: output?.path,
       maxPixels: runtime.policy.maxImagePixels,
     });
 
-    if (isLiveCurrentRef(currentRef)) {
-      result = await maybeAttachCurrentOverlay(runtime, options, output?.path, result, artifacts);
+    if (options.overlayRefs && !result.match) {
+      overlay ??= await reserveOverlayOutput(runtime, overlayRef);
+      result = await attachCurrentOverlay(runtime, options, overlay, result, artifacts);
+    } else if (overlay) {
+      await removeStaleCurrentOverlay(overlay.path);
+      await overlay.cleanup?.();
     }
+    overlay = undefined;
 
     const diffArtifact = result.diffPath ? await output?.publish() : undefined;
     if (diffArtifact) artifacts.push(diffArtifact);
@@ -112,6 +127,7 @@ export const diffScreenshotCommand: RuntimeCommand<
       ...(artifacts.length > 0 ? { artifacts } : {}),
     };
   } catch (error) {
+    await overlay?.cleanup?.();
     await output?.cleanup?.();
     throw error;
   } finally {
@@ -167,55 +183,44 @@ async function captureLiveCurrentScreenshot(
   return temp;
 }
 
-// fallow-ignore-next-line complexity
-async function maybeAttachCurrentOverlay(
-  runtime: AgentDeviceRuntime,
-  options: DiffScreenshotCommandOptions,
-  diffOutputPath: string | undefined,
-  result: ScreenshotDiffResult,
-  artifacts: ArtifactDescriptor[],
-): Promise<ScreenshotDiffResult> {
-  if (!options.overlayRefs) return result;
-  if (result.match) {
-    if (diffOutputPath) await removeStaleCurrentOverlay(diffOutputPath);
-    return result;
-  }
-
-  const overlayOutputRef = resolveCurrentOverlayOutputRef(options, diffOutputPath);
-  const overlayOutput = await reserveCommandOutput(runtime, overlayOutputRef, {
+function reserveOverlayOutput(runtime: AgentDeviceRuntime, ref: FileOutputRef | undefined) {
+  return reserveCommandOutput(runtime, ref, {
     field: 'currentOverlayPath',
     ext: '.png',
     artifactType: 'screenshot',
   });
+}
 
-  try {
-    const overlayResult = await captureScreenshot(runtime, options, overlayOutput.path, {
-      overlayRefs: true,
-      ...liveDiffScreenshotOptions(options),
-    });
-    const overlayArtifact = await overlayOutput.publish();
-    if (overlayArtifact) artifacts.push(overlayArtifact);
+async function attachCurrentOverlay(
+  runtime: AgentDeviceRuntime,
+  options: DiffScreenshotCommandOptions,
+  overlayOutput: ReservedOutputFile,
+  result: ScreenshotDiffResult,
+  artifacts: ArtifactDescriptor[],
+): Promise<ScreenshotDiffResult> {
+  const overlayResult = await captureScreenshot(runtime, options, overlayOutput.path, {
+    overlayRefs: true,
+    ...liveDiffScreenshotOptions(options),
+  });
+  const overlayArtifact = await overlayOutput.publish();
+  if (overlayArtifact) artifacts.push(overlayArtifact);
 
-    return {
-      ...result,
-      currentOverlayPath: overlayResult.path ?? overlayOutput.path,
-      ...(overlayResult.overlayRefs
-        ? { currentOverlayRefCount: overlayResult.overlayRefs.length }
-        : {}),
-      ...(result.regions && overlayResult.overlayRefs
-        ? {
-            regions: attachCurrentOverlayMatches(
-              result.regions,
-              overlayResult.overlayRefs,
-              result.normalization?.currentScale,
-            ),
-          }
-        : {}),
-    };
-  } catch (error) {
-    await overlayOutput.cleanup?.();
-    throw error;
-  }
+  return {
+    ...result,
+    currentOverlayPath: overlayResult.path ?? overlayOutput.path,
+    ...(overlayResult.overlayRefs
+      ? { currentOverlayRefCount: overlayResult.overlayRefs.length }
+      : {}),
+    ...(result.regions && overlayResult.overlayRefs
+      ? {
+          regions: attachCurrentOverlayMatches(
+            result.regions,
+            overlayResult.overlayRefs,
+            result.normalization?.currentScale,
+          ),
+        }
+      : {}),
+  };
 }
 
 async function captureScreenshot(
@@ -282,7 +287,7 @@ function deriveCurrentOverlayPath(outputPath: string): string {
 
 async function removeStaleCurrentOverlay(outputPath: string): Promise<void> {
   try {
-    await fs.unlink(deriveCurrentOverlayPath(outputPath));
+    await fs.unlink(outputPath);
   } catch (error) {
     if (!isFsError(error, 'ENOENT')) throw error;
   }
