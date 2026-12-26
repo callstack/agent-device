@@ -87,6 +87,7 @@ describe.skipIf(process.platform !== 'darwin')('native snapshot capture', () => 
     'depth-recovery',
     'depth-wrapper',
     'depth-missing-element',
+    'depth-null-element',
     'depth-missing-count',
     'depth-invalid-count',
     'depth-fractional-count',

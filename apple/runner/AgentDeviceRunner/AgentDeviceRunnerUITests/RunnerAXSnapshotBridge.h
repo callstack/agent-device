@@ -46,7 +46,8 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
 
 /// The capture behind `snapshotTreeForApplication:`, for an AX client and target application
 /// element that are already resolved. Every request, extension, and custom-action decision happens
-/// here; the application entry point only resolves the two identities.
+/// here; the application entry point only resolves the two identities. An element that the app lists
+/// twice under one parent is published once.
 + (NSDictionary<NSString *, id> *)snapshotTreeWithClient:(id)axClient
                                                   target:(id)target
                                                 maxDepth:(NSInteger)maxDepth
