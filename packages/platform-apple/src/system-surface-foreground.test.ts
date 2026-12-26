@@ -20,7 +20,7 @@ const ios = {
   booted: true,
 } as const satisfies DeviceInfo;
 
-const [safari, passbook] = IOS_SYSTEM_SURFACE_HOSTS.map((host) => host.bundleId);
+const [safari, passbook, storekit] = IOS_SYSTEM_SURFACE_HOSTS.map((host) => host.bundleId);
 
 beforeEach(() => {
   runner.readRunnerSessionLiveness.mockReset();
@@ -42,13 +42,17 @@ function probe() {
 }
 
 test('every registered host off screen is background, read only from the ready runner session', async () => {
-  statesByHost({ [safari!]: 'runningBackgroundSuspended', [passbook!]: 'notRunning' });
+  statesByHost({
+    [safari!]: 'runningBackgroundSuspended',
+    [passbook!]: 'notRunning',
+    [storekit!]: 'notRunning',
+  });
 
   await expect(probe()).resolves.toEqual({ foreground: 'background', sessionId: 'runner-1' });
   expect(
     runner.runAppleRunnerCommand.mock.calls.map(([, command, options]) => [command, options]),
   ).toEqual(
-    [safari, passbook].map((bundleId) => [
+    [safari, passbook, storekit].map((bundleId) => [
       { command: 'appState', appBundleId: bundleId },
       expect.objectContaining({
         expectedRunnerSessionId: 'runner-1',
@@ -83,12 +87,32 @@ test('a decisive first host answers without waiting for the hosts after it', asy
 });
 
 test('one background host does not hide another one presenting', async () => {
-  statesByHost({ [safari!]: 'runningBackground', [passbook!]: 'runningForeground' });
+  statesByHost({
+    [safari!]: 'runningBackground',
+    [passbook!]: 'runningForeground',
+    [storekit!]: 'notRunning',
+  });
 
   await expect(probe()).resolves.toEqual({
     foreground: {
       kind: 'foreground',
       host: IOS_SYSTEM_SURFACE_HOSTS.find((host) => host.bundleId === passbook),
+    },
+    sessionId: 'runner-1',
+  });
+});
+
+test('a foreground StoreKitUIService host resolves to the in-app-purchase surface', async () => {
+  statesByHost({
+    [safari!]: 'notRunning',
+    [passbook!]: 'notRunning',
+    [storekit!]: 'runningForeground',
+  });
+
+  await expect(probe()).resolves.toEqual({
+    foreground: {
+      kind: 'foreground',
+      host: IOS_SYSTEM_SURFACE_HOSTS.find((host) => host.bundleId === storekit),
     },
     sessionId: 'runner-1',
   });
@@ -109,7 +133,7 @@ test.for([
   ['an undeclared state', 'suspendedSomehow'],
   ['no state', undefined],
 ] as const)('%s is unknown', async ([, state]) => {
-  statesByHost({ [safari!]: state, [passbook!]: 'notRunning' });
+  statesByHost({ [safari!]: state, [passbook!]: 'notRunning', [storekit!]: 'notRunning' });
 
   await expect(probe()).resolves.toEqual({ foreground: 'unknown', sessionId: 'runner-1' });
 });

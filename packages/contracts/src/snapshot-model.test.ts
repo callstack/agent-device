@@ -57,6 +57,9 @@ test('systemSurfaceBundleId projects the host identity only for host-bearing sur
   expect(systemSurfaceBundleId({ kind: 'payment', bundleId: 'com.apple.PassbookUIService' })).toBe(
     'com.apple.PassbookUIService',
   );
+  expect(
+    systemSurfaceBundleId({ kind: 'in-app-purchase', bundleId: 'com.apple.ios.StoreKitUIService' }),
+  ).toBe('com.apple.ios.StoreKitUIService');
 });
 
 test('androidSnapshotSystemSurface maps systemSurfaceOnly to the shared Android overlay arm', () => {
