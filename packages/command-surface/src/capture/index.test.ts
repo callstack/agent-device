@@ -1,14 +1,23 @@
 import { describe, expect, test } from 'vitest';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { alertCliReader, alertDaemonWriter } from './alert.ts';
-import { diffCliReader } from './diff.ts';
+import { diffCommandFacet, diffCliReader } from './diff.ts';
 import {
   screenshotCliReader,
   screenshotDaemonWriter,
   screenshotCommandFacet,
 } from './screenshot.ts';
-import { snapshotCliReader } from './snapshot.ts';
-import { waitCliReader, waitDaemonWriter } from './wait.ts';
+import { snapshotCommandFacet, snapshotCliReader } from './snapshot.ts';
+import { waitCommandFacet, waitCliReader, waitDaemonWriter } from './wait.ts';
+
+test('snapshot, diff and wait accept zero depth and reject negative depth', () => {
+  for (const { metadata } of [snapshotCommandFacet, diffCommandFacet, waitCommandFacet]) {
+    const input = metadata.name === 'diff' ? { kind: 'snapshot' } : {};
+    expect(metadata.inputSchema.properties?.depth).toMatchObject({ minimum: 0 });
+    expect(metadata.readInput({ ...input, depth: 0 })).toMatchObject({ depth: 0 });
+    expectInvalidArgs(() => metadata.readInput({ ...input, depth: -1 }), 'depth');
+  }
+});
 
 function flags(overrides: Partial<CliFlags> = {}): CliFlags {
   return overrides as CliFlags;

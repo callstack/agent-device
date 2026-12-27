@@ -16,6 +16,7 @@ import {
   constSchema,
   enumField,
   integerField,
+  snapshotDepthField,
   numberSchema,
   objectSchema,
   stringField,
@@ -73,7 +74,7 @@ const waitCommandMetadata = defineFieldCommandMetadata(WAIT_COMMAND_NAME, waitCo
   stable: booleanField(),
   quietMs: integerField(),
   timeoutMs: integerField(),
-  depth: integerField(),
+  depth: snapshotDepthField(),
   scope: stringField(),
   raw: booleanField(),
 });

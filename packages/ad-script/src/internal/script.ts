@@ -116,7 +116,7 @@ export function parseReplayScriptDetailed(script: string): ParsedReplayScript {
       }
       continue;
     }
-    const parsed = parseReplayScriptLine(rawLine, index + 1);
+    const parsed = parseReplayScriptLine(trimmed, index + 1);
     if (!parsed) {
       if (pending) rejectUnbound(pending, index, 'did not parse as an action');
       continue;
@@ -287,9 +287,7 @@ function parseSnapshotDepth(value: string | undefined, lineNumber: number): numb
 
 // fallow-ignore-next-line complexity
 function parseReplayScriptLine(line: string, lineNumber: number): SessionAction | null {
-  const trimmed = line.trim();
-  if (trimmed.length === 0 || trimmed.startsWith('#')) return null;
-  const [command, ...args] = tokenizeReplayAction(trimmed);
+  const [command, ...args] = tokenizeReplayAction(line);
   if (command === undefined) return null;
 
   const action: SessionAction = {
@@ -300,7 +298,6 @@ function parseReplayScriptLine(line: string, lineNumber: number): SessionAction 
   };
 
   if (command === 'snapshot') {
-    action.positionals = [];
     for (let index = 0; index < args.length; index += 1) {
       const token = args[index]!;
       if (token === '-i') {
