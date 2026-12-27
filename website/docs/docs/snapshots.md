@@ -521,8 +521,8 @@ same native facts.
   password flag.
 - `heading` is the accessibility heading flag an app sets on a node, the way React Native's
   `accessibilityRole="header"` does on a plain `View`. The Android helper publishes true for a
-  heading; Appium preserves an explicit true or false when reported. A backend that does not
-  publish this fact leaves it absent.
+  heading; on iOS, Appium publishes true from the `Header` trait, and preserves an explicit true
+  or false when reported. A backend that does not publish this fact leaves it absent.
 - `roleDescription` is the localized role description an app sets beside the native class, verbatim
   (React Native writes `Tab`, `Tab List`, `Radio Group`, `Link`, `Menu`), when the class alone would
   not say what the control is. The `type` stays the class; `kind` uses a recognized description.
