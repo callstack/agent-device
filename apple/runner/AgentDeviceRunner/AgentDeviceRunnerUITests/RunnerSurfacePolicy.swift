@@ -13,7 +13,7 @@ extension CommandType {
     case .mouseClick, .remotePress, .desktopScroll, .snapshotBridge, .home, .rotate,
       .actionButton, .volumeUp, .volumeDown, .lockScreen, .unlockScreen, .keyboardReturn,
       .keyboardPress, .recordStop, .status, .uptime, .appState, .touchReceiver, .pasteboardWrite, .activate, .terminate,
-      .targetReset, .shutdown:
+      .targetReset, .shutdown, .voiceover:
       return .none
     case .tap, .longPress, .drag, .type, .swipe, .scroll, .findText, .querySelector, .readText,
       .snapshot, .accessibilityAudit, .backInApp, .gesture, .gestureViewport, .appSwitcher,

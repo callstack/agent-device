@@ -144,7 +144,7 @@ extension RunnerTests {
     queries(matching: types, in: try elementSearchRoots(root: root, litDisplayID: litDisplayID))
   }
 
-  private func queries(
+  func queries(
     matching types: [XCUIElement.ElementType],
     in roots: [XCUIElement]
   ) -> [XCUIElementQuery] {

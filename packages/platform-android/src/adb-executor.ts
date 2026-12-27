@@ -7,6 +7,7 @@ export {
 export { runAndroidHostAdb, withAndroidHostAdbTransport } from './adb-host.ts';
 export { createAndroidPortReverseManager } from './adb-port-reverse.ts';
 export {
+  admittedAdbCommand,
   createDeviceAdbExecutor,
   createLocalAndroidAdbProvider,
   resolveAndroidAdbExecutor,
@@ -14,6 +15,7 @@ export {
   resolveAndroidTextInjector,
   resolveAndroidTouchProvider,
   resolveScopedAndroidAdbBackgroundTransport,
+  resolveScopedAndroidAdbExecutor,
   runAdbExecOut,
   runAdbShell,
   withAndroidAdbProvider,

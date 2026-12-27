@@ -60,6 +60,7 @@ test('runner command trait table pins lifecycle-sensitive command groups', () =>
       'screenshot',
       'snapshot',
       'touchReceiver',
+      'voiceover',
     ],
     payloadDependent: ['alert'],
     readOnlyReadinessProbe: ['status', 'uptime'],

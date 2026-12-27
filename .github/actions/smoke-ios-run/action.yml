@@ -1,5 +1,5 @@
-name: Run iOS smoke tests
-description: Run iOS smoke tests
+name: Run full-simulator iOS checks
+description: Verify XCTest, CLI preparation, logs and replays on the full simulator
 
 # The caller boots the simulator, builds the runner, and restores the fixture app as one parallel
 # group before it calls this action, because none of those three needs a booted simulator. Their
@@ -13,9 +13,6 @@ inputs:
     required: true
   fixture-app-path:
     description: 'Path to the restored fixture app bundle'
-    required: true
-  fixture-app-id:
-    description: 'Bundle identifier of the restored fixture app'
     required: true
   fixture-source:
     description: 'Where the fixture binary came from: artifact or build'
@@ -101,31 +98,6 @@ runs:
     - name: Run press-count smoke replay
       run: |
         node bin/agent-device.mjs test examples/test-app/replays/press-count.ad --udid "${{ inputs.simulator-udid }}" --timeout 180000 --retries 1 --artifacts-dir test/artifacts/replays-ios-press-count --report-junit test/artifacts/replays-ios-press-count.junit.xml
-      shell: bash
-    - name: Run fixture-backed iOS simulator E2E smoke
-      env:
-        AGENT_DEVICE_FIXTURE_APP_ID: ${{ inputs.fixture-app-id }}
-        AGENT_DEVICE_FIXTURE_APP_PATH: ${{ inputs.fixture-app-path }}
-        AGENT_DEVICE_IOS_E2E: '1'
-        AGENT_DEVICE_IOS_E2E_TIER: smoke
-        AGENT_DEVICE_IOS_UDID: ${{ inputs.simulator-udid }}
-      run: |
-        xcrun simctl spawn "$AGENT_DEVICE_IOS_UDID" defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool false
-        node --experimental-strip-types scripts/node-test-tmpdir.ts --test test/integration/smoke-ios-simulator-coverage.test.ts test/integration/smoke-ios-simulator.test.ts
-      shell: bash
-    - name: Assert simulator automation preserved host focus
-      if: ${{ always() }}
-      run: |
-        set -euo pipefail
-        test "$(cat .tmp/ios-host-focus-before)" = "com.apple.finder"
-        FRONTMOST="$(osascript -e 'tell application "System Events" to get bundle identifier of first application process whose frontmost is true')"
-        test "$FRONTMOST" = "com.apple.finder"
-      shell: bash
-    - name: Run iOS physical device smoke replay
-      if: env.IOS_UDID != ''
-      run: |
-        pnpm clean:daemon
-        node bin/agent-device.mjs test test/integration/replays/ios/device/01-physical-lifecycle.ad --udid "$IOS_UDID" --retries 2 --artifacts-dir test/artifacts/replays-ios-device-smoke --report-junit test/artifacts/replays-ios-device-smoke.junit.xml
       shell: bash
     - name: Assert iOS XCTest selection was honored
       if: always()

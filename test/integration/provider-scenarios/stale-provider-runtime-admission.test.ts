@@ -326,6 +326,9 @@ function limrunDependencies(): LimrunRuntimeDependencies {
         command,
       }),
       classifyAdbFailure: () => undefined,
+      createAdbRoute: () => ({ androidAdbRoute: true }),
+      closeAdbRoute: async () => {},
+      excludeHostSerial: () => () => {},
       adbError: async (message) => new Error(message) as never,
     },
     host: {

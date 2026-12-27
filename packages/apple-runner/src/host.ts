@@ -100,7 +100,7 @@ export type AppleRunnerHost = Pick<
 > &
   Pick<
     typeof HostDiagnostics,
-    'captureDiagnosticTraceWriter' | 'emitDiagnostic' | 'withDiagnosticTimer'
+    'captureDiagnosticTraceWriter' | 'emitDiagnostic' | 'getDiagnosticsMeta' | 'withDiagnosticTimer'
   > &
   Pick<typeof HostRetry, 'retryWithPolicy' | 'isEnvTruthy'> &
   Pick<
@@ -208,6 +208,7 @@ export const hostEnvironment = delegate('hostEnvironment');
 export const shellQuote = delegate('shellQuote');
 export const captureDiagnosticTraceWriter = delegate('captureDiagnosticTraceWriter');
 export const emitDiagnostic = delegate('emitDiagnostic');
+export const getDiagnosticsMeta = delegate('getDiagnosticsMeta');
 export const withDiagnosticTimer = delegate('withDiagnosticTimer');
 export const retryWithPolicy = delegate('retryWithPolicy');
 export const isEnvTruthy = delegate('isEnvTruthy');

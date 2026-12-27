@@ -25,6 +25,7 @@ const profileFields: ProviderProfileFieldDeclaration = {
     providerNoResignApp: 'refused',
     providerNetworkLogs: 'refused',
     providerNetworkHosts: 'refused',
+    providerEgressHosts: 'refused',
     awsProjectArn: 'refused',
     awsDeviceArn: 'refused',
     awsAppArn: 'refused',

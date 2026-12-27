@@ -598,7 +598,7 @@ for (const [failure, reason, expectedSignals] of privateStartupFailures) {
       const signals = vi.spyOn(process, 'kill');
       const primary = Object.assign(new Error('Cannot signal fixture'), { code: 'EIO' });
       if (failure === 'unverified-birth')
-        vi.spyOn(hostProcess, 'readProcessStartTime').mockReturnValue(null);
+        vi.spyOn(hostProcess, 'readProcessCommand').mockReturnValue(null);
       if (failure === 'signal-error')
         signals.mockImplementation((pid, requested) => {
           if (requested === 'SIGTERM') throw primary;

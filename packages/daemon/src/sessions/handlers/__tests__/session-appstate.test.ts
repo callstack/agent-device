@@ -308,3 +308,54 @@ test('appstate refuses --platform macos without a session at the message level',
     );
   }
 });
+
+test('appstate reports session surface for iOS --surface springboard and refuses when the device is gone', async () => {
+  const store = makeSessionStore();
+  const device: DeviceInfo = {
+    platform: 'apple',
+    appleOs: 'ios',
+    id: 'SIM-1',
+    name: 'iPhone',
+    kind: 'simulator',
+    target: 'mobile',
+    booted: true,
+  };
+  store.publish('ios-springboard', {
+    name: 'ios-springboard',
+    device,
+    surface: 'springboard',
+    createdAt: Date.now(),
+    actions: [],
+  });
+  const response = await handleAppStateCommand({
+    host: createTestHostEnvironment(),
+    platformServices: daemonPlatformServicesFixture(),
+    req: appStateRequest('ios-springboard', { platform: 'ios', session: 'ios-springboard' }),
+    sessionName: 'ios-springboard',
+    sessionStore: store,
+  });
+  expect(response).toMatchObject({
+    ok: true,
+    data: {
+      platform: 'ios',
+      appName: 'springboard',
+      source: 'session',
+      surface: 'springboard',
+      device_udid: 'SIM-1',
+    },
+  });
+
+  const gone = await handleAppStateCommand({
+    host: createTestHostEnvironment(),
+    platformServices: daemonPlatformServicesFixture(),
+    req: appStateRequest('ios-springboard', { platform: 'ios', session: 'ios-springboard' }),
+    sessionName: 'ios-springboard',
+    sessionStore: store,
+    inspectFacts: async (inspectedDevice) =>
+      createUnavailableRuntimeFactsForTest(inspectedDevice, localRuntimeOwner('apple'), {
+        available: false,
+        reason: 'owner-capability-missing',
+      }),
+  });
+  expect(gone.ok).toBe(false);
+});

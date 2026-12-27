@@ -47,6 +47,8 @@ export type RuntimeAdmissionRequest = RuntimeAdmissionBindings &
     required: readonly RuntimeOperationKey<PlatformRuntimeOperations>[];
     /** The subject every required operation must serve, such as the setting `settings` names. */
     subject?: string;
+    /** Narrower forms of `subject` this request takes; an owner refuses only the forms it lists. */
+    subjectForms?: readonly string[];
     unavailableResponse?: UnavailableRuntimeResponse;
     readinessScope?: PlatformRequestScope;
   }>;
@@ -62,19 +64,27 @@ export function ownerHoldsNoLiveSession(reason: unknown): boolean {
  * The one refusal the daemon reports when a device's exact runtime owner did not admit an
  * operation. Both seams — this generic route and the request-scoped session handlers — build their
  * `UNSUPPORTED_OPERATION` here, so the `<command> is not supported on this device` sentence, the
- * typed `details.reason`, and the hint have a single owner and one wire shape.
+ * typed `details.reason`, and the hint have a single owner and one wire shape. `support` names
+ * where the refused operation runs, in `details.supportedOn` and after the owner's hint.
  */
 export function unsupportedOperationResponse(
   command: string,
   unavailable: RuntimeOperationUnavailability,
+  support?: Readonly<{ operation: string; targets: readonly string[] }>,
 ): DaemonFailureResponse {
+  const where = support
+    ? `${support.operation} is available on ${TARGET_LIST.format(support.targets)}.`
+    : undefined;
+  const hint = [unavailable.hint, where].filter(Boolean).join(' ');
   return errorResponse(
     'UNSUPPORTED_OPERATION',
     `${command} is not supported on this device`,
-    { reason: unavailable.reason },
-    unavailable.hint ? { hint: unavailable.hint } : undefined,
+    { reason: unavailable.reason, ...(support ? { supportedOn: support.targets } : {}) },
+    hint ? { hint } : undefined,
   );
 }
+
+const TARGET_LIST = new Intl.ListFormat('en', { type: 'conjunction' });
 
 /**
  * The one facts-admission seam every migrated command route shares. It performs exactly one
@@ -92,7 +102,7 @@ export async function admitRuntimeOperations(
     const fact =
       request.subject === undefined
         ? operationFact
-        : runtimeSubjectFact(operationFact, request.subject);
+        : runtimeSubjectFact(operationFact, request.subject, request.subjectForms);
     if (fact.available) continue;
     const response = request.unavailableResponse
       ? request.unavailableResponse(fact)

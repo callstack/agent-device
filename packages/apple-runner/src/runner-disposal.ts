@@ -33,6 +33,7 @@ import {
   runnerPrepProcessChildren,
   runnerPrepProcessChildrenWithoutLiveOwner,
 } from './runner-xctestrun.ts';
+import { stoppedRunnerBuilds } from './runner-recycle-ledger.ts';
 import {
   advanceRunnerSessionState,
   type RunnerProcessHandle,
@@ -154,6 +155,7 @@ async function stopPrepProcessList(
   await Promise.allSettled(
     prepProcesses.map(async (child) => {
       try {
+        stoppedRunnerBuilds.add(child);
         await killRunnerProcessTree(child.pid, 'SIGTERM');
         await killRunnerProcessTree(child.pid, 'SIGKILL');
       } finally {
@@ -358,6 +360,7 @@ async function signalRunnerPrepProcesses(
 ): Promise<void> {
   await Promise.allSettled(
     prepProcesses.map(async (child) => {
+      stoppedRunnerBuilds.add(child);
       await killRunnerProcessTree(child.pid, signal);
       if (signal === 'SIGKILL') {
         forgetRunnerPrepProcess(child);

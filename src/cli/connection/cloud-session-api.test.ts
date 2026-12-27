@@ -1,11 +1,12 @@
 import { afterEach, expect, test, vi } from 'vitest';
+import type { AppError } from '@agent-device/kernel/errors';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 import { resolveHostedCloudAccess } from './cloud-access.ts';
 import { HOSTED_CONNECT_BUDGET_MS, startConnectBudget } from './hosted-readiness.ts';
 import {
   readCloudSessionRequest,
   createCloudSession,
-  deleteCloudSession,
+  endCloudSession,
   isDefinitiveCloudCreateRejection,
   lookupCloudSession,
   parseMaxUsdMicros,
@@ -34,6 +35,7 @@ const response = {
     daemonAuthToken: 'instance-token',
   },
 } as const;
+const stopSession = () => endCloudSession(access, { id: response.id, phase: 'active' });
 
 const pluginDeadline = new Date(Date.now() + 3600_000).toISOString();
 const pluginAccepts = [
@@ -76,8 +78,8 @@ test.each([
     );
     vi.stubGlobal('fetch', fetchMock);
 
-    const release = deleteCloudSession(access, response.id);
-    if (released) await expect(release).resolves.toBeUndefined();
+    const release = stopSession();
+    if (released) await expect(release).resolves.toMatchObject({ phase: 'ended' });
     else await expect(release).rejects.toMatchObject({ details: { status: 409 } });
     expect(
       fetchMock.mock.calls.map(([url, { method, redirect }]) => [url.pathname, method, redirect]),
@@ -115,31 +117,36 @@ test('does not report an initial rejection after an uncertain POST', async () =>
   expect(observeInitialRejection).not.toHaveBeenCalled();
 });
 
-test('cancels the DELETE body when its terminal-state probe fails', async () => {
-  const cancel = vi.fn();
-  const body = new ReadableStream({ cancel });
-  const cause = new Error('Could not read terminal state');
-  vi.stubGlobal(
-    'fetch',
-    vi
-      .fn()
-      .mockResolvedValueOnce(new Response(body, { status: 409 }))
-      .mockRejectedValueOnce(cause),
-  );
-
-  await expect(deleteCloudSession(access, response.id)).rejects.toMatchObject({
-    code: 'COMMAND_FAILED',
-    cause,
-    details: { status: 409 },
-  });
-  expect(cancel).toHaveBeenCalledOnce();
-});
+test.each(['request', 'stream'])(
+  'cancels the DELETE body when its probe %s fails',
+  async (stage) => {
+    const cancel = vi.fn();
+    const body = new ReadableStream({ cancel });
+    const cause = new Error('Could not read terminal state');
+    const failingBody = new ReadableStream({
+      start: (controller) => {
+        controller.enqueue(new TextEncoder().encode('{"id":'));
+        controller.error(cause);
+      },
+    });
+    const probe = vi.fn().mockResolvedValueOnce(new Response(body, { status: 409 }));
+    if (stage === 'request') probe.mockRejectedValueOnce(cause);
+    else probe.mockResolvedValueOnce(new Response(failingBody));
+    vi.stubGlobal('fetch', probe);
+    await expect(stopSession()).rejects.toMatchObject({
+      code: 'COMMAND_FAILED',
+      cause,
+      details: { status: 409 },
+    });
+    expect(cancel).toHaveBeenCalledOnce();
+  },
+);
 
 test('classifies a generic DELETE 404 without querying the session', async () => {
   const fetchMock = vi.fn(async () => new Response('<h1>Not Found</h1>', { status: 404 }));
   vi.stubGlobal('fetch', fetchMock);
 
-  await expect(deleteCloudSession(access, response.id)).rejects.toMatchObject({
+  await expect(stopSession()).rejects.toMatchObject({
     code: 'COMMAND_FAILED',
     details: { reason: 'cloud_session_not_found', status: 404 },
   });
@@ -358,7 +365,7 @@ test.each([
   expect(observeId).not.toHaveBeenCalled();
 });
 
-test('reports typed device and os rejections', async () => {
+test('reports typed device, os, and maxMinutes rejections', async () => {
   const respond = (status: number, body: unknown) =>
     vi.stubGlobal(
       'fetch',
@@ -371,6 +378,31 @@ test('reports typed device and os rejections', async () => {
     code: 'INVALID_ARGS',
     details: { status: 400, reason: 'invalid_request', field: 'os' },
   });
+  respond(400, { error: 'invalid_request', field: 'maxMinutes', detail: 'too short' });
+  const rejected = await create().catch((error: unknown) => error);
+  expect(rejected).toMatchObject({
+    code: 'INVALID_ARGS',
+    message: 'The cloud session API rejected --max-minutes.',
+    details: {
+      status: 400,
+      reason: 'invalid_request',
+      field: 'maxMinutes',
+      hint: expect.stringContaining('--max-minutes 5'),
+    },
+  });
+  expect(JSON.stringify(rejected)).not.toContain('too short');
+  for (const field of [undefined, 7, 'region']) {
+    respond(400, {
+      error: 'invalid_request',
+      ...(field === undefined ? {} : { field }),
+      detail: 'Region eu-north is closed.',
+      hint: 'Pick another region.',
+    });
+    const unnamed = (await create().catch((error: unknown) => error)) as AppError;
+    expect(unnamed.code).toBe('COMMAND_FAILED');
+    expect(unnamed.message).toBe('Cloud session API could not create a session.');
+    expect(unnamed.details).toEqual({ status: 400, reason: 'invalid_request' });
+  }
   respond(422, { error: 'device_unavailable', device: 'ipad', os: 'iOS 27' });
   await expect(create()).rejects.toMatchObject({
     code: 'COMMAND_FAILED',

@@ -1,3 +1,4 @@
+import { stagePluginTarball } from '../../../scripts/release-package-smoke.mjs';
 import assert from 'node:assert/strict';
 import { runCmdSync } from '@agent-device/host-kit/command';
 import crypto from 'node:crypto';
@@ -61,7 +62,10 @@ test('packed core CLI and SDK run an installed replay plugin through the detache
       ).trim(),
     );
     const pluginTarball = path.join(scratch, 'replay.tgz');
-    run('pnpm', ['pack', '--out', pluginTarball], path.join(root, 'packages/replay'));
+    const directory = path.join(root, 'packages/replay');
+    stagePluginTarball(directory, pluginTarball, () =>
+      run('pnpm', ['pack', '--out', pluginTarball], directory),
+    );
     const consumer = path.join(scratch, 'consumer');
     fs.mkdirSync(consumer);
     fs.writeFileSync(path.join(consumer, 'package.json'), '{"private":true,"type":"module"}');

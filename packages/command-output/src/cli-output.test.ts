@@ -82,6 +82,7 @@ const FORMATTER_COMMANDS = [
   'telephony',
   'tv-remote',
   'viewport',
+  'voiceover',
   'wait',
 ] as const satisfies readonly CommandName[];
 
@@ -123,6 +124,7 @@ const RESPONSE_FIXTURES: Partial<Record<CommandName, unknown>> = {
   },
   devices: [],
   session: { sessions: [] },
+  voiceover: { enabled: true, speech: 'Page 1' },
 };
 
 type RenderCase = { name: CommandName; response: unknown; warns: boolean };

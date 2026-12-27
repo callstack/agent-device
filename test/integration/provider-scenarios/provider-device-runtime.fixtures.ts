@@ -270,6 +270,10 @@ function providerScenarioRuntimeFacts(
       setFoldPose: fakeProviderUnavailable,
       // A provider device exposes no emulator console on the daemon host.
       sendTelephonyEvent: fakeProviderUnavailable,
+      voiceOver:
+        isHandheldAppleDevice(device) && Number(device.osVersion?.split('.')[0]) >= 27
+          ? fakeProviderAvailable
+          : fakeProviderUnavailable,
       // Provider-owned iOS keyboard actions ride the same runner transport the shared interactor
       // does (#1297): a fixture scenario that can drive the interactor at all can drive these.
       ...keyboardRuntimeOperationFacts({

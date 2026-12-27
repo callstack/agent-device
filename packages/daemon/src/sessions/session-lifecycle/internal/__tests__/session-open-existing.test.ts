@@ -161,6 +161,13 @@ test.each([
     resolved: { appBundleId: 'com.apple.mobilesafari', appName: 'https://example.com/path' },
   },
   {
+    label: 'a web URL resolved to the already active iOS browser',
+    device: { platform: 'apple', id: 'ios-device-1', name: 'iPhone Device', kind: 'device' },
+    existing: { appBundleId: 'com.apple.mobilesafari', appName: 'Safari' },
+    target: 'https://example.com/path',
+    resolved: { appBundleId: 'com.apple.mobilesafari', appName: 'https://example.com/path' },
+  },
+  {
     label: 'a web URL on an iOS simulator session with no active app',
     device: {
       platform: 'apple',
@@ -263,6 +270,9 @@ test.each([
     expect(updated?.appBundleId).toBe(resolved.appBundleId);
     expect(updated?.appName).toBe(resolved.appName);
     expect(dispatchedContext?.appBundleId).toBe(resolved.appBundleId);
+    if (target.startsWith('https://')) {
+      expect(response?.ok && response.data).toMatchObject(resolved);
+    }
   },
 );
 

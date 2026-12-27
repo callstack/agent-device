@@ -13,6 +13,7 @@ import { PassThrough } from 'node:stream';
 import { test } from 'vitest';
 import { captureAndroidSnapshotWithHelperSession } from '../snapshot-helper-session.ts';
 import { bindAndroidAdbTestHost } from './test-utils/android-host-test-setup.ts';
+import { currentInstallCheck } from './test-utils/android-snapshot-helper.ts';
 import type { AndroidAdbExecutor, AndroidAdbProcess, AndroidAdbProvider } from '../adb-executor.ts';
 
 bindAndroidAdbTestHost();
@@ -63,12 +64,15 @@ function createFakeDevice(): FakeDevice {
 }
 
 async function runOneCommand(device: FakeDevice, deviceKey: string): Promise<unknown> {
-  return captureAndroidSnapshotWithHelperSession({
-    deviceKey,
-    commandTimeoutMs: 50,
-    adb: device.provider.exec,
-    adbProvider: device.provider,
-  });
+  return captureAndroidSnapshotWithHelperSession(
+    {
+      deviceKey,
+      commandTimeoutMs: 50,
+      adb: device.provider.exec,
+      adbProvider: device.provider,
+    },
+    currentInstallCheck(),
+  );
 }
 
 function argumentValue(args: readonly string[], name: string): string | undefined {

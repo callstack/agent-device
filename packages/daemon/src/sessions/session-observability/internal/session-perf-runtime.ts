@@ -18,11 +18,12 @@ import {
   type PerfRuntimeRequest,
   resolvePerfRuntimePlan,
 } from '@agent-device/capture-kit/perf-runtime-plan';
-import type {
-  PerfData,
-  PerfNativeCaptureSnapshot,
-  PerfProfileHandoff,
-  PerfRuntimeOperations,
+import {
+  PERF_SUPPORT,
+  type PerfData,
+  type PerfNativeCaptureSnapshot,
+  type PerfProfileHandoff,
+  type PerfRuntimeOperations,
 } from '@agent-device/contracts/perf-runtime';
 import type { SessionAction } from '@agent-device/contracts/session';
 import {
@@ -34,8 +35,11 @@ import { AppError, DURABLE_RESOURCE_REASONS, normalizeError } from '@agent-devic
 import { isRecord } from '@agent-device/kernel/record';
 import type {
   BindDeviceRuntime,
+  BindExactDeviceRuntime,
   InspectDeviceRuntimeFacts,
 } from '../../../core/request-runtime-binding.ts';
+import type { PlatformRequestScope } from '@agent-device/contracts/platform-runtime-host';
+import { perfProfileReportUse } from '@agent-device/contracts/platform-runtime-operations';
 import type { SessionStore } from '../../../core/session-store.ts';
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
 import { requestCwd } from '../../../core/context.ts';
@@ -53,11 +57,18 @@ import { recordSessionAction } from '../../../core/session-action-recorder.ts';
 import {
   admitRuntimePlan,
   requireRuntimeBinding,
-  unavailableRuntimeOperationResponse,
   unwrapAdmittedRuntimePlan,
   type AdmittedRuntimePlan,
 } from '../../../core/session-runtime-admission.ts';
-import { RUNTIME_GATEWAY_REASONS } from '../../../core/runtime-admission.ts';
+import {
+  RUNTIME_GATEWAY_REASONS,
+  unsupportedOperationResponse,
+} from '../../../core/runtime-admission.ts';
+import {
+  PLATFORM_RUNTIME_REASONS,
+  type BoundDeviceRuntime,
+  type RuntimeOperationUnavailability,
+} from '@agent-device/contracts/platform-runtime';
 import { errorResponse } from '@agent-device/kernel/contracts';
 
 export type PerfRuntimeHandlerParams = Readonly<{
@@ -67,6 +78,8 @@ export type PerfRuntimeHandlerParams = Readonly<{
   sessionStore: SessionStore;
   inspectFacts?: InspectDeviceRuntimeFacts;
   bindDevice?: BindDeviceRuntime;
+  bindExactDevice?: BindExactDeviceRuntime;
+  requestScope?: PlatformRequestScope;
   perfCaptureAdmissionLedger?: PerfCaptureAdmissionLedger;
   throwIfCanceled(): void;
 }>;
@@ -97,15 +110,30 @@ export async function handlePerfRuntimeCommand(
         await stopPerfCapture(bound, session, plan.request),
       );
     }
+    const recorded =
+      plan.kind === 'profile-report' && plan.request.kind !== 'xctrace'
+        ? session.lastPerfProfile?.providerRuntime
+        : undefined;
+    if (plan.kind === 'profile-report' && recorded) {
+      // A provider profile is admitted and reported by the exact owner that recorded it: its own
+      // facts decide, and no other owner of the device is inspected or bound.
+      return recordSuccessfulPerfResponse(
+        bound,
+        await reportStoppedProfile(bound, session, plan, () =>
+          bindRecordingProvider(params, session, recorded),
+        ),
+      );
+    }
     const admitted = await admitRuntimePlan({
       device: session.device,
       plan,
       inspectFacts: params.inspectFacts,
     });
     if (!admitted.admitted) {
-      return (
-        unavailableRuntimeOperationResponse('perf', admitted.fact) ??
-        errorResponse('UNSUPPORTED_OPERATION', 'perf is not supported on this device')
+      return unsupportedOperationResponse(
+        'perf',
+        admitted.fact,
+        perfSupport(plan, admitted.operation, admitted.fact),
       );
     }
     return recordSuccessfulPerfResponse(
@@ -114,6 +142,41 @@ export async function handlePerfRuntimeCommand(
     );
   } catch (error) {
     return { ok: false, error: normalizeError(error) };
+  }
+}
+
+/** Refusals that hold for this device's platform or provider, where another device can help. */
+const DEVICE_REFUSALS: ReadonlySet<string> = new Set([
+  PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
+  PLATFORM_RUNTIME_REASONS.unsupportedDeviceKind.reason,
+  PLATFORM_RUNTIME_REASONS.unsupportedDeviceBackend.reason,
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+]);
+
+function perfSupport(
+  plan: Exclude<PerfRuntimePlan, { kind: 'capture-stop' }>,
+  operation: string,
+  fact: RuntimeOperationUnavailability,
+) {
+  if (!DEVICE_REFUSALS.has(fact.reason) || !Object.hasOwn(PERF_SUPPORT, operation)) return;
+  return {
+    operation: perfCommandLabel(plan),
+    targets: PERF_SUPPORT[operation as keyof typeof PERF_SUPPORT],
+  };
+}
+
+function perfCommandLabel(plan: Exclude<PerfRuntimePlan, { kind: 'capture-stop' }>): string {
+  switch (plan.kind) {
+    case 'frames':
+      return 'perf frames';
+    case 'memory-sample':
+      return 'perf memory sample';
+    case 'memory-snapshot':
+      return 'perf memory snapshot';
+    case 'capture-start':
+      return plan.request.area === 'cpu' ? 'perf cpu profile start' : 'perf trace start';
+    case 'profile-report':
+      return 'perf cpu profile report';
   }
 }
 
@@ -179,61 +242,99 @@ async function executeAdmittedPerfPlan(
       const runtime = await bindDevice(device, plan.use);
       return await startPerfCapture(params, session, runtime, plan.request);
     }
-    case 'profile-report': {
-      const isXctrace = plan.request.kind === 'xctrace';
-      const requestedPath = plan.request.tracePath
-        ? expandSessionPath(plan.request.tracePath, requestCwd(params.req, params.host))
-        : undefined;
-      const explicit =
-        isXctrace && requestedPath ? resolveExplicitPerfSource(requestedPath) : undefined;
-      const saved = session.lastPerfProfile;
-      const retained =
-        explicit &&
-        saved &&
-        !canReadPerfOutput(params.req, saved.owner) &&
-        !samePerfSource(explicit, saved.profile.outPath)
-          ? undefined
-          : saved;
-      const tracePath = requestedPath ?? retained?.profile.outPath;
-      if (retained) assertRequestOwnsCapture(retained.owner, params.req, 'Performance capture');
-      const last = retained?.profile;
-      if (!tracePath) {
-        throw new AppError(
-          'INVALID_ARGS',
-          'perf cpu profile report requires a stopped profile trace or tracePath option',
-        );
-      }
-      if (session.perfCapture) {
-        throw new AppError(
-          'INVALID_ARGS',
-          'perf cpu profile report requires a stopped profile trace; stop the active capture first.',
-        );
-      }
-      if (!isXctrace && (!last || last.type !== 'cpu-profile' || !isAndroidProfileHandoff(last))) {
-        throw new AppError('INVALID_ARGS', 'Stopped Simpleperf profile metadata is malformed.');
-      }
-      const source =
-        isXctrace || requestedPath ? (explicit ?? readPerfSource(tracePath)) : undefined;
-      if (source) assertPerfSourceLease(params, source);
-      const runtime = await bindDevice(device, plan.use);
-      const outPath = resolveNativeOutPath(params, plan.request.outPath, 'cpu-report.json');
-      const data = await runtime.operations.perfProfileReport({
-        appId: session.appBundleId,
-        kind: plan.request.kind,
-        tracePath: isXctrace ? (source?.path ?? tracePath) : tracePath,
-        outPath,
-        template: plan.request.template ?? (last?.kind === 'xctrace' ? last.template : undefined),
-        profile: last,
-      });
-      return {
-        ok: true,
-        data: withCaptureOutputOwnership(
-          { perf: 'reported', ...data },
-          params.req.internal?.publicNetworkOnly ? 'daemon' : 'caller',
-          requestArtifactOwner(params.req),
-        ),
-      };
-    }
+    case 'profile-report':
+      return await reportStoppedProfile(params, session, plan, () => bindDevice(device, plan.use));
+  }
+}
+
+type ProfileReportPlan = Extract<PerfRuntimePlan, { kind: 'profile-report' }>;
+
+/**
+ * Reports a stopped CPU profile through the runtime `bind` returns. The caller decides the owner:
+ * the ordinary admitted route, or the exact provider owner that recorded the profile.
+ */
+async function reportStoppedProfile(
+  params: PerfRuntimeHandlerParams & { ref: SessionRef },
+  session: SessionState,
+  plan: ProfileReportPlan,
+  bind: () => Promise<BoundDeviceRuntime<typeof perfProfileReportUse>>,
+): Promise<DaemonResponse> {
+  const { isXctrace, last, tracePath, source } = selectReportProfile(params, session, plan);
+  const runtime = await bind();
+  const outPath = resolveNativeOutPath(params, plan.request.outPath, 'cpu-report.json');
+  const data = await runtime.operations.perfProfileReport({
+    appId: session.appBundleId,
+    kind: plan.request.kind,
+    tracePath: isXctrace ? (source?.path ?? tracePath) : tracePath,
+    outPath,
+    template: plan.request.template ?? (last?.kind === 'xctrace' ? last.template : undefined),
+    profile: last,
+  });
+  return {
+    ok: true,
+    data: withCaptureOutputOwnership(
+      { perf: 'reported', ...data },
+      params.req.internal?.publicNetworkOnly ? 'daemon' : 'caller',
+      requestArtifactOwner(params.req),
+    ),
+  };
+}
+
+function selectReportProfile(
+  params: PerfRuntimeHandlerParams,
+  session: SessionState,
+  plan: ProfileReportPlan,
+) {
+  const isXctrace = plan.request.kind === 'xctrace';
+  const requestedPath = plan.request.tracePath
+    ? expandSessionPath(plan.request.tracePath, requestCwd(params.req, params.host))
+    : undefined;
+  const explicit =
+    isXctrace && requestedPath ? resolveExplicitPerfSource(requestedPath) : undefined;
+  const retained = retainedReportProfile(params, session, explicit);
+  const tracePath = requestedPath ?? retained?.profile.outPath;
+  if (retained) assertRequestOwnsCapture(retained.owner, params.req, 'Performance capture');
+  const last = retained?.profile;
+  assertReportable(session, isXctrace, tracePath, last);
+  const source = isXctrace || requestedPath ? (explicit ?? readPerfSource(tracePath)) : undefined;
+  if (source) assertPerfSourceLease(params, source);
+  return { isXctrace, last, tracePath, source };
+}
+
+function retainedReportProfile(
+  params: PerfRuntimeHandlerParams,
+  session: SessionState,
+  explicit: PerfReportSource | undefined,
+): SessionState['lastPerfProfile'] {
+  const saved = session.lastPerfProfile;
+  return explicit &&
+    saved &&
+    !canReadPerfOutput(params.req, saved.owner) &&
+    !samePerfSource(explicit, saved.profile.outPath)
+    ? undefined
+    : saved;
+}
+
+function assertReportable(
+  session: SessionState,
+  isXctrace: boolean,
+  tracePath: string | undefined,
+  last: PerfProfileHandoff | undefined,
+): asserts tracePath is string {
+  if (!tracePath) {
+    throw new AppError(
+      'INVALID_ARGS',
+      'perf cpu profile report requires a stopped profile trace or tracePath option',
+    );
+  }
+  if (session.perfCapture) {
+    throw new AppError(
+      'INVALID_ARGS',
+      'perf cpu profile report requires a stopped profile trace; stop the active capture first.',
+    );
+  }
+  if (!isXctrace && (!last || last.type !== 'cpu-profile' || !isAndroidProfileHandoff(last))) {
+    throw new AppError('INVALID_ARGS', 'Stopped Simpleperf profile metadata is malformed.');
   }
 }
 
@@ -364,11 +465,7 @@ async function stopPerfCapture(
   const outPath = readString(completion.outPath);
   const daemonOwned = outPath !== undefined && metadata?.remoteCaptureOutputPath === outPath;
   if (request.area === 'cpu') {
-    const profile = readProfileHandoff(completion);
-    if (daemonOwned) retainPerfReportSource(profile.outPath, owner);
-    params.sessionStore.update(params.ref, {
-      lastPerfProfile: { profile, owner },
-    });
+    retainStoppedProfile(params, session, capture.envelope, completion, { owner, daemonOwned });
   }
   const clientOutPath = params.req.meta?.clientArtifactPaths?.outPath ?? capture.clientOutPath;
   const artifacts =
@@ -387,6 +484,57 @@ async function stopPerfCapture(
       owner,
     ),
   };
+}
+
+/**
+ * Keeps a stopped CPU profile for `perf cpu profile report`. A provider profile also keeps the
+ * runtime owner, device and fence that recorded it.
+ */
+function retainStoppedProfile(
+  params: PerfRuntimeHandlerParams & { ref: SessionRef },
+  session: SessionState,
+  envelope: NonNullable<SessionState['perfCapture']>['envelope'],
+  completion: PerfNativeCaptureSnapshot,
+  artifact: Readonly<{ owner: ArtifactOwner; daemonOwned: boolean }>,
+): void {
+  const profile = readProfileHandoff(completion);
+  if (artifact.daemonOwned) retainPerfReportSource(profile.outPath, artifact.owner);
+  const { owner: runtimeOwner, fence } = envelope;
+  params.sessionStore.update(params.ref, {
+    lastPerfProfile: {
+      profile,
+      owner: artifact.owner,
+      ...(runtimeOwner.kind === 'provider-runtime'
+        ? { providerRuntime: { device: session.device, owner: runtimeOwner, fence } }
+        : {}),
+    },
+  });
+}
+
+/**
+ * A provider that lost the device would leave the ordinary route to another owner, such as host
+ * adb, so a provider profile reports only through the exact owner that recorded it.
+ */
+async function bindRecordingProvider(
+  params: PerfRuntimeHandlerParams,
+  session: SessionState,
+  recorded: NonNullable<NonNullable<SessionState['lastPerfProfile']>['providerRuntime']>,
+) {
+  if (recorded.device.id !== session.device.id) {
+    throw new AppError('DEVICE_NOT_FOUND', 'The device that recorded this profile is gone.');
+  }
+  if (!params.bindExactDevice || !params.requestScope) {
+    throw new AppError('COMMAND_FAILED', 'Exact runtime binding is not configured', {
+      reason: RUNTIME_GATEWAY_REASONS.missing.reason,
+    });
+  }
+  return await params.bindExactDevice(
+    recorded.device,
+    recorded.owner,
+    recorded.fence,
+    perfProfileReportUse,
+    params.requestScope,
+  );
 }
 
 function storedPerfCaptureOwner(metadata: Record<string, unknown> | undefined): ArtifactOwner {

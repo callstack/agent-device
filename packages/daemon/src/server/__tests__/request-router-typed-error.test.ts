@@ -30,6 +30,7 @@ import {
   makeSession,
 } from '../../__tests__/support/session-factories.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import { PERF_SUPPORT } from '@agent-device/contracts/perf-runtime';
 import {
   AppError,
   defaultHintForCode,
@@ -61,7 +62,10 @@ function makeIosSession(name: string): SessionState {
   return makeSession(name, TENANT_SESSION_DEFAULTS);
 }
 
-function makeHandler(sessionStore = makeSessionStore('agent-device-router-typed-error-')) {
+function makeHandler(
+  sessionStore = makeSessionStore('agent-device-router-typed-error-'),
+  deviceRuntimeGateway = lifecycleDeviceRuntimeGateway,
+) {
   return {
     sessionStore,
     handler: createRequestHandler({
@@ -71,7 +75,7 @@ function makeHandler(sessionStore = makeSessionStore('agent-device-router-typed-
       token: 'test-token',
       sessionStore,
       leaseRegistry: new LeaseRegistry(),
-      deviceRuntimeGateway: lifecycleDeviceRuntimeGateway,
+      deviceRuntimeGateway,
       deviceInventoryGateways: createTestDeviceInventoryGateways(),
       trackDownloadableArtifact: () => 'artifact-id',
     }),
@@ -129,6 +133,40 @@ test('fact-owned UNSUPPORTED_OPERATION errors do not fabricate legacy supportedO
   if (response.ok) return;
   expect(response.error.code).toBe('UNSUPPORTED_OPERATION');
   expect(response.error.supportedOn).toBeUndefined();
+});
+
+test('a refused perf frames keeps its supportedOn list and hint through finalization and JSON', async () => {
+  const { sessionStore, handler } = makeHandler(undefined, {
+    ...lifecycleDeviceRuntimeGateway,
+    inspectFacts: async (device, requested) => {
+      const facts = await lifecycleDeviceRuntimeGateway.inspectFacts(device, requested);
+      return {
+        ...facts,
+        operations: {
+          ...facts.operations,
+          perfFrames: {
+            available: false,
+            reason: 'unsupported-provider-mode',
+            hint: 'This provider does not expose performance data.',
+          },
+        },
+      };
+    },
+  });
+  sessionStore.publish('typed-error', makeIosSession('typed-error'));
+
+  const response = JSON.parse(
+    JSON.stringify(await handler(request('perf', { positionals: ['frames'] }))),
+  ) as Awaited<ReturnType<typeof handler>>;
+
+  expect(response.ok).toBe(false);
+  if (response.ok) return;
+  expect(response.error.code).toBe('UNSUPPORTED_OPERATION');
+  expect(response.error.supportedOn).toBeUndefined();
+  expect(response.error.details?.supportedOn).toEqual([...PERF_SUPPORT.perfFrames]);
+  expect(response.error.hint).toMatch(
+    /^This provider does not expose performance data\. perf frames is available on local iOS, local tvOS, macOS, local Android, HarmonyOS, and Limrun Android\.$/,
+  );
 });
 
 test('DEVICE_IN_USE errors are flagged retriable; supportedOn stays absent', async () => {

@@ -16,15 +16,19 @@ export type PathInstall = Readonly<{ path: string; version: string | null }>;
  * expose the mixed-entry trap, and the hint stays about the entry point the
  * user actually reaches.
  */
-export async function probeFirstPathInstall(env: EnvMap): Promise<PathInstall | null> {
+export async function probeFirstPathInstall(
+  env: EnvMap,
+  signal?: AbortSignal,
+): Promise<PathInstall | null> {
   const pathValue = env['PATH'] ?? env['Path'];
   if (!pathValue) return null;
   for (const directory of pathValue.split(path.delimiter)) {
+    signal?.throwIfAborted();
     const trimmedDirectory = directory.trim();
     if (!trimmedDirectory) continue;
     const binaryPath = path.join(trimmedDirectory, INSTALLED_BINARY);
     if (!(await isExecutablePath(binaryPath))) continue;
-    return { path: binaryPath, version: await probeVersion(binaryPath, env) };
+    return { path: binaryPath, version: await probeVersion(binaryPath, env, signal) };
   }
   return null;
 }
@@ -65,9 +69,14 @@ export function agentDeviceCheck(
   return { id: CHECK_ID, status: 'pass', summary, evidence };
 }
 
-async function probeVersion(binaryPath: string, env: EnvMap): Promise<string | null> {
+async function probeVersion(
+  binaryPath: string,
+  env: EnvMap,
+  signal?: AbortSignal,
+): Promise<string | null> {
   try {
     const result = await runCmd(binaryPath, ['--version'], {
+      signal,
       env: { ...env },
       timeoutMs: VERSION_PROBE_TIMEOUT_MS,
       allowFailure: true,

@@ -48,12 +48,20 @@ export async function listDeviceInventory(request: DeviceInventoryRequest): Prom
   return await discoverFrom('providerFirst', request);
 }
 
+/**
+ * Reads one inventory under the request scope. `signal` stops this read earlier than the request
+ * does; the request's own cancellation still applies.
+ */
 export async function readDeviceInventory(
   request: DeviceInventoryRequest,
+  signal?: AbortSignal,
 ): Promise<DeviceInventoryDiscovery> {
   const context = requiredContext();
   context.admitSerial?.(request.serial);
-  const result = await context.providerFirst.discoverWithSource(request, context.requestScope);
+  const result = await context.providerFirst.discoverWithSource(
+    request,
+    narrowedScope(context, signal),
+  );
   return {
     devices: result.devices
       .filter((device) => context.visible?.(device) ?? true)
@@ -62,22 +70,36 @@ export async function readDeviceInventory(
   };
 }
 
+/** Lists local devices under the request scope; `signal` works as in {@link readDeviceInventory}. */
 export async function listLocalDeviceInventory(
   request: DeviceInventoryRequest,
+  signal?: AbortSignal,
 ): Promise<DeviceInfo[]> {
-  return await discoverFrom('localOnly', request);
+  return await discoverFrom('localOnly', request, signal);
 }
 
 async function discoverFrom(
   gateway: 'providerFirst' | 'localOnly',
   request: DeviceInventoryRequest,
+  signal?: AbortSignal,
 ): Promise<DeviceInfo[]> {
   const context = requiredContext();
   context.admitSerial?.(request.serial);
-  const devices = await context[gateway].discover(request, context.requestScope);
+  const devices = await context[gateway].discover(request, narrowedScope(context, signal));
   return devices
     .filter((device) => context.visible?.(device) ?? true)
     .map((device) => ({ ...device }));
+}
+
+function narrowedScope(
+  context: DeviceInventoryContext,
+  signal: AbortSignal | undefined,
+): PlatformRequestScope {
+  if (!signal) return context.requestScope;
+  return {
+    ...context.requestScope,
+    signal: AbortSignal.any([context.requestScope.signal, signal]),
+  };
 }
 
 function requiredContext(): DeviceInventoryContext {

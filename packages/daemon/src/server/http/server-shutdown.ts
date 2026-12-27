@@ -166,7 +166,7 @@ export function createPluginClose(params: {
 }): PluginClose {
   let closing: Promise<ShutdownReport['plugins']> | undefined;
   const cleanupOwners = params.inventory.flatMap((entry) =>
-    entry.state === 'active'
+    entry.state === 'active' && !entry.buildsOnly
       ? [{ provider: entry.provider, backend: entry.backend, platform: entry.platform }]
       : [],
   );
@@ -411,6 +411,9 @@ export async function teardownDaemonSessions(
       return result?.closed ?? false;
     }),
   );
+  await sessionStore
+    .retryMetroCleanup()
+    .catch(() => emitDiagnostic({ phase: 'metro_cleanup_failed', level: 'warn' }));
   await sessionStore.flushJournalRemovals();
   const closedCount = outcomes.filter(Boolean).length;
   return {

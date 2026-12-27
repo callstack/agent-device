@@ -10,6 +10,7 @@ import fc from 'fast-check';
 import { test } from 'vitest';
 import { isValidSelectorExpression, SELECTOR_KEY_NAMES } from '@agent-device/selectors';
 import { PROPERTY_RUNS } from '@agent-device/selectors/snapshot-geometry-fixtures';
+import { REQUEST_TIMEOUT_BUDGET_MARGIN_MS } from './timeout-policy.ts';
 import { parseWaitPositionals, resolveWaitBudgetMs } from './wait-positionals.ts';
 
 function assertInvalid(args: string[], messageFragment: string) {
@@ -106,7 +107,31 @@ test('explicit "text" keyword form bypasses selector-shape rejection entirely', 
   assert.deepEqual(result, { kind: 'text', text: 'label=Open', timeoutMs: 5000 });
 });
 
+test.each([
+  { target: [] },
+  { target: ['text', 'Ready'] },
+  { target: ['@e12'] },
+  { target: ['label="Ready"'] },
+  { target: ['absent', 'label="Loading"'] },
+  { target: ['stable', '500'] },
+])('wait $target leaves room for the request margin', ({ target }) => {
+  const max = 2_147_483_647 - REQUEST_TIMEOUT_BUDGET_MARGIN_MS;
+  assert.equal(resolveWaitBudgetMs([...target, String(max)]), max);
+
+  const oversized = [...target, String(max + 1)];
+  const result = parseWaitPositionals(oversized);
+  assert.ok(result?.kind === 'invalid');
+  assert.equal(result.reason, 'wait-budget-too-long');
+  assert.ok(result.message.includes(String(max)));
+  assert.equal(resolveWaitBudgetMs(oversized), null);
+});
+
 test('a numeric text target keeps its spelling and only a separate operand supplies the budget', () => {
+  assert.deepEqual(parseWaitPositionals(['text', '2147483648']), {
+    kind: 'text',
+    text: '2147483648',
+    timeoutMs: null,
+  });
   assert.deepEqual(parseWaitPositionals(['text', '0042']), {
     kind: 'text',
     text: '0042',

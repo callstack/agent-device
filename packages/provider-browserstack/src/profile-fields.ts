@@ -21,6 +21,7 @@ export const BROWSERSTACK_PROFILE_FIELDS: ProviderProfileFieldDeclaration = {
     providerNoResignApp: 'consumed',
     providerNetworkLogs: 'refused',
     providerNetworkHosts: 'refused',
+    providerEgressHosts: 'refused',
     awsProjectArn: 'refused',
     awsDeviceArn: 'refused',
     awsAppArn: 'refused',

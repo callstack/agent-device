@@ -93,8 +93,8 @@ With `coordinateUnit: 'dp'`:
 
 Each request finds its own density, and nothing carries over to the next request:
 
-- A request that captures, such as `snapshot`, `find`, a cropped screenshot, or `--settle`, converts its result with the density its own capture measured. Another request never sees that density, even one that runs at the same time.
-- Otherwise, the device answers one density read made for the request: `adb shell wm density` on a local device or a Limrun emulator, and UiAutomator2's `mobile: deviceInfo` on a WebDriver device such as BrowserStack or TestMu AI. A request that sends coordinates makes this read before it dispatches.
+- A request that captures, such as `snapshot`, `find`, a screenshot, or `--settle`, converts its result with the density its own capture measured. Another request never sees that density, even one that runs at the same time.
+- Otherwise, the device answers one density read made for the request. A local device or a Limrun emulator answers through the running Android helper session, else `adb shell wm density`. A WebDriver device such as BrowserStack or TestMu AI answers UiAutomator2's `mobile: deviceInfo`. A request that sends coordinates makes this read before it dispatches.
 - When neither answers, it uses the `coordinateDensity` you pass, the `pixelDensity` of an earlier `coordinates` label. A Revyl device has no density read, so its geometry is labeled `px` and a dp request that sends geometry needs `coordinateDensity`.
 
 So a `fold`, a reboot, another emulator on the same serial, or a `wm density` change takes effect on the next request. A `coordinateDensity` you pass is used only when the device answers no read, and it stays as you sent it, so take it from a recent label. A daemon that supports dp advertises the `android-dp-coordinates` capability. The client refuses a dp request to a daemon that does not advertise it with `dp_coordinates_unsupported`, before anything is sent.
@@ -278,6 +278,8 @@ await client.command.clipboard({
   text: 'hello from Node',
 });
 
+await client.command.voiceover();
+
 await client.command.back({
   mode: 'system',
 });
@@ -324,6 +326,8 @@ await client.command.fold({
 });
 ```
 
+`voiceover` requires an open app session on iOS or iPadOS 27 or later and an Apple runner built with Swift 6.4 or later. The result includes `enabled` and optional `speech`. See [VoiceOver](/docs/commands#voiceover).
+
 `fold` accepts either `pose` or `keyframes`. Keyframes use linear interpolation at roughly 60 updates per second; repeat an angle to hold it. Timestamps must start at zero and increase strictly, with 2–64 frames and a final timestamp no greater than 60,000ms. Angles must be finite and between 0° and 180°. The final timestamp bounds motion, excluding helper preparation and final hinge verification. A custom final angle is verified within 0.5°; interior angles must also settle. Cancellation stops the motion at its current angle. Re-snapshot afterwards, including after interrupted motion. Android emulators accept `pose` only.
 
 `hardwareButton` presses one phone hardware key once: `button` is `'volume-up'`, `'volume-down'`, `'power'`, `'mute'`, `'sleep'`, `'wake'`, `'media-play-pause'`, `'media-next'`, `'media-previous'`, `'media-rewind'`, or `'media-fast-forward'`. It takes no hold duration and activates no app; the result reports the dispatched press, not the OS reaction. Android presses all eleven on phones and tablets; a physical iPhone or iPad presses volume only; iOS Simulators, Android TV, and tvOS refuse (use `tvRemote` on TV targets). `sleep` and `wake` are the explicit Android events that turn the screen off or on; `power` toggles it.
@@ -346,7 +350,7 @@ await client.interactions.scroll({ direction: 'down', postGestureStabilization: 
 await client.command.wait({ text: 'Order total', timeoutMs: 5_000 });
 ```
 
-`tvRemote` is TV-only. Android TV accepts the navigation buttons, named volume, power, media, channel, and color keys, and `android-keycode:N`. tvOS and Vega OS accept only `up`, `down`, `left`, `right`, `select`, `menu`, `home`, and `back`; other buttons fail with `UNSUPPORTED_OPERATION`. Phones and WebDriver sessions are unsupported. See [TV targets](/docs/commands#tv-targets) for the full button list and hold behavior.
+`tvRemote` is TV-only. Android TV accepts the navigation buttons, named volume, power, media, channel, and color keys, and `android-keycode:N`. tvOS accepts only `up`, `down`, `left`, `right`, `select`, `menu`, `home`, and `back`, and Vega OS accepts those and `channel-up` and `channel-down`; other buttons fail with `UNSUPPORTED_OPERATION`. Phones and WebDriver sessions are unsupported. See [TV targets](/docs/commands#tv-targets) for the full button list and hold behavior.
 
 Vega OS client support covers the VVD and Vega OS TV hardware in developer mode: device discovery, app open/close, `back`, `home`, `tvRemote`, `snapshot`, `tap`, `fill`, `type`, and keyboard dismissal. Selector-based interactions work, because `find`, `get`, `is`, and `wait` resolve against the same `snapshot` tree. `snapshot`, `tap`, `fill`, `type`, and keyboard dismissal need `vda` from the Vega SDK to reach the device. Without it they refuse with a typed `vega-vda-*` reason, while app open/close, `back`, `home`, and `tvRemote` fall back to the Vega CLI. Run `agent-device plugins add @agent-device/vega` in the same state directory the client uses. Screenshot, scroll and gestures, long press, focus-by-point, other capture, install, logging, and performance methods report unsupported for Vega targets. Fire TV devices that run Fire OS use the Android client methods as Android TV devices.
 
@@ -367,6 +371,7 @@ Supported command methods:
 - `telephony`
 - `keyboard`
 - `clipboard`
+- `voiceover`
 - `tvRemote`
 - `reactNative`
 - `doctor`
@@ -461,7 +466,7 @@ Pass `platform: 'web'`, `'macos'`, `'ios'` (simulators), or `'android'` (emulato
 `client.observability.perf()` requires an options object with an explicit `area`; a call without one fails with an error that names the replacement. The option shapes mirror the `perf` CLI forms:
 
 - Frame health: `{ area: 'frames' }`
-- Memory: `{ area: 'memory', action: 'sample' }`, or `{ area: 'memory', action: 'snapshot', kind: 'android-hprof' | 'memgraph', out }` to write an artifact to disk
+- Memory: `{ area: 'memory', action: 'sample' }`, or `{ area: 'memory', action: 'snapshot', kind: 'android-hprof' | 'memgraph' | 'memory-report', out }` to write an artifact to disk. `memory-report` is the Limrun iOS kind; Limrun iOS has no `memgraph`
 - CPU profile: `{ area: 'cpu', subject: 'profile', action: 'start' | 'stop' | 'report', kind: 'xctrace' | 'simpleperf', out }`
 - Trace: `{ area: 'trace', action: 'start' | 'stop', kind: 'perfetto' | 'xctrace', out }`
 

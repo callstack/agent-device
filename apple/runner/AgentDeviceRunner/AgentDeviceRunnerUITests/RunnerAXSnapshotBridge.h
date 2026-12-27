@@ -46,7 +46,9 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
 
 /// The capture behind `snapshotTreeForApplication:`, for an AX client and target application
 /// element that are already resolved. Every request, extension, and custom-action decision happens
-/// here; the application entry point only resolves the two identities.
+/// here; the application entry point only resolves the two identities. A child is omitted only if it has
+/// a native element reference and its published content, including descendants, is identical to
+/// that of the last kept sibling with the same reference.
 + (NSDictionary<NSString *, id> *)snapshotTreeWithClient:(id)axClient
                                                   target:(id)target
                                                 maxDepth:(NSInteger)maxDepth
@@ -108,14 +110,18 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
   NS_SWIFT_NAME(processIdentifierOfElement(at:));
 
 /// The element that testmanagerd hit-tests at a screen point, then its accessibility ancestors,
-/// nearest first. Each entry holds `rect` and, when set, `identifier` and `label`. The walk
-/// ends at the first element larger than `targetFrame` that holds it, or at the root. Call it
+/// nearest first. Each entry holds `rect` and, when set, `identifier`, `label`, `automationType`
+/// (`XCUIElement.ElementType` raw value), and `isRemote` (when the element belongs to a process
+/// other than `appProcessID`). While no remote element has been seen, the walk ends at the first
+/// element larger than `targetFrame` that holds it; once a remote element is seen, it keeps
+/// walking up through in-process ancestors to the root so host offsets match snapshots. Call it
 /// on the main thread. Nil when the hit test or any read fails, when the walk visits
-/// `RunnerAXTouchReceiverMaxElements` (32) elements without ending, or when it does not end
+/// `RunnerAXTouchReceiverMaxElements` (128) elements without ending, or when it does not end
 /// within one second.
 + (nullable NSArray<NSDictionary<NSString *, id> *> *)touchReceiverChainAtPoint:(CGPoint)point
                                                                     targetFrame:(CGRect)targetFrame
-  NS_SWIFT_NAME(touchReceiverChain(at:targetFrame:));
+                                                                   appProcessID:(NSInteger)appProcessID
+  NS_SWIFT_NAME(touchReceiverChain(at:targetFrame:appProcessID:));
 
 /// The frontier-extension loop, exposed for the runner unit bundle: a frontier whose element
 /// vanished or whose re-rooted request fails must count as missed, never as drained.

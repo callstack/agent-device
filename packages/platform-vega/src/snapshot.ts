@@ -97,7 +97,7 @@ function buildVegaSnapshot(root: XmlNode, options: SnapshotOptions): VegaSnapsho
       } else {
         const node = vegaNode(
           element.attributes,
-          { text: textOf(element), isPassword: isPasswordField(element) },
+          { text: textOf(element), traits: traitsOf(element) },
           nodes.length,
           depth,
           parentIndex,
@@ -186,11 +186,27 @@ function inScreenOrder(children: readonly XmlNode[]): XmlNode[] {
   return ordered;
 }
 
-function isPasswordField(element: XmlNode): boolean {
+type VegaTraits = ReadonlyMap<string, Readonly<Record<string, string>>>;
+
+function traitsOf(element: XmlNode): VegaTraits {
   const traits = element.children.find((child) => child.name === 'traits');
-  const editable = traits?.children.find((child) => child.name === 'editable');
+  return new Map(traits?.children.map((trait) => [trait.name, trait.attributes]));
+}
+
+function isPasswordField(traits: VegaTraits): boolean {
+  const editable = traits.get('editable');
   // Vega marks a secure field `hidden`, keeping its `inputType` as text.
-  return editable?.attributes.hidden === 'true' || editable?.attributes.inputType === 'password';
+  return editable?.hidden === 'true' || editable?.inputType === 'password';
+}
+
+/**
+ * Vega OS 2.0 keeps `showingHintText` true after text is typed into a field that showed a placeholder;
+ * only a placeholder leaves the caret at 0.
+ */
+export function isShowingVegaPlaceholder(
+  editable: Readonly<Record<string, string>> | undefined,
+): boolean {
+  return editable?.showingHintText === 'true' && Number(editable.selectionEnd ?? 0) === 0;
 }
 
 function textOf(element: XmlNode): string | undefined {
@@ -225,7 +241,7 @@ function moveFieldIdentityToEditable(nodes: RawSnapshotNode[]): void {
 
 function vegaNode(
   attributes: Record<string, string>,
-  { text, isPassword }: { text: string | undefined; isPassword: boolean },
+  { text, traits }: { text: string | undefined; traits: VegaTraits },
   index: number,
   depth: number,
   parentIndex: number | undefined,
@@ -235,10 +251,11 @@ function vegaNode(
   return {
     index,
     type: attributes.role ?? 'view',
-    ...textFieldsOf(attributes, { text, isPassword }),
+    ...textFieldsOf(attributes, { text, traits }),
     ...(attributes.test_id ? { identifier: attributes.test_id } : {}),
     rect: { x: Number(attributes.x ?? 0), y: Number(attributes.y ?? 0), width, height },
-    enabled: true,
+    enabled: traits.get('enableable')?.enabled !== 'false',
+    ...stateFieldsOf(traits),
     focused: attributes.focused === 'true',
     visibleToUser: width > 0 && height > 0 && attributes.alpha !== '0',
     hittable: attributes.clickable === 'true' || attributes.focusable === 'true',
@@ -247,18 +264,45 @@ function vegaNode(
   };
 }
 
-/** A field's text is its value, never its label; a password field's text is reported as neither. */
+function stateFieldsOf(traits: VegaTraits): Pick<RawSnapshotNode, 'checked' | 'selected'> {
+  const checkable = traits.get('checkable');
+  const switchable = traits.get('switchable');
+  const selectable = traits.get('selectable');
+  return {
+    ...(checkable
+      ? { checked: checkable.mixed === 'true' ? 'mixed' : checkable.checked === 'true' }
+      : switchable
+        ? { checked: switchable.on === 'true' }
+        : {}),
+    ...(selectable ? { selected: selectable.selected === 'true' } : {}),
+  };
+}
+
+/**
+ * A field's typed text is its value, never its label; a password field's text is reported as neither. A shown
+ * placeholder is no value, and labels a field that has no description, so selectors still find it by that text.
+ */
 function textFieldsOf(
   attributes: Record<string, string>,
-  { text, isPassword }: { text: string | undefined; isPassword: boolean },
-): Pick<RawSnapshotNode, 'label' | 'editable' | 'password' | 'value'> {
+  { text, traits }: { text: string | undefined; traits: VegaTraits },
+): Pick<
+  RawSnapshotNode,
+  'label' | 'editable' | 'password' | 'value' | 'hintShowing' | 'placeholder'
+> {
   if (attributes.editable !== 'true') {
     const label = attributes.description || text;
     return label ? { label } : {};
   }
-  return {
-    ...(attributes.description ? { label: attributes.description } : {}),
-    editable: true,
-    ...(isPassword ? { password: true } : text ? { value: text } : {}),
-  };
+  const described = attributes.description ? { label: attributes.description } : {};
+  if (isPasswordField(traits)) return { ...described, editable: true, password: true };
+  if (isShowingVegaPlaceholder(traits.get('editable'))) {
+    return {
+      ...(text ? { label: text, placeholder: text } : {}),
+      ...described,
+      editable: true,
+      value: '',
+      hintShowing: true,
+    };
+  }
+  return { ...described, editable: true, ...(text ? { value: text } : {}) };
 }

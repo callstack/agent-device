@@ -26,6 +26,7 @@ const reloadPath = ${JSON.stringify(reloadPath)}
 const server = http.createServer((req, res) => {
   if (req.url === "/status") {
     res.statusCode = 200
+    res.setHeader("X-React-Native-Project-Root", process.cwd())
     res.end("packager-status:running")
     return
   }

@@ -8,6 +8,17 @@ import {
 const CROP_WARNING =
   'CROP_PARTIAL_INTERSECTION: the selector frame extends past the captured image; the crop was clipped to the image frame';
 
+test('the SDK keeps the simulator screenshot source only for a recognized renderer', () => {
+  for (const source of ['display', 'simctl', 'xctest', 'unrelated']) {
+    const result = normalizeScreenshotCaptureResult(
+      { path: '/tmp/screenshot.png', simulatorCaptureSource: source },
+      'qa',
+    );
+    if (source === 'unrelated') assert.ok(!('simulatorCaptureSource' in result));
+    else assert.equal(result.simulatorCaptureSource, source);
+  }
+});
+
 test('normalizeScreenshotCaptureResult surfaces response-level warnings', () => {
   const result = normalizeScreenshotCaptureResult(
     {

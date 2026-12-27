@@ -137,6 +137,8 @@ export type ReplayTestRunReplayParams = {
   requestId?: string;
   artifactsDir?: string;
   artifactPaths?: Set<string>;
+  /** Suggest a single file name for the attempt copy of an artifact the run already collected. */
+  onArtifactName?: (sourcePath: string, fileName: string) => void;
   tracePath?: string;
   /**
    * Appends one event to this attempt's timing trace. The host records video lifecycle events

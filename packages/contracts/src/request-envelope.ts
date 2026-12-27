@@ -85,6 +85,7 @@ export type InternalRequestOptions = InternalClientConfig &
     saveScript?: boolean | string;
     /** #1258: overwrite an existing --save-script target instead of refusing. Alias: --overwrite. */
     force?: boolean;
+    metroReverse?: boolean;
     testIme?: boolean;
     noRecord?: boolean;
     /** Fill-only script parameter name used to publish `${VAR}` instead of literal text. */

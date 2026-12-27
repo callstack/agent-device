@@ -1,5 +1,3 @@
-import type { CliFlags } from '@agent-device/contracts/command';
-import type { AgentDeviceClient } from '@agent-device/command-surface';
 import { isClientBackedCliCommandName, type ClientBackedCliCommandName } from './client-backed.ts';
 import type { ClientCommandHandlerMap, ClientCommandParams } from './router-types.ts';
 
@@ -25,20 +23,9 @@ const dedicatedCliCommandHandlerLoaders = {
   record: async () => (await import('./recording.ts')).recordingCommand,
 } satisfies ClientCommandHandlerMap;
 
-export async function tryRunClientBackedCommand(params: {
-  host: ClientCommandParams['host'];
-  command: string;
-  positionals: string[];
-  flags: CliFlags;
-  client: AgentDeviceClient;
-  debug?: boolean;
-  replayTestReporterRuntime?: ClientCommandParams['replayTestReporterRuntime'];
-  commandProgress?: ClientCommandParams['commandProgress'];
-  leaseDevice?: ClientCommandParams['leaseDevice'];
-  claimedConnection?: ClientCommandParams['claimedConnection'];
-  claimedConnectionStateDir?: string;
-  clientFor?: ClientCommandParams['clientFor'];
-}): Promise<boolean> {
+export async function tryRunClientBackedCommand(
+  params: ClientCommandParams & { command: string },
+): Promise<boolean> {
   const flags = { ...params.flags };
   const loadDedicatedHandler =
     dedicatedCliCommandHandlerLoaders[

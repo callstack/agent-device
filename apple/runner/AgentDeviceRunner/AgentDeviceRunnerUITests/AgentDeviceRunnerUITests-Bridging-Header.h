@@ -18,6 +18,11 @@
 #if __has_include("UnitTests/RunnerEdgeContactTesting.h")
 #import "UnitTests/RunnerEdgeContactTesting.h"
 #endif
+// The bridge's private reader plumbing, so the unit bundle can pin what the reader copies
+// verbatim (#5641).
+#if __has_include("UnitTests/RunnerAXSnapshotBridge+Internal.h")
+#import "UnitTests/RunnerAXSnapshotBridge+Internal.h"
+#endif
 
 #if __has_include("UnitTests/RunnerSnapshotBridgeTesting.h")
 #import "UnitTests/RunnerSnapshotBridgeTesting.h"

@@ -35,6 +35,7 @@ export async function createLimrunRuntimeDependencies(
   return {
     clientVersion: host.clientVersion,
     android: {
+      bindRuntimeHints: android.bindRuntimeHints,
       bindPerformance: android.bindPerformance,
       bindDeployment: android.bindDeployment,
       createInteractor: android.createLeaseInteractor,
@@ -48,6 +49,9 @@ export async function createLimrunRuntimeDependencies(
       forceStopApp: android.forceStopApp,
       deviceAdbInvocation: android.deviceAdbInvocation,
       hostAdbInvocation: android.hostAdbInvocation,
+      createAdbRoute: () => android.createAdbRoute(),
+      closeAdbRoute: android.closeAdbRoute,
+      excludeHostSerial: android.excludeHostSerial,
       classifyAdbFailure: android.classifyAdbFailure,
       adbError: async (message, result, invocation) =>
         android.adbError(message, result, invocation),
@@ -72,7 +76,9 @@ export async function createLimrunRuntimeDependencies(
 }
 
 /** The capabilities the daemon adds to a `setup` host; refuses a host without them. */
-function requireHostCapabilities(host: DeviceProviderPluginHost): ProviderHostCapabilities {
+function requireHostCapabilities(
+  host: DeviceProviderPluginHost,
+): Omit<ProviderHostCapabilities, 'loadHarmony'> {
   const { stateDir, loadAndroid, loadApple, loadHostKit } = host;
   if (stateDir !== undefined && loadAndroid && loadApple && loadHostKit)
     return { stateDir, loadAndroid, loadApple, loadHostKit };

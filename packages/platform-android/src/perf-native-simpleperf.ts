@@ -21,7 +21,6 @@ import {
   ANDROID_NATIVE_MAX_SECONDS,
   ANDROID_NATIVE_PROFILE_TIMEOUT_MS,
   ANDROID_NATIVE_REMOTE_DIR,
-  ANDROID_PERF_TIMEOUT_MS,
   ANDROID_SIMPLEPERF_METHOD,
   type AndroidNativePerfOptions,
   type AndroidNativePerfSession,
@@ -44,7 +43,7 @@ export async function startAndroidSimpleperfProfile(
   const remotePath = buildAndroidNativeRemotePath(packageName, 'cpu.perf.data');
   let profilerPid: string;
   try {
-    profilerPid = await startAndroidSimpleperfBackgroundTool(adb, appPid, remotePath, packageName);
+    profilerPid = await startAndroidSimpleperfBackgroundTool(adb, remotePath, packageName);
   } catch (error) {
     await cleanupAndroidRemotePath(adb, remotePath);
     throw error;
@@ -125,17 +124,17 @@ export async function writeAndroidSimpleperfReport(
   };
 }
 
+// Simpleperf records only from the app's own context, which a debuggable or profileable app
+// permits on every build; any other app gets the typed start error and its hint.
 async function startAndroidSimpleperfBackgroundTool(
   adb: AndroidAdbExecutor,
-  appPid: string,
   remotePath: string,
   packageName: string,
 ): Promise<string> {
   try {
-    const target = await resolveSimpleperfRecordTarget(adb, appPid, packageName);
     const result = await runAdbShell(
       adb,
-      [shellFragment(buildSimpleperfStartCommand(target, remotePath))],
+      [shellFragment(buildSimpleperfStartCommand(['--app', packageName], remotePath))],
       {
         timeoutMs: ANDROID_NATIVE_PROFILE_TIMEOUT_MS,
       },
@@ -150,19 +149,6 @@ async function startAndroidSimpleperfBackgroundTool(
   } catch (error) {
     throw annotateAndroidNativePerfError('start', 'simpleperf', packageName, error);
   }
-}
-
-// On `user` builds shell cannot attach to an app pid; `--app` records from the app's own context.
-async function resolveSimpleperfRecordTarget(
-  adb: AndroidAdbExecutor,
-  appPid: string,
-  packageName: string,
-): Promise<string[]> {
-  const result = await runAdbShell(adb, ['getprop', 'ro.build.type'], {
-    allowFailure: true,
-    timeoutMs: ANDROID_PERF_TIMEOUT_MS,
-  });
-  return result.stdout.trim() === 'user' ? ['--app', packageName] : ['-p', appPid];
 }
 
 function buildSimpleperfStartCommand(target: string[], remotePath: string): string {

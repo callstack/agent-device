@@ -143,7 +143,7 @@ function parseMemoryRequest(
   if (kind !== undefined && !isPerfMemoryKind(kind)) {
     throw new AppError(
       'INVALID_ARGS',
-      'perf memory snapshot --kind must be android-hprof or memgraph',
+      'perf memory snapshot --kind must be android-hprof, memgraph, or memory-report',
     );
   }
   return Object.freeze({

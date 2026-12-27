@@ -13,12 +13,13 @@ export type VegaExecutableHost = Readonly<{
 }>;
 
 /** One lookup: PATH first, then the host home's default install, else nothing. */
-export function resolveVegaExecutable(host: VegaExecutableHost): Promise<string | undefined> {
-  return lookupVegaExecutable(host);
-}
-
-async function lookupVegaExecutable(host: VegaExecutableHost): Promise<string | undefined> {
+export async function resolveVegaExecutable(
+  host: VegaExecutableHost,
+  signal?: AbortSignal,
+): Promise<string | undefined> {
+  signal?.throwIfAborted();
   if (await host.which('vega')) return 'vega';
+  signal?.throwIfAborted();
   if (host.homeDirectory === undefined) return undefined;
   const defaultInstall = vegaDefaultInstallPath(host.homeDirectory);
   return (await host.isExecutableFile(defaultInstall)) ? defaultInstall : undefined;

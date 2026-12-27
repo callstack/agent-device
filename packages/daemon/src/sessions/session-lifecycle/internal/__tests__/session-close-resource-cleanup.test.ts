@@ -69,7 +69,7 @@ test('close stops Android snapshot helper session before deleting session', asyn
   });
 
   expect(response?.ok).toBe(true);
-  expect(platformCleanup.stopSnapshotHelper).toHaveBeenCalledWith(device);
+  expect(platformCleanup.stopSnapshotHelper).toHaveBeenCalledWith(device, 'local-claim');
   expect(sessionStore.get(sessionName)).toBeUndefined();
 });
 

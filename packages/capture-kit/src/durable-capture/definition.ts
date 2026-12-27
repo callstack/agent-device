@@ -22,6 +22,8 @@ export type DurableCaptureSessionBinding<K extends string, H extends AsyncDispos
   address: string;
   sessionDir: string;
   read(): DurableCaptureSessionResource<K, H> | undefined;
+  /** The resource this session lifetime holds now; nothing once a successor replaced it. */
+  readCurrent(): DurableCaptureSessionResource<K, H> | undefined;
   assertAdoptable(): void;
   canPersist(): boolean;
   adopt(resource: DurableCaptureSessionResource<K, H>): void;

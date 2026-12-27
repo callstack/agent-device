@@ -14,7 +14,7 @@ export type PluginConnectionCallbacks = Readonly<{
 }>;
 
 export type RegisteredConnection = PluginConnectionCallbacks &
-  Readonly<{ capabilities: PluginConnection['capabilities'] }>;
+  Pick<PluginConnection, 'capabilities' | 'profileFacts'>;
 
 // A plugin declares its connection capabilities in code, so a store plugin answers only once its
 // package has loaded. A client loads the store once per process through primePluginConnections;
@@ -25,6 +25,7 @@ type PrimedStore = Readonly<{
   connections: ReadonlyMap<string, RegisteredConnection>;
   inventory: readonly PluginInventoryEntry[];
   hostedAttachments: ResolvedProviderPlugins['hostedAttachments'];
+  builders: ResolvedProviderPlugins['builders'];
 }>;
 const primed = new Map<string, PrimedStore>();
 
@@ -42,6 +43,7 @@ export async function primePluginConnections(
   ]);
   primed.set(resolveUserConfigPath(env), {
     connections: resolved.connections,
+    builders: resolved.builders,
     inventory: resolved.inventory(),
     hostedAttachments: new Map(
       [...resolved.hostedAttachments.keys()].flatMap((name) => {
@@ -50,6 +52,10 @@ export async function primePluginConnections(
       }),
     ),
   });
+}
+
+export function primedPluginBuilder(provider: string, env: NodeJS.ProcessEnv) {
+  return primed.get(resolveUserConfigPath(env))?.builders.get(provider);
 }
 
 /** Drops the primed store, so the next prime reads a plugin set that this process changed. */

@@ -31,7 +31,8 @@ import type {
   DaemonResponse,
   DaemonResponseData,
 } from '@agent-device/kernel/contracts';
-import { isDeviceRotation, type DeviceRotation } from '@agent-device/contracts/device';
+import { isDeviceRotation } from '@agent-device/contracts/capture';
+import type { DeviceRotation } from '@agent-device/contracts/device';
 import {
   claimRequestDiagnosticsRecord,
   requestArtifactOwner,
@@ -190,6 +191,12 @@ function finalizeFailureResponse(
     response.error.hint ??
     (typeof response.error.details?.hint === 'string' ? response.error.details.hint : undefined);
   const hint = sessionSelectorOpenHint(req, code, existingHint) ?? existingHint;
+  // A string is the legacy top-level summary; a list stays in `details` as the handler set it.
+  const legacySupportedOn =
+    response.error.supportedOn ??
+    (typeof response.error.details?.supportedOn === 'string'
+      ? response.error.details.supportedOn
+      : undefined);
   const normalizedError = normalizeError(
     new AppError(code, response.error.message, {
       ...(response.error.details ?? {}),
@@ -202,11 +209,7 @@ function finalizeFailureResponse(
         (typeof response.error.details?.retriable === 'boolean'
           ? response.error.details.retriable
           : undefined),
-      supportedOn:
-        response.error.supportedOn ??
-        (typeof response.error.details?.supportedOn === 'string'
-          ? response.error.details.supportedOn
-          : undefined),
+      ...(legacySupportedOn === undefined ? {} : { supportedOn: legacySupportedOn }),
     }),
     {
       diagnosticId: details.diagnosticId,

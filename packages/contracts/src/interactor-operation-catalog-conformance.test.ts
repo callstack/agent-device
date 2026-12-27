@@ -29,6 +29,7 @@ const EXPECTATIONS: {
   setOrientation: { method: 'setOrientation', input: { rotation: 'portrait' } },
   unlockOrientation: { method: 'unlockOrientation', input: {} },
   tvRemote: { method: 'tvRemote', input: { button: 'select' } },
+  voiceOver: { method: 'voiceOver', input: {} },
   keyboardStatus: { method: 'keyboardStatus', input: {} },
   keyboardDismiss: { method: 'keyboardDismiss', input: {} },
   keyboardEnter: { method: 'keyboardEnter', input: {} },
@@ -87,6 +88,7 @@ function bindCatalogOperation(
   source: Parameters<CatalogDefinition['bind']>[1],
 ): BoundOperation {
   const operations: Partial<PlatformRuntimeOperations> = definition.bind(signal, source);
+  expect(Object.keys(operations)).toEqual([definition.operation]);
   const bound = operations[definition.operation] as BoundOperation | undefined;
   expect(bound, `${definition.operation} binds its own operation`).toBeTypeOf('function');
   return bound as BoundOperation;
@@ -121,6 +123,8 @@ test('a provider binding drives its own resolved interactor', async () => {
     expect(method, definition.operation).toHaveBeenCalledOnce();
     if (definition.operation === 'keyboardPress') {
       expect(method).toHaveBeenCalledWith(EXPECTATIONS.keyboardPress.input);
+    } else if (definition.operation === 'voiceOver') {
+      expect(method).toHaveBeenCalledWith();
     }
   }
 });

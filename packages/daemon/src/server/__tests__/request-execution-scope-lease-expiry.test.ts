@@ -137,7 +137,7 @@ test.each(['rebuild', 'retire'] as const)(
     } else store.update(original, { appName: 'latest' });
     resume();
     await running;
-    expect(stopSnapshotHelper).toHaveBeenCalledExactlyOnceWith(original.session.device);
+    expect(stopSnapshotHelper).toHaveBeenCalledExactlyOnceWith(original.session.device, 'lease');
     expect(store.requireCurrent(decoy)).toBe(decoy.session);
     if (successor) expect(store.requireCurrent(successor)).toBe(successor.session);
     else expect(store.lookup(address)).toBeUndefined();

@@ -4,9 +4,10 @@ import { EventEmitter } from 'node:events';
 import net from 'node:net';
 import { PassThrough } from 'node:stream';
 import { test, vi } from 'vitest';
-import type {
-  AndroidAdbProcess,
-  AndroidAdbProvider,
+import {
+  createAndroidAdbRoute,
+  type AndroidAdbProcess,
+  type AndroidAdbProvider,
 } from '@agent-device/platform-android/mechanics';
 import { ANDROID_IME_HELPER_FIXTURE_ARTIFACT } from '../../../src/__tests__/test-utils/android-ime-helper.ts';
 import {
@@ -433,8 +434,11 @@ async function withFillScenario(
   device: Device,
   run: (scenario: { daemon: ProviderScenarioHarness; device: Device }) => Promise<void>,
 ): Promise<void> {
+  // The device's lease route: every request of the scenario reaches the device through it, so
+  // the helper session one request starts serves the next.
+  const route = createAndroidAdbRoute();
   const daemon = await createProviderScenarioHarness({
-    androidAdbProvider: () => createAdbProvider(device),
+    androidAdbProvider: () => ({ ...createAdbProvider(device), route }),
     deviceInventoryProvider: async () => [PROVIDER_SCENARIO_ANDROID],
   });
   try {

@@ -1,3 +1,4 @@
+import { startConnectTimings } from '../cli/connection/connect-timings.ts';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { mkdtempForTestSync, selectPlugin } from '@agent-device/test-kit';
 import type { DaemonResponse } from '@agent-device/daemon-client';
@@ -56,6 +57,17 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+test('only the receipt includes a running stage, without closing it', () => {
+  const timings = startConnectTimings();
+  const end = timings.begin('commit');
+  clock += 12;
+  expect(timings.entries()).toEqual([]);
+  expect(timings.receiptTimings()).toEqual([{ stage: 'commit', ms: 12 }]);
+  clock += 5;
+  end();
+  expect(timings.entries()).toEqual([{ stage: 'commit', ms: 17 }]);
 });
 
 const CREATE_MS = 700;

@@ -1,3 +1,4 @@
+import { stagePluginTarball } from '../release-package-smoke.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -12,7 +13,9 @@ test('the packed Limrun plugin includes its SDK, declares the external runtime, 
   try {
     const tarball = path.join(directory, 'limrun.tgz');
     const cwd = path.resolve(import.meta.dirname, '../../packages/provider-limrun');
-    execFileSync('pnpm', ['pack', '--out', tarball], { cwd, stdio: 'pipe' });
+    stagePluginTarball(cwd, tarball, () =>
+      execFileSync('pnpm', ['pack', '--out', tarball], { cwd, stdio: 'pipe' }),
+    );
     execFileSync('tar', ['-xf', tarball, '-C', directory]);
     const packed = path.join(directory, 'package');
     const manifest = JSON.parse(fs.readFileSync(path.join(packed, 'package.json'), 'utf8'));

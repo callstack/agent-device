@@ -89,6 +89,10 @@ const DRIVEN_COMMANDS: Record<string, DriveSpec> = {
   [PUBLIC_COMMANDS.uninstall]: () => one(['com.example.demo']),
   [PUBLIC_COMMANDS.installFromSource]: ({ appPath }) => one([appPath]),
   [PUBLIC_COMMANDS.push]: ({ tmpDir }) => one([path.join(tmpDir, 'push-src.txt'), '/tmp/dest']),
+  [PUBLIC_COMMANDS.pull]: ({ tmpDir }) =>
+    one(['state.json', path.join(tmpDir, 'pulled.json')], {
+      appGroup: 'group.com.example.shared',
+    }),
   [PUBLIC_COMMANDS.triggerAppEvent]: () => one(['url', 'https://example.com']),
   [PUBLIC_COMMANDS.reactNative]: () => one(['reload']),
 
@@ -111,6 +115,7 @@ const DRIVEN_COMMANDS: Record<string, DriveSpec> = {
   [PUBLIC_COMMANDS.settings]: () => one(['appearance', 'dark']),
   [PUBLIC_COMMANDS.clipboard]: () => one(['read']),
   [PUBLIC_COMMANDS.keyboard]: () => one(['dismiss']),
+  [PUBLIC_COMMANDS.voiceover]: () => one(),
 
   // -- interactions / gestures --
   [PUBLIC_COMMANDS.click]: () => one(['10', '10']),

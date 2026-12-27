@@ -6,10 +6,13 @@ import {
 } from './snapshot-helper-session-lifecycle.ts';
 import { emitDiagnostic, getDiagnosticsMeta } from '@agent-device/host-kit/diagnostics';
 import { getRequestDeadlineMs } from '@agent-device/host-kit/request';
-import { getAndroidSnapshotHelperSessionDeviceKey } from './snapshot-helper-retirement.ts';
+import {
+  bindAndroidHelperRoute,
+  getAndroidSnapshotHelperSessionDeviceKey,
+} from './snapshot-helper-retirement.ts';
 import { runAndroidSnapshotHelperSessionTouchCommand } from './snapshot-helper-session.ts';
 import {
-  prepareAndroidAutomationHelper,
+  planAndroidAutomationHelper,
   androidAutomationHelperIdentity,
 } from './automation-helper-artifact.ts';
 
@@ -20,9 +23,10 @@ export type AndroidHelperInput =
 
 type AndroidAutomationRequest =
   | { action: 'input'; input: AndroidHelperInput }
-  | { action: 'app'; input: { kind: 'open'; packageName: string } }
+  | { action: 'app'; input: { kind: 'open'; packageName: string }; signal: AbortSignal }
   | { action: 'screenshot' }
-  | { action: 'focus' };
+  | { action: 'focus' }
+  | { action: 'density'; signal?: AbortSignal };
 
 type AndroidHelperFocus = { focusedPackage?: string; windowType?: string };
 /**
@@ -32,7 +36,7 @@ type AndroidHelperFocus = { focusedPackage?: string; windowType?: string };
  */
 export type AndroidHelperScreenshot = {
   png: Buffer;
-  displays?: { count: number; rotationIndex?: number };
+  displays?: { count: number; rotationIndex?: number; pixelDensity?: number };
 };
 type AndroidHelperAppResult =
   | { kind: 'component-unavailable' }
@@ -45,6 +49,7 @@ const ACTION_POLICY = {
   app: { mutation: true, timeoutMs: 30_000 },
   screenshot: { mutation: false, timeoutMs: 30_000 },
   focus: { mutation: false, timeoutMs: 2_000 },
+  density: { mutation: false, timeoutMs: 2_000 },
 } as const;
 
 /** The helper must answer input this long before the host timeout so its typed result arrives. */
@@ -72,25 +77,37 @@ export function runAndroidAutomationHelper(
 ): Promise<AndroidHelperFocus | undefined>;
 export function runAndroidAutomationHelper(
   device: DeviceInfo,
+  request: Extract<AndroidAutomationRequest, { action: 'density' }>,
+): Promise<number | undefined>;
+export function runAndroidAutomationHelper(
+  device: DeviceInfo,
   request: Extract<AndroidAutomationRequest, { action: 'app' }>,
 ): Promise<AndroidHelperAppResult | undefined>;
 export async function runAndroidAutomationHelper(
   device: DeviceInfo,
   request: AndroidAutomationRequest,
 ): Promise<
-  true | AndroidHelperAppResult | AndroidHelperScreenshot | AndroidHelperFocus | undefined
+  true | number | AndroidHelperAppResult | AndroidHelperScreenshot | AndroidHelperFocus | undefined
 > {
   const { action } = request;
+  const signal = 'signal' in request ? request.signal : undefined;
+  signal?.throwIfAborted();
   const deviceKey = getAndroidSnapshotHelperSessionDeviceKey(device);
-  if (!(await getLiveAndroidSnapshotHelperSession(deviceKey))?.commands.has(action))
-    return undefined;
+  const session = await getLiveAndroidSnapshotHelperSession(deviceKey);
+  if (!session?.commands.has(action)) return undefined;
   const timeoutMs = action === 'input' ? admitInputTimeoutMs() : ACTION_POLICY[action].timeoutMs;
-  const prepared = await prepareAndroidAutomationHelper(device);
   try {
+    const { artifact } = await planAndroidAutomationHelper(
+      bindAndroidHelperRoute(device, signal),
+      signal,
+    );
+    signal?.throwIfAborted();
     const headers = await runAndroidSnapshotHelperSessionTouchCommand({
       deviceKey,
+      session,
       action,
-      helper: androidAutomationHelperIdentity(prepared.artifact),
+      helper: androidAutomationHelperIdentity(artifact),
+      signal,
       payloadBase64: encodeHelperPayload(request, timeoutMs),
       timeoutMs,
     });
@@ -105,6 +122,8 @@ export async function runAndroidAutomationHelper(
         };
       case 'focus':
         return { focusedPackage: headers.focusedPackage, windowType: headers.windowType };
+      case 'density':
+        return decodeHelperDensity(headers);
       case 'app':
         return headers.componentUnavailable === 'true'
           ? { kind: 'component-unavailable' }
@@ -114,12 +133,9 @@ export async function runAndroidAutomationHelper(
             };
     }
   } catch (error) {
-    if (
-      ACTION_POLICY[action].mutation &&
-      !(error instanceof AppError && error.details?.dispatched === 'no')
-    )
-      throw error;
-    await stopAndroidSnapshotHelperSession(deviceKey);
+    if (shouldRethrowHelperError(request, error)) throw error;
+    signal?.throwIfAborted();
+    await stopAndroidSnapshotHelperSession(session);
     emitDiagnostic({
       level: 'warn',
       phase: `android_helper_${action}_fallback`,
@@ -132,13 +148,38 @@ export async function runAndroidAutomationHelper(
   }
 }
 
+const FILL_NO_EDITABLE_TARGET_MESSAGE = 'No editable field at the fill point';
+
+function isFinalFillRefusal(request: AndroidAutomationRequest, error: unknown): boolean {
+  return (
+    request.action === 'input' &&
+    request.input.kind === 'fill' &&
+    error instanceof AppError &&
+    error.message === FILL_NO_EDITABLE_TARGET_MESSAGE
+  );
+}
+
+function shouldRethrowHelperError(request: AndroidAutomationRequest, error: unknown): boolean {
+  if (isFinalFillRefusal(request, error)) return true;
+  return (
+    ACTION_POLICY[request.action].mutation &&
+    !(error instanceof AppError && error.details?.dispatched === 'no')
+  );
+}
+
 function decodeHelperDisplays(
   headers: Record<string, string>,
 ): AndroidHelperScreenshot['displays'] {
   const count = decodeHelperIndex(headers.displayCount);
   if (count === undefined) return undefined;
   const rotationIndex = decodeHelperIndex(headers.displayRotation);
-  return rotationIndex === undefined ? { count } : { count, rotationIndex };
+  if (rotationIndex === undefined) return { count };
+  return { count, rotationIndex, pixelDensity: decodeHelperDensity(headers) };
+}
+
+function decodeHelperDensity(headers: Record<string, string>): number | undefined {
+  const dpi = decodeHelperIndex(headers.densityDpi);
+  return dpi ? dpi / 160 : undefined;
 }
 
 function decodeHelperIndex(value: string | undefined): number | undefined {

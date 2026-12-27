@@ -344,6 +344,13 @@ extension RunnerTests {
       "command": "type", "textEntryMode": "replace", "text": "hello\n",
       "x": frame.midX, "y": frame.midY, "appBundleId": "com.callstack.agentdevice.runner",
     ]))
+#if targetEnvironment(simulator)
+    textEntryKeyboardSettleReadForTesting = {
+      XCTFail("A trailing submit must skip keyboard recovery")
+      return nil
+    }
+    defer { textEntryKeyboardSettleReadForTesting = nil }
+#endif
     let failures = currentXCTestFailureCount()
     let response = try executeTypeCommand(activeApp: app, command: command)
     XCTAssertFalse(didRecordXCTestFailure(since: failures))

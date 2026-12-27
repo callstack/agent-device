@@ -135,6 +135,15 @@ test('setup binds nothing until an operation asks the host', async () => {
   assert.equal(registration.family, 'linux');
 });
 
+test('a canceled toolchain check makes no PATH probes', async () => {
+  const signal = AbortSignal.abort();
+  const { operations } = setupLinuxPlatform({
+    ...createPluginHost(),
+    isExecutableOnPath: async () => assert.fail('unexpected PATH lookup'),
+  });
+  await assert.rejects(operations.toolchainCheck(signal), (error) => error === signal.reason);
+});
+
 test('the Linux inventory reports the desktop device of a Linux host', async () => {
   const registration = setupLinuxPlatform();
   const source = await registration.inventoryModule.loadInventory({

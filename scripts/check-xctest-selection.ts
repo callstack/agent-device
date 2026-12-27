@@ -315,8 +315,11 @@ function scanSharedPlatformBranches(
     }
   }
   const ids = bodies
-    .filter(
-      ({ body, file }) => activeSource(body, 'iOS', file) !== activeSource(body, 'macOS', file),
+    .filter(({ body, file }) =>
+      [false, true].some(
+        (swift64) =>
+          activeSource(body, 'iOS', file, swift64) !== activeSource(body, 'macOS', file, swift64),
+      ),
     )
     .map(({ id }) => id);
   return { ids: [...new Set(ids)].sort(), failures };

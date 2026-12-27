@@ -1,12 +1,24 @@
 import type { SnapshotBackend } from '@agent-device/contracts/snapshot-model';
+import { AppError } from '@agent-device/kernel/errors';
 import { defineStringEnum } from './string-enum.ts';
 
-export const SESSION_SURFACES = ['app', 'frontmost-app', 'desktop', 'menubar'] as const;
+export const SESSION_SURFACES = [
+  'app',
+  'frontmost-app',
+  'springboard',
+  'desktop',
+  'menubar',
+] as const;
 export type SessionSurface = (typeof SESSION_SURFACES)[number];
 const SESSION_SURFACE_ENUM = defineStringEnum(SESSION_SURFACES, {
   normalize: (raw) => raw.trim().toLowerCase(),
   message: (value) => `Invalid surface: ${value}. Use ${SESSION_SURFACES.join('|')}.`,
 });
+
+export const IOS_SESSION_SURFACES = ['app', 'springboard'] as const;
+
+export const MACOS_SESSION_SURFACES = ['app', 'frontmost-app', 'desktop', 'menubar'] as const;
+export type MacOsSessionSurface = (typeof MACOS_SESSION_SURFACES)[number];
 
 export function parseSessionSurface(value: string | undefined): SessionSurface {
   return SESSION_SURFACE_ENUM.parse(value);
@@ -59,7 +71,7 @@ const MACOS_HELPER_SURFACE_BACKENDS = {
   'frontmost-app': 'macos-helper',
   desktop: 'macos-helper',
   menubar: 'macos-helper',
-} as const satisfies Record<Exclude<SessionSurface, 'app'>, MacOsSurfaceBackend>;
+} as const satisfies Record<Exclude<MacOsSessionSurface, 'app'>, MacOsSurfaceBackend>;
 
 /** An absent surface is an app session, the reading every route already gives it. */
 export function macOsSurfaceBackend(
@@ -68,6 +80,13 @@ export function macOsSurfaceBackend(
 ): MacOsSurfaceBackend {
   const resolved = surface ?? 'app';
   if (resolved === 'app') return appBackend === 'native' ? 'macos-helper' : 'xctest';
+  if (resolved === 'springboard') {
+    throw new AppError(
+      'UNSUPPORTED_OPERATION',
+      'macOS does not support --surface springboard. Use app, frontmost-app, desktop, or menubar.',
+      { surface: resolved },
+    );
+  }
   return MACOS_HELPER_SURFACE_BACKENDS[resolved];
 }
 

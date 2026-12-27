@@ -197,7 +197,7 @@ test('discloseDispatchAfterSteps keeps no only while no step of the series was d
 });
 
 test('bundled plugin errors preserve codes and details without changing subclass checks', async () => {
-  const copyPath = './errors.ts?plugin-copy';
+  const copyPath = './app-error.ts?plugin-copy';
   const { AppError: PluginError } = await import(copyPath);
   assert.notEqual(PluginError, AppError);
   const foreign = new PluginError('INVALID_ARGS', 'bad plugin profile', { provider: 'example' });
@@ -612,4 +612,22 @@ test('normalizeError hands the caller the full hint, not its first 400 character
     new AppError('COMMAND_FAILED', 'daemon runtime unavailable', { hint }),
   );
   assert.equal(normalized.hint, hint);
+});
+
+test('normalizeError keeps a supportedOn list in details and lifts a legacy string', () => {
+  const listed = normalizeError(
+    new AppError('UNSUPPORTED_OPERATION', 'perf is not supported on this device', {
+      reason: 'unsupported-provider-mode',
+      supportedOn: ['local Android', 'Limrun Android'],
+    }),
+  );
+  assert.equal(listed.supportedOn, undefined);
+  assert.deepEqual(listed.details?.supportedOn, ['local Android', 'Limrun Android']);
+  const legacy = normalizeError(
+    new AppError('UNSUPPORTED_PLATFORM', 'Apple tools are only available on macOS', {
+      supportedOn: 'macOS',
+    }),
+  );
+  assert.equal(legacy.supportedOn, 'macOS');
+  assert.equal(legacy.details?.supportedOn, undefined);
 });

@@ -28,6 +28,7 @@ extension RunnerTests {
     static let backSwipeNoChange = "BACK_SWIPE_NO_CHANGE"
     static let backSwipeUnverified = "BACK_SWIPE_UNVERIFIED"
     static let backSwipeNotDispatched = "BACK_SWIPE_NOT_DISPATCHED"
+    static let voiceoverAppNotForeground = "VOICEOVER_APP_NOT_FOREGROUND"
     static let keyboardDismissUnavailable = "KEYBOARD_DISMISS_UNAVAILABLE"
     static let keyboardReturnUnavailable = "KEYBOARD_RETURN_UNAVAILABLE"
     static let keyboardPressUnverified = "KEYBOARD_PRESS_UNVERIFIED"

@@ -9,6 +9,7 @@ export type {
   AppListOptions,
   AppOpenOptions,
   AppOpenResult,
+  AppPullOptions,
   AppPushOptions,
   AppTriggerEventOptions,
   AppUninstallOptions,
@@ -151,6 +152,7 @@ export type {
   TelephonyCommandOptions,
   TvRemoteCommandOptions,
   ViewportCommandOptions,
+  VoiceOverCommandOptions,
   WaitCommandOptions,
   WaitCommandTarget,
 } from '../client-system.ts';

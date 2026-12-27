@@ -16,16 +16,19 @@ export function requireOpenSessionAdmission(
   req: SessionOpenRequest,
   store: SessionStore,
   ref: SessionRef | undefined,
-): void {
+): SessionState | undefined {
   if (ref) {
     store.assertAdmissionOpen(ref.address);
-    assertSameOpenOwner(req, store.requireCurrent(ref));
-  } else {
-    requireSessionOpenSlot(req).assertPublishable();
+    const current = store.requireCurrent(ref);
+    assertSameOpenOwner(req, current);
+    return current;
   }
+  requireSessionOpenSlot(req).assertPublishable();
+  return undefined;
 }
 
 export function publishOpenSession(params: {
+  metro?: { replace: SessionState['metroForward'] };
   req: SessionOpenRequest;
   sessionStore: SessionStore;
   sessionName: string;
@@ -37,6 +40,11 @@ export function publishOpenSession(params: {
   /** Whether `appBundleId` came only from a deep link's scheme owner. */
   appFromUrlLookup?: boolean;
   deviceClaim?: DeviceClaimSessionOwnership;
+  /**
+   * #5129: this open borrowed its suite creator's parent claim; the session record carries the
+   * fact so a repeat open verifies the borrow instead of inferring one.
+   */
+  borrowedAttemptParent?: true;
   /** #4162: who owns stopping this device, and what close must say when nobody proved a boot. */
   bootOwnership: CloseBootOwnership;
   androidLaunchIdentity?: AndroidEmulatorLaunchIdentity;
@@ -51,10 +59,11 @@ export function publishOpenSession(params: {
     appName,
     deviceClaim,
     bootOwnership,
+    metro,
   } = params;
   requireOpenSessionAdmission(req, store, existingRef);
   if (existingRef) {
-    store.updateOpenDevice(existingRef, device, bootOwnership, params.androidLaunchIdentity);
+    store.updateOpenDevice(existingRef, device, bootOwnership, params.androidLaunchIdentity, metro);
     const session = store.update(existingRef, {
       surface,
       appBundleId,
@@ -74,6 +83,7 @@ export function publishOpenSession(params: {
     appBundleId,
     appName,
     ...(params.appFromUrlLookup ? { appProvenance: 'url-lookup' as const } : {}),
+    ...(params.borrowedAttemptParent ? { borrowedAttemptParent: true as const } : {}),
     createdAt: Date.now(),
     actions: [],
     deviceClaim,
@@ -81,7 +91,7 @@ export function publishOpenSession(params: {
   const ref = requireSessionOpenSlot(req).publish(draft).current()!;
   // The store decides what each ownership answer records; a fresh draft carries the device already,
   // and 'none' writes nothing but its absence. No second copy of that rule belongs here.
-  store.updateOpenDevice(ref, device, bootOwnership, params.androidLaunchIdentity);
+  store.updateOpenDevice(ref, device, bootOwnership, params.androidLaunchIdentity, metro);
   return store.refresh(ref);
 }
 

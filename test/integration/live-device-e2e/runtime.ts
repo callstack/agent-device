@@ -18,6 +18,8 @@ export type StepRecord = {
 };
 
 export type ScenarioTiming = {
+  startedAtMs: number;
+  endedAtMs: number;
   durationMs: number;
   id: string;
 };
@@ -185,7 +187,13 @@ export function createLiveDeviceHarness<
       await recordFailure(context, error);
       throw error;
     } finally {
-      context.timings.push({ durationMs: Date.now() - startedAt, id: scenario.id });
+      const endedAtMs = Date.now();
+      context.timings.push({
+        id: scenario.id,
+        startedAtMs: startedAt,
+        endedAtMs,
+        durationMs: endedAtMs - startedAt,
+      });
       options.writeCoverageReport(context);
     }
   }

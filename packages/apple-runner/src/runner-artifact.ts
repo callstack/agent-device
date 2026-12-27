@@ -24,10 +24,12 @@ import type {
 import { holdRunnerTreeForLaunch } from './runner-lease.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { classifyRunnerStartupFailure } from './runner-error-classification.ts';
+import { failedRunnerBuildsOf, stoppedRunnerBuilds } from './runner-recycle-ledger.ts';
 import { bindRunnerTraceOutput, logChunk } from './runner-io.ts';
 import {
   runnerLaunchLogClassificationDetails,
   runnerSimulatorSetFailureDetails,
+  runnerSimulatorSetPath,
   xcodebuildDestinationArgs,
 } from './runner-device-set.ts';
 import {
@@ -486,6 +488,7 @@ export type ExternalXctestRunnerOptions = {
 
 /** What the build phase reads: its budget, and where it logs. */
 type RunnerXctestrunBuildOptions = {
+  buildRequest?: AbortSignal;
   verbose?: boolean;
   logPath?: string;
   traceLogPath?: string;
@@ -738,12 +741,18 @@ async function buildXctestrunArtifact(params: {
   cache: Exclude<RunnerXctestrunArtifact['cache'], 'external'>;
   reason: ExistingXctestrunState['reason'];
 }): Promise<RunnerXctestrunArtifact> {
-  const { device, options, projectRoot, expectedCacheMetadata, derived, cache, reason } = params;
+  const { device, projectRoot, expectedCacheMetadata, derived, cache, reason } = params;
   const projectPath = resolveAppleRunnerProjectPath(projectRoot);
 
   if (!fs.existsSync(projectPath)) {
     throw new AppError('COMMAND_FAILED', 'iOS runner project not found', { projectPath });
   }
+
+  const cacheKey = resolveRunnerCacheKey(expectedCacheMetadata);
+  const buildKey = [device.id, runnerSimulatorSetPath(device), derived, cacheKey].join('\0');
+  const options = { ...params.options, buildKey };
+  const failed = failedRunnerBuildsOf(options.buildRequest)?.get(buildKey);
+  if (failed) throw new AppError(...failed);
 
   const buildTimeoutMs = requireRunnerPhaseRemainingMs(options.budget, 'runner_xctestrun_build');
   const buildStartedAt = Date.now();
@@ -798,7 +807,7 @@ async function buildXctestrunArtifact(params: {
     xctestrunPath: built,
     derived,
     cache,
-    cacheKey: resolveRunnerCacheKey(expectedCacheMetadata),
+    cacheKey,
     artifact: 'rebuilt',
     buildMs,
     xctestrunPathSource: 'build',
@@ -878,7 +887,7 @@ async function buildRunnerXctestrun(
   projectPath: string,
   derived: string,
   productsDir: string,
-  options: RunnerXctestrunBuildOptions,
+  options: RunnerXctestrunBuildOptions & { buildKey: string },
   /** What {@link requireRunnerPhaseRemainingMs} left of the build phase, for the exec layer. */
   buildTimeoutMs: number | undefined,
 ): Promise<void> {
@@ -902,6 +911,7 @@ async function buildRunnerXctestrun(
   const writeTrace = bindRunnerTraceOutput(options.traceLogPath);
   const logBuildChunk = (chunk: string) =>
     logChunk(chunk, options.logPath, writeTrace, options.verbose);
+  let build: ExecBackgroundResult['child'] | undefined;
   try {
     await runCmdStreaming(
       'xcodebuild',
@@ -935,6 +945,7 @@ async function buildRunnerXctestrun(
         timeoutMs: buildTimeoutMs,
         signal: options.budget?.signal,
         onSpawn: (child) => {
+          build = child;
           registerRunnerPrepProcess(device.id, child, options.startAdmission);
         },
         onStdoutChunk: logBuildChunk,
@@ -961,15 +972,24 @@ async function buildRunnerXctestrun(
     // alone (#2690 review). The device's own state is attached further out, by the startup catch that
     // can see this build and the launch after it.
     const message = 'xcodebuild build-for-testing failed';
-    throw new AppError('COMMAND_FAILED', messageSuffix ? `${message}: ${messageSuffix}` : message, {
-      reason,
-      error: appErr.message,
-      details: appErr.details,
-      logPath: options.logPath,
-      hint,
-      startupRuleMatched: matched,
-      startupHostDeadlineHit: hostDeadlineHit,
-      ...publishedSimulatorSet,
-    });
+    const failure: ConstructorParameters<typeof AppError> = [
+      'COMMAND_FAILED',
+      messageSuffix ? `${message}: ${messageSuffix}` : message,
+      {
+        reason,
+        error: appErr.message,
+        details: appErr.details,
+        logPath: options.logPath,
+        hint,
+        startupRuleMatched: matched,
+        startupHostDeadlineHit: hostDeadlineHit,
+        ...publishedSimulatorSet,
+      },
+    ];
+    const stopped = build && (stoppedRunnerBuilds.has(build) || build.signalCode);
+    // A replayed failure must name a log that holds the build output.
+    if (options.logPath && !stopped && !hostDeadlineHit)
+      failedRunnerBuildsOf(options.buildRequest)?.set(options.buildKey, failure);
+    throw new AppError(...failure);
   }
 }

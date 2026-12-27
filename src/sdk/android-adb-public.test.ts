@@ -10,7 +10,6 @@ test('public android-adb entrypoint exposes helpers but not resolver internals',
   assert.equal(typeof androidAdb.getAndroidAppStateWithAdb, 'function');
   assert.equal(typeof androidAdb.readAndroidClipboardWithAdb, 'function');
   assert.equal(typeof androidAdb.dismissAndroidKeyboardWithAdb, 'function');
-  assert.equal(typeof androidAdb.openAndroidAppWithAdb, 'function');
 
   assert.equal('resolveAndroidAdbProvider' in androidAdb, false);
   assert.equal('resolveAndroidAdbExecutor' in androidAdb, false);

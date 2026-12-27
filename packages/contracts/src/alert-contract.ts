@@ -28,7 +28,7 @@ export const ALERT_ACTION_RETRY_MS = 2_000;
  * overflows to a 1 ms firing when merely exceeded. A tree driver reads one as the bounded default —
  * never a silently shortened window. The `alert` command admits a shorter maximum: what it can
  * honour end to end is bounded by the request envelope its caller arms for the wait, so
- * `MAX_ARMABLE_ALERT_WAIT_WINDOW_MS` is the value a caller can rely on and this is the leg's own
+ * `MAX_ARMABLE_WAIT_WINDOW_MS` is the value a caller can rely on and this is the leg's own
  * last line for budgets that arrive by other routes.
  */
 export const MAX_ALERT_WINDOW_MS = 2_147_483_647;

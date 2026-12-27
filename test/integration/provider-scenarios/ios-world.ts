@@ -31,6 +31,9 @@ const IOS_SETTINGS_VIEWPORT = { x: 0, y: 0, width: 393, height: 852 } as const;
 
 export async function createIosSettingsWorld(): Promise<IosSettingsWorld> {
   const { tempRoot, appPath } = createDemoIosApp('agent-device-provider-scenario-ios-deploy-');
+  const appGroupDir = path.join(tempRoot, 'app-group-shared');
+  fs.mkdirSync(path.join(appGroupDir, 'Library'), { recursive: true });
+  fs.writeFileSync(path.join(appGroupDir, 'Library', 'state.json'), '{"ok":true}');
   const inventoryRequests: DeviceInventoryRequest[] = [];
   const runnerTranscript = createProviderTranscript([
     {
@@ -234,6 +237,9 @@ export async function createIosSettingsWorld(): Promise<IosSettingsWorld> {
       );
       if (listDevices) {
         return listDevices;
+      }
+      if (args.join(' ') === 'get_app_container sim-1 com.example.demo group.com.example.shared') {
+        return { stdout: `${appGroupDir}\n`, stderr: '', exitCode: 0 };
       }
       if (args.join(' ') === 'listapps sim-1') {
         return {

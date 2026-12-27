@@ -124,6 +124,7 @@ test('connect prepares Metro and open reuses bridged runtime for remote daemon',
 
   const metroServer = http.createServer((req, res) => {
     if (req.method === 'GET' && req.url === '/status') {
+      res.setHeader('X-React-Native-Project-Root', projectRoot);
       res.writeHead(200, {
         'content-type': 'text/plain',
         connection: 'close',

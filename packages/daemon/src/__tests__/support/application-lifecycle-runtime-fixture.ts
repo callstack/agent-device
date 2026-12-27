@@ -98,39 +98,6 @@ export const prepareApplicationOpenFixture = vi.fn(async (device: DeviceInfo): P
 });
 
 /**
- * The canned `openApplication` answer: run the contract's canonical direct lifecycle (the `direct`
- * operations the fixture passes in) with the fact-admitted runtime hints applied at the port when
- * the open requests them. A hinted relaunch closes first, then applies the hints, then opens —
- * the same order the apple/android owners sequence, so daemon suites cannot encode a reversed
- * lifecycle. Relaunch identity, runner prewarm policy, and post-open observation are the composed
- * owners' rules, pinned under `src/__tests__/daemon-composition/`.
- */
-const openApplicationFixture = vi.fn(
-  async (
-    _device: DeviceInfo,
-    direct: ApplicationLifecycleRuntimeOperations,
-    input: Parameters<ApplicationLifecycleRuntimeOperations['openApplication']>[0],
-  ) => {
-    const runtimeHints = input.runtimeHints;
-    if (runtimeHints) {
-      // The direct owner's close-before-relaunch happens inside its open; a hinted relaunch
-      // must close before the hints land, so take the close here and open as a fresh launch.
-      if (input.relaunch && input.target !== undefined) {
-        await direct.closeApplication({
-          positionals: [input.appBundleId ?? input.target],
-          surface: input.surface,
-          execution: input.execution,
-        });
-        await runtimeHints.apply({ appId: input.appBundleId, values: runtimeHints.values });
-        return await direct.openApplication({ ...input, relaunch: false });
-      }
-      await runtimeHints.apply({ appId: input.appBundleId, values: runtimeHints.values });
-    }
-    return await direct.openApplication(input);
-  },
-);
-
-/**
  * The `ApplicationLifecycleRuntimeOperations` port as the daemon suites need it: the contract's
  * canonical direct lifecycle over the fixture interactor's spies, with open-target resolution,
  * readiness, open sequencing, runtime hints, and runner preparation answered by port spies whose
@@ -169,7 +136,6 @@ export async function applicationLifecycleRuntimeFixture(
     prepareApplicationOpen: async () => {
       await prepareApplicationOpenFixture(device);
     },
-    openApplication: async (input) => await openApplicationFixture(device, direct, input),
     applyRuntimeHints: async (input) => {
       await applyRuntimeHintsFixture({ device, ...input });
     },

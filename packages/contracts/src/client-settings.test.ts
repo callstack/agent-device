@@ -70,6 +70,12 @@ describe('public client settings cover the catalog', () => {
     expectTypeOf<SettingWithoutArm>().toEqualTypeOf<never>();
   });
 
+  test('dnd accepts only a read', () => {
+    type Dnd = Extract<SettingsUpdateOptions, { setting: 'dnd' }>;
+    expectTypeOf<{ setting: 'dnd' }>().toExtend<Dnd>();
+    expectTypeOf<Dnd['state']>().toEqualTypeOf<undefined>();
+  });
+
   test('the device-wide toggles take on|off and an app to refuse', () => {
     type Toggle = Extract<SettingsUpdateOptions, { setting: 'mobile-data' | 'bluetooth' }>;
     expectTypeOf<Toggle['state']>().toEqualTypeOf<'on' | 'off'>();

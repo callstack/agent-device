@@ -5,6 +5,7 @@ import {
 } from '@agent-device/capture-kit/provider-interaction';
 import { createLimrunAndroidPerfOperations } from './android-perf-runtime.ts';
 import type { LimrunAndroidPerfOperations } from './android-perf-runtime.ts';
+import { createLimrunIosPerfOperations } from './ios-perf-runtime.ts';
 import type { LimrunIosRunner } from './runtime-dependencies.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { DestinationTunnelHAREntry } from '@limrun/api/destination-tunnel-har';
@@ -74,6 +75,9 @@ export type LimrunPlatformRuntimeOwnerOptions = Omit<
     runtimeInstance: string;
     androidInteractionFacts: ProviderAndroidInteractionFacts;
     ownsDevice(device: DeviceInfo): boolean;
+    lifecycleSession?(
+      device: DeviceInfo,
+    ): import('./lease-ownership.ts').LimrunRuntimeSession | undefined;
     getIosRunner(device: DeviceInfo): LimrunIosRunner | undefined;
     getInteractor(device: DeviceInfo, runner?: RunnerContext): Interactor | undefined;
     getDeviceSession(device: DeviceInfo): LimrunScreenRecordingSession | undefined;
@@ -94,7 +98,12 @@ export type LimrunPlatformRuntimeOwnerOptions = Omit<
       filter: AppsFilter,
       signal: AbortSignal,
     ): Promise<readonly { id: string; name: string }[]>;
-    getAppState(device: DeviceInfo, signal: AbortSignal): Promise<AppStateRuntimeResult>;
+    /** Reads app state from the live session, scoped to `app` when the read names one. */
+    getAppState(
+      device: DeviceInfo,
+      app: string | undefined,
+      signal: AbortSignal,
+    ): Promise<AppStateRuntimeResult>;
     configurePortReverse(
       options: ProviderPortReverseOptions,
     ): Promise<Record<string, unknown> | undefined>;
@@ -229,6 +238,7 @@ function bindLimrunAppLogs(
           signal,
           getInteractor: requireLimrunInteractor,
           resolveAppReference: (app) => options.resolveAppReference?.(device, app) ?? app,
+          session: options.lifecycleSession?.(device),
           configurePortReverse: options.configurePortReverse,
         },
         options.getIosRunner(device)?.bindApplicationLifecycle({
@@ -241,15 +251,17 @@ function bindLimrunAppLogs(
     ),
     ...interaction,
     ...runnerOperations,
-    ...whenAdmitted(runtimeFacts.operations.perfFrames, () =>
-      createLimrunAndroidPerfOperations(() => options.bindPerformance(device), signal),
+    ...whenAdmitted(runtimeFacts.operations.perfMemorySample, () =>
+      device.platform === 'android'
+        ? createLimrunAndroidPerfOperations(() => options.bindPerformance(device), signal)
+        : createLimrunIosPerfOperations(() => options.lifecycleSession?.(device), signal),
     ),
     appState: async (input) => {
       const state = await runnerOperations?.appState(input);
       // A stopped runner returns no state; still prove the remote instance can answer.
       return state?.applicationState !== undefined
         ? state
-        : await options.getAppState(device, signal);
+        : await options.getAppState(device, input?.appBundleId, signal);
     },
     ...bindAdmittedProviderInteractorOperations({
       operations: INTERACTOR_OPERATIONS,

@@ -267,19 +267,24 @@ export async function captureDivergenceObservation(params: {
 }): Promise<DivergenceObservation> {
   const { session, observationStore, logPath, action, retryLaunchRace = false, signal } = params;
   if (signal?.aborted) return canceledDivergenceObservation();
-  const flags = divergenceCaptureFlags(action);
+  // Web test IDs travel with bounds, even for a read that needs the full tree.
+  const includeRects =
+    session.device.platform === 'web' &&
+    (resolveSuggestionMatchingConfig(action).requiresRect ||
+      action.targetEvidence?.id !== undefined ||
+      action.targetEvidence?.rect !== undefined);
+  const request = {
+    flags: divergenceCaptureFlags(action),
+    logPath,
+    ...(includeRects ? { includeRects } : {}),
+  };
   // Anchored BEFORE the first attempt, not after: a slow first capture
   // shrinks the retry budget rather than getting a free `DEADLINE_MS` on top
   // of however long it took.
   const deadline = Date.now() + DIVERGENCE_CAPTURE_RETRY_DEADLINE_MS;
   const observation = observationStore.bindAuthority(signal);
 
-  let attempt = await captureDivergenceObservationAttempt({
-    session,
-    observation,
-    logPath,
-    flags,
-  });
+  let attempt = await captureDivergenceObservationAttempt({ session, observation, request });
   if (!retryLaunchRace) return attempt.observation;
 
   for (const delayMs of DIVERGENCE_CAPTURE_RETRY_DELAYS_MS) {
@@ -288,12 +293,7 @@ export async function captureDivergenceObservation(params: {
     if (remainingMs <= 0) break;
     await sleep(Math.min(delayMs, remainingMs));
     if (signal?.aborted) return canceledDivergenceObservation();
-    attempt = await captureDivergenceObservationAttempt({
-      session,
-      observation,
-      logPath,
-      flags,
-    });
+    attempt = await captureDivergenceObservationAttempt({ session, observation, request });
   }
 
   return attempt.observation;
@@ -325,12 +325,11 @@ type DivergenceCaptureAttempt = {
 async function captureDivergenceObservationAttempt(params: {
   session: ReplaySessionState;
   observation: ReturnType<ReplaySessionObservation['bindAuthority']>;
-  logPath: string;
-  flags: CommandFlags;
+  request: { flags: CommandFlags; logPath: string; includeRects?: boolean };
 }): Promise<DivergenceCaptureAttempt> {
-  const { session, observation, logPath, flags } = params;
+  const { session, observation, request } = params;
   try {
-    const capture = await observation.capture({ flags, logPath });
+    const capture = await observation.capture(request);
     const snapshot = capture.snapshot;
     if (isSparseSnapshotQualityVerdict(snapshot.snapshotQuality)) {
       return {

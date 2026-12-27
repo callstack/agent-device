@@ -1,5 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveSessionDir } from '@agent-device/daemon-contracts/session-artifact-paths';
+import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
+import { isSafeSessionSegment } from '@agent-device/host-kit/session-paths';
+import { errorMessage } from '@agent-device/kernel/errors';
+import { isRecord } from '@agent-device/kernel/record';
 
 /**
  * #2833: the bounded marker an idle-expired session leaves behind, so the next command that finds no
@@ -46,22 +51,100 @@ export function readIdleSessionTombstoneFile(
   } catch {
     return undefined;
   }
-  let parsed: IdleSessionTombstone;
+  let parsed: unknown;
   try {
-    parsed = JSON.parse(raw) as IdleSessionTombstone;
+    parsed = JSON.parse(raw);
   } catch {
     return undefined;
   }
-  if (typeof parsed?.expiresAt !== 'number' || !Number.isFinite(parsed.expiresAt)) return undefined;
-  if (parsed.expiresAt <= Date.now()) return undefined;
-  if (typeof parsed.owner !== 'string') return undefined;
-  if (!isFiniteTimestamp(parsed.expiredAtMs) || !isFiniteTimestamp(parsed.idleExpiryMs)) {
-    return undefined;
-  }
-  if (parsed.deviceKey !== undefined && typeof parsed.deviceKey !== 'string') return undefined;
+  if (!isIdleSessionTombstone(parsed) || parsed.expiresAt <= Date.now()) return undefined;
   return parsed;
+}
+
+/** The writer's range guarantees, applied to an untyped parse before it is one. */
+function isIdleSessionTombstone(value: unknown): value is IdleSessionTombstone {
+  if (!isRecord(value)) return false;
+  if (!isFiniteTimestamp(value.expiresAt)) return false;
+  if (typeof value.owner !== 'string') return false;
+  if (!isFiniteTimestamp(value.expiredAtMs) || !isFiniteTimestamp(value.idleExpiryMs)) {
+    return false;
+  }
+  if (value.deviceKey !== undefined && typeof value.deviceKey !== 'string') return false;
+  return true;
 }
 
 function isFiniteTimestamp(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+/**
+ * #2833: drops the bounded marker an idle-expired session leaves, so the next command on that key
+ * learns why its session is gone instead of being told to run `open`. Best effort — the expiry
+ * already happened, and a marker that cannot be written must not undo it.
+ */
+export function writeIdleSessionTombstoneFile(
+  sessionsDir: string,
+  sessionName: string,
+  tombstone: IdleSessionTombstone,
+): void {
+  try {
+    const sessionDir = resolveSessionDir(sessionsDir, sessionName);
+    fs.mkdirSync(sessionDir, { recursive: true });
+    fs.writeFileSync(resolveIdleSessionTombstonePath(sessionDir), `${JSON.stringify(tombstone)}\n`);
+  } catch (error) {
+    emitDiagnostic({
+      level: 'warn',
+      phase: 'idle_expiry_tombstone_write_failed',
+      data: {
+        session: sessionName,
+        error: errorMessage(error),
+      },
+    });
+  }
+}
+
+/**
+ * #2833: the non-expired idle-expiry marker this exact session key left when it was expired, or
+ * `undefined`. Total by design: a name that cannot address a session directory has no marker rather
+ * than the `INVALID_ARGS` `resolveSessionDir` would raise, because this read runs on an error path
+ * where a throw would replace the caller's own failure with an internal one.
+ *
+ * The recorded owner has to be the key being asked about, not merely a session that shares its
+ * directory. A session name becomes a directory through `safeSessionName`, which is a many-to-one
+ * encoding — the same one every other session artifact shares, and one no marker may quietly fork
+ * from — so two distinct keys can land in one directory. Answering for either of them with the
+ * other's expiry would report the wrong window and, worse, the wrong device as the one this caller
+ * just lost. Absent rather than borrowed is the safe answer.
+ */
+export function readIdleSessionTombstoneFor(
+  sessionsDir: string,
+  sessionName: string,
+): IdleSessionTombstone | undefined {
+  if (!isSafeSessionSegment(sessionName)) return undefined;
+  const tombstone = readIdleSessionTombstoneFile(
+    resolveIdleSessionTombstonePath(resolveSessionDir(sessionsDir, sessionName)),
+  );
+  return tombstone?.owner === sessionName ? tombstone : undefined;
+}
+
+/**
+ * #2833: a fresh `open` on this key clears the idle-expiry marker, so a later `SESSION_NOT_FOUND`
+ * for a DIFFERENT removal of this session (an explicit `close`, a lease expiry) can't borrow the
+ * old expiry's explanation. Best effort, like the write.
+ */
+export function clearIdleSessionTombstoneFile(sessionsDir: string, sessionName: string): void {
+  try {
+    fs.rmSync(resolveIdleSessionTombstonePath(resolveSessionDir(sessionsDir, sessionName)), {
+      force: true,
+    });
+  } catch (error) {
+    emitDiagnostic({
+      level: 'warn',
+      phase: 'idle_expiry_tombstone_clear_failed',
+      data: {
+        session: sessionName,
+        error: errorMessage(error),
+      },
+    });
+  }
 }

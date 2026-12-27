@@ -157,7 +157,14 @@ const INTERACTOR_SITES: Record<string, InteractorDrive> = {
     TVOS_SIMULATOR,
     (i) => i.scroll('down', { durationMs: 300 }),
   ],
-  'ios-simulator.interactions-scroll.amount': [IOS_SIMULATOR, (i) => i.scroll('down')],
+  'ios-simulator.interactions-scroll.amount': [
+    IOS_SIMULATOR,
+    (i) =>
+      i.scroll('down', {
+        containerRect: { x: 0, y: 0, width: 390, height: 844 },
+        startOccluders: [{ x: 0, y: 664, width: 390, height: 180 }],
+      }),
+  ],
   'ios-simulator.interactions-scroll.pixels': [
     IOS_SIMULATOR,
     (i) => i.scroll('up', { pixels: 200, durationMs: 300 }),
@@ -194,9 +201,14 @@ const INTERACTOR_SITES: Record<string, InteractorDrive> = {
     (i) => i.keyboardPress!({ key: 'z', modifiers: ['command', 'shift'] }),
   ],
   'ios-simulator.interactor-keyboard-status.read': [IOS_SIMULATOR, (i) => i.keyboardStatus!()],
+  'ios-simulator.interactor-voiceover.read': [IOS_SIMULATOR, (i) => i.voiceOver!()],
   'ios-simulator.interactor-write-clipboard.text': [
     IOS_SIMULATOR,
     (i) => i.writeClipboard!('one-time code 246810'),
+  ],
+  'ios-simulator.interactor-snapshot.springboard': [
+    IOS_SIMULATOR,
+    (i) => i.snapshot({ appBundleId: APP, surface: 'springboard' }),
   ],
   'ios-simulator.interactor-snapshot.every-option': [
     IOS_SIMULATOR,

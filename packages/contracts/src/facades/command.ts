@@ -34,6 +34,7 @@ export {
   APP_DEVICE_REASONS,
   IOS_SAFARI_BUNDLE_ID,
   isDeepLinkTarget,
+  localhostUrlPort,
   isWebUrl,
   resolveIosDeviceDeepLinkBundleId,
 } from '../open-target.ts';

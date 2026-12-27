@@ -1,3 +1,4 @@
+import type { CloudGrant } from '../connection/cloud-grant.ts';
 import {
   fingerprint,
   type RemoteConnectionState,
@@ -129,7 +130,7 @@ function isConfiguredAwsConnection(
   );
 }
 
-export function renderConnectSuccess(options: {
+type ConnectionPresentation = CloudGrant & {
   state: RemoteConnectionState;
   readiness?: ConnectReadiness;
   runtimePreparation?: RuntimePreparationNotice;
@@ -139,7 +140,9 @@ export function renderConnectSuccess(options: {
   hostedReadiness?: HostedReadinessResult;
   /** Adds the stage timings of a hosted connect. */
   verbose?: boolean;
-}): string {
+};
+
+export function renderConnectSuccess(options: ConnectionPresentation): string {
   const { state, readiness, runtimePreparation, previousLeaseNotice, env } = options;
   if (!readiness) {
     const leasePreparation = buildLeasePreparationNotice(state, undefined, env);
@@ -157,9 +160,7 @@ export function renderConnectSuccess(options: {
     `${status === 'verified' ? 'Connected' : 'Configured'} successfully with ${readiness.service}.`,
     `${status === 'verified' ? 'Verified' : 'Status'}: ${readiness.verificationMessage}`,
   ];
-  if (state.cloudSession && options.fallbackFrom?.length) {
-    lines.push(renderVendorFallback(state.cloudSession.vendor, options.fallbackFrom));
-  }
+  lines.push(...renderBookingDetails(options));
   if (readiness.project) {
     lines.push(`Project: ${readiness.project.name ?? readiness.project.reference} — verified`);
   }
@@ -174,6 +175,19 @@ export function renderConnectSuccess(options: {
   if (runtimePreparation) lines.push(runtimePreparation.message);
   if (previousLeaseNotice) lines.push(previousLeaseNotice.message);
   return lines.join('\n');
+}
+
+function renderBookingDetails(options: ConnectionPresentation): string[] {
+  const lines: string[] = [];
+  if (options.state.cloudSession && options.fallbackFrom?.length) {
+    lines.push(renderVendorFallback(options.state.cloudSession.vendor, options.fallbackFrom));
+  }
+  if (options.cheaperOffers?.length) {
+    const rates = options.cheaperOffers.map((o) => `${o.vendor} ($${o.usdPerMinute}/min)`);
+    lines.push(`Skipped cheaper offers: ${rates.join(', ')}.`);
+  }
+  if (options.metroMechanism) lines.push(`Metro route: ${options.metroMechanism}.`);
+  return lines;
 }
 
 function renderVendorFallback(vendor: string, unavailable: string[]): string {
@@ -214,15 +228,7 @@ function renderHostedReadiness(
   return verbose && timings?.length ? `${ready}\n${renderConnectTimings(timings)}` : ready;
 }
 
-export function serializeConnectionState(options: {
-  state: RemoteConnectionState;
-  runtimePreparation?: RuntimePreparationNotice;
-  readiness?: ConnectReadiness;
-  previousLeaseNotice?: PreviousLeaseReleaseNotice;
-  env: NodeJS.ProcessEnv;
-  fallbackFrom?: string[];
-  hostedReadiness?: HostedReadinessResult;
-}): Record<string, unknown> {
+export function serializeConnectionState(options: ConnectionPresentation): Record<string, unknown> {
   const { state, runtimePreparation, readiness, previousLeaseNotice, env } = options;
   const leasePreparation = buildLeasePreparationNotice(state, readiness, env);
   return {
@@ -246,6 +252,7 @@ export function serializeConnectionState(options: {
           vendor: state.cloudSession.vendor,
           deadlineAt: state.cloudSession.deadlineAt,
           viewerAvailable: state.cloudSession.viewerAvailable === true,
+          ...(options.cheaperOffers ? { cheaperOffers: options.cheaperOffers } : {}),
           ...(options.fallbackFrom?.length ? { fallbackFrom: options.fallbackFrom } : {}),
           ...(options.hostedReadiness
             ? {
@@ -262,9 +269,12 @@ export function serializeConnectionState(options: {
         }
       : {}),
     ...buildReadinessFields(readiness, leasePreparation),
-    metro: state.metro
-      ? { prepared: true, projectRoot: state.metro.projectRoot }
-      : { prepared: false },
+    metro: {
+      ...(state.metro
+        ? { prepared: true, projectRoot: state.metro.projectRoot }
+        : { prepared: false }),
+      ...(options.metroMechanism ? { mechanism: options.metroMechanism } : {}),
+    },
     ...buildConnectionNoticeFields({ leasePreparation, runtimePreparation, previousLeaseNotice }),
     connectedAt: state.connectedAt,
     updatedAt: state.updatedAt,
@@ -416,8 +426,8 @@ function providerArtifactNotes(state: RemoteConnectionState, includeAppIdNote: b
       : []),
     // Notes carry runnable commands too, so they need the same session scoping as
     // nextSteps: an unscoped artifacts call adopts the host-global active connection
-    // and can hand back another concurrent job's provider video and logs.
-    `After close, run ${scopeCommand(state, 'agent-device artifacts --json')} for provider video and logs.`,
+    // and can hand back another concurrent job's provider artifacts.
+    `After close, run ${scopeCommand(state, 'agent-device artifacts --json')} to check which provider artifacts are available.`,
   ];
 }
 

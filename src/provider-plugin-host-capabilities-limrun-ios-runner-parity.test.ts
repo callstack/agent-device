@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { PNG } from '@agent-device/capture-kit/png';
@@ -131,6 +132,127 @@ test('remote tools execute the shared text-size, status bar and biometric settin
     '-p',
     'com.apple.BiometricKit_Sim.fingerTouch.nomatch',
   ]);
+});
+
+/**
+ * Serves the remote global domain to `simctl spawn booted defaults` as a Limrun instance does: only
+ * `defaults read|write|delete` pass its spawn allowlist, so `defaults export` is refused. A read
+ * of an absent key exits 1 with the instance's own wording. `deleteExitCode` is what a refused delete
+ * exits with.
+ */
+function withRemoteDefaults(
+  f: Awaited<ReturnType<typeof fixture>>,
+  options: { deleteExitCode?: number } = {},
+): Map<string, string> {
+  const domain = new Map<string, string>([
+    ['AppleLanguages', '(\n    "en-US"\n)\n'],
+    ['AppleLocale', 'en_US\n'],
+  ]);
+  const originalSimctl = f.session.client.simctl;
+  f.session.client.simctl = vi.fn((args, simctlOptions) => {
+    if (args[0] !== 'spawn' || args[2] !== 'defaults') return originalSimctl(args, simctlOptions);
+    const [verb, , key, type, value] = args.slice(3);
+    const result = defaultsResult(domain, options, verb, key!, type, value);
+    return Object.assign(new EventEmitter(), {
+      wait: async () => result,
+      stop: () => {},
+    }) as unknown as ReturnType<typeof originalSimctl>;
+  });
+  return domain;
+}
+
+function defaultsResult(
+  domain: Map<string, string>,
+  options: { deleteExitCode?: number },
+  verb: string | undefined,
+  key: string,
+  type: string | undefined,
+  value: string | undefined,
+): { code: number; stdout: string; stderr: string } {
+  const ok = { code: 0, stdout: '', stderr: '' };
+  switch (verb) {
+    case 'read': {
+      const stored = domain.get(key);
+      return stored === undefined
+        ? {
+            code: 1,
+            stdout: '',
+            stderr: `Could not find key '${key}' in domain 'kCFPreferencesAnyApplication'\n`,
+          }
+        : { ...ok, stdout: stored };
+    }
+    case 'write':
+      domain.set(key, type === '-array' ? `(\n    "${value}"\n)\n` : `${value}\n`);
+      return ok;
+    case 'delete':
+      if (options.deleteExitCode !== undefined) {
+        return { code: options.deleteExitCode, stdout: '', stderr: 'defaults delete refused' };
+      }
+      domain.delete(key);
+      return ok;
+    default:
+      return {
+        code: 1,
+        stdout: '',
+        stderr:
+          'spawn supports only: spawn <device> defaults read|write|delete ..., spawn <device> notifyutil -p|-s|-g ..., spawn <device> limproxy set <host> <port> | clear\n',
+      };
+  }
+}
+
+test('remote tools write and reset the shared simulator locale with simctl spawn defaults', async () => {
+  const f = await fixture();
+  const domain = withRemoteDefaults(f);
+  const interactor = f.runner.createInteractor();
+  await expect(interactor.setSetting('locale', 'en-IN')).resolves.toMatchObject({
+    locale: 'en-IN',
+    previousLocale: 'en-US',
+    previousLanguages: ['en-US'],
+    warnings: ['Running apps keep the old locale until they relaunch; run open <app> --relaunch.'],
+  });
+  await expect(interactor.setSetting('locale', 'reset')).resolves.toMatchObject({
+    locale: null,
+    previousLocale: 'en-IN',
+    previousLanguages: ['en-IN'],
+  });
+  expect(domain.size).toBe(0);
+  const calls = vi.mocked(f.session.client.simctl).mock.calls.map(([args]) => args);
+  expect(calls.filter((args) => args[0] === 'spawn')).toEqual([
+    ['spawn', 'booted', 'defaults', 'read', '-g', 'AppleLocale'],
+    ['spawn', 'booted', 'defaults', 'read', '-g', 'AppleLanguages'],
+    ['spawn', 'booted', 'defaults', 'write', '-g', 'AppleLanguages', '-array', 'en-IN'],
+    ['spawn', 'booted', 'defaults', 'write', '-g', 'AppleLocale', '-string', 'en_IN'],
+    ['spawn', 'booted', 'defaults', 'read', '-g', 'AppleLocale'],
+    ['spawn', 'booted', 'defaults', 'read', '-g', 'AppleLanguages'],
+    ['spawn', 'booted', 'defaults', 'delete', '-g', 'AppleLanguages'],
+    ['spawn', 'booted', 'defaults', 'delete', '-g', 'AppleLocale'],
+  ]);
+  // A second reset finds both keys absent, deletes nothing, and succeeds.
+  vi.mocked(f.session.client.simctl).mockClear();
+  await expect(interactor.setSetting('locale', 'reset')).resolves.toMatchObject({
+    locale: null,
+    previousLocale: null,
+    previousLanguages: null,
+  });
+  expect(
+    vi
+      .mocked(f.session.client.simctl)
+      .mock.calls.map(([args]) => args)
+      .filter((args) => args[0] === 'spawn'),
+  ).toEqual([
+    ['spawn', 'booted', 'defaults', 'read', '-g', 'AppleLocale'],
+    ['spawn', 'booted', 'defaults', 'read', '-g', 'AppleLanguages'],
+  ]);
+});
+
+test('a remote locale reset whose defaults delete exits non-zero fails the command', async () => {
+  const f = await fixture();
+  const domain = withRemoteDefaults(f, { deleteExitCode: 1 });
+  await expect(f.runner.createInteractor().setSetting('locale', 'reset')).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    message: 'Failed to set the iOS simulator locale',
+  });
+  expect([...domain.keys()]).toEqual(['AppleLanguages', 'AppleLocale']);
 });
 
 test('shared deployment prepares before uninstalling and uploading a replacement', async () => {

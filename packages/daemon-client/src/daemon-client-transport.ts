@@ -173,7 +173,7 @@ export type RemoteDaemonHealth = {
   hostArch?: string;
   capabilities?: DaemonInfo['capabilities'];
   /** The daemon behind a proxy, as the proxy's health reported it. */
-  upstream?: RemoteDaemonHealthLink;
+  upstream?: RemoteDaemonHealthLink & { ok?: boolean };
   /** The probe ran out of its time budget before an answer, rather than failing outright. */
   timedOut?: true;
 };
@@ -333,7 +333,10 @@ function readHealthPayload(body: string): Omit<RemoteDaemonHealth, 'reachable' |
     const parsed = JSON.parse(body) as { upstream?: unknown };
     const upstream =
       parsed.upstream && typeof parsed.upstream === 'object'
-        ? readHealthLink(parsed.upstream as Record<string, unknown>)
+        ? {
+            ...readHealthLink(parsed.upstream as Record<string, unknown>),
+            ...('ok' in parsed.upstream && parsed.upstream.ok === false ? { ok: false } : {}),
+          }
         : undefined;
     return {
       ...readHealthLink(parsed as Record<string, unknown>),

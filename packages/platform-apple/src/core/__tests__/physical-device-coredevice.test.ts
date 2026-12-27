@@ -4,17 +4,22 @@ import path from 'node:path';
 import { test } from 'vitest';
 import type { IosDeviceReadiness } from '@agent-device/apple-runner';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { IOS_DEVICECTL_MIN_TIMEOUT_SECONDS } from '../config.ts';
+import { IOS_DEVICE_READY_TIMEOUT_MS, IOS_DEVICECTL_MIN_TIMEOUT_SECONDS } from '../config.ts';
 import {
   ensureCoreDeviceReady,
   launchCoreDeviceApp,
   parseIosDeviceDetailsPayload,
+  parseIosDeviceLockStatePayload,
   readIosDeviceReadiness,
   requireWiredIosConnection,
   resolveIosReadyHint,
 } from '../physical-device-coredevice.ts';
-import { IOS_DEVICE_READY_TIMEOUT_MS } from '../physical-device-constants.ts';
-import { AppError } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  createRequestCanceledError,
+  isRequestCanceledError,
+} from '@agent-device/kernel/errors';
+import type { ExecResult } from '@agent-device/host-kit/command';
 import {
   IOS_DEVICE_DEVELOPER_DISK_IMAGE_HINT,
   IOS_DEVICE_DEVELOPER_MODE_OFF_HINT,
@@ -186,16 +191,56 @@ test('parseIosDeviceDetailsPayload reads the developer mode toggle and the disk 
   );
 });
 
-test('parseIosDeviceDetailsPayload reads one field per fact and not the display mirror', () => {
-  // `result.properties.state` mirrors the toggle in a structured form the tool renders for humans.
-  // Reading it too would give two sources for one fact, so the mirror stays unread and a payload
-  // that carries only the mirror reports nothing (#2683).
+test('parseIosDeviceDetailsPayload reads `properties` only for a key the deprecated sections lack', () => {
+  // devicectl will drop the deprecated sections. Until then they are the one source for a fact, in
+  // either envelope and whatever their value, so `properties` cannot contradict them (#2683).
+  const properties = {
+    connection: { state: 'connected' },
+    state: { developerModeStatus: { enabled: { mode: 1 } } },
+  };
+  assert.deepEqual(parseIosDeviceDetailsPayload({ result: { properties } }), {
+    tunnelState: 'connected',
+    developerModeStatus: 'enabled',
+  });
+  const deviceProperties = { developerModeStatus: 'disabled' };
+  for (const result of [
+    { deviceProperties, properties },
+    { deviceProperties, device: { properties } },
+    { device: { deviceProperties }, properties },
+  ]) {
+    assert.equal(parseIosDeviceDetailsPayload({ result }).developerModeStatus, 'disabled');
+  }
   assert.deepEqual(
     parseIosDeviceDetailsPayload({
-      result: { properties: { state: { developerModeStatus: { enabled: { mode: 1 } } } } },
+      result: {
+        connectionProperties: { tunnelState: null },
+        deviceProperties: { developerModeStatus: null },
+        properties,
+      },
     }),
     {},
   );
+});
+
+test('a recorded report without its deprecated sections leaves only the disk image unknown', async () => {
+  const { info, result } = JSON.parse(DEVICE_INFO_DETAILS_TEXT);
+  const { connectionProperties, deviceProperties, hardwareProperties, ...current } = result;
+  assert.ok(connectionProperties && deviceProperties && hardwareProperties);
+
+  assert.deepEqual(parseIosDeviceDetailsPayload({ info, result: current }), {
+    outcome: 'success',
+    transportType: 'wired',
+    tunnelIp: 'fd00:0000:0000::1',
+    developerModeStatus: 'enabled',
+    bootState: 'booted',
+  });
+  assert.deepEqual(await readDeviceDetails(JSON.stringify({ info, result: current })), {
+    available: true,
+    developerMode: 'enabled',
+    developerDiskImage: 'unknown',
+    transportType: 'wired',
+    remedies: DEVICE_REMEDIES,
+  });
 });
 
 test('parseIosDeviceDetailsPayload ignores malformed device states', () => {
@@ -312,14 +357,17 @@ test('a device reporting its toggle on and its disk image up is ready', async ()
     available: true,
     developerMode: 'enabled',
     developerDiskImage: 'available',
+    transportType: 'wired',
+    tunnelState: 'connected',
     remedies: DEVICE_REMEDIES,
   });
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
   const [cmd, ...args] = calls[0] ?? [];
   assert.equal(cmd, 'xcrun');
   assert.deepEqual(args.slice(0, 4), ['devicectl', 'device', 'info', 'details']);
   assert.ok(args.includes('--device') && args.includes(IOS_DEVICE.id));
   assert.ok(args.includes('--json-output') && args.includes('--timeout'));
+  assert.deepEqual((calls[1] ?? []).slice(1, 5), ['devicectl', 'device', 'info', 'lockState']);
 });
 
 test('a device reporting its toggle off says so, whatever its disk image says', async () => {
@@ -331,6 +379,7 @@ test('a device reporting its toggle off says so, whatever its disk image says', 
     available: true,
     developerMode: 'disabled',
     developerDiskImage: 'unavailable',
+    tunnelState: 'connected',
     remedies: DEVICE_REMEDIES,
   });
 });
@@ -344,6 +393,7 @@ test('a device with its toggle on and its disk image down reports the image, not
     available: true,
     developerMode: 'enabled',
     developerDiskImage: 'unavailable',
+    tunnelState: 'connected',
     remedies: DEVICE_REMEDIES,
   });
 });
@@ -360,6 +410,7 @@ test('a device that answers with a spelling we do not know reports nothing', asy
     available: true,
     developerMode: 'unknown',
     developerDiskImage: 'unknown',
+    tunnelState: 'connected',
     remedies: DEVICE_REMEDIES,
   });
   assert.deepEqual(
@@ -728,6 +779,93 @@ test('ensureCoreDeviceReady keeps a plain error as the probe-failure cause', asy
   assert.equal(error.cause, cause);
 });
 
+test('every XCTest readiness refusal keeps its facts and discloses that nothing was dispatched', async () => {
+  const refuse = async (runCommand: () => Promise<ExecResult>): Promise<AppError> => {
+    const failure = await withAppleToolProvider(
+      createLocalAppleToolProvider({ runCommand }),
+      async () =>
+        await resolveIosPhysicalDeviceControl(XCTEST_IOS_DEVICE)
+          .ensureReady(XCTEST_IOS_DEVICE)
+          .catch((error: unknown) => error),
+    );
+    assert.ok(failure instanceof AppError);
+    assert.equal(failure.code, 'COMMAND_FAILED');
+    assert.equal(failure.details?.dispatched, 'no');
+    return failure;
+  };
+
+  const exited = await refuse(async () => ({ exitCode: 1, stdout: '', stderr: 'not found' }));
+  assert.match(exited.message, /not ready for XCTest automation/);
+  assert.equal(exited.details?.backend, 'xctest');
+
+  const timedOut = await refuse(async () => {
+    throw new AppError('COMMAND_FAILED', 'xcrun timed out after 18000ms', { timeoutMs: 18_000 });
+  });
+  assert.equal(timedOut.message, 'xcrun timed out after 18000ms');
+  assert.equal(timedOut.details?.timeoutMs, 18_000);
+
+  const canceled = await refuse(async () => {
+    throw createRequestCanceledError();
+  });
+  assert.equal(isRequestCanceledError(canceled), true);
+
+  const cause = new Error('spawn failed');
+  const unspawned = await refuse(async () => {
+    throw cause;
+  });
+  assert.equal(unspawned.cause, cause);
+});
+
+test('parseIosDeviceLockStatePayload reads booleans and ignores malformed values', () => {
+  assert.deepEqual(
+    parseIosDeviceLockStatePayload({
+      result: { passcodeRequired: true, unlockedSinceBoot: false },
+    }),
+    { passcodeRequired: true, unlockedSinceBoot: false },
+  );
+  assert.deepEqual(
+    parseIosDeviceLockStatePayload({ result: { passcodeRequired: 'yes', unlockedSinceBoot: 1 } }),
+    {},
+  );
+  assert.deepEqual(parseIosDeviceLockStatePayload(null), {});
+});
+
+test('readIosDeviceReadiness merges lockState alongside details and preserves lockState when details fail', async () => {
+  const ready = await withCoreDeviceProbe(
+    (args) =>
+      args[3] === 'lockState'
+        ? {
+            json: {
+              info: { outcome: 'success' },
+              result: { passcodeRequired: false, unlockedSinceBoot: true },
+            },
+          }
+        : { json: DEVICE_INFO_DETAILS_CAPTURE },
+    () => readIosDeviceReadiness(IOS_DEVICE),
+  );
+  assert.equal(ready.available, true);
+  assert.equal(ready.passcodeRequired, false);
+  assert.equal(ready.unlockedSinceBoot, true);
+  assert.equal(ready.transportType, 'wired');
+  assert.equal(ready.tunnelState, 'connected');
+
+  const lockedUnreadable = await withCoreDeviceProbe(
+    (args) =>
+      args[3] === 'lockState'
+        ? {
+            json: {
+              info: { outcome: 'success' },
+              result: { passcodeRequired: true, unlockedSinceBoot: false },
+            },
+          }
+        : { exitCode: 1, stderr: 'ERROR: unreachable' },
+    () => readIosDeviceReadiness(IOS_DEVICE),
+  );
+  assert.equal(lockedUnreadable.available, false);
+  assert.equal(lockedUnreadable.passcodeRequired, true);
+  assert.equal(lockedUnreadable.unlockedSinceBoot, false);
+});
+
 async function expectReadyFailure(answer: ReadyProbeAnswer): Promise<AppError> {
   let failure: unknown;
   try {
@@ -739,6 +877,8 @@ async function expectReadyFailure(answer: ReadyProbeAnswer): Promise<AppError> {
   }
   assert.ok(failure instanceof AppError, 'expected ensureCoreDeviceReady to fail');
   assert.equal(failure.code, 'COMMAND_FAILED');
+  // Readiness only reads the device, so no refusal can follow an action.
+  assert.equal(failure.details?.dispatched, 'no');
   return failure;
 }
 

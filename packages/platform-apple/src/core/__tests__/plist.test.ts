@@ -28,7 +28,9 @@ test('readInfoPlistString falls back to XML parsing when plutil is unavailable',
       '<?xml version="1.0" encoding="UTF-8"?>',
       '<plist version="1.0"><dict>',
       '<key>CFBundleExecutable</key><string>ExampleExec</string>',
-      '<key>CFBundleDisplayName</key><string>Example &amp; App</string>',
+      '<key>Unrelated</key><integer>9007199254740993</integer>',
+      '<key>CFBundleDisplayName</key><string></string>',
+      '<key>CFBundleName</key><string>Example &amp; App</string>',
       '</dict></plist>',
     ].join(''),
     'utf8',
@@ -37,7 +39,8 @@ test('readInfoPlistString falls back to XML parsing when plutil is unavailable',
 
   try {
     assert.equal(await readInfoPlistString(infoPlistPath, 'CFBundleExecutable'), 'ExampleExec');
-    assert.equal(await readInfoPlistString(infoPlistPath, 'CFBundleDisplayName'), 'Example & App');
+    assert.equal(await readInfoPlistString(infoPlistPath, 'CFBundleDisplayName'), undefined);
+    assert.equal(await readInfoPlistString(infoPlistPath, 'CFBundleName'), 'Example & App');
     assert.equal(await readInfoPlistString(infoPlistPath, 'MissingKey'), undefined);
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });

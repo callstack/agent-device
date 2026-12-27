@@ -486,3 +486,21 @@ test('a provider named list keeps the provider route and ignores ambient live', 
   expect(catalog.code, catalog.stdout + catalog.stderr).toBeNull();
   expect(fetchMock).toHaveBeenCalledOnce();
 });
+
+test('a build-only provider named list leaves connect list to the catalog', async () => {
+  const { storePluginCandidates } = await import('@agent-device/plugins/store');
+  const build = { run: async () => ({ artifactPath: 'unused' }) };
+  vi.mocked(storePluginCandidates).mockResolvedValueOnce([
+    {
+      source: 'store',
+      load: () => ({ apiVersion: 3, contributes: [{ kind: 'provider', provider: 'list', build }] }),
+    },
+  ]);
+  const fetchMock = vi.fn(async () => Response.json(emptyView));
+  vi.stubGlobal('fetch', fetchMock);
+  const result = await runCliCapture(['connect', 'list', '--json'], {
+    env: { AGENT_DEVICE_CLOUD_API_KEY: 'catalog-fixture-key' },
+  });
+  expect(result.code, result.stdout + result.stderr).toBeNull();
+  expect(fetchMock).toHaveBeenCalledOnce();
+});

@@ -1,8 +1,8 @@
 # @agent-device/revyl
 
 Use [Revyl](https://revyl.com) cloud iOS simulators and Android emulators with
-[agent-device](https://agent-device.dev). You need a Revyl API key. Revyl issues keys to its
-customers; a partner integration gets one through Revyl's partner program.
+[agent-device](https://agent-device.dev). You need a Revyl API key. A person creates one at
+[Settings > API keys](https://app.revyl.ai/settings/api-keys) in Revyl, after signing in or signing up.
 
 ```sh
 npm install -g agent-device
@@ -13,9 +13,13 @@ agent-device connect revyl --platform ios
 agent-device install com.example.app ./build/MyApp.app
 agent-device open com.example.app
 agent-device snapshot -i
+agent-device artifacts --json   # the session's Revyl page: live now, its recording after close
 agent-device close
 agent-device disconnect
 ```
+
+The Revyl page opens for members of the API key's organization. Sessions on another backend origin
+than `https://backend.revyl.ai`, and sessions attached through DeviceRouter, get no link.
 
 See the [Revyl guide](https://agent-device.dev/docs/revyl) for setup and supported operations.
 To update the plugin, run `agent-device plugins update @agent-device/revyl`.

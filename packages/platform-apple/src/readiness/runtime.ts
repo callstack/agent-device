@@ -18,6 +18,7 @@ const BOOT_TIMEOUT_MS = 120_000;
 const LIST_TIMEOUT_MS = 15_000;
 
 export type AppleReadinessOptions = Readonly<{
+  skipRunnerWarmup?: true;
   /**
    * Absolute deadline for the Simulator boot wait. A first boot runs Apple's data migration and
    * can take minutes, so a caller-stated `--timeout` must reach this wait instead of the
@@ -64,9 +65,12 @@ export async function ensureAppleReady(
     return { ...device, booted: true };
   }
 
+  const keepHot = () => {
+    if (!options.skipRunnerWarmup) host.deviceReadiness.appleAutomation.keepHot(device);
+  };
   const recentlyObservedBooted = await readRecentBootObservation(host, device);
   if (recentlyObservedBooted) {
-    host.deviceReadiness.appleAutomation.keepHot(device);
+    keepHot();
     reportBoot({ performed: false, reason: 'already-booted' });
     return { ...device, booted: true };
   }
@@ -74,14 +78,13 @@ export async function ensureAppleReady(
   let bootPerformed: DeviceBootPerformance | undefined;
   if (state !== 'Booted') {
     options.onColdBootStart?.();
-    host.deviceReadiness.appleAutomation.keepHot(device);
+    keepHot();
     const startedBoot = await bootSimulator(host, device, signal, options);
-    await showSimulator(host, signal);
     bootPerformed = startedBoot
       ? { performed: true }
       : { performed: false, reason: 'already-booted' };
   }
-  host.deviceReadiness.appleAutomation.keepHot(device);
+  keepHot();
   // Publish the fresh observation so the boot checks later in this flow skip their own listing.
   host.deviceReadiness.appleAutomation.markBooted(device);
   reportBoot(bootPerformed ?? { performed: false, reason: 'already-booted' });
@@ -108,15 +111,19 @@ async function bootSimulator(
 ): Promise<boolean> {
   const deadlineAtMs = options.deadlineAtMs ?? Date.now() + BOOT_TIMEOUT_MS;
   let started = false;
+  let bootComplete = false;
   try {
     started = await startSimulatorBoot(host, device, signal, deadlineAtMs);
     await waitForSimulatorBoot(host, device, signal, deadlineAtMs);
+    bootComplete = true;
+    await showSimulator(host, signal);
+    signal.throwIfAborted();
   } catch (error) {
-    if (started && signal.aborted) scheduleSimulatorShutdown(host, device);
+    if (started && !bootComplete && signal.aborted) await shutdownSimulator(host, device);
     signal.throwIfAborted();
     // The wait ended past its deadline: report the budget, not whichever tool call it cut short.
     // The Simulator keeps booting so the next attempt finds it further along or ready.
-    if (Date.now() >= deadlineAtMs) throw bootDeadlineError(device, error);
+    if (!bootComplete && Date.now() >= deadlineAtMs) throw bootDeadlineError(device, error);
     throw error;
   }
   return started;
@@ -202,11 +209,12 @@ async function showSimulator(host: AppleReadinessHost, signal: AbortSignal): Pro
   );
 }
 
-function scheduleSimulatorShutdown(host: AppleReadinessHost, device: DeviceInfo): void {
-  void host.appleTools
+async function shutdownSimulator(host: AppleReadinessHost, device: DeviceInfo): Promise<void> {
+  await host.appleTools
     .run({
       tool: 'simctl',
       args: scopeSimctlArgsForDevice(device, ['shutdown', device.id]),
+      timeoutMs: 10_000,
       allowFailure: true,
     })
     .catch(() => {});

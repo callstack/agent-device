@@ -227,3 +227,13 @@ it.each([
   const [plugin] = adc().contributes;
   expect(() => plugin.hostedAttachment?.inspect(input)).toThrow(AppError);
 });
+
+it.each([
+  ['darwin', ['android', 'harmonyos']],
+  ['win32', ['android']],
+] as const)('declares the platforms it can attach on %s', (host, platforms) => {
+  const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue(host);
+  const [plugin] = adc().contributes;
+  platform.mockRestore();
+  expect(plugin.hostedAttachment?.platforms).toEqual(platforms);
+});

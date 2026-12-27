@@ -6,9 +6,9 @@ import { pathToFileURL } from 'node:url';
 import { isRecord } from '@agent-device/kernel/record';
 import { canonicalJson } from '@agent-device/kernel/collections';
 import { AppError, normalizeError, type ReasonTable } from '@agent-device/kernel/errors';
-import { runCmd } from '@agent-device/host-kit/command';
+import { executablePaths, runCmd } from '@agent-device/host-kit/command';
 import { acquireProcessLock, publishFileSync, withProcessLock } from '@agent-device/host-kit/file';
-import { resolveUserConfigPath } from '@agent-device/host-kit/path-resolution';
+import { resolveNpmCommand, resolveUserConfigPath } from '@agent-device/host-kit/path-resolution';
 import { readCurrentOwnerIdentity } from '@agent-device/host-kit/process';
 import type { PluginCandidate } from './registry.ts';
 import type { PluggedClaim } from './validate.ts';
@@ -76,13 +76,11 @@ export function validatePluginSelection(name: string, selection: PluginSelection
   }
 }
 
-/** Whether every DeviceRouter vendor plugin has a selection, read without the store lock. */
-export async function deviceRouterVendorsSelected(env: NodeJS.ProcessEnv): Promise<boolean> {
-  const { DEVICE_ROUTER_VENDOR_PACKAGES } =
-    await import('@agent-device/contracts/plugin-installation');
+/** Whether every named plugin has a selection, read without the store lock. */
+export function pluginsSelected(env: NodeJS.ProcessEnv, names: readonly string[]): boolean {
   try {
     const plugins = readPluginConfig(env).plugins ?? {};
-    return DEVICE_ROUTER_VENDOR_PACKAGES.every((name) => Object.hasOwn(plugins, name));
+    return names.every((name) => Object.hasOwn(plugins, name));
   } catch {
     return false;
   }
@@ -335,12 +333,14 @@ export async function listPlugins(env: NodeJS.ProcessEnv, builtinProviders: read
     ...(entry.backend !== undefined ? { backend: entry.backend } : {}),
     ...(entry.platform !== undefined ? { platform: entry.platform } : {}),
     ...(entry.appleOs !== undefined ? { appleOs: entry.appleOs } : {}),
+    ...(entry.state === 'active' && entry.buildsOnly ? { buildsOnly: entry.buildsOnly } : {}),
     compatible: entry.state === 'active',
     ...(entry.error ? { error: entry.error } : {}),
   }));
 }
 
-type PluginAction = 'add' | 'update' | 'remove';
+/** `ensure` adds a package only when it has no selection, so it never replaces a user's choice. */
+type PluginAction = 'add' | 'ensure' | 'update' | 'remove';
 
 function parsePluginRequest(action: PluginAction, input: string) {
   if (action === 'remove') return { name: input, version: undefined };
@@ -366,9 +366,9 @@ export async function installInProject(
   // and stops npm when its caller is interrupted.
   automatic?: { signal?: AbortSignal },
 ) {
-  await runCmd(
-    'npm',
-    [
+  const npm = await resolveNpmCommand({
+    env,
+    args: [
       'install',
       '--ignore-scripts',
       '--no-audit',
@@ -384,13 +384,15 @@ export async function installInProject(
       ...(automatic ? ['--logs-max=0', '--timing=false'] : []),
       ...(artifact ? ['--', artifact] : []),
     ],
-    {
-      cwd: project,
-      env,
-      timeoutMs: 120_000,
-      ...(automatic?.signal ? { signal: automatic.signal } : {}),
-    },
-  );
+    hint: 'Could not locate npm-cli.js (or a native npm.exe on PATH). Install npm alongside the active Node runtime or set npm_execpath to npm-cli.js, then retry the plugin installation.',
+    findExecutable: executablePaths,
+  });
+  await runCmd(npm.command, npm.args, {
+    cwd: project,
+    env,
+    timeoutMs: 120_000,
+    ...(automatic?.signal ? { signal: automatic.signal } : {}),
+  });
 }
 
 export type PluginStage = { home: string; installation: string; project: string };
@@ -612,7 +614,9 @@ async function installFailure(
               ? await unpublishedReleaseHint(name, coreVersion)
               : 'Check whether this release and its dependencies are available in your npm registry. Use an explicit selector to choose another release.',
           }
-        : {}),
+        : typeof failure?.details?.hint === 'string'
+          ? { hint: failure.details.hint }
+          : {}),
       ...(npmCode ? { npmCode } : {}),
       package: name,
       ...(version === undefined ? {} : { version }),
@@ -732,15 +736,18 @@ export async function changePlugin(
       const previous = Object.hasOwn(selections, name) ? selections[name] : undefined;
       if (action === 'update' && !Object.hasOwn(selections, name))
         throw new AppError('INVALID_ARGS', `Plugin is not installed: ${name}`);
-      if (previous?.artifact) throw artifactUpdateRequiresRemove(name);
       const { DEVICE_ROUTER_PLUGIN_PACKAGE, DEVICE_ROUTER_VENDOR_PACKAGES } =
         await import('@agent-device/contracts/plugin-installation');
       const router = name === DEVICE_ROUTER_PLUGIN_PACKAGE;
       // The router adds only the vendors that have no selection. A selected vendor keeps its pin,
       // its installation and a local archive, so nothing is staged when every vendor is selected.
-      const added = router
-        ? DEVICE_ROUTER_VENDOR_PACKAGES.filter((vendor) => !Object.hasOwn(selections, vendor))
-        : [name];
+      const provided = router ? DEVICE_ROUTER_VENDOR_PACKAGES : [name];
+      const added =
+        router || action === 'ensure'
+          ? provided.filter((plugin) => !Object.hasOwn(selections, plugin))
+          : provided;
+      if (action === 'ensure' && added.length === 0) return;
+      if (previous?.artifact) throw artifactUpdateRequiresRemove(name);
       if (added.length === 0) return;
       const requested =
         action === 'update' && isVersionSelector(previous?.version) ? previous.version : version;

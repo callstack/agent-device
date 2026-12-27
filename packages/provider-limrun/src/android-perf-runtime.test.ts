@@ -76,7 +76,9 @@ test('a live Android owner binds reads and rejects a lease lost after binding', 
   await expect(
     binding.operations.readTextAtPoint!({ point: { x: 10, y: 20 } }),
   ).rejects.toMatchObject({ code: 'DEVICE_NOT_FOUND' });
-  await expect(binding.operations.readClipboard!({})).rejects.toMatchObject({
+  // The Android read leg has no route on a lease (#2685), so it is never bound; the write is.
+  expect(binding.operations.readClipboard).toBeUndefined();
+  await expect(binding.operations.writeClipboard!({ text: '' })).rejects.toMatchObject({
     code: 'DEVICE_NOT_FOUND',
   });
   await expect(

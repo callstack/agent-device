@@ -1,4 +1,4 @@
-import { afterEach, test, vi } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -50,6 +50,7 @@ test('prepareMetroRuntime starts the local companion only after bridge setup nee
   fetchMock.mockResolvedValueOnce({
     ok: true,
     status: 200,
+    headers: new Headers({ 'X-React-Native-Project-Root': projectRoot }),
     text: async () => 'packager-status:running',
   });
   fetchMock.mockResolvedValueOnce({
@@ -176,6 +177,7 @@ test('prepareMetroRuntime rejects bridged descriptors without iOS bundle URLs', 
   fetchMock.mockResolvedValueOnce({
     ok: true,
     status: 200,
+    headers: new Headers({ 'X-React-Native-Project-Root': projectRoot }),
     text: async () => 'packager-status:running',
   });
   fetchMock.mockResolvedValueOnce({
@@ -267,6 +269,7 @@ test('prepareMetroRuntime preserves the initial bridge error and companion stop 
   fetchMock.mockResolvedValueOnce({
     ok: true,
     status: 200,
+    headers: new Headers({ 'X-React-Native-Project-Root': projectRoot }),
     text: async () => 'packager-status:running',
   });
   fetchMock.mockRejectedValueOnce(new Error('initial bridge auth failed'));
@@ -329,6 +332,7 @@ test('prepareMetroRuntime fails fast when initial bridge failure is non-retryabl
   fetchMock.mockResolvedValueOnce({
     ok: true,
     status: 200,
+    headers: new Headers({ 'X-React-Native-Project-Root': projectRoot }),
     text: async () => 'packager-status:running',
   });
   fetchMock.mockResolvedValueOnce({
@@ -390,6 +394,7 @@ test('prepareMetroRuntime fails fast on non-retryable bridge errors after compan
   fetchMock.mockResolvedValueOnce({
     ok: true,
     status: 200,
+    headers: new Headers({ 'X-React-Native-Project-Root': projectRoot }),
     text: async () => 'packager-status:running',
   });
   fetchMock.mockResolvedValueOnce({
@@ -469,6 +474,7 @@ test('prepareMetroRuntime retries malformed retryable bridge responses after com
   fetchMock.mockResolvedValueOnce({
     ok: true,
     status: 200,
+    headers: new Headers({ 'X-React-Native-Project-Root': projectRoot }),
     text: async () => 'packager-status:running',
   });
   fetchMock.mockResolvedValueOnce({
@@ -564,7 +570,10 @@ test.each([
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
-      if (url.endsWith('/status')) return new Response('packager-status:running');
+      if (url.endsWith('/status'))
+        return new Response('packager-status:running', {
+          headers: { 'X-React-Native-Project-Root': projectRoot },
+        });
       authorization.push(new Headers(init?.headers).get('authorization'));
       return new Response('{}', { status: 401 });
     }),
@@ -597,4 +606,33 @@ test.each([
   }
 
   assert.deepEqual(authorization, allowed ? ['Bearer shared-token'] : []);
+});
+
+test('prepare refuses a different project before publishing the bridge', async () => {
+  const projectRoot = mkdtempForTestSync('metro-wrong-root-');
+  const probe = vi.fn(
+    async () =>
+      new Response('packager-status:running', {
+        headers: { 'X-React-Native-Project-Root': path.join(projectRoot, '..', 'other-project') },
+      }),
+  );
+  vi.stubGlobal('fetch', probe);
+  try {
+    await expect(
+      prepareMetroRuntime(
+        {
+          projectRoot,
+          kind: 'react-native',
+          metroPort: 8085,
+          installDependenciesIfNeeded: false,
+          publicBaseUrl: 'https://metro.example.test',
+        },
+        { cwd: projectRoot, env: {} },
+      ),
+    ).rejects.toThrow(/Cannot verify Metro/);
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(ensureMetroCompanion).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

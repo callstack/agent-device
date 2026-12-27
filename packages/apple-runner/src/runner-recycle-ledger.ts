@@ -23,6 +23,22 @@ const LEDGER_SLOT = Symbol('apple-runner-recycle-ledger');
 const ledgerEntries = (): Map<string, RunnerRecycleLedgerEntry> =>
   runnerRuntimeSlot(LEDGER_SLOT, () => new Map<string, RunnerRecycleLedgerEntry>());
 
+/** A stopped build exits like a failed one, and its fence can lift before it exits. */
+export const stoppedRunnerBuilds = new WeakSet<object>();
+
+type FailedBuilds = Map<string, ConstructorParameters<typeof AppError>>;
+const failedBuilds = new WeakMap<AbortSignal, FailedBuilds>();
+
+/** Keyed by the request's signal, so its queued builds share a record that no other request sees. */
+export function failedRunnerBuildsOf(
+  buildRequest: AbortSignal | undefined,
+): FailedBuilds | undefined {
+  if (!buildRequest) return undefined;
+  const builds: FailedBuilds = failedBuilds.get(buildRequest) ?? new Map();
+  failedBuilds.set(buildRequest, builds);
+  return builds;
+}
+
 /** Requests are the recycle scope; direct calls without a request fall back to the command id. */
 export function runnerRecycleLedgerKey(
   options: { requestId?: string },
