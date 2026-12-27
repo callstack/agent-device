@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { summarizeDebugCrashPull } from '@agent-device/contracts/debug-crash-summary';
+import type { DebugCrashOutcome } from '@agent-device/contracts/observability';
 import type { DaemonWireRequest } from '@agent-device/contracts/command';
 import type { DaemonArtifact } from '@agent-device/kernel/contracts';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
@@ -8,26 +10,38 @@ export function applyDebugCrashReportPaths(
   data: Record<string, unknown>,
   req: DaemonWireRequest,
   materializedByRelativePath: ReadonlyMap<string, string>,
+  error?: unknown,
 ): void {
   if (req.command !== 'debug_crashes') return;
-  if (Array.isArray(data.reports)) {
-    data.reports = data.reports.map((entry) => {
-      if (!entry || typeof entry !== 'object') return entry;
-      const report = entry as Record<string, unknown>;
-      const { localPath: _daemonLocalPath, ...rest } = report;
-      const rel = typeof report.relativePath === 'string' ? report.relativePath : undefined;
-      const localPath = rel ? materializedByRelativePath.get(rel) : undefined;
-      return localPath ? { ...rest, localPath } : rest;
+  if (!Array.isArray(data.reports)) return;
+  const outDir = req.meta?.clientArtifactPaths?.outDir?.trim()
+    ? req.meta.clientArtifactPaths.outDir
+    : undefined;
+  const reports = data.reports
+    .filter(
+      (entry): entry is Record<string, unknown> => entry !== null && typeof entry === 'object',
+    )
+    .map(({ localPath: _daemonLocalPath, ...report }) => {
+      const localPath =
+        typeof report.relativePath === 'string'
+          ? materializedByRelativePath.get(report.relativePath)
+          : undefined;
+      return outDir ? { ...report, ...deliveredOutcome(report, localPath) } : report;
     });
-  }
-  const clientOutDir = req.meta?.clientArtifactPaths?.outDir;
-  if (typeof clientOutDir === 'string' && clientOutDir.trim().length > 0) {
-    data.outDir = clientOutDir;
-    if (typeof data.pulledCount === 'number') {
-      const noun = `crash report${data.pulledCount === 1 ? '' : 's'}`;
-      data.message = `Pulled ${data.pulledCount} ${noun} -> ${clientOutDir}`;
-    }
-  }
+  data.reports = reports;
+  if (!outDir) return;
+  const warnings = Array.isArray(data.warnings) ? data.warnings : [];
+  Object.assign(data, { outDir }, summarizeDebugCrashPull(reports, { outDir, warnings, error }));
+}
+
+/** Only a saved report is `pulled`; one the daemon did not copy keeps its own outcome. */
+function deliveredOutcome(
+  report: Record<string, unknown>,
+  localPath: string | undefined,
+): DebugCrashOutcome | undefined {
+  if (localPath) return { outcome: 'pulled', localPath };
+  if (report.outcome === 'failed' || report.outcome === 'not-attempted') return undefined;
+  return { outcome: 'failed', reason: 'not-delivered' };
 }
 
 export async function resolveDebugCrashArtifactPath(

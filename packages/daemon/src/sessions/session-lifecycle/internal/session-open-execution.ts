@@ -10,7 +10,10 @@ import {
   type DeviceSelectionResult,
 } from '@agent-device/device-selection/device-selection-resolver';
 import type { SessionSurface } from '@agent-device/contracts/session';
-import type { OpenApplicationTiming } from '@agent-device/contracts/application-lifecycle-runtime';
+import type {
+  OpenApplicationOutcome,
+  OpenApplicationTiming,
+} from '@agent-device/contracts/application-lifecycle-runtime';
 import { resolveSessionBootOwnership } from './session-boot-ownership.ts';
 import { canHostScopedDevices, type DeviceInfo } from '@agent-device/kernel/device';
 import type { DaemonPlatformServices } from '../../../core/platform-services.ts';
@@ -99,7 +102,13 @@ const OPEN_CLAIM_REASONS = {
 } as const satisfies ReasonTable<'open'>;
 
 export type SessionOpenResult =
-  | Readonly<{ type: 'opened'; response: DaemonResponse; ref: SessionRef }>
+  | Readonly<{
+      type: 'opened';
+      response: DaemonResponse;
+      ref: SessionRef;
+      launchedAtMs: number | undefined;
+      endedBy: OpenApplicationOutcome['endedBy'];
+    }>
   | Readonly<{ type: 'response'; response: DaemonResponse }>;
 
 type OpenTiming = OpenApplicationTiming & { totalDurationMs?: number };
@@ -466,6 +475,8 @@ async function dispatchAndPublishOpen(
   return {
     type: 'opened',
     ref: nextRef,
+    launchedAtMs: outcome.launchedAtMs,
+    endedBy: outcome.endedBy,
     response: {
       ok: true,
       data: { ...openResult, ...forward.report },

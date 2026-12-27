@@ -12,12 +12,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { commandRuntimeUseRequirements } from '@agent-device/command-registry/registry';
-import { DOCUMENTED_COLUMNS, unknownDocumentedRows } from './documented-columns.ts';
+import { DOCUMENTED_COLUMNS, type DocumentedCells } from './documented-columns.ts';
 import {
   MATRIX_SECTIONS,
   SCOPE_ROWS,
   type CellQualification,
   type FactRow,
+  type RowId,
 } from './annotations.ts';
 import { collectMatrix } from './run.ts';
 import { groupIdenticalColumns, TARGETS, type Target, type TargetGroup } from './targets.ts';
@@ -66,8 +67,8 @@ export type Column = Readonly<{
   /** Representative target id, whose facts answer for the whole group. */
   id: string;
   label: string;
-  /** Cell text from the provider's documentation, by row id; other rows read "unverified". */
-  documented?: Readonly<Record<string, string>>;
+  /** Documented cell text, by row id; other rows read "unverified". */
+  documented?: DocumentedCells;
 }>;
 
 const DOCUMENTED_PROVIDER_COLUMNS: readonly Column[] = DOCUMENTED_COLUMNS.map(
@@ -128,7 +129,7 @@ function unsupportedCommands(row: FactRow, supported: ReadonlySet<string>): stri
  * kind of cell instead of quietly keeping its answer. A qualified cell stands
  * in for a `Yes` only; a `No` column takes no qualification.
  */
-function answer(row: FactRow, column: Column, data: MatrixData): string {
+function answer(row: FactRow<RowId>, column: Column, data: MatrixData): string {
   if (column.documented) return column.documented[row.id] ?? 'unverified';
   const supported = data.support.get(column.id);
   if (!supported) throw new Error(`No facts collected for column "${column.id}".`);
@@ -362,7 +363,7 @@ function factsDisagreements(
 }
 
 function tableFor(
-  rows: readonly FactRow[],
+  rows: readonly FactRow<RowId>[],
   columns: readonly Column[],
   data: MatrixData,
 ): string[] {
@@ -379,7 +380,7 @@ function tableFor(
 
 /** Row limits worth reading even when every cell answered Yes. */
 function rowLimits(rows: readonly FactRow[]): string[] {
-  return rows.filter((row) => row.note).map((row) => `- **${row.label}**: ${row.note as string}`);
+  return rows.flatMap(({ label, note }) => (note ? [`- **${label}**: ${note}`] : []));
 }
 
 const GROUPS: ReadonlyArray<{ readonly group: TargetGroup; readonly caption: string }> = [
@@ -389,11 +390,11 @@ const GROUPS: ReadonlyArray<{ readonly group: TargetGroup; readonly caption: str
   { group: 'provider', caption: 'hosted provider sessions' },
 ];
 
-/** Fails generation when the annotations, documented cells, or declared cells no longer fit the page. */
+/** Fails generation when the annotations or declared cells no longer fit the page. */
 function assertPageHolds(
   data: MatrixData,
   rows: readonly FactRow[],
-  columns: ReadonlyMap<TargetGroup, readonly Column[]>,
+  columns: readonly Column[],
 ): void {
   const { unrowed, unknown } = annotationSymmetry(data.commands, rows);
   if (unrowed.length > 0 || unknown.length > 0) {
@@ -403,17 +404,10 @@ function assertPageHolds(
         `Update scripts/capability-matrix/annotations.ts.`,
     );
   }
-  const unknownDocumented = unknownDocumentedRows(
-    DOCUMENTED_COLUMNS,
-    new Set(rows.map((row) => row.id)),
-  );
-  if (unknownDocumented.length > 0) {
-    throw new Error(`Documented cells name unknown rows: [${unknownDocumented.join(', ')}].`);
-  }
   // Every declared cell must land on a column that renders: when a facts change
   // merges its target into another column, the qualification would silently stop
   // applying, so generation fails until the cell is removed or the split returns.
-  const rendered = new Set([...columns.values()].flat().map((column) => column.id));
+  const rendered = new Set(columns.map((column) => column.id));
   for (const row of rows) {
     for (const columnId of Object.keys(row.cells ?? {})) {
       if (!rendered.has(columnId)) {
@@ -426,22 +420,20 @@ function assertPageHolds(
   }
 }
 
-function columnsByGroup(data: MatrixData): Map<TargetGroup, Column[]> {
-  return new Map(
-    GROUPS.map(({ group }) => [
-      group,
-      [
-        ...columnsForGroup(group, data),
-        ...(group === 'provider' ? DOCUMENTED_PROVIDER_COLUMNS : []),
-      ],
-    ]),
-  );
-}
-
 export function renderPage(data: MatrixData): string {
   const rows = MATRIX_SECTIONS.flatMap((section) => section.rows);
-  const columns = columnsByGroup(data);
-  assertPageHolds(data, rows, columns);
+  const groups = GROUPS.map(({ caption, group }) => ({
+    caption,
+    columns: [
+      ...columnsForGroup(group, data),
+      ...(group === 'provider' ? DOCUMENTED_PROVIDER_COLUMNS : []),
+    ],
+  }));
+  assertPageHolds(
+    data,
+    rows,
+    groups.flatMap(({ columns }) => columns),
+  );
 
   const lines: string[] = [
     '---',
@@ -464,17 +456,16 @@ export function renderPage(data: MatrixData): string {
     'agent-device capabilities --session my-session --json',
     '```',
     '',
-    'A provider column answers for that provider in its default configuration. Provider credentials, device selection, and artifact retrieval live on the provider pages. For the ADC, Expo Simulators, run.cloud, and Simlock pools columns of [DeviceRouter](https://agent-device.dev/router), a cell reads "per plugin docs" when it comes from the plugin documentation, "per the commands reference" and "per the CLI argument check" when it comes from that source, "verified live" with a date when a live run confirmed it, and **unverified** when no source covers it yet. The provider router capabilities are listed on [Device clouds](/docs/device-clouds#devicerouter).',
+    'A provider column answers for that provider in its default configuration. Provider credentials, device selection, and artifact retrieval live on the provider pages. For the ADC, Expo Simulators, run.cloud, and Simlock pools columns of [DeviceRouter](https://agent-device.dev/router), a cell reads "per plugin docs" when it comes from the plugin documentation, "Supported by the plugin" when the plugin code confirms support, "per the commands reference" and "per the CLI argument check" when it comes from that source, "verified live" with a date when a live run confirmed it, and **unverified** when no source covers it yet. The provider router capabilities are listed on [Device clouds](/docs/device-clouds#devicerouter).',
     '',
   ];
 
   for (const section of MATRIX_SECTIONS) {
     lines.push(`## ${section.title}`, '');
-    for (const { caption, group } of GROUPS) {
-      const groupColumns = columns.get(group) as Column[];
+    for (const { caption, columns } of groups) {
       // Section and group in one heading, so search results and anchors stay distinct.
       lines.push(`### ${section.title}: ${caption}`, '');
-      lines.push(...tableFor(section.rows, groupColumns, data), '');
+      lines.push(...tableFor(section.rows, columns, data), '');
     }
     const limits = rowLimits(section.rows);
     if (limits.length > 0) {

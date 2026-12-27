@@ -361,7 +361,7 @@ async function openDirectApplication(
   if (input.runtimeHints) {
     await input.runtimeHints.apply({ appId: input.appBundleId, values: input.runtimeHints.values });
   }
-  await invokeApplicationOpen({
+  const launch = await invokeApplicationOpen({
     device: binding.device,
     interactor,
     positionals: input.positionals,
@@ -369,7 +369,7 @@ async function openDirectApplication(
     execution: input.execution,
     ...(params.closeBeforeRelaunch ? {} : { terminateRunningApp: input.relaunch }),
   });
-  const followUpUrl = followUpRuntimeLaunchUrl(input);
+  const followUpUrl = launch?.endedBy ? undefined : followUpRuntimeLaunchUrl(input);
   if (followUpUrl) {
     await invokeApplicationOpen({
       device: binding.device,
@@ -388,6 +388,10 @@ async function openDirectApplication(
   return {
     appBundleId: input.appBundleId,
     timing: {},
+    ...(launch?.endedBy ? { endedBy: launch.endedBy } : {}),
+    ...(launch?.otherLauncherActivities
+      ? { otherLauncherActivities: launch.otherLauncherActivities }
+      : {}),
     ...(alreadyForeground ? { alreadyForeground: true as const } : {}),
   };
 }

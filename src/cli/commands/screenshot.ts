@@ -89,6 +89,12 @@ export const diffCommand: ClientCommandHandler = async ({ positionals, flags, cl
       'diff screenshot accepts at most one current screenshot path',
     );
   }
+  if (currentRaw === '') {
+    throw new AppError(
+      'INVALID_ARGS',
+      'The current screenshot path cannot be empty. Omit it for a live capture.',
+    );
+  }
 
   // Load the capture, selector and interaction entry for `diff screenshot`.
   const [{ createCommandSurfaceAgentDevice }, { createLocalArtifactAdapter }] = await Promise.all([
@@ -108,9 +114,10 @@ export const diffCommand: ClientCommandHandler = async ({ positionals, flags, cl
   const result = await runtime.capture.diffScreenshot({
     session: flags.session,
     baseline: { kind: 'path', path: baselinePath },
-    current: currentRaw
-      ? { kind: 'path', path: resolveUserPath(currentRaw, { cwd: host.cwd }) }
-      : { kind: 'live' },
+    current:
+      currentRaw === undefined
+        ? { kind: 'live' }
+        : { kind: 'path', path: resolveUserPath(currentRaw, { cwd: host.cwd }) },
     ...(outputPath ? { out: { kind: 'path', path: outputPath } } : {}),
     threshold: parseCliThreshold(flags.threshold),
     overlayRefs: flags.overlayRefs,

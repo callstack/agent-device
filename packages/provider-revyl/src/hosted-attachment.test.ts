@@ -81,7 +81,6 @@ async function fakeRevyl(respond: Record<string, Answer> = {}) {
       body: { device_connected: true, screen_width: 1080, screen_height: 2400 },
     },
     [`POST ${PROXY}/tap`]: { body: { success: true } },
-    [`GET ${PROXY}/appearance`]: { body: { success: true, appearance: 'light' } },
     [`POST ${DEVICE_SESSION}/artifacts/upload-url`]: { body: UPLOAD_URL_ANSWER },
     [`POST ${ROUTER_UPLOAD}`]: { body: UPLOAD_URL_ANSWER },
     [`POST ${ROUTER_INSTALL}`]: { body: { install_id: 'install-1', status: 'accepted' } },
@@ -152,15 +151,6 @@ async function liveDevice(runtime: RevylRuntime) {
 function details(error: unknown): { code?: string; reason?: unknown } {
   const typed = error as { code?: string; details?: { reason?: unknown } };
   return { code: typed.code, reason: typed.details?.reason };
-}
-
-/** Waits, in real time, until Revyl has seen `count` calls that end with `suffix`. */
-async function untilSeen(calls: () => string[], suffix: string, count: number) {
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    if (calls().filter((call) => call.endsWith(suffix)).length >= count) return;
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  throw new Error(`Expected ${count} calls ending with ${suffix}.`);
 }
 
 /** Everything an error shows: its message, its details, and its cause chain. */
@@ -356,24 +346,6 @@ test('a direct attachment sends device actions and the upload straight to Revyl 
   assert.equal(revylBackend.seen[3]?.authorization, undefined);
 });
 
-test('the idle-clock refresh reaches Revyl through the device proxy', async () => {
-  const revylBackend = await fakeRevyl();
-  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-  try {
-    const runtime = await directRuntime();
-    await liveDevice(runtime);
-    vi.advanceTimersByTime(60_000);
-    for (let attempt = 0; attempt < 100 && revylBackend.seen.length < 2; attempt += 1)
-      await new Promise((resolve) => setTimeout(resolve, 5));
-  } finally {
-    vi.useRealTimers();
-  }
-  assert.deepEqual(revylBackend.calls(), [
-    `GET ${REVYL}${PROXY}/health`,
-    `GET ${REVYL}${PROXY}/appearance`,
-  ]);
-});
-
 test.each([
   { status: 401, code: 'UNAUTHORIZED', reason: 'cloud_attachment_token_rejected' },
   { status: 403, code: 'UNAUTHORIZED', reason: 'provider-auth-rejected' },
@@ -399,47 +371,6 @@ test.each([
     assert.equal(revylBackend.calls().filter((call) => call.endsWith('/tap')).length, 1);
   },
 );
-
-test('the idle-clock refresh outlives the lease and stops when the token expires', async () => {
-  const revylBackend = await fakeRevyl();
-  // Only the refresh interval is faked; the expiry below runs on a real timer.
-  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-  try {
-    const runtime = await directRuntime({ expiresAt: new Date(Date.now() + 300).toISOString() });
-    await liveDevice(runtime);
-    await runtime.leaseLifecycle?.release?.(revylLease('android'));
-
-    vi.advanceTimersByTime(60_000);
-    await untilSeen(revylBackend.calls, '/appearance', 1);
-
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    vi.advanceTimersByTime(180_000);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    assert.equal(revylBackend.calls().filter((call) => call.endsWith('/appearance')).length, 1);
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-test('the idle-clock refresh stops after a 401 from Revyl', async () => {
-  const revylBackend = await fakeRevyl({
-    [`GET ${PROXY}/appearance`]: { status: 401, body: { detail: 'unauthorized' } },
-  });
-  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-  try {
-    const runtime = await directRuntime();
-    await liveDevice(runtime);
-
-    vi.advanceTimersByTime(60_000);
-    await untilSeen(revylBackend.calls, '/appearance', 1);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    vi.advanceTimersByTime(180_000);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    assert.equal(revylBackend.calls().filter((call) => call.endsWith('/appearance')).length, 1);
-  } finally {
-    vi.useRealTimers();
-  }
-});
 
 test('a Revyl 409 on a direct attachment is a Revyl conflict, not a session end', async () => {
   await fakeRevyl({

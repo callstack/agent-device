@@ -87,6 +87,7 @@ Logs:
   On iOS simulators, logs scope by bundle id and resolved app executable, so use this instead of raw simctl log stream predicates.
   On iOS physical devices, logs start and logs clear --restart relaunch the session app through devicectl process launch --console so stdout/stderr can be captured; logs start reports relaunched: true. logs stop ends the app.
   On apksim, logs start first writes the lines the running app already logged, then follows the app across relaunches. It mutes the simulator tags that repeat typed text. After an app that agent-device launched crashes, commands and logs doctor name the crash report. After an attached app crashes, interactions return android_apksim_control_unavailable, and agent-device does not name a crash report for that app.
+  If the ADC tunnel drops, logs doctor and logs start fail without probing local ADB. Reconnect to ADC before retrying.
   For iOS simulator launch-time stdout/stderr, use --launch-console on the direct app launch:
     agent-device open MyApp --platform ios --relaunch --launch-console ./artifacts/app.console.log
   --launch-console is only for local or Limrun iOS simulator app launches, not URL opens.
@@ -128,6 +129,7 @@ Crash symbolication:
   Use debug crashes to list or pull Apple .ips/.crash reports (including Retired/, JetsamEvent, and cpu_resource reports) from a physical iOS device:
     agent-device debug crashes --limit 10 --out ./crashes
     agent-device debug crashes --udid <device-udid> --match JetsamEvent --out ./crashes
+  With --out, each report has an outcome: pulled, failed, or not-attempted, with a reason when it was not copied. The command succeeds if at least one report was pulled, so check the outcomes. It fails if it selected reports and pulled none. If --match selects no report, it succeeds and says that there are no matching reports. The time limit ends the pull and keeps the reports already copied.
   Use debug symbols when you already have an Apple crash artifact and local dSYMs and need the failing code path, not a full log dump:
     agent-device debug symbols --artifact crash.log --dsym MyApp.dSYM --out crash-symbolicated.log
     agent-device debug symbols --artifact crash.ips --search-path ./build --out crash-symbolicated.ips

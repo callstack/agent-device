@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { expect, test, vi } from 'vitest';
+import { expect, onTestFinished, test, vi } from 'vitest';
+import { clearRequestCanceled, registerRequestAbort } from '@agent-device/host-kit/request';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type {
   DebugCrashesResult,
@@ -98,6 +99,7 @@ test('debug_crashes runs against the active physical iOS session device', async 
           name: 'JetsamEvent-2026.ips',
           relativePath: 'Retired/JetsamEvent-2026.ips',
           category: 'jetsam',
+          outcome: 'listed',
           modifiedAt: '2026-12-20T12:00:00Z',
         },
       ],
@@ -198,22 +200,40 @@ test('debug_crashes stages remote clientArtifactPaths.outDir without flags.out o
         platform: 'apple',
         deviceId: physicalIosDevice.id,
         outDir: input.outDir,
-        matchedCount: 1,
-        pulledCount: 1,
+        matchedCount: 3,
+        pulledCount: 2,
         reports: [
           {
             name: 'JetsamEvent-2026.ips',
             relativePath: 'Retired/JetsamEvent-2026.ips',
             category: 'jetsam',
+            outcome: 'pulled',
             localPath: target,
           },
+          {
+            name: 'Unpublished.ips',
+            relativePath: 'Unpublished.ips',
+            category: 'crash',
+            outcome: 'pulled',
+            localPath: path.join(input.outDir!, 'Unpublished.ips'),
+          },
+          {
+            name: 'Gone.ips',
+            relativePath: 'Gone.ips',
+            category: 'crash',
+            outcome: 'failed',
+            reason: 'copy-failed',
+          },
         ],
-        message: `Pulled 1 crash report -> ${input.outDir}`,
+        message: `Pulled 2 of 3 crash reports -> ${input.outDir} (1 failed)`,
       };
     },
   );
   const runtime = makeDebugCrashesRuntime(physicalIosDevice, { available: true }, pullDebugCrashes);
 
+  const deadlineAtMs = Date.now() + 60_000;
+  registerRequestAbort('req-remote-crashes', undefined, { resultDeadlineMs: deadlineAtMs });
+  onTestFinished(() => clearRequestCanceled('req-remote-crashes'));
   const response = await handleSessionCommands({
     host: createTestHostEnvironment(),
     createCommandSurface: fakeCreateCommandSurface,
@@ -239,11 +259,11 @@ test('debug_crashes stages remote clientArtifactPaths.outDir without flags.out o
     ok: true,
     data: {
       pulledCount: 1,
-      message: 'Pulled 1 crash report',
+      message: 'Pulled 1 of 3 crash reports (2 failed)',
       reports: [
-        {
-          relativePath: 'Retired/JetsamEvent-2026.ips',
-        },
+        { relativePath: 'Retired/JetsamEvent-2026.ips', outcome: 'pulled' },
+        { relativePath: 'Unpublished.ips', outcome: 'failed', reason: 'not-delivered' },
+        { relativePath: 'Gone.ips', outcome: 'failed', reason: 'copy-failed' },
       ],
       artifacts: [
         {
@@ -255,10 +275,11 @@ test('debug_crashes stages remote clientArtifactPaths.outDir without flags.out o
       ],
     },
   });
+  expect(pullDebugCrashes).toHaveBeenCalledWith(expect.objectContaining({ deadlineAtMs }));
   if (response?.ok && response.data) {
     expect('outDir' in response.data).toBe(false);
     const reports = response.data.reports as Array<Record<string, unknown>>;
-    expect('localPath' in reports[0]!).toBe(false);
+    expect(reports.some((report) => 'localPath' in report)).toBe(false);
     const artifacts = response.data.artifacts as Array<Record<string, unknown>>;
     expect('localPath' in artifacts[0]!).toBe(false);
   }

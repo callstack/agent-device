@@ -81,11 +81,6 @@ export {
   type AndroidAlertInfo,
 } from './alert-detection.ts';
 export {
-  forceStopAndroidAppWithAdb,
-  openAndroidAppWithAdb,
-  type AndroidOpenAppWithAdbOptions,
-} from './app-control.ts';
-export {
   androidAppsDiscoveryHint,
   inferAndroidAppName,
   resolveAndroidApp,
@@ -119,7 +114,6 @@ export {
   type AndroidBlockingDialogFocus,
   type AndroidBlockingDialogRead,
   isAmStartError,
-  parseAndroidLaunchComponent,
 } from './app-parsers.ts';
 export async function loadAndroidClipboardSupport() {
   return await import('./clipboard-shell-response.ts');
@@ -176,7 +170,6 @@ export {
   ANDROID_TEST_IME_SETTINGS_KEYS,
   listAndroidAdbSerialsQuick,
   observeAndroidAdbDevices,
-  readAndroidDefaultInputMethod,
   restoreAndroidTestIme,
   restoreOrphanedAndroidTestImeOnDaemonStartup,
   isAndroidTestImeActive,
@@ -378,7 +371,7 @@ export {
   type AndroidTouchPlan,
 } from './touch-plan-lowering.ts';
 export {
-  androidUiNodes,
+  androidUiHierarchyEntries,
   buildUiHierarchySnapshot,
   parseUiHierarchyTree,
   type AndroidBuiltSnapshot,

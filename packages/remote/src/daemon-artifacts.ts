@@ -12,7 +12,12 @@ import {
   buildRemoteTempArtifactDirPath,
   buildRemoteTempArtifactPath,
 } from '@agent-device/contracts/daemon-http';
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import {
+  AppError,
+  isRequestCanceledError,
+  type ReasonTable,
+  TIMEOUT_REASONS,
+} from '@agent-device/kernel/errors';
 import { assertScriptTargetVacant, resolveScriptDestination } from '@agent-device/host-kit/file';
 import { portableArtifactFileName } from '@agent-device/host-kit/path-resolution';
 import { leaseScopeFromRequest } from '@agent-device/contracts/lease-scope';
@@ -607,6 +612,7 @@ async function downloadResponseArtifacts(
   const recording = isRecordStop(req) ? recordingDelivery() : undefined;
   const dropped: DroppedArtifact[] = [];
   const crashReportPaths = new Map<string, string>();
+  let crashReportError: unknown;
   const delivery = { nextData, nextArtifacts, recording, dropped, crashReportPaths };
   for (const artifact of artifacts) {
     if (isSessionScriptArtifact(artifact)) {
@@ -617,13 +623,25 @@ async function downloadResponseArtifacts(
       nextArtifacts.push(artifact);
       continue;
     }
-    await downloadOneArtifact(endpoint, req, host, artifact, delivery);
+    try {
+      await downloadOneArtifact(endpoint, req, host, artifact, delivery);
+    } catch (error) {
+      crashReportError = error;
+      if (endsCrashPull(req, artifact, error)) break;
+    }
   }
   nextData.artifacts = nextArtifacts;
   recording?.report(nextData);
-  await finalizeDebugCrashReports(nextData, req, crashReportPaths);
+  await finalizeDebugCrashReports(nextData, req, crashReportPaths, crashReportError);
   if (dropped.length > 0) discloseDroppedArtifacts(nextData, dropped);
   return { ok: true, data: nextData };
+}
+
+/** One unsaved crash report must not hide the others, nor stall each in turn. Else rethrows. */
+function endsCrashPull(req: DaemonWireRequest, artifact: DaemonArtifact, error: unknown): boolean {
+  if (!isDebugCrashArtifact(req, artifact) || isRequestCanceledError(error)) throw error;
+  const reason = error instanceof AppError ? error.details?.reason : undefined;
+  return reason === TIMEOUT_REASONS.operationDeadline.reason;
 }
 
 async function emptyArtifactsResponse(
@@ -631,22 +649,18 @@ async function emptyArtifactsResponse(
   data: DaemonResponseData | undefined,
   req: DaemonWireRequest,
 ): Promise<DaemonResponse> {
-  if (req.command !== 'debug_crashes') {
-    return data === response.data ? response : { ok: true, data };
-  }
+  if (data === response.data && req.command !== 'debug_crashes') return response;
   const nextData: Record<string, unknown> = { ...(data ?? {}) };
   await finalizeDebugCrashReports(nextData, req, new Map());
   return { ok: true, data: nextData };
 }
 
 async function finalizeDebugCrashReports(
-  data: Record<string, unknown>,
-  req: DaemonWireRequest,
-  crashReportPaths: ReadonlyMap<string, string>,
+  ...args: Parameters<typeof import('./debug-crashes-artifacts.ts').applyDebugCrashReportPaths>
 ): Promise<void> {
-  if (req.command !== 'debug_crashes') return;
+  if (args[1].command !== 'debug_crashes') return;
   const { applyDebugCrashReportPaths } = await import('./debug-crashes-artifacts.ts');
-  applyDebugCrashReportPaths(data, req, crashReportPaths);
+  applyDebugCrashReportPaths(...args);
 }
 
 /** Why a remote trace or perf capture is refused before any local path is prepared. */

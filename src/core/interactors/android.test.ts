@@ -175,6 +175,14 @@ test('a transient snapshot reaches the Android capture with its settle deadline'
   );
 });
 
+test('a scroll capture asks the Android tree to keep its vertical scrollers', async () => {
+  snapshotAndroidMock.mockResolvedValue(makeAndroidSnapshotCapture([]));
+
+  await createAndroidInteractor(device).snapshot({ keepVerticalScrollers: true });
+
+  expect(snapshotAndroidMock.mock.lastCall?.[1]?.keepVerticalScrollers).toBe(true);
+});
+
 test('a local Android open passes the lifecycle signal to the launch', async () => {
   const { signal } = new AbortController();
   const binding = bindLocalApplicationLifecycleInteractor({

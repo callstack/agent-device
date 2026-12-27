@@ -239,7 +239,9 @@ async function uninstallAppleApp(
     signal,
     `Apple app uninstall failed for ${bundleId}`,
     {
+      // devicectl exits 0 for an absent app, and says "not found" for a missing phone.
       tolerate: (result) =>
+        device.kind === 'simulator' &&
         isMissingAppErrorOutput(`${result.stdout}\n${result.stderr}`.toLowerCase()),
     },
   );
@@ -337,7 +339,7 @@ async function pushAppleNotification(
  * exit always throws the same COMMAND_FAILED shape as every other exec call site, with the
  * caller's curated message. A devicectl failure gets the same Developer Mode,
  * developer-disk-image, and pairing hints the other devicectl call sites attach. `tolerate`
- * lets a caller accept a specific non-zero result (uninstall's "already missing" case)
+ * lets a caller accept a specific non-zero result (a simulator uninstall's "already missing" case)
  * without losing that guard for every other outcome.
  */
 async function runAppleTool(

@@ -18,10 +18,6 @@ export const ANDROID_TEST_IME_SETTINGS_KEYS = {
   defaultInputMethod: DEFAULT_INPUT_METHOD_KEY,
 };
 
-export async function readAndroidDefaultInputMethod(adb: AndroidAdbExecutor): Promise<string> {
-  return (await readAndroidDefaultInputMethodSetting(adb)) ?? '';
-}
-
 export async function readAndroidDefaultInputMethodSetting(
   adb: AndroidAdbExecutor,
 ): Promise<string | undefined> {
@@ -64,8 +60,15 @@ export type AndroidTestImeDeviceRecord =
 export async function readAndroidTestImeDeviceRecord(
   adb: AndroidAdbExecutor,
 ): Promise<AndroidTestImeDeviceRecord> {
-  const previousIme = await readSecureSetting(adb, SETTINGS_KEY_PREVIOUS_IME);
-  const displaced = await readSecureSetting(adb, SETTINGS_KEY_REBIND_DISPLACED);
+  // Keep the recovery lock until both reads finish, even if the transport rejects one.
+  const [previous, displacement] = await Promise.allSettled([
+    readSecureSetting(adb, SETTINGS_KEY_PREVIOUS_IME),
+    readSecureSetting(adb, SETTINGS_KEY_REBIND_DISPLACED),
+  ]);
+  if (previous.status === 'rejected') throw previous.reason;
+  if (displacement.status === 'rejected') throw displacement.reason;
+  const previousIme = previous.value;
+  const displaced = displacement.value;
   if (previousIme === undefined || displaced === undefined) return { kind: 'unreadable' };
   const rebindDisplaced = displaced === '1';
   return previousIme

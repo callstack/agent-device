@@ -6,7 +6,7 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, normalizeError } from '@agent-device/kernel/errors';
 import { ANDROID_EMULATOR } from './test-utils/device-fixtures.ts';
 import './test-utils/android-host-test-setup.ts';
-import { withFakeAdb } from './test-utils/fake-adb.ts';
+import { fakeActivityQuery, withFakeAdb } from './test-utils/fake-adb.ts';
 
 test('closeAndroidApp waits until package is no longer foreground', async () => {
   const device: DeviceInfo = {
@@ -307,7 +307,10 @@ test('openAndroidApp relaunches as soon as a slow app leaves the foreground', as
           const focus =
             Date.now() < 3_000 ? 'com.example.app/.MainActivity' : 'com.android.launcher/.Launcher';
           return {
-            stdout: args[1] === 'dumpsys' ? `mCurrentFocus=Window{42 u0 ${focus}}\n` : '',
+            stdout:
+              args[1] === 'dumpsys'
+                ? `mCurrentFocus=Window{42 u0 ${focus}}\n`
+                : (fakeActivityQuery(args) ?? ''),
             stderr: '',
             exitCode: 0,
           };
@@ -377,7 +380,7 @@ test('openAndroidApp relaunches a package that Android restarts right after the 
                 : '67890\n'
               : args[1] === 'dumpsys'
                 ? 'mCurrentFocus=Window{42 u0 com.android.launcher/.Launcher}\n'
-                : '';
+                : (fakeActivityQuery(args) ?? '');
           return { stdout, stderr: '', exitCode: 0 };
         },
       },
@@ -678,24 +681,22 @@ function assertMissingDevice(error: unknown, serial: string): true {
 }
 
 test.each([
-  ['package', 1],
   ['activity', 1],
   ['resolution', 2],
-  ['fallback', 3],
+  ['launch', 3],
   ['package check', 3],
 ] as const)('openAndroidApp stops at a missing serial during %s', async (stage, count) => {
   const serial = '192.0.2.1:5555';
   await withFakeAdb(
     (args) => {
-      if (args.includes('-p') && count > 1) return { exitCode: 1 };
-      if (args.includes('resolve-activity') && stage === 'fallback') return 'com.example.app/.Main';
-      if (args.includes('resolve-activity') && stage === 'package check')
-        return 'No activity found';
+      if (stage === 'launch' && args.includes('query-activities')) return fakeActivityQuery(args);
+      if (stage === 'package check' && args.includes('query-activities'))
+        return 'No activities found';
       return { exitCode: 1, stderr: `adb: device '${serial}' not found\n` };
     },
     async ({ calls, device }) => {
       const activity = stage === 'activity' ? '.Main' : undefined;
-      await assert.rejects(openAndroidApp(device, 'com.example.app', activity), (error) =>
+      await assert.rejects(openAndroidApp(device, 'com.example.app', { activity }), (error) =>
         assertMissingDevice(error, serial),
       );
       assert.equal(calls.length, count);
@@ -749,22 +750,27 @@ test('openAndroidApp keeps a no-devices refusal when the transport redacts stder
         assert.equal(error.details?.hint, 'Check the device connection.');
         return true;
       });
-      assert.equal(calls.length, 1);
+      assert.equal(calls.filter((args) => args[2] === 'start').length, 0);
     },
   );
 });
 
-test('openAndroidApp still resolves a component when the device itself reports an error', async () => {
+test('a device-side "error: device not found" is not a missing adb device', async () => {
   await withFakeAdb(
     (args) => {
-      if (args.includes('-p')) {
-        return { exitCode: 1, stdout: 'Starting: Intent', stderr: 'error: device not found' };
+      if (args.includes('android.intent.category.INFO')) {
+        return {
+          exitCode: 1,
+          stdout: 'Activity Resolver Table:',
+          stderr: 'error: device not found',
+        };
       }
-      if (args.includes('resolve-activity')) return 'com.example.app/.Main';
-      return 'Status: ok\nActivity: com.example.app/.Main';
+      return fakeActivityQuery(args) ?? 'Status: ok\nActivity: com.example.app/.Main';
     },
-    async ({ device }) => {
-      assert.equal(await openAndroidApp(device, 'com.example.app'), 'com.example.app');
+    async ({ calls, device }) => {
+      const opened = await openAndroidApp(device, 'com.example.app');
+      assert.equal(opened.launchedAppBundleId, 'com.example.app');
+      assert.deepEqual(calls.at(-1)?.slice(-2), ['-p', 'com.example.app']);
     },
   );
 });

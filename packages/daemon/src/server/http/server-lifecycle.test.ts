@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'vitest';
-import { parseIntegerEnv, publishedMacOsAppBackend } from './server-lifecycle.ts';
+import {
+  daemonRegistrationRefusalHint,
+  parseIntegerEnv,
+  publishedMacOsAppBackend,
+} from './server-lifecycle.ts';
 import { tryAcquireDaemonRegistration } from '@agent-device/daemon-contracts/daemon-registration-owner';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
@@ -89,3 +93,15 @@ test.for([
     );
   },
 );
+
+test('only a busy registration refusal can supply a daemon startup hint', () => {
+  const refusal = { reason: 'daemon_registration_refused', status: 'busy' };
+  const hint = 'Remove the guard after stopping all users.';
+  assert.equal(daemonRegistrationRefusalHint({ ...refusal, hint }), hint);
+  assert.equal(daemonRegistrationRefusalHint(refusal), undefined);
+  assert.equal(daemonRegistrationRefusalHint({ ...refusal, status: 'unproven', hint }), undefined);
+  assert.equal(
+    daemonRegistrationRefusalHint({ reason: 'process_lock_guard_release_failed', hint }),
+    undefined,
+  );
+});

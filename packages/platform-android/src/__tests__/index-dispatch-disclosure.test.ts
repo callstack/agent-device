@@ -165,9 +165,8 @@ async function oneShotGesture(instrument: AndroidAdbExecutor): Promise<void> {
 }
 
 /**
- * `keyboard dismiss` on a keyboard the escape keyevent never hides: the loop runs its two attempts and
- * the producer refuses. Each `input keyevent` it sent counts as a dispatched step, so the disclosure
- * cannot be `no`.
+ * `keyboard dismiss` on a keyboard the escape keyevent never hides: the producer waits, then refuses.
+ * The `input keyevent` it sent counts as a dispatched step, so the disclosure cannot be `no`.
  */
 async function dismissAgainstImeThatIgnoresEscape(): Promise<void> {
   let escapeKeyevents = 0;
@@ -187,7 +186,7 @@ async function dismissAgainstImeThatIgnoresEscape(): Promise<void> {
       try {
         await dismissAndroidKeyboard(device);
       } catch (error) {
-        assert.equal(escapeKeyevents, 2, 'the refusal follows both scripted escape keyevents');
+        assert.equal(escapeKeyevents, 1, 'the refusal follows the scripted escape keyevent');
         throw error;
       }
     },

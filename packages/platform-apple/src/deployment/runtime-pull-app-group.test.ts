@@ -151,6 +151,49 @@ test('pullAppGroupFile verifies App Group membership on physical iOS devices bef
   expect(validCalls[1]).toContain('group.com.example.shared');
 });
 
+test.each([
+  [
+    'of a missing file names the path',
+    'ERROR: Failed to retrieve the file node for Library/missing.json (com.apple.dt.CoreDeviceError error 7000 (0x1B58))',
+    { domain: 'com.apple.dt.CoreDeviceError', code: 7000 },
+    /^That file may not exist(?!.*debug crashes).*path/,
+  ],
+  ['from a locked phone says to unlock it', 'The device is locked.', undefined, /^Unlock/],
+])('a failed App Group pull %s', async (_name, stderr, error, hint) => {
+  const tempDir = await mkdtempForTest('apple-pull-missing-');
+  const operations = createAppleAppDeploymentOperations({
+    host: makeHost(),
+    device: appleDevice({ kind: 'device', iosPhysicalDeviceBackend: 'coredevice' }),
+    signal: new AbortController().signal,
+  });
+  const app = {
+    bundleIdentifier: 'com.example.a',
+    containerAccessible: true,
+    appGroupIdentifiers: ['group.com.example.shared'],
+  };
+  const runCommand = async (_cmd: string, args: readonly string[]) => {
+    const copying = args.includes('copy');
+    const payload = copying ? { error } : { result: { apps: [app] } };
+    await writeFile(args[args.indexOf('--json-output') + 1]!, JSON.stringify(payload));
+    return copying ? { stdout: '', stderr, exitCode: 1 } : { stdout: '', stderr: '', exitCode: 0 };
+  };
+
+  await withAppleToolProvider(createLocalAppleToolProvider({ runCommand }), async () => {
+    await expect(
+      operations.pullAppGroupFile!({
+        appGroup: 'group.com.example.shared',
+        remotePath: 'Library/missing.json',
+        outPath: path.join(tempDir, 'missing.json'),
+        appBundleId: 'com.example.a',
+      }),
+    ).rejects.toMatchObject({
+      code: 'COMMAND_FAILED',
+      message: expect.stringContaining(stderr),
+      details: { hint: expect.stringMatching(hint) },
+    });
+  });
+});
+
 test.each(['app', 'data', 'groups', 'group.', 'group.com.example..bad', 'com.example.app'])(
   'pullAppGroupFile rejects non-App-Group identifier %s on simulator and physical device',
   async (appGroup) => {

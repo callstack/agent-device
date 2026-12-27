@@ -6,26 +6,17 @@ import { registerTestImeRestore } from './ime-state.ts';
 // `settings secure` namespace and `ime enable/disable/set`. Shared by the colocated IME module tests.
 
 // Registers a restore through the production registrar, then ages its flush record by ageMs.
-// A `writer` other than this process stands in for a daemon that has since exited.
-// Default provenance is confirmed: a registered window normally comes from a confirmed
-// restore, and wait-derivation tests read only the deadline; tests pinning marker-clear
-// eligibility pass provenance explicitly. Lives here so a record-SHAPE change lands in one edit.
 export async function seedRestoreRecord(
   host: AndroidAdbHostStub,
   serial: string,
   ageMs: number,
-  options: Readonly<{ confirmed?: boolean; stateDir?: string; writer?: string }> = {},
+  stateDir = '/state',
 ): Promise<void> {
-  const stateDir = options.stateDir ?? '/state';
-  await registerTestImeRestore(stateDir, serial, options.confirmed ?? true);
+  await registerTestImeRestore(stateDir, serial);
   const key = flushRecordKey(stateDir, serial);
   const record = host.flushRecordStore.get(key);
   if (!record) throw new Error('registrar wrote no flush record');
-  host.flushRecordStore.set(key, {
-    ...record,
-    deadlineMs: record.deadlineMs - ageMs,
-    writer: options.writer ?? record.writer,
-  });
+  host.flushRecordStore.set(key, { deadlineMs: record.deadlineMs - ageMs });
 }
 
 export function flushRecordSerials(host: AndroidAdbHostStub, stateDir = '/state'): string[] {

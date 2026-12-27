@@ -13,10 +13,14 @@ export async function harmonyToolchainCheck(
   signal?: AbortSignal,
 ): Promise<DoctorCheck> {
   const configuredRootEnvNames = [...commands.configuredToolchainRootEnvNames()];
-  const hdc = await commands.resolveHdc();
+  const { executable } = await commands.resolveHdc();
   signal?.throwIfAborted();
   const result = await commands
-    .run(hdc, ['-v'], { signal, allowFailure: true, timeoutMs: HARMONY_TOOLCHAIN_PROBE_TIMEOUT_MS })
+    .run(executable, ['-v'], {
+      signal,
+      allowFailure: true,
+      timeoutMs: HARMONY_TOOLCHAIN_PROBE_TIMEOUT_MS,
+    })
     .catch(() => undefined);
   signal?.throwIfAborted();
   const versionLine = result?.exitCode === 0 ? firstOutputLine(result.stdout) : undefined;

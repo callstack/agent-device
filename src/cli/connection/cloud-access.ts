@@ -29,6 +29,7 @@ const CLOUD_ACCESS_REASONS = {
 
 export type HostedCloudAccess = {
   accessToken: string;
+  expiresAt?: string;
   cloudBaseUrl: string;
   accountBinding: string;
   credentials?: ReadonlySet<string>;
@@ -215,6 +216,8 @@ export async function resolveHostedCloudAccess(options: {
   noLogin?: boolean;
   savedOrigin?: string;
   interactive?: boolean;
+  silent?: boolean;
+  optionalLoginUntil?: number;
 }): Promise<HostedCloudAccess> {
   const { env, stateDir, savedOrigin } = options;
   const { cloudBaseUrl, authEnv } = resolveHostedOrigin(env, savedOrigin);
@@ -227,11 +230,18 @@ export async function resolveHostedCloudAccess(options: {
     };
   }
   const flags = { json: false, help: false, version: false };
-  const access = await readHostedLogin({ env: authEnv, stateDir, flags });
+  const access = await readHostedLogin({
+    env: authEnv,
+    stateDir,
+    flags,
+    optionalUntil: options.optionalLoginUntil,
+    io: options.silent ? { stderr: { write: () => true } } : undefined,
+  });
   if (access) {
     const credentials = new Set([access.accessToken, ...(access.catalogCredentials ?? [])]);
     return {
       accessToken: access.accessToken,
+      expiresAt: access.expiresAt,
       accountBinding: bindHostedLogin(access.accountId, access.sessionId, credentials),
       cloudBaseUrl: parseCloudOrigin(access.cloudBaseUrl),
       credentials,

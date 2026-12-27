@@ -6,11 +6,20 @@ import { isCommandTimeoutError } from '@agent-device/host-kit/command';
 import { ensureHostDirectory } from '@agent-device/host-kit/host-file';
 import { Deadline } from '@agent-device/host-kit/retry';
 import { IOS_RUNNER_SCREENSHOT_COPY_TIMEOUT_MS } from './config.ts';
-import { IOS_DEVICECTL_DEFAULT_HINT, resolveIosDevicectlHint } from './devicectl.ts';
-import { runXcrun } from './tool-provider.ts';
+import {
+  copyFileFromIosDevice,
+  type IosDevicectlFailedCopy,
+  resolveIosDevicectlHint,
+} from './devicectl.ts';
 
 const IOS_COPY_UNLOCK_HINT =
   'Unlock the device and retry; file copy can stall or fail while an iOS device is locked.';
+
+const APP_GROUP_COPY_HINT =
+  'Check that the remote path names an existing file in the App Group container and that the device is still connected, then retry.';
+
+/** Only chooses which failure to report. Captured from devicectl 651.13.5 on an iPhone. */
+const MISSING_CONTAINER_TEXT = 'ContainerLookupErrorDomain error -1';
 
 export async function copyCoreDeviceRunnerFile(
   device: DeviceInfo,
@@ -38,55 +47,44 @@ export async function copyCoreDeviceRunnerFile(
     await ensureHostDirectory(path.dirname(outPath));
     options?.signal?.throwIfAborted();
   }
-  let copyResult = { exitCode: 1, stdout: '', stderr: '' };
+  const failures: IosDevicectlFailedCopy[] = [];
   for (const domainIdentifier of identifiers) {
-    copyResult = await runXcrun(
-      [
-        'devicectl',
-        'device',
-        'copy',
-        'from',
-        '--device',
-        device.id,
-        '--source',
-        remotePath,
-        '--destination',
-        outPath,
-        '--domain-type',
-        domain,
-        '--domain-identifier',
-        domainIdentifier,
-      ],
-      {
-        allowFailure: true,
-        timeoutMs: resolveCopyTimeoutMs(deadline, timeoutMs),
-        signal: options?.signal,
-      },
-    ).catch((error: unknown) => {
-      if (isCommandTimeoutError(error) && error instanceof AppError) {
+    const failed = await copyFileFromIosDevice({
+      deviceId: device.id,
+      source: remotePath,
+      destination: outPath,
+      domain,
+      domainIdentifier,
+      timeoutMs: resolveCopyTimeoutMs(deadline, timeoutMs),
+      signal: options?.signal,
+    }).catch((error: unknown) => {
+      if (isCommandTimeoutError(error)) {
         throw new AppError(
           error.code,
           error.message,
-          { ...(error.details ?? {}), hint: IOS_COPY_UNLOCK_HINT },
+          { ...error.details, hint: IOS_COPY_UNLOCK_HINT },
           error,
         );
       }
       throw error;
     });
-    if (copyResult.exitCode === 0) return;
+    if (!failed) return;
+    failures.push(failed);
   }
 
-  const copyError =
-    copyResult.stderr.trim() ||
-    copyResult.stdout.trim() ||
-    `devicectl exited with code ${copyResult.exitCode}`;
+  const failure =
+    failures.find(
+      ({ result }) => !`${result.stderr}\n${result.stdout}`.includes(MISSING_CONTAINER_TEXT),
+    ) ?? failures.at(-1);
+  const { stdout = '', stderr = '', exitCode = 1 } = failure?.result ?? {};
+  const copyError = stderr.trim() || stdout.trim() || `devicectl exited with code ${exitCode}`;
   throw new AppError(
     'COMMAND_FAILED',
     `Failed to copy ${isAppGroup ? 'App Group' : 'runner'} file from iOS device: ${copyError}`,
     {
       hint:
-        resolveIosDevicectlHint(copyResult.stdout, copyResult.stderr) ??
-        (isAppGroup ? IOS_DEVICECTL_DEFAULT_HINT : IOS_COPY_UNLOCK_HINT),
+        resolveIosDevicectlHint(stdout, stderr, failure?.error) ??
+        (isAppGroup ? APP_GROUP_COPY_HINT : IOS_COPY_UNLOCK_HINT),
     },
   );
 }

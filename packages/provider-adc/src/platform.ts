@@ -43,6 +43,9 @@ import type { AdcSession } from './runtime.ts';
 const available = { available: true } as const;
 const unsupported = unavailableFact(PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason);
 const unavailable = createFullyUnavailablePlatformRuntimeFacts(unsupported);
+const disconnected = createFullyUnavailablePlatformRuntimeFacts(
+  unavailableFact(PLATFORM_RUNTIME_REASONS.providerSessionUnavailable.reason),
+);
 const locationCoordinatesUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedDeviceKind.reason,
   'ADC devices are physical. Use an Android emulator to set location coordinates.',
@@ -76,6 +79,8 @@ export async function createPlatformOwner(
     'getForegroundApp' | 'bindRuntimeHints' | 'bindDeployment' | 'bindPerformance' | 'bindAppLogs'
   >,
   sessionFor: (device: DeviceInfo) => AdcSession,
+  liveSessionFor: (device: DeviceInfo) => AdcSession | undefined,
+  issuedLease: (device: DeviceInfo) => string | undefined,
 ): Promise<PlatformRuntimeOwner> {
   const [providerAndroidInteractionFacts, clipboardSupport] = await Promise.all([
     loadProviderAndroidInteractionFacts(),
@@ -102,9 +107,22 @@ export async function createPlatformOwner(
   }
 
   function factsFor(device: DeviceInfo) {
+    const session = liveSessionFor(device);
+    if (!session && ownsDevice(device)) {
+      const facts = createUnavailablePlatformRuntimeFacts(device, owner, disconnected);
+      return {
+        ...facts,
+        operations: {
+          ...facts.operations,
+          closeApplication: available,
+          finalizeApplicationClose: available,
+          clearRuntimeHints: available,
+          shutdownTarget: available,
+        },
+      };
+    }
     const base = createUnavailablePlatformRuntimeFacts(device, owner, unavailable);
-    if (!ownsDevice(device)) return base;
-    const session = sessionFor(device);
+    if (!session) return base;
     const support = session.clipboard.kind === 'known' ? session.clipboard.support : 'probe-failed';
     const clipboardWrite = clipboardSupport.androidClipboardRuntimeFact(support);
     return {
@@ -169,8 +187,9 @@ export async function createPlatformOwner(
     async inspectFacts(device, requested) {
       // Only the write leg consults the shell probe: the read has no route on this lease
       // (#2685), so a read-only inspection must not pay for a probe its fact never reads.
-      if (ownsDevice(device) && requested?.includes('writeClipboard')) {
-        await probeClipboard(sessionFor(device));
+      if (requested?.includes('writeClipboard')) {
+        const session = liveSessionFor(device);
+        if (session) await probeClipboard(session);
       }
       return factsFor(device);
     },
@@ -182,18 +201,50 @@ export async function createPlatformOwner(
         throw new AppError('DEVICE_NOT_FOUND', 'No active ADC lease owns this device.');
       const facts = factsFor(device);
       const signal = scope.signal;
+      const issued = issuedLease(device);
+      if (intent.kind === 'ordinary' && issued !== undefined && !liveSessionFor(device)) {
+        // The tunnel is gone. Only the original lease can finish teardown; no native
+        // operations or local ADB are available on a release-only binding.
+        return {
+          owner,
+          device,
+          facts,
+          operations: {
+            async closeApplication(input) {
+              if (
+                !input.endingSession ||
+                input.ensureReady ||
+                input.mode === 'kill' ||
+                input.positionals.some((app) => app !== input.appBundleId)
+              ) {
+                throw new AppError('DEVICE_NOT_FOUND', 'ADC lease is closed.', {
+                  reason: LEASE_REASONS.connectionClosed.reason,
+                });
+              }
+            },
+            finalizeApplicationClose: async () => {},
+            clearRuntimeHints: async () => {},
+            shutdownTarget: async ({ releaseLease }) => await releaseLease(issued),
+          },
+          [Symbol.asyncDispose]: async () => {},
+        };
+      }
       // The binding keeps the lease it was made for. A later lease that reuses the serial is not
       // this binding's, so a call after the lease ends is refused rather than resolved again.
       const session = sessionFor(device);
       const { adb } = session;
       function requireInteractor(runner?: RunnerContext) {
         const interactor =
-          sessionFor(device) === session ? runtime.getInteractor(device, runner) : undefined;
+          liveSessionFor(device) === session ? runtime.getInteractor(device, runner) : undefined;
         if (!interactor)
           throw new AppError('DEVICE_NOT_FOUND', 'ADC lease is closed.', {
             reason: LEASE_REASONS.connectionClosed.reason,
           });
         return interactor;
+      }
+      async function readyDevice() {
+        requireInteractor();
+        return device;
       }
       const interaction = bindProviderInteractionOperations({
         pause: (milliseconds) => sleep(milliseconds, undefined, { signal }),
@@ -276,8 +327,8 @@ export async function createPlatformOwner(
           appLogStart: async (input) => await (await appLogs()).appLogStart(input),
           appLogReattach: async (input) => await (await appLogs()).appLogReattach(input),
           appLogCleanup: async (input) => await (await appLogs()).appLogCleanup(input),
-          ensureReady: async () => device,
-          bootTarget: async () => device,
+          ensureReady: readyDevice,
+          bootTarget: readyDevice,
           shutdownTarget: async ({ releaseLease }) => await releaseLease(session.leaseId),
           async listApps({ filter }) {
             const apps = await listAndroidAppsWithAdb(adb.exec, {

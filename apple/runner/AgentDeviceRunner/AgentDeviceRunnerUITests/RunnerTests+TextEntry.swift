@@ -303,6 +303,16 @@ extension RunnerTests {
       self.init(element: element, snapshot: snapshot, contentTranslation: contentTranslation)
     }
 
+    /// Reads the only match of `query`, which spans input types under `root`; nil when it has none or
+    /// several, or cannot be read. The handle for later reads is the first input of the type read.
+    init?(soleMatchOf query: XCUIElementQuery, in root: XCUIElement, contentTranslation: TextEntryContentTranslation) {
+      guard let snapshot = Self(reading: query.element, contentTranslation: contentTranslation)?.snapshot else { return nil }
+      self.init(
+        element: root.descendants(matching: snapshot.elementType).element(boundBy: 0),
+        snapshot: snapshot, contentTranslation: contentTranslation
+      )
+    }
+
     var identity: TextEntryInputIdentity? {
       snapshot.map { TextEntryInputIdentity(elementType: $0.elementType, identifier: $0.identifier) }
     }

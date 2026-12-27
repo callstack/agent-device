@@ -49,6 +49,25 @@ extension RunnerTests {
     )
   }
 
+  private func executeRecordStop() -> Response {
+    guard let recorder = takeActiveRecording() else {
+      // The runner protocol is the durable cleanup primitive. A daemon may crash after the
+      // native stop succeeds but before it commits the resource transition, so exact-owner
+      // recovery must be able to repeat this command safely. Public `record stop` still owns
+      // its user-facing no-active validation through the daemon session manifest.
+      return Response(ok: true, data: DataPayload(message: "recording already stopped"))
+    }
+    do {
+      try recorder.stop()
+      return Response(ok: true, data: DataPayload(message: "recording stopped"))
+    } catch {
+      return Response(
+        ok: false,
+        error: ErrorPayload(message: "failed to stop recording: \(error.localizedDescription)")
+      )
+    }
+  }
+
   /// The session app's `XCUIApplication.State` by name. A lifecycle read: the activation preflight
   /// is skipped, so `runningBackground` after `home` is reported rather than repaired away.
   @MainActor
@@ -175,6 +194,19 @@ extension RunnerTests {
   }
 
   func executeDispatched(command: Command) throws -> Response {
+    // `ScreenRecorder.stop()` cancels its capture timer and finalizes AVAssetWriter without
+    // touching XCTest or UIKit. Serving `recordStop` and `shutdown` off the main thread lets
+    // session teardown finalize the recording even when a timed-out `recording_frame` capture
+    // or stalled XCTest call is occupying the main queue.
+    if command.command == .recordStop {
+      commandJournal.markDispatched(command: command)
+      return executeRecordStop()
+    }
+    if command.command == .shutdown {
+      commandJournal.markDispatched(command: command)
+      stopRecordingIfNeeded()
+      return Response(ok: true, data: DataPayload(message: "shutdown"))
+    }
     // XCTest work cannot be cancelled mid-flight: once the watchdog abandons a main-queue
     // block, queueing more main-thread commands behind it only buries the runner deeper.
     // Refuse fast instead so the daemon backs off while the abandoned work drains; past the
@@ -427,9 +459,14 @@ extension RunnerTests {
       return executeStatus(command: command)
     case .targetReset:
       return resetTargetAfterExternalRelaunch()
-    case .shutdown:
-      stopRecordingIfNeeded()
-      return Response(ok: true, data: DataPayload(message: "shutdown"))
+    case .shutdown, .recordStop:
+      return Response(
+        ok: false,
+        error: ErrorPayload(
+          code: "UNSUPPORTED_OPERATION",
+          message: "\(command.command.rawValue) is dispatched off the main thread"
+        )
+      )
     case .recordStart:
       guard
         let requestedOutPath = command.outPath?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -473,22 +510,6 @@ extension RunnerTests {
       } catch {
         activeRecording = nil
         return Response(ok: false, error: Self.recordingStartErrorPayload(for: error))
-      }
-    case .recordStop:
-      guard let recorder = activeRecording else {
-        // The runner protocol is the durable cleanup primitive. A daemon may crash after the
-        // native stop succeeds but before it commits the resource transition, so exact-owner
-        // recovery must be able to repeat this command safely. Public `record stop` still owns
-        // its user-facing no-active validation through the daemon session manifest.
-        return Response(ok: true, data: DataPayload(message: "recording already stopped"))
-      }
-      do {
-        try recorder.stop()
-        activeRecording = nil
-        return Response(ok: true, data: DataPayload(message: "recording stopped"))
-      } catch {
-        activeRecording = nil
-        return Response(ok: false, error: ErrorPayload(message: "failed to stop recording: \(error.localizedDescription)"))
       }
     case .uptime:
       return executeUptime()

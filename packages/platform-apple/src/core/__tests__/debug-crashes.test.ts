@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { runCmd } from '@agent-device/host-kit/command';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { mkdtempForTest } from '@agent-device/test-kit';
 
@@ -38,6 +39,52 @@ beforeEach(() => {
   mockRunXcrun.mockReset();
   mockRunXcrun.mockResolvedValue({ exitCode: 0, stdout: '', stderr: '' });
 });
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const COPIED = { exitCode: 0, stdout: '', stderr: '' };
+const failed = (stderr: string) => ({ exitCode: 1, stdout: '', stderr });
+type CopyResult = typeof COPIED;
+/** Captured from devicectl on a physical iPhone, with the report name replaced. */
+const MISSING_REPORT =
+  'ERROR: Failed to retrieve the file node for B.ips (com.apple.dt.CoreDeviceError error 7000 (0x1B58))';
+
+/**
+ * Lists `names` newest first and answers each copy with `copy`, saving the file when it succeeds.
+ * Returns the sources it was asked to copy.
+ */
+function stubCrashPhone(
+  names: string[],
+  copy: (source: string, timeoutMs: number) => CopyResult | Promise<CopyResult>,
+): string[] {
+  const attempted: string[] = [];
+  mockRunXcrun.mockImplementation(async (args, options) => {
+    if (args[2] === 'info') {
+      const files = names.map((name, index) =>
+        entry(name, new Date(Date.UTC(2026, 11, 20, 12, 0, -index)).toISOString()),
+      );
+      const jsonPath = args[args.indexOf('--json-output') + 1]!;
+      await fs.writeFile(jsonPath, JSON.stringify({ result: { files } }), 'utf8');
+      return COPIED;
+    }
+    const source = args[args.indexOf('--source') + 1]!;
+    attempted.push(source);
+    const result = await copy(source, options!.timeoutMs!);
+    if (result.exitCode === 0) {
+      await fs.writeFile(args[args.indexOf('--destination') + 1]!, source, 'utf8');
+    } else if (result.stderr === MISSING_REPORT) {
+      const error = { domain: 'com.apple.dt.CoreDeviceError', code: 7000 };
+      await fs.writeFile(args[args.indexOf('--json-output') + 1]!, JSON.stringify({ error }));
+    }
+    return result;
+  });
+  return attempted;
+}
+
+const outcomes = (reports: ReadonlyArray<{ outcome: string; reason?: string }>) =>
+  reports.map((report) => [report.outcome, ...(report.reason ? [report.reason] : [])].join(':'));
 
 test('isSafeRelativeCrashPath accepts flat and Retired/ paths and rejects traversal', () => {
   assert.equal(isSafeRelativeCrashPath('DemoApp-2026-12-20.ips'), true);
@@ -172,7 +219,7 @@ test('pullPhysicalIosCrashArtifacts lists, filters with match/limit, and copies 
   assert.equal(pulled.outDir, outDir);
   const copyCalls = mockRunXcrun.mock.calls.filter(([args]) => args[2] === 'copy');
   assert.deepEqual(
-    copyCalls.map(([args]) => args),
+    copyCalls.map(([args]) => args.slice(0, args.indexOf('--json-output'))),
     [
       [
         'devicectl',
@@ -181,12 +228,12 @@ test('pullPhysicalIosCrashArtifacts lists, filters with match/limit, and copies 
         'from',
         '--device',
         'DEVICE-UDID-1',
-        '--domain-type',
-        'systemCrashLogs',
         '--source',
         'DemoApp-crash.ips',
         '--destination',
         path.join(outDir, 'DemoApp-crash.ips'),
+        '--domain-type',
+        'systemCrashLogs',
       ],
       [
         'devicectl',
@@ -195,12 +242,12 @@ test('pullPhysicalIosCrashArtifacts lists, filters with match/limit, and copies 
         'from',
         '--device',
         'DEVICE-UDID-1',
-        '--domain-type',
-        'systemCrashLogs',
         '--source',
         'Retired/JetsamEvent-mem.ips',
         '--destination',
         path.join(outDir, 'Retired', 'JetsamEvent-mem.ips'),
+        '--domain-type',
+        'systemCrashLogs',
       ],
     ],
   );
@@ -233,4 +280,92 @@ test('pullPhysicalIosCrashArtifacts rejects invalid limit options', async () => 
   ).rejects.toMatchObject({
     code: 'INVALID_ARGS',
   });
+});
+
+test('a report that fails alone leaves the others pulled and on disk', async () => {
+  const outDir = await mkdtempForTest('agent-device-debug-crashes-partial-');
+  const attempted = stubCrashPhone(['A.ips', 'B.ips', 'C.ips'], (source) =>
+    source === 'B.ips' ? failed(MISSING_REPORT) : COPIED,
+  );
+
+  const result = await pullPhysicalIosCrashArtifacts(physicalIosDevice, { outDir });
+
+  assert.deepEqual(attempted, ['A.ips', 'B.ips', 'C.ips']);
+  assert.deepEqual(outcomes(result.reports), ['pulled', 'failed:copy-failed', 'pulled']);
+  assert.deepEqual((await fs.readdir(outDir)).sort(), ['A.ips', 'C.ips']);
+  assert.equal(result.pulledCount, 2);
+  assert.equal(result.message, `Pulled 2 of 3 crash reports -> ${outDir} (1 failed)`);
+  assert.deepEqual(result.warnings, [
+    'That file may not exist on the iOS device, or its transfer failed. Check the path or list the current files, then retry.',
+  ]);
+});
+
+test('one deadline bounds every copy and leaves the rest not attempted', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const outDir = await mkdtempForTest('agent-device-debug-crashes-deadline-');
+  const timeouts: number[] = [];
+  stubCrashPhone(['A.ips', 'B.ips', 'C.ips'], async (source, timeoutMs) => {
+    timeouts.push(timeoutMs);
+    vi.setSystemTime(Date.now() + (source === 'A.ips' ? 18_000 : timeoutMs));
+    if (source === 'A.ips') return COPIED;
+    // A real timeout, so the pull reads the error the command runner raises.
+    return await runCmd(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { timeoutMs: 1 });
+  });
+
+  const result = await pullPhysicalIosCrashArtifacts(physicalIosDevice, {
+    outDir,
+    deadlineAtMs: Date.now() + 25_000,
+  });
+
+  assert.deepEqual(timeouts, [20_000, 7_000]);
+  assert.deepEqual(outcomes(result.reports), [
+    'pulled',
+    'failed:copy-timed-out',
+    'not-attempted:deadline',
+  ]);
+  assert.match(result.warnings?.[0] ?? '', /--match or a smaller --limit/);
+});
+
+test('a pull that copies nothing fails with a typed reason, each outcome, and a next step', async () => {
+  const outDir = await mkdtempForTest('agent-device-debug-crashes-none-');
+  stubCrashPhone(['A.ips', 'B.ips'], () => failed('The device is locked.'));
+
+  await expect(pullPhysicalIosCrashArtifacts(physicalIosDevice, { outDir })).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    details: {
+      reason: 'debug_crashes_none_copied',
+      hint: 'Unlock the device and retry.',
+      stderr: 'The device is locked.',
+      reports: [
+        { relativePath: 'A.ips', outcome: 'failed', reason: 'copy-failed' },
+        { relativePath: 'B.ips', outcome: 'failed', reason: 'copy-failed' },
+      ],
+    },
+  });
+});
+
+test('a pull whose --match selects nothing succeeds and says so', async () => {
+  const outDir = await mkdtempForTest('agent-device-debug-crashes-no-match-');
+  const attempted = stubCrashPhone(['A.ips'], () => COPIED);
+
+  const result = await pullPhysicalIosCrashArtifacts(physicalIosDevice, { outDir, match: 'Demo' });
+
+  assert.deepEqual(attempted, []);
+  assert.equal(result.pulledCount, 0);
+  assert.equal(result.message, 'No matching crash reports; nothing was copied');
+  assert.equal(result.warnings, undefined);
+});
+
+test.each(['succeeds', 'fails'])('cancellation wins when the last copy %s', async (ending) => {
+  const outDir = await mkdtempForTest('agent-device-debug-crashes-cancel-');
+  const controller = new AbortController();
+  const reason = new Error('canceled');
+  stubCrashPhone(['A.ips', 'B.ips'], (source) => {
+    if (source === 'B.ips') controller.abort(reason);
+    return source === 'B.ips' && ending === 'fails' ? failed('terminated') : COPIED;
+  });
+
+  await expect(
+    pullPhysicalIosCrashArtifacts(physicalIosDevice, { outDir }, { signal: controller.signal }),
+  ).rejects.toBe(reason);
 });

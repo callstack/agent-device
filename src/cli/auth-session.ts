@@ -16,7 +16,7 @@ const postCloudAuthJson: typeof import('./cloud-auth-request.ts').postCloudAuthJ
 export const DEFAULT_CLOUD_BASE_URL = 'https://cloud.agent-device.dev';
 const DEVICE_AUTH_START_PATH = '/api/control-plane/device-auth/start';
 const DEVICE_AUTH_POLL_PATH = '/api/control-plane/device-auth/poll';
-const CLI_SESSION_REFRESH_PATH = '/api/control-plane/cli-session/refresh';
+export const CLI_SESSION_REFRESH_PATH = '/api/control-plane/cli-session/refresh';
 const API_KEYS_PATH = '/api-keys';
 const DEVICE_POLL_TIMEOUT_MS = 10 * 60 * 1000;
 const MIN_POLL_INTERVAL_MS = 1_000;
@@ -285,15 +285,7 @@ export function writeCliSession(options: { stateDir: string; session: CliSession
   });
 }
 
-export async function removeCliSession(options: { stateDir: string }): Promise<boolean> {
-  const filePath = resolveCliSessionPath(options.stateDir);
-  if (!fs.existsSync(filePath)) return false;
-  return await withCliSessionLock(options.stateDir, () => {
-    if (!fs.existsSync(filePath)) return false;
-    fs.rmSync(filePath, { force: true });
-    return true;
-  });
-}
+type SessionLockOptions = { io?: AuthIo; keepWaiting?: boolean; skipIfBusy?: boolean };
 
 /**
  * Serializes the changes to the session file: a login's write, a logout's removal, and the read,
@@ -304,10 +296,10 @@ export async function removeCliSession(options: { stateDir: string }): Promise<b
  * sibling. A change that took effect is reported as done even when the lock is not given back
  * cleanly: that release failure is a warning, and the next contender reclaims the spent claim.
  */
-async function withCliSessionLock<Result>(
+export async function withCliSessionLock<Result>(
   stateDir: string,
   task: () => Result | Promise<Result>,
-  options: { io?: AuthIo; keepWaiting?: boolean } = {},
+  options: SessionLockOptions = {},
 ): Promise<Result> {
   const sessionPath = resolveCliSessionPath(stateDir);
   const release = await acquireCliSessionLock(sessionPath, options);
@@ -329,7 +321,7 @@ async function withCliSessionLock<Result>(
 
 async function acquireCliSessionLock(
   sessionPath: string,
-  options: { io?: AuthIo; keepWaiting?: boolean },
+  options: SessionLockOptions,
 ): Promise<Awaited<ReturnType<typeof acquireProcessLock>>> {
   const { io } = options;
   const authDir = path.dirname(sessionPath);
@@ -338,7 +330,7 @@ async function acquireCliSessionLock(
     acquireProcessLock({
       lockDirPath: `${sessionPath}.lock`,
       owner: { pid: owner.pid, startTime: owner.startTime, acquiredAtMs: Date.now() },
-      timeoutMs: CLI_SESSION_LOCK_TIMEOUT_MS,
+      timeoutMs: options.skipIfBusy ? 0 : CLI_SESSION_LOCK_TIMEOUT_MS,
       description: 'cloud CLI session file',
     });
   let release: Awaited<ReturnType<typeof acquire>> | undefined;
@@ -429,6 +421,8 @@ export async function resolveCliSessionAccess(options: {
   env: EnvMap;
   io?: AuthIo;
   catalog?: true;
+  /** Optional lookups take the lock once and start no exchange after this time. */
+  optionalUntil?: number;
   strict?: true;
 }): Promise<{
   accessToken: string;
@@ -441,7 +435,8 @@ export async function resolveCliSessionAccess(options: {
   catalogCredentials?: ReadonlySet<string>;
   credentialSaved: boolean;
 } | null> {
-  const { env, flags, io, stateDir, strict } = options;
+  const { env, flags, io, stateDir, strict, optionalUntil } = options;
+  if (optionalUntil !== undefined && Date.now() > optionalUntil) return null;
   // This read only asks whether there is a session to exchange, so a command that has none takes no
   // lock and writes nothing. The credential is read again once the lock is held.
   const stored = readExchangeableCliSession(stateDir);
@@ -465,9 +460,10 @@ export async function resolveCliSessionAccess(options: {
         io,
         catalogCredentials,
         strict,
+        optionalUntil,
       });
     },
-    { io },
+    { io, skipIfBusy: optionalUntil !== undefined },
   );
   if (!exchanged) return null;
   return {
@@ -532,6 +528,7 @@ type CliSessionExchangeOptions = {
   flags: CliFlags;
   io?: AuthIo;
   catalogCredentials?: Set<string>;
+  optionalUntil?: number;
   strict?: true;
 };
 
@@ -545,7 +542,7 @@ type CliSessionExchangeOptions = {
  * as the stored record: a rotation can carry a session expiry that is already past.
  */
 async function exchangeCliSessionAccess(
-  options: CliSessionExchangeOptions & { strict?: undefined },
+  options: CliSessionExchangeOptions & { strict?: undefined; optionalUntil?: undefined },
 ): Promise<CliSessionExchange>;
 async function exchangeCliSessionAccess(
   options: CliSessionExchangeOptions,
@@ -560,6 +557,7 @@ async function exchangeCliSessionAccess(
   let saved = options.session;
   let received: { accessToken: string; expiresAt?: string } | undefined;
   for (let exchange = 1; ; exchange += 1) {
+    if (options.optionalUntil !== undefined && Date.now() > options.optionalUntil) return null;
     catalogCredentials?.add(asked.refreshCredential);
     let refreshed;
     try {
