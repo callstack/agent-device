@@ -85,7 +85,13 @@ static const NativeAxRuntimeFunctions *_Nullable runtimeFunctions(void)
 
 - (nullable instancetype)initForRemoteAccess
 {
-  return runtimeFunctions() ? [super init] : nil;
+  if (!runtimeFunctions()) return nil;
+  // A fresh simulator can have no accessibility preference and no live AX server.
+  // Setting the preference alone only reaches the server after a reboot.
+  bool (*enabled)(void) = dlsym(RTLD_DEFAULT, "_AXSApplicationAccessibilityEnabled");
+  void (*enable)(bool) = dlsym(RTLD_DEFAULT, "_AXSApplicationAccessibilitySetEnabled");
+  if (enabled && enable && !enabled()) enable(true);
+  return [super init];
 }
 
 - (nullable id)userTestingSnapshotForElement:(id)element

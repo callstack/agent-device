@@ -91,10 +91,8 @@ const bindRuntime = async (device: DeviceInfo) =>
 test('operations that need the runner are refused at admission and left unbound', async () => {
   const { facts, operations } = await bindRuntime(ios);
   for (const refused of [
-    'tapPoint',
     'typeText',
     'performGesturePlan',
-    'querySelector',
     'readTextAtPoint',
     'readAlert',
     'keyboardStatus',
@@ -112,6 +110,9 @@ test('operations that need the runner are refused at admission and left unbound'
     expect(operations[refused], refused).toBeUndefined();
   }
   for (const served of [
+    'tapPoint',
+    'querySelector',
+    'scrollDirection',
     'openApplication',
     'closeApplication',
     'captureSnapshot',

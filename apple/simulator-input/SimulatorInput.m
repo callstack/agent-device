@@ -57,6 +57,7 @@ typedef struct {
   _Atomic bool stop;              // the other side ended, or a signal came
   _Atomic int expected;           // the only process that may get the touch
   _Atomic bool observing;         // reports from before the touch-down do not count
+  _Atomic uint64_t touchIdentifier;
   _Atomic unsigned receipts;      // deliveries to the expected process
   _Atomic double receiptAt;       // when the first of them was reported
   _Atomic int stranger;           // another process that got a touch, or 0
@@ -180,12 +181,20 @@ static void onSignal(int signal) {
 @end
 @implementation DeliveryObserver
 - (void)touchDeliveryDidObserveOccurrence:(id)occurrence {
+  const SEL kindSelector = sel_registerName("kind");
+  const SEL identifierSelector = sel_registerName("touchIdentifier");
+  if (![occurrence respondsToSelector:kindSelector] || ![occurrence respondsToSelector:identifierSelector]) return;
   if (![self isExpected:((int (*)(id, SEL))objc_msgSend)(occurrence, sel_registerName("pid"))]) return;
-  if (atomic_fetch_add(&shared.receipts, 1) == 0) atomic_store(&shared.receiptAt, nowMs());
-}
-- (void)touchUpOccuredForIdentifier:(unsigned)identifier detached:(BOOL)detached context:(unsigned)context pid:(int)pid {
-  (void)identifier, (void)detached, (void)context;
-  if ([self isExpected:pid]) atomic_store(&shared.lifted, true);
+  const NSInteger kind = ((NSInteger (*)(id, SEL))objc_msgSend)(occurrence, kindSelector);
+  const uint64_t identifier = ((uint64_t (*)(id, SEL))objc_msgSend)(occurrence, identifierSelector);
+  // iOS 27 reports down (1) and up (2) as occurrences on the same observer.
+  if (kind == 1 && !atomic_load(&shared.receipts)) {
+    atomic_store(&shared.touchIdentifier, identifier);
+    atomic_store(&shared.receiptAt, nowMs());
+    atomic_store(&shared.receipts, 1);
+  } else if (kind == 2 && atomic_load(&shared.receipts) && atomic_load(&shared.touchIdentifier) == identifier) {
+    atomic_store(&shared.lifted, true);
+  }
 }
 // A report without a process proves nothing, neither for the contact nor against it.
 - (BOOL)isExpected:(int)pid {

@@ -1,0 +1,120 @@
+#import <UIKit/UIKit.h>
+#import <mach-o/dyld.h>
+#import <unistd.h>
+
+static NSFileHandle *trace;
+static __weak UITableView *list;
+static NSArray *images(void) {
+    NSMutableArray *names = [NSMutableArray array];
+    for(uint32_t i=0;i<_dyld_image_count();i++) {
+        const char *path = _dyld_get_image_name(i);
+        if (!path) continue;
+        NSString *name = [[NSString stringWithUTF8String:path] lastPathComponent];
+        if ([name hasPrefix:@"XCT"] || [name hasPrefix:@"XCUI"]) [names addObject:name];
+    }
+    return names;
+}
+static void logEvent(NSString *kind, NSDictionary *fields) {
+    NSMutableDictionary *event = [fields mutableCopy];
+    event[@"event"]=kind;
+    event[@"time"]=@(NSProcessInfo.processInfo.systemUptime);
+    event[@"pid"]=@(getpid());
+    event[@"offset"]=@(list.contentOffset.y);
+    NSMutableData *data = [[NSJSONSerialization dataWithJSONObject:event options:0 error:NULL] mutableCopy];
+    [data appendBytes:"\n" length:1];
+    [trace writeData:data];
+}
+@interface FlowWindow : UIWindow @end
+@implementation FlowWindow
+- (void)sendEvent:(UIEvent *)event {
+    for(UITouch *touch in event.allTouches) {
+        if (touch.phase==UITouchPhaseStationary) continue;
+        CGPoint p=[touch locationInView:self];
+        logEvent(@"touch",@{@"phase":@(touch.phase),@"x":@(p.x),@"y":@(p.y),@"timestamp":@(touch.timestamp)});
+    }
+    [super sendEvent:event];
+}
+@end
+@interface ViewController : UIViewController <UITableViewDelegate, UITableViewDataSource>
+@property(nonatomic,strong) UILabel *header;
+@property(nonatomic,strong) UITableView *table;
+@end
+@implementation ViewController
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor=UIColor.systemBackgroundColor;
+    self.header=[[UILabel alloc]init];
+    self.header.text=@"Select a row";
+    self.header.accessibilityIdentifier=@"selection";
+    self.header.textAlignment=NSTextAlignmentCenter;
+    self.header.font=[UIFont boldSystemFontOfSize:22];
+    [self.view addSubview:self.header];
+    self.table=[[UITableView alloc]initWithFrame:CGRectZero style:UITableViewStylePlain];
+    self.table.delegate=self;
+    self.table.dataSource=self;
+    self.table.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
+    self.table.rowHeight=64;
+    self.table.estimatedRowHeight=0;
+    self.table.accessibilityIdentifier=@"rows";
+    [self.view addSubview:self.table];
+    list=self.table;
+}
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGRect safe=self.view.safeAreaLayoutGuide.layoutFrame;
+    self.header.frame=CGRectMake(safe.origin.x,safe.origin.y,safe.size.width,52);
+    self.table.frame=CGRectMake(safe.origin.x,safe.origin.y+52,safe.size.width,MAX(0,safe.size.height-52));
+}
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    logEvent(@"ready",@{@"images":images(),@"table":NSStringFromCGRect(self.table.frame)});
+}
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return 100; }
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell=[tableView dequeueReusableCellWithIdentifier:@"Row"];
+    if(!cell) cell=[[UITableViewCell alloc]initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"Row"];
+    NSInteger row=indexPath.row+1;
+    NSString *label=[NSString stringWithFormat:@"Row %ld",(long)row];
+    UIListContentConfiguration *content=cell.defaultContentConfiguration;
+    content.text=label;
+    cell.contentConfiguration=content;
+    cell.isAccessibilityElement=YES;
+    cell.accessibilityLabel=label;
+    cell.accessibilityIdentifier=[NSString stringWithFormat:@"row-%ld",(long)row];
+    cell.accessibilityTraits=UIAccessibilityTraitButton;
+    return cell;
+}
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)path {
+    self.header.text=[NSString stringWithFormat:@"Selected %ld",(long)path.row+1];
+    [tableView deselectRowAtIndexPath:path animated:NO];
+    logEvent(@"selected",@{@"row":@(path.row+1),@"images":images()});
+}
+- (void)scrollViewDidEndDragging:(UIScrollView *)view willDecelerate:(BOOL)decelerate {
+    logEvent(@"endDrag",@{@"decelerate":@(decelerate)});
+}
+- (void)scrollViewDidEndDecelerating:(UIScrollView *)view { logEvent(@"rest",@{}); }
+@end
+@interface SceneDelegate : UIResponder <UIWindowSceneDelegate>
+@property(nonatomic,strong) UIWindow *window;
+@end
+@implementation SceneDelegate
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)opts {
+    self.window=[[FlowWindow alloc]initWithWindowScene:(UIWindowScene *)scene];
+    self.window.rootViewController=[ViewController new];
+    [self.window makeKeyAndVisible];
+}
+@end
+@interface AppDelegate : UIResponder <UIApplicationDelegate> @end
+@implementation AppDelegate
+- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)opts {
+    NSString *path=[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/trace.jsonl"];
+    if (![NSFileManager.defaultManager fileExistsAtPath:path]) [NSFileManager.defaultManager createFileAtPath:path contents:nil attributes:nil];
+    trace=[NSFileHandle fileHandleForWritingAtPath:path];
+    [trace seekToEndOfFile];
+    logEvent(@"launch",@{@"images":images()});
+    return YES;
+}
+@end
+int main(int argc,char **argv) {
+    @autoreleasepool { return UIApplicationMain(argc,argv,nil,NSStringFromClass(AppDelegate.class)); }
+}

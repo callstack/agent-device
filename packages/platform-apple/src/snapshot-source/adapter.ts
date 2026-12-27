@@ -33,8 +33,12 @@ export type SimulatorForegroundOwnerRequest = Readonly<{
   signal?: AbortSignal;
 }>;
 
+type HitRequest = SimulatorForegroundOwnerRequest &
+  Readonly<{ pid: number; point: Readonly<{ x: number; y: number }> }>;
+
 export type SimulatorBridgeSnapshotSource = SnapshotBridgeSource<SnapshotSourceTarget> &
   Readonly<{
+    hitTest(request: HitRequest): Promise<import('../native-ax/hit-test.ts').NativeAxHit | null>;
     /** Names the primary foreground owner; throws its typed `SnapshotSourceError` on failure. */
     readForegroundOwner(
       request: SimulatorForegroundOwnerRequest,
@@ -93,6 +97,16 @@ export function createSimulatorSnapshotSource(
   });
   return Object.freeze({
     ...source,
+    hitTest: async (request: HitRequest) => {
+      if (!options.nativeAx) throw snapshotSourceError('unsupported', 'native-ax-required');
+      const deadline = createSnapshotSourceDeadline(limits.maxDurationMs, request.signal);
+      const bridge = await readyBridgeWithin(request.runtime, deadline);
+      return await manager.hitTest(
+        { simulator: request.simulator, bridge, limits, deadline, readinessDeadline: deadline },
+        request.pid,
+        request.point,
+      );
+    },
     readForegroundOwner: async (request: SimulatorForegroundOwnerRequest) => {
       try {
         // No other reader can stand in for this one, so it waits for a cold bridge to be built and

@@ -1,0 +1,92 @@
+import { expect, test, vi } from 'vitest';
+import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
+import { readSnapshotViewportSize } from '@agent-device/kernel/rect';
+import { ios } from './snapshot-route.fixtures.ts';
+import { bindNativeSimulatorPress } from './simulator-press.ts';
+import { sendSimulatorContact } from './simulator-input/contact.ts';
+
+vi.mock('./simulator-input/contact.ts', () => ({
+  prepareSimulatorContact: vi.fn(),
+  sendSimulatorContact: vi.fn(),
+}));
+
+const appBundleId = 'dev.example';
+const point = { x: 20, y: 120 };
+const rect = { x: 0, y: 100, width: 390, height: 50 };
+const node = { index: 0, pid: 13, type: 'Button', identifier: 'row', rect };
+const hit = { pid: 13, node };
+const probe = {
+  probe: 'touchReceiver',
+  point,
+  options: { appBundleId },
+  targetRect: rect,
+} as const;
+const tap = {
+  point,
+  appBundleId,
+  options: { button: 'primary', count: 1, intervalMs: 0, holdMs: 0, jitterPx: 0, doubleTap: false },
+} as const;
+function setup(nodes: RawSnapshotNode[] = [node]) {
+  vi.mocked(sendSimulatorContact).mockClear();
+  const nativeHitTest = vi.fn(async (): Promise<{ pid: number; node: RawSnapshotNode }> => hit);
+  const binding = bindNativeSimulatorPress(ios, new AbortController().signal, {
+    captureForegroundOwner: async () => ({
+      backend: 'xctest',
+      producer: 'simulator-ax-bridge',
+      nodes,
+      foregroundOwnerApp: { bundleId: appBundleId },
+      viewport: readSnapshotViewportSize({ width: 390, height: 844 }),
+    }),
+    nativeHitTest,
+  });
+  return { ...binding, nativeHitTest };
+}
+const refused = { details: { dispatched: 'no' } };
+test('a live probe authorizes only one matching tap', async () => {
+  const { querySelector, tapPoint, nativeHitTest } = setup();
+  await expect(tapPoint(tap)).rejects.toMatchObject(refused);
+  await querySelector(probe);
+  await tapPoint(tap);
+  await expect(tapPoint(tap)).rejects.toMatchObject(refused);
+  expect(nativeHitTest).toHaveBeenCalledTimes(2);
+  expect(sendSimulatorContact).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ expectedPid: 13, settledScroll: false }),
+  );
+});
+test('a receiver in another process at dispatch prevents contact', async () => {
+  const { querySelector, tapPoint, nativeHitTest } = setup();
+  await querySelector(probe);
+  nativeHitTest.mockResolvedValueOnce({ ...hit, pid: 20 });
+  await expect(tapPoint(tap)).rejects.toMatchObject(refused);
+  expect(sendSimulatorContact).not.toHaveBeenCalled();
+});
+test('ambiguous hits cannot authorize taps', async () => {
+  const { querySelector, tapPoint } = setup([node, { ...node, index: 1 }]);
+  await expect(querySelector(probe)).rejects.toMatchObject(refused);
+  await expect(tapPoint(tap)).rejects.toMatchObject(refused);
+  expect(sendSimulatorContact).not.toHaveBeenCalled();
+});
+
+test('a UIKit cell proxy needs the same identifier, label and frame as its concrete hit', async () => {
+  const cell = {
+    ...node,
+    type: 'Cell',
+    role: 'UITableViewCellAccessibilityElement',
+    label: 'Row 24',
+  };
+  const { querySelector, tapPoint, nativeHitTest } = setup([cell]);
+  const receiver = { ...node, role: 'UITableViewCell', label: cell.label };
+  for (const change of [
+    { identifier: 'other' },
+    { label: 'Other' },
+    { rect: { ...rect, y: 101 } },
+    { role: 'UIView' },
+  ]) {
+    nativeHitTest.mockResolvedValueOnce({ pid: 13, node: { ...receiver, ...change } });
+    await expect(querySelector(probe)).rejects.toMatchObject(refused);
+  }
+  nativeHitTest.mockResolvedValue({ pid: 13, node: receiver });
+  await querySelector(probe);
+  await tapPoint(tap);
+  expect(sendSimulatorContact).toHaveBeenCalledTimes(1);
+});

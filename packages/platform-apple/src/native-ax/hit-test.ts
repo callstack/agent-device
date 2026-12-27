@@ -106,7 +106,7 @@ export function admitPress(
 }
 
 /** A value can change between the two reads, so it is not part of the identity. */
-function isSameElement(left: RawSnapshotNode, right: RawSnapshotNode): boolean {
+export function isSameElement(left: RawSnapshotNode, right: RawSnapshotNode): boolean {
   return (
     left.type === right.type &&
     left.role === right.role &&

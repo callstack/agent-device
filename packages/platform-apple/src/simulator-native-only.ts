@@ -35,6 +35,9 @@ const NATIVE_ONLY_HINT = `The daemon runs with ${NATIVE_ONLY_ENV}, which never s
  * route for another operation adds its name here.
  */
 const NATIVELY_SERVED_RUNNER_OPERATIONS: ReadonlySet<RuntimeOperationName> = new Set([
+  'tapPoint',
+  'querySelector',
+  'scrollDirection',
   'findText',
   'triggerAppEvent',
   'perfFrames',

@@ -65,6 +65,7 @@ The local guest uses the AXRuntime client in `apple/native-ax`. Its source finge
 Provider Simulators, physical devices, and the other Apple platforms do not change.
 
 - `open`, `close`, ordinary snapshots, and screenshots use `simctl`, this bridge, and the framebuffer reader.
+- Vertical controlled scrolls require a portrait foreground capture and measured keyboard state. A single selector press requires a unique, named accessibility receiver at the point, checked again before dispatch. The native input helper requires down and up receipts for the same touch in the expected app.
 - Admission refuses an operation that only the runner serves with `unsupported-device-backend`.
 - `assertLocalRunnerPermitted` refuses a runner start that reaches the runner package with `native_only_simulator_runner_refused`.
 - A bridge refusal is the snapshot's answer: `native_only_simulator_snapshot_refused`, with the bridge code in `details.snapshotRefusal`.

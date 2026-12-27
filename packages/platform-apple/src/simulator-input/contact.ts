@@ -38,6 +38,11 @@ const KILL_GRACE_MS = 3_000;
 
 const builds = new Map<string, Promise<string>>();
 
+export async function prepareSimulatorContact(signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted();
+  await untilAborted(helperFor(selectedDisplayToolchain()), signal);
+}
+
 /**
  * Sends one contact to a local iOS Simulator without XCTest. It resolves only when the simulator reported
  * that the expected app got the touch and its lift. Every other end rejects and nothing is sent again:

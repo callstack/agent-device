@@ -268,6 +268,14 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
     bind: async (request) => {
       const logs = await appLogs.bind(request);
       const facts = await inspectFacts(request.device);
+      const nativeOnly = isNativeOnlyIosSimulator(request.device);
+      const nativePress = nativeOnly
+        ? (await import('./simulator-press.ts')).bindNativeSimulatorPress(
+            request.device,
+            request.scope.signal,
+            snapshotRoute,
+          )
+        : undefined;
       const recordingFacts = facts.operations.screenRecordingStart;
       // Typed on its own so the operations literal below stays within what tsc can represent.
       const appStateOperations: Partial<AppStateRuntimeOperations> = whenAdmitted(
@@ -287,10 +295,12 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
       const selectorQueryOperations: Partial<SelectorObservationRuntimeOperations> = whenAdmitted(
         facts.operations.querySelector,
         () =>
-          bindAppleQuerySelectorRuntime({
-            device: request.device,
-            signal: request.scope.signal,
-          }),
+          nativePress
+            ? { querySelector: nativePress.querySelector }
+            : bindAppleQuerySelectorRuntime({
+                device: request.device,
+                signal: request.scope.signal,
+              }),
       );
       const nativeAuditOperations: Partial<AccessibilityAuditRuntimeOperations> = whenAdmitted(
         facts.operations.accessibilityAudit,
@@ -392,11 +402,40 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
           resolveInteractor: host.localInteractors.resolve,
         }),
         ...whenAdmitted(facts.operations.scrollDirection, () =>
-          bindLocalScrollInteractor({
-            device: request.device,
-            signal: request.scope.signal,
-            resolveInteractor: host.localInteractors.resolve,
-          }),
+          nativeOnly
+            ? {
+                scrollDirection: async (
+                  input: import('@agent-device/contracts/scroll-runtime').ScrollDirectionInput,
+                ) => {
+                  const { scrollOnSimulator } = await import('./simulator-scroll.ts');
+                  const { sendSimulatorContact, prepareSimulatorContact } =
+                    await import('./simulator-input/contact.ts');
+                  const {
+                    device,
+                    scope: { signal },
+                  } = request;
+                  const { simulatorAddressFor } = await import('./core/simctl.ts');
+                  await prepareSimulatorContact(signal);
+                  return scrollOnSimulator(
+                    input,
+                    signal,
+                    () => snapshotRoute.captureForegroundOwner(device, {}, signal),
+                    (points, expectedPid) =>
+                      sendSimulatorContact({
+                        udid: simulatorAddressFor(device).udid,
+                        expectedPid,
+                        points,
+                        settledScroll: true,
+                        signal,
+                      }),
+                  );
+                },
+              }
+            : bindLocalScrollInteractor({
+                device: request.device,
+                signal: request.scope.signal,
+                resolveInteractor: host.localInteractors.resolve,
+              }),
         ),
         ...whenAdmitted(facts.operations.typeText, () =>
           bindLocalTypeTextInteractor({
@@ -406,14 +445,16 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
           }),
         ),
         ...whenAdmitted(facts.operations.tapPoint, () =>
-          bindLocalTouchInteractor({
-            device: request.device,
-            signal: request.scope.signal,
-            resolveInteractor: host.localInteractors.resolve,
-            facts: facts.operations,
-            pause: async (milliseconds) =>
-              await host.clock.sleep(milliseconds, request.scope.signal),
-          }),
+          nativePress
+            ? { tapPoint: nativePress.tapPoint }
+            : bindLocalTouchInteractor({
+                device: request.device,
+                signal: request.scope.signal,
+                resolveInteractor: host.localInteractors.resolve,
+                facts: facts.operations,
+                pause: async (milliseconds) =>
+                  await host.clock.sleep(milliseconds, request.scope.signal),
+              }),
         ),
         ...whenAdmitted(facts.operations.readTextAtPoint, () =>
           bindElementTextRuntime({

@@ -16,6 +16,7 @@ import type { SnapshotSourceRequest } from './snapshot-source/types.ts';
 
 export type SimulatorSnapshotSource = Readonly<{
   acquire(request: SnapshotSourceRequest): Promise<SnapshotSourceOutcome>;
+  hitTest?: import('./snapshot-source/adapter.ts').SimulatorBridgeSnapshotSource['hitTest'];
   /**
    * Names the primary foreground owner; throws its typed `SnapshotSourceError` on failure. Only the
    * snapshot-first owner capture reads it, so a source without it makes that capture refuse.
@@ -48,6 +49,13 @@ export function createSimulatorSnapshotSource(host: HostEnvironment): SimulatorS
         };
       }
       return await (await load()).acquire(request);
+    },
+    hitTest: async (request) => {
+      if (closed) {
+        const { snapshotSourceError } = await import('./snapshot-source/errors.ts');
+        throw snapshotSourceError('unsupported', 'source-closed');
+      }
+      return await (await load()).hitTest(request);
     },
     readForegroundOwner: async (request) => {
       if (closed) {
