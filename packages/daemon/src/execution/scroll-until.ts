@@ -24,7 +24,6 @@ import {
   verticalEdgeFor,
   type ScrollCaptureRefusal,
 } from '@agent-device/capture-kit/scroll-edge-state';
-import { isAndroidLauncherPackage } from './android-foreground-surface.ts';
 
 /**
  * Everything `scroll --until <selector>` needs beyond the ordinary scroll: when a pass has arrived,
@@ -68,6 +67,10 @@ export async function runScrollUntilVisible<TResult>(params: {
 }): Promise<{ passes: number; result?: TResult }> {
   const { selector, direction, platform, appBundleId, capture, scroll } = params;
   const edge = verticalEdgeFor(direction);
+  const isLauncherPackage =
+    platform === 'android' && appBundleId
+      ? (await import('./android-foreground-surface.ts')).isAndroidLauncherPackage
+      : undefined;
   let gestures = 0;
   let searchedPackage: string | undefined;
   let previousFingerprint: string | undefined;
@@ -79,10 +82,10 @@ export async function runScrollUntilVisible<TResult>(params: {
       observe: capture,
       accept: (captured) => {
         const foregroundPackage = captured.androidSnapshot?.foregroundWindowPackage;
-        if (appBundleId && foregroundPackage) {
+        if (appBundleId && isLauncherPackage && foregroundPackage) {
           const expectedPackage =
             searchedPackage ??
-            (isAndroidLauncherPackage(foregroundPackage) ? appBundleId : foregroundPackage);
+            (isLauncherPackage(foregroundPackage) ? appBundleId : foregroundPackage);
           if (foregroundPackage !== expectedPackage) {
             throw scrollUntilAppNotForegroundError(direction, selector, gestures, {
               expectedPackage,
