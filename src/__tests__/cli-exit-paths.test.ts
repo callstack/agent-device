@@ -240,41 +240,57 @@ test('a failed `is` predicate exits non-zero, whatever answered it', async () =>
   assert.ok(!output.includes('Passed'), 'a failed assertion must never render as passed');
 });
 
-test('#1596: a failing `test` suite exits 1 through the flushed exit path', async () => {
-  const flow = path.join(mkdtempForTestSync('agent-device-failing-suite-'), 'login.ad');
-  fs.writeFileSync(flow, 'open "Demo"\n');
-  const restoreEnv = installIsolatedCliTestEnv();
-  const exitSpy = installExitSpy();
-  const stdout = beginStdoutCapture();
-  const sendToDaemon = async (): Promise<DaemonResponse> => ({
-    ok: true,
-    data: {
-      total: 1,
-      executed: 1,
-      passed: 0,
-      failed: 1,
-      skipped: 0,
-      notRun: 0,
+test.each([undefined, 'digest', 'full'])(
+  '#1596: failed suite exits 1 (level=%s)',
+  async (level) => {
+    const dir = mkdtempForTestSync('agent-device-failing-suite-');
+    const flow = path.join(dir, 'login.ad');
+    const report = path.join(dir, 'report.xml');
+    fs.writeFileSync(flow, 'open "Demo"\n');
+    const args = ['test', flow, '--json'];
+    if (level) args.push('--level', level, '--report-junit', report);
+    const failure = {
+      file: flow,
+      session: 'login',
+      status: 'failed',
+      attempts: 1,
       durationMs: 5,
-      failures: [],
-      tests: [],
-    },
-  });
+      error: { message: 'Login failed' },
+    };
+    const restoreEnv = installIsolatedCliTestEnv();
+    const exitSpy = installExitSpy();
+    const stdout = beginStdoutCapture();
+    const sendToDaemon = async (): Promise<DaemonResponse> => ({
+      ok: true,
+      data: {
+        total: 1,
+        executed: 1,
+        passed: 0,
+        failed: 1,
+        skipped: 0,
+        notRun: 0,
+        durationMs: 5,
+        failures: [failure],
+        tests: [failure],
+      },
+    });
 
-  try {
-    await runCli(['test', flow, '--json'], { sendToDaemon });
-  } finally {
-    stdout.restore();
-    exitSpy.restore();
-    restoreEnv();
-  }
+    try {
+      await runCli(args, { sendToDaemon });
+    } finally {
+      stdout.restore();
+      exitSpy.restore();
+      restoreEnv();
+    }
 
-  assert.deepEqual(vi.mocked(exitAfterFlush).mock.calls, [[1]]);
-  assert.deepEqual(exitSpy.calls, [1]);
-  const envelope = JSON.parse(stdout.read());
-  assert.equal(envelope.success, true);
-  assert.equal(envelope.data.failed, 1);
-});
+    assert.deepEqual(vi.mocked(exitAfterFlush).mock.calls, [[1]]);
+    assert.deepEqual(exitSpy.calls, [1]);
+    const envelope = JSON.parse(stdout.read());
+    assert.equal(envelope.success, true);
+    assert.equal(envelope.data.failed, 1);
+    if (level) assert.match(fs.readFileSync(report, 'utf8'), /<failure message="Login failed"/);
+  },
+);
 
 test.each([
   { argv: ['mcp', '--json'], stream: 'stdout', message: MCP_ARGS_MESSAGE },
