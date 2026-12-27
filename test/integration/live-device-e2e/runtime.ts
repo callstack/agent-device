@@ -18,6 +18,8 @@ export type StepRecord = {
 };
 
 export type ScenarioTiming = {
+  startedAtMs: number;
+  endedAtMs: number;
   durationMs: number;
   id: string;
 };
@@ -65,6 +67,8 @@ type HarnessOptions<Context, BehaviorId extends string> = {
 };
 
 export type RunStepOptions = {
+  /** Observes each issued result without changing its verdict; observer failures are ignored. */
+  observeResult?: (result: CliJsonResult) => void;
   allowFailure?: boolean;
   commonFlags?: boolean;
   expectFailure?: boolean;
@@ -183,7 +187,13 @@ export function createLiveDeviceHarness<
       await recordFailure(context, error);
       throw error;
     } finally {
-      context.timings.push({ durationMs: Date.now() - startedAt, id: scenario.id });
+      const endedAtMs = Date.now();
+      context.timings.push({
+        id: scenario.id,
+        startedAtMs: startedAt,
+        endedAtMs,
+        durationMs: endedAtMs - startedAt,
+      });
       options.writeCoverageReport(context);
     }
   }
@@ -275,6 +285,9 @@ export function createLiveDeviceHarness<
       step,
     });
     updateSessionState(context, args[0], result.status);
+    try {
+      stepOptions.observeResult?.(result);
+    } catch {}
     return { result, fullArgs };
   }
 

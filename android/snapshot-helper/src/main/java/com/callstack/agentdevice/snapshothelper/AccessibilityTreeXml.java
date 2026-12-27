@@ -12,6 +12,9 @@ import java.util.Map;
 
 /** Serializes accessibility nodes using the helper's host-consumed XML contract. */
 final class AccessibilityTreeXml {
+  /** Longest text emitted whole; longer app text keeps this prefix and adds `text-clipped`. */
+  static final int MAX_TEXT_CHARS = 64 * 1024;
+
   private AccessibilityTreeXml() {}
 
   @SuppressWarnings("deprecation")
@@ -39,7 +42,7 @@ final class AccessibilityTreeXml {
     }
     CharSequence text = node.getText();
     if (text != null) {
-      appendAttribute(xml, "text", text);
+      appendTextAttribute(xml, text);
     }
     // getText() returns the HINT for an empty field on modern Android, so `text` alone cannot
     // distinguish a cleared field from one whose value equals its hint; only this flag can
@@ -92,6 +95,13 @@ final class AccessibilityTreeXml {
           "can-scroll-backward",
           Boolean.toString(
               hasAccessibilityAction(node, AccessibilityAction.ACTION_SCROLL_BACKWARD)));
+      appendScrollAxisAttribute(
+          xml,
+          mayPageVertically(node),
+          hasAccessibilityAction(node, AccessibilityAction.ACTION_SCROLL_UP)
+              || hasAccessibilityAction(node, AccessibilityAction.ACTION_SCROLL_DOWN),
+          hasAccessibilityAction(node, AccessibilityAction.ACTION_SCROLL_LEFT)
+              || hasAccessibilityAction(node, AccessibilityAction.ACTION_SCROLL_RIGHT));
     }
     appendAttribute(xml, "password", Boolean.toString(node.isPassword()));
     appendBoundsAttribute(xml, "bounds", bounds.left, bounds.top, bounds.right, bounds.bottom);
@@ -213,6 +223,19 @@ final class AccessibilityTreeXml {
     }
   }
 
+  static void appendTextAttribute(StringBuilder xml, CharSequence text) {
+    if (text.length() <= MAX_TEXT_CHARS) {
+      appendAttribute(xml, "text", text);
+      return;
+    }
+    int end =
+        Character.isHighSurrogate(text.charAt(MAX_TEXT_CHARS - 1))
+            ? MAX_TEXT_CHARS - 1
+            : MAX_TEXT_CHARS;
+    appendAttribute(xml, "text", text.subSequence(0, end));
+    appendAttribute(xml, "text-clipped", "true");
+  }
+
   private static void appendAttribute(StringBuilder xml, String name, CharSequence value) {
     String stringValue = value == null ? "" : value.toString();
     xml.append(' ');
@@ -261,6 +284,18 @@ final class AccessibilityTreeXml {
     xml.append(' ').append(name).append("=\"[")
         .append(left).append(',').append(top).append("][")
         .append(right).append(',').append(bottom).append("]\"");
+  }
+
+  static void appendScrollAxisAttribute(
+      StringBuilder xml, boolean pages, boolean vertical, boolean horizontal) {
+    if (pages || vertical == horizontal) return;
+    appendAttribute(xml, "scroll-axis", vertical ? "vertical" : "horizontal");
+  }
+
+  private static boolean mayPageVertically(AccessibilityNodeInfo node) {
+    return Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+        || hasAccessibilityAction(node, AccessibilityAction.ACTION_PAGE_UP)
+        || hasAccessibilityAction(node, AccessibilityAction.ACTION_PAGE_DOWN);
   }
 
   private static boolean hasAccessibilityAction(

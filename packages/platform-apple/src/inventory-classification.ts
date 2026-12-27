@@ -1,5 +1,5 @@
 import type { AppleOS, DeviceInfo, DeviceTarget } from '@agent-device/kernel/device';
-import { isCoreDeviceReachable } from './core/physical-device-constants.ts';
+import { completeDevicectlSections, isCoreDeviceReachable } from './core/devicectl-device.ts';
 
 const APPLE_PRODUCT_TYPE_PATTERN = /^(iphone|ipad|ipod|appletv|realitydevice)/i;
 const APPLE_IPAD_PATTERN = /ipad/i;
@@ -19,6 +19,7 @@ export type DevicectlAppleDevice = {
     udid?: string;
     productType?: string;
     marketingName?: string;
+    reality?: string;
   };
   deviceProperties?: {
     name?: string;
@@ -27,6 +28,7 @@ export type DevicectlAppleDevice = {
     osVersionNumber?: string;
   };
   connectionProperties?: { tunnelState?: string };
+  properties?: unknown;
 };
 
 function normalizeAppleDescriptor(value: string | undefined): string {
@@ -114,27 +116,42 @@ export function isSupportedAppleDevicectlDevice(device: DevicectlAppleDevice): b
     return true;
   }
   if (isAppleProductType(devicectlProductType(device))) return true;
+  if (resolveAppleTargetFromLabel(device.deviceProperties?.deviceType ?? '')) return true;
   return devicectlLabels(device).some(isAppleTvLabel);
 }
 
-export function mapDevicectlAppleDevice(device: DevicectlAppleDevice): DeviceInfo | null {
-  if (!isSupportedAppleDevicectlDevice(device)) return null;
+/** `other` is a device discovery leaves out on purpose; `unknown` may be a phone it cannot read. */
+type DevicectlRecordResult =
+  | { kind: 'device'; device: DeviceInfo }
+  | { kind: 'other' }
+  | { kind: 'unknown' };
+
+export function mapDevicectlAppleDevice(record: DevicectlAppleDevice): DevicectlRecordResult {
+  const device = completeDevicectlSections(record);
+  // devicectl lists simulators too. An unknown reality still counts as a physical device.
+  const simulated = device.hardwareProperties?.reality === 'simulated';
+  if (simulated || !isSupportedAppleDevicectlDevice(device)) {
+    return { kind: device.hardwareProperties?.platform ? 'other' : 'unknown' };
+  }
   const id = device.hardwareProperties?.udid ?? device.identifier ?? '';
   const name = device.name ?? device.deviceProperties?.name ?? id;
-  if (!id) return null;
+  if (!id || typeof id !== 'string') return { kind: 'unknown' };
   const target = resolveAppleTargetFromDevicectlDevice(device);
   const model = device.hardwareProperties?.marketingName?.trim();
   const osVersion = device.deviceProperties?.osVersionNumber?.trim();
   return {
-    platform: 'apple',
-    id,
-    name,
     kind: 'device',
-    target,
-    appleOs: resolveAppleOs(target, [devicectlProductType(device), ...devicectlLabels(device)]),
-    ...(model ? { model } : {}),
-    ...(osVersion ? { osVersion } : {}),
-    iosPhysicalDeviceBackend: 'coredevice',
-    booted: isCoreDeviceReachable(device.connectionProperties?.tunnelState),
+    device: {
+      platform: 'apple',
+      id,
+      name,
+      kind: 'device',
+      target,
+      appleOs: resolveAppleOs(target, [devicectlProductType(device), ...devicectlLabels(device)]),
+      ...(model ? { model } : {}),
+      ...(osVersion ? { osVersion } : {}),
+      iosPhysicalDeviceBackend: 'coredevice',
+      booted: isCoreDeviceReachable(device.connectionProperties?.tunnelState),
+    },
   };
 }

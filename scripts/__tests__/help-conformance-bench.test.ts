@@ -561,24 +561,7 @@ test('the selectors case passes a role+label plan and fails a bare role key', as
   assert.equal(unverified.verifiesSavedMessage, false);
 });
 
-test('foreground attach grammar accepts both auto-discovery and an explicit known app', async () => {
-  const autoDiscoveryCommand = 'agent-device open --foreground --platform ios';
-  const explicitTargetCommand = 'agent-device open --foreground --platform ios com.example.app';
-  const [autoDiscovery, explicitTarget] = await validateSegments(2, [
-    autoDiscoveryCommand,
-    explicitTargetCommand,
-  ]);
-
-  assert.deepEqual(autoDiscovery.agentCommand, { command: 'open', positionals: [] });
-  assert.deepEqual(explicitTarget.agentCommand, {
-    command: 'open',
-    positionals: ['com.example.app'],
-  });
-  assert.deepEqual(autoDiscovery.issues, []);
-  assert.deepEqual(explicitTarget.issues, []);
-});
-
-test('compact skill starts a known-app task with foreground open and an initial snapshot', async () => {
+test('compact skill starts a known-app task with open and an initial snapshot', async () => {
   const skill = await readFile(AGENT_DEVICE_SKILL, 'utf8');
   const openingCommands = skill
     .split('\n')
@@ -589,7 +572,7 @@ test('compact skill starts a known-app task with foreground open and an initial 
     skill.split('\n').length <= 30,
     'the complete skill must fit the reliable first-30-line read',
   );
-  assert.deepEqual(openingCommands, ['agent-device open <app> --foreground']);
+  assert.deepEqual(openingCommands, ['agent-device open <app>']);
   assert.match(skill, /returns the initial interactive snapshot with `@refs`/);
   assert.match(
     skill,

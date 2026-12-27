@@ -3,13 +3,16 @@ import type { CommandSchemaOverride } from '@agent-device/command-registry/comma
 import type { CommandResultMap } from '@agent-device/command-registry/command-result';
 import { DEVICE_KINDS, PUBLIC_PLATFORMS } from '@agent-device/kernel/device';
 import {
+  booleanSchema,
   constSchema,
   enumField,
   enumSchema,
   integerField,
   numberSchema,
   objectSchema,
+  optionField,
   requiredField,
+  stringArraySchema,
   stringSchema,
 } from '../command-input.ts';
 import {
@@ -43,7 +46,7 @@ export const PREPARE_COMMAND_OUTPUT_SCHEMAS = {
       kind: enumSchema(DEVICE_KINDS),
       durationMs: numberSchema(),
       runner: objectSchema({}, []),
-      cache: enumSchema(['exact', 'miss', 'external']),
+      cache: enumSchema(['exact', 'miss', 'release', 'external']),
       artifact: enumSchema(['valid', 'rebuilt']),
       buildMs: numberSchema(),
       connectMs: numberSchema(),
@@ -51,6 +54,11 @@ export const PREPARE_COMMAND_OUTPUT_SCHEMAS = {
       xctestrunPath: stringSchema(),
       recoveryReason: stringSchema(),
       failureReason: stringSchema(),
+      // Set by the `--build-only` leg, which names no device: see PrepareCommandResult.
+      buildOnly: booleanSchema(),
+      destinationFamily: stringSchema(),
+      cacheKey: stringSchema(),
+      runnerArchBuildSettings: stringArraySchema(),
       timing: objectSchema(
         {
           totalMs: numberSchema(),
@@ -93,24 +101,27 @@ export const PREPARE_COMMAND_OUTPUT_SCHEMAS = {
 
 const prepareCommandMetadata = defineFieldCommandMetadata(
   'prepare',
-  'Prepare platform helper infrastructure. ios-runner builds/reuses, starts, and health-checks the XCTest runner so later Apple snapshots and interactions do not pay first-use startup cost. In JSON output, top-level buildMs/connectMs/healthCheckMs are diagnostic fields and may overlap; use timing.additiveParts for additive wall-clock phase totals. In CI, run it after boot/install and before replay/test; if replay/test starts a separate daemon, stop the prepare daemon before replay/test so it does not keep the prepared runner lease. It is not a recovery step for "runner already owned by another agent-device daemon"; stop the owning daemon on the Mac with simulator access instead. Runner build/start output is written to the session runner.log; daemon.log is for daemon lifecycle/startup issues.',
+  'Prepare platform helper infrastructure. ios-runner builds/reuses, starts, and health-checks the XCTest runner so later Apple snapshots and interactions do not pay first-use startup cost. With --build-only, it builds or reuses the iOS simulator runner cache and stops: no device is resolved, booted, or claimed, and the build is awaited, so it needs no session and no device selector. In JSON output, top-level buildMs/connectMs/healthCheckMs are diagnostic fields and may overlap; use timing.additiveParts for additive wall-clock phase totals. In CI, run --build-only before boot. For device preparation, run after boot/install and before replay/test; if replay/test starts a separate daemon, stop the prepare daemon before replay/test so it does not keep the prepared runner lease. It is not a recovery step for "runner already owned by another agent-device daemon"; stop the owning daemon on the Mac with simulator access instead. Runner build/start output is written to the session runner.log; daemon.log is for daemon lifecycle/startup issues.',
   {
     action: requiredField(enumField(PREPARE_ACTION_VALUES)),
     timeoutMs: integerField('Maximum wall-clock time for the prepare command.'),
+    prepareBuildOnly: optionField('prepareBuildOnly'),
   },
 );
 
 const prepareCliSchema = {
-  usageOverride: 'prepare ios-runner --platform ios|macos',
+  usageOverride: 'prepare ios-runner (--platform ios|macos | --build-only [--platform ios])',
+  usageFlags: ['timeoutMs'],
   listUsageOverride: 'prepare',
   positionalArgs: ['ios-runner'],
-  allowedFlags: ['timeoutMs'],
+  allowedFlags: ['prepareBuildOnly', 'timeoutMs'],
 } as const satisfies CommandSchemaOverride;
 
 const prepareCliReader: CliReader = (positionals, flags) => ({
   ...commonInputFromFlags(flags),
   action: requiredString(positionals[0], 'prepare requires subcommand'),
   timeoutMs: flags.timeoutMs,
+  prepareBuildOnly: flags.prepareBuildOnly,
 });
 
 const prepareDaemonWriter: DaemonWriter = direct(PUBLIC_COMMANDS.prepare, (input) => [

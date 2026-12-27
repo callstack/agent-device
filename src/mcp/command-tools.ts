@@ -241,7 +241,7 @@ export function createCommandToolExecutor(deps: CommandToolExecutorDeps = {}): C
           input.session,
         );
       }
-      const { captureHostEnvironment } = await import('@agent-device/host-kit/process');
+      const { captureHostEnvironment } = await import('@agent-device/host-kit/environment');
       const host = captureHostEnvironment(process);
       const supportedProperties = withMcpConfigSchema(name, metadata.inputSchema).properties;
       const {
@@ -257,7 +257,13 @@ export function createCommandToolExecutor(deps: CommandToolExecutorDeps = {}): C
       const client = await createClient(deps, config.client, host, options.signal, devicePin);
       try {
         const result = await (deps.runCommand ?? runCommand)(client, name, pinnedInput);
-        refPins.mergeCommandResult(name, result, config.client.stateDir, commandInput.session);
+        const publishesRefFrame =
+          name === 'snapshot'
+            ? isRecord(result) && 'refsGeneration' in result && result.refsGeneration !== undefined
+            : true;
+        if (publishesRefFrame) {
+          refPins.mergeCommandResult(name, result, config.client.stateDir, commandInput.session);
+        }
         return {
           isError: false,
           ...(returnsStructuredContent(deps.structuredContent, name, config)
@@ -323,8 +329,23 @@ async function createClient(
   if (deps.createClient) return await deps.createClient(config, devicePin);
   const { createAgentDeviceClient } = await import('@agent-device/client');
   const { createEnsuredDaemonTransport } = await import('@agent-device/daemon-client');
+  const { resolveDaemonPaths } = await import('@agent-device/daemon-contracts/daemon-resolution');
+  const { readCloudConnection, withCloudConnectionOwner } =
+    await import('../cli/connection/cloud-connection-record.ts');
   // One client per tool call, so each call ensures the daemon it is about to use.
-  const ensuring = createEnsuredDaemonTransport({ host });
+  const ensuring = createEnsuredDaemonTransport({
+    host,
+    admit: (start, _phase, req) => {
+      const { baseDir: stateDir } = resolveDaemonPaths(
+        req.flags?.stateDir ?? host.env.AGENT_DEVICE_STATE_DIR,
+        host,
+      );
+      const location = { stateDir, session: req.session ?? 'default' };
+      return readCloudConnection(location)
+        ? withCloudConnectionOwner(location, undefined, start)
+        : start();
+    },
+  });
   return createAgentDeviceClient(config, {
     host,
     devicePin,

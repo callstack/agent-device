@@ -98,7 +98,9 @@ function seedLiveForeignClaim(claimsDir: string, device: DeviceInfo, foreignStat
   fs.writeFileSync(
     path.join(claimsDir, `${crypto.createHash('sha256').update(deviceKey).digest('hex')}.json`),
     JSON.stringify({
-      schemaVersion: 2,
+      schemaVersion: 3,
+      claimOwnerKind: 'open-session',
+      unleasedLocal: true,
       deviceKey,
       device: {
         family: 'apple',
@@ -231,6 +233,8 @@ test('an owner reopen that lost the device mid-flight reports the loss instead o
     expect(reopened.ok).toBe(false);
     if (!reopened.ok) {
       expect(reopened.error.code).toBe('DEVICE_IN_USE');
+      // The claim belongs to another daemon's state dir, so its recorded owner stays: the caller
+      // has to reach it through that workspace (#4923 keeps the cross-worktree recovery).
       expect(reopened.error.message).toContain('shared');
     }
     expect(inspectDeviceClaims({ udid: device.id }, process.env)[0]?.claim?.ownerToken).toBe(

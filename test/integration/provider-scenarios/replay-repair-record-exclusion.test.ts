@@ -14,28 +14,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'vitest';
-import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from '../../../src/__tests__/test-utils/android-snapshot-helper.ts';
-import type { AndroidAdbProvider } from '@agent-device/platform-android/mechanics';
 import { assertRpcError, assertRpcOk } from './assertions.ts';
-import { androidRepairAdbResult } from './replay-repair-world.ts';
-import {
-  createAndroidProviderShellState,
-  updateAndroidProviderImeShellState,
-} from './android-ime-lifecycle-world.ts';
+import { createAndroidRepairAdbProvider } from './replay-repair-world.ts';
 import { PROVIDER_SCENARIO_ANDROID } from './fixtures.ts';
 import { createProviderScenarioHarness } from './harness.ts';
 
 const SEARCH_SELECTOR = 'id=com.android.settings:id/search';
 
 test('Provider-backed integration: a repair-armed segment excludes diagnostic reads by default and --record forces the corrective read into the heal', async () => {
-  const shellState = createAndroidProviderShellState();
-  const adbProvider: AndroidAdbProvider = {
-    snapshotHelperArtifact: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
-    exec: async (args) => {
-      updateAndroidProviderImeShellState(args, shellState);
-      return androidRepairAdbResult(args, shellState);
-    },
-  };
+  const adbProvider = createAndroidRepairAdbProvider();
   const daemon = await createProviderScenarioHarness({
     androidAdbProvider: () => adbProvider,
     deviceInventoryProvider: async () => [PROVIDER_SCENARIO_ANDROID],

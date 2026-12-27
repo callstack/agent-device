@@ -43,7 +43,59 @@ export type CliCaptureOptions = {
     options?: DaemonTransportOptions,
   ) => Promise<DaemonResponse>;
   defaultResponse?: DaemonResponse;
+  /** `false` leaves the hosted readiness check of a `connect` run to the responder. */
+  hostedReadiness?: boolean;
 };
+
+/**
+ * What a healthy hosted daemon answers to the readiness check of `connect cloud`: a lease, one booted
+ * virtual device, and a `settings text-size` read. Undefined for any other request.
+ */
+export function hostedReadinessReply(req: CapturedDaemonRequest): DaemonResponse | undefined {
+  const platform = req.flags?.platform === 'android' ? 'android' : 'ios';
+  if (req.command === 'lease_allocate' || req.command === 'lease_heartbeat') {
+    return hostedLeaseReply(req, platform);
+  }
+  if (req.command === 'devices') {
+    return { ok: true, data: { devices: [hostedProbeDevice(platform)] } };
+  }
+  if (req.command === 'settings' && req.positionals?.[0] === 'text-size' && !req.positionals[1]) {
+    const platformValue = platform === 'ios' ? 'UICTContentSizeCategoryL' : '1.0';
+    return { ok: true, data: { setting: 'text-size', category: 'large', platformValue } };
+  }
+  return undefined;
+}
+
+function hostedLeaseReply(req: CapturedDaemonRequest, platform: 'ios' | 'android'): DaemonResponse {
+  const meta = req.meta ?? {};
+  return {
+    ok: true,
+    data: {
+      lease: {
+        leaseId: typeof meta.leaseId === 'string' ? meta.leaseId : 'hosted-lease-1',
+        tenantId: meta.tenantId,
+        runId: meta.runId,
+        backend: meta.leaseBackend ?? `${platform}-instance`,
+        leaseProvider: meta.leaseProvider,
+        clientId: meta.clientId,
+        deviceKey: meta.deviceKey,
+      },
+      reused: req.command !== 'lease_allocate',
+    },
+  };
+}
+
+function hostedProbeDevice(platform: 'ios' | 'android') {
+  const ios = platform === 'ios';
+  return {
+    platform,
+    target: 'mobile',
+    kind: ios ? 'simulator' : 'emulator',
+    id: ios ? 'HOSTED-SIM-1' : 'emulator-5554',
+    name: 'Hosted device',
+    booted: true,
+  };
+}
 
 type CliCaptureResponder = (
   req: CapturedDaemonRequest,
@@ -94,7 +146,11 @@ export async function runCliCapture(
     if (options.sendToDaemon) {
       return await options.sendToDaemon(req, daemonOptions);
     }
-    return options.defaultResponse ?? { ok: true, data: {} };
+    const readiness =
+      argv[0] === 'connect' && options.hostedReadiness !== false
+        ? hostedReadinessReply(req)
+        : undefined;
+    return readiness ?? options.defaultResponse ?? { ok: true, data: {} };
   };
 
   try {

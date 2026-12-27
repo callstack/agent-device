@@ -70,8 +70,16 @@ export type TouchReceiverReading =
   | Readonly<{ kind: 'windowed' }>
   | Readonly<{ kind: 'failed' }>;
 
+/** Identified virtual accessibility container backed by a hit-tested rendering surface. */
+export type TouchReceiverVirtualContainer = Readonly<{ identifier: string; rect: Rect }>;
+
 /** One element a touch receiver read found, in the space of snapshot rects. */
-export type TouchReceiverElement = Readonly<{ identifier?: string; label?: string; rect: Rect }>;
+export type TouchReceiverElement = Readonly<{
+  identifier?: string;
+  label?: string;
+  rect: Rect;
+  virtualContainer?: TouchReceiverVirtualContainer;
+}>;
 
 export type QuerySelectorResult = SelectorObservationResult &
   Readonly<{

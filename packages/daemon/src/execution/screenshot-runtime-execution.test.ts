@@ -23,7 +23,7 @@ import { makeProviderRuntimeOwning } from '../__tests__/support/handlers/snapsho
 import { providerDeviceAdmissionFixture } from '../__tests__/support/provider-device-admission-fixture.ts';
 import { contextFromFlags } from '../core/context.ts';
 import type { GenericPlatformExecutionParams } from '../core/generic-leaf-execution.ts';
-import { resolveScreenshotGenericExecution } from './screenshot-runtime.ts';
+import { resolveScreenshotGenericExecution as resolveScreenshot } from './screenshot-runtime.ts';
 import {
   screenshotRuntimeFixture,
   writeSolidPng,
@@ -32,10 +32,16 @@ import type { DaemonRequest } from '../index.ts';
 import type { SessionState } from '../core/session-state.ts';
 import { screenshotCommandSurface as testCreateCommandSurface } from '../__tests__/support/screenshot-command-surface-fake.ts';
 
+function resolveScreenshotGenericExecution(
+  params: Omit<Parameters<typeof resolveScreenshot>[0], 'lifetimeId'>,
+) {
+  return resolveScreenshot({ ...params, lifetimeId: 'screenshot-test-lifetime' });
+}
+
 const unavailableCapture = Object.freeze({
   available: false,
   reason: 'unsupported-platform-leaf' as const,
-  hint: 'screenshot is not supported on Vega OS: the Vega runtime exposes remote navigation only.',
+  hint: 'screenshot is not supported on Vega OS: it exposes an element tree, not an image.',
 });
 
 function screenshotRequest(overrides: Partial<DaemonRequest> = {}): DaemonRequest {
@@ -796,14 +802,20 @@ test('the crop plan is refused up front when the target cannot capture a tree', 
   expect(fixture.captureScreenshot).not.toHaveBeenCalled();
 });
 
-test('the result record carries the display rotation the capture reported', async () => {
+test.each([
+  { device: ANDROID_EMULATOR, facts: { displayRotation: 'landscape-left' } },
+  {
+    device: IOS_SIMULATOR,
+    facts: { displayRotation: 'landscape-left', simulatorCaptureSource: 'display' },
+  },
+] as const)('keeps capture facts on $device.platform', async ({ device, facts }) => {
   const fixture = screenshotRuntimeFixture({
     onCapture: (input) => {
       writeSolidPng(input.outPath);
-      return { displayRotation: 'landscape-left' };
+      return facts;
     },
   });
-  const session = makeSession('default', { device: ANDROID_EMULATOR });
+  const session = makeSession('default', { device });
   const outPath = path.join(mkdtempForTestSync('agent-device-display-rotation'), 'shot.png');
   const req = screenshotRequest({ positionals: [outPath] });
 
@@ -819,7 +831,7 @@ test('the result record carries the display rotation the capture reported', asyn
 
   expect(await executeResult(resolved, session, req)).toMatchObject({
     path: outPath,
-    displayRotation: 'landscape-left',
+    ...facts,
   });
 });
 

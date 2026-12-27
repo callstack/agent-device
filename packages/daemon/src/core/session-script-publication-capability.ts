@@ -6,7 +6,7 @@ import type {
   ScriptDeliveryFailure,
 } from '@agent-device/kernel/contracts';
 import { readResponseWarnings } from '@agent-device/kernel/success-text';
-import type { SessionStore } from './session-store.ts';
+import type { AuthorizedSession } from './session-store.ts';
 import { asDaemonDeliveredArtifact } from './capture-output-ownership.ts';
 import type { SessionState } from './session-state.ts';
 import {
@@ -70,18 +70,15 @@ export function armAuthoringOnOpen(
   );
 }
 
-/**
- * The remote delivery an `open --save-script` asks for: the publication ID its client minted, when
- * well formed, and the tenant that opens it.
- */
+/** The publication ID that the client of an `open --save-script` minted, when well formed. */
 export function remoteScriptOpen(
   meta: DaemonRequestMeta | undefined,
-): Omit<RemoteScriptDelivery, 'revision'> | undefined {
+): Pick<RemoteScriptDelivery, 'publicationId'> | undefined {
   const publicationId = meta?.scriptPublicationId;
   if (typeof publicationId !== 'string' || !/^[A-Za-z0-9-]{16,64}$/.test(publicationId)) {
     return undefined;
   }
-  return { publicationId, tenantId: meta?.tenantId };
+  return { publicationId };
 }
 
 /**
@@ -244,7 +241,7 @@ function stampNextRevision(session: SessionState): RemoteScriptDelivery | undefi
 /**
  * Adds one script version of a remote recording to a successful response. The artifact carries the
  * publication ID and its revision, so the caller writes it only to the destination it recorded and
- * keeps the newest version. It registers for the tenant that opened the recording, whoever sent
+ * keeps the newest version. It registers for the tenant and lease that opened the recording, whoever sent
  * this request. A failed version keeps the response successful and carries a typed
  * `scriptDeliveryFailure` with the same publication ID and a warning.
  */
@@ -280,7 +277,7 @@ function withRemoteScriptVersion(
       scriptPublicationId: publicationId,
       scriptRevision: delivery.revision,
     },
-    delivery.tenantId,
+    delivery.owner,
   );
   const artifacts = Array.isArray(data.artifacts) ? data.artifacts : [];
   return { ok: true, data: { ...data, artifacts: [...artifacts, artifact] } };
@@ -292,17 +289,17 @@ function withRemoteScriptVersion(
  * the action keeps its success and the response discloses the failed delivery.
  */
 export function remoteScriptVersionDelivery(
-  sessionStore: SessionStore,
-  sessionName: string,
+  before: SessionState | undefined,
+  authorized: AuthorizedSession | undefined,
 ): (response: DaemonResponse) => DaemonResponse {
-  const before = sessionStore.lookup(sessionName)?.session;
   const actionCountBefore = before && remoteScriptDelivery(before) ? before.actions.length : 0;
   return (response) => {
     if (!response.ok) return response;
-    const ref = sessionStore.lookup(sessionName);
+    const ref = authorized?.current();
     const delivery = remoteScriptDelivery(ref?.session);
-    if (!ref || !delivery || ref.session.actions.length === actionCountBefore) return response;
-    const result = sessionStore.writeRemoteScriptVersion(ref);
+    if (!authorized || !ref || !delivery || ref.session.actions.length === actionCountBefore)
+      return response;
+    const result = authorized.writeScriptVersion();
     if (result.written) {
       const stamped = stampNextRevision(ref.session) ?? delivery;
       return withRemoteScriptVersion(response, stamped, { path: result.path });

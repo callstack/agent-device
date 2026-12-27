@@ -31,6 +31,8 @@ export type MetroAppTarget = Readonly<{
   deviceKind?: 'simulator' | 'emulator' | 'device';
   deviceId: string;
   appId?: string;
+  /** The simulator set that holds the device; absent for the default set. */
+  simulatorSetPath?: string;
   hostedLocally?: boolean;
 }>;
 
@@ -51,6 +53,13 @@ export type ResolvedMetroReloadServer = Readonly<{
   serverUrl: URL;
   resolvedBy: MetroServerResolutionSource;
 }>;
+
+export const METRO_OPEN_REASONS = {
+  // A local port was requested but no dev server answered.
+  unreachable: { reason: 'metro_unreachable' },
+  // A service answered without proving it serves the requested project.
+  unverified: { reason: 'metro_project_unverified', commands: ['metro'] },
+} as const satisfies ReasonTable<'open'>;
 
 export const METRO_RELOAD_REASONS = {
   // No dev server is bound to the session and none was found for its app; nothing was reloaded.
@@ -119,17 +128,8 @@ export async function resolveMetroReloadServerUrl(
   const host = input.host;
   const probe = input.probe ?? {};
   const projectRoots = candidateProjectRoots([input.projectRoot ?? host.cwd, host.cwd]);
-  const reported = await (probe.readAppReportedServerUrl ?? readAppReportedMetroServerUrl)(
-    app,
-    host,
-  ).catch(() => undefined);
-  if (reported && (await servesProjectRoot(reported, projectRoots, probe))) {
-    // The app cannot be wrong about the server it loads from, but its stored address can outlive that
-    // server, and something else can take the host or port since. One bounded `/status` read settles
-    // both questions, wherever the address points: a LAN host left by `open --metro-host` is a host
-    // this reload is about to call anyway.
-    return { serverUrl: reported, resolvedBy: 'app-reported' };
-  }
+  const reported = await resolveAppReportedServer(input, app, projectRoots);
+  if (reported) return reported;
 
   const discovered = await discoverLocalMetroServer({
     projectRoots,
@@ -144,6 +144,50 @@ export async function resolveMetroReloadServerUrl(
 }
 
 /**
+ * Resolves the dev server a read-only attach should call, such as `react-devtools`: the same first
+ * two steps as a reload, then the default address. It never sweeps this machine's listening ports: an
+ * attach can happen implicitly, and a probe of every local port can tie up a socket another tool owns.
+ * The app's own address is trusted without a project-root check, because an attach changes nothing and
+ * the agent may run from any directory.
+ */
+export async function resolveMetroAttachServerUrl(
+  input: ResolveMetroReloadServerInput,
+): Promise<ResolvedMetroReloadServer> {
+  if (isMetroTargetBound(input)) {
+    return { serverUrl: resolveMetroServerUrl(input), resolvedBy: 'binding' };
+  }
+  const reported =
+    input.app && canDiscoverForApp(input.app)
+      ? await resolveAppReportedServer(input, input.app, undefined)
+      : undefined;
+  return reported ?? { serverUrl: resolveMetroServerUrl(input), resolvedBy: 'default' };
+}
+
+/**
+ * The address the app itself reports, when a live dev server answers there. With `projectRoots`, the
+ * server must also serve one of them.
+ */
+async function resolveAppReportedServer(
+  input: ResolveMetroReloadServerInput,
+  app: MetroAppTarget,
+  projectRoots: string[] | undefined,
+): Promise<ResolvedMetroReloadServer | undefined> {
+  const probe = input.probe ?? {};
+  const reported = await (probe.readAppReportedServerUrl ?? readAppReportedMetroServerUrl)(
+    app,
+    input.host,
+  ).catch(() => undefined);
+  if (reported && (await servesProjectRoot(reported, projectRoots, probe))) {
+    // The app cannot be wrong about the server it loads from, but its stored address can outlive that
+    // server, and something else can take the host or port since. One bounded `/status` read settles
+    // both questions, wherever the address points: a LAN host left by `open --metro-host` is a host
+    // the caller is about to call anyway.
+    return { serverUrl: reported, resolvedBy: 'app-reported' };
+  }
+  return undefined;
+}
+
+/**
  * Whether reload may look for a dev server on this machine for a session's app. It may, only when
  * `open` recorded the app's device as this daemon's own local device. A provider device runs somewhere
  * else, so its dev server is not one of this machine's ports, and probing here would answer a question
@@ -154,15 +198,16 @@ export function canDiscoverForApp(app: MetroAppTarget | undefined): boolean {
 }
 
 /**
- * Confirms an app-reported address against the project it must serve. A server that does not answer,
- * or one that names a project unrelated to this session, is refused. A server that answers and reports
+ * Confirms an app-reported address against the project it must serve, when the caller names
+ * projects. A server that does not answer, or one that names a project unrelated to this session, is
+ * refused. A server that answers and reports
  * no root at all is accepted: the app named this address itself, and older dev servers send no root
  * header. The read is bounded and makes no assumptions about where the address points, so an address
  * that leaves this machine is confirmed the same way as one that stays on it.
  */
 async function servesProjectRoot(
   serverUrl: URL,
-  projectRoots: string[],
+  projectRoots: string[] | undefined,
   probe: MetroDevServerProbe,
 ): Promise<boolean> {
   const probeServer = probe.probeServer ?? probeMetroServerStatus;
@@ -170,7 +215,11 @@ async function servesProjectRoot(
   // The app named this address itself, so a server that answers and names no root stays what it
   // reported. Only a server that is gone, or one that names a different project, refuses it.
   if (!running) return false;
-  return running.projectRoot === undefined || matchesProjectRoot(running, projectRoots);
+  return (
+    projectRoots === undefined ||
+    running.projectRoot === undefined ||
+    matchesProjectRoot(running, projectRoots)
+  );
 }
 
 /**
@@ -184,20 +233,21 @@ export async function readAppReportedMetroServerUrl(
   host: HostEnvironment,
 ): Promise<URL | undefined> {
   if (app.platform !== 'ios' || app.deviceKind !== 'simulator' || !app.appId) return undefined;
-  const home = host.env.HOME;
-  if (!home) return undefined;
-  const settingsJson = await readSimulatorAppPreferences(app, home);
+  const devicesRoot =
+    app.simulatorSetPath ??
+    (host.env.HOME ? path.join(host.env.HOME, SIMULATOR_DEVICES_ROOT) : undefined);
+  if (!devicesRoot) return undefined;
+  const settingsJson = await readSimulatorAppPreferences(app, devicesRoot);
   return settingsJson === undefined ? undefined : parseAppReportedServerUrl(settingsJson);
 }
 
 /** The app's preferences plist as JSON, or undefined when the host cannot answer for it. */
 async function readSimulatorAppPreferences(
   app: MetroAppTarget,
-  home: string,
+  devicesRoot: string,
 ): Promise<string | undefined> {
   const plist = path.join(
-    home,
-    SIMULATOR_DEVICES_ROOT,
+    devicesRoot,
     app.deviceId,
     'data',
     'Library',
@@ -301,20 +351,51 @@ export async function probeMetroServerStatus(
   serverUrl: URL,
   timeoutMs: number,
 ): Promise<LocalMetroServer | undefined> {
-  try {
-    const response = await fetch(new URL('status', serverUrl), {
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!response.ok) return undefined;
-    const body = await response.text();
-    if (!isMetroStatusBody(body)) return undefined;
-    const projectRoot = parseMetroProjectRootHeader(
-      response.headers.get(METRO_PROJECT_ROOT_HEADER),
-    );
-    return { serverUrl, ...(projectRoot ? { projectRoot } : {}) };
-  } catch {
-    return undefined;
-  }
+  return readMetroStatus(serverUrl, timeoutMs, 'follow').catch(() => undefined);
+}
+
+async function readMetroStatus(
+  serverUrl: URL,
+  timeoutMs: number,
+  redirect: 'manual' | 'follow',
+): Promise<LocalMetroServer | undefined> {
+  const response = await fetch(new URL('status', serverUrl).href, {
+    signal: AbortSignal.timeout(timeoutMs),
+    redirect,
+  });
+  if (!response.ok) return undefined;
+  const body = await response.text();
+  if (!isMetroStatusBody(body)) return undefined;
+  const projectRoot = parseMetroProjectRootHeader(response.headers.get(METRO_PROJECT_ROOT_HEADER));
+  return { serverUrl, ...(projectRoot ? { projectRoot } : {}) };
+}
+
+/** Only an owned startup may retry a service that answered without a running packager. */
+export async function probeProjectMetro(
+  serverUrl: URL,
+  projectRoot: string,
+  timeoutMs: number,
+  phase: 'preflight' | 'owned-startup' = 'preflight',
+): Promise<boolean> {
+  const server = await readMetroStatus(serverUrl, timeoutMs, 'manual').catch(() => null);
+  if (server === null || (server === undefined && phase === 'owned-startup')) return false;
+  if (
+    server?.projectRoot &&
+    path.isAbsolute(server.projectRoot) &&
+    matchesProjectRoot(server, [normalizeRealPath(projectRoot)])
+  )
+    return true;
+  throw new AppError(
+    'COMMAND_FAILED',
+    `Cannot verify Metro for ${projectRoot} at ${serverUrl.origin}. Check /status and X-React-Native-Project-Root.`,
+    {
+      projectRoot,
+      reason: METRO_OPEN_REASONS.unverified.reason,
+      hint: 'Start Metro from the project directory on a free port, then retry with that port.',
+      serverRoot: server?.projectRoot,
+      address: serverUrl.origin,
+    },
+  );
 }
 
 /**

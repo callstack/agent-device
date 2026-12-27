@@ -170,5 +170,6 @@ test('a stop that skips the overlay finishes with the start choice left as it wa
   expect(finish).toHaveBeenCalledWith(
     expect.objectContaining({ showTouches: true, overlaySkipped: true }),
     undefined,
+    undefined,
   );
 });

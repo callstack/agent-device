@@ -51,14 +51,16 @@ Protocol and maintenance references:
 - `RunnerTests+Interaction.swift`: tap/drag/swipe/type/home/rotate/app-switcher helpers.
 - `RunnerTests+Navigation.swift`: back/navigation-control helpers.
 - `RunnerTests+Snapshot.swift`: fast/raw snapshot builders and include/filter helpers.
-- `RunnerTests+SystemModal.swift`: SpringBoard/system modal detection and modal snapshot shaping.
+- `RunnerTests+SystemModal.swift`: blocking system modal detection and modal snapshot shaping; the
+  platform's modal host (`SystemModalHostPolicy`) lives in `RunnerTests+BlockingSystemModalResolution.swift`.
 - `RunnerTests+ScreenRecorder.swift`: nested `ScreenRecorder` implementation.
 - `UnitTests/RunnerTests+<Source>Tests.swift`: the `AGENT_DEVICE_RUNNER_UNIT_TESTS` tests for each
   source file. The packaged runner source omits this directory.
 
 ### Busy keyboard regression tests
 
-Run `testKeyboardEnterPressesReturnWhileTheAppIsBusy` with the simulator software keyboard enabled.
+Run `testKeyboardEnterPressesReturnWhileTheAppIsBusy` and
+`testKeyboardPressSendsShortcutWhileTheAppIsBusy` with the simulator software keyboard enabled.
 Before you boot a throwaway simulator, save the current hardware-keyboard preference:
 
 ```sh
@@ -78,7 +80,8 @@ fi
 ```
 
 If the software keyboard does not appear, the tests fail instead of skipping.
-The test asserts successful Return, the fixture's `Return while busy` label, and keyboard visibility after submission.
+The Enter test checks the fixture's `Return while busy` label and keyboard visibility after submission.
+The shortcut test checks that Shift-A types `A` before the busy animation ends.
 
 ## Snapshot Strategy
 
@@ -160,6 +163,8 @@ Then the runner session continues and keeps its per-bundle penalty and depth mem
 Capture-plan responses retain `reported`, `derived`, or `missing` viewport evidence through outcome stamping.
 Only `reported` establishes the screen origin for capture-derived input.
 An unanchored capture remains readable, but its element mutations refuse with `window-origin-unknown` and `dispatched: no`.
+The labeled alert acquisition (`--label`) normalizes its reported button frame from the modal host window's content space into the screen's space, using the resolved modal host window's origin exactly once, before the frame is compared to the live frame and handed to the tap.
+It never uses the underlying app's origin, and a window frame that cannot answer translates nothing rather than inventing an origin.
 The text-entry probe owns one screen box, `ResolvedTextEntryInput.frameOnScreen`.
 A command reads the vector from the resolved window's box once, when it builds its target.
 The readiness retap reads the vector again on its own branch.
@@ -172,6 +177,10 @@ Probe matching compares `frameOnScreen` when it is present. When it is nil, prob
 The synthesized-gesture route compares the AXRuntime frame of the primary app with the frame of the system app (`RunnerFullScreenEvidenceFromForeground`).
 When XCTest cannot resolve the window, an iPad app that proves it fills its sole screen may use that screen as its gesture reference frame.
 An app that does not prove it still requires a window.
+A window-routed simulator HID contact normalizes its point against the window's own screen, which the resolver answers beside the display ID (`RunnerResolveWindowScreen`).
+An attached display makes the sole-screen read refuse while a resolved window still names its own display, so a resolved tap keeps working there.
+Without a resolved window the contact keeps the cached sole-screen read above, and a turned app takes the routed box only on a portrait turn: a turned point rotates against a panel basis first, so it refuses without one rather than dispatch axes it cannot turn.
+When no read gives a usable box, the contact refuses and sends nothing: it never normalizes against another display's size.
 
 ## Protocol Notes
 

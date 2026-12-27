@@ -44,7 +44,8 @@ export type TouchReceiverVerdict =
   | Readonly<{ kind: 'unknown' }>;
 
 export type TouchReceiverTarget = Readonly<{
-  node: Pick<SnapshotNode, 'identifier' | 'label'> & Readonly<{ rect: Rect }>;
+  node: Pick<SnapshotNode, 'type' | 'identifier' | 'label'> & Readonly<{ rect: Rect }>;
+  parent?: Pick<SnapshotNode, 'type' | 'identifier' | 'label' | 'rect'>;
   point: Point;
 }>;
 
@@ -467,6 +468,8 @@ export type AgentDeviceBackend = {
     context: BackendCommandContext,
     target: TouchReceiverTarget,
   ): Promise<TouchReceiverVerdict>;
+  /** Acquisition time of this request's current, fresh Android hierarchy, when it measured the point. */
+  currentAndroidTraversalTime?(observation: SurfaceScopedNodes): number | undefined;
   tap?(
     context: BackendCommandContext,
     point: Point,

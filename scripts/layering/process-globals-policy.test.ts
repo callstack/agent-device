@@ -63,8 +63,6 @@ test('entry declarations permit process reads but do not permit ambient command-
     'packages/capture-kit/src/png-worker.ts',
     'packages/maestro/src/daemon-port/run-script-http-child.ts',
     'packages/react-native/src/companion/client-companion-tunnel-worker.ts',
-    'src/sdk/host.ts',
-    'packages/host-kit/src/local-artifact-adapter.ts',
   ]) {
     assert.deepEqual(check('process.env; process.on("SIGINT", stop);', file), [], file);
     assert.equal(check('commandHostEnvironment();', file).length, 1, file);
@@ -75,12 +73,18 @@ test('command spawn boundaries permit the scoped host but still reject raw proce
   for (const file of [
     'packages/host-kit/src/internal/exec.ts',
     'packages/platform-apple/src/core/tool-provider.ts',
-    'packages/platform-linux/src/tool-provider.ts',
     'src/platform-runtime-android-adb-host.ts',
   ]) {
     assert.deepEqual(check('commandHostEnvironment();', file), [], file);
     assert.equal(check('process.env;', file).length, 1, file);
   }
+});
+
+test('the Linux plugin binds to its host instead of joining the command spawn boundaries', () => {
+  // The managed Linux plugin (#4676) runs every desktop tool through the PlatformHost its `setup`
+  // received, so it has no reason to read the ambient command-host scope that a spawn adapter may.
+  const file = 'packages/platform-linux/src/tool-provider.ts';
+  assert.equal(check('commandHostEnvironment();', file).length, 1);
 });
 
 test('renamed and namespace command-host calls cannot bypass the boundary', () => {
@@ -126,17 +130,22 @@ test('bare process values are captures in calls, aliases, spreads, returns and c
     "import * as p from 'node:process'; captureHostEnvironment(p.default);",
   ]) {
     assert.equal(check(source).length, 1, source);
-    assert.deepEqual(check(source, 'src/sdk/host.ts'), [], source);
+    assert.equal(check(source, 'src/sdk/host.ts').length, 1, source);
+    assert.equal(
+      check(source, 'packages/host-kit/src/local-artifact-adapter.ts').length,
+      1,
+      source,
+    );
   }
 });
 
-test('SDK adapters capture their default host only through the shared entry', () => {
+test('SDK adapters cannot capture a process host', () => {
   for (const file of [
     'src/sdk/android-adb.ts',
     'src/sdk/artifacts.ts',
     'src/sdk/metro.ts',
     'src/sdk/remote-config.ts',
-    'src/provider-limrun-runtime.ts',
+    'src/sdk/limrun-runtime-dependencies.ts',
   ]) {
     assert.equal(check('captureHostEnvironment(process);', file).length, 1, file);
   }
@@ -150,7 +159,7 @@ test('non-configuration process members and unrelated property names remain perm
     [],
   );
   for (const file of [
-    'packages/platform-apple/src/os/macos/helper.ts',
+    'packages/platform-macos/src/helper.ts',
     'packages/apple-runner/src/runner-process-launch.ts',
   ]) {
     assert.equal(check('captureHostEnvironment(process);', file).length, 1, file);

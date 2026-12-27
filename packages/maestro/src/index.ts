@@ -2,6 +2,7 @@ export {
   collectMaestroFailureSuggestions,
   executeMaestroFlow,
   inspectMaestroFlow,
+  maestroFlowNeedsDevice,
   type MaestroActionEvent,
   type MaestroCompletedActionEvent,
   type MaestroExecutionObserver,
@@ -17,11 +18,6 @@ export { collectMaestroFlowSources } from './internal/source-closure.ts';
 export { exportReplayActionsToMaestro } from './internal/export-flow.ts';
 
 export { MAESTRO_SELECTOR_PROJECTION } from './internal/selector-vocabulary.ts';
-
-export {
-  MAESTRO_COMPAT_LIMITATIONS,
-  MAESTRO_COMPAT_SUPPORTED_CAPABILITIES,
-} from './internal/facade-support.ts';
 
 export {
   createMaestroRuntimePort,

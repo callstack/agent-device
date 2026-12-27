@@ -16,6 +16,7 @@ export const ANDROID_IME_HELPER_FIXTURE_ARTIFACT: AndroidImeHelperArtifact = {
   apkPath: IME_HELPER_FIXTURE_APK_PATH,
   manifest: {
     name: 'android-ime-helper',
+    clipboardRead: true,
     version: '0.13.3',
     assetName: 'android-helper-apk.fixture',
     sha256: IME_HELPER_FIXTURE_APK_SHA256,

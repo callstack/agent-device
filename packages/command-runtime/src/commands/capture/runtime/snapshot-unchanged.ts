@@ -87,6 +87,7 @@ function areSnapshotPresentationsEquivalent(
 
 // Some native text-entry/visibility facts are not rendered; refs and process ids are volatile.
 // Inheritance markers are output-only: this comparison runs before label deduplication.
+// Role evidence that is not rendered (`iosValueSemantics`, `roleContext`) compares through `kind`.
 type ComparableSnapshotNode = Omit<
   SnapshotNode,
   | 'ref'
@@ -95,10 +96,12 @@ type ComparableSnapshotNode = Omit<
   | 'selectionStart'
   | 'selectionEnd'
   | 'visibleToUser'
+  | 'importantForAccessibility'
   | 'userInteractionEnabled'
   | 'inheritsLabel'
   | 'inheritsIdentifier'
   | 'iosValueSemantics'
+  | 'roleContext'
 >;
 
 type ScalarPresentationField = Exclude<
@@ -111,8 +114,8 @@ const PRESENTATION_SCALAR_FIELDS = {
   depth: true,
   parentIndex: true,
   type: true,
-  // Derived from `type` alone (formatRole), so it never disagrees with the type comparison above;
-  // listed for exhaustiveness against ComparableSnapshotNode.
+  // Resolved from the node's own compared facts (resolveSnapshotRole); listed for exhaustiveness
+  // against ComparableSnapshotNode.
   kind: true,
   role: true,
   subrole: true,
@@ -120,6 +123,7 @@ const PRESENTATION_SCALAR_FIELDS = {
   value: true,
   contentDescription: true,
   text: true,
+  textClipped: true,
   identifier: true,
   enabled: true,
   editable: true,

@@ -199,6 +199,25 @@ test('a keyboard dismiss refused for having no dismiss key keeps its code and pu
   assert.equal(dispatched.details.dispatched, 'unknown');
 });
 
+test('a keyboard press distinguishes an unavailable app from unknown delivery', () => {
+  assert.deepEqual(classifyRunnerReportedError('KEYBOARD_PRESS_APP_UNAVAILABLE'), {
+    code: 'COMMAND_FAILED',
+    details: {
+      runnerErrorCode: 'KEYBOARD_PRESS_APP_UNAVAILABLE',
+      reason: 'keyboard_press_app_unavailable',
+      dispatched: 'no',
+    },
+  });
+  assert.deepEqual(classifyRunnerReportedError('KEYBOARD_PRESS_UNVERIFIED'), {
+    code: 'COMMAND_FAILED',
+    details: {
+      runnerErrorCode: 'KEYBOARD_PRESS_UNVERIFIED',
+      reason: 'keyboard_press_unverified',
+      dispatched: 'unknown',
+    },
+  });
+});
+
 // Three more refusals a caller could only tell apart by reading `message`. Each keeps the code its
 // command already refused with, so only `details.reason` is added; the two that provably pressed
 // nothing disclose `no`, and `keyboard enter` cannot, because its sole-field route taps the field

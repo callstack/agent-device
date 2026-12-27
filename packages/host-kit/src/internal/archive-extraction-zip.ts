@@ -21,6 +21,7 @@ type ZipOptions = {
   budget?: ArchiveBudget;
   depth?: number;
   signal?: AbortSignal;
+  selectZipEntry?: (entry: Readonly<ArchiveManifestEntry>) => boolean;
   validateManifest?: (manifest: readonly ArchiveManifestEntry[]) => void | Promise<void>;
 };
 
@@ -46,7 +47,10 @@ export async function extractZipArchive(options: ZipOptions): Promise<void> {
     manifest.push(manifestEntry);
   });
   await options.validateManifest?.(manifest);
-  const reservation = reserveArchiveManifest(budget, depth, manifest);
+  const selected = options.selectZipEntry
+    ? new Set(manifest.filter(options.selectZipEntry))
+    : undefined;
+  const reservation = reserveArchiveManifest(budget, depth, selected ? [...selected] : manifest);
   const entries = await readZipEntries(options.archivePath, options.signal, (_entry, index) => {
     if (index >= manifest.length) mismatch();
   });
@@ -60,6 +64,7 @@ export async function extractZipArchive(options: ZipOptions): Promise<void> {
       if (!entry || !expected || !sameArchiveManifestEntry(toManifestEntry(entry), expected)) {
         mismatch();
       }
+      if (selected && !selected.has(expected)) continue;
       const outputPath = resolveArchiveOutputPath(options.outputRoot, expected.name);
       if (expected.kind === 'directory') {
         await createExtractedDirectory(outputPath, expected.mode);

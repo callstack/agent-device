@@ -164,7 +164,7 @@ export function sessionIdleExpiredError(
   const sinceExpiredMs = Math.max(0, now - tombstone.expiredAtMs);
   return new AppError(
     'SESSION_NOT_FOUND',
-    `Session "${tombstone.owner}" expired ${formatIdle(sinceExpiredMs)} ago for idleness (window ${formatIdle(tombstone.idleExpiryMs)}). Run open again to start a new session.`,
+    `Session "${sessionName}" expired ${formatIdle(sinceExpiredMs)} ago for idleness (window ${formatIdle(tombstone.idleExpiryMs)}). Run open again to start a new session.`,
     {
       reason: SESSION_IDLE_REASONS.expired.reason,
       session: sessionName,

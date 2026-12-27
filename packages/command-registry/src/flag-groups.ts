@@ -1,11 +1,41 @@
 import type { LEASE_DEVICE_SPEC_KEYS } from '@agent-device/contracts/lease-scope';
+import type { ProviderProfileField } from '@agent-device/contracts/provider-profile-fields';
 import type { FlagKey } from './flag-types.ts';
 
 function flagKeys<const TKeys extends readonly FlagKey[]>(...keys: TKeys): TKeys {
   return keys;
 }
 
+// Keep this module free of runtime imports. The registry test checks the contract order.
+export const PROVIDER_PROFILE_FLAG_KEYS = flagKeys(
+  'providerApp',
+  'providerOsVersion',
+  'providerDeviceType',
+  'providerProject',
+  'providerBuild',
+  'providerSessionName',
+  'providerDeviceOrientation',
+  'providerGeoLocation',
+  'providerTimezone',
+  'providerAppiumVersion',
+  'providerLanguage',
+  'providerLocale',
+  'providerNetworkProfile',
+  'providerCustomNetwork',
+  'providerNoResignApp',
+  'providerNetworkLogs',
+  'providerNetworkHosts',
+  'providerEgressHosts',
+  'awsProjectArn',
+  'awsDeviceArn',
+  'awsAppArn',
+  'awsRegion',
+  'awsInteractionMode',
+) satisfies readonly ProviderProfileField[];
+
 export const FOLD_FLAGS = flagKeys('keyframes');
+
+export const ALERT_FLAGS = flagKeys('label');
 
 export const SNAPSHOT_FLAGS = flagKeys(
   'snapshotInteractiveOnly',
@@ -19,7 +49,6 @@ export const SELECTOR_SNAPSHOT_FLAGS = flagKeys('snapshotDepth', 'snapshotScope'
 export const METRO_PREPARE_FLAGS = flagKeys(
   'metroProjectRoot',
   'kind',
-  'metroKind',
   'metroPublicBaseUrl',
   'metroProxyBaseUrl',
   'metroBearerToken',
@@ -33,6 +62,10 @@ export const METRO_PREPARE_FLAGS = flagKeys(
   'metroNoInstallDeps',
 );
 
+// The `--metro-*` connect hint family `connect` saves for deferred Metro preparation. `metro
+// prepare` reads `--kind` and not the `--metro-kind` alias, so only connect allows this key.
+export const CONNECT_METRO_HINT_FLAGS = flagKeys('metroKind');
+
 export const METRO_RELOAD_FLAGS = flagKeys('metroHost', 'metroPort', 'bundleUrl');
 // The device spec a proxy lease is allocated by; the commands that allocate a proxy lease take it.
 export const LEASE_DEVICE_SPEC_FLAGS = flagKeys(
@@ -40,6 +73,7 @@ export const LEASE_DEVICE_SPEC_FLAGS = flagKeys(
   'imageTag',
   'deviceMode',
   'deviceBaseline',
+  'deviceNeeds',
   'physical',
 ) satisfies typeof LEASE_DEVICE_SPEC_KEYS;
 export const REPEATED_TOUCH_FLAGS = flagKeys(
@@ -85,28 +119,7 @@ export const COMMON_COMMAND_SUPPORTED_FLAG_KEYS = flagKeys(
   'platform',
   'target',
   'device',
-  'providerApp',
-  'providerOsVersion',
-  'providerDeviceType',
-  'providerProject',
-  'providerBuild',
-  'providerSessionName',
-  'providerDeviceOrientation',
-  'providerGeoLocation',
-  'providerTimezone',
-  'providerAppiumVersion',
-  'providerLanguage',
-  'providerLocale',
-  'providerNetworkProfile',
-  'providerCustomNetwork',
-  'providerNoResignApp',
-  'providerNetworkLogs',
-  'providerNetworkHosts',
-  'awsProjectArn',
-  'awsDeviceArn',
-  'awsAppArn',
-  'awsRegion',
-  'awsInteractionMode',
+  ...PROVIDER_PROFILE_FLAG_KEYS,
   'udid',
   'serial',
   'iosSimulatorDeviceSet',

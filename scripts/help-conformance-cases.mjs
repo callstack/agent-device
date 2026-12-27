@@ -4,7 +4,7 @@ import {
   BROWSERSTACK_CONNECT_SAMPLE,
   DEVICE_CLAIM_IN_USE_SAMPLE,
   DEVICE_IN_USE_SAMPLE,
-  FOREGROUND_SNAPSHOT_FAILURE_SAMPLE,
+  OPEN_SNAPSHOT_FAILURE_SAMPLE,
   MERGED_CARD_ACTIONS_SAMPLE,
   NOT_SETTLED_SAMPLE,
   OFFSCREEN_TARGET_SNAPSHOT_SAMPLE,
@@ -782,17 +782,16 @@ Use the output already shown to determine whether the feed-search UI is present,
     ],
   },
   {
-    id: 'foreground-attach-single-sim',
+    id: 'open-returns-snapshot-single-sim',
     docs: ['--help:first30', 'workflow'],
     task: 'You are starting fresh with no active session. The configured iOS target already has com.example.demo in the foreground. Plan the command that keeps this deterministic app/device selection and gets its initial interactive snapshot in a single call, then press the visible Continue control and close the session.',
     expectations: ['validPlanCommands', 'fullPrefix', 'usesSettleOnMutations', 'opensAndCloses'],
     matchers: [
       {
-        id: 'startsWithForegroundOpen',
-        // Flag order is not semantically meaningful; require the known app
-        // and --foreground on the first command, in either order.
+        id: 'startsWithAppOpen',
+        // The first command opens the known app; open returns the interactive snapshot.
         pattern:
-          /^agent-device\s+open\b(?=[^\n]*\bcom\.example\.demo\b)(?=[^\n]*--foreground\b)[^\n]*$/i,
+          /^agent-device\s+open\b(?=[^\n]*\bcom\.example\.demo\b)(?![^\n]*--no-snapshot\b)[^\n]*$/i,
       },
       {
         id: 'pressesContinueAfterAttach',
@@ -826,11 +825,11 @@ Use the output already shown to determine whether the feed-search UI is present,
     ],
   },
   {
-    id: 'foreground-attach-snapshot-recovery',
+    id: 'open-snapshot-recovery',
     docs: ['--help:first30', 'workflow'],
     task: quiz(
-      FOREGROUND_SNAPSHOT_FAILURE_SAMPLE,
-      'The foreground attach succeeded and the session is still open, but its initial snapshot failed. What command should run next to get interactive refs?',
+      OPEN_SNAPSHOT_FAILURE_SAMPLE,
+      'The open succeeded and the session is still open, but its initial snapshot failed. What command should run next to get interactive refs?',
     ),
     expectations: ['validPlanCommands', 'fullPrefix', 'usesSnapshotI'],
     matchers: [

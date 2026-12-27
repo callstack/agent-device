@@ -1,6 +1,8 @@
 import path from 'node:path';
 
-export type ReplayFormat = 'ad' | 'maestro';
+import type { ReplayFormat } from '@agent-device/contracts/plugin-installation';
+
+export type { ReplayFormat };
 
 export function isMaestroYamlPath(sourcePath: string): boolean {
   const extension = path.extname(sourcePath).toLowerCase();

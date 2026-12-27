@@ -10,6 +10,8 @@ import {
   KEYBOARD_INTERACTOR_OPERATIONS,
   keyboardRuntimeOperationFacts,
 } from '@agent-device/contracts/keyboard-runtime';
+import { VOICE_OVER_INTERACTOR_OPERATIONS } from '@agent-device/contracts/interactor-operation-catalog';
+import { voiceOverRuntimeOperationFacts } from '@agent-device/contracts/voiceover-runtime';
 import {
   ORIENTATION_INTERACTOR_OPERATIONS,
   orientationRuntimeOperationFacts,
@@ -21,6 +23,7 @@ import type {
 import {
   type RuntimeOperationFact,
   PLATFORM_RUNTIME_REASONS,
+  unavailableFact,
 } from '@agent-device/contracts/platform-runtime';
 import {
   SYSTEM_BUTTON_INTERACTOR_OPERATIONS,
@@ -147,15 +150,37 @@ function appleKeyboardFact(device: DeviceInfo): RuntimeOperationFact {
   return appleMobileInputEligible(device) ? available : keyboardCellUnavailable;
 }
 /**
- * `status` is the one leg the runner can only serve on iOS and iPadOS: it answers from the key
- * elements `observedKeyboardKeys(in:)` reads, and that read is `#if os(iOS)` code which queries
- * `app.keyboards` and answers nothing elsewhere. On visionOS the same guard makes the visibility read
- * answer `nil`, so a caller would get "keyboard hidden" for a keyboard that may be up. visionOS hears
- * the same refusal as the leaves with no keyboard at all.
+ * The runner reads software keyboard state and sends hardware keypresses on iOS and iPadOS.
  */
-function appleKeyboardStatusFact(device: DeviceInfo): RuntimeOperationFact {
+function appleHandheldKeyboardFact(device: DeviceInfo): RuntimeOperationFact {
   if (!appleMobileInputEligible(device)) return keyboardCellUnavailable;
   return isHandheldAppleDevice(device) ? available : keyboardCellUnavailable;
+}
+
+const VOICE_OVER_REQUIREMENT =
+  'VoiceOver automation requires an iPhone or iPad running iOS or iPadOS 27 or later.';
+
+function appleVoiceOverFact(device: DeviceInfo): RuntimeOperationFact {
+  if (!isHandheldAppleDevice(device)) {
+    return unavailableFact(
+      PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
+      VOICE_OVER_REQUIREMENT,
+    );
+  }
+  if (device.kind !== 'simulator' && device.kind !== 'device') {
+    return unavailableFact(
+      PLATFORM_RUNTIME_REASONS.unsupportedDeviceKind.reason,
+      VOICE_OVER_REQUIREMENT,
+    );
+  }
+  const majorVersion = /^(\d+)(?:\.\d+)*$/.exec(device.osVersion ?? '')?.[1];
+  if (!majorVersion || Number(majorVersion) < 27) {
+    return unavailableFact(
+      PLATFORM_RUNTIME_REASONS.unsupportedDeviceBackend.reason,
+      VOICE_OVER_REQUIREMENT,
+    );
+  }
+  return available;
 }
 
 /** Every system button this owner knows is named below; the family denial covers none today. */
@@ -252,7 +277,7 @@ function appleVolumeButtonFact(device: DeviceInfo): RuntimeOperationFact {
 
 /**
  * The navigation cells: back, home, app-switcher, action-button, shake, lock-screen, orientation,
- * tv-remote, and keyboard status/dismiss/enter.
+ * tv-remote, keyboard, and VoiceOver.
  */
 export function appleNavigationFacts(device: DeviceInfo) {
   return Object.freeze({
@@ -283,11 +308,13 @@ export function appleNavigationFacts(device: DeviceInfo) {
         },
       },
     }),
+    ...voiceOverRuntimeOperationFacts(appleVoiceOverFact(device)),
     ...keyboardRuntimeOperationFacts({
       unsupported: keyboardCellUnavailable,
-      status: appleKeyboardStatusFact(device),
+      status: appleHandheldKeyboardFact(device),
       dismiss: appleKeyboardFact(device),
       enter: appleKeyboardFact(device),
+      press: appleHandheldKeyboardFact(device),
     }),
   });
 }
@@ -301,6 +328,7 @@ const APPLE_NAVIGATION_INTERACTOR_OPERATIONS: readonly InteractorOperationDefini
     ...ORIENTATION_INTERACTOR_OPERATIONS,
     ...TV_REMOTE_INTERACTOR_OPERATIONS,
     ...KEYBOARD_INTERACTOR_OPERATIONS,
+    ...VOICE_OVER_INTERACTOR_OPERATIONS,
   ];
 
 /**

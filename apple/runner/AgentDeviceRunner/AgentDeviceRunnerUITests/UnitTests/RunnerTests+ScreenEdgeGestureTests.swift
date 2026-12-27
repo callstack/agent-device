@@ -36,6 +36,33 @@ extension RunnerTests {
     XCTAssertEqual(events.last?["restamped"]?.boolValue, true, "stamped at dispatch")
   }
 
+  func testSeriesTapGoesDownNoSoonerThanTheGapAfterThePreviousLift() {
+    // A touch-down a few milliseconds after the previous lift reaches the app with that lift and is
+    // dropped, so a press series leaves the gap between its taps.
+    let gap = RunnerBackToBackTapContactGapMs(true)
+    XCTAssertGreaterThanOrEqual(gap, 50)
+  }
+
+  func testIndependentTapGoesDownWithoutWaitingForThePreviousTap() {
+    let gap = RunnerBackToBackTapContactGapMs(false)
+    XCTAssertGreaterThanOrEqual(gap, 0)
+    XCTAssertLessThan(gap, 50, "an independent tap does not wait for the series gap")
+  }
+
+  func testSeriesTapThatWouldGoDownPastItsDeadlineSendsNothing() {
+    var missedDeadline: ObjCBool = false
+    var touchDown: ObjCBool = true
+    let missed = RunnerSeriesTapContactDispatchesBeforeDeadline(10, &missedDeadline, &touchDown)
+    XCTAssertTrue(missedDeadline.boolValue, "the gap ends after the deadline")
+    XCTAssertFalse(touchDown.boolValue)
+    XCTAssertTrue(missed.isEmpty)
+
+    let landed = RunnerSeriesTapContactDispatchesBeforeDeadline(500, &missedDeadline, &touchDown)
+    XCTAssertFalse(missedDeadline.boolValue)
+    XCTAssertTrue(touchDown.boolValue)
+    XCTAssertEqual(landed.map { $0["touching"]?.boolValue }, [true, false])
+  }
+
   func testEdgeContactLiftsWithoutUsingTheReservedCancel() {
     var failure: NSString?
     var touchDown: ObjCBool = false

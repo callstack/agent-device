@@ -24,6 +24,7 @@ import { startPublicDaemonRuntime } from './test-utils/public-daemon-runtime.ts'
 
 const LEASE_SCOPE = {
   tenant: 'proxy',
+  session: 'agent',
   runId: 'run-admission',
   leaseBackend: 'android-instance',
   leaseProvider: 'proxy',

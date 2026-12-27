@@ -1,3 +1,4 @@
+import type { AndroidEmulatorLaunchIdentity } from '@agent-device/contracts/device-readiness-runtime';
 import type { SnapshotDiagnosticsState } from '@agent-device/contracts/capture';
 import type { AppLogFailure, AppLogLiveHandle } from '@agent-device/contracts/app-log-runtime';
 import type { AudioProbeLiveHandle } from '@agent-device/contracts/audio-probe-runtime';
@@ -9,15 +10,20 @@ import type {
 import type { ScreenRecordingLiveHandle } from '@agent-device/contracts/screen-recording-runtime';
 import type { SessionAction, SessionScope, SessionSurface } from '@agent-device/contracts/session';
 import type { MovingTargetBaseline } from '@agent-device/contracts/runtime-contract';
-import type {
-  LeaseBackend,
-  SessionRuntimeHints as PublicSessionRuntimeHints,
-} from '@agent-device/kernel/contracts';
+import type { DeviceClaimSessionOwnership } from '@agent-device/daemon-contracts/device-claims';
+import type { SessionRuntimeHints as PublicSessionRuntimeHints } from '@agent-device/kernel/contracts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import type {
+  ResourceOwnershipFence,
+  RuntimeOwnerRef,
+} from '@agent-device/contracts/platform-runtime';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 import type { PostGesturePreActionBaseline } from '@agent-device/capture-kit/post-gesture-stability';
 import type { SnapshotFreshnessWindow } from '@agent-device/capture-kit/snapshot-freshness';
 import type { RefFrame } from './ref-frame-slot.ts';
+import type { SessionLease } from './lease-context.ts';
+import type { SessionLifetimeRef } from './session-lifetime-ref.ts';
+import type { ArtifactOwner } from './tenant-owned-entry.ts';
 import type { SessionScriptPublicationState } from './session-script-publication-state.ts';
 
 /**
@@ -130,25 +136,43 @@ export type DeferredSurface =
  * target takes this pair rather than a bare record, so it cannot be handed a session whose address
  * was never resolved.
  */
-export type SessionRef = Readonly<{
-  address: string;
-  session: SessionState;
-  lifetime: object;
+export type SessionRef = SessionLifetimeRef & Readonly<{ session: SessionState }>;
+
+/**
+ * #5129: the live parent facts the attempt gates read from the session store. A parent that is
+ * not the live session behind the request's binding resolves to no facts, so `device` is present
+ * in every returned record.
+ */
+export type TestAttemptParentFacts = Readonly<{
+  parentSession: string;
+  claimOwnership: DeviceClaimSessionOwnership | undefined;
+  lease: SessionState['lease'];
+  device: DeviceInfo;
+  appBundleId: SessionState['appBundleId'];
+}>;
+
+/**
+ * Whether a session's `open` owns stopping the device it holds, and whether it must say why not.
+ * The four answers are exclusive by type: an open either proved its boot, inferred one the platform
+ * did not disprove, disproved the inference it started from, or has no claim at all. #4791: only
+ * `proved` and `inferred` owe a stop, and `disproved` is the one close reports. The daemon's own
+ * vocabulary: `resolveSessionBootOwnership` decides a member, `SessionStore.updateOpenDevice`
+ * records it, and a plain `close` reads what was recorded.
+ */
+export type CloseBootOwnership = 'proved' | 'inferred' | 'disproved' | 'none';
+
+export type SessionMetroRoutes = Readonly<{
+  deviceId: string;
+  activePort?: number;
+  releases: ReadonlyMap<number, () => Promise<void>>;
+  close(port?: number): Promise<void>;
 }>;
 
 export type SessionState = {
+  metroForward?: SessionMetroRoutes;
   name: string;
   sessionScope?: SessionScope;
-  lease?: {
-    leaseId: string;
-    tenantId: string;
-    runId: string;
-    leaseBackend?: LeaseBackend;
-    leaseProvider?: string;
-    deviceKey?: string;
-    clientId?: string;
-    expiresAt?: number;
-  };
+  readonly lease?: SessionLease;
   /**
    * #2833: the instant a command that attaches to this session last finished, which is what the
    * opt-in inactivity deadline for a claim-holding session is measured from. Absent until then, in
@@ -166,17 +190,41 @@ export type SessionState = {
    */
   closeEffectsUnconfirmed?: true;
   /** Enforced host-global local-device claim owned by this session, if acquired. */
-  deviceClaim?: {
-    deviceKey: string;
-    ownerToken: string;
-    ownerPid: number;
-    ownerStartTime: string | null;
-  };
+  deviceClaim?: DeviceClaimSessionOwnership;
+  /**
+   * #5129: this session's `open` borrowed its suite creator's parent claim instead of taking
+   * one of its own. Set only by that borrowed-open decision at publish time and scoped to this
+   * session's lifetime: a repeat open verifies the borrowed claim only when this is set, so a
+   * claimless flow never infers a borrow.
+   */
+  borrowedAttemptParent?: true;
   device: DeviceInfo;
+  /**
+   * #4162/#4791: what this session's `open` owns stopping on the device it holds. A plain `close`
+   * requests the implicit stop for a `proved` or `inferred` boot on local-family devices only,
+   * through the normal claim-renewal and policy gates, and reports the kept-running device for a
+   * `disproved` one. Absence is the stored no-ownership state — `'none'` is an open input that
+   * records as absence. `resolveSessionBootOwnership` decides the member,
+   * `SessionStore.updateOpenDevice` records it against the current device identity, and close
+   * only reads it; changing device identity starts the record over.
+   */
+  bootOwnership?: Exclude<CloseBootOwnership, 'none'>;
+  androidLaunchIdentity?: AndroidEmulatorLaunchIdentity;
   createdAt: number;
   surface?: SessionSurface;
   appBundleId?: string;
   appName?: string;
+  /**
+   * How `appBundleId` was bound. Absent: a targeted `open` launched or activated it. `attached`: a
+   * snapshot-first capture proved the app already owned the screen and bound it without touching
+   * it, so a bare `close` leaves it running. `url-lookup`: the app was never named, because no open of
+   * the session named one and a URL or attach bound it; a later bare-URL open never confirms a
+   * launch prompt for it, and a bare `close` terminates it. Every successful `open` replaces
+   * `attached`, as it always has. An open that names an app clears the field. An open that names
+   * none, such as a deep link or a bare relaunch, sets `url-lookup` unless an earlier open named the
+   * session app.
+   */
+  appProvenance?: 'attached' | 'url-lookup';
   snapshot?: SnapshotState;
   /**
    * Monotonically increasing generation of the stored session snapshot (#1076
@@ -222,13 +270,15 @@ export type SessionState = {
    */
   deferredSurface?: DeferredSurface;
   snapshotDiagnostics?: SnapshotDiagnosticsState;
+  /** Remote traces accept request-scoped diagnostics instead of persistent runner streams. */
   trace?: {
-    outPath: string;
     clientOutPath?: string;
-    remoteCaptureOutputPath?: string;
-    remoteCaptureTenantId?: string;
+    owner: ArtifactOwner;
     startedAt: number;
-  };
+  } & (
+    | { outPath: string; remoteCaptureOutputPath?: never }
+    | { outPath?: never; remoteCaptureOutputPath: string }
+  );
   /** Native profiling mechanics stay behind one exact-owner durable handle. */
   perfCapture?: {
     clientOutPath?: string;
@@ -236,7 +286,16 @@ export type SessionState = {
     envelope: DurableResourceEnvelope<'perf-capture'>;
   };
   /** Last stopped CPU-profile coordinates retained for report in the same live session. */
-  lastPerfProfile?: PerfProfileHandoff;
+  lastPerfProfile?: {
+    profile: PerfProfileHandoff;
+    owner: ArtifactOwner;
+    /** A provider-recorded profile reports only through the runtime owner that recorded it. */
+    providerRuntime?: Readonly<{
+      device: DeviceInfo;
+      owner: RuntimeOwnerRef;
+      fence: ResourceOwnershipFence;
+    }>;
+  };
   /** Native sampler mechanics stay behind the adopted runtime handle. */
   audioProbe?: {
     handle: AudioProbeLiveHandle;

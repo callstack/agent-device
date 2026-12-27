@@ -114,9 +114,25 @@ test('a named session beside a device selector keeps the target the caller state
 test('the recovery command echoes the address back, quoted only where the shell needs it', () => {
   // A scoped store key is already a safe shell word, so the hint hands back the exact address
   // `session list` printed; a name with a space has to arrive quoted to run as one argument.
-  const scoped = normalizeRefusal(namedSessionNotFoundError('cwd:1a2b3c4d5e6f7a8b:ios'));
+  const scoped = normalizeRefusal(namedSessionNotFoundError({}, 'cwd:1a2b3c4d5e6f7a8b:ios'));
   assert.match(String(scoped.message), /--session cwd:1a2b3c4d5e6f7a8b:ios first/);
   assert.equal(scoped.details?.session, 'cwd:1a2b3c4d5e6f7a8b:ios');
-  const spaced = normalizeRefusal(namedSessionNotFoundError('my session'));
+  const spaced = normalizeRefusal(namedSessionNotFoundError({}, 'my session'));
   assert.match(String(spaced.message), /--session 'my session' first/);
+});
+
+test('a tenant-scoped session is named to its caller by the name the caller used', () => {
+  const refusal = normalizeRefusal(
+    namedSessionNotFoundError(
+      { meta: { sessionIsolation: 'tenant', tenantId: 'tok_fixture' } },
+      'tok_fixture:cloud-qa',
+    ),
+  );
+  assert.equal(
+    refusal.message,
+    'No active session "cloud-qa". Run agent-device open <app> --session cloud-qa first, ' +
+      'or omit --session to run against a device selector.',
+  );
+  assert.equal(refusal.details?.session, 'cloud-qa');
+  assert.doesNotMatch(JSON.stringify(refusal), /tok_fixture/);
 });

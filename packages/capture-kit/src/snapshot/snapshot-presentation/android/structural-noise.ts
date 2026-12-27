@@ -140,9 +140,9 @@ function collectPromotableRowContent(
       continue;
     }
     const label = visibleNodeLabel(descendant).trim().replaceAll(/\s+/g, ' ');
-    const normalized = normalizeStructuralNodeLabel(label);
+    const normalized = label.toLowerCase();
     removableIndexes.push(descendant.index);
-    if (!label || !normalized || seen.has(normalized)) continue;
+    if (!normalized || seen.has(normalized)) continue;
     seen.add(normalized);
     labels.push(label);
   }

@@ -18,6 +18,8 @@ export type AlertRuntimeInput = Readonly<{
   timeoutMs?: number;
   appBundleId?: string;
   surface?: SessionSurface;
+  /** `accept` and `dismiss` only: the exact label of the button to activate. */
+  label?: string;
   /** Same runner metadata a capture needs; reuses that type rather than restating it. */
   execution?: SnapshotRuntimeExecution;
 }>;
@@ -103,6 +105,7 @@ function alertInteractorOptions(
     ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
     ...(input.appBundleId === undefined ? {} : { appBundleId: input.appBundleId }),
     ...(input.surface === undefined ? {} : { surface: input.surface }),
+    ...(input.label === undefined ? {} : { label: input.label }),
     ...(signal ? { signal } : {}),
   };
 }

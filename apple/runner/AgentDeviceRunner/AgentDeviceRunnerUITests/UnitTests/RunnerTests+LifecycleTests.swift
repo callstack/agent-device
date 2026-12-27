@@ -135,6 +135,19 @@ extension RunnerTests {
 
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(macOS)
 extension RunnerTests {
+  /// The session app is bound by location only while every running copy runs from one location.
+  func testSessionAppIsBoundByLocationOnlyForASoleRunningLocation() {
+    let release = URL(fileURLWithPath: "/Users/dev/Build/Release/Demo.app")
+    let debug = URL(fileURLWithPath: "/Users/dev/Build/Debug/Demo.app")
+    let releaseSpelledLonger = URL(fileURLWithPath: "/Users/dev/Build/Debug/../Release/Demo.app")
+    XCTAssertEqual(Self.soleRunningBundleURL([release]), release)
+    XCTAssertEqual(Self.soleRunningBundleURL([release, releaseSpelledLonger]), release)
+    XCTAssertNil(Self.soleRunningBundleURL([]), "no running copy")
+    XCTAssertNil(Self.soleRunningBundleURL([release, debug]), "copies from two locations")
+    XCTAssertNil(Self.soleRunningBundleURL([release, nil]), "a copy whose location is unknown")
+    XCTAssertNil(Self.soleRunningBundleURL([nil]), "a copy whose location is unknown")
+  }
+
   /// Pins every state the macOS screenshot raise condition reads (#3254), together with the read
   /// arm's answer for the same state, so one table owns the pair. Both predicates run their real
   /// bodies: a drifted condition on either side lands as a red row rather than a silent behavior

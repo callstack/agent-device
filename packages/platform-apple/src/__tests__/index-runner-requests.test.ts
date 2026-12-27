@@ -118,8 +118,6 @@ const INTERACTOR_SITES: Record<string, InteractorDrive> = {
     IOS_SIMULATOR,
     press({ count: 2, intervalMs: 50, holdMs: 600 }),
   ],
-  'macos.interactions-mouse-click.secondary': [MACOS_DEVICE, press({ button: 'secondary' })],
-  'macos.interactions-mouse-click.middle': [MACOS_DEVICE, press({ button: 'middle' })],
   'ios-simulator.interactions-single-press-double-tap.single': [
     IOS_SIMULATOR,
     press({ doubleTap: true }),
@@ -159,7 +157,14 @@ const INTERACTOR_SITES: Record<string, InteractorDrive> = {
     TVOS_SIMULATOR,
     (i) => i.scroll('down', { durationMs: 300 }),
   ],
-  'ios-simulator.interactions-scroll.amount': [IOS_SIMULATOR, (i) => i.scroll('down')],
+  'ios-simulator.interactions-scroll.amount': [
+    IOS_SIMULATOR,
+    (i) =>
+      i.scroll('down', {
+        containerRect: { x: 0, y: 0, width: 390, height: 844 },
+        startOccluders: [{ x: 0, y: 664, width: 390, height: 180 }],
+      }),
+  ],
   'ios-simulator.interactions-scroll.pixels': [
     IOS_SIMULATOR,
     (i) => i.scroll('up', { pixels: 200, durationMs: 300 }),
@@ -167,14 +172,6 @@ const INTERACTOR_SITES: Record<string, InteractorDrive> = {
   'ios-simulator.interactions-scroll.inertial': [
     IOS_SIMULATOR,
     (i) => i.scroll('left', { amount: 0.5, releaseBehavior: 'inertial' }),
-  ],
-  'macos.desktop-scroll.amount': [
-    MACOS_DEVICE,
-    (i) => i.scroll('down', { amount: 0.5, durationMs: 300 }),
-  ],
-  'macos.desktop-scroll.pixels': [
-    MACOS_DEVICE,
-    (i) => i.scroll('up', { pixels: 200, durationMs: 300 }),
   ],
   'ios-simulator.interactor-find-text.text': [
     IOS_SIMULATOR,
@@ -199,10 +196,19 @@ const INTERACTOR_SITES: Record<string, InteractorDrive> = {
   'tvos.interactor-tv-remote.hold': [TVOS_SIMULATOR, (i) => i.tvRemote!('select', 500)],
   'ios-simulator.interactor-keyboard-dismiss.dismiss': [IOS_SIMULATOR, (i) => i.keyboardDismiss!()],
   'ios-simulator.interactor-keyboard-enter.return': [IOS_SIMULATOR, (i) => i.keyboardEnter!()],
+  'ios-simulator.interactor-keyboard-press.shortcut': [
+    IOS_SIMULATOR,
+    (i) => i.keyboardPress!({ key: 'z', modifiers: ['command', 'shift'] }),
+  ],
   'ios-simulator.interactor-keyboard-status.read': [IOS_SIMULATOR, (i) => i.keyboardStatus!()],
+  'ios-simulator.interactor-voiceover.read': [IOS_SIMULATOR, (i) => i.voiceOver!()],
   'ios-simulator.interactor-write-clipboard.text': [
     IOS_SIMULATOR,
     (i) => i.writeClipboard!('one-time code 246810'),
+  ],
+  'ios-simulator.interactor-snapshot.springboard': [
+    IOS_SIMULATOR,
+    (i) => i.snapshot({ appBundleId: APP, surface: 'springboard' }),
   ],
   'ios-simulator.interactor-snapshot.every-option': [
     IOS_SIMULATOR,
@@ -223,7 +229,15 @@ const INTERACTOR_SITES: Record<string, InteractorDrive> = {
   ],
   'ios-simulator.alert.get': [IOS_SIMULATOR, (i) => i.readAlert!({ appBundleId: APP })],
   'ios-simulator.alert.accept': [IOS_SIMULATOR, (i) => i.acceptAlert!({ appBundleId: APP })],
+  'ios-simulator.alert.accept-launch-confirmation': [
+    IOS_SIMULATOR,
+    (i) => i.acceptAlert!({ appBundleId: APP, launchConfirmationOnly: true }),
+  ],
   'ios-simulator.alert.dismiss': [IOS_SIMULATOR, (i) => i.dismissAlert!({ appBundleId: APP })],
+  'ios-simulator.alert.accept-label': [
+    IOS_SIMULATOR,
+    (i) => i.acceptAlert!({ appBundleId: APP, label: 'Erlauben' }),
+  ],
 };
 
 type ScopedDrive = readonly [DeviceInfo, (outPath: string) => Promise<unknown>];

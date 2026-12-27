@@ -47,6 +47,9 @@ import {
   recoverLegacyAppLogMarkersAfterDaemonLock,
 } from './platform-runtime-app-log-process.ts';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
+import { appLogResourceStore } from '@agent-device/capture-kit/app-log-durable-resource';
+import { createDurableResourceEnvelope } from '@agent-device/capture-kit';
+import { localRuntimeOwner } from '@agent-device/contracts/platform-runtime';
 
 const roots: string[] = [];
 
@@ -368,6 +371,70 @@ describe('managed app-log process host', () => {
     expect(fs.existsSync(invalidPath)).toBe(true);
     expect(fs.existsSync(corruptPath)).toBe(true);
     expect(fs.existsSync(skippedPath)).toBe(true);
+  });
+
+  // A crash after the stream publishes its marker but before the session adopts it leaves the
+  // lifetime-scoped marker as the only cleanup evidence.
+  test('recovers lifetime-scoped markers that no durable record owns', async () => {
+    const root = mkdtempForTestSync('agent-device-app-log-lifetime-marker-');
+    roots.push(root);
+    const sessionsDir = path.join(root, 'sessions');
+    const identity = {
+      pid: 99,
+      startTime: processIdentity.startTime,
+      command: processIdentity.command,
+    };
+    const unadoptedPath = legacyMarker(sessionsDir, 'lifetimes/lifetime-unadopted', identity);
+    const ownedPath = legacyMarker(sessionsDir, 'lifetimes/lifetime-owned', identity);
+    appLogResourceStore.write(
+      appLogResourceStore.resolvePath(path.join(sessionsDir, 'default')),
+      createDurableResourceEnvelope({
+        resourceKind: 'app-log',
+        sessionId: 'default',
+        device: { id: 'emulator-5554', family: 'android', kind: 'emulator' },
+        owner: localRuntimeOwner('android'),
+        fence: { token: 'fence', generation: 1 },
+        lifecycle: 'open',
+        descriptor: {
+          version: 1,
+          body: {
+            transport: 'android-logcat-local',
+            outputPath: path.join(sessionsDir, 'lifetimes', 'lifetime-owned', 'app.log'),
+            pidPath: ownedPath,
+            lifetimeId: 'lifetime-owned',
+          },
+        },
+      }),
+    );
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
+      processIdentity.alive = false;
+      return true;
+    });
+    const result = await recoverLegacyAppLogMarkersAfterDaemonLock(sessionsDir);
+    kill.mockRestore();
+
+    expect(result).toEqual({ recovered: [unadoptedPath], retained: [] });
+    expect(fs.existsSync(unadoptedPath)).toBe(false);
+    expect(fs.existsSync(ownedPath)).toBe(true);
+  });
+
+  test('leaves lifetime-scoped markers alone while an app-log record cannot be decoded', async () => {
+    const root = mkdtempForTestSync('agent-device-app-log-lifetime-undecodable-');
+    roots.push(root);
+    const sessionsDir = path.join(root, 'sessions');
+    const markerPath = legacyMarker(sessionsDir, 'lifetimes/lifetime-unknown', {
+      pid: 99,
+      startTime: processIdentity.startTime,
+      command: processIdentity.command,
+    });
+    const resourcePath = appLogResourceStore.resolvePath(path.join(sessionsDir, 'default'));
+    fs.mkdirSync(path.dirname(resourcePath), { recursive: true });
+    fs.writeFileSync(resourcePath, '{');
+
+    const result = await recoverLegacyAppLogMarkersAfterDaemonLock(sessionsDir);
+
+    expect(result).toEqual({ recovered: [], retained: [] });
+    expect(fs.existsSync(markerPath)).toBe(true);
   });
 
   test('scopes ownership-lost legacy markers to the device encoded by their command', async () => {

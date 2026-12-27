@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
@@ -45,7 +46,7 @@ async function run() {
     return;
   }
 
-  const report = collectReport(cwd, {
+  const report = await collectReport(cwd, {
     startupRuns: parseNonNegativeInteger(args.startupRuns ?? '0', '--startup-runs'),
   });
   if (args.plugins) report.plugins = measurePluginSizes(cwd, args.plugins);
@@ -122,7 +123,7 @@ function parseNonNegativeInteger(value, flag) {
   return parsed;
 }
 
-function collectReport(root, options) {
+async function collectReport(root, options) {
   const packageJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   const jsFiles = walk(path.join(root, 'dist', 'src')).filter((file) => file.endsWith('.js'));
   if (jsFiles.length === 0) {
@@ -137,9 +138,7 @@ function collectReport(root, options) {
     bundled.gzipBytes += gzipSync(buffer, { level: 9 }).byteLength;
   }
 
-  const npmPackWithArchive = collectNpmPack(root);
-  const { tarballPath, ...npmPack } = npmPackWithArchive;
-  const cleanInstalled = measureCleanInstalledPackage(tarballPath, packageJson.name);
+  const { npmPack, cleanInstalled } = await measureNpmPackage(root, packageJson.name);
 
   return {
     packageName: packageJson.name,
@@ -152,6 +151,16 @@ function collectReport(root, options) {
       ? { startup: collectStartupBenchmarks(root, options.startupRuns) }
       : {}),
   };
+}
+
+async function measureNpmPackage(root, packageName) {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-device-size-pack-'));
+  try {
+    const { tarballPath, ...npmPack } = await collectNpmPack(root, scratch);
+    return { npmPack, cleanInstalled: measureCleanInstalledPackage(tarballPath, packageName) };
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 function collectStartupBenchmarks(root, runs) {

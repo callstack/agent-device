@@ -256,38 +256,21 @@ export type AndroidScreenRecordingTransport = Readonly<{
     signal?: AbortSignal,
   ): Promise<void>;
   removeManifest(manifestPath: string, signal?: AbortSignal): Promise<boolean>;
+  /**
+   * When the current boot began, a host-clock bound never later than the real instant, and the
+   * kernel's id for that boot, read together in one shell of that boot; `unobserved` until the boot
+   * completed and its storage is readable. Recovery reads a boot that began after a recorder was seen
+   * running as proof that recorder is gone (ADR 0040).
+   */
+  observeBootTimeMs(signal?: AbortSignal): Promise<AndroidBootObservation>;
 }>;
+
+export type AndroidBootObservation =
+  | Readonly<{ observed: true; bootedAtMs: number; bootId: string }>
+  | Readonly<{ observed: false; reason: 'unobserved' }>;
 
 export type AndroidScreenRecordingHost = Readonly<{
   resolve(device: DeviceInfo): Promise<AndroidScreenRecordingTransport>;
-}>;
-
-export type HarmonyScreenRecordingHost = Readonly<{
-  start(device: DeviceInfo, fileName: string): Promise<HostCommandResult>;
-  stop(device: DeviceInfo, signal?: AbortSignal): Promise<HostCommandResult>;
-  findMedia(
-    device: DeviceInfo,
-    fileName: string,
-    signal?: AbortSignal,
-  ): Promise<string | undefined>;
-  stageMedia(
-    device: DeviceInfo,
-    input: Readonly<{ mediaUri: string; remotePath: string }>,
-    signal?: AbortSignal,
-  ): Promise<boolean>;
-  stagedFileSize(
-    device: DeviceInfo,
-    remotePath: string,
-    signal?: AbortSignal,
-  ): Promise<number | undefined>;
-  pull(
-    device: DeviceInfo,
-    input: Readonly<{ remotePath: string; outputPath: string }>,
-    signal?: AbortSignal,
-  ): Promise<HostCommandResult>;
-  exportSha256(outputPath: string): Promise<string>;
-  remove(device: DeviceInfo, remotePath: string, signal?: AbortSignal): Promise<boolean>;
-  removeMedia(device: DeviceInfo, mediaUri: string, signal?: AbortSignal): Promise<boolean>;
 }>;
 
 export type WebScreenRecordingTransport = Readonly<{
@@ -324,6 +307,7 @@ export type ScreenRecordingFinalizer = Readonly<{
 
 /** Destructive output preparation occurs only after package-owned semantic validation. */
 export type ScreenRecordingOutputHost = Readonly<{
+  sha256(filePath: string): Promise<string>;
   prepare(outputPath: string): Promise<void>;
   /**
    * Copies one recording file to another host path, replacing whatever sits at `to` (ADR 0024 2.3).
@@ -343,7 +327,6 @@ export type ScreenRecordingOutputHost = Readonly<{
 export type ScreenRecordingRuntimeHost = Readonly<{
   apple: AppleScreenRecordingHost;
   android: AndroidScreenRecordingHost;
-  harmony: HarmonyScreenRecordingHost;
   web: WebScreenRecordingHost;
   outputs: ScreenRecordingOutputHost;
   finalize: ScreenRecordingFinalizer;

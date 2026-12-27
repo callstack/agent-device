@@ -11,6 +11,7 @@ import {
   type InventoryPlatformModule,
   createPlatformModuleRegistry,
 } from '@agent-device/contracts/platform-module';
+import { missingOptionalPlatformError } from '@agent-device/contracts/plugin-installation';
 import type {
   DeviceInventoryHost,
   PlatformRequestScope,
@@ -21,7 +22,10 @@ import { withDeviceInventoryContext } from './device-inventory-context.ts';
 
 export type TestDeviceInventoryOptions = Readonly<{
   provider?: ProviderDeviceInventorySource;
-  local?: (request: Readonly<DeviceInventoryRequest>) => Promise<readonly DeviceInfo[]>;
+  local?: (
+    request: Readonly<DeviceInventoryRequest>,
+    signal: AbortSignal,
+  ) => Promise<readonly DeviceInfo[]>;
   findInstalledApp?: InstalledAppProbe;
   resolveAppDevice?: AppDeviceResolver;
 }>;
@@ -55,11 +59,11 @@ export const testInventoryHost: DeviceInventoryHost = Object.freeze({
 });
 
 function testInventoryModules(
-  discover: (request: Readonly<DeviceInventoryRequest>) => Promise<readonly DeviceInfo[]>,
+  discover: NonNullable<TestDeviceInventoryOptions['local']>,
 ): readonly InventoryPlatformModule[] {
   const source = (family: Platform): DeviceInventorySource => ({
-    discover: async (request) =>
-      (await discover(request)).filter((device) => device.platform === family),
+    discover: async (request, scope) =>
+      (await discover(request, scope.signal)).filter((device) => device.platform === family),
   });
   return [
     { family: 'apple', loadInventory: async () => source('apple') },
@@ -71,12 +75,16 @@ function testInventoryModules(
   ];
 }
 
+/** A core version no release channel pins, so a fixture's install hint names the bare package. */
+export const TEST_CORE_VERSION = '0.0.0-test';
+
 export function createTestDeviceInventoryGateways(
   options: TestDeviceInventoryOptions = {},
 ): ComposedDeviceInventoryGateways {
   return createComposedDeviceInventoryGateways({
     registry: createPlatformModuleRegistry(
       testInventoryModules(options.local ?? (async () => [] as readonly DeviceInfo[])),
+      (family) => missingOptionalPlatformError(family, TEST_CORE_VERSION),
     ),
     loadHost: async () => testInventoryHost,
     provider: options.provider,

@@ -12,6 +12,11 @@ export type NetworkDumpParserOptions = Readonly<{
   maxScanLines?: number;
   /** Absolute source-line offset for host-selected text windows. */
   lineNumberOffset?: number;
+  /**
+   * Gives an Apple connection-opening entry the status and duration of the task summary that
+   * follows it. History recovery sets it; a live log window keeps the opening line alone.
+   */
+  joinCfNetworkOutcomes?: boolean;
 }>;
 
 export type NetworkDump = Readonly<{

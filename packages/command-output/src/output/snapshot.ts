@@ -134,6 +134,13 @@ function formatSnapshotMetaPrefix(data: Record<string, unknown>): string {
   const meta: string[] = [];
   if (appName) meta.push(`Page: ${appName}`);
   if (appBundleId) meta.push(`App: ${appBundleId}`);
+  const attached =
+    typeof data.attachedAppBundleId === 'string' ? data.attachedAppBundleId : undefined;
+  if (attached) {
+    meta.push(
+      `Attached: ${attached} was already on screen; this session now targets it. A bare close leaves it running.`,
+    );
+  }
   return meta.length > 0 ? `${meta.join('\n')}\n` : '';
 }
 

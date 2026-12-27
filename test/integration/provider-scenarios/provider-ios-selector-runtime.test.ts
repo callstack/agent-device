@@ -9,6 +9,7 @@ import type {
   ProviderDeviceRuntime,
 } from '@agent-device/contracts/device';
 import type { Interactor, SnapshotResult } from '@agent-device/contracts/interactor-types';
+import type { KeyboardPress } from '@agent-device/contracts/keyboard';
 import { providerRuntimeOwner } from '@agent-device/contracts/platform-runtime';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { assertRpcOk } from './assertions.ts';
@@ -72,6 +73,8 @@ test('provider-owned iOS selectors use the shared interactor runtime instead of 
     assert.equal(fill.x, 60);
     assert.equal(fill.y, 90);
 
+    assertRpcOk(await daemon.callCommand('keyboard', ['press', 'tab'], request.flags, request));
+    assert.deepEqual(calls.presses, [{ key: 'tab', modifiers: [] }]);
     assert.deepEqual(calls.taps, [{ x: 60, y: 30 }]);
     assert.deepEqual(calls.fills, [{ x: 60, y: 90, text: 'hello' }]);
     assert.ok(
@@ -93,6 +96,7 @@ async function allocateLease(
 async function createProviderIosSelectorWorld() {
   const calls = {
     snapshots: 0,
+    presses: [] as KeyboardPress[],
     taps: [] as Array<{ x: number; y: number }>,
     fills: [] as Array<{ x: number; y: number; text: string }>,
   };
@@ -122,6 +126,7 @@ async function createProviderIosSelectorWorld() {
 
 function createProviderRuntime(calls: {
   snapshots: number;
+  presses: KeyboardPress[];
   taps: Array<{ x: number; y: number }>;
   fills: Array<{ x: number; y: number; text: string }>;
 }): ProviderDeviceRuntime {
@@ -144,12 +149,16 @@ function createProviderRuntime(calls: {
 
 function createProviderInteractor(calls: {
   snapshots: number;
+  presses: KeyboardPress[];
   taps: Array<{ x: number; y: number }>;
   fills: Array<{ x: number; y: number; text: string }>;
 }): Interactor {
   return new Proxy<Partial<Interactor>>(
     {
       open: async () => undefined,
+      keyboardPress: async (press) => {
+        calls.presses.push(press);
+      },
       tap: async (x, y) => {
         calls.taps.push({ x, y });
         return { x, y };

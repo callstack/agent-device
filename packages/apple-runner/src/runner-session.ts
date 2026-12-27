@@ -1,5 +1,7 @@
 import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
 import {
+  getDiagnosticsMeta,
+  getRequestSignal,
   runnerRuntimeSlot,
   withKeyedLock,
   Deadline,
@@ -27,8 +29,6 @@ import {
   resolveExpectedRunnerCacheMetadata,
   resolveRunnerDerivedPath,
   retireAllRunnerStartAdmissions,
-  runnerStartAdmitsPreparation,
-  runnerStartRetiredError,
   type RunnerPhaseBudget,
   type RunnerStartAdmission,
 } from './runner-xctestrun.ts';
@@ -67,6 +67,7 @@ import {
   canWorkWithRunnerSession,
   isRunnerMainThreadOccupied,
   resolveRunnerSessionLiveness,
+  runnerListenerWatchProvedLost,
   RunnerCommandAccounting,
   type RunnerSession,
   type RunnerSessionLiveness,
@@ -100,6 +101,8 @@ export async function ensureRunnerSession(
   device: DeviceInfo,
   options: RunnerSessionOptions,
 ): Promise<RunnerSession> {
+  options = { buildRequest: getRequestSignal(options.requestId), ...options };
+  options = { ...options, logPath: options.logPath ?? getDiagnosticsMeta().runnerLogPath };
   // This start's admission: the loop that owns the start across retries supplies one, and every
   // other start takes a token for itself. Both are taken synchronously, before the first await and
   // registered with the device, so a teardown beginning in this same turn closes it even while
@@ -139,7 +142,7 @@ export async function ensureRunnerSession(
 
       if (launcher) {
         assertRunnerSessionMayStart(options.expectedRunnerSessionId);
-        const { launchRunnerSession, refuseFailedRunnerPublication } =
+        const { launchRunnerSession, assertRunnerLaunchHealthy } =
           await import('./runner-launched-session.ts');
         const session = await launchRunnerSession(
           device,
@@ -149,14 +152,15 @@ export async function ensureRunnerSession(
           startAdmission.signal,
         );
         try {
-          if (budget.phase.signal?.aborted) {
-            await disposeRunnerSession(session, { graceful: false });
-            budget.phase.signal.throwIfAborted();
-          }
-          await refuseRetiredRunnerPublication(device, session, startAdmission);
-          await refuseFailedRunnerPublication(session);
+          budget.phase.signal?.throwIfAborted();
+          assertRunnerStartAdmitsPreparation(device.id, startAdmission);
+          assertRunnerLaunchHealthy(session);
         } catch (error) {
-          if (session.state !== 'stopped') runnerSessions().set(device.id, session);
+          // A failed termination still owns the endpoint until the next stop succeeds.
+          await disposeRunnerSession(session, { graceful: false }).catch((error: unknown) => {
+            runnerSessions().set(device.id, session);
+            throw error;
+          });
           throw error;
         }
         runnerSessions().set(device.id, session);
@@ -384,8 +388,8 @@ async function startRunnerSessionWithLease(
   // Publication is the second gate: a start whose preparation was admitted before a teardown
   // must not register a runner into the device that teardown is settling, or into the fresh
   // start a later open has already begun (#3220).
-  await refuseRetiredRunnerPublication(device, session, startAdmission);
   try {
+    assertRunnerStartAdmitsPreparation(device.id, startAdmission);
     writeRunnerLease(lease);
   } catch (error) {
     await stopRunnerSessionInternal(device.id, session, {
@@ -397,26 +401,6 @@ async function startRunnerSessionWithLease(
   }
   runnerSessions().set(device.id, session);
   return session;
-}
-
-/**
- * Refuses a launched runner whose start lost admission while it was building: the publication
- * a fenced start would make lands on a device teardown is settling or a fresh start already
- * owns, so the launch this start already paid for is its own to stop, and it stops it under
- * the lease lock the start still holds (#3220).
- */
-async function refuseRetiredRunnerPublication(
-  device: DeviceInfo,
-  session: RunnerSession,
-  startAdmission: RunnerStartAdmission,
-): Promise<void> {
-  if (runnerStartAdmitsPreparation(device.id, startAdmission)) return;
-  await disposeRunnerSession(session, {
-    graceful: false,
-    waitTimeoutMs: RUNNER_INVALIDATE_WAIT_TIMEOUT_MS,
-    leaseLockHeld: true,
-  });
-  throw runnerStartRetiredError(startAdmission.retired ?? 'device_teardown');
 }
 
 export function assertExpectedRunnerSession(
@@ -449,8 +433,21 @@ async function isRunnerSessionServing(
     await stopRunnerSessionInternal(device.id, existing, { graceful: false });
     return false;
   }
+  const listenerProvedLost = runnerListenerWatchProvedLost(existing);
   const liveness = readRunnerSessionLivenessFor(existing);
   if (liveness === 'gone') {
+    // A live-process `gone` comes only from proved listener loss; name the reason (#5276).
+    if (listenerProvedLost) {
+      emitDiagnostic({
+        level: 'warn',
+        phase: 'ios_runner_session_invalidated',
+        data: {
+          deviceId: device.id,
+          sessionId: existing.sessionId,
+          reason: 'runner_listener_lost',
+        },
+      });
+    }
     await measureRunnerStartupStep({}, 'stop_stale_session', async () => {
       await stopRunnerSessionInternal(device.id, existing, {
         graceful: false,
@@ -602,6 +599,8 @@ function readRunnerSessionLivenessFor(session: RunnerSession): RunnerSessionLive
   return resolveRunnerSessionLiveness({
     state: session.state,
     processRunning: session.launch.isRunning(),
+    // Read through the one resolver, so reuse and recycle admission cannot disagree (#5276).
+    listenerLost: runnerListenerWatchProvedLost(session),
   });
 }
 

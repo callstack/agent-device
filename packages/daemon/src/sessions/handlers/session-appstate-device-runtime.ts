@@ -7,6 +7,8 @@ import {
 } from '@agent-device/kernel/device';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import { resolveDeviceReadinessInput } from '../../core/device-readiness-input.ts';
+import { composeAndroidEmulatorLaunchStop } from '../android-emulator-launch-stop.ts';
+import { requestCwd } from '../../core/context.ts';
 import { admitRuntimeUse } from '../../core/runtime-admission.ts';
 import type { RuntimeCommandHandlerParams } from '../../core/session-runtime-admission.ts';
 import {
@@ -30,7 +32,7 @@ export async function queryDeviceRuntimeAppState(
     // only question left is whether this request was admitted without the session it names. A
     // request that named no session keeps the plain session-required refusal.
     if (namedSessionMissing) {
-      return appStateSessionNotFoundResponse(params.sessionName, device.platform);
+      return appStateSessionNotFoundResponse(params.req, params.sessionName, device.platform);
     }
     return appleSessionRequiredRefusal(isMacOs(device) ? 'macos' : 'ios');
   }
@@ -46,7 +48,18 @@ export async function queryDeviceRuntimeAppState(
   if (admitted.type === 'response') return admitted.response;
   const runtime = admitted.runtime;
   await runtime.operations.ensureReady(
-    resolveDeviceReadinessInput({ flags, env: params.host.env }),
+    resolveDeviceReadinessInput({
+      flags,
+      env: params.host.env,
+      stopUnownedAndroidEmulatorLaunch: composeAndroidEmulatorLaunchStop({
+        sessionStore: params.sessionStore,
+        sessionName: params.sessionName,
+        workspace: requestCwd(params.req, params.host),
+        command: params.req.command,
+        callerCwd: params.req.meta?.cwd,
+        deviceShutdownDenied: params.deviceShutdownDenied === true,
+      }),
+    }),
   );
   const state = await runtime.operations.appState();
   return {

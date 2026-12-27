@@ -1,7 +1,11 @@
 import type { SessionAction } from '@agent-device/contracts/session';
 import { ANDROID_TEXT_CHANNEL_REASONS } from '@agent-device/contracts/input-validation';
-import { BOUNDED_COMPOSITE_REASONS } from '@agent-device/kernel/errors';
-import { scrubReplayVarValues, type ReplayVarScrubEntry } from '@agent-device/ad-replay/divergence';
+import { DEVICE_INVENTORY_REFUSAL_REASONS } from '@agent-device/contracts/device';
+import { BOUNDED_COMPOSITE_REASONS, readDispatchDisclosure } from '@agent-device/kernel/errors';
+import {
+  scrubReplayVarValues,
+  type ReplayVarScrubEntry,
+} from '@agent-device/contracts/replay-divergence-data';
 import { formatDivergenceActionLabel } from '@agent-device/ad-script';
 import type { SnapshotDiagnosticsSummary } from '@agent-device/contracts/capture';
 import { buildDisplayPositionals } from '@agent-device/session-journal/session-event-action';
@@ -163,6 +167,10 @@ function pickSafeCauseDetails(
 ): Record<string, unknown> {
   if (!details) return {};
   const safe: Record<string, unknown> = {};
+  if (details.reason === DEVICE_INVENTORY_REFUSAL_REASONS.apksimAdbEndpoint.reason) {
+    const dispatched = readDispatchDisclosure(details);
+    if (dispatched) safe.dispatched = dispatched;
+  }
   for (const key of SAFE_CAUSE_DETAIL_KEYS) {
     if (details[key] !== undefined) safe[key] = details[key];
   }

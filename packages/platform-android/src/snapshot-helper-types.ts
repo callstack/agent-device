@@ -5,11 +5,10 @@ export type AndroidSnapshotCaptureMode = 'interactive-windows' | 'active-window'
 export type AndroidSnapshotHelperInstallReason =
   | 'missing'
   | 'outdated'
+  | 'newer'
   | 'mismatched'
   | 'unverifiable'
-  | 'forced'
-  | 'current'
-  | 'skipped';
+  | 'current';
 
 export const ANDROID_SNAPSHOT_HELPER_NAME = 'android-snapshot-helper';
 export const ANDROID_SNAPSHOT_HELPER_PACKAGE = 'com.callstack.agentdevice.snapshothelper';
@@ -23,6 +22,8 @@ export const ANDROID_SNAPSHOT_HELPER_WAIT_FOR_IDLE_QUIET_MS = 100;
 export const ANDROID_SNAPSHOT_HELPER_COMMAND_OVERHEAD_MS = 5_000;
 export const ANDROID_SNAPSHOT_HELPER_CAPTURE_TIMEOUT_MS = 5_000;
 export const ANDROID_SNAPSHOT_HELPER_COMMAND_TIMEOUT_MS = 30_000;
+/** The app under test controls the text in helper output, so the host keeps at most this much. */
+export const ANDROID_SNAPSHOT_HELPER_MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
 /**
  * The `mode` argument that starts a persistent session, and the only one the host ever sends for one.
  * A helper build that does not implement it rejects the launch in `onStart`, before it binds
@@ -63,11 +64,7 @@ export type {
 } from './helper-artifacts.ts';
 
 /** `current-only` uses an installed helper at the artifact's version and refuses to install one. */
-export type AndroidSnapshotHelperInstallPolicy =
-  | 'missing-or-outdated'
-  | 'always'
-  | 'never'
-  | 'current-only';
+export type AndroidSnapshotHelperInstallPolicy = 'missing-or-outdated' | 'current-only';
 
 export type AndroidSnapshotHelperInstallResult = {
   packageName: string;
@@ -82,7 +79,8 @@ export type AndroidSnapshotHelperCaptureOptions = {
   adb: AndroidAdbExecutor;
   signal?: AbortSignal;
   adbProvider?: AndroidAdbProvider;
-  deviceKey?: string;
+  /** The route key of the helper state this capture uses; see `getAndroidSnapshotHelperSessionDeviceKey`. */
+  deviceKey: string;
   helperVersion?: string;
   helperVersionCode?: number;
   helperSha256?: string;
@@ -96,6 +94,8 @@ export type AndroidSnapshotHelperCaptureOptions = {
   maxNodes?: number;
   emitChunks?: boolean;
   idleWait?: 'full' | 'short' | 'none';
+  /** A read that reuses another caller's helper cannot retire or replace that session. */
+  ownsHelperSession?: boolean;
 };
 
 export type AndroidSnapshotHelperMetadata = {

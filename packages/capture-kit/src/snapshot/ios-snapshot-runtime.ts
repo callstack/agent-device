@@ -1,5 +1,6 @@
 import {
   attachSnapshotTextInputGeometry,
+  attachSnapshotCompleteTree,
   attachSnapshotViewportEvidence,
   type SnapshotTextInputGeometry,
 } from '@agent-device/contracts/snapshot-private-evidence';
@@ -59,6 +60,13 @@ export function presentIosSnapshotAcquisition(
     const nodes = [...presentation.payload.nodes];
     attachSnapshotViewportEvidence(nodes, acquired.acquisition.viewport);
     if (textInputGeometry) attachSnapshotTextInputGeometry(nodes, textInputGeometry);
+    if (
+      request.projection === 'regular' &&
+      request.depth !== null &&
+      hasCompleteAcquisition(acquired.acquisition)
+    ) {
+      attachSnapshotCompleteTree(nodes, acquired.acquisition.nodes);
+    }
     return stampSnapshotIdentity(
       {
         ...(presentation.qualityNotes ? { qualityNotes: presentation.qualityNotes } : {}),
@@ -142,24 +150,24 @@ function throwIosSnapshotPresentationError(error: unknown): never {
   );
 }
 
-function acquiredTextInputGeometry(
-  acquisition: IosSnapshotAcquisitionFacts,
-): SnapshotTextInputGeometry | undefined {
-  if (
-    acquisition.intent !== 'full' ||
-    acquisition.truncated !== false ||
-    acquisition.nodes.length === 0
-  )
-    return undefined;
-  if (
-    acquisition.residue.some(
+function hasCompleteAcquisition(acquisition: IosSnapshotAcquisitionFacts): boolean {
+  return (
+    acquisition.intent === 'full' &&
+    acquisition.truncated === false &&
+    acquisition.nodes.length > 0 &&
+    !acquisition.residue.some(
       (entry) =>
         entry.kind === 'provider-pruned' ||
         entry.kind === 'truncated' ||
         (entry.kind === 'unavailable-fact' && entry.fact === 'acquisition-depth'),
     )
-  )
-    return undefined;
+  );
+}
+
+function acquiredTextInputGeometry(
+  acquisition: IosSnapshotAcquisitionFacts,
+): SnapshotTextInputGeometry | undefined {
+  if (!hasCompleteAcquisition(acquisition)) return undefined;
   const rects = [];
   for (const node of acquisition.nodes) {
     const input = [node.type, node.role].some((type) => {

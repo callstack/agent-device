@@ -52,6 +52,8 @@ export const TEXT_SIZE_CATEGORIES = [
 
 export const APPEARANCE_ACTIONS = ['light', 'dark', 'toggle'] as const;
 
+export type DndMode = 'off' | 'priority' | 'no-interruptions' | 'alarms' | 'unknown';
+
 /** The state a `value` setting takes to hand the value back to the device's own default. */
 export const SETTING_RESET_STATE = 'reset';
 
@@ -104,7 +106,7 @@ export type SettingDefinition = Readonly<{
 export const SETTINGS = {
   wifi: {
     forms: [{ kind: 'on-off' }],
-    help: 'Android switches Wi-Fi with svc wifi; an Apple simulator overrides only its status bar.',
+    help: 'Android switches Wi-Fi with svc wifi. On a USB-connected iPhone managed by Xcode (CoreDevice), Settings changes the Wi-Fi switch. Use --json for its previous and confirmed states. An Apple simulator overrides only its status bar.',
   },
   bluetooth: {
     forms: [{ kind: 'on-off' }],
@@ -114,7 +116,7 @@ export const SETTINGS = {
   },
   airplane: {
     forms: [{ kind: 'on-off' }],
-    help: 'Android applies it through the connectivity service (Android 11+) and reports the airplaneMode that service holds; older builds fail without changing anything. An Apple simulator overrides only its status bar.',
+    help: 'Android applies it through the connectivity service (Android 11+) and reports the airplaneMode that service holds; older builds fail without changing anything. A USB-connected iPhone managed by Xcode (CoreDevice) changes and reads back its Airplane Mode switch. Wi-Fi can remain enabled in Airplane Mode. An Apple simulator overrides only its status bar.',
   },
   'mobile-data': {
     forms: [{ kind: 'on-off' }],
@@ -142,12 +144,17 @@ export const SETTINGS = {
   },
   appearance: {
     forms: [{ kind: 'choice', states: APPEARANCE_ACTIONS }],
-    help: 'Switches to light or dark mode, or toggles it, on Android, Apple simulators, and the macOS host.',
+    help: 'Switches to light or dark mode, or toggles it, on Android, Apple simulators, and the macOS host. On APKSim the mode resets when the app restarts: for an app that agent-device launched, after close, open --relaunch, or open with --launch-args or --activity. An attached app keeps the mode after close.',
   },
   'text-size': {
     forms: [{ kind: 'choice', states: TEXT_SIZE_CATEGORIES }],
     readable: true,
     help: 'Reads the preferred text size without a category and applies one with it, on iPhone and iPad simulators (simctl content size) and Android (system font_scale). Android has no ladder of its own: a read names the nearest rung and reports the multiplier as platformValue. A running app adopts a new size at its next configuration change, so relaunch it.',
+  },
+  dnd: {
+    forms: [],
+    readable: true,
+    help: 'Android only. `settings dnd` reads Do Not Disturb (`off`, `priority`, `no-interruptions`, or `alarms`). Priority mode can allow banners. A missing or unrecognized `zen_mode` returns `mode: "unknown"` and `on: null`. `platformValue` preserves the reported value. This command cannot change DND.',
   },
   timezone: {
     forms: [{ kind: 'value', placeholder: 'iana-zone' }],
@@ -209,7 +216,7 @@ export type SettingName = keyof typeof SETTINGS;
 
 export const SETTING_NAMES = Object.keys(SETTINGS) as readonly SettingName[];
 
-/** The settings whose definition is `readable`. */
+/** Settings that accept a bare `settings <name>` read. An empty forms list excludes writes. */
 export type ReadableSetting = {
   [Name in SettingName]: (typeof SETTINGS)[Name] extends { readable: true } ? Name : never;
 }[SettingName];

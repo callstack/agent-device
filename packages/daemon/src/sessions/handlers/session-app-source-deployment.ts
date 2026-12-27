@@ -1,4 +1,6 @@
 import { resolveCommandAndroidAvdSelection } from '../../core/daemon-command-registry.ts';
+import { composeAndroidEmulatorLaunchStop } from '../android-emulator-launch-stop.ts';
+import { requestCwd } from '../../core/context.ts';
 import { INSTALL_SOURCE_DEPLOY_LEDGER_RESERVE_MS } from '@agent-device/command-registry/timeout-policy';
 import { getRequestDeadlineMs } from '@agent-device/host-kit/request';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
@@ -60,6 +62,7 @@ export async function handleInstallFromSourceDeploymentCommand(params: {
   inspectFacts?: InspectDeviceRuntimeFacts;
   platformServices: DaemonPlatformServices;
   bindDevice?: BindDeviceRuntime;
+  deviceShutdownDenied?: boolean;
 }): Promise<DaemonResponse> {
   const { req, sessionName, sessionStore } = params;
   const ref = sessionStore.lookup(sessionName);
@@ -91,7 +94,16 @@ export async function handleInstallFromSourceDeploymentCommand(params: {
 
     const bindDevice = requireRuntimeBinding(params.bindDevice);
     const readiness = await bindDevice(device, readyMaterializeAndDeployAppUse);
-    device = await readiness.operations.ensureReady({});
+    device = await readiness.operations.ensureReady({
+      stopUnownedAndroidEmulatorLaunch: composeAndroidEmulatorLaunchStop({
+        sessionStore,
+        sessionName,
+        workspace: requestCwd(req, sessionStore.host),
+        command: req.command,
+        callerCwd: req.meta?.cwd,
+        deviceShutdownDenied: params.deviceShutdownDenied === true,
+      }),
+    });
     const runtime = await bindDevice(device, readyMaterializeAndDeployAppUse);
     // #4441: a URL materialization must leave the deploy-ledger reserve inside the daemon's
     // source-install work budget, so its cutoff is the request's earliest registered deadline
@@ -138,9 +150,27 @@ export async function handleInstallFromSourceDeploymentCommand(params: {
     }
     return { ok: false, error: normalizeError(error) };
   } finally {
-    await materialized?.cleanup();
-    resolvedSource?.cleanup();
+    await cleanupInstallSources(materialized, resolvedSource);
   }
+}
+
+/** Runs both cleanups and rethrows the first failure. */
+async function cleanupInstallSources(
+  materialized: MaterializedAppSource | undefined,
+  resolvedSource: ReturnType<typeof resolveInstallSource> | undefined,
+): Promise<void> {
+  let cleanupError: unknown;
+  try {
+    await materialized?.cleanup();
+  } catch (error) {
+    cleanupError = error;
+  }
+  try {
+    resolvedSource?.cleanup();
+  } catch (error) {
+    cleanupError ??= error;
+  }
+  if (cleanupError !== undefined) throw cleanupError;
 }
 
 export async function handleReleaseMaterializedPathsCommand(params: {

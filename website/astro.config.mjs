@@ -53,6 +53,7 @@ export default defineConfig({
       // The same tokens, fonts and lockup as the landing pages.
       customCss: ['./src/fonts/font-face.css', './src/styles/theme.css', './src/styles/docs.css'],
       components: {
+        Banner: './src/components/starlight/Banner.astro',
         Head: './src/components/starlight/Head.astro',
         ThemeProvider: './src/components/starlight/ThemeProvider.astro',
         SiteTitle: './src/components/starlight/SiteTitle.astro',
@@ -105,10 +106,10 @@ export default defineConfig({
         group('Integrations', [
           'client-api',
           'build-an-integration',
-          'ai-sdk',
           'eve',
           'remote-proxy',
           'device-clouds',
+          'adc',
           'browserstack',
           'aws-device-farm',
           'testmu',
@@ -123,6 +124,7 @@ export default defineConfig({
             'docs/error-reasons',
             'docs/security-trust',
             'docs/known-limitations',
+            'docs/migrating-to-0-22',
             'docs/migrating-gestures',
           ],
         },

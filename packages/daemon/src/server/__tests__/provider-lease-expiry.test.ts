@@ -1,9 +1,10 @@
+import { finishTestLease } from '../../__tests__/support/finish-test-lease.ts';
 import fs from 'node:fs';
 import { expect, test, vi } from 'vitest';
 import { createExpiredProviderLeaseReleaser } from '../provider-lease-expiry.ts';
 import { LeaseRegistry } from '../../resources/lease-registry.ts';
 import { leaseReleaseRequestFor } from '../../resources/lease-registry-scope.ts';
-import type { DeviceLease } from '@agent-device/contracts/device';
+import type { DeviceLease, ProviderLeaseRelease } from '@agent-device/contracts/device';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 import path from 'node:path';
 import { withDaemonDiagnosticsScope } from '@agent-device/daemon-contracts/daemon-diagnostics-scope';
@@ -22,9 +23,9 @@ test('retries an expired live-only provider lease release after a transient fail
     leaseProvider: 'browserstack',
   });
   const release = vi
-    .fn<(lease: DeviceLease) => Promise<Record<string, unknown>>>()
+    .fn<(lease: DeviceLease) => Promise<ProviderLeaseRelease>>()
     .mockRejectedValueOnce(new Error('temporary provider outage'))
-    .mockResolvedValueOnce({ limrunInstanceId: 'instance-1' });
+    .mockResolvedValueOnce({ release: 'confirmed', provider: { limrunInstanceId: 'instance-1' } });
   const releaser = createExpiredProviderLeaseReleaser({
     leaseLifecycleProvider: { release },
     providerRuntimeIds: ['browserstack'],
@@ -94,7 +95,7 @@ test('a timer-driven release retry records its diagnostics in the daemon scope',
     leaseProvider: 'browserstack',
   });
   const release = vi
-    .fn<(lease: DeviceLease) => Promise<Record<string, unknown>>>()
+    .fn<(lease: DeviceLease) => Promise<ProviderLeaseRelease>>()
     .mockRejectedValue(new Error('provider outage'));
   const releaser = createExpiredProviderLeaseReleaser({
     leaseLifecycleProvider: { release },
@@ -128,9 +129,9 @@ test('retries a persisted expired provider lease after daemon restart', async ()
     leaseProvider: 'limrun',
   });
   const release = vi
-    .fn<(lease: DeviceLease) => Promise<Record<string, unknown>>>()
+    .fn<(lease: DeviceLease) => Promise<ProviderLeaseRelease>>()
     .mockRejectedValueOnce(new Error('temporary provider outage'))
-    .mockResolvedValueOnce({ limrunInstanceId: 'instance-1' });
+    .mockResolvedValueOnce({ release: 'confirmed', provider: { limrunInstanceId: 'instance-1' } });
   const options = {
     recoverExpiredLease: async (expiredLease: typeof lease) => {
       await release(expiredLease);
@@ -145,11 +146,29 @@ test('retries a persisted expired provider lease after daemon restart', async ()
     expect(release).toHaveBeenCalledTimes(1);
     firstDaemon.shutdown();
 
+    const registry = new LeaseRegistry();
     const daemonWithoutLimrun = createExpiredProviderLeaseReleaser({
       ...options,
       recoverableProviderIds: [],
+      onRecovered: (lease) =>
+        registry.beginLeaseEnd(lease, { sessionsSettled: true, providerRelease: 'pending' }),
+      onReleaseUnknown: (lease, reason) => registry.markLeaseReleaseUnknown(lease.leaseId, reason),
     });
     await daemonWithoutLimrun.recoverInherited();
+    expect(() =>
+      registry.allocateLease({
+        tenantId: lease.tenantId,
+        runId: lease.runId,
+        leaseProvider: lease.leaseProvider,
+      }),
+    ).toThrow(
+      expect.objectContaining({
+        details: expect.objectContaining({
+          releaseStatus: 'unknown',
+          releaseReason: 'provider-runtime-unavailable',
+        }),
+      }),
+    );
     expect(release).toHaveBeenCalledTimes(1);
     daemonWithoutLimrun.shutdown();
 
@@ -334,9 +353,9 @@ test('shutdown drain reports releases completed before and during its final retr
   });
   const release = vi
     .fn()
-    .mockResolvedValueOnce({})
+    .mockResolvedValueOnce({ release: 'confirmed' })
     .mockRejectedValueOnce(new Error('temporary outage'))
-    .mockResolvedValue({});
+    .mockResolvedValue({ release: 'confirmed' });
   const releaser = createExpiredProviderLeaseReleaser({
     leaseLifecycleProvider: { release },
     providerRuntimeIds: ['browserstack'],
@@ -355,6 +374,38 @@ test('shutdown drain reports releases completed before and during its final retr
     expect(drained.released).toHaveLength(2);
     expect(drained.released).toEqual(expect.arrayContaining([releasedDuringShutdown, lease]));
     expect(drained.pending).toEqual([]);
+  } finally {
+    releaser.shutdown();
+  }
+});
+
+test('shutdown drain retries retirement when a provider stop confirms during its wait', async () => {
+  const lease = new LeaseRegistry().allocateLease({
+    tenantId: 'tenant-a',
+    runId: 'run-1',
+    leaseProvider: 'browserstack',
+  });
+  const release = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('temporary outage'))
+    .mockResolvedValueOnce({ release: 'confirmed' });
+  const onReleased = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+  const releaser = createExpiredProviderLeaseReleaser({
+    leaseLifecycleProvider: { release },
+    providerRuntimeIds: ['browserstack'],
+    onReleased,
+  });
+
+  try {
+    await expect(releaser.release(lease)).resolves.toEqual({ status: 'retrying' });
+    releaser.beginShutdown();
+    await expect(releaser.drain(2_000)).resolves.toEqual({
+      pending: [],
+      unknown: [],
+      released: [lease],
+    });
+    expect(release).toHaveBeenCalledTimes(2);
+    expect(onReleased).toHaveBeenCalledTimes(2);
   } finally {
     releaser.shutdown();
   }
@@ -416,8 +467,11 @@ test('a daemon killed while holding a provider lease recovers it on restart', as
   });
   try {
     const held = registry.allocateLease({ tenantId: 't', runId: 'run-1', leaseProvider: 'revyl' });
-    // A provider with no recovery has nothing a restart could do, so it is not journaled.
-    registry.allocateLease({ tenantId: 't', runId: 'run-2', leaseProvider: 'browserstack' });
+    const unprovable = registry.allocateLease({
+      tenantId: 't',
+      runId: 'run-2',
+      leaseProvider: 'browserstack',
+    });
     // The process dies here: no release, no expiry, nothing drained.
     killedDaemon.shutdown();
 
@@ -427,7 +481,11 @@ test('a daemon killed while holding a provider lease recovers it on restart', as
     expect(startupDiagnostics).toEqual([
       expect.objectContaining({
         phase: 'provider_lease_orphans_adopted',
-        data: { leaseIds: [held.leaseId] },
+        data: { leaseIds: [held.leaseId, unprovable.leaseId] },
+      }),
+      expect.objectContaining({
+        phase: 'provider_lease_release_refused',
+        data: expect.objectContaining({ leaseId: unprovable.leaseId, releaseStatus: 'unknown' }),
       }),
     ]);
     expect(recoverExpiredLease.mock.calls.map(([lease]) => lease.leaseId)).toEqual([held.leaseId]);
@@ -486,7 +544,7 @@ test('a provider lease released before the daemon stops is not recovered again',
   });
   try {
     const lease = registry.allocateLease({ tenantId: 't', runId: 'run-1', leaseProvider: 'revyl' });
-    registry.releaseLease(leaseReleaseRequestFor(lease));
+    finishTestLease(registry, leaseReleaseRequestFor(lease));
     daemon.shutdown();
 
     const restartedDaemon = createExpiredProviderLeaseReleaser(options);
@@ -653,66 +711,79 @@ test('a daemon refused the registration leaves the live journal byte-identical a
 
 test('daemon startup recovers inherited lease records only after it holds the registration', () => {
   const source = fs.readFileSync(new URL('../http/daemon-runtime.ts', import.meta.url), 'utf8');
-  const refused = source.indexOf("reason: 'daemon_registration_refused'");
+  const acquired = source.indexOf(
+    'const registration = attachmentRegistration ?? (await acquireRegistration());',
+  );
   const recovery = source.indexOf('.recoverInherited(');
 
-  expect(refused).toBeGreaterThanOrEqual(0);
-  expect(recovery).toBeGreaterThan(refused);
+  expect(acquired).toBeGreaterThanOrEqual(0);
+  expect(recovery).toBeGreaterThan(acquired);
   expect(source.indexOf('expiredProviderLeaseReleaser.retryPending()')).toBe(-1);
 });
 
-test('a release that fails after shutdown is not retried and stays durable', async () => {
-  vi.useFakeTimers();
-  const stateDir = mkdtempForTestSync('agent-device-expired-provider-lease-');
-  const lease = new LeaseRegistry().allocateLease({
-    tenantId: 'tenant-a',
-    runId: 'run-1',
-    leaseProvider: 'limrun',
-  });
-  let rejectHeldRelease: ((error: Error) => void) | undefined;
-  const recoverExpiredLease = vi.fn(
-    () =>
-      new Promise<void>((_resolve, reject) => {
-        rejectHeldRelease = reject;
-      }),
-  );
-  const releaser = createExpiredProviderLeaseReleaser({
-    recoverExpiredLease,
-    stateDir,
-    recoverableProviderIds: ['limrun'],
-    retryDelayMs: 1_000,
-  });
+test.each(['success', 'failure'])(
+  'a release that reports %s after registration handoff leaves the record and callbacks alone',
+  async (result) => {
+    vi.useFakeTimers();
+    const stateDir = mkdtempForTestSync('agent-device-expired-provider-lease-');
+    const lease = new LeaseRegistry().allocateLease({
+      tenantId: 'tenant-a',
+      runId: 'run-1',
+      leaseProvider: 'limrun',
+    });
+    let finishHeldRelease!: () => void;
+    const recoverExpiredLease = vi.fn(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          finishHeldRelease = () =>
+            result === 'success' ? resolve() : reject(new Error('provider plugin disposed'));
+        }),
+    );
+    const onReleased = vi.fn();
+    const onReleaseUnknown = vi.fn();
+    const releaser = createExpiredProviderLeaseReleaser({
+      recoverExpiredLease,
+      stateDir,
+      recoverableProviderIds: ['limrun'],
+      retryDelayMs: 1_000,
+      onReleased,
+      onReleaseUnknown,
+    });
 
-  try {
-    releaser.beginShutdown();
-    // The provider call is still in flight when the drain budget runs out, so its outcome is unknown.
-    const admitted = releaser.release(lease);
-    const drained = releaser.drain(10);
-    await vi.advanceTimersByTimeAsync(10);
-    expect(await drained).toEqual({ pending: [lease], unknown: [lease], released: [] });
-    expect(recoverExpiredLease).toHaveBeenCalledTimes(1);
+    try {
+      releaser.beginShutdown();
+      // The provider call is still in flight when the drain budget runs out, so its outcome is unknown.
+      const admitted = releaser.release(lease);
+      const drained = releaser.drain(10);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(await drained).toEqual({ pending: [lease], unknown: [lease], released: [] });
+      expect(recoverExpiredLease).toHaveBeenCalledTimes(1);
 
-    // Plugins are disposed here. The provider call this daemon is waiting on then fails.
-    releaser.shutdown();
-    rejectHeldRelease!(new Error('provider plugin disposed'));
-    await vi.advanceTimersByTimeAsync(60_000);
+      releaser.finishPersistence({ retainRegistration: false });
+      finishHeldRelease();
+      await vi.advanceTimersByTimeAsync(60_000);
 
-    expect(recoverExpiredLease).toHaveBeenCalledTimes(1);
-    // Nothing is armed to call the provider again, and nothing is armed to write a lease record.
-    expect(vi.getTimerCount()).toBe(0);
-    const record = JSON.parse(
-      fs.readFileSync(`${stateDir}/expired-provider-leases.json`, 'utf8'),
-    ) as { leases: DeviceLease[] };
-    expect(record.leases.map((entry) => entry.leaseId)).toEqual([lease.leaseId]);
-    // The provider call this daemon was waiting on failed once the releaser had closed, so the lease
-    // stayed pending, and nothing here will attempt it again. The record is what carries it forward.
-    await expect(admitted).resolves.toEqual({ status: 'refused', reason: 'closed', durable: true });
-  } finally {
-    releaser.shutdown();
-    vi.useRealTimers();
-    fs.rmSync(stateDir, { recursive: true, force: true });
-  }
-});
+      expect(recoverExpiredLease).toHaveBeenCalledTimes(1);
+      expect(onReleased).not.toHaveBeenCalled();
+      expect(onReleaseUnknown).not.toHaveBeenCalled();
+      // Nothing is armed to call the provider again, and nothing is armed to write a lease record.
+      expect(vi.getTimerCount()).toBe(0);
+      const record = JSON.parse(
+        fs.readFileSync(`${stateDir}/expired-provider-leases.json`, 'utf8'),
+      ) as { leases: DeviceLease[] };
+      expect(record.leases.map((entry) => entry.leaseId)).toEqual([lease.leaseId]);
+      await expect(admitted).resolves.toEqual(
+        result === 'success'
+          ? { status: 'released' }
+          : { status: 'refused', reason: 'closed', durable: true },
+      );
+    } finally {
+      releaser.shutdown();
+      vi.useRealTimers();
+      fs.rmSync(stateDir, { recursive: true, force: true });
+    }
+  },
+);
 
 test('release after shutdown starts no provider call and retries nothing', async () => {
   vi.useFakeTimers();
@@ -727,7 +798,7 @@ test('release after shutdown starts no provider call and retries nothing', async
     runId: 'run-2',
     leaseProvider: 'limrun',
   });
-  const release = vi.fn(async (_lease: DeviceLease) => ({}));
+  const release = vi.fn(async (_lease: DeviceLease) => ({ release: 'confirmed' as const }));
   const recoverExpiredLease = vi.fn(async (_lease: DeviceLease) => undefined);
   const releaser = createExpiredProviderLeaseReleaser({
     leaseLifecycleProvider: { release },
@@ -748,17 +819,13 @@ test('release after shutdown starts no provider call and retries nothing', async
     await expect(releaser.release(recoverableLease)).resolves.toEqual({
       status: 'refused',
       reason: 'closed',
-      durable: true,
+      durable: false,
     });
     await vi.advanceTimersByTimeAsync(60_000);
 
     expect(release).not.toHaveBeenCalled();
     expect(recoverExpiredLease).not.toHaveBeenCalled();
-    // What a closed daemon cannot release, it leaves durable for the next one.
-    const record = JSON.parse(
-      fs.readFileSync(`${stateDir}/expired-provider-leases.json`, 'utf8'),
-    ) as { leases: DeviceLease[] };
-    expect(record.leases.map((entry) => entry.leaseId)).toEqual([recoverableLease.leaseId]);
+    expect(fs.existsSync(`${stateDir}/expired-provider-leases.json`)).toBe(false);
   } finally {
     releaser.shutdown();
     vi.useRealTimers();

@@ -1,15 +1,15 @@
-import { execFailureDetails } from '@agent-device/host-kit/command';
-import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
+import { AGENT_BROWSER_TIMEOUT_MS } from '@agent-device/contracts/managed-web-backend';
 import type { OwnedProcessRecordStore } from '@agent-device/host-kit/process';
-import { sleep } from '@agent-device/host-kit/retry';
+// Pacing between two backend sends, on the timer the host itself waits with (`node:timers/promises`).
+import { setTimeout as sleep } from 'node:timers/promises';
 import {
   AppError,
+  commandFailureDetails,
   type DispatchDisclosure,
   discloseDispatchAfterSteps,
 } from '@agent-device/kernel/errors';
 
 import type { Rect } from '@agent-device/kernel/snapshot';
-import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import {
   buildSelectFocusedContentEvalScript,
   readSelectFocusedContentOutcome,
@@ -19,7 +19,11 @@ import {
   normalizeAgentBrowserAudioProbeResult,
 } from './agent-browser-audio-probe.ts';
 import { normalizeAgentBrowserNetworkRequests } from './agent-browser-network.ts';
-import { normalizeAgentBrowserSnapshot, type FrameContentInset } from './agent-browser-snapshot.ts';
+import {
+  normalizeAgentBrowserSnapshot,
+  type FrameContentInset,
+  type SnapshotRefDetails,
+} from './agent-browser-snapshot.ts';
 import {
   isJsonObject,
   readNumberProperty,
@@ -27,7 +31,12 @@ import {
   readStringProperty,
   type JsonObject,
 } from './json-utils.ts';
-import type { WebProvider, WebSnapshotOptions, WebSnapshotResult } from './provider.ts';
+import type { WebToolbox } from './toolbox.ts';
+import type {
+  WebProvider,
+  WebSnapshotOptions,
+  WebSnapshotResult,
+} from '@agent-device/contracts/web-provider';
 import {
   AGENT_BROWSER_REFUSAL_REASONS,
   getManagedAgentBrowserStatus,
@@ -45,13 +54,12 @@ import { uniqueStrings } from '@agent-device/kernel/collections';
 import { DEFAULT_SCROLL_AMOUNT } from '@agent-device/contracts/scroll-gesture';
 
 const AGENT_BROWSER = 'agent-browser';
-const AGENT_BROWSER_TIMEOUT_MS = 30_000;
 const AGENT_BROWSER_DOCTOR_HINT =
   'Run `agent-device web setup` to install the managed web backend.';
 
 type AgentBrowserProviderOptions = {
-  /** The composing runtime's host; every backend spawn and status read uses it. */
-  host: HostEnvironment;
+  /** The plugin's toolbox; every backend spawn, process read and diagnostic uses its host. */
+  toolbox: WebToolbox;
   /** The backend session key, read from the session device id; omitted for no session. */
   session?: string;
   stateDir?: string;
@@ -338,7 +346,7 @@ async function captureAgentBrowserSnapshot(
     data,
     options?.includeRects
       ? {
-          rects: (refs) => fetchRefRects(runJson, refs),
+          details: (refs) => fetchRefDetails(runJson, refs),
           frameContentInsets: (frameRefs) =>
             readRefsInBatches(runJson, frameRefs, 'styles', parseFrameContentInset),
         }
@@ -361,60 +369,61 @@ function buildSnapshotArgs(options: WebSnapshotOptions | undefined): string[] {
   ];
 }
 
-/**
- * Refs per backend `batch` call. The bound is the group that finishes inside the command timeout it
- * runs under (`AGENT_BROWSER_TIMEOUT_MS`, 30 s) with room to spare: measured on a 408-ref page, 200
- * refs measured in 0.28 s and all 408 in 0.33 s inside one process, because a command inside a batch
- * is a DOM read of an already-loaded page rather than an interpreter boot. Raising the number is safe
- * only while that ratio holds — the stdin payload itself (~23 bytes per ref) is not the constraint.
- */
+/** Each batch handles up to 200 refs: two reads per box, one per frame style. */
 const MAX_REFS_PER_BATCH = 200;
 
 type AgentBrowserRunJson = (args: string[], run?: AgentBrowserRunOptions) => Promise<unknown>;
 
 /**
- * One `get <property>` read for every ref, in `batch` round trips: the backend reads them inside
- * one process, where the per-ref alternative pays one spawn per ref (measured on a 408-ref page: one
- * capture cost 385 spawns and 90 s, and 4 spawns and 0.3 s batched).
+ * Read data-testid alongside boxes in the same process. DOM ids can change between loads,
+ * so only the author-provided test hook can become a recorded identifier.
  *
- * A ref the backend could not read comes back as a failed entry and is simply absent from the map —
- * an element that is absent or has no box is an ordinary answer, and the entry's own `success` field
- * is what distinguishes it, never the error wording. `--bail` is deliberately not requested: it stops
- * at the first failed entry, which would silently drop the answer for every ref after it.
+ * Keep going after a failed read: --bail would lose every later ref in the batch.
  */
 async function readRefsInBatches<T>(
   runJson: AgentBrowserRunJson,
   refs: readonly string[],
   property: 'box' | 'styles',
-  parse: (result: unknown) => T | undefined,
+  parse: (result: unknown, identifier?: string) => T | undefined,
 ): Promise<Map<string, T>> {
   const values = new Map<string, T>();
   // No refs is an empty group list, so the loop below never runs and the backend is never called.
   for (let start = 0; start < refs.length; start += MAX_REFS_PER_BATCH) {
     const group = refs.slice(start, start + MAX_REFS_PER_BATCH);
     const commands = group.map((ref) => ['get', property, browserRefSelector(ref)]);
+    if (property === 'box') {
+      for (const ref of group) {
+        commands.push(['get', 'attr', browserRefSelector(ref), 'data-testid']);
+      }
+    }
     const entries = parseBatchEntries(
       await runJson(['batch'], { stdin: JSON.stringify(commands) }),
       commands,
       refs.length,
+      group.length,
     );
-    for (const [index, entry] of entries.entries()) {
-      const ref = group[index];
-      const value = entry.success === true ? parse(entry.result) : undefined;
-      if (value !== undefined && ref !== undefined) values.set(ref, value);
+    for (const [index, ref] of group.entries()) {
+      const entry = entries[index];
+      const attr = entries[group.length + index];
+      const identifier = attr?.success ? readStringProperty(attr.result, 'value') : undefined;
+      const value = parse(entry?.success ? entry.result : undefined, identifier);
+      if (value !== undefined) values.set(ref, value);
     }
   }
   return values;
 }
 
-async function fetchRefRects(
+async function fetchRefDetails(
   runJson: AgentBrowserRunJson,
   refs: readonly string[],
-): Promise<Map<string, Rect>> {
+): Promise<Map<string, SnapshotRefDetails>> {
   // A capture with no addressable node asks nothing, which is also what keeps it from tripping the
   // refusal below: nothing failed, there was nothing to measure.
-  const rects = await readRefsInBatches(runJson, refs, 'box', parseRect);
-  if (refs.length > 0 && rects.size === 0) {
+  const details = await readRefsInBatches(runJson, refs, 'box', (box, identifier) => ({
+    rect: parseRect(box),
+    identifier,
+  }));
+  if (refs.length > 0 && ![...details.values()].some((detail) => detail.rect)) {
     // An element the backend CAN see measures as a box even when it is hidden or zero-sized, so a
     // capture whose every ref failed answered to a ref namespace the snapshot does not publish —
     // typically refs that went stale between the snapshot and this fetch. Surfacing no geometry at
@@ -433,7 +442,7 @@ async function fetchRefRects(
       },
     );
   }
-  return rects;
+  return details;
 }
 
 /**
@@ -487,6 +496,7 @@ function parseBatchEntries(
   data: unknown,
   commands: readonly (readonly string[])[],
   captureRefs: number,
+  groupRefs: number,
 ): AgentBrowserBatchEntry[] {
   const unusable = (reason: AgentBrowserBatchRefusal): AppError =>
     new AppError(
@@ -497,7 +507,7 @@ function parseBatchEntries(
         args: ['batch'],
         reason,
         requestedRefs: captureRefs,
-        groupRefs: commands.length,
+        groupRefs,
         hint: AGENT_BROWSER_DOCTOR_HINT,
       },
     );
@@ -506,12 +516,11 @@ function parseBatchEntries(
   if (data.length !== commands.length)
     throw unusable(AGENT_BROWSER_REFUSAL_REASONS.entryCount.reason);
   if (!data.every(isBatchEntry)) throw unusable(AGENT_BROWSER_REFUSAL_REASONS.entryShape.reason);
-  const entries = data;
-  for (const [index, entry] of entries.entries()) {
+  for (const [index, entry] of data.entries()) {
     if (!sameBatchCommand(entry.command, commands[index]))
       throw unusable(AGENT_BROWSER_REFUSAL_REASONS.entryCommand.reason);
   }
-  return entries;
+  return data;
 }
 
 /** The echo as the backend printed it, which for these commands is exactly the array that was sent. */
@@ -615,7 +624,8 @@ async function runAgentBrowserCommand(
   let exitCode = 0;
   let commandCompleted = false;
   let semanticSuccess = false;
-  const status = getManagedAgentBrowserStatus({ host: options.host, stateDir: options.stateDir });
+  const { host } = options.toolbox;
+  const status = getManagedAgentBrowserStatus({ host, stateDir: options.stateDir });
   try {
     const startingSession = cliArgs[0] === 'open' ? fleetSessionOf(options) : undefined;
     if (options.ownedProcessRecords && startingSession !== undefined) {
@@ -623,7 +633,7 @@ async function runAgentBrowserCommand(
     }
     await cleanupProviderStartupOrphans(options, startingSession);
     const result = await runManagedAgentBrowser(cliArgs, {
-      host: options.host,
+      toolbox: options.toolbox,
       stateDir: options.stateDir,
       allowFailure: true,
       timeoutMs: AGENT_BROWSER_TIMEOUT_MS,
@@ -692,10 +702,10 @@ async function finalizeAgentBrowserProcessRecord(params: {
         return;
       }
       if (await shouldRefreshAgentBrowserProcessRecord(params, store)) {
-        await recordManagedAgentBrowserProcesses(params.status, store, params.options.host);
+        await recordManagedAgentBrowserProcesses(params.status, store, params.options.toolbox);
       }
     } catch (error) {
-      emitDiagnostic({
+      params.options.toolbox.host.emitDiagnostic({
         level: 'warn',
         phase: 'web_agent_browser_process_record_failed',
         data: { error: error instanceof Error ? error.message : String(error) },
@@ -727,31 +737,29 @@ const AGENT_BROWSER_FLEET_LIFECYCLE_COMMANDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Whether the process-table scan that rewrites the owned-process record has to run for one
- * agent-browser call.
+ * Whether the process-table scan that rewrites the owned-process record has to run for one call.
  *
- * Any failure may be the first command that finds the fleet died or restarted between calls, so
- * it refreshes; so do the {@link AGENT_BROWSER_FLEET_LIFECYCLE_COMMANDS} members, which launch,
- * end, and extend the fleet. A plain successful call
- * acts on a fleet the record already describes, and re-deriving that fleet means a process-tool
- * snapshot of every host process, which is the cost this seam exists to avoid.
- * {@link managedWebBrowserProcessRecordIsLive} answers for the recorded pids from one same-pid
- * probe instead. It is fail-closed: an empty, undecodable, or unanswered probe falls back to the
- * scan, so a live fleet this daemon adopted from a predecessor becomes owned through the record
- * again, and a fleet that died or restarted outside a lifecycle boundary is caught by the next
- * command that can no longer name every process the record still claims is alive.
+ * Any failure may be the first command that finds the fleet died or restarted, so it refreshes; so
+ * do the {@link AGENT_BROWSER_FLEET_LIFECYCLE_COMMANDS} members, which launch, end, and extend the
+ * fleet. A plain successful call acts on the fleet the record already describes, and re-deriving it
+ * costs a process-tool snapshot of every host process: the cost this seam avoids.
+ * {@link managedWebBrowserProcessRecordIsLive} answers for the recorded pids from one same-pid probe,
+ * asked of the host. It is fail-closed: an empty, undecodable, or unanswered probe falls back to the
+ * scan, so a fleet this daemon adopted from a predecessor is owned again, and one that died or
+ * restarted outside a lifecycle boundary is caught by the next command.
  */
 async function shouldRefreshAgentBrowserProcessRecord(
   params: Pick<
     Parameters<typeof finalizeAgentBrowserProcessRecord>[0],
-    'cliArgs' | 'commandCompleted' | 'semanticSuccess'
+    'cliArgs' | 'commandCompleted' | 'semanticSuccess' | 'options'
   >,
   store: OwnedProcessRecordStore,
 ): Promise<boolean> {
   if (!params.commandCompleted || !params.semanticSuccess) return true;
   const command = params.cliArgs[0];
   if (command !== undefined && AGENT_BROWSER_FLEET_LIFECYCLE_COMMANDS.has(command)) return true;
-  return !(await managedWebBrowserProcessRecordIsLive(store));
+  const { host } = params.options.toolbox;
+  return !(await managedWebBrowserProcessRecordIsLive(store, host.processes));
 }
 
 async function cleanupProviderStartupOrphans(
@@ -759,11 +767,14 @@ async function cleanupProviderStartupOrphans(
   startingSession: string | undefined,
 ): Promise<void> {
   if (!options.openWebSessionNames) return;
-  const status = getManagedAgentBrowserStatus({ host: options.host, stateDir: options.stateDir });
+  const { host } = options.toolbox;
+  const status = getManagedAgentBrowserStatus({ host, stateDir: options.stateDir });
   if (!status.installed) return;
   try {
     await cleanupManagedAgentBrowserOrphansForProviderStartup(status, {
-      env: options.host.env,
+      env: host.env,
+      emitDiagnostic: host.emitDiagnostic,
+      processes: host.processes,
       openWebSessionNames: options.openWebSessionNames(),
       ...(startingSession === undefined ? {} : { startingSession }),
       ...(options.ownedProcessRecords === undefined
@@ -771,7 +782,7 @@ async function cleanupProviderStartupOrphans(
         : { ownedProcessRecords: options.ownedProcessRecords }),
     });
   } catch (error) {
-    emitDiagnostic({
+    host.emitDiagnostic({
       level: 'warn',
       phase: 'web_agent_browser_provider_orphan_cleanup_failed',
       data: { error: error instanceof Error ? error.message : String(error) },
@@ -800,7 +811,7 @@ function unwrapAgentBrowserJson(
     throw new AppError(
       'COMMAND_FAILED',
       'agent-browser command failed',
-      execFailureDetails(result, {
+      commandFailureDetails(result, {
         cmd: AGENT_BROWSER,
         args: cliArgs,
         stdout: result.stdout.slice(0, 500),
@@ -923,10 +934,6 @@ function agentBrowserCliRefusalDispatch(parsed: JsonObject): {
     : {};
 }
 
-/**
- * The click reached the page but no editable field there took focus, so typing would go to nothing
- * or to whatever else holds focus. The fill is refused before it sends any text or key.
- */
 function textEntryFocusNotObservedError(x: number, y: number, cause: string): AppError {
   return new AppError(
     'COMMAND_FAILED',

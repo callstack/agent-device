@@ -13,7 +13,10 @@ export type ClaimRecoveryGatewayInput = Readonly<{
   stateDir: string;
   sessionsDir: string;
   ownedProcesses?: OwnedProcessRecordWriter;
-  resolveSessionArtifacts(sessionId: string): AppLogSessionArtifacts;
+  resolveSessionArtifacts(
+    sessionId: string,
+    lifetimeId: string | undefined,
+  ): AppLogSessionArtifacts;
 }>;
 
 /**

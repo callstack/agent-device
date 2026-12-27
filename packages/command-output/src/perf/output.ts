@@ -240,6 +240,8 @@ function formatWorstFrameWindow(window: Record<string, unknown>): string | undef
 
 function formatMemoryPerfSummary(memory: Record<string, unknown> | undefined): string | undefined {
   if (memory?.available !== true) return undefined;
+  const footprintBytes = readFiniteNumber(memory.footprintBytes);
+  if (footprintBytes !== undefined) return `memory footprint ${formatBytes(footprintBytes)}`;
   const memoryKb =
     readFiniteNumber(memory.residentMemoryKb) ??
     readFiniteNumber(memory.totalPssKb) ??

@@ -1,3 +1,4 @@
+import type { EnvMap } from '@agent-device/kernel/source-value';
 import type {
   CloudArtifactProvider,
   CloudArtifactsResult,
@@ -27,7 +28,11 @@ import {
 } from './capabilities.ts';
 import { createWebDriverDeploymentRuntime } from './runtime-deployment.ts';
 import { WebDriverSessionManager } from './runtime-session.ts';
-import type { WebDriverAuth, WebDriverRequestPolicy } from './webdriver-client.ts';
+import type {
+  WebDriverAuth,
+  WebDriverClientOptions,
+  WebDriverRequestPolicy,
+} from './webdriver-client.ts';
 
 export type CloudWebDriverPlatform = 'android' | 'ios';
 
@@ -86,6 +91,8 @@ export type CloudWebDriverPrepareSession = (params: {
 
 export type CloudWebDriverRuntimeOptions = {
   clientVersion: string;
+  env: Readonly<EnvMap>;
+  diagnostics?: WebDriverClientOptions['diagnostics'];
   provider: string;
   endpoint: string | URL;
   platform: CloudWebDriverPlatform;
@@ -116,8 +123,6 @@ export function createCloudWebDriverRuntime(
 ): CloudWebDriverRuntime {
   return new CloudWebDriverRuntimeImplementation(options);
 }
-
-export { buildCloudWebDriverBaseCapabilities } from './capabilities.ts';
 
 /** Public façade: provider wiring stays small while session/deployment mechanics stay focused. */
 class CloudWebDriverRuntimeImplementation implements CloudWebDriverRuntime {

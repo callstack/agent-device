@@ -12,7 +12,7 @@ const ROOT_HELP = '--help';
 
 const FIRST_SCREEN_RULES: Record<string, readonly string[]> = {
   [ROOT_HELP]: [
-    'agent-device open <app> --foreground',
+    'agent-device open <app>',
     'Do not probe first with devices, apps, appstate, snapshot, or screenshot',
     'Unknown app id: devices, then apps, then open <discovered-id>. Never invent ids',
     'is, or get. A bare screenshot is not verification',
@@ -62,11 +62,11 @@ const FIRST_SCREEN_RULES: Record<string, readonly string[]> = {
     'Text values match the whole field, ignoring case and extra whitespace',
   ],
   tv: [
-    'Use this when the target is Android TV (including Fire TV devices on Fire OS over ADB), Apple TV/tvOS, or an Amazon Vega OS TV app running in the Vega Virtual Device (VVD). TV surfaces are focus-first: move focus with remote/D-pad buttons, then activate the focused control',
+    'Use this when the target is Android TV (including Fire TV devices on Fire OS over ADB), Apple TV/tvOS, or an Amazon Vega OS TV app running in the Vega Virtual Device (VVD) or on Vega OS TV hardware in developer mode. TV surfaces are focus-first: move focus with remote/D-pad buttons, then activate the focused control',
     'Vega OS is driven through the SDK-matched Vega CLI and VDA, not ADB',
-    'Initial support is VVD-only. Physical devices that run Vega OS remain unsupported',
+    'The VVD and Vega OS TV hardware in developer mode (for example a Fire TV running Vega OS) are both supported',
     'The VVD is never booted implicitly',
-    'Snapshot, screenshot, selectors, install, touch/text/gesture, logs, and performance commands remain unsupported until their Vega backends are implemented',
+    'Screenshot, swipe/scroll, touch long press, focus-by-point, install, logs, and performance commands remain unsupported',
   ],
   debugging: [
     'Do not cat a full stale log into agent context',
@@ -116,7 +116,8 @@ const FIRST_SCREEN_RULES: Record<string, readonly string[]> = {
   remote: [
     'connect -> install/open -> commands -> close -> disconnect',
     'BrowserStack, AWS Device Farm, and TestMu AI create the hosted session on open. open needs the installed package or bundle identifier, not the app artifact name, ARN, or lt:// id',
-    'AWS Device Farm cannot install after allocation. If connect reports no attached app, run its printed reconnect command',
+    'AWS Device Farm cannot install after allocation. If local verification reports no attached app, run the printed reconnect command with --session <name> --force before open',
+    'With an AWS Device Farm profile that uses a remote daemon, set awsAppArn in the profile and repeat your original connect invocation with --force',
     'Do not run devices as a pre-open catalog probe for direct providers',
     'MCP exposes operational tools such as open, snapshot, click, close, and artifacts. It does not expose connect/disconnect',
   ],
@@ -143,7 +144,7 @@ const FIRST_SCREEN_RULES: Record<string, readonly string[]> = {
   ],
   accessibility: [
     'Audit findings are advisory heuristics',
-    'This tool does not measure color contrast or iOS focus order, and does not give a compliance verdict. Do not claim compliance',
+    'Use voiceover to read spoken labels in an iOS 27 or later Apple runner session',
     '2. Run agent-device audit, then agent-device snapshot -i',
     'Visit every tab, pushed screen, sheet, dialog, and empty, error, and loading state',
     'Large text: first run agent-device settings text-size to record the current size.',

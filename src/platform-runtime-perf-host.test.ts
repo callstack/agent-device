@@ -7,6 +7,7 @@ import {
 import { expect, test, vi } from 'vitest';
 import { createPerfRuntimeHost } from './platform-runtime-perf-host.ts';
 import { createPlatformRuntimeGateway } from './platform-runtime.ts';
+import { builtinPlatformSelectionFixture } from './platform-runtime-builtin-platforms.fixtures.ts';
 
 const adb = vi.hoisted(() => ({ calls: [] as string[][] }));
 
@@ -40,11 +41,10 @@ const scope = {
 test('exposes family-specific mechanics without a bind or platform switch surface', () => {
   const host = createPerfRuntimeHost();
 
-  expect(Object.keys(host).sort()).toEqual(['android', 'apple', 'harmony']);
+  expect(Object.keys(host).sort()).toEqual(['android', 'apple']);
   expect(host).not.toHaveProperty('bind');
   expect(Object.keys(host.apple)).toContain('frameSampling');
   expect(Object.keys(host.android)).not.toContain('frameSampling');
-  expect(Object.keys(host.harmony)).toEqual(['sampleMemory']);
 });
 
 test('the composed Android perf operation reports an unavailable ADB memory sample', async () => {
@@ -53,6 +53,7 @@ test('the composed Android perf operation reports an unavailable ADB memory samp
   const gateway = createPlatformRuntimeGateway({
     host: createLiveTestHostEnvironment(),
     stateDir: sessionsDir,
+    platforms: builtinPlatformSelectionFixture(),
     sessionsDir,
     resolveSessionArtifacts: (sessionId) => ({
       outputPath: `${sessionsDir}/${sessionId}/app.log`,

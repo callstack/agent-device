@@ -1,4 +1,5 @@
 import type { DurableDescriptorCodec } from '@agent-device/contracts/durable-resource-envelope';
+import { decodeAppLogLifetimeId } from '@agent-device/capture-kit/app-log-lifetime-id';
 import { APP_LOG_RESOURCE_KIND } from '@agent-device/contracts/app-log-runtime';
 import type { LimrunInstanceOwnership } from './instance-access.ts';
 
@@ -10,6 +11,8 @@ export type LimrunAppLogDescriptor = Readonly<{
   ownership: LimrunInstanceOwnership;
   appBundleId: string;
   outputPath: string;
+  /** Absent on a descriptor written before app logs were scoped to a session lifetime. */
+  lifetimeId?: string;
 }>;
 
 export const limrunAppLogDescriptorCodec: DurableDescriptorCodec<
@@ -21,8 +24,10 @@ export const limrunAppLogDescriptorCodec: DurableDescriptorCodec<
   encode: (descriptor) => ({ ...descriptor }),
   decode: (body) => {
     const ownership = decodeOwnership(body.ownership);
+    const lifetime = decodeAppLogLifetimeId(body.lifetimeId);
     if (
       !ownership ||
+      !lifetime ||
       body.transport !== 'limrun-log-poller' ||
       (body.platform !== 'ios' && body.platform !== 'android') ||
       !isNonEmptyString(body.leaseId) ||
@@ -42,6 +47,7 @@ export const limrunAppLogDescriptorCodec: DurableDescriptorCodec<
         ownership,
         appBundleId: body.appBundleId,
         outputPath: body.outputPath,
+        ...lifetime,
       }),
     };
   },

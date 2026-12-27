@@ -31,6 +31,14 @@
       "types": "./src/capture-admission/app-log-files.ts",
       "default": "./src/capture-admission/app-log-files.ts"
     },
+    "./app-log-lifetime-id": {
+      "types": "./src/app-log-lifetime-id.ts",
+      "default": "./src/app-log-lifetime-id.ts"
+    },
+    "./app-log-read": {
+      "types": "./src/capture-admission/app-log-read.ts",
+      "default": "./src/capture-admission/app-log-read.ts"
+    },
     "./app-log-resource-recovery": {
       "types": "./src/capture-admission/app-log-resource-recovery.ts",
       "default": "./src/capture-admission/app-log-resource-recovery.ts"
@@ -54,6 +62,10 @@
     "./audio-probe-session-resource": {
       "types": "./src/capture-admission/audio-probe-session-resource.ts",
       "default": "./src/capture-admission/audio-probe-session-resource.ts"
+    },
+    "./bounded-redaction": {
+      "types": "./src/bounded-redaction.ts",
+      "default": "./src/bounded-redaction.ts"
     },
     "./capture-fact-grace": {
       "types": "./src/capture-fact-grace.ts",
@@ -115,6 +127,10 @@
       "types": "./src/mobile-snapshot-semantics.ts",
       "default": "./src/mobile-snapshot-semantics.ts"
     },
+    "./network-redaction": {
+      "types": "./src/network-redaction.ts",
+      "default": "./src/network-redaction.ts"
+    },
     "./observe-until": {
       "types": "./src/observe-until.ts",
       "default": "./src/observe-until.ts"
@@ -170,6 +186,10 @@
     "./provider-app-log": {
       "types": "./src/provider-app-log.ts",
       "default": "./src/provider-app-log.ts"
+    },
+    "./provider-interaction": {
+      "types": "./src/provider-interaction.ts",
+      "default": "./src/provider-interaction.ts"
     },
     "./quality-warnings": {
       "types": "./src/snapshot/snapshot-presentation/quality-warnings.ts",

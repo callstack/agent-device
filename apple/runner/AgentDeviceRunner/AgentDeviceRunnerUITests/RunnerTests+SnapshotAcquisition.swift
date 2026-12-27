@@ -216,12 +216,17 @@ extension RunnerTests {
       || (normalized.contains("illegal argument") && normalized.contains("snapshot"))
   }
 
+  /// The acquisition edge's AX classification, the sole AX authority above it: the native
+  /// acquisition (`captureSnapshotRoot`, `snapshotElementsQuery`) reads the recognized AX
+  /// signatures off the native error/exception text exactly once and stamps the failure with
+  /// `axSnapshotErrorCode`. Consumers classify code-only, so wording on an unrelated failure can
+  /// never select AX recovery, the quality reason, or terminal invalidation (#2972).
   static func isAxSnapshotFailure(_ failure: SnapshotCaptureFailure) -> Bool {
-    failure.code == Self.axSnapshotErrorCode || isAxIllegalArgument(failure.message)
+    failure.code == Self.axSnapshotErrorCode
   }
 
   func evaluateSnapshot(_ snapshot: XCUIElementSnapshot) -> SnapshotEvaluation {
-    let label = aggregatedLabel(for: snapshot) ?? snapshot.label.trimmingCharacters(in: .whitespacesAndNewlines)
+    let label = aggregatedLabel(for: snapshot) ?? ""
     let identifier = snapshot.identifier.trimmingCharacters(in: .whitespacesAndNewlines)
     let valueText = Self.valueText(snapshot.value)
     return SnapshotEvaluation(
@@ -239,7 +244,8 @@ extension RunnerTests {
     evaluation: SnapshotEvaluation,
     depth: Int,
     index: Int,
-    parentIndex: Int?
+    parentIndex: Int?,
+    isRemote: Bool = false
   ) -> RawAXNode {
     // Acquisition carries the frame the platform reported; `SnapshotGeometrySpace.normalized` turns
     // it into the app's orientation space and recomputes `hittable` from that one pass (#2661).
@@ -258,8 +264,14 @@ extension RunnerTests {
       depth: depth,
       parentIndex: parentIndex,
       hiddenContentAbove: nil,
-      hiddenContentBelow: nil
+      hiddenContentBelow: nil,
+      isRemote: isRemote
     )
+  }
+
+  func snapshotIsRemote(_ snapshot: XCUIElementSnapshot) -> Bool {
+    guard let object = snapshot as? NSObject else { return false }
+    return kvcBool(object, forKey: "isRemote") == true
   }
 
   /// The app's own interface orientation: the fact that names which way the device's native space is
@@ -270,11 +282,19 @@ extension RunnerTests {
     }
   }
 
-  /// An element's value as the node publishes it; blank reads as no value.
+  /// An element's value as the node publishes it: the reported text verbatim, and an empty one
+  /// reads as no value (#5641).
   static func valueText(_ value: Any?) -> String? {
     guard let value else { return nil }
-    let text = String(describing: value).trimmingCharacters(in: .whitespacesAndNewlines)
+    let text = String(describing: value)
     return text.isEmpty ? nil : text
+  }
+
+  /// Labels and tab identity ignore padding, while published node values retain it.
+  private static func nonblankValue(_ value: Any?) -> String? {
+    guard let text = valueText(value)?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !text.isEmpty else { return nil }
+    return text
   }
 
   /// The placeholder as the node publishes it: XCTest answers `placeholderValue` for a text field
@@ -288,12 +308,12 @@ extension RunnerTests {
   /// The element types whose `placeholderValue` the element sweeps read. On a live `XCUIElement`
   /// every attribute is one more lookup inside the sweep's deadline, so only text entry pays for
   /// it; a snapshot-based producer reads the attribute off the snapshot it already holds.
-  static let placeholderElementTypes: Set<XCUIElement.ElementType> = [
+  static let textEntryElementTypes: Set<XCUIElement.ElementType> = [
     .textField, .secureTextField, .searchField, .textView,
   ]
 
   func elementPlaceholderText(_ element: XCUIElement, type: XCUIElement.ElementType) -> String? {
-    guard Self.placeholderElementTypes.contains(type) else { return nil }
+    guard Self.textEntryElementTypes.contains(type) else { return nil }
     return placeholderText(element.placeholderValue)
   }
 
@@ -309,7 +329,9 @@ extension RunnerTests {
     if depth > 4 { return nil }
     let text = snapshot.label.trimmingCharacters(in: .whitespacesAndNewlines)
     if !text.isEmpty { return text }
-    if let valueText = Self.valueText(snapshot.value) { return valueText }
+    // Typed content and scroll indicators do not name a text input.
+    if Self.textEntryElementTypes.contains(snapshot.elementType) { return nil }
+    if let value = Self.nonblankValue(snapshot.value) { return value }
     for child in snapshot.children {
       if let childLabel = aggregatedLabel(for: child, depth: depth + 1) {
         return childLabel
@@ -457,7 +479,7 @@ extension RunnerTests {
   static func hasCollapsedTabContent(_ attributes: XCUIElementAttributes) -> Bool {
     [attributes.label, attributes.identifier]
       .contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-      || valueText(attributes.value) != nil
+      || nonblankValue(attributes.value) != nil
   }
 
   private func collapsedTabFallbackNodes(
@@ -495,7 +517,7 @@ extension RunnerTests {
 
     var seen = Set<String>()
     let uniqueCandidates = candidates.filter { node in
-      let key = "\(node.type)-\(node.label ?? "")-\(node.identifier ?? "")-\(node.value ?? "")-\(node.rect.x)-\(node.rect.y)-\(node.rect.width)-\(node.rect.height)"
+      let key = "\(node.type)-\(node.label ?? "")-\(node.identifier ?? "")-\(Self.nonblankValue(node.value) ?? "")-\(node.rect.x)-\(node.rect.y)-\(node.rect.width)-\(node.rect.height)"
       if seen.contains(key) { return false }
       seen.insert(key)
       return true
@@ -551,7 +573,11 @@ extension RunnerTests {
 
   /// `hasKeyboardFocus` alone: whether the snapshot's element is the one a keyboard types into.
   func snapshotHasKeyboardFocus(_ snapshot: XCUIElementSnapshot) -> Bool {
-    return kvcBool(snapshot as! NSObject, forKey: "hasKeyboardFocus")
+    return keyboardFocus(of: snapshot) == true
+  }
+
+  func keyboardFocus(of snapshot: XCUIElementSnapshot) -> Bool? {
+    kvcBool(snapshot as! NSObject, forKey: "hasKeyboardFocus")
   }
 
   /// Either focus is focus. `hasFocus` is the focus engine's answer (tvOS, keyboard navigation);
@@ -561,11 +587,11 @@ extension RunnerTests {
   /// collapsed tabs); a key the object lacks reads as false. The private-AX bridge reads the same
   /// two keys in `dictionaryForSnapshot:`; `ios-focus-witness.json` pins both.
   func focusBool(_ object: NSObject) -> Bool {
-    return kvcBool(object, forKey: "hasKeyboardFocus") || kvcBool(object, forKey: "hasFocus")
+    return kvcBool(object, forKey: "hasKeyboardFocus") == true || kvcBool(object, forKey: "hasFocus") == true
   }
 
-  private func kvcBool(_ object: NSObject, forKey key: String) -> Bool {
-    var result = false
+  private func kvcBool(_ object: NSObject, forKey key: String) -> Bool? {
+    var result: Bool?
     _ = RunnerObjCExceptionCatcher.catchException({
       if let value = object.value(forKey: key) as? Bool {
         result = value

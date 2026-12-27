@@ -35,12 +35,13 @@ const DAEMON_SESSION_LIFECYCLE_FACADES = [
   },
   {
     root: 'packages/daemon/src/sessions/session-lifecycle/internal/session-open.ts',
-    exports: [
-      'SessionOpenCommandInput',
-      'handleSessionOpenCommands',
-      'resolveExistingOpenRequest',
-      'resolveForegroundOpenRequest',
-    ],
+    exports: ['SessionOpenCommandInput', 'handleSessionOpenCommands', 'resolveExistingOpenRequest'],
+  },
+  {
+    // The snapshot-first attach (#5483) takes open's admission, lock and claim, so it lives with
+    // open; the snapshot handler reaches it only through this entry.
+    root: 'packages/daemon/src/sessions/session-lifecycle/internal/snapshot-first-attach.ts',
+    exports: ['SnapshotAttachOwnership', 'attemptSnapshotFirstAttach'],
   },
 ] as const;
 
@@ -176,7 +177,12 @@ export const LOGICAL_MODULE_POLICIES = [
   {
     name: 'replay-port',
     roots: ['packages/replay-port/src/'],
-    forbiddenTargetRoots: [DAEMON_SOURCE_ROOT, 'src/providers/', 'src/compat/'],
+    forbiddenTargetRoots: [
+      DAEMON_SOURCE_ROOT,
+      'src/providers/',
+      'src/compat/',
+      'packages/maestro/',
+    ],
   },
   {
     name: 'daemon-session-lifecycle',
@@ -300,8 +306,12 @@ export const ARCHITECTURE_OWNERSHIP = {
         'packages/platform-apple/',
         'packages/platform-harmonyos/',
         'packages/platform-linux/',
+        'packages/platform-macos/',
         'packages/platform-vega/',
         'packages/platform-web/',
+        'packages/provider-aws-device-farm/',
+        'packages/provider-browserstack/',
+        'packages/provider-adc/',
         'packages/provider-limrun/',
         'packages/provider-revyl/',
         'packages/provider-testmu/',

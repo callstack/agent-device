@@ -220,7 +220,19 @@
   {
     "id": "ios-runner.reply.ALERT_BUTTON_NOT_FOUND",
     "producer": "ios-runner",
-    "trigger": "structured runner reply with code ALERT_BUTTON_NOT_FOUND: the accept/dismiss button choice refused before any activation (#3627)",
+    "trigger": "structured runner reply with code ALERT_BUTTON_NOT_FOUND: the accept/dismiss button choice found no ranked label or no enabled button with the --label text, or found the alert changed before the tap, and refused before any activation (#3627)",
+    "dispatched": "no"
+  },
+  {
+    "id": "ios-runner.reply.ALERT_BUTTON_AMBIGUOUS",
+    "producer": "ios-runner",
+    "trigger": "structured runner reply with code ALERT_BUTTON_AMBIGUOUS: the accept/dismiss button choice found equally ranked buttons or several enabled buttons with the --label text and refused before any activation",
+    "dispatched": "no"
+  },
+  {
+    "id": "ios-runner.reply.ALERT_NOT_LAUNCH_CONFIRMATION",
+    "producer": "ios-runner",
+    "trigger": "structured runner reply with code ALERT_NOT_LAUNCH_CONFIRMATION: an accept limited to the launch confirmation found another alert just before activation and tapped nothing",
     "dispatched": "no"
   },
   {
@@ -508,13 +520,19 @@
   {
     "id": "android-adb.keyboard-dismiss.ime-ignored-escape",
     "producer": "android-adb",
-    "trigger": "keyboard dismiss: the IME kept the keyboard visible through every escape keyevent, which were already sent (details.reason keyboard_dismiss_unavailable)",
+    "trigger": "keyboard dismiss: the IME kept the keyboard visible after the escape keyevent, which was already sent (details.reason keyboard_dismiss_unavailable)",
     "dispatched": "unknown"
   },
   {
     "id": "android-helper.gesture.reported-failure",
     "producer": "android-helper",
     "trigger": "one-shot helper gesture returned a parsed final result with ok=false, which carries no count of events injected before the failure",
+    "dispatched": "unknown"
+  },
+  {
+    "id": "android-helper.gesture.injection-refused",
+    "producer": "android-helper",
+    "trigger": "one-shot helper gesture: the injector was refused an event; the typed refusal names the refused event and the count of events injected before it",
     "dispatched": "unknown"
   },
   {
@@ -551,6 +569,12 @@
     "id": "android-helper.gesture-session.reported-failure",
     "producer": "android-helper",
     "trigger": "persistent helper session answered the gesture with ok=false, which carries no count of events injected before the failure",
+    "dispatched": "unknown"
+  },
+  {
+    "id": "android-helper.gesture-session.injection-refused",
+    "producer": "android-helper",
+    "trigger": "persistent helper session answered the gesture with a typed injection refusal carrying the refused event and the count of events injected before it",
     "dispatched": "unknown"
   },
   {

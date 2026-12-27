@@ -1,7 +1,7 @@
 import path from 'node:path';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { hostHomeDirectory, readHostBinaryFile } from '@agent-device/host-kit/host-file';
-import { parseApplePlist } from './plist.ts';
+import { parseApplePlist } from './plist-value.ts';
 import { buildSimctlArgsForDevice, simulatorAddressFor } from './simctl.ts';
 import { hasScopedAppleToolProvider, runXcrun } from './tool-provider.ts';
 
@@ -19,7 +19,7 @@ export async function readHostSimulatorPreferences(
     const setPath =
       simulatorSetPath ?? path.join(hostHomeDirectory(), 'Library/Developer/CoreSimulator/Devices');
     const file = path.join(setPath, udid, `data/Library/Preferences/${domain}.plist`);
-    return await parseApplePlist(await readHostBinaryFile(file));
+    return parseApplePlist(await readHostBinaryFile(file));
   } catch {
     return null;
   }

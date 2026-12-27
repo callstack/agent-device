@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -43,5 +44,33 @@ printf checksum > "$output/$prefix.apk.sha256"
       `${prefix}.apk.sha256`,
       `${prefix}.manifest.json`,
     ]);
+  }
+});
+
+test('runner packaging blanks standalone Objective-C comments only in unambiguous files', () => {
+  const root = mkdtempForTestSync('runner-comments-');
+  const runner = path.join(root, 'apple/runner');
+  const presentation = path.join(root, 'apple/snapshot-presentation');
+  fs.mkdirSync(runner, { recursive: true });
+  fs.mkdirSync(presentation, { recursive: true });
+  fs.writeFileSync(path.join(presentation, 'Package.runner.swift'), '');
+  const code = 'NSString *url = @"https://host"; // inline\r\n';
+  const lines = '  // comment\r\n/// docs\r\n';
+  const inputs = [
+    ['simple.m', lines + code, '\r\n\r\n' + code],
+    ['simple.h', '// doc\nint x;', '\nint x;'],
+    ['multi.h', '/*\n// */\nint x;'],
+    ['splice.m', 'NSString *s = @"a\\\n//b";'],
+    ['notice.m', '// Copyright 2026\n' + lines],
+    ['other.mm', lines],
+  ] as const;
+  for (const [file, source] of inputs) fs.writeFileSync(path.join(runner, file), source);
+  execFileSync(process.execPath, [
+    path.join(import.meta.dirname, '../package-apple-runner-source.mjs'),
+    '--root',
+    root,
+  ]);
+  for (const [file, source, expected = source] of inputs) {
+    assert.equal(fs.readFileSync(path.join(root, 'dist/apple/runner', file), 'utf8'), expected);
   }
 });

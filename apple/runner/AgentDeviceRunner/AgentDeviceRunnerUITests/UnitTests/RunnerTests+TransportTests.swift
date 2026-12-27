@@ -6,28 +6,54 @@ import UIKit
 
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS
 extension RunnerTests {
-  private static let transportToken = String(repeating: "k", count: 32)
-
-  /// Serves through the production listener factory with a fixed token.
-  private func startTransportListener() throws -> NWListener {
-    listenerToken = RunnerListenerToken(Self.transportToken)
-    let listener = try Self.makeRunnerListener(port: .any)
-    let ready = expectation(description: "HTTP listener ready")
+  /// One listener serves every test and is never canceled. A new listener can get a port that an
+  /// earlier client used. Its client then takes the canceled listener's port as source, and connecting
+  /// fails with `EADDRINUSE` while that address pair is in `TIME_WAIT`.
+  private static let sharedTransportListener = Result {
+    let listener = try makeRunnerListener(port: .any)
+    let ready = DispatchSemaphore(value: 0)
     listener.stateUpdateHandler = { state in
-      if case .ready = state { ready.fulfill() }
+      if case .ready = state { ready.signal() }
     }
-    listener.newConnectionHandler = { connection in
-      self.handle(connection: connection)
-    }
-    listener.start(queue: transportQueue)
-    wait(for: [ready], timeout: 2)
+    listener.newConnectionHandler = { $0.cancel() }
+    listener.start(queue: DispatchQueue(label: "agent-device.test.http-listener"))
+    guard ready.wait(timeout: .now() + 2) == .success else { throw TransportSocket.SocketError.timedOut }
     return listener
   }
 
+  /// The shared listener's port and the token a client presents to it.
+  private struct TransportEndpoint {
+    let port: NWEndpoint.Port
+    let token: String?
+
+    func presenting(_ token: String?) -> TransportEndpoint {
+      TransportEndpoint(port: port, token: token)
+    }
+
+    var tokenHeader: String {
+      token.map { "\(RunnerListenerToken.requestHeaderName): \($0)\r\n" } ?? ""
+    }
+
+    func rawCommand(_ payload: String, version: String = "HTTP/1.1", headers: String = "") -> String {
+      "POST /command \(version)\r\n\(tokenHeader)Content-Length: \(payload.utf8.count)\r\n\(headers)\r\n\(payload)"
+    }
+  }
+
+  /// Routes the shared listener's connections to this test. The fresh token makes the runner refuse a
+  /// request that an earlier test left in flight.
+  private func startTransportListener() throws -> TransportEndpoint {
+    let listener = try Self.sharedTransportListener.get()
+    let token = UUID().uuidString
+    listenerToken = try XCTUnwrap(RunnerListenerToken(token))
+    listener.newConnectionHandler = { connection in
+      self.transportQueue.async { self.handle(connection: connection) }
+    }
+    addTeardownBlock { listener.newConnectionHandler = { $0.cancel() } }
+    return TransportEndpoint(port: try XCTUnwrap(listener.port), token: token)
+  }
+
   func testUptimeHttpRemainsResponsiveWhileCommandQueueIsOccupied() throws {
-    let listener = try startTransportListener()
-    defer { listener.cancel() }
-    let port = try XCTUnwrap(listener.port)
+    let endpoint = try startTransportListener()
     let configuration = URLSessionConfiguration.ephemeral
     configuration.timeoutIntervalForRequest = 3
     configuration.timeoutIntervalForResource = 3
@@ -51,7 +77,7 @@ extension RunnerTests {
     let started = ProcessInfo.processInfo.systemUptime
     let uptime = try transportHttpResponse(
       client: client,
-      port: port,
+      endpoint: endpoint,
       payload: #"{"command":"uptime","commandId":"occupied-preflight"}"#
     )
     let elapsed = ProcessInfo.processInfo.systemUptime - started
@@ -65,7 +91,7 @@ extension RunnerTests {
 
     let queued = transportHttpRequest(
       client: client,
-      port: port,
+      endpoint: endpoint,
       payload: #"{"command":"appState","commandId":"after-preflight"}"#
     )
     let acceptedDeadline = Date().addingTimeInterval(1)
@@ -73,7 +99,7 @@ extension RunnerTests {
     repeat {
       state = try transportHttpResponse(
         client: client,
-        port: port,
+        endpoint: endpoint,
         payload: #"{"command":"status","statusCommandId":"after-preflight"}"#
       ).data?.lifecycleState
     } while state == RunnerCommandLifecycleState.notAccepted.rawValue && Date() < acceptedDeadline
@@ -104,16 +130,15 @@ extension RunnerTests {
 
   private func transportHttpRequest(
     client: URLSession,
-    port: NWEndpoint.Port,
-    payload: String,
-    token: String? = RunnerTests.transportToken
+    endpoint: TransportEndpoint,
+    payload: String
   ) -> TransportHttpReply {
     let reply = TransportHttpReply()
-    var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port.rawValue)/command")!)
+    var request = URLRequest(url: URL(string: "http://127.0.0.1:\(endpoint.port.rawValue)/command")!)
     request.httpMethod = "POST"
     request.httpBody = Data(payload.utf8)
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    if let token {
+    if let token = endpoint.token {
       request.setValue(token, forHTTPHeaderField: RunnerListenerToken.requestHeaderName)
     }
     client.dataTask(with: request) { data, response, error in
@@ -130,11 +155,10 @@ extension RunnerTests {
 
   private func transportHttpResponse(
     client: URLSession,
-    port: NWEndpoint.Port,
-    payload: String,
-    token: String? = RunnerTests.transportToken
+    endpoint: TransportEndpoint,
+    payload: String
   ) throws -> Response {
-    let reply = transportHttpRequest(client: client, port: port, payload: payload, token: token)
+    let reply = transportHttpRequest(client: client, endpoint: endpoint, payload: payload)
     wait(for: [reply.finished], timeout: 2)
     return try reply.response()
   }
@@ -162,18 +186,15 @@ extension RunnerTests {
   }
 
   func testListenerRefusesRequestsWithoutTheTokenBeforeDecoding() throws {
-    let listener = try startTransportListener()
-    defer { listener.cancel() }
-    let port = try XCTUnwrap(listener.port)
+    let endpoint = try startTransportListener()
     let client = URLSession(configuration: .ephemeral)
     defer { client.invalidateAndCancel() }
 
     for token in [nil, "wrong"] as [String?] {
       let reply = transportHttpRequest(
         client: client,
-        port: port,
-        payload: #"{"command":"appState","commandId":"without-token"}"#,
-        token: token
+        endpoint: endpoint.presenting(token),
+        payload: #"{"command":"appState","commandId":"without-token"}"#
       )
       wait(for: [reply.finished], timeout: 2)
       XCTAssertEqual(reply.status, 401)
@@ -186,25 +207,43 @@ extension RunnerTests {
     )
   }
 
+  func testListenerRefusesARequestCarryingAnEarlierTestsToken() throws {
+    let earlier = try startTransportListener()
+    let endpoint = try startTransportListener()
+    let open = TransportSocket(port: endpoint.port)
+    let late = TransportSocket(port: endpoint.port)
+    defer { open.connection.cancel(); late.connection.cancel() }
+    try open.send(endpoint.rawCommand(#"{"command":"uptime"}"#))
+    XCTAssertEqual(try open.response().status, 200)
+
+    try late.send(earlier.rawCommand(#"{"command":"shutdown","commandId":"late-shutdown"}"#))
+    XCTAssertEqual(try late.response().status, 401)
+    try late.expectEOF()
+    XCTAssertEqual(
+      commandJournal.status(normalizedCommandId: "late-shutdown").lifecycleState,
+      RunnerCommandLifecycleState.notAccepted.rawValue
+    )
+    try open.send(endpoint.rawCommand(#"{"command":"uptime"}"#))
+    XCTAssertEqual(try open.response().status, 200)
+  }
+
   func testListenerKeepsServingAfterRefusingABadlyFramedRequest() throws {
-    let listener = try startTransportListener()
-    defer { listener.cancel() }
-    let port = try XCTUnwrap(listener.port)
-    let token = "\(RunnerListenerToken.requestHeaderName): \(Self.transportToken)"
+    let endpoint = try startTransportListener()
+    let token = endpoint.tokenHeader
     let tooLarge = RunnerHttpRequestFraming.maxBodyBytes + 1
     let refusals = [
-      ("POST /command HTTP/1.1\r\n\(token)\r\nContent-Length: -5\r\n\r\n{}", 400),
-      ("POST /command HTTP/1.1\r\n\(token)\r\nContent-Length: \(tooLarge)\r\n\r\n", 413),
+      ("POST /command HTTP/1.1\r\n\(token)Content-Length: -5\r\n\r\n{}", 400),
+      ("POST /command HTTP/1.1\r\n\(token)Content-Length: \(tooLarge)\r\n\r\n", 413),
       ("POST /command HTTP/1.1\r\nContent-Length: \(tooLarge)\r\n\r\n", 401),
     ]
     for (request, status) in refusals {
-      XCTAssertEqual(try rawTransportStatus(port: port, request: request), status, request)
+      XCTAssertEqual(try rawTransportStatus(port: endpoint.port, request: request), status, request)
     }
     let client = URLSession(configuration: .ephemeral)
     defer { client.invalidateAndCancel() }
     let uptime = try transportHttpResponse(
       client: client,
-      port: port,
+      endpoint: endpoint,
       payload: #"{"command":"uptime"}"#
     )
     XCTAssertTrue(uptime.ok)
@@ -221,12 +260,11 @@ extension RunnerTests {
   }
 
   func testHttpConnectionServesSequentialRequestsAndCommandErrors() throws {
-    let listener = try startTransportListener()
-    defer { listener.cancel() }
-    let socket = try TransportSocket(port: XCTUnwrap(listener.port))
+    let endpoint = try startTransportListener()
+    let socket = TransportSocket(port: endpoint.port)
     defer { socket.connection.cancel() }
     for (payload, status) in [(#"{"command":"uptime"}"#, 200), ("not-json", 400), (#"{"command":"uptime"}"#, 200)] {
-      try socket.send(rawCommand(payload))
+      try socket.send(endpoint.rawCommand(payload))
       let response = try socket.response()
       XCTAssertEqual(response.status, status)
       XCTAssertTrue(response.head.contains("Connection: keep-alive"))
@@ -236,12 +274,11 @@ extension RunnerTests {
   }
 
   func testHttpConnectionPreservesPipelinedRequestsAndResponseOrder() throws {
-    let listener = try startTransportListener()
-    defer { listener.cancel() }
-    let socket = try TransportSocket(port: XCTUnwrap(listener.port))
+    let endpoint = try startTransportListener()
+    let socket = TransportSocket(port: endpoint.port)
     defer { socket.connection.cancel() }
-    let queued = rawCommand(#"{"command":"appState","commandId":"pipeline-first"}"#)
-    let inline = rawCommand(#"{"command":"uptime"}"#)
+    let queued = endpoint.rawCommand(#"{"command":"appState","commandId":"pipeline-first"}"#)
+    let inline = endpoint.rawCommand(#"{"command":"uptime"}"#)
     // The inline command must not overtake queued work, and a partial third head must survive.
     try socket.send(queued + inline + String(inline.prefix(13)))
     let first = try socket.response()
@@ -257,57 +294,50 @@ extension RunnerTests {
   }
 
   func testHttpConnectionAuthenticatesEveryRequestAndClosesOnRefusal() throws {
-    let listener = try startTransportListener()
-    defer { listener.cancel() }
-    let port = try XCTUnwrap(listener.port)
-    let socket = TransportSocket(port: port)
-    defer { socket.connection.cancel() }
-    try socket.send(rawCommand(#"{"command":"uptime"}"#))
-    XCTAssertEqual(try socket.response().status, 200)
-    try socket.send(
-      rawCommand(#"{"command":"appState","commandId":"unauthorized-followup"}"#, token: "wrong")
-        + rawCommand(#"{"command":"appState","commandId":"after-refusal"}"#)
-    )
-    let denied = try socket.response()
-    XCTAssertEqual(denied.status, 401)
-    XCTAssertEqual(try denied.envelope().error?.code, "UNAUTHORIZED")
-    XCTAssertTrue(denied.head.contains("Connection: close"))
-    try socket.expectEOF()
-    for id in ["unauthorized-followup", "after-refusal"] {
-      XCTAssertEqual(commandJournal.status(normalizedCommandId: id).lifecycleState, RunnerCommandLifecycleState.notAccepted.rawValue)
+    try withWarmTransportSocket { socket, endpoint in
+      try socket.send(
+        endpoint.presenting("wrong").rawCommand(#"{"command":"appState","commandId":"unauthorized-followup"}"#)
+          + endpoint.rawCommand(#"{"command":"appState","commandId":"after-refusal"}"#)
+      )
+      let denied = try socket.response()
+      XCTAssertEqual(denied.status, 401)
+      XCTAssertEqual(try denied.envelope().error?.code, "UNAUTHORIZED")
+      XCTAssertTrue(denied.head.contains("Connection: close"))
+      try socket.expectEOF()
+      for id in ["unauthorized-followup", "after-refusal"] {
+        XCTAssertEqual(commandJournal.status(normalizedCommandId: id).lifecycleState, RunnerCommandLifecycleState.notAccepted.rawValue)
+      }
+      let other = TransportSocket(port: endpoint.port)
+      defer { other.connection.cancel() }
+      try other.send(endpoint.rawCommand(#"{"command":"uptime"}"#))
+      XCTAssertEqual(try other.response().status, 200)
     }
-    let other = TransportSocket(port: port)
-    defer { other.connection.cancel() }
-    try other.send(rawCommand(#"{"command":"uptime"}"#))
-    XCTAssertEqual(try other.response().status, 200)
   }
 
   func testHttpConnectionRefusesMalformedFollowupBeforeReadingItsBody() throws {
-    try withWarmTransportSocket { socket in
-      try socket.send("POST /command HTTP/1.1\r\nX-Agent-Device-Runner-Token: \(Self.transportToken)\r\nContent-Length: 4\r\nContent-Length: 4\r\n\r\n")
+    try withWarmTransportSocket { socket, endpoint in
+      try socket.send("POST /command HTTP/1.1\r\n\(endpoint.tokenHeader)Content-Length: 4\r\nContent-Length: 4\r\n\r\n")
       XCTAssertEqual(try socket.response().status, 411)
       try socket.expectEOF()
     }
   }
 
-  private func withWarmTransportSocket(_ body: (TransportSocket) throws -> Void) throws {
-    let listener = try startTransportListener()
-    defer { listener.cancel() }
-    let socket = try TransportSocket(port: XCTUnwrap(listener.port))
+  private func withWarmTransportSocket(_ body: (TransportSocket, TransportEndpoint) throws -> Void) throws {
+    let endpoint = try startTransportListener()
+    let socket = TransportSocket(port: endpoint.port)
     defer { socket.connection.cancel() }
-    try socket.send(rawCommand(#"{"command":"uptime"}"#))
+    try socket.send(endpoint.rawCommand(#"{"command":"uptime"}"#))
     XCTAssertEqual(try socket.response().status, 200)
-    try body(socket)
+    try body(socket, endpoint)
   }
 
   func testHttpConnectionClosesForHttp10AndExplicitClose() throws {
-    let listener = try startTransportListener()
-    defer { listener.cancel() }
+    let endpoint = try startTransportListener()
     for (version, headers) in [("HTTP/1.0", ""), ("HTTP/1.1", "Connection: keep-alive\r\nConnection: CLOSE\r\n")] {
-      let socket = try TransportSocket(port: XCTUnwrap(listener.port))
+      let socket = TransportSocket(port: endpoint.port)
       defer { socket.connection.cancel() }
-      try socket.send(rawCommand(#"{"command":"uptime"}"#, version: version, headers: headers)
-        + rawCommand(#"{"command":"appState","commandId":"after-close"}"#))
+      try socket.send(endpoint.rawCommand(#"{"command":"uptime"}"#, version: version, headers: headers)
+        + endpoint.rawCommand(#"{"command":"appState","commandId":"after-close"}"#))
       let response = try socket.response()
       XCTAssertEqual(response.status, 200)
       XCTAssertTrue(response.head.contains("Connection: close"))
@@ -317,27 +347,24 @@ extension RunnerTests {
   }
 
   func testHttp10ConnectionReusesWhenExplicitlyRequested() throws {
-    let listener = try startTransportListener()
-    defer { listener.cancel() }
-    let socket = try TransportSocket(port: XCTUnwrap(listener.port))
+    let endpoint = try startTransportListener()
+    let socket = TransportSocket(port: endpoint.port)
     defer { socket.connection.cancel() }
     for _ in 0..<2 {
-      try socket.send(rawCommand(#"{"command":"uptime"}"#, version: "HTTP/1.0", headers: "Connection: keep-alive\r\n"))
+      try socket.send(endpoint.rawCommand(#"{"command":"uptime"}"#, version: "HTTP/1.0", headers: "Connection: keep-alive\r\n"))
       XCTAssertEqual(try socket.response().status, 200)
     }
   }
 
   func testHttpShutdownClosesOtherConnectionsAndDropsPipelineTail() throws {
-    let listener = try startTransportListener()
-    defer { listener.cancel() }
-    let port = try XCTUnwrap(listener.port)
-    let idle = TransportSocket(port: port)
-    let shutdown = TransportSocket(port: port)
+    let endpoint = try startTransportListener()
+    let idle = TransportSocket(port: endpoint.port)
+    let shutdown = TransportSocket(port: endpoint.port)
     defer { idle.connection.cancel(); shutdown.connection.cancel() }
-    try idle.send(rawCommand(#"{"command":"uptime"}"#))
+    try idle.send(endpoint.rawCommand(#"{"command":"uptime"}"#))
     XCTAssertEqual(try idle.response().status, 200)
-    try shutdown.send(rawCommand(#"{"command":"shutdown"}"#)
-      + rawCommand(#"{"command":"appState","commandId":"after-shutdown"}"#))
+    try shutdown.send(endpoint.rawCommand(#"{"command":"shutdown"}"#)
+      + endpoint.rawCommand(#"{"command":"appState","commandId":"after-shutdown"}"#))
     let response = try shutdown.response()
     XCTAssertEqual(response.status, 200)
     XCTAssertTrue(response.head.contains("Connection: close"))
@@ -347,17 +374,15 @@ extension RunnerTests {
   }
 
   func testCoalescedShutdownDeliversEveryResponseBeforeClosingTransport() throws {
-    let listener = try startTransportListener()
-    defer { listener.cancel() }
-    let port = try XCTUnwrap(listener.port)
-    let sockets = (0..<32).map { _ in TransportSocket(port: port) }
+    let endpoint = try startTransportListener()
+    let sockets = (0..<32).map { _ in TransportSocket(port: endpoint.port) }
     defer { sockets.forEach { $0.connection.cancel() } }
 
     let releaseCommand = DispatchSemaphore(value: 0)
     commandExecutionQueue.async { releaseCommand.wait() }
     defer { releaseCommand.signal() }
     for socket in sockets {
-      try socket.send(rawCommand(#"{"command":"shutdown","commandId":"shared-shutdown"}"#))
+      try socket.send(endpoint.rawCommand(#"{"command":"shutdown","commandId":"shared-shutdown"}"#))
     }
     let deadline = Date().addingTimeInterval(3)
     var waiterCount = 0
@@ -381,19 +406,17 @@ extension RunnerTests {
   }
 
   func testHttpDeadlinesDistinguishPartialIdleAndUnusedConnections() throws {
-    let listener = try startTransportListener()
-    defer { listener.cancel() }
-    let port = try XCTUnwrap(listener.port)
-    let watch = TransportSocket(port: port)
-    let idle = TransportSocket(port: port)
-    let partial = TransportSocket(port: port)
+    let endpoint = try startTransportListener()
+    let watch = TransportSocket(port: endpoint.port)
+    let idle = TransportSocket(port: endpoint.port)
+    let partial = TransportSocket(port: endpoint.port)
     defer {
       watch.connection.cancel()
       idle.connection.cancel()
       partial.connection.cancel()
     }
 
-    let request = rawCommand(#"{"command":"uptime"}"#)
+    let request = endpoint.rawCommand(#"{"command":"uptime"}"#)
     try partial.send(request)
     XCTAssertEqual(try partial.response().status, 200)
     try idle.send(request)
@@ -408,15 +431,6 @@ extension RunnerTests {
     try idle.expectEOF(timeout: max(0, idleDeadline - ProcessInfo.processInfo.systemUptime))
     try watch.send(request)
     XCTAssertEqual(try watch.response().status, 200)
-  }
-
-  private func rawCommand(
-    _ payload: String,
-    token: String = RunnerTests.transportToken,
-    version: String = "HTTP/1.1",
-    headers: String = ""
-  ) -> String {
-    "POST /command \(version)\r\nX-Agent-Device-Runner-Token: \(token)\r\nContent-Length: \(payload.utf8.count)\r\n\(headers)\r\n\(payload)"
   }
 
   private final class TransportSocket: @unchecked Sendable {
@@ -689,15 +703,13 @@ extension RunnerTests {
   /// it answers "recording already stopped", so a re-execution shows up as the recorder this test installs
   /// being consumed instead of the recorded answer being replayed.
   func testTransportNeverRepeatsAFinishedCommandsExecution() throws {
-    let listener = try startTransportListener()
-    defer { listener.cancel() }
-    let port = try XCTUnwrap(listener.port)
+    let endpoint = try startTransportListener()
     let client = URLSession(configuration: .ephemeral)
     defer { client.invalidateAndCancel() }
     func recordStop(_ id: String) throws -> Response {
       try transportHttpResponse(
         client: client,
-        port: port,
+        endpoint: endpoint,
         payload: #"{"command":"recordStop","commandId":"\#(id)"}"#
       )
     }
@@ -751,15 +763,15 @@ extension RunnerTests {
     func testTransportReplaysPasteboardWriteWithoutWritingAgain() throws {
       let originalItems = UIPasteboard.general.items
       defer { UIPasteboard.general.items = originalItems }
-      try withTransportClient { client, port in
+      try withTransportClient { client, endpoint in
         let first = try transportHttpResponse(
-          client: client, port: port,
+          client: client, endpoint: endpoint,
           payload: #"{"command":"pasteboardWrite","commandId":"pasteboard-twice","text":"journal-first-write"}"#
         )
         XCTAssertTrue(first.ok, String(describing: first.error))
         XCTAssertEqual(UIPasteboard.general.string, "journal-first-write")
         let repeated = try transportHttpResponse(
-          client: client, port: port,
+          client: client, endpoint: endpoint,
           payload: #"{"command":"pasteboardWrite","commandId":"pasteboard-twice","text":"would-overwrite-on-reexecution"}"#
         )
         XCTAssertTrue(repeated.ok, String(describing: repeated.error))
@@ -773,11 +785,11 @@ extension RunnerTests {
   func testTransportReexecutesAFinishedSnapshotWithTheSameId() throws {
     app.launch()
     defer { app.terminate() }
-    try withTransportClient { client, port in
+    try withTransportClient { client, endpoint in
       let payload = #"{"command":"snapshot","commandId":"snapshot-twice","interactiveOnly":true}"#
 
       for _ in 0..<2 {
-        let reply = try transportHttpResponse(client: client, port: port, payload: payload)
+        let reply = try transportHttpResponse(client: client, endpoint: endpoint, payload: payload)
         XCTAssertTrue(reply.ok, String(describing: reply.error))
         let nodes = try XCTUnwrap(reply.data?.nodes)
         XCTAssertFalse(nodes.isEmpty)
@@ -789,11 +801,11 @@ extension RunnerTests {
   func testTransportReexecutesASelectorReadWithTheSameId() throws {
     app.launch()
     defer { app.terminate() }
-    try withTransportClient { client, port in
+    try withTransportClient { client, endpoint in
       let selector = "missing-journal-selector-\(UUID().uuidString)"
       let payload = #"{"command":"querySelector","commandId":"selector-twice","selectorKey":"label","selectorValue":"\#(selector)"}"#
       let first = try transportHttpResponse(
-        client: client, port: port, payload: payload
+        client: client, endpoint: endpoint, payload: payload
       )
       XCTAssertTrue(first.ok, String(describing: first.error))
       XCTAssertEqual(first.data?.found, false)
@@ -811,7 +823,7 @@ extension RunnerTests {
       }
       wait(for: [queueOccupied], timeout: 2)
 
-      let repeatSend = transportHttpRequest(client: client, port: port, payload: payload)
+      let repeatSend = transportHttpRequest(client: client, endpoint: endpoint, payload: payload)
       let readmitted = XCTNSPredicateExpectation(
         predicate: NSPredicate { _, _ in
           self.commandJournal.status(normalizedCommandId: "selector-twice").lifecycleState
@@ -833,13 +845,11 @@ extension RunnerTests {
   }
 
   @MainActor
-  private func withTransportClient(_ body: (URLSession, NWEndpoint.Port) throws -> Void) throws {
-    let listener = try startTransportListener()
-    defer { listener.cancel() }
-    let port = try XCTUnwrap(listener.port)
+  private func withTransportClient(_ body: (URLSession, TransportEndpoint) throws -> Void) throws {
+    let endpoint = try startTransportListener()
     let client = URLSession(configuration: .ephemeral)
     defer { client.invalidateAndCancel() }
-    try body(client, port)
+    try body(client, endpoint)
   }
 
   private func transportCommand(_ command: String, id: String) throws -> Command {

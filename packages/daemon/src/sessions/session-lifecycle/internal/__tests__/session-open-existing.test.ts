@@ -1,7 +1,10 @@
 import { daemonPlatformServicesFixture } from '../../../../__tests__/support/platform-services-fixture.ts';
 import { test, expect, vi } from 'vitest';
 import * as path from 'node:path';
-import { buildSnapshotSignatures } from '@agent-device/capture-kit/snapshot-freshness';
+import {
+  buildSnapshotIdentifiedContent,
+  buildSnapshotSignatures,
+} from '@agent-device/capture-kit/snapshot-freshness';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   mockLifecycleDispatch as mockDispatch,
@@ -143,6 +146,7 @@ test('open on existing Android session preserves a comparable freshness baseline
     action: 'open',
     markedAt: expect.any(Number),
     baselineCount: baselineNodes.length,
+    baselineContent: buildSnapshotIdentifiedContent(baselineNodes),
     baselineSignatures: buildSnapshotSignatures(baselineNodes),
     routeComparable: true,
   });
@@ -153,6 +157,13 @@ test.each([
     label: 'a web URL on an iOS device session with no active app',
     device: { platform: 'apple', id: 'ios-device-1', name: 'iPhone Device', kind: 'device' },
     existing: {},
+    target: 'https://example.com/path',
+    resolved: { appBundleId: 'com.apple.mobilesafari', appName: 'https://example.com/path' },
+  },
+  {
+    label: 'a web URL resolved to the already active iOS browser',
+    device: { platform: 'apple', id: 'ios-device-1', name: 'iPhone Device', kind: 'device' },
+    existing: { appBundleId: 'com.apple.mobilesafari', appName: 'Safari' },
     target: 'https://example.com/path',
     resolved: { appBundleId: 'com.apple.mobilesafari', appName: 'https://example.com/path' },
   },
@@ -259,6 +270,9 @@ test.each([
     expect(updated?.appBundleId).toBe(resolved.appBundleId);
     expect(updated?.appName).toBe(resolved.appName);
     expect(dispatchedContext?.appBundleId).toBe(resolved.appBundleId);
+    if (target.startsWith('https://')) {
+      expect(response?.ok && response.data).toMatchObject(resolved);
+    }
   },
 );
 

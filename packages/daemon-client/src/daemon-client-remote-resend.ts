@@ -15,18 +15,14 @@ import {
   undispatchedWithoutEndpoint,
 } from './daemon-client-checked-rpc.ts';
 import { cacheRemoteDaemonHealth } from './daemon-client-remote-health-cache.ts';
-import { recoverRemoteDaemonHealth } from './daemon-client-remote-health-recovery.ts';
+import { checkRemoteDaemonHealth } from './daemon-client-remote-health-recovery.ts';
 import type { RemoteResendPort } from './daemon-client-remote-resend-port.ts';
-import {
-  REMOTE_DAEMON_UNREACHABLE_HINT,
-  remoteDaemonUnavailableError,
-} from './daemon-lifecycle-errors.ts';
+import { remoteDaemonUnavailableError } from './daemon-lifecycle-errors.ts';
 
 /**
  * Answers a failed checked call. Only a connection that never opened is acted on. A refused one fails
  * at once, as a refused `/health` probe does. A connect that timed out runs the `/health` recovery
- * loop on fresh probes within the command's budget, then sends once with the full send budget. Every
- * other failure is the caller's answer.
+ * loop on fresh probes, then sends once with the remaining command budget.
  */
 export async function sendCheckedRpcAfterConnectFailure(
   error: unknown,
@@ -39,18 +35,12 @@ export async function sendCheckedRpcAfterConnectFailure(
   // A cached `/health` answer predates this failure, so recovery decides on fresh probes only.
   await port.invalidateHealth();
   try {
-    // The observed connect verdict is the first failed probe: a refused connection is not transient
-    // and fails at once, and only a connect that timed out enters the probe loop.
-    await recoverRemoteDaemonHealth({
-      info: port.info,
-      failedProbe: error.timedOut ? { reachable: false, timedOut: true } : { reachable: false },
-      recovery:
-        port.timeoutMs === undefined
-          ? undefined
-          : { budgetMs: port.timeoutMs, signal: port.signal },
-      deadline: port.deadline ?? performance.now(),
-      hint: REMOTE_DAEMON_UNREACHABLE_HINT,
-      probe: port.probeHealth,
+    await checkRemoteDaemonHealth({
+      daemonBaseUrl: port.info.baseUrl,
+      budget: port.remoteSendBudget,
+      signal: port.signal,
+      failedConnect: error.timedOut ? { reachable: false, timedOut: true } : { reachable: false },
+      probe: port.readHealth,
     });
   } catch (recoveryError) {
     // The caller's abort ends the recovery, and the caller hears its own typed cancellation. Every

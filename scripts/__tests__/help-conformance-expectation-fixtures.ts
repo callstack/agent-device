@@ -109,7 +109,7 @@ export const EXPECTATION_FIXTURES: Record<string, ExpectationFixture> = {
       },
     ],
     metamorphic: {
-      commands: ['agent-device open com.example.other --foreground', 'agent-device snapshot -i'],
+      commands: ['agent-device open com.example.other --no-snapshot', 'agent-device snapshot -i'],
     },
   },
   usesSettleOnMutations: {

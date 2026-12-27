@@ -1,8 +1,4 @@
-import {
-  resolveSessionDir,
-  resolveSessionAppLogPath,
-  resolveSessionAppLogPidPath,
-} from './session-artifact-paths.ts';
+import { resolveAppLogSessionArtifacts, resolveSessionDir } from './session-artifact-paths.ts';
 import type { PlatformRequestScope } from '@agent-device/contracts/platform-runtime-host';
 import type { JsonObject } from '@agent-device/contracts/client';
 import { createOwnedProcessRecordStore } from '@agent-device/host-kit/process';
@@ -144,7 +140,6 @@ export function createOwnerScopedDeviceClaimReconciler(
             ...event,
             data: {
               deviceKey: claim.deviceKey,
-              ownerSession: claim.session,
               ...retainedReason,
               ...event.data,
             },
@@ -241,10 +236,8 @@ function composeOwnerScopedClaimRecovery(
       sessionsDir: daemonPaths.sessionsDir,
       resolveSessionDir: (sessionId) => resolveSessionDir(daemonPaths.sessionsDir, sessionId),
     }),
-    resolveSessionArtifacts: (sessionId) => ({
-      outputPath: resolveSessionAppLogPath(daemonPaths.sessionsDir, sessionId),
-      pidPath: resolveSessionAppLogPidPath(daemonPaths.sessionsDir, sessionId),
-    }),
+    resolveSessionArtifacts: (sessionId, lifetimeId) =>
+      resolveAppLogSessionArtifacts(daemonPaths.sessionsDir, sessionId, lifetimeId),
   });
   return {
     reconcile: createDeviceClaimReconciler({ gateway, scope }),

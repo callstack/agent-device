@@ -7,20 +7,39 @@
  */
 import type { LockScreenState } from '@agent-device/contracts/device';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import type { HostEnvironment } from '@agent-device/kernel/source-value';
+import type { OwnerIdentity } from '@agent-device/host-kit/process';
+
+export async function loadAndroidMetro() {
+  return await import('./metro-forward.ts');
+}
+
+export async function cleanupApksimForOwner(
+  host: HostEnvironment,
+  owner: OwnerIdentity,
+): Promise<void> {
+  const { cleanupApksimForOwner: cleanup } = await import('./apksim/owner.ts');
+  await cleanup(host, owner);
+}
 
 export {
   androidAdbHostTarget,
   androidAdbInvocation,
   androidAdbSerialTarget,
+  createAndroidAdbRoute,
   lowerAndroidAdbInvocation,
   parseAndroidAdbArgv,
+  requireManagedAndroidAdbCommand,
+  requireManagedAndroidAdbSerial,
   serializeAndroidAdbInvocation,
   type AndroidAdbInvocation,
+  type AndroidAdbRoute,
 } from './adb-transport.ts';
 export {
   androidAdbResultError,
   attachAdbFailureHint,
   classifyAdbFailure,
+  type AndroidAdbFailureClassification,
   createAndroidPortReverseManager,
   createDeviceAdbExecutor,
   createLocalAndroidAdbProvider,
@@ -31,6 +50,7 @@ export {
   resolveAndroidTextInjector,
   resolveAndroidTouchProvider,
   resolveScopedAndroidAdbBackgroundTransport,
+  resolveScopedAndroidAdbExecutor,
   runAdbExecOut,
   runAdbShell,
   runAndroidHostAdb,
@@ -61,11 +81,6 @@ export {
   type AndroidAlertInfo,
 } from './alert-detection.ts';
 export {
-  forceStopAndroidAppWithAdb,
-  openAndroidAppWithAdb,
-  type AndroidOpenAppWithAdbOptions,
-} from './app-control.ts';
-export {
   androidAppsDiscoveryHint,
   inferAndroidAppName,
   resolveAndroidApp,
@@ -86,10 +101,8 @@ export async function listAndroidAppsWithAdb(
 }
 export {
   closeAndroidApp,
-  isAmStartError,
   openAndroidApp,
   openAndroidDevice,
-  parseAndroidLaunchComponent,
   type OpenAndroidAppOptions,
 } from './app-lifecycle.ts';
 export {
@@ -100,25 +113,17 @@ export {
   readAndroidBlockingDialogFocus,
   type AndroidBlockingDialogFocus,
   type AndroidBlockingDialogRead,
+  isAmStartError,
 } from './app-parsers.ts';
-export async function androidClipboardShellSupportForResult(
-  ...args: Parameters<
-    typeof import('./clipboard-shell-response.ts').androidClipboardShellSupportForResult
-  >
-): Promise<
-  Awaited<
-    ReturnType<typeof import('./clipboard-shell-response.ts').androidClipboardShellSupportForResult>
-  >
-> {
-  const { androidClipboardShellSupportForResult: load } =
-    await import('./clipboard-shell-response.ts');
-  return load(...args);
+export async function loadAndroidClipboardSupport() {
+  return await import('./clipboard-shell-response.ts');
 }
 export {
   dismissAndroidKeyboard,
   dismissAndroidKeyboardWithAdb,
   getAndroidKeyboardState,
   getAndroidKeyboardStatusWithAdb,
+  probeAndroidClipboardRead,
   readAndroidClipboardText,
   readAndroidClipboardWithAdb,
   writeAndroidClipboardText,
@@ -165,7 +170,6 @@ export {
   ANDROID_TEST_IME_SETTINGS_KEYS,
   listAndroidAdbSerialsQuick,
   observeAndroidAdbDevices,
-  readAndroidDefaultInputMethod,
   restoreAndroidTestIme,
   restoreOrphanedAndroidTestImeOnDaemonStartup,
   isAndroidTestImeActive,
@@ -244,6 +248,7 @@ export {
   type AndroidFramePerfSample,
 } from './perf-frame.ts';
 export type {
+  AndroidNativePerfOptions,
   AndroidNativePerfStartResult,
   AndroidNativePerfStopResult,
 } from './perf-native-types.ts';
@@ -302,7 +307,8 @@ export {
   parseAndroidSnapshotHelperManifest as parseAndroidHelperManifest,
   resetAndroidSnapshotHelperSessions,
   stopAndroidSnapshotHelperSession,
-  stopAndroidSnapshotHelperSessionForDevice,
+  stopAndroidHostSnapshotHelperSession,
+  closeAndroidAdbRoute,
   captureAndroidSnapshotWithHelperSession,
   type AndroidSnapshotHelperArtifact,
   type AndroidSnapshotHelperInstallPolicy,
@@ -311,10 +317,7 @@ export {
 } from './snapshot-helper.ts';
 export { resetAndroidSnapshotHelperInstallCache } from './snapshot-helper-install.ts';
 export { runAndroidSnapshotHelperSessionTouchCommand } from './snapshot-helper-session.ts';
-export {
-  resetAndroidSnapshotHelperRuntime,
-  retireAndroidSnapshotHelperAfterContentFailure,
-} from './snapshot-helper-runtime.ts';
+export { resetAndroidSnapshotHelperRuntime } from './snapshot-helper-runtime.ts';
 export {
   ANDROID_SNAPSHOT_HELPER_CAPTURE_PHASE,
   ANDROID_SNAPSHOT_HELPER_SESSION_CAPTURE_PHASE,
@@ -345,6 +348,7 @@ export type {
 } from './snapshot-helper-types.ts';
 export type { AndroidImeHelperArtifact, AndroidImeHelperManifest } from './helper-artifacts.ts';
 export type { AndroidAdbEnvironment, AndroidAdbFileHost, AndroidAdbHost } from './adb-host.ts';
+export { excludeAndroidHostSerial } from './adb-failure.ts';
 export { ensureAndroidSdkPathConfigured } from './sdk.ts';
 export { fillAndroid, typeAndroid } from './text-input.ts';
 export {
@@ -367,7 +371,7 @@ export {
   type AndroidTouchPlan,
 } from './touch-plan-lowering.ts';
 export {
-  androidUiNodes,
+  androidUiHierarchyEntries,
   buildUiHierarchySnapshot,
   parseUiHierarchyTree,
   type AndroidBuiltSnapshot,
@@ -392,6 +396,13 @@ export async function createAndroidAppDeploymentOperations(
 ) {
   const { createAndroidAppDeploymentOperations: bind } = await import('./deployment/runtime.ts');
   return bind(params);
+}
+
+export async function createLeaseAndroidAppLogRuntime(
+  ...params: Parameters<typeof import('./logs/runtime.ts').createLeaseAndroidAppLogRuntime>
+) {
+  const { createLeaseAndroidAppLogRuntime: create } = await import('./logs/runtime.ts');
+  return create(...params);
 }
 
 export async function createAndroidPerfOperations(

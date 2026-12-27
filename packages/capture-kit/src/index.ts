@@ -21,6 +21,7 @@ export {
 } from './app-log-process-recovery.ts';
 export {
   createPidScopedAppLogRuntimeOwner,
+  firstNumericAppLogPid,
   resolveFirstNumericAppLogPid,
 } from './app-log-pid-runtime.ts';
 export { appLogCommandSucceeded, bestEffortAppLogCheck } from './app-log-probe.ts';
@@ -30,6 +31,7 @@ export {
 } from './app-log-session-artifacts.ts';
 export {
   mergeNetworkScans,
-  readRecentNetworkTrafficFromText,
+  readNetworkScan,
+  readRecentNetworkScan,
   type NetworkScan,
 } from './network-traffic.ts';

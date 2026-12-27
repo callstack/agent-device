@@ -254,7 +254,7 @@ export function booleanField(description?: string): CommandField<boolean> {
  * snapshot…')` — restates two facts the option already declared: its value type
  * (`type: 'boolean'` on the `FlagDefinition`) and its description, as a second,
  * differently-worded copy of the same sentence. Neither copy decides anything
- * and both drift: `open --foreground` had one description rewritten across four
+ * and both drift: one open option had its description rewritten across four
  * files at once because no file owned it.
  *
  * Derived here instead:
@@ -301,6 +301,8 @@ function buildOptionField(definition: FlagDefinition): CommandField<unknown> {
       return integerField(description, bounds) as CommandField<unknown>;
     case 'number':
       return numberField(description, bounds) as CommandField<unknown>;
+    case 'stringList':
+      return stringArrayField(description) as CommandField<unknown>;
     case 'string':
       return stringField(description) as CommandField<unknown>;
     case 'enum':
@@ -426,6 +428,9 @@ export function leaseDeviceSpecFields() {
     imageTag: leaseDeviceSpecField('imageTag'),
     deviceMode: leaseDeviceSpecField('deviceMode'),
     deviceBaseline: leaseDeviceSpecField('deviceBaseline'),
+    deviceNeeds: retiredField(
+      'deviceNeeds is only supported during lease allocation. Pass it to leases.allocate or use --device-needs with a CLI proxy connection.',
+    ),
     physical: leaseDeviceSpecField('physical'),
   };
 }

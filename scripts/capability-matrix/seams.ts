@@ -6,9 +6,8 @@
 // no daemon, no credentials, and no network. Nothing here talks to a provider.
 
 import moduleHooks from 'node:module';
-import { createAgentBrowserWebProvider, withWebProvider } from '@agent-device/platform-web';
-import { createWebInteractor } from '@agent-device/platform-web/interactor';
-import type { RunHostCommand } from '@agent-device/provider-webdriver';
+import { webSelectionFixture } from '../../src/platform-runtime-web-provider.fixtures.ts';
+import type { RunHostCommand } from '@agent-device/plugins/host';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { resolveWebNetworkTransport } from '../../src/platform-runtime-network-web-transport.ts';
@@ -43,11 +42,9 @@ function inert(pathname: string): unknown {
 // The daemon answers web facts through the agent-browser provider it composes
 // into every web request (src/platform-runtime/request-providers.ts); the seam
 // builds the same provider, so the provider's own surface decides each cell.
-async function matrixWebProvider() {
-  return await createAgentBrowserWebProvider({ host: HOST_ENVIRONMENT });
-}
-
-const HOST_ENVIRONMENT: HostEnvironment = { env: {} } as unknown as HostEnvironment;
+const HOST_ENVIRONMENT: HostEnvironment = { env: {}, cwd: process.cwd() };
+const web = webSelectionFixture(HOST_ENVIRONMENT);
+const webRegistration = web.get();
 
 const localProcessTransport = Object.freeze({
   mode: 'local' as const,
@@ -64,21 +61,27 @@ const localProcessTransport = Object.freeze({
  * transport built from the same agent-browser provider the daemon composes, a
  * web interactor through the production web interactor factory, and the local
  * app-log process transport the daemon hands every non-Android device and the
- * unscoped Android path alike. The Android clipboard probe answers the AOSP
- * behaviour the row's note marks; no real device backs it. Every other seam is
+ * unscoped Android path alike. The Android clipboard probes model a read-capable
+ * active test IME and a working shell write command. Every other seam is
  * inert, and reading one fails the run.
  */
 export function createStubHost(): PlatformRuntimeHost {
   const real = {
     hostEnvironment: HOST_ENVIRONMENT,
-    androidTools: { probeClipboardShellSupport: async () => 'supported' as const },
+    androidTools: {
+      probeClipboardRead: async () => 'supported' as const,
+      probeClipboardShellSupport: async () => 'supported' as const,
+    },
     processTransports: { resolve: async () => localProcessTransport },
     networkTransports: {
       // Scoped exactly like the web recording seam: inside a web request the
       // daemon's default provider is scoped, and the production resolver reads
       // that scope to choose its mode, so the fact must be collected the same way.
       resolve: async (device: Parameters<typeof resolveWebNetworkTransport>[0]) =>
-        await withWebProvider(await matrixWebProvider(), () => resolveWebNetworkTransport(device)),
+        await webRegistration.withRequestProvider(
+          await webRegistration.operations.createProvider('default'),
+          () => resolveWebNetworkTransport(device, web),
+        ),
     },
     screenRecording: {
       apple: {
@@ -90,15 +93,16 @@ export function createStubHost(): PlatformRuntimeHost {
         // Inside a web request the daemon scopes its default provider, so the
         // matrix scopes it the same way before asking the production resolver.
         resolve: async (device: Parameters<typeof resolveWebScreenRecordingTransport>[0]) =>
-          await withWebProvider(await matrixWebProvider(), () =>
-            resolveWebScreenRecordingTransport(device),
+          await webRegistration.withRequestProvider(
+            await webRegistration.operations.createProvider('default'),
+            () => resolveWebScreenRecordingTransport(device, web),
           ),
       },
     },
     localInteractors: {
       // The production web plugin path: the factory composes the default
       // agent-browser provider from this host when none is scoped.
-      resolve: async () => await createWebInteractor(HOST_ENVIRONMENT),
+      resolve: webRegistration.createInteractor,
     },
   };
   return new Proxy(real, {
@@ -137,7 +141,7 @@ export class NotFoundError extends Error {}
 
 const limrunInstanceClientStub = `
 const handlers = {
-  deviceInfo: { model: "iPhone", screenWidth: 393, screenHeight: 852 },
+  deviceInfo: { model: "iPhone", osVersion: "27.0", screenWidth: 393, screenHeight: 852 },
   disconnect: async () => {},
 };
 export const createInstanceClient = async () => handlers;

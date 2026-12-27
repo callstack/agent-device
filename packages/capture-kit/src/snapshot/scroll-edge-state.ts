@@ -1,8 +1,11 @@
 import { AppError } from '@agent-device/kernel/errors';
-import type { ScrollMovementObservation } from '@agent-device/contracts/scroll-command';
+import type {
+  ScrollContainerTarget,
+  ScrollMovementObservation,
+} from '@agent-device/contracts/scroll-command';
 import { SCROLL_REASONS } from '@agent-device/contracts/scroll-reasons';
 import type { ScrollDirection } from '@agent-device/contracts/scroll-gesture';
-import type { Point, RawSnapshotNode, Rect, SnapshotNode } from '@agent-device/kernel/snapshot';
+import type { Point, RawSnapshotNode, SnapshotNode } from '@agent-device/kernel/snapshot';
 
 export type ScrollEdge = 'top' | 'bottom';
 
@@ -16,17 +19,10 @@ export function verticalEdgeFor(direction: ScrollDirection): ScrollEdge | undefi
   return undefined;
 }
 
-export type ScrollEdgeState = {
+export type ScrollEdgeState = ScrollContainerTarget & {
   canScroll: boolean;
   emptySnapshot: boolean;
   scope?: string;
-  /**
-   * The frame of the container every other field on this record describes, absent when the tree
-   * named no usable scroll container at all. Without it `canScroll: false` cannot be read as
-   * "already at this edge": a tree that names no scroller and a scroller with nothing left to
-   * reveal answer the same way, and only one of them is the end of the content (#2714).
-   */
-  containerRect?: Rect;
   /**
    * A cheap signature of what is on screen right now. Two consecutive captures with the same
    * fingerprint but `canScroll` still true mean the scroll did not move the container — the actuator
@@ -53,6 +49,8 @@ function isScrollEdgeRefused(
 }
 
 export type ScrollEdgeTarget = {
+  avoidOverlays?: boolean;
+  preferredScope?: string;
   point?: Point;
   nodeIndex?: number;
 };
@@ -81,7 +79,10 @@ export async function captureScrollEdgeState(params: {
   try {
     const nodes = await captureNodes(scope);
     const { analyzeScrollEdgeState } = await import('./scroll-edge-state/selection.ts');
-    state = analyzeScrollEdgeState(nodes, edge, target);
+    state = analyzeScrollEdgeState(nodes, edge, {
+      ...target,
+      preferredScope: target.preferredScope ?? scope,
+    });
   } catch (error) {
     // A typed failure (request cancel, device loss, runner refusal) already names its reason.
     if (error instanceof AppError) throw error;
@@ -105,6 +106,29 @@ export async function readScrollEdgeState(
 ): Promise<ScrollEdgeState> {
   const { analyzeScrollEdgeState } = await import('./scroll-edge-state/selection.ts');
   return analyzeScrollEdgeState(nodes, edge, target);
+}
+
+/** Resolve the swipe geometry without computing a movement fingerprint or taking another capture. */
+export async function readScrollContainerTarget(
+  nodes: readonly SnapshotNode[],
+  edge: ScrollEdge,
+  avoidOverlays: boolean,
+): Promise<ScrollContainerTarget> {
+  const { analyzeScrollContainerTarget } = await import('./scroll-edge-state/selection.ts');
+  return analyzeScrollContainerTarget(nodes, edge, avoidOverlays);
+}
+
+/**
+ * The element a swipe starting at `point` lands on in place of the scroll container this tree
+ * resolves for `edge`, or undefined when the start point reaches the container. Pure: no capture.
+ */
+export async function readSwipeStartOccluder(
+  nodes: readonly (RawSnapshotNode | SnapshotNode)[],
+  edge: ScrollEdge,
+  point: Point,
+): Promise<SnapshotNode | undefined> {
+  const { analyzeSwipeStartOccluder } = await import('./scroll-edge-state/selection.ts');
+  return analyzeSwipeStartOccluder(nodes, edge, point);
 }
 
 /**
@@ -168,11 +192,13 @@ export async function runScrollPasses<TObservation, TAccepted, TResult>(params: 
   decide: (
     observation: TAccepted,
     passes: number,
-  ) => Promise<{ stop: true } | { stop: false; fingerprint?: string }>;
+  ) => Promise<
+    { stop: true } | { stop: false; fingerprint?: string; target?: ScrollContainerTarget }
+  >;
   passLimit: number;
   passLimitError: (passes: number) => AppError;
   noProgressError: (passes: number) => AppError;
-  scroll: () => Promise<TResult>;
+  scroll: (target?: ScrollContainerTarget) => Promise<TResult>;
   /**
    * Waits for the previous fling to come to rest before the next capture. A rubber-banded scroll
    * moves back and forth for a beat after a fling; capturing mid-bounce makes every pass look new and
@@ -196,37 +222,58 @@ export async function runScrollPasses<TObservation, TAccepted, TResult>(params: 
     pushScrollSurfaceSignature(recentSignatures, decision.fingerprint, SCROLL_EDGE_STUCK_WINDOW);
     if (scrollSurfaceIsStuck(recentSignatures)) throw params.noProgressError(passes);
     params.signal?.throwIfAborted();
-    result = await scroll();
+    result = await scroll(decision.target);
     passes += 1;
     params.signal?.throwIfAborted();
     await settleAfterPass?.();
   }
 }
 
+function withEdgeEvidence(broad: ScrollEdgeState, scoped: ScrollEdgeState): ScrollEdgeState {
+  return { ...broad, canScroll: scoped.canScroll, fingerprint: scoped.fingerprint };
+}
+
 export async function runScrollEdgePasses<TResult>(params: {
   signal?: AbortSignal;
   edge: ScrollEdge;
-  captureState: (scope?: string) => Promise<ScrollEdgeObservation>;
-  scroll: () => Promise<TResult>;
+  avoidOverlays?: boolean;
+  captureState: (scope?: string, preferredScope?: string) => Promise<ScrollEdgeObservation>;
+  scroll: (target?: ScrollContainerTarget) => Promise<TResult>;
   /** The rest-wait, handed the scope the loop is deciding on so it watches the same container. */
   settleAfterPass?: (scope: string | undefined) => Promise<void>;
 }): Promise<{ passes: number; result?: TResult }> {
   const { edge, captureState, scroll, settleAfterPass } = params;
-  // The first capture discovers the container; every later one reads the scope the previous state
-  // named, so the loop verifies against the scroller it decided on rather than the whole tree.
-  let scope: string | undefined;
-  let discovered = false;
-  const observe = async (): Promise<ScrollEdgeObservation> => {
-    let observation = await captureState(scope);
-    if (!discovered) {
-      discovered = true;
-      if (!isScrollEdgeRefused(observation) && observation.scope) {
-        params.signal?.throwIfAborted();
-        observation = await captureState(observation.scope);
+  // The full tree owns both the list bounds and its siblings. A scoped capture
+  // supplies only the edge and progress evidence for the same list.
+  const verifyDiscovery = async (broad: ScrollEdgeState): Promise<ScrollEdgeObservation> => {
+    if (!broad.scope) return broad;
+    params.signal?.throwIfAborted();
+    const scoped = await captureState(broad.scope);
+    if (isScrollEdgeRefused(scoped) || !params.avoidOverlays) return scoped;
+    const confirmed = scoped.scope === broad.scope;
+    if (confirmed) {
+      if (!scoped.canScroll) return withEdgeEvidence(broad, scoped);
+      const { areCapturedRectsAtSamePosition } = await import('@agent-device/kernel/rect-center');
+      if (areCapturedRectsAtSamePosition(broad.containerRect, scoped.containerRect)) {
+        return withEdgeEvidence(broad, scoped);
       }
     }
-    if (!isScrollEdgeRefused(observation)) scope = observation.scope;
-    return observation;
+    params.signal?.throwIfAborted();
+    const fresh = await captureState(undefined, broad.scope);
+    if (isScrollEdgeRefused(fresh) || !confirmed || fresh.scope !== broad.scope) return fresh;
+    return withEdgeEvidence(fresh, scoped);
+  };
+  let scope: string | undefined;
+  const observe = async (): Promise<ScrollEdgeObservation> => {
+    const state = await captureState(scope);
+    if (isScrollEdgeRefused(state)) return state;
+    if (!scope) return await verifyDiscovery(state);
+    if (!params.avoidOverlays || !state.canScroll) return state;
+    params.signal?.throwIfAborted();
+    const broad = await captureState(undefined, scope);
+    if (isScrollEdgeRefused(broad)) return broad;
+    if (broad.scope === scope && state.scope === scope) return withEdgeEvidence(broad, state);
+    return await verifyDiscovery(broad);
   };
   return await runScrollPasses({
     signal: params.signal,
@@ -235,10 +282,13 @@ export async function runScrollEdgePasses<TResult>(params: {
       if (isScrollEdgeRefused(observation)) {
         throw buildScrollEdgeCaptureError(edge, observation.refused);
       }
+      scope = observation.scope;
       return observation;
     },
     decide: async (state) =>
-      state.canScroll ? { stop: false, fingerprint: state.fingerprint } : { stop: true },
+      state.canScroll
+        ? { stop: false, fingerprint: state.fingerprint, target: state }
+        : { stop: true },
     passLimit: SCROLL_EDGE_PASS_LIMIT,
     passLimitError: (passes) =>
       new AppError(
@@ -303,24 +353,24 @@ export function formatScrollEdgeMessage(params: {
   if (movement === 'unchanged') {
     return `Scrolled ${direction} and the visible content did not change`;
   }
-  if (pixels !== undefined) return `Scrolled ${direction} by ${honoredPixels ?? pixels}px`;
-  if (amount !== undefined) {
-    return honoredPixels === undefined
-      ? `Scrolled ${direction} by ${amount}`
-      : `Scrolled ${direction} by ${amount} of the viewport (${honoredPixels}px)`;
-  }
-  return `Scrolled ${direction}`;
+  const gesture = direction + scrollDistanceSuffix(amount, pixels, honoredPixels);
+  return movement === undefined || movement === 'unobserved'
+    ? `Sent a scroll ${gesture}. Movement was not verified.`
+    : `Scrolled ${gesture}`;
 }
 
-/**
- * What a caller does next when a scroll moved nothing while the container still had content to
- * reveal: one hint, because every loop that notices has the same recovery.
- *
- * `targetDirectly` names the form the failing command has for reaching an inner scroller — `scroll
- * --until` already IS that form, so it says only "target it directly". The raw-drag sentence belongs
- * only where the command can say where a swipe would land: a tvOS scroll is a remote keypress with no
- * coordinates to name, and advice nobody can follow is noise.
- */
+function scrollDistanceSuffix(amount?: number, pixels?: number, honoredPixels?: number): string {
+  if (pixels !== undefined) return ` by ${honoredPixels ?? pixels}px`;
+  if (amount === undefined) return '';
+  return honoredPixels === undefined
+    ? ` by ${amount}`
+    : ` by ${amount} of the viewport (${honoredPixels}px)`;
+}
+
+export const SCROLL_GESTURE_HINT =
+  'For a controlled scroll, start gesture pan inside the list. If the list ignores it, try swipe x1 y1 x2 y2. This fling can coast.';
+
+/** Remote keypresses have no coordinates, so omit the gesture advice for those callers. */
 export function scrollNoProgressHint(
   params: Readonly<{ targetDirectly?: string; rawDrag?: boolean }> = {},
 ): string {
@@ -331,11 +381,7 @@ export function scrollNoProgressHint(
   const reached =
     `The scroll is not reaching this container. If a field is focused, dismiss the keyboard first; ` +
     `if it is nested inside another scroller, ${target}.`;
-  if (params.rawDrag === false) return reached;
-  return (
-    reached +
-    ` Some lists ignore synthesized scrolls — a raw drag moves them: swipe x1 y1 x2 y2 started inside the list.`
-  );
+  return params.rawDrag === false ? reached : `${reached} ${SCROLL_GESTURE_HINT}`;
 }
 
 export function buildScrollEdgeCaptureError(

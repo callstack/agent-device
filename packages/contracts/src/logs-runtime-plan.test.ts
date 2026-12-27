@@ -10,7 +10,7 @@ import {
 const appLogInspectUse = resolveLogsRuntimePlan({ action: 'path' }).use;
 const appLogDoctorUse = resolveLogsRuntimePlan({ action: 'doctor' }).use;
 
-test('normalizes all seven logs plans with their exact non-superset runtime use', () => {
+test('normalizes all eight logs plans with their exact non-superset runtime use', () => {
   const startUse = resolveLogsRuntimePlan({ action: 'start' }).use;
   assert.deepEqual(resolveLogsRuntimePlan({}), {
     kind: 'path',
@@ -35,6 +35,13 @@ test('normalizes all seven logs plans with their exact non-superset runtime use'
   assert.deepEqual(resolveLogsRuntimePlan({ action: 'mark', marker: 'checkpoint' }), {
     kind: 'mark',
     marker: 'checkpoint',
+    requiresAppSession: false,
+    use: appLogInspectUse,
+  });
+  assert.deepEqual(resolveLogsRuntimePlan({ action: 'read', limit: '25', cursor: '0-0-12' }), {
+    kind: 'read',
+    limit: '25',
+    cursor: '0-0-12',
     requiresAppSession: false,
     use: appLogInspectUse,
   });

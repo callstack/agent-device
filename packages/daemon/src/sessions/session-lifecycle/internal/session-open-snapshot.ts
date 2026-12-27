@@ -1,0 +1,220 @@
+import type { DaemonResponse } from '@agent-device/kernel/contracts';
+import type { DaemonPlatformServices } from '../../../core/platform-services.ts';
+import {
+  normalizeError,
+  type NormalizedError,
+  type ReasonTable,
+} from '@agent-device/kernel/errors';
+import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
+import { readSerializedSnapshotCaptureAnnotations } from '@agent-device/contracts/capture';
+import { isDeepLinkTarget } from '@agent-device/contracts/command';
+import { openSnapshotFailureUse } from '@agent-device/contracts/application-lifecycle-runtime-plan';
+import type { OpenApplicationOutcome } from '@agent-device/contracts/application-lifecycle-runtime';
+import type { CreateDaemonCommandSurface } from '@agent-device/contracts/daemon-command-surface';
+import { dispatchSnapshotViaRuntime } from '../../snapshot-runtime.ts';
+import type { SessionRef } from '../../../core/session-state.ts';
+import type { SessionStore } from '../../../core/session-store.ts';
+import type { DaemonRequest } from '../../../core/daemon-request.ts';
+import type {
+  BindDeviceRuntime,
+  InspectDeviceRuntimeFacts,
+} from '../../../core/request-runtime-binding.ts';
+import { isTvOsDevice } from '@agent-device/kernel/device';
+import { readResponseWarnings } from '@agent-device/kernel/success-text';
+
+const OPEN_SNAPSHOT_REASONS = {
+  // The initial snapshot failed or did not show the app, and the platform confirmed that the app exited. The session remains open.
+  exited: { reason: 'app_exited_after_launch' },
+} as const satisfies ReasonTable<'open'>;
+
+/**
+ * Whether an open returns its first interactive snapshot. An open that names an app, a URL, a
+ * surface, or a relaunch of the session app produces a screen the caller acts on next. An open with
+ * no target is device and session setup (a device claim, web's blank page), so it captures nothing.
+ * `--no-snapshot` (`snapshot: false`) opts out for callers that discard the tree.
+ */
+export function openComposesInitialSnapshot(req: DaemonRequest): boolean {
+  if (req.flags?.snapshot === false) return false;
+  return Boolean(req.positionals?.[0] || req.flags?.surface || req.flags?.relaunch);
+}
+
+type OpenSnapshotParams = {
+  createCommandSurface: CreateDaemonCommandSurface;
+  req: DaemonRequest;
+  ref: SessionRef;
+  logPath: string;
+  sessionStore: SessionStore;
+  openResponse: DaemonResponse;
+  launchedAtMs: number | undefined;
+  /** The launch already proved how it ended, so the exit needs no state read. */
+  endedBy?: OpenApplicationOutcome['endedBy'];
+  inspectFacts: InspectDeviceRuntimeFacts;
+  platformServices: DaemonPlatformServices;
+  bindDevice: BindDeviceRuntime;
+};
+
+/** Use the same ref-issuing path as snapshot -i. A failed capture must preserve the open session (#1670). */
+export async function composeOpenWithInitialSnapshot(
+  params: OpenSnapshotParams,
+): Promise<DaemonResponse> {
+  const { req, ref, logPath, sessionStore, openResponse } = params;
+  if (!openResponse.ok) return openResponse;
+  // A snapshot can launch the stopped target without its URL while PineBoard is still presenting.
+  if (openResponse.data?.launchConfirmationProbeFailure && isTvOsDevice(ref.session.device)) {
+    return openResponse;
+  }
+
+  let snapshotResponse: DaemonResponse;
+  try {
+    snapshotResponse = await dispatchSnapshotViaRuntime({
+      createCommandSurface: params.createCommandSurface,
+      req: {
+        ...req,
+        command: 'snapshot',
+        positionals: [],
+        // The promised composition IS `snapshot -i`: the CLI maps `-i` to
+        // `snapshotInteractiveOnly` (flag-definitions-workflow.ts), which is the
+        // key the snapshot runtime reads as `interactiveOnly`.
+        flags: { ...req.flags, snapshotInteractiveOnly: true, noRecord: true },
+      },
+      sessionName: ref.address,
+      sessionRef: ref,
+      logPath,
+      sessionStore,
+      inspectFacts: params.inspectFacts,
+      platformServices: params.platformServices,
+      bindDevice: params.bindDevice,
+    });
+  } catch (error) {
+    snapshotResponse = { ok: false, error: normalizeError(error) };
+  }
+  if (snapshotResponse.ok) {
+    return openWithCapturedSnapshot(params, openResponse.data, snapshotResponse.data);
+  }
+  const exit = await confirmedExit(params, openResponse.data);
+  return openWithInitialSnapshotFailure(openResponse.data, snapshotResponse.error, exit);
+}
+
+type ConfirmedExit = { hint: string | undefined };
+
+async function openWithCapturedSnapshot(
+  params: OpenSnapshotParams,
+  openData: Record<string, unknown> | undefined,
+  snapshot: Record<string, unknown> | undefined,
+): Promise<DaemonResponse> {
+  if (snapshot && lacksOpenedAndroidApp(snapshot, params.ref.session.appBundleId)) {
+    const exit = await confirmedExit(params, openData);
+    if (exit) {
+      return openWithInitialSnapshotFailure(
+        openData,
+        {
+          code: 'COMMAND_FAILED',
+          message: 'The app exited, so the initial interactive snapshot does not show it.',
+        },
+        exit,
+      );
+    }
+  }
+  return { ok: true, data: { ...openData, snapshot } };
+}
+
+function lacksOpenedAndroidApp(
+  snapshot: Record<string, unknown>,
+  appBundleId: string | undefined,
+): boolean {
+  const { androidSnapshot } = readSerializedSnapshotCaptureAnnotations(snapshot);
+  if (!androidSnapshot || androidSnapshot.foregroundWindowPackage === appBundleId) return false;
+  const nodes = Array.isArray(snapshot.nodes) ? snapshot.nodes : [];
+  return !nodes.some((node: { bundleId?: unknown }) => node.bundleId === appBundleId);
+}
+
+async function confirmedExit(
+  { ref, req, bindDevice, launchedAtMs, endedBy }: OpenSnapshotParams,
+  data: Record<string, unknown> | undefined,
+): Promise<ConfirmedExit | undefined> {
+  const session = ref.session;
+  if (!session.appBundleId || !data || session.appBundleId !== data.appBundleId) return;
+  if (hasUnresolvedAppTarget(ref, req, data)) return;
+  // Only an owner that reports the launch can confirm how it ended on Android.
+  if (session.device.platform === 'android' && launchedAtMs === undefined && !endedBy) return;
+  try {
+    const { operations, facts } = await bindDevice(session.device, openSnapshotFailureUse);
+    const { appBundleId } = session;
+    const readState = async () => await operations.appState?.({ appBundleId, launchedAtMs });
+    if (endedBy || (await readState())?.applicationState === 'notRunning') {
+      return {
+        hint: exitEvidenceHint(
+          ref.address,
+          appBundleId,
+          facts.pullDebugCrashes.available,
+          facts.appLogStart.available,
+        ),
+      };
+    }
+  } catch {
+    // State reads are best effort. A lost runner cannot establish that the app exited.
+    return;
+  }
+}
+
+// A URL may still be awaiting confirmation or may have opened an app other than the session app.
+function hasUnresolvedAppTarget(
+  ref: SessionRef,
+  req: DaemonRequest,
+  data: Record<string, unknown>,
+): boolean {
+  const session = ref.session;
+  return Boolean(
+    data.launchConfirmation === 'unanswered' ||
+    data.launchConfirmationProbeFailure ||
+    session.appProvenance ||
+    (session.surface && session.surface !== 'app') ||
+    isDeepLinkTarget(req.positionals?.[0] ?? ''),
+  );
+}
+
+function exitEvidenceHint(
+  address: string,
+  appBundleId: string,
+  canPullCrashes: boolean,
+  canStartLogs: boolean,
+): string | undefined {
+  const target = ` --session ${shellQuoteIfNeeded(address)}`;
+  if (canPullCrashes) return `Run agent-device debug crashes${target}`;
+  if (!canStartLogs) return;
+  const app = shellQuoteIfNeeded(appBundleId);
+  return `Run agent-device logs clear --restart${target}, then agent-device open ${app} --relaunch${target}, then agent-device logs path${target} (or agent-device logs read${target} for a remote daemon).`;
+}
+
+function openWithInitialSnapshotFailure(
+  openData: Record<string, unknown> | undefined,
+  error: NormalizedError,
+  exit: ConfirmedExit | undefined,
+): DaemonResponse {
+  const initialSnapshotError = exit
+    ? {
+        ...error,
+        hint: exit.hint,
+        details: {
+          ...error.details,
+          ...(error.details?.reason ? { snapshotReason: error.details.reason } : {}),
+          reason: OPEN_SNAPSHOT_REASONS.exited.reason,
+        },
+      }
+    : error;
+  return {
+    ok: true,
+    data: {
+      ...openData,
+      warnings: [
+        ...readResponseWarnings(openData),
+        exit
+          ? ['The session is open, but the app exited after launch.', exit.hint]
+              .filter(Boolean)
+              .join(' ')
+          : `The session is open, but the initial interactive snapshot failed (${error.code}: ${error.message}). Run: agent-device snapshot -i`,
+      ],
+      initialSnapshotError,
+    },
+  };
+}

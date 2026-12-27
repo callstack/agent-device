@@ -1,3 +1,4 @@
+import type { WebPlatformSelection } from '@agent-device/contracts/platform-plugin';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { OwnedProcessRecordWriter } from '@agent-device/contracts/platform-runtime-host';
 import type { ScreenRecordingRuntimeHost } from '@agent-device/contracts/screen-recording-runtime-host';
@@ -6,6 +7,7 @@ import type { ScreenRecordingRuntimeHost } from '@agent-device/contracts/screen-
 export function createScreenRecordingRuntimeHost(options: {
   ownedProcesses?: OwnedProcessRecordWriter;
   host: HostEnvironment;
+  web?: WebPlatformSelection;
 }): ScreenRecordingRuntimeHost {
   const host = options.host;
   const android: ScreenRecordingRuntimeHost['android'] = Object.freeze({
@@ -19,10 +21,15 @@ export function createScreenRecordingRuntimeHost(options: {
     resolve: async (device) => {
       const { resolveWebScreenRecordingTransport } =
         await import('./platform-runtime-screen-recording-web-host.ts');
-      return await resolveWebScreenRecordingTransport(device);
+      return await resolveWebScreenRecordingTransport(device, options.web);
     },
   });
   const outputs: ScreenRecordingRuntimeHost['outputs'] = Object.freeze({
+    sha256: async (filePath) => {
+      const { createScreenRecordingOutputHost } =
+        await import('./platform-runtime-screen-recording-output-host.ts');
+      return await createScreenRecordingOutputHost().sha256(filePath);
+    },
     prepare: async (outputPath) => {
       if (!outputPath.toLowerCase().endsWith('.webm')) {
         const { prepareVideoValidator } = await import('@agent-device/capture-kit/recording-video');
@@ -64,7 +71,6 @@ export function createScreenRecordingRuntimeHost(options: {
   return Object.freeze({
     apple: createLazyAppleHost(host),
     android,
-    harmony: createLazyHarmonyHost(),
     web,
     outputs,
     finalize,
@@ -96,29 +102,5 @@ function createLazyAppleHost(host: HostEnvironment): ScreenRecordingRuntimeHost[
     captureClockAnchor: async (device, appBundleId, signal, requestId) =>
       await (await load()).captureClockAnchor(device, appBundleId, signal, requestId),
     isRunnerBundleId: async (bundleId) => await (await load()).isRunnerBundleId(bundleId),
-  });
-}
-
-function createLazyHarmonyHost(): ScreenRecordingRuntimeHost['harmony'] {
-  const load = async () => {
-    const { createHarmonyScreenRecordingHost } =
-      await import('./platform-runtime-screen-recording-harmony-host.ts');
-    return createHarmonyScreenRecordingHost();
-  };
-  return Object.freeze({
-    start: async (device, fileName) => await (await load()).start(device, fileName),
-    stop: async (device, signal) => await (await load()).stop(device, signal),
-    findMedia: async (device, fileName, signal) =>
-      await (await load()).findMedia(device, fileName, signal),
-    stageMedia: async (device, input, signal) =>
-      await (await load()).stageMedia(device, input, signal),
-    stagedFileSize: async (device, remotePath, signal) =>
-      await (await load()).stagedFileSize(device, remotePath, signal),
-    pull: async (device, input, signal) => await (await load()).pull(device, input, signal),
-    exportSha256: async (outputPath) => await (await load()).exportSha256(outputPath),
-    remove: async (device, remotePath, signal) =>
-      await (await load()).remove(device, remotePath, signal),
-    removeMedia: async (device, mediaUri, signal) =>
-      await (await load()).removeMedia(device, mediaUri, signal),
   });
 }

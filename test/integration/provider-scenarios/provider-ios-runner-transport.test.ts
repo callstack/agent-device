@@ -31,6 +31,7 @@ const DEVICE: DeviceInfo = {
   kind: 'simulator',
   target: 'mobile',
   booted: true,
+  osVersion: '27.0',
 };
 
 type RecordedRunnerCall = { command: RunnerCommand; options: AppleRunnerCommandOptions };
@@ -225,6 +226,24 @@ test('daemon direct runner routes reach the provider transport through the reque
     );
 
     calls.runner.length = 0;
+    const press = assertRpcOk(
+      await daemon.callCommand(
+        'keyboard',
+        ['press', 'z'],
+        { ...flags, modifiers: 'command,shift' },
+        {
+          meta: leaseMeta(lease.leaseId),
+        },
+      ),
+    );
+    assert.deepEqual(press.modifiers, ['command', 'shift']);
+    const shortcut = calls.runner.find((call) => call.command.command === 'keyboardPress');
+    assert.equal(shortcut?.command.appBundleId, 'com.example.app');
+    assert.deepEqual(shortcut?.command.keyboardPress, {
+      key: 'z',
+      modifiers: ['command', 'shift'],
+    });
+
     const keyboardMeta = { ...leaseMeta(lease.leaseId), requestId: 'req-keyboard-1' };
     assertRpcOk(await daemon.callCommand('keyboard', ['dismiss'], flags, { meta: keyboardMeta }));
     const dismiss = calls.runner.find((call) => call.command.command === 'keyboardDismiss');
@@ -236,6 +255,51 @@ test('daemon direct runner routes reach the provider transport through the reque
     );
   });
 });
+
+test.each([
+  ['interactor', createInteractorSeamWorld],
+  ['request scope', createRequestScopeWorld],
+] as const)(
+  'provider %s reads VoiceOver in the same app session as keyboard navigation',
+  async (_seam, world) => {
+    await withProviderScenarioResource(world, async ({ daemon, calls }) => {
+      const lease = await allocateLease(daemon);
+      const flags = leaseFlags(lease.leaseId);
+      assertRpcOk(
+        await daemon.callCommand('open', ['com.example.app'], flags, {
+          meta: leaseMeta(lease.leaseId),
+        }),
+      );
+
+      calls.runner.length = 0;
+      for (const key of ['right', 'left']) {
+        assertRpcOk(
+          await daemon.callCommand(
+            'keyboard',
+            ['press', key],
+            { ...flags, modifiers: 'control,option' },
+            { meta: leaseMeta(lease.leaseId) },
+          ),
+        );
+        const meta = { ...leaseMeta(lease.leaseId), requestId: `req-voiceover-${key}` };
+        const data = assertRpcOk(await daemon.callCommand('voiceover', [], flags, { meta }));
+        assert.deepEqual(data, { enabled: true, speech: 'Provider Ready' });
+      }
+      assert.deepEqual(
+        calls.runner.map(({ command }) => command.command),
+        ['keyboardPress', 'voiceover', 'keyboardPress', 'voiceover'],
+      );
+      for (const [index, key] of ['right', 'left'].entries()) {
+        const press = calls.runner[index * 2]!;
+        const read = calls.runner[index * 2 + 1]!;
+        assert.deepEqual(press.command.keyboardPress, { key, modifiers: ['control', 'option'] });
+        assert.equal(press.command.appBundleId, 'com.example.app');
+        assert.equal(read.command.appBundleId, 'com.example.app');
+        assert.equal(read.options.requestId, `req-voiceover-${key}`);
+      }
+    });
+  },
+);
 
 // Per-request RunnerContext threading: the daemon builds the interactor per
 // request, so runner calls carry the request's id (cancellation/accounting)
@@ -422,6 +486,8 @@ function runnerResultFor(command: RunnerCommand): Record<string, unknown> {
           },
         ],
       };
+    case 'voiceover':
+      return { enabled: true, speech: 'Provider Ready' };
     case 'tap':
       return { x: command.x, y: command.y };
     default:

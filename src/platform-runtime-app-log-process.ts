@@ -11,6 +11,8 @@ import type {
   HostCommandResult,
 } from '@agent-device/contracts/platform-runtime-host';
 import { decodeAppLogProcessMarker } from '@agent-device/capture-kit';
+import { decodeAppLogLifetimeId } from '@agent-device/capture-kit/app-log-lifetime-id';
+import { appLogResourceStore } from '@agent-device/capture-kit/app-log-durable-resource';
 import type { DeviceIdentity } from '@agent-device/kernel/device';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import fs from 'node:fs';
@@ -26,7 +28,10 @@ import {
   type ProcessStopIdentity,
 } from '@agent-device/host-kit/process';
 
-import { requireManagedSessionArtifactPath } from '@agent-device/daemon-contracts/session-artifact-paths';
+import {
+  requireManagedSessionArtifactPath,
+  resolveLifetimeAppLogRoot,
+} from '@agent-device/daemon-contracts/session-artifact-paths';
 
 const APP_LOG_PID_FILENAME = 'app-log.pid';
 const APP_LOG_STOP_BUDGET = { termTimeoutMs: 2_000, killTimeoutMs: 2_000 } as const;
@@ -90,11 +95,7 @@ export async function recoverLegacyAppLogMarkersAfterDaemonLock(
   }> = [];
   if (!fs.existsSync(sessionsDir)) return { recovered, retained };
   const root = path.resolve(sessionsDir);
-  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const sessionDir = path.join(root, entry.name);
-    if (fs.existsSync(path.join(sessionDir, 'app-log.resource.json'))) continue;
-    const markerPath = path.join(sessionDir, APP_LOG_PID_FILENAME);
+  for (const markerPath of listUnownedAppLogMarkerPaths(root)) {
     const read = readMarker(root, markerPath);
     if (read.status === 'missing') continue;
     if (read.status === 'invalid') {
@@ -111,6 +112,53 @@ export async function recoverLegacyAppLogMarkersAfterDaemonLock(
     recovered.push(markerPath);
   }
   return Object.freeze({ recovered: Object.freeze(recovered), retained: Object.freeze(retained) });
+}
+
+/**
+ * PID markers no durable app-log record owns: one per address-scoped session dir without a record,
+ * and one per lifetime dir that no record names. While any record cannot be decoded, it could own
+ * any lifetime, so lifetime markers wait for that record's own recovery.
+ */
+function listUnownedAppLogMarkerPaths(root: string): string[] {
+  const markerPaths: string[] = [];
+  for (const sessionDir of listChildDirectories(root)) {
+    if (fs.existsSync(appLogResourceStore.resolvePath(sessionDir))) continue;
+    markerPaths.push(path.join(sessionDir, APP_LOG_PID_FILENAME));
+  }
+  const owned = lifetimesOwnedByDurableRecords(root);
+  if (owned === undefined) return markerPaths;
+  for (const lifetimeDir of listChildDirectories(resolveLifetimeAppLogRoot(root))) {
+    if (owned.has(path.basename(lifetimeDir))) continue;
+    markerPaths.push(path.join(lifetimeDir, APP_LOG_PID_FILENAME));
+  }
+  return markerPaths;
+}
+
+/** The lifetimes durable records own, or undefined when a record cannot be decoded. */
+function lifetimesOwnedByDurableRecords(root: string): ReadonlySet<string> | undefined {
+  const owned = new Set<string>();
+  for (const resourcePath of appLogResourceStore.list(root)) {
+    const record = appLogResourceStore.read(resourcePath);
+    if (record.status === 'missing') continue;
+    if (record.status !== 'decoded') return undefined;
+    const lifetimeId = decodeAppLogLifetimeId(
+      record.envelope.descriptor.body.lifetimeId,
+    )?.lifetimeId;
+    if (lifetimeId !== undefined) owned.add(lifetimeId);
+  }
+  return owned;
+}
+
+function listChildDirectories(directory: string): string[] {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(directory, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => path.join(directory, entry.name));
 }
 
 function legacyMarkerDeviceIdentity(command: string): DeviceIdentity | undefined {

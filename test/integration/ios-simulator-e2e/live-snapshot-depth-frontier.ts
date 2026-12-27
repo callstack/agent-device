@@ -143,17 +143,23 @@ const PRE_SELECTED_REASON_CODES: ReadonlySet<unknown> = new Set(['deferred', 're
  *   the bridge's disclosure.
  * - the route sent the capture to the XCTest runner instead — the bridge probe circuit is open for
  *   this app generation, the bridge is still being prepared, a system surface is presented — and
- *   the runner always stamps which of its own strategies served the payload. That disclosure is
- *   legitimate on a regular snapshot: the bridge is a fast path, its circuit is per app generation,
- *   and a runner-served capture keeps the hittability evidence this scenario asserts below.
+ *   the route discloses that skip through the typed `bridge-fallback` reason code on the runner's
+ *   verdict, while the runner stamps which of its own strategies served the payload. That
+ *   disclosure is legitimate on a regular snapshot: the bridge is a fast path, its circuit is per
+ *   app generation, and a runner-served capture keeps the hittability evidence this scenario
+ *   asserts below. A healthy runner verdict with NO reason on this route is the loss of that typed
+ *   disclosure and fails here.
  *
  * What the scenario may NOT be read from is a capture whose own verdict says it degraded or
  * served nothing: `sparse` means no backend served the screen, and `recovered` with a code other
- * than the two pre-selected ones means the strategy the presented depth semantics belong to failed
+ * than the two pre-selected ones — including `bridge-fallback`, a skip that cannot explain a
+ * recovery inside XCTest — means the strategy the presented depth semantics belong to failed
  * mid-capture and another answered (#1569 — two strategies are not comparable views of one screen).
- * Either one fails here with the response that proved it. A verdict whose state is outside the
- * kernel-declared `SNAPSHOT_QUALITY_STATES` exhausts nothing and fails too — the lane must not
- * certify a tree whose acquisition it does not classify.
+ * This route is bridge-eligible and unpinned, so a healthy runner verdict without the typed skip
+ * reason is the loss of that disclosure and fails too. Either failure arrives here with the
+ * response that proved it. A verdict whose state is outside the kernel-declared
+ * `SNAPSHOT_QUALITY_STATES` exhausts nothing and fails too — the lane must not certify a tree
+ * whose acquisition it does not classify.
  */
 export function assertSimulatorSnapshotAcquisition(
   result: { json?: any },
@@ -170,10 +176,24 @@ export function assertSimulatorSnapshotAcquisition(
       'sparse',
       `${description} reports no backend served this screen: ${JSON.stringify(result)}`,
     );
-    if (quality.state === 'recovered') {
+    if (quality.reasonCode === 'bridge-fallback') {
+      assert.equal(
+        quality.state,
+        'healthy',
+        `${description} fell back to another capture strategy mid-capture despite a bridge skip: ${JSON.stringify(result)}`,
+      );
+    } else if (quality.state === 'recovered') {
       assert.ok(
         PRE_SELECTED_REASON_CODES.has(quality.reasonCode),
         `${description} fell back to another capture strategy mid-capture, so its presented depth is not comparable: ${JSON.stringify(result)}`,
+      );
+    } else if (quality.state === 'healthy' && quality.reasonCode === undefined) {
+      // This scenario only captures bridge-eligible, unpinned regular trees, so a runner verdict
+      // on this route always carries the host's typed skip reason. A healthy verdict without it
+      // is the loss of that disclosure (#3328), not the bridge's own verdict-free answer — that
+      // one has no verdict at all and never reaches this branch.
+      assert.fail(
+        `${description} disclosed a bridge skip without the typed bridge-fallback reason: ${JSON.stringify(result)}`,
       );
     }
   }

@@ -17,7 +17,8 @@ import {
 import { webSessionDevice } from '@agent-device/kernel/device';
 import { interactorResolution } from '../../core/interactor-resolution.ts';
 import { daemonRuntimeDepsFixture } from '../../__tests__/support/daemon-runtime-deps-fixture.ts';
-import { daemonStartupExitCode, startDaemonRuntime } from './daemon-runtime.ts';
+import { startDaemonRuntime } from './daemon-runtime.ts';
+import { daemonStartupExitCode } from './server-lifecycle.ts';
 
 // The server builds its own store, so capture that instance: the proof is about the store the
 // server hands to the composition callbacks, not one the test fabricates.
@@ -178,9 +179,10 @@ test('the server derives the policy gate and session callbacks and hands them to
       composed.resolveSessionDir('web-assembly'),
       store.resolveSessionDir('web-assembly'),
     );
-    assert.deepEqual(composed.resolveSessionArtifacts('web-assembly'), {
-      outputPath: store.resolveAppLogPath('web-assembly'),
-      pidPath: store.resolveAppLogPidPath('web-assembly'),
+    const ref = store.lookup('web-assembly')!;
+    assert.deepEqual(composed.resolveSessionArtifacts('web-assembly', ref.lifetime.journalId), {
+      outputPath: store.resolveAppLogPath(ref),
+      pidPath: store.resolveAppLogPidPath(ref),
     });
     await runtime?.close();
     runtime = null;

@@ -1,3 +1,7 @@
+import type { KeyboardPressModifier } from './input-validation.ts';
+
+export type { KeyboardPress, KeyboardPressModifier } from './input-validation.ts';
+
 /** A platform reports `unknown` when it cannot identify the action and `none` when it establishes there is no action. */
 export const KEYBOARD_RETURN_KEYS = [
   'go',
@@ -22,7 +26,7 @@ export type KeyboardReturnKey = (typeof KEYBOARD_RETURN_KEYS)[number];
  *
  * `platform` and `action` are always present; the remaining fields appear per
  * branch (`status` carries the keyboard-state fields, and a visible one its return key; `enter`
- * and iOS `dismiss` carry a `message`). It is kept as a flat closed shape rather
+ * and iOS `dismiss` carry a `message`, and `press` carries the key and modifiers). It is kept as a flat closed shape rather
  * than a five-way `platform`×`action` union because the per-branch field sets
  * overlap heavily and the underlying Android keyboard-state types live in the
  * platform layer (below the public contract). The `Record` index signature of
@@ -31,7 +35,9 @@ export type KeyboardReturnKey = (typeof KEYBOARD_RETURN_KEYS)[number];
  */
 export type KeyboardCommandResult = {
   platform: 'android' | 'ios';
-  action: 'status' | 'dismiss' | 'enter';
+  action: 'status' | 'dismiss' | 'enter' | 'press';
+  key?: string;
+  modifiers?: readonly KeyboardPressModifier[];
   visible?: boolean;
   wasVisible?: boolean;
   dismissed?: boolean;

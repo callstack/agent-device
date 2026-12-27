@@ -47,7 +47,10 @@ const calls = (lines: Line[]) =>
         )
       }
     </div>
-    <a class="label more" href={docs.intro}>Read the docs <span aria-hidden="true">→</span></a>
+    <div class="hero-links">
+      <a class="label more" href={docs.intro}>Read the docs <span aria-hidden="true">→</span></a>
+      <a class="label more" href="/cloud#quickstart-title">Run in the cloud <span aria-hidden="true">→</span></a>
+    </div>
   </div>
 
   <div
@@ -149,6 +152,12 @@ const calls = (lines: Line[]) =>
     gap: 1.25rem;
     padding-block: clamp(2.5rem, 5vw, 4rem) clamp(2rem, 4vw, 3rem);
     text-align: center;
+  }
+  .hero-links {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.75rem 1.5rem;
   }
   .hero-center .lede {
     max-width: 44rem;

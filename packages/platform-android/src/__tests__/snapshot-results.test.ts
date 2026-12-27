@@ -14,7 +14,7 @@ import { bindMissingAndroidHelperHost } from './test-utils/android-host-test-set
 
 import { snapshotAndroid } from '../snapshot.ts';
 
-import { buildUiHierarchySnapshot, parseUiHierarchyTree } from '../ui-hierarchy.ts';
+import { buildUiHierarchySnapshot } from '../ui-hierarchy.ts';
 
 import * as diagnosticsModule from '@agent-device/host-kit/diagnostics';
 import { AppError } from '@agent-device/kernel/errors';
@@ -22,10 +22,8 @@ import { AppError } from '@agent-device/kernel/errors';
 import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
 import { type AndroidAdbExecutor } from '../snapshot-helper.ts';
 
-import {
-  androidHelperInstrumentationOutput as helperOutput,
-  ANDROID_HELPER_INSTALLED_VERSION_PROBE as installedHelperProbe,
-} from './snapshot-helper-session.fixtures.ts';
+import { androidHelperInstrumentationOutput as helperOutput } from './snapshot-helper-session.fixtures.ts';
+import { trustedInstalledSnapshotHelperResult } from './test-utils/android-snapshot-helper.ts';
 
 import {
   mockSleep,
@@ -37,6 +35,7 @@ import {
   captureDiagnostics,
   resetSnapshotTestState,
 } from './test-utils/android-snapshot-test-world.ts';
+import { parseUiHierarchyXml } from './ui-hierarchy-fixtures.ts';
 
 beforeEach(resetSnapshotTestState);
 afterEach(async () => {
@@ -45,13 +44,8 @@ afterEach(async () => {
 
 test('snapshotAndroid emits helper failure diagnostics', async () => {
   const helperAdb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) {
-      return {
-        exitCode: 0,
-        stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:13004',
-        stderr: '',
-      };
-    }
+    const installedHelper = trustedInstalledSnapshotHelperResult(args);
+    if (installedHelper) return installedHelper;
     if (args[0] === 'shell' && args[1] === 'am' && args[2] === 'force-stop')
       return { exitCode: 0, stdout: '', stderr: '' };
     return { exitCode: 1, stdout: '', stderr: 'helper unavailable' };
@@ -117,7 +111,7 @@ test('snapshotAndroid gives an actionable hint when the helper artifact is missi
 
 test('snapshotAndroid distinguishes a device-side install rejection from a missing build artifact', async () => {
   const helperAdb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) {
+    if (args.join(' ').includes('dumpsys package')) {
       // No installed package reported, so ensureAndroidSnapshotHelper treats the
       // helper as missing and attempts a real install.
       return { exitCode: 0, stdout: '', stderr: '' };
@@ -196,7 +190,8 @@ test('snapshotAndroid fails closed after unparseable helper output', async () =>
   const calls: (readonly string[])[] = [];
   const helperAdb: AndroidAdbExecutor = async (args) => {
     calls.push(args);
-    if (args.includes('--show-versioncode')) return installedHelperProbe;
+    const installedHelper = trustedInstalledSnapshotHelperResult(args);
+    if (installedHelper) return installedHelper;
     if (args.includes('instrument')) return { exitCode: 0, stdout: '', stderr: '' };
     if (args[0] === 'shell' && args[1] === 'am' && args[2] === 'force-stop') {
       return { exitCode: 0, stdout: '', stderr: '' };
@@ -250,14 +245,9 @@ test('snapshotAndroid re-probes helper install after helper capture failure', as
   let versionProbeCount = 0;
   let instrumentAttempts = 0;
   const helperAdb: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) {
-      versionProbeCount += 1;
-      return {
-        exitCode: 0,
-        stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:13004',
-        stderr: '',
-      };
-    }
+    if (args.join(' ').includes('dumpsys package')) versionProbeCount += 1;
+    const installedHelper = trustedInstalledSnapshotHelperResult(args);
+    if (installedHelper) return installedHelper;
     if (args.includes('instrument')) {
       instrumentAttempts += 1;
       if (instrumentAttempts === 1) {
@@ -285,6 +275,7 @@ test('snapshotAndroid re-probes helper install after helper capture failure', as
       return true;
     },
   );
+  assert.equal(versionProbeCount, 1);
   const helper = await snapshotAndroid(device, helperOptions);
 
   assert.equal(helper.androidSnapshot.backend, 'android-helper');
@@ -479,6 +470,48 @@ test('snapshotAndroid derives hidden content hints for interactive snapshots fro
   assert.equal(scrollArea?.hiddenContentBelow, true);
 });
 
+test('snapshotAndroid falls back to geometry when only node text contains a scroll attribute', async () => {
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<hierarchy rotation="0">
+  <node class="android.widget.FrameLayout" bounds="[0,0][390,844]" clickable="false" focusable="false">
+    <node class="android.widget.ScrollView" content-desc="Messages" bounds="[0,100][390,500]" clickable="false" focusable="false">
+      <node class="android.widget.Button" text="Set can-scroll-forward=true" bounds="[0,120][390,180]" clickable="true" focusable="true" />
+      <node class="android.widget.TextView" text="Offscreen message" bounds="[0,560][390,620]" clickable="false" focusable="false" />
+    </node>
+  </node>
+</hierarchy>`;
+
+  const result = await snapshotAndroidWithHelper(androidSnapshotHelperAdb(xml), {
+    interactiveOnly: true,
+  });
+  const scrollArea = result.nodes.find((node) => node.type === 'android.widget.ScrollView');
+
+  assert.ok(scrollArea);
+  assert.equal(scrollArea.hiddenContentAbove, undefined);
+  assert.equal(scrollArea.hiddenContentBelow, true);
+});
+
+test('snapshotAndroid skips the geometry fallback when both scroll actions are false', async () => {
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<hierarchy rotation="0">
+  <node class="android.widget.FrameLayout" bounds="[0,0][390,844]" clickable="false" focusable="false">
+    <node class="android.widget.ScrollView" content-desc="Messages" scrollable="true" can-scroll-forward="false" can-scroll-backward="false" bounds="[0,100][390,500]" clickable="false" focusable="false">
+      <node class="android.widget.Button" text="Visible message" bounds="[0,120][390,180]" clickable="true" focusable="true" />
+      <node class="android.widget.TextView" text="Offscreen message" bounds="[0,560][390,620]" clickable="false" focusable="false" />
+    </node>
+  </node>
+</hierarchy>`;
+
+  const result = await snapshotAndroidWithHelper(androidSnapshotHelperAdb(xml), {
+    interactiveOnly: true,
+  });
+  const scrollArea = result.nodes.find((node) => node.type === 'android.widget.ScrollView');
+
+  assert.ok(scrollArea);
+  assert.equal(scrollArea.hiddenContentAbove, undefined);
+  assert.equal(scrollArea.hiddenContentBelow, undefined);
+});
+
 test('snapshotAndroid omits zero-area interactive nodes from interactive snapshots', async () => {
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <hierarchy rotation="0">
@@ -549,7 +582,7 @@ test('buildUiHierarchySnapshot derives hidden content hints from can-scroll-* on
   </node>
 </hierarchy>`;
 
-  const tree = parseUiHierarchyTree(xml);
+  const tree = parseUiHierarchyXml(xml);
   const scrollNode = tree.children[0]?.children[0];
   assert.ok(scrollNode);
 

@@ -15,7 +15,8 @@
     "nativeLevelsHint",
     "surfaceHostExecutables",
     "simulatorUdid",
-    "expectedProcessStartTime"
+    "expectedProcessStartTime",
+    "requireFullScreenWindow"
   ],
   "responseKeys": [
     "protocolVersion",
@@ -32,7 +33,8 @@
     "error_code",
     "error",
     "surfaceHostExecutable",
-    "processStartTime"
+    "processStartTime",
+    "windowGeometry"
   ],
   "attributeKeys": [
     "XC_kAXXCAttributeElementType",

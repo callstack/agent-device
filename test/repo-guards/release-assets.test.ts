@@ -294,6 +294,8 @@ for (const workflow of workflows) {
         caller: {
           '${{ inputs.checkout_ref || github.ref }}': historical,
           '${{ github.ref }}': historical,
+          'refs/tags/${{ inputs.release_tag }}': historical,
+          '${{ needs.compile-helper.outputs.commit }}': historical,
           '${{ github.workflow_sha }}': historical,
           '${{ job.workflow_sha }}': historical,
         },

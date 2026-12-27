@@ -1,6 +1,6 @@
 import type { AppStateRuntimeResult } from '@agent-device/contracts/app-state-runtime';
 import { singlePointerPlanEndpoints } from '@agent-device/gestures/gesture-plan';
-import type { GesturePlan } from '@agent-device/contracts/gesture-plan-types';
+import type { GesturePlan, GestureViewportScope } from '@agent-device/contracts/gesture-plan-types';
 import {
   type CoordinateTapTextInputEvidence,
   type Interactor,
@@ -20,6 +20,9 @@ import {
 import {
   type ScrollDirection,
   assertScrollGestureInput,
+  normalizeAppleScrollResult,
+  normalizeAppleScrollResultWithResolvedFrame,
+  scrollRunnerFields,
 } from '@agent-device/contracts/scroll-gesture';
 import { assertAppleMultiTouchSupported } from './multitouch-support.ts';
 import { appleSplitViewRunnerPlan, requireAppleSplitViewPanel } from './foldable/split-view.ts';
@@ -39,13 +42,11 @@ import {
 } from '@agent-device/apple-runner';
 import {
   materializeIosScrollOptions,
-  normalizeAppleScrollResult,
-  normalizeAppleScrollResultWithResolvedFrame,
-  scrollRunnerFields,
   withAppleScrollKeyboardOcclusion,
   type AppleScrollOptions,
 } from './core/scroll.ts';
-import { runMacosDesktopScroll } from './os/macos/desktop-scroll.ts';
+import { macOsDesktop } from './core/macos-desktop.ts';
+import { macOsRunner } from './core/macos-runner.ts';
 import { appleRemotePressCommand } from './os/tvos/remote.ts';
 
 type RunAppleRunnerCommand = typeof runAppleRunnerCommand;
@@ -81,6 +82,7 @@ export function iosRunnerOverrides(
     logPath: ctx.logPath,
     traceLogPath: ctx.traceLogPath,
     requestId: ctx.requestId,
+    ...(ctx.surface === undefined ? {} : { surface: ctx.surface }),
     iosXctestrunFile: ctx.iosXctestrunFile,
     iosXctestDerivedDataPath: ctx.iosXctestDerivedDataPath,
     iosXctestEnvDir: ctx.iosXctestEnvDir,
@@ -188,12 +190,7 @@ export function iosRunnerOverrides(
         if (scope === 'display') await requireAppleSplitViewPanel(device, runnerOpts.signal);
         const result = await runAppleRunnerCommand(
           device,
-          {
-            command: 'gestureViewport',
-            appBundleId: ctx.appBundleId,
-            ...(scope === 'including-keyboard' ? { includesKeyboard: true } : {}),
-            ...(scope === 'display' ? { displayViewport: true } : {}),
-          },
+          appleGestureViewportCommand(ctx.appBundleId, scope),
           runnerOpts,
         );
         return readGestureViewport(result);
@@ -215,18 +212,22 @@ async function runApplePressPoint(
   if (helper) {
     return await runMacOsSurfacePress(context, point, options, helper, env);
   }
+  const opts =
+    options.surface === undefined || options.surface === runnerOpts.surface
+      ? runnerOpts
+      : { ...runnerOpts, surface: options.surface };
   if (options.button !== 'primary') {
-    return await runAppleAlternateClick(device, context, runnerOpts, point, options.button);
+    return await runAppleAlternateClick(device, context, opts, point, options.button);
   }
   if (options.count === 1) {
-    return await runSingleApplePress(device, context, runnerOpts, point, options);
+    return await runSingleApplePress(device, context, opts, point, options);
   }
   return await runApplePressSeries(
     device,
     point,
     options,
     context.appBundleId,
-    async (command) => await runAppleRunnerCommand(device, command, runnerOpts),
+    async (command) => await runAppleRunnerCommand(device, command, opts),
   );
 }
 
@@ -243,10 +244,9 @@ async function runMacOsSurfacePress(
       `${options.button} click is not supported on macOS ${surface} sessions.`,
     );
   }
-  const { runMacOsPressAction } = await import('./os/macos/helper.ts');
   // `count` is independent presses and `doubleTap` raises the click state inside each one,
   // the same reading every other platform gives the two flags.
-  const posted = await runMacOsPressAction(point.x, point.y, {
+  const posted = await macOsDesktop().press(point.x, point.y, {
     bundleId: context.appBundleId,
     surface,
     holdMs: options.holdMs,
@@ -268,6 +268,16 @@ async function runAppleAlternateClick(
   point: { x: number; y: number },
   button: 'secondary' | 'middle',
 ) {
+  if (isMacOs(device)) {
+    // The installed macOS leaf maps the click to the runner's `mouseClick` wire case.
+    return await macOsDesktop().alternateClick(
+      macOsRunner(device),
+      context,
+      runnerOpts,
+      point,
+      button,
+    );
+  }
   return await runAppleRunnerCommand(
     device,
     {
@@ -362,6 +372,41 @@ function finiteNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
+/**
+ * The bound app's window frame in the runner's interface-screen space. The runner's
+ * `includesKeyboard` flag selects the bare `windowOnScreen` frame (`true`) over the frame the
+ * visible keyboard would shorten (`false`), so this read measures the window even with the
+ * keyboard up: the keyboard is a separate overlay and never extends the window's own frame.
+ */
+async function readAppGestureWindowFrame(
+  device: DeviceInfo,
+  ctx: RunnerContext,
+  runnerOpts: RunnerOpts,
+) {
+  const result = await runAppleRunnerCommand(
+    device,
+    appleGestureViewportCommand(ctx.appBundleId, 'including-keyboard'),
+    runnerOpts,
+  );
+  return readGestureViewport(result);
+}
+
+/**
+ * The one `gestureViewport` wire shape: the app window for `including-keyboard` and no scope, the
+ * lit panel's surface for `display`.
+ */
+function appleGestureViewportCommand(
+  appBundleId: string | undefined,
+  scope: GestureViewportScope | undefined,
+): RunnerCommand {
+  return {
+    command: 'gestureViewport',
+    appBundleId,
+    ...(scope === 'including-keyboard' ? { includesKeyboard: true } : {}),
+    ...(scope === 'display' ? { displayViewport: true } : {}),
+  };
+}
+
 /** Executes the portable pointer plan without regenerating platform geometry. */
 export async function performGestureApple(
   device: DeviceInfo,
@@ -369,7 +414,9 @@ export async function performGestureApple(
   runnerOpts: RunnerOpts,
   requestedPlan: GesturePlan,
 ): Promise<Record<string, unknown>> {
-  const plan = await appleSplitViewRunnerPlan(device, requestedPlan, runnerOpts.signal);
+  const plan = await appleSplitViewRunnerPlan(device, requestedPlan, runnerOpts.signal, () =>
+    readAppGestureWindowFrame(device, ctx, runnerOpts),
+  );
   if (plan.topology !== 'single') assertAppleMultiTouchSupported(device, plan.intent);
   if (plan.topology === 'single' && isMacOs(device)) {
     const { start: first, end: last } = singlePointerPlanEndpoints(plan);
@@ -458,9 +505,8 @@ async function runAppleScroll(
   assertScrollGestureInput(options ?? {});
 
   if (isMacOs(device)) {
-    return await runMacosDesktopScroll(
-      runRunnerCommand,
-      device,
+    return await macOsDesktop().desktopScroll(
+      macOsRunner(device, runRunnerCommand),
       ctx,
       runnerOpts,
       direction,
@@ -481,6 +527,8 @@ async function runAppleScroll(
         command: 'scroll',
         direction,
         ...scrollRunnerFields(iosOptions),
+        ...(iosOptions.containerRect && { scrollContainerRect: iosOptions.containerRect }),
+        ...(iosOptions.startOccluders && { scrollStartOccluders: iosOptions.startOccluders }),
         appBundleId: ctx.appBundleId,
       },
       runnerOpts,

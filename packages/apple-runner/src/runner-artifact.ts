@@ -9,8 +9,6 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   runCmdStreaming,
-  withKeyedLock,
-  withProcessLock,
   emitDiagnostic,
   emitRequestProgress,
   findProjectRoot,
@@ -19,17 +17,23 @@ import {
   runnerRuntimeSlot,
 } from './host.ts';
 import type { ExecBackgroundResult } from '@agent-device/host-kit/command';
+import type {
+  PrepareRunnerCacheWithoutDeviceInput,
+  PrepareRunnerCacheWithoutDeviceResult,
+} from '@agent-device/contracts/command';
 import { holdRunnerTreeForLaunch } from './runner-lease.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { classifyRunnerStartupFailure } from './runner-error-classification.ts';
-import { logChunk } from './runner-io.ts';
+import { failedRunnerBuildsOf, stoppedRunnerBuilds } from './runner-recycle-ledger.ts';
+import { bindRunnerTraceOutput, logChunk } from './runner-io.ts';
 import {
   runnerLaunchLogClassificationDetails,
   runnerSimulatorSetFailureDetails,
+  runnerSimulatorSetPath,
   xcodebuildDestinationArgs,
 } from './runner-device-set.ts';
 import {
-  acquireRunnerXctestrunCacheLock,
+  withRunnerXctestrunBuildLock,
   assertSafeDerivedCleanup,
   cleanRunnerDerivedArtifacts,
   cleanRunnerDerivedBeforeEvaluation,
@@ -65,12 +69,15 @@ import {
   resolveExistingXctestrunProductPaths,
 } from './runner-xctestrun-products.ts';
 import { applyXctestRunnerAppIcon } from './runner-icon.ts';
-import { resolveRunnerBuildDestination } from './apple-runner-platform.ts';
+import {
+  resolveRunnerBuildDestination,
+  resolveRunnerBuildDestinationFamily,
+  runnerCacheBuildDevice,
+} from './apple-runner-platform.ts';
+import { createRunnerPhaseBudget } from './runner-phase-budget.ts';
 import { resolveRunnerCacheKey, resolveRunnerKeyedDerivedPath } from './runner-cache-metadata.ts';
 import { resolveAppleRunnerProjectPath } from './runner-source.ts';
 export { prepareXctestrunWithEnv } from './runner-artifact-env.ts';
-
-const runnerXctestrunBuildLocks = new Map<string, Promise<unknown>>();
 
 /**
  * Why a runner start can no longer prepare its device. `device_teardown` is an explicit teardown
@@ -481,6 +488,7 @@ export type ExternalXctestRunnerOptions = {
 
 /** What the build phase reads: its budget, and where it logs. */
 type RunnerXctestrunBuildOptions = {
+  buildRequest?: AbortSignal;
   verbose?: boolean;
   logPath?: string;
   traceLogPath?: string;
@@ -494,6 +502,13 @@ type RunnerXctestrunBuildOptions = {
    * clock, and the owning request cancels the cache decision and the build (#2422).
    */
   budget?: RunnerPhaseBudget;
+  /**
+   * Builds at this `xcodebuild` destination instead of the one resolved from `device`. Only a build
+   * that names no simulator sets it: such a build identity has no udid, so a destination that named
+   * one would resolve to nothing, and the caller names the generic family its cache identity records
+   * (`generic/platform=iOS Simulator`) — the bytes every simulator of this platform reuses (#5510).
+   */
+  buildDestination?: string;
 };
 
 export async function ensureXctestrunArtifact(
@@ -512,20 +527,16 @@ export async function ensureXctestrunArtifact(
     options.budget,
   );
   const derived = resolveRunnerDerivedPath(device, expectedCacheMetadata);
-  const artifact = await withKeyedLock(runnerXctestrunBuildLocks, derived, async () => {
-    return await withProcessLock({
-      acquire: () => acquireRunnerXctestrunCacheLock(derived),
-      task: () =>
-        ensureXctestrunUnderCacheLock({
-          device,
-          options,
-          projectRoot,
-          expectedCacheMetadata,
-          derived,
-          forceRebuild: options.forceRunnerXctestrunRebuild === true,
-        }),
-    });
-  });
+  const artifact = await withRunnerXctestrunBuildLock(derived, options.budget, () =>
+    ensureXctestrunUnderCacheLock({
+      device,
+      options,
+      projectRoot,
+      expectedCacheMetadata,
+      derived,
+      forceRebuild: options.forceRunnerXctestrunRebuild === true,
+    }),
+  );
   if (artifact.artifact === 'rebuilt' || artifact.cache === 'release') {
     void evictStaleRunnerCachesBestEffort(derived);
   }
@@ -544,6 +555,49 @@ async function evictStaleRunnerCachesBestEffort(derived: string): Promise<void> 
       data: { derived, error: error instanceof Error ? error.message : String(error) },
     });
   }
+}
+
+/**
+ * Builds or reuses the iOS simulator runner cache for a caller that names no device, and waits for
+ * it (#5510). `prepare ios-runner --build-only` with no session and no device selector runs this so
+ * a CI lane pays the one-time build before any simulator exists.
+ *
+ * The decision, the key lock, and the certification are the device-facing route's own — this is the
+ * same {@link ensureXctestrunArtifact} a simulator's start reaches — so the tree it leaves carries
+ * the manifest a start then trusts, and a start that follows reuses it instead of rebuilding. Two
+ * things differ, both forced by naming no device: the build identity is {@link
+ * runnerCacheBuildDevice}, which is cache-key identical to any simulator on this host, and the build
+ * names the destination family that identity records (`generic/platform=iOS Simulator`) in place of a
+ * destination naming a udid this caller does not have.
+ */
+export async function buildAppleRunnerCacheWithoutDevice(
+  options: PrepareRunnerCacheWithoutDeviceInput = {},
+): Promise<PrepareRunnerCacheWithoutDeviceResult> {
+  const device = runnerCacheBuildDevice();
+  const destinationFamily = resolveRunnerBuildDestinationFamily(device);
+  const artifact = await ensureXctestrunArtifact(device, {
+    budget: createRunnerPhaseBudget(options.timeoutMs, options.signal),
+    logPath: options.logPath,
+    verbose: options.verbose,
+    // The family, not a destination resolved from `device`: the build identity carries no udid, so a
+    // destination that named one would resolve to nothing.
+    buildDestination: destinationFamily,
+  });
+  return {
+    buildIdentity: Object.freeze({
+      platform: 'ios',
+      deviceId: device.id,
+      deviceName: device.name,
+      kind: device.kind,
+    }),
+    cache: artifact.cache,
+    artifact: artifact.artifact,
+    buildMs: artifact.buildMs,
+    ...(artifact.cacheKey === undefined ? {} : { cacheKey: artifact.cacheKey }),
+    xctestrunPath: artifact.xctestrunPath,
+    destinationFamily,
+    runnerArchBuildSettings: resolveRunnerArchBuildSettings(),
+  };
 }
 
 function resolveExternalXctestrunArtifact(
@@ -687,12 +741,18 @@ async function buildXctestrunArtifact(params: {
   cache: Exclude<RunnerXctestrunArtifact['cache'], 'external'>;
   reason: ExistingXctestrunState['reason'];
 }): Promise<RunnerXctestrunArtifact> {
-  const { device, options, projectRoot, expectedCacheMetadata, derived, cache, reason } = params;
+  const { device, projectRoot, expectedCacheMetadata, derived, cache, reason } = params;
   const projectPath = resolveAppleRunnerProjectPath(projectRoot);
 
   if (!fs.existsSync(projectPath)) {
     throw new AppError('COMMAND_FAILED', 'iOS runner project not found', { projectPath });
   }
+
+  const cacheKey = resolveRunnerCacheKey(expectedCacheMetadata);
+  const buildKey = [device.id, runnerSimulatorSetPath(device), derived, cacheKey].join('\0');
+  const options = { ...params.options, buildKey };
+  const failed = failedRunnerBuildsOf(options.buildRequest)?.get(buildKey);
+  if (failed) throw new AppError(...failed);
 
   const buildTimeoutMs = requireRunnerPhaseRemainingMs(options.budget, 'runner_xctestrun_build');
   const buildStartedAt = Date.now();
@@ -747,7 +807,7 @@ async function buildXctestrunArtifact(params: {
     xctestrunPath: built,
     derived,
     cache,
-    cacheKey: resolveRunnerCacheKey(expectedCacheMetadata),
+    cacheKey,
     artifact: 'rebuilt',
     buildMs,
     xctestrunPathSource: 'build',
@@ -809,11 +869,7 @@ async function tryReuseExistingXctestrun(
   }
 }
 
-// Cache probe for preflight surfaces (doctor): runs the same no-build reuse
-// evaluation as the ensure path (cache metadata + content-manifest validation),
-// so a partial, restored, or tampered cache never reports as ready. It reads the
-// runner source fingerprint (a checkout every call, an installed package once per
-// process) and tool versions, and digests the products, but never builds.
+// Doctor checks cache metadata and product digests without building. Installed source fingerprints are read once per process.
 export async function hasCachedAppleRunnerArtifact(device: DeviceInfo): Promise<boolean> {
   try {
     const projectRoot = findProjectRoot();
@@ -831,7 +887,7 @@ async function buildRunnerXctestrun(
   projectPath: string,
   derived: string,
   productsDir: string,
-  options: RunnerXctestrunBuildOptions,
+  options: RunnerXctestrunBuildOptions & { buildKey: string },
   /** What {@link requireRunnerPhaseRemainingMs} left of the build phase, for the exec layer. */
   buildTimeoutMs: number | undefined,
 ): Promise<void> {
@@ -852,8 +908,10 @@ async function buildRunnerXctestrun(
   const performanceBuildSettings = resolveRunnerPerformanceBuildSettings();
   const archBuildSettings = resolveRunnerArchBuildSettings(env);
   const sandboxBuildArgs = resolveRunnerSandboxBuildArgs(env);
+  const writeTrace = bindRunnerTraceOutput(options.traceLogPath);
   const logBuildChunk = (chunk: string) =>
-    logChunk(chunk, options.logPath, options.traceLogPath, options.verbose);
+    logChunk(chunk, options.logPath, writeTrace, options.verbose);
+  let build: ExecBackgroundResult['child'] | undefined;
   try {
     await runCmdStreaming(
       'xcodebuild',
@@ -867,7 +925,10 @@ async function buildRunnerXctestrun(
         'NO',
         resolveRunnerMaxConcurrentDestinationsFlag(device),
         '1',
-        ...xcodebuildDestinationArgs(device, resolveRunnerBuildDestination(device)),
+        ...xcodebuildDestinationArgs(
+          device,
+          options.buildDestination ?? resolveRunnerBuildDestination(device),
+        ),
         '-derivedDataPath',
         derived,
         ...resolveRunnerBuildLocationSettings(derived, productsDir),
@@ -884,6 +945,7 @@ async function buildRunnerXctestrun(
         timeoutMs: buildTimeoutMs,
         signal: options.budget?.signal,
         onSpawn: (child) => {
+          build = child;
           registerRunnerPrepProcess(device.id, child, options.startAdmission);
         },
         onStdoutChunk: logBuildChunk,
@@ -910,15 +972,24 @@ async function buildRunnerXctestrun(
     // alone (#2690 review). The device's own state is attached further out, by the startup catch that
     // can see this build and the launch after it.
     const message = 'xcodebuild build-for-testing failed';
-    throw new AppError('COMMAND_FAILED', messageSuffix ? `${message}: ${messageSuffix}` : message, {
-      reason,
-      error: appErr.message,
-      details: appErr.details,
-      logPath: options.logPath,
-      hint,
-      startupRuleMatched: matched,
-      startupHostDeadlineHit: hostDeadlineHit,
-      ...publishedSimulatorSet,
-    });
+    const failure: ConstructorParameters<typeof AppError> = [
+      'COMMAND_FAILED',
+      messageSuffix ? `${message}: ${messageSuffix}` : message,
+      {
+        reason,
+        error: appErr.message,
+        details: appErr.details,
+        logPath: options.logPath,
+        hint,
+        startupRuleMatched: matched,
+        startupHostDeadlineHit: hostDeadlineHit,
+        ...publishedSimulatorSet,
+      },
+    ];
+    const stopped = build && (stoppedRunnerBuilds.has(build) || build.signalCode);
+    // A replayed failure must name a log that holds the build output.
+    if (options.logPath && !stopped && !hostDeadlineHit)
+      failedRunnerBuildsOf(options.buildRequest)?.set(options.buildKey, failure);
+    throw new AppError(...failure);
   }
 }

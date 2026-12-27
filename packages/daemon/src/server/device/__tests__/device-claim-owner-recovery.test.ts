@@ -237,7 +237,10 @@ test('the default composition hands the gateway factory the claim owner state di
   const composed: {
     sessionsDir: string;
     ownedProcesses?: OwnedProcessRecordWriter;
-    resolveSessionArtifacts: (sessionId: string) => AppLogSessionArtifacts;
+    resolveSessionArtifacts: (
+      sessionId: string,
+      lifetimeId: string | undefined,
+    ) => AppLogSessionArtifacts;
   }[] = [];
   const shutdowns: string[] = [];
   const reconcile = createOwnerScopedDeviceClaimReconciler({

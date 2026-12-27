@@ -290,6 +290,10 @@ export function formatUnknownCommandMessage(command: string): string {
   return hint ? `Unknown command. Did you mean ${hint}?` : 'Unknown command.';
 }
 
+/** The unknown-flag error for one argv token that contains spaces and did not split into valid flags. */
+export const JOINED_FLAG_TOKEN_MESSAGE =
+  'Unknown flag. This argument contains spaces and was not split into valid flags. If it came from an unquoted shell variable, zsh does not split it: write the flags inline or use an array ("${flags[@]}").';
+
 export function formatUnknownFlagMessage(token: string, command: string | null): string {
   const normalized = token.toLowerCase();
   if (POSITIONAL_APP_FLAG_GUESSES.has(normalized)) {

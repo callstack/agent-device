@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'vitest';
-import { parseIntegerEnv } from './server-lifecycle.ts';
+import {
+  daemonRegistrationRefusalHint,
+  parseIntegerEnv,
+  publishedMacOsAppBackend,
+} from './server-lifecycle.ts';
 import { tryAcquireDaemonRegistration } from '@agent-device/daemon-contracts/daemon-registration-owner';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
@@ -71,4 +75,33 @@ test('Provider-backed integration daemon lifecycle writes metadata and protects 
     assert.equal(fs.existsSync(paths.lockPath), false);
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test.for([
+  ['darwin', 'native', 'native'],
+  ['darwin', undefined, 'xctest'],
+  ['darwin', ' ', 'xctest'],
+  ['darwin', 'sideways', undefined],
+  ['linux', 'native', undefined],
+  ['win32', undefined, undefined],
+] as const)(
+  'a daemon on %s with macOS app backend %j publishes %s',
+  ([platform, configured, published]) => {
+    assert.equal(
+      publishedMacOsAppBackend({ AGENT_DEVICE_MACOS_APP_BACKEND: configured }, platform),
+      published,
+    );
+  },
+);
+
+test('only a busy registration refusal can supply a daemon startup hint', () => {
+  const refusal = { reason: 'daemon_registration_refused', status: 'busy' };
+  const hint = 'Remove the guard after stopping all users.';
+  assert.equal(daemonRegistrationRefusalHint({ ...refusal, hint }), hint);
+  assert.equal(daemonRegistrationRefusalHint(refusal), undefined);
+  assert.equal(daemonRegistrationRefusalHint({ ...refusal, status: 'unproven', hint }), undefined);
+  assert.equal(
+    daemonRegistrationRefusalHint({ reason: 'process_lock_guard_release_failed', hint }),
+    undefined,
+  );
 });

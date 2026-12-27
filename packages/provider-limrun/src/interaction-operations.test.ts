@@ -1,3 +1,4 @@
+import { bindProviderInteractionOperations } from '@agent-device/capture-kit/provider-interaction';
 import { testIosRunner } from './ios-runner.fixtures.ts';
 import { runtimeSubjectFact } from '@agent-device/contracts/platform-runtime';
 import {
@@ -9,11 +10,7 @@ import { bindAdmittedProviderInteractorOperations } from '@agent-device/contract
 import { INTERACTOR_OPERATIONS } from '@agent-device/contracts/interactor-operation-catalog';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { expect, test, vi } from 'vitest';
-import {
-  bindLimrunInteractionOperations,
-  limrunAndroidSettingsFacts,
-  limrunAppleSettingsFacts,
-} from './interaction-operations.ts';
+import { limrunAndroidSettingsFacts, limrunAppleSettingsFacts } from './interaction-operations.ts';
 import {
   limrunAppLogFacts,
   limrunAppLogRecoveryFacts,
@@ -64,12 +61,20 @@ test('the Android leg admits back/orientation and gates tv-remote on a real TV t
   expect(tv.tvRemote).toEqual({ available: true });
 });
 
-test('a live session reads and writes the clipboard on both legs', () => {
-  for (const device of [iosDevice, androidMobileDevice]) {
-    const live = factsFor(device);
-    expect(live.readClipboard).toEqual({ available: true });
-    expect(live.writeClipboard).toEqual({ available: true });
-  }
+// The Android read leg rides the agent-device test IME, which a Limrun lease's direct open
+// never claims (#2685): inspection refuses the read on the typed route fact, so it cannot
+// advertise a read dispatch would refuse. The write keeps its own cell on both legs.
+test('a live session writes the clipboard on both legs and refuses the Android read route', () => {
+  const android = factsFor(androidMobileDevice);
+  expect(android.writeClipboard).toEqual({ available: true });
+  expect(android.readClipboard).toMatchObject({
+    available: false,
+    reason: 'android_clipboard_read_route_unavailable',
+  });
+
+  const ios = factsFor(iosDevice);
+  expect(ios.readClipboard).toEqual({ available: true });
+  expect(ios.writeClipboard).toEqual({ available: true });
 
   const stale = factsFor(iosDevice, false);
   expect(stale.readClipboard).toEqual(liveSessionUnavailable);
@@ -141,7 +146,7 @@ test('app-event delivery is admitted on both direct-session legs', () => {
   expect(factsFor(iosDevice, false).triggerAppEvent).toEqual(liveSessionUnavailable);
 });
 
-test('iOS inherits shared settings except keychain reset, locale and time zone', () => {
+test('iOS inherits shared settings except keychain reset and time zone', () => {
   const android = limrunAndroidSettingsFacts();
   expect(runtimeSubjectFact(android.setSetting, 'animations').available).toBe(true);
   expect(runtimeSubjectFact(android.setSetting, 'timezone').available).toBe(true);
@@ -156,15 +161,12 @@ test('iOS inherits shared settings except keychain reset, locale and time zone',
     'text-size',
     'faceid',
     'touchid',
+    'locale',
   ]) {
     expect(runtimeSubjectFact(ios.setSetting, setting).available).toBe(true);
   }
   expect(runtimeSubjectFact(ios.setSetting, 'reset-keychain').available).toBe(false);
   expect(runtimeSubjectFact(ios.setSetting, 'timezone')).toMatchObject({
-    available: false,
-    reason: 'unsupported-provider-mode',
-  });
-  expect(runtimeSubjectFact(ios.setSetting, 'locale')).toMatchObject({
     available: false,
     reason: 'unsupported-provider-mode',
   });
@@ -284,7 +286,9 @@ test('long press is admitted on both direct-session legs and closed with a dead 
 
 test('a provider iOS capture refuses an explicit runner request instead of returning a provider screenshot', async () => {
   const screenshot = vi.fn(async () => ({}));
-  const operations = bindLimrunInteractionOperations({
+  const operations = bindProviderInteractionOperations({
+    pause: vi.fn(),
+    screenshotHint: 'Limrun captures through its provider endpoint',
     device: iosDevice,
     signal: new AbortController().signal,
     getInteractor: () => ({ screenshot }) as unknown as Interactor,

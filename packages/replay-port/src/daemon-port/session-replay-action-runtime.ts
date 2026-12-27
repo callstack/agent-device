@@ -154,6 +154,8 @@ async function invokeResolvedReplayAction(params: {
       ? readRecordedInputVariableName(inferFillText(sourceAction))
       : undefined;
   if (recordedInputVariable) flags.recordAs = recordedInputVariable;
+  // Replay discards what `open` returns; the next recorded step captures on its own.
+  if (resolved.command === 'open') flags.snapshot = false;
   const baseReq: ReplayBaseRequest = {
     token: req.token,
     session: sessionName,

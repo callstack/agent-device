@@ -5,21 +5,17 @@ replace the licenses listed here.
 
 ## Bundled JavaScript dependencies
 
-Each build generates `dist/src/THIRD_PARTY_NOTICES.txt` from the dependencies
-included in the bundle. That file ships in the npm package with the dependencies'
-license texts and applicable NOTICE contents. Dependencies resolved separately at
-runtime retain the license files in their own packages.
+The `agent-device` package includes `dist/src/THIRD_PARTY_NOTICES.txt`. The
+`@agent-device/maestro` and `@agent-device/limrun` packages each include
+`dist/THIRD_PARTY_NOTICES.txt`. Each file
+contains the bundled dependencies' license texts and applicable NOTICE
+contents. Dependencies resolved at runtime retain the license files in their
+own packages.
 
 `jpeg-js` also carries source-file notices for its decoder and encoder, beyond
 the package-level BSD license. These are retained in
 [`LICENSES/jpeg-js.txt`](LICENSES/jpeg-js.txt) and included with the Apache License
 2.0 in the generated notice file whenever `jpeg-js` is bundled.
-
-`@limrun/xdelta3-wasm` 0.2.0 omits license files from its npm archive. Its Apache-2.0
-license text and xdelta3 source attribution are retained through
-[`LICENSES/xdelta3-wasm.txt`](LICENSES/xdelta3-wasm.txt) and
-[`LICENSES/Apache-2.0.txt`](LICENSES/Apache-2.0.txt). The build verifies the package
-version before including these notices.
 
 ## Maestro conformance fixtures
 

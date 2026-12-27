@@ -56,7 +56,12 @@ test('prepare help documents iOS runner CI setup', async () => {
   const result = await runCliCapture(['help', 'prepare']);
   assert.equal(result.code, 0);
   assert.equal(result.calls.length, 0);
-  assert.match(result.stdout, /prepare ios-runner --platform ios\|macos/);
+  assert.ok(
+    result.stdout.includes(
+      'prepare ios-runner (--platform ios|macos | --build-only [--platform ios])',
+    ),
+  );
+  assert.match(result.stdout, /run --build-only before boot/);
   assert.match(result.stdout, /health-checks the XCTest runner/);
   assert.match(result.stdout, /after boot\/install and before replay\/test/);
 });
@@ -66,7 +71,8 @@ test('connect help documents cloud auth environment origins', async () => {
   assert.equal(result.code, 0);
   assert.equal(result.calls.length, 0);
   assert.match(result.stdout, /AGENT_DEVICE_CLOUD_BASE_URL/);
-  assert.match(result.stdout, /bridge\/control-plane API origin/);
+  assert.match(result.stdout, /\bAGENT_DEVICE_CLOUD_API_KEY\b/);
+  assert.match(result.stdout, /AGENT_DEVICE_CLOUD_API_KEY_ORIGIN/);
   assert.match(result.stdout, /AGENT_DEVICE_DAEMON_AUTH_TOKEN/);
 });
 
@@ -149,13 +155,13 @@ test('help workflow documents open/close/relaunch runner guarantees as lifecycle
   assert.match(result.stdout, /Env vars: help physical-device/);
 });
 
-test('help workflow advertises open --foreground and snapshot -i --actions', async () => {
+test('help workflow advertises open returning the snapshot and snapshot -i --actions', async () => {
   const result = await runCliCapture(['help', 'workflow']);
   assert.equal(result.code, 0);
   assert.equal(result.calls.length, 0);
   assert.match(
     result.stdout,
-    /open --foreground -> snapshot\. Selection: explicit --device\/--udid\/--serial/,
+    /open <app\|url> returns the snapshot; --no-snapshot skips it\. Selection: explicit --device\/--udid\/--serial/,
   );
   assert.match(
     result.stdout,

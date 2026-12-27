@@ -1,3 +1,8 @@
+import {
+  clearRequestAbortRegistration,
+  registerRequestAbort,
+} from '@agent-device/host-kit/request';
+import { applicationLifecycleExecutionFromRequest } from '../../application-lifecycle-execution.ts';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import { daemonPlatformServicesFixture } from '../../../__tests__/support/platform-services-fixture.ts';
 import { expect, test, vi } from 'vitest';
@@ -114,3 +119,57 @@ test('test --json retries DEVICE_IN_USE without typed device-claim provenance', 
   expect(result).not.toHaveProperty('infrastructure');
   expect(attempts).toBe(4);
 });
+
+test.each([
+  { timeoutMs: 5_000, parentBudgetMs: undefined, expectedMs: 5_000 },
+  { timeoutMs: 5_000, parentBudgetMs: 8_000, expectedMs: 5_000 },
+  { timeoutMs: 5_000, parentBudgetMs: 2_000, expectedMs: 2_000 },
+  { timeoutMs: undefined, parentBudgetMs: 2_000, expectedMs: 2_000 },
+  { timeoutMs: undefined, parentBudgetMs: undefined, expectedMs: undefined },
+])(
+  'nested open sees the attempt and parent budgets: $timeoutMs / $parentBudgetMs',
+  async ({ timeoutMs, parentBudgetMs, expectedMs }) => {
+    const root = mkdtempForTestSync('agent-device-test-attempt-deadline-');
+    const script = path.join(root, 'launch.ad');
+    fs.writeFileSync(script, 'context platform=ios\nopen "Demo" --launch-url demo://home\n');
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    const requestId = 'suite-attempt-deadline';
+    const parent = registerRequestAbort(requestId, undefined, {
+      resultDeadlineMs: parentBudgetMs === undefined ? undefined : now + parentBudgetMs,
+    });
+    try {
+      const deadlines: Array<number | undefined> = [];
+      const logPath = path.join(root, 'daemon.log');
+      const response = await handleSessionCommands({
+        host: createTestHostEnvironment(),
+        createCommandSurface: fakeCreateCommandSurface,
+        platformServices: daemonPlatformServicesFixture(),
+        req: {
+          token: 't',
+          session: 'default',
+          command: 'test',
+          positionals: [script],
+          flags: { timeoutMs },
+          meta: { cwd: root, requestId },
+        },
+        sessionName: 'default',
+        logPath,
+        sessionStore: makeSessionStore(),
+        invoke: async (req) => {
+          expect(req.command).toBe('open');
+          expect(req.runtime).toMatchObject({ launchUrl: 'demo://home' });
+          deadlines.push(
+            applicationLifecycleExecutionFromRequest(req, logPath).requestDeadlineAtMs,
+          );
+          return { ok: true, data: {} };
+        },
+      });
+      expect(expectOkData(response).passed, JSON.stringify(expectOkData(response).tests)).toBe(1);
+      expect(deadlines).toEqual([expectedMs === undefined ? undefined : now + expectedMs]);
+    } finally {
+      clearRequestAbortRegistration(parent);
+      clock.mockRestore();
+    }
+  },
+);

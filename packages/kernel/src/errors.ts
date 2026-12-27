@@ -1,4 +1,9 @@
 import { redactDiagnosticData, sanitizeErrorCause as normalizeErrorCause } from './redaction.ts';
+import { AppError, type AppErrorCode, type AppErrorDetails } from './app-error.ts';
+
+// The class has its own file so that a test which takes only it does not own this module's mutants.
+export { AppError } from './app-error.ts';
+export type { AppErrorCode, AppErrorDetails } from './app-error.ts';
 
 /**
  * The known error codes as a value, so gates can enumerate them: every code
@@ -20,6 +25,7 @@ export const KNOWN_APP_ERROR_CODES = [
   'COMMAND_FAILED',
   'SESSION_NOT_FOUND',
   'UNAUTHORIZED',
+  'ACCOUNT_ACTION_REQUIRED',
   'AMBIGUOUS_MATCH',
   'REPLAY_DIVERGENCE',
   'REPAIR_SESSION_EXPIRED',
@@ -28,38 +34,6 @@ export const KNOWN_APP_ERROR_CODES = [
 ] as const;
 
 export type KnownAppErrorCode = (typeof KNOWN_APP_ERROR_CODES)[number];
-
-// Intentionally widened with `(string & {})` so daemon-originated codes pass
-// through verbatim without requiring the SDK union to be updated first. Known
-// codes still autocomplete in IDEs. Tradeoff: `switch (err.code)` is no longer
-// exhaustive by construction — SDK consumers handling unknown codes should
-// include a default branch.
-export type AppErrorCode = KnownAppErrorCode | (string & {});
-
-const APP_ERROR_BRAND = Symbol.for('agent-device.AppError');
-
-export class AppError extends Error {
-  static [Symbol.hasInstance](value: unknown): boolean {
-    if (this !== AppError) return Function.prototype[Symbol.hasInstance].call(this, value);
-    return (
-      typeof value === 'object' &&
-      value !== null &&
-      (value as Record<symbol, unknown>)[APP_ERROR_BRAND] === true
-    );
-  }
-
-  code: AppErrorCode;
-  details?: AppErrorDetails;
-  cause?: unknown;
-
-  constructor(code: AppErrorCode, message: string, details?: AppErrorDetails, cause?: unknown) {
-    super(message);
-    Object.defineProperty(this, APP_ERROR_BRAND, { value: true });
-    this.code = code;
-    this.details = details;
-    this.cause = cause;
-  }
-}
 
 export function toAppErrorCode(
   code: string | undefined,
@@ -95,38 +69,6 @@ export type ErrorWireDetails = Record<string, unknown> & { dispatched?: Dispatch
 export type ErrorCause = {
   message: string;
   code?: string;
-};
-
-/**
- * Details bag for AppError. Free-form context is allowed, but these keys carry
- * meaning at normalize/render time and must keep their types:
- * - `hint` — overrides `defaultHintForCode`; re-wraps preserve an existing hint.
- * - `diagnosticId` / `logPath` / `logPathUnavailable` / `diagnosticsRecord` —
- *   lifted onto the normalized error, stripped from details.
- * - `processExitError` + `stdout`/`stderr`/`exitCode` — marks a wrap of a real
- *   process exit so normalizeError can surface the first meaningful stderr line;
- *   build these via `execFailureDetails`/`requireExecSuccess` in @agent-device/host-kit/command
- *   rather than by hand.
- * - `retriable` — typed retry signal hoisted to the wire error shape.
- * - `reason` — machine-dispatchable sub-classification within a code.
- * - `dispatched` — {@link DispatchDisclosure} set by the producer that proved it; kept in details on
- *   the wire and never defaulted.
- */
-export type AppErrorDetails = Record<string, unknown> & {
-  hint?: string;
-  diagnosticId?: string;
-  logPath?: string;
-  logPathUnavailable?: string;
-  diagnosticsRecord?: DiagnosticsRecordRef;
-  retriable?: boolean;
-  supportedOn?: string;
-  processExitError?: boolean;
-  stdout?: string;
-  stderr?: string;
-  // null mirrors the raw child_process exit event: killed by signal, no code.
-  exitCode?: number | null;
-  reason?: string;
-  dispatched?: DispatchDisclosure;
 };
 
 export type NormalizedError = {
@@ -245,7 +187,7 @@ export function throwDaemonError(error: DaemonError): never {
       logPathUnavailable: error.logPathUnavailable,
       diagnosticsRecord: error.diagnosticsRecord,
       retriable: error.retriable,
-      supportedOn: error.supportedOn,
+      ...(error.supportedOn === undefined ? {} : { supportedOn: error.supportedOn }),
     },
     error.cause,
   );
@@ -456,7 +398,7 @@ export const INTERACTOR_BINDING_REFUSAL_REASONS = {
  */
 export const KEYBOARD_DISMISS_REASONS = {
   // The keyboard stayed up: the Apple runner leaves a visible keyboard alone and presses nothing, or
-  // the Android IME stayed visible after Escape key events, which may have reached the app.
+  // the Android IME stayed visible after one Escape key event, which may have reached the app.
   // `details.dispatched` says which.
   unavailable: { reason: 'keyboard_dismiss_unavailable' },
 } as const satisfies ReasonTable<'keyboard'>;
@@ -564,6 +506,56 @@ export function isRequestCanceledError(error: unknown): boolean {
 /** The message of whatever was thrown, for diagnostics that must not themselves throw. */
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * What a process answered, which is what an exec failure has to report: the two streams and how the
+ * process exited. `exitCode` is null for a process ended by a signal, mirroring `child_process`.
+ */
+export type CommandFailureAnswer = Readonly<{
+  stdout: string;
+  stderr: string;
+  exitCode: number | null;
+}>;
+
+/**
+ * Details for a command that ran and exited badly, so `normalizeError` can surface the stderr
+ * excerpt. Build every wrap of a real process exit from here (or from `requireCommandSuccess`)
+ * rather than by spreading the trio, which is how a wrap ends up reporting only an exit code.
+ *
+ * `@agent-device/host-kit/command`'s `execFailureDetails` and `requireExecSuccess` add the host's own
+ * toolchain reading on top of these details. A caller that holds only a command result and no host —
+ * a platform plugin whose commands answer through its `PlatformHost` — uses this, since the trio and
+ * its flag belong to the error, not to the module that ran the process.
+ */
+export function commandFailureDetails(
+  answer: CommandFailureAnswer,
+  extra?: Record<string, unknown>,
+): Record<string, unknown> {
+  return {
+    stdout: answer.stdout,
+    stderr: answer.stderr,
+    exitCode: answer.exitCode,
+    processExitError: true,
+    ...extra,
+  };
+}
+
+/**
+ * Raises `COMMAND_FAILED` for a non-zero answer, keeping the streams for `normalizeError`, and
+ * passes a zero answer through unchanged. A functional `extra` is evaluated only on failure.
+ */
+export function requireCommandSuccess<R extends CommandFailureAnswer>(
+  answer: R,
+  message: string,
+  extra?: Record<string, unknown> | ((answer: R) => Record<string, unknown>),
+): R {
+  if (answer.exitCode === 0) return answer;
+  throw new AppError(
+    'COMMAND_FAILED',
+    message,
+    commandFailureDetails(answer, typeof extra === 'function' ? extra(answer) : extra),
+  );
 }
 
 /** One command a retry loop ran and could not make succeed, kept in the tool's own terms. */
@@ -749,7 +741,7 @@ function stripDiagnosticMeta(
   delete output.logPathUnavailable;
   delete output.diagnosticsRecord;
   delete output.retriable;
-  delete output.supportedOn;
+  if (typeof output.supportedOn === 'string') delete output.supportedOn;
   return Object.keys(output).length > 0 ? output : undefined;
 }
 
@@ -823,6 +815,8 @@ function codeRecoveryHint(code: string): string | undefined {
       return 'This command is part of the planned API but is not implemented yet.';
     case 'UNAUTHORIZED':
       return 'Refresh daemon metadata and retry the command.';
+    case 'ACCOUNT_ACTION_REQUIRED':
+      return 'Finish the step the cloud account needs, then run the command again.';
     case 'UNKNOWN':
       return 'Unexpected internal error. Read the diagnostics log, and report it if the error persists.';
     default:
@@ -886,3 +880,46 @@ export function discloseUnclassifiedDispatch<Failure extends AppError>(
   if (error.details?.dispatched !== undefined) return error;
   return discloseDispatch(error, dispatched);
 }
+
+export const PROVIDER_CREDENTIAL_REASONS = {
+  // The host lacks the credential the provider requires to authenticate the request.
+  missing: { reason: 'missing_provider_credentials' },
+} as const satisfies ReasonTable<'provider credentials'>;
+
+/** Reasons a cloud-booked session that an installed plugin drives answers with. */
+export const CLOUD_ATTACHMENT_REASONS = {
+  // The installed plugin package that the cloud session names is missing, inactive, or incompatible.
+  pluginRequired: { reason: 'cloud_plugin_required', commands: ['connect'] },
+  // The scoped session credential expired or its issuer rejected it; connect again to renew it.
+  tokenRejected: { reason: 'cloud_attachment_token_rejected', commands: ['connect'] },
+  // The cloud session ended or its deadline passed; disconnect to clear it.
+  sessionEnded: { reason: 'cloud_session_ended', commands: ['connect', 'disconnect', 'install'] },
+} as const satisfies ReasonTable<'cloud sessions'>;
+
+/**
+ * The refusal for a cloud session whose plugin package is missing, inactive, or incompatible.
+ * `booked` says whether a session exists that disconnect can end. `installCommand` is the exact
+ * command that installs the release matching this CLI.
+ */
+export function cloudPluginRequiredError(
+  plugin: string,
+  booked: boolean,
+  installCommand = `agent-device plugins add ${plugin}`,
+): AppError {
+  return new AppError('COMMAND_FAILED', `The plugin ${plugin} is required for this session.`, {
+    reason: CLOUD_ATTACHMENT_REASONS.pluginRequired.reason,
+    package: plugin,
+    hint:
+      `Install or update it with ${installCommand}, or from its packed tarball, then retry.` +
+      (booked ? ' Run agent-device disconnect to end the session instead.' : ''),
+  });
+}
+
+export const PLUGIN_INSTALLATION_REASONS = {
+  // A command requires a plugin that is absent.
+  notInstalled: { reason: 'plugin-not-installed', commands: ['connect', 'replay', 'test'] },
+  // The selected plugin cannot supply the requested provider.
+  unavailable: { reason: 'plugin-unavailable', commands: ['connect'] },
+  // The provider offers builds and no devices. Use it with agent-device build --builder.
+  buildsOnly: { reason: 'provider-builds-only', commands: ['connect'] },
+} as const satisfies ReasonTable<'plugins'>;

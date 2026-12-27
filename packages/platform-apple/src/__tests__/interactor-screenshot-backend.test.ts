@@ -10,14 +10,16 @@ vi.mock('../core/screenshot.ts', async (importOriginal) => {
   };
 });
 
-vi.mock('../os/macos/helper.ts', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../os/macos/helper.ts')>()),
-  runMacOsScreenshotAction: vi.fn(),
-}));
+vi.mock('../core/macos-desktop.ts', () => {
+  const operations = { screenshot: vi.fn() };
+  return { macOsDesktop: () => operations };
+});
 
 import { createAppleInteractor } from '../interactor.ts';
-import { runMacOsScreenshotAction } from '../os/macos/helper.ts';
+import { macOsDesktop } from '../core/macos-desktop.ts';
 import { captureScreenshotViaRunner, screenshotIos } from '../core/screenshot.ts';
+
+const runMacOsScreenshotAction = macOsDesktop().screenshot;
 
 const device: DeviceInfo = {
   platform: 'apple',
@@ -41,11 +43,12 @@ test('routes an internal runner screenshot without changing the default backend'
   );
 
   await interactor.screenshot('/tmp/default.png');
-  await interactor.screenshot('/tmp/runner.png', {
+  const facts = await interactor.screenshot('/tmp/runner.png', {
     appBundleId: 'com.example.app',
     captureBackend: 'runner',
   });
 
+  expect(facts).toEqual({ simulatorCaptureSource: 'xctest' });
   expect(screenshotIos).toHaveBeenCalledOnce();
   expect(screenshotIos).toHaveBeenCalledWith(
     device,

@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import { test } from 'node:test';
 import { deviceLaneLeaf, deviceLanesFor, isDeviceLaneSurface, isUnitTest } from './device-lanes.ts';
 import { selectChecks, type CheckId } from './model.ts';
+import { selectMacosSmoke } from '../apple-ci-impact.ts';
 
 const IOS: readonly CheckId[] = ['replay-ios', 'replay-ios-device'];
 
@@ -24,7 +25,7 @@ test('a TypeScript-only Apple change selects the iOS and macOS lanes without a S
   for (const file of [
     'packages/platform-apple/src/core/app-resolution.ts',
     'packages/platform-apple/src/runtime.ts',
-    'packages/platform-apple/src/os/macos/desktop-scroll.ts',
+    'packages/platform-apple/src/os/tvos/remote.ts',
   ]) {
     assert.deepEqual(lanes(file), ['replay-ios', 'replay-ios-device', 'replay-macos'], file);
     assert.ok(
@@ -35,6 +36,16 @@ test('a TypeScript-only Apple change selects the iOS and macOS lanes without a S
   }
   assert.deepEqual(lanes('packages/capture-kit/src/ios-snapshot-engine/action-shelf.ts'), [...IOS]);
   assert.deepEqual(lanes('test/integration/replays/macos/01-desktop.ad'), ['replay-macos']);
+});
+
+test('the macOS plugin owns only the macOS lanes, and its Swift helper adds the helper build', () => {
+  // macOS desktop automation is the managed macOS package's, so a change there carries no iOS lane.
+  assert.deepEqual(lanes('packages/platform-macos/src/helper.ts'), ['replay-macos']);
+  const helperLanes = lanes(
+    'packages/platform-macos/macos-helper/Sources/AgentDeviceMacOSHelper/main.swift',
+  );
+  assert.ok(helperLanes.includes('macos-helper') && helperLanes.includes('replay-macos'));
+  assert.equal(helperLanes.includes('replay-ios'), false);
 });
 
 test('a Swift runner change selects every platform build and every Apple lane', () => {
@@ -112,7 +123,10 @@ test('another family owns only its own lanes, so an Android-only change carries 
     'replay-linux',
     'linux-command-evidence',
   ]);
-  assert.deepEqual(lanes('linux/atspi-dump.py'), ['replay-linux', 'linux-command-evidence']);
+  assert.deepEqual(lanes('packages/platform-linux/linux/atspi-dump.py'), [
+    'replay-linux',
+    'linux-command-evidence',
+  ]);
   assert.deepEqual(lanes('packages/platform-web/src/provider.ts'), ['web-smoke']);
   assert.deepEqual(lanes('test/integration/smoke-web-platform.test.ts'), ['web-smoke']);
   // Families with no CI lane fall through to the static gates only.
@@ -146,16 +160,22 @@ test('unit tests under src/ and packages/*/src own no lane', () => {
   const imeFixture = 'packages/platform-android/src/fixtures/android-ime-capture.raw.json';
   assert.ok(fs.existsSync(imeFixture), imeFixture);
   assert.ok(!isUnitTest(imeFixture));
-  // Package tests outside src/ have no owner and keep failing open.
   assert.ok(!isUnitTest('packages/maestro/test/conformance/verify.test.ts'));
+  const conformance = selectChecks({
+    changedFiles: ['packages/maestro/test/conformance/verify.test.ts'],
+  });
+  assert.equal(conformance.failOpen, false);
+  assert.ok(conformance.checks.includes('maestro-conformance'));
+  assert.ok(conformance.checks.includes('maestro-differential'));
   assert.equal(
-    selectChecks({ changedFiles: ['packages/maestro/test/conformance/verify.test.ts'] }).failOpen,
+    selectChecks({ changedFiles: ['packages/unknown/test/unowned.test.ts'] }).failOpen,
     true,
   );
 });
 
 test('a mixed tree is shared, and two Apple leaves are still Apple', () => {
   assert.equal(deviceLaneLeaf('packages/platform-apple/src/os/macos/x.ts'), 'apple');
+  assert.equal(deviceLaneLeaf('packages/platform-macos/src/x.ts'), 'macos');
   assert.equal(deviceLaneLeaf('test/integration/android-emulator-e2e/ios/x.ts'), 'shared');
   assert.deepEqual(deviceLanesFor('packages/platform-apple/src/os/macos/x.ts').lanes, [
     'replay-ios',
@@ -200,4 +220,12 @@ test('a tooling change beside an Android-only change still fails open to the ful
     assert.ok(plan.checks.includes('swift-runner-ios'), tooling);
     assert.ok(plan.checks.includes('replay-ios'), tooling);
   }
+});
+
+test('the moved differential test selects its macOS lane in a test-only PR', () => {
+  const changedFiles = ['packages/capture-kit/test/ios-snapshot-differential.test.ts'];
+  const selected = selectChecks({ changedFiles });
+  assert.equal(selected.failOpen, false);
+  assert.ok(selected.checks.includes('ios-snapshot-differential'));
+  assert.equal(selectMacosSmoke('pull_request', changedFiles).run, true);
 });

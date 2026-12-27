@@ -298,6 +298,28 @@ export function resolveRunnerBuildDestinationFamily(device: DeviceInfo): string 
   return `generic/platform=${platformName}`;
 }
 
+/** The id {@link runnerCacheBuildDevice} reports, the only id a device-less cache build keys on. */
+const RUNNER_CACHE_BUILD_DEVICE_ID = 'runner-cache-ios-simulator';
+
+/**
+ * The iOS simulator build identity for a runner-cache build that names no simulator (#5510).
+ *
+ * The cache identity reads only a device's platform, kind, and target, so this stand-in is key for
+ * key identical to any iOS simulator on the host — which is what lets the cache it certifies be
+ * reused by a real simulator's start. It carries no udid on purpose: nothing may boot, resolve, or
+ * claim it, and `resolveRunnerBuildDestination` must never be asked for one.
+ */
+export function runnerCacheBuildDevice(): DeviceInfo {
+  return Object.freeze({
+    platform: 'apple',
+    id: RUNNER_CACHE_BUILD_DEVICE_ID,
+    name: 'Apple runner iOS simulator cache build',
+    kind: 'simulator',
+    target: 'mobile',
+    appleOs: 'ios',
+  });
+}
+
 function runnerPlatformDeviceKind(deviceKind: DeviceInfo['kind']): RunnerPlatformDeviceKind {
   return deviceKind === 'simulator' ? 'simulator' : 'device';
 }

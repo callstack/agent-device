@@ -6,7 +6,7 @@ afterEach(() => vi.unstubAllGlobals());
 function createProvider() {
   return {
     verifyConnection: async (options: TestMuOptions) =>
-      await verifyTestMuConnection(options, '1.2.3'),
+      await verifyTestMuConnection(options, { clientVersion: '1.2.3', env: {} }),
   };
 }
 function jsonResponse(value: unknown, status = 200) {
@@ -405,4 +405,30 @@ test('TestMu defers a real-device lt:// id missing from the real-device app list
     result.verificationMessage,
     'Credentials and real device verified; app availability is checked when the session is created.',
   );
+});
+
+test('TestMu verifies an app that sits in an app list larger than the text budget', async () => {
+  const filler = Array.from({ length: 12_000 }, (_, index) => ({
+    app_id: `FILL${index}`,
+    name: 'x'.repeat(100),
+    version: '1',
+    type: 'android',
+  }));
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(async (input) =>
+      String(input).includes('capability/generator')
+        ? jsonResponse(testMuCatalog)
+        : jsonResponse({
+            data: [
+              ...filler,
+              { app_id: 'APP1', name: 'sample.apk', version: '1', type: 'android' },
+            ],
+          }),
+    ),
+  );
+
+  const result = await createProvider().verifyConnection(testMuOptions);
+
+  assert.equal(result.app?.status, 'verified');
 });

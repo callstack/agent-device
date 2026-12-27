@@ -5,6 +5,7 @@ import {
   type AppResolutionCacheScope,
 } from '@agent-device/provision-kit/app-resolution-cache';
 import { runAndroidShell } from './adb.ts';
+import { throwIfAdbDeviceMissing } from './adb-failure.ts';
 import { classifyAndroidAppTarget } from './open-target.ts';
 
 const ALIASES: Record<string, { type: 'intent' | 'package'; value: string }> = {
@@ -42,6 +43,7 @@ type AndroidAppResolutionOptions = Readonly<{
    * uninstalled since is refused.
    */
   installedOnly?: boolean;
+  signal?: AbortSignal;
   /** The user whose installed packages an `installedOnly` lookup reads; the device default without it. */
   userId?: number;
 }>;
@@ -65,7 +67,10 @@ export async function resolveAndroidApp(
   if (cached) return cached;
 
   const userArgs = options.userId === undefined ? [] : ['--user', String(options.userId)];
-  const result = await runAndroidShell(device, ['pm', 'list', 'packages', ...userArgs]);
+  const result = await runAndroidShell(device, ['pm', 'list', 'packages', ...userArgs], {
+    signal: options.signal,
+  });
+  throwIfAdbDeviceMissing(result);
   const packages = result.stdout
     .split('\n')
     .map((line: string) => line.replace('package:', '').trim())

@@ -10,11 +10,15 @@ type FakeAndroidTunnel = {
 };
 
 const androidClient = vi.hoisted(() => ({
-  startAdbTunnel: vi.fn(async (): Promise<FakeAndroidTunnel> => {
-    throw new Error('tunnel failed');
-  }),
   disconnect: vi.fn(),
 }));
+/** The reader raises its ADB tunnel itself and publishes it through the host adb. */
+const adbTunnel = vi.hoisted(() => ({
+  start: vi.fn(async (): Promise<FakeAndroidTunnel> => {
+    throw new Error('tunnel failed');
+  }),
+}));
+vi.mock('@limrun/api/tunnel', () => ({ startTcpTunnel: adbTunnel.start }));
 
 vi.mock('@limrun/api/ios-client', () => ({
   createInstanceClient: vi.fn(async () => iosClient),
@@ -174,7 +178,7 @@ test('addresses app-log adb traffic at the tunnel serial and hands cleanup a com
     options: LimrunAdbCommandOptions | undefined;
   }> = [];
   const closeTunnel = vi.fn();
-  androidClient.startAdbTunnel.mockImplementationOnce(async () => ({
+  adbTunnel.start.mockImplementationOnce(async () => ({
     address: { address: '127.0.0.1', port: 62_001 },
     close: closeTunnel,
   }));
@@ -222,9 +226,12 @@ test('addresses app-log adb traffic at the tunnel serial and hands cleanup a com
           androidAdbInvocation(androidAdbSerialTarget(serial), command),
         hostAdbInvocation: (command: readonly string[]) =>
           androidAdbInvocation(androidAdbHostTarget(), command),
+        createAdbRoute: () => ({ androidAdbRoute: true as const }),
+        closeAdbRoute: async () => {},
+        excludeHostSerial: () => () => {},
         readLogs: async (adb: LimrunAdbExecutor) => {
           await adb(['shell', 'logcat', '-d', '-T', '20']);
-          return 'line\n';
+          return 'line secret\n';
         },
       },
     } as unknown as LimrunRuntimeDependencies,
@@ -232,10 +239,19 @@ test('addresses app-log adb traffic at the tunnel serial and hands cleanup a com
   expect(outcome.status).toBe('opened');
   if (outcome.status !== 'opened') return;
 
-  await outcome.reader.readLogs('com.example.app', 20, new AbortController().signal);
+  await expect(
+    outcome.reader.readLogs('com.example.app', 20, new AbortController().signal),
+  ).resolves.toBe('line [REDACTED]\n');
+  // The reader published its tunnel through the host adb, a server-level command.
+  expect(calls[0]).toEqual({
+    selector: { kind: 'unspecified' },
+    command: ['connect', '127.0.0.1:62001'],
+    argv: ['connect', '127.0.0.1:62001'],
+    options: { timeoutMs: 30_000 },
+  });
   // The tunnel serial is addressing, so the command the reader wrote travels unchanged: no `-s`
   // is stitched back into the payload the provider hands over.
-  expect(calls[0]).toEqual({
+  expect(calls[1]).toEqual({
     selector: { kind: 'serial', serial: '127.0.0.1:62001' },
     command: ['shell', 'logcat', '-d', '-T', '20'],
     argv: ['-s', '127.0.0.1:62001', 'shell', 'logcat', '-d', '-T', '20'],
@@ -245,7 +261,7 @@ test('addresses app-log adb traffic at the tunnel serial and hands cleanup a com
   await outcome.reader[Symbol.asyncDispose]();
   // Ending the tunnel's adb connection is a server-level command, so it addresses no device and
   // names the serial where adb expects it: in the command.
-  expect(calls[1]).toEqual({
+  expect(calls[2]).toEqual({
     selector: { kind: 'unspecified' },
     command: ['disconnect', '127.0.0.1:62001'],
     argv: ['disconnect', '127.0.0.1:62001'],
@@ -280,7 +296,7 @@ test('reattaches app logs to the attached instance the descriptor names', async 
   });
   expect(vi.mocked(createIosInstanceClient)).toHaveBeenLastCalledWith({
     ...ATTACHED_ACCESS,
-    logLevel: 'warn',
+    logLevel: 'none',
   });
   expect(outcome.status).toBe('opened');
 
@@ -367,4 +383,37 @@ test('disconnects the acquired iOS client when reader construction fails', async
     }),
   ).rejects.toThrow('reader unavailable');
   expect(iosClient.disconnect).toHaveBeenCalledOnce();
+});
+
+test('scrubs an iOS device-info failure while reconnecting the app log', async () => {
+  const token = 'syntheticInstanceCredential';
+  vi.mocked(createIosInstanceClient).mockRejectedValueOnce(
+    new Error('deviceInfo refused ' + token),
+  );
+  await expect(
+    reconnectLimrunAppLogReader({
+      limrun: {
+        iosInstances: {
+          get: async () => ({
+            metadata: { labels: { provider: 'limrun', leaseId: 'lease-a' } },
+            status: { state: 'ready', apiUrl: 'https://instance', token },
+          }),
+        },
+      } as never,
+      descriptor: {
+        transport: 'limrun-log-poller',
+        platform: 'ios',
+        leaseId: 'lease-a',
+        instanceId: 'instance-a',
+        ownership: 'created',
+        appBundleId: 'com.example.app',
+        outputPath: '/sessions/one/app.log',
+      },
+      dependencies: iosDependencies,
+    }),
+  ).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    message: 'deviceInfo refused [REDACTED]',
+    details: { reason: 'limrun_instance_command_failed' },
+  });
 });

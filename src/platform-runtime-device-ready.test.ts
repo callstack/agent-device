@@ -71,6 +71,12 @@ test('an Android device is readied by waiting for boot completion', async () => 
   );
 });
 
+test('Android app simulators have no adb boot property', async () => {
+  const device = { ...ANDROID_EMULATOR, kind: 'simulator' as const, id: 'apksim:sample' };
+  await expect(ensureLocalPlatformDeviceReady(device, signal)).resolves.toBe(false);
+  expect(mockWaitForAndroidBoot).not.toHaveBeenCalled();
+});
+
 test('a platform without a readiness step reports it did not handle the device', async () => {
   await expect(ensureLocalPlatformDeviceReady(LINUX_DEVICE, signal)).resolves.toBe(false);
 

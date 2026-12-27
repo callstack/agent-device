@@ -5,6 +5,7 @@
     "defaultIosScrollDurationMs": 400,
     "defaultScrollAmount": 0.6,
     "defaultEdgePaddingFraction": 0.1,
+    "defaultSwipeStartBandFraction": 0.2,
     "ordinaryScrollReleaseBehavior": "controlled",
     "edgeScrollReleaseBehavior": "inertial"
   },
@@ -64,6 +65,46 @@
       "referenceWidth": 1080,
       "referenceHeight": 2400,
       "expected": { "x1": 540, "y1": 240, "x2": 540, "y2": 2160, "pixels": 1920 }
+    },
+    {
+      "name": "iPhone 17 Pro (402x874) default iOS scroll down 0.65 shifts up 22pt and starts at y=699, above a bottom bar's 714-770 composer; the centred lane started at y=721 on the composer and moved nothing",
+      "direction": "down",
+      "amount": 0.65,
+      "referenceWidth": 402,
+      "referenceHeight": 874,
+      "expected": { "x1": 201, "y1": 699, "x2": 201, "y2": 131, "pixels": 568 }
+    },
+    {
+      "name": "402x874 scroll up 0.65 shifts down 22pt and starts at y=175, below the top 20% band",
+      "direction": "up",
+      "amount": 0.65,
+      "referenceWidth": 402,
+      "referenceHeight": 874,
+      "expected": { "x1": 201, "y1": 175, "x2": 201, "y2": 743, "pixels": 568 }
+    },
+    {
+      "name": "402x874 scroll left 0.65 shifts right 10px and starts at x=80, clear of the left 20% band",
+      "direction": "left",
+      "amount": 0.65,
+      "referenceWidth": 402,
+      "referenceHeight": 874,
+      "expected": { "x1": 80, "y1": 437, "x2": 342, "y2": 437, "pixels": 261 }
+    },
+    {
+      "name": "402x874 scroll right 0.65 shifts left 10px and starts at x=322, clear of the right 20% band",
+      "direction": "right",
+      "amount": 0.65,
+      "referenceWidth": 402,
+      "referenceHeight": 874,
+      "expected": { "x1": 322, "y1": 437, "x2": 60, "y2": 437, "pixels": 261 }
+    },
+    {
+      "name": "402x874 scroll down 0.75 shifts only until its end reaches the 10% edge padding: start y=743, end y=87, length kept",
+      "direction": "down",
+      "amount": 0.75,
+      "referenceWidth": 402,
+      "referenceHeight": 874,
+      "expected": { "x1": 201, "y1": 743, "x2": 201, "y2": 87, "pixels": 656 }
     }
   ]
 }

@@ -111,7 +111,11 @@ test.each(['rebuild', 'retire'] as const)(
       if (transition === 'rebuild')
         current = sessionStore.update(ref, {
           actions: [],
-          trace: { outPath: '/latest.trace', startedAt: 1 },
+          trace: {
+            outPath: '/latest.trace',
+            startedAt: 1,
+            owner: { tenantId: undefined, leaseVerifier: null },
+          },
         });
       else {
         sessionStore.retire(ref);
@@ -338,3 +342,64 @@ test('keyboard dismiss requires active iOS session for explicit selectors', asyn
     expect(response.error.message).toMatch(/requires an active session/i);
   }
 });
+
+test('keyboard press requires an app even when an iOS device is selected', async () => {
+  const response = await handleSessionCommands({
+    host: createTestHostEnvironment(),
+    createCommandSurface: fakeCreateCommandSurface,
+    platformServices: daemonPlatformServicesFixture(),
+    req: {
+      token: 't',
+      session: 'default',
+      command: 'keyboard',
+      positionals: ['press', 'tab'],
+      flags: { platform: 'ios', device: 'iPhone 17 Pro' },
+    },
+    sessionName: 'default',
+    logPath: path.join(mkdtempForTestSync('daemon'), 'daemon.log'),
+    sessionStore: makeSessionStore(),
+    invoke: noopInvoke,
+  });
+
+  expect(response).toMatchObject({
+    ok: false,
+    error: {
+      code: 'SESSION_NOT_FOUND',
+      details: { reason: 'keyboard_press_app_session_required', dispatched: 'no' },
+    },
+  });
+});
+
+test.each([true, false])(
+  'VoiceOver requires a bound app even with selectors (session exists %s)',
+  async (exists) => {
+    const sessionStore = makeSessionStore();
+    if (exists) sessionStore.publish('default', makeIosSession('default'));
+    mockResolveTargetDevice.mockClear();
+
+    const response = await handleSessionCommands({
+      host: createTestHostEnvironment(),
+      createCommandSurface: fakeCreateCommandSurface,
+      platformServices: daemonPlatformServicesFixture(),
+      req: {
+        token: 't',
+        session: 'default',
+        command: 'voiceover',
+        positionals: [],
+        flags: { platform: 'ios', device: 'iPhone 17 Pro' },
+      },
+      sessionName: 'default',
+      logPath: path.join(mkdtempForTestSync('daemon'), 'daemon.log'),
+      sessionStore,
+      invoke: noopInvoke,
+    });
+
+    expect(response).toMatchObject({
+      ok: false,
+      error: exists
+        ? { code: 'INVALID_ARGS', details: { reason: 'session_app_required' } }
+        : { code: 'SESSION_NOT_FOUND' },
+    });
+    expect(mockResolveTargetDevice).not.toHaveBeenCalled();
+  },
+);

@@ -6,11 +6,12 @@ export type AppleSessionObservation = Readonly<{
     deviceId: string,
   ): Promise<Readonly<{ alive: boolean; sessionId: string }> | undefined>;
   /**
-   * Exactly one booted iOS simulator with one running app in its device set, or undefined.
-   * Ambiguous or failed probes are inconclusive; cancellation and missing context propagate.
+   * The booted iOS simulator `deviceId` in its device set, when it runs exactly one app, or
+   * undefined. Ambiguous or failed probes are inconclusive; cancellation and missing context
+   * propagate.
    */
   resolveSoleForegroundApp(
-    options?: Readonly<{ simulatorSetPath?: string }>,
+    options: Readonly<{ deviceId: string; simulatorSetPath?: string }>,
   ): Promise<Readonly<{ device: DeviceInfo; app: Readonly<{ bundleId: string }> }> | undefined>;
 }>;
 

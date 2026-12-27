@@ -133,7 +133,7 @@ function driveFakeTime(): () => Promise<void> {
   };
 }
 
-const BASE_URL = 'http://remote-mac.example.test:7777/agent-device';
+const BASE_URL = 'http://127.0.0.1:7777/agent-device';
 
 let tokenSeq = 0;
 /** A token of its own per test: the process health cache is keyed by it. */
@@ -174,6 +174,28 @@ test('a checked connect timeout runs the /health loop, then sends exactly once m
     );
     // The connect timer is the `/health` probe's own 3 s limit; the loop then waits its 1 s interval.
     assert.ok((calls[1]?.at ?? 0) - (calls[0]?.at ?? 0) >= 4_000);
+  } finally {
+    await stopDriving();
+  }
+});
+
+test('a checked connection timeout gets at most five more seconds to recover before a resend', async () => {
+  const calls = firstCheckedConnectHangs(502);
+  const stopDriving = driveFakeTime();
+  try {
+    const outcome = await sendToDaemon(sessionList('checked'), { authToken: freshToken() }).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    const details = (outcome as { details?: Record<string, unknown> }).details;
+    assert.equal(details?.reason, 'remote_daemon_unavailable');
+    assert.equal(details?.dispatched, 'no');
+    assert.equal(details?.healthRecoveryBudgetMs, 5_000);
+    assert.equal(performance.now(), 8_000);
+    assert.deepEqual(
+      calls.map(({ method }) => method),
+      ['POST', 'GET', 'GET', 'GET', 'GET'],
+    );
   } finally {
     await stopDriving();
   }

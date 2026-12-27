@@ -1,3 +1,10 @@
+import {
+  registerRequestAbort,
+  clearRequestAbortRegistration,
+} from '@agent-device/host-kit/request';
+import { withDiagnosticsScope } from '@agent-device/host-kit/diagnostics';
+import * as owner from './apksim/owner.ts';
+import * as apkControl from './apksim/control.ts';
 import { expect, test, vi } from 'vitest';
 import type { AndroidObservationHost } from '@agent-device/contracts/android-observation';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -188,15 +195,47 @@ test('a clear blocking-dialog read names the package of the focused component on
   });
 });
 
-test('owns touch rounding and screen-size parsing behind raw host commands', async () => {
-  const host = hostFor(new Map([['shell wm size', 'Physical size: 1080x2400']]));
+test('owns touch rounding behind raw host commands', async () => {
+  const host = hostFor(new Map());
   const observer = createAndroidObservationAdapter(host);
 
-  await expect(observer.readScreenSize(device)).resolves.toEqual({ width: 1080, height: 2400 });
   await observer.tap(device, 12.6, 42.2);
   expect(host.runAdb).toHaveBeenLastCalledWith(device, ['shell', 'input', 'tap', '13', '42'], {
     allowFailure: true,
   });
+});
+
+test.each([
+  ['portrait', 'init=1080x2400 420dpi cur=1080x2400 app=1080x2337', 1080, 2400],
+  ['landscape', 'init=1080x2400 420dpi cur=2400x1080 app=2274x1080', 2400, 1080],
+  [
+    'landscape with a size override',
+    'init=1080x2400 420dpi base=720x1600 420dpi cur=1600x720 app=1516x720',
+    1600,
+    720,
+  ],
+])(
+  'reads the size touch coordinates use on the default display: %s',
+  async (_name, sizes, width, height) => {
+    const dump = [
+      'WINDOW MANAGER DISPLAY CONTENTS (dumpsys window displays)',
+      '  Display: mDisplayId=2 (organized)',
+      '    init=600x800 160dpi cur=600x800 app=600x800',
+      '  Display: mDisplayId=0 (organized)',
+      `    ${sizes}`,
+    ].join('\n');
+    const observer = createAndroidObservationAdapter(
+      hostFor(new Map([['shell dumpsys window displays', dump]])),
+    );
+
+    await expect(observer.readScreenSize(device)).resolves.toEqual({ width, height });
+  },
+);
+
+test('refuses a screen-size read that prints no size', async () => {
+  const observer = createAndroidObservationAdapter(hostFor(new Map()));
+
+  await expect(observer.readScreenSize(device)).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
 });
 
 test('a transient empty dump never demotes a variant that previously answered', async () => {
@@ -292,9 +331,8 @@ test('bounds every dump read the foreground question makes', async () => {
 
   expect(vi.mocked(host.runAdb).mock.calls.map(([, args]) => args.join(' '))).toEqual([
     'shell dumpsys window windows',
-    'shell dumpsys window',
+    'shell dumpsys window displays',
     'shell dumpsys activity activities',
-    'shell dumpsys activity',
   ]);
   for (const timeoutMs of timeouts) expect(Number.isFinite(timeoutMs) && timeoutMs > 0).toBe(true);
 });
@@ -410,4 +448,36 @@ test('a read that starts with the budget nearly spent never passes a non-positiv
 
   expect(timeouts.length).toBeGreaterThan(1);
   for (const timeoutMs of timeouts) expect(timeoutMs).toBeGreaterThan(0);
+});
+
+test('APKSim observation cancels in-flight control reads with the active request', async () => {
+  const observer = createAndroidObservationAdapter(hostFor(new Map()));
+  const simulator = { ...device, kind: 'simulator', id: 'apksim:demo' } as const;
+  const requestId = 'apk-observation';
+  const registration = registerRequestAbort(requestId)!;
+  const root = vi.spyOn(apkControl, 'instanceRoot').mockReturnValue('/unused');
+  const control = vi.spyOn(owner, 'ownedApksimControl').mockReturnValue(async (_line, signal) => {
+    return await new Promise<Buffer>((_, reject) =>
+      signal?.addEventListener('abort', () => reject(signal.reason), { once: true }),
+    );
+  });
+  try {
+    await withDiagnosticsScope(
+      { session: 'demo', requestId, command: 'snapshot', debug: false },
+      async () => {
+        const pending = [
+          observer.readSnapshotNodes(simulator),
+          observer.readAppState(simulator),
+          observer.readAppFocus(simulator, 'dev.example'),
+        ];
+        const reason = new Error('observation cancelled');
+        registration.controller.abort(reason);
+        for (const read of pending) await expect(read).rejects.toBe(reason);
+      },
+    );
+  } finally {
+    control.mockRestore();
+    root.mockRestore();
+    clearRequestAbortRegistration(registration);
+  }
 });

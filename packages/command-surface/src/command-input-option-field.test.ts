@@ -81,7 +81,7 @@ async function buildWithPlantedOption(
 
 test('the shipped surfaces publish the option declaration itself, not a second copy of it', () => {
   for (const [command, property, key] of [
-    ['open', 'foreground', 'foreground'],
+    ['open', 'snapshot', 'snapshot'],
     ['snapshot', 'customActions', 'snapshotCustomActions'],
   ] as const) {
     const declaration = declarationFor(key);
@@ -94,13 +94,13 @@ test('the shipped surfaces publish the option declaration itself, not a second c
 
 test('prose planted before the build moves every surface derived from the declaration', async () => {
   const planted = 'Planted description for the derivation test.';
-  const shipped = declarationFor('foreground').inputDescription;
-  const surfaces = await buildWithPlantedOption('foreground', { inputDescription: planted });
+  const shipped = declarationFor('snapshot').inputDescription;
+  const surfaces = await buildWithPlantedOption('snapshot', { inputDescription: planted });
 
   // The metadata was BUILT from the planted declaration. An `open` command
   // that spelled its description out by hand would publish `shipped` here.
   assert.notEqual(planted, shipped);
-  assert.equal(surfaces.commandProperty('open', 'foreground').description, planted);
+  assert.equal(surfaces.commandProperty('open', 'snapshot').description, planted);
 });
 
 test('a value type and bounds planted before the build move the derived field shape', async () => {
@@ -154,7 +154,7 @@ test('every declared tool audience is consumed by a command; none is orphaned pr
 });
 
 test('the two audiences of one option are declared side by side and stay distinct', () => {
-  for (const key of ['foreground', 'snapshotCustomActions'] as const) {
+  for (const key of ['snapshot', 'snapshotCustomActions'] as const) {
     const declaration = declarationFor(key);
     assert.ok(declaration.usageDescription, `${key} must keep its --help audience`);
     assert.notEqual(
@@ -174,7 +174,7 @@ test('the two audiences of one option are declared side by side and stay distinc
  * option's own `inputDescription`, verbatim.
  */
 const SDK_DOCUMENTED_OPTIONS = [
-  { key: 'foreground', file: 'packages/contracts/src/client-app.ts', field: 'foreground' },
+  { key: 'snapshot', file: 'packages/contracts/src/client-app.ts', field: 'snapshot' },
   { key: 'waitMs', file: 'packages/contracts/src/client-app.ts', field: 'waitMs' },
   {
     key: 'snapshotCustomActions',

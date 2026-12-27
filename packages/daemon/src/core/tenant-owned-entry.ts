@@ -3,9 +3,25 @@ import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 export const TENANT_RESOURCE_REASONS = {
   // The artifact, upload, or path id expired or never existed; the daemon cannot tell which.
   expired: { reason: 'RESOURCE_EXPIRED' },
+  // The artifact, upload, path, or capture belongs to another tenant than the one the request sends.
+  tenantMismatch: { reason: 'TENANT_OUTPUT_MISMATCH' },
 } as const satisfies ReasonTable<'daemon resources'>;
 
 type TenantOwnedEntry = { tenantId?: string };
+
+/** The tenant and lease of the request that produced an output. Null records an unleased producer. */
+export type ArtifactOwner = Readonly<{
+  tenantId: string | undefined;
+  leaseVerifier: string | null;
+}>;
+
+/** An entry serves only its own tenant. An entry without a tenant serves only tenant-less requests. */
+export function matchesTenantOwnedEntry(
+  entry: TenantOwnedEntry,
+  tenantId: string | undefined,
+): boolean {
+  return entry.tenantId === tenantId;
+}
 
 export type TenantOwnedResourceKind = {
   label: string;
@@ -35,11 +51,15 @@ export function requireTenantOwnedEntry<T extends TenantOwnedEntry>(
   if (!entry) {
     throw expiredTenantOwnedEntryError(kind, id);
   }
-  if (entry.tenantId && entry.tenantId !== tenantId) {
-    throw new AppError(
-      'UNAUTHORIZED',
-      `${kind.label} ${kind.plural ? 'belong' : 'belongs'} to a different tenant`,
-    );
+  if (!matchesTenantOwnedEntry(entry, tenantId)) {
+    throw tenantOutputRefusal(`${kind.label} ${kind.plural ? 'belong' : 'belongs'}`);
   }
   return entry;
+}
+
+/** `subject` names the resource and its verb, such as "Trace belongs". */
+export function tenantOutputRefusal(subject: string): AppError {
+  return new AppError('UNAUTHORIZED', `${subject} to a different tenant`, {
+    reason: TENANT_RESOURCE_REASONS.tenantMismatch.reason,
+  });
 }

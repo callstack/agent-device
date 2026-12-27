@@ -1,11 +1,12 @@
-import type { DeviceReadinessRuntimeHost } from '@agent-device/contracts/device-readiness-runtime';
+import type {
+  AndroidEmulatorTerminateConfirmation,
+  DeviceReadinessRuntimeHost,
+} from '@agent-device/contracts/device-readiness-runtime';
+import { readAndroidEmulatorLaunchStartTime } from '@agent-device/platform-android/device-boot';
 import { listLocalDeviceInventory } from '@agent-device/device-selection/device-inventory-context';
 import { runCmd, runCmdDetached, runCmdDetachedMonitored } from '@agent-device/host-kit/command';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
-import {
-  readProcessIdentityFacts,
-  stopProcessAndConfirmExit,
-} from '@agent-device/host-kit/process';
+import { stopProcessAndConfirmExit } from '@agent-device/host-kit/process';
 
 const LSAPPINFO_PID = /"pid"=(\d+)/;
 const EMULATOR_STOP_BUDGET = { termTimeoutMs: 1_500, killTimeoutMs: 1_500 } as const;
@@ -35,10 +36,15 @@ function run(argv) {
 
 export function createAndroidEmulatorHost(
   hostPlatform: NodeJS.Platform = process.platform,
+  /** ADR 0029: the daemon policy's last line against a shutdown, whichever command asks. */
+  assertShutdownAllowed: () => void = () => {},
 ): DeviceReadinessRuntimeHost['androidEmulator'] {
   // What each launch recorded about its emulator, so terminate signals only that process.
   const launched = new Map<number, { avdName: string; startTime: Promise<string | null> }>();
-  const terminate = async (pid: number): Promise<void> => {
+  const terminate = async (pid: number): Promise<AndroidEmulatorTerminateConfirmation> => {
+    // Asked of a launched emulator, a teardown is a shutdown: the policy is consulted before the
+    // process table is read, so a denied daemon leaves this launch running.
+    assertShutdownAllowed();
     const record = launched.get(pid);
     if (!record) {
       // Nothing names this pid as an emulator this host started, so nothing is signaled.
@@ -47,14 +53,25 @@ export function createAndroidEmulatorHost(
         phase: 'android_emulator_terminate_unrecorded_pid',
         data: { pid },
       });
-      return;
+      return 'not_confirmed';
     }
     const startTime = await record.startTime;
+    if (!startTime) {
+      // A pid this host may have reused cannot be named against a lifetime that was never read,
+      // so nothing is signaled. The start time was read once at launch, so no later terminate can
+      // recover it; the record stays so this host keeps answering for the pid it launched.
+      emitDiagnostic({
+        level: 'warn',
+        phase: 'android_emulator_terminate_unproven_identity',
+        data: { pid },
+      });
+      return 'not_confirmed';
+    }
     const stop = await stopProcessAndConfirmExit(
       {
         pid,
         identity: {
-          ...(startTime ? { startTime } : {}),
+          startTime,
           matches: (command) => isEmulatorCommandFor(command, record.avdName),
         },
       },
@@ -62,6 +79,7 @@ export function createAndroidEmulatorHost(
     );
     // A stop that could not prove the exit keeps the record, so a later terminate can retry.
     if (stop.status === 'stopped') launched.delete(pid);
+    return stop.status === 'stopped' ? 'stopped' : 'not_confirmed';
   };
   return Object.freeze({
     discover: async (request, signal) => {
@@ -80,10 +98,18 @@ export function createAndroidEmulatorHost(
       const pid = runCmdDetached('emulator', args);
       launched.set(pid, {
         avdName,
-        startTime: readProcessIdentityFacts(pid).then((facts) => facts.startTime),
+        startTime: readAndroidEmulatorLaunchStartTime(pid),
       });
       if (frontmostPid !== undefined) returnFocusAfterLaunch(pid, frontmostPid, bootBudgetMs);
       return pid;
+    },
+    bindLaunchedEmulator: async (pid) => {
+      // Binding is recording what this launch was: the pid this process spawned and when the host
+      // says it started. Close proves the emulator answering the serial is still that process.
+      const record = launched.get(pid);
+      if (!record) return undefined;
+      const startTime = await record.startTime;
+      return startTime ? { pid, startTime } : undefined;
     },
     terminate,
   });

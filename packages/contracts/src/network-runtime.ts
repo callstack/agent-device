@@ -11,15 +11,21 @@ export type NetworkAppLogSnapshot = Readonly<{
   startedAt: number;
 }>;
 
-export type NetworkDumpInput = Readonly<{
+/** The live session lifetime whose app log a network read scans. */
+export type NetworkAppLogSession = Readonly<{
   sessionId: string;
-  appBundleId?: string;
-  appLogSnapshot?: NetworkAppLogSnapshot;
-  maxEntries: number;
-  include: NetworkIncludeMode;
-  maxPayloadChars: number;
-  maxScanLines: number;
+  lifetimeId: string;
 }>;
+
+export type NetworkDumpInput = NetworkAppLogSession &
+  Readonly<{
+    appBundleId?: string;
+    appLogSnapshot?: NetworkAppLogSnapshot;
+    maxEntries: number;
+    include: NetworkIncludeMode;
+    maxPayloadChars: number;
+    maxScanLines: number;
+  }>;
 
 export type NetworkProviderEntry = Readonly<{
   timestamp?: string;
@@ -77,8 +83,8 @@ export type NetworkRuntimeHost = Readonly<{
   commands: HostCommandRunner;
   appleTools: AppleToolHost;
   appLogs: Readonly<{
-    readRecent(sessionId: string, maxScanLines: number): Promise<NetworkAppLogRead>;
-    readProcessMarker(sessionId: string): Promise<AppLogProcessMarkerReadOutcome>;
+    readRecent(session: NetworkAppLogSession, maxScanLines: number): Promise<NetworkAppLogRead>;
+    readProcessMarker(session: NetworkAppLogSession): Promise<AppLogProcessMarkerReadOutcome>;
   }>;
   networkTransports: Readonly<{
     resolve(device: DeviceInfo): Promise<NetworkTransport>;

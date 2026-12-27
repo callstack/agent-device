@@ -12,6 +12,7 @@ import {
   type SimulatorAddress,
 } from './core/simctl.ts';
 import { runSimctlForDevice } from './core/simctl-execution.ts';
+import { awaitWithSignal } from '@agent-device/kernel/await-with-signal';
 import { readSnapshotTargetProcessStartTime } from './snapshot-process.ts';
 
 /** Identity re-check of a cached target: one local `ps`, never CoreSimulator IPC. */
@@ -63,6 +64,11 @@ export type SimulatorSnapshotTargetResolver = Readonly<{
   resolveTarget: ResolveSimulatorSnapshotTarget;
   /** Drops the cached target and joins or starts a discovery. */
   refreshTarget: ResolveSimulatorSnapshotTarget;
+  /**
+   * The simulator's runtime identifier, which picks the bridge binary; cached per device. `signal`
+   * ends only this caller's wait: the shared probe keeps running for the others.
+   */
+  readRuntime(device: DeviceInfo, signal: AbortSignal): Promise<string>;
 }>;
 
 export function createSimulatorSnapshotTargetResolver(): SimulatorSnapshotTargetResolver {
@@ -108,7 +114,17 @@ export function createSimulatorSnapshotTargetResolver(): SimulatorSnapshotTarget
     }
     return await refreshTarget(device, appBundleId, signal);
   };
-  return Object.freeze({ resolveTarget, refreshTarget });
+  return Object.freeze({
+    resolveTarget,
+    refreshTarget,
+    readRuntime: async (device: DeviceInfo, signal: AbortSignal) => {
+      signal.throwIfAborted();
+      return await awaitWithSignal(
+        readSimulatorRuntime(device, runtimeByDevice, Date.now() + TARGET_DISCOVERY_TIMEOUT_MS),
+        signal,
+      );
+    },
+  });
 }
 
 /** A caller cancelled while it waited on a running discovery: its time went to readiness work. */

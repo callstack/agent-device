@@ -16,6 +16,19 @@ import type { RuntimeOperationFact } from './platform-runtime.ts';
 
 export type { SnapshotRuntimeAcquiredResult, SnapshotResult } from './interactor-types.ts';
 
+/**
+ * The refusal a capture that requires foreground-owner proof raises instead of a fallback. It stays
+ * inside the daemon: the snapshot-first attach answers every refusal with the app-session refusal it
+ * replaces, so `proofFailure` names the step that failed for diagnostics only.
+ */
+export function foregroundOwnerUnprovenError(proofFailure: string): AppError {
+  return new AppError(
+    'COMMAND_FAILED',
+    'The requested app was not proven to own the screen for the whole capture.',
+    { proofFailure },
+  );
+}
+
 /** Why this snapshot seam refuses before or after the interactor runs. */
 const SNAPSHOT_RUNTIME_REFUSAL_REASONS = {
   // An acquired iOS snapshot reached a host with no presentation owner to publish it through.

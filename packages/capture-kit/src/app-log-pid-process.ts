@@ -1,4 +1,4 @@
-import { DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
+import { asAppError, DURABLE_RESOURCE_REASONS } from '@agent-device/kernel/errors';
 import type { LogBackend } from '@agent-device/contracts/observability';
 import type {
   AppLogBackgroundProcess,
@@ -22,7 +22,7 @@ export type PidScopedAppLogProcessOptions = Readonly<{
   processStart: AppLogProcessStart;
   setupSignal: AbortSignal;
   resolvePid(signal?: AbortSignal): Promise<string>;
-  command(pid: string): AppLogProcessCommand;
+  command(pid: string): AppLogProcessCommand | Promise<AppLogProcessCommand>;
   cleanupFailureMessage: string;
 }>;
 
@@ -46,7 +46,7 @@ export async function createPidScopedAppLogProcess(
       try {
         active = await options.processStart(
           {
-            command: options.command(initialPid),
+            command: await options.command(initialPid),
             output,
             markerPath: options.pidPath,
           },
@@ -71,6 +71,19 @@ export async function createPidScopedAppLogProcess(
     );
     throw error;
   }
+  // Finish and a monitor that failed on its own both close the sink. It closes once; a failed
+  // close is retried by the next finish.
+  let outputDisposal: Promise<void> | undefined;
+  const disposeOutput = async () =>
+    await (outputDisposal ??= Promise.resolve(output[Symbol.asyncDispose]()).catch(
+      (error: unknown) => {
+        outputDisposal = undefined;
+        throw error;
+      },
+    ));
+  // A stop aborts a PID lookup in flight instead of waiting for its timeout.
+  const stopping = new AbortController();
+  let failure: AppLogLiveSnapshot['failure'];
   const monitor = monitorPidScopedProcess({
     initialProcess: active && initialPid ? { pid: initialPid, process: active } : undefined,
     stopped: () => stopped,
@@ -80,24 +93,31 @@ export async function createPidScopedAppLogProcess(
     setState: (next) => {
       state = next;
     },
-    resolvePid: async () => await options.resolvePid(),
+    resolvePid: async (signal) =>
+      await options.resolvePid(
+        signal ? AbortSignal.any([stopping.signal, signal]) : stopping.signal,
+      ),
     startProcess: async (pid) =>
       await options.processStart({
-        command: options.command(pid),
+        command: await options.command(pid),
         output,
         markerPath: options.pidPath,
       }),
     sleep: async (milliseconds, signal) => await options.host.clock.sleep(milliseconds, signal),
-  }).catch(() => {
+  }).catch(async (error: unknown) => {
     state = 'failed';
+    failure = describeMonitorFailure(error);
+    // The monitor fails only after its child has drained, so nothing writes to the sink any more.
+    await disposeOutput().catch(() => {});
   });
   const cleanupSteps = new Set([
     async () => {
       stopped = true;
+      stopping.abort();
       await active?.terminate();
     },
     async () => await monitor,
-    async () => await output[Symbol.asyncDispose](),
+    disposeOutput,
   ]);
   let finishPromise: ReturnType<typeof finishPidScopedProcess> | undefined;
   const finish = async () =>
@@ -113,7 +133,12 @@ export async function createPidScopedAppLogProcess(
     }));
   const startedAt = options.host.clock.now();
   return createAppLogLiveHandleFromFinish({
-    inspect: () => ({ backend: options.backend, state, startedAt }),
+    inspect: () => ({
+      backend: options.backend,
+      state,
+      startedAt,
+      ...(failure ? { failure } : {}),
+    }),
     finish,
   });
 }
@@ -143,4 +168,14 @@ async function finishPidScopedProcess(
       completedAt: input.options.host.clock.now(),
     },
   } as const;
+}
+
+function describeMonitorFailure(error: unknown): NonNullable<AppLogLiveSnapshot['failure']> {
+  const failure = asAppError(error, 'COMMAND_FAILED');
+  const reason = failure.details?.reason;
+  return {
+    code: failure.code,
+    ...(typeof reason === 'string' ? { reason } : {}),
+    message: failure.message,
+  };
 }

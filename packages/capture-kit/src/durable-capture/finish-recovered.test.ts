@@ -81,3 +81,80 @@ test('a recovered stop removes nothing from a record that committed while author
     envelope: { lifecycle: 'completed', metadata: { phase: 'completed' } },
   });
 });
+
+function missingControl(reattached: { status: 'missing'; cause?: 'boot-ended' }) {
+  return {
+    reattach: async () => reattached,
+    cleanup: vi.fn(async () => ({ status: 'cleaned' }) as const),
+    [Symbol.asyncDispose]: async () => {},
+  };
+}
+
+test('a recovered stop settles a record only when the device proved its owner ended', async () => {
+  const proven = makeDurableCaptureContext();
+  writeOpenRecord(proven.resourcePath, proven);
+  const provenControl = missingControl({ status: 'missing', cause: 'boot-ended' });
+
+  await expect(
+    finishRecoveredDurableCapture(testCaptureDefinition, {
+      resourcePath: proven.resourcePath,
+      scope: makeScope(),
+      acquireControl: async () => provenControl,
+    }),
+  ).resolves.toEqual({ status: 'ended', cause: 'boot-ended' });
+  expect(provenControl.cleanup).not.toHaveBeenCalled();
+  expect(testCaptureStore.read(proven.resourcePath)).toMatchObject({
+    status: 'decoded',
+    envelope: {
+      lifecycle: 'completed',
+      metadata: { recoveryStatus: 'already-missing', endedCause: 'boot-ended' },
+    },
+  });
+
+  const unproven = makeDurableCaptureContext();
+  writeOpenRecord(unproven.resourcePath, unproven);
+  await expect(
+    finishRecoveredDurableCapture(testCaptureDefinition, {
+      resourcePath: unproven.resourcePath,
+      scope: makeScope(),
+      acquireControl: async () => missingControl({ status: 'missing' }),
+    }),
+  ).rejects.toMatchObject({ details: { reason: 'resource-missing' } });
+  expect(testCaptureStore.read(unproven.resourcePath)).toMatchObject({
+    status: 'decoded',
+    envelope: { lifecycle: 'open' },
+  });
+});
+
+test('a recovered stop that proves a reboot keeps the export that committed first', async () => {
+  const context = makeDurableCaptureContext();
+  writeOpenRecord(context.resourcePath, context);
+  const completion = { outputPath: '/tmp/first.mp4', completedAt: 2 };
+
+  await expect(
+    finishRecoveredDurableCapture(testCaptureDefinition, {
+      resourcePath: context.resourcePath,
+      scope: makeScope(),
+      acquireControl: async () => {
+        const record = testCaptureStore.read(context.resourcePath);
+        if (record.status !== 'decoded') throw new Error('Expected a decodable record');
+        testCaptureStore.write(context.resourcePath, {
+          ...record.envelope,
+          lifecycle: 'completed',
+          metadata: {
+            phase: 'completed',
+            ...testCaptureDefinition.completionMetadata(completion),
+          },
+        });
+        return missingControl({ status: 'missing', cause: 'boot-ended' });
+      },
+    }),
+  ).resolves.toEqual({ status: 'ended', cause: 'boot-ended' });
+
+  const record = testCaptureStore.read(context.resourcePath);
+  if (record.status !== 'decoded') throw new Error('Expected a decodable record');
+  expect(testCaptureDefinition.completionFromMetadata?.(record.envelope.metadata)).toEqual(
+    completion,
+  );
+  expect(record.envelope.metadata).not.toHaveProperty('endedCause');
+});

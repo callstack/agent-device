@@ -28,7 +28,6 @@ import {
   type LimrunAppDeploymentRuntimeOptions,
 } from './deployment-runtime.ts';
 import {
-  limrunAndroidInteractionFacts,
   limrunAndroidSettingsFacts,
   limrunAppleSettingsFacts,
   LIMRUN_FOLD_UNAVAILABLE,
@@ -44,9 +43,13 @@ const viewportUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Limrun does not expose viewport resizing.',
 );
-const elementTextUnavailable = unavailableFact(
+const iosFramesUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
-  'Read element text from the captured snapshot.',
+  'Limrun iOS does not expose frame timing or animation hitches.',
+);
+const nativePerfUnavailable = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+  'Native profiles and traces are unavailable through Limrun.',
 );
 const headlessUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
@@ -102,11 +105,11 @@ export function limrunLifecycleFacts(device: DeviceInfo, live: boolean) {
     prepareApplicationOpen: openTarget,
     openApplication: openTarget,
     applyRuntimeHints:
-      isHandheldAppleSimulator(device) && openTarget.available
+      (device.platform === 'android' || isHandheldAppleSimulator(device)) && openTarget.available
         ? available
         : runtimeHintsUnavailable,
     clearRuntimeHints:
-      isHandheldAppleSimulator(device) && openTarget.available
+      (device.platform === 'android' || isHandheldAppleSimulator(device)) && openTarget.available
         ? available
         : runtimeHintsUnavailable,
     closeApplication: closeTarget,
@@ -146,7 +149,9 @@ export function limrunAppLogFacts(
   const isAndroid = device.platform === 'android';
   const runner = options.getIosRunner(device);
   if (!isAndroid && !runner) throw invalidRuntimeContract('Limrun iOS session has no Apple runner');
-  const interactionFacts = isAndroid ? limrunAndroidInteractionFacts(device) : runner!.facts;
+  const interactionFacts = isAndroid
+    ? options.androidInteractionFacts(device, available)
+    : runner!.facts;
   return Object.freeze({
     device: { ...deviceShape(device), providerMode: 'provider-runtime' },
     operations: {
@@ -182,17 +187,21 @@ export function limrunAppLogFacts(
       ...interactionFacts,
       setFoldPose: LIMRUN_FOLD_UNAVAILABLE,
       sendTelephonyEvent: LIMRUN_TELEPHONY_UNAVAILABLE,
+      pullDebugCrashes: unavailableFact(
+        PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+        'debug crashes targets physical iOS devices.',
+      ),
       ...(isAndroid ? limrunAndroidSettingsFacts() : limrunAppleSettingsFacts(interactionFacts)),
       ...audioProbeRuntimeOperationFacts({
         capture: audioProbeUnavailable,
         query: audioProbeUnavailable,
       }),
       ...perfRuntimeOperationFacts({
-        frames: isAndroid ? available : elementTextUnavailable,
-        memorySample: isAndroid ? available : elementTextUnavailable,
-        memorySnapshot: isAndroid ? available : elementTextUnavailable,
-        nativeCapture: elementTextUnavailable,
-        profileReport: elementTextUnavailable,
+        frames: isAndroid ? available : iosFramesUnavailable,
+        memorySample: available,
+        memorySnapshot: available,
+        nativeCapture: nativePerfUnavailable,
+        profileReport: nativePerfUnavailable,
       }),
       ensureReady: available,
       bootTarget: available,
@@ -255,6 +264,7 @@ export function limrunUnavailableFacts(
     orientation: liveSessionUnavailable,
     tvRemote: liveSessionUnavailable,
     keyboard: liveSessionUnavailable,
+    voiceOver: liveSessionUnavailable,
     clipboard: liveSessionUnavailable,
     systemButton: liveSessionUnavailable,
     fold: LIMRUN_FOLD_UNAVAILABLE,

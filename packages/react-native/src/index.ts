@@ -1,5 +1,5 @@
 import type { MetroSessionOptions, MetroSessionOpenInput } from './metro/metro-session-hints.ts';
-import type { MetroAppTarget } from './metro/metro-dev-server-discovery.ts';
+import type { ResolvedMetroReloadServer } from './metro/metro-dev-server-discovery.ts';
 import type { SessionRuntimeHints } from '@agent-device/kernel/contracts';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { resolveRuntimeTransportHints } from '@agent-device/host-kit/runtime-transport-hints';
@@ -34,6 +34,23 @@ export function resolveRuntimeTransport(
   runtime: SessionRuntimeHints | undefined,
 ): { host: string; port: number; scheme: 'http' | 'https' } | undefined {
   return resolveRuntimeTransportHints(runtime);
+}
+
+export async function requireLocalMetro(port: number, projectRoot: string): Promise<void> {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new AppError('INVALID_ARGS', 'Metro port must be an integer from 1 to 65535.');
+  }
+  const { probeProjectMetro, METRO_OPEN_REASONS } =
+    await import('./metro/metro-dev-server-discovery.ts');
+  const url = new URL(`http://localhost:${port}/`);
+  if (!(await probeProjectMetro(url, projectRoot, 2000))) {
+    throw new AppError('COMMAND_FAILED', `Metro is not reachable at localhost:${port}.`, {
+      reason: METRO_OPEN_REASONS.unreachable.reason,
+      port,
+      projectRoot,
+      hint: `Start Metro in ${projectRoot} on port ${port}, then retry open. Use --metro-host for a remote server.`,
+    });
+  }
 }
 
 export async function prepareMetroRuntime(
@@ -75,6 +92,18 @@ export async function runReactDevtools(
   return output;
 }
 
+/**
+ * The dev server a read-only attach should call, and how it was found. It reads the session's binding
+ * and the address its app reports, and never sweeps this machine's ports.
+ */
+export async function resolveMetroAttachServer(
+  scope: { stateDir: string; session: string },
+  host: HostEnvironment,
+): Promise<ResolvedMetroReloadServer> {
+  const session = await import('./metro/metro-session-hints.ts');
+  return await session.resolveSessionMetroAttachServerUrl(scope, host);
+}
+
 export async function recordPreparedMetroSession(
   options: MetroSessionOptions,
   result: Pick<PrepareMetroRuntimeResult, 'statusUrl' | 'iosRuntime' | 'androidRuntime'>,
@@ -91,18 +120,9 @@ export async function recordOpenedMetroSession(
   session.recordOpenedMetroSession(options, input);
 }
 
-export async function readMetroSessionRuntime(
-  options: MetroSessionOptions,
-): Promise<SessionRuntimeHints | undefined> {
+export async function readMetroSession(options: MetroSessionOptions) {
   const session = await import('./metro/metro-session-hints.ts');
-  return session.readMetroSessionRuntime(options);
-}
-
-export async function readMetroSessionAppTarget(
-  options: MetroSessionOptions,
-): Promise<MetroAppTarget | undefined> {
-  const session = await import('./metro/metro-session-hints.ts');
-  return session.readMetroSessionAppTarget(options);
+  return session.readMetroSession(options);
 }
 
 export async function clearMetroSessionHintsQuietly(options: MetroSessionOptions): Promise<void> {

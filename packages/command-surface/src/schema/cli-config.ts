@@ -7,7 +7,7 @@ import { isRecord } from '@agent-device/kernel/record';
 import { mergeDefinedFlags } from './merge-flags.ts';
 import { type FlagKey } from '@agent-device/command-registry/flag-types';
 import { projectConfigFlagKeys } from '@agent-device/command-registry/flag-registry';
-import { resolveUserConfigPath, resolveUserPath } from '@agent-device/host-kit/file';
+import { resolveUserConfigPath, resolveUserPath } from '@agent-device/host-kit/path-resolution';
 import {
   getConfigurableOptionSpecs,
   getOptionSpec,
@@ -28,18 +28,20 @@ export function resolveConfigDefaults(options: {
   cwd: string;
   cliFlags: CliFlags;
   env: EnvMap;
-}): ConfigDefaults {
-  const defaults: ConfigDefaults = { flags: {} };
+}): ConfigDefaults & { configFileFlags: Partial<CliFlags> } {
+  const configFileFlags: Partial<CliFlags> = {};
+  let devicePin: DevicePin | undefined;
   for (const entry of resolveConfigPaths(options.cwd, options.cliFlags.config, options.env)) {
-    const parsed = loadSingleConfigFile(entry);
-    mergeDefinedFlags(defaults.flags, parsed.flags);
-    if (parsed.devicePin) defaults.devicePin = parsed.devicePin;
+    const parsed = loadSingleConfigFile(entry, options.command);
+    mergeDefinedFlags(configFileFlags, parsed.flags);
+    if (parsed.devicePin) devicePin = parsed.devicePin;
   }
+  const flags = { ...configFileFlags };
   if (options.command !== 'help' && !options.cliFlags.help) {
-    mergeDefinedFlags(defaults.flags, readEnvFlagDefaults(options.env, options.command));
+    mergeDefinedFlags(flags, readEnvFlagDefaults(options.env, options.command));
   }
-  if (defaults.devicePin) mergeDefinedFlags(defaults.flags, defaults.devicePin.selector);
-  return defaults;
+  if (devicePin) mergeDefinedFlags(flags, devicePin.selector);
+  return { flags, configFileFlags, ...(devicePin && { devicePin }) };
 }
 
 type ConfigFileSource = DevicePin['source']['kind'];
@@ -72,7 +74,7 @@ function resolveInputPath(inputPath: string, cwd: string, env: EnvMap): string {
   return resolveUserPath(inputPath, { cwd, env });
 }
 
-function loadSingleConfigFile(entry: ConfigPath): ConfigDefaults {
+function loadSingleConfigFile(entry: ConfigPath, command: string | null): ConfigDefaults {
   const { path: filePath, required } = entry;
   if (!fs.existsSync(filePath)) {
     if (required) {
@@ -104,6 +106,7 @@ function loadSingleConfigFile(entry: ConfigPath): ConfigDefaults {
   }
 
   const { devicePin, ...flagDefaults } = parsed;
+  if (command === 'connect') delete flagDefaults.target;
   const defaults: ConfigDefaults = {
     flags: parseConfigObject(flagDefaults, { source: entry.source, label: configFileLabel(entry) }),
   };
@@ -217,6 +220,7 @@ function readEnvFlagDefaults(env: EnvMap, command: string | null): Partial<CliFl
   }
   const flags: Partial<CliFlags> = {};
   for (const spec of getConfigurableOptionSpecs(command)) {
+    if (command === 'connect' && spec.key === 'target') continue;
     const envValue = spec.env.names
       .map((name) => ({ name, value: env[name] }))
       .find((entry) => typeof entry.value === 'string' && entry.value.trim().length > 0);

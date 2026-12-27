@@ -1,15 +1,23 @@
 import { expect, test } from 'vitest';
 import {
+  IOS_SESSION_SURFACES,
+  MACOS_SESSION_SURFACES,
   SESSION_SURFACES,
+  describeMacOsAppBackend,
+  isMacOsAppBackend,
   macOsHelperSurface,
   macOsSurfaceBackend,
+  parseSessionSurface,
   readMacOsAppBackend,
   type MacOsAppBackend,
+  type MacOsSessionSurface,
   type MacOsSurfaceBackend,
-  type SessionSurface,
 } from './session-surface.ts';
 
-const EXPECTED_BACKENDS: Record<MacOsAppBackend, Record<SessionSurface, MacOsSurfaceBackend>> = {
+const EXPECTED_BACKENDS: Record<
+  MacOsAppBackend,
+  Record<MacOsSessionSurface, MacOsSurfaceBackend>
+> = {
   xctest: {
     app: 'xctest',
     'frontmost-app': 'macos-helper',
@@ -26,7 +34,7 @@ const EXPECTED_BACKENDS: Record<MacOsAppBackend, Record<SessionSurface, MacOsSur
 
 test.each(
   (['xctest', 'native'] as const).flatMap((appBackend) => [
-    ...SESSION_SURFACES.map(
+    ...MACOS_SESSION_SURFACES.map(
       (surface) => [appBackend, surface, EXPECTED_BACKENDS[appBackend][surface]] as const,
     ),
     [appBackend, undefined, EXPECTED_BACKENDS[appBackend].app] as const,
@@ -41,6 +49,23 @@ test.each(
   },
 );
 
+test('iOS surfaces include springboard only and macOS rejects springboard', () => {
+  expect(SESSION_SURFACES).toContain('springboard');
+  expect(parseSessionSurface('SpringBoard')).toBe('springboard');
+  expect([...IOS_SESSION_SURFACES]).toEqual(['app', 'springboard']);
+  for (const backend of ['xctest', 'native'] as const) {
+    expect(() => macOsSurfaceBackend('springboard', backend)).toThrow(
+      expect.objectContaining({
+        code: 'UNSUPPORTED_OPERATION',
+        message: expect.stringMatching(/springboard/i),
+      }),
+    );
+    expect(() => macOsHelperSurface('springboard', backend)).toThrow(
+      expect.objectContaining({ code: 'UNSUPPORTED_OPERATION' }),
+    );
+  }
+});
+
 test.each([
   [undefined, 'xctest'],
   ['', 'xctest'],
@@ -48,14 +73,31 @@ test.each([
   [' Native ', 'native'],
   ['xctest', 'xctest'],
 ] as const)('AGENT_DEVICE_MACOS_APP_BACKEND=%j selects %s', (raw, expected) => {
-  expect(
-    readMacOsAppBackend((name) => {
-      expect(name).toBe('AGENT_DEVICE_MACOS_APP_BACKEND');
-      return raw;
-    }),
-  ).toBe(expected);
+  for (const read of [readMacOsAppBackend, describeMacOsAppBackend]) {
+    expect(
+      read((name) => {
+        expect(name).toBe('AGENT_DEVICE_MACOS_APP_BACKEND');
+        return raw;
+      }),
+    ).toBe(expected);
+  }
 });
 
 test('an unknown app backend is refused instead of falling back', () => {
   expect(() => readMacOsAppBackend(() => 'vision')).toThrow(/AGENT_DEVICE_MACOS_APP_BACKEND/);
+});
+
+test('a report reads an unknown app backend as none', () => {
+  expect(describeMacOsAppBackend(() => 'vision')).toBeUndefined();
+});
+
+test('only a recorded backend name is a backend', () => {
+  expect(['xctest', 'native', 'Native', '', undefined, 1].map(isMacOsAppBackend)).toEqual([
+    true,
+    true,
+    false,
+    false,
+    false,
+    false,
+  ]);
 });

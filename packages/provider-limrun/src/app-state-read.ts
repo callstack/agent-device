@@ -11,12 +11,15 @@ const LIMRUN_APP_STATE_REASONS = {
 } as const satisfies ReasonTable<'limrun provider'>;
 
 /**
- * Android reads the foreground app. Limrun exposes no foreground bundle id on iOS, so an iOS read
- * only proves the instance still answers: its empty result leaves the session record to name the
- * app, and a failure stops that record answering for an instance that is gone.
+ * Android reads the foreground app, and a read that names an app answers it only while it is the
+ * foreground app: nothing else on a remote instance proves how an app out of the foreground ended.
+ * Limrun exposes no foreground bundle id on iOS, so an iOS read only proves the instance still
+ * answers: its empty result leaves the session record to name the app, and a failure stops that
+ * record answering for an instance that is gone.
  */
 export async function readLimrunAppState(
   session: LimrunDeviceSession | undefined,
+  app: string | undefined,
   signal: AbortSignal,
 ): Promise<AppStateRuntimeResult> {
   signal.throwIfAborted();
@@ -33,6 +36,9 @@ export async function readLimrunAppState(
   }
   const state = await session.getForegroundApp(signal);
   signal.throwIfAborted();
+  if (app !== undefined) {
+    return state?.appId === app ? { package: app, activity: state?.activity } : {};
+  }
   return { package: state?.appId, activity: state?.activity };
 }
 

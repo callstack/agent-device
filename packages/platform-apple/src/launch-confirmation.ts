@@ -1,8 +1,14 @@
-import { DEFAULT_ALERT_TIMEOUT_MS } from '@agent-device/contracts/alert-contract';
+import {
+  ALERT_NOT_LAUNCH_CONFIRMATION_RUNNER_CODE,
+  ALERT_POLL_INTERVAL_MS,
+  DEFAULT_ALERT_TIMEOUT_MS,
+} from '@agent-device/contracts/alert-contract';
 import type { Interactor } from '@agent-device/contracts/interactor-types';
 import { invalidRuntimeContract } from '@agent-device/contracts/runtime-contract-error';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
-import type { DeviceInfo } from '@agent-device/kernel/device';
+import { isTvOsDevice, type DeviceInfo } from '@agent-device/kernel/device';
+import { Deadline, pollUntilSettled } from '@agent-device/host-kit/retry';
+import type { LaunchObservation } from './snapshot-observability.ts';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { alertIfPresent } from './alert.ts';
 import { resolveIosSimulatorDeepLinkBundleId } from './core/app-resolution.ts';
@@ -28,7 +34,7 @@ const LAUNCH_CONFIRMATION_PRESENTATION_TIMEOUT_MS = 3_000;
  */
 export type LaunchConfirmationAttempt =
   | Readonly<{ outcome: 'accepted' }>
-  | Readonly<{ outcome: 'absent' }>
+  | Readonly<{ outcome: 'absent'; observed?: LaunchObservation }>
   | Readonly<{
       outcome: 'unanswered';
       reason: 'alert-unrecognized' | 'url-owner-unresolved' | 'alert-still-present';
@@ -59,17 +65,19 @@ export type LaunchConfirmationTarget = Readonly<{ url: string; appBundleId: stri
 export type LaunchConfirmationPort = Readonly<{
   appBundleId: string;
   /**
-   * When the enclosing request must have its result. It decides only whether `Open` is pressed
-   * again; the first press and every read keep their own runner bounds.
+   * When the enclosing request must have its result. The URL-owner lookup gets at most what is left
+   * of it, and `Open` is pressed again only while another whole press and read still fit. The first
+   * press and every read keep their own runner bounds.
    */
   deadlineAtMs: number | undefined;
   /** Initial presentation wait, or `undefined` when no alert appears within its window. */
   awaitAlert(): Promise<Record<string, unknown> | undefined>;
   /** One presence read after an attempted accept. */
   readAlert(): Promise<Record<string, unknown> | undefined>;
+  /** Accepts only the marked launch confirmation; the runner taps nothing on any other alert. */
   acceptAlert(): Promise<unknown>;
-  /** The installed app that owns the launch URL's scheme, when exactly one does. */
-  resolveUrlOwner(): Promise<string | undefined>;
+  /** The installed app that owns the launch URL's scheme, when exactly one does, within `timeoutMs`. */
+  resolveUrlOwner(timeoutMs: number): Promise<string | undefined>;
 }>;
 
 /**
@@ -109,7 +117,7 @@ export async function answerLaunchConfirmation(
       reason: LAUNCH_CONFIRMATION_REASONS.foreignApp.reason,
       foreignAppBundleId: owner.owner,
       sessionAppBundleId: port.appBundleId,
-      hint: `iOS is asking whether to open ${owner.owner}. Answer it with alert accept or alert dismiss, and pass a launch URL whose scheme belongs to the session app.`,
+      hint: `iOS is asking whether to open ${owner.owner}. Read its buttons with alert get, answer it with alert accept --label or alert dismiss --label and the button's label, and pass a launch URL whose scheme belongs to the session app.`,
     });
   }
   return await acceptConfirmation(port, alert);
@@ -133,6 +141,11 @@ async function acceptConfirmation(
       (error: unknown) => ({ error }),
     );
     if (!failure) return accepted();
+    if (isReplacedConfirmation(failure.error)) {
+      // Another alert replaced the confirmation during the owner lookup, and nothing was tapped.
+      reportUnanswered('alert-replaced', {});
+      return { outcome: 'unanswered', reason: 'alert-unrecognized' };
+    }
     const attempt = await verifyFailedAcceptance(port, original, failure.error);
     if (attempt.outcome !== 'unanswered') return attempt;
     const remainingMs = timeLeft(port.deadlineAtMs);
@@ -146,6 +159,14 @@ async function acceptConfirmation(
       data: { reason: 'runner-main-thread-timeout', remainingMs },
     });
   }
+}
+
+/** The runner tapped nothing: the alert it resolved was no longer the launch confirmation. */
+function isReplacedConfirmation(error: unknown): boolean {
+  return (
+    error instanceof AppError &&
+    error.details?.['runnerErrorCode'] === ALERT_NOT_LAUNCH_CONFIRMATION_RUNNER_CODE
+  );
 }
 
 function timeLeft(deadlineAtMs: number | undefined): number {
@@ -178,7 +199,14 @@ async function readAlert(
 async function resolveUrlOwner(
   port: LaunchConfirmationPort,
 ): Promise<Readonly<{ owner: string | undefined }> | LaunchConfirmationAttempt> {
-  return await port.resolveUrlOwner().then((owner) => ({ owner }), unreadable('url-owner'));
+  const timeoutMs =
+    port.deadlineAtMs === undefined
+      ? URL_OWNER_LOOKUP_TIMEOUT_MS
+      : Math.min(URL_OWNER_LOOKUP_TIMEOUT_MS, timeLeft(port.deadlineAtMs));
+  if (timeoutMs <= 0) return unreadable('url-owner')(undefined);
+  return await port
+    .resolveUrlOwner(timeoutMs)
+    .then((owner) => ({ owner }), unreadable('url-owner'));
 }
 
 function accepted(): LaunchConfirmationAttempt {
@@ -228,9 +256,52 @@ export async function answerSimulatorLaunchConfirmation(
   const settled: Readonly<{ interactor: Interactor }> | LaunchConfirmationAttempt =
     await interactor.then((resolved) => ({ interactor: resolved }), unreadable('runner'));
   if ('outcome' in settled) return settled;
-  return await answerLaunchConfirmation(
+  const attempt = await answerLaunchConfirmation(
     createLaunchConfirmationPort(device, confirmation, settled.interactor, signal, deadlineAtMs),
   );
+  if (attempt.outcome !== 'absent' || !isTvOsDevice(device)) return attempt;
+  return await observeTvLaunch(settled.interactor, signal, deadlineAtMs);
+}
+
+async function observeTvLaunch(
+  interactor: Interactor,
+  signal: AbortSignal,
+  deadlineAtMs: number | undefined,
+): Promise<LaunchConfirmationAttempt> {
+  // A cold tvOS launch can still report notRunning five seconds after PineBoard dismisses.
+  const windowMs = Math.min(
+    DEFAULT_ALERT_TIMEOUT_MS,
+    deadlineAtMs === undefined ? Infinity : timeLeft(deadlineAtMs),
+  );
+  signal.throwIfAborted();
+  if (windowMs <= 0) return { outcome: 'unreadable', step: 'runner' };
+  const deadline = Deadline.fromTimeoutMs(windowMs);
+  try {
+    const { value, settled } = await pollUntilSettled({
+      probe: async () => (await interactor.appState?.())?.applicationState,
+      settled: (state, previous) =>
+        !state ||
+        state === 'unknown' ||
+        state === 'runningForeground' ||
+        (state === 'notRunning' && previous === state && deadline.isExpired()),
+      deadline,
+      intervalMs: ALERT_POLL_INTERVAL_MS,
+      signal,
+    });
+    if (value === 'runningForeground') {
+      return { outcome: 'absent', observed: { observation: 'observable' } };
+    }
+    if (settled && value === 'notRunning' && windowMs === DEFAULT_ALERT_TIMEOUT_MS) {
+      return {
+        outcome: 'absent',
+        observed: { observation: 'unobservable', proof: 'no-running-process' },
+      };
+    }
+    return { outcome: 'unreadable', step: 'runner' };
+  } catch (error) {
+    signal.throwIfAborted();
+    return unreadable('runner')(error);
+  }
 }
 
 export function createLaunchConfirmationPort(
@@ -255,11 +326,8 @@ export function createLaunchConfirmationPort(
         awaitAlert({ ...target, timeoutMs: LAUNCH_CONFIRMATION_PRESENTATION_TIMEOUT_MS }),
       ),
     readAlert: async () => await alertIfPresent(readAlert(target)),
-    acceptAlert: async () => await acceptAlert(target),
-    resolveUrlOwner: async () =>
-      await resolveIosSimulatorDeepLinkBundleId(device, url, {
-        timeoutMs: URL_OWNER_LOOKUP_TIMEOUT_MS,
-        signal,
-      }),
+    acceptAlert: async () => await acceptAlert({ ...target, launchConfirmationOnly: true }),
+    resolveUrlOwner: async (timeoutMs) =>
+      await resolveIosSimulatorDeepLinkBundleId(device, url, { timeoutMs, signal }),
   });
 }

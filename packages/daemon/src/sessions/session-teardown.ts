@@ -1,5 +1,8 @@
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
-import { isCompletedDurableCaptureError } from '@agent-device/capture-kit/durable-capture';
+import {
+  isCompletedDurableCaptureError,
+  readDurableCaptureEndedCause,
+} from '@agent-device/capture-kit/durable-capture';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { cleanupRetainedMaterializedPathsForSession } from './materialized-path-registry.ts';
 import type { SessionRef, SessionState } from '../core/session-state.ts';
@@ -11,7 +14,10 @@ import {
 import type { SessionStore } from '../core/session-store.ts';
 import { finishLiveAudioProbe } from '@agent-device/capture-kit/audio-probe-session-resource';
 import { finishLivePerfCapture } from '@agent-device/capture-kit/perf-capture-session-resource';
-import { finishLiveScreenRecording } from '@agent-device/capture-kit/screen-recording-session-resource';
+import {
+  finishLiveScreenRecording,
+  screenRecordingDurableResource,
+} from '@agent-device/capture-kit/screen-recording-session-resource';
 import { openWebSessionNames } from './web-session-names.ts';
 import type { PlatformResourceCleanup } from '../core/platform-resource-cleanup.ts';
 
@@ -43,7 +49,7 @@ async function stopSessionSnapshotHelper(
   session: SessionState,
   platformCleanup: PlatformResourceCleanup,
 ): Promise<void> {
-  await platformCleanup.stopSnapshotHelper(session.device);
+  await platformCleanup.stopSnapshotHelper(session.device, session.lease ? 'lease' : 'local-claim');
 }
 
 // Shutdown and expiry close the browser here instead of waiting for its idle timer.
@@ -62,21 +68,22 @@ async function stopSessionWebBrowser(params: {
   });
 }
 
-export type SessionCleanupStep = { step: string; run: () => Promise<void> };
-export type SessionCleanupFailure = { step: string; error: unknown };
+type SessionCleanupPolicy = { step: string; retryOnClose?: boolean };
+type SessionCleanupStep = SessionCleanupPolicy & { run: () => Promise<void> };
+export type SessionCleanupFailure = SessionCleanupPolicy & { error: unknown };
 
 // Run every cleanup step, isolating failures so one rejected resource never
 // skips the resources scheduled after it. Callers own lease/session deletion and
 // decide how to surface the returned failures.
-async function runIsolatedSessionCleanup(
+export async function runIsolatedSessionCleanup(
   steps: readonly SessionCleanupStep[],
 ): Promise<SessionCleanupFailure[]> {
   const failures: SessionCleanupFailure[] = [];
-  for (const { step, run } of steps) {
+  for (const { run, ...policy } of steps) {
     try {
       await run();
     } catch (error) {
-      failures.push({ step, error });
+      failures.push({ ...policy, error });
     }
   }
   return failures;
@@ -133,6 +140,7 @@ export function sessionResourceStopSteps(params: {
   sessionStore: SessionStore;
   platformCleanup: PlatformResourceCleanup;
   appLog: 'run' | 'already-settled';
+  providerInstanceEnded?: () => boolean;
 }): SessionCleanupStep[] {
   const { ref, sessionStore, platformCleanup } = params;
   const session = sessionStore.resolveCurrent(ref) ?? ref.session;
@@ -143,7 +151,7 @@ export function sessionResourceStopSteps(params: {
     // gesture-telemetry for overlay finalization, and signalling the recorder first prevents a
     // leaked `simctl recordVideo` child (and its 0-byte, slot-holding mp4) when a session is torn
     // down — including on daemon shutdown — without an explicit `record stop`.
-    { step: 'recording', run: () => finishSessionScreenRecording({ ref, sessionStore }) },
+    { step: 'recording', run: () => finishSessionScreenRecording(params) },
     ...(params.appLog === 'run'
       ? [{ step: 'app_log', run: () => stopSessionAppLog({ ref, sessionStore }) }]
       : []),
@@ -152,6 +160,14 @@ export function sessionResourceStopSteps(params: {
   ];
   return [
     ...durableCaptureStops.map(settleCommittedRecordStop),
+    {
+      step: 'deferred_metro_forward',
+      retryOnClose: true,
+      run: () => sessionStore.retryMetroCleanup(session.device.id),
+    },
+    ...(session.metroForward
+      ? [{ step: 'metro_forward', retryOnClose: true, run: session.metroForward.close }]
+      : []),
     // The snapshot helper owns no durable record, so its failures stay its own.
     {
       step: 'platform_snapshot_helper',
@@ -183,6 +199,7 @@ type SessionResourceTeardownRequest = {
   sessionStore: SessionStore;
   appLog: 'run' | 'already-settled';
   platformCleanup?: PlatformResourceCleanup;
+  providerInstanceEnded?: () => boolean;
 };
 
 export async function teardownSessionResources(
@@ -222,18 +239,61 @@ export async function teardownSessionResources(
   if (aggregate) throw aggregate;
 }
 
+/** Settles session resources before finalizing the application. A failure preserves the session for retry. */
+export async function settleExpiredSession(
+  request: SessionResourceTeardownRequest & {
+    finalizeApplication: () => Promise<void>;
+  },
+): Promise<void> {
+  await teardownSessionResources(request);
+  await request.finalizeApplication();
+}
+
 async function finishSessionScreenRecording(params: {
   ref: SessionRef;
   sessionStore: SessionStore;
+  providerInstanceEnded?: () => boolean;
 }): Promise<void> {
   const binding = bindSessionScreenRecording(params.sessionStore, params.ref);
   const recording = binding.read();
   if (!recording) return;
-  const remoteCaptureOutput = recording.envelope.metadata?.remoteCaptureOutput === true;
-  const completion = await finishLiveScreenRecording({ binding, intent: 'disposal' });
-  if (!params.ref.session.lease) return;
-  const { retainLeasedSessionRecording } = await import('./leased-recording-retention.ts');
-  retainLeasedSessionRecording(params.ref, completion, remoteCaptureOutput);
+  const { owner } = recording.envelope;
+  const confirmedMissing = () =>
+    owner.kind === 'provider-runtime' &&
+    owner.provider === params.ref.session.lease?.leaseProvider &&
+    binding.read() === recording &&
+    params.providerInstanceEnded?.() === true;
+  if (confirmedMissing()) {
+    await screenRecordingDurableResource.confirmLiveMissing({ binding, resource: recording });
+    return;
+  }
+  let committed = false;
+  await finishLiveScreenRecording({
+    binding,
+    intent: 'disposal',
+    confirmedMissing,
+    onCompletionCommitted: () => {
+      committed = true;
+    },
+  });
+  // Only the close that committed the completion publishes it; a replay never does.
+  if (!committed) return;
+  const record = screenRecordingDurableResource.store.read(
+    screenRecordingDurableResource.store.resolvePath(binding.sessionDir),
+  );
+  if (
+    record.status !== 'decoded' ||
+    record.envelope.lifecycle !== 'completed' ||
+    record.envelope.sessionId !== recording.envelope.sessionId ||
+    record.envelope.fence.token !== recording.envelope.fence.token ||
+    record.envelope.fence.generation !== recording.envelope.fence.generation ||
+    readDurableCaptureEndedCause(record.envelope) !== undefined
+  )
+    return;
+  const { retainSessionRecording } = await import('./recording-outputs.ts');
+  if (record.envelope.metadata?.suiteRecordingArchivePath !== undefined)
+    params.sessionStore.noteSuiteRecordingCommitted(record.envelope.fence.token);
+  retainSessionRecording(params.ref, record.envelope);
 }
 
 async function finishSessionAudioProbe(params: {

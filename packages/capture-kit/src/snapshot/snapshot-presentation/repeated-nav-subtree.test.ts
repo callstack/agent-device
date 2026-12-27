@@ -2,7 +2,7 @@ import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { detectPossibleRepeatedNavSubtree } from './repeated-nav-subtree.ts';
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
-import { formatRole } from '@agent-device/kernel/snapshot';
+import { resolveSnapshotRole } from '@agent-device/kernel/snapshot';
 
 test('detectPossibleRepeatedNavSubtree warns for overlapping duplicate rows', () => {
   const nodes = makeNodes(24, (index) => ({
@@ -123,7 +123,7 @@ function makeNodes(
       depth: index === 0 ? 0 : 1,
       hittable: index !== 0,
       enabled: true,
-      kind: formatRole(built.type ?? 'Element'),
+      kind: resolveSnapshotRole({ type: built.type ?? 'Element' }),
       ...built,
     };
   });

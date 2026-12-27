@@ -70,7 +70,7 @@ test('an open names its unit, and a call passes the density of an earlier label'
     { transport: setup.transport },
   );
 
-  const opened = await client.apps.open({ app: 'com.example.app', foreground: true });
+  const opened = await client.apps.open({ app: 'com.example.app' });
   await client.interactions.press({ x: 10, y: 20, coordinateDensity: 2.75 });
 
   expect(opened.coordinates).toEqual(label);

@@ -29,6 +29,7 @@ const DECLARATION: ProviderProfileFieldDeclaration = {
     providerNoResignApp: 'refused',
     providerNetworkLogs: 'consumed',
     providerNetworkHosts: 'consumed',
+    providerEgressHosts: 'consumed',
     awsProjectArn: 'consumed',
     awsDeviceArn: 'consumed',
     awsAppArn: 'consumed',

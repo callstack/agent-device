@@ -102,7 +102,7 @@ export function isSensitiveFillDiagnosticNode(node: AndroidFillVerificationNode 
   return isMaskedFillText(node.text);
 }
 
-function isMaskedFillText(text: string | null | undefined): boolean {
+export function isMaskedFillText(text: string | null | undefined): boolean {
   if (!text) return false;
   return Array.from(text).every(isMaskCharacter);
 }

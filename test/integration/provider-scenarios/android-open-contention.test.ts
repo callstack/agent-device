@@ -61,7 +61,6 @@ test.each([
           },
           {
             authToken: daemon.token,
-            daemonLifecycle: 'attach',
             onProgress: (event) => {
               if (event.type === 'command' && event.message.startsWith('Waiting for ')) {
                 progress.resolve();

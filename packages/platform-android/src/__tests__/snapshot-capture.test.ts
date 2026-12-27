@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import * as bounds from '@agent-device/kernel/bounds';
 import { readSnapshotScreenReaderOrderEvidence } from '@agent-device/contracts/snapshot-private-evidence';
 import './test-utils/android-host-test-setup.ts';
 import {
@@ -8,7 +9,9 @@ import {
   androidSnapshotViewportFromHelperMetadata,
 } from '../snapshot-capture.ts';
 import { openDisplayDensityScope } from '@agent-device/host-kit/display-density-scope';
+import { withAndroidAdbProvider } from '../adb-executor.ts';
 import { snapshotAndroid } from '../snapshot.ts';
+import { readAndroidTextAtPoint } from '../fill-verification.ts';
 import { resetAndroidSnapshotHelperInstallCache } from '../snapshot-helper-install.ts';
 import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
 import type { AndroidAdbExecutor } from '../snapshot-helper.ts';
@@ -16,6 +19,7 @@ import {
   androidSnapshotQualityDevice as device,
   androidSnapshotQualityHelperArtifact as helperArtifact,
 } from './snapshot-quality-fixtures.ts';
+import { trustedInstalledSnapshotHelperResult } from './test-utils/android-snapshot-helper.ts';
 
 const SCREEN_XML = '<hierarchy><node text="row" bounds="[0,0][1080,200]" /></hierarchy>';
 
@@ -26,6 +30,38 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await resetAndroidSnapshotHelperSessions();
+});
+
+test('recovery and presentation decode each node once per fresh capture', async ({
+  onTestFinished,
+}) => {
+  const reads = vi.spyOn(bounds, 'parseBounds');
+  onTestFinished(() => reads.mockRestore());
+  const rect = '[0,0][1080,200]';
+  for (const [index, label] of ['row', 'changed'].entries()) {
+    const capture = await snapshotAndroid(device, {
+      helperAdb: helperAdbServing({}, SCREEN_XML.replace('row', label)),
+      helperArtifact,
+    });
+    expect(capture.nodes.map((node) => node.label)).toContain(label);
+    expect(reads.mock.calls.filter(([value]) => value === rect)).toHaveLength(index + 1);
+  }
+});
+
+test('reading an editable field reuses the bounds from that helper reply', async ({
+  onTestFinished,
+}) => {
+  const reads = vi.spyOn(bounds, 'parseBounds');
+  onTestFinished(() => reads.mockRestore());
+  const xml =
+    '<hierarchy><node class="android.widget.EditText" editable="true" text="A &amp; B" bounds="[10,10][90,90]" /></hierarchy>';
+  const value = await withAndroidAdbProvider(
+    { exec: helperAdbServing({}, xml), snapshotHelperArtifact: helperArtifact },
+    { serial: device.id },
+    () => readAndroidTextAtPoint(device, 40, 40),
+  );
+  expect(value).toBe('A & B');
+  expect(reads.mock.calls.filter(([value]) => value === '[10,10][90,90]')).toHaveLength(1);
 });
 
 function helperAdbServing(
@@ -70,13 +106,8 @@ function helperAdbServing(
     'INSTRUMENTATION_CODE: 0',
   ].join('\n');
   return async (args) => {
-    if (args.includes('--show-versioncode')) {
-      return {
-        exitCode: 0,
-        stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:13004',
-        stderr: '',
-      };
-    }
+    const installedHelper = trustedInstalledSnapshotHelperResult(args);
+    if (installedHelper) return installedHelper;
     if (args.includes('instrument')) {
       return { exitCode: 0, stdout, stderr: '' };
     }

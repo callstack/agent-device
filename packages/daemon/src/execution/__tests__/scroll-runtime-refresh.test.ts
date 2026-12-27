@@ -12,7 +12,8 @@ import type { GenericPlatformExecutionParams } from '../../core/generic-leaf-exe
 import type { BindDeviceRuntime } from '../../core/request-runtime-binding.ts';
 import { resolveBoundScrollRuntime } from '../scroll-runtime.ts';
 
-const CONTAINER = { x: 0, y: 200, width: 400, height: 600 };
+const CONTAINER = { x: 0, y: 300, width: 400, height: 500 };
+const STICKY = { ...CONTAINER, height: 80 };
 
 type Pull = { direction: string; options: unknown };
 
@@ -40,6 +41,7 @@ async function resolveRefresh(
       backend: 'xctest' as const,
       truncated: false,
       nodes: [
+        { index: 0, type: 'Button', label: 'Sticky header', rect: STICKY },
         {
           index: 1,
           type: 'ScrollView',
@@ -99,6 +101,7 @@ test('scroll refresh is one slow pull down inside the container a fresh capture 
         durationMs: 1200,
         releaseBehavior: 'controlled',
         containerRect: CONTAINER,
+        startOccluders: [STICKY],
       },
     },
   ]);

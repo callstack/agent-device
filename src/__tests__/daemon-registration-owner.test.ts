@@ -1,3 +1,5 @@
+import net from 'node:net';
+import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,6 +16,7 @@ import {
   type OwnedReplayStateDir,
 } from '@agent-device/daemon-contracts/daemon-registration-owner';
 import {
+  daemonLocalSocketPath,
   resolveDaemonPaths,
   type DaemonPaths,
   type ObservedDaemonIdentity,
@@ -108,6 +111,32 @@ test('publication is atomic, binds identity and paths, and excludes a second acq
   assert.equal(fs.existsSync(paths.lockPath), false);
   assert.deepEqual(readDaemonShutdownReport(paths.baseDir), report);
 });
+
+test.skipIf(process.platform === 'win32').each([false, true])(
+  'registration removes only its original Unix socket (replaced=%s)',
+  async (replaced) => {
+    const { paths, owner } = await acquire(resolveDaemonPaths(mkdtempForTestSync('ad-')));
+    const file = daemonLocalSocketPath(paths.baseDir, process.pid, fields.socketPort);
+    const original = net.createServer();
+    const successor = net.createServer();
+    try {
+      original.listen(file);
+      await once(original, 'listening');
+      owner.publish({ ...fields, localSocket: true });
+      if (replaced) {
+        fs.renameSync(file, file + '.old');
+        successor.listen(file);
+        await once(successor, 'listening');
+      }
+      assert.deepEqual(await owner.finish(report), { state: 'removed' });
+      assert.equal(fs.existsSync(file), replaced);
+    } finally {
+      successor.close();
+      original.close();
+      fs.rmSync(paths.baseDir, { recursive: true, force: true });
+    }
+  },
+);
 
 test('publication truncates the log the daemon is already appending to', async () => {
   const { paths, owner } = await acquire();
@@ -569,7 +598,7 @@ for (const [failure, reason, expectedSignals] of privateStartupFailures) {
       const signals = vi.spyOn(process, 'kill');
       const primary = Object.assign(new Error('Cannot signal fixture'), { code: 'EIO' });
       if (failure === 'unverified-birth')
-        vi.spyOn(hostProcess, 'readProcessStartTime').mockReturnValue(null);
+        vi.spyOn(hostProcess, 'readProcessCommand').mockReturnValue(null);
       if (failure === 'signal-error')
         signals.mockImplementation((pid, requested) => {
           if (requested === 'SIGTERM') throw primary;

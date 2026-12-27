@@ -1,4 +1,9 @@
-import { ensureAppLogPath } from '@agent-device/capture-kit/app-log-files';
+import {
+  appLogRedactionIncompleteError,
+  resetAppLogIdentity,
+  resolveAppLogRedactionPatterns,
+} from '@agent-device/capture-kit/app-log-files';
+import { redactAppLogTextsBounded } from '@agent-device/capture-kit/bounded-redaction';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -26,9 +31,28 @@ export function getAppLogPathMetadata(outPath: string): {
   }
 }
 
-export function appendAppLogMarker(outPath: string, marker: string, env: NodeJS.ProcessEnv): void {
-  ensureAppLogPath(outPath, env);
-  const line = `[agent-device][mark][${new Date().toISOString()}] ${marker.trim() || 'marker'}\n`;
+/**
+ * Appends without rotating. An open `logs start` stream holds a descriptor on this file and rotates
+ * it as it writes; a rotation from here would leave that stream writing its next lines into the
+ * rotated file, after a reader had moved past it.
+ */
+export async function appendAppLogMarker(
+  outPath: string,
+  marker: string,
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  // Only the marker text is redactable: the header and record terminator are framing that the
+  // app-log readers depend on. Redaction runs before any directory or file is created, in the
+  // bounded worker: a marker whose redaction cannot finish is refused, never appended as given.
+  const redacted = (
+    await redactAppLogTextsBounded(
+      [{ text: `${marker.trim() || 'marker'}\n`, complete: true }],
+      resolveAppLogRedactionPatterns(env),
+    )
+  )?.[0];
+  if (redacted === undefined) throw appLogRedactionIncompleteError();
+  const line = `[agent-device][mark][${new Date().toISOString()}] ${redacted.text.replace(/\n$/, '')}\n`;
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
   const descriptor = openVerifiedFileForAppend(outPath);
   try {
     fs.writeFileSync(descriptor, line, 'utf8');
@@ -45,6 +69,8 @@ export function clearAppLogFiles(outPath: string): {
   const dir = path.dirname(outPath);
   const base = path.basename(outPath);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  // Before the files go, so a cursor issued for them never resolves into what is written next.
+  resetAppLogIdentity(outPath);
   const descriptor = openVerifiedFileForTruncate(outPath);
   try {
     fs.fsyncSync(descriptor);

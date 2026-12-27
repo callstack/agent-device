@@ -9,6 +9,7 @@ import {
 } from '@agent-device/host-kit/process';
 import {
   readDaemonOwnership,
+  readDaemonPort,
   readDaemonRecord,
   readRecordedDaemonTransport,
   resolveDaemonPaths,
@@ -16,6 +17,7 @@ import {
   type DaemonPaths,
   type DaemonServerMode,
   type ObservedDaemonIdentity,
+  type HostedDaemonAttachmentIdentity,
 } from './daemon-resolution.ts';
 
 /**
@@ -98,9 +100,10 @@ function parseRegistration(parsed: {
  * removed, while a file that is present but unreadable or names no owner is still on disk.
  */
 export type RegisteredDaemonOwnership =
-  | Readonly<{ state: 'match' }>
+  | Readonly<{ state: 'match'; localSocket?: { pid: number; port: number; identity: string } }>
   | Readonly<{ state: 'replaced'; identity: OwnerIdentity }>
-  | Readonly<{ state: 'unproven' | 'absent' | 'unreadable' | 'ownerless' }>;
+  | Readonly<{ state: 'absent' }>
+  | Readonly<{ state: 'unproven' | 'unreadable' | 'ownerless' }>;
 
 export function readRegisteredDaemonOwnership(
   infoPath: string,
@@ -109,15 +112,32 @@ export function readRegisteredDaemonOwnership(
   const reading = readDaemonRegistration(infoPath);
   if (reading.status !== 'present')
     return { state: reading.status === 'invalid' ? 'ownerless' : reading.status };
+  const verdict = judgeRegisteredOwnership(reading.identity, owner);
+  if (verdict.state !== 'match' || !owner || reading.record.localSocket !== true) return verdict;
+  const port = readDaemonPort(reading.record.port);
+  const identity = reading.record.localSocketIdentity;
+  return port && typeof identity === 'string'
+    ? { ...verdict, localSocket: { pid: owner.pid, port, identity } }
+    : verdict;
+}
+
+/**
+ * The {@link RegisteredDaemonOwnership} of a lifetime a caller already read from a present record, so
+ * a caller that routes on one read judges that same read.
+ */
+export function judgeRegisteredOwnership(
+  registered: OwnerIdentity | null,
+  owner: OwnerIdentity | null,
+): RegisteredDaemonOwnership {
   // A record that names no process describes nothing a caller can own, however it came to that.
-  if (!reading.identity) return { state: 'ownerless' };
+  if (!registered) return { state: 'ownerless' };
   if (!owner) return { state: 'unproven' };
-  if (ownerIdentityDiffers(reading.identity, owner)) {
-    return { state: 'replaced', identity: reading.identity };
+  if (ownerIdentityDiffers(registered, owner)) {
+    return { state: 'replaced', identity: registered };
   }
   // Two missing start times agree, and agreeing on nothing is not ownership: this is the pid-only
   // fallback the fence exists to refuse, so it falls to `unproven` rather than to `match`.
-  if (ownerIdentityMatches(reading.identity, owner) && reading.identity.startTime !== null) {
+  if (ownerIdentityMatches(registered, owner) && registered.startTime !== null) {
     return { state: 'match' };
   }
   return { state: 'unproven' };
@@ -139,6 +159,12 @@ export type DaemonStatus = Readonly<{
    * stopped one names no live process to own.
    */
   ownership?: DaemonOwnership;
+  /**
+   * ADR 0031: the backend the running daemon's macOS app sessions use, as recorded; absent off macOS
+   * hosts and from daemons that predate it. `isMacOsAppBackend` validates it where it is shown, so
+   * this module stays out of the session vocabulary's closure.
+   */
+  macOsAppBackend?: unknown;
   /**
    * The provider plugin inventory the running daemon published, as recorded; `readPluginInventory`
    * validates it where it is shown, so this module stays out of the inventory vocabulary's closure.
@@ -187,11 +213,13 @@ export function readDaemonStatus(paths: DaemonPaths): DaemonStatus {
     ownership: reading.ownership,
     ...(typeof record.version === 'string' ? { version: record.version } : {}),
     ...(transport ? { transport } : {}),
+    ...(record.macOsAppBackend !== undefined ? { macOsAppBackend: record.macOsAppBackend } : {}),
     plugins: record.plugins,
   };
 }
 
-function readableStartTime(value: unknown): string | null {
+/** A recorded process start time, or null when it is missing or blank. */
+export function readableStartTime(value: unknown): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value : null;
 }
 
@@ -215,15 +243,37 @@ export type DaemonStopIdentity = Readonly<{
  * Reads a state directory's record once for a stop: whether it names a process, and whose process that
  * is. A record that states no owner describes the pre-existing detached daemon, which is what every
  * record written before the ownership field named.
+ * With a hosted attachment scope, an existing record outside that scope is unreadable.
  */
-export function readDaemonStopIdentity(infoPath: string): DaemonStopIdentity {
+export function readDaemonStopIdentity(
+  infoPath: string,
+  hostedAttachment?: HostedDaemonAttachmentIdentity,
+): DaemonStopIdentity {
   const reading = readDaemonRegistration(infoPath);
   if (reading.status !== 'present')
     return {
       ownership: reading.status === 'absent' ? 'absent' : 'unreadable',
       identity: null,
     };
+  if (hostedAttachment && !matchesHostedStop(reading, hostedAttachment)) {
+    return { ownership: 'unreadable', identity: null };
+  }
   return { ownership: reading.ownership, identity: reading.identity };
+}
+
+function matchesHostedStop(
+  reading: Extract<DaemonRegistrationReading, { status: 'present' }>,
+  expected: HostedDaemonAttachmentIdentity,
+): boolean {
+  const scope = reading.record.hostedAttachment as
+    | Partial<HostedDaemonAttachmentIdentity>
+    | undefined;
+  return (
+    reading.record.ownership === 'detached' &&
+    !!reading.identity?.startTime &&
+    scope?.session === expected.session &&
+    scope.generation === expected.generation
+  );
 }
 
 /**

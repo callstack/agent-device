@@ -428,6 +428,9 @@ The reason: those sources can diverge from full-screen screenshot coordinates on
 On an iOS Simulator, the runner dispatches a synthesized tap as one touchscreen HID contact from inside the simulator.
 The contact goes down at the resolved native point, holds 50 ms, and lifts, as the XCTest tap record does.
 It uses the touchscreen sender of the app's display, the same sender the screen-edge touch uses.
+Within one press series, each tap after the first goes down at least 50 ms after the previous tap's touch-up or cancel, also across runner chunks.
+Without this gap, a touch-down a few milliseconds after the previous lift reached a React Native app with that lift, and the app dropped it (#5474).
+A standalone tap waits for no earlier command, and a tap that would go down after its activation deadline sends nothing.
 A synthesized simulator tap has no XCTest event record.
 If the HID contact cannot be prepared, or does not go down, the tap answers `UNSUPPORTED_OPERATION` with the HID reason and a hint, and sends nothing.
 These cases include missing IOKit symbols, a missing, ambiguous, or unrecognized touchscreen service, an unreadable display size, and HID client or event creation failures before touch-down.
@@ -446,12 +449,15 @@ Rejected: accessibility activation (`AXElement press`). It reports success on a 
 
 #### Simulator text clear Delete dispatch (amendment, 2026-12)
 
-On an iOS Simulator, the `fill` clear of a readable field that reports keyboard focus selects its text with the XCTest Command-A record, then presses Delete on the simulator keyboard HID service from inside the simulator.
+On an iOS Simulator, `fill` sends no clear key to a field it confirms is empty.
+For a readable, non-empty field with keyboard focus, the runner selects the text with XCTest Command-A and presses Delete through the simulator keyboard HID service.
 UIKit handles that Delete as a hardware key press, so the field's edit callbacks can refuse or rewrite it as they do for the XCTest Delete record.
 The clear reads the field until its value moves off the value before the Delete, for a bounded window, because the app handles the key after its dispatch returns.
 The route is chosen on the first clear pass, and a later pass never switches routes; if the bound input loses keyboard focus, the clear stops without sending another key.
-A HID clear that stops, on lost focus or a failed dispatch, refuses the fill with `TEXT_INPUT_CLEAR_NOT_OBSERVED` and types nothing.
-A keyboard HID service that cannot be prepared refuses the clear with `UNSUPPORTED_OPERATION` and the simulator HID hint before any key of the clear goes out.
+If the focused field disappears or loses focus before the first replacement character, the runner returns `TEXT_INPUT_CLEAR_NOT_OBSERVED` and types nothing.
+A failed HID dispatch causes the same refusal.
+If typing has already started, an interrupted post or repair returns `TEXT_INPUT_COMMIT_NOT_OBSERVED`.
+If the simulator keyboard cannot be prepared before the first key, the clear uses XCTest for every pass. A viewer can occupy the keyboard service while XCTest still works. Once HID dispatch starts, a failure can mean a partial press, so the clear never retries it through XCTest.
 Physical devices and unreadable or masked fields keep the XCTest records.
 The reason: each XCTest key record waits for its own round trip, and the HID Delete returns once it is dispatched.
 Rejected: a HID Command-A. After any XCTest key record with a modifier runs on a simulator boot, a HID Command-A no longer reaches `selectAll:` in apps launched later, while plain keys and Shift still do.

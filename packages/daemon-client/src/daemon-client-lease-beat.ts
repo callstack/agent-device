@@ -1,3 +1,5 @@
+import type { Lease } from '@agent-device/contracts/client';
+import { isRecord } from '@agent-device/kernel/record';
 import type { DaemonWireRequest } from '@agent-device/contracts/command';
 import { AppError } from '@agent-device/kernel/errors';
 import { createRequestId, emitDiagnostic } from '@agent-device/host-kit/diagnostics';
@@ -7,8 +9,7 @@ import { resolveCommandRequestTimeoutMs } from '@agent-device/command-registry/t
 import {
   LEASE_REASONS,
   MIN_LEASE_WINDOW_MS,
-  isInactiveLeaseError,
-  isProviderInstanceEndedError,
+  isDeviceLostError,
   leaseScopeFromRequest,
   leaseScopeToRequestMeta,
   type LeaseScope,
@@ -16,6 +17,7 @@ import {
 import type { DaemonClientSettings } from './daemon-client-lifecycle.ts';
 import { isRemoteDaemon, type DaemonInfo } from './daemon-client-metadata.ts';
 import { sendRequest } from './daemon-client-transport.ts';
+import type { DaemonDispatch } from './daemon-client-request.ts';
 
 // The lease beat: what keeps a remote lease alive across a client-side phase the daemon never sees.
 //
@@ -35,6 +37,9 @@ import { sendRequest } from './daemon-client-transport.ts';
  * window-derived cadence is ever allowed below it.
  */
 const MIN_LEASE_BEAT_INTERVAL_MS = 1_000;
+
+type LeaseWindow = Pick<Lease, 'heartbeatAt' | 'expiresAt'>;
+type Heartbeat = (budgetMs: number, signal: AbortSignal) => Promise<LeaseWindow | undefined>;
 
 /**
  * Why a beat stopped protecting the lease even though the lease may live on: this client's request
@@ -61,8 +66,7 @@ const UNRENEWABLE_LEASE_BEAT_REASONS: ReadonlySet<unknown> = new Set([
  */
 function isTerminalLeaseBeatError(error: unknown): boolean {
   return (
-    isInactiveLeaseError(error) ||
-    isProviderInstanceEndedError(error) ||
+    isDeviceLostError(error) ||
     (error instanceof AppError &&
       (UNRENEWABLE_LEASE_BEAT_REASONS.has(error.details?.reason) || error.code === 'INVALID_ARGS'))
   );
@@ -111,7 +115,7 @@ export async function runProtectedLeaseWork<T>(
      * already in flight when the caller gave up closes its connection instead of finishing a
      * renewal for work nobody is waiting on anymore.
      */
-    heartbeat?: ((budgetMs: number, signal: AbortSignal) => Promise<unknown>) | undefined;
+    heartbeat?: Heartbeat;
     task: (signal: AbortSignal) => Promise<T>;
     /** The caller's per-call signal (#3178), observed between and during beats. */
     callerSignal?: AbortSignal | undefined;
@@ -238,10 +242,7 @@ function leaseBeatIntervalMs(windowMs: number): number {
  * extended — the same pair `leaseOwnTtlMs` renews on. Anything unrecognizable leaves the caller on
  * the fallback cadence rather than guessing one.
  */
-function leaseWindowFromHeartbeatResponse(response: unknown): number | undefined {
-  const lease = (
-    response as Readonly<{ data?: Readonly<{ lease?: Readonly<Record<string, unknown>> }> }>
-  )?.data?.lease;
+function leaseWindowFromHeartbeatResponse(lease: LeaseWindow | undefined): number | undefined {
   const expiresAt = lease?.expiresAt;
   const heartbeatAt = lease?.heartbeatAt;
   if (typeof expiresAt !== 'number' || typeof heartbeatAt !== 'number') return undefined;
@@ -303,7 +304,8 @@ export function buildUploadLeaseHeartbeat(
   info: DaemonInfo,
   settings: DaemonClientSettings,
   request: Omit<DaemonWireRequest, 'token'>,
-): ((budgetMs: number, signal: AbortSignal) => Promise<unknown>) | undefined {
+  dispatch?: DaemonDispatch,
+): Heartbeat | undefined {
   if (!isRemoteDaemon(info)) return undefined;
   const leaseScope = leaseScopeFromRequest(request);
   if (!leaseScope.leaseId) return undefined;
@@ -311,8 +313,8 @@ export function buildUploadLeaseHeartbeat(
     resolveCommandTimeoutPolicy(INTERNAL_COMMANDS.leaseHeartbeat),
     { positionals: [] },
   );
-  return async (budgetMs, signal) =>
-    await sendRequest(
+  return async (budgetMs, signal) => {
+    const response = await sendRequest(
       info,
       buildLeaseHeartbeatRequest(leaseScope, {
         session: request.session,
@@ -325,6 +327,13 @@ export function buildUploadLeaseHeartbeat(
       // The beat's own budget governs; the command's heartbeat policy only ever caps it, and an
       // unbounded policy leaves the budget standing on its own.
       policyTimeoutMs === undefined ? budgetMs : Math.min(policyTimeoutMs, budgetMs),
-      { host: settings.host, signal },
+      { host: settings.host, signal, dispatch },
     );
+    const lease = response.ok ? response.data?.lease : undefined;
+    if (!isRecord(lease)) return undefined;
+    const { heartbeatAt, expiresAt } = lease;
+    return typeof heartbeatAt === 'number' && typeof expiresAt === 'number'
+      ? { heartbeatAt, expiresAt }
+      : undefined;
+  };
 }

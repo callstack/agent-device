@@ -16,15 +16,17 @@ import {
 } from '@agent-device/test-kit';
 import { AppError } from '@agent-device/kernel/errors';
 import type { EnvMap } from '@agent-device/kernel/source-value';
+import * as hostProcess from '@agent-device/host-kit/process';
 import { isProcessAlive, readProcessStartTime } from '@agent-device/host-kit/process';
 import { readVersion } from '@agent-device/host-kit/version';
 import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolution';
 import {
+  ensureStartedDaemon,
   resolveClientSettings,
   resolveLocalDaemonSettings,
   type DaemonClientSettings,
 } from '../daemon-client-lifecycle.ts';
-import { ensureDaemon, sendToDaemon } from '../index.ts';
+import { createEnsuredDaemonTransport, ensureDaemon } from '../index.ts';
 import { startLocalDaemon } from '../daemon-client-startup.ts';
 import { currentDaemonCodeSignature } from './code-signature-fixture.ts';
 import {
@@ -39,6 +41,7 @@ vi.mock('@agent-device/host-kit/command', async (importOriginal) => ({
 import { runCmdDetachedMonitored } from '@agent-device/host-kit/command';
 
 const spawn = vi.mocked(runCmdDetachedMonitored);
+const sendThroughEnsuringTransport = createEnsuredDaemonTransport();
 
 afterEach(async () => {
   spawn.mockReset();
@@ -224,7 +227,7 @@ test('the refusal names both override sources, because either one alone keeps th
 
 test('the request route refuses a launch its own transport cannot answer', async () => {
   const stateDir = mkdtempForTestSync('agent-device-server-mode-request-');
-  const refusal = await sendToDaemon({
+  const refusal = await sendThroughEnsuringTransport({
     session: 'default',
     command: 'devices',
     positionals: [],
@@ -253,7 +256,7 @@ test('a daemon this client can reach is reused, whatever server mode this client
   });
 
   try {
-    const response = await sendToDaemon({
+    const response = await sendThroughEnsuringTransport({
       session: 'default',
       command: 'devices',
       positionals: [],
@@ -278,9 +281,9 @@ test('a daemon this client can reach is reused, whatever server mode this client
 
 test.for([
   {
-    name: 'managed request',
+    name: 'ensuring request',
     address: async (stateDir: string) =>
-      await sendToDaemon({
+      await sendThroughEnsuringTransport({
         session: 'default',
         command: 'devices',
         positionals: [],
@@ -317,3 +320,26 @@ test.for([
     fs.rmSync(stateDir, { recursive: true, force: true });
   },
 );
+
+test('a takeover refuses before it announces or retires when the process table is refused', async () => {
+  const stateDir = mkdtempForTestSync('agent-device-refused-takeover-');
+  const paths = resolveDaemonPaths(stateDir);
+  writeDaemonRecord(stateDir, { port: 1, transport: 'socket' });
+  const refusal = new Error('refused');
+  const refused = vi.spyOn(hostProcess, 'assertProcessTableNotRefused').mockImplementation(() => {
+    throw refusal;
+  });
+  const onTakeover = vi.fn();
+  const settings = settingsFor({ stateDir });
+  try {
+    await assert.rejects(
+      ensureStartedDaemon({ ...settings, retireIncompatibleContender: true, onTakeover }),
+      refusal,
+    );
+  } finally {
+    refused.mockRestore();
+  }
+  assert.equal(onTakeover.mock.calls.length, 0);
+  assert.equal(spawn.mock.calls.length, 0);
+  assert.equal(fs.existsSync(paths.infoPath), true);
+});

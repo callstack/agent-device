@@ -41,7 +41,8 @@ vi.mock('@agent-device/platform-apple/runner/operations', async (importOriginal)
 // unambiguous environment; that live-probe logic is covered by
 // ios-app-session-hint.test.ts. Stubbed here so this suite stays hermetic and
 // fast — defaults to "no enrichment", matching the current-behavior fallback.
-vi.mock('../../../core/ios-app-session-hint.ts', () => ({
+vi.mock('../../../core/ios-app-session-hint.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../core/ios-app-session-hint.ts')>()),
   buildIosOpenCommandHint: vi.fn(async () => undefined),
 }));
 

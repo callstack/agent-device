@@ -1,7 +1,9 @@
+import type { EnvMap } from '@agent-device/kernel/source-value';
 import path from 'node:path';
 import { AppError } from '@agent-device/kernel/errors';
 import { asOptionalRecord } from '@agent-device/kernel/record';
 import {
+  admitCredentialedEndpoint,
   appendUrlPath,
   fetchProviderVerificationJson,
 } from '@agent-device/provider-webdriver/plugin';
@@ -39,6 +41,9 @@ const TESTMU_APP_LIST_TYPES: Record<ProviderDeviceType, Record<'android' | 'ios'
   virtual: { android: 'emulator', ios: 'simulator' },
 };
 
+/** The host facts a connection check sends with every credentialed request. */
+type ProviderRequestClient = { clientVersion: string; env: Readonly<EnvMap> };
+
 /**
  * Verifies a TestMu device selection without creating a session: the public capability catalog
  * of the selected pool (real or virtual) confirms the device/OS pair exists, and the
@@ -46,7 +51,7 @@ const TESTMU_APP_LIST_TYPES: Record<ProviderDeviceType, Record<'android' | 'ios'
  */
 export async function verifyTestMuConnection(
   options: TestMuOptions,
-  clientVersion: string,
+  client: ProviderRequestClient,
 ): Promise<ProviderConnectionVerification> {
   const auth = { username: options.username, accessKey: options.accessKey };
   const deviceType = options.deviceType ?? 'virtual';
@@ -54,7 +59,7 @@ export async function verifyTestMuConnection(
     ? new URL(options.devicesEndpoint)
     : appendUrlPath(options.apiEndpoint ?? TESTMU_API_ENDPOINT, 'capability/generator');
   catalogUrl.searchParams.set('isVirtualDevice', String(deviceType === 'virtual'));
-  const catalog = await fetchTestMuJson(catalogUrl, undefined, clientVersion);
+  const catalog = await fetchTestMuJson(catalogUrl, undefined, client);
   const namedDevices = readTestMuCatalogDevices(catalog, options.platform, deviceType).filter(
     (device) => device.name === options.deviceName,
   );
@@ -80,7 +85,7 @@ export async function verifyTestMuConnection(
     );
   }
 
-  const app = await verifyTestMuApp(options, deviceType, auth, clientVersion);
+  const app = await verifyTestMuApp(options, deviceType, auth, client);
   return {
     provider: 'testmu',
     service: 'TestMu AI',
@@ -102,14 +107,17 @@ async function verifyTestMuApp(
   options: TestMuOptions,
   deviceType: ProviderDeviceType,
   auth: TestMuAuth,
-  clientVersion: string,
+  client: ProviderRequestClient,
 ): Promise<ProviderConnectionResource> {
   const { app } = options;
   // The listing is authenticated, so it doubles as the credential check for every app kind.
-  const appsUrl = new URL(options.appsEndpoint ?? TESTMU_APPS_ENDPOINT);
+  const appsUrl = await admitCredentialedEndpoint(
+    options.appsEndpoint ?? TESTMU_APPS_ENDPOINT,
+    client.env,
+  );
   appsUrl.searchParams.set('type', TESTMU_APP_LIST_TYPES[deviceType][options.platform]);
   appsUrl.searchParams.set('level', 'user');
-  const apps = await fetchTestMuJson(appsUrl, auth, clientVersion);
+  const apps = await fetchTestMuJson(appsUrl, auth, client);
   if (isTestMuAppReference(app)) {
     const matched = readTestMuApps(apps).find((entry) => entry.reference === app);
     if (!matched) {
@@ -139,10 +147,10 @@ async function verifyTestMuApp(
 async function fetchTestMuJson(
   endpoint: string | URL,
   auth: TestMuAuth | undefined,
-  clientVersion: string,
+  client: ProviderRequestClient,
 ): Promise<unknown> {
   return await fetchProviderVerificationJson(endpoint, {
-    clientVersion,
+    ...client,
     auth,
     hints: {
       service: 'TestMu AI',

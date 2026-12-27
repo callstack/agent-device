@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import * as hostProcess from '@agent-device/host-kit/process';
 import { readProcessStartTime } from '@agent-device/host-kit/process';
 import { afterEach, expect, test, vi } from 'vitest';
 import { mkdtempForTestSync, createTestHostEnvironment } from '@agent-device/test-kit';
@@ -129,5 +130,28 @@ test.each([
     } finally {
       if (host.exitCode === null) host.kill();
     }
+  },
+);
+
+test.each(['live', 'exited'])(
+  'a refused process table stops nothing and removes nothing for a daemon that is %s',
+  async (state) => {
+    const paths = resolveDaemonPaths(mkdtempForTestSync('agent-device-stop-refused-'));
+    const pid = state === 'live' ? process.pid : 2 ** 31 - 2;
+    const record = JSON.stringify({ pid, ownership: 'detached', processStartTime: 'posix:1000' });
+    fs.writeFileSync(paths.infoPath, record);
+    const refusal = new Error('refused');
+    vi.spyOn(hostProcess, 'assertProcessTableNotRefused').mockImplementation(() => {
+      throw refusal;
+    });
+    const signals = vi.spyOn(process, 'kill');
+    await expect(
+      stopRecordedDaemon(readDaemonStopIdentity(paths.infoPath), {
+        paths,
+        host: createTestHostEnvironment(),
+      }),
+    ).rejects.toBe(refusal);
+    expect(signals.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
+    expect(fs.readFileSync(paths.infoPath, 'utf8')).toBe(record);
   },
 );

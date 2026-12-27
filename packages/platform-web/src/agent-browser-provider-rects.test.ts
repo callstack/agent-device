@@ -19,9 +19,10 @@ vi.mock('./agent-browser-lifecycle.ts', async (importOriginal) => {
 });
 
 import { createAgentBrowserWebProvider } from './agent-browser-provider.ts';
-import type { WebSnapshotResult } from './provider.ts';
+import type { WebSnapshotResult } from '@agent-device/contracts/web-provider';
 import { withCommandExecutorOverride, type ExecResult } from '@agent-device/host-kit/command';
 import { AppError } from '@agent-device/kernel/errors';
+import { createWebHostStub } from './toolbox.fixtures.ts';
 
 bindTestCommandHost();
 
@@ -57,8 +58,13 @@ test('agent-browser provider fetches snapshot geometry in one batch for the whol
       ['get', 'box', '@e2'],
       ['get', 'box', '@e3'],
       ['get', 'box', '@e4'],
+      ...['@e1', '@e2', '@e3', '@e4'].map((ref) => ['get', 'attr', ref, 'data-testid']),
     ]);
     assertGeometryRects(snapshot);
+    assert.deepEqual(
+      snapshot.nodes.map((node) => node.identifier),
+      [undefined, 'name', undefined, 'docs'],
+    );
   });
 });
 
@@ -125,7 +131,7 @@ test('agent-browser provider splits snapshot geometry into bounded batches', asy
       .map((call) => readBatchCommands(call.stdin));
     assert.deepEqual(
       groups.map((group) => group.length),
-      [200, 50],
+      [400, 100],
     );
     assert.equal(
       snapshot.nodes.filter((node) => node.rect !== undefined).length,
@@ -146,7 +152,7 @@ test('agent-browser provider keeps a capture whose later groups measured after a
         const cliArgs = recordCall(calls, cmd, args, options.stdin);
         if (cliArgs[0] !== 'batch') return manyRefSnapshotPayload(250);
         const commands = readBatchCommands(options.stdin);
-        const firstGroup = commands.length === 200;
+        const firstGroup = commands.length === 400;
         return jsonResult(
           commands.map((command) =>
             firstGroup
@@ -379,7 +385,7 @@ test('agent-browser provider surfaces a stale ref as a refusal of the geometry i
 });
 
 test('agent-browser provider passes snapshot cancellation to the geometry batch', async () => {
-  // The batch is the call that now carries up to 200 commands, so it is the one where a dropped
+  // The batch is the call that now carries up to 400 commands, so it is the one where a dropped
   // signal costs a whole 30 s after the caller gave up. The capture call has its own test; this is
   // the geometry half.
   const controller = new AbortController();
@@ -539,7 +545,7 @@ async function withWebProvider(
     installFakeManagedAgentBrowser(stateDir);
     await testFn(
       createAgentBrowserWebProvider({
-        host: { env: process.env, cwd: process.cwd() },
+        toolbox: createWebHostStub({ stateDir }).toolbox,
         stateDir,
         session: 'web-session',
       }),
@@ -555,9 +561,11 @@ async function withWebProvider(
  * box. `@e1`/`@e2`/`@e4` report the boxes `boxRect` describes.
  */
 function geometryExecutor(calls: AgentBrowserCall[]) {
-  return batchExecutor(calls, snapshotPayload, ([, , ref]) =>
-    ref === '@e3' ? undefined : boxRect(ref),
-  );
+  return batchExecutor(calls, snapshotPayload, ([, property, ref]) => {
+    if (property === 'box') return ref === '@e3' ? undefined : boxRect(ref);
+    if (ref === '@e1') return undefined;
+    return { value: ref === '@e2' ? 'name' : ref === '@e4' ? 'docs' : null };
+  });
 }
 
 /**

@@ -44,7 +44,12 @@ async function withRecordingServer(
 }
 
 function recordStop(baseUrl: string, cwd: string, stateDir: string) {
-  return async (artifacts: DaemonArtifact[], requested?: string, chunks?: unknown) => {
+  return async (
+    artifacts: DaemonArtifact[],
+    requested?: string,
+    chunks?: unknown,
+    clientArtifactPaths: Record<string, string> = {},
+  ) => {
     const response = await materializeRemoteArtifacts(
       { baseUrl, token: 'secret' },
       {
@@ -52,7 +57,7 @@ function recordStop(baseUrl: string, cwd: string, stateDir: string) {
         command: 'record',
         session: 'capture',
         positionals: requested ? ['stop', requested] : ['stop'],
-        meta: { cwd },
+        meta: { cwd, clientArtifactPaths },
       },
       { ok: true, data: { artifacts, chunks, outPath: '/daemon/other.mp4' } },
       createTestHostEnvironment(),
@@ -100,6 +105,74 @@ test('record stop uses the destination named in the current request', async (t) 
     expect(fs.readFileSync(requested, 'utf8')).toBe('video');
     expect(data?.outPath).toBe(requested);
     expect(data?.recordingDestinationWarnings).toBeUndefined();
+  });
+});
+
+const telemetryArtifact = {
+  artifactId: 'telemetry',
+  field: 'telemetryPath',
+  artifactType: 'screen-recording-telemetry',
+  fileName: 'telemetry.json',
+} satisfies DaemonArtifact;
+
+test('record stop saves gesture telemetry beside the requested video', async (t) => {
+  await withRecordingServer(t, async (cwd, stop) => {
+    const localPath = path.resolve(cwd, '../telemetry.json');
+    const data = await stop([video, { ...telemetryArtifact, localPath }], './out/demo.v2.mp4');
+    const outPath = path.join(cwd, 'out', 'demo.v2.mp4');
+    const telemetryPath = path.join(cwd, 'out', 'demo.v2.gesture-telemetry.json');
+    expect(fs.readFileSync(outPath, 'utf8')).toBe('video');
+    expect(fs.readFileSync(telemetryPath, 'utf8')).toBe('telemetry');
+    expect(fs.existsSync(localPath)).toBe(false);
+    expect(fs.existsSync(path.join(cwd, telemetryArtifact.fileName))).toBe(false);
+    expect(data).toMatchObject({
+      outPath,
+      telemetryPath,
+      artifacts: [{ localPath: outPath }, { localPath: telemetryPath }],
+    });
+    expect(data?.recordingDestinationWarnings).toBeUndefined();
+    expect(data?.warnings).toBeUndefined();
+  });
+});
+
+test('record stop uses the client video path when telemetry arrives first', async (t) => {
+  await withRecordingServer(t, async (cwd, stop) => {
+    const outPath = path.join(cwd, 'out', 'demo.webm');
+    const chunk = { artifactId: 'chunk', field: 'chunkPath', fileName: 'second.mp4' };
+    const data = await stop([telemetryArtifact, video, chunk], 'other.mp4', undefined, { outPath });
+    expect(data).toMatchObject({
+      outPath,
+      telemetryPath: path.join(cwd, 'out', 'demo.gesture-telemetry.json'),
+      recordingDestinationWarnings: [{ field: 'chunkPath', path: path.join(cwd, 'second.mp4') }],
+    });
+  });
+});
+
+test('record stop preserves the video parent in the derived telemetry path', async (t) => {
+  await withRecordingServer(t, async (cwd, stop) => {
+    const nested = path.join(cwd, 'nested');
+    fs.mkdirSync(nested);
+    const parent = `${nested}${path.sep}..`;
+    const outPath = `${parent}${path.sep}demo.mp4`;
+    const telemetryPath = `${parent}${path.sep}demo.gesture-telemetry.json`;
+    const data = await stop([telemetryArtifact, video], outPath);
+    expect(data).toMatchObject({ outPath, telemetryPath });
+    expect(fs.readFileSync(path.join(cwd, 'demo.mp4'), 'utf8')).toBe('video');
+    expect(fs.readFileSync(path.join(cwd, 'demo.gesture-telemetry.json'), 'utf8')).toBe(
+      'telemetry',
+    );
+  });
+});
+
+test('record stop prefers an explicit telemetry destination over its derived path', async (t) => {
+  await withRecordingServer(t, async (cwd, stop) => {
+    const outPath = path.join(cwd, 'out', 'demo.mp4');
+    const telemetryPath = path.join(cwd, 'custom', 'gestures.json');
+    const derived = path.join(cwd, 'out', 'demo.gesture-telemetry.json');
+    const data = await stop([telemetryArtifact, video], outPath, undefined, { telemetryPath });
+    expect(data).toMatchObject({ outPath, telemetryPath });
+    expect(fs.readFileSync(telemetryPath, 'utf8')).toBe('telemetry');
+    expect(fs.existsSync(derived)).toBe(false);
   });
 });
 
@@ -177,10 +250,7 @@ test('record stop downloads each chunk and telemetry to cwd', async (t) => {
           localPath: path.resolve(cwd, '../second.mp4'),
         },
         {
-          artifactId: 'telemetry',
-          field: 'telemetryPath',
-          artifactType: 'screen-recording-telemetry',
-          fileName: 'telemetry.json',
+          ...telemetryArtifact,
           localPath: path.resolve(cwd, '../telemetry.json'),
         },
       ],

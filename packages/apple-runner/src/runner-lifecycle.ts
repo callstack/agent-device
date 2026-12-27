@@ -410,68 +410,85 @@ async function executeRunnerCommandAttempt(
         appErr,
       );
     }
-    const forwardingFailure = runnerPreSendFailureToRetain(appErr);
-    if (forwardingFailure) throw forwardingFailure;
-    if (shouldRestartRunnerBeforeCommandSend(appErr, command) && session) {
-      assertRunnerRequestActive(options.requestId);
-      return await restartSessionAndRunCommand({
-        device,
-        session,
-        command,
-        options,
-        signal,
-        restartReason: 'runner_connect_failed_before_command_send',
-        firstAttemptDispatched: resolveFirstAttemptDispatch(appErr),
-      });
-    }
-    if (session && shouldRestartRunnerAfterReadinessPreflight(appErr)) {
-      assertRunnerRequestActive(options.requestId);
-      return await restartSessionAndRunCommand({
-        device,
-        session,
-        command,
-        options,
-        signal,
-        restartReason: 'runner_readiness_preflight_failed_before_command_send',
-        recoveredDiagnosticPhase: 'ios_runner_readiness_preflight_recovered',
-        firstAttemptDispatched: 'no',
-      });
-    }
-    // Status recovery answers "did the command I lost the response to run?". A structured reply
-    // (a RUNNER_BUSY refusal, for one) already answered, so it is rethrown for the caller's own
-    // resend policy instead of paying a status round trip per attempt.
-    if (session && isRetryableRunnerError(appErr) && !isStructuredRunnerFailure(appErr)) {
-      return await handleRunnerTransportErrorAfterCommandSend({
-        device,
-        session,
-        command,
-        transportError: appErr,
-        options,
-        signal,
-        invalidationReason: 'transport_error_after_command_send',
-        invalidateSession: invalidateRunnerSession,
-      });
-    }
-    throw error;
+    return await handleRunnerCommandFailure(
+      { device, command, options, signal },
+      session,
+      error,
+      'first',
+      appErr,
+    );
   }
 }
 
-async function restartSessionAndRunCommand(params: {
+type RunnerCommandContext = {
   device: DeviceInfo;
-  session: RunnerSession;
   command: RunnerCommand;
   options: AppleRunnerCommandOptions;
   signal: AbortSignal | undefined;
+};
+
+async function handleRunnerCommandFailure(
+  context: RunnerCommandContext,
+  session: RunnerSession | undefined,
+  error: unknown,
+  attempt: 'first' | 'restart',
+  appErr = asAppError(error, 'COMMAND_FAILED'),
+): Promise<Record<string, unknown>> {
+  if (
+    shouldRetainRunnerSession(appErr) &&
+    appErr.details?.runnerReadinessPreflightFailed === true
+  ) {
+    throw discloseDispatch(appErr, 'no');
+  }
+  if (!session) throw error;
+  if (attempt === 'first') {
+    const connect = shouldRestartRunnerBeforeCommandSend(appErr, context.command);
+    if (connect || shouldRestartRunnerAfterReadinessPreflight(appErr)) {
+      assertRunnerRequestActive(context.options.requestId);
+      return await restartSessionAndRunCommand({
+        ...context,
+        session,
+        ...(connect
+          ? {
+              restartReason: 'runner_connect_failed_before_command_send',
+              firstAttemptDispatched: resolveFirstAttemptDispatch(appErr),
+            }
+          : {
+              restartReason: 'runner_readiness_preflight_failed_before_command_send',
+              firstAttemptDispatched: 'no',
+            }),
+      });
+    }
+  }
+  // A structured reply (including RUNNER_BUSY) already answered the command.
+  if (!isRetryableRunnerError(appErr) || isStructuredRunnerFailure(appErr)) throw error;
+  return await handleRunnerTransportErrorAfterCommandSend({
+    ...context,
+    session,
+    transportError: appErr,
+    invalidationReason:
+      attempt === 'first'
+        ? 'transport_error_after_command_send'
+        : 'transport_error_after_retry_command_send',
+    invalidateSession: invalidateRunnerSession,
+  });
+}
+
+type RunnerRestart = RunnerCommandContext & {
+  session: RunnerSession;
   restartReason:
     | 'runner_connect_failed_before_command_send'
     | 'runner_readiness_preflight_failed_before_command_send';
-  recoveredDiagnosticPhase?: string;
   /**
    * What the failed first attempt disclosed about writing the command. After `unknown`, the replay
    * can double-send, and no failure of this restart may claim `no`.
    */
   firstAttemptDispatched: DispatchDisclosure;
-}): Promise<Record<string, unknown>> {
+};
+
+async function restartSessionAndRunCommand(
+  params: RunnerRestart,
+): Promise<Record<string, unknown>> {
   const { device, command, options, signal, restartReason } = params;
   // At most one recycle per request: when the budget is spent, fail fast and KEEP the current
   // session — if the runner is merely busy draining abandoned work it answers the next request
@@ -500,10 +517,10 @@ async function restartSessionAndRunCommand(params: {
       RUNNER_STARTUP_TIMEOUT_MS,
       signal,
     );
-    if (params.recoveredDiagnosticPhase) {
+    if (restartReason === 'runner_readiness_preflight_failed_before_command_send') {
       emitDiagnostic({
         level: 'debug',
-        phase: params.recoveredDiagnosticPhase,
+        phase: 'ios_runner_readiness_preflight_recovered',
         data: {
           command: command.command,
           commandId: command.commandId,
@@ -514,36 +531,20 @@ async function restartSessionAndRunCommand(params: {
     }
     return recovered;
   } catch (error) {
-    const retryAppErr = asAppError(error, 'COMMAND_FAILED');
-    const forwardingFailure = runnerPreSendFailureToRetain(retryAppErr);
-    if (forwardingFailure)
-      throw markRunnerRestartError(forwardingFailure, params, restartedSession);
-    if (isRetryableRunnerError(retryAppErr) && !isStructuredRunnerFailure(retryAppErr)) {
-      try {
-        return await handleRunnerTransportErrorAfterCommandSend({
-          device,
-          session: restartedSession,
-          command,
-          transportError: retryAppErr,
-          options,
-          signal,
-          invalidationReason: 'transport_error_after_retry_command_send',
-          invalidateSession: invalidateRunnerSession,
-        });
-      } catch (error) {
-        throw markRunnerRestartError(error, params, restartedSession);
-      }
-    }
-    throw markRunnerRestartError(error, params, restartedSession);
+    return await handleRunnerCommandFailure(
+      { device, command, options, signal },
+      restartedSession,
+      error,
+      'restart',
+    ).catch((error: unknown) => {
+      throw markRunnerRestartError(error, params, restartedSession);
+    });
   }
 }
 
 function markRunnerRestartError(
   error: unknown,
-  params: Pick<
-    Parameters<typeof restartSessionAndRunCommand>[0],
-    'session' | 'command' | 'options' | 'restartReason' | 'firstAttemptDispatched'
-  >,
+  params: RunnerRestart,
   restartedSession?: RunnerSession,
 ): unknown {
   if (!(error instanceof AppError)) return error;
@@ -753,9 +754,4 @@ function emitPrepareDiagnostic(
       failureReason: result.failureReason,
     },
   });
-}
-
-function runnerPreSendFailureToRetain(error: AppError): AppError | undefined {
-  if (!shouldRetainRunnerSession(error)) return;
-  if (error.details?.runnerReadinessPreflightFailed === true) return discloseDispatch(error, 'no');
 }

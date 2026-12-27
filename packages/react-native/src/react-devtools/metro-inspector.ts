@@ -34,7 +34,7 @@ export async function listMetroInspectorTargets(serverUrl: URL): Promise<MetroIn
       'COMMAND_FAILED',
       `Could not reach the React Native dev server at ${serverUrl.origin}.`,
       {
-        hint: 'Start Metro (or Expo/Re.Pack) for the app, or pass --metro-port/--metro-host when it does not run on localhost:8081.',
+        hint: 'Start Metro (or Expo/Re.Pack) for the app, or pass --metro-port/--metro-host when the dev server is not the one the session reports and does not run on localhost:8081.',
       },
       error,
     );

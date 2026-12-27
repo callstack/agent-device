@@ -18,7 +18,12 @@ import type {
   BindExactDeviceRuntime,
   InspectDeviceRuntimeFacts,
 } from '../../core/request-runtime-binding.ts';
-import type { SessionStore } from '../../core/session-store.ts';
+import {
+  type AuthorizedSession,
+  type SessionStore,
+  type WithSessionExecutionLock,
+} from '../../core/session-store.ts';
+import type { ResolveRequestSessionRef } from '../request-admission.ts';
 
 export type SessionCommandInput = {
   host: HostEnvironment;
@@ -42,12 +47,16 @@ export type SessionCommandInput = {
   perfCaptureAdmissionLedger?: PerfCaptureAdmissionLedger;
   screenRecordingAdmissionLedger?: ScreenRecordingAdmissionLedger;
   hostDiagnostics?: HostDiagnostics;
+  doctorSession?: AuthorizedSession;
+  resolveSessionRef?: ResolveRequestSessionRef;
+  withSessionExecutionLock?: WithSessionExecutionLock;
   requestScope: PlatformRequestScope;
   retainDeviceExecutionLock?: (deviceId: string) => Promise<void>;
   throwIfCanceled?: () => void;
   reconcileOrphanedDeviceClaim: DeviceClaimReconciler;
   createCommandSurface: CreateDaemonCommandSurface;
   platformResourceCleanup?: PlatformResourceCleanup;
+  deviceShutdownDenied?: boolean;
 };
 
 export type SessionCommandParams = Omit<SessionCommandInput, 'leaseRegistry'> & {

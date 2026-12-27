@@ -128,7 +128,7 @@ test('Ctrl-C while open waits for the killed app stops before the debug launch',
   assert.ok(allocated);
   const cancel = new AbortController();
 
-  const opening = runtime.getInteractor(allocated.device, cancel.signal)!.open(APP_ID);
+  const opening = runtime.getInteractor(allocated.device, { signal: cancel.signal })!.open(APP_ID);
   await vi.waitFor(() =>
     assert.equal(calls().at(-1), `-s 192.0.2.10:26101 shell 0 was_kill ${APP_ID}`),
   );

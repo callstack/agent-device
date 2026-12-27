@@ -1,4 +1,10 @@
-import { hasSnapshotRef, type Point, type SnapshotNode } from '@agent-device/kernel/snapshot';
+import {
+  hasSnapshotRef,
+  isStaticTextNode,
+  snapshotNodeKind,
+  type Point,
+  type SnapshotNode,
+} from '@agent-device/kernel/snapshot';
 import type {
   AgentDeviceRuntime,
   CommandContext,
@@ -10,7 +16,7 @@ import {
   surfaceScopedNodes,
 } from '@agent-device/capture-kit/snapshot-baseline';
 import { buildSnapshotDiff } from '@agent-device/capture-kit/snapshot-diff';
-import { displayLabel, formatRole } from '@agent-device/capture-kit/snapshot-lines';
+import { displayLabel } from '@agent-device/capture-kit/snapshot-lines';
 import {
   collectSettleChromeRefs,
   withoutSettleChrome,
@@ -350,22 +356,14 @@ function buildSettleTail(
   return buildSettleTailEntries(settledNodes, addedRefs, appBundleId);
 }
 
-// Formatted roles (`formatRole`) for static copy and scroll containers (the scroll-container
-// vocabulary in `snapshot-lines.ts`, plus Android's `HorizontalScrollView`, which `formatRole`
-// leaves unmapped). Excluded from meaningful diff additions and ranked behind controls and
-// role-less pressables (`[other]`, `[group]`) in the tail (#5330).
-const NON_TARGET_TAIL_ROLES = new Set([
-  'text',
-  'scroll-area',
-  'horizontalscrollview',
-  'list',
-  'collection',
-  'table',
-]);
+// Published kinds for scroll containers; static copy (`isStaticTextNode`) joins them. Excluded from
+// meaningful diff additions and ranked behind controls and role-less pressables (`[other]`,
+// `[group]`) in the tail (#5330).
+const NON_TARGET_TAIL_ROLES = new Set(['scroll-area', 'list', 'collection', 'table']);
 
 function isNonTargetSettleNode(node: SnapshotNode): boolean {
   const type = node.type ?? 'Element';
-  if (!NON_TARGET_TAIL_ROLES.has(formatRole(type))) return false;
+  if (!isStaticTextNode(node) && !NON_TARGET_TAIL_ROLES.has(snapshotNodeKind(node))) return false;
   // Android publishes `hittable` only for clickable or focusable views, so a hittable TextView is
   // pressable text. iOS reports every visible `StaticText` as hittable, so it stays non-target.
   return !(node.hittable === true && /textview$/i.test(type));
@@ -428,8 +426,7 @@ export function buildSettleTailEntries(
   const candidates = settledNodes
     .filter(
       (node) =>
-        node.interactionBlocked !== 'covered' &&
-        !STRUCTURAL_TAIL_ROLES.has(formatRole(node.type ?? 'Element')),
+        node.interactionBlocked !== 'covered' && !STRUCTURAL_TAIL_ROLES.has(snapshotNodeKind(node)),
     )
     // The tail is a list of next actionable targets, so only addressable nodes enter it.
     .filter(hasSnapshotRef)
@@ -437,7 +434,7 @@ export function buildSettleTailEntries(
   if (candidates.length === 0) return {};
   const ranked = rankSettleTailCandidates(candidates);
   const tail: SettleTailEntry[] = ranked.slice(0, MAX_SETTLE_TAIL_ENTRIES).map((node) => {
-    const role = formatRole(node.type ?? 'Element');
+    const role = snapshotNodeKind(node);
     const label = displayLabel(node, role);
     return { ref: node.ref, role, ...(label ? { label } : {}) };
   });

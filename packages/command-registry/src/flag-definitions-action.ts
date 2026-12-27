@@ -5,6 +5,16 @@ import type { FlagDefinition } from './flag-types.ts';
 
 export const ACTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
   {
+    key: 'modifiers',
+    names: ['--modifiers'],
+    type: 'string',
+    usageLabel: '--modifiers <command,shift,control,option>',
+    usageDescription: 'Keyboard press: comma-separated modifiers to hold while pressing the key',
+    inputDescription: 'Comma-separated command, shift, control, or option for keyboard press.',
+    projectConfig: false,
+    recorded: true,
+  },
+  {
     key: 'keyframes',
     names: ['--keyframes'],
     type: 'string',
@@ -64,7 +74,7 @@ export const ACTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     type: 'boolean',
     usageLabel: '--hide-touches',
     usageDescription:
-      'Record: skip touch-overlay post-processing for faster raw videos; on record stop it skips the overlay for that recording only',
+      'Record, test --record-video: skip touch-overlay post-processing for faster raw videos; on record stop it skips the overlay for that recording only',
     projectConfig: true,
     recorded: true,
   },
@@ -177,6 +187,18 @@ export const ACTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     // an off-screen target has to replay as the same hunt; recorded as a bare
     // `scroll down` it degrades to a fixed gesture that passes on one viewport
     // and fails on another.
+    recorded: true,
+  },
+  {
+    key: 'label',
+    names: ['--label'],
+    type: 'string',
+    usageLabel: '--label <text>',
+    usageDescription:
+      'Alert accept/dismiss: activate the one enabled button whose label is exactly this text (iOS XCTest runner)',
+    inputDescription:
+      'Exact label of the alert button to activate, in any language, instead of the ranked English labels. Accept and dismiss only; the iOS XCTest runner taps the one enabled button with this label and refuses when none or several match.',
+    projectConfig: false,
     recorded: true,
   },
   {
@@ -410,15 +432,17 @@ export const ACTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     recorded: true,
   },
   {
-    key: 'foreground',
-    names: ['--foreground'],
+    key: 'snapshot',
+    names: ['--no-snapshot'],
     type: 'boolean',
-    usageLabel: '--foreground',
+    setValue: false,
+    usageLabel: '--no-snapshot',
     usageDescription:
-      'open: keep normal app/device selection and return an initial snapshot of the first screen (a local iOS simulator waits up to 10s for it); without an app, resolve the sole running app on the sole booted iOS simulator; on HarmonyOS with an app target, fail when the launched app does not hold the foreground within 5s',
+      'open: skip the interactive snapshot that an open with an app, URL, surface, or relaunch returns',
     inputDescription:
-      'Include an initial interactive snapshot in a fresh open response. With no app argument, discover the sole running app on the sole booted iOS simulator; ambiguous environments fail closed. On HarmonyOS with an app target, the open fails with details.reason open-not-foreground when the app never holds the foreground within 5s, or open-foreground-probe-unreadable when no read succeeds in that budget.',
+      'Set false to skip the interactive snapshot that an open with an app, URL, surface, or relaunch returns. Use it when the caller discards the tree.',
     projectConfig: false,
+    // Replay adds the opt-out itself; a recorded step never carries it.
     recorded: false,
   },
   {

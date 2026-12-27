@@ -54,7 +54,7 @@ test('runtime web audit captures rects without adding them to ordinary snapshots
         return capture;
       },
     },
-    artifacts: createLocalArtifactAdapter(),
+    artifacts: createLocalArtifactAdapter({ cwd: process.cwd() }),
     sessions: { get: () => undefined, set: () => {} },
     policy: localCommandPolicy(),
   });
@@ -116,7 +116,7 @@ test('runtime audit appends native issues without altering heuristic findings or
         return [...nativeAuditFindings];
       },
     },
-    artifacts: createLocalArtifactAdapter(),
+    artifacts: createLocalArtifactAdapter({ cwd: process.cwd() }),
     sessions: { get: () => undefined, set: () => {} },
     policy: localCommandPolicy(),
   });
@@ -142,7 +142,7 @@ test('runtime audit reports the backend capture screen-reader order as refs', as
   );
   const device = createAgentDevice({
     backend: { platform: 'android', captureSnapshot: async () => ({ snapshot }) },
-    artifacts: createLocalArtifactAdapter(),
+    artifacts: createLocalArtifactAdapter({ cwd: process.cwd() }),
     sessions: { get: () => undefined, set: () => {} },
     policy: localCommandPolicy(),
   });

@@ -38,7 +38,7 @@ for (const releaseThrows of [false, true])
         release: async (lease) => {
           releases.push(lease.leaseId);
           if (releaseThrows) throw new Error('release failed');
-          return {};
+          return { release: 'confirmed', provider: {} };
         },
       },
     });
@@ -233,9 +233,9 @@ test('lease_allocate answers whether its request created the lease or got back a
   const created = await allocate(leaseId);
   assert.ok(created?.ok);
   assert.equal(created.data?.reused, false);
-  // A repeat for the same run binding gets that lease back, and the answer says this request did
-  // not create it — a client that might end the lease must end only the one its request created.
-  const repeated = await allocate();
+  // A repeat that sends that lease id gets it back, and the answer says this request did not create
+  // it — a client that might end the lease must end only the one its request created.
+  const repeated = await allocate(leaseId);
   assert.ok(repeated?.ok);
   assert.equal((repeated.data?.lease as DeviceLease | undefined)?.leaseId, leaseId);
   assert.equal(repeated.data?.reused, true);
@@ -267,7 +267,7 @@ test('lease_release still releases a retainOnClose lease through the provider', 
     leaseLifecycleProvider: {
       release: async (active) => {
         released.push(active);
-        return { providerSessionId: 'provider-1' };
+        return { release: 'confirmed', provider: { providerSessionId: 'provider-1' } };
       },
     },
   });
@@ -299,13 +299,22 @@ test('lease_release ends the sessions opened under the released lease', async ()
       leaseRegistry: registry,
       endSessionsForLease: async (id) => {
         ended.push(id);
+        registry.confirmLeaseEnd(id, 'sessionsSettled');
       },
     });
 
   assert.equal((await release(lease.leaseId))?.ok, true);
   assert.deepEqual(ended, [lease.leaseId]);
-  // A release that releases nothing has no session to end.
-  assert.equal((await release(lease.leaseId))?.ok, true);
+  assert.deepEqual(await release(lease.leaseId), {
+    ok: true,
+    data: { released: false, absent: true },
+  });
+  const ending = registry.allocateLease({ tenantId: 'tenant-a', runId: 'run-1' });
+  registry.beginLeaseEnd(ending, { providerRelease: 'pending', sessionsSettled: false });
+  assert.deepEqual(await release(` ${ending.leaseId.toUpperCase()} `), {
+    ok: true,
+    data: { released: false },
+  });
   assert.deepEqual(ended, [lease.leaseId]);
 });
 
@@ -337,7 +346,7 @@ test('lease_release refuses a host-allocated macos-app lease and keeps it', asyn
       leaseLifecycleProvider: {
         release: async (active) => {
           released.push(active);
-          return {};
+          return { release: 'confirmed', provider: {} };
         },
       },
     });
@@ -399,7 +408,7 @@ test('activation drains canceled provider allocation and its release cleanup', a
       release: async () => {
         assert.equal(registry.listHumanControlHolds({ kind: 'host' })[0]?.state, 'activating');
         providerReleased = true;
-        return {};
+        return { release: 'confirmed', provider: {} };
       },
     },
   });
@@ -503,8 +512,8 @@ test('a lease allocated without a provider keeps the TTL it was created with', a
   assert.deepEqual(registry.listActiveLeases(), [lease]);
 });
 
-// The registry hands a run's repeat allocation the lease it already holds. A provider refusing the
-// repeat request (a profile field it does not read) must leave that lease and its session alone.
+// A repeat allocation that sends its lease id gets that lease back. A provider refusing the repeat
+// request (a profile field it does not read) must leave that lease and its session alone.
 test("a refused repeat allocation keeps the run's live lease", async () => {
   const registry = new LeaseRegistry();
   const sessionStore = makeSessionStore('agent-device-refused-repeat-');
@@ -528,6 +537,7 @@ test("a refused repeat allocation keeps the run's live lease", async () => {
   const first = await allocate(allocateRequest());
   const lease = (first?.ok ? first.data?.lease : undefined) as DeviceLease;
   const repeat = allocateRequest();
+  repeat.meta = { ...repeat.meta, leaseId: lease.leaseId };
   repeat.flags = { providerOsVersion: '18.0' };
   await assert.rejects(
     allocate(repeat),
@@ -573,7 +583,7 @@ test('a repeat allocation canceled by its requester releases the reused lease', 
         },
         release: async (released) => {
           releasedSessions.push(released.leaseId);
-          return { providerSessionId: 'session-1' };
+          return { release: 'confirmed', provider: { providerSessionId: 'session-1' } };
         },
       },
     });
@@ -581,7 +591,7 @@ test('a repeat allocation canceled by its requester releases the reused lease', 
   const first = await allocate(allocateRequest());
   const lease = (first?.ok ? first.data?.lease : undefined) as DeviceLease;
   const repeat = allocateRequest();
-  repeat.meta = { ...repeat.meta, requestId };
+  repeat.meta = { ...repeat.meta, requestId, leaseId: lease.leaseId };
   const registration = registerRequestAbort(requestId);
   try {
     await assert.rejects(
@@ -834,7 +844,7 @@ test('lease_allocate refuses a provider no registered runtime claims, before rec
         session: 'default',
         command: 'lease_allocate',
         positionals: [],
-        meta: { tenantId: 'tenant-a', runId: 'run-1', leaseProvider: 'testmu' },
+        meta: { tenantId: 'tenant-a', runId: 'run-1', leaseProvider: 'limrun' },
       },
       sessionName: 'default',
       sessionStore: makeSessionStore('agent-device-unregistered-provider-'),
@@ -845,7 +855,14 @@ test('lease_allocate refuses a provider no registered runtime claims, before rec
       assert.ok(error instanceof AppError);
       assert.equal(error.code, 'UNSUPPORTED_OPERATION');
       assert.equal(error.details?.reason, 'provider-not-registered');
-      assert.equal(error.details?.provider, 'testmu');
+      assert.equal(error.details?.provider, 'limrun');
+      assert.equal(error.details?.package, '@agent-device/limrun');
+      assert.equal(
+        error.details?.installCommand,
+        'agent-device plugins add @agent-device/limrun@nightly-0.22',
+      );
+      assert.match(String(error.details?.hint), /daemon stop/);
+      assert.match(String(error.details?.hint), /embedded host.*plugin factory/);
       assert.deepEqual(error.details?.registeredProviders, ['browserstack']);
       return true;
     },
@@ -877,15 +894,18 @@ test('lease_allocate names the plugin that failed to register when it could have
       sessionStore: makeSessionStore('agent-device-failed-plugin-provider-'),
       leaseRegistry: registry,
       providerRuntimeIds: ['browserstack'],
-      failedPlugins: [
+      pluginInventory: [
         failed('testmu', '@agent-device/testmu'),
-        failed(undefined, 'unloadable-plugin'),
+        failed(undefined, '@agent-device/testmu'),
+        failed(undefined, 'unrelated-package'),
         failed('other', 'other-plugin'),
+        { ...failed(undefined, '@agent-device/maestro'), backend: 'maestro' },
       ],
     }),
     (error: unknown) => {
       assert.ok(error instanceof AppError);
       assert.equal(error.details?.reason, 'provider-not-registered');
+      assert.equal(error.details?.installCommand, undefined);
       assert.deepEqual(error.details?.failedPlugins, [
         {
           provider: 'testmu',
@@ -895,10 +915,10 @@ test('lease_allocate names the plugin that failed to register when it could have
           message: '@agent-device/testmu is broken',
         },
         {
-          package: 'unloadable-plugin',
+          package: '@agent-device/testmu',
           code: 'INVALID_ARGS',
           reason: 'invalid_plugin',
-          message: 'unloadable-plugin is broken',
+          message: '@agent-device/testmu is broken',
         },
       ]);
       return true;

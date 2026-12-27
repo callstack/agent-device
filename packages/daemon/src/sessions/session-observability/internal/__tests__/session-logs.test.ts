@@ -1,10 +1,15 @@
 import { appLogResourceStore } from '@agent-device/capture-kit/app-log-durable-resource';
 import { daemonPlatformServicesFixture } from '../../../../__tests__/support/platform-services-fixture.ts';
 import fs from 'node:fs';
+import path from 'node:path';
 import { beforeEach, expect, test, vi } from 'vitest';
-import type { AppLogRuntimeOperations } from '@agent-device/contracts/app-log-runtime';
+import type {
+  AppLogCompletion,
+  AppLogLiveSnapshot,
+  AppLogRuntimeOperations,
+} from '@agent-device/contracts/app-log-runtime';
 import { applicationLifecycleOperationFacts } from '@agent-device/contracts/application-lifecycle-runtime';
-import type { CleanupOutcome } from '@agent-device/contracts/durable-resource';
+import type { CleanupOutcome, FinishOutcome } from '@agent-device/contracts/durable-resource';
 import {
   type DeviceBinding,
   type RuntimeOperationFact,
@@ -163,6 +168,145 @@ test.each([
   },
 );
 
+test('logs mark appends in place without rotating an app.log that exceeds the size cap', async () => {
+  const { sessionStore, sessionName } = openSession();
+  const logPath = sessionStore.resolveAppLogPath(sessionStore.lookup(sessionName)!);
+  fs.mkdirSync(path.dirname(logPath), { recursive: true });
+  fs.writeFileSync(logPath, 'existing line past cap\n');
+  const inodeBefore = fs.lstatSync(logPath, { bigint: true }).ino;
+
+  const response = await runLogs(
+    sessionStore,
+    sessionName,
+    ['mark', 'mid-stream'],
+    {},
+    runtime.bindDevice,
+    undefined,
+    { AGENT_DEVICE_APP_LOG_MAX_BYTES: '1' },
+  );
+
+  expect(response).toMatchObject({
+    ok: true,
+    data: { path: logPath, marked: true, cursor: expect.stringMatching(/^[0-9a-f]+-\d+$/) },
+  });
+  expect(fs.existsSync(`${logPath}.1`)).toBe(false);
+  expect(fs.lstatSync(logPath, { bigint: true }).ino).toBe(inodeBefore);
+  expect(fs.readFileSync(logPath, 'utf8')).toMatch(
+    /^existing line past cap\n\[agent-device\]\[mark\]\[[^\]]+\] mid-stream\n$/,
+  );
+});
+
+test('logs mark redacts secrets matching AGENT_DEVICE_APP_LOG_REDACT_PATTERNS before writing', async () => {
+  const { sessionStore, sessionName } = openSession();
+  const response = await runLogs(
+    sessionStore,
+    sessionName,
+    ['mark', 'Bearer secret-token checkpoint'],
+    {},
+    runtime.bindDevice,
+    undefined,
+    { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: 'Bearer\\s+\\S+' },
+  );
+  expect(response).toMatchObject({ ok: true, data: { marked: true } });
+
+  const read = await runLogs(sessionStore, sessionName, ['read'], {}, runtime.bindDevice);
+  expect(read).toMatchObject({
+    ok: true,
+    data: {
+      entries: [{ kind: 'mark', message: '[REDACTED] checkpoint' }],
+    },
+  });
+});
+
+test('logs read isolates retained app logs across session lifetimes and colliding sanitized names', async () => {
+  const { sessionStore, sessionName } = openSession('tenant:a/b');
+  const firstMark = await runLogs(
+    sessionStore,
+    sessionName,
+    ['mark', 'first-lifetime-secret'],
+    {},
+    runtime.bindDevice,
+  );
+  if (!firstMark?.ok) throw new Error('first mark failed');
+  const firstCursor = String(firstMark.data?.cursor);
+
+  const collidingName = 'tenant_a_b';
+  expect(sessionStore.resolveSessionDir(sessionName)).toBe(
+    sessionStore.resolveSessionDir(collidingName),
+  );
+  sessionStore.publish(collidingName, {
+    ...makeSession(collidingName, { ...DEVICE, id: 'sim-2' }),
+    appBundleId: 'com.example.app',
+  });
+  const collidingRead = await runLogs(
+    sessionStore,
+    collidingName,
+    ['read'],
+    {},
+    runtime.bindDevice,
+  );
+  expect(collidingRead).toMatchObject({ ok: true, data: { entries: [] } });
+
+  const firstRef = sessionStore.lookup(sessionName)!;
+  sessionStore.retire(firstRef);
+  sessionStore.publish(sessionName, {
+    ...makeSession(sessionName, DEVICE),
+    appBundleId: 'com.example.app',
+  });
+
+  const reopenedRead = await runLogs(sessionStore, sessionName, ['read'], {}, runtime.bindDevice);
+  expect(reopenedRead).toMatchObject({ ok: true, data: { entries: [] } });
+
+  const staleCursorRead = await runLogs(
+    sessionStore,
+    sessionName,
+    ['read', '', firstCursor],
+    {},
+    runtime.bindDevice,
+  );
+  expect(staleCursorRead).toMatchObject({
+    ok: false,
+    error: { details: { reason: 'APP_LOG_CURSOR_EXPIRED' } },
+  });
+});
+
+test('logs read returns parsed entries after the cursor a mark returned, without starting a stream', async () => {
+  const { sessionStore, sessionName } = openSession();
+  const logPath = sessionStore.resolveAppLogPath(sessionStore.lookup(sessionName)!);
+  const first = await runLogs(sessionStore, sessionName, ['mark', 'first'], {}, runtime.bindDevice);
+  if (!first?.ok) throw new Error('logs mark failed');
+  fs.appendFileSync(logPath, '11-30 17:22:12.286 W/SoLoader( 2234): Initializing SoLoader: 0\n');
+  await runLogs(sessionStore, sessionName, ['mark', 'second'], {}, runtime.bindDevice);
+  runtime.resetUses();
+
+  const response = await runLogs(
+    sessionStore,
+    sessionName,
+    ['read', '', String(first.data?.cursor)],
+    {},
+    runtime.bindDevice,
+  );
+
+  expect(response).toMatchObject({
+    ok: true,
+    data: {
+      path: logPath,
+      active: false,
+      backend: 'ios-simulator',
+      limit: 100,
+      entries: [
+        { kind: 'log', level: 'warning', source: 'SoLoader', pid: 2234 },
+        { kind: 'mark', message: 'second' },
+      ],
+    },
+  });
+  expect(runtime.boundUses()).toEqual([
+    { required: [], preferred: ['appLogInspect'] },
+    { required: ['appLogInspect'], preferred: [] },
+  ]);
+  expect(sessionStore.requireCurrent(sessionStore.lookup(sessionName)!).appLog).toBeUndefined();
+});
+
 test('logs stop uses the adopted handle after the required support bind', async () => {
   const { sessionStore, sessionName } = openSession();
   await expectStarted(await runLogs(sessionStore, sessionName, ['start'], {}, runtime.bindDevice));
@@ -179,6 +323,79 @@ test('logs stop uses the adopted handle after the required support bind', async 
     status: 'decoded',
     envelope: { lifecycle: 'completed' },
   });
+});
+
+test('logs stop reports owed cleanup as retryable, keeps the failed stream, and stops on retry', async () => {
+  runtime = createRuntimeHarness({
+    liveSnapshot: {
+      backend: 'ios-simulator',
+      state: 'failed',
+      startedAt: 1_712_040_000_000,
+      failure: { code: 'COMMAND_FAILED', reason: 'owner-unavailable', message: 'Lease closed.' },
+    },
+  });
+  runtime.finish.mockResolvedValueOnce({
+    status: 'cleanup-pending',
+    reason: 'transport-failed',
+    message: 'cleanup failed',
+  });
+  runtime.forceCleanup.mockResolvedValueOnce({
+    status: 'cleanup-pending',
+    reason: 'transport-failed',
+  });
+  const { sessionStore, sessionName } = openSession();
+  await expectStarted(await runLogs(sessionStore, sessionName, ['start'], {}, runtime.bindDevice));
+  const failure = {
+    state: 'failed',
+    failureCode: 'COMMAND_FAILED',
+    failureReason: 'owner-unavailable',
+    failureMessage: 'Lease closed.',
+  };
+
+  const pending = await runLogs(sessionStore, sessionName, ['stop'], {}, runtime.bindDevice);
+  expect(pending).toMatchObject({
+    ok: false,
+    error: {
+      code: 'COMMAND_FAILED',
+      retriable: true,
+      details: { reason: 'transport-failed', cleanupStatus: 'cleanup-pending', ...failure },
+    },
+  });
+  expect(sessionStore.get(sessionName)?.appLog).toBeDefined();
+
+  const retried = await runLogs(sessionStore, sessionName, ['stop'], {}, runtime.bindDevice);
+  expect(retried).toMatchObject({ ok: true, data: { stopped: true, ...failure } });
+  // The retry repeats only the owed cleanup, not the finish.
+  expect(runtime.finish).toHaveBeenCalledOnce();
+  expect(runtime.forceCleanup).toHaveBeenCalledTimes(2);
+  expect(sessionStore.get(sessionName)?.appLog).toBeUndefined();
+});
+
+test('logs stop judges only its own session when a replacement takes the name during cleanup', async () => {
+  const { sessionStore, sessionName } = openSession();
+  await expectStarted(await runLogs(sessionStore, sessionName, ['start'], {}, runtime.bindDevice));
+  const replacementLog = makeTestAppLogResource(
+    { name: sessionName, device: DEVICE },
+    { backend: 'ios-simulator' },
+  );
+  runtime.finish.mockImplementationOnce(async () => {
+    const stopping = sessionStore.lookup(sessionName)!;
+    sessionStore.retire(stopping);
+    sessionStore.publish(sessionName, {
+      ...makeSession(sessionName, DEVICE),
+      appLog: replacementLog,
+    });
+    return {
+      status: 'completed',
+      result: { backend: 'ios-simulator', outputPath: '/tmp/app.log', completedAt: 1 },
+    };
+  });
+
+  const response = await runLogs(sessionStore, sessionName, ['stop'], {}, runtime.bindDevice);
+
+  expect(response).toMatchObject({ ok: true, data: { stopped: true } });
+  expect(sessionStore.get(sessionName)?.appLog).toBe(replacementLog);
+  expect(replacementLog.handle.inspect().state).toBe('active');
 });
 
 test('logs start persists the durable envelope before adopting the live handle', async () => {
@@ -256,7 +473,12 @@ test.each([
     const started = await runLogs(sessionStore, sessionName, ['start'], {}, runtime.bindDevice);
     expect(started).toEqual({
       ok: true,
-      data: { path: expect.any(String), started: true, ...expected },
+      data: {
+        path: expect.any(String),
+        started: true,
+        ...expected,
+        cursor: expect.stringMatching(/^[0-9a-f]+-0$/),
+      },
     });
   },
 );
@@ -324,9 +546,35 @@ test('post-transfer SessionStore failure disposes the transferred handle and pre
   expect(runtime.forceCleanup).toHaveBeenCalledOnce();
 });
 
-function openSession() {
+// An invalid rule refuses the binding and state-changing logs actions before they run: the
+// same admission the network handler gives, ahead of the first query or file change.
+test('logs start, clear --restart, and mark refuse an invalid redaction rule before binding', async () => {
+  const { sessionStore, sessionName } = openSession();
+  for (const [positionals, flags] of [
+    [['start'], {}],
+    [['mark', 'checkpoint'], {}],
+    [['clear'], { restart: true }],
+  ] as const) {
+    const bindDevice = vi.fn();
+    const response = await runLogs(
+      sessionStore,
+      sessionName,
+      [...positionals],
+      flags,
+      bindDevice as unknown as BindDeviceRuntime,
+      undefined,
+      { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: '(' },
+    );
+    expect(response?.ok).toBe(false);
+    if (response?.ok === false) {
+      expect(response.error.message).toContain('AGENT_DEVICE_APP_LOG_REDACT_PATTERNS');
+    }
+    expect(bindDevice).not.toHaveBeenCalled();
+  }
+});
+
+function openSession(sessionName = 'logs-session') {
   const sessionStore = makeSessionStore();
-  const sessionName = 'logs-session';
   sessionStore.publish(sessionName, {
     ...makeSession(sessionName, DEVICE),
     appBundleId: 'com.example.app',
@@ -341,9 +589,10 @@ async function runLogs(
   flags: Record<string, unknown> = {},
   bindDevice?: BindDeviceRuntime,
   throwIfCanceled?: () => void,
+  env?: NodeJS.ProcessEnv,
 ) {
   return await handleSessionCommands({
-    host: createTestHostEnvironment(),
+    host: createTestHostEnvironment(env ? { env } : undefined),
     createCommandSurface: fakeCreateCommandSurface,
     platformServices: daemonPlatformServicesFixture(),
     req: { token: 't', session: sessionName, command: 'logs', positionals, flags },
@@ -372,6 +621,7 @@ function createRuntimeHarness(
     inspectAvailable?: boolean;
     inspectFact?: RuntimeOperationFact;
     relaunched?: boolean;
+    liveSnapshot?: AppLogLiveSnapshot;
   } = {},
 ) {
   const owner = localRuntimeOwner('apple');
@@ -381,7 +631,7 @@ function createRuntimeHarness(
     checks: { simulatorLogStream: true },
     notes: [] as string[],
   }));
-  const finish = vi.fn(async () => ({
+  const finish = vi.fn<() => Promise<FinishOutcome<AppLogCompletion>>>(async () => ({
     status: 'completed' as const,
     result: {
       backend: 'ios-simulator' as const,
@@ -394,11 +644,12 @@ function createRuntimeHarness(
   }));
   const start = vi.fn<AppLogRuntimeOperations['appLogStart']>(async (input) => {
     const handle = createTestAppLogLiveHandle({
-      inspect: () => ({
-        backend: 'ios-simulator',
-        state: 'active',
-        startedAt: 1_712_040_000_000,
-      }),
+      inspect: () =>
+        options.liveSnapshot ?? {
+          backend: 'ios-simulator',
+          state: 'active',
+          startedAt: 1_712_040_000_000,
+        },
       finish,
       forceCleanup,
     });
@@ -532,12 +783,15 @@ test('logs clear --restart leaves successor files intact after finish outlives i
   const { sessionStore, sessionName } = openSession();
   await expectStarted(await runLogs(sessionStore, sessionName, ['start'], {}, runtime.bindDevice));
   const ref = sessionStore.lookup(sessionName)!;
-  const logPath = sessionStore.resolveAppLogPath(sessionName);
+  const logPath = sessionStore.resolveAppLogPath(ref);
+  let successorLogPath = '';
   runtime.finish.mockImplementationOnce(async () => {
     sessionStore.retire(ref);
-    sessionStore.publish(sessionName, { ...ref.session, appLog: undefined });
-    fs.writeFileSync(logPath, 'successor log');
-    fs.writeFileSync(`${logPath}.1`, 'successor rotated log');
+    const successor = sessionStore.publish(sessionName, { ...ref.session, appLog: undefined });
+    successorLogPath = sessionStore.resolveAppLogPath(successor);
+    fs.mkdirSync(path.dirname(successorLogPath), { recursive: true });
+    fs.writeFileSync(successorLogPath, 'successor log');
+    fs.writeFileSync(`${successorLogPath}.1`, 'successor rotated log');
     return {
       status: 'completed',
       result: { backend: 'ios-simulator', outputPath: logPath, completedAt: Date.now() },
@@ -554,7 +808,8 @@ test('logs clear --restart leaves successor files intact after finish outlives i
     ok: false,
     error: { details: { reason: 'session_lifetime_ended' } },
   });
-  expect(fs.readFileSync(logPath, 'utf8')).toBe('successor log');
-  expect(fs.readFileSync(`${logPath}.1`, 'utf8')).toBe('successor rotated log');
+  expect(successorLogPath).not.toBe(logPath);
+  expect(fs.readFileSync(successorLogPath, 'utf8')).toBe('successor log');
+  expect(fs.readFileSync(`${successorLogPath}.1`, 'utf8')).toBe('successor rotated log');
   expect(runtime.start).toHaveBeenCalledOnce();
 });

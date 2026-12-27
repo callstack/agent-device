@@ -201,6 +201,14 @@ test('a line that is not a comment at all is not a target annotation', () => {
   assert.deepEqual(parseTargetAnnotationCommentLine('const x = 1;'), { kind: 'none' });
 });
 
+test('a Unicode separator in the payload does not hide a missing verification field', () => {
+  const payload = JSON.stringify({ role: 'button', id: 'save\u2028now' });
+  assertInvalidArgs(
+    () => parseTargetAnnotationCommentLine('# agent-device:target-v1 ' + payload),
+    /"verification"/,
+  );
+});
+
 test('leading and trailing whitespace around the annotation line does not break parsing', () => {
   const result = parseTargetAnnotationCommentLine(
     '   # agent-device:target-v1 {"role":"button","verification":"verified"}   ',
@@ -661,7 +669,7 @@ test('parser accepts an explicit empty-string role (writer-legal for typeless no
 // ---------------------------------------------------------------------------
 
 test('the annotation-line pattern rejects an interior-whitespace non-match in linear time', () => {
-  // `x\n` tail: `.` cannot cross the newline and `$` needs true end-of-input,
+  // `x\n` tail: the payload cannot cross the newline and `$` needs true end-of-input,
   // so the match FAILS — the retired form re-tried every split of the tab run
   // (quadratic; multi-second at this size), while the `\S` anchor admits a
   // single split point.

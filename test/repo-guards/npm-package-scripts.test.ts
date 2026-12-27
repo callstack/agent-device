@@ -52,11 +52,13 @@ test('the npm package build covers every package-owned output before verificatio
   assert.deepEqual(script('build:package').split(' && '), [
     'pnpm build',
     'pnpm package:xcuitest',
-    'pnpm build:macos-helper:clean',
     'pnpm prepare:publish-assets',
   ]);
   assert.equal(script('prepare:publish-assets'), 'node scripts/prepare-publish-assets.mjs');
-  assert.equal(script('package:npm'), 'pnpm build:package && pnpm check:package');
+  assert.equal(
+    script('package:npm'),
+    'pnpm build:package && pnpm check:package -- --require-apple-runner',
+  );
 
   assert.deepEqual(script('build:android').split(' && '), [
     'pnpm package:android-snapshot-helper:npm',
@@ -67,8 +69,8 @@ test('the npm package build covers every package-owned output before verificatio
 test('the package checker can retain the tarball it verifies for publishing', () => {
   const gate = fs.readFileSync(path.join(repoRoot, 'scripts', 'check-package.ts'), 'utf8');
   assert.match(gate, /--pack-destination/);
-  assert.match(gate, /packDestination/);
-  assert.match(gate, /fs\.mkdirSync\(packDestination, \{ recursive: true \}\)/);
+  assert.ok(gate.includes("const npmCache = path.join(workDir, 'npm-cache')"));
+  assert.match(gate, /await packRelease\(\s*repoRoot,\s*packDestination,\s*npmCache,?\s*\)/);
   assert.match(gate, /fs\.rmSync\(workDir, \{ recursive: true, force: true \}\)/);
 });
 
@@ -91,17 +93,21 @@ test('the package gate disables the detached update notifier for its smoke probe
 // The gate reads the packed tarball, so `prepack` is the last point where a broken package can still
 // be stopped. Publishing runs it; nothing else guarantees the tarball is ever verified.
 test('publishing cannot skip the package gate', () => {
-  assert.match(script('package:npm'), /pnpm check:package$/);
+  assert.match(script('package:npm'), /pnpm check:package -- --require-apple-runner$/);
   // `pnpm check` runs every locally runnable catalog gate, so the package gate must stay one.
   assert.match(script('check'), /scripts\/check-affected\/run\.ts --run --full$/);
   assert.deepEqual(getCheckSpec('package').kind, { type: 'script', script: 'check:package' });
   assert.equal(getCheckSpec('package').localRunnable, true);
   // The minimum-Node job runs the script directly — the repo's pinned pnpm needs a newer Node than
   // the floor that job covers — so it must still name the same entry point the script does.
-  assert.match(script('check:package'), /scripts\/check-package\.ts$/);
+  assert.deepEqual(script('check:package').split(' && '), [
+    'node --experimental-strip-types scripts/node-test-tmpdir.ts --experimental-strip-types --test packages/maestro/test/package-artifact.test.mjs packages/maestro/test/package-smoke.mjs packages/replay/test/package-smoke.mjs packages/platform-web/test/package-smoke.mjs packages/platform-vega/test/package-smoke.mjs packages/platform-harmonyos/test/package-smoke.mjs packages/platform-linux/test/package-smoke.mjs packages/platform-macos/test/package-smoke.mjs scripts/__tests__/limrun-package.test.ts',
+    'node --experimental-strip-types scripts/check-package.ts',
+  ]);
+  assert.match(packagedCliWorkflow, /with: \{ gate: package \}/);
   assert.match(
     packagedCliWorkflow,
-    /run: node --experimental-strip-types scripts\/check-package\.ts/,
+    /run: node --experimental-strip-types scripts\/check-package\.ts --require-apple-runner/,
   );
 });
 

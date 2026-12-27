@@ -33,6 +33,7 @@ import {
   createUnavailableRuntimeFactsForTest,
   mkdtempForTestSync,
 } from '@agent-device/test-kit';
+import { runtimeModuleRegistryFixture } from '../platform-runtime-gateway.fixtures.ts';
 import { createComposedPlatformRuntimeGateway } from '../platform-runtime-gateway.ts';
 import { runStaleDeviceClaimRelease } from '../platform-runtime-claim-recovery.ts';
 
@@ -134,7 +135,7 @@ function composedRecovery(loadRuntime: () => Promise<PlatformRuntimeOwner>, sign
     beforeGateway: inspectDeviceClaimRecovery,
     composeGateway: () =>
       createComposedPlatformRuntimeGateway({
-        modules: new Map([['android', androidModule]]),
+        modules: runtimeModuleRegistryFixture([androidModule]),
         loadHost: async () => ({}) as PlatformRuntimeHost,
       }),
     trackDisposal: () => {},
@@ -205,7 +206,6 @@ test.each(['deadline', 'cancellation'] as const)(
       phase: 'device_claim_recovery_dispose_pending',
       data: {
         deviceKey: DEVICE_KEY,
-        ownerSession: 'dead-session',
         budgetMs: DISPOSAL_BUDGET_MS,
         retainedReason: 'app-log-cleanup-pending',
       },
@@ -290,10 +290,8 @@ test('runStaleDeviceClaimRelease writes outcomes at the bound and waits for late
     withDiagnosticsScope(
       { session: 'cli', requestId: 'req-cli-stale', command: 'device', debug: false, logPath },
       async () =>
-        await runStaleDeviceClaimRelease(
-          {},
-          createTestHostEnvironment({ env: f.env }),
-          () => ({
+        await runStaleDeviceClaimRelease({}, createTestHostEnvironment({ env: f.env }), {
+          composeRecovery: () => ({
             reconcile: async () => ({ status: 'retained', reason: 'app-log-cleanup-pending' }),
             dispose: async () => {
               try {
@@ -303,13 +301,11 @@ test('runStaleDeviceClaimRelease writes outcomes at the bound and waits for late
               }
             },
           }),
-          {
-            afterOutcomes: (outcomes) => {
-              events.push('output-written');
-              writtenOutcomes.push(outcomes);
-            },
+          afterOutcomes: (outcomes) => {
+            events.push('output-written');
+            writtenOutcomes.push(outcomes);
           },
-        ),
+        }),
     ),
   );
 
@@ -363,17 +359,17 @@ test('runStaleDeviceClaimRelease keeps a Node subprocess alive until an unref-ba
     await runStaleDeviceClaimRelease(
       {},
       { env: process.env, cwd: process.cwd() },
-      () => ({
-        reconcile: async () => ({ status: 'retained', reason: 'app-log-cleanup-pending' }),
-        dispose: async () => {
-          await new Promise((resolve) => {
-            const timer = setTimeout(resolve, 150);
-            timer.unref();
-          });
-          process.stdout.write('LATE_SHUTDOWN_FINISHED\\n');
-        },
-      }),
       {
+        composeRecovery: () => ({
+          reconcile: async () => ({ status: 'retained', reason: 'app-log-cleanup-pending' }),
+          dispose: async () => {
+            await new Promise((resolve) => {
+              const timer = setTimeout(resolve, 150);
+              timer.unref();
+            });
+            process.stdout.write('LATE_SHUTDOWN_FINISHED\\n');
+          },
+        }),
         disposeBudgetMs: 25,
         afterOutcomes: (outcomes) => {
           process.stdout.write('OUTPUT_WRITTEN:' + outcomes[0]?.status + ':' + outcomes[0]?.reason + '\\n');

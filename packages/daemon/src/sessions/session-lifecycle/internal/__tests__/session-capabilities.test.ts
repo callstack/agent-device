@@ -50,7 +50,10 @@ function assertAndroidCapabilityHonesty(availableCommands: unknown): void {
 }
 
 /** The one interaction-capable Android owner both projection tests below read. */
-async function projectAndroidCapabilities(sessionName: string) {
+async function projectAndroidCapabilities(
+  sessionName: string,
+  options: Pick<AdmissionRuntimeOptions, 'clipboardReadAvailable' | 'clipboardWriteAvailable'> = {},
+) {
   const sessionStore = makeSessionStore('agent-device-capabilities-');
   sessionStore.publish(sessionName, makeAndroidSession(sessionName));
   const runtime = createAdmissionRuntime({
@@ -60,6 +63,7 @@ async function projectAndroidCapabilities(sessionName: string) {
     appsAvailable: true,
     perfAvailable: true,
     interactionAvailable: true,
+    ...options,
     providerMode: 'local',
   });
   const response = await handleSessionCommands({
@@ -87,6 +91,7 @@ async function projectAndroidCapabilities(sessionName: string) {
     device: data?.device,
     availableCommands: data?.availableCommands,
     targetReadiness: data?.targetReadiness,
+    clipboardActions: data?.clipboardActions,
   };
 }
 
@@ -666,6 +671,12 @@ type AdmissionRuntimeOptions = Readonly<{
    * Opt in to model an owner that can actually drive them.
    */
   interactionAvailable?: boolean;
+  /**
+   * The `clipboard` legs, set independently: on Android the read rides the test IME and the write
+   * the shell command (#2685), so a fixture models each combination a real owner can present.
+   */
+  clipboardReadAvailable?: boolean;
+  clipboardWriteAvailable?: boolean;
   providerMode: RuntimeProviderMode;
 }>;
 
@@ -757,6 +768,8 @@ function createAdmissionOperationFacts(
     screenRecordingStart: unavailable,
     screenRecordingReattach: unavailable,
     screenRecordingCleanup: unavailable,
+    readClipboard: optionalOperationFact(options.clipboardReadAvailable, unavailable),
+    writeClipboard: optionalOperationFact(options.clipboardWriteAvailable, unavailable),
     ensureReady:
       options.ensureReadyAvailable === undefined
         ? appsFact
@@ -853,3 +866,30 @@ test('Android advertises the bounded press geometry guard to consuming harnesses
   const { targetReadiness } = await projectAndroidCapabilities('android-target-readiness');
   expect(targetReadiness).toEqual({ press: 'bounded-geometry' });
 });
+
+// #2685: on Android the clipboard halves ride independent routes, so `clipboard` staying in the
+// list says nothing about which leg runs. Every read/write combination gets its own projection:
+// the command is listed when either leg admits, and the keys name the admitted legs.
+test.each([
+  [true, true],
+  [true, false],
+  [false, true],
+  [false, false],
+] as const)(
+  'capabilities names the admitted clipboard legs for read=%s write=%s',
+  async (readAvailable, writeAvailable) => {
+    const { availableCommands, clipboardActions } = await projectAndroidCapabilities(
+      `android-clipboard-${String(readAvailable)}-${String(writeAvailable)}`,
+      {
+        clipboardReadAvailable: readAvailable,
+        clipboardWriteAvailable: writeAvailable,
+      },
+    );
+    const listed = readAvailable || writeAvailable;
+    expect(availableCommands).toEqual(expect.arrayContaining(listed ? ['clipboard'] : []));
+    if (!listed) expect(availableCommands).not.toContain('clipboard');
+    expect(clipboardActions).toEqual(
+      listed ? { read: readAvailable, write: writeAvailable } : undefined,
+    );
+  },
+);

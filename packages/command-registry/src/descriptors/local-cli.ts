@@ -23,6 +23,7 @@ export const LOCAL_CLI_COMMAND_DESCRIPTORS = [
   {
     name: 'daemon',
     deviceClaimPolicy: 'none',
+    pluginSync: false,
     ...(ownerFilesEnabled ? { ownerFiles: ['src/cli/commands/daemon.ts'] as const } : {}),
     catalog: { group: 'local-cli' },
     recordsSessionAction: false,
@@ -83,7 +84,20 @@ export const LOCAL_CLI_COMMAND_DESCRIPTORS = [
   {
     name: 'auth',
     deviceClaimPolicy: 'none',
+    pluginSync: false,
     ...(ownerFilesEnabled ? { ownerFiles: ['src/cli/commands/auth.ts'] as const } : {}),
+    catalog: { group: 'local-cli' },
+    recordsSessionAction: false,
+    timeoutPolicy: DEFAULT_TIMEOUT_POLICY,
+    batchable: false,
+    mcpExposed: false,
+    platformExecution: NO_PLATFORM_EXECUTION,
+  },
+  {
+    name: 'build',
+    deviceClaimPolicy: 'none',
+    pluginSync: false,
+    ...(ownerFilesEnabled ? { ownerFiles: ['src/cli/commands/build.ts'] as const } : {}),
     catalog: { group: 'local-cli' },
     recordsSessionAction: false,
     timeoutPolicy: DEFAULT_TIMEOUT_POLICY,
@@ -94,6 +108,7 @@ export const LOCAL_CLI_COMMAND_DESCRIPTORS = [
   {
     name: 'plugins',
     deviceClaimPolicy: 'none',
+    pluginSync: false,
     ...(ownerFilesEnabled ? { ownerFiles: ['src/cli/commands/plugins.ts'] as const } : {}),
     catalog: { group: 'local-cli' },
     recordsSessionAction: false,
@@ -105,6 +120,9 @@ export const LOCAL_CLI_COMMAND_DESCRIPTORS = [
   {
     name: 'connect',
     deviceClaimPolicy: 'none',
+    // Its routes prepare plugins themselves: a named provider before its admission, hosted cloud
+    // after sign-in, and a catalog listing never.
+    pluginSync: false,
     ...(ownerFilesEnabled ? { ownerFiles: ['src/cli/commands/connection.ts'] as const } : {}),
     catalog: { group: 'local-cli' },
     recordsSessionAction: false,
@@ -127,6 +145,7 @@ export const LOCAL_CLI_COMMAND_DESCRIPTORS = [
   {
     name: 'disconnect',
     deviceClaimPolicy: 'none',
+    pluginSync: false,
     ...(ownerFilesEnabled ? { ownerFiles: ['src/cli/commands/connection.ts'] as const } : {}),
     catalog: { group: 'local-cli' },
     recordsSessionAction: false,

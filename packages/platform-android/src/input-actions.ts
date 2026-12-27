@@ -25,10 +25,13 @@ import {
 import { type TvRemoteButton, toAndroidTvRemoteKeyevent } from '@agent-device/contracts/tv-remote';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
+import { intersectRects } from '@agent-device/kernel/rect';
 import type { Rect } from '@agent-device/kernel/snapshot';
 import { sleep } from '@agent-device/host-kit/retry';
 import { runAndroidShell } from './adb.ts';
+import { resolveAndroidTouchProvider } from './adb-executor.ts';
 import { androidAdbResultError, discloseAdbInputDispatch } from './adb-failure.ts';
+import { parseAndroidDisplaySize } from './app-parsers.ts';
 import { executeAndroidTouchPlan, readAndroidGestureViewportReading } from './touch-executor.ts';
 import type { AndroidHelperSessionOptions } from './snapshot-helper-types.ts';
 
@@ -70,9 +73,9 @@ export async function doubleTapAndroid(
   x: number,
   y: number,
   signal?: AbortSignal,
-): Promise<void> {
+): Promise<Record<string, unknown>> {
   const { executeAndroidTouchHelperDoubleTap } = await import('./touch-helper.ts');
-  await executeAndroidTouchHelperDoubleTap(device, x, y, signal);
+  return await executeAndroidTouchHelperDoubleTap(device, x, y, signal);
 }
 
 export async function pressAndroidTvRemote(
@@ -324,6 +327,7 @@ export async function scrollAndroid(
     pixels?: number;
     durationMs?: number;
     releaseBehavior?: ScrollReleaseBehavior;
+    listPassRect?: Rect;
   } & ScrollContainerTarget &
     AndroidHelperSessionOptions,
 ): Promise<Record<string, unknown>> {
@@ -333,26 +337,23 @@ export async function scrollAndroid(
     helperSessionScope: options?.helperSessionScope,
   });
   const swipeSurface = resolveAndroidScrollSurface(direction, viewport, keyboard);
-  const relativePlan = buildScrollGesturePlan({
+  const listPass = resolveAndroidListPass(device, options, swipeSurface.viewport);
+  const container = listPass?.container ?? options?.containerRect;
+  const plan = buildScrollGesturePlan({
     direction,
     amount: options?.amount,
-    pixels: options?.pixels,
+    pixels: listPass?.pixels ?? options?.pixels,
     referenceWidth: swipeSurface.viewport.width,
     referenceHeight: swipeSurface.viewport.height,
-    ...(options?.containerRect === undefined
-      ? {}
-      : { container: relativeToViewport(options.containerRect, swipeSurface.viewport) }),
+    referenceOrigin: { x: swipeSurface.viewport.x, y: swipeSurface.viewport.y },
+    ...(container === undefined ? {} : { container }),
   });
   const scrollPlan = {
-    ...relativePlan,
+    ...plan,
     // Injected coordinates are absolute, so their zero-origin reference frame
     // must include the viewport offset as well as its dimensions.
     referenceWidth: swipeSurface.viewport.x + swipeSurface.viewport.width,
     referenceHeight: swipeSurface.viewport.y + swipeSurface.viewport.height,
-    x1: swipeSurface.viewport.x + relativePlan.x1,
-    y1: swipeSurface.viewport.y + relativePlan.y1,
-    x2: swipeSurface.viewport.x + relativePlan.x2,
-    y2: swipeSurface.viewport.y + relativePlan.y2,
   };
   const durationMs = Math.max(
     options?.durationMs ?? DEFAULT_MOBILE_SCROLL_DURATION_MS,
@@ -383,9 +384,24 @@ export async function scrollAndroid(
   };
 }
 
-/** The planner works in the swipe surface's zero-origin frame; snapshot rects are absolute. */
-function relativeToViewport(rect: Rect, viewport: Rect): Rect {
-  return { ...rect, x: rect.x - viewport.x, y: rect.y - viewport.y };
+/** Leaves an eighth of the list on screen across a pass, so no row can cross it between two reads. */
+const LIST_TRAVEL_FRACTION = 7 / 8;
+
+/**
+ * The travel a default list pass requests, measured on the part of the list above the keyboard. The
+ * planner may shorten it to the safe part of the viewport. Only the helper is known to replay the
+ * eased release this margin depends on, so a provider that injects touches keeps the default swipe.
+ */
+function resolveAndroidListPass(
+  device: DeviceInfo,
+  options: { listPassRect?: Rect; releaseBehavior?: ScrollReleaseBehavior } | undefined,
+  viewport: Rect,
+): { container: Rect; pixels: number } | undefined {
+  if (!options?.listPassRect || options.releaseBehavior === 'inertial') return undefined;
+  if (resolveAndroidTouchProvider(device)) return undefined;
+  const container = intersectRects(options.listPassRect, viewport);
+  if (!container) return undefined;
+  return { container, pixels: Math.max(1, Math.floor(container.height * LIST_TRAVEL_FRACTION)) };
 }
 
 /**
@@ -433,8 +449,8 @@ function resolveAndroidUserRotation(orientation: DeviceRotation): string {
 export async function getAndroidScreenSize(
   device: DeviceInfo,
 ): Promise<{ width: number; height: number }> {
-  const result = await runAndroidShell(device, ['wm', 'size']);
-  const match = result.stdout.match(/Physical size:\s*(\d+)x(\d+)/);
-  if (!match) throw new AppError('COMMAND_FAILED', 'Unable to read screen size');
-  return { width: Number(match[1]), height: Number(match[2]) };
+  const result = await runAndroidShell(device, ['dumpsys', 'window', 'displays']);
+  const size = parseAndroidDisplaySize(result.stdout);
+  if (!size) throw new AppError('COMMAND_FAILED', 'Unable to read screen size');
+  return size;
 }

@@ -117,6 +117,8 @@ test('replay inherits the flow command testIme onto a dispatched open step', asy
   });
 
   expect(dispatchedFlags?.testIme).toBe(true);
+  // Replay discards the open result, so the open composes no snapshot.
+  expect(dispatchedFlags?.snapshot).toBe(false);
 });
 
 test('replay keeps an authored open step testIme over the flow command opt-out', async () => {

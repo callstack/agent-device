@@ -39,6 +39,8 @@ export type ScrollDirectionResult = Readonly<{
   report: Record<string, unknown>;
   pixels?: number;
   midpoint?: Point;
+  /** Where the dispatched gesture touched down, in the same space as a snapshot rect. */
+  start?: Point;
 }>;
 
 export function decodeScrollDirectionResult(
@@ -54,10 +56,12 @@ export function decodeScrollDirectionResult(
     x1 === undefined || y1 === undefined || x2 === undefined || y2 === undefined
       ? undefined
       : { x: x1 / 2 + x2 / 2, y: y1 / 2 + y2 / 2 };
+  const start = x1 === undefined || y1 === undefined ? undefined : { x: x1, y: y1 };
   return {
     report,
     ...(pixels === undefined ? {} : { pixels }),
     ...(midpoint === undefined ? {} : { midpoint }),
+    ...(start === undefined ? {} : { start }),
   };
 }
 

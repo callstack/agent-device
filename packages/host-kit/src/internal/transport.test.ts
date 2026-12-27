@@ -8,6 +8,7 @@ import { test } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
 import {
   consumeTextLines,
+  createRpcPreauthSlots,
   loadNodeHttpRequester,
   readNodeHttpRequestBody,
   readNodeHttpResponseBody,
@@ -106,4 +107,18 @@ test('readNodeHttpResponseBody propagates response errors', async () => {
   const error = new Error('response failed');
   response.emit('error', error);
   await assert.rejects(promise, error);
+});
+
+test('a pre-auth slot retires exactly once, at end or at abort', () => {
+  const acquire = createRpcPreauthSlots(1, 60_000);
+  const gone = new AbortController();
+  const first = acquire(gone.signal);
+  assert.ok(first);
+  assert.equal(acquire(new AbortController().signal), null);
+  gone.abort();
+  first.end();
+  const second = acquire(new AbortController().signal);
+  assert.ok(second, 'the caller leaving retired its slot');
+  assert.equal(acquire(new AbortController().signal), null, 'end after abort freed no extra slot');
+  second.end();
 });

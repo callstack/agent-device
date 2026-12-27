@@ -21,8 +21,10 @@ import { createPlatformRequestScope } from '../../core/platform-request-scope.ts
 import type { SessionRef, SessionState } from '../../core/session-state.ts';
 import { SessionStore } from '../../core/session-store.ts';
 import { recordSessionAction } from '../../core/session-action-recorder.ts';
-import { parseTimeout } from '@agent-device/command-registry/parse-timeout';
-import { MAX_ARMABLE_ALERT_WAIT_WINDOW_MS } from '@agent-device/command-registry/timeout-policy';
+import {
+  MAX_ARMABLE_WAIT_WINDOW_MS,
+  parseTimeout,
+} from '@agent-device/command-registry/timeout-policy';
 import { resolveRefFrameEffect } from '../../core/daemon-command-registry.ts';
 import { expireRefFrame } from '../../core/ref-frame.ts';
 import type {
@@ -109,6 +111,7 @@ export async function handleAlertCommand(
   let session = ref ? sessionStore.requireCurrent(ref) : undefined;
   const action = readAlertAction(req.positionals?.[0]);
   const timeoutMs = alertTimeoutMs(action, req.positionals?.[1]);
+  const label = alertLabel(action, req.flags?.label);
   const bound = await resolveBoundAlertRuntime({
     requestScope: createPlatformRequestScope(req),
     device,
@@ -135,6 +138,7 @@ export async function handleAlertCommand(
   const data = await bound.execute({
     timeoutMs,
     ...alertTarget(session),
+    ...(label === undefined ? {} : { label }),
     execution: runtimeExecutionFromContext(context),
   });
   recordSessionAction(sessionStore, ref, req, req.command, data);
@@ -172,6 +176,18 @@ function readAlertAction(raw: string | undefined): AlertAction {
   return known;
 }
 
+/** `--label` names the button an acting leg activates, so `get` and `wait` refuse it. */
+function alertLabel(action: AlertAction, label: string | undefined): string | undefined {
+  if (label === undefined) return undefined;
+  if (action !== 'accept' && action !== 'dismiss') {
+    throw new AppError('INVALID_ARGS', 'alert --label applies only to accept and dismiss.');
+  }
+  if (label.trim().length === 0) {
+    throw new AppError('INVALID_ARGS', 'alert --label needs the exact text of an alert button.');
+  }
+  return label;
+}
+
 /**
  * The `alert` timeout before it reaches any leg: the window `alert wait` polls in, and the budget
  * one `alert get` read spends. Past the window the request envelope can be armed for, a wait cannot
@@ -181,14 +197,14 @@ function readAlertAction(raw: string | undefined): AlertAction {
  */
 function alertTimeoutMs(action: AlertAction, rawTimeout: string | undefined): number {
   const timeoutMs = parseTimeout(rawTimeout) ?? DEFAULT_TIMEOUT_MS;
-  if (action === 'wait' && timeoutMs > MAX_ARMABLE_ALERT_WAIT_WINDOW_MS) {
+  if (action === 'wait' && timeoutMs > MAX_ARMABLE_WAIT_WINDOW_MS) {
     throw new AppError(
       'INVALID_ARGS',
-      `alert wait timeoutMs exceeds the maximum of ${MAX_ARMABLE_ALERT_WAIT_WINDOW_MS} ms`,
+      `alert wait timeoutMs exceeds the maximum of ${MAX_ARMABLE_WAIT_WINDOW_MS} ms`,
       {
         hint: 'Pass a shorter timeout, or run repeated alert waits.',
         reason: ALERT_WAIT_REASONS.windowTooLong.reason,
-        maxWaitWindowMs: MAX_ARMABLE_ALERT_WAIT_WINDOW_MS,
+        maxWaitWindowMs: MAX_ARMABLE_WAIT_WINDOW_MS,
       },
     );
   }

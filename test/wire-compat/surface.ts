@@ -334,6 +334,10 @@ export const WIRE_SURFACE: readonly WireSurfaceGroup[] = [
         'toInstallFromSourceDaemonRequest',
         'toReleaseMaterializedPathsDaemonRequest',
       ),
+      ...from(
+        'packages/daemon/src/core/request-session-intake.ts',
+        'resolveRequestSessionAtIntake',
+      ),
       // Consumer side: the payload the client actually puts on the wire. A
       // client-only change here breaks an older daemon just as surely.
       ...from(CLIENT_RPC, 'buildHttpRpcPayload'),
@@ -362,6 +366,11 @@ export const WIRE_SURFACE: readonly WireSurfaceGroup[] = [
         'DaemonArtifactKnownType',
         'ScriptDeliveryFailure',
         'readScriptDeliveryFailure',
+      ),
+      ...from(
+        'packages/contracts/src/replay.ts',
+        'ReplaySuiteRecordingArtifacts',
+        'ReplaySuiteRecordingArtifact',
       ),
       ...from(
         KERNEL_ERRORS,
@@ -435,6 +444,7 @@ export const WIRE_SURFACE: readonly WireSurfaceGroup[] = [
       ...from(
         REMOTE_REQUEST_DIAGNOSTICS,
         'RemoteDiagnosticsEndpoint',
+        'DiagnosticsHandoff',
         'RemoteDaemonErrorPayload',
         'localizeRemoteDaemonError',
         'fetchRemoteRequestDiagnostics',
@@ -494,6 +504,7 @@ export const WIRE_SURFACE: readonly WireSurfaceGroup[] = [
         UPLOAD_STREAM,
         'MAX_UPLOAD_REDIRECTS',
         'UploadStreamResponse',
+        'UploadHandoff',
         'streamFileToHttpRequest',
         'streamFileToHttpRequestAttempt',
         'buildUploadRequestHeaders',
@@ -509,6 +520,7 @@ export const WIRE_SURFACE: readonly WireSurfaceGroup[] = [
       ...from(
         REMOTE_ARTIFACTS,
         'DaemonArtifactEndpoint',
+        'RemoteDaemonArtifactEndpoint',
         'buildDaemonArtifactUrl',
         'isRemoteDaemon',
         'DownloadRemoteArtifactParams',

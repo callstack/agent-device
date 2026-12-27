@@ -130,7 +130,12 @@ test('command help keeps scroll and gesture planning guidance', async () => {
 test('usageForCommand documents prepare ios-runner', async () => {
   const help = await usageForCommand('prepare');
   if (help === null) throw new Error('Expected prepare help text');
-  assert.match(help, /Usage:\s+agent-device prepare ios-runner --platform ios\|macos/);
+  assert.ok(
+    help.includes(
+      'agent-device prepare ios-runner (--platform ios|macos | --build-only [--platform ios])',
+    ),
+  );
+  assert.match(help, /--build-only/);
   assert.match(help, /Prepare platform helper infrastructure/);
   assert.match(help, /--timeout <ms>/);
   assert.match(help, /XCTest runner/);
@@ -162,10 +167,11 @@ test('workflow help keeps common copyable command forms', async () => {
   assert.match(help, /help remote/);
 });
 
-test('debug command help stays scoped to symbolication', async () => {
+test('debug command help stays scoped to symbolication and crash reports', async () => {
   const help = await usageForCommand('debug');
   if (help === null) throw new Error('Expected debug help text');
   assert.match(help, /debug symbols --artifact/);
+  assert.match(help, /debug crashes/);
   assert.doesNotMatch(help, /agent-device debug perf/);
   assert.doesNotMatch(help, /agent-device debug logs/);
 });
@@ -328,7 +334,8 @@ test('back command usage documents explicit mode flags', async () => {
 test('open command usage documents surface and console log flags', async () => {
   const help = await usageForCommand('open');
   if (help === null) throw new Error('Expected command help text');
-  assert.match(help, /--surface app\|frontmost-app\|desktop\|menubar/);
+  assert.match(help, /--surface app\|frontmost-app\|springboard\|desktop\|menubar/);
+  assert.match(help, /iOS supports --surface app\|springboard/);
   assert.match(help, /macOS also supports --surface/);
   assert.match(help, /--launch-console <path>/);
   assert.match(help, /iOS simulator launch console/);
@@ -408,6 +415,8 @@ test('keyboard command usage is documented', async () => {
   const help = await usageForCommand('keyboard');
   if (help === null) throw new Error('Expected command help text');
   assert.match(help, /keyboard \[status\|get\|dismiss\|enter\|return\]/);
+  assert.match(help, /keyboard press <key>/);
+  assert.match(help, /--modifiers <command,shift,control,option>/);
 });
 
 test('orientation command usage is documented', async () => {

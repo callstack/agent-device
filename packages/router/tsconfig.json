@@ -1,0 +1,27 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "composite": true,
+    "noEmit": false,
+    "emitDeclarationOnly": true,
+    "declaration": true,
+    "declarationDir": "./dist-types",
+    "tsBuildInfoFile": "./dist-types/index.tsbuildinfo",
+    "rootDir": "."
+  },
+  "include": ["src"],
+  "references": [
+    {
+      "path": "../contracts"
+    },
+    {
+      "path": "../provider-adc"
+    },
+    {
+      "path": "../provider-limrun"
+    },
+    {
+      "path": "../provider-revyl"
+    }
+  ]
+}

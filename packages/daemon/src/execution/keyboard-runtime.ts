@@ -1,3 +1,4 @@
+import { readKeyboardPress } from '@agent-device/contracts/input-validation';
 import type { PlatformRequestScope } from '@agent-device/contracts/platform-runtime-host';
 import type {
   KeyboardActionInput,
@@ -8,6 +9,7 @@ import type {
 import {
   keyboardDismissUse,
   keyboardEnterUse,
+  keyboardPressUse,
   keyboardStatusUse,
 } from '@agent-device/contracts/platform-runtime-operations';
 import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
@@ -32,7 +34,7 @@ import {
 import { runtimeExecutionFromContext } from '../core/snapshot-runtime-capture-input.ts';
 import type { DaemonFailureResponse } from '@agent-device/kernel/contracts';
 
-type KeyboardRuntimeAction = 'status' | 'dismiss' | 'enter';
+type KeyboardRuntimeAction = 'status' | 'dismiss' | 'enter' | 'press';
 
 /**
  * `keyboard`'s resolve/execute split (mirrors {@link ResolvedGenericExecution} from
@@ -53,10 +55,13 @@ function readKeyboardAction(positionals: readonly string[]): KeyboardRuntimeActi
   if (!isKeyboardAction(action)) {
     throw new AppError(
       'INVALID_ARGS',
-      'keyboard requires a subcommand: status, get, dismiss, enter, or return',
+      'keyboard requires a subcommand: status, get, dismiss, enter, return, or press',
     );
   }
-  if (positionals.length > 1) {
+  if (action === 'press' && positionals.length > 2) {
+    throw new AppError('INVALID_ARGS', 'keyboard press accepts exactly one key argument');
+  }
+  if (action !== 'press' && positionals.length > 1) {
     throw new AppError('INVALID_ARGS', 'keyboard accepts at most one subcommand argument');
   }
   return normalizeKeyboardAction(action);
@@ -83,11 +88,12 @@ const KEYBOARD_STATUS_PLATFORM_LABEL: Record<
 
 const KEYBOARD_DISMISS_PLATFORM_LABEL: Record<
   KeyboardDismissResult['kind'],
-  'android' | 'harmonyos' | 'ios'
+  'android' | 'harmonyos' | 'ios' | 'vega'
 > = {
   'ime-probe': 'android',
   mechanism: 'ios',
   acknowledged: 'harmonyos',
+  'vega-back': 'vega',
 };
 
 const KEYBOARD_ENTER_PLATFORM_LABEL: Record<
@@ -107,7 +113,7 @@ function keyboardActionInput(context: DaemonCommandContext): KeyboardActionInput
 }
 
 /**
- * The one place any of `keyboard`'s three action-selected uses admits and binds (R46): one
+ * The one place any of `keyboard`'s action-selected uses admits and binds: one
  * `admitRuntimeUse` call, deferred to the caller's `execute` closure exactly like
  * `resolveBoundGenericRuntime` does for the generic route — `runtime`'s type there is inferred
  * from the resolved `use` instantiation, never restated by hand. Kept local to this file rather
@@ -198,6 +204,14 @@ async function executeKeyboardDismiss(
   if (result.kind === 'acknowledged') {
     return { platform, action: 'dismiss', ...successText('Keyboard dismissed') };
   }
+  if (result.kind === 'vega-back') {
+    return {
+      platform,
+      action: 'dismiss',
+      dismissed: result.dismissed,
+      ...successText(result.dismissed ? 'Keyboard dismissed' : 'No keyboard was open'),
+    };
+  }
   return {
     platform,
     action: 'dismiss',
@@ -235,17 +249,42 @@ async function executeKeyboardEnter(
 
 /**
  * The one place `keyboard` reaches a device (ADR 0019 §9). Exactly one action-selected use is
- * admitted and bound — `status`, `dismiss`, or `enter`, never all three — mirroring R35's find
- * closure: resolve one use per action, bind once.
+ * admitted and bound for the parsed action.
  */
 export async function resolveBoundKeyboardRuntime(
   params: {
     device: DeviceInfo;
     readinessScope?: PlatformRequestScope;
-  } & RuntimeAdmissionBindings & { positionals: readonly string[] },
+  } & RuntimeAdmissionBindings & { positionals: readonly string[]; modifiers?: string },
 ): Promise<ResolvedKeyboardExecution> {
   const action = readKeyboardAction(params.positionals);
   const { device, inspectFacts, bindDevice, platformServices, readinessScope } = params;
+  if (action === 'press') {
+    const press = readKeyboardPress(params.positionals[1], params.modifiers);
+    return await admitKeyboardAction(
+      {
+        command: 'keyboard press',
+        device,
+        use: keyboardPressUse,
+        inspectFacts,
+        bindDevice,
+        platformServices,
+        readinessScope,
+      },
+      async (runtime, context) => {
+        await runtime.operations.keyboardPress({ ...keyboardActionInput(context), ...press });
+        return {
+          platform: 'ios',
+          action: 'press',
+          ...press,
+          ...successText('Keyboard key pressed'),
+        };
+      },
+    );
+  }
+  if (params.modifiers !== undefined) {
+    throw new AppError('INVALID_ARGS', '--modifiers requires keyboard press.');
+  }
   if (action === 'status') {
     return await admitKeyboardAction(
       {

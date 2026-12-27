@@ -12,6 +12,16 @@ export type {
   DaemonArtifactsResult,
 } from '../cloud-artifacts.ts';
 export type {
+  DebugCrashArtifact,
+  DebugCrashCategory,
+  DebugCrashesOptions,
+  DebugCrashesResult,
+  DebugCrashesRuntimeOperations,
+  DebugCrashFile,
+  DebugCrashOutcome,
+  PullDebugCrashesRuntimeInput,
+} from '../debug-crashes.ts';
+export type {
   DebugSymbolsCrashFrame,
   DebugSymbolsCrashSummary,
   DebugSymbolsImage,
@@ -24,7 +34,7 @@ export {
   LAUNCH_CONSOLE_IOS_SIMULATOR_ONLY_MESSAGE,
 } from '../launch-console.ts';
 export { LOG_ACTION_VALUES } from '../logs.ts';
-export type { LogAction, LogBackend } from '../logs.ts';
+export type { AppLogEntry, AppLogEntryLevel, AppLogState, LogAction, LogBackend } from '../logs.ts';
 export type { NetworkEntry } from '../network-log.ts';
 export {
   PERF_ACTION_ERROR_MESSAGE,

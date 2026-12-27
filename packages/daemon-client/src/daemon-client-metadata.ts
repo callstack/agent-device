@@ -7,6 +7,7 @@ import {
   readDaemonCapabilities,
   readDaemonOwnership,
   readDaemonRecord,
+  readDaemonPort,
   readRecordedDaemonTransport,
   type DaemonCapability,
   type DaemonOwnership,
@@ -17,8 +18,11 @@ import {
 } from '@agent-device/daemon-contracts/daemon-resolution';
 
 export type DaemonInfo = {
+  localSocket?: true;
+  localSocketIdentity?: string;
   port?: number;
   httpPort?: number;
+  httpInstanceId?: string;
   transport?: DaemonServerMode;
   token: string;
   pid: number;
@@ -166,6 +170,10 @@ function readDaemonInfoFromRecord(
   return {
     token,
     ...ports,
+    ...(typeof parsed.httpInstanceId === 'string' ? { httpInstanceId: parsed.httpInstanceId } : {}),
+    ...(parsed.localSocket === true
+      ? { localSocket: true, localSocketIdentity: readOptionalString(parsed.localSocketIdentity) }
+      : {}),
     transport: readRecordedDaemonTransport(parsed.transport),
     pid,
     version: readOptionalString(parsed.version),
@@ -198,12 +206,6 @@ function readDaemonInfoCodeOrigin(value: unknown): DaemonInfo['codeOrigin'] {
 
 function readOptionalString(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined;
-}
-
-function readDaemonPort(value: unknown): number | undefined {
-  return Number.isInteger(value) && Number(value) > 0 && Number(value) <= 65_535
-    ? Number(value)
-    : undefined;
 }
 
 export function isRemoteDaemon(info: DaemonInfo): boolean {

@@ -3,7 +3,11 @@ import type { SettleObservation, SurfaceScopedNodes } from '@agent-device/contra
 import type { PostOpenObservation } from '@agent-device/contracts/application-lifecycle-runtime';
 import type { SnapshotCaptureAnnotations } from '@agent-device/contracts/capture';
 import { isApplePlatform, isMobilePlatform } from '@agent-device/kernel/device';
-import { formatRole, type SnapshotNode } from '@agent-device/kernel/snapshot';
+import {
+  isStaticTextNode,
+  snapshotNodeKind,
+  type SnapshotNode,
+} from '@agent-device/kernel/snapshot';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
 import type { MovingTargetBaseline } from '@agent-device/contracts/runtime-contract';
 import {
@@ -310,9 +314,9 @@ function showsFirstScreen(nodes: readonly SnapshotNode[]): boolean {
     if (isViewportRootNode(node)) continue;
     const reading = node.label?.trim() || node.value?.trim();
     if (!reading) continue;
-    const role = formatRole(node.type ?? '');
+    const role = snapshotNodeKind(node);
     if (BUSY_INDICATOR_ROLES.has(role)) continue;
-    if (role !== 'text') return true;
+    if (!isStaticTextNode(node)) return true;
     texts.add(reading);
     if (texts.size > 1) return true;
   }
@@ -363,6 +367,7 @@ type DeferredOutcomeCaptureParams = {
   interactiveOnly: boolean;
   androidFreshnessMode?: SnapshotFreshnessMode;
   capture: () => Promise<DeferredOutcomeSnapshotAttempt>;
+  assertCurrent?: () => void;
 };
 
 export type DeferredOutcomeCaptureResult = {
@@ -402,6 +407,7 @@ async function capturePostGestureAwareSnapshot(
 ): Promise<DeferredOutcomeCaptureResult> {
   const stabilized = await capturePostGestureStabilizedResult({
     session: params.session,
+    assertCurrent: params.assertCurrent,
     capture: async () => await capturePostActionSnapshotAttempt(params),
     readSnapshot: (attempt) => attempt.snapshot,
   });
@@ -411,6 +417,7 @@ async function capturePostGestureAwareSnapshot(
 async function capturePostActionSnapshotAttempt(
   params: DeferredOutcomeCaptureParams & { session: SessionState },
 ): Promise<DeferredOutcomeSnapshotAttempt> {
+  params.assertCurrent?.();
   const freshness = getActiveAndroidSnapshotFreshness(params.session);
   if (freshness && params.device.platform === 'android') {
     return await captureAndroidFreshnessRecoveredAttempt(params, freshness);
@@ -429,6 +436,7 @@ export async function capturePostGestureStabilizedResult<T>(params: {
   session: SessionState | undefined;
   capture: () => Promise<T>;
   readSnapshot: (result: T) => SnapshotState;
+  assertCurrent?: () => void;
 }): Promise<PostGestureStabilityOutcome<T>> {
   const { session, capture, readSnapshot } = params;
   const pending = pendingSurfaceStabilization(session);
@@ -468,6 +476,7 @@ export async function capturePostGestureStabilizedResult<T>(params: {
       },
     });
   } finally {
+    params.assertCurrent?.();
     clearSurfaceStabilization(session);
   }
 }

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { admitCredentialDestination } from '@agent-device/host-kit/credential-admission';
 import {
   COMPANION_TUNNEL_LEASE_CHECK_INTERVAL_MS,
   COMPANION_TUNNEL_RECONNECT_DELAY_MS,
@@ -699,6 +700,7 @@ export async function runCompanionTunnelProcessFromEnv(
 ): Promise<boolean> {
   const options = readWorkerOptions(argv, env);
   if (!options) return false;
+  admitCredentialDestination(options.serverBaseUrl, env);
   await runCompanionTunnelWorker(options, {
     exit: (code) => process.exit(code),
     registerProcessSignals: true,

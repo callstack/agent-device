@@ -49,6 +49,25 @@ extension RunnerTests {
     )
   }
 
+  private func executeRecordStop() -> Response {
+    guard let recorder = takeActiveRecording() else {
+      // The runner protocol is the durable cleanup primitive. A daemon may crash after the
+      // native stop succeeds but before it commits the resource transition, so exact-owner
+      // recovery must be able to repeat this command safely. Public `record stop` still owns
+      // its user-facing no-active validation through the daemon session manifest.
+      return Response(ok: true, data: DataPayload(message: "recording already stopped"))
+    }
+    do {
+      try recorder.stop()
+      return Response(ok: true, data: DataPayload(message: "recording stopped"))
+    } catch {
+      return Response(
+        ok: false,
+        error: ErrorPayload(message: "failed to stop recording: \(error.localizedDescription)")
+      )
+    }
+  }
+
   /// The session app's `XCUIApplication.State` by name. A lifecycle read: the activation preflight
   /// is skipped, so `runningBackground` after `home` is reported rather than repaired away.
   @MainActor
@@ -63,7 +82,7 @@ extension RunnerTests {
         )
       )
     }
-    let state = XCUIApplication(bundleIdentifier: bundleId).state
+    let state = sessionApplication(bundleId: bundleId).state
     return Response(ok: true, data: DataPayload(applicationState: Self.applicationStateName(state)))
   }
 
@@ -116,7 +135,7 @@ extension RunnerTests {
     /// Set when `app` is a system surface served in place over the still-bound session app (#2438).
     var systemSurface: SystemSurfaceHost? = nil
     var observation: SnapshotObservationPayload? = nil
-    /// Set when `app` is SpringBoard serving a coordinate tap in place (iOS only).
+    /// Set when `app` is SpringBoard serving a command directly in place (iOS only).
     var servesSpringboard = false
   }
 
@@ -175,12 +194,34 @@ extension RunnerTests {
   }
 
   func executeDispatched(command: Command) throws -> Response {
+    // `ScreenRecorder.stop()` cancels its capture timer and finalizes AVAssetWriter without
+    // touching XCTest or UIKit. Serving `recordStop` and `shutdown` off the main thread lets
+    // session teardown finalize the recording even when a timed-out `recording_frame` capture
+    // or stalled XCTest call is occupying the main queue.
+    if command.command == .recordStop {
+      commandJournal.markDispatched(command: command)
+      return executeRecordStop()
+    }
+    if command.command == .shutdown {
+      commandJournal.markDispatched(command: command)
+      stopRecordingIfNeeded()
+      return Response(ok: true, data: DataPayload(message: "shutdown"))
+    }
     // XCTest work cannot be cancelled mid-flight: once the watchdog abandons a main-queue
     // block, queueing more main-thread commands behind it only buries the runner deeper.
     // Refuse fast instead so the daemon backs off while the abandoned work drains; past the
     // wedge threshold, escalate so the daemon recycles this runner (#1105).
     if let unavailable = runnerUnavailableResponse(command: command) {
       return unavailable
+    }
+    if command.command == .keyboardPress {
+#if os(iOS)
+      // Reject malformed input before target preparation can activate an app.
+      guard command.keyboardPress?.xctestInput != nil else { return keyboardPressInvalidArgs }
+      guard command.appBundleId?.trimmedNonEmpty != nil else { return keyboardPressAppUnavailable }
+#else
+      return keyboardPressUnsupported
+#endif
     }
     let alertDeadline = command.command == .alert
       ? Date().addingTimeInterval(Self.alertCommandTimeout(timeoutMs: command.timeoutMs))
@@ -191,6 +232,13 @@ extension RunnerTests {
     let springboardRoute = springboardBlockingSystemModalRoute(command)
     if let unavailable = runnerUnavailableResponse(command: command) {
       return unavailable
+    }
+    // A system prompt can cover a foreground app. Never send a shortcut through it.
+    if command.command == .keyboardPress, springboardRoute != false {
+      return keyboardPressAppUnavailable
+    }
+    if command.needsVoiceOverForeground, springboardRoute != false {
+      return voiceOverAppUnavailable
     }
     guard let routeToSpringboard = springboardRoute else {
       return Response(ok: false, error: ErrorPayload(
@@ -386,6 +434,10 @@ extension RunnerTests {
     alertDeadline: Date?,
     routeToSpringboard: Bool
   ) throws -> Response {
+    if command.command == .voiceover {
+      mainOwned.soleDisplayPortraitSize = nil
+      return try executeVoiceOver(command: command)
+    }
     let preparation = prepareActiveCommandContext(
       command: command,
       routeToSpringboard: routeToSpringboard
@@ -407,9 +459,14 @@ extension RunnerTests {
       return executeStatus(command: command)
     case .targetReset:
       return resetTargetAfterExternalRelaunch()
-    case .shutdown:
-      stopRecordingIfNeeded()
-      return Response(ok: true, data: DataPayload(message: "shutdown"))
+    case .shutdown, .recordStop:
+      return Response(
+        ok: false,
+        error: ErrorPayload(
+          code: "UNSUPPORTED_OPERATION",
+          message: "\(command.command.rawValue) is dispatched off the main thread"
+        )
+      )
     case .recordStart:
       guard
         let requestedOutPath = command.outPath?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -454,22 +511,6 @@ extension RunnerTests {
         activeRecording = nil
         return Response(ok: false, error: Self.recordingStartErrorPayload(for: error))
       }
-    case .recordStop:
-      guard let recorder = activeRecording else {
-        // The runner protocol is the durable cleanup primitive. A daemon may crash after the
-        // native stop succeeds but before it commits the resource transition, so exact-owner
-        // recovery must be able to repeat this command safely. Public `record stop` still owns
-        // its user-facing no-active validation through the daemon session manifest.
-        return Response(ok: true, data: DataPayload(message: "recording already stopped"))
-      }
-      do {
-        try recorder.stop()
-        activeRecording = nil
-        return Response(ok: true, data: DataPayload(message: "recording stopped"))
-      } catch {
-        activeRecording = nil
-        return Response(ok: false, error: ErrorPayload(message: "failed to stop recording: \(error.localizedDescription)"))
-      }
     case .uptime:
       return executeUptime()
     case .appState:
@@ -495,7 +536,7 @@ extension RunnerTests {
       else {
         return Response(ok: false, error: ErrorPayload(message: "terminate requires appBundleId"))
       }
-      XCUIApplication(bundleIdentifier: bundleId).terminate()
+      sessionApplication(bundleId: bundleId).terminate()
       if mainOwned.bundleId == bundleId {
         invalidateCachedTarget(reason: "target_terminated")
       }
@@ -539,6 +580,41 @@ extension RunnerTests {
       )))
 #endif
     }
+    if let rawSurface = command.surface?.trimmedNonEmpty,
+      rawSurface.lowercased() != "app",
+      command.resolvedIosSurface == nil
+    {
+      return .response(Response(
+        ok: false,
+        error: ErrorPayload(
+          code: RunnerWireErrorCode.invalidArgs,
+          message: "Invalid runner surface: \(rawSurface). Use springboard."
+        )
+      ))
+    }
+    if command.resolvedIosSurface == .springboard {
+      if command.command == .terminate || command.command == .activate {
+        return .response(Response(
+          ok: false,
+          error: ErrorPayload(
+            code: RunnerWireErrorCode.invalidArgs,
+            message: "\(command.command.rawValue) does not accept surface 'springboard'"
+          )
+        ))
+      }
+#if os(iOS)
+      if command.traits.isInteraction { applyInteractionStabilizationIfNeeded() }
+      return .context(ActiveCommandContext(app: springboard, servesSpringboard: true))
+#else
+      return .response(Response(
+        ok: false,
+        error: ErrorPayload(
+          code: "UNSUPPORTED_OPERATION",
+          message: "surface 'springboard' is supported on iOS and iPadOS runners only"
+        )
+      ))
+#endif
+    }
     if routeToSpringboard {
       return .context(ActiveCommandContext(app: springboard, servesSpringboard: true))
     }
@@ -559,11 +635,11 @@ extension RunnerTests {
 #if os(iOS) || os(watchOS)
       return .context(ActiveCommandContext(app: resolveAppWithoutActivation(command: command)))
 #else
-      // The platform exception, written once: `SystemSurfaceHostRegistry` registers no hosts on tvOS,
-      // visionOS, or macOS, so nothing is ever served in place there and such a command keeps the
-      // activation route this axis found it on. The host never sends either command here on macOS —
-      // `alert` answers through the helper and `action-button` is refused by its owner fact before
-      // dispatch — so this route is reached only by the tvOS and visionOS runners.
+      // Activating a stopped target during the launch-confirmation poll starts it without
+      // the URL before PineBoard can present the prompt.
+      if systemModalHost == .pineboard, command.command == .alert {
+        return .context(ActiveCommandContext(app: resolveAppWithoutActivation(command: command)))
+      }
       return prepareActivatedTarget(command: command)
 #endif
     case .existingApp:
@@ -573,7 +649,7 @@ extension RunnerTests {
       if let bundleId = command.appBundleId?.trimmedNonEmpty,
         macReadMayBeServedInBackground(
           command: command,
-          targetState: XCUIApplication(bundleIdentifier: bundleId).state
+          targetState: sessionApplication(bundleId: bundleId).state
         )
       {
         // Identity first, through the shared rule: a served read must answer the process a bound
@@ -602,6 +678,21 @@ extension RunnerTests {
   /// `notRunningRefusal` because it is only meaningful once nothing is presented (#2890).
   @MainActor
   private func prepareActivatedTarget(command: Command) -> ActiveCommandPreparation {
+    if systemModalHost == .pineboard, command.command == .snapshot || command.command == .remotePress {
+      let target = resolveAppWithoutActivation(command: command)
+      if target.state != .runningForeground, let host = systemModalHostApp {
+        let deadline = Date().addingTimeInterval(systemModalProbeBudget)
+        let blocked = try? (firstBlockingSystemModal(in: host, deadline: deadline) != nil)
+        // Capture has its own bounded modal probe. A remote press goes straight to current focus.
+        if blocked == nil, command.command == .remotePress {
+          return .response(Response(ok: false, error: ErrorPayload(
+            code: RunnerWireErrorCode.observationUnavailable,
+            message: "Remote press not sent because the runner could not read the PineBoard prompt state."
+          )))
+        }
+        if blocked != false { return .context(ActiveCommandContext(app: target)) }
+      }
+    }
     if let presented = presentedSystemSurfaceHost() {
       // Serve and drive the presented surface IN PLACE: never activate it (that cancels what it
       // presents) and never adopt it as the cached session target, so once it is gone the next
@@ -762,12 +853,15 @@ extension RunnerTests {
 #endif
   }
 
-  /// Nil means the probe could not establish a safe route for the tap.
+  /// Nil means the probe could not establish whether a system prompt blocks the app.
   func springboardBlockingSystemModalRoute(
     _ command: Command
   ) -> Bool? {
 #if os(iOS)
-    guard isCoordinateOnlyTap(command) else {
+    if command.resolvedIosSurface == .springboard && isCoordinateOnlyTap(command) {
+      return false
+    }
+    guard command.command == .keyboardPress || command.needsVoiceOverForeground || isCoordinateOnlyTap(command) else {
       return false
     }
     #if AGENT_DEVICE_RUNNER_UNIT_TESTS
@@ -815,7 +909,18 @@ extension RunnerTests {
     guard CGRect(origin: .zero, size: screen).contains(point)
       || CGRect(x: 0, y: 0, width: screen.height, height: screen.width).contains(point)
     else { return false }
-    guard let springboardPid = Self.processIdentifier(of: springboard) else { return false }
+    return springboardOwns(point: point)
+#else
+    return false
+#endif
+  }
+
+  @MainActor
+  func springboardOwns(point: CGPoint) -> Bool {
+#if os(iOS)
+    guard let springboardPid = Self.processIdentifier(of: springboard), springboardPid > 0 else {
+      return false
+    }
     return RunnerAXSnapshotBridge.processIdentifierOfElement(at: point) == springboardPid
 #else
     return false
@@ -852,7 +957,7 @@ extension RunnerTests {
     if mainOwned.bundleId == bundleId, let boundApp = mainOwned.app {
       return boundApp
     }
-    return XCUIApplication(bundleIdentifier: bundleId)
+    return sessionApplication(bundleId: bundleId)
   }
 
   /// A macOS `.existingApp` read is served in place only for `.runningBackground`: the one state

@@ -214,7 +214,17 @@ function setRuntimeCommand(params: {
       'runtime set requires at least one hint such as --metro-host, --metro-port, --bundle-url, or --launch-url.',
     );
   }
-  sessionStore.setRuntimeHints(sessionName, nextRuntime, stored?.appId);
+  const sameEndpoint =
+    current?.metroPort !== undefined &&
+    current.metroPort === nextRuntime.metroPort &&
+    current.metroHost === nextRuntime.metroHost &&
+    current.bundleUrl === nextRuntime.bundleUrl;
+  sessionStore.setRuntimeHints(
+    sessionName,
+    nextRuntime,
+    stored?.appId,
+    sameEndpoint ? stored?.metroReverse : undefined,
+  );
   return {
     ok: true,
     data: {

@@ -17,6 +17,7 @@ vi.mock('@agent-device/host-kit/command', async (importOriginal) => ({
 import {
   detectSoleRunningIosSimulatorApp,
   findIosSimulatorInstalledApp,
+  listRunningIosSimulatorAppsForPid,
   resolveIosApp,
 } from '../app-resolution.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -255,4 +256,64 @@ test('detectSoleRunningIosSimulatorApp does not probe a stopped simulator', asyn
     undefined,
   );
   assert.equal(mockRunSimctl.mock.calls.length, 0);
+});
+
+/** `launchctl list` jobs as pid and bundle id, and the installed apps `simctl listapps` reports. */
+function mockAppJobs(jobs: Array<[pid: string, bundleId: string]>, installed: string[]): void {
+  mockRunSimctl.mockImplementation(async (args: string[]) => {
+    if (args[0] === 'spawn') {
+      const lines = jobs.map(([pid, id]) => `${pid}\t0\tUIKitApplication:${id}[abcd][rb-legacy]`);
+      return { exitCode: 0, stdout: `PID\tStatus\tLabel\n${lines.join('\n')}` };
+    }
+    return { stdout: JSON.stringify(Object.fromEntries(installed.map((id) => [id, {}]))) };
+  });
+}
+
+test('listRunningIosSimulatorAppsForPid names the installed app running as the owner pid', async () => {
+  mockAppJobs(
+    [
+      ['35241', 'com.apple.mobilecal'],
+      ['73890', 'com.example.demo'],
+      ['34847', 'com.apple.Spotlight'],
+    ],
+    ['com.apple.mobilecal', 'com.example.demo'],
+  );
+
+  assert.deepEqual(await listRunningIosSimulatorAppsForPid(bootedSimulator, 73890), [
+    'com.example.demo',
+  ]);
+  // SpringBoard runs no app job, and a job that is not an installed app names nothing.
+  assert.deepEqual(await listRunningIosSimulatorAppsForPid(bootedSimulator, 34847), []);
+});
+
+test('listRunningIosSimulatorAppsForPid never names the runner or a system surface host', async () => {
+  mockAppJobs(
+    [
+      ['5099', 'com.callstack.agentdevice.runner.uitests.xctrunner'],
+      ['6100', 'com.apple.SafariViewService'],
+    ],
+    ['com.callstack.agentdevice.runner.uitests.xctrunner', 'com.apple.SafariViewService'],
+  );
+
+  assert.deepEqual(await listRunningIosSimulatorAppsForPid(bootedSimulator, 5099), []);
+  assert.deepEqual(await listRunningIosSimulatorAppsForPid(bootedSimulator, 6100), []);
+});
+
+test('listRunningIosSimulatorAppsForPid reports every app on one pid, and rejects a failed probe', async () => {
+  mockAppJobs(
+    [
+      ['700', 'com.example.demo'],
+      ['700', 'com.apple.Preferences'],
+    ],
+    ['com.example.demo', 'com.apple.Preferences'],
+  );
+  assert.deepEqual(await listRunningIosSimulatorAppsForPid(bootedSimulator, 700), [
+    'com.example.demo',
+    'com.apple.Preferences',
+  ]);
+
+  mockRunSimctl.mockImplementation(async (args: string[]) =>
+    args[0] === 'spawn' ? { exitCode: 1, stdout: '' } : { stdout: '{}' },
+  );
+  await assert.rejects(listRunningIosSimulatorAppsForPid(bootedSimulator, 700));
 });

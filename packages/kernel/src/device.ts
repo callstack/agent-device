@@ -13,10 +13,13 @@ export type {
   DeviceSelector,
   WebSessionIdentity,
 } from './device-types.ts';
-import type { DeviceIdentity } from './device-identity.ts';
 import type { EnvMap } from './source-value.ts';
+import { PLATFORMS, isPlatform, type DeviceIdentity, type Platform } from './device-identity.ts';
 
 export {
+  PLATFORMS,
+  isPlatform,
+  type Platform,
   deviceIdentity,
   deviceIdentityKey,
   deviceShape,
@@ -35,8 +38,6 @@ const APPLE_OS_VALUES = ['ios', 'ipados', 'tvos', 'watchos', 'visionos', 'macos'
 export type AppleOS = (typeof APPLE_OS_VALUES)[number];
 // Internal device platforms. Apple OSes collapse to a single `apple` platform; the
 // `appleOs` field on DeviceInfo is the sole OS discriminant.
-export const PLATFORMS = ['apple', 'android', 'harmonyos', 'vega', 'linux', 'web'] as const;
-export type Platform = (typeof PLATFORMS)[number];
 // The PUBLIC leaf platform strings the daemon emits and clients parse (approach b:
 // output never changes). Equals the pre-collapse `Platform` set.
 export const PUBLIC_PLATFORMS = [
@@ -57,6 +58,16 @@ export const DEVICE_KINDS = ['simulator', 'emulator', 'device'] as const;
 export type DeviceKind = (typeof DEVICE_KINDS)[number];
 export const DEVICE_TARGETS = ['mobile', 'tv', 'desktop'] as const;
 export type DeviceTarget = (typeof DEVICE_TARGETS)[number];
+
+export function isApksimSerial(serial?: string): boolean {
+  return !!serial && /^apksim:(?![0-9]+$)/.test(serial.trim());
+}
+
+export function isAndroidAppSimulator(
+  device: Pick<DeviceInfo, 'platform' | 'kind' | 'id'>,
+): boolean {
+  return device.platform === 'android' && device.kind === 'simulator' && isApksimSerial(device.id);
+}
 
 const HOST_APP_DEVICE_ID_INFIX = ':app:';
 const WEB_SESSION_DEVICE_ID_INFIX = ':session:';
@@ -362,10 +373,6 @@ export function resolveDeviceAppleOs(
 /**
  * @internal Type guard exposed for unit tests.
  */
-export function isPlatform(value: unknown): value is Platform {
-  // Internal device-platform membership derived from the canonical PLATFORMS tuple.
-  return (PLATFORMS as readonly unknown[]).includes(value);
-}
 
 export function isPublicPlatform(value: unknown): value is PublicPlatform {
   // The PUBLIC leaf strings a daemon response carries (approach b). Used by the client
@@ -903,12 +910,12 @@ function serialDeviceNotFoundMessage(selector: DeviceSelector): string {
     return `No Android device with serial ${selector.serial}`;
   }
   if (selector.platform === 'vega') {
-    return `No Vega VVD with serial ${selector.serial}`;
+    return `No Vega device with serial ${selector.serial}`;
   }
   if (selector.platform === 'harmonyos') {
     return `No HarmonyOS device with serial ${selector.serial}`;
   }
-  return `No Android, HarmonyOS device, or Vega VVD with serial ${selector.serial}`;
+  return `No Android, HarmonyOS, or Vega device with serial ${selector.serial}`;
 }
 
 function throwNoDevicesFound(selector: DeviceSelector, context: DeviceSelectionContext): never {

@@ -1,43 +1,100 @@
+import { PLUGIN_REASONS } from './contract.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AppError } from '@agent-device/kernel/errors';
 import { isRecord } from '@agent-device/kernel/record';
-import {
-  PLUGIN_REASONS,
-  readPluginManifest,
-  resolvePluginEntry,
-  type PluginManifest,
-} from './manifest.ts';
-
-const PROVIDER_ID = /^[a-z][a-z0-9-]*$/;
-
-export function isProviderId(value: unknown): value is string {
-  return typeof value === 'string' && PROVIDER_ID.test(value);
-}
-
-/** The subpath a v2 plugin package exports; its default export is the plugin factory. */
-const PLUGIN_ENTRY_SUBPATH = './agent-device';
-
-export type PluginPackageEntry =
-  | Readonly<{ kind: 'v2'; file: string }>
-  | Readonly<{ kind: 'v1'; manifest: PluginManifest }>;
+import { compareVersions } from '@agent-device/host-kit/version';
+import { readPluginPackageClaims, type PluggedClaim } from './validate.ts';
 
 /**
- * Chooses how an installed package loads, without evaluating it. The `./agent-device` export wins;
- * a package that lacks that subpath and declares `agentDevicePlugin` is a v1 plugin dispatched by
- * its manifest; any other package falls back to its root export. A subpath that exists but does
- * not resolve is an error, never a reason to fall back.
+ * The static claims a plugin package declares in its `agent-device` package.json field, in kind
+ * order. Read before any import: the apiVersion must be the supported one, and every declared claim
+ * must be unreserved. After the factory runs, its returned claims must equal these, in any order.
  */
-export function discoverPluginEntry(directory: string): PluginPackageEntry {
+export function readAgentDeviceClaims(manifest: Record<string, unknown>): readonly PluggedClaim[] {
+  return readPluginPackageClaims(manifest['agent-device']);
+}
+
+/**
+ * The Node floor a package's `engines.node` range establishes, checked before import. Only the
+ * lower bound matters: upper bounds and unparseable comparators impose no floor.
+ */
+export function assertNodeFloor(manifest: Record<string, unknown>): void {
+  const engines = manifest.engines;
+  if (!isRecord(engines) || typeof engines.node !== 'string') return;
+  const floor = nodeRangeFloor(engines.node);
+  if (floor === undefined) return;
+  const node = process.versions.node;
+  if (compareVersions(node, floor) < 0) {
+    throw new AppError(
+      'INVALID_ARGS',
+      `Plugin requires Node ${engines.node}; this host runs Node ${node}`,
+      { reason: PLUGIN_REASONS.nodeBelowFloor.reason, engines: engines.node, node },
+    );
+  }
+}
+
+type Version = readonly [number, number, number];
+
+/** The lowest version a semver range can admit, as `assertNodeFloor` reads it. */
+function nodeRangeFloor(range: string): string | undefined {
+  let lowest: Version | undefined;
+  for (const branch of range.split('||')) {
+    let branchFloor: Version | undefined;
+    const [lowerBound = ''] = branch.split(' - ', 1);
+    for (const comparator of lowerBound.trim().split(/\s+/)) {
+      const parsed = parseComparator(comparator);
+      if (parsed === undefined) continue;
+      if (branchFloor === undefined || compareVersionsTuple(parsed, branchFloor) > 0) {
+        branchFloor = parsed;
+      }
+    }
+    if (
+      branchFloor !== undefined &&
+      (lowest === undefined || compareVersionsTuple(branchFloor, lowest) < 0)
+    ) {
+      lowest = branchFloor;
+    }
+  }
+  return lowest === undefined ? undefined : lowest.join('.');
+}
+
+/** The floor one comparator admits: lower bounds and exact/caret/tilde versions, never upper bounds. */
+function parseComparator(comparator: string): Version | undefined {
+  const match = /^(>=|>|<=|<|=|\^|~)?(.+)$/.exec(comparator);
+  if (!match) return undefined;
+  const op = match[1] ?? '';
+  if (op === '<' || op === '<=') return undefined;
+  return parseVersion(match[2] ?? '');
+}
+
+function parseVersion(text: string): Version | undefined {
+  const match = /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?/.exec(text.trim());
+  if (!match) return undefined;
+  return [Number(match[1]), Number(match[2] ?? 0), Number(match[3] ?? 0)];
+}
+
+function compareVersionsTuple(a: Version, b: Version): number {
+  for (let index = 0; index < 3; index++) {
+    const diff = a[index]! - b[index]!;
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+/** The subpath a plugin package exports; its default export is the plugin factory. */
+const PLUGIN_ENTRY_SUBPATH = './agent-device';
+
+/**
+ * Chooses the file an installed package loads, without evaluating it. The `./agent-device` export
+ * wins; a package that lacks that subpath falls back to its root export. A subpath that exists but
+ * does not resolve is an error, never a reason to fall back.
+ */
+export function discoverPluginEntry(directory: string): string {
   const manifest = readPackageJson(directory);
   const subpath = resolveExport(manifest.exports, PLUGIN_ENTRY_SUBPATH);
-  if (subpath.status === 'resolved') {
-    return { kind: 'v2', file: resolvePluginEntry(directory, subpath.target) };
-  }
+  if (subpath.status === 'resolved') return resolvePluginEntry(directory, subpath.target);
   if (subpath.status === 'blocked') throw unresolvableEntry(directory, PLUGIN_ENTRY_SUBPATH);
-  if (manifest.agentDevicePlugin !== undefined) {
-    return { kind: 'v1', manifest: readPluginManifest(directory) };
-  }
   const root = resolveExport(manifest.exports, '.');
   if (root.status === 'blocked') throw unresolvableEntry(directory, '.');
   const target =
@@ -48,7 +105,30 @@ export function discoverPluginEntry(directory: string): PluginPackageEntry {
         ? `./${path.posix.normalize(manifest.main)}`
         : undefined;
   if (target === undefined) throw missingEntry(directory, PLUGIN_ENTRY_SUBPATH);
-  return { kind: 'v2', file: resolvePluginEntry(directory, target) };
+  return resolvePluginEntry(directory, target);
+}
+
+/**
+ * The entry a plugin package names: a readable file inside the package directory it is installed
+ * in. Traversal and a symlink out of that directory are refused.
+ */
+function resolvePluginEntry(directory: string, target: string): string {
+  try {
+    const root = fs.realpathSync(directory);
+    const resolved = fs.realpathSync(path.resolve(directory, target));
+    if (
+      target.startsWith('./') &&
+      resolved.startsWith(`${root}${path.sep}`) &&
+      fs.statSync(resolved).isFile()
+    ) {
+      return resolved;
+    }
+  } catch {}
+  throw new AppError('INVALID_ARGS', 'Plugin entry must be a readable file inside its package', {
+    reason: PLUGIN_REASONS.loadFailed.reason,
+    directory,
+    entry: target,
+  });
 }
 
 export function readPackageJson(directory: string): Record<string, unknown> {

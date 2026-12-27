@@ -25,10 +25,12 @@ import {
 } from '../snapshot-helper-types.ts';
 import type { AndroidAdbExecutor } from '../snapshot-helper-types.ts';
 import { bindAndroidAdbTestHost } from './test-utils/android-host-test-setup.ts';
+import { createAndroidAdbRoute } from '../adb-transport.ts';
+import { trustedInstalledSnapshotHelperResult } from './test-utils/android-snapshot-helper.ts';
 
 export const ANDROID_HELPER_INSTALLED_VERSION_PROBE = {
   exitCode: 0,
-  stdout: 'package:com.callstack.agentdevice.snapshothelper versionCode:13004',
+  stdout: 'Package [com.callstack.agentdevice.snapshothelper] (0):\n    versionCode=13003',
   stderr: '',
 };
 
@@ -60,6 +62,13 @@ export type PersistentSnapshotHelperProviderOptions = {
   calls: (readonly string[])[];
   spawnArgs: (readonly string[])[];
   processes: FakeAndroidProcess[];
+  /** Each session's listener, so a test can take it away without the process reporting an exit. */
+  servers?: net.Server[];
+  /** Each connection a session accepted, so a test can drop one mid-exchange. */
+  sockets?: net.Socket[];
+  /** Commands the session reads but never answers. */
+  stalledCommands?: string[];
+  onStalledCommand?: () => void;
   sessionResponseMode?: 'ok' | 'malformed';
   sessionXml?: (sessionIndex: number, snapshotCount: number) => string;
   sessionRequests?: string[];
@@ -83,6 +92,8 @@ export function createPersistentSnapshotHelperProvider(
 ): AndroidAdbProvider {
   bindAndroidAdbTestHost();
   return {
+    // A lease route of its own, as a provider that runs helper sessions has.
+    route: createAndroidAdbRoute(),
     exec: createPersistentSnapshotExec(options),
     spawn: (args) => {
       options.spawnArgs.push(args);
@@ -93,8 +104,13 @@ export function createPersistentSnapshotHelperProvider(
       const port = launch.port;
       let snapshotCount = 0;
       const server = net.createServer((socket) => {
+        options.sockets?.push(socket);
         onSessionCommand(socket, (command) => {
           options.sessionRequests?.push(command);
+          if (options.stalledCommands?.some((prefix) => command.startsWith(prefix))) {
+            options.onStalledCommand?.();
+            return;
+          }
           const [, requestId = ''] = command.split(/\s+/, 2);
           if (command.startsWith('quit')) {
             socket.end(sessionResponse({ requestId, body: '' }));
@@ -155,6 +171,7 @@ export function createPersistentSnapshotHelperProvider(
           setTimeout(answer, options.captureResponseDelayMs?.(snapshotCount) ?? 0);
         });
       });
+      options.servers?.push(server);
       server.listen(port, '127.0.0.1', () => {
         setTimeout(() => {
           process.stdout.write(
@@ -505,9 +522,8 @@ function persistentSnapshotExecResult(
   options: PersistentSnapshotHelperProviderOptions,
   args: readonly string[],
 ): ReturnType<AndroidAdbExecutor> {
-  if (args.includes('--show-versioncode')) {
-    return Promise.resolve(ANDROID_HELPER_INSTALLED_VERSION_PROBE);
-  }
+  const installedHelper = trustedInstalledSnapshotHelperResult(args);
+  if (installedHelper) return Promise.resolve(installedHelper);
   // A current adb: it negotiated shell protocol v2, so a host exit status is the device's.
   if (args[0] === 'features') {
     return Promise.resolve({ exitCode: 0, stdout: 'cmd\nstat_v2\nshell_v2\n', stderr: '' });

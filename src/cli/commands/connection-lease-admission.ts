@@ -18,6 +18,7 @@ import {
 } from '@agent-device/remote/remote-connection-state';
 import type { Lease } from '@agent-device/contracts/client';
 import type { CliFlags } from '@agent-device/contracts/command';
+import type { EnvMap } from '@agent-device/kernel/source-value';
 import type { LeaseBackend } from '@agent-device/kernel/contracts';
 import type { sendToDaemon } from '@agent-device/daemon-client';
 import type { ConnectionLeasePolicy } from './connection-lease-policy.ts';
@@ -71,6 +72,7 @@ export function leaseCheckedByAdmission(
     flags: CliFlags;
     leaseBackend: LeaseBackend;
     policy: ConnectionLeasePolicy;
+    env: EnvMap;
     allocateBySpec: boolean | undefined;
     preparesRuntime: boolean;
     check: ReusedLeaseCheck | undefined;
@@ -96,7 +98,7 @@ export function leaseCheckedByAdmission(
   ) {
     return undefined;
   }
-  const leaseTtlMs = options.policy.ttlMs(state);
+  const leaseTtlMs = options.policy.ttlMs(state, options.env);
   return { leaseId: state.leaseId, ...(leaseTtlMs === undefined ? {} : { leaseTtlMs }) };
 }
 

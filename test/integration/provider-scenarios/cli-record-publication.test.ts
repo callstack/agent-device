@@ -4,12 +4,7 @@ import { expect, test, onTestFinished } from 'vitest';
 import { parseReplayScriptDetailed } from '@agent-device/ad-script';
 import { createProviderScenarioHarness } from './harness.ts';
 import { PROVIDER_SCENARIO_ANDROID } from './fixtures.ts';
-import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from '../../../src/__tests__/test-utils/android-snapshot-helper.ts';
-import {
-  createAndroidProviderShellState,
-  updateAndroidProviderImeShellState,
-} from './android-ime-lifecycle-world.ts';
-import { androidRepairAdbResult } from './replay-repair-world.ts';
+import { createAndroidRepairAdbProvider } from './replay-repair-world.ts';
 import { runCliCapture } from '../../../src/__tests__/cli-capture.ts';
 import { makeTempWorkspace } from '@agent-device/test-kit';
 import { createAgentDeviceClient } from '@agent-device/client';
@@ -17,15 +12,8 @@ import { createCommandToolExecutor } from '../../../src/mcp/command-tools.ts';
 import { installIsolatedCliTestEnv } from '../../../src/__tests__/cli-test-env.ts';
 
 async function repairPublication(root: string) {
-  const shellState = createAndroidProviderShellState();
   const daemon = await createProviderScenarioHarness({
-    androidAdbProvider: () => ({
-      snapshotHelperArtifact: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
-      exec: async (args) => {
-        updateAndroidProviderImeShellState(args, shellState);
-        return androidRepairAdbResult(args, shellState);
-      },
-    }),
+    androidAdbProvider: createAndroidRepairAdbProvider,
     deviceInventoryProvider: async () => [PROVIDER_SCENARIO_ANDROID],
   });
   const selection = { platform: 'android' as const, serial: PROVIDER_SCENARIO_ANDROID.id };

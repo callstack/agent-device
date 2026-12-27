@@ -16,19 +16,26 @@ import {
   DISPATCH_DISCLOSURE_TABLE_PATH,
   dispatchDisclosureRowsOwnedBy,
 } from '@agent-device/test-kit';
-import { withAndroidAdbProvider } from '../adb-executor.ts';
+import { withAndroidAdbProvider, type AndroidAdbProvider } from '../adb-executor.ts';
 import { captureAndroidSnapshotWithHelperSession } from '../snapshot-helper-session.ts';
-import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
 import {
-  getAndroidSnapshotHelperSessionDeviceKey,
+  getLiveAndroidSnapshotHelperSession,
+  resetAndroidSnapshotHelperSessions,
+} from '../snapshot-helper-session-lifecycle.ts';
+import {
   isAndroidSnapshotHelperRuntimeOccupiedError,
+  getAndroidSnapshotHelperSessionDeviceKey,
 } from '../snapshot-helper-retirement.ts';
 import { lowerAndroidTouchPlan } from '../touch-plan-lowering.ts';
 import {
   executeAndroidTouchHelperPlan,
   readAndroidTouchHelperViewportReading,
 } from '../touch-helper.ts';
-import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from './test-utils/android-snapshot-helper.ts';
+import {
+  ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
+  trustedInstalledSnapshotHelperResult,
+  currentInstallCheck,
+} from './test-utils/android-snapshot-helper.ts';
 import {
   ANDROID_TOUCH_HELPER_MANIFEST as manifest,
   androidTouchHelperResultRecord as resultRecord,
@@ -70,24 +77,28 @@ afterEach(async () => {
 
 test('touch helper does not run one-shot while the device still runs the helper', async () => {
   const device = makeIsolatedDevice();
-  const deviceKey = getAndroidSnapshotHelperSessionDeviceKey(device);
   const provider = createFakeTouchHelperSessionProvider(() => 'malformed snapshot response', {
     runtimeRelease: 'occupied',
   });
+  const deviceKey = getAndroidSnapshotHelperSessionDeviceKey(device, provider);
 
   // A malformed response retires the session; the device then answers that the helper process is
   // still running, which is the only fact that may hold the next command.
-  const failed = await captureAndroidSnapshotWithHelperSession({
-    adb: provider.exec,
-    adbProvider: provider,
-    deviceKey,
-  });
+  const failed = await captureAndroidSnapshotWithHelperSession(
+    {
+      adb: provider.exec,
+      adbProvider: provider,
+      deviceKey,
+    },
+    currentInstallCheck(),
+  );
   assert.equal(failed, undefined);
 
   let oneShotCalled = false;
   await assert.rejects(
     withAndroidAdbProvider(
       {
+        route: provider.route,
         exec: currentVersionAdb(async (args) => {
           if (args[0] === 'shell' && args[1] === 'am' && args[2] === 'force-stop') {
             return { exitCode: 1, stdout: '', stderr: 'runtime still busy' };
@@ -212,28 +223,42 @@ test('a command-scoped viewport read stays one-shot and starts no session', asyn
 async function startFakeTouchHelperSession(
   device: DeviceInfo,
   handleCommand: TouchSessionCommandHandler,
+  // A session serves only the exact build a command selects: by default, the artifact the
+  // mocked resolver hands to every touch command in this file.
   helperIdentity: {
     helperVersion?: string;
     helperVersionCode?: number;
     helperSha256?: string;
-  } = {},
-): Promise<{ deviceKey: string; isSessionAlive: () => Promise<boolean> }> {
-  const deviceKey = getAndroidSnapshotHelperSessionDeviceKey(device);
+  } = {
+    helperVersionCode: manifest.versionCode,
+    helperSha256: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.sha256,
+  },
+): Promise<{
+  deviceKey: string;
+  route: AndroidAdbProvider['route'];
+  isSessionAlive: () => Promise<boolean>;
+}> {
   const provider = createFakeTouchHelperSessionProvider((command, requestId) => {
     if (command.startsWith('snapshot')) return snapshotSessionResponse(requestId);
     return handleCommand(command, requestId);
   });
+  // Later commands reach this session only on the route that started it.
+  const deviceKey = getAndroidSnapshotHelperSessionDeviceKey(device, provider);
   const capture = async () =>
-    await captureAndroidSnapshotWithHelperSession({
-      adb: provider.exec,
-      adbProvider: provider,
-      deviceKey,
-      ...helperIdentity,
-    });
+    await captureAndroidSnapshotWithHelperSession(
+      {
+        adb: provider.exec,
+        adbProvider: provider,
+        deviceKey,
+        ...helperIdentity,
+      },
+      currentInstallCheck(),
+    );
   const output = await capture();
   assert.ok(output, 'expected the fake snapshot helper session to start');
   return {
     deviceKey,
+    route: provider.route,
     // A live session serves another capture without restarting; a stopped one must spawn anew.
     isSessionAlive: async () => (await capture())?.metadata.sessionReused === true,
   };
@@ -264,6 +289,7 @@ test('gesture uses the persistent snapshot-helper session and does not stop it',
 
   const result = await withAndroidAdbProvider(
     {
+      route: session.route,
       exec: currentVersionAdb(async (args) => {
         throw new Error(
           `unexpected instrumentation call while a session is active: ${args.join(' ')}`,
@@ -285,28 +311,35 @@ test('gesture uses the persistent snapshot-helper session and does not stop it',
 test('an APK replacement stops the stale session and the gesture runs one-shot', async () => {
   const device = makeIsolatedDevice();
   let sessionGestureCallCount = 0;
-  const session = await startFakeTouchHelperSession(device, (command, requestId) => {
-    if (command.startsWith('gesture')) {
-      sessionGestureCallCount += 1;
+  // The live session runs the older build the device still has installed.
+  const olderBuild = { helperVersionCode: 1, helperSha256: 'a'.repeat(64) };
+  const session = await startFakeTouchHelperSession(
+    device,
+    (command, requestId) => {
+      if (command.startsWith('gesture')) {
+        sessionGestureCallCount += 1;
+        return sessionHeaderResponse({
+          agentDeviceProtocol: 'android-snapshot-helper-v1',
+          requestId,
+          ok: 'true',
+          kind: 'swipe',
+          injectedEvents: '6',
+          elapsedMs: '9',
+        });
+      }
       return sessionHeaderResponse({
         agentDeviceProtocol: 'android-snapshot-helper-v1',
         requestId,
         ok: 'true',
-        kind: 'swipe',
-        injectedEvents: '6',
-        elapsedMs: '9',
       });
-    }
-    return sessionHeaderResponse({
-      agentDeviceProtocol: 'android-snapshot-helper-v1',
-      requestId,
-      ok: 'true',
-    });
-  });
+    },
+    olderBuild,
+  );
 
   let oneShotArgs: readonly string[] | undefined;
   const result = await withAndroidAdbProvider(
     {
+      route: session.route,
       // The install probe reports an outdated helper, so prepareAndroidTouchHelper replaces the
       // APK. That replacement kills the instrumentation the live session socket belongs to; the
       // gesture must not be sent there and must run one-shot against the fresh binary instead.
@@ -369,16 +402,12 @@ test('a provider artifact that mismatches the live session helper stops it and r
   let instrumentArgs: string[] | undefined;
   const result = await withAndroidAdbProvider(
     {
+      route: session.route,
       // Artifact B is already current on the device, so no install happens: the session started
       // by artifact A must be invalidated by the helper-identity guard, not the install path.
       exec: async (args) => {
-        if (args.includes('--show-versioncode')) {
-          return {
-            exitCode: 0,
-            stdout: `package:${providerArtifact.manifest.packageName} versionCode:999999`,
-            stderr: '',
-          };
-        }
+        const installedHelper = trustedInstalledSnapshotHelperResult(args, providerArtifact);
+        if (installedHelper) return installedHelper;
         instrumentArgs = [...args];
         return {
           exitCode: 0,
@@ -440,16 +469,12 @@ test('a same-version artifact with a different sha stops the live session and ru
   let instrumentArgs: string[] | undefined;
   const result = await withAndroidAdbProvider(
     {
+      route: session.route,
       // A is reported already current by versionCode, so no install occurs: only the sha in the
       // session helper identity can reveal that the live session runs B's binary.
       exec: async (args) => {
-        if (args.includes('--show-versioncode')) {
-          return {
-            exitCode: 0,
-            stdout: `package:${artifactA.manifest.packageName} versionCode:999999`,
-            stderr: '',
-          };
-        }
+        const installedHelper = trustedInstalledSnapshotHelperResult(args, artifactA);
+        if (installedHelper) return installedHelper;
         instrumentArgs = [...args];
         return {
           exitCode: 0,
@@ -495,6 +520,7 @@ test('a structured ok=false session gesture response throws but leaves the sessi
   await assert.rejects(
     withAndroidAdbProvider(
       {
+        route: session.route,
         exec: currentVersionAdb(async (args) => {
           throw new Error(
             `unexpected instrumentation call while a session is active: ${args.join(' ')}`,
@@ -508,6 +534,60 @@ test('a structured ok=false session gesture response throws but leaves the sessi
       assert.ok(error instanceof AppError);
       assert.equal(error.code, 'COMMAND_FAILED');
       assert.equal(error.message, 'injectInputEvent returned false');
+      return true;
+    },
+  );
+
+  assert.equal(await session.isSessionAlive(), true);
+});
+
+test('a typed injection refusal fails with its reason and dispatch evidence, leaving the session alive', async () => {
+  const device = makeIsolatedDevice();
+  const session = await startFakeTouchHelperSession(device, (command, requestId) => {
+    if (command.startsWith('gesture')) {
+      return sessionHeaderResponse({
+        agentDeviceProtocol: 'android-snapshot-helper-v1',
+        requestId,
+        ok: 'false',
+        errorType: 'com.callstack.agentdevice.snapshothelper.InputInjectionRefused',
+        message: 'injectInputEvent returned false',
+        injectedEvents: '2',
+        refusedEvent: 'DOWN',
+      });
+    }
+    return sessionHeaderResponse({
+      agentDeviceProtocol: 'android-snapshot-helper-v1',
+      requestId,
+      ok: 'true',
+    });
+  });
+
+  await assert.rejects(
+    withAndroidAdbProvider(
+      {
+        route: session.route,
+        exec: currentVersionAdb(async (args) => {
+          throw new Error(
+            `unexpected instrumentation call while a session is active: ${args.join(' ')}`,
+          );
+        }),
+      },
+      { serial: device.id },
+      async () => await executeAndroidTouchHelperPlan(device, lowerAndroidTouchPlan(flingPlan())),
+    ),
+    (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.code, 'COMMAND_FAILED');
+      assert.equal(error.details?.reason, 'android-touch-injection-refused');
+      assert.equal(
+        error.details?.errorType,
+        'com.callstack.agentdevice.snapshothelper.InputInjectionRefused',
+      );
+      assert.equal(error.details?.dispatched, 'unknown');
+      assert.equal(error.details?.injectedEvents, 2);
+      assert.equal(error.details?.refusedEvent, 'DOWN');
+      assert.ok(error.details?.helper);
+      assert.match(error.message, /DOWN/);
       return true;
     },
   );
@@ -530,6 +610,7 @@ test('a malformed session gesture response stops the session and does not fall b
   await assert.rejects(
     withAndroidAdbProvider(
       {
+        route: session.route,
         exec: currentVersionAdb(async () => {
           instrumentCalled = true;
           return { exitCode: 0, stdout: '', stderr: '' };
@@ -564,6 +645,7 @@ test('viewport falls back to one-shot instrumentation after a session error', as
   let oneShotArgs: readonly string[] | undefined;
   const viewportResult = await withAndroidAdbProvider(
     {
+      route: session.route,
       exec: currentVersionAdb(async (args) => {
         oneShotArgs = args;
         return {
@@ -607,10 +689,12 @@ test('a structured ok=false viewport response stops the session before the one-s
   let oneShotArgs: readonly string[] | undefined;
   const viewportResult = await withAndroidAdbProvider(
     {
+      route: session.route,
       exec: currentVersionAdb(async (args) => {
         // One instrumentation may own UiAutomation: the one-shot retry must only run once the
-        // structurally-failed session has been stopped.
-        assert.equal(await session.isSessionAlive(), false);
+        // structurally-failed session has been stopped. It runs in the device's turn, so the probe
+        // reads the registry instead of capturing.
+        assert.equal(await getLiveAndroidSnapshotHelperSession(session.deviceKey), undefined);
         oneShotArgs = args;
         return {
           exitCode: 0,
@@ -634,7 +718,7 @@ test('a structured ok=false viewport response stops the session before the one-s
 
 async function sessionGestureFailure(answerGesture: (requestId: string) => string): Promise<void> {
   const device = makeIsolatedDevice();
-  await startFakeTouchHelperSession(device, (command, requestId) =>
+  const session = await startFakeTouchHelperSession(device, (command, requestId) =>
     command.startsWith('gesture')
       ? answerGesture(requestId)
       : sessionHeaderResponse({
@@ -644,7 +728,10 @@ async function sessionGestureFailure(answerGesture: (requestId: string) => strin
         }),
   );
   await withAndroidAdbProvider(
-    { exec: currentVersionAdb(async () => ({ exitCode: 0, stdout: '', stderr: '' })) },
+    {
+      route: session.route,
+      exec: currentVersionAdb(async () => ({ exitCode: 0, stdout: '', stderr: '' })),
+    },
     { serial: device.id },
     async () => await executeAndroidTouchHelperPlan(device, lowerAndroidTouchPlan(flingPlan())),
   );
@@ -659,6 +746,18 @@ const SESSION_DISPATCH_DRIVERS: Record<string, () => Promise<void>> = {
         ok: 'false',
         errorType: 'java.lang.IllegalStateException',
         message: 'injectInputEvent returned false',
+      }),
+    ),
+  'android-helper.gesture-session.injection-refused': () =>
+    sessionGestureFailure((requestId) =>
+      sessionHeaderResponse({
+        agentDeviceProtocol: 'android-snapshot-helper-v1',
+        requestId,
+        ok: 'false',
+        errorType: 'com.callstack.agentdevice.snapshothelper.InputInjectionRefused',
+        message: 'injectInputEvent returned false',
+        injectedEvents: '2',
+        refusedEvent: 'DOWN',
       }),
     ),
   'android-helper.gesture-session.transport-failure': () =>
@@ -715,13 +814,18 @@ test('input actions reuse the live automation socket without adb input calls', a
     },
     { serial: device.id },
     async () => {
-      await captureAndroidSnapshotWithHelperSession({
-        adb: provider.exec,
-        adbProvider: provider,
-        deviceKey: getAndroidSnapshotHelperSessionDeviceKey(device),
-        packageName: manifest.packageName,
-        instrumentationRunner: manifest.instrumentationRunner,
-      });
+      await captureAndroidSnapshotWithHelperSession(
+        {
+          adb: provider.exec,
+          adbProvider: provider,
+          deviceKey: getAndroidSnapshotHelperSessionDeviceKey(device),
+          packageName: manifest.packageName,
+          instrumentationRunner: manifest.instrumentationRunner,
+          helperVersionCode: manifest.versionCode,
+          helperSha256: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.sha256,
+        },
+        currentInstallCheck(),
+      );
       await pressAndroid(device, 12, 34);
       await backAndroid(device);
       await pressAndroidEnter(device);
@@ -765,13 +869,18 @@ test('a failed helper input is not resent through adb', async () => {
     },
     { serial: device.id },
     async () => {
-      await captureAndroidSnapshotWithHelperSession({
-        adb: provider.exec,
-        adbProvider: provider,
-        deviceKey: getAndroidSnapshotHelperSessionDeviceKey(device),
-        packageName: manifest.packageName,
-        instrumentationRunner: manifest.instrumentationRunner,
-      });
+      await captureAndroidSnapshotWithHelperSession(
+        {
+          adb: provider.exec,
+          adbProvider: provider,
+          deviceKey: getAndroidSnapshotHelperSessionDeviceKey(device),
+          packageName: manifest.packageName,
+          instrumentationRunner: manifest.instrumentationRunner,
+          helperVersionCode: manifest.versionCode,
+          helperSha256: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.sha256,
+        },
+        currentInstallCheck(),
+      );
       await assert.rejects(
         pressAndroid(device, 12, 34),
         (error: AppError) => error.details?.dispatched === 'unknown',
@@ -815,13 +924,18 @@ test('fresh helper focus answers app guards while system windows retain ANR diag
     { ...provider, exec: currentVersionAdb(async () => ({ exitCode: 0, stdout: '', stderr: '' })) },
     { serial: device.id },
     async () => {
-      await captureAndroidSnapshotWithHelperSession({
-        adb: provider.exec,
-        adbProvider: provider,
-        deviceKey: getAndroidSnapshotHelperSessionDeviceKey(device),
-        packageName: manifest.packageName,
-        instrumentationRunner: manifest.instrumentationRunner,
-      });
+      await captureAndroidSnapshotWithHelperSession(
+        {
+          adb: provider.exec,
+          adbProvider: provider,
+          deviceKey: getAndroidSnapshotHelperSessionDeviceKey(device),
+          packageName: manifest.packageName,
+          instrumentationRunner: manifest.instrumentationRunner,
+          helperVersionCode: manifest.versionCode,
+          helperSha256: ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT.manifest.sha256,
+        },
+        currentInstallCheck(),
+      );
       assert.deepEqual(await observer.readBlockingDialog(device), {
         status: 'clear',
         focusedPackage: 'com.example.app',

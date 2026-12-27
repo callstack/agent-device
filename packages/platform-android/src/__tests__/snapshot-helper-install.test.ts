@@ -62,7 +62,7 @@ test('an exec-shaped helper install timeout names the dialog, not a wedged adb s
   // install crosses the legacy exec fallback.
   const apkPath = await writeHelperApk('snapshot-helper-install-timeout-exec-');
   const exec: AndroidAdbExecutor = async (args) => {
-    if (args.includes('--show-versioncode')) {
+    if (args.join(' ').includes('dumpsys package')) {
       return { exitCode: 1, stdout: '', stderr: 'not found' };
     }
     if (args[0] === 'install') throw adbInstallTimeout();
@@ -132,7 +132,7 @@ async function writeHelperApk(prefix: string): Promise<string> {
 function missingPackageProvider(install: AndroidAdbInstaller): AndroidAdbProvider {
   return {
     exec: async (args) => {
-      if (args.includes('--show-versioncode')) {
+      if (args.join(' ').includes('dumpsys package')) {
         return { exitCode: 1, stdout: '', stderr: 'not found' };
       }
       throw new Error(`unexpected adb call: ${args.join(' ')}`);

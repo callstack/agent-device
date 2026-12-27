@@ -4,7 +4,8 @@ import type { EnvMap } from '@agent-device/kernel/source-value';
 /**
  * What the host says about a process, what one process-table read needs, and what a stop is told
  * and concludes. Types only:
- * `host-process.ts` imports them and re-exports all but `WindowsProcessRow`. Nothing imports this
+ * `host-process.ts` imports them and re-exports all but `ConfirmedProcessStopDetails`, `StopSignal` and
+ * `WindowsProcessRow`. Nothing imports this
  * module at runtime, so it adds no module to any import closure.
  */
 export type HostProcessInfo = {
@@ -31,6 +32,20 @@ export type HostProcessIdentityFacts = Readonly<{
   zombie: boolean | null;
 }>;
 
+/**
+ * One identity read's budget and its Windows cancellation: the signal ends the CIM query early
+ * and the read reports unanswered identity, the same answer a host that never replies gives, so
+ * unknown evidence rather than absence. POSIX `ps` reads never observe the signal; they are
+ * bounded by their timeout alone. A bare number stays the timeout everywhere.
+ */
+export type ReadProcessIdentityOptions = Readonly<{
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}>;
+
+/** Either shape the identity reads accept. */
+export type IdentityReadRequest = number | ReadProcessIdentityOptions | undefined;
+
 export type HostProcessRunCommand = (
   cmd: string,
   args: string[],
@@ -44,6 +59,7 @@ export type HostEnvironmentSource = Readonly<{
 }>;
 
 export type ListHostProcessesOptions = {
+  signal?: AbortSignal;
   timeoutMs: number;
   runCommand?: HostProcessRunCommand;
 };
@@ -94,6 +110,41 @@ export type ProcessStopBudget = Readonly<{
  *   its argv) is neither proof the recorded process is gone nor permission to signal.
  */
 export type ProcessIdentityVerdict = 'ours' | 'exited' | 'reassigned' | 'unverified';
+
+export type StopSignal = GracefulStopSignal | 'SIGKILL';
+
+/**
+ * The outcome of a stop that a caller may act on. A process tracked elsewhere (a state file, a
+ * registration) may be forgotten only on `stopped`.
+ *
+ * - `stopped`: the host released the pid, or proved the pid now names a different process.
+ *   `signal` is the last signal this stop attempted before that proof, and is absent when the recorded
+ *   process was already gone before anything was signaled. `reassigned` says the proof was a pid
+ *   that now names a different process: the recorded process is gone, but nobody watched it leave.
+ * - `retained` + `signal-failed`: `signal` was refused by `errno` while the process was there.
+ *   `EPERM` usually means another owner holds it, and later signals are refused by the same check.
+ * - `retained` + `exit-timeout`: SIGKILL was accepted and the process outlived its budget.
+ * - `retained` + `identity-unverified`: no recorded claim could be confirmed against a readable fact,
+ *   so nothing proves which process a signal would reach.
+ */
+export type ConfirmedProcessStop =
+  | Readonly<{ status: 'stopped'; signal?: StopSignal; reassigned?: true }>
+  | Readonly<{
+      status: 'retained';
+      reason: 'signal-failed';
+      signal: StopSignal;
+      errno: string;
+    }>
+  | Readonly<{ status: 'retained'; reason: 'exit-timeout'; signal: 'SIGKILL' }>
+  | Readonly<{ status: 'retained'; reason: 'identity-unverified' }>;
+
+/** The verdict keys a retained stop publishes as error `details`, and nothing else. */
+export type ConfirmedProcessStopDetails = Readonly<{
+  reason: Extract<ConfirmedProcessStop, { status: 'retained' }>['reason'];
+  signal?: StopSignal;
+  errno?: string;
+  pid: number;
+}>;
 
 export type WindowsProcessRow = Readonly<{
   pid: number;

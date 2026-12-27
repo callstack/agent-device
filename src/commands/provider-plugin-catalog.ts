@@ -1,26 +1,27 @@
-type ProviderPluginDeclaration = Readonly<{
-  provider: string;
-  package: string;
-  label: string;
-}>;
+import { readVersion } from '@agent-device/host-kit/version';
+import {
+  pluginInstallCommand,
+  pluginPackageSelector,
+} from '@agent-device/contracts/plugin-installation';
 
-const PROVIDER_PLUGIN_CATALOG: readonly ProviderPluginDeclaration[] = [
-  { provider: 'revyl', package: '@agent-device/revyl', label: 'Revyl' },
-  { provider: 'testmu', package: '@agent-device/testmu', label: 'TestMu AI' },
-  { provider: 'webos', package: '@agent-device/webos', label: 'LG webOS' },
-  { provider: 'tizen', package: '@agent-device/tizen', label: 'Samsung Tizen' },
-];
+import {
+  providerPluginDeclarations,
+  type ProviderPluginDeclaration,
+} from '@agent-device/contracts/provider-plugin-catalog';
 
-export function getProviderPluginDeclaration(
-  provider: string,
-): ProviderPluginDeclaration | undefined {
-  return PROVIDER_PLUGIN_CATALOG.find((plugin) => plugin.provider === provider);
+export function providerPluginInstallCommand(
+  declaration: ProviderPluginDeclaration,
+  coreVersion: string = readVersion(),
+): string {
+  return pluginInstallCommand(declaration, coreVersion);
 }
 
-// One line for the whole catalog keeps help remote's first screen fixed as plugins are added.
-export function providerPluginHelp(): string {
-  const plugins = PROVIDER_PLUGIN_CATALOG.map(
-    (plugin) => `${plugin.label} (connect ${plugin.provider}; ${plugin.package})`,
-  ).join(', ');
+export function providerPluginHelp(coreVersion: string = readVersion()): string {
+  const plugins = providerPluginDeclarations()
+    .map(
+      (plugin) =>
+        `${plugin.label} (connect ${plugin.provider}; ${pluginPackageSelector(plugin, coreVersion)})`,
+    )
+    .join(', ');
   return `  Plugins, installed separately: ${plugins}. Run agent-device plugins add <package>, then retry agent-device connect <provider> with your original arguments.`;
 }

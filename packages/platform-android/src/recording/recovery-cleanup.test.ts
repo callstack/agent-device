@@ -119,9 +119,14 @@ test('cleans verified dead evidence so a later start is admitted', async () => {
   });
   const first = await runtime.screenRecordingStart(recordingInput());
   dead = true;
+  // A stop cannot finish a recording whose file is gone; it names the step the next start confirms.
   await expect(
     runtime.screenRecordingReattach({ envelope: first.envelope }),
-  ).resolves.toMatchObject({ status: 'unreattachable', reason: 'transport-not-reattachable' });
+  ).resolves.toMatchObject({
+    status: 'unreattachable',
+    reason: 'transport-not-reattachable',
+    hint: expect.stringContaining('record start --scope device'),
+  });
   await expect(runtime.screenRecordingCleanup({ envelope: first.envelope })).resolves.toEqual({
     status: 'cleaned',
   });
@@ -273,7 +278,7 @@ test('refuses mode-mismatched recovery without using a replacement transport', a
   });
   await expect(
     composed.screenRecordingReattach({ envelope: started.envelope }),
-  ).resolves.toMatchObject({ status: 'unreattachable', reason: 'transport-not-reattachable' });
+  ).resolves.toMatchObject({ status: 'unreattachable', reason: 'owner-unavailable' });
   await expect(
     composed.screenRecordingCleanup({ envelope: started.envelope }),
   ).resolves.toMatchObject({ status: 'cleanup-pending', reason: 'owner-unavailable' });

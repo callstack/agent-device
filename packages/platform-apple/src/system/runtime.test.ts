@@ -63,15 +63,9 @@ test.each([
   },
 );
 
-/**
- * `settings` shares clipboard's exact reading, and that sharing is the parity claim: the retired
- * admission intersected the `settings` bucket (`{ simulator: true, device: true }`) with the same
- * `supportsHostOrSimulatorSurface` closure. Only the refusal wording differs, so the table is
- * clipboard's verbatim.
- */
 test.each([
   { appleOs: 'ios', kind: 'simulator', expected: true },
-  { appleOs: 'ios', kind: 'device', expected: false },
+  { appleOs: 'ios', kind: 'device', expected: true },
   { appleOs: 'ipados', kind: 'simulator', expected: true },
   { appleOs: 'ipados', kind: 'device', expected: false },
   { appleOs: 'tvos', kind: 'simulator', expected: true },
@@ -86,14 +80,26 @@ test.each([
   },
 );
 
-// Same cell, different sentence: a physical iOS device is refused as a platform leaf, and the
-// hint names the two surfaces that do work rather than clipboard's shorter phrasing.
-test('a physical non-macOS Apple device refuses settings as a platform leaf', () => {
-  expect(appleSystemFacts(appleDevice('ios', 'device')).setSetting).toEqual({
-    available: false,
-    reason: 'unsupported-platform-leaf',
-    hint: 'settings is supported on Apple simulators and the macOS host, not on physical devices of this OS.',
+test('an iPhone admits only Wi-Fi and airplane writes', () => {
+  const { setSetting, readSetting } = appleSystemFacts(
+    appleDevice('ios', 'device', { iosPhysicalDeviceBackend: 'coredevice' }),
+  );
+  expect(runtimeSubjectFact(setSetting, 'wifi').available).toBe(true);
+  expect(runtimeSubjectFact(setSetting, 'airplane').available).toBe(true);
+  expect(runtimeSubjectFact(setSetting, 'mobile-data').available).toBe(false);
+  expect(readSetting.available).toBe(false);
+});
+
+test('an XCTest-only iPhone refuses radio settings before dispatch', () => {
+  const { setSetting } = appleSystemFacts({
+    ...appleDevice('ios', 'device'),
+    iosPhysicalDeviceBackend: 'xctest',
   });
+  expect(runtimeSubjectFact(setSetting, 'wifi')).toMatchObject({
+    available: false,
+    reason: 'unsupported-device-backend',
+  });
+  expect(runtimeSubjectFact(setSetting, 'airplane').available).toBe(false);
 });
 
 test('an app device of the Mac refuses the clipboard and host settings, which the whole Mac keeps', () => {
@@ -231,7 +237,7 @@ test('a non-simulator, non-device Apple kind is refused by kind, with its own re
   expect(facts.setSetting).toEqual({
     available: false,
     reason: 'unsupported-device-kind',
-    hint: 'settings is supported on Apple simulators and the macOS host.',
+    hint: 'Use an Apple simulator, the macOS host or a USB-connected iPhone for supported settings.',
   });
   expect(facts.readAlert).toEqual({
     available: false,
@@ -264,10 +270,8 @@ test('binds the system operations for an admitted cell and none for a refused on
   });
   expect(refused.readClipboard).toBeUndefined();
   expect(refused.writeClipboard).toBeUndefined();
-  expect(refused.setSetting).toBeUndefined();
+  expect(refused.setSetting).toBeTypeOf('function');
   expect(refused.readSetting).toBeUndefined();
-  // The refused cell here is clipboard's and settings' — a physical iOS device, which `alert`
-  // deliberately still admits, so its legs stay bound.
   expect(refused.readAlert).toBeTypeOf('function');
   expect(resolve).not.toHaveBeenCalled();
 });

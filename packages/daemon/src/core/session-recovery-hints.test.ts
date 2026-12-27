@@ -125,9 +125,9 @@ test('selector-conflict recovery offers no platform session to a hand-named sess
   expect(hint).not.toContain('--platform');
 });
 
-// Diagnostic redaction cuts any string over 400 characters, which would drop the trailing
-// commands of a hint. The bound comes from the code that limits addresses: the web session name
-// validator, and the implicit workspace address session routing builds for every platform.
+// The hint budget is 8,192 characters, but the wording stays compact by choice so the trailing
+// commands remain readable. The bound comes from the code that limits addresses: the web session
+// name validator, and the implicit workspace address session routing builds for every platform.
 // Explicit native and tenant-prefixed names have no length limit, so no fixed text covers them.
 function longestBoundedAddress(): string {
   let webMaxLength = 0;

@@ -5,13 +5,23 @@ import { afterEach, expect, test, vi } from 'vitest';
 import type { ClientOptions } from '@limrun/api';
 import { createInstanceClient as createAndroidInstanceClient } from '@limrun/api/instance-client';
 import { createInstanceClient as createIosInstanceClient } from '@limrun/api/ios-client';
-import { LimrunRuntime } from '../sdk/limrun.ts';
+import { createLimrunRuntime, type LimrunRuntimeOptions } from '@agent-device/limrun/runtime';
+import { limrunRuntimeDependencies } from '../provider-plugin-host-capabilities.fixtures.ts';
 import type { DeviceLease } from '@agent-device/contracts/device';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
-import { runCmd } from '@agent-device/host-kit/command';
+import type { HostEnvironment } from '@agent-device/kernel/source-value';
+import { commandHostEnvironment, withCommandHost, runCmd } from '@agent-device/host-kit/command';
 import { readVersion } from '@agent-device/host-kit/version';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
+
+// The daemon's own composition: the provider runtime over the host adapters the daemon builds.
+async function createTestRuntime(
+  options: LimrunRuntimeOptions,
+  host: HostEnvironment = { env: process.env, cwd: process.cwd() },
+): Promise<ReturnType<typeof createLimrunRuntime>> {
+  return createLimrunRuntime(options, await limrunRuntimeDependencies(host));
+}
 
 type LimrunInstancePage = {
   getPaginatedItems: () => Array<{ metadata: { id: string } }>;
@@ -129,9 +139,10 @@ vi.mock('@limrun/api/instance-client', () => ({
     openUrl: limrunMockState.androidOpenUrl,
     sendAsset: limrunMockState.androidSendAsset,
     syncApp: limrunMockState.androidSyncApp,
-    startAdbTunnel: limrunMockState.androidStartAdbTunnel,
   })),
 }));
+// The session raises its ADB tunnel itself and publishes it with a host `adb connect`.
+vi.mock('@limrun/api/tunnel', () => ({ startTcpTunnel: limrunMockState.androidStartAdbTunnel }));
 
 vi.mock('@agent-device/host-kit/command', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@agent-device/host-kit/command')>();
@@ -148,7 +159,7 @@ afterEach(() => {
 });
 
 test('Limrun runtime identifies direct CLI usage when creating an instance', async () => {
-  const runtime = new LimrunRuntime({
+  const runtime = await createTestRuntime({
     apiKey: 'lim_test_key',
   });
 
@@ -185,17 +196,8 @@ test('Limrun runtime identifies direct CLI usage when creating an instance', asy
 });
 
 test('Limrun refuses a refused field on a repeat allocation of its live lease', async () => {
-  const runtime = new LimrunRuntime({ apiKey: 'lim_test_key' });
-  const lease: DeviceLease = {
-    leaseId: 'lease-repeat',
-    tenantId: 'team-a',
-    runId: 'run-a',
-    backend: 'ios-instance',
-    leaseProvider: 'limrun',
-    createdAt: 1,
-    heartbeatAt: 1,
-    expiresAt: 60_001,
-  };
+  const runtime = await createTestRuntime({ apiKey: 'lim_test_key' });
+  const lease = iosLease('lease-repeat');
   try {
     const allocateLease = runtime.leaseLifecycle.allocate;
     if (!allocateLease) throw new Error('Limrun runtime must provide lease allocation');
@@ -213,8 +215,8 @@ test('Limrun refuses a refused field on a repeat allocation of its live lease', 
   }
 });
 
-test('Limrun iOS uses shared deep-link classification', async () => {
-  const runtime = new LimrunRuntime({ apiKey: 'lim_test_key' });
+test('Limrun iOS resolves a user deep link without fetching system plists', async () => {
+  const runtime = await createTestRuntime({ apiKey: 'lim_test_key' });
   const metadata = new Map([
     ['com.apple.Preferences', '<plist version="1.0"><dict/></plist>'],
     [
@@ -241,7 +243,6 @@ test('Limrun iOS uses shared deep-link classification', async () => {
     await interactor.open('example://screen');
 
     assert.deepEqual(fetchMetadata.mock.calls.map(([input]) => String(input)).sort(), [
-      'https://ios.example/files?name=Info.plist&bundleId=com.apple.Preferences&containerType=app',
       'https://ios.example/files?name=Info.plist&bundleId=com.example.ios&containerType=app',
     ]);
     assert.deepEqual(limrunMockState.iosLaunchApp.mock.calls, []);
@@ -267,17 +268,8 @@ test('Limrun iOS uses shared deep-link classification', async () => {
 });
 
 test('Limrun reclaims a labeled iOS instance without an in-memory session', async () => {
-  const runtime = new LimrunRuntime({ apiKey: 'lim_test_key' });
-  const lease: DeviceLease = {
-    leaseId: 'lease-recovered-ios',
-    tenantId: 'team-a',
-    runId: 'run-a',
-    backend: 'ios-instance',
-    leaseProvider: 'limrun',
-    createdAt: 1,
-    heartbeatAt: 1,
-    expiresAt: 60_001,
-  };
+  const runtime = await createTestRuntime({ apiKey: 'lim_test_key' });
+  const lease = iosLease('lease-recovered-ios');
   limrunMockState.iosList.mockResolvedValueOnce({
     getPaginatedItems: () => [{ metadata: { id: 'ios-instance-recovered' } }],
   });
@@ -299,7 +291,7 @@ test('Limrun reclaims a labeled iOS instance without an in-memory session', asyn
 });
 
 test('Limrun Android reverses localhost URL ports through the persistent ADB tunnel', async () => {
-  const runtime = new LimrunRuntime({
+  const runtime = await createTestRuntime({
     apiKey: 'lim_test_key',
   });
 
@@ -326,7 +318,7 @@ test('Limrun Android reverses localhost URL ports through the persistent ADB tun
 test('Limrun keepAlive pings the session client every 30 s until release', async () => {
   vi.useFakeTimers();
   try {
-    const runtime = new LimrunRuntime({ apiKey: 'lim_test_key', keepAlive: true });
+    const runtime = await createTestRuntime({ apiKey: 'lim_test_key', keepAlive: true });
     const lease = androidLease();
     await allocateLimrunDevice(runtime, lease);
     await vi.advanceTimersByTimeAsync(60_000);
@@ -343,7 +335,7 @@ test('Limrun keepAlive pings the session client every 30 s until release', async
 test('Limrun keepAlive is off by default', async () => {
   vi.useFakeTimers();
   try {
-    const runtime = new LimrunRuntime({ apiKey: 'lim_test_key' });
+    const runtime = await createTestRuntime({ apiKey: 'lim_test_key' });
     await allocateLimrunDevice(runtime, androidLease());
     await vi.advanceTimersByTimeAsync(60_000);
     assert.equal(limrunMockState.androidKeepAlive.mock.calls.length, 0);
@@ -359,7 +351,7 @@ test('Limrun keepAlive keeps pinging after the client throws', async () => {
     limrunMockState.androidKeepAlive.mockImplementationOnce(() => {
       throw new Error('socket closed');
     });
-    const runtime = new LimrunRuntime({ apiKey: 'lim_test_key', keepAlive: true });
+    const runtime = await createTestRuntime({ apiKey: 'lim_test_key', keepAlive: true });
     await allocateLimrunDevice(runtime, androidLease());
     await vi.advanceTimersByTimeAsync(60_000);
     assert.equal(limrunMockState.androidKeepAlive.mock.calls.length, 2);
@@ -382,8 +374,12 @@ function androidLease(): DeviceLease {
   };
 }
 
+function iosLease(leaseId: string): DeviceLease {
+  return { ...androidLease(), leaseId, backend: 'ios-instance' };
+}
+
 async function allocateLimrunDevice(
-  runtime: LimrunRuntime,
+  runtime: ReturnType<typeof createLimrunRuntime>,
   lease: DeviceLease,
 ): Promise<DeviceInfo> {
   const allocateLease = runtime.leaseLifecycle.allocate;
@@ -399,14 +395,16 @@ async function allocateLimrunDevice(
 function assertAndroidTunnelLifecycle(openUrl: string): void {
   assert.equal(limrunMockState.androidStartAdbTunnel.mock.calls.length, 1);
   assert.equal(limrunMockState.androidOpenUrl.mock.calls.length, 0);
-  assert.deepEqual(vi.mocked(runCmd).mock.calls[0]?.[1], [
+  // The tunnel was published on the host adb first.
+  assert.deepEqual(vi.mocked(runCmd).mock.calls[0]?.[1], ['connect', '127.0.0.1:62001']);
+  assert.deepEqual(vi.mocked(runCmd).mock.calls[1]?.[1], [
     '-s',
     '127.0.0.1:62001',
     'reverse',
     'tcp:8081',
     'tcp:8081',
   ]);
-  assert.deepEqual(vi.mocked(runCmd).mock.calls[1]?.[1], [
+  assert.deepEqual(vi.mocked(runCmd).mock.calls[2]?.[1], [
     '-s',
     '127.0.0.1:62001',
     'shell',
@@ -418,39 +416,30 @@ function assertAndroidTunnelLifecycle(openUrl: string): void {
     '-d',
     openUrl,
   ]);
-  assert.deepEqual(vi.mocked(runCmd).mock.calls[2]?.[1], [
+  assert.deepEqual(vi.mocked(runCmd).mock.calls[3]?.[1], [
     '-s',
     '127.0.0.1:62001',
     'reverse',
     '--list',
   ]);
-  assert.deepEqual(vi.mocked(runCmd).mock.calls[3]?.[1], [
+  assert.deepEqual(vi.mocked(runCmd).mock.calls[4]?.[1], [
     '-s',
     '127.0.0.1:62001',
     'reverse',
     '--remove',
     'tcp:8081',
   ]);
-  assert.deepEqual(vi.mocked(runCmd).mock.calls[4]?.[1], ['disconnect', '127.0.0.1:62001']);
+  assert.deepEqual(vi.mocked(runCmd).mock.calls[5]?.[1], ['disconnect', '127.0.0.1:62001']);
   assert.equal(limrunMockState.androidTunnelClose.mock.calls.length, 1);
 }
 
 test('Limrun Android syncs direct local artifacts', async () => {
   const apkPath = path.join(mkdtempForTestSync('limrun-install-'), 'app-debug.apk');
   fs.writeFileSync(apkPath, 'apk fixture');
-  const runtime = new LimrunRuntime({
+  const runtime = await createTestRuntime({
     apiKey: 'lim_test_key',
   });
-  const lease: DeviceLease = {
-    leaseId: 'lease-android',
-    tenantId: 'team-a',
-    runId: 'run-a',
-    backend: 'android-instance',
-    leaseProvider: 'limrun',
-    createdAt: 1,
-    heartbeatAt: 1,
-    expiresAt: 60_001,
-  };
+  const lease = androidLease();
 
   try {
     const allocateLease = runtime.leaseLifecycle.allocate;
@@ -460,11 +449,11 @@ test('Limrun Android syncs direct local artifacts', async () => {
     if (!device || typeof device !== 'object') {
       throw new Error('Limrun runtime must return allocated device metadata');
     }
-    const allocatedDevice = device as Parameters<LimrunRuntime['installApp']>[0];
+    const allocatedDevice = device as DeviceInfo;
     assert.equal(allocatedDevice.platform, 'android');
     assert.equal(allocatedDevice.id, 'limrun:android:lease-android');
 
-    const result = await runtime.installApp(allocatedDevice, 'com.example.android', apkPath);
+    const result = await runtime.installApp?.(allocatedDevice, 'com.example.android', apkPath);
 
     assert.equal(limrunMockState.androidSendAsset.mock.calls.length, 0);
     expect(limrunMockState.androidSyncApp).toHaveBeenCalledWith(apkPath, {
@@ -489,18 +478,18 @@ test('Limrun Android syncs direct local artifacts', async () => {
 });
 
 test('Limrun Android shares an in-flight ADB tunnel across concurrent port reverse requests', async () => {
-  const runtime = new LimrunRuntime({ apiKey: 'lim_test_key' });
+  const runtime = await createTestRuntime({ apiKey: 'lim_test_key' });
 
   try {
     await allocateLimrunDevice(runtime, androidLease());
     await Promise.all([
-      runtime.configurePortReverse({
+      runtime.configurePortReverse?.({
         leaseId: 'lease-android',
         devicePort: 8081,
         hostPort: 8081,
         name: 'metro',
       }),
-      runtime.configurePortReverse({
+      runtime.configurePortReverse?.({
         leaseId: 'lease-android',
         devicePort: 8097,
         hostPort: 8097,
@@ -518,19 +507,10 @@ test('Limrun iOS syncs direct local artifacts', async () => {
   const tempRoot = mkdtempForTestSync('agent-device-limrun-install-');
   const ipaPath = path.join(tempRoot, 'Demo.ipa');
   fs.writeFileSync(ipaPath, 'demo');
-  const runtime = new LimrunRuntime({
+  const runtime = await createTestRuntime({
     apiKey: 'lim_test_key',
   });
-  const lease: DeviceLease = {
-    leaseId: 'lease-ios',
-    tenantId: 'team-a',
-    runId: 'run-a',
-    backend: 'ios-instance',
-    leaseProvider: 'limrun',
-    createdAt: 1,
-    heartbeatAt: 1,
-    expiresAt: 60_001,
-  };
+  const lease = iosLease('lease-ios');
 
   try {
     const allocateLease = runtime.leaseLifecycle.allocate;
@@ -541,12 +521,9 @@ test('Limrun iOS syncs direct local artifacts', async () => {
       throw new Error('Limrun runtime must return allocated device metadata');
     }
 
-    const result = await runtime.installApp(
-      device as Parameters<LimrunRuntime['installApp']>[0],
-      'com.example.ios',
-      ipaPath,
-      { relaunch: true },
-    );
+    const result = await runtime.installApp?.(device as DeviceInfo, 'com.example.ios', ipaPath, {
+      relaunch: true,
+    });
 
     assert.equal(limrunMockState.iosInstallApp.mock.calls.length, 0);
     expect(limrunMockState.iosSyncApp).toHaveBeenCalledWith(ipaPath, {
@@ -579,7 +556,7 @@ test('Limrun iOS reads the bundle display name before syncing an app bundle', as
       '</dict></plist>',
     ].join(''),
   );
-  const runtime = new LimrunRuntime({ apiKey: 'lim_test_key' });
+  const runtime = await createTestRuntime({ apiKey: 'lim_test_key' });
 
   try {
     const device = await allocateLimrunDevice(runtime, {
@@ -587,11 +564,7 @@ test('Limrun iOS reads the bundle display name before syncing an app bundle', as
       leaseId: 'lease-ios-app-name',
       backend: 'ios-instance',
     });
-    const result = await runtime.installApp(
-      device as Parameters<LimrunRuntime['installApp']>[0],
-      'com.example.ios',
-      appPath,
-    );
+    const result = await runtime.installApp?.(device as DeviceInfo, 'com.example.ios', appPath);
 
     assert.equal(result?.appName, 'Actual App Name');
   } finally {
@@ -601,19 +574,10 @@ test('Limrun iOS reads the bundle display name before syncing an app bundle', as
 });
 
 test('Limrun Android configures an explicit port reverse', async () => {
-  const runtime = new LimrunRuntime({
+  const runtime = await createTestRuntime({
     apiKey: 'lim_test_key',
   });
-  const lease: DeviceLease = {
-    leaseId: 'lease-android',
-    tenantId: 'team-a',
-    runId: 'run-a',
-    backend: 'android-instance',
-    leaseProvider: 'limrun',
-    createdAt: 1,
-    heartbeatAt: 1,
-    expiresAt: 60_001,
-  };
+  const lease = androidLease();
 
   try {
     const allocateLease = runtime.leaseLifecycle.allocate;
@@ -621,7 +585,7 @@ test('Limrun Android configures an explicit port reverse', async () => {
     await allocateLease(lease);
 
     assert.deepEqual(
-      await runtime.configurePortReverse({
+      await runtime.configurePortReverse?.({
         leaseId: lease.leaseId,
         devicePort: 8097,
         hostPort: 8097,
@@ -634,7 +598,8 @@ test('Limrun Android configures an explicit port reverse', async () => {
         name: 'react-devtools',
       },
     );
-    assert.deepEqual(vi.mocked(runCmd).mock.calls[0]?.[1], [
+    assert.deepEqual(vi.mocked(runCmd).mock.calls[0]?.[1], ['connect', '127.0.0.1:62001']);
+    assert.deepEqual(vi.mocked(runCmd).mock.calls[1]?.[1], [
       '-s',
       '127.0.0.1:62001',
       'reverse',
@@ -647,7 +612,7 @@ test('Limrun Android configures an explicit port reverse', async () => {
 });
 
 test('Limrun Android preserves canonical ADB failure classification', async () => {
-  const runtime = new LimrunRuntime({ apiKey: 'lim_test_key' });
+  const runtime = await createTestRuntime({ apiKey: 'lim_test_key' });
 
   try {
     await allocateLimrunDevice(runtime, androidLease());
@@ -658,13 +623,14 @@ test('Limrun Android preserves canonical ADB failure classification', async () =
     });
 
     await assert.rejects(
-      () =>
-        runtime.configurePortReverse({
+      async () => {
+        await runtime.configurePortReverse?.({
           leaseId: 'lease-android',
           devicePort: 8097,
           hostPort: 8097,
           name: 'react-devtools',
-        }),
+        });
+      },
       (error) =>
         typeof error === 'object' &&
         error !== null &&
@@ -682,19 +648,10 @@ test('Limrun deletes iOS instance when post-create validation fails', async () =
     metadata: { id: 'ios-instance-missing-api' },
     status: { token: 'instance-token' },
   } as never);
-  const runtime = new LimrunRuntime({
+  const runtime = await createTestRuntime({
     apiKey: 'lim_test_key',
   });
-  const lease: DeviceLease = {
-    leaseId: 'lease-ios',
-    tenantId: 'team-a',
-    runId: 'run-a',
-    backend: 'ios-instance',
-    leaseProvider: 'limrun',
-    createdAt: 1,
-    heartbeatAt: 1,
-    expiresAt: 60_001,
-  };
+  const lease = iosLease('lease-ios');
 
   try {
     const allocateLease = runtime.leaseLifecycle.allocate;
@@ -714,19 +671,10 @@ test('Limrun deletes Android instance when post-create validation fails', async 
       apiUrl: 'https://android.example',
     },
   } as never);
-  const runtime = new LimrunRuntime({
+  const runtime = await createTestRuntime({
     apiKey: 'lim_test_key',
   });
-  const lease: DeviceLease = {
-    leaseId: 'lease-android',
-    tenantId: 'team-a',
-    runId: 'run-a',
-    backend: 'android-instance',
-    leaseProvider: 'limrun',
-    createdAt: 1,
-    heartbeatAt: 1,
-    expiresAt: 60_001,
-  };
+  const lease = androidLease();
 
   try {
     const allocateLease = runtime.leaseLifecycle.allocate;
@@ -739,19 +687,10 @@ test('Limrun deletes Android instance when post-create validation fails', async 
 });
 
 test('Limrun keeps session tracked when release fails so release can be retried', async () => {
-  const runtime = new LimrunRuntime({
+  const runtime = await createTestRuntime({
     apiKey: 'lim_test_key',
   });
-  const lease: DeviceLease = {
-    leaseId: 'lease-android',
-    tenantId: 'team-a',
-    runId: 'run-a',
-    backend: 'android-instance',
-    leaseProvider: 'limrun',
-    createdAt: 1,
-    heartbeatAt: 1,
-    expiresAt: 60_001,
-  };
+  const lease = androidLease();
 
   try {
     const allocateLease = runtime.leaseLifecycle.allocate;
@@ -762,20 +701,20 @@ test('Limrun keeps session tracked when release fails so release can be retried'
     await allocateLease(lease);
     limrunMockState.androidDelete.mockRejectedValueOnce(new Error('temporary delete failure'));
 
-    // An unconfirmed delete is reported as such, with the instance still held, rather than as a release.
-    await assert.rejects(
-      () => releaseLease(lease),
-      (error: unknown) => {
-        const details = (error as AppError).details;
-        return (
-          error instanceof AppError &&
-          details?.reason === 'limrun_instance_delete_unconfirmed' &&
-          details.limrunInstanceId === 'android-instance-1' &&
-          details.cause === 'temporary delete failure'
-        );
-      },
-    );
-    assert.deepEqual(await releaseLease(lease), { limrunInstanceId: 'android-instance-1' });
+    const refused = await releaseLease(lease);
+    assert.equal(refused?.release, 'unknown');
+    const error = refused?.error;
+    assert.ok(error instanceof AppError);
+    assert.equal(error.details?.reason, 'limrun_instance_delete_unconfirmed');
+    assert.equal(error.details?.limrunInstanceId, 'android-instance-1');
+    assert.equal(error.details?.cause, 'Limrun organization request failed.');
+    assert.ok(error.cause instanceof AppError);
+    assert.equal(error.cause.details?.reason, 'limrun_api_failed');
+    assert.equal(error.cause.cause, undefined);
+    assert.deepEqual(await releaseLease(lease), {
+      release: 'confirmed',
+      provider: { limrunInstanceId: 'android-instance-1' },
+    });
   } finally {
     await runtime.shutdown();
   }
@@ -791,12 +730,8 @@ const ATTACHED_ANDROID = {
   adbUrl: 'wss://region.limrun.example/v1/android_attached/adb',
 };
 
-function iosLease(leaseId: string): DeviceLease {
-  return { ...androidLease(), leaseId, backend: 'ios-instance' };
-}
-
 test('Limrun drives existing instances without an API key and never deletes them', async () => {
-  const runtime = new LimrunRuntime({
+  const runtime = await createTestRuntime({
     instances: { ios: ATTACHED_IOS, android: ATTACHED_ANDROID },
   });
   const releaseLease = runtime.leaseLifecycle.release;
@@ -809,15 +744,18 @@ test('Limrun drives existing instances without an API key and never deletes them
 
     assert.match(String(ios?.limrunInstanceId), /^attached-[a-f0-9]{12}$/);
     assert.deepEqual(vi.mocked(createIosInstanceClient).mock.calls, [
-      [{ ...ATTACHED_IOS, logLevel: 'warn' }],
+      [{ ...ATTACHED_IOS, logLevel: 'none' }],
     ]);
     assert.deepEqual(vi.mocked(createAndroidInstanceClient).mock.calls, [
-      [{ ...ATTACHED_ANDROID, logLevel: 'warn' }],
+      [{ ...ATTACHED_ANDROID, logLevel: 'none' }],
     ]);
 
     await releaseLease(iosLease('lease-attached-ios'));
     await releaseLease({ ...androidLease(), leaseId: 'lease-attached-android' });
-    assert.equal(await releaseLease(iosLease('lease-before-daemon-restart')), undefined);
+    assert.equal(
+      (await releaseLease(iosLease('lease-before-daemon-restart')))?.release,
+      'confirmed',
+    );
     assert.equal(limrunMockState.androidDisconnect.mock.calls.length, 1);
   } finally {
     await runtime.shutdown();
@@ -836,7 +774,7 @@ test('Limrun drives existing instances without an API key and never deletes them
 });
 
 test('Limrun removes only its own port reverse mappings from an attached Android instance', async () => {
-  const runtime = new LimrunRuntime({ instances: { android: ATTACHED_ANDROID } });
+  const runtime = await createTestRuntime({ instances: { android: ATTACHED_ANDROID } });
   const lease = { ...androidLease(), leaseId: 'lease-attached-android' };
   vi.mocked(runCmd).mockImplementation(async (_command, args) => ({
     stdout: args.includes('--list')
@@ -847,7 +785,7 @@ test('Limrun removes only its own port reverse mappings from an attached Android
   }));
 
   const device = await allocateLimrunDevice(runtime, lease);
-  await runtime.configurePortReverse({
+  await runtime.configurePortReverse?.({
     leaseId: lease.leaseId,
     devicePort: 8097,
     hostPort: 8097,
@@ -866,7 +804,7 @@ test('Limrun removes only its own port reverse mappings from an attached Android
 });
 
 test('Limrun refuses to replace an owner port reverse on an attached Android instance', async () => {
-  const runtime = new LimrunRuntime({ instances: { android: ATTACHED_ANDROID } });
+  const runtime = await createTestRuntime({ instances: { android: ATTACHED_ANDROID } });
   const lease = { ...androidLease(), leaseId: 'lease-attached-android' };
   vi.mocked(runCmd).mockImplementation(async (_command, args) =>
     args.includes('--no-rebind')
@@ -882,16 +820,14 @@ test('Limrun refuses to replace an owner port reverse on an attached Android ins
     'android_port_reverse_rebind_refused';
 
   const device = await allocateLimrunDevice(runtime, lease);
-  await assert.rejects(
-    () =>
-      runtime.configurePortReverse({
-        leaseId: lease.leaseId,
-        devicePort: 8081,
-        hostPort: 8081,
-        name: 'metro',
-      }),
-    isRebindRefusal,
-  );
+  await assert.rejects(async () => {
+    await runtime.configurePortReverse?.({
+      leaseId: lease.leaseId,
+      devicePort: 8081,
+      hostPort: 8081,
+      name: 'metro',
+    });
+  }, isRebindRefusal);
   const interactor = runtime.getInteractor(device);
   if (!interactor) throw new Error('Limrun runtime must return an interactor');
   await assert.rejects(() => interactor.open('exp://127.0.0.1:8081'), isRebindRefusal);
@@ -915,7 +851,7 @@ for (const attached of [false, true]) {
     `Limrun identifies a ${attached ? 'pre-existing' : 'newly allocated'} $model from its instance client`,
     async ({ model, name, appleOs }) => {
       limrunMockState.iosModel = name;
-      const runtime = new LimrunRuntime(
+      const runtime = await createTestRuntime(
         attached
           ? { instances: { ios: ATTACHED_IOS } }
           : { apiKey: 'lim_test_key', iosModel: model },
@@ -940,7 +876,10 @@ for (const attached of [false, true]) {
 }
 
 test('Limrun instance access wins over the API key for its platform only', async () => {
-  const runtime = new LimrunRuntime({ apiKey: 'lim_test_key', instances: { ios: ATTACHED_IOS } });
+  const runtime = await createTestRuntime({
+    apiKey: 'lim_test_key',
+    instances: { ios: ATTACHED_IOS },
+  });
 
   await allocateLimrunDevice(runtime, iosLease('lease-attached-ios'));
   await allocateLimrunDevice(runtime, androidLease());
@@ -956,7 +895,7 @@ test('Limrun instance access wins over the API key for its platform only', async
 });
 
 test('Limrun without an API key refuses operations that need one', async () => {
-  const runtime = new LimrunRuntime({ instances: { ios: ATTACHED_IOS } });
+  const runtime = await createTestRuntime({ instances: { ios: ATTACHED_IOS } });
 
   try {
     await assert.rejects(allocateLimrunDevice(runtime, androidLease()), {
@@ -966,11 +905,11 @@ test('Limrun without an API key refuses operations that need one', async () => {
   } finally {
     await runtime.shutdown();
   }
-  assert.throws(() => new LimrunRuntime({}), /requires an apiKey or instance access/);
+  await assert.rejects(createTestRuntime({}), /requires an apiKey or instance access/);
 });
 
 test('Limrun attaches an existing instance under a consumed field and refuses a refused one', async () => {
-  const runtime = new LimrunRuntime({ instances: { ios: ATTACHED_IOS } });
+  const runtime = await createTestRuntime({ instances: { ios: ATTACHED_IOS } });
   const allocateLease = runtime.leaseLifecycle.allocate;
   if (!allocateLease) throw new Error('Limrun runtime must provide lease allocation');
   try {
@@ -983,6 +922,74 @@ test('Limrun attaches an existing instance under a consumed field and refuses a 
       flags: { providerApp: 'Example.ipa' },
     });
     assert.match(String(ios?.limrunInstanceId), /^attached-[a-f0-9]{12}$/);
+  } finally {
+    await runtime.shutdown();
+  }
+});
+
+test('Limrun runtimes keep their hosts in concurrent deferred Android callbacks', async () => {
+  const host = (owner: string) => ({ env: { SDK_OWNER: owner }, cwd: process.cwd() });
+  const runtimes = await Promise.all(
+    ['first', 'second'].map((owner) => createTestRuntime({ apiKey: 'lim_test_key' }, host(owner))),
+  );
+  vi.mocked(runCmd).mockImplementation(async () => ({
+    stdout: `mCurrentFocus=Window{1 u0 com.${commandHostEnvironment().env.SDK_OWNER}/.MainActivity}`,
+    stderr: '',
+    exitCode: 0,
+  }));
+  try {
+    const sessions = await Promise.all(
+      runtimes.map(async (runtime) => {
+        const device = await allocateLimrunDevice(runtime, androidLease());
+        const session = runtime.getDeviceSession(device);
+        assert.ok(session?.platform === 'android');
+        return session;
+      }),
+    );
+    const results = await withCommandHost(
+      { host: host('foreign'), requestEnv: { SDK_OWNER: 'request' } },
+      () => Promise.all(sessions.map((session) => session.getForegroundApp())),
+    );
+    expect(results.map((app) => app?.appId)).toEqual(['com.first', 'com.second']);
+  } finally {
+    await Promise.all(runtimes.map((runtime) => runtime.shutdown()));
+  }
+});
+
+test('Limrun restart requires evidence of the rental and deletes an attributed instance once', async () => {
+  const runtime = await createTestRuntime({ apiKey: 'lim_test_key' });
+  const lease = iosLease('lease-recovered');
+  const lookup = Promise.withResolvers<LimrunInstancePage>();
+  limrunMockState.iosList.mockImplementationOnce(() => lookup.promise);
+  try {
+    const recovery = runtime.recoverExpiredLease!(lease);
+    lookup.resolve({ getPaginatedItems: () => [] });
+    await expect(recovery).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
+    expect(limrunMockState.iosDelete).not.toHaveBeenCalled();
+    limrunMockState.iosList.mockResolvedValueOnce({
+      getPaginatedItems: () => [{ metadata: { id: 'recovered-instance' } }],
+    });
+    await runtime.recoverExpiredLease!(lease);
+    expect(limrunMockState.iosDelete.mock.calls.map(([id]) => id)).toEqual(['recovered-instance']);
+  } finally {
+    await runtime.shutdown();
+  }
+});
+
+test('a definitive Limrun create refusal leaves the lease free without a lookup', async () => {
+  const runtime = await createTestRuntime({ apiKey: 'lim_test_key' });
+  const lease = iosLease('lease-rejected-create');
+  limrunMockState.iosCreate.mockRejectedValueOnce(
+    Object.assign(new Error('quota'), { status: 429 }),
+  );
+  try {
+    await expect(runtime.leaseLifecycle.allocate!(lease)).rejects.toMatchObject({
+      details: { reason: 'limrun_api_rate_limited', releaseStatus: 'confirmed' },
+    });
+    await expect(runtime.leaseLifecycle.allocate!(lease)).resolves.toMatchObject({
+      limrunInstanceId: 'ios-instance-1',
+    });
+    expect(limrunMockState.iosList).not.toHaveBeenCalled();
   } finally {
     await runtime.shutdown();
   }

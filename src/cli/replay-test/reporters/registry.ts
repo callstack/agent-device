@@ -1,6 +1,6 @@
 import type { ReplaySuiteResult } from '@agent-device/contracts/replay';
 import type { RequestProgressEvent } from '@agent-device/contracts/progress';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, errorMessage } from '@agent-device/kernel/errors';
 import { createCustomReplayTestReporter } from './custom.ts';
 import { createDefaultReplayTestReporter, readCommandProgressWriter } from './default.ts';
 import { getReplayTestExitCode } from './format.ts';
@@ -58,11 +58,11 @@ export function runReplayTestReporterProgress(
         // that returns a promise anyway has its rejection surfaced here so it cannot
         // crash the CLI with an unhandled rejection.
         void result.catch((error: unknown) =>
-          reportReplayTestReporterHookError(reporter, hookName, context, error),
+          reportProgressError(context, error, { reporter, hookName }),
         );
       }
     } catch (error) {
-      reportReplayTestReporterHookError(reporter, hookName, context, error);
+      reportProgressError(context, error, { reporter, hookName });
     }
   }
 }
@@ -82,12 +82,7 @@ export function runReplayTestCommandProgress(
     if (writer) writer(message, context);
     else context.stderr.write(escapeTerminalText(`${message}\n`));
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    try {
-      context.stderr.write(escapeTerminalText(`Command progress failed: ${reason}\n`));
-    } catch {
-      // A stderr that cannot be written has nowhere left to report to.
-    }
+    reportProgressError(context, error);
   }
 }
 
@@ -108,16 +103,23 @@ function invokeReplayTestReporterLiveHook(
   }
 }
 
-function reportReplayTestReporterHookError(
-  reporter: ReplayTestReporter,
-  hookName: ReplayTestReporterLiveHook,
+function reportProgressError(
   context: ReplayTestReporterContext,
   error: unknown,
+  hook?: { reporter: ReplayTestReporter; hookName: ReplayTestReporterLiveHook },
 ): void {
-  const message = error instanceof Error ? error.message : String(error);
-  context.stderr.write(
-    escapeTerminalText(`Reporter ${reporter.name} ${String(hookName)} failed: ${message}\n`),
-  );
+  let message: string;
+  try {
+    message = String(errorMessage(error));
+  } catch {
+    message = 'Unprintable error';
+  }
+  try {
+    const source = hook ? `Reporter ${hook.reporter.name} ${hook.hookName}` : 'Command progress';
+    context.stderr.write(escapeTerminalText(`${source} failed: ${message}\n`));
+  } catch {
+    // A failed diagnostic must not interrupt later reporters or cause an unhandled rejection.
+  }
 }
 
 export function getReplayTestReporterExitCode(

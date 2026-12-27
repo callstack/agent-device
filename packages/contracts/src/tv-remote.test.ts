@@ -24,6 +24,8 @@ test('Vega TV remote mapping covers the shared button contract', () => {
       menu: 'KEY_MENU',
       home: 'KEY_HOMEPAGE',
       back: 'KEY_BACK',
+      'channel-up': 'KEY_CHANNELUP',
+      'channel-down': 'KEY_CHANNELDOWN',
     },
   );
 });

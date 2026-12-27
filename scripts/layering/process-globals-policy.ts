@@ -17,9 +17,6 @@ const PROCESS_ENTRIES = new Set([
   'packages/react-native/src/companion/client-companion-tunnel-worker.ts',
   'packages/maestro/src/daemon-port/run-script-child.ts',
   'packages/maestro/src/daemon-port/run-script-http-child.ts',
-  // Released SDK defaults; #3759 removes these captures in 0.22.
-  'packages/host-kit/src/local-artifact-adapter.ts',
-  'src/sdk/host.ts',
   'src/mcp/command-tools.ts',
   'packages/daemon-client/src/index.ts',
   'packages/daemon-client/src/daemon-client-ensure.ts',
@@ -32,7 +29,6 @@ const PROCESS_ENTRIES = new Set([
 const COMMAND_HOST_BOUNDARIES = new Set([
   'packages/host-kit/src/internal/exec.ts',
   'packages/platform-apple/src/core/tool-provider.ts',
-  'packages/platform-linux/src/tool-provider.ts',
   'src/platform-runtime-android-adb-host.ts',
 ]);
 // Presentation packages take terminal facts as input, so they reach no process member at all.

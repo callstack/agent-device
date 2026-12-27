@@ -96,6 +96,8 @@ extension RunnerTests {
 
       _ = activateTarget(bundleId: "com.example.app", reason: "bundle_changed")
 
+      XCTAssertTrue(snapshotXCTestPenaltyWarmupExemption.consume())
+      XCTAssertFalse(snapshotXCTestPenaltyWarmupExemption.consume())
       XCTAssertEqual(RunnerTargetActivationSpy.activationCount, 0)
       XCTAssertLessThan(measureStabilizationDuration(), firstInteractionAfterActivateDelay / 2)
       XCTAssertNil(firstInteractionWindow)
@@ -134,6 +136,8 @@ extension RunnerTests {
 
       _ = activateTarget(bundleId: "com.example.app", reason: "bundle_changed")
 
+      XCTAssertTrue(snapshotXCTestPenaltyWarmupExemption.consume())
+      XCTAssertFalse(snapshotXCTestPenaltyWarmupExemption.consume())
       XCTAssertLessThan(measureStabilizationDuration(), firstInteractionAfterActivateDelay / 2)
     }
   }
@@ -147,6 +151,7 @@ extension RunnerTests {
 
       _ = activateTarget(bundleId: "com.example.b", reason: "bundle_changed")
 
+      XCTAssertFalse(snapshotXCTestPenaltyWarmupExemption.isPending)
       XCTAssertEqual(firstInteractionWindow?.origin, .activation)
       XCTAssertGreaterThanOrEqual(
         measureStabilizationDuration(),
@@ -222,6 +227,7 @@ extension RunnerTests {
 
       _ = activateTarget(bundleId: "com.example.app", reason: "bundle_changed")
 
+      XCTAssertFalse(snapshotXCTestPenaltyWarmupExemption.isPending)
       XCTAssertEqual(RunnerTargetActivationSpy.activationCount, 1)
       XCTAssertEqual(firstInteractionWindow?.origin, .activation)
       XCTAssertGreaterThanOrEqual(

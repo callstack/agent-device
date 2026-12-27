@@ -1,4 +1,5 @@
 import {
+  type RuntimeOwnerRef,
   type DeviceBinding,
   type RuntimeOperationFact,
   PLATFORM_RUNTIME_REASONS,
@@ -29,6 +30,7 @@ import { settingsRuntimeOperationFacts } from '@agent-device/contracts/settings-
 import { systemButtonRuntimeOperationFacts } from '@agent-device/contracts/system-button-runtime';
 import { clipboardRuntimeOperationFacts } from '@agent-device/contracts/clipboard-runtime';
 import { keyboardRuntimeOperationFacts } from '@agent-device/contracts/keyboard-runtime';
+import { voiceOverRuntimeOperationFacts } from '@agent-device/contracts/voiceover-runtime';
 import { orientationRuntimeOperationFacts } from '@agent-device/contracts/orientation-runtime';
 import { audioProbeRuntimeOperationFacts } from '@agent-device/contracts/audio-probe-runtime';
 import { perfRuntimeOperationFacts } from '@agent-device/contracts/perf-runtime';
@@ -49,10 +51,13 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { createHarmonyAppLogRuntime } from './logs/runtime.ts';
 import { createHarmonyPerfOperations } from './perf/runtime.ts';
 import {
+  createHarmonyRecordingHost,
   createHarmonyScreenRecordingOperations,
   harmonyScreenRecordingFacts,
 } from './recording/runtime.ts';
 import { probeHarmonyForegroundBundle, readHarmonyAppState } from './app-state.ts';
+import type { HarmonyToolbox } from './toolbox.ts';
+import type { HarmonyHdcRunner } from './hdc.ts';
 import { requireHarmonyPlainLaunchArgs, verifyHarmonyOpenForeground } from './app-lifecycle.ts';
 import {
   bindLocalDirectApplicationLifecycle,
@@ -64,7 +69,6 @@ import {
   harmonyAppDeploymentFacts,
 } from './deployment/runtime.ts';
 
-const owner = localRuntimeOwner('harmonyos');
 const elementTextUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
   'HarmonyOS reads element text from the captured tree only.',
@@ -134,11 +138,11 @@ function harmonyLifecycleFacts(device: DeviceInfo) {
 /**
  * The HarmonyOS lifecycle binding: the shared direct dispatch, plus a foreground verification
  * after each open. `aa start` reports an accepted launch, not a visible app, so the verification
- * turns a launch that a lock screen kept invisible into a typed fact on the outcome, and into a
- * hard failure under `open --foreground`.
+ * turns a launch that a lock screen kept invisible into a typed fact on the outcome.
  */
 function harmonyOpenVerifiedLifecycle(params: {
   host: { resolve: LocalApplicationLifecycleInteractorResolver };
+  hdc: HarmonyHdcRunner;
   device: DeviceInfo;
   signal: AbortSignal;
   readForegroundBundle?: DirectApplicationLifecycleParams['readForegroundBundle'];
@@ -156,6 +160,7 @@ function harmonyOpenVerifiedLifecycle(params: {
     openApplication: async (input) => {
       requireHarmonyPlainLaunchArgs(input.execution.launchArgs);
       return await verifyHarmonyOpenForeground(
+        params.hdc,
         input,
         await direct.openApplication(input),
         params.device,
@@ -224,8 +229,13 @@ const audioProbeUnavailable = unavailableFact(
   'audio is supported for web browser sessions, macOS sessions, iOS simulators, and Android emulators on macOS hosts',
 );
 
-export function createHarmonyPlatformRuntime(host: PlatformRuntimeHost): PlatformRuntimeOwner {
-  const appLogs = createHarmonyAppLogRuntime(host);
+export function createHarmonyPlatformRuntime(
+  host: PlatformRuntimeHost,
+  toolbox: HarmonyToolbox,
+  owner: RuntimeOwnerRef = localRuntimeOwner('harmonyos'),
+  ownsDevice: PlatformRuntimeOwner['ownsDevice'] = (device) => device.platform === 'harmonyos',
+): PlatformRuntimeOwner {
+  const appLogs = createHarmonyAppLogRuntime(host, toolbox, owner);
   const inspectFacts = async (device: Parameters<typeof appLogs.inspectFacts>[0]) => {
     const logs = await appLogs.inspectFacts(device);
     const deployment = harmonyAppDeploymentFacts(device);
@@ -302,6 +312,10 @@ export function createHarmonyPlatformRuntime(host: PlatformRuntimeHost): Platfor
         setFoldPose: harmonyPlatformLeafUnavailable,
         // HDC has no telephony control to simulate a call or text message.
         sendTelephonyEvent: harmonyPlatformLeafUnavailable,
+        pullDebugCrashes: unavailableFact(
+          PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
+          'debug crashes targets physical iOS devices.',
+        ),
         // HarmonyOS has no trigger-app-event implementation.
         ...appEventRuntimeOperationFacts({ triggerAppEvent: harmonyPlatformLeafUnavailable }),
         ...settingsRuntimeOperationFacts({
@@ -319,6 +333,7 @@ export function createHarmonyPlatformRuntime(host: PlatformRuntimeHost): Platfor
         ...orientationRuntimeOperationFacts({ orientation: harmonyPlatformLeafUnavailable }),
         ...tvRemoteRuntimeOperationFacts({ tvRemote: harmonyPlatformLeafUnavailable }),
         // HDC drives dismissal and the enter key; any other keyboard operation is a leaf gap.
+        ...voiceOverRuntimeOperationFacts(harmonyPlatformLeafUnavailable),
         ...keyboardRuntimeOperationFacts({
           unsupported: harmonyPlatformLeafUnavailable,
           status: harmonyKeyboardStatusUnavailable,
@@ -349,7 +364,7 @@ export function createHarmonyPlatformRuntime(host: PlatformRuntimeHost): Platfor
   };
   return Object.freeze({
     owner,
-    ownsDevice: (device) => device.platform === 'harmonyos',
+    ownsDevice,
     inspectFacts,
     bind: async (request) => {
       const logs = await appLogs.bind(request);
@@ -362,20 +377,20 @@ export function createHarmonyPlatformRuntime(host: PlatformRuntimeHost): Platfor
         operations: Object.freeze({
           ...logs.operations,
           ...createHarmonyAppDeploymentOperations({
-            commands: host.commands,
+            toolbox,
             device: request.device,
             signal: request.scope.signal,
           }),
           ...(facts.operations.appState.available
             ? {
                 appState: async () =>
-                  await readHarmonyAppState(request.device, request.scope.signal),
+                  await readHarmonyAppState(toolbox.hdc, request.device, request.scope.signal),
               }
             : {}),
           ensureReady: async () => ({ ...request.device, booted: true }),
           ...(recordingFacts.available
             ? createHarmonyScreenRecordingOperations({
-                host,
+                host: createHarmonyRecordingHost(host, toolbox),
                 device: request.device,
                 owner,
                 signal: request.scope.signal,
@@ -399,7 +414,7 @@ export function createHarmonyPlatformRuntime(host: PlatformRuntimeHost): Platfor
           }),
           ...whenAdmitted(facts.operations.perfFrames, () =>
             createHarmonyPerfOperations({
-              resolveHost: () => host.perf.harmony,
+              hdc: toolbox.hdc,
               device: request.device,
             }),
           ),
@@ -407,16 +422,19 @@ export function createHarmonyPlatformRuntime(host: PlatformRuntimeHost): Platfor
             request.scope.signal.throwIfAborted();
             const { listHarmonyApps } = await import('./app-lifecycle.ts');
             return (
-              await listHarmonyApps(input.device, input.filter, { signal: request.scope.signal })
+              await listHarmonyApps(toolbox.hdc, input.device, input.filter, {
+                signal: request.scope.signal,
+              })
             ).map((app) => ({ id: app.package, name: app.name }));
           },
           ...availableApplicationLifecycleOperations(
             harmonyOpenVerifiedLifecycle({
+              hdc: toolbox.hdc,
               host: host.localInteractors,
               device: request.device,
               signal: request.scope.signal,
               readForegroundBundle: (signal, requestDeadlineAtMs) =>
-                probeHarmonyForegroundBundle(request.device, signal, {
+                probeHarmonyForegroundBundle(toolbox.hdc, request.device, signal, {
                   deadlineAtMs: requestDeadlineAtMs,
                 }),
             }),

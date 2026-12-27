@@ -61,6 +61,46 @@ extension RunnerTests {
     XCTAssertNil(xctestRecordedFailureResponse(command: tapCommand, response: runnerFatalResponse))
   }
 
+  func testResolvedIosSurfaceDecodesSpringboardOnly() throws {
+    let springboard = try runnerCommandFixture(#"{"command":"snapshot","surface":"springboard"}"#)
+    XCTAssertEqual(springboard.resolvedIosSurface, .springboard)
+
+    let defaultApp = try runnerCommandFixture(#"{"command":"snapshot","surface":"app"}"#)
+    XCTAssertNil(defaultApp.resolvedIosSurface)
+
+    let absent = try runnerCommandFixture(#"{"command":"snapshot"}"#)
+    XCTAssertNil(absent.resolvedIosSurface)
+
+    let frontmost = try runnerCommandFixture(#"{"command":"snapshot","surface":"frontmost-app"}"#)
+    XCTAssertNil(frontmost.resolvedIosSurface)
+
+    let desktop = try runnerCommandFixture(#"{"command":"snapshot","surface":"desktop"}"#)
+    XCTAssertNil(desktop.resolvedIosSurface)
+  }
+
+  @MainActor
+  func testPrepareActiveCommandContextRejectsUnsupportedRunnerSurfacesAndLifecycleCommands() throws {
+    for rawSurface in ["desktop", "frontmost-app"] {
+      let invalid = try runnerCommandFixture(#"{"command":"snapshot","surface":"\#(rawSurface)"}"#)
+      guard case .response(let response) = prepareActiveCommandContext(command: invalid) else {
+        return XCTFail("unsupported runner surface \(rawSurface) must fail closed with INVALID_ARGS")
+      }
+      XCTAssertFalse(response.ok)
+      XCTAssertEqual(response.error?.code, "INVALID_ARGS")
+    }
+
+    for lifecycleCommand in ["activate", "terminate"] {
+      let command = try runnerCommandFixture(
+        #"{"command":"\#(lifecycleCommand)","surface":"springboard"}"#
+      )
+      guard case .response(let response) = prepareActiveCommandContext(command: command) else {
+        return XCTFail("\(lifecycleCommand) with springboard surface must fail closed with INVALID_ARGS")
+      }
+      XCTAssertFalse(response.ok)
+      XCTAssertEqual(response.error?.code, "INVALID_ARGS")
+    }
+  }
+
   // Simulator-only from here to the matching #endif: these launch the host app, route through
   // SpringBoard, or assert the iOS-only alert/system-modal branches. Tests outside the
   // `os(iOS)` regions in this file are pure runner decisions and also run on the macOS host

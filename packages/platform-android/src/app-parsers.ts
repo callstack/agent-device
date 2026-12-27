@@ -29,6 +29,18 @@ export const ANDROID_FOCUS_MARKERS = [
   'mResumedActivity:',
   'ResumedActivity:',
 ] as const;
+
+/**
+ * The dumps that say which window has the focus and which activity is resumed. Never plain
+ * `dumpsys window` or `dumpsys activity`: after an ANR, both print the state saved at that ANR
+ * (`LAST ANR`) before the live one, so their first focus line names the app that hung.
+ */
+export const ANDROID_WINDOW_FOCUS_DUMPS = [
+  ['dumpsys', 'window', 'windows'],
+  ['dumpsys', 'window', 'displays'],
+] as const;
+export const ANDROID_RESUMED_ACTIVITY_DUMPS = [['dumpsys', 'activity', 'activities']] as const;
+
 /** A process name keeps its `:suffix`: `android:process=":worker"` runs as `<package>:worker`. */
 const ANDROID_ANR_TITLE_PATTERN = /\bApplication Not Responding:\s*([A-Za-z0-9_.:]+)/i;
 const ANDROID_PROCESS_PATTERN = /\b([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+(?::[A-Za-z0-9_.]+)?)/;
@@ -44,6 +56,18 @@ export function parseAndroidComponent(
 ): { package: string; activity: string } | null {
   const match = ANDROID_COMPONENT_PATTERN.exec(segment);
   return match?.[1] && match[2] ? { package: match[1], activity: match[2] } : null;
+}
+
+export function isAmStartError(stdout: string, stderr: string): boolean {
+  return `${stdout}\n${stderr}`.split('\n').some((line) => {
+    const normalized = line.toLowerCase();
+    return (
+      normalized.startsWith('error:') &&
+      (normalized.includes('activity not started') ||
+        normalized.includes('unable to resolve intent') ||
+        normalized.includes('activity class'))
+    );
+  });
 }
 
 export function parseAndroidLaunchablePackages(stdout: string): string[] {
@@ -232,4 +256,18 @@ export function resolveAndroidProcessOwner(
     records.filter((record) => record.process === processName).flatMap((record) => record.packages),
   );
   return owners.size === 1 ? [...owners][0] : undefined;
+}
+
+/**
+ * Reads the default display's `cur=` size from `dumpsys window displays`. It is the space input
+ * coordinates use: it follows the rotation and a `wm size` override, which `init=` does not.
+ */
+export function parseAndroidDisplaySize(
+  stdout: string,
+): { width: number; height: number } | undefined {
+  const defaultDisplay = stdout
+    .split(/^\s*Display: mDisplayId=/m)
+    .find((section) => /^0\b/.test(section));
+  const match = /\bcur=(\d+)x(\d+)/.exec(defaultDisplay ?? '');
+  return match ? { width: Number(match[1]), height: Number(match[2]) } : undefined;
 }

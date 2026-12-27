@@ -47,7 +47,6 @@ try {
     await client.apps.open({
       app: 'com.callstack.agentdevicelab',
       url: 'agent-device-test-app:///form',
-      foreground: true,
     });
     opened = true;
   });
@@ -58,6 +57,7 @@ try {
         app: 'com.callstack.agentdevicelab',
         url: 'agent-device-test-app:///form',
         relaunch: true,
+        snapshot: false,
       }),
     );
   }

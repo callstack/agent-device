@@ -198,3 +198,35 @@ test('rejects invalid actions, missing sessions, and incoherent lifecycle transi
     }),
   ).toMatchObject({ ok: false, error: { message: 'trace already in progress' } });
 });
+
+test('only the tenant that started a trace stops it', () => {
+  const { session, sessionStore } = fixture();
+  const asTenant = (positionals: string[], tenantId: string): DaemonRequest => ({
+    ...request(positionals),
+    meta: { tenantId },
+  });
+  handleTraceCommand({
+    host: createTestHostEnvironment(),
+    req: asTenant(['start'], 'tenant-a'),
+    sessionName: session.name,
+    sessionStore,
+  });
+
+  expect(() =>
+    handleTraceCommand({
+      host: createTestHostEnvironment(),
+      req: asTenant(['stop'], 'tenant-b'),
+      sessionName: session.name,
+      sessionStore,
+    }),
+  ).toThrow(expect.objectContaining({ details: { reason: 'TENANT_OUTPUT_MISMATCH' } }));
+  expect(session.trace).toBeDefined();
+  expect(
+    handleTraceCommand({
+      host: createTestHostEnvironment(),
+      req: asTenant(['stop'], 'tenant-a'),
+      sessionName: session.name,
+      sessionStore,
+    }),
+  ).toMatchObject({ ok: true, data: { trace: 'stopped' } });
+});

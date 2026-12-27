@@ -1,6 +1,10 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { captureScrollEdgeState, readScrollEdgeState } from '../scroll-edge-state.ts';
+import {
+  captureScrollEdgeState,
+  readScrollContainerTarget,
+  readScrollEdgeState,
+} from '../scroll-edge-state.ts';
 import { scrollNode, windowRoot } from './scroll-edge-state-fixtures.ts';
 
 /**
@@ -51,13 +55,20 @@ test('readScrollEdgeState: a tree with no scroll container reports no frame to c
   assert.equal(state.containerRect, undefined);
 });
 
-test('readScrollEdgeState: a zero-area scrollable resolves to no container and therefore no frame', async () => {
-  const state = await readScrollEdgeState(
-    [windowRoot(), scrollNode(1, { hiddenContentBelow: true, rect: { ...CONTAINER, height: 0 } })],
-    'bottom',
-  );
-
-  assert.equal(state.containerRect, undefined);
+test.each([
+  { ...CONTAINER, height: 0 },
+  { ...CONTAINER, x: Number.NaN },
+  { ...CONTAINER, y: Number.MAX_VALUE, height: Number.MAX_VALUE },
+  {
+    x: -Number.MAX_VALUE / 2,
+    y: -Number.MAX_VALUE / 2,
+    width: Number.MAX_VALUE,
+    height: Number.MAX_VALUE,
+  },
+])('unusable geometry cannot select a scroll container or reach the runner (%#)', async (rect) => {
+  const nodes = [windowRoot(), scrollNode(1, { hiddenContentBelow: true, rect })];
+  assert.equal((await readScrollEdgeState(nodes, 'bottom')).containerRect, undefined);
+  assert.deepEqual(await readScrollContainerTarget(nodes, 'bottom', true), {});
 });
 
 /**
@@ -76,4 +87,32 @@ test('readScrollEdgeState answers what captureScrollEdgeState answers for the sa
   assert.equal(read.canScroll, captured.canScroll);
   assert.deepEqual(read.containerRect, captured.containerRect);
   assert.equal(read.fingerprint, captured.fingerprint);
+});
+
+test('a broad capture keeps the named side list when another list occupies the center', async () => {
+  const side = { x: 0, y: 100, width: 120, height: 600 };
+  const frame = [
+    windowRoot(),
+    scrollNode(1, {
+      label: 'Messages',
+      identifier: 'shared-list',
+      rect: side,
+      hiddenContentBelow: true,
+    }),
+    scrollNode(2, {
+      label: 'Inbox',
+      rect: { x: 120, y: 100, width: 280, height: 600 },
+      hiddenContentBelow: true,
+    }),
+  ];
+  const state = await captureScrollEdgeState({
+    edge: 'bottom',
+    target: { preferredScope: 'Messages', avoidOverlays: true },
+    captureNodes: async (scope) => {
+      assert.equal(scope, undefined);
+      return frame;
+    },
+  });
+  assert.equal(state.scope, 'Messages');
+  assert.deepEqual(state.containerRect, side);
 });
