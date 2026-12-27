@@ -18,11 +18,11 @@ import { reconcileStartEvidence } from './start-reconciliation.ts';
 type Transport = Awaited<ReturnType<PlatformRuntimeHost['screenRecording']['android']['resolve']>>;
 
 /**
- * The one reduced-size recorder a logical chunk may dispatch after the encoder refuses the native
- * size. Every launch of that chunk shares it, across directories and the rotation's sequential
- * relaunch.
+ * Whether a launch may still dispatch the chunk's one reduced-size recorder after an encoder
+ * refusal. A launch beside a live recorder may not: its refusal can mean only that the device has no
+ * second encoder.
  */
-export type ReducedSizeRetry = { state: 'available' | 'spent' };
+export type ReducedSizeRetry = { state: 'available' | 'unavailable' };
 
 export async function startInitialTransaction(params: {
   transport: Transport;
@@ -100,8 +100,8 @@ function launchesAfter(
   reducedRetry: ReducedSizeRetry,
 ): readonly ChunkLaunch[] {
   if (!(error instanceof AppError) || error.details?.encoderRefused !== true) return remaining;
-  if (reducedRetry.state === 'spent') return [];
-  reducedRetry.state = 'spent';
+  if (reducedRetry.state === 'unavailable') return [];
+  reducedRetry.state = 'unavailable';
   return [{ remotePath, size: 'reduced' }, ...remaining];
 }
 

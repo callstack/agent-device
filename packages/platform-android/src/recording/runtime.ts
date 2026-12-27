@@ -163,9 +163,9 @@ async function startAndroidRecording(params: {
   const launchRotationChunk = async (
     previous: NativeChunk,
   ): Promise<Readonly<{ chunk: NativeChunk; previousStopped: boolean }>> => {
-    const reducedRetry: ReducedSizeRetry = { state: 'available' };
     try {
-      return { chunk: await launchChunk(previous, reducedRetry), previousStopped: false };
+      const chunk = await launchChunk(previous, { state: 'unavailable' });
+      return { chunk, previousStopped: false };
     } catch (concurrentStartError) {
       // The stop refused this rotation before it dispatched anything. It must not retire the chunk
       // being replaced either: the stop owns that recorder now.
@@ -180,7 +180,10 @@ async function startAndroidRecording(params: {
       // gone means the recorder ended on its own, and that disclosure must survive this rotation.
       if (!(await stopChunk(transport, previous))) retiredActiveRecorder = true;
       try {
-        return { chunk: await launchChunk(previous, reducedRetry), previousStopped: true };
+        return {
+          chunk: await launchChunk(previous, { state: 'available' }),
+          previousStopped: true,
+        };
       } catch (sequentialStartError) {
         throw sequentialStartError instanceof Error ? sequentialStartError : concurrentStartError;
       }
