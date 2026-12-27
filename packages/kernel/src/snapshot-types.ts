@@ -145,6 +145,12 @@ export type SnapshotCoveringNode = {
    */
   persistentBar?: true;
   /**
+   * Set only by the touch receiver check, when the element a touch reaches lies inside the target's
+   * rect. That element can be the target's own content, a nested control or an overlay. The
+   * occlusion scan never sets it, because a cover it finds is a separate element.
+   */
+  insideTarget?: true;
+  /**
    * Set when the cover is a persistent bar and scrolling can reveal the covered node clear of the
    * bar: a scrollable ancestor of the node reports hidden content toward the bar
    * (`hiddenContentBelow` with its frame reaching above the bar, or `hiddenContentAbove` with its

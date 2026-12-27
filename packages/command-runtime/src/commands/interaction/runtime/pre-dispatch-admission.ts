@@ -516,6 +516,7 @@ function coveredRefusal(
     kind: 'element',
     ...(name ? { label: name.slice(0, SNAPSHOT_COVERING_LABEL_MAX_LENGTH) } : {}),
     rect: receiver.rect,
+    ...(isCapturedRectWithin(receiver.rect, node.rect) ? { insideTarget: true as const } : {}),
   };
   return buildCoveredInteractionError({
     label: selector !== undefined ? `Selector ${selector}` : `Ref ${ref ?? `@${node.ref}`}`,

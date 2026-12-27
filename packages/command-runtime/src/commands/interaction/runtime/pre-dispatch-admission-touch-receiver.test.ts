@@ -112,7 +112,7 @@ test('a press that reaches a named element inside the target names the change th
     assert.equal(details?.dispatched, 'no');
     assert.match(
       String(details?.hint),
-      /^Covered by the element "increment-content" at \(28, 614 346x44\), which lies inside the target's own frame/,
+      /^Covered by the element "increment-content" at \(28, 614 346x44\), which lies inside the target's frame/,
     );
     return true;
   });

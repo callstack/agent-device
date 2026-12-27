@@ -92,8 +92,7 @@ export function sparseFindRefusal(verdict: SnapshotQualityVerdict) {
 }
 
 /** The part of a covered node a refusal reports. */
-type CoveredNodeFacts = Pick<SnapshotAddressableNode, 'ref' | 'interactionBlocked' | 'coveredBy'> &
-  Partial<Pick<SnapshotAddressableNode, 'rect'>>;
+type CoveredNodeFacts = Pick<SnapshotAddressableNode, 'ref' | 'interactionBlocked' | 'coveredBy'>;
 
 /**
  * The whole `error.details` shape of a covered refusal, shared by every producer (the interaction
@@ -109,7 +108,7 @@ export function coveredInteractionDetails(
   const coveredBy = node.coveredBy;
   return {
     reason: INTERACTION_ERROR_REASONS.targetCovered.reason,
-    hint: coveredInteractionHint(coveredBy, node.rect),
+    hint: coveredInteractionHint(coveredBy),
     ...(subject.selector ? { selector: subject.selector } : {}),
     ref: `@${node.ref}`,
     interactionBlocked: node.interactionBlocked,
@@ -124,10 +123,7 @@ export function coveredInteractionDetails(
  * its own module alone — reaching a snapshot module for one string would make every importer of the
  * reason vocabulary evaluate the snapshot presentation eagerly.
  */
-function coveredInteractionHint(
-  coveredBy: SnapshotCoveringNode | undefined,
-  targetRect: Rect | undefined,
-): string {
+function coveredInteractionHint(coveredBy: SnapshotCoveringNode | undefined): string {
   if (!coveredBy) {
     return 'Use a different visible target, scroll it clear of the overlay, or inspect with snapshot/screenshot before retrying.';
   }
@@ -137,31 +133,18 @@ function coveredInteractionHint(
       'or inspect with snapshot/screenshot before retrying.'
     );
   }
-  if (coveredBy.label && isRectInside(coveredBy.rect, targetRect)) {
-    // A named element inside the target's frame is usually the target's own content, such as a
-    // decorative child with its own identifier (#5378): no dismissal or scroll moves it.
+  if (coveredBy.insideTarget) {
     return (
-      `Covered by ${describeCoverForHint(coveredBy)}, which lies inside the target's own frame, ` +
-      'so no dismissal or scroll moves it. If it is part of the target and carries an identifier ' +
-      'of its own, give that identifier to the pressable element instead; if it is a control of ' +
-      'its own, act on it. Inspect with snapshot/screenshot before retrying.'
+      `Covered by ${describeCoverForHint(coveredBy)}, which lies inside the target's frame. ` +
+      'If it is part of the target, dismissing or scrolling cannot help: move any identifier set ' +
+      'inside the target onto the pressable element. If it is a control of its own, act on it. ' +
+      'If it is an overlay such as a dialog or toast, dismiss it. ' +
+      'Inspect with snapshot/screenshot before retrying.'
     );
   }
   return (
     `Covered by ${describeCoverForHint(coveredBy)}. Dismiss or close that element, ` +
     'scroll the target clear of it, or inspect with snapshot/screenshot before retrying.'
-  );
-}
-
-/** Whether the cover's rect lies within the target's, half a point of rounding either way. */
-function isRectInside(cover: Rect | undefined, target: Rect | undefined): boolean {
-  if (!cover || !target) return false;
-  const slack = 0.5;
-  return (
-    cover.x >= target.x - slack &&
-    cover.y >= target.y - slack &&
-    cover.x + cover.width <= target.x + target.width + slack &&
-    cover.y + cover.height <= target.y + target.height + slack
   );
 }
 
