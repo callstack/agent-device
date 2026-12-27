@@ -32,7 +32,11 @@ import {
   IOS_SIMULATOR,
   unavailableDeploymentSnapshotAndShutdownOperationFacts,
 } from '@agent-device/test-kit';
-import { makeIosSession, makeMacOsSession } from '../../__tests__/support/session-factories.ts';
+import {
+  makeAndroidSession,
+  makeIosSession,
+  makeMacOsSession,
+} from '../../__tests__/support/session-factories.ts';
 import { activateCompleteRefFrame, expireRefFrame } from '../../core/ref-frame.ts';
 
 /**
@@ -546,6 +550,69 @@ test('bound scroll --until reports the passes it spent and the selector it stopp
   assert.equal(result.passes, 2);
   assert.deepEqual(scrolls, ['down', 'down']);
   assert.match(String(result.message), /Scrolled down 2 passes until label=Email was visible/);
+});
+
+/** Scrolls an Android list whose target is on screen from the second capture on. */
+async function runAndroidUntil(
+  appBundleId: string | undefined,
+  foregrounds: (string | undefined)[],
+) {
+  const counts = { captures: 0, scrolls: 0 };
+  const outcome = await runScroll(
+    ['down'],
+    { until: 'label=Email', ...(appBundleId === undefined ? {} : { appBundleId }) },
+    {
+      captureSnapshot: async () => {
+        const foregroundWindowPackage = foregrounds[counts.captures];
+        counts.captures += 1;
+        return {
+          backend: 'android',
+          nodes: untilNodes(counts.captures === 1 ? 2400 : 300, true),
+          androidSnapshot: {
+            backend: 'android-helper',
+            ...(foregroundWindowPackage === undefined ? {} : { foregroundWindowPackage }),
+          },
+        };
+      },
+      scroll: async () => {
+        counts.scrolls += 1;
+      },
+    },
+    { session: makeAndroidSession('scroll-runtime', { appBundleId }) },
+  ).catch((error: unknown) => error);
+  return { ...counts, outcome };
+}
+
+test.each([
+  { when: 'before the first swipe', shown: ['com.launcher'], passes: 0, dispatched: 'no' },
+  { when: 'after a swipe', shown: ['com.example.app', 'com.launcher'], passes: 1 },
+])(
+  'bound scroll --until refuses another foreground Android app $when',
+  async ({ shown, passes, dispatched }) => {
+    const { outcome, captures, scrolls } = await runAndroidUntil('com.example.app', shown);
+
+    assert.ok(outcome instanceof AppError);
+    expect(outcome.details).toMatchObject({
+      reason: 'scroll_until_app_not_foreground',
+      expectedPackage: 'com.example.app',
+      foregroundPackage: 'com.launcher',
+      passes,
+    });
+    assert.equal(outcome.details?.dispatched, dispatched);
+    assert.equal(scrolls, passes);
+    assert.equal(captures, passes + 1);
+  },
+);
+
+test.each([
+  ['the session app is in front', 'com.example.app', 'com.example.app'],
+  ['the session has no app', undefined, 'com.launcher'],
+  ['the capture names no foreground app', 'com.example.app', undefined],
+])('bound scroll --until keeps scrolling Android when %s', async (_when, app, foreground) => {
+  const { outcome, scrolls } = await runAndroidUntil(app, [foreground, foreground]);
+
+  expect(outcome).toMatchObject({ until: 'label=Email', passes: 1 });
+  assert.equal(scrolls, 1);
 });
 
 test('bound scroll rejects --until on an edge direction before any device work', async () => {

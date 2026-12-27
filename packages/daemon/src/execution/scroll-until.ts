@@ -52,6 +52,8 @@ export async function runScrollUntilVisible<TResult>(params: {
   selector: string;
   direction: ScrollDirection;
   platform: Platform | PublicPlatform;
+  /** The session app. A capture that names another foreground app ends the loop. */
+  appBundleId?: string;
   /** Whether each pass measures the siblings that cover the list it hands to `scroll`. */
   avoidOverlays: boolean;
   signal?: AbortSignal;
@@ -59,9 +61,9 @@ export async function runScrollUntilVisible<TResult>(params: {
   capture: () => Promise<SnapshotResult>;
   scroll: (target?: ScrollContainerTarget) => Promise<TResult>;
 }): Promise<{ passes: number; result?: TResult }> {
-  const { selector, direction, platform, capture, scroll } = params;
+  const { selector, direction, platform, appBundleId, capture, scroll } = params;
   const edge = verticalEdgeFor(direction);
-  let scrolled = false;
+  let gestures = 0;
   let previousFingerprint: string | undefined;
   let previousContainer: string | undefined;
   let observedMovement = false;
@@ -72,6 +74,13 @@ export async function runScrollUntilVisible<TResult>(params: {
       accept: (captured) => {
         const read = readScrollCapture(captured);
         if ('refused' in read) throw scrollUntilCaptureError(direction, selector, read.refused);
+        const foregroundPackage = captured.androidSnapshot?.foregroundWindowPackage;
+        if (appBundleId && foregroundPackage && foregroundPackage !== appBundleId) {
+          throw scrollUntilAppNotForegroundError(direction, selector, gestures, {
+            expectedPackage: appBundleId,
+            foregroundPackage,
+          });
+        }
         return read.nodes;
       },
       decide: async (nodes) => {
@@ -103,13 +112,13 @@ export async function runScrollUntilVisible<TResult>(params: {
           ? scrollUntilEdgeError(direction, selector, passes)
           : scrollUntilNoProgressError(direction, selector, passes),
       scroll: async (target) => {
-        scrolled = true;
+        gestures += 1;
         return await scroll(target);
       },
     });
     return { passes, ...(result === undefined ? {} : { result }) };
   } catch (error) {
-    if (!scrolled && error instanceof AppError) throw discloseDispatch(error, 'no');
+    if (gestures === 0 && error instanceof AppError) throw discloseDispatch(error, 'no');
     throw error;
   }
 }
@@ -248,6 +257,28 @@ function scrollUntilNoProgressError(
       direction,
       passes,
       hint: `The content may have ended, or the scroll may not be reaching this container. Check the selector and run snapshot -i to inspect the screen. If a field is focused, dismiss the keyboard; if the container is nested, target it directly. ${SCROLL_GESTURE_HINT}`,
+    },
+  );
+}
+
+function scrollUntilAppNotForegroundError(
+  direction: ScrollDirection,
+  selector: string,
+  passes: number,
+  packages: { expectedPackage: string; foregroundPackage: string },
+): AppError {
+  const { expectedPackage, foregroundPackage } = packages;
+  return new AppError(
+    'COMMAND_FAILED',
+    `scroll ${direction} --until ${selector} stopped after ${passes} ${passes === 1 ? 'pass' : 'passes'}: ${foregroundPackage} is in the foreground instead of ${expectedPackage}`,
+    {
+      reason: SCROLL_REASONS.untilAppNotForeground.reason,
+      selector,
+      direction,
+      passes,
+      expectedPackage,
+      foregroundPackage,
+      hint: `The app may have crashed or opened another app. Run snapshot -i to inspect the screen. Answer a permission dialog with alert, run open ${expectedPackage} to return to the app, or run open ${foregroundPackage} to work in the other app.`,
     },
   );
 }
