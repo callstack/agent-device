@@ -155,9 +155,10 @@ synthesized tap only when all of these hold:
 No other button counts, whatever its label.
 
 The state is the number of navigation bars, the labels of the candidates in tree order,
-the frames of those buttons, and the title of each bar. One XCTest query per search root lists and
-snapshots all back buttons, so a button that vanishes mid-pop is never retried. After the tap one
-query reads the bars the same way. For a labeled button, bar titles are not evidence of a pop, because a bar can retitle itself
+the frames of those buttons, and the title of each bar. Before the tap the runner reads one XCTest
+snapshot per button and bar. After the tap one query per search root lists and snapshots all back
+buttons, and one all bars, so an element that vanishes mid-pop is never retried. The frames of such a
+query are compared only with each other. For a labeled button, bar titles are not evidence of a pop, because a bar can retitle itself
 (a countdown) without navigating. A
 candidate that has no label, such as the Duo's, cannot show a pop by its label, so its bar titles
 count. The title is the bar's identifier, which UIKit sets to the title, or its label when the

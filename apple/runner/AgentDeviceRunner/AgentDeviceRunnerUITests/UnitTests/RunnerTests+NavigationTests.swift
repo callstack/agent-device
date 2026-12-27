@@ -253,8 +253,8 @@ extension RunnerTests {
     _ = try launchBackNavigationFixture(["--agent-device-back-navigation-bar"])
     defer { endBackFixture() }
 
-    XCTAssertEqual(readBackButtons(app: app, deadlineMs: currentUptimeMs() + Self.navigationBarBackReadBudgetMs)?.labels.count, 1)
-    XCTAssertNil(readBackButtons(app: app, deadlineMs: currentUptimeMs() - 1))
+    XCTAssertEqual(readBackButtons(app: app, phase: .lookup, deadlineMs: currentUptimeMs() + Self.navigationBarBackReadBudgetMs)?.labels.count, 1)
+    XCTAssertNil(readBackButtons(app: app, phase: .lookup, deadlineMs: currentUptimeMs() - 1))
   }
 
   /// A back tap that presents an alert covers the bar's back button instead of popping: the button
@@ -508,40 +508,93 @@ extension RunnerTests {
     return payload
   }
 
-  /// The one read returns a hung query as an error instead of recording it. It still counts as hung:
-  /// before the tap back sends nothing, and after it back answers unverified.
+  /// The one read returns a hung query as an error instead of recording it. It still counts as hung.
   @MainActor
-  func testInAppBackTreatsAHungOneReadAsHungBeforeAndAfterTheTap() throws {
-    for hangsAfterTheTap in [false, true] {
-      _ = try launchBackNavigationFixture(["--agent-device-back-navigation-bar"])
-      defer { endBackFixture() }
-      // XCTest's own reads end in the same method, so before the tap only a read of the lookup hangs.
-      var inLookup = false
-      navigationBarBackReadForTesting = { phase in
-        inLookup = phase == .lookup
-        return nil
-      }
-      defer { navigationBarBackReadForTesting = nil }
-      let restore = try replaceReads(Self.oneRead) { _, tapped in
-        (hangsAfterTheTap ? tapped : inLookup) ? ReplacedRead(failure: Self.hungQueryIssue) : nil
-      }
-      defer { restore() }
+  func testInAppBackTreatsAHungOneReadAfterTheTapAsHung() throws {
+    _ = try launchBackNavigationFixture(["--agent-device-back-navigation-bar"])
+    defer { endBackFixture() }
+    let restore = try replaceReads(Self.oneRead) { _, tapped in
+      tapped ? ReplacedRead(failure: Self.hungQueryIssue) : nil
+    }
+    defer { restore() }
 
-      let outcome = try expectingHungQueryRecorded { try performInAppBack(app: app) }
+    let outcome = try expectingHungQueryRecorded { try performInAppBack(app: app) }
 
-      let trace = try XCTUnwrap(lastNavigationBarBackTraceForTesting)
-      XCTAssertEqual(trace.pressed, hangsAfterTheTap)
-      switch outcome {
-      case .refused(let payload) where !hangsAfterTheTap:
-        XCTAssertEqual(payload.code, RunnerWireErrorCode.backSwipeNotDispatched)
-        XCTAssertEqual(trace.found, "hung")
-      case .unconfirmed(let payload) where hangsAfterTheTap:
-        XCTAssertEqual(payload.code, RunnerWireErrorCode.backSwipeUnverified)
-        XCTAssertEqual(trace.confirmed, "hung")
-      default:
-        XCTFail("hung query \(hangsAfterTheTap ? "after" : "before") the tap answered \(outcome)")
+    guard case .unconfirmed(let payload) = outcome else { return XCTFail("a hung read must not read as performed") }
+    XCTAssertEqual(payload.code, RunnerWireErrorCode.backSwipeUnverified)
+    XCTAssertEqual(lastNavigationBarBackTraceForTesting?.pressed, true)
+    XCTAssertEqual(lastNavigationBarBackTraceForTesting?.confirmed, "hung")
+  }
+
+  /// In a placed iPad window the frames of a one read are off by the window's origin from the frames
+  /// of `snapshot()` and of the live button. Back still finds the button and confirms its pop.
+  @MainActor
+  func testInAppBackPressesTheButtonWhenOneReadFramesAreInAnotherSpace() throws {
+    let status = try launchBackNavigationFixture(["--agent-device-back-navigation-bar"])
+    defer { endBackFixture() }
+    let restore = try offsetOneReadFrames(by: CGPoint(x: 223, y: 131))
+    defer { restore() }
+
+    try assertBackPressesTheButtonAndPops(status, "a placed window's back button must be pressed")
+  }
+
+  /// The same window with a screen that refuses to close and changes its title: the re-read of the
+  /// visible titles must not judge the buttons by bars in the other space.
+  @MainActor
+  func testInAppBackReportsARetitleWhenOneReadFramesAreInAnotherSpace() throws {
+    guard #available(iOS 16.0, *) else { throw XCTSkip("UINavigationItem.backAction needs iOS 16") }
+    _ = try launchBackNavigationFixture(["--agent-device-back-navigation-bar", "--blocked-back", "--retitling-back"])
+    defer { endBackFixture() }
+    let restore = try offsetOneReadFrames(by: CGPoint(x: 223, y: 400))
+    defer { restore() }
+
+    try assertBackReportsARetitle(from: "Detail", to: "Unsaved changes")
+  }
+
+  /// Moves the frame of every snapshot that a one read of the runner returns. XCTest lists and resolves
+  /// elements through the same method, so the snapshots it reads for itself keep their frames.
+  private func offsetOneReadFrames(by offset: CGPoint) throws -> () -> Void {
+    typealias ErrorPointer = AutoreleasingUnsafeMutablePointer<NSError?>
+    typealias Read = @convention(c) (AnyObject, Selector, ErrorPointer?) -> AnyObject?
+    // By identity: a snapshot of the same element from another read is equal, but keeps its frame.
+    let moved = NSHashTable<AnyObject>(options: [.weakMemory, .objectPointerPersonality])
+    var xctestReads = 0
+    var restorations: [() -> Void] = []
+    func replace(_ type: AnyClass, _ selector: Selector, _ body: @escaping (_ original: IMP) -> Any) throws {
+      let method = try XCTUnwrap(class_getInstanceMethod(type, selector))
+      let original = method_getImplementation(method)
+      let replacement = imp_implementationWithBlock(body(original))
+      method_setImplementation(method, replacement)
+      restorations.append {
+        method_setImplementation(method, original)
+        imp_removeBlock(replacement)
       }
     }
+    for name in ["allElementsBoundByIndex", "uniqueMatchingSnapshotWithError:"] {
+      let selector = NSSelectorFromString(name)
+      try replace(XCUIElementQuery.self, selector) { original in
+        { (query: AnyObject, error: ErrorPointer?) -> AnyObject? in
+          xctestReads += 1
+          defer { xctestReads -= 1 }
+          return unsafeBitCast(original, to: Read.self)(query, selector, error)
+        } as @convention(block) (AnyObject, ErrorPointer?) -> AnyObject?
+      }
+    }
+    try replace(XCUIElementQuery.self, Self.oneRead) { original in
+      { (query: AnyObject, error: ErrorPointer?) -> AnyObject? in
+        let matches = unsafeBitCast(original, to: Read.self)(query, Self.oneRead, error)
+        if xctestReads == 0 { (matches as? NSOrderedSet)?.forEach { moved.add($0 as AnyObject) } }
+        return matches
+      } as @convention(block) (AnyObject, ErrorPointer?) -> AnyObject?
+    }
+    let frame = NSSelectorFromString("frame")
+    try replace(try XCTUnwrap(NSClassFromString("XCElementSnapshot")), frame) { original in
+      { (snapshot: AnyObject) -> CGRect in
+        let own = unsafeBitCast(original, to: (@convention(c) (AnyObject, Selector) -> CGRect).self)(snapshot, frame)
+        return moved.contains(snapshot) ? own.offsetBy(dx: offset.x, dy: offset.y) : own
+      } as @convention(block) (AnyObject) -> CGRect
+    }
+    return { restorations.reversed().forEach { $0() } }
   }
 #endif
 
