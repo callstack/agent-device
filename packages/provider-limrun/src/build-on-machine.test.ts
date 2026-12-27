@@ -1,0 +1,165 @@
+import { execFile } from 'node:child_process';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { mkdtempForTest } from '@agent-device/test-kit';
+import { afterEach, expect, test, vi } from 'vitest';
+import type { MachineBuildRequest } from 'agent-device/plugins';
+import { PACK_APP } from './build-on-machine.ts';
+import { limrunPlugin } from './plugin.ts';
+
+const sdk = vi.hoisted(() => ({
+  createClient: vi.fn(),
+  org: vi.fn(),
+  sync: vi.fn(),
+  xcodebuild: vi.fn(),
+  run: vi.fn(),
+  pullFile: vi.fn(),
+}));
+vi.mock('@limrun/api', () => ({
+  default: class {
+    xcodeInstances = { createClient: sdk.createClient, create: sdk.org, delete: sdk.org };
+    assets = { getOrCreate: sdk.org };
+  },
+}));
+afterEach(() => vi.resetAllMocks());
+
+const machine = { apiUrl: 'https://machine.example', token: 'machine-secret' };
+const expo = '{"dependencies":{"expo":"58","react-native":"0.89"}}';
+const native = '{"dependencies":{"react-native":"0.89.1"}}';
+const settings = (...names: string[]) =>
+  names
+    .map((name) => `\t\tA = {\n\t\t\tisa = XCBuildConfiguration;\n\t\t\tname = ${name};\n`)
+    .join('');
+
+async function staged(files: Record<string, string>, options: Partial<MachineBuildRequest> = {}) {
+  const sourceDir = await mkdtempForTest('build-machine-');
+  for (const [name, text] of Object.entries(files)) {
+    await fs.mkdir(path.dirname(path.join(sourceDir, name)), { recursive: true });
+    await fs.writeFile(path.join(sourceDir, name), text);
+  }
+  const stream = { on: vi.fn() };
+  const done = { stdout: stream, stderr: stream, exitCode: 0, status: 'SUCCEEDED' };
+  sdk.xcodebuild.mockReturnValue(done);
+  sdk.run.mockResolvedValue({ exitCode: 0 });
+  sdk.createClient.mockResolvedValue(sdk);
+  const log = vi.fn();
+  const context = { signal: new AbortController().signal, stage: vi.fn(), log };
+  const request = {
+    buildId: 'b',
+    sourceDir,
+    projectDir: '.',
+    platform: 'ios' as const,
+    outDir: '/out',
+  };
+  const prepare = () =>
+    limrunPlugin().contributes[0]!.build!.prepareOnMachine!({ ...request, ...options });
+  return { log, prepare, stream, run: async () => await (await prepare())(machine, context) };
+}
+
+const project = 'ios/Demo.xcodeproj/project.pbxproj';
+const scheme = 'ios/Demo.xcodeproj/xcshareddata/xcschemes/Demo.xcscheme';
+const bare = { 'package.json': native, [project]: settings('Debug', 'Release'), 'ios/Podfile': '' };
+
+test.each<[string, Record<string, string>, Partial<MachineBuildRequest>, object]>([
+  ['Expo', { 'package.json': expo }, {}, { configuration: 'Release' }],
+  [
+    'bare React Native',
+    { ...bare, [scheme]: '' },
+    {},
+    { workspace: 'ios/Demo.xcworkspace', scheme: 'Demo', configuration: 'Release' },
+  ],
+  [
+    'debug React Native',
+    bare,
+    { configuration: 'debug' as const, target: 'Other' },
+    { workspace: 'ios/Demo.xcworkspace', scheme: 'Other', configuration: 'Debug' },
+  ],
+  [
+    'native',
+    { 'Demo.xcodeproj/project.pbxproj': settings('Debug') },
+    {},
+    { project: 'Demo.xcodeproj', configuration: 'Debug' },
+  ],
+])(
+  'builds %s with an explicit configuration and no account call',
+  async (_, files, options, want) => {
+    const { run, log } = await staged(files, options);
+    await expect(run()).resolves.toEqual({ artifactPath: '/out/app.tar.gz' });
+    expect(sdk.createClient).toHaveBeenCalledWith({ ...machine, logLevel: 'none' });
+    expect(sdk.xcodebuild).toHaveBeenCalledWith({ ...want, sdk: 'iphonesimulator' }, undefined);
+    expect(sdk.pullFile).toHaveBeenCalledWith(expect.any(String), '/out/app.tar.gz');
+    expect(sdk.org).not.toHaveBeenCalled();
+    const metro = log.mock.calls.flat().filter((line: string) => line.includes('Metro'));
+    expect(metro).toHaveLength(options.configuration === 'debug' ? 1 : 0);
+  },
+);
+
+test.each([
+  [
+    'a custom configuration',
+    { ...bare, [project]: settings('DebugDevelopment') },
+    /DebugDevelopment/,
+  ],
+  [
+    'several schemes',
+    {
+      ...bare,
+      [scheme.replace(/Demo\.xcs/, 'A.xcs')]: '',
+      [scheme.replace(/Demo\.xcs/, 'B.xcs')]: '',
+    },
+    /--scheme: A, B/,
+  ],
+  ['no app at the Git root', { 'apps/a/package.json': expo }, /folder of the app/],
+])('refuses %s before a machine exists', async (_, files, message) => {
+  const { prepare } = await staged(files);
+  await expect(prepare()).rejects.toThrow(message);
+  expect(sdk.createClient).not.toHaveBeenCalled();
+});
+
+test('redacts the machine token from compiler output and download errors', async () => {
+  const { run, stream } = await staged({ 'package.json': expo });
+  sdk.pullFile.mockRejectedValueOnce(new Error('403 machine-secret'));
+  await expect(run()).rejects.toMatchObject({
+    message: expect.not.stringContaining('machine-secret'),
+    details: { reason: 'limrun_build_download_failed' },
+  });
+  sdk.run.mockResolvedValue({ exitCode: 3 });
+  await expect(run()).rejects.toHaveProperty('details.reason', 'limrun_build_app_not_found');
+  stream.on.mockImplementation((_event: string, append: (text: string) => void) =>
+    append('error: bad machine-secret\n'),
+  );
+  sdk.xcodebuild.mockReturnValue({
+    stdout: stream,
+    stderr: stream,
+    exitCode: 65,
+    status: 'FAILED',
+  });
+  await expect(run()).rejects.toThrow('Xcode build failed. error: bad [REDACTED]');
+});
+
+test('packs the one simulator app of the scheme and configuration', async () => {
+  const home = await mkdtempForTest('build-home-');
+  const cwd = path.join(home, 'work', 'source');
+  const products = path.join(home, 'Derived Data', 'Build', 'Products');
+  const add = async (folder: string, name: string) => {
+    await fs.mkdir(path.join(products, folder, name), { recursive: true });
+    await fs.writeFile(path.join(products, folder, name, 'Info.plist'), name);
+  };
+  await fs.mkdir(cwd, { recursive: true });
+  await add('Release-iphonesimulator', 'My App.app');
+  await add('Release-iphonesimulator', 'DemoUITests-Runner.app');
+  await add('Debug-iphonesimulator', 'Old.app');
+  const pack = (name: string) =>
+    promisify(execFile)('/bin/sh', ['-c', PACK_APP], {
+      cwd,
+      env: { PATH: process.env.PATH, HOME: home, APP_NAME: name, APP_CONFIGURATION: 'Release' },
+    });
+  await pack('');
+  const list = await promisify(execFile)('tar', ['-tzf', '.agent-device-app.tar.gz'], { cwd });
+  expect(list.stdout).toContain('My App.app/Info.plist');
+  expect(list.stdout).not.toMatch(/Runner|Old/);
+  await add('Release-iphonesimulator', 'Clip.app');
+  await expect(pack('')).rejects.toHaveProperty('code', 3);
+  await pack('Clip');
+});

@@ -206,6 +206,17 @@ export type BuildContext = Readonly<{
   ended(): void;
 }>;
 
+/** One build machine that the host rents and ends. The token is a secret: never log it. */
+export type BuildMachine = Readonly<{ apiUrl: string; token: string }>;
+
+export type MachineBuildRequest = Omit<BuildRequest, 'maxMinutes'>;
+
+/** Builds on the machine and returns the app. Stop work when the signal aborts. Never end the machine. */
+export type MachineBuild = (
+  machine: BuildMachine,
+  context: Pick<BuildContext, 'signal' | 'stage' | 'log'>,
+) => Promise<Readonly<{ artifactPath: string }>>;
+
 export type BuildSupport = Readonly<{
   /**
    * Later CLI versions may add platforms and values. Before contacting the vendor,
@@ -214,6 +225,12 @@ export type BuildSupport = Readonly<{
    * Only a definite refusal before a job starts may set AppError.details.dispatched to 'no'.
    */
   run(request: BuildRequest, context: BuildContext): Promise<Readonly<{ artifactPath: string }>>;
+  /**
+   * Declares that the builder can work on a machine the host owns, without an account key.
+   * Check the staged project here and refuse what the builder cannot build, because no machine
+   * exists yet. The host rents one only after this returns. The file rules of `run` apply.
+   */
+  prepareOnMachine?(request: MachineBuildRequest): Promise<MachineBuild>;
 }>;
 
 /** Offers devices, and optionally builds: declares an id and builds a runtime with a provider host. */
