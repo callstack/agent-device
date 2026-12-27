@@ -47,7 +47,9 @@ export {
 export { runnerCommandSurfacePolicy } from './runner-command-traits.ts';
 export { isRunnerMainThreadTimeoutError } from './runner-error-classification.ts';
 export { isRunnerNativeAuditUnavailableError } from './runner-contract.ts';
+export { resolveSelectedDeveloperDir } from './runner-toolchain-identity.ts';
 export {
+  hasScopedAppleRunnerProvider,
   withAppleRunnerProvider,
   type AppleRunnerCommandExecutor,
   type AppleRunnerCommandOptions,

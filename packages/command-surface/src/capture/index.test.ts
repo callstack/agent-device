@@ -143,6 +143,11 @@ describe('capture command interface', () => {
       command: 'wait',
       positionals: ['text', 'Ready', '5000'],
     });
+    expect(waitDaemonWriter({ durationMs: 0 }).positionals).toEqual(['0']);
+    expect(waitDaemonWriter({ ref: '@e1', timeoutMs: 5000 }).positionals).toEqual(['@e1', '5000']);
+    expect(waitDaemonWriter({ selector: 'id=a' }).positionals).toEqual(['id=a']);
+    expectInvalidArgs(() => waitDaemonWriter({ selector: '' }), 'Invalid wait selector');
+    expectInvalidArgs(() => waitDaemonWriter({ absent: '' }), 'Invalid wait absent selector');
     expectInvalidArgs(() => waitDaemonWriter({ text: 'Ready', ref: '@e1' }), 'exactly one');
   });
 
@@ -214,6 +219,14 @@ describe('capture command interface', () => {
 
   test('rejects wait stable combined with another target', () => {
     expectInvalidArgs(() => waitDaemonWriter({ stable: true, text: 'Ready' }), 'exactly one');
+  });
+
+  test('treats stable: false as inactive rather than a wait stable target', () => {
+    expectInvalidArgs(() => waitDaemonWriter({ stable: false }), 'exactly one');
+    expect(waitDaemonWriter({ stable: false, text: 'Ready', timeoutMs: 5000 })).toMatchObject({
+      command: 'wait',
+      positionals: ['text', 'Ready', '5000'],
+    });
   });
 
   test('rejects wait stable timeoutMs without quietMs', () => {

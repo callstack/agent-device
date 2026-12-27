@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
-import { buildUiHierarchySnapshot, parseUiHierarchyTree } from '../ui-hierarchy.ts';
+import { buildUiHierarchySnapshot } from '../ui-hierarchy.ts';
+import { parseUiHierarchyXml } from './ui-hierarchy-fixtures.ts';
 
 const VERTICAL = 'scroll-axis="vertical"';
 const HORIZONTAL = 'scroll-axis="horizontal"';
@@ -38,7 +39,7 @@ type CaptureOptions = { raw?: boolean; interactiveOnly?: boolean; keepVerticalSc
 const FOR_SCROLL: CaptureOptions = { keepVerticalScrollers: true };
 
 function snapshotNodes(axis: string, options: CaptureOptions, list: ListOptions = {}) {
-  const tree = parseUiHierarchyTree(composeListXml(axis, list));
+  const tree = parseUiHierarchyXml(composeListXml(axis, list));
   return buildUiHierarchySnapshot(tree, undefined, options).nodes;
 }
 
@@ -151,7 +152,7 @@ test.each([
     scrollViews: ['list'],
   },
 ])('a scroll capture publishes $name', ({ screen, scrollViews }) => {
-  const tree = parseUiHierarchyTree(`<hierarchy>
+  const tree = parseUiHierarchyXml(`<hierarchy>
     <node class="androidx.compose.ui.platform.ComposeView" bounds="[0,0][400,800]" enabled="true"
       visible-to-user="true">${screen}</node>
   </hierarchy>`);

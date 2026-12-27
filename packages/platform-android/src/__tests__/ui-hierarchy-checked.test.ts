@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
-import { buildUiHierarchySnapshot, parseUiHierarchyTree } from '../ui-hierarchy.ts';
+import { buildUiHierarchySnapshot } from '../ui-hierarchy.ts';
+import { parseUiHierarchyXml } from './ui-hierarchy-fixtures.ts';
 
 // A settings row: a switch the helper reports as checkable beside a label that is not. The helper
 // writes `checked` only on the checkable node, with both answers.
@@ -27,7 +28,7 @@ const UNREPORTED_CHECKED_XML =
 
 function toggleNodes(raw: boolean, interactiveOnly = false, wifiChecked = true) {
   const { nodes } = buildUiHierarchySnapshot(
-    parseUiHierarchyTree(togglesXml(wifiChecked)),
+    parseUiHierarchyXml(togglesXml(wifiChecked)),
     undefined,
     { raw, interactiveOnly },
   );
@@ -62,7 +63,7 @@ test('attrs answer explicit false where a node that cannot be checked answers no
 });
 
 test('an unreported checked state stays unknown instead of becoming false', () => {
-  const node = buildUiHierarchySnapshot(parseUiHierarchyTree(UNREPORTED_CHECKED_XML), undefined, {
+  const node = buildUiHierarchySnapshot(parseUiHierarchyXml(UNREPORTED_CHECKED_XML), undefined, {
     raw: false,
   }).nodes.find((node) => node.identifier === 'legacy-switch');
   expect(node).toBeDefined();
@@ -89,7 +90,7 @@ function rowNodes(
         visible-to-user="true" ${row}>${controls}${TITLE}</node>
     </node>
   </hierarchy>`;
-  return buildUiHierarchySnapshot(parseUiHierarchyTree(xml), undefined, { interactiveOnly, raw })
+  return buildUiHierarchySnapshot(parseUiHierarchyXml(xml), undefined, { interactiveOnly, raw })
     .nodes;
 }
 
