@@ -125,6 +125,26 @@ test('an authenticated http-scheme proxy tunnels TLS to the approved origin unde
   await lab.settleSince(mark);
 });
 
+test('an http-scheme proxy with malformed percent-encoding in credentials falls back to raw userinfo instead of throwing URIError', async (t) => {
+  if (await skipWhenLoopbackUnavailable(t)) return;
+  const mark = lab.mark();
+  const proxyUrl = `http://user%ZZ:pass%1@127.0.0.1:${lab.proxyPort}`;
+  const expectedAuth = `Basic ${Buffer.from('user%ZZ:pass%1', 'utf8').toString('base64')}`;
+  const observed = await observeProxyRequest(nodeTransport, {
+    url: new URL(`http://${APPROVED_HOSTNAME}:${lab.originPort}/app.zip`),
+    signal: AbortSignal.timeout(TRANSPORT_TEST_TIMEOUT_MS),
+    environment: { http_proxy: proxyUrl, https_proxy: proxyUrl },
+    lab,
+    caseDeadlineMs: TRANSPORT_TEST_TIMEOUT_MS + 500,
+  });
+
+  assert.equal(observed.outcome, 'rejection');
+  assert.equal(observed.error?.code, 'EPROXYTUNNEL');
+  assert.deepEqual(lab.proxyAuthorizationsSince(mark), [expectedAuth]);
+  assert.equal(observed.liveProxySockets, 0);
+  await lab.settleSince(mark);
+});
+
 test(
   'TLS proxy scheme (https proxy URL): the downloader completes the authenticated fetch through the TLS proxy',
   { timeout: 30_000 },

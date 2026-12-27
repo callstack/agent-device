@@ -170,11 +170,19 @@ async function connectThroughSocks5Proxy(
   }
 }
 
+function decodeProxyCredential(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 function socksProxyCredentials(proxy: URL): { userId?: string; password?: string } {
   if (!proxy.username && !proxy.password) return {};
   return {
-    userId: decodeURIComponent(proxy.username),
-    password: decodeURIComponent(proxy.password),
+    userId: decodeProxyCredential(proxy.username),
+    password: decodeProxyCredential(proxy.password),
   };
 }
 
@@ -229,7 +237,7 @@ function createProxyConnectRequest(proxy: URL, authority: string): http.ClientRe
   }
   const headers: Record<string, string> = { host: authority };
   if (proxy.username || proxy.password) {
-    const credentials = `${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}`;
+    const credentials = `${decodeProxyCredential(proxy.username)}:${decodeProxyCredential(proxy.password)}`;
     headers['proxy-authorization'] = `Basic ${Buffer.from(credentials).toString('base64')}`;
   }
   const hostname = stripBrackets(proxy.hostname);
