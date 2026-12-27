@@ -226,6 +226,7 @@ type ArtifactEntry = {
 };
 
 type ArtifactTrackingState = {
+  outputPrefix: string;
   artifacts: Map<string, ArtifactEntry>;
   reservations: Set<() => void>;
   uploads: Map<string, UploadEntry>;
@@ -240,6 +241,7 @@ const artifactTracking = (): ArtifactTrackingState =>
   runtimeSlot(
     ARTIFACT_TRACKING_SLOT,
     (): ArtifactTrackingState => ({
+      outputPrefix: 'agent-device-output-',
       artifacts: new Map(),
       reservations: new Set(),
       uploads: new Map(),
@@ -257,6 +259,14 @@ const artifactTracking = (): ArtifactTrackingState =>
       }
     },
   );
+
+/** Names this state directory in every reserved output, so its next daemon can find what is left. */
+export function attributeReservedOutputs(stateDir: string): string {
+  const identity = `${fs.realpathSync(stateDir)}:${fs.statSync(stateDir).ino}`;
+  const digest = crypto.createHash('sha256').update(identity).digest('hex').slice(0, 12);
+  return (artifactTracking().outputPrefix = `agent-device-output-${digest}-`);
+}
+
 const pendingArtifacts = () => artifactTracking().artifacts;
 const pendingUploads = () => artifactTracking().uploads;
 const committedFileOutputDeliveries = new WeakMap<DaemonArtifact, (delivered: boolean) => void>();
@@ -304,9 +314,9 @@ export function reserveFileOutput(
   filename: string,
   producer: FileOutputProducer,
 ) {
-  const { artifacts, reservations } = artifactTracking();
+  const { artifacts, reservations, outputPrefix } = artifactTracking();
   const id = crypto.randomUUID();
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-device-output-'));
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), outputPrefix));
   const artifactPath = path.join(directory, path.basename(filename));
   const { lifetimeId, tenantId, leaseVerifier } = producer;
   const discard = () => {
@@ -859,24 +869,13 @@ function canReadArtifact(entry: ArtifactEntry, reader: DownloadableArtifactReade
 
 function safeArtifactFilename(fileName: string | undefined, fallback: string): string {
   const cleaned = fileName?.trim();
-  return cleaned && !hasUnsafeFilenameCharacter(cleaned) ? cleaned : fallback;
-}
-
-function hasUnsafeFilenameCharacter(fileName: string): boolean {
-  return (
-    fileName.includes('/') ||
-    fileName.includes('\\') ||
-    fileName.includes('\0') ||
-    fileName.includes('\r') ||
-    fileName.includes('\n')
-  );
+  const unsafe = ['/', '\\', '\0', '\r', '\n'].some((character) => cleaned?.includes(character));
+  return cleaned && !unsafe ? cleaned : fallback;
 }
 
 export function cleanupDownloadableArtifact(artifactId: string): void {
-  const artifacts = pendingArtifacts();
-  const entry = artifacts.get(artifactId);
-  if (!entry) return;
-  requestArtifactCleanup(artifacts, artifactId, entry);
+  const entry = pendingArtifacts().get(artifactId);
+  if (entry) requestArtifactCleanup(pendingArtifacts(), artifactId, entry);
 }
 
 function requestArtifactCleanup(

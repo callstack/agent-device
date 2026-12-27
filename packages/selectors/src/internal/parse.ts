@@ -155,9 +155,11 @@ export function isSelectorToken(token: string): boolean {
   const equalsIdx = trimmed.indexOf('=');
   if (equalsIdx !== -1) {
     const key = trimmed.slice(0, equalsIdx).trim().toLowerCase() as SelectorKey;
-    return ALL_KEYS.has(key);
+    if (ALL_KEYS.has(key)) return true;
+  } else if (ALL_KEYS.has(trimmed.toLowerCase() as SelectorKey)) {
+    return true;
   }
-  return ALL_KEYS.has(trimmed.toLowerCase() as SelectorKey);
+  return tryParseSelectorChain(trimmed) !== null;
 }
 
 /**

@@ -4,7 +4,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { expect, test } from 'vitest';
 import { mkdtempForTest } from '../__tests__/test-utils/tmp-dir.ts';
-import { cleanupApksimForOwner, registerApksimOwner } from './owner.ts';
+import { cleanupApksimForOwner, registerApksimOwner, reserveApksim } from './owner.ts';
 
 test.skipIf(process.platform === 'win32')(
   'cleanup requires the same daemon lifetime and the registered socket',
@@ -79,5 +79,14 @@ test.skipIf(process.platform === 'win32')(
       server.close();
       await fs.rm(base, { recursive: true, force: true });
     }
+  },
+);
+
+test.each(['demo.reclaim', 'demo.instance', 'demo.instance.reclaim'])(
+  'a reservation of %s does not block demo',
+  async (other) => {
+    const run = path.join(await mkdtempForTest('a'), '.apksim', 'run');
+    const releases = [other, 'demo'].map((name) => reserveApksim(path.join(run, name)));
+    for (const release of releases) await release();
   },
 );

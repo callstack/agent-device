@@ -418,7 +418,7 @@ test('a no-progress refusal names the composer laid over the list that the swipe
       assert.equal(error.details?.requestedPixels, REQUESTED_PIXELS);
       assert.match(
         String(error.details?.hint),
-        /clear of button "New item" @e5: swipe x1 y1 x2 y2/,
+        /clear of button "New item" @e5: use gesture pan for a controlled scroll or swipe x1 y1 x2 y2 for a fling/,
       );
       return true;
     },
@@ -543,8 +543,8 @@ for (const row of DISPATCH_DISCLOSURE_ROWS) {
 }
 
 /**
- * The refusal above names a raw drag because it knows where the swipe ran. An owner that reports no
- * coordinates (a tvOS scroll is a remote keypress) must not be told to swipe where it cannot.
+ * The refusal above names a swipe because it knows where the swipe ran. An owner that reports
+ * no coordinates (a tvOS scroll is a remote keypress) must not be told to swipe where it cannot.
  */
 test('a refusal without gesture coordinates does not recommend a swipe', async () => {
   const spy = captures([screen(0), screen(0)]);
@@ -560,7 +560,8 @@ test('a refusal without gesture coordinates does not recommend a swipe', async (
         budgetMs: 5_000,
       }),
     (error: unknown) =>
-      error instanceof AppError && !/swipe x1 y1 x2 y2/.test(String(error.details?.hint)),
+      error instanceof AppError &&
+      !/gesture pan|swipe x1 y1 x2 y2/.test(String(error.details?.hint)),
   );
 });
 

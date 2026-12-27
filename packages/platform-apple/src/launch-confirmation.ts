@@ -1,11 +1,14 @@
 import {
   ALERT_NOT_LAUNCH_CONFIRMATION_RUNNER_CODE,
+  ALERT_POLL_INTERVAL_MS,
   DEFAULT_ALERT_TIMEOUT_MS,
 } from '@agent-device/contracts/alert-contract';
 import type { Interactor } from '@agent-device/contracts/interactor-types';
 import { invalidRuntimeContract } from '@agent-device/contracts/runtime-contract-error';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
-import type { DeviceInfo } from '@agent-device/kernel/device';
+import { isTvOsDevice, type DeviceInfo } from '@agent-device/kernel/device';
+import { Deadline, pollUntilSettled } from '@agent-device/host-kit/retry';
+import type { LaunchObservation } from './snapshot-observability.ts';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { alertIfPresent } from './alert.ts';
 import { resolveIosSimulatorDeepLinkBundleId } from './core/app-resolution.ts';
@@ -31,7 +34,7 @@ const LAUNCH_CONFIRMATION_PRESENTATION_TIMEOUT_MS = 3_000;
  */
 export type LaunchConfirmationAttempt =
   | Readonly<{ outcome: 'accepted' }>
-  | Readonly<{ outcome: 'absent' }>
+  | Readonly<{ outcome: 'absent'; observed?: LaunchObservation }>
   | Readonly<{
       outcome: 'unanswered';
       reason: 'alert-unrecognized' | 'url-owner-unresolved' | 'alert-still-present';
@@ -253,9 +256,52 @@ export async function answerSimulatorLaunchConfirmation(
   const settled: Readonly<{ interactor: Interactor }> | LaunchConfirmationAttempt =
     await interactor.then((resolved) => ({ interactor: resolved }), unreadable('runner'));
   if ('outcome' in settled) return settled;
-  return await answerLaunchConfirmation(
+  const attempt = await answerLaunchConfirmation(
     createLaunchConfirmationPort(device, confirmation, settled.interactor, signal, deadlineAtMs),
   );
+  if (attempt.outcome !== 'absent' || !isTvOsDevice(device)) return attempt;
+  return await observeTvLaunch(settled.interactor, signal, deadlineAtMs);
+}
+
+async function observeTvLaunch(
+  interactor: Interactor,
+  signal: AbortSignal,
+  deadlineAtMs: number | undefined,
+): Promise<LaunchConfirmationAttempt> {
+  // A cold tvOS launch can still report notRunning five seconds after PineBoard dismisses.
+  const windowMs = Math.min(
+    DEFAULT_ALERT_TIMEOUT_MS,
+    deadlineAtMs === undefined ? Infinity : timeLeft(deadlineAtMs),
+  );
+  signal.throwIfAborted();
+  if (windowMs <= 0) return { outcome: 'unreadable', step: 'runner' };
+  const deadline = Deadline.fromTimeoutMs(windowMs);
+  try {
+    const { value, settled } = await pollUntilSettled({
+      probe: async () => (await interactor.appState?.())?.applicationState,
+      settled: (state, previous) =>
+        !state ||
+        state === 'unknown' ||
+        state === 'runningForeground' ||
+        (state === 'notRunning' && previous === state && deadline.isExpired()),
+      deadline,
+      intervalMs: ALERT_POLL_INTERVAL_MS,
+      signal,
+    });
+    if (value === 'runningForeground') {
+      return { outcome: 'absent', observed: { observation: 'observable' } };
+    }
+    if (settled && value === 'notRunning' && windowMs === DEFAULT_ALERT_TIMEOUT_MS) {
+      return {
+        outcome: 'absent',
+        observed: { observation: 'unobservable', proof: 'no-running-process' },
+      };
+    }
+    return { outcome: 'unreadable', step: 'runner' };
+  } catch (error) {
+    signal.throwIfAborted();
+    return unreadable('runner')(error);
+  }
 }
 
 export function createLaunchConfirmationPort(

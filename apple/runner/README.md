@@ -51,7 +51,8 @@ Protocol and maintenance references:
 - `RunnerTests+Interaction.swift`: tap/drag/swipe/type/home/rotate/app-switcher helpers.
 - `RunnerTests+Navigation.swift`: back/navigation-control helpers.
 - `RunnerTests+Snapshot.swift`: fast/raw snapshot builders and include/filter helpers.
-- `RunnerTests+SystemModal.swift`: SpringBoard/system modal detection and modal snapshot shaping.
+- `RunnerTests+SystemModal.swift`: blocking system modal detection and modal snapshot shaping; the
+  platform's modal host (`SystemModalHostPolicy`) lives in `RunnerTests+BlockingSystemModalResolution.swift`.
 - `RunnerTests+ScreenRecorder.swift`: nested `ScreenRecorder` implementation.
 - `UnitTests/RunnerTests+<Source>Tests.swift`: the `AGENT_DEVICE_RUNNER_UNIT_TESTS` tests for each
   source file. The packaged runner source omits this directory.
@@ -162,6 +163,8 @@ Then the runner session continues and keeps its per-bundle penalty and depth mem
 Capture-plan responses retain `reported`, `derived`, or `missing` viewport evidence through outcome stamping.
 Only `reported` establishes the screen origin for capture-derived input.
 An unanchored capture remains readable, but its element mutations refuse with `window-origin-unknown` and `dispatched: no`.
+The labeled alert acquisition (`--label`) normalizes its reported button frame from the modal host window's content space into the screen's space, using the resolved modal host window's origin exactly once, before the frame is compared to the live frame and handed to the tap.
+It never uses the underlying app's origin, and a window frame that cannot answer translates nothing rather than inventing an origin.
 The text-entry probe owns one screen box, `ResolvedTextEntryInput.frameOnScreen`.
 A command reads the vector from the resolved window's box once, when it builds its target.
 The readiness retap reads the vector again on its own branch.

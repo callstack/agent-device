@@ -230,7 +230,7 @@ export function createHarmonyHdcRunnerStub(
     answer: (answer) => {
       queued.push(toResult(answer));
     },
-    executable: async () => 'hdc',
+    command: async () => ({ executable: 'hdc', args: [] }),
     launch: async (args, options) => record('launch', undefined, args, options ?? {}),
     run: async (device, args, options) => record('run', device, args, options ?? {}),
     runShell: async (device, words, options) =>

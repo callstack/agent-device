@@ -1,9 +1,37 @@
 import type { LEASE_DEVICE_SPEC_KEYS } from '@agent-device/contracts/lease-scope';
+import type { ProviderProfileField } from '@agent-device/contracts/provider-profile-fields';
 import type { FlagKey } from './flag-types.ts';
 
 function flagKeys<const TKeys extends readonly FlagKey[]>(...keys: TKeys): TKeys {
   return keys;
 }
+
+// Keep this module free of runtime imports. The registry test checks the contract order.
+export const PROVIDER_PROFILE_FLAG_KEYS = flagKeys(
+  'providerApp',
+  'providerOsVersion',
+  'providerDeviceType',
+  'providerProject',
+  'providerBuild',
+  'providerSessionName',
+  'providerDeviceOrientation',
+  'providerGeoLocation',
+  'providerTimezone',
+  'providerAppiumVersion',
+  'providerLanguage',
+  'providerLocale',
+  'providerNetworkProfile',
+  'providerCustomNetwork',
+  'providerNoResignApp',
+  'providerNetworkLogs',
+  'providerNetworkHosts',
+  'providerEgressHosts',
+  'awsProjectArn',
+  'awsDeviceArn',
+  'awsAppArn',
+  'awsRegion',
+  'awsInteractionMode',
+) satisfies readonly ProviderProfileField[];
 
 export const FOLD_FLAGS = flagKeys('keyframes');
 
@@ -91,29 +119,7 @@ export const COMMON_COMMAND_SUPPORTED_FLAG_KEYS = flagKeys(
   'platform',
   'target',
   'device',
-  'providerApp',
-  'providerOsVersion',
-  'providerDeviceType',
-  'providerProject',
-  'providerBuild',
-  'providerSessionName',
-  'providerDeviceOrientation',
-  'providerGeoLocation',
-  'providerTimezone',
-  'providerAppiumVersion',
-  'providerLanguage',
-  'providerLocale',
-  'providerNetworkProfile',
-  'providerCustomNetwork',
-  'providerNoResignApp',
-  'providerNetworkLogs',
-  'providerNetworkHosts',
-  'providerEgressHosts',
-  'awsProjectArn',
-  'awsDeviceArn',
-  'awsAppArn',
-  'awsRegion',
-  'awsInteractionMode',
+  ...PROVIDER_PROFILE_FLAG_KEYS,
   'udid',
   'serial',
   'iosSimulatorDeviceSet',

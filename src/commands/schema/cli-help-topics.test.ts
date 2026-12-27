@@ -319,6 +319,7 @@ test('usageForCommand resolves gestures help topic', async () => {
   if (help === null) throw new Error('Expected gestures help text');
   assert.match(help, /^agent-device \S+ — gestures/);
   assert.match(help, /agent-device gesture pan 200 420 80 -40 700 --pointer-count 2/);
+  assert.match(help, /small, controlled scroll.*gesture pan.*longer duration/);
   assert.match(help, /agent-device gesture transform 200 420 80 -40 2 35 700/);
   assert.match(help, /press <x> <y> --count <n> --jitter-px <n> for tap series/);
   assert.match(
@@ -403,7 +404,10 @@ test('usageForCommand resolves remote help topic', async () => {
   assert.match(help, /agent-device connect/);
   assert.match(help, /Remote connection providers use the same lifecycle/);
   assert.match(help, /connect -> install\/open -> commands -> close -> disconnect/);
-  assert.match(help, /agent-device connect cloud --platform ios\|android starts a hosted session/);
+  assert.match(
+    help,
+    /agent-device connect cloud --platform ios\|android\|harmonyos starts a hosted session/,
+  );
   assert.match(help, /Direct proxy: agent-device connect proxy/);
   assert.match(help, /stores the shared proxy profile and client identity/);
   assert.match(
@@ -495,7 +499,10 @@ test('usageForCommand resolves physical-device help topic', async () => {
   assert.match(help, /AGENT_DEVICE_IOS_TEAM_ID=ABCDE12345/);
   assert.match(help, /AGENT_DEVICE_IOS_BUNDLE_ID=com\.yourname\.agentdevice\.runner/);
   assert.match(help, /profile name\/specifier, not a file path/);
-  assert.match(help, /Older devices visible only to xctrace use the XCTest backend automatically/);
+  assert.match(
+    help,
+    /Older devices that devicectl does not return use the XCTest backend automatically/,
+  );
   assert.match(help, /runner commands travel through macOS usbmuxd/);
   assert.match(
     help,

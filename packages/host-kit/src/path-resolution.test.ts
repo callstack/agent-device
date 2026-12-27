@@ -23,6 +23,24 @@ test('expandUserHomePath expands the current user home prefix', () => {
   );
 });
 
+test('expandUserHomePath expands backslash home prefix only on Windows', () => {
+  const original = Object.getOwnPropertyDescriptor(process, 'platform');
+  try {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    assert.equal(
+      expandUserHomePath(String.raw`~\flows\replay.ad`, { env: { HOME: String.raw`C:\home` } }),
+      String.raw`C:\home\flows\replay.ad`,
+    );
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    assert.equal(
+      expandUserHomePath(String.raw`~\flows\replay.ad`, { env: { HOME: '/tmp/home' } }),
+      String.raw`~\flows\replay.ad`,
+    );
+  } finally {
+    Object.defineProperty(process, 'platform', original!);
+  }
+});
+
 test('resolveUserPath expands home-prefixed and absolute paths', () => {
   const env = { HOME: '/tmp/agent-device-home' };
   const absolutePath = '/tmp/agent-device-absolute.ad';

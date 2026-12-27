@@ -10,8 +10,8 @@ const SHELL_PROTOCOL_V2_FEATURE = 'shell_v2';
 const FEATURE_PROBE_TIMEOUT_MS = 2_000;
 
 const deviceExitStatusForwardingSlot = Symbol('androidDeviceExitStatusForwarding');
-const deviceExitStatusForwarding = (): Map<string, boolean> =>
-  runtimeSlot(deviceExitStatusForwardingSlot, () => new Map<string, boolean>());
+const deviceExitStatusForwarding = () =>
+  runtimeSlot(deviceExitStatusForwardingSlot, () => ({ current: new Map<string, boolean>() }));
 
 /**
  * Whether the exit status of a host `adb shell` child is the DEVICE command's exit status.
@@ -30,8 +30,8 @@ export async function androidAdbForwardsDeviceExitStatus(params: {
   deviceKey?: string;
   signal?: AbortSignal;
 }): Promise<boolean> {
-  const cached =
-    params.deviceKey === undefined ? undefined : deviceExitStatusForwarding().get(params.deviceKey);
+  const cache = deviceExitStatusForwarding().current;
+  const cached = params.deviceKey === undefined ? undefined : cache.get(params.deviceKey);
   if (cached !== undefined) return cached;
   let stdout: string;
   try {
@@ -49,17 +49,19 @@ export async function androidAdbForwardsDeviceExitStatus(params: {
   }
   const forwards = parseAndroidAdbFeatures(stdout).includes(SHELL_PROTOCOL_V2_FEATURE);
   if (params.deviceKey !== undefined) {
-    deviceExitStatusForwarding().set(params.deviceKey, forwards);
+    cache.set(params.deviceKey, forwards);
   }
   return forwards;
 }
 
 export function resetAndroidAdbShellProtocolProbes(): void {
-  deviceExitStatusForwarding().clear();
+  deviceExitStatusForwarding().current = new Map();
 }
 
 export function forgetAndroidAdbShellProtocolProbe(deviceKey: string): void {
-  deviceExitStatusForwarding().delete(deviceKey);
+  const probes = deviceExitStatusForwarding();
+  probes.current = new Map(probes.current);
+  probes.current.delete(deviceKey);
 }
 
 function parseAndroidAdbFeatures(stdout: string): string[] {

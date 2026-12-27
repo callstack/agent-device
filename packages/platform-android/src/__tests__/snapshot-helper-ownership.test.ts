@@ -68,23 +68,23 @@ test('a command capture leaves another owner helper running after cancellation',
   const processes: FakeAndroidProcess[] = [];
   const controller = new AbortController();
   const cancellation = new Error('observation cancelled');
-  let cancelCapture = false;
+  const stalledCommands: string[] = [];
   const provider = createPersistentSnapshotHelperProvider({
     calls,
     spawnArgs,
     processes,
-    sessionCommand(command) {
-      if (cancelCapture && command.startsWith('snapshot')) controller.abort(cancellation);
-      return undefined;
-    },
+    onStalledCommand: () => controller.abort(cancellation),
+    stalledCommands,
   });
   const options = { helperAdb: provider, helperArtifact };
   await snapshotAndroid(device, { ...options, helperSessionScope: 'daemon-session' });
 
-  cancelCapture = true;
-  const capture = snapshotAndroid(device, { ...options, signal: controller.signal });
-  await assert.rejects(capture, cancellation);
-  cancelCapture = false;
+  stalledCommands.push('snapshot');
+  await assert.rejects(
+    snapshotAndroid(device, { ...options, signal: controller.signal }),
+    cancellation,
+  );
+  stalledCommands.length = 0;
   const next = await snapshotAndroid(device, { ...options, helperSessionScope: 'daemon-session' });
 
   const forceStopped = calls.some(isAndroidHelperRuntimeForceStop);

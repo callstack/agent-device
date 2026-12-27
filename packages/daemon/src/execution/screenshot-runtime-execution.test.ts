@@ -802,14 +802,20 @@ test('the crop plan is refused up front when the target cannot capture a tree', 
   expect(fixture.captureScreenshot).not.toHaveBeenCalled();
 });
 
-test('the result record carries the display rotation the capture reported', async () => {
+test.each([
+  { device: ANDROID_EMULATOR, facts: { displayRotation: 'landscape-left' } },
+  {
+    device: IOS_SIMULATOR,
+    facts: { displayRotation: 'landscape-left', simulatorCaptureSource: 'display' },
+  },
+] as const)('keeps capture facts on $device.platform', async ({ device, facts }) => {
   const fixture = screenshotRuntimeFixture({
     onCapture: (input) => {
       writeSolidPng(input.outPath);
-      return { displayRotation: 'landscape-left' };
+      return facts;
     },
   });
-  const session = makeSession('default', { device: ANDROID_EMULATOR });
+  const session = makeSession('default', { device });
   const outPath = path.join(mkdtempForTestSync('agent-device-display-rotation'), 'shot.png');
   const req = screenshotRequest({ positionals: [outPath] });
 
@@ -825,7 +831,7 @@ test('the result record carries the display rotation the capture reported', asyn
 
   expect(await executeResult(resolved, session, req)).toMatchObject({
     path: outPath,
-    displayRotation: 'landscape-left',
+    ...facts,
   });
 });
 

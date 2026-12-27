@@ -12,6 +12,7 @@ import {
   invokeApplicationOpen,
 } from '@agent-device/contracts/application-lifecycle-interaction';
 import { isDeepLinkTarget } from '@agent-device/contracts/command';
+import { withRequiredAdbDevice } from './adb-failure.ts';
 import { observeAndroidLaunch } from './launch-observation.ts';
 import { confirmAndroidDeviceOnline, ensureAndroidReady } from './readiness/runtime.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -159,8 +160,14 @@ async function openAndroidApplication(
   const relaunchOwner = relaunching ? input.appBundleId : undefined;
   if (relaunchOwner) {
     const closeStartedAtMs = Date.now();
-    await dispatch(input.execution, (interactor) =>
-      invokeApplicationClose({ device: binding.device, interactor, positionals: [relaunchOwner] }),
+    await withRequiredAdbDevice(binding.device.id, () =>
+      dispatch(input.execution, (interactor) =>
+        invokeApplicationClose({
+          device: binding.device,
+          interactor,
+          positionals: [relaunchOwner],
+        }),
+      ),
     );
     timing.relaunchCloseDurationMs = elapsed(closeStartedAtMs);
   }
@@ -170,6 +177,7 @@ async function openAndroidApplication(
     await runtimeHints.apply({ appId: input.appBundleId, values: runtimeHints.values });
     timing.runtimeHintsDurationMs = elapsed(hintsStartedAtMs);
   }
+  const launchedAtMs = performance.now();
   const openStartedAtMs = Date.now();
   const launch = await dispatch(input.execution, (interactor) =>
     invokeApplicationOpen({
@@ -188,6 +196,17 @@ async function openAndroidApplication(
     await host.androidApplications.activateTestIme(binding.device, {
       stateDir: input.stateDir,
     });
+  }
+  if (launch?.endedBy === 'crash-dialog') {
+    // The crashed process still exists but answers nothing, so no later step may ask it.
+    return {
+      appBundleId: launch.launchedAppBundleId,
+      endedBy: launch.endedBy,
+      ...(launch.otherLauncherActivities
+        ? { otherLauncherActivities: launch.otherLauncherActivities }
+        : {}),
+      timing: { ...timing, postOpenObservation: 'unobservable' },
+    };
   }
   const runtimeLaunchUrl = followUpRuntimeLaunchUrl(input);
   if (runtimeLaunchUrl) {
@@ -223,7 +242,18 @@ async function openAndroidApplication(
   const settleStartedAtMs = Date.now();
   Object.assign(timing, await observeOpenedApp(binding, input, appBundleId));
   timing.postOpenSettleDurationMs = elapsed(settleStartedAtMs);
-  return { appBundleId, timing };
+  // Only a launch that `am` reports for this app and the current user tells how the app ended.
+  const launchedApp =
+    launch?.launchedAppBundleId === appBundleId &&
+    !input.execution.launchArgs?.some((arg) => arg.startsWith('--user'));
+  return {
+    appBundleId,
+    launchedAtMs: launchedApp ? launchedAtMs : undefined,
+    ...(launch?.otherLauncherActivities
+      ? { otherLauncherActivities: launch.otherLauncherActivities }
+      : {}),
+    timing,
+  };
 }
 
 /** A URL or deep-link open has no launched app of its own to observe, so it reports nothing. */

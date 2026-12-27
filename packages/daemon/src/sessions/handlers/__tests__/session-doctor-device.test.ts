@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
 import {
   withTestDeviceInventory,
   withTestDeviceInventoryProvider as withDeviceInventoryProvider,
@@ -14,6 +14,7 @@ import {
   appendDeviceInventoryCheck,
   createDoctorLocalInventory,
   isDoctorInventoryDeadlineError,
+  resolveSolePhysicalIosDoctorDevice,
 } from '../session-doctor-device.ts';
 import { appendDoctorCheck } from '../session-doctor-output.ts';
 import { createDoctorDeadline } from '../session-doctor-deadline.ts';
@@ -405,6 +406,62 @@ test('a host diagnostic local read still running at the deadline gets the platfo
   assert.equal(vega?.evidence?.reason, DEADLINE_REASON);
 });
 
+test.each(['clock', 'timer', 'scoped'])(
+  'inventory preserves a refusal at the %s cutoff',
+  async (mode) => {
+    vi.useFakeTimers();
+    const id = 'doctor-inventory-refusal';
+    const registration = registerRequestAbort(id, undefined, { resultDeadlineMs: Date.now() + 50 });
+    const deadline = createDoctorDeadline(id);
+    const checks: DoctorCheck[] = [];
+    const release = Promise.withResolvers<void>();
+    try {
+      await withTestDeviceInventory(
+        {
+          local: async ({ platform }, signal) => {
+            if (platform === 'android') return [ANDROID_EMULATOR];
+            await release.promise;
+            if (platform === 'vega') throw new AppError('INVALID_ARGS', 'Invalid Vega selector');
+            if (platform === 'apple') throw createRequestCanceledError();
+            if (platform === 'harmonyos' && mode === 'clock') {
+              throw Object.assign(new Error('HDC refused discovery'), { name: 'AbortError' });
+            }
+            if (platform === 'linux' && mode === 'timer') {
+              throw new Error('probe stopped', { cause: signal.reason });
+            }
+            if (platform === 'linux') return [];
+            return await new Promise<never>(() => {});
+          },
+        },
+        async () => {
+          const flags = mode === 'scoped' ? { platform: 'vega' as const } : {};
+          const req = { token: 't', session: 'default', command: 'doctor', flags, positionals: [] };
+          const pending = appendDeviceInventoryCheck(checks, req, undefined, {}, deadline);
+          await vi.advanceTimersByTimeAsync(0);
+          if (mode === 'clock') vi.setSystemTime(deadline.atMs!);
+          else vi.advanceTimersByTime(50);
+          release.resolve();
+          await pending;
+        },
+      );
+      const row = mode === 'scoped' ? 'device' : 'device-vega';
+      assert.equal(checks.find((check) => check.id === row)?.evidence?.code, 'INVALID_ARGS');
+      if (mode !== 'scoped') {
+        const hdc = checks.find((check) => check.id === 'device-harmonyos');
+        if (mode === 'clock') assert.match(hdc?.summary ?? '', /HDC refused discovery/);
+        else assert.equal(hdc?.evidence?.reason, DEADLINE_REASON);
+        for (const id of ['device-apple', 'device-linux']) {
+          assert.equal(checks.find((check) => check.id === id)?.evidence?.reason, DEADLINE_REASON);
+        }
+      }
+    } finally {
+      deadline.close();
+      clearRequestAbortRegistration(registration);
+      vi.useRealTimers();
+    }
+  },
+);
+
 test('an inventory failure before the deadline keeps its earlier evidence shape', async () => {
   const checks: DoctorCheck[] = [];
   const req = { token: 't', session: 'default', command: 'doctor' } as DaemonRequest;
@@ -461,4 +518,57 @@ test('a doctor check streams an uncolored line and its status as a marker', asyn
       marker: 'warn',
     },
   ]);
+});
+
+test('resolveSolePhysicalIosDoctorDevice returns the sole physical iOS device doctor can mean', () => {
+  const physicalIos: DeviceInfo = {
+    platform: 'apple',
+    appleOs: 'ios',
+    id: 'IPHONE-1',
+    name: 'iPhone',
+    kind: 'device',
+    booted: true,
+  };
+  assert.equal(
+    resolveSolePhysicalIosDoctorDevice({
+      devices: [physicalIos],
+      hostDevices: [physicalIos],
+      platform: 'ios',
+      target: 'mobile',
+    }),
+    physicalIos,
+  );
+  assert.equal(
+    resolveSolePhysicalIosDoctorDevice({
+      devices: [BOOTED_IOS_SIMULATOR],
+      hostDevices: [BOOTED_IOS_SIMULATOR],
+      platform: 'ios',
+      target: 'mobile',
+    }),
+    undefined,
+  );
+  assert.equal(
+    resolveSolePhysicalIosDoctorDevice({
+      devices: [physicalIos, BOOTED_IOS_SIMULATOR],
+      hostDevices: [physicalIos, BOOTED_IOS_SIMULATOR],
+      platform: 'ios',
+      target: 'mobile',
+    }),
+    undefined,
+  );
+  const unreachable: DeviceInfo = { ...physicalIos, id: 'IPHONE-2', booted: false };
+  const select = (...devices: DeviceInfo[]) =>
+    resolveSolePhysicalIosDoctorDevice({
+      devices,
+      hostDevices: devices,
+      platform: 'ios',
+      target: 'mobile',
+    });
+  assert.equal(select(unreachable), unreachable);
+  assert.equal(select(unreachable, physicalIos), physicalIos);
+  assert.equal(select(unreachable, BOOTED_IOS_SIMULATOR), undefined);
+  assert.equal(select(unreachable, { ...unreachable, id: 'IPHONE-3' }), undefined);
+  assert.equal(select({ ...BOOTED_IOS_SIMULATOR, booted: false }), undefined);
+  assert.equal(select(), undefined);
+  assert.equal(resolveSolePhysicalIosDoctorDevice(undefined), undefined);
 });

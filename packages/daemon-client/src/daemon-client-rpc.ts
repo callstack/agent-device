@@ -61,7 +61,23 @@ export function handleDaemonHttpResponseBody(
       );
       return;
     }
-    void resolveDaemonHttpResult(endpoint, req, parsed.result, { host, stateDir }, resolve, reject);
+    const artifactBaseUrl =
+      info.baseUrl ??
+      (req.command === 'debug_crashes' && req.meta?.clientArtifactPaths?.outDir && info.httpPort
+        ? `http://127.0.0.1:${info.httpPort}`
+        : undefined);
+    const artifactEndpoint: DaemonArtifactEndpoint = {
+      ...endpoint,
+      baseUrl: artifactBaseUrl,
+    };
+    void resolveDaemonHttpResult(
+      artifactEndpoint,
+      req,
+      parsed.result,
+      { host, stateDir },
+      resolve,
+      reject,
+    );
   } catch (err) {
     reject(
       new AppError(

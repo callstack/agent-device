@@ -9,6 +9,7 @@ import { SessionStore } from '../../core/session-store.ts';
 import type { DaemonRequest } from '../../core/daemon-request.ts';
 import {
   handleAppDeploymentCommand,
+  handlePullCommand,
   handlePushNotificationCommand,
   handleUninstallCommand,
 } from './session-app-deployment.ts';
@@ -23,9 +24,18 @@ export async function handleSessionAppDeploymentCommand(params: {
   inspectFacts?: InspectDeviceRuntimeFacts;
   platformServices: DaemonPlatformServices;
   bindDevice?: BindDeviceRuntime;
+  deviceShutdownDenied?: boolean;
 }): Promise<DaemonResponse | null> {
-  const { host, req, sessionName, sessionStore, inspectFacts, bindDevice, platformServices } =
-    params;
+  const {
+    host,
+    req,
+    sessionName,
+    sessionStore,
+    inspectFacts,
+    bindDevice,
+    platformServices,
+    deviceShutdownDenied,
+  } = params;
   if (req.command === 'install' || req.command === 'reinstall') {
     return await handleAppDeploymentCommand({
       host,
@@ -36,6 +46,7 @@ export async function handleSessionAppDeploymentCommand(params: {
       inspectFacts,
       bindDevice,
       platformServices,
+      deviceShutdownDenied,
     });
   }
   if (req.command === 'install_source') {
@@ -46,6 +57,7 @@ export async function handleSessionAppDeploymentCommand(params: {
       inspectFacts,
       bindDevice,
       platformServices,
+      deviceShutdownDenied,
     });
   }
   if (req.command === 'uninstall') {
@@ -59,16 +71,35 @@ export async function handleSessionAppDeploymentCommand(params: {
       platformServices,
     });
   }
-  if (req.command === 'push') {
-    return await handlePushNotificationCommand({
-      host,
-      req,
-      sessionName,
-      sessionStore,
-      inspectFacts,
-      bindDevice,
-      platformServices,
-    });
+  if (req.command === 'push' || req.command === 'pull') {
+    const sessionRef = sessionStore.lookup(sessionName);
+    if (req.command === 'push') {
+      return await handlePushNotificationCommand(
+        {
+          host,
+          req,
+          sessionName,
+          sessionStore,
+          inspectFacts,
+          bindDevice,
+          platformServices,
+          deviceShutdownDenied,
+        },
+        sessionRef,
+      );
+    }
+    return await handlePullCommand(
+      {
+        host,
+        req,
+        sessionName,
+        sessionStore,
+        inspectFacts,
+        bindDevice,
+        platformServices,
+      },
+      sessionRef,
+    );
   }
   return null;
 }

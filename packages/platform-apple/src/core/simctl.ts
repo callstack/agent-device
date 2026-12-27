@@ -1,6 +1,8 @@
+import path from 'node:path';
 import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import { resolveIosSimulatorDeviceSetPath } from '@agent-device/kernel/device-isolation';
 import type {
+  AppleToolHost,
   ScopedSimctlArgs,
   ScopedSimctlCommand,
 } from '@agent-device/contracts/platform-runtime-host';
@@ -121,4 +123,42 @@ export function readSimctlContainerPath(stdout: string): string | undefined {
   const trimmed = stdout.trim();
   if (!trimmed || trimmed === SIMCTL_NULL_CONTAINER_PATH) return undefined;
   return trimmed;
+}
+
+/**
+ * A normalized absolute path that names one `.app` bundle. A parent such as `/Applications`
+ * would select the processes of every app under it, so it is never a scope.
+ */
+function isAppBundlePath(candidate: string): boolean {
+  return (
+    path.isAbsolute(candidate) &&
+    path.normalize(candidate) === candidate &&
+    path.basename(candidate).length > '.app'.length &&
+    candidate.endsWith('.app')
+  );
+}
+
+/**
+ * The install path `simctl get_app_container` names for an app, or `undefined` when the lookup
+ * cannot name one: a failed lookup, the `(null)` sentinel, or a path that is not one `.app`
+ * bundle. History and the live stream read it through this one reader, so neither can widen the
+ * scope an unreadable path leaves.
+ */
+export async function resolveSimulatorAppContainerPath(
+  appleTools: AppleToolHost,
+  device: DeviceInfo,
+  appBundleId: string,
+  signal?: AbortSignal,
+): Promise<string | undefined> {
+  const container = await appleTools.run(
+    {
+      tool: 'simctl',
+      args: scopeSimctlArgsForDevice(device, ['get_app_container', device.id, appBundleId, 'app']),
+      allowFailure: true,
+      timeoutMs: 4_000,
+    },
+    signal,
+  );
+  const appPath = container.exitCode === 0 ? readSimctlContainerPath(container.stdout) : undefined;
+  return appPath !== undefined && isAppBundlePath(appPath) ? appPath : undefined;
 }

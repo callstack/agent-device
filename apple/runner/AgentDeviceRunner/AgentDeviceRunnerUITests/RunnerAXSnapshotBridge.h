@@ -46,7 +46,9 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
 
 /// The capture behind `snapshotTreeForApplication:`, for an AX client and target application
 /// element that are already resolved. Every request, extension, and custom-action decision happens
-/// here; the application entry point only resolves the two identities.
+/// here; the application entry point only resolves the two identities. A child is omitted only if it has
+/// a native element reference and its published content, including descendants, is identical to
+/// that of the last kept sibling with the same reference.
 + (NSDictionary<NSString *, id> *)snapshotTreeWithClient:(id)axClient
                                                   target:(id)target
                                                 maxDepth:(NSInteger)maxDepth
@@ -108,20 +110,21 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
   NS_SWIFT_NAME(processIdentifierOfElement(at:));
 
 /// The element that testmanagerd hit-tests at a screen point, then its accessibility ancestors,
-/// nearest first, as `chain`; plus, as `pastCover`, the parent run read past the first element
-/// larger than `targetFrame` that holds it when that element carries no identifier or label of
-/// its own, up to `RunnerAXTouchReceiverPastCoverReads` (8) reads, best-effort (#5533). A child of
-/// the target can overflow it, and the target then sits above the cover; the chain itself never
-/// grows past the cover. Each entry holds `rect` and, when set, `identifier` and `label`. Call it
-/// on the main thread. Nil when the hit test fails, when a read of the chain fails before the run
-/// starts, or when the walk reaches `RunnerAXTouchReceiverMaxElements` (32) elements without the
-/// run starting. Once the run has started the reading answers with the chain and the partial run:
-/// the 8-read bound, the 32-element total, a failed probe read, or the one-second deadline cut the
-/// run short instead of failing it, and a truncated run still confirms the target when it reached
-/// it.
-+ (nullable NSDictionary<NSString *, NSArray<NSDictionary<NSString *, id> *> *> *)
-    touchReceiverReadingAtPoint:(CGPoint)point targetFrame:(CGRect)targetFrame
-  NS_SWIFT_NAME(touchReceiverReading(at:targetFrame:));
+/// nearest first. Each entry holds `rect` and, when set, `identifier`, `label`, `automationType`
+/// (`XCUIElement.ElementType` raw value), and `isRemote` (when the element belongs to a process
+/// other than `appProcessID`). While no remote element has been seen, the walk ends at the first
+/// element larger than `targetFrame` that holds it; once a remote element is seen, it keeps
+/// walking up through in-process ancestors to the root so host offsets match snapshots. When the
+/// element that holds the target has no identifier or label, the walk reads up to
+/// `RunnerAXTouchReceiverPastCoverReads` (8) more parents, because the target's own child can
+/// overflow it (#5533). That run is best-effort: a failed read or the deadline ends it, and the
+/// elements read so far still answer. Call it on the main thread. Nil when the hit test or a read
+/// before that run fails, when the walk visits `RunnerAXTouchReceiverMaxElements` (128) elements
+/// without ending, or when it does not end within one second.
++ (nullable NSArray<NSDictionary<NSString *, id> *> *)touchReceiverChainAtPoint:(CGPoint)point
+                                                                    targetFrame:(CGRect)targetFrame
+                                                                   appProcessID:(NSInteger)appProcessID
+  NS_SWIFT_NAME(touchReceiverChain(at:targetFrame:appProcessID:));
 
 /// Whether an attribute value carries a name: an NSString that trims to something. The walk uses
 /// it so a whitespace-only identifier or label does not end the search past a cover, matching the

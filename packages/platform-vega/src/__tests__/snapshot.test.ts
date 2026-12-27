@@ -106,6 +106,73 @@ test('an empty document is refused', () => {
   assert.throws(() => parseVegaPageSource(''), /empty/);
 });
 
+const STATE_PAGE_SOURCE = `<root><app appName="com.example.app"><window x="0" y="0" width="1920" height="1080">
+<child x="0" y="0" width="300" height="40" test_id="disabled" role="button"><traits><enableable enabled="false"/></traits></child>
+<child x="0" y="50" width="300" height="40" test_id="checked" role="checkbox"><traits><checkable checked="true" mixed="false"/></traits></child>
+<child x="0" y="100" width="300" height="40" test_id="unchecked" role="checkbox"><traits><checkable checked="false" mixed="false"/></traits></child>
+<child x="0" y="150" width="300" height="40" test_id="mixed" role="checkbox"><traits><checkable checked="false" mixed="true"/></traits></child>
+<child x="0" y="200" width="300" height="40" test_id="switch" role="switch"><traits><enableable enabled="true"/><switchable on="true"/></traits></child>
+<child x="0" y="250" width="300" height="40" test_id="tab" role="tab"><traits><selectable selected="true"/></traits></child>
+<child x="0" y="300" width="300" height="40" test_id="other-tab" role="tab"><traits><selectable selected="false"/></traits></child>
+</window></app></root>`;
+
+test('traits report disabled, checked and selected, and stay absent on a node without them', async () => {
+  const { nodes } = await snapshotOf(reply(STATE_PAGE_SOURCE));
+
+  assert.deepEqual(
+    nodes.slice(1).map((node) => [node.identifier, node.enabled, node.checked, node.selected]),
+    [
+      ['disabled', false, undefined, undefined],
+      ['checked', true, true, undefined],
+      ['unchecked', true, false, undefined],
+      ['mixed', true, 'mixed', undefined],
+      ['switch', true, true, undefined],
+      ['tab', true, undefined, true],
+      ['other-tab', true, undefined, false],
+    ],
+  );
+});
+
+const fieldShowing = (text: string, editable: string) =>
+  `<root><app appName="com.example.app"><window x="0" y="0" width="1920" height="1080">
+<child x="10" y="200" width="300" height="40" editable="true" focusable="true" role="edit"><text>${text}</text><traits><editable ${editable}/></traits></child>
+</window></app></root>`;
+
+test('a shown placeholder is the placeholder of an empty field, not its value', async () => {
+  const { nodes } = await snapshotOf(
+    reply(fieldShowing('Your name', 'showingHintText="true" selectionEnd="0"')),
+  );
+
+  const field = nodes.find((node) => node.editable);
+  assert.equal(field?.value, '');
+  assert.equal(field?.placeholder, 'Your name');
+  assert.equal(field?.hintShowing, true);
+  assert.equal(field?.label, 'Your name', 'selectors find the field by the text it shows');
+});
+
+test('typed text stays the value while Vega OS keeps showingHintText set', async () => {
+  const { nodes } = await snapshotOf(
+    reply(fieldShowing('Ada', 'showingHintText="true" selectionEnd="3"')),
+  );
+
+  const field = nodes.find((node) => node.editable);
+  assert.equal(field?.value, 'Ada');
+  assert.equal(field?.placeholder, undefined);
+  assert.equal(field?.hintShowing, undefined);
+});
+
+test('a password field reports no text even when it looks like a placeholder', async () => {
+  const { nodes } = await snapshotOf(
+    reply(fieldShowing('secret', 'hidden="true" showingHintText="true" selectionEnd="0"')),
+  );
+
+  const field = nodes.find((node) => node.editable);
+  assert.equal(field?.password, true);
+  assert.equal(field?.value, undefined);
+  assert.equal(field?.placeholder, undefined);
+  assert.equal(field?.label, undefined);
+});
+
 const FIELD_PAGE_SOURCE = `<root><app appName="com.example.app"><window x="0" y="0" width="1920" height="1080">
 <child x="0" y="180" width="320" height="80" id="70" description="Name" test_id="name-field">
 <child x="10" y="200" width="300" height="40" id="7" editable="true" focusable="true" role="edit"><text>abc</text></child>

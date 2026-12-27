@@ -119,6 +119,7 @@ export function parseReplayOpenFlags(args: string[]): {
 const REPLAY_SURFACES: Record<SessionSurface, true> = {
   app: true,
   'frontmost-app': true,
+  springboard: true,
   desktop: true,
   menubar: true,
 };

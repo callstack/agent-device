@@ -7,7 +7,7 @@ import type {
   OpenApplicationRunnerDemand,
 } from '@agent-device/contracts/application-lifecycle-runtime';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
-import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
+import { isIosFamily, isTvOsDevice, type DeviceInfo } from '@agent-device/kernel/device';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { resolveAppleSimulatorRunnerDemand } from './runner-demand.ts';
 import {
@@ -126,9 +126,9 @@ export function releaseSpeculativeRunner(
  * held URL, and the URL is handed over again and read once more. A launch still proven not running
  * afterwards fails the open with `launch_confirmation_unanswered` rather than returning green to a
  * session whose every later command then fails `app is not running`. A recognized prompt still
- * visible after a failed accept also fails the open, even if the app is running. A missing prompt
- * leaves the launch unchanged; an unrecognized prompt or an unresolved URL owner leaves it
- * unchanged and reports `launchConfirmation: 'unanswered'` with its typed reason, because the
+ * visible after a failed accept also fails the open, even if the app is running. With no prompt,
+ * tvOS checks the target through XCTest and fails only if it stays stopped. An unrecognized prompt
+ * or unresolved URL owner reports `launchConfirmation: 'unanswered'` with its typed reason, because the
  * prompt is on the screen the caller still has to answer. A step that failed or went unverified
  * settles to the unknown prompt state, which the daemon turns into a check-with-`alert get`
  * warning; `applyAttemptReport` owns that reporting rule and its one lookup exception. An
@@ -162,14 +162,14 @@ export async function settleAppleOpen(
     report = held.report;
     probeFailure = held.probeFailure;
     observed = held.observed;
-    if (held.unanswered) {
+    if (held.unanswered || (isTvOsDevice(binding.device) && isProvenNotRunning(observed))) {
       throw new AppError(
         'COMMAND_FAILED',
         `The Simulator has not completed the launch URL for ${input.appBundleId}.`,
         {
           reason: OPEN_POLICY_REASONS.launchConfirmationUnanswered.reason,
           appBundleId: input.appBundleId,
-          hint: 'iOS may still be holding an "Open in" prompt, or the answer died with the runner session that raised it. Inspect the current alert before deciding on another action.',
+          hint: 'The Simulator may still be holding an "Open in" prompt, or the answer died with the runner session that raised it. Inspect the current alert before deciding on another action.',
         },
       );
     }
@@ -191,9 +191,7 @@ export async function settleAppleOpen(
 }
 
 /**
- * Reads and answers the confirmation the launch may be held behind. Only an accept changes the
- * device: a read that finds no prompt, or a prompt this open must not answer, leaves the launch
- * exactly as the first verdict described it, at the cost of one 3-second presentation window. Once an accept has
+ * Reads and answers the confirmation the launch may be held behind. Once an accept has
  * been attempted the launch URL is in flight and only this open knows whether it landed — an accept
  * that reported failure died with the runner session that raised it, and one that reported success
  * can still leave the device having dropped a held URL. Either way, an app then proven to have no
@@ -246,11 +244,10 @@ async function answerConfirmationOnce(
   const acceptAttempted = round.acceptAttempted || acceptWasAttempted(attempt);
   const reported = applyAttemptReport(round, attempt);
   if (!acceptAttempted) {
-    // Only an accept changes the device, so a read that found no prompt, an unrecognized prompt, an
-    // unresolved URL owner or a failed URL-owner lookup leaves the launch as the verdict before it
-    // already described it.
+    // A tvOS launch has no bridge verdict. A prompt-free poll reads the target without activation.
     return {
-      observed: round.observed,
+      observed:
+        attempt.outcome === 'absent' ? (attempt.observed ?? round.observed) : round.observed,
       ...reported,
       acceptAttempted,
       confirmationStillPresent,

@@ -14,6 +14,7 @@ import { randomUUID } from 'node:crypto';
 import {
   AppError,
   createRequestCanceledError,
+  errorMessage,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
 import { isRequestCanceled, throwIfRequestCanceled } from '@agent-device/host-kit/request';
@@ -37,7 +38,9 @@ import type {
   SessionRef,
   SessionRuntimeHints,
   SessionState,
+  TestAttemptParentFacts,
 } from './session-state.ts';
+import type { SessionLifetimeRef } from './session-lifetime-ref.ts';
 import { recordActionEntry, type RecordActionEntry } from './session-action-recorder.ts';
 import { expireRefFrame } from './ref-frame.ts';
 import { isSafeSessionSegment, safeSessionName } from '@agent-device/host-kit/session-paths';
@@ -48,8 +51,9 @@ import {
   type RepairSessionTombstone,
 } from '@agent-device/daemon-contracts/session-repair-tombstone';
 import {
-  readIdleSessionTombstoneFile,
-  resolveIdleSessionTombstonePath,
+  clearIdleSessionTombstoneFile,
+  readIdleSessionTombstoneFor,
+  writeIdleSessionTombstoneFile,
   type IdleSessionTombstone,
 } from './session-idle-tombstone.ts';
 import { NO_SCRIPT_PUBLICATION, isRepairCommittable } from './session-script-publication-state.ts';
@@ -119,9 +123,8 @@ export class SessionStore {
   private readonly scriptWriter: SessionScriptWriter;
 
   /**
-   * Records a suite recording whose completion a live stop or a session teardown committed. A
-   * replay or a recovery never records one, so only the committing caller lets the suite archive
-   * publish the recording.
+   * Records a suite recording committed by a live stop or teardown, never by a replay or recovery,
+   * so only the committing caller lets the suite archive publish it.
    */
   noteSuiteRecordingCommitted(token: string): void {
     this.committedSuiteRecordings.add(token);
@@ -136,9 +139,8 @@ export class SessionStore {
   }
 
   /**
-   * The runtime host this store's sessions live on. Script targets are recorded relative to its
-   * working directory, and the event-log cap is read from its environment; neither is ever taken
-   * from the process this module happens to run inside (#3753).
+   * The runtime host the sessions live on; script targets and the event-log cap come from it,
+   * never from the process this module runs inside (#3753).
    */
   readonly host: HostEnvironment;
 
@@ -211,9 +213,44 @@ export class SessionStore {
     return this.captureRef(address, entry);
   }
 
-  resolveCurrent(ref: SessionRef): SessionState | undefined {
+  resolveCurrent(ref: SessionLifetimeRef): SessionState | undefined {
     const entry = this.sessions.get(ref.address);
     return entry === ref.lifetime ? entry.current : undefined;
+  }
+
+  /** #5129: the live parent facts the attempt gates read, resolved fresh on every call. */
+  resolveTestAttemptParent(req: DaemonRequest): TestAttemptParentFacts | undefined {
+    const parentRef = req.internal?.testAttemptParent;
+    if (parentRef === undefined) return undefined;
+    const session = this.resolveCurrent(parentRef);
+    if (session === undefined) return undefined;
+    return {
+      parentSession: parentRef.address,
+      claimOwnership: session.deviceClaim,
+      lease: session.lease,
+      device: session.device,
+      appBundleId: session.appBundleId,
+    };
+  }
+
+  /**
+   * The session between this open and `deviceId`: the exact-device holder unless it is the
+   * caller's own or a verified `exemptSession` (#5129); any other overlapping holder conflicts.
+   */
+  findDeviceConflictHolder(
+    deviceId: string,
+    sessionName: string | undefined,
+    exemptSession?: string,
+  ): SessionRef | undefined {
+    const inUse = this.findByDevice(deviceId);
+    if (!inUse) return undefined;
+    if (inUse.address !== sessionName && inUse.address !== exemptSession) return inUse;
+    if (exemptSession === undefined) return undefined;
+    for (const ref of this.listRefs()) {
+      if (ref.address === sessionName || ref.address === exemptSession) continue;
+      if (devicesOverlap(ref.session.device.id, deviceId)) return ref;
+    }
+    return undefined;
   }
 
   refresh(ref: SessionRef): SessionRef {
@@ -447,9 +484,8 @@ export class SessionStore {
     // The remote caller already holds the latest version; a daemon-side teardown file would be orphaned.
     if (remoteScriptDelivery(session)) return;
     this.recordRepairFinalizeCloseIfCommitting(ref);
-    // #1258: no live request here (idle-reap/daemon-shutdown teardown), so
-    // the only source of `force` is whatever was persisted on the session at
-    // arm time.
+    // #1258: no live request here (idle-reap/daemon-shutdown teardown), so the only source of
+    // `force` is whatever was persisted on the session at arm time.
     const result = this.writeSessionLog(ref, {
       force: effectiveWriteForce(session, undefined),
     });
@@ -524,7 +560,7 @@ export class SessionStore {
         phase: 'repair_tombstone_write_failed',
         data: {
           session: ref.address,
-          error: error instanceof Error ? error.message : String(error),
+          error: errorMessage(error),
         },
       });
     }
@@ -555,12 +591,7 @@ export class SessionStore {
     session.lastActivityAtMs = atMs;
   }
 
-  /**
-   * Keep boot ownership and its launch identity together for the same device identity. A `none`
-   * write — a re-open that proved nothing — keeps the recorded disproval: it establishes no ownership
-   * of its own, and a session that disproved a boot is still the same promise to report keeping that
-   * device running, whether this re-open then succeeds or fails partway.
-   */
+  /** Keep boot ownership and its launch identity together for the same device identity. */
   updateOpenDevice(
     ref: SessionRef,
     device: DeviceInfo,
@@ -570,8 +601,7 @@ export class SessionStore {
   ): void {
     const current = this.requireCurrent(ref);
     const retainsBoot = sameDeviceIdentity(deviceIdentity(current.device), deviceIdentity(device));
-    const provesBoot = bootOwnership === 'proved' || bootOwnership === 'inferred';
-    const ownsBoot = provesBoot || (retainsBoot && current.bootedByOpen === true);
+    const provesBoot = ownsBootStop(bootOwnership);
     this.update(ref, {
       device,
       // Provisional opens keep the previous route until the new launch commits.
@@ -581,17 +611,10 @@ export class SessionStore {
         : retainsBoot
           ? current.androidLaunchIdentity
           : undefined,
-      bootedByOpen: ownsBoot ? true : undefined,
-      // #4791: the reason rides the ownership it refused. A write that owns a stop — including a
-      // re-open that disproves its OWN boot while an earlier open of this same device proved one and
-      // #4162 keeps it — reports nothing, because close stops on the preserved proof.
-      bootOwnerUnverified: ownsBoot
-        ? undefined
-        : bootOwnership === 'disproved'
-          ? true
-          : retainsBoot
-            ? current.bootOwnerUnverified
-            : undefined,
+      bootOwnership: recordedBootOwnership(
+        retainsBoot ? current.bootOwnership : undefined,
+        bootOwnership,
+      ),
     });
   }
 
@@ -609,71 +632,19 @@ export class SessionStore {
     delete this.requireCurrent(ref).closeEffectsUnconfirmed;
   }
 
-  /**
-   * #2833: drops the bounded marker an idle-expired session leaves, so the next command on that key
-   * learns why its session is gone instead of being told to run `open`. Best effort — the expiry
-   * already happened, and a marker that cannot be written must not undo it.
-   */
+  /** #2833: drops the bounded marker an idle-expired session leaves. Best effort. */
   writeIdleExpiryTombstone(sessionName: string, tombstone: IdleSessionTombstone): void {
-    try {
-      fs.mkdirSync(this.resolveSessionDir(sessionName), { recursive: true });
-      fs.writeFileSync(
-        resolveIdleSessionTombstonePath(this.resolveSessionDir(sessionName)),
-        `${JSON.stringify(tombstone)}\n`,
-      );
-    } catch (error) {
-      emitDiagnostic({
-        level: 'warn',
-        phase: 'idle_expiry_tombstone_write_failed',
-        data: {
-          session: sessionName,
-          error: error instanceof Error ? error.message : String(error),
-        },
-      });
-    }
+    writeIdleSessionTombstoneFile(this.sessionsDir, sessionName, tombstone);
   }
 
-  /**
-   * #2833: the non-expired idle-expiry marker this exact session key left when it was expired, or
-   * `undefined`. Total by design: a name that cannot address a session directory has no marker rather
-   * than the `INVALID_ARGS` `resolveSessionDir` would raise, because this read runs on an error path
-   * where a throw would replace the caller's own failure with an internal one.
-   *
-   * The recorded owner has to be the key being asked about, not merely a session that shares its
-   * directory. A session name becomes a directory through `safeSessionName`, which is a many-to-one
-   * encoding — the same one every other session artifact shares, and one no marker may quietly fork
-   * from — so two distinct keys can land in one directory. Answering for either of them with the
-   * other's expiry would report the wrong window and, worse, the wrong device as the one this caller
-   * just lost. Absent rather than borrowed is the safe answer.
-   */
+  /** #2833: the non-expired idle-expiry marker this exact key left, or `undefined`. */
   readIdleExpiryTombstone(sessionName: string): IdleSessionTombstone | undefined {
-    if (!isSafeSessionSegment(sessionName)) return undefined;
-    const tombstone = readIdleSessionTombstoneFile(
-      resolveIdleSessionTombstonePath(this.resolveSessionDir(sessionName)),
-    );
-    return tombstone?.owner === sessionName ? tombstone : undefined;
+    return readIdleSessionTombstoneFor(this.sessionsDir, sessionName);
   }
 
-  /**
-   * #2833: a fresh `open` on this key clears the idle-expiry marker, so a later `SESSION_NOT_FOUND`
-   * for a DIFFERENT removal of this session (an explicit `close`, a lease expiry) can't borrow the
-   * old expiry's explanation. Best effort, like the write.
-   */
+  /** #2833: a fresh `open` on this key clears the idle-expiry marker. Best effort. */
   clearIdleExpiryTombstone(sessionName: string): void {
-    try {
-      fs.rmSync(resolveIdleSessionTombstonePath(this.resolveSessionDir(sessionName)), {
-        force: true,
-      });
-    } catch (error) {
-      emitDiagnostic({
-        level: 'warn',
-        phase: 'idle_expiry_tombstone_clear_failed',
-        data: {
-          session: sessionName,
-          error: error instanceof Error ? error.message : String(error),
-        },
-      });
-    }
+    clearIdleSessionTombstoneFile(this.sessionsDir, sessionName);
   }
 
   private repairTombstonePath(sessionName: string): string {
@@ -690,9 +661,7 @@ export class SessionStore {
     return resolveSessionDir(this.sessionsDir, sessionName);
   }
 
-  // Daemon state dir (parent of the `sessions/` dir), matching daemonPaths.baseDir. Called via
-  // sessionStore.resolveDaemonStateDir() in session-lifecycle/internal/session-open.ts and
-  // session-lifecycle/internal/session-close.ts.
+  // Daemon state dir (parent of the `sessions/` dir), matching daemonPaths.baseDir.
   resolveDaemonStateDir(): string {
     return path.dirname(this.sessionsDir);
   }
@@ -719,6 +688,28 @@ export class SessionStore {
   private journalRoot(): string {
     return path.join(this.resolveDaemonStateDir(), 'session-journals');
   }
+}
+
+/** #4162: whether the recorded ownership owes close the stop — a proved or inferred boot. */
+export function ownsBootStop(
+  bootOwnership: CloseBootOwnership | undefined,
+): bootOwnership is 'proved' | 'inferred' {
+  return bootOwnership === 'proved' || bootOwnership === 'inferred';
+}
+
+/**
+ * #4162/#4791: the member `updateOpenDevice` records for a device transition, in precedence
+ * order: a proving write, then the same-device recorded proof, then a disproof, then whatever
+ * was recorded.
+ */
+function recordedBootOwnership(
+  retained: SessionState['bootOwnership'],
+  bootOwnership: CloseBootOwnership,
+): SessionState['bootOwnership'] {
+  if (ownsBootStop(bootOwnership)) return bootOwnership;
+  if (ownsBootStop(retained)) return retained;
+  if (bootOwnership === 'disproved') return 'disproved';
+  return retained;
 }
 
 function removeEmptySessionDirectory(directory: string): void {
@@ -760,16 +751,13 @@ export type WithSessionExecutionLock = <T>(
   signal?: AbortSignal,
 ) => Promise<T>;
 
-/**
- * What a command may learn about the session it acts on: the neutral facts its guards, runtime
- * inputs and refusal wording need. The mutable session record stays behind this projection, so a
- * converted caller can neither read nor write a session field it did not declare.
- */
+/** Neutral session facts a mutating command may read without exposing the mutable session record. */
 export type SessionTargetContext = Readonly<{
   /** Public session name, for refusal wording only. */
   name: string;
   device: DeviceInfo;
   appBundleId?: string;
+  surface?: SessionState['surface'];
   traceLogPath?: string;
 }>;
 
@@ -810,13 +798,7 @@ export class SessionCoordinator {
     return this.bind(ref, () => active() && !isRequestCanceled(req.meta?.requestId));
   }
 
-  /**
-   * Hands the admitted request the session effects a mutating command owns: the target context it
-   * reads, the ref-frame expiry at its side-effect seam, and its recorded action. The brand is
-   * constructed here only, so nothing outside the dispatcher can forge one, and every operation
-   * checks the admitted lifetime again when used. An ended lifetime refuses with its own typed
-   * reason and never resolves the address again, so a stale capability cannot reach a successor.
-   */
+  /** Hands the admitted request the `AuthorizedMutation` effects; only here constructs the brand. */
   mutate(req: DaemonRequest, ref: SessionRef, active: () => boolean): AuthorizedMutation {
     const session = this.#store.requireCurrent(ref);
     assertRequestHoldsSessionLease(req, session);
@@ -832,6 +814,7 @@ export class SessionCoordinator {
           name: current.name,
           device: current.device,
           ...(current.appBundleId === undefined ? {} : { appBundleId: current.appBundleId }),
+          ...(current.surface === undefined ? {} : { surface: current.surface }),
           ...(current.trace?.outPath === undefined ? {} : { traceLogPath: current.trace.outPath }),
         });
       },

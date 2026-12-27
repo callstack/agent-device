@@ -132,26 +132,85 @@ test('only one contender may reap a dead holder guard', async () => {
   assert.equal(fs.readFileSync(mutexPath, 'utf8'), JSON.stringify(DEAD_GUARD_HOLDER));
 });
 
-test('a guard this process takes names its holder', async () => {
+test.each(['ENOTSUP', 'EXDEV', 'EPERM', 'EISDIR'])(
+  'a volume that refuses hard links with %s still takes the guard and honors a standing one',
+  async (code) => {
+    const lockDirPath = path.join(tmpDir, 'no-link.lock');
+    const mutexPath = path.join(tmpDir, 'no-link.reclaim.lock');
+    vi.spyOn(fs, 'linkSync').mockImplementation(() => {
+      throw Object.assign(new Error(`${code}: link refused`), { code, syscall: 'link' });
+    });
+    try {
+      fs.writeFileSync(mutexPath, 'standing');
+      const refused = tryAcquireProcessLock({ lockDirPath, owner: currentProcessOwner() });
+      assert.notEqual(refused.status, 'acquired');
+      assert.equal(fs.readFileSync(mutexPath, 'utf8'), 'standing');
+      fs.rmSync(mutexPath);
+
+      const attempt = tryAcquireProcessLock({ lockDirPath, owner: currentProcessOwner() });
+      assert.equal(attempt.status, 'acquired');
+      if (attempt.status === 'acquired') await attempt.acquisition.release();
+    } finally {
+      vi.restoreAllMocks();
+    }
+    assert.deepEqual(listReclaimSiblings(tmpDir), []);
+  },
+);
+
+test('a chmod EPERM while publishing the guard propagates instead of falling back to in-place create', () => {
+  const lockDirPath = path.join(tmpDir, 'chmod-eperm.lock');
+  const mutexPath = path.join(tmpDir, 'chmod-eperm.reclaim.lock');
+  vi.spyOn(fs, 'chmodSync').mockImplementationOnce(() => {
+    throw Object.assign(new Error('EPERM: chmod refused'), { code: 'EPERM', syscall: 'chmod' });
+  });
+  try {
+    assert.throws(
+      () => tryAcquireProcessLock({ lockDirPath, owner: currentProcessOwner() }),
+      (error: NodeJS.ErrnoException) => error.code === 'EPERM' && error.syscall === 'chmod',
+    );
+  } finally {
+    vi.restoreAllMocks();
+  }
+  assert.equal(fs.existsSync(mutexPath), false);
+  assert.deepEqual(listReclaimSiblings(tmpDir), []);
+});
+
+test('a guard this process takes names its holder and is never visible without one', async () => {
   const lockDirPath = path.join(tmpDir, 'named-guard.lock');
-  const written: string[] = [];
+  const mutexPath = path.join(tmpDir, 'named-guard.reclaim.lock');
+  // Whether the guard was already standing when its holder record was written: a holder that dies
+  // at that moment leaves an empty guard no contender can attribute or reap.
+  const written: { data: string; guardStanding: boolean }[] = [];
+  const record = (data: unknown) => {
+    if (typeof data === 'string' && data.includes('"token"')) {
+      written.push({ data, guardStanding: fs.existsSync(mutexPath) });
+    }
+  };
   const realWrite = fs.writeSync;
-  const writeSpy = vi.spyOn(fs, 'writeSync').mockImplementation(((
-    descriptor: number,
-    data: string,
-  ) => {
-    written.push(data);
+  const realWriteFile = fs.writeFileSync;
+  vi.spyOn(fs, 'writeSync').mockImplementation(((descriptor: number, data: string) => {
+    record(data);
     return realWrite(descriptor, data);
   }) as typeof fs.writeSync);
+  vi.spyOn(fs, 'writeFileSync').mockImplementation(((
+    file: fs.PathOrFileDescriptor,
+    data: string | NodeJS.ArrayBufferView,
+    options?: fs.WriteFileOptions,
+  ) => {
+    record(data);
+    return realWriteFile(file, data, options);
+  }) as typeof fs.writeFileSync);
   let attempt: ReturnType<typeof tryAcquireProcessLock>;
   try {
     attempt = tryAcquireProcessLock({ lockDirPath, owner: currentProcessOwner() });
   } finally {
-    writeSpy.mockRestore();
+    vi.restoreAllMocks();
   }
   assert.equal(attempt.status, 'acquired');
   if (attempt.status === 'acquired') await attempt.acquisition.release();
-  const holder = JSON.parse(written[0]!) as { pid: number; token: string };
+  assert.equal(written.length, 1);
+  assert.equal(written[0]!.guardStanding, false);
+  const holder = JSON.parse(written[0]!.data) as { pid: number; token: string };
   assert.equal(holder.pid, process.pid);
   assert.match(holder.token, /^[0-9a-f-]{36}$/);
 });

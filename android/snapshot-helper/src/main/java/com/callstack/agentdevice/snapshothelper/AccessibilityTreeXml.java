@@ -95,6 +95,13 @@ final class AccessibilityTreeXml {
           "can-scroll-backward",
           Boolean.toString(
               hasAccessibilityAction(node, AccessibilityAction.ACTION_SCROLL_BACKWARD)));
+      appendScrollAxisAttribute(
+          xml,
+          mayPageVertically(node),
+          hasAccessibilityAction(node, AccessibilityAction.ACTION_SCROLL_UP)
+              || hasAccessibilityAction(node, AccessibilityAction.ACTION_SCROLL_DOWN),
+          hasAccessibilityAction(node, AccessibilityAction.ACTION_SCROLL_LEFT)
+              || hasAccessibilityAction(node, AccessibilityAction.ACTION_SCROLL_RIGHT));
     }
     appendAttribute(xml, "password", Boolean.toString(node.isPassword()));
     appendBoundsAttribute(xml, "bounds", bounds.left, bounds.top, bounds.right, bounds.bottom);
@@ -277,6 +284,18 @@ final class AccessibilityTreeXml {
     xml.append(' ').append(name).append("=\"[")
         .append(left).append(',').append(top).append("][")
         .append(right).append(',').append(bottom).append("]\"");
+  }
+
+  static void appendScrollAxisAttribute(
+      StringBuilder xml, boolean pages, boolean vertical, boolean horizontal) {
+    if (pages || vertical == horizontal) return;
+    appendAttribute(xml, "scroll-axis", vertical ? "vertical" : "horizontal");
+  }
+
+  private static boolean mayPageVertically(AccessibilityNodeInfo node) {
+    return Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+        || hasAccessibilityAction(node, AccessibilityAction.ACTION_PAGE_UP)
+        || hasAccessibilityAction(node, AccessibilityAction.ACTION_PAGE_DOWN);
   }
 
   private static boolean hasAccessibilityAction(

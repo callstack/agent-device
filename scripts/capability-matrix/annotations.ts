@@ -46,8 +46,8 @@ export type CellQualification = Readonly<{
   exceptSubjects?: Readonly<Record<string, readonly string[]>>;
 }>;
 
-export type FactRow = Readonly<{
-  id: string;
+export type FactRow<Id extends string = string> = Readonly<{
+  id: Id;
   /** What a reader would type to ask for this. */
   label: string;
   /** The runtime-fact commands this row reports. All of them must share one answer per target. */
@@ -69,10 +69,10 @@ export type FactRow = Readonly<{
   cells?: Readonly<Record<string, CellQualification>>;
 }>;
 
-export type MatrixSection = Readonly<{
+export type MatrixSection<Id extends string = string> = Readonly<{
   id: string;
   title: string;
-  rows: readonly FactRow[];
+  rows: readonly FactRow<Id>[];
 }>;
 
 export type ScopeRow = Readonly<{
@@ -97,7 +97,11 @@ const vegaSnapshotWithoutAudit = {
   admits: ['captureSnapshot'],
 } satisfies CellQualification;
 
-export const MATRIX_SECTIONS: readonly MatrixSection[] = [
+function defineSections<const Id extends string>(sections: readonly MatrixSection<Id>[]) {
+  return sections;
+}
+
+export const MATRIX_SECTIONS = defineSections([
   {
     id: 'inspect',
     title: 'Inspect and verify the UI',
@@ -692,6 +696,12 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
         },
       },
       {
+        id: 'pull',
+        label: 'App Group file pull (iOS)',
+        commands: ['pull'],
+        link: docs('commands', 'app-group-file-pull-ios'),
+      },
+      {
         id: 'push',
         label: 'Push notification simulation',
         commands: ['push'],
@@ -711,7 +721,9 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
       },
     ],
   },
-];
+]);
+
+export type RowId = (typeof MATRIX_SECTIONS)[number]['rows'][number]['id'];
 
 /**
  * Capabilities the runtime facts do not decide: they are host tools, daemon
@@ -821,7 +833,7 @@ export const SCOPE_ROWS: readonly ScopeRow[] = [
     label: 'Hosted device providers',
     commands: ['connect', 'artifacts'],
     scope:
-      'BrowserStack, AWS Device Farm, TestMu AI, Limrun, and Revyl appear as their own columns above. Provider artifact lookup after `close` works for the three WebDriver providers; Limrun and Revyl keep no artifacts.',
+      'BrowserStack, AWS Device Farm, TestMu AI, Limrun, and Revyl appear as their own columns above. Provider artifact lookup after `close` works for the three WebDriver providers. For a session `connect revyl` rents on the public Revyl backend, the Revyl lookup returns the session page, live while it runs and with its recording after `close`. Limrun keeps no artifacts.',
     link: docs('device-clouds', 'compare-providers'),
   },
   {

@@ -164,7 +164,7 @@ export function formatPostGestureOutcomeWarning({ kind, gesture }: PostGestureOu
     ? `The surface was still changing after ${named} when this tree was read, so it may not match where the surface comes to rest: an element missing from it is not proof of absence.`
     : `${named} produced no visible change: the tree still matches its pre-gesture state. ` +
         'Either the container is already at its edge, or it ignores synthesized scrolls — ' +
-        'a raw drag moves such lists: swipe x1 y1 x2 y2 (start inside the list).';
+        'try swipe x1 y1 x2 y2 inside the list. This fling can coast past the swipe distance.';
 }
 
 function postGestureOutcome(

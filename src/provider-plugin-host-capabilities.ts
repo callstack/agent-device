@@ -24,11 +24,20 @@ function once<T>(load: () => Promise<T>): () => Promise<T> {
  */
 export function createProviderHostCapabilities(host: HostEnvironment): ProviderHostCapabilities {
   const runOnHost: RunOnHost = (task) => withCommandHost({ host, requestEnv: undefined }, task);
+  const stateDir = resolveDaemonPaths(host.env.AGENT_DEVICE_STATE_DIR, host).baseDir;
   return Object.freeze({
-    stateDir: resolveDaemonPaths(host.env.AGENT_DEVICE_STATE_DIR, {
-      env: host.env,
-      cwd: host.cwd,
-    }).baseDir,
+    stateDir,
+    async loadHarmony(endpoint) {
+      const { startHostedHarmony } = await import('./platform-runtime/hosted-harmony.ts');
+      const installed = await startHostedHarmony(host);
+      try {
+        const binding = await installed.bindProvider(endpoint);
+        return { ...binding, close: installed.close };
+      } catch (error) {
+        await installed.close();
+        throw error;
+      }
+    },
     loadAndroid: once(async () => await createProviderAndroidHost(runOnHost)),
     loadApple: once(async () => await createProviderAppleHost(host, runOnHost)),
     loadHostKit: once(async () => {
@@ -80,8 +89,8 @@ async function createProviderAndroidHost(runOnHost: RunOnHost): Promise<Provider
     createAdbRoute: (options) => mechanics.createAndroidAdbRoute(options),
     closeAdbRoute: async (route) => await runOnHost(() => mechanics.closeAndroidAdbRoute(route)),
     excludeHostSerial: (serial) => mechanics.excludeAndroidHostSerial(serial),
-    createLeaseInteractor: (device, adb) =>
-      withMethodScope(createAndroidInteractor(device, adb), runOnHost),
+    createLeaseInteractor: (device, adb, runner) =>
+      withMethodScope(createAndroidInteractor(device, adb, runner), runOnHost),
     bindRuntimeHints: (device, adb) =>
       withMethodScope<ReturnType<ProviderAndroidHost['bindRuntimeHints']>>(
         {

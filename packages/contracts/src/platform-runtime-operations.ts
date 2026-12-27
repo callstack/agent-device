@@ -1,3 +1,4 @@
+import type { RuntimeUseStep } from './command-platform-execution.ts';
 import type { AccessibilityAuditRuntimeOperations } from './audit.ts';
 import type { AppLogRuntimeHost, AppLogRuntimeOperations } from './app-log-runtime.ts';
 import type { AppInventoryRuntimeOperations } from './app-inventory-runtime.ts';
@@ -38,6 +39,7 @@ import type { AppEventRuntimeOperations } from './app-event-runtime.ts';
 import type { ReadableSetting } from './settings-catalog.ts';
 import type { SettingsRuntimeOperations } from './settings-runtime.ts';
 import type { AlertRuntimeOperations } from './alert-runtime.ts';
+import type { DebugCrashesRuntimeOperations } from './debug-crashes.ts';
 import type { AudioProbeRuntimeOperations } from './audio-probe-runtime.ts';
 import type { AudioProbeRuntimeHost } from './audio-probe-runtime-host.ts';
 import type { PerfRuntimeOperations } from './perf-runtime.ts';
@@ -97,6 +99,7 @@ export type PlatformRuntimeOperations = AccessibilityAuditRuntimeOperations &
   AlertRuntimeOperations &
   AudioProbeRuntimeOperations &
   PerfRuntimeOperations &
+  DebugCrashesRuntimeOperations &
   TouchRuntimeOperations &
   DeviceReadinessRuntimeOperations &
   DeviceShutdownRuntimeOperations &
@@ -131,6 +134,11 @@ export const focusRuntimeUse = defineUse({ required: ['focusPoint'] });
 export const typeTextRuntimeUse = defineUse({ required: ['typeText'] });
 export const backRuntimeUse = defineUse({ required: ['back'] });
 export const homeRuntimeUse = defineUse({ required: ['home'] });
+export function orientationPositionals(step: RuntimeUseStep): readonly string[] {
+  const value = step.positionals?.[0] ?? step.input?.['orientation'];
+  return typeof value === 'string' ? [value] : [];
+}
+
 export const orientationRuntimeUse = defineUse({ required: ['setOrientation'] });
 export const orientationUnlockRuntimeUse = defineUse({ required: ['unlockOrientation'] });
 export const orientationRuntimePlanUses = Object.freeze([
@@ -200,6 +208,7 @@ export const perfNativeCaptureRecoveryUse = defineUse({
   required: ['perfNativeCaptureReattach', 'perfNativeCaptureCleanup'],
 });
 export const perfProfileReportUse = defineUse({ required: ['perfProfileReport'] });
+export const debugCrashesRuntimeUse = defineUse({ required: ['pullDebugCrashes'] });
 export const perfRuntimePlanUses = Object.freeze([
   perfFramesUse,
   perfMemorySampleUse,
@@ -953,10 +962,7 @@ export const keyboardRuntimePlanUses = Object.freeze([
 export type PlatformRuntimeHost = AppLogRuntimeHost &
   NetworkRuntimeHost &
   Readonly<{
-    /**
-     * The host this runtime's entry point captured. Owners read configuration from it; it is the
-     * same object the runtime's deps carry, never a re-capture.
-     */
+    /** The host this runtime's entry point captured; owners read configuration from it. */
     hostEnvironment: HostEnvironment;
     /** Focused native ports; deployment semantics remain in the owning family packages. */
     appleDeployment: AppleAppDeploymentExecutor;

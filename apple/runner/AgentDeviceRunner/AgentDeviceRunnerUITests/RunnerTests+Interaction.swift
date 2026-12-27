@@ -57,6 +57,7 @@ extension RunnerTests {
   }
 
   enum SynthesizedDragProfile: Equatable {
+    case defaultScroll
     case controlledScroll
     case fastSwipe
   }
@@ -64,7 +65,11 @@ extension RunnerTests {
   func scrollDragProfile(
     releaseBehavior: ScrollReleaseBehavior?
   ) -> SynthesizedDragProfile {
-    releaseBehavior == .inertial ? .fastSwipe : .controlledScroll
+    switch releaseBehavior {
+    case .controlled: return .controlledScroll
+    case .inertial: return .fastSwipe
+    case nil: return .defaultScroll
+    }
   }
 
   struct TouchVisualizationFrame {
@@ -551,30 +556,120 @@ extension RunnerTests {
     if let read = Self.unmeasuredTouchReceiverRead(fullScreenFrame: fullScreenFrame, evidence: evidence) {
       return Response(ok: true, data: DataPayload(receiverRead: read))
     }
-    if let reading = RunnerAXSnapshotBridge.touchReceiverReading(at: point, targetFrame: targetFrame) {
-      let chain = reading["chain"] as? [[String: Any]]
-      let elements = chain?.compactMap(TouchReceiverElementPayload.init)
-      if let chain, let elements, elements.count == chain.count {
-        var pastCover: [TouchReceiverElementPayload]?
-        if let run = reading["pastCover"] as? [[String: Any]] {
-          let read = run.compactMap(TouchReceiverElementPayload.init)
-          guard read.count == run.count else {
-            return Response(ok: true, data: DataPayload(receiverRead: "failed"))
-          }
-          pastCover = read
-        }
-        return Response(
-          ok: true,
-          data: DataPayload(
-            receiverRead: "measured",
-            receiverChain: elements,
-            receiverPastCover: pastCover
-          )
+    let appPid = Self.processIdentifier(of: app) ?? 0
+    let interfaceOrientation = capturedInterfaceOrientation(app: app)
+    if let chain = RunnerAXSnapshotBridge.touchReceiverChain(
+      at: point,
+      targetFrame: targetFrame,
+      appProcessID: appPid
+    ), let reading = Self.normalizedTouchReceiverReading(
+      chain,
+      targetFrame: targetFrame,
+      viewport: .reported(box: fullScreenFrame, interfaceOrientation: interfaceOrientation)
+    ) {
+      return Response(
+        ok: true,
+        data: DataPayload(
+          receiverRead: "measured",
+          receiverChain: reading.chain,
+          receiverPastCover: reading.pastCover.isEmpty ? nil : reading.pastCover
         )
-      }
+      )
     }
 #endif
     return Response(ok: true, data: DataPayload(receiverRead: "failed"))
+  }
+
+  /// Normalizes a hit-first `touchReceiver` chain through `SnapshotGeometrySpace.normalized` so
+  /// remote elements are compared in the same screen space as the published target rect, then
+  /// splits it after the first normalized frame that holds `targetFrame` and is larger than it. What
+  /// follows an unnamed cover is the parent run past it (#5533); a named cover has none.
+  static func normalizedTouchReceiverReading(
+    _ chain: [[String: Any]],
+    targetFrame: CGRect,
+    viewport: SnapshotViewport
+  ) -> (chain: [TouchReceiverElementPayload], pastCover: [TouchReceiverElementPayload])? {
+    if chain.isEmpty { return ([], []) }
+    let decoded = chain.compactMap(TouchReceiverElementPayload.init)
+    guard decoded.count == chain.count else { return nil }
+    let rawNodes = chain.reversed().enumerated().map { position, entry -> RawAXNode in
+      let element = decoded[decoded.count - 1 - position]
+      let publishedType = (entry["automationType"] as? NSNumber).map {
+        Self.elementTypeNamesByRawValue[$0.uintValue] ?? "Element(\($0.uintValue))"
+      } ?? ""
+      return RawAXNode(
+        index: position,
+        type: publishedType,
+        label: element.label,
+        identifier: element.identifier,
+        value: nil,
+        rect: element.rect,
+        enabled: true,
+        focused: nil,
+        selected: nil,
+        hittable: nil,
+        depth: position,
+        parentIndex: position == 0 ? nil : position - 1,
+        hiddenContentAbove: nil,
+        hiddenContentBelow: nil,
+        isRemote: (entry["isRemote"] as? Bool) == true
+      )
+    }
+    let normalized = SnapshotGeometrySpace.normalized(nodes: rawNodes, viewport: viewport)
+    let tolerance: CGFloat = 1.0
+    var result: [TouchReceiverElementPayload] = []
+    result.reserveCapacity(decoded.count)
+    var cover: Int?
+    for (element, node) in zip(decoded, normalized.reversed()) {
+      let dx = node.rect.x - element.rect.x
+      let dy = node.rect.y - element.rect.y
+      let shiftedContainer = element.virtualContainer.flatMap { container -> TouchReceiverVirtualContainerPayload? in
+        let rect = SnapshotRect(
+          x: container.rect.x + dx,
+          y: container.rect.y + dy,
+          width: container.rect.width,
+          height: container.rect.height
+        )
+        guard rect.cgRect.insetBy(dx: -tolerance, dy: -tolerance).contains(targetFrame) else {
+          return nil
+        }
+        return TouchReceiverVirtualContainerPayload(identifier: container.identifier, rect: rect)
+      }
+      result.append(
+        TouchReceiverElementPayload(
+          identifier: element.identifier,
+          label: element.label,
+          rect: node.rect,
+          virtualContainer: shiftedContainer
+        )
+      )
+      if cover == nil, frameHoldsLargerThan(node.rect.cgRect, targetFrame: targetFrame, tolerance: tolerance) {
+        cover = result.count - 1
+      }
+    }
+    guard let cover else { return (result, []) }
+    let chain = Array(result[...cover])
+    guard !RunnerAXSnapshotBridge.hasNormalizedText(result[cover].identifier),
+      !RunnerAXSnapshotBridge.hasNormalizedText(result[cover].label)
+    else { return (chain, []) }
+    return (chain, Array(result[(cover + 1)...].prefix(touchReceiverPastCoverReads)))
+  }
+
+  /// `RunnerAXTouchReceiverPastCoverReads`. A remote walk reads to the root, so the run is cut here.
+  private static let touchReceiverPastCoverReads = 8
+
+  private static func frameHoldsLargerThan(
+    _ frame: CGRect,
+    targetFrame: CGRect,
+    tolerance: CGFloat
+  ) -> Bool {
+    guard frame.insetBy(dx: -tolerance, dy: -tolerance).contains(targetFrame) else {
+      return false
+    }
+    return abs(frame.minX - targetFrame.minX) > tolerance
+      || abs(frame.minY - targetFrame.minY) > tolerance
+      || abs(frame.maxX - targetFrame.maxX) > tolerance
+      || abs(frame.maxY - targetFrame.maxY) > tolerance
   }
 
   /// The touch receiver read that answers without a hit test, or nil when the app fills the screen.

@@ -361,7 +361,7 @@ async function openDirectApplication(
   if (input.runtimeHints) {
     await input.runtimeHints.apply({ appId: input.appBundleId, values: input.runtimeHints.values });
   }
-  await invokeApplicationOpen({
+  const launch = await invokeApplicationOpen({
     device: binding.device,
     interactor,
     positionals: input.positionals,
@@ -369,7 +369,7 @@ async function openDirectApplication(
     execution: input.execution,
     ...(params.closeBeforeRelaunch ? {} : { terminateRunningApp: input.relaunch }),
   });
-  const followUpUrl = followUpRuntimeLaunchUrl(input);
+  const followUpUrl = launch?.endedBy ? undefined : followUpRuntimeLaunchUrl(input);
   if (followUpUrl) {
     await invokeApplicationOpen({
       device: binding.device,
@@ -384,9 +384,14 @@ async function openDirectApplication(
       },
     });
   }
+  if (input.urlHandlerUnknown) return { timing: {}, urlHandlerUnknown: true };
   return {
     appBundleId: input.appBundleId,
     timing: {},
+    ...(launch?.endedBy ? { endedBy: launch.endedBy } : {}),
+    ...(launch?.otherLauncherActivities
+      ? { otherLauncherActivities: launch.otherLauncherActivities }
+      : {}),
     ...(alreadyForeground ? { alreadyForeground: true as const } : {}),
   };
 }
@@ -442,11 +447,10 @@ function resolveDirectOpenTarget(
     return Object.freeze(requested === undefined ? {} : { appName: requested });
   }
   const candidate = requested?.trim();
-  const appBundleId =
-    candidate && candidate.includes('.') && !isDeepLinkTarget(candidate)
-      ? candidate
-      : input.currentAppBundleId;
+  const url = isDeepLinkTarget(candidate ?? '');
+  const appBundleId = candidate?.includes('.') && !url ? candidate : input.currentAppBundleId;
   return Object.freeze({
+    ...(url ? { urlHandlerUnknown: true as const } : {}),
     ...(appBundleId === undefined ? {} : { appBundleId }),
     ...(requested === undefined ? {} : { appName: requested }),
   });

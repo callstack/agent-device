@@ -13,7 +13,7 @@ import {
   runAndroidSnapshotHelperSessionTouchCommand,
 } from '../snapshot-helper-session.ts';
 import {
-  ensureAndroidSnapshotHelperSession,
+  acquireAndroidSnapshotHelperSession,
   getLiveAndroidSnapshotHelperSession,
   resetAndroidSnapshotHelperSessions,
 } from '../snapshot-helper-session-lifecycle.ts';
@@ -119,9 +119,12 @@ test('after a refused peer, touch commands run one-shot until the start backoff 
   const options = { adb: provider.exec, adbProvider: provider, deviceKey: DEVICE_KEY };
   // A gesture warms the session the way the viewport read does, then sends its command.
   const touch = async () => {
-    await ensureAndroidSnapshotHelperSession(options, currentInstallCheck());
+    const warmed = await acquireAndroidSnapshotHelperSession(options, currentInstallCheck());
+    const session = warmed?.session ?? (await getLiveAndroidSnapshotHelperSession(DEVICE_KEY));
+    if (!session) return undefined;
     return await runAndroidSnapshotHelperSessionTouchCommand({
       deviceKey: DEVICE_KEY,
+      session,
       action: 'viewport',
       helper: {
         packageName: 'com.callstack.agentdevice.snapshothelper',

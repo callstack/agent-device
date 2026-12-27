@@ -32,6 +32,7 @@ const unavailableDeploymentOperationFacts = Object.freeze({
   materializeAppSource: unavailable,
   deployMaterializedApp: unavailable,
   sendPushNotification: unavailable,
+  pullAppGroupFile: unavailable,
   uninstallApp: unavailable,
 });
 
@@ -74,6 +75,7 @@ export const unavailableDeploymentSnapshotAndShutdownOperationFacts = Object.fre
   ...systemButtonRuntimeOperationFacts({ unsupported: unavailable }),
   setFoldPose: unavailable,
   sendTelephonyEvent: unavailable,
+  pullDebugCrashes: unavailable,
   triggerAppEvent: unavailable,
   setSetting: unavailable,
   readSetting: unavailable,

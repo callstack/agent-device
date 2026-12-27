@@ -61,6 +61,7 @@ MCP clients can drive devices directly through the `agent-device mcp` server, wh
 - Install the CLI: [Installation](/docs/installation)
 - Set up an agent client: [AI agent setup](/docs/agent-setup)
 - Run the first commands: [Quick start](/docs/quick-start)
+- If your agent has no local device, [compare cloud iOS simulators and Android emulators](https://router.agent-device.dev/providers).
 - Inspect all command groups: [Commands](/docs/commands)
 - Collect runtime evidence: [Debugging and profiling](/docs/debugging-profiling)
 - Record deterministic flows: [Replay and E2E testing](/docs/replay-e2e)

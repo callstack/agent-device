@@ -691,7 +691,7 @@ function scrollNoProgressError(
         ? { swipeStart: { x, y }, swipeStartedOn: swipeStartedOnDetails(occluder.node) }
         : {}),
       hint: occluder
-        ? `Start the drag inside the list, clear of ${element}: swipe x1 y1 x2 y2, or scroll ${direction} --until <selector> on a target in the list.`
+        ? `Start inside the list, clear of ${element}: use gesture pan for a controlled scroll or swipe x1 y1 x2 y2 for a fling. For a target, use scroll ${direction} --until <selector>.`
         : scrollNoProgressHint({
             targetDirectly: `with scroll ${direction} --until <selector>`,
             rawDrag: swipe.midpoint !== undefined,

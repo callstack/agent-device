@@ -546,6 +546,33 @@ test('post-transfer SessionStore failure disposes the transferred handle and pre
   expect(runtime.forceCleanup).toHaveBeenCalledOnce();
 });
 
+// An invalid rule refuses the binding and state-changing logs actions before they run: the
+// same admission the network handler gives, ahead of the first query or file change.
+test('logs start, clear --restart, and mark refuse an invalid redaction rule before binding', async () => {
+  const { sessionStore, sessionName } = openSession();
+  for (const [positionals, flags] of [
+    [['start'], {}],
+    [['mark', 'checkpoint'], {}],
+    [['clear'], { restart: true }],
+  ] as const) {
+    const bindDevice = vi.fn();
+    const response = await runLogs(
+      sessionStore,
+      sessionName,
+      [...positionals],
+      flags,
+      bindDevice as unknown as BindDeviceRuntime,
+      undefined,
+      { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: '(' },
+    );
+    expect(response?.ok).toBe(false);
+    if (response?.ok === false) {
+      expect(response.error.message).toContain('AGENT_DEVICE_APP_LOG_REDACT_PATTERNS');
+    }
+    expect(bindDevice).not.toHaveBeenCalled();
+  }
+});
+
 function openSession(sessionName = 'logs-session') {
   const sessionStore = makeSessionStore();
   sessionStore.publish(sessionName, {

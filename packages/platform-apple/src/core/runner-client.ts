@@ -59,6 +59,7 @@ export {
   findRunnerXctestrun,
   hasCachedAppleRunnerArtifact,
   hasLiveIosRunnerSession,
+  listUsbmuxDeviceUdids,
   notifyIosRunnerAppRelaunched,
   prepareIosRunner,
   prewarmAppleRunnerCache,

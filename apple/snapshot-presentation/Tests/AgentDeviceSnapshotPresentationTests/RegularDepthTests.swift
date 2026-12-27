@@ -29,6 +29,8 @@ final class RegularDepthTests: XCTestCase {
     XCTAssertEqual(result.nodes.map(\.label), ["App", "Continue"])
     XCTAssertEqual(result.nodes.map(\.depth), [0, 1])
     XCTAssertEqual(result.nodes.map(\.parentIndex), [nil, 0])
+    // The host reads what the cut removed, such as a floating bar beside a kept row.
+    XCTAssertEqual(result.qualityNodes?.map(\.label), ["App", "Continue", "Deep"])
   }
 
   private func node(

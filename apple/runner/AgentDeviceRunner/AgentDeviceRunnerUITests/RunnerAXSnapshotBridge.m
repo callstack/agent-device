@@ -8,6 +8,8 @@ static NSString *const RunnerAXSnapshotOkKey = @"ok";
 static NSString *const RunnerAXSnapshotErrorKey = @"error";
 static NSString *const RunnerAXSnapshotRootKey = @"root";
 static NSString *const RunnerAXSnapshotTruncatedKey = @"truncated";
+// The native element reference of a node, present only until dropRepeatedChildrenOfNode: runs.
+static NSString *const RunnerAXSnapshotElementKey = @"element";
 
 NSString *const RunnerAXSnapshotDeepExtensionKey = @"deepExtension";
 NSString *const RunnerAXSnapshotDeepExtensionCallsKey = @"calls";
@@ -32,7 +34,7 @@ static const NSTimeInterval RunnerAXElementAtPointTimeout = 1.0;
 // Bounds the whole touch receiver walk: the hit test and every read of every element it visits.
 static const NSTimeInterval RunnerAXTouchReceiverTimeout = 1.0;
 // The walk visits the hit element and at most this many ancestors in all.
-static const NSUInteger RunnerAXTouchReceiverMaxElements = 32;
+static const NSUInteger RunnerAXTouchReceiverMaxElements = 128;
 // Points by which an element's frame may miss the target's and still hold it.
 static const CGFloat RunnerAXTouchReceiverFrameTolerance = 1.0;
 // Parent reads the walk makes past an unnamed element that holds a larger-than-target frame: the
@@ -148,7 +150,8 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
                                                       nodeCount:&nodeCount
                                                       truncated:&truncated
                                                       frontiers:candidates
-                                                    mergedLeaves:merged];
+                                                    mergedLeaves:merged
+                                                 inheritedRemote:NO];
     if (nil == rootNode) {
       return [self failure:@"AX snapshot root could not be serialized"];
     }
@@ -177,6 +180,8 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
                                                                       limit:customActionLimit
                                                                   rootFrame:rootFrame
                                                                    deadline:deadline];
+    // Frontier extension and action reads add published facts to nodes, so nodes compare only now.
+    [self dropRepeatedChildrenOfNode:rootNode];
 
     NSMutableDictionary *response = [NSMutableDictionary dictionaryWithDictionary:@{
       RunnerAXSnapshotOkKey: @YES,
@@ -193,6 +198,30 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
   } @catch (NSException *exception) {
     return [self failure:exception.reason ?: exception.name ?: @"AX snapshot bridge exception"];
   }
+}
+
+// An app can list one element twice under one parent. Only equal element references prove that:
+// distinct controls can share every published fact. A child is dropped when it equals the last kept
+// sibling with its reference, descendants included.
++ (void)dropRepeatedChildrenOfNode:(NSMutableDictionary *)node
+{
+  [node removeObjectForKey:RunnerAXSnapshotElementKey];
+  NSArray<NSMutableDictionary *> *children = node[@"children"];
+  NSMutableArray<NSMutableDictionary *> *kept = [NSMutableArray arrayWithCapacity:children.count];
+  NSMapTable<id, NSMutableDictionary *> *keptByElement =
+      children.count > 1 ? [NSMapTable strongToStrongObjectsMapTable] : nil;
+  for (NSMutableDictionary *child in children) {
+    id element = child[RunnerAXSnapshotElementKey];
+    [self dropRepeatedChildrenOfNode:child];
+    if (nil != element) {
+      if ([[keptByElement objectForKey:element] isEqual:child]) {
+        continue;
+      }
+      [keptByElement setObject:child forKey:element];
+    }
+    [kept addObject:child];
+  }
+  node[@"children"] = kept;
 }
 
 // Chains element-rooted snapshot requests from depth-capped frontier nodes. The AX server's depth
@@ -252,6 +281,7 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     NSInteger before = *nodeCount;
     NSMutableArray<RunnerAXSnapshotFrontier *> *subCandidates = [NSMutableArray array];
     NSMutableArray *children = [NSMutableArray array];
+    BOOL inheritedRemote = [frontier.node[@"isRemote"] boolValue];
     for (id child in [self childrenForSnapshot:subRoot]) {
       NSMutableDictionary *childNode = [self dictionaryForSnapshot:child
                                                              depth:1
@@ -260,7 +290,8 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
                                                          nodeCount:nodeCount
                                                          truncated:truncated
                                                          frontiers:subCandidates
-                                                      mergedLeaves:mergedLeaves];
+                                                      mergedLeaves:mergedLeaves
+                                                   inheritedRemote:inheritedRemote];
       if (nil != childNode) {
         [children addObject:childNode];
       }
@@ -797,43 +828,52 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
   return [values isKindOfClass:NSDictionary.class] ? values : nil;
 }
 
-+ (nullable NSDictionary<NSString *, NSArray<NSDictionary<NSString *, id> *> *> *)
-    touchReceiverReadingAtPoint:(CGPoint)point targetFrame:(CGRect)targetFrame
++ (nullable NSArray<NSDictionary<NSString *, id> *> *)touchReceiverChainAtPoint:(CGPoint)point
+                                                                    targetFrame:(CGRect)targetFrame
+                                                                   appProcessID:(NSInteger)appProcessID
 {
   NSString *identifierKey = @"XC_kAXXCAttributeIdentifier";
   NSString *labelKey = @"XC_kAXXCAttributeLabel";
   NSString *frameKey = @"XC_kAXXCAttributeFrame";
   NSString *parentKey = @"XC_kAXXCAttributeParent";
-  NSArray *attributes = @[ identifierKey, labelKey, frameKey, parentKey ];
+  NSString *elementTypeKey = @"XC_kAXXCAttributeElementType";
+  NSString *automationTypeKey = @"XC_kAXXCAttributeAutomationType";
+  NSString *elementBaseTypeKey = @"XC_kAXXCAttributeElementBaseType";
+  NSArray *attributes = @[
+    identifierKey,
+    labelKey,
+    frameKey,
+    parentKey,
+    elementTypeKey,
+    automationTypeKey,
+  ];
   // One deadline bounds the hit test and every read of the walk.
   NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:RunnerAXTouchReceiverTimeout];
   NSMutableArray<NSDictionary<NSString *, id> *> *chain = [NSMutableArray array];
-  // The parent run past an unnamed cover, created on the first probe read and reported apart from
-  // the chain, so the chain keeps exactly the walk that ends at the cover.
-  NSMutableArray<NSDictionary<NSString *, id> *> *pastCover = nil;
-  NSMutableArray<NSDictionary<NSString *, id> *> *run = chain;
   NSString *stage = @"limit";
+  BOOL seenRemote = NO;
+  BOOL pastCover = NO;
   NSUInteger pastCoverReads = 0;
   id current = [self elementAtPoint:point before:deadline];
   if (nil == current) {
     stage = @"hit-test";
   }
-  while (nil != current && chain.count + pastCover.count < RunnerAXTouchReceiverMaxElements) {
-    if (nil != pastCover && ++pastCoverReads > RunnerAXTouchReceiverPastCoverReads) {
-      // The bound is reached: the chain read so far still answers, with the run cut short.
-      return [self touchReceiverReadingWithChain:chain pastCover:pastCover];
+  while (nil != current && chain.count < RunnerAXTouchReceiverMaxElements) {
+    if (pastCover && ++pastCoverReads > RunnerAXTouchReceiverPastCoverReads) {
+      return chain;
     }
     NSDictionary *values = [self attributes:attributes ofElement:current before:deadline];
     CGRect frame = CGRectNull;
     if (nil == values || ![self readFrame:values[frameKey] into:&frame]) {
-      // Past the cover the parent run is best-effort: the chain read so far still answers the
-      // walk, and a truncated run confirms the target only if it reached it.
-      if (nil != pastCover) {
-        return [self touchReceiverReadingWithChain:chain pastCover:pastCover];
+      if (pastCover) {
+        return chain;
       }
       stage = deadline.timeIntervalSinceNow <= 0 ? @"timeout" : @"read";
       break;
     }
+    NSInteger elementProcessID = [self integerFrom:current selectorName:@"processIdentifier"];
+    BOOL isRemote = appProcessID > 0 && elementProcessID > 0 && elementProcessID != appProcessID;
+    seenRemote = seenRemote || isRemote;
     NSMutableDictionary<NSString *, id> *entry = [NSMutableDictionary dictionary];
     entry[@"rect"] = @{
       @"x": @(CGRectGetMinX(frame)),
@@ -849,50 +889,73 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     if ([label isKindOfClass:NSString.class] && [label length] > 0) {
       entry[@"label"] = label;
     }
-    [run addObject:entry];
     id parent = values[parentKey];
-    if (nil == parent || [parent isKindOfClass:NSNull.class]) {
-      return [self touchReceiverReadingWithChain:chain pastCover:pastCover];
+    id elementType = values[elementTypeKey];
+    id automationType = values[automationTypeKey];
+    if ([automationType isKindOfClass:NSNumber.class]) {
+      entry[@"automationType"] = automationType;
     }
-    if (nil == pastCover) {
-      // The walk ends at the first element larger than the target that holds it, but that element
-      // is not necessarily above the target: the target's own child can overflow it (#5533), and
-      // then the target sits among the child's parents. An element carrying a name of its own ends
-      // the search, as a cover with another identity does in the classifier; an unnamed one lets
-      // the walk read a bounded parent run past it — at most
-      // RunnerAXTouchReceiverPastCoverReads (8) reads — reported apart from the chain, so the
-      // chain never grows past the cover. Whether an element in that run is the target stays the
-      // classifier's call, made from identity, never from this geometry.
-      if ([self frame:frame holdsLargerThanTargetFrame:targetFrame]) {
-        if ([self hasNormalizedText:identifier] || [self hasNormalizedText:label]) {
-          return [self touchReceiverReadingWithChain:chain pastCover:pastCover];
-        }
-        pastCover = [NSMutableArray array];
-        run = pastCover;
+    if (isRemote) {
+      entry[@"isRemote"] = @YES;
+    }
+    // Metal-backed virtual accessibility trees (such as PHPickerViewController's grid canvas)
+    // hit-test to an unnamed MTKView whose AX parent is the identified UIAccessibilityElement
+    // container holding the virtual targets. Record that container so admission can confirm
+    // the hit canvas backs the target without admitting unnamed UIView covers (#5715).
+    if (chain.count == 0 && nil == entry[@"identifier"] && nil == entry[@"label"] &&
+        [elementType isKindOfClass:NSString.class] &&
+        [(NSString *)elementType isEqualToString:@"MTKView"] &&
+        nil != parent && ![parent isKindOfClass:NSNull.class]) {
+      NSDictionary *parentValues = [self attributes:@[ identifierKey, frameKey, elementBaseTypeKey ]
+                                          ofElement:parent
+                                             before:deadline];
+      id parentBaseType = parentValues[elementBaseTypeKey];
+      id parentIdentifier = parentValues[identifierKey];
+      CGRect parentFrame = CGRectNull;
+      if ([parentBaseType isKindOfClass:NSString.class] &&
+          [(NSString *)parentBaseType isEqualToString:@"UIAccessibilityElement"] &&
+          [parentIdentifier isKindOfClass:NSString.class] &&
+          [parentIdentifier length] > 0 &&
+          [self readFrame:parentValues[frameKey] into:&parentFrame] &&
+          (isRemote ||
+           CGRectContainsRect(
+             CGRectInset(parentFrame, -RunnerAXTouchReceiverFrameTolerance,
+                         -RunnerAXTouchReceiverFrameTolerance),
+             targetFrame))) {
+        entry[@"virtualContainer"] = @{
+          @"identifier": parentIdentifier,
+          @"rect": @{
+            @"x": @(CGRectGetMinX(parentFrame)),
+            @"y": @(CGRectGetMinY(parentFrame)),
+            @"width": @(CGRectGetWidth(parentFrame)),
+            @"height": @(CGRectGetHeight(parentFrame)),
+          },
+        };
       }
+    }
+    [chain addObject:entry];
+    if (nil == parent || [parent isKindOfClass:NSNull.class]) {
+      return chain;
+    }
+    // While no remote element has been seen, stop at the first element larger than `targetFrame`
+    // that holds it. Once a remote element is seen, keep walking up through in-process ancestors
+    // so the snapshot rule sees any non-fullscreen host behind a full-screen bridge. An unnamed
+    // element can be the target's own overflowing child (#5533), so a bounded parent run follows
+    // it. Whether that run holds the target is the classifier's call, made from identity.
+    if (!seenRemote && !pastCover && [self frame:frame holdsLargerThanTargetFrame:targetFrame]) {
+      if ([self hasNormalizedText:identifier] || [self hasNormalizedText:label]) {
+        return chain;
+      }
+      pastCover = YES;
     }
     current = parent;
   }
-  if (nil != pastCover) {
-    // The total cap cut the run short: the measured prefix and the partial run still answer,
-    // exactly as the past-cover bound does.
-    return [self touchReceiverReadingWithChain:chain pastCover:pastCover];
+  if (pastCover) {
+    return chain;
   }
   NSLog(@"AGENT_DEVICE_RUNNER_TOUCH_RECEIVER_FAILED stage=%@ read=%lu", stage,
         (unsigned long)chain.count);
   return nil;
-}
-
-+ (NSDictionary<NSString *, NSArray<NSDictionary<NSString *, id> *> *> *)
-    touchReceiverReadingWithChain:(NSArray<NSDictionary<NSString *, id> *> *)chain
-                        pastCover:(nullable NSArray<NSDictionary<NSString *, id> *> *)pastCover
-{
-  NSMutableDictionary<NSString *, id> *reading = [NSMutableDictionary dictionary];
-  reading[@"chain"] = chain;
-  if (nil != pastCover && pastCover.count > 0) {
-    reading[@"pastCover"] = pastCover;
-  }
-  return reading;
 }
 
 // The walk's name test, matching the classifier's normalizedText: a value that trims to nothing is
@@ -903,7 +966,7 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     return NO;
   }
   return [[(NSString *)value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
-      length] > 0;
+             length] > 0;
 }
 
 + (BOOL)readFrame:(id)value into:(CGRect *)frame
@@ -963,6 +1026,7 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
                                               truncated:(BOOL *)truncated
                                               frontiers:(NSMutableArray<RunnerAXSnapshotFrontier *> *)frontiers
                                            mergedLeaves:(NSMutableArray<RunnerAXSnapshotFrontier *> *)mergedLeaves
+                                        inheritedRemote:(BOOL)inheritedRemote
 {
   if (nil == snapshot || *nodeCount >= maxNodes) {
     *truncated = YES;
@@ -971,6 +1035,7 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
 
   *nodeCount += 1;
   NSMutableDictionary *result = [NSMutableDictionary dictionary];
+  result[RunnerAXSnapshotElementKey] = [self accessibilityElementForSnapshot:snapshot];
   result[@"type"] = [self numberValueForKey:@"elementType" snapshot:snapshot] ?: @0;
   result[@"identifier"] = [self stringValueForKey:@"identifier" snapshot:snapshot] ?: @"";
   result[@"label"] = [self stringValueForKey:@"label" snapshot:snapshot] ?: @"";
@@ -982,6 +1047,11 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
   BOOL keyboardFocused = [[self boolNumberForKey:@"hasKeyboardFocus" snapshot:snapshot defaultValue:NO] boolValue];
   BOOL engineFocused = [[self boolNumberForKey:@"hasFocus" snapshot:snapshot defaultValue:NO] boolValue];
   result[@"focused"] = @(keyboardFocused || engineFocused);
+  BOOL isRemote = inheritedRemote
+      || [[self boolNumberForKey:@"isRemote" snapshot:snapshot defaultValue:NO] boolValue];
+  if (isRemote) {
+    result[@"isRemote"] = @YES;
+  }
 
   NSMutableArray *children = [NSMutableArray array];
   if (depth < maxDepth) {
@@ -993,7 +1063,8 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
                                                          nodeCount:nodeCount
                                                          truncated:truncated
                                                          frontiers:frontiers
-                                                      mergedLeaves:mergedLeaves];
+                                                      mergedLeaves:mergedLeaves
+                                                   inheritedRemote:isRemote];
       if (nil != childNode) {
         [children addObject:childNode];
       }

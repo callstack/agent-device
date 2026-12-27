@@ -2,6 +2,7 @@ import { getRequestSignal } from '@agent-device/host-kit/request';
 import { getDiagnosticsMeta } from '@agent-device/host-kit/diagnostics';
 import { ownedApksimControl } from './apksim/owner.ts';
 import { apksimInstance, instanceRoot } from './apksim/control.ts';
+import { apksimProcesses } from './apksim/lifecycle.ts';
 import { parseViews, readApksimState, readDisplay } from './apksim/views.ts';
 import type {
   AndroidBlockingDialogFocus,
@@ -18,21 +19,16 @@ import { AppError } from '@agent-device/kernel/errors';
 import {
   ANDROID_FOCUS_MARKERS,
   ANDROID_FOCUSED_WINDOW_MARKER,
+  ANDROID_RESUMED_ACTIVITY_DUMPS,
+  ANDROID_WINDOW_FOCUS_DUMPS,
   clearAndroidBlockingDialogObservation,
   parseAndroidComponent,
+  parseAndroidDisplaySize,
   parseAndroidProcessRecords,
   readAndroidBlockingDialogFocus,
   resolveAndroidProcessOwner,
 } from './app-parsers.ts';
 
-const WINDOW_DUMPS: readonly (readonly string[])[] = [
-  ['dumpsys', 'window', 'windows'],
-  ['dumpsys', 'window'],
-];
-const ACTIVITY_DUMPS: readonly (readonly string[])[] = [
-  ['dumpsys', 'activity', 'activities'],
-  ['dumpsys', 'activity'],
-];
 const PROCESS_DUMP: readonly string[] = ['dumpsys', 'activity', 'processes'];
 const FOCUS_LINE = new RegExp(
   `(?:${ANDROID_FOCUS_MARKERS.map(escapeRegExp).join('|')})(.*)$`,
@@ -54,7 +50,9 @@ const everAnswered = new Map<string, Map<string, boolean>>();
 function simulatorControl(device: DeviceInfo) {
   const instance = isAndroidAppSimulator(device) && apksimInstance(device.id);
   if (!instance) return undefined;
-  const control = ownedApksimControl(instanceRoot(instance));
+  const control = ownedApksimControl(instanceRoot(instance), () =>
+    apksimProcesses().attachment(instance),
+  );
   const request = getRequestSignal(getDiagnosticsMeta().requestId);
   return (command: string) => {
     const timeout = AbortSignal.timeout(DUMP_OBSERVATION_BUDGET_MS);
@@ -66,9 +64,9 @@ export function createAndroidObservationAdapter(
   host: AndroidObservationHost,
 ): AndroidObservationAdapter {
   return Object.freeze({
-    async readAppState(device) {
+    async readAppState(device, signal) {
       const control = simulatorControl(device);
-      if (!control) return await readAppState(host, device);
+      if (!control) return await readAppState(device, createDumpReader(host, device, signal));
       return await readApksimState(control);
     },
     readBlockingDialog: async (device) =>
@@ -84,7 +82,7 @@ export function createAndroidObservationAdapter(
         const observation = await readBlockingDialog(host, device, read);
         if (observation.status === 'dialog') return false;
       }
-      return (await readAppState(host, device, read)).package === appBundleId;
+      return (await readAppState(device, read)).package === appBundleId;
     },
     async readSnapshotNodes(device, options) {
       const control = simulatorControl(device);
@@ -117,10 +115,14 @@ export function createAndroidObservationAdapter(
     async readScreenSize(device) {
       const control = simulatorControl(device);
       if (control) return (await readDisplay(control)).viewport;
-      const result = await host.runAdb(device, deviceShellArgv('adb', 'shell', ['wm', 'size']));
-      const match = result.stdout.match(/Physical size:\s*(\d+)x(\d+)/);
-      if (!match) throw new AppError('COMMAND_FAILED', 'Unable to read screen size');
-      return { width: Number(match[1]), height: Number(match[2]) };
+      const result = await host.runAdb(
+        device,
+        deviceShellArgv('adb', 'shell', ['dumpsys', 'window', 'displays']),
+        { timeoutMs: DUMP_OBSERVATION_BUDGET_MS },
+      );
+      const size = parseAndroidDisplaySize(result.stdout);
+      if (!size) throw new AppError('COMMAND_FAILED', 'Unable to read screen size');
+      return size;
     },
     async isPermissionPackage(packageName) {
       return PERMISSION_PACKAGES.has(packageName);
@@ -134,10 +136,15 @@ export function createAndroidObservationAdapter(
  * variants it walks. A read that times out or finds the budget spent is an unanswered read, like
  * one that printed nothing: the observation reports `unknown` and never refuses the command.
  */
-function createDumpReader(host: AndroidObservationHost, device: DeviceInfo): DumpReader {
+function createDumpReader(
+  host: AndroidObservationHost,
+  device: DeviceInfo,
+  signal?: AbortSignal,
+): DumpReader {
   const dumps = new Map<string, Promise<string>>();
   let deadline: Deadline | undefined;
   return (words) => {
+    signal?.throwIfAborted();
     const key = words.join(' ');
     const cached = dumps.get(key);
     if (cached) return cached;
@@ -148,13 +155,16 @@ function createDumpReader(host: AndroidObservationHost, device: DeviceInfo): Dum
       .runAdb(device, deviceShellArgv('adb', 'shell', words), {
         allowFailure: true,
         timeoutMs: remainingMs,
+        ...(signal ? { signal } : {}),
       })
       .then(
         (result) => {
+          signal?.throwIfAborted();
           recordSections(device, key, result.stdout);
           return result.stdout;
         },
         (error: unknown) => {
+          signal?.throwIfAborted();
           if (!isCommandTimeoutError(error)) throw error;
           return '';
         },
@@ -164,11 +174,7 @@ function createDumpReader(host: AndroidObservationHost, device: DeviceInfo): Dum
   };
 }
 
-async function readAppState(
-  host: AndroidObservationHost,
-  device: DeviceInfo,
-  read: DumpReader = createDumpReader(host, device),
-): Promise<AppStateRuntimeResult> {
+async function readAppState(device: DeviceInfo, read: DumpReader): Promise<AppStateRuntimeResult> {
   for (const args of orderedDumps(device, 'foreground')) {
     const state = parseForeground(await read(args));
     if (state) return state;
@@ -223,7 +229,10 @@ async function withProcessOwner(
 }
 
 function orderedDumps(device: DeviceInfo, question: Question): readonly (readonly string[])[] {
-  const tiers = question === 'foreground' ? [WINDOW_DUMPS, ACTIVITY_DUMPS] : [WINDOW_DUMPS];
+  const tiers: readonly (readonly (readonly string[])[])[] =
+    question === 'foreground'
+      ? [ANDROID_WINDOW_FOCUS_DUMPS, ANDROID_RESUMED_ACTIVITY_DUMPS]
+      : [ANDROID_WINDOW_FOCUS_DUMPS];
   const memo = everAnswered.get(device.id);
   return tiers.flatMap((tier) => {
     if (!memo) return tier;

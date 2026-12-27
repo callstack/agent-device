@@ -4,7 +4,7 @@ import { expect, test, vi } from 'vitest';
 import { publishOpenSession } from '../session-open-state.ts';
 import { makeSessionStore } from './session-open-runtime.fixtures.ts';
 import { NO_BOOT_PROOF } from '../../../../__tests__/support/boot-ownership-fixtures.ts';
-import type { CloseBootOwnership } from '../../../../core/session-state.ts';
+import type { CloseBootOwnership, SessionState } from '../../../../core/session-state.ts';
 import {
   authoringPublication,
   makeIosSession,
@@ -158,25 +158,32 @@ function firstOpen(bootOwnership: CloseBootOwnership) {
 }
 
 test('#4162: an open whose selection reported the boot records it on the new session', () => {
-  assert.equal(firstOpen('inferred').bootedByOpen, true);
+  assert.equal(firstOpen('inferred').bootOwnership, 'inferred');
 });
 
 test('an open whose boot step proved the boot records it on the new session', () => {
-  assert.equal(firstOpen('proved').bootedByOpen, true);
+  assert.equal(firstOpen('proved').bootOwnership, 'proved');
 });
 
-test.each(['none', 'disproved'] as const)(
-  '#4162: an open whose selection reported no boot records nothing: %s',
-  (bootOwnership) => {
-    assert.equal(firstOpen(bootOwnership).bootedByOpen, undefined);
+test.each([
+  { bootOwnership: 'none', recorded: undefined },
+  { bootOwnership: 'disproved', recorded: 'disproved' },
+] as const)(
+  '#4162: an open whose selection reported no boot records the member: %s',
+  ({ bootOwnership, recorded }) => {
+    assert.equal(firstOpen(bootOwnership).bootOwnership, recorded);
   },
 );
 
-const bootOwnershipFacts: readonly (true | undefined)[] = [true, undefined];
+const bootOwnershipFacts: readonly SessionState['bootOwnership'][] = [
+  'proved',
+  'inferred',
+  undefined,
+];
 
 test.each([false, true])('replacement target owns only its own boot: %s', (replacementBooted) => {
   const store = makeSessionStore();
-  const existing = makeIosSession('s', { bootedByOpen: true });
+  const existing = makeIosSession('s', { bootOwnership: 'proved' });
   const ref = store.publish(existing.name, existing);
   const next = store.requireCurrent(
     publishOpenSession({
@@ -189,14 +196,17 @@ test.each([false, true])('replacement target owns only its own boot: %s', (repla
       bootOwnership: replacementBooted ? 'inferred' : 'none',
     }),
   );
-  assert.equal(next.bootedByOpen, replacementBooted ? true : undefined);
+  assert.equal(next.bootOwnership, replacementBooted ? 'inferred' : undefined);
 });
 
 test.each(bootOwnershipFacts)(
   '#4162: a re-open that reports a boot owns the device from then on',
-  (bootedByOpen) => {
+  (priorOwnership) => {
     const store = makeSessionStore();
-    const existing = makeIosSession('s', bootedByOpen === undefined ? {} : { bootedByOpen });
+    const existing = makeIosSession(
+      's',
+      priorOwnership === undefined ? {} : { bootOwnership: priorOwnership },
+    );
     const ref = store.publish(existing.name, existing);
 
     const next = store.requireCurrent(
@@ -211,15 +221,18 @@ test.each(bootOwnershipFacts)(
       }),
     );
 
-    assert.equal(next.bootedByOpen, true);
+    assert.equal(next.bootOwnership, 'inferred');
   },
 );
 
 test.each(bootOwnershipFacts)(
   '#4162: a re-open that reports no boot leaves the ownership unchanged',
-  (bootedByOpen) => {
+  (priorOwnership) => {
     const store = makeSessionStore();
-    const existing = makeIosSession('s', bootedByOpen === undefined ? {} : { bootedByOpen });
+    const existing = makeIosSession(
+      's',
+      priorOwnership === undefined ? {} : { bootOwnership: priorOwnership },
+    );
     const ref = store.publish(existing.name, existing);
 
     const next = store.requireCurrent(
@@ -234,7 +247,7 @@ test.each(bootOwnershipFacts)(
       }),
     );
 
-    assert.equal(next.bootedByOpen, bootedByOpen);
+    assert.equal(next.bootOwnership, priorOwnership);
   },
 );
 
@@ -249,13 +262,12 @@ test('#4791: an open the platform disproved records no boot and the reason close
     bootOwnership: 'disproved',
   }).session;
 
-  assert.equal(next.bootedByOpen, undefined);
-  assert.equal(next.bootOwnerUnverified, true);
+  assert.equal(next.bootOwnership, 'disproved');
 });
 
 test('#4791: a re-open that proves its own boot clears the earlier disproved one', () => {
   const store = makeSessionStore();
-  const existing = makeIosSession('s', { bootOwnerUnverified: true });
+  const existing = makeIosSession('s', { bootOwnership: 'disproved' });
   const ref = store.publish(existing.name, existing);
 
   const next = store.requireCurrent(
@@ -271,15 +283,14 @@ test('#4791: a re-open that proves its own boot clears the earlier disproved one
   );
 
   // The device went down and this open really brought it up: close owes the stop, not the warning.
-  assert.equal(next.bootedByOpen, true);
-  assert.equal(next.bootOwnerUnverified, undefined);
+  assert.equal(next.bootOwnership, 'proved');
 });
 
 test('#4791: a re-open that proves nothing keeps the disproved boot on record', () => {
   // The same foreign boot is still running — readiness finds it up and answers nothing new — so a
   // later plain close must keep warning about it, whether this re-open then succeeds or fails.
   const store = makeSessionStore();
-  const existing = makeIosSession('s', { bootOwnerUnverified: true });
+  const existing = makeIosSession('s', { bootOwnership: 'disproved' });
   const ref = store.publish(existing.name, existing);
 
   const next = store.requireCurrent(
@@ -294,12 +305,12 @@ test('#4791: a re-open that proves nothing keeps the disproved boot on record', 
     }),
   );
 
-  assert.equal(next.bootOwnerUnverified, true);
+  assert.equal(next.bootOwnership, 'disproved');
 });
 
 test('#4791: a disproved re-open cannot take back a boot an earlier open of the same device proved', () => {
   const store = makeSessionStore();
-  const existing = makeIosSession('s', { bootedByOpen: true });
+  const existing = makeIosSession('s', { bootOwnership: 'proved' });
   const ref = store.publish(existing.name, existing);
 
   const next = store.requireCurrent(
@@ -315,8 +326,7 @@ test('#4791: a disproved re-open cannot take back a boot an earlier open of the 
   );
 
   // Close stops on the preserved proof, so it must not also report a stop it withheld.
-  assert.equal(next.bootedByOpen, true);
-  assert.equal(next.bootOwnerUnverified, undefined);
+  assert.equal(next.bootOwnership, 'proved');
 });
 
 function firstOpenRequest(store: ReturnType<typeof makeSessionStore>) {

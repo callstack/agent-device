@@ -423,6 +423,13 @@ function fakeClockDeadline(timeoutMs: number, clock: { nowMs: number }): NativeB
 }
 
 /**
+ * One real kill serves every stall in this file. A kill takes real time, so with a kill of its own
+ * per stall, one probe could finish its retry before the other's first stall ended, and stalls that
+ * overlap on the fake clock would run one after the other.
+ */
+let killFailure: Promise<AppError> | undefined;
+
+/**
  * A probe that blocked for its whole timeout and was then killed. The fake clock moves to the end of
  * the budget the probe was handed, counted from its start so that concurrent stalls overlap, and the
  * failure is the one `exec.ts` really raises for that kill.
@@ -432,7 +439,7 @@ async function blockForWholeTimeout(
   options: ExecOptions,
 ): Promise<unknown> {
   const endsAtMs = clock.nowMs + (options.timeoutMs ?? 0);
-  const failure = await execKillTimeoutError();
+  const failure = await (killFailure ??= execKillTimeoutError());
   clock.nowMs = Math.max(clock.nowMs, endsAtMs);
   return failure;
 }

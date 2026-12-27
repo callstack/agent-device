@@ -4,7 +4,7 @@ import {
 } from '@agent-device/host-kit/code-identity';
 import { findProjectRoot } from '@agent-device/host-kit/version';
 import type { EnvMap } from '@agent-device/kernel/source-value';
-import { asAppError } from '@agent-device/kernel/errors';
+import { asAppError, type AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { describeMacOsAppBackend, type MacOsAppBackend } from '@agent-device/contracts/session';
 
 export { readVersion } from '@agent-device/host-kit/version';
@@ -32,6 +32,20 @@ export function publishedMacOsAppBackend(
 ): MacOsAppBackend | undefined {
   if (platform !== 'darwin') return undefined;
   return describeMacOsAppBackend((name) => env[name]);
+}
+
+export const DAEMON_REGISTRATION_REASONS = {
+  // Another daemon holds this state directory, or its registration could not be proven free, so
+  // this daemon did not start; `details.status` says which.
+  refused: { reason: 'daemon_registration_refused' },
+} as const satisfies ReasonTable<'daemon lifecycle'>;
+
+export function daemonRegistrationRefusalHint(details: AppError['details']): string | undefined {
+  return details?.reason === DAEMON_REGISTRATION_REASONS.refused.reason &&
+    details.status === 'busy' &&
+    typeof details.hint === 'string'
+    ? details.hint
+    : undefined;
 }
 
 /**

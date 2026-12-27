@@ -34,51 +34,48 @@ type IosDeviceProcessesPayload = {
   };
 };
 
-type IosDevicectlErrorPayload = {
-  error?: {
-    userInfo?: {
-      NSUnderlyingError?: {
-        error?: {
-          code?: unknown;
-          domain?: unknown;
-        };
-      };
-    };
-  };
+/** The `error` that a failed devicectl command wrote with `--json-output`. */
+export type IosDevicectlError = {
+  code?: unknown;
+  domain?: unknown;
+  userInfo?: { NSUnderlyingError?: { error?: { code?: unknown; domain?: unknown } } };
 };
 
 export async function runIosDevicectl(
   args: string[],
   context: { action: string; deviceId: string },
-  options: {
-    signal?: AbortSignal;
-    timeoutMs?: number;
-    /**
-     * Treat a non-zero exit as success when its output matches — e.g. an
-     * uninstall of an app that is already gone.
-     */
-    tolerateOutput?: (stdout: string, stderr: string) => boolean;
-  } = {},
 ): Promise<void> {
   const fullArgs: ['devicectl', ...string[]] = ['devicectl', ...args];
   const result = await runXcrun(fullArgs, {
     allowFailure: true,
-    signal: options.signal,
-    timeoutMs: options.timeoutMs ?? IOS_DEVICECTL_TIMEOUT_MS,
+    timeoutMs: IOS_DEVICECTL_TIMEOUT_MS,
   });
   if (result.exitCode === 0) return;
+  throw createIosDevicectlFailure(`Failed to ${context.action}`, context.deviceId, {
+    args: fullArgs,
+    result,
+  });
+}
+
+/** The error of a devicectl command that exited non-zero, with the hint its answer supports. */
+export function createIosDevicectlFailure(
+  message: string,
+  deviceId: string,
+  failure: Readonly<{ args: string[]; result: ExecResult; error?: IosDevicectlError }>,
+  fallbackHint: string = IOS_DEVICECTL_DEFAULT_HINT,
+): AppError {
+  const { args, result, error } = failure;
   const { stdout, stderr } = result;
-  if (options.tolerateOutput?.(stdout, stderr)) return;
-  throw new AppError(
+  return new AppError(
     'COMMAND_FAILED',
-    `Failed to ${context.action}`,
+    message,
     execFailureDetails(result, {
       cmd: 'xcrun',
-      args: fullArgs,
+      args,
       stdout,
       stderr,
-      deviceId: context.deviceId,
-      hint: resolveIosDevicectlHint(stdout, stderr) ?? IOS_DEVICECTL_DEFAULT_HINT,
+      deviceId,
+      hint: resolveIosDevicectlHint(stdout, stderr, error) ?? fallbackHint,
     }),
   );
 }
@@ -99,6 +96,91 @@ export async function listIosDeviceApps(
     signal: options.signal,
   });
   return filterIosDeviceApps(parseIosDeviceAppsPayload(payload), filter);
+}
+
+export async function verifyIosDeviceAppGroupMembership(
+  device: DeviceInfo,
+  bundleId: string,
+  appGroup: string,
+  options: { signal?: AbortSignal; timeoutMs?: number } = {},
+): Promise<void> {
+  if (options.signal?.aborted) {
+    throw createRequestCanceledError({ deviceId: device.id });
+  }
+  const payload = await runIosDevicectlJsonCommand(device, {
+    jsonPrefix: 'agent-device-ios-app-groups',
+    args: [
+      'devicectl',
+      'device',
+      'info',
+      'apps',
+      '--device',
+      device.id,
+      '--include-app-group-identifiers',
+      '--bundle-id',
+      bundleId,
+    ],
+    failureMessage: `Failed to inspect App Groups for ${bundleId}`,
+    parseFailureMessage: `Failed to parse App Group metadata for ${bundleId}`,
+    timeoutMs: options.timeoutMs,
+    signal: options.signal,
+  });
+  assertAppInAppGroupPayload(payload, device.id, bundleId, appGroup);
+}
+
+type IosDeviceAppGroupEntry = {
+  bundleIdentifier?: unknown;
+  containerAccessible?: unknown;
+  appGroupIdentifiers?: unknown;
+};
+
+function assertAppInAppGroupPayload(
+  payload: unknown,
+  deviceId: string,
+  bundleId: string,
+  appGroup: string,
+): void {
+  const apps = (payload as { result?: { apps?: unknown } } | null | undefined)?.result?.apps;
+  if (!Array.isArray(apps)) {
+    throw new AppError(
+      'COMMAND_FAILED',
+      `Could not verify App Group ${appGroup} membership for ${bundleId}: devicectl did not return result.apps.`,
+      { deviceId, appBundleId: bundleId, appGroup },
+    );
+  }
+  const entry = apps.find((candidate): candidate is IosDeviceAppGroupEntry => {
+    if (!candidate || typeof candidate !== 'object') return false;
+    const rawId = (candidate as IosDeviceAppGroupEntry).bundleIdentifier;
+    return typeof rawId === 'string' && rawId.trim() === bundleId;
+  });
+  if (!entry) {
+    throw new AppError(
+      'APP_NOT_INSTALLED',
+      `App ${bundleId} is not installed on iOS device ${deviceId}, so App Group ${appGroup} membership could not be verified.`,
+      { deviceId, appBundleId: bundleId, appGroup },
+    );
+  }
+  if (entry.containerAccessible !== true) {
+    throw new AppError(
+      'INVALID_ARGS',
+      `App ${bundleId} container is not accessible on iOS device ${deviceId}; cannot verify App Group ${appGroup} membership.`,
+      { deviceId, appBundleId: bundleId, appGroup },
+    );
+  }
+  if (!Array.isArray(entry.appGroupIdentifiers)) {
+    throw new AppError(
+      'COMMAND_FAILED',
+      `Could not verify App Group ${appGroup} membership for ${bundleId}: devicectl did not return appGroupIdentifiers.`,
+      { deviceId, appBundleId: bundleId, appGroup },
+    );
+  }
+  if (!entry.appGroupIdentifiers.some((id) => typeof id === 'string' && id === appGroup)) {
+    throw new AppError(
+      'INVALID_ARGS',
+      `App ${bundleId} does not belong to App Group ${appGroup} on iOS device ${deviceId}.`,
+      { deviceId, appBundleId: bundleId, appGroup },
+    );
+  }
 }
 
 async function listIosDeviceProcesses(device: DeviceInfo): Promise<IosDeviceProcessInfo[]> {
@@ -141,7 +223,7 @@ export async function terminateIosDeviceApp(device: DeviceInfo, bundleId: string
     failureMessage: 'Failed to terminate iOS app',
     parseFailureMessage: 'Failed to parse iOS process termination response',
     // The process may exit after discovery but before CoreDevice sends the signal.
-    tolerateFailurePayload: isMissingIosDeviceProcessPayload,
+    tolerateFailure: isMissingIosDeviceProcess,
   });
 }
 
@@ -193,6 +275,7 @@ export type IosDevicectlJsonOutcome =
       result: ExecResult;
       /** The JSON a failed command still wrote, when it was readable. */
       payload?: unknown;
+      error?: IosDevicectlError;
       cause?: string;
     };
 
@@ -211,7 +294,7 @@ export async function runIosDevicectlJsonRequest(options: {
   args: ['devicectl', ...string[]];
   timeoutMs?: number;
   signal?: AbortSignal;
-  tolerateFailurePayload?: (payload: unknown) => boolean;
+  tolerateFailure?: (error: IosDevicectlError) => boolean;
 }): Promise<IosDevicectlJsonOutcome> {
   const jsonPath = path.join(
     hostTemporaryDirectory(),
@@ -225,11 +308,10 @@ export async function runIosDevicectlJsonRequest(options: {
       timeoutMs: options.timeoutMs ?? IOS_DEVICECTL_TIMEOUT_MS,
     });
     if (result.exitCode !== 0) {
-      const failurePayload = await readJsonFile(jsonPath).catch(() => undefined);
-      if (failurePayload !== undefined && options.tolerateFailurePayload?.(failurePayload)) {
-        return { ok: true, payload: failurePayload };
-      }
-      return { ok: false, reason: 'command-failed', args, result, payload: failurePayload };
+      const payload = await readJsonFile(jsonPath).catch(() => undefined);
+      const error = (payload as { error?: IosDevicectlError } | null | undefined)?.error;
+      if (error && options.tolerateFailure?.(error)) return { ok: true, payload };
+      return { ok: false, reason: 'command-failed', args, result, payload, error };
     }
     return await readIosDevicectlJsonPayload(jsonPath, args, result);
   } finally {
@@ -250,7 +332,45 @@ async function readIosDevicectlJsonPayload(
   }
 }
 
-async function runIosDevicectlJsonCommand(
+export type IosDevicectlFailedCopy = Extract<IosDevicectlJsonOutcome, { ok: false }>;
+
+/**
+ * Copies one file from an iOS device. Returns the failure, or undefined once the file is copied: a
+ * copy that exits 0 is on disk, even when its JSON is not readable.
+ */
+export async function copyFileFromIosDevice(copy: {
+  deviceId: string;
+  source: string;
+  destination: string;
+  domain: 'appDataContainer' | 'appGroupDataContainer' | 'systemCrashLogs';
+  domainIdentifier?: string;
+  timeoutMs: number;
+  signal: AbortSignal | undefined;
+}): Promise<IosDevicectlFailedCopy | undefined> {
+  const outcome = await runIosDevicectlJsonRequest({
+    jsonPrefix: 'agent-device-ios-file-copy',
+    args: [
+      'devicectl',
+      'device',
+      'copy',
+      'from',
+      '--device',
+      copy.deviceId,
+      '--source',
+      copy.source,
+      '--destination',
+      copy.destination,
+      '--domain-type',
+      copy.domain,
+      ...(copy.domainIdentifier ? ['--domain-identifier', copy.domainIdentifier] : []),
+    ],
+    timeoutMs: copy.timeoutMs,
+    signal: copy.signal,
+  });
+  return outcome.ok || outcome.reason === 'unreadable-json' ? undefined : outcome;
+}
+
+export async function runIosDevicectlJsonCommand(
   device: DeviceInfo,
   options: {
     jsonPrefix: string;
@@ -258,7 +378,7 @@ async function runIosDevicectlJsonCommand(
     failureMessage: string;
     parseFailureMessage: string;
     fallbackHint?: string;
-    tolerateFailurePayload?: (payload: unknown) => boolean;
+    tolerateFailure?: (error: IosDevicectlError) => boolean;
     timeoutMs?: number;
     signal?: AbortSignal;
   },
@@ -267,21 +387,11 @@ async function runIosDevicectlJsonCommand(
   if (outcome.ok) return outcome.payload;
 
   if (outcome.reason === 'command-failed') {
-    const { stdout, stderr } = outcome.result;
-    throw new AppError(
-      'COMMAND_FAILED',
+    throw createIosDevicectlFailure(
       options.failureMessage,
-      execFailureDetails(outcome.result, {
-        cmd: 'xcrun',
-        args: outcome.args,
-        stdout,
-        stderr,
-        deviceId: device.id,
-        hint:
-          resolveIosDevicectlHint(stdout, stderr) ??
-          options.fallbackHint ??
-          IOS_DEVICECTL_DEFAULT_HINT,
-      }),
+      device.id,
+      outcome,
+      options.fallbackHint,
     );
   }
   throw new AppError('COMMAND_FAILED', options.parseFailureMessage, {
@@ -300,9 +410,8 @@ function isIosDeviceProcessesPayload(payload: unknown): payload is IosDeviceProc
   );
 }
 
-function isMissingIosDeviceProcessPayload(payload: unknown): boolean {
-  const underlyingError = (payload as IosDevicectlErrorPayload | null | undefined)?.error?.userInfo
-    ?.NSUnderlyingError?.error;
+function isMissingIosDeviceProcess(error: IosDevicectlError): boolean {
+  const underlyingError = error.userInfo?.NSUnderlyingError?.error;
   return underlyingError?.domain === 'NSPOSIXErrorDomain' && underlyingError.code === 3;
 }
 
@@ -373,13 +482,25 @@ export const IOS_DEVICE_DEVELOPER_MODE_OFF_HINT =
 export const IOS_DEVICE_DEVELOPER_DISK_IMAGE_HINT =
   'Let Xcode finish preparing this device: keep it unlocked and connected by cable, open Xcode > Settings > Platforms (or Window > Devices and Simulators), wait for device support to install, then retry.';
 
-export function resolveIosDevicectlHint(stdout: string, stderr: string): string | null {
+export const IOS_DEVICE_UNREACHABLE_HINT =
+  'CoreDevice cannot reach the device. Connect it by cable or to the same network as this Mac, unlock it, and wait until Xcode Devices lists it as available, then retry.';
+
+export function resolveIosDevicectlHint(
+  stdout: string,
+  stderr: string,
+  error?: IosDevicectlError,
+): string | null {
+  // First, because the text quotes the path, and a name such as `PasscodeDemo.ips` must not read as a
+  // locked device. The code alone does not tell a missing file from a failed transfer.
+  if (error?.domain === 'com.apple.dt.CoreDeviceError' && error.code === 7000) {
+    return 'That file may not exist on the iOS device, or its transfer failed. Check the path or list the current files, then retry.';
+  }
   const text = `${stdout}\n${stderr}`.toLowerCase();
   if (text.includes('device is busy') && text.includes('connecting')) {
     return 'iOS device is still connecting. Keep it unlocked and connected by cable until it is fully available in Xcode Devices, then retry.';
   }
   if (text.includes('coredeviceservice') && text.includes('timed out')) {
-    return 'CoreDevice service timed out. Reconnect the device and retry; if it persists restart Xcode and the iOS device.';
+    return 'CoreDevice service timed out. Unlock the device, reconnect it, and retry; if it persists restart Xcode and the iOS device.';
   }
   // A device that is unlocked, trusted and `available (paired)` still cannot
   // mount its developer disk image while Developer Mode is off, which is the
@@ -398,6 +519,13 @@ export function resolveIosDevicectlHint(stdout: string, stderr: string): string 
   }
   if (text.includes('must be paired')) {
     return 'Pair the iOS device with this Mac: connect it by cable, unlock it, accept the Trust prompt, and enter the device passcode, then retry.';
+  }
+  if (
+    text.includes('device is locked') ||
+    text.includes('passcode') ||
+    text.includes('kamddevicelockederror')
+  ) {
+    return 'Unlock the device and retry.';
   }
   return null;
 }

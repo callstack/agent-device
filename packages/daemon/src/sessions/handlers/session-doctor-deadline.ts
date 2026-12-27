@@ -48,6 +48,10 @@ export function createDoctorDeadline(requestId: string | undefined) {
     atMs,
     signal,
     within,
+    remainingMs: () => {
+      if (atMs === undefined) return undefined;
+      return signal.aborted ? 0 : Math.max(0, atMs - Math.max(now, Date.now()));
+    },
     spent: () => signal.aborted && !request?.aborted,
     throwIfCanceled: () => request?.throwIfAborted(),
     close: () => scope?.close(),
