@@ -498,7 +498,8 @@ export const TARGET_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     names: ['--scheme'],
     type: 'string',
     usageLabel: '--scheme <name>',
-    usageDescription: 'build: Xcode scheme, when the project has several',
+    usageDescription:
+      'build: Xcode scheme. Required with --builder; otherwise only when the project shares several',
     projectConfig: false,
     recorded: false,
   },

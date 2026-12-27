@@ -14,6 +14,11 @@ function refuse(message: string): never {
   throw new AppError('INVALID_ARGS', message, { ...INPUT.options, dispatched: 'no' });
 }
 
+function checkFlag(configuration: string | undefined) {
+  if (configuration !== undefined && !['debug', 'release'].includes(configuration))
+    refuse('Limrun builds support only debug and release configurations.');
+}
+
 async function nativeProject(root: string, dir: string) {
   const entries = await fs.readdir(path.join(root, dir), { withFileTypes: true });
   for (const suffix of ['.xcworkspace', '.xcodeproj']) {
@@ -35,8 +40,7 @@ type BuildInput = { project?: string; workspace?: string; expoAppDir?: string };
 export async function buildInput(request: BuildRequest): Promise<BuildInput> {
   const { target, maxMinutes, sourceDir, projectDir, configuration } = request;
   if (request.platform !== 'ios') refuse('Limrun builds support only iOS.');
-  if (configuration !== undefined && !['debug', 'release'].includes(configuration))
-    refuse('Limrun builds support only debug and release configurations.');
+  checkFlag(configuration);
   if (!target?.trim() || !Number.isSafeInteger(maxMinutes) || maxMinutes < 1)
     refuse('Limrun requires an iOS scheme and a positive time limit.');
   if (maxMinutes > 60)
@@ -100,6 +104,7 @@ type MachineInput = BuildInput & {
 export async function machineInput(request: MachineBuildRequest): Promise<MachineInput> {
   const { sourceDir, projectDir, target } = request;
   if (request.platform !== 'ios') refuse('This builder supports only iOS.');
+  checkFlag(request.configuration);
   const dir = projectDir.split(path.sep).join('/');
   // React Native keeps package.json next to the ios folder.
   const root = path.posix.basename(dir) === 'ios' ? path.posix.dirname(dir) : dir;
@@ -115,7 +120,7 @@ export async function machineInput(request: MachineBuildRequest): Promise<Machin
   if (!file) return { ...input, ...settings, ...(target && { scheme: target }) };
   const xcodeproj = file.replace(/\.xcworkspace$/, '.xcodeproj');
   await checkConfiguration(sourceDir, xcodeproj, settings.configuration);
-  const scheme = target ?? (await sharedScheme(sourceDir, xcodeproj));
+  const scheme = target ?? (await sharedScheme(sourceDir, xcodeproj, input.workspace));
   const pods = !input.workspace && (await exists(sourceDir, path.posix.dirname(file), 'Podfile'));
   // CocoaPods writes the workspace on the machine, next to the project and with its name.
   const project = pods ? { workspace: file.replace(/\.xcodeproj$/, '.xcworkspace') } : input;
@@ -139,10 +144,13 @@ function exists(...parts: string[]) {
 }
 
 /** The scheme the project shares. Without one, the machine picks it. */
-async function sharedScheme(sourceDir: string, project: string) {
-  const dir = path.join(sourceDir, project, 'xcshareddata', 'xcschemes');
-  const files = await fs.readdir(dir).catch((): string[] => []);
-  const schemes = files.filter((f) => f.endsWith('.xcscheme')).map((f) => f.slice(0, -9));
+async function sharedScheme(sourceDir: string, project: string, workspace?: string) {
+  const dirs = [project, workspace].filter((dir) => dir !== undefined);
+  const list = (dir: string) => fs.readdir(path.join(sourceDir, dir, 'xcshareddata', 'xcschemes'));
+  const files = await Promise.all(dirs.map((dir) => list(dir).catch((): string[] => [])));
+  const schemes = [...new Set(files.flat())]
+    .filter((f) => f.endsWith('.xcscheme'))
+    .map((f) => f.slice(0, -9));
   const name = path.posix.basename(project, '.xcodeproj');
   if (schemes.length <= 1 || schemes.includes(name)) return schemes.length > 1 ? name : schemes[0];
   refuse(`Choose a scheme with --scheme: ${schemes.sort().join(', ')}.`);
@@ -150,7 +158,7 @@ async function sharedScheme(sourceDir: string, project: string) {
 
 async function checkConfiguration(sourceDir: string, project: string, wanted: string) {
   const file = path.join(sourceDir, project, 'project.pbxproj');
-  const text = await fs.readFile(file, 'utf8').catch(() => '');
+  const text = (await readable(project, () => fs.readFile(file, 'utf8'))) ?? '';
   const blocks = text.matchAll(/isa = XCBuildConfiguration;.*?\n\t\t\tname = "?([^";\n]+)"?;/gs);
   const names = [...new Set(Array.from(blocks, (match) => match[1]!))];
   if (names.length === 0 || names.includes(wanted)) return;

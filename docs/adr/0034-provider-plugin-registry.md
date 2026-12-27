@@ -46,7 +46,8 @@ This extends the provider claim with optional `build.run(request, context)`.
 The CLI selects the provider by id without device setup because the build account is independent of the session.
 The optional `build.prepareOnMachine(request)` declares that the builder can work on a machine that core owns.
 It checks the staged project before core creates the machine.
-Core then gives the returned build step only the machine URL and token, and core alone starts, keeps alive and ends the machine.
+Core then gives the returned build step the machine as only its URL and token, and a context with the abort signal, the stage report and the log.
+Core alone starts, keeps alive and ends the machine.
 A plugin without this member is refused before the machine is created.
 A provider that offers no devices declares `build` without credentials, connection, hosted attachment, or setup.
 The registry holds the claim of a build-only provider and sets nothing up for it, so version 3 needs no new kind or metadata field.

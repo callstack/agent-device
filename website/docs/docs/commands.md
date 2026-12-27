@@ -1746,10 +1746,10 @@ agent-device build [--platform apple|android|harmonyos|vega|linux|web|ios|macos]
 
 | Option | What it does |
 | --- | --- |
-| `--max-usd <decimal>` | Connect cloud and build: cap the charge in USD, for example 0.50 |
+| `--max-usd <decimal>` | Connect cloud and DeviceRouter builds: cap the charge in USD, for example 0.50 |
 | `--platform apple\|android\|harmonyos\|vega\|linux\|web\|ios\|macos` | Platform to target (`apple` aliases the Apple automation backend) |
 | `--builder <id>` | build: use your own account with this installed provider |
-| `--scheme <name>` | build: Xcode scheme, when the project has several |
+| `--scheme <name>` | build: Xcode scheme. Required with --builder; otherwise only when the project shares several |
 | `--configuration debug\|release` | build: choose a configuration. React Native and Expo apps default to release |
 | `--max-build-minutes <n>` | build: with --builder, set the vendor-enforced build limit in minutes. Queueing and preparation may add time |
 | `--build-key-env <name>` | build: with --builder, name the environment variable holding the build account key |
@@ -1764,21 +1764,21 @@ Sign in with `agent-device auth login` or set `AGENT_DEVICE_CLOUD_API_KEY`, then
 
 ```bash
 agent-device build --platform ios
-agent-device build --platform ios --send-source
+agent-device build --platform ios --send-source --max-usd <amount from the preview>
 ```
 
-The first command is a preview. It shows the files, who pays and the most the build can cost. DeviceRouter receives the platform and nothing about your source. The second command sends the source, builds the app, downloads it, then installs and opens it. Only accounts with builds enabled can use it; other accounts get `build_not_enabled`.
+The first command is a preview. It shows the files, who pays, the most the build can cost and the command to run next, with that amount in `--max-usd`. DeviceRouter receives the platform and nothing about your source. The second command approves the build up to that amount. It sends the source, builds the app and downloads it. With a booted simulator, it then installs and opens the app. Without one, it saves the app and prints the install command. Only accounts with builds enabled can use it; other accounts get `build_not_enabled`.
 
-- **Cost.** Add `--max-usd 0.50` to cap the build. If the quote expires and the new one is higher, the command stops before it starts a machine. The final cost appears after the result if it is ready by then.
+- **Cost.** The build does not start if DeviceRouter can charge you more than `--max-usd`. Without `--max-usd`, it starts at the current quote. The preview leaves `--max-usd` out when DeviceRouter charges you nothing. If a quote is no longer valid, `build_quote_changed` asks you to run the command again. The final cost appears after the result if it is ready by then. Otherwise, team owners find it under Billing in the DeviceRouter dashboard.
 - **Configuration.** React Native and Expo apps default to a release build, and other projects to a debug build. With `--configuration debug`, keep Metro running so that a React Native app can load. Builds support only the `Debug` and `Release` configurations.
 - **Scheme.** Add `--scheme` if the project shares several.
 - **Node.js.** The build uses the Node.js version of the build machine. It does not read `.nvmrc` or `engines`.
 
-The CLI ends the build machine after success, failure or Ctrl-C. If the CLI is killed, DeviceRouter ends the machine within a few minutes. `build_machine_lost` means that the machine stopped early. Run the command again to start a new build.
+The CLI ends the build machine after success, failure or Ctrl-C. If it cannot confirm that, the output says that the machine may still run. If the CLI is killed, DeviceRouter ends the machine within a few minutes. `build_machine_lost` means that the machine stopped early. Run the command again to start a new build.
 
 The secret check looks at file names only. With `--send-source`, the CLI stages the working files again and tells you before upload whether it will install the app. It never books a simulator.
 
-To build with your own provider account, add `--builder`, `--max-build-minutes` and the name of the build account key variable with `--build-key-env`. Device credentials do not select the build account. A preview with `--builder` stays offline. See [Build an iOS app with Limrun](/docs/limrun#build-an-ios-app) for an example.
+To build with your own provider account, add `--builder`, `--scheme`, `--max-build-minutes` and the name of the build account key variable with `--build-key-env`. Device credentials do not select the build account. A preview with `--builder` stays offline. See [Build an iOS app with Limrun](/docs/limrun#build-an-ios-app) for an example.
 
 If you select a device, target, simulator set, session (including `AGENT_DEVICE_SESSION`), daemon, saved connection or lease, the CLI requires a booted iOS simulator with `install`, `open` and `snapshot`. If it cannot use that target, it stops before upload. With no selection, it checks for booted iPhone and iPad simulators. If several match, select one explicitly. If a booted simulator lacks a required command, the CLI stops before upload.
 
@@ -3144,7 +3144,7 @@ agent-device connect [cloud] list [--platform ios|android|harmonyos] [--form <fo
 | `--no-login` | Connect: fail instead of starting implicit cloud login |
 | `--vendor <id>` | Connect cloud: choose a device vendor |
 | `--max-minutes <minutes>` | Connect cloud: request a maximum session duration in minutes; the cloud service requires at least 5 |
-| `--max-usd <decimal>` | Connect cloud and build: cap the charge in USD, for example 0.50 |
+| `--max-usd <decimal>` | Connect cloud and DeviceRouter builds: cap the charge in USD, for example 0.50 |
 | `--app-url <url>` | Connect cloud: preload an app from an HTTPS archive |
 | `--needs <capability,...>` | Connect cloud: require each of these comma-separated capabilities |
 | `--show-viewer` | Connect cloud: open the live viewer in the browser |

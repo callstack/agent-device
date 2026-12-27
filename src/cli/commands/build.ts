@@ -20,6 +20,8 @@ import { BUILD_REASONS, type Preview, withBuildSource } from './build-source.ts'
 import { JOB, VERIFICATION } from './build-reasons.ts';
 import { pluginConnectionInventory } from '@agent-device/plugins/connection';
 import { buildReceipt, type CloudBuildReceipt } from '../connection/build-receipt.ts';
+import { overBudget, quotedCap, renderQuote } from '../connection/cloud-build.ts';
+import { parseMaxUsdMicros } from '../connection/cloud-session-api.ts';
 import { writeCommandOutput } from './shared.ts';
 
 function size(bytes: number) {
@@ -176,13 +178,17 @@ export function sendBuild(
 
 /** A preview still lists the files when no price is available, for example without a login. */
 async function previewQuote(host: HostEnvironment, flags: CliFlags) {
+  if (flags.maxUsd !== undefined) parseMaxUsdMicros(flags.maxUsd);
   try {
-    const { quote, payment } = await requestQuote(host, flags, buildSecrets());
+    const { quote, fits } = await requestQuote(host, flags, buildSecrets());
     const { funding, maxUsdMicros, maxMinutes } = quote;
-    return { quote: { payment, funding, maxUsdMicros, maxMinutes } };
+    const cap = quotedCap(quote);
+    const next = fits
+      ? `To build, run the command again with --platform ios --send-source${cap ? ` --max-usd ${cap}` : ''}`
+      : overBudget(quote).message;
+    return { quote: { payment: renderQuote(quote), funding, maxUsdMicros, maxMinutes, next } };
   } catch (error) {
     const { code, message, details } = asAppError(error);
-    if (code === 'INVALID_ARGS') throw error;
     return { quoteError: { code, message, reason: details?.reason, hint: details?.hint } };
   }
 }
@@ -197,36 +203,31 @@ export async function previewBuild(host: HostEnvironment, flags: CliFlags) {
     const groups: Partial<Record<(typeof preview.omitted)[number]['reason'], string[]>> = {};
     for (const f of preview.omitted) (groups[f.reason] ??= []).push(f.path);
     const npm = groups.secret?.find((f) => path.basename(f).toLowerCase() === '.npmrc');
-    await writeCommandOutput(
-      flags,
-      { ...preview, bytes, builder: flags.builder, warning, ...quoted },
-      () =>
-        [
-          ...preview.files
-            .filter((f) => f.edited || extra.includes(f.path))
-            .map(
-              (f) => `${JSON.stringify(f.path)} (${size(f.bytes)})${f.edited ? ' [edited]' : ''}`,
-            ),
-          ...Object.entries(groups).flatMap(([reason, files]) => [
-            `Omitted ${files.length} (${reason})`,
-            ...files.slice(0, reason === 'missing' ? 0 : 20).map((f) => JSON.stringify(f)),
-          ]),
-          npm &&
-            `${JSON.stringify(npm)} may hold a registry token. If it only has settings such as node-linker, add --send-file ${shellQuoteIfNeeded(npm)}.`,
-          groups.secret &&
-            'Review sensitive files first. Use --send-file <path> for each one you need.',
-          groups['hidden-edits'] &&
-            'Git filters, ident, --skip-worktree and --assume-unchanged can hide local edits. Use --send-file <path> to include a reviewed file.',
-          preview.untracked.length > 0 &&
-            `Untracked files omitted: ${preview.untracked.length}. Use --send-file <path> to include one.`,
-          warning,
-          `Would send ${total}. Use --json for the full list. ${quoted ? 'No source was sent. Nothing was billed.' : 'Nothing sent or billed.'}`,
-          quoted?.quote && `${quoted.quote.payment} To build, add --platform ios --send-source.`,
-          quoted?.quoteError &&
-            `${quoted.quoteError.message} ${quoted.quoteError.hint ?? ''}`.trim(),
-        ]
-          .filter(Boolean)
-          .join('\n'),
+    const data = { ...preview, bytes, builder: flags.builder, warning, ...quoted };
+    await writeCommandOutput(flags, data, () =>
+      [
+        ...preview.files
+          .filter((f) => f.edited || extra.includes(f.path))
+          .map((f) => `${JSON.stringify(f.path)} (${size(f.bytes)})${f.edited ? ' [edited]' : ''}`),
+        ...Object.entries(groups).flatMap(([reason, files]) => [
+          `Omitted ${files.length} (${reason})`,
+          ...files.slice(0, reason === 'missing' ? 0 : 20).map((f) => JSON.stringify(f)),
+        ]),
+        npm &&
+          `${JSON.stringify(npm)} may hold a registry token. If it only has settings such as node-linker, add --send-file ${shellQuoteIfNeeded(npm)}.`,
+        groups.secret &&
+          'Review sensitive files first. Use --send-file <path> for each one you need.',
+        groups['hidden-edits'] &&
+          'Git filters, ident, --skip-worktree and --assume-unchanged can hide local edits. Use --send-file <path> to include a reviewed file.',
+        preview.untracked.length > 0 &&
+          `Untracked files omitted: ${preview.untracked.length}. Use --send-file <path> to include one.`,
+        warning,
+        `Would send ${total}. Use --json for the full list. ${quoted ? 'No source was sent. Nothing was billed.' : 'Nothing sent or billed.'}`,
+        quoted?.quote && `${quoted.quote.payment}\n${quoted.quote.next}`,
+        quoted?.quoteError && [quoted.quoteError.message, quoted.quoteError.hint].join(' ').trim(),
+      ]
+        .filter(Boolean)
+        .join('\n'),
     );
   });
 }

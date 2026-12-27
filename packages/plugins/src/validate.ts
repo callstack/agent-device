@@ -580,7 +580,7 @@ function readProviderContribution(value: Record<string, unknown>): string {
     )
   )
     throw invalidPlugin(
-      'Plugin build must provide run(request, context), and prepareOnMachine must be a function',
+      'Plugin build must provide run(request, context); prepareOnMachine, when present, must be a function',
     );
   if (
     value.build !== undefined &&

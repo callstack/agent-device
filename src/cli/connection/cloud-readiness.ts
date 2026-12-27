@@ -20,7 +20,8 @@ import { writeStderr, writeStderrRaw } from '../process-exit.ts';
 import {
   ACCOUNT_LIMIT_ACTION,
   CONCURRENCY_LIMIT_MESSAGE,
-  LIMIT_REFUSAL_MESSAGES,
+  limitRefusalMessage,
+  type LimitRefusal,
   MAX_RETRY_AFTER_SECONDS,
   accountNextStep,
   readBalanceRefusal,
@@ -295,12 +296,12 @@ function concurrencyBlocker(): ReadinessBlocker {
 }
 
 /** A spending cap or budget does not lift while connect waits, so connect refuses at once. */
-function limitBlocker(reason: keyof typeof LIMIT_REFUSAL_MESSAGES): ReadinessBlocker {
+function limitBlocker(reason: LimitRefusal): ReadinessBlocker {
   return {
     reason,
     known: true,
     refuses: true,
-    sentence: LIMIT_REFUSAL_MESSAGES[reason],
+    sentence: limitRefusalMessage(reason),
     step: LIMIT_STEP,
     details: {},
   };
@@ -330,7 +331,7 @@ function sponsoredBudgetBlocker(
     reason,
     known: true,
     refuses: true,
-    sentence: LIMIT_REFUSAL_MESSAGES[reason],
+    sentence: limitRefusalMessage(reason),
     step: {
       action: `ask your team owner to contact support to raise the sponsored budget${alternative}`,
       label: 'Budget',

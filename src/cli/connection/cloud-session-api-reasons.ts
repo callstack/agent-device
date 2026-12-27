@@ -25,6 +25,8 @@ export const CLOUD_SESSION_API_REASONS = {
   accountCapExceeded: { reason: 'account_cap_exceeded', commands: ['connect', 'build'] },
   // The API key reached its spending limit.
   keyBudgetExceeded: { reason: 'key_budget_exceeded', commands: ['connect', 'build'] },
+  // The team member reached their spending limit.
+  memberBudgetExceeded: { reason: 'member_budget_exceeded', commands: ['connect', 'build'] },
   // The sponsored budget the session or build would draw on is used up.
   sponsoredBudgetExceeded: { reason: 'sponsored_budget_exceeded', commands: ['connect', 'build'] },
   // The cloud reported an account blocker this client does not know; details.blockers names it.

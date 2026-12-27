@@ -14,8 +14,9 @@ const sdk = vi.hoisted(() => ({
   sync: vi.fn(),
   xcodebuild: vi.fn(),
   run: vi.fn(),
-  pullFile: vi.fn(),
+  download: vi.fn(),
 }));
+vi.mock('./download-file.ts', () => ({ downloadLimrunFile: sdk.download }));
 vi.mock('@limrun/api', () => ({
   default: class {
     xcodeInstances = { createClient: sdk.createClient, create: sdk.org, delete: sdk.org };
@@ -88,7 +89,13 @@ test.each<[string, Record<string, string>, Partial<MachineBuildRequest>, object]
     await expect(run()).resolves.toEqual({ artifactPath: '/out/app.tar.gz' });
     expect(sdk.createClient).toHaveBeenCalledWith({ ...machine, logLevel: 'none' });
     expect(sdk.xcodebuild).toHaveBeenCalledWith({ ...want, sdk: 'iphonesimulator' }, undefined);
-    expect(sdk.pullFile).toHaveBeenCalledWith(expect.any(String), '/out/app.tar.gz');
+    expect(sdk.download).toHaveBeenCalledWith({
+      url: 'https://machine.example/files?path=.agent-device-app.tar.gz',
+      instance: machine,
+      destinationPath: '/out/app.tar.gz',
+      timeoutMs: 600_000,
+      signal: expect.any(AbortSignal),
+    });
     expect(sdk.org).not.toHaveBeenCalled();
     const metro = log.mock.calls.flat().filter((line: string) => line.includes('Metro'));
     expect(metro).toHaveLength(options.configuration === 'debug' ? 1 : 0);
@@ -117,13 +124,8 @@ test.each([
   expect(sdk.createClient).not.toHaveBeenCalled();
 });
 
-test('redacts the machine token from compiler output and download errors', async () => {
+test('redacts the machine token from compiler output and names a missing app', async () => {
   const { run, stream } = await staged({ 'package.json': expo });
-  sdk.pullFile.mockRejectedValueOnce(new Error('403 machine-secret'));
-  await expect(run()).rejects.toMatchObject({
-    message: expect.not.stringContaining('machine-secret'),
-    details: { reason: 'limrun_build_download_failed' },
-  });
   sdk.run.mockResolvedValue({ exitCode: 3 });
   await expect(run()).rejects.toHaveProperty('details.reason', 'limrun_build_app_not_found');
   stream.on.mockImplementation((_event: string, append: (text: string) => void) =>
@@ -161,5 +163,11 @@ test('packs the one simulator app of the scheme and configuration', async () => 
   expect(list.stdout).not.toMatch(/Runner|Old/);
   await add('Release-iphonesimulator', 'Clip.app');
   await expect(pack('')).rejects.toHaveProperty('code', 3);
+  // A partial name match is not the app of the scheme, and two exact matches are ambiguous.
+  await expect(pack('Cl')).rejects.toHaveProperty('code', 3);
   await pack('Clip');
+  await fs.mkdir(path.join(cwd, 'Build/Products/Release-iphonesimulator/Clip.app'), {
+    recursive: true,
+  });
+  await expect(pack('Clip')).rejects.toHaveProperty('code', 3);
 });

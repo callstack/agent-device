@@ -206,7 +206,7 @@ An agent-device release without support for build-only plugins lists the plugin 
 
 ### Build on a DeviceRouter machine
 
-To build for users who sign in to DeviceRouter, also provide `prepareOnMachine(request)`. Check the staged project there and throw if you can't build it, because no machine exists yet. Return a function that receives `{ apiUrl, token }` and a context with `signal`, `stage` and `log`, builds the app, downloads it into `request.outDir` and returns `{ artifactPath }`. The CLI starts, keeps alive and ends the machine. Never log the token. Without `prepareOnMachine`, the CLI refuses the build before a machine starts.
+To build for users who sign in to DeviceRouter, also provide `prepareOnMachine(request)`. Check the staged project there and throw if you can't build it, because no machine exists yet. Return a function that receives `{ apiUrl, token }` and a context with `signal`, `stage` and `log`, builds the app and returns `{ artifactPath }`. The app is a regular file directly inside `request.outDir`, with an extension that matches its contents. Stop work when `signal` aborts. The CLI starts, keeps alive and ends the machine. Never log the token. Without `prepareOnMachine`, the CLI refuses the build before a machine starts.
 
 ### Build time limit
 

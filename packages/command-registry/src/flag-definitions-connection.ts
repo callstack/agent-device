@@ -420,7 +420,8 @@ export const CONNECTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     names: ['--max-usd'],
     type: 'string',
     usageLabel: '--max-usd <decimal>',
-    usageDescription: 'Connect cloud and build: cap the charge in USD, for example 0.50',
+    usageDescription:
+      'Connect cloud and DeviceRouter builds: cap the charge in USD, for example 0.50',
     projectConfig: false,
     recorded: false,
   },

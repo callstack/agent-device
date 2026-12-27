@@ -99,8 +99,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `build_not_enabled` | DeviceRouter builds are not enabled for this account. Use your own build account instead. |
 | `build_service_unavailable` | No builder can take the build now. Try again in a few minutes. |
 | `build_limit` | The account already runs its maximum number of builds. Wait for one to finish. |
-| `member_budget_exceeded` | The team member reached their spending limit. |
-| `build_quote_changed` | The quote expired and the new one is higher or has another payer. Nothing was started. |
+| `build_quote_changed` | The price quote expired or its payer changed, so nothing was started. Run the command again. |
 | `build_machine_lost` | The build machine stopped before the app was ready. The CLI does not start another one. |
 | `cloud_invalid_max_usd` | The spend cap is not a positive decimal in micro-USD precision. |
 | `budget_exceeded` | The requested spend cap cannot cover the cost to start the session or build. |
@@ -109,6 +108,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `concurrency_limit` | The account already runs its maximum number of cloud sessions. |
 | `account_cap_exceeded` | The account reached its spending cap. |
 | `key_budget_exceeded` | The API key reached its spending limit. |
+| `member_budget_exceeded` | The team member reached their spending limit. |
 | `sponsored_budget_exceeded` | The sponsored budget the session or build would draw on is used up. |
 
 ### `click`
@@ -175,6 +175,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `concurrency_limit` | The account already runs its maximum number of cloud sessions. |
 | `account_cap_exceeded` | The account reached its spending cap. |
 | `key_budget_exceeded` | The API key reached its spending limit. |
+| `member_budget_exceeded` | The team member reached their spending limit. |
 | `sponsored_budget_exceeded` | The sponsored budget the session or build would draw on is used up. |
 | `unknown_blocker` | The cloud reported an account blocker this client does not know; details.blockers names it. |
 | `rate_limited` | The cloud service rate limited session starts for longer than the connect budget allows. |
@@ -935,6 +936,7 @@ These reasons can come from more than one command.
 | `concurrency_limit` | The account already runs its maximum number of cloud sessions. |
 | `account_cap_exceeded` | The account reached its spending cap. |
 | `key_budget_exceeded` | The API key reached its spending limit. |
+| `member_budget_exceeded` | The team member reached their spending limit. |
 | `sponsored_budget_exceeded` | The sponsored budget the session or build would draw on is used up. |
 | `unknown_blocker` | The cloud reported an account blocker this client does not know; details.blockers names it. |
 | `rate_limited` | The cloud service rate limited session starts for longer than the connect budget allows. |
@@ -1208,7 +1210,6 @@ These reasons can come from more than one command.
 | `limrun_build_failed` | The Xcode workspace could not sync or compile the project. |
 | `limrun_build_asset_unavailable` | The build account needs permission to upload and download the app. |
 | `limrun_build_app_not_found` | The build passed, but the machine has no single app to return. Name the app's scheme with --scheme. |
-| `limrun_build_download_failed` | The finished app could not be downloaded from the build machine. |
 | `limrun_build_unsupported` | Specify an iOS scheme and select one workspace, Xcode project or Expo app in a subfolder. |
 | `limrun_build_input_unreadable` | Check that the staged project is readable and its package.json is valid JSON. |
 | `limrun_api_unauthorized` | The account key was refused or lacks access to what was asked for. |

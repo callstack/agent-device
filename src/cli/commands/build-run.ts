@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { inspect } from 'node:util';
 import type { DeviceSelector } from '@agent-device/kernel/device';
 import type { CliFlags } from '@agent-device/contracts/command';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
@@ -6,7 +7,14 @@ import { resolveDaemonPaths } from '@agent-device/daemon-contracts/daemon-resolu
 import { registerDiagnosticSensitiveValue } from '@agent-device/host-kit/diagnostics';
 import { loadProviderPlugin } from '../connection/provider-policy.ts';
 import { resolveHostedCloudAccess } from '../connection/cloud-access.ts';
-import { buildApi, buildMachine, quoteBuild, renderQuote } from '../connection/cloud-build.ts';
+import {
+  buildApi,
+  buildMachine,
+  BuildMachineError,
+  overBudget,
+  quoteBuild,
+  renderQuote,
+} from '../connection/cloud-build.ts';
 import { parseMaxUsdMicros } from '../connection/cloud-session-api.ts';
 import { ensureDeviceRouterPlugins } from '../connection/device-router-plugins.ts';
 import { settleWithin } from '@agent-device/host-kit/settle-within';
@@ -14,7 +22,7 @@ import { AppError, asAppError, discloseDispatch, errorMessage } from '@agent-dev
 import type { AgentDeviceClient } from '@agent-device/command-surface';
 import { JOB, VERIFICATION } from './build-reasons.ts';
 import { installCommand, keepDownload, prepareVerification } from './build-verify.ts';
-import type { BuildContext, BuildSupport } from '@agent-device/plugins/contract';
+import type { BuildContext, BuildSupport, MachineBuild } from '@agent-device/plugins/contract';
 import { writeStderr } from '../process-exit.ts';
 import type { BuildTimings } from './build-timings.ts';
 import type { BuildCleanup, Preview } from './build-source.ts';
@@ -70,10 +78,12 @@ function pluginFailure(error: unknown, { redact }: Secrets) {
   const clean = (text: string) => redact(text).slice(0, 4096);
   const message = clean(errorMessage(error));
   const reason = error instanceof AppError ? error.details?.reason : undefined;
+  // A secret can sit in any field of an error or of its causes, so such an error stays out whole.
+  const shown = inspect(error, { depth: Infinity, maxStringLength: Infinity });
   const cause =
-    error instanceof Error && error.message === message
+    error instanceof Error && error.message === message && redact(shown) === shown
       ? error
-      : new Error(message, { cause: error });
+      : new Error(message);
   return { message, cause, pluginReason: typeof reason === 'string' ? clean(reason) : undefined };
 }
 
@@ -145,11 +155,13 @@ type SelectedBuilder = {
   maxMinutes: number;
   payment?: string;
   cost?: () => Promise<string | undefined>;
-  /** The failure is DeviceRouter's own answer, so it already carries its reason and hint. */
-  answered?: (error: unknown) => error is AppError;
 };
 
-async function ownBuilder(flags: CliFlags, env: NodeJS.ProcessEnv, secrets: Secrets) {
+async function ownBuilder(
+  flags: CliFlags,
+  env: NodeJS.ProcessEnv,
+  secrets: Secrets,
+): Promise<SelectedBuilder> {
   const { builder, maxBuildMinutes: maxMinutes, buildKeyEnv, maxUsd } = flags;
   if (!builder || !maxMinutes || maxUsd !== undefined)
     throw new AppError(
@@ -161,11 +173,12 @@ async function ownBuilder(flags: CliFlags, env: NodeJS.ProcessEnv, secrets: Secr
     );
   const key = accountKey(env, buildKeyEnv);
   secrets.add(key);
-  const { run } = await resolveBuilder(builder, env, secrets);
+  const support = await resolveBuilder(builder, env, secrets);
+  const account = { AGENT_DEVICE_BUILD_KEY: key };
   return {
     maxMinutes,
-    run: (request, context) => run(request, { ...context, env: { AGENT_DEVICE_BUILD_KEY: key } }),
-  } satisfies SelectedBuilder;
+    run: (request, context) => support.run(request, { ...context, env: account }),
+  };
 }
 
 export function usesDeviceRouter({ builder, buildKeyEnv, maxBuildMinutes }: CliFlags) {
@@ -177,18 +190,20 @@ export async function requestQuote(host: HostEnvironment, flags: CliFlags, secre
   const stateDir = resolveDaemonPaths(flags.stateDir, host).baseDir;
   const api = buildApi(() => resolveHostedCloudAccess({ env: host.env, stateDir }), secrets.add);
   const quote = await quoteBuild(api);
-  return { api, quote, maxUsdMicros, payment: renderQuote(quote, maxUsdMicros) };
+  const fits = maxUsdMicros === undefined || BigInt(maxUsdMicros) >= BigInt(quote.maxUsdMicros);
+  return { api, quote, maxUsdMicros, fits };
 }
 
 async function deviceRouterBuilder(
   { host, flags, named }: ApprovedBuild,
   secrets: Secrets,
 ): Promise<SelectedBuilder> {
-  const { api, quote, maxUsdMicros, payment } = await requestQuote(host, flags, secrets);
+  const { api, quote, maxUsdMicros, fits } = await requestQuote(host, flags, secrets);
+  if (!fits) throw overBudget(quote);
   named?.(quote.builder);
   await ensureDeviceRouterPlugins(host.env, writeStderr);
-  const { prepareOnMachine } = await resolveBuilder(quote.builder, host.env, secrets);
-  if (!prepareOnMachine)
+  const support = await resolveBuilder(quote.builder, host.env, secrets);
+  if (!support.prepareOnMachine)
     throw new AppError(
       'COMMAND_FAILED',
       `The installed ${quote.builder} plugin is too old for DeviceRouter builds.`,
@@ -198,30 +213,21 @@ async function deviceRouterBuilder(
       },
     );
   let machine: ReturnType<typeof buildMachine> | undefined;
-  let pluginError: unknown;
-  const failed = (error: unknown): never => {
-    pluginError = error;
-    throw error;
-  };
   return {
     maxMinutes: quote.maxMinutes,
-    payment,
+    payment: renderQuote(quote),
     cost: async () => await machine?.cost(),
-    answered: (error): error is AppError => error instanceof AppError && error !== pluginError,
     async run({ maxMinutes: _, ...request }, context) {
-      const build = await prepareOnMachine(request).catch((error: unknown) =>
-        failed(discloseDispatch(asAppError(error), 'no')),
-      );
       const { stage, log } = context;
+      let build: MachineBuild;
+      try {
+        build = await support.prepareOnMachine!(request);
+      } catch (error) {
+        throw discloseDispatch(asAppError(error), 'no');
+      }
       stage?.('preparing');
-      machine = buildMachine({ api, quote, maxUsdMicros, context });
-      return await machine.use((access, signal) =>
-        // After an abort, the machine's owner names the cause.
-        build(access, { signal, stage, log }).catch((error: unknown) => {
-          if (signal.aborted) throw error;
-          return failed(error);
-        }),
-      );
+      machine = buildMachine(api, quote, context, maxUsdMicros);
+      return await machine.use(async (access, signal) => build(access, { signal, stage, log }));
     },
   };
 }
@@ -250,10 +256,11 @@ export async function approvedBuild(options: ApprovedBuild) {
   const selected: SelectedBuilder = usesDeviceRouter(flags)
     ? await deviceRouterBuilder(options, secrets)
     : await ownBuilder(flags, host.env, secrets);
-  const { maxMinutes, payment, cost, answered } = selected;
-  const plan = await prepareVerification(options);
+  const { maxMinutes, payment, cost } = selected;
   const buildId = randomUUID();
   const { callbacks, current } = jobProgress(secrets);
+  if (signal.aborted && payment) throw canceledMachine(current(), buildId, true);
+  const plan = await prepareVerification(options);
   if (signal.aborted)
     throw new AppError('COMMAND_FAILED', 'Build canceled.', VERIFICATION.canceled);
   const next =
@@ -290,20 +297,20 @@ export async function approvedBuild(options: ApprovedBuild) {
       }
     });
   const output = await run().catch((error: unknown) => {
-    if (!signal.aborted && answered?.(error)) {
-      const started = current().state !== 'unknown';
-      if (started || error.details?.dispatched === 'no') {
-        const job = started ? current() : { state: 'not-started' };
-        error.details = { ...error.details, buildId, job };
-        throw error;
-      }
-    }
-    const failure = pluginFailure(error, secrets);
-    if (
+    const refused =
       current().state === 'unknown' &&
       error instanceof AppError &&
-      error.details?.dispatched === 'no'
-    )
+      error.details?.dispatched === 'no';
+    if (signal.aborted && payment) throw canceledMachine(current(), buildId, refused);
+    if (error instanceof BuildMachineError) {
+      const job = refused ? { state: 'not-started' } : current();
+      const open = current().state === 'running' ? ` ${jobStatus(current(), maxMinutes)}` : '';
+      error.message += open;
+      error.details = { ...error.details, buildId, job };
+      throw error;
+    }
+    const failure = pluginFailure(error, secrets);
+    if (refused)
       throw new AppError(
         error.code,
         signal.aborted
@@ -346,6 +353,23 @@ export async function approvedBuild(options: ApprovedBuild) {
     };
   }
   return { ...facts, ...(await plan.verify(artifactPath, cleanup, facts)), cost };
+}
+
+/** `machine` marks a cancel that the person asked for, so the CLI prints only this message. */
+function canceledMachine(job: Job, buildId: string, refused: boolean) {
+  const [machine, status] =
+    job.state === 'ended'
+      ? ['stopped', 'Machine stopped.']
+      : refused
+        ? ['not-started', 'No machine was started.']
+        : ['unconfirmed', 'The machine may still run. DeviceRouter stops it within a few minutes.'];
+  return new AppError('COMMAND_FAILED', `Build canceled. ${status}`, {
+    ...(machine === 'unconfirmed' ? JOB.uncertain : VERIFICATION.canceled),
+    hint: 'Run the command again to build.',
+    machine,
+    buildId,
+    job: refused ? { state: machine } : job,
+  });
 }
 
 function jobStatus(job: Job, maxMinutes: number) {

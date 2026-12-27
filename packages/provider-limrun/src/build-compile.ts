@@ -19,8 +19,6 @@ export const BUILD = {
   asset: { reason: 'limrun_build_asset_unavailable' },
   // The build passed, but the machine has no single app to return. Name the app's scheme with --scheme.
   app: { reason: 'limrun_build_app_not_found' },
-  // The finished app could not be downloaded from the build machine.
-  download: { reason: 'limrun_build_download_failed' },
 } as const satisfies ReasonTable<'limrun'>;
 
 export type XcodeClient = Awaited<ReturnType<Limrun['xcodeInstances']['createClient']>>;
