@@ -106,6 +106,36 @@ test('a socks proxy whose URL names credentials authenticates the handshake', as
   assert.equal(observed.liveProxySockets, 0);
 });
 
+test.for([
+  {
+    name: 'stray percent in username and password',
+    userinfo: 'user%ZZ:pass%1',
+    expected: { user: 'user%ZZ', password: 'pass%1' },
+  },
+  {
+    name: 'URL-encoded reserved characters alongside a stray percent',
+    userinfo: 'user:p@ss%',
+    expected: { user: 'user', password: 'p@ss%' },
+  },
+])(
+  'a socks proxy with malformed percent-encoding ($name) preserves the decoded credentials instead of throwing URIError',
+  async ({ userinfo, expected }, t) => {
+    if (await skipWhenLoopbackUnavailable(t)) return;
+    const mark = lab.mark();
+    const observed = await run({
+      url: approvedUrl(lab.originPort),
+      signal: AbortSignal.timeout(TRANSPORT_TEST_TIMEOUT_MS),
+      environment: socksEnvironment(`socks5://${userinfo}@127.0.0.1:${lab.authSocksPort}`),
+    });
+
+    assert.equal(observed.outcome, 'rejection');
+    assert.notEqual(observed.error?.name, 'URIError');
+    assert.equal(lab.greetingsSince(mark), 1, 'the proxy must have received the SOCKS greeting');
+    assert.deepEqual(lab.authCredentialsSince(mark), [expected]);
+    assert.equal(observed.liveProxySockets, 0);
+  },
+);
+
 test('a socks proxy that refuses the tunnel request fails the request', async (t) => {
   if (await skipWhenLoopbackUnavailable(t)) return;
   const mark = lab.mark();
