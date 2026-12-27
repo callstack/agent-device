@@ -160,7 +160,7 @@ test.each([
   [
     'a local caller',
     true,
-    /agent-device close --platform android --serial emulator-5554 --session failed-open --state-dir/,
+    /agent-device close --platform android --serial emulator-5554 --session-lock reject --session failed-open --state-dir/,
   ],
   [
     'a leased or unrecorded caller',
@@ -267,9 +267,8 @@ test.each(PRINTED_CLOSE_CLAIMS)(
     });
     assert.equal(closed.code, null, closed.stdout + closed.stderr);
     assert.equal(fs.existsSync(hashedClaimPath(claimsDir, deviceKey)), false);
-    // A platform flag alone survives a live session's strip lock only under reject.
     const close = closed.calls.find((call) => call.command === 'close');
-    assert.equal(close?.meta?.lockPolicy, device.family === 'web' ? 'reject' : 'strip');
+    assert.equal(close?.meta?.lockPolicy, 'reject');
   },
 );
 

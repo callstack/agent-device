@@ -51,8 +51,9 @@ export function abandonedDeviceClaimReleaseCommand(
     'agent-device close',
     // The explicit platform overrides an environment default that would refuse the device flag.
     `--platform ${family}`,
-    // A strip lock never drops a device flag, but it would replace a platform on its own.
-    identityFlag ? `--${identityFlag} ${quoteWord(id)}` : '--session-lock reject',
+    ...(identityFlag ? [`--${identityFlag} ${quoteWord(id)}`] : []),
+    // A strip lock from the environment would move the close to a live session on another platform.
+    '--session-lock reject',
     `--session ${quoteWord(claim.session)}`,
     `--state-dir ${quoteWord(claim.stateDir)}`,
   ].join(' ');

@@ -343,7 +343,11 @@ test.each([
         error: {
           code: 'DEVICE_IN_USE',
           details: {
-            recovery: { command: expect.stringContaining(`--${flag} ${value} --session reused`) },
+            recovery: {
+              command: expect.stringContaining(
+                `--${flag} ${value} --session-lock reject --session reused`,
+              ),
+            },
           },
         },
       });
@@ -384,6 +388,44 @@ test.each([
     expect(inspectDeviceClaims({}, process.env)).toMatchObject([{ classification: 'abandoned' }]);
     expect(await close(claimed.id)).toMatchObject({ ok: true });
     expect(inspectDeviceClaims({}, process.env)).toEqual([]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+test('the printed close of an Android claim never moves to a Vega session with its serial', async () => {
+  vi.stubEnv('AGENT_DEVICE_CLAIMS_DIR', mkdtempForTestSync('agent-device-router-vega-'));
+  const ownerStore = makeSessionStore('agent-device-router-vega-owner-');
+  const owner = createOpenHandler(ownerStore);
+  const other = createOpenHandler(makeSessionStore('agent-device-router-vega-other-'));
+  const claimed = makeAndroidDevice('192.0.2.10:5555');
+  const live: DeviceInfo = { ...claimed, platform: 'vega', target: 'tv' };
+  mockResolveTargetDevice.mockResolvedValue(claimed);
+  vi.mocked(dispatchApplicationLifecycleEffect).mockRejectedValueOnce(
+    buildAppNotInstalledError('FixtureApp'),
+  );
+  const named = { sessionExplicit: true };
+  try {
+    await owner(openRequest('reused', {}, 'req-failed', named, ['FixtureApp']));
+    ownerStore.publish('reused', {
+      name: 'reused',
+      device: live,
+      createdAt: Date.now(),
+      actions: [],
+    });
+    const blocked = await other(openRequest('next', {}, 'req-blocked', named, ['FixtureApp']));
+    if (blocked.ok) throw new Error('Expected the claim to block another daemon');
+    const command = blocked.error.hint ?? '';
+    expect(command).toContain(`--platform android --serial ${claimed.id}`);
+
+    // The environment asks for strip, so only a lock mode in the command itself overrides it.
+    const lockPolicy = /--session-lock (\w+)/.exec(command)?.[1] ?? 'strip';
+    const flags = { platform: 'android', serial: claimed.id };
+    const meta = { ...named, lockPolicy, lockPlatform: 'android' };
+    const close = { ...openRequest('reused', flags, 'req-close', meta), command: 'close' };
+    expect(await owner(close)).toMatchObject({ error: { code: 'INVALID_ARGS' } });
+    expect(ownerStore.get('reused')?.device.platform).toBe('vega');
+    expect(inspectDeviceClaims({}, process.env)).toMatchObject([{ classification: 'abandoned' }]);
   } finally {
     vi.unstubAllEnvs();
   }

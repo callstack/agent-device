@@ -206,29 +206,25 @@ test.each([
   [
     'an Android device',
     { family: 'android', id: 'emulator-5554' },
-    '--platform android --serial emulator-5554 ',
+    '--platform android --serial emulator-5554',
   ],
   [
     'an iOS simulator',
     { family: 'apple', appleOs: 'ios', id: 'SIM-1' },
-    '--platform apple --udid SIM-1 ',
+    '--platform apple --udid SIM-1',
   ],
   [
     'a Mac',
     { family: 'apple', appleOs: 'macos', id: 'host-macos-local' },
-    '--platform apple --udid host-macos-local ',
+    '--platform apple --udid host-macos-local',
   ],
-  [
-    'a web session',
-    { family: 'web', id: 'agent-browser:session:checkout' },
-    '--platform web --session-lock reject ',
-  ],
+  ['a web session', { family: 'web', id: 'agent-browser:session:checkout' }, '--platform web'],
 ] as const)('an abandoned claim of %s names the close that releases it', (_label, target, flag) => {
   const abandoned = abandonedConflict({ device: { name: 'x', kind: 'device', ...target } });
   const visible = buildDeviceClaimConflictError(device, abandoned, () => true);
   const hidden = buildDeviceClaimConflictError(device, abandoned, () => false);
   assert.ok(!visible.ok && !hidden.ok);
-  const command = `agent-device close ${flag}--session checkout --state-dir '${abandoned.claim!.stateDir}'`;
+  const command = `agent-device close ${flag} --session-lock reject --session checkout --state-dir '${abandoned.claim!.stateDir}'`;
   assert.deepEqual(visible.error.details?.recovery, { command });
   assert.equal(
     visible.error.hint,
