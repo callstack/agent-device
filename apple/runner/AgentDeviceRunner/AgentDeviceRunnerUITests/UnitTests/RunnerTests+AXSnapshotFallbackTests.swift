@@ -238,12 +238,10 @@ extension RunnerTests {
 
     // 1. First read wedges. The caller is freed by the deadline, but the call is
     //    still out there, so it stays counted in flight.
-    var completed = ObjCBool(true)
     let firstStarted = Date()
     let first = RunnerAXSnapshotBridge.customActionNames(
-      forElement: element, axClient: hung, completed: &completed)
+      forElement: element, axClient: hung)
     XCTAssertNil(first)
-    XCTAssertFalse(completed.boolValue)
     XCTAssertGreaterThanOrEqual(-firstStarted.timeIntervalSinceNow, 0.9)
     XCTAssertEqual(RunnerAXSnapshotBridge.customActionReadsInFlight(), 1)
     XCTAssertEqual(
@@ -254,8 +252,7 @@ extension RunnerTests {
     for _ in 0..<5 {
       XCTAssertNil(
         RunnerAXSnapshotBridge.customActionNames(
-          forElement: element, axClient: hung, completed: &completed))
-      XCTAssertFalse(completed.boolValue)
+          forElement: element, axClient: hung))
     }
     XCTAssertEqual(RunnerAXSnapshotBridge.customActionReadsInFlight(), 1)
     XCTAssertEqual(
@@ -287,13 +284,8 @@ extension RunnerTests {
     }
     wait(for: [recovered], timeout: 5)
 
-    completed = ObjCBool(false)
-    XCTAssertNil(
-      RunnerAXSnapshotBridge.customActionNames(
-        forElement: element, axClient: hung, completed: &completed))
-    // Completed (the fake answers nil actions), which is the point: the pass is
-    // live again rather than latched off.
-    XCTAssertTrue(completed.boolValue)
+    XCTAssertEqual(
+      RunnerAXSnapshotBridge.customActionNames(forElement: element, axClient: hung), [])
     XCTAssertEqual(
       RunnerAXSnapshotBridge.customActionReadDispatchCount(), dispatchesBefore + 2)
   }

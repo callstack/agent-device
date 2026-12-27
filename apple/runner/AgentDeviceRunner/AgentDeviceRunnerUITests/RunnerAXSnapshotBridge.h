@@ -4,6 +4,9 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/// Maximum number of parents to examine beyond an unnamed cover.
+FOUNDATION_EXPORT const NSUInteger RunnerAXTouchReceiverPastCoverReads;
+
 /// Keys of the `deepExtension` dictionary in the snapshot response, shared with the Swift consumer
 /// so the response shape has one spelling.
 FOUNDATION_EXPORT NSString *const RunnerAXSnapshotDeepExtensionKey;
@@ -50,16 +53,12 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
                                        customActionLimit:(NSInteger)customActionLimit
                                                 deadline:(nullable NSDate *)deadline;
 
-/// Names of the element's UIAccessibilityCustomActions, or nil when it has none. One element per
-/// call on purpose: the bulk snapshot request cannot carry this attribute — its nested arrays make
-/// testmanagerd's reply decoder drop the reply and time the request out — while per-element reads
-/// use a different XPC message and answer normally. Reading is all this does: none of the
-/// invocation routes work from the runner (XCUIElement exposes no API, XCAXClient_iOS
-/// performAction:onElement:value: answers kAXErrorCannotComplete, setAttribute: silently no-ops,
-/// and the raw AXUIElement C API cannot be aimed at app elements).
+/// A finished read returns an array, empty if there are no names. An unread element returns nil.
+/// Read one element per call. The nested arrays in a bulk snapshot make testmanagerd drop
+/// the reply. The per-element XPC message supports these arrays. The runner can read action
+/// names but cannot invoke the actions.
 + (nullable NSArray<NSString *> *)customActionNamesForElement:(id)element
-                                                    axClient:(id)axClient
-                                                   completed:(BOOL *)completed;
+                                                    axClient:(id)axClient;
 
 /// Bounds one element's action list (max actions, max name length) and reports whether anything
 /// was clipped, so a clipped list is disclosed rather than silently presented as a complete list.
