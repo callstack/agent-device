@@ -28,6 +28,7 @@ import {
   PLATFORM_RUNTIME_REASONS,
 } from '@agent-device/contracts/platform-runtime';
 import {
+  isHandheldAppleDevice,
   isHandheldAppleSimulator,
   isMacOs,
   resolveDeviceAppleOs,
@@ -74,13 +75,19 @@ const handheldSimulatorUnavailable = Object.freeze({
 /**
  * Parity with the retired `supportsHostOrSimulatorSurface` closure: the Apple pasteboard is
  * reachable on any simulator (read through `simctl pbpaste`, written by the runner or, on tvOS,
- * `simctl pbcopy`) and directly on the macOS host; a physical iOS/iPadOS/tvOS/visionOS device has
- * neither route.
+ * `simctl pbcopy`) and directly on the macOS host; a physical tvOS/visionOS device has neither
+ * route, and a physical iPhone or iPad has only the runner's write.
  */
 const clipboardLeafUnavailable = Object.freeze({
   available: false,
   reason: PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
   hint: 'clipboard is supported on Apple simulators and the macOS host, not on physical devices of this OS.',
+} as const);
+/** The runner is a background process while an app is open, and iOS guards a background read. */
+const clipboardReadPhysicalHandheldUnavailable = Object.freeze({
+  available: false,
+  reason: PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
+  hint: 'A physical iPhone or iPad supports clipboard write only. To check what an app copied, paste it into a text field and read that field with snapshot.',
 } as const);
 
 /**
@@ -101,11 +108,6 @@ function appleHostOrSimulatorFact(
 }
 
 /**
- * Read and write share one cell: both routes (the simulator's `simctl pbpaste` read with its
- * runner write, or `simctl pbcopy` on tvOS, and the macOS host pasteboard) expose the pair or
- * neither, so splitting them here would invent a cell no Apple owner can actually be in.
- */
-/**
  * The clipboard and host settings belong to the whole Mac, which an app device does not hold
  * (ADR 0035): another session may be driving another app beside it.
  */
@@ -115,9 +117,21 @@ const appDeviceHostStateUnavailable = Object.freeze({
   hint: 'This session holds one app of the Mac. Use a --surface desktop session for the clipboard and host settings.',
 } as const);
 
-function appleClipboardFact(device: DeviceInfo): RuntimeOperationFact {
+function appleClipboardReadFact(device: DeviceInfo): RuntimeOperationFact {
   if (device.hostApp) return appDeviceHostStateUnavailable;
-  return appleHostOrSimulatorFact(device, clipboardKindUnavailable, clipboardLeafUnavailable);
+  return appleHostOrSimulatorFact(
+    device,
+    clipboardKindUnavailable,
+    isHandheldAppleDevice(device)
+      ? clipboardReadPhysicalHandheldUnavailable
+      : clipboardLeafUnavailable,
+  );
+}
+
+/** Wider than the read by one leaf: the runner writes a physical iPhone's or iPad's pasteboard. */
+function appleClipboardWriteFact(device: DeviceInfo): RuntimeOperationFact {
+  if (device.kind === 'device' && isHandheldAppleDevice(device)) return available;
+  return appleClipboardReadFact(device);
 }
 
 const appEventKindUnavailable = Object.freeze({
@@ -134,19 +148,21 @@ const alertKindUnavailable = Object.freeze({
 const alertLeafUnavailable = Object.freeze({
   available: false,
   reason: PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
-  hint: 'alert is supported on Apple simulators, the macOS host, and physical iOS devices.',
+  hint: 'alert is supported on Apple simulators, the macOS host, and physical iPhones and iPads.',
 } as const);
 
 /**
  * Parity with the retired `supportsAlertSurface` closure, which was the host-or-simulator reading
- * widened by one leaf: physical iOS, whose XCTest alert path is device-verified. iPadOS,
- * tvOS and visionOS devices stay closed exactly as that closure left them — not because the
- * runner could not reach them, but because nobody has verified it there.
+ * widened by the physical iPhone and iPad, which share one runner profile. tvOS and visionOS
+ * devices stay closed exactly as that closure left them — not because the runner could not reach
+ * them, but because nobody has verified it there.
  */
 function appleAlertFact(device: DeviceInfo): RuntimeOperationFact {
   if (device.kind !== 'simulator' && device.kind !== 'device') return alertKindUnavailable;
   const os = resolveDeviceAppleOs(device);
-  if (device.kind === 'simulator' || os === 'ios' || os === 'macos') return available;
+  if (device.kind === 'simulator' || os === 'macos' || isHandheldAppleDevice(device)) {
+    return available;
+  }
   return alertLeafUnavailable;
 }
 
@@ -165,7 +181,7 @@ function appleAppEventFact(device: DeviceInfo): RuntimeOperationFact {
  * it has one, since a leaf that serves clipboard today has no clipboard refusal to state.
  */
 function appleClipboardFamilyUnavailable(device: DeviceInfo): RuntimeOperationUnavailability {
-  const cell = appleClipboardFact(device);
+  const cell = appleClipboardReadFact(device);
   return cell.available ? clipboardLeafUnavailable : cell;
 }
 
@@ -228,15 +244,14 @@ function appleSettingsFacts(device: DeviceInfo) {
 
 /** The system-surface cells: clipboard read/write, app-event delivery, settings, and alerts. */
 export function appleSystemFacts(device: DeviceInfo) {
-  const clipboard = appleClipboardFact(device);
   // The four alert legs share one cell: an Apple leaf whose backend can read an alert can also
   // press its buttons, so splitting them would invent a cell no Apple owner is ever in.
   const alert = appleAlertFact(device);
   return Object.freeze({
     ...clipboardRuntimeOperationFacts({
       unsupported: appleClipboardFamilyUnavailable(device),
-      read: clipboard,
-      write: clipboard,
+      read: appleClipboardReadFact(device),
+      write: appleClipboardWriteFact(device),
     }),
     ...alertRuntimeOperationFacts({ read: alert, wait: alert, accept: alert, dismiss: alert }),
     ...appEventRuntimeOperationFacts({ triggerAppEvent: appleAppEventFact(device) }),

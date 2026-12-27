@@ -1,8 +1,8 @@
 import { createTestDeviceInventoryGateways } from '@agent-device/device-selection/inventory-gateways-fixtures';
 /**
- * Custom actions are read through the private-AX snapshot backend. iOS
- * physical-device runners read private AX too, but the daemon admits
- * `--actions` on the iOS simulator only. Every other target would accept
+ * Custom actions are read through the private-AX snapshot backend, which the
+ * runner has on iOS simulators and on physical iPhones and iPads. Every other
+ * target would accept
  * `--actions`, take an ordinary capture, and return nodes with no `actions` —
  * indistinguishable from "this screen has no custom actions". The guard runs after the session device
  * is resolved but before any device work, so a seeded session exercises it
@@ -74,18 +74,17 @@ async function snapshotWithActions(device: DeviceInfo) {
   });
 }
 
-const nonSimulatorTargets: DeviceInfo[] = [
+const unsupportedTargets: DeviceInfo[] = [
   { platform: 'android', id: 'emulator-5554', name: 'Pixel', kind: 'emulator' },
   { platform: 'android', id: 'ABC123', name: 'Pixel 9', kind: 'device' },
   { platform: 'apple', id: 'mac', name: 'Mac', kind: 'device', appleOs: 'macos' },
-  // An iOS PHYSICAL device is the subtle one: its runner reads private AX, but custom actions are
-  // admitted on Simulators only.
-  { platform: 'apple', id: 'udid', name: 'iPhone', kind: 'device', appleOs: 'ios' },
+  // A physical Apple TV is the subtle one: it is iOS-family, but its runner has no private AX.
+  { platform: 'apple', id: 'udid', name: 'Apple TV', kind: 'device', appleOs: 'tvos' },
   { platform: 'linux', id: 'local', name: 'Linux', kind: 'device' },
   { platform: 'web', id: 'chrome', name: 'Chrome', kind: 'device' },
 ];
 
-for (const device of nonSimulatorTargets) {
+for (const device of unsupportedTargets) {
   test(`--actions is refused on ${device.platform}/${device.kind}/${device.appleOs ?? '-'}`, async () => {
     const response = await snapshotWithActions(device);
 
@@ -99,18 +98,20 @@ for (const device of nonSimulatorTargets) {
   });
 }
 
-test('--actions is not refused on an iOS simulator', async () => {
-  const response = await snapshotWithActions({
-    platform: 'apple',
-    id: 'sim-udid',
-    name: 'iPhone 17 Pro',
-    kind: 'simulator',
-    appleOs: 'ios',
-  });
+const supportedTargets: DeviceInfo[] = [
+  { platform: 'apple', id: 'sim-udid', name: 'iPhone 17 Pro', kind: 'simulator', appleOs: 'ios' },
+  { platform: 'apple', id: 'iphone-udid', name: 'iPhone', kind: 'device', appleOs: 'ios' },
+  { platform: 'apple', id: 'ipad-udid', name: 'iPad', kind: 'device', appleOs: 'ipados' },
+];
 
-  // It fails later (no real runner behind this seeded session), but never on
-  // the platform guard.
-  expect(response.ok).toBe(false);
-  if (response.ok) return;
-  expect(response.error.message).not.toMatch(/requires an iOS simulator/);
-});
+for (const device of supportedTargets) {
+  test(`--actions is not refused on ${device.platform}/${device.kind}/${device.appleOs}`, async () => {
+    const response = await snapshotWithActions(device);
+
+    // It fails later (no real runner behind this seeded session), but never on
+    // the platform guard.
+    expect(response.ok).toBe(false);
+    if (response.ok) return;
+    expect(response.error.message).not.toMatch(/requires an iOS simulator/);
+  });
+}

@@ -25,24 +25,35 @@ function appleDevice(
  * The R55 parity cell table, restated as facts. The retired admission was the `clipboard`
  * capability bucket (`{ simulator: true, device: true }`) intersected with the Apple plugin's
  * `supportsHostOrSimulatorSurface` closure — `macos || simulator`. Every row below is that
- * verdict. watchOS refuses clipboard in its own leaf (`os/watchos/facts.ts`).
+ * verdict, widened by the runner's write on a physical iPhone and iPad. watchOS refuses clipboard in its own leaf (`os/watchos/facts.ts`).
  */
 test.each([
-  { appleOs: 'ios', kind: 'simulator', expected: true },
-  { appleOs: 'ios', kind: 'device', expected: false },
-  { appleOs: 'ipados', kind: 'simulator', expected: true },
-  { appleOs: 'ipados', kind: 'device', expected: false },
-  { appleOs: 'tvos', kind: 'simulator', expected: true },
-  { appleOs: 'tvos', kind: 'device', expected: false },
-  { appleOs: 'visionos', kind: 'simulator', expected: true },
-  { appleOs: 'visionos', kind: 'device', expected: false },
-  { appleOs: 'macos', kind: 'device', expected: true },
+  { appleOs: 'ios', kind: 'simulator', read: true, write: true },
+  { appleOs: 'ios', kind: 'device', read: false, write: true },
+  { appleOs: 'ipados', kind: 'simulator', read: true, write: true },
+  { appleOs: 'ipados', kind: 'device', read: false, write: true },
+  { appleOs: 'tvos', kind: 'simulator', read: true, write: true },
+  { appleOs: 'tvos', kind: 'device', read: false, write: false },
+  { appleOs: 'visionos', kind: 'simulator', read: true, write: true },
+  { appleOs: 'visionos', kind: 'device', read: false, write: false },
+  { appleOs: 'macos', kind: 'device', read: true, write: true },
 ] as const)(
-  'clipboard on an Apple $appleOs $kind is available: $expected',
-  ({ appleOs, kind, expected }) => {
+  'clipboard on an Apple $appleOs $kind reads: $read, writes: $write',
+  ({ appleOs, kind, read, write }) => {
     const facts = appleSystemFacts(appleDevice(appleOs, kind));
-    expect(facts.readClipboard.available).toBe(expected);
-    expect(facts.writeClipboard.available).toBe(expected);
+    expect(facts.readClipboard.available).toBe(read);
+    expect(facts.writeClipboard.available).toBe(write);
+  },
+);
+
+test.each(['ios', 'ipados'] as const)(
+  'clipboard read on a physical %s device says that only the write is served',
+  (appleOs) => {
+    expect(appleSystemFacts(appleDevice(appleOs, 'device')).readClipboard).toMatchObject({
+      available: false,
+      reason: 'unsupported-platform-leaf',
+      hint: expect.stringContaining('supports clipboard write only'),
+    });
   },
 );
 
@@ -202,15 +213,15 @@ test('a leaf that can set a setting can be refused the right to read one back', 
 });
 
 /**
- * `alert`'s retired admission was the host-or-simulator closure widened by one leaf: physical
- * iOS, whose XCTest alert path is device-verified. Every other physical Apple leaf stays closed
+ * `alert`'s retired admission was the host-or-simulator closure widened by the physical
+ * iPhone and iPad, which share one runner profile. Every other physical Apple leaf stays closed
  * exactly as `supportsAlertSurface` left it.
  */
 test.each([
   { appleOs: 'ios', kind: 'simulator', expected: true },
   { appleOs: 'ios', kind: 'device', expected: true },
   { appleOs: 'ipados', kind: 'simulator', expected: true },
-  { appleOs: 'ipados', kind: 'device', expected: false },
+  { appleOs: 'ipados', kind: 'device', expected: true },
   { appleOs: 'tvos', kind: 'simulator', expected: true },
   { appleOs: 'tvos', kind: 'device', expected: false },
   { appleOs: 'visionos', kind: 'simulator', expected: true },
@@ -269,7 +280,7 @@ test('binds the system operations for an admitted cell and none for a refused on
     signal,
   });
   expect(refused.readClipboard).toBeUndefined();
-  expect(refused.writeClipboard).toBeUndefined();
+  expect(refused.writeClipboard).toBeTypeOf('function');
   expect(refused.setSetting).toBeTypeOf('function');
   expect(refused.readSetting).toBeUndefined();
   expect(refused.readAlert).toBeTypeOf('function');

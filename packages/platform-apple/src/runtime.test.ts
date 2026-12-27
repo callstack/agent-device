@@ -16,7 +16,7 @@ import {
   type SessionSurface,
 } from '@agent-device/contracts/session';
 import { HOVER_UNAVAILABLE_HINT } from '@agent-device/contracts/touch-runtime';
-import type { AppleOS, DeviceInfo } from '@agent-device/kernel/device';
+import { isHandheldAppleDevice, type AppleOS, type DeviceInfo } from '@agent-device/kernel/device';
 import { createApplePlatformRuntime } from './runtime.ts';
 import { platformRuntimeHostFixture } from './runtime.fixtures.ts';
 import {
@@ -223,7 +223,7 @@ function expectAppleSnapshotAvailability(
 ): void {
   expect(binding.facts.operations.captureSnapshot.available).toBe(true);
   expect(binding.facts.operations.captureSnapshotWithCustomActions.available).toBe(
-    device.appleOs !== 'macos' && device.kind === 'simulator',
+    device.appleOs !== 'macos' && (device.kind === 'simulator' || isHandheldAppleDevice(device)),
   );
   expect(binding.facts.operations.captureSnapshotWithoutActiveApp.available).toBe(
     device.appleOs === 'macos',

@@ -980,7 +980,7 @@ agent-device snapshot [--diff] [-i] [--depth, -d <depth>] [--scope, -s <scope>] 
 | `--diff` | Snapshot: show structural diff against the previous session baseline |
 | `--record` | Force-record this action into a repair-armed heal; per-invocation only, the retired config key "record" no longer opts in (mutually exclusive with --no-record) |
 | `-i` | Snapshot: interactive elements only |
-| `--actions` | Snapshot: name the affordances merged inside an element (iOS sim); not directly invokable — reach them via the detail screen, labeled children, or coordinates |
+| `--actions` | Snapshot: name the affordances merged inside an element (iOS sim or physical iPhone/iPad); not directly invokable — reach them via the detail screen, labeled children, or coordinates |
 | `--observe-only` | Snapshot: Android geometry without refs or session; iOS refs without foreground repair |
 | `--force-full` | Snapshot: re-emit the full tree even when unchanged |
 
@@ -2219,7 +2219,7 @@ Things to know:
 
 - Treat `clipboard read` output as sensitive. It can contain copied secrets.
 - The command works without a session when you pass a device selector (`--platform`, `--device`, `--udid`, `--serial`).
-- iOS physical devices return `UNSUPPORTED_OPERATION` for both halves.
+- A physical iPhone or iPad supports `clipboard write` only. iOS refuses the pasteboard to a background process, so the write brings the test runner to the front for a moment and then returns to the session app. The app sees a move to the background and back. Without a session, the runner stays in front. A write that iOS still refuses fails with `PASTEBOARD_WRITE_REFUSED`. `clipboard read` returns `UNSUPPORTED_OPERATION`. To check what an app copied, paste it into a text field and read that field with `snapshot`.
 - Android reads require the current daemon to have activated a read-capable test IME. A read checks the current input method before asking the helper. Writes require a working `cmd clipboard` shell command. Android 16 lacks this command. See [Known limitations](/docs/known-limitations#android-clipboard-read-runs-through-the-test-ime).
 - The read and write halves ride independent routes, so `capabilities` reports them separately: when `clipboard` is listed, `clipboardActions: { read, write }` names which halves that target admits, and only an admitted half runs — a write-only target refuses `clipboard read` with `android_clipboard_read_route_unavailable`.
 - Android returns the first text item. An empty text item returns `text: ""`. The helper establishes the clipboard read route first (the selected IME, lock state, and the READ_CLIPBOARD app-op) and revalidates it after a negative answer, because Android answers a denied read with the same false/null pair an empty clipboard produces and the device can lock between the two; it reports an empty clipboard only when the route held before and after and its presence check and read-back agree. When access is denied or stays indeterminate — a locked device, a denied app-op, a thrown framework access, a missing service, an unknown input method — the read fails closed with `android_clipboard_read_denied`, never with empty text. A clip with no text item fails with `android_clipboard_read_no_text`. A broadcast that fails at the adb transport fails with `android_clipboard_read_transport_failed`. If the keyboard changes before or during the read, the read fails with `android_clipboard_read_route_unavailable`. If the active keyboard check fails, check the adb connection and retry. See [Error reasons](/docs/error-reasons).

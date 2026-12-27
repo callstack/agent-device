@@ -31,6 +31,7 @@ import {
   deviceShape,
   isApplePlatform,
   isHandheldAppleSimulator,
+  isHandheldAppleDevice,
   isIosFamily,
   isMacOs,
   type DeviceInfo,
@@ -256,7 +257,7 @@ async function snapshotFacts(device: DeviceInfo): Promise<RuntimeFacts<PlatformR
   const customActionsUnavailable = {
     available: false,
     reason: 'unsupported-platform-leaf',
-    hint: 'Re-run without --actions, or target an iOS simulator.',
+    hint: 'Re-run without --actions, or target an iOS simulator or a physical iPhone or iPad.',
   } as const;
   const activeAppRequired = {
     available: false,
@@ -274,7 +275,9 @@ async function snapshotFacts(device: DeviceInfo): Promise<RuntimeFacts<PlatformR
       ...snapshotRuntimeOperationFacts({
         capture: available,
         customActions:
-          isIosFamily(device) && device.kind === 'simulator' ? available : customActionsUnavailable,
+          isIosFamily(device) && (device.kind === 'simulator' || isHandheldAppleDevice(device))
+            ? available
+            : customActionsUnavailable,
         withoutActiveApp: providerOwned || !isIosFamily(device) ? available : activeAppRequired,
       }),
       ...settingsFacts(device),

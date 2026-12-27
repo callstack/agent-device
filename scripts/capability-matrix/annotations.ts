@@ -672,6 +672,11 @@ export const MATRIX_SECTIONS = defineSections([
         link: docs('commands', 'clipboard'),
         note: 'Android reads require the active agent-device test IME with clipboard support. Writes require a build that implements `cmd clipboard`.',
         cells: {
+          'ios-device': {
+            text: 'Write only',
+            admits: ['writeClipboard'],
+            refuses: ['readClipboard'],
+          },
           'limrun-android': {
             text: 'Write only with `cmd clipboard`',
             admits: ['writeClipboard'],

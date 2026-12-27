@@ -266,6 +266,12 @@
     "dispatched": "no"
   },
   {
+    "id": "ios-runner.reply.PASTEBOARD_WRITE_REFUSED",
+    "producer": "ios-runner",
+    "trigger": "structured runner reply with code PASTEBOARD_WRITE_REFUSED: the runner was not in front or iOS dropped the write, so the text did not land",
+    "dispatched": "no"
+  },
+  {
     "id": "ios-runner.reply.ELEMENT_NOT_FOUND",
     "producer": "ios-runner",
     "trigger": "structured runner reply with code ELEMENT_NOT_FOUND: a selector refusal before any gesture",

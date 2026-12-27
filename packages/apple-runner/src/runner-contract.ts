@@ -261,6 +261,8 @@ export const RUNNER_ERROR_CODES = {
   // Required alert acquisition failed or exhausted its deadline. It establishes no absence and
   // activates nothing.
   ALERT_UNRESOLVED: { dispatched: 'no' },
+  // The runner was not in front, or the pasteboard's change count did not rise: the text did not land.
+  PASTEBOARD_WRITE_REFUSED: { dispatched: 'no' },
   // A coordinate `fill` whose point identified no text input (#1721). The synthesized first-responder
   // replacement this route would otherwise take has no element, so its clear and its typed text reach
   // whichever field already holds focus. The refusal answers before the focus tap.

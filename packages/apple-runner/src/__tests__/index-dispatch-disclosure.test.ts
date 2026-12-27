@@ -198,6 +198,7 @@ const DRIVERS: Record<string, () => Promise<unknown>> = {
   'ios-runner.reply.KEYBOARD_DISMISS_UNAVAILABLE': () =>
     replyFailure('KEYBOARD_DISMISS_UNAVAILABLE'),
   'ios-runner.reply.KEYBOARD_RETURN_UNAVAILABLE': () => replyFailure('KEYBOARD_RETURN_UNAVAILABLE'),
+  'ios-runner.reply.PASTEBOARD_WRITE_REFUSED': () => replyFailure('PASTEBOARD_WRITE_REFUSED'),
   'ios-runner.reply.HARDWARE_CONTROL_UNAVAILABLE': () =>
     replyFailure('HARDWARE_CONTROL_UNAVAILABLE'),
   'ios-runner.reply.IN_APP_BACK_CONTROL_UNAVAILABLE': () =>
