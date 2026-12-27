@@ -10225,7 +10225,7 @@ This reports **XCUIApplication state, not verified foreground ownership**: XCTes
 * On Android, right after navigation or a submit, snapshot capture retries trees that look stale for a short time, and `@ref` interactions refresh during that window. If `snapshot -i` still disagrees with the screen, trust `screenshot`, wait briefly, and take one fresh snapshot instead of looping on stale ones.
 * If Android animations make runs flaky, run `settings animations off` before the run and `settings animations on` after it.
 * On a device cloud, the provider’s driver reads the tree. A screen that never goes still — a looping video, a live ticker, continuous animation — can make that read run out of time while `screenshot` still works. When the request is cancelled, agent-device stops waiting for the read, but the daemon and session stay alive, and the provider may keep reading and hold up that session’s queue. A larger `--timeout` does not extend the read, and `settings animations` is not available on hosted WebDriver sessions.
-* Run `diff snapshot` between UI changes to check what changed with less output. The first run records a baseline (`baselineInitialized: true` in JSON). Later runs print unified-style lines (`+` added, `-` removed, unchanged context) and update the baseline after each call.
+* Run `diff snapshot` between UI changes to check what changed with less output. The first run records a baseline (`baselineInitialized: true` in JSON). Later runs print unified-style lines (`+` added, `-` removed, unchanged context) and update the baseline after each call. When a node gains or loses `[covered]` or `[unmeasured]`, the diff removes the old line and adds the new one. A change in position alone leaves the line unchanged.
 
 ## Example output
 
