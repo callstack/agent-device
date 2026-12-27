@@ -283,9 +283,10 @@ function freshSessionSelectorKeysForPlatform(
       return ['serial', 'androidDeviceAllowlist'];
     case 'apple':
       return isAppleDesktopSelector(flags)
-        ? ['udid', 'serial', 'androidDeviceAllowlist', 'iosSimulatorDeviceSet']
+        ? ['serial', 'androidDeviceAllowlist', 'iosSimulatorDeviceSet']
         : ['serial', 'androidDeviceAllowlist'];
     case 'macos':
+      return ['serial', 'iosSimulatorDeviceSet', 'androidDeviceAllowlist'];
     case 'linux':
     case 'web':
       return ['udid', 'serial', 'iosSimulatorDeviceSet', 'androidDeviceAllowlist'];

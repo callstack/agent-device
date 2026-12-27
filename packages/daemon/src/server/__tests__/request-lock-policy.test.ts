@@ -2,6 +2,8 @@ import { makeStoredSessionRef } from '../../__tests__/support/store-factory.ts';
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { applyRequestLockPolicy } from '../request-lock-policy.ts';
+import { resolveDevice } from '@agent-device/kernel/device';
+import { IOS_SIMULATOR, MACOS_DEVICE } from '@agent-device/test-kit';
 import type { SessionRef, SessionState } from '../../core/session-state.ts';
 
 const IOS_SESSION: SessionState = {
@@ -487,3 +489,32 @@ test('rejects debug_crashes with a conflicting --udid against a bound session (w
   );
   assert.equal(matched.flags?.udid, 'SIM-001');
 });
+
+test.each([
+  { flags: {}, lockPlatform: 'macos' },
+  { flags: { platform: 'macos' }, lockPlatform: 'apple' },
+] as const)(
+  'a fresh $lockPlatform lock on a Mac accepts its --udid and leaves a wrong one to resolution',
+  async ({ flags, lockPlatform }) => {
+    const bind = (udid: string) =>
+      applyRequestLockPolicy({
+        token: 'token',
+        session: 'qa-fresh',
+        command: 'close',
+        positionals: [],
+        flags: { ...flags, udid },
+        meta: { lockPolicy: 'reject', lockPlatform },
+      }).flags;
+    const resolve = (udid: string) => {
+      const bound = bind(udid);
+      return resolveDevice([MACOS_DEVICE, IOS_SIMULATOR], {
+        platform: bound?.platform,
+        udid: bound?.udid,
+      });
+    };
+
+    assert.equal((await resolve(MACOS_DEVICE.id)).id, MACOS_DEVICE.id);
+    for (const wrong of [IOS_SIMULATOR.id, 'unknown'])
+      await assert.rejects(resolve(wrong), { code: 'DEVICE_NOT_FOUND' });
+  },
+);

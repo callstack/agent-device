@@ -210,7 +210,11 @@ test.each([
     { family: 'apple', appleOs: 'macos', id: 'host-macos-local' },
     '--udid host-macos-local ',
   ],
-  ['a web session', { family: 'web', id: 'agent-browser:session:checkout' }, '--platform web '],
+  [
+    'a web session',
+    { family: 'web', id: 'agent-browser:session:checkout' },
+    '--platform web --session-lock reject ',
+  ],
 ] as const)('an abandoned claim of %s names the close that releases it', (_label, target, flag) => {
   const abandoned = abandonedConflict({ device: { name: 'x', kind: 'device', ...target } });
   const visible = buildDeviceClaimConflictError(device, abandoned, () => true);

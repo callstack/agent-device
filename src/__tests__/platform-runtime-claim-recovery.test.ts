@@ -36,6 +36,7 @@ function writeClaim(
     stateDir: string;
     abandonedAtMs?: number;
     unleasedLocal?: boolean;
+    family?: 'web';
   },
 ): void {
   fs.writeFileSync(
@@ -46,8 +47,8 @@ function writeClaim(
         : { schemaVersion: 1 }),
       deviceKey: params.deviceKey,
       device: {
-        family: 'android',
-        platform: 'android',
+        family: params.family ?? 'android',
+        platform: params.family ?? 'android',
         id: params.id,
         name: params.name,
         kind: 'emulator',
@@ -191,6 +192,37 @@ test.each([
     }
   },
 );
+
+test('the close printed for a web claim keeps its platform when the environment strips selectors', async () => {
+  const claimsDir = mkdtempForTestSync('agent-device-cli-release-');
+  const owner = readCurrentOwnerIdentity();
+  writeClaim(claimsDir, {
+    deviceKey: 'local:web:none:agent-browser-chrome',
+    family: 'web',
+    id: 'agent-browser-chrome',
+    name: 'Agent Browser Chrome',
+    session: 'reused',
+    ownerPid: owner.pid,
+    ownerStartTime: owner.startTime,
+    stateDir: mkdtempForTestSync('agent-device-cli-release-state-'),
+    abandonedAtMs: 1,
+    unleasedLocal: true,
+  });
+  const env = {
+    AGENT_DEVICE_CLAIMS_DIR: claimsDir,
+    AGENT_DEVICE_SESSION_LOCK: 'strip',
+    AGENT_DEVICE_PLATFORM: 'android',
+  };
+  const { stdout } = await runCliCapture(['device', 'release', '--stale'], { env });
+  const command = /agent-device (close .*?) \(this also ends/.exec(stdout)?.[1];
+  assert.ok(command, stdout);
+
+  const { calls } = await runCliCapture(command.split(' '), { env });
+  const close = calls.find((call) => call.command === 'close');
+  assert.equal(close?.flags?.platform, 'web');
+  assert.equal(close?.meta?.lockPlatform, 'web');
+  assert.equal(close?.meta?.lockPolicy, 'reject');
+});
 
 test('device release --stale renders per-claim outcomes with refusal hints in text mode', async () => {
   const claimsDir = mkdtempForTestSync('agent-device-cli-release-');
