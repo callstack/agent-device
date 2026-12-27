@@ -555,6 +555,13 @@ test('the platform module answers app state from the live Android provider sessi
       activity: '.MainActivity',
     });
 
+    // A scoped read answers the named app only while it is the foreground app.
+    assert.deepEqual(await binding.operations.appState?.({ appBundleId: 'com.other.app' }), {});
+    assert.deepEqual(await binding.operations.appState?.({ appBundleId: 'com.example.app' }), {
+      package: 'com.example.app',
+      activity: '.MainActivity',
+    });
+
     // An instance with no foreground application answers with an empty state rather than failing.
     state.foreground = undefined;
     assert.deepEqual(await binding.operations.appState?.(), {
