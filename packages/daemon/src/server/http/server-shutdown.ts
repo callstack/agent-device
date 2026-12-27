@@ -166,7 +166,7 @@ export function createPluginClose(params: {
 }): PluginClose {
   let closing: Promise<ShutdownReport['plugins']> | undefined;
   const cleanupOwners = params.inventory.flatMap((entry) =>
-    entry.state === 'active'
+    entry.state === 'active' && !entry.buildsOnly
       ? [{ provider: entry.provider, backend: entry.backend, platform: entry.platform }]
       : [],
   );

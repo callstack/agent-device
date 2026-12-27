@@ -1,4 +1,5 @@
 import { vi } from 'vitest';
+import type { PluginCandidate } from '@agent-device/plugins/registry';
 import * as store from '@agent-device/plugins/store';
 import type { BuildSupport } from '@agent-device/plugins/contract';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
@@ -30,7 +31,11 @@ export function checkout(files: Record<string, string> = {}) {
   return { host, git, write, preview, controller, cwd };
 }
 
-export function fakeBuilder(run?: BuildSupport['run'], name = 'fake') {
+export function fakeBuilder(
+  run?: BuildSupport['run'],
+  name = 'fake',
+  ...plugins: PluginCandidate[]
+) {
   const provider = {
     kind: 'provider',
     provider: name,
@@ -39,6 +44,7 @@ export function fakeBuilder(run?: BuildSupport['run'], name = 'fake') {
     setup: () => assert.fail('device setup'),
   };
   vi.spyOn(store, 'storePluginCandidates').mockResolvedValue([
+    ...plugins,
     { source: 'store', load: () => ({ apiVersion: 3, contributes: [provider] }) },
   ]);
   return buildHost();

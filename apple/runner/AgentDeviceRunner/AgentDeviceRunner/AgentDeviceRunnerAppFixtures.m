@@ -37,6 +37,26 @@ static UIAlertController *RunnerAlertDeclineChoiceFixture(BOOL affirmativeOnly, 
   return alert;
 }
 
+static UIAlertController *RunnerAlertPopupDialogFixture(UIView *anchor, UILabel *answer) {
+  UIAlertController *dialog = [UIAlertController alertControllerWithTitle:@"Delete this draft?"
+                                                                  message:nil
+                                                           preferredStyle:UIAlertControllerStyleActionSheet];
+  [dialog addAction:[UIAlertAction actionWithTitle:@"Delete"
+                                             style:UIAlertActionStyleDestructive
+                                           handler:^(UIAlertAction *action) {
+                                             (void)action;
+                                             answer.text = @"Deleted";
+                                           }]];
+  [dialog addAction:[UIAlertAction actionWithTitle:@"Cancel"
+                                             style:UIAlertActionStyleCancel
+                                           handler:^(UIAlertAction *action) {
+                                             (void)action;
+                                             answer.text = @"Cancelled";
+                                           }]];
+  dialog.popoverPresentationController.sourceView = anchor;
+  return dialog;
+}
+
 @interface AgentDeviceRunnerFixtureViewController : AgentDeviceRunnerViewController
 @end
 
@@ -638,7 +658,10 @@ static NSTimeInterval AgentDeviceKeyboardBusyWindow(void) {
 - (void)presentAlertDeclineChoiceFixture {
   BOOL affirmativeOnly =
       [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-affirmative-only"];
-  UIAlertController *alert = RunnerAlertDeclineChoiceFixture(affirmativeOnly, self.alertDeclineAnswer);
+  UIAlertController *alert =
+      [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-alert-popup-dialog"]
+          ? RunnerAlertPopupDialogFixture(self.label, self.alertDeclineAnswer)
+          : RunnerAlertDeclineChoiceFixture(affirmativeOnly, self.alertDeclineAnswer);
   [self presentViewController:alert animated:NO completion:nil];
 }
 

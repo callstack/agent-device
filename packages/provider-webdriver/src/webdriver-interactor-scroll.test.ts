@@ -100,6 +100,15 @@ test('WebDriver scroll leaves a swipe that already fits its container unchanged'
   assert.equal(result !== undefined && 'requestedPixels' in result, false);
 });
 
+test('WebDriver scroll keeps its default swipe on a list pass, because it lifts without easing', async () => {
+  const { interactor, performed } = scrollWorld(WINDOW);
+  const plain = await interactor.scroll('down');
+  const result = await interactor.scroll('down', { listPassRect: place(FITTING_LIST, WINDOW) });
+
+  assert.deepEqual(result, plain);
+  assert.deepEqual(performed[1], performed[0]);
+});
+
 test('WebDriver scroll without a container keeps the window swipe', async () => {
   const { interactor, performed } = scrollWorld(WINDOW);
   const result = await interactor.scroll('up', { amount: 0.75 });

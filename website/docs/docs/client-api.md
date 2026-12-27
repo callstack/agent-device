@@ -93,8 +93,8 @@ With `coordinateUnit: 'dp'`:
 
 Each request finds its own density, and nothing carries over to the next request:
 
-- A request that captures, such as `snapshot`, `find`, a cropped screenshot, or `--settle`, converts its result with the density its own capture measured. Another request never sees that density, even one that runs at the same time.
-- Otherwise, the device answers one density read made for the request: `adb shell wm density` on a local device or a Limrun emulator, and UiAutomator2's `mobile: deviceInfo` on a WebDriver device such as BrowserStack or TestMu AI. A request that sends coordinates makes this read before it dispatches.
+- A request that captures, such as `snapshot`, `find`, a screenshot, or `--settle`, converts its result with the density its own capture measured. Another request never sees that density, even one that runs at the same time.
+- Otherwise, the device answers one density read made for the request. A local device or a Limrun emulator answers through the running Android helper session, else `adb shell wm density`. A WebDriver device such as BrowserStack or TestMu AI answers UiAutomator2's `mobile: deviceInfo`. A request that sends coordinates makes this read before it dispatches.
 - When neither answers, it uses the `coordinateDensity` you pass, the `pixelDensity` of an earlier `coordinates` label. A Revyl device has no density read, so its geometry is labeled `px` and a dp request that sends geometry needs `coordinateDensity`.
 
 So a `fold`, a reboot, another emulator on the same serial, or a `wm density` change takes effect on the next request. A `coordinateDensity` you pass is used only when the device answers no read, and it stays as you sent it, so take it from a recent label. A daemon that supports dp advertises the `android-dp-coordinates` capability. The client refuses a dp request to a daemon that does not advertise it with `dp_coordinates_unsupported`, before anything is sent.

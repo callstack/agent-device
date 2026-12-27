@@ -257,3 +257,17 @@ export function resolveAndroidProcessOwner(
   );
   return owners.size === 1 ? [...owners][0] : undefined;
 }
+
+/**
+ * Reads the default display's `cur=` size from `dumpsys window displays`. It is the space input
+ * coordinates use: it follows the rotation and a `wm size` override, which `init=` does not.
+ */
+export function parseAndroidDisplaySize(
+  stdout: string,
+): { width: number; height: number } | undefined {
+  const defaultDisplay = stdout
+    .split(/^\s*Display: mDisplayId=/m)
+    .find((section) => /^0\b/.test(section));
+  const match = /\bcur=(\d+)x(\d+)/.exec(defaultDisplay ?? '');
+  return match ? { width: Number(match[1]), height: Number(match[2]) } : undefined;
+}

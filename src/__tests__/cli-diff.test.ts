@@ -243,6 +243,26 @@ describe('cli diff commands', () => {
     }
   });
 
+  test('diff screenshot rejects an empty current path before requesting a live capture', async () => {
+    const dir = mkdtempForTestSync('cli-diff-test-');
+    const baseline = path.join(dir, 'baseline.png');
+    fs.writeFileSync(baseline, solidPngBuffer(10, 10, { r: 255, g: 255, b: 255 }));
+
+    const result = await runCliCapture([
+      'diff',
+      'screenshot',
+      '--baseline',
+      baseline,
+      '',
+      '--json',
+    ]);
+    assert.equal(result.calls.length, 0);
+    assert.equal(result.code, 1);
+    const payload = JSON.parse(result.stdout);
+    assert.equal(payload.error.code, 'INVALID_ARGS');
+    assert.match(payload.error.message, /omit .*live capture/i);
+  });
+
   test('diff screenshot uses supplied current image instead of capturing from daemon', async () => {
     const dir = mkdtempForTestSync('cli-diff-test-');
     const baseline = path.join(dir, 'baseline.png');

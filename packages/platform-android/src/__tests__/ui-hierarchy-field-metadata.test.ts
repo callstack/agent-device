@@ -1,11 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
-import { buildUiHierarchySnapshot, parseUiHierarchyTree } from '../ui-hierarchy.ts';
+import { buildUiHierarchySnapshot } from '../ui-hierarchy.ts';
+import { parseUiHierarchyXml } from './ui-hierarchy-fixtures.ts';
 
 test.each([false, true])(
   'editable field metadata survives snapshot presentation (raw=%s)',
   (raw) => {
-    const tree = parseUiHierarchyTree(`<hierarchy><node class="android.widget.EditText"
+    const tree = parseUiHierarchyXml(`<hierarchy><node class="android.widget.EditText"
     resource-id="field" text="" bounds="[0,0][200,100]" visible-to-user="true"
     editable="true" password="true" hint-showing="false" selection-start="0" selection-end="0"
     focusable="true" focused="true" /></hierarchy>`);
@@ -22,7 +23,7 @@ test.each([false, true])(
 );
 
 test.each([false, true])('clipped text remains marked on a complete tree (raw=%s)', (raw) => {
-  const tree = parseUiHierarchyTree(`<hierarchy><node class="android.widget.EditText"
+  const tree = parseUiHierarchyXml(`<hierarchy><node class="android.widget.EditText"
     resource-id="field" text="partial value" text-clipped="true" bounds="[0,0][200,100]"
     visible-to-user="true" editable="true" /></hierarchy>`);
   const { nodes, truncated } = buildUiHierarchySnapshot(tree, undefined, { raw });
@@ -34,7 +35,7 @@ test.each([false, true])('clipped text remains marked on a complete tree (raw=%s
 });
 
 test('selection offsets survive on a read-only selectable node (independent of editable)', () => {
-  const tree = parseUiHierarchyTree(`<hierarchy><node class="android.widget.TextView"
+  const tree = parseUiHierarchyXml(`<hierarchy><node class="android.widget.TextView"
     resource-id="field" text="Read-only text" content-desc="Read-only announcement"
     hint="Label prompt" bounds="[0,0][200,100]" visible-to-user="true"
     editable="false" selection-start="2" selection-end="5" /></hierarchy>`);
@@ -51,7 +52,7 @@ test('selection offsets survive on a read-only selectable node (independent of e
 });
 
 test('missing native field metadata remains unknown instead of becoming false or zero', () => {
-  const tree = parseUiHierarchyTree(`<hierarchy><node class="android.widget.EditText"
+  const tree = parseUiHierarchyXml(`<hierarchy><node class="android.widget.EditText"
     resource-id="field" bounds="[0,0][200,100]" focusable="true" /></hierarchy>`);
   const { nodes } = buildUiHierarchySnapshot(tree, undefined, { raw: true });
   const field = nodes.find((node) => node.identifier === 'field');
@@ -72,7 +73,7 @@ test('missing native field metadata remains unknown instead of becoming false or
 });
 
 test('ADB parses native field evidence and hint state before assigning values', () => {
-  const tree = parseUiHierarchyTree(`<hierarchy>
+  const tree = parseUiHierarchyXml(`<hierarchy>
     <node class="com.example.CustomInput" text="Prompt" editable="true" hint="Prompt" hint-showing="true" />
     <node class="com.example.CustomInput" text="Prompt" editable="true" hint="Prompt" hint-showing="false" />
     <node class="com.example.SecureInput" text="••••" password="true" hint-showing="unknown" />
@@ -118,7 +119,7 @@ test.each(fieldValues.cases)(
       input.password === undefined ? '' : `password="${input.password}"`,
       input.hintShowing === undefined ? '' : `hint-showing="${input.hintShowing}"`,
     ].join(' ');
-    const tree = parseUiHierarchyTree(
+    const tree = parseUiHierarchyXml(
       `<hierarchy><node ${attrs} resource-id="field" bounds="[0,0][200,100]" /></hierarchy>`,
     );
     const { nodes } = buildUiHierarchySnapshot(tree, undefined, { raw: true });

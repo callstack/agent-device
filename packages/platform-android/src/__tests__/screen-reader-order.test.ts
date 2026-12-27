@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import type { AndroidNode } from '../ui-hierarchy-node.ts';
-import { parseUiHierarchyTree } from '../ui-hierarchy.ts';
 import { estimateTalkBackOrder } from '../screen-reader-order.ts';
+import { parseUiHierarchyXml } from './ui-hierarchy-fixtures.ts';
 
 type TalkBackWalk = {
   visited: string[];
@@ -35,7 +35,7 @@ test.each(['compose-clock', 'compose-dev-launcher', 'permission-dialog', 'react-
   '%s: every swipe TalkBack made within a window lands on the estimated next stop',
   (name) => {
     const { xml, visited, knownMisses = [] } = talkBackFixture(name);
-    const windows = estimateTalkBackOrder(parseUiHierarchyTree(xml))!.map((stops) =>
+    const windows = estimateTalkBackOrder(parseUiHierarchyXml(xml))!.map((stops) =>
       stops.map(boundsText),
     );
     const swipes = visited.slice(1).flatMap((to, position) => {
@@ -70,12 +70,12 @@ test('a container whose content sits below its next sibling is read after that s
       node(2, 'class="android.widget.TextView" text="Lower" bounds="[0,800][1080,900]"'),
     ) + node(3, 'class="android.widget.TextView" text="Upper" bounds="[0,300][1080,400]"'),
   );
-  const [window] = estimateTalkBackOrder(parseUiHierarchyTree(xml))!;
+  const [window] = estimateTalkBackOrder(parseUiHierarchyXml(xml))!;
   expect(window!.map(({ label }) => label)).toEqual(['Upper', 'Lower']);
 });
 
 test('a capture from a helper without the screen-reader facts has no estimate', () => {
   const { xml } = talkBackFixture('permission-dialog');
   const older = xml.replaceAll(/ ax-id="\d+"/g, '');
-  expect(estimateTalkBackOrder(parseUiHierarchyTree(older))).toBeUndefined();
+  expect(estimateTalkBackOrder(parseUiHierarchyXml(older))).toBeUndefined();
 });

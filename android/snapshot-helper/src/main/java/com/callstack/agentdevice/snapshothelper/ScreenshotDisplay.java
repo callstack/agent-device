@@ -2,6 +2,7 @@ package com.callstack.agentdevice.snapshothelper;
 
 import android.content.Context;
 import android.hardware.display.DisplayManager;
+import android.util.DisplayMetrics;
 import android.view.Display;
 
 /**
@@ -33,6 +34,19 @@ final class ScreenshotDisplay {
     }
   }
 
+  @SuppressWarnings("deprecation")
+  static int densityDpi(DisplayManager displays) {
+    try {
+      Display display = displays.getDisplay(Display.DEFAULT_DISPLAY);
+      if (display == null) return UNKNOWN;
+      DisplayMetrics metrics = new DisplayMetrics();
+      display.getRealMetrics(metrics);
+      return metrics.densityDpi;
+    } catch (Throwable error) {
+      return UNKNOWN;
+    }
+  }
+
   /** The number of logical displays this process can see. */
   static int count(DisplayManager displays) {
     try {
@@ -43,8 +57,8 @@ final class ScreenshotDisplay {
   }
 
   /**
-   * The rotation read before and after the capture agreed on, or {@link #UNKNOWN} when either read
-   * failed or the display turned during the capture.
+   * The value read before and after the capture agreed on, or {@link #UNKNOWN} when either read
+   * failed or the value changed during the capture.
    */
   static int whenBothAgree(int before, int after) {
     return before >= 0 && before == after ? before : UNKNOWN;

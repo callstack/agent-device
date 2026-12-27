@@ -2,10 +2,10 @@
 
 NSErrorDomain const SnapshotCaptureErrorDomain = @"agent-device.snapshot";
 
-static NSString *const attributesKey = @"UIAccessibilitySnapshotKeyAttributes";
-static NSString *const childrenKey = @"UIAccessibilitySnapshotKeyChildren";
+NSString *const kSnapshotAttributes = @"UIAccessibilitySnapshotKeyAttributes";
+NSString *const kSnapshotChildren = @"UIAccessibilitySnapshotKeyChildren";
+static NSString *const kSnapshotElement = @"UIAccessibilitySnapshotKeyElement";
 static NSString *const childCountKey = @"UIAccessibilitySnapshotKeyChildrenCount";
-static NSString *const elementKey = @"UIAccessibilitySnapshotKeyElement";
 // One request reads at most this many levels, the window the former 64-level default used, so trees
 // up to 65 levels keep their request sequence; deeper levels arrive through continuations. On deep
 // trees the AX server rejects a request that would return more than about 62 levels (measured on
@@ -15,6 +15,12 @@ const NSUInteger kMaximumRequestLevels = 65;
 // Sized for the daemon's default depth bound (128 levels). Each root-to-leaf path needs one
 // continuation per accepted-depth window, so the budget scales with the depth it must cover.
 const NSUInteger kMaximumRequestsPerCapture = 64;
+
+id SnapshotNodeElement(NSDictionary *node)
+{
+  id element = node[kSnapshotElement];
+  return element == [NSNull null] ? nil : element;
+}
 
 @interface SnapshotTreeCapture : NSObject
 @property(nonatomic, copy) SnapshotElementReader reader;
@@ -58,8 +64,8 @@ const NSUInteger kMaximumRequestsPerCapture = 64;
 - (nullable NSDictionary *)materialize:(NSDictionary *)tree depth:(NSUInteger)depth nativeLevels:(NSUInteger)nativeLevels error:(NSError **)error
 {
   if (![tree isKindOfClass:NSDictionary.class] ||
-      ![tree[attributesKey] isKindOfClass:NSDictionary.class] ||
-      ![tree[childrenKey] isKindOfClass:NSArray.class]) {
+      ![tree[kSnapshotAttributes] isKindOfClass:NSDictionary.class] ||
+      ![tree[kSnapshotChildren] isKindOfClass:NSArray.class]) {
     if (error) *error = [NSError errorWithDomain:SnapshotCaptureErrorDomain code:SnapshotCaptureErrorMalformedContinuation
         userInfo:@{NSLocalizedDescriptionKey: @"malformed snapshot continuation"}];
     return nil;
@@ -69,7 +75,7 @@ const NSUInteger kMaximumRequestsPerCapture = 64;
     return nil;
   }
   self.remainingNodes--;
-  NSArray *children = tree[childrenKey];
+  NSArray *children = tree[kSnapshotChildren];
   NSNumber *childCount = tree[childCountKey];
   BOOL knownChildCount = [childCount isKindOfClass:NSNumber.class] && childCount.doubleValue >= 0 &&
       childCount.doubleValue == (double)childCount.unsignedIntegerValue;
@@ -84,11 +90,11 @@ const NSUInteger kMaximumRequestsPerCapture = 64;
     self.truncated |= children.count > 0 || withheld;
     if (children.count == 0) return tree;
     NSMutableDictionary *bounded = [tree mutableCopy];
-    bounded[childrenKey] = @[];
+    bounded[kSnapshotChildren] = @[];
     return bounded;
   }
   if (withheld && children.count < self.remainingNodes) {
-    id element = tree[elementKey];
+    id element = SnapshotNodeElement(tree);
     if (!element) {
       if (error) *error = [NSError errorWithDomain:SnapshotCaptureErrorDomain code:SnapshotCaptureErrorContinuationElementUnavailable
           userInfo:@{NSLocalizedDescriptionKey: @"snapshot continuation element unavailable"}];
@@ -97,7 +103,7 @@ const NSUInteger kMaximumRequestsPerCapture = 64;
     NSDictionary *continuation = [self read:element depth:depth error:error];
     if (!continuation) return nil;
     nativeLevels = MIN(depth, self.acceptedDepth);
-    children = continuation[childrenKey];
+    children = continuation[kSnapshotChildren];
     if (![children isKindOfClass:NSArray.class]) {
       if (error) *error = [NSError errorWithDomain:SnapshotCaptureErrorDomain code:SnapshotCaptureErrorMalformedContinuation
           userInfo:@{NSLocalizedDescriptionKey: @"malformed snapshot continuation"}];
@@ -124,9 +130,9 @@ const NSUInteger kMaximumRequestsPerCapture = 64;
     [materialized addObject:node];
     index++;
   }
-  if (!materialized && children == tree[childrenKey]) return tree;
+  if (!materialized && children == tree[kSnapshotChildren]) return tree;
   NSMutableDictionary *result = [tree mutableCopy];
-  result[childrenKey] = materialized ?: children;
+  result[kSnapshotChildren] = materialized ?: children;
   return result;
 }
 @end
