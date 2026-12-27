@@ -39,11 +39,9 @@ export async function runGenericClientBackedCommand({
     command === 'open' && formatted && leaseDevice
       ? withLeaseDevice(formatted, leaseDevice)
       : formatted;
-  // A non-default responseLevel returns a leveled payload (e.g. the snapshot
-  // digest { nodeCount, refs }) that the per-command CLI formatters assume away —
-  // they serialize the default shape and drop the digest fields. Emit the leveled
-  // payload verbatim instead.
-  if (isNonDefaultResponseLevel(flags.responseLevel)) {
+  // Default formatters can drop fields from leveled payloads such as snapshot digests.
+  // Test suites keep the same shape at every level and need reporters to set the exit code.
+  if (command !== 'test' && isNonDefaultResponseLevel(flags.responseLevel)) {
     const leveled =
       command === 'open' && leaseDevice && isRecord(result)
         ? { ...result, lease: { device: leaseDevice } }
