@@ -29,6 +29,20 @@ describe('perf runtime grammar', () => {
     ).toThrow('--kind must be android-hprof, memgraph, or memory-report');
   });
 
+  test('keeps omitted native kinds and padded trailing arguments distinct', () => {
+    const positionals = ['cpu', 'profile', 'report', '', 'Time Profiler', 'report.json'];
+    expect(parsePerfRuntimeRequest({ positionals })).toMatchObject({
+      action: 'report',
+      template: 'Time Profiler',
+      outPath: 'report.json',
+    });
+    expect(parsePerfRuntimeRequest({ positionals })).not.toHaveProperty('kind');
+    expect(parsePerfRuntimeRequest({ positionals, kind: 'XCTRACE' })).toHaveProperty(
+      'kind',
+      'xctrace',
+    );
+  });
+
   test('maps every accepted request to its single runtime use', () => {
     expect(resolvePerfRuntimePlan(parsePerfRuntimeRequest({ positionals: ['frames'] })).kind).toBe(
       'frames',

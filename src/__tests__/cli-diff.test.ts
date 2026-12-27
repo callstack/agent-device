@@ -122,6 +122,18 @@ describe('cli diff commands', () => {
     assert.equal(result.stderr, '');
   });
 
+  test.each([
+    ['diff', 'snapshot'],
+    ['snapshot', '--diff'],
+  ])('%s %s rejects a file argument before dispatch', async (command, mode) => {
+    const result = await runCliCapture([command, mode, 'before.json', '--json']);
+    assert.equal(result.calls.length, 0);
+    assert.equal(result.code, 1);
+    const payload = JSON.parse(result.stdout);
+    assert.equal(payload.error.code, 'INVALID_ARGS');
+    assert.match(payload.error.message, /session baseline/);
+  });
+
   test('diff decline path falls through to generic diff validation', async () => {
     const result = await runCliCapture(['diff', 'unknown']);
     assert.equal(result.code, 1);

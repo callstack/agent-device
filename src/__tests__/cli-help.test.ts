@@ -137,11 +137,14 @@ test('help workflow documents the selector disambiguation policy (#1037)', async
   const result = await runCliCapture(['help', 'workflow']);
   assert.equal(result.code, 0);
   assert.equal(result.calls.length, 0);
-  assert.match(result.stdout, /collapse duplicate accessibility wrappers only when/);
-  assert.match(result.stdout, /one ancestor-descendant chain/);
-  assert.match(result.stdout, /Matches in distinct subtrees fail with AMBIGUOUS_MATCH/);
+  assert.match(
+    result.stdout,
+    /collapse an ancestor chain only when it resolves to one actionable node/,
+  );
+  assert.match(result.stdout, /non-hittable iOS app root yields to its matched control/);
+  assert.match(result.stdout, /Distinct subtrees fail with AMBIGUOUS_MATCH/);
   assert.match(result.stdout, /geometry never chooses a winner/);
-  assert.match(result.stdout, /Retry one printed candidate ref/);
+  assert.match(result.stdout, /Retry a printed ref/);
   assert.match(result.stdout, /targetHittable: false/);
 });
 

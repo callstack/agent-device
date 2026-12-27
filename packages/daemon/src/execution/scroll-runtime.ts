@@ -445,6 +445,7 @@ async function executeUntilScroll(
     selector,
     direction: target.direction,
     platform: publicPlatformString(device),
+    appBundleId: context.appBundleId,
     avoidOverlays,
     passLimit: context.maxPasses,
     signal: context.signal,
