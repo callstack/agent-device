@@ -246,41 +246,45 @@ test('applyRuntimeHintValues rejects bare Android app binary filenames before ru
   });
 });
 
-test('applyRuntimeHintValues distinguishes run-as denial from general write failures', async () => {
-  await withMockedAdb(async ({ device }) => {
-    process.env.AGENT_DEVICE_TEST_RUN_AS_ID_EXIT_CODE = '1';
-    process.env.AGENT_DEVICE_TEST_RUN_AS_ID_STDERR =
-      'run-as: package not debuggable: com.example.demo';
-    try {
-      await assert.rejects(
-        applyRuntimeHintValues({
-          device,
-          appId: 'com.example.demo',
-          values: {
-            metroHost: '10.0.0.10',
-            metroPort: '8081',
+for (const denial of ['package not debuggable', 'package not an application']) {
+  test(`applyRuntimeHintValues types the run-as denial "${denial}"`, async () => {
+    await withMockedAdb(async ({ device }) => {
+      process.env.AGENT_DEVICE_TEST_RUN_AS_ID_EXIT_CODE = '1';
+      process.env.AGENT_DEVICE_TEST_RUN_AS_ID_STDERR = `run-as: ${denial}: com.example.demo`;
+      try {
+        await assert.rejects(
+          applyRuntimeHintValues({
+            device,
+            appId: 'com.example.demo',
+            values: {
+              metroHost: '10.0.0.10',
+              metroPort: '8081',
+            },
+          }),
+          (error: unknown) => {
+            assert.ok(error instanceof AppError);
+            assert.equal(
+              error.message,
+              'Failed to access Android app sandbox for com.example.demo',
+            );
+            assert.equal(
+              error.details?.hint,
+              'React Native runtime hints require adb run-as access to the app sandbox. Verify the app is debuggable and the selected package/device are correct.',
+            );
+            assert.equal(error.details?.reason, 'android-run-as-denied');
+            assert.equal(error.details?.phase, 'probe-runtime-hints');
+            assert.equal(error.details?.exitCode, 1);
+            assert.ok(String(error.details?.stderr).includes(denial));
+            return true;
           },
-        }),
-        (error: unknown) => {
-          assert.ok(error instanceof AppError);
-          assert.equal(error.message, 'Failed to access Android app sandbox for com.example.demo');
-          assert.equal(
-            error.details?.hint,
-            'React Native runtime hints require adb run-as access to the app sandbox. Verify the app is debuggable and the selected package/device are correct.',
-          );
-          assert.equal(error.details?.reason, 'android-run-as-denied');
-          assert.equal(error.details?.phase, 'probe-runtime-hints');
-          assert.equal(error.details?.exitCode, 1);
-          assert.match(String(error.details?.stderr), /not debuggable/);
-          return true;
-        },
-      );
-    } finally {
-      delete process.env.AGENT_DEVICE_TEST_RUN_AS_ID_EXIT_CODE;
-      delete process.env.AGENT_DEVICE_TEST_RUN_AS_ID_STDERR;
-    }
+        );
+      } finally {
+        delete process.env.AGENT_DEVICE_TEST_RUN_AS_ID_EXIT_CODE;
+        delete process.env.AGENT_DEVICE_TEST_RUN_AS_ID_STDERR;
+      }
+    });
   });
-});
+}
 
 test('applyRuntimeHintValues refuses with a typed reason when run-as cannot drop privileges', async () => {
   await withMockedAdb(async ({ device }) => {

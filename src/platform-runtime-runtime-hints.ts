@@ -363,6 +363,7 @@ function isAndroidRunAsDeniedOutput(stdout: string, stderr: string): boolean {
   const output = `${stdout}\n${stderr}`.toLowerCase();
   return [
     'run-as: package not debuggable',
+    'run-as: package not an application',
     'run-as: permission denied',
     'run-as: package is unknown',
     'run-as: unknown package',
