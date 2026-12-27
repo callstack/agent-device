@@ -173,6 +173,11 @@ type InteractionExtra = {
   required?: readonly string[];
 };
 
+const touchWarningReasonSchema = enumSchema(
+  ['floating_bar_may_take_touch'],
+  'Why a delivered touch may have missed its target.',
+);
+
 /**
  * Canonical interaction response data built by buildInteractionResponseData:
  * shared target/coordinate/evidence fields plus per-command extras. The runtime
@@ -198,6 +203,7 @@ function interactionResponseDataSchema(extra: InteractionExtra = {}): JsonSchema
       targetHittable: booleanSchema(),
       hint: stringSchema(),
       warning: stringSchema(),
+      warningReason: touchWarningReasonSchema,
       message: stringSchema(),
       evidence: interactionEvidenceSchema,
       resolution: resolutionDisclosureSchema,
@@ -377,9 +383,18 @@ export const INTERACTION_COMMAND_OUTPUT_SCHEMAS = {
       y: numberSchema('Resolved y coordinate for mutating find actions.'),
       message: stringSchema('Diagnostic message for mutating find actions.'),
       targetHittable: booleanSchema(
-        'false when the element find focus or find type focused reports hittable: false.',
+        'false when the element a mutating find action touched reports hittable: false.',
       ),
       hint: stringSchema('Recovery hint that accompanies targetHittable: false.'),
+      warning: stringSchema(),
+      warningReason: touchWarningReasonSchema,
+      warnings: stringArraySchema('Sentences about the screen the command read.'),
+      targetActivation: looseObjectSchema(
+        'iOS: the app was not in the foreground, so the command activated it first.',
+      ),
+      postGestureOutcome: looseObjectSchema(
+        'The tree may not show the surface at rest: unsettled, no-effect, or loading.',
+      ),
       cost: responseCostSchema,
     },
     [],
@@ -634,7 +649,7 @@ const typeCommandFacet = defineCommandFacet({
     summary: 'Append text to the focused input',
     searchHint: 'keys keyboard',
     cliDetail:
-      'On an iOS simulator, type appends text to the focused reply field in an expanded notification. Press Send separately. If type detects an expanded notification but cannot confirm reply focus, it stops without typing or activating the app.',
+      'On an iOS simulator, type appends text to the focused reply field in an expanded notification. Press Send separately. If type detects an expanded notification but cannot confirm reply focus, it stops without typing or activating the app. On iOS, an empty read-back after an append returns TEXT_INPUT_COMMIT_NOT_OBSERVED. The app may have consumed and cleared the input, or the entry may have been dropped. Text equal to the placeholder can also read back as empty. Inspect the resulting screen before entering more text.',
   },
   metadata: metadata('type'),
   run: (client, input) => client.interactions.type(input as TypeTextOptions),
@@ -697,6 +712,8 @@ const findCommandFacet = defineCommandFacet({
   text: {
     summary: 'Find an element and act',
     searchHint: 'search locate',
+    cliDetail:
+      'Only fill and type take free-form text after the action. Use get text, get attrs, or wait [timeoutMs]. Extra arguments are refused before dispatch.',
   },
   metadata: metadata('find'),
   run: (client, input) => client.interactions.find(input as FindOptions),

@@ -190,7 +190,7 @@ async function openBootedByThisSession(runs: ReturnType<typeof createRoutedSessi
   const session = runs.sessionStore.get(SESSION);
   // The boot fact and the identity of the process that caused it are written together, and that
   // pair is the only thing close may act on.
-  expect(session?.bootedByOpen).toBe(true);
+  expect(session?.bootOwnership).toBe('inferred');
   expect(session?.androidLaunchIdentity).toEqual(LAUNCH_IDENTITY);
 }
 
@@ -467,5 +467,5 @@ test('changing the device serial clears launch ownership', async () => {
     NO_BOOT_PROOF,
   );
   expect(runs.sessionStore.get(SESSION)?.androidLaunchIdentity).toBeUndefined();
-  expect(runs.sessionStore.get(SESSION)?.bootedByOpen).toBeUndefined();
+  expect(runs.sessionStore.get(SESSION)?.bootOwnership).toBeUndefined();
 });

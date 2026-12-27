@@ -29,10 +29,6 @@ export function deviceRotationFromSurfaceIndex(index: number): DeviceRotation | 
   return DEVICE_ROTATIONS.find((rotation) => DEVICE_ROTATION_SURFACE_INDEX[rotation] === index);
 }
 
-export function isDeviceRotation(value: unknown): value is DeviceRotation {
-  return typeof value === 'string' && (DEVICE_ROTATIONS as readonly string[]).includes(value);
-}
-
 export function deviceRotationSurfaceDegrees(rotation: DeviceRotation): 0 | 90 | 180 | 270 {
   return (DEVICE_ROTATION_SURFACE_INDEX[rotation] * 90) as 0 | 90 | 180 | 270;
 }

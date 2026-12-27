@@ -19,6 +19,7 @@ import {
   isDoctorInventoryDeadlineError,
   type DoctorDeviceInventory,
   resolveDoctorDeviceForAppCheck,
+  resolveSolePhysicalIosDoctorDevice,
 } from './session-doctor-device.ts';
 import { probeMetro } from './session-doctor-metro.ts';
 import {
@@ -45,6 +46,7 @@ import type {
 import { resolveDeviceReadinessInput } from '../../core/device-readiness-input.ts';
 import { composeAndroidEmulatorLaunchStop } from '../android-emulator-launch-stop.ts';
 import { requestCwd } from '../../core/context.ts';
+import { listSessionSelectorConflicts } from '../../core/session-selector.ts';
 import type { DaemonPlatformServices } from '../../core/platform-services.ts';
 import type { InstalledAppInfo } from '@agent-device/contracts/app-inventory-runtime';
 import type { BoundDeviceRuntime } from '@agent-device/contracts/platform-runtime';
@@ -159,6 +161,7 @@ async function runDoctor(params: DoctorParams, deadline: DoctorDeadline): Promis
     context,
     hostDiagnostics,
     device: appCheckDevice,
+    inventory,
     options,
     session,
     sessionName,
@@ -246,6 +249,7 @@ async function appendLocalDoctorChecks(params: {
   context: HostDiagnosticsContext;
   hostDiagnostics: HostDiagnostics;
   device: DeviceInfo | undefined;
+  inventory: DoctorDeviceInventory | undefined;
   options: DoctorOptions;
   session: SessionState | undefined;
   sessionName: string;
@@ -263,6 +267,7 @@ async function appendLocalDoctorChecks(params: {
     context,
     hostDiagnostics,
     device,
+    inventory,
     options,
     session,
     sessionName,
@@ -301,8 +306,13 @@ async function appendLocalDoctorChecks(params: {
       }),
     ]);
   }
-  if (device) {
-    await stage(async () => await hostDiagnostics.deviceChecks(device, context));
+  // Doctor may run in a session whose device is not the one the caller names.
+  const namesOtherDevice =
+    session !== undefined && listSessionSelectorConflicts(session, req.flags).length > 0;
+  const deviceCheckDevice =
+    (namesOtherDevice ? undefined : device) ?? resolveSolePhysicalIosDoctorDevice(inventory);
+  if (deviceCheckDevice) {
+    await stage(async () => await hostDiagnostics.deviceChecks(deviceCheckDevice, context));
   }
   if (options.shouldProbeMetro) {
     await stage(async (signal) => [

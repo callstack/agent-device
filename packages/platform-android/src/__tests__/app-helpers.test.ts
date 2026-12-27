@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { test } from 'vitest';
+import { expect, test } from 'vitest';
 import './test-utils/android-host-test-setup.ts';
 import type { AndroidAdbExecutor } from '../adb-executor.ts';
 import { createDeviceAdbExecutor } from '../adb-executor.ts';
@@ -125,3 +125,22 @@ test('Android app helpers work with a local ADB provider', async () => {
     },
   );
 });
+
+test.each([
+  ['missing', "adb: device 'emulator-5554' not found", 'device_not_found'],
+  ['offline', 'error: device offline', 'device_offline'],
+  ['unauthorized', 'error: device unauthorized.', 'device_unauthorized'],
+  ['dropped', 'error: protocol fault: connection reset by peer', 'connection_dropped'],
+])(
+  'listAndroidAppsWithAdb reports a %s device instead of an empty list',
+  async (_label, stderr, adbFailure) => {
+    const adb: AndroidAdbExecutor = async () => ({ exitCode: 1, stdout: '', stderr });
+
+    await expect(
+      listAndroidAppsWithAdb(adb, { filter: 'all', target: 'tv' }),
+    ).rejects.toMatchObject({
+      code: 'COMMAND_FAILED',
+      details: { adbFailure },
+    });
+  },
+);

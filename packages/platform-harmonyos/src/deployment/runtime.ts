@@ -36,6 +36,7 @@ export function harmonyAppDeploymentFacts(device: DeviceInfo): Readonly<{
   materializeAppSource: RuntimeOperationFact;
   deployMaterializedApp: RuntimeOperationFact;
   sendPushNotification: RuntimeOperationFact;
+  pullAppGroupFile: RuntimeOperationFact;
   uninstallApp: RuntimeOperationFact;
 }> {
   const deploy =
@@ -45,6 +46,7 @@ export function harmonyAppDeploymentFacts(device: DeviceInfo): Readonly<{
     materializeAppSource: unsupportedLeaf,
     deployMaterializedApp: unsupportedLeaf,
     sendPushNotification: unsupportedLeaf,
+    pullAppGroupFile: unsupportedLeaf,
     uninstallApp: deploy,
   });
 }

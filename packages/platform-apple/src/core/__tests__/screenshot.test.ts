@@ -831,7 +831,7 @@ test('captureSimulatorScreenshotWithFallback reports the panel rotation for a si
       captureWithRetry: async () => {},
     },
   });
-  assert.deepEqual(facts, { displayRotation: 'landscape-left' });
+  assert.deepEqual(facts, { displayRotation: 'landscape-left', simulatorCaptureSource: 'simctl' });
 });
 
 test('captureSimulatorScreenshotWithFallback keeps the panel rotation for a runner fallback capture', async () => {
@@ -850,7 +850,7 @@ test('captureSimulatorScreenshotWithFallback keeps the panel rotation for a runn
       },
     },
   });
-  assert.deepEqual(facts, { displayRotation: 'landscape-right' });
+  assert.deepEqual(facts, { displayRotation: 'landscape-right', simulatorCaptureSource: 'xctest' });
 });
 
 test('an explicit screen mask refuses an unmasked runner fallback after simctl exhaustion', async () => {

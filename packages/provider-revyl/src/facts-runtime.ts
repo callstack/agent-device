@@ -34,6 +34,10 @@ const uninstallUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Revyl does not uninstall an app from a session.',
 );
+const pullAppGroupUnavailable = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+  'Revyl does not expose iOS App Group containers.',
+);
 const appStateUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Revyl does not report which app the device has in the foreground.',
@@ -199,6 +203,7 @@ function revylOperationFacts(
     materializeAppSource: available,
     deployMaterializedApp: available,
     sendPushNotification: REVYL_PUSH_UNAVAILABLE,
+    pullAppGroupFile: pullAppGroupUnavailable,
     uninstallApp: uninstallUnavailable,
     appState: appStateUnavailable,
     networkDump: networkUnavailable,

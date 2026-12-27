@@ -230,6 +230,13 @@ function canUseShortAndroidSnapshotIdleWait(session: SessionState | undefined): 
   );
 }
 
+/** Whether a session binds an app or an iOS SpringBoard target for snapshot/selector plans. */
+export function hasActiveSessionTarget(
+  session: Readonly<{ appBundleId?: string; surface?: SessionState['surface'] }> | undefined,
+): boolean {
+  return session?.appBundleId !== undefined || session?.surface === 'springboard';
+}
+
 /** Resolves one plan, inspects its owner facts once, then returns one bound capture closure. */
 export async function resolveBoundSnapshotCaptureRuntime(
   params: SnapshotRuntimeRouteParams,
@@ -266,7 +273,7 @@ export async function resolveBoundSnapshotCaptureRuntime(
     plan: resolveSnapshotRuntimePlan({
       customActions: req.flags?.snapshotCustomActions === true,
       audit: command === 'audit',
-      hasActiveApp: session?.appBundleId !== undefined || params.attach !== undefined,
+      hasActiveApp: hasActiveSessionTarget(session) || params.attach !== undefined,
     }),
     inspectFacts,
     platformServices: params.platformServices,

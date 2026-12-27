@@ -18,6 +18,7 @@ import {
 import type { NetworkDumpInput } from '@agent-device/contracts/network-runtime';
 import type { AppStateRuntimeOperations } from '@agent-device/contracts/app-state-runtime';
 import { bindAppleAppStateRuntime } from './app-state-runtime.ts';
+import { createSimulatorDisplayRuntime } from './simulator-display/runtime.ts';
 import { appleScreenshotCaptureCapabilities } from './screenshot-support.ts';
 import type {
   PlatformRuntimeHost,
@@ -182,6 +183,7 @@ function appInventoryFacts(device: DeviceInfo) {
 export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformRuntimeOwner {
   const appLogs = createAppleAppLogRuntime(host);
   const snapshotRoute = createAppleSnapshotRoute(host);
+  const display = createSimulatorDisplayRuntime();
   // A daemon setting, read on the first macOS device and kept for the owner's lifetime so facts and
   // bindings agree on it. Other Apple devices never read it, so a bad value cannot fail them.
   let resolvedMacOsAppBackend: MacOsAppBackend | undefined;
@@ -230,6 +232,7 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
           query: audioQueryUnavailable,
         }),
         ...perfRuntimeOperationFacts(applePerfFacts(device)),
+        pullDebugCrashes: appleDebugCrashesFact(device),
         ensureReady: available,
         bootTarget: boot,
         bootTargetHeadless: headlessUnavailable,
@@ -281,8 +284,19 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
           },
         }),
       );
+      const debugCrashesOperations: Partial<Pick<PlatformRuntimeOperations, 'pullDebugCrashes'>> =
+        whenAdmitted(facts.operations.pullDebugCrashes, () => ({
+          pullDebugCrashes: async (input) => {
+            request.scope.signal.throwIfAborted();
+            const { pullPhysicalIosCrashArtifacts } = await import('./core/debug-crashes.ts');
+            return await pullPhysicalIosCrashArtifacts(request.device, input, {
+              signal: request.scope.signal,
+            });
+          },
+        }));
       const operations: DeviceBinding<PlatformRuntimeOperations>['operations'] = {
         ...nativeAuditOperations,
+        ...debugCrashesOperations,
         ...appStateOperations,
         ...selectorQueryOperations,
         ...logs.operations,
@@ -327,19 +341,21 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
           ),
         ),
         ...whenAdmitted(facts.operations.captureScreenshot, () =>
-          bindLocalScreenshotInteractor({
-            device: request.device,
-            signal: request.scope.signal,
-            resolveInteractor: host.localInteractors.resolve,
-            captureCapabilities: (options) =>
-              appleScreenshotCaptureCapabilities(
-                request.device,
-                options,
-                isMacOs(request.device)
-                  ? macOsHelperSurface(options.surface, macOsAppBackend(request.device))
-                  : undefined,
-              ),
-          }),
+          display.bind(
+            bindLocalScreenshotInteractor({
+              device: request.device,
+              signal: request.scope.signal,
+              resolveInteractor: host.localInteractors.resolve,
+              captureCapabilities: (options) =>
+                appleScreenshotCaptureCapabilities(
+                  request.device,
+                  options,
+                  isMacOs(request.device)
+                    ? macOsHelperSurface(options.surface, macOsAppBackend(request.device))
+                    : undefined,
+                ),
+            }),
+          ),
         ),
         ...whenAdmitted(facts.operations.focusPoint, () =>
           bindLocalFocusInteractor({
@@ -438,6 +454,7 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
             device: request.device,
             signal: request.scope.signal,
             observation: snapshotRoute,
+            prewarmDisplay: display.prewarm,
           }),
           facts.operations,
         ),
@@ -457,7 +474,7 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
       }) satisfies DeviceBinding<PlatformRuntimeOperations>;
     },
     shutdown: async () => {
-      await Promise.all([appLogs.shutdown(), snapshotRoute.shutdown()]);
+      await Promise.all([appLogs.shutdown(), snapshotRoute.shutdown(), display.close()]);
     },
   });
 }
@@ -478,6 +495,19 @@ function applePerfFacts(device: DeviceInfo): Readonly<{
     nativeCapture: fact,
     profileReport: fact,
   };
+}
+
+function appleDebugCrashesFact(device: DeviceInfo): RuntimeOperationFact {
+  if (!isIosFamily(device) || device.kind !== 'device') {
+    return unsupportedAppleDeviceKind('debug crashes targets physical iOS devices.');
+  }
+  if (device.iosPhysicalDeviceBackend === 'xctest') {
+    return unavailableFact(
+      PLATFORM_RUNTIME_REASONS.unsupportedDeviceBackend.reason,
+      'debug crashes requires a CoreDevice-backed physical iOS device.',
+    );
+  }
+  return available;
 }
 
 /**

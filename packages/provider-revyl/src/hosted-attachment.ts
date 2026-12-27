@@ -5,8 +5,7 @@ import type { RevylRuntimeRegistration } from './runtime.ts';
 
 /**
  * The runtime of a booked session. It sends only device actions, to the session's route or to Revyl
- * directly, with the session's token. It never starts or stops the session, and keeps the device from
- * idling until expiry.
+ * directly, with the session's token. It never starts or stops the session.
  */
 export async function bindRevylAttachment(
   host: ProviderPluginHost,
@@ -21,7 +20,7 @@ export async function bindRevylAttachment(
   }
   const { createRevylRuntime } = await import('./runtime.ts');
   return createRevylRuntime({
-    attached: { sessionId: input.sessionId, route, endsAt },
+    attached: { sessionId: input.sessionId, route },
     clientVersion: host.clientVersion,
   });
 }

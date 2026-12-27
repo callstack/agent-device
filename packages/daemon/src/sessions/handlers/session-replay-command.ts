@@ -474,7 +474,7 @@ export function createReplaySession(
       const ref = lookup();
       return {
         ...bindInternalObservationAuthority({ sessionStore: store, ref, signal, isActive }),
-        capture: async ({ flags, logPath: captureLogPath }) => {
+        capture: async ({ flags, includeRects, logPath: captureLogPath }) => {
           if (!ref) {
             throw new AppError('NO_ACTIVE_SESSION', `Session "${name}" is no longer active.`);
           }
@@ -491,6 +491,7 @@ export function createReplaySession(
             assertCurrent();
             return await captureSnapshot({
               device: session.device,
+              includeRects,
               session,
               flags,
               logPath: captureLogPath,
@@ -506,6 +507,7 @@ export function createReplaySession(
                           meta: capture?.meta,
                           session,
                           snapshotScope: undefined,
+                          includeRects,
                           signal,
                         }),
                       ),

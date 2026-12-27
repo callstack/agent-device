@@ -392,7 +392,7 @@ test('a cold open that published a session without a launch identity leaves that
   );
   expect(owner.stops).toEqual([]);
   expect(launchMissSteps()).toEqual([]);
-  expect(runs.sessionStore.get(SESSION)?.bootedByOpen).toBe(true);
+  expect(runs.sessionStore.get(SESSION)?.bootOwnership).toBe('inferred');
 });
 
 test('a cold open canceled after its launch stops the emulator and reports the cancellation', async () => {
@@ -603,7 +603,7 @@ test('a successful cold open leaves its boot to the session it published', async
   expect(opened?.ok).toBe(true);
   expect(owner.stops).toEqual([]);
   // The session owns this boot, which is exactly what a later close acts on.
-  expect(runs.sessionStore.get(SESSION)?.bootedByOpen).toBe(true);
+  expect(runs.sessionStore.get(SESSION)?.bootOwnership).toBe('inferred');
   expect(runs.sessionStore.get(SESSION)?.androidLaunchIdentity).toEqual(LAUNCH_IDENTITY);
 });
 
@@ -625,7 +625,7 @@ test('an open that published its session before failing leaves that session to s
   );
   expect(owner.stops).toEqual([]);
   const session = runs.sessionStore.get(SESSION);
-  expect(session?.bootedByOpen).toBe(true);
+  expect(session?.bootOwnership).toBe('inferred');
   expect(session?.androidLaunchIdentity).toEqual(LAUNCH_IDENTITY);
 });
 

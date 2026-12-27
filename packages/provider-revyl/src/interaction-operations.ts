@@ -236,6 +236,10 @@ export function revylUnsupportedOperationFacts(liveSession?: RuntimeOperationUna
     }),
     setFoldPose: liveSession ?? REVYL_FOLD_UNAVAILABLE,
     sendTelephonyEvent: liveSession ?? REVYL_TELEPHONY_UNAVAILABLE,
+    pullDebugCrashes: unavailableFact(
+      PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+      'debug crashes targets physical iOS devices.',
+    ),
   });
 }
 

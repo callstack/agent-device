@@ -200,7 +200,7 @@ export async function acquireConnectionLease(options: {
   let nextState = state;
   let changed = false;
   let admissionCheckedLease: AdmissionCheckedLease | undefined;
-  if (leasePolicy.shouldAllocate(command)) {
+  if (leasePolicy.shouldAllocate(command, state)) {
     const materialized = await materializeLeaseForCommand({
       command,
       positionals: options.positionals,

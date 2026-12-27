@@ -112,6 +112,7 @@ export type RefSnapshotFlagGuardResponse = (
 export type InteractionSessionView = Readonly<{
   device: DeviceInfo;
   appBundleId?: string;
+  surface?: SessionState['surface'];
   trace?: SessionState['trace'];
 }>;
 

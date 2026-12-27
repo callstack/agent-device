@@ -39,6 +39,7 @@ import type { AppEventRuntimeOperations } from './app-event-runtime.ts';
 import type { ReadableSetting } from './settings-catalog.ts';
 import type { SettingsRuntimeOperations } from './settings-runtime.ts';
 import type { AlertRuntimeOperations } from './alert-runtime.ts';
+import type { DebugCrashesRuntimeOperations } from './debug-crashes.ts';
 import type { AudioProbeRuntimeOperations } from './audio-probe-runtime.ts';
 import type { AudioProbeRuntimeHost } from './audio-probe-runtime-host.ts';
 import type { PerfRuntimeOperations } from './perf-runtime.ts';
@@ -98,6 +99,7 @@ export type PlatformRuntimeOperations = AccessibilityAuditRuntimeOperations &
   AlertRuntimeOperations &
   AudioProbeRuntimeOperations &
   PerfRuntimeOperations &
+  DebugCrashesRuntimeOperations &
   TouchRuntimeOperations &
   DeviceReadinessRuntimeOperations &
   DeviceShutdownRuntimeOperations &
@@ -206,6 +208,7 @@ export const perfNativeCaptureRecoveryUse = defineUse({
   required: ['perfNativeCaptureReattach', 'perfNativeCaptureCleanup'],
 });
 export const perfProfileReportUse = defineUse({ required: ['perfProfileReport'] });
+export const debugCrashesRuntimeUse = defineUse({ required: ['pullDebugCrashes'] });
 export const perfRuntimePlanUses = Object.freeze([
   perfFramesUse,
   perfMemorySampleUse,
@@ -959,10 +962,7 @@ export const keyboardRuntimePlanUses = Object.freeze([
 export type PlatformRuntimeHost = AppLogRuntimeHost &
   NetworkRuntimeHost &
   Readonly<{
-    /**
-     * The host this runtime's entry point captured. Owners read configuration from it; it is the
-     * same object the runtime's deps carry, never a re-capture.
-     */
+    /** The host this runtime's entry point captured; owners read configuration from it. */
     hostEnvironment: HostEnvironment;
     /** Focused native ports; deployment semantics remain in the owning family packages. */
     appleDeployment: AppleAppDeploymentExecutor;

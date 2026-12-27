@@ -22,7 +22,6 @@ import {
   endCloudSession,
   settleCloudCharge,
   lookupCloudSession,
-  postCloudReadinessReceipt,
   type CloudSessionRequest,
   type CreatedCloudSession,
 } from './cloud-session-api.ts';
@@ -43,10 +42,10 @@ import {
   prepareCloudConnection,
   prepareReleasedCloudConnection,
   readCloudConnection,
+  readCloudConnectionQuietly,
   refuseContendedConnection,
   readProxyFrontAttachment,
   removeCloudAttachment,
-  tryWithConnectionLock,
   watchPendingConnect,
   takePendingConnect,
   removeCloudConnection,
@@ -59,6 +58,7 @@ import {
   hostedPluginDaemonDir,
   stopHostedPluginDaemon,
 } from './cloud-plugin-attachment.ts';
+import { sendReceiptWithin } from './cloud-receipts.ts';
 import { cloudApiKeyRequired } from './cloud-catalog-access.ts';
 import { isLegacyCloudProfile } from './active-connection.ts';
 import { releaseProxyFrontConnectionLease } from '../commands/connection-lease-transaction.ts';
@@ -70,7 +70,6 @@ import {
   admitHostedCaller,
   assertCloudConnectionCaller,
   hostedCloudAccountBinding,
-  matchesHostedCloudAccount,
   readCloudCaller,
   resolveHostedCloudAccess,
   type HostedCloudAccess,
@@ -178,9 +177,9 @@ export function commitHostedGeneration(
   location: ConnectionLocation,
   ready: ReadyTarget,
   state: RemoteConnectionState,
-  observation: { device?: CloudReceiptDevice; timings?: ReceiptTiming[] } = {},
+  observation?: { device?: CloudReceiptDevice; timings?: ReceiptTiming[] },
 ): void {
-  const { device, timings } = observation;
+  const { device, timings } = observation ?? {};
   const record = readCloudConnection(location);
   const binding = state.cloudSession;
   if (
@@ -201,7 +200,7 @@ export function commitHostedGeneration(
     ...(ready.target.id
       ? { target: { platform: ready.target.platform, id: ready.target.id } }
       : {}),
-    receipt: {
+    receipt: observation && {
       elapsedMs: ready.elapsedMs,
       ...(device ? { device } : {}),
       ...(timings?.length ? { timings } : {}),
@@ -416,12 +415,6 @@ function rememberAllocation(
   if (record.rollback || record.phase === 'pending') writeCloudConnection(location, record);
 }
 
-function sameHostedAccount(record: CloudConnectionRecord, access: HostedCloudAccess): boolean {
-  return (
-    record.accountBinding !== undefined && matchesHostedCloudAccount(access, record.accountBinding)
-  );
-}
-
 async function lookupRecordedAllocation(
   access: HostedCloudAccess,
   record: Pick<CloudConnectionRecord, 'generation' | 'id' | 'accountBinding' | 'createSettled'>,
@@ -575,74 +568,6 @@ async function releaseProxyFrontTeardownLease(
   }
 }
 
-function readCloudConnectionQuietly(location: ConnectionLocation): CloudConnectionRecord | null {
-  try {
-    return readCloudConnection(location);
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Sends the committed readiness observation once, within its short cap. An accepted or
- * definitively rejected receipt leaves the record; any other answer keeps it for later activity.
- * It never changes a command outcome.
- */
-async function sendHostedReceipt(
-  location: ConnectionLocation,
-  record: CloudConnectionRecord,
-  access: HostedCloudAccess,
-): Promise<void> {
-  if (record.phase !== 'committed' || !record.receipt || !record.id) return;
-  const outcome = await postCloudReadinessReceipt(
-    access,
-    record.id,
-    record.generation,
-    record.receipt,
-  );
-  if (outcome === 'unconfirmed') return;
-  const forget = () => {
-    const current = readCloudConnectionQuietly(location);
-    if (current?.generation !== record.generation || !current.receipt) return;
-    const { receipt: _receipt, ...rest } = current;
-    writeCloudConnection(location, rest);
-  };
-  await tryWithConnectionLock(location, forget);
-}
-
-/** The longest a command waits at exit for the receipt; a later delivery retries it. */
-const RECEIPT_EXIT_CAP_MS = 1_000;
-
-/** Sends the receipt within the exit cap. It never fails the caller. */
-export async function sendReceiptWithin(
-  location: ConnectionLocation,
-  record: CloudConnectionRecord,
-  access: HostedCloudAccess,
-): Promise<void> {
-  await settleWithin(() => sendHostedReceipt(location, record, access), RECEIPT_EXIT_CAP_MS).catch(
-    () => undefined,
-  );
-}
-
-/** Retries a saved receipt on activity in its session, without the lock or a wait on dispatch. */
-export async function retryHostedReceipt(
-  location: ConnectionLocation,
-  host: HostEnvironment,
-): Promise<void> {
-  const record = readCloudConnectionQuietly(location);
-  if (record?.phase !== 'committed' || !record.receipt) return;
-  const send = async () => {
-    const access = await resolveHostedCloudAccess({
-      env: host.env,
-      stateDir: location.stateDir,
-      interactive: false,
-      savedOrigin: record.origin,
-    });
-    if (sameHostedAccount(record, access)) await sendHostedReceipt(location, record, access);
-  };
-  await settleWithin(send, RECEIPT_EXIT_CAP_MS).catch(() => undefined);
-}
-
 /** Pins disconnect to one generation before it waits. Only the owning caller can interrupt it. */
 export function claimCloudDisconnect(
   location: ConnectionLocation,
@@ -725,7 +650,8 @@ async function endVerifiedBrokerSession(
   const brokerRelease = await verifyBrokerRelease(options);
   if (record?.phase === 'pending') takePendingConnect(location, record.generation);
   // The broker takes a first receipt only while the session runs: one capped attempt before end.
-  if (brokerRelease && record) await sendReceiptWithin(location, record, brokerRelease.access);
+  if (brokerRelease && record)
+    await sendReceiptWithin(options.host, location, record, brokerRelease.access);
   const release = await releaseBrokerSession(brokerRelease, waitForCharge);
   if (release) {
     // A proof written from the state alone records the account that confirmed the release.

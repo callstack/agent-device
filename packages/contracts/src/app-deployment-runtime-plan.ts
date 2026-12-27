@@ -17,3 +17,5 @@ export const readyMaterializeAndDeployAppUse = defineUse({
 export const readySendPushNotificationUse = defineUse({
   required: ['ensureReady', 'sendPushNotification'],
 });
+
+export const pullAppGroupFileUse = defineUse({ required: ['pullAppGroupFile'] });

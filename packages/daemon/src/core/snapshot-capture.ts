@@ -128,6 +128,7 @@ export async function captureSnapshotData(params: CaptureSnapshotParams): Promis
       requestId: context.requestId,
       signal: params.signal,
       appBundleId: context.appBundleId,
+      ...(session?.surface === undefined ? {} : { surface: session.surface }),
       verbose: context.verbose,
       logPath: context.logPath,
       traceLogPath: context.traceLogPath,

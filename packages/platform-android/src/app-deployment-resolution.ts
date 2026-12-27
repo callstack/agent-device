@@ -5,6 +5,7 @@ import {
   type AppResolutionCacheScope,
 } from '@agent-device/provision-kit/app-resolution-cache';
 import { runAndroidShell } from './adb.ts';
+import { throwIfAdbDeviceMissing } from './adb-failure.ts';
 import { classifyAndroidAppTarget } from './open-target.ts';
 
 const ALIASES: Record<string, { type: 'intent' | 'package'; value: string }> = {
@@ -69,6 +70,7 @@ export async function resolveAndroidApp(
   const result = await runAndroidShell(device, ['pm', 'list', 'packages', ...userArgs], {
     signal: options.signal,
   });
+  throwIfAdbDeviceMissing(result);
   const packages = result.stdout
     .split('\n')
     .map((line: string) => line.replace('package:', '').trim())

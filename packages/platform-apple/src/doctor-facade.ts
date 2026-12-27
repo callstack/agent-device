@@ -1,1 +1,5 @@
-export { appleRunnerWarmupCheck, appleToolchainCheck } from './doctor.ts';
+export {
+  applePhysicalDeviceReadinessCheck,
+  appleRunnerWarmupCheck,
+  appleToolchainCheck,
+} from './doctor.ts';

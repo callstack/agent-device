@@ -51,6 +51,7 @@ public struct RawAXNode: Equatable {
   /// Tab ownership retained when scoping removes the owning control (#3531).
   public var roleContext: SnapshotRoleContext?
   public var actions: [String]?
+  public var isRemote: Bool
 
   public init(
     index: Int,
@@ -68,7 +69,8 @@ public struct RawAXNode: Equatable {
     parentIndex: Int?,
     hiddenContentAbove: Bool?,
     hiddenContentBelow: Bool?,
-    actions: [String]? = nil
+    actions: [String]? = nil,
+    isRemote: Bool = false
   ) {
     self.index = index
     self.type = type
@@ -86,6 +88,7 @@ public struct RawAXNode: Equatable {
     self.hiddenContentAbove = hiddenContentAbove
     self.hiddenContentBelow = hiddenContentBelow
     self.actions = actions
+    self.isRemote = isRemote
   }
 
   func replacing(rect: SnapshotRect, hittable: Bool?) -> RawAXNode {

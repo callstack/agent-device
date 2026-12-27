@@ -223,6 +223,10 @@ works only there. The app uploads to the returned URL without either token, and 
 the install status on Revyl with the session token. Each token goes only to its own destination.
 DeviceRouter books Revyl only for agent-device 0.22.2 or later.
 
+A booked Revyl device can expire after any five-minute pause between device commands. Run
+`agent-device disconnect` in that session, then connect again. If the device expired during a
+build, the CLI keeps the app. Run the printed install command after connecting.
+
 The token can end before the session does. Device commands then fail with
 `cloud_attachment_token_rejected`; run the same `connect cloud` again to renew it for the same
 device. `connect cloud` also renews a token that ends within 5 minutes.
@@ -241,9 +245,11 @@ reached Revyl, so check whether the app installed before you retry.
   `disconnect` and book again.
 - `client_upgrade_required` from `connect cloud`: this agent-device is too old to book Revyl
   through DeviceRouter. Run `npm install -g agent-device@latest`, then connect again.
-- `vendor_unavailable` from `connect cloud`: DeviceRouter could not issue the token. On a new
-  booking nothing was booked; connect again or pick another `--vendor`. On a renewal the session
-  keeps running; connect again later, or run `disconnect` to end it.
+- `vendor_unavailable` can mean a busy device or a provider outage. A refused booking starts no
+  session. Wait the reported delay and run `connect` again, or choose another `--vendor`.
+  If renewal of an established session returns `vendor_unavailable`, the session keeps running.
+  Run `connect` again later or `disconnect` to end it. If renewal fails during the first connection
+  check, `connect` rolls back the new session.
 
 ## Use it from JavaScript
 

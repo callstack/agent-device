@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
 import {
+  IOS_DEVICE,
   LINUX_DEVICE,
   unavailableDeploymentSnapshotAndShutdownOperationFacts,
   createTestHostEnvironment,
@@ -19,6 +20,7 @@ import {
 } from '@agent-device/contracts/platform-runtime';
 import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
 import { handleDoctorCommand } from '../session-doctor.ts';
+import { appendDeviceInventoryCheck } from '../session-doctor-device.ts';
 import {
   clearRequestAbortRegistration,
   registerRequestAbort,
@@ -310,4 +312,47 @@ test.each(['stalled', 'late', 'early'] as const)('doctor handles a %s app check'
     clock.mockRestore();
     clearRequestAbortRegistration(registration);
   }
+});
+
+test('doctor checks the phone the selectors name, not the session device they contradict', async () => {
+  const sessionName = 'doctor-other-phone';
+  const sessionStore = makeSessionStore('agent-device-doctor-other-phone-');
+  const sessionPhone = { ...IOS_DEVICE, id: 'phone-in-session', booted: true };
+  const namedPhone = { ...IOS_DEVICE, id: 'phone-named', booted: false };
+  const ref = sessionStore.publish(sessionName, {
+    name: sessionName,
+    device: sessionPhone,
+    createdAt: Date.now(),
+    actions: [],
+  });
+  const checkedDevices = async (udid: string | undefined, devices: (typeof IOS_DEVICE)[]) => {
+    vi.mocked(appendDeviceInventoryCheck).mockResolvedValueOnce({
+      devices,
+      hostDevices: devices,
+      platform: 'ios',
+    });
+    const hostDiagnostics = hostDiagnosticsFixture();
+    const req = {
+      token: 't',
+      session: sessionName,
+      command: 'doctor',
+      positionals: [],
+      flags: { session: sessionName, ...(udid ? { udid } : {}) },
+    };
+    await handleDoctorCommand({
+      host: createTestHostEnvironment(),
+      hostDiagnostics,
+      platformServices: daemonPlatformServicesFixture(),
+      req,
+      doctorSession: new SessionCoordinator(sessionStore).authorize(req, ref, () => true),
+      sessionName,
+      sessionStore,
+    });
+    return vi.mocked(hostDiagnostics.deviceChecks).mock.calls.map(([device]) => device.id);
+  };
+
+  expect(await checkedDevices(namedPhone.id, [namedPhone])).toEqual([namedPhone.id]);
+  expect(await checkedDevices('phone-absent', [])).toEqual([]);
+  expect(await checkedDevices(sessionPhone.id, [sessionPhone])).toEqual([sessionPhone.id]);
+  expect(await checkedDevices(undefined, [sessionPhone, namedPhone])).toEqual([sessionPhone.id]);
 });

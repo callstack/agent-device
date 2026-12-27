@@ -45,6 +45,30 @@ screenshot "./artifacts/checkout"
     ]);
   });
 
+  test('preserves trailing blank lines in both the config and the last command', () => {
+    const result = exportReplayScriptToMaestro(String.raw`env NOTE="First\n\n"
+type "Draft\n\n"
+`);
+
+    expect(parseYamlDocs(result.yaml)).toEqual([
+      { env: { NOTE: 'First\n\n' } },
+      [{ inputText: 'Draft\n\n' }],
+    ]);
+  });
+
+  test('preserves whitespace-only input in a command-only flow', () => {
+    const result = exportReplayScriptToMaestro(String.raw`type "   \n"`);
+
+    expect(parseYamlDocs(result.yaml)).toEqual([[{ inputText: '   \n' }]]);
+  });
+
+  test('keeps a single space on its own line in long text', () => {
+    const text = 'A long first paragraph in an editable note.\n \nNext paragraph.';
+    const result = exportReplayScriptToMaestro(`type ${JSON.stringify(text)}`);
+
+    expect(parseYamlDocs(result.yaml)).toEqual([[{ inputText: text }]]);
+  });
+
   test('exports each app target when a script switches apps and returns', () => {
     const result = exportReplayScriptToMaestro(`open com.example.shop
 open com.example.auth

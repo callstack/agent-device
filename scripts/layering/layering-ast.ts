@@ -81,6 +81,8 @@ function unwrapImportInit(node: unknown): Record<string, unknown> | null {
 export type DestructuredDynamicImport = Readonly<{
   /** Export names captured from static (non-computed) property keys. */
   symbols: readonly string[];
+  /** A rest element or a computed key takes exports that `symbols` does not list. */
+  partial: boolean;
 }>;
 
 /**
@@ -111,22 +113,20 @@ export function destructuredDynamicImportBindings(
         (id as Record<string, unknown>).type === 'ObjectPattern'
       ) {
         const symbols: string[] = [];
+        let partial = false;
         const properties = (id as Record<string, unknown>).properties;
         if (Array.isArray(properties)) {
           for (const property of properties) {
-            if (
-              property === null ||
-              typeof property !== 'object' ||
-              (property as Record<string, unknown>).type !== 'Property' ||
-              (property as Record<string, unknown>).computed === true
-            ) {
-              continue;
-            }
-            const name = propertyName((property as Record<string, unknown>).key);
-            if (name) symbols.push(name);
+            const entry = asNode(property);
+            const name =
+              entry?.type === 'Property' && entry.computed !== true
+                ? propertyName(entry.key)
+                : undefined;
+            if (typeof name === 'string' && name !== '') symbols.push(name);
+            else partial = true;
           }
         }
-        captures.set(init.start, { symbols });
+        captures.set(init.start, { symbols, partial });
       }
     }
     for (const child of Object.values(record)) visit(child);

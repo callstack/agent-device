@@ -691,7 +691,13 @@ for (const timing of ['mid-read', 'between attempts']) {
     const stops = forceStops(device.calls);
     const error = await read;
     assert.deepEqual(builds.mutations, []);
-    if (replaceBuild) assert.ok(isAndroidSnapshotHelperNotCurrentError(error));
+    // A mid-read retry borrows the successor, which runs another build. A new attempt checks first.
+    if (replaceBuild && midRead)
+      assert.equal(
+        (error as { details?: { reason?: string } }).details?.reason,
+        'android-snapshot-helper-ownership-mismatch',
+      );
+    else if (replaceBuild) assert.ok(isAndroidSnapshotHelperNotCurrentError(error));
     else {
       assert.ok(isUnreadableCaptureContentError(error));
       assert.ok(device.reads() >= 5);

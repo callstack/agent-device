@@ -64,7 +64,7 @@ const LAUNCH_IDENTITY = { pid: 4112, startTime: 'launch-start-time' } as const;
 async function closeSession(params: {
   sessionName: string;
   device: SessionState['device'];
-  bootedByOpen?: true;
+  bootOwnership?: SessionState['bootOwnership'];
   claim?: 'missing' | 'successor';
   flags?: Record<string, unknown>;
   deviceShutdownDenied?: boolean;
@@ -73,15 +73,15 @@ async function closeSession(params: {
   >[0]['lifecycleOperationsLoader'];
   platformResourceCleanup?: ReturnType<typeof platformResourceCleanupFixture>;
 }) {
-  const { sessionName, device, bootedByOpen, flags } = params;
+  const { sessionName, device, bootOwnership, flags } = params;
   const host = createTestHostEnvironment({
     env: { ...process.env, AGENT_DEVICE_CLAIMS_DIR: mkdtempForTestSync('implicit-close-claims-') },
   });
   const sessionStore = makeSessionStore();
   const session = makeSession(sessionName, device);
-  if (bootedByOpen) session.bootedByOpen = bootedByOpen;
+  if (bootOwnership) session.bootOwnership = bootOwnership;
   if (device.platform === 'android') session.androidLaunchIdentity = LAUNCH_IDENTITY;
-  if (bootedByOpen) {
+  if (bootOwnership) {
     const claimInput = {
       env: host.env,
       device,
@@ -153,7 +153,7 @@ test.each([
     const { response, sessionStore, claims } = await closeSession({
       sessionName: 'lost-claim-session',
       device: iosSimulator,
-      bootedByOpen: true,
+      bootOwnership: 'proved',
       claim,
       deviceShutdownDenied,
       lifecycleOperationsLoader: loader,
@@ -184,7 +184,7 @@ test.each([
     const { response, sessionStore } = await closeSession({
       sessionName: 'implicit-shutdown-session',
       device,
-      bootedByOpen: true,
+      bootOwnership: 'proved',
     });
 
     expect(response?.ok).toBe(true);
@@ -282,7 +282,7 @@ test('plain close on a provider-owned session never asks the local-family stop',
     booted: false,
   };
   const session = makeSession(sessionName, device);
-  session.bootedByOpen = true;
+  session.bootOwnership = 'proved';
   sessionStore.publish(sessionName, session);
   const { loader, finalizeApplicationClose } = lifecycleOperationsSpy();
   const facts = sessionCloseShutdownFixture.lifecycleRuntimeFacts(device);
@@ -337,7 +337,7 @@ test('plain close on a boot-owned device finalizes without a retained runner and
   const { response } = await closeSession({
     sessionName: 'implicit-retain-session',
     device: iosSimulator,
-    bootedByOpen: true,
+    bootOwnership: 'proved',
     lifecycleOperationsLoader: loader,
     platformResourceCleanup,
   });
@@ -376,7 +376,7 @@ test('a policy that denies the stop keeps close successful, keeps the runner war
   const { response, sessionStore } = await closeSession({
     sessionName: 'policy-denied-session',
     device: iosSimulator,
-    bootedByOpen: true,
+    bootOwnership: 'proved',
     deviceShutdownDenied: true,
     lifecycleOperationsLoader: loader,
     platformResourceCleanup,

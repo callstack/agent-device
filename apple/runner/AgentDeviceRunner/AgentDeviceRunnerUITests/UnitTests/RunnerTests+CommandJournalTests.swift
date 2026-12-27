@@ -380,18 +380,17 @@ extension RunnerTests {
   /// The journal closes only ids whose execution began, so a `RUNNER_BUSY` refusal that dispatched
   /// nothing leaves the id executable once the runner is idle, and travels as the journal failure the
   /// status recovery classifies as `RUNNER_BUSY`. Scoped to journal admission: the daemon's same-id
-  /// busy resend covers read-only commands (`index-busy-resend.test.ts`), and `recordStop` is here
-  /// for its observable no-op answer, not for its class.
+  /// busy resend covers read-only commands (`index-busy-resend.test.ts`), and `targetReset` is here
+  /// for its observable main-thread answer, not for its class.
   func testJournalAdmitsAgainACommandIdRefusedBeforeDispatch() throws {
-    let command = runnerJournalCommand("recordStop", id: "busy-then-idle")
-    let installed = ScreenRecorder(outputPath: "", fps: 30)
-    activeRecording = installed
+    let command = runnerJournalCommand("targetReset", id: "busy-then-idle")
+    firstInteractionWindow = nil
     abandonedMainThreadWorkCount = 1
     abandonedMainThreadWorkSince = Date(timeIntervalSinceNow: -2)
     defer {
       abandonedMainThreadWorkCount = 0
       abandonedMainThreadWorkSince = nil
-      activeRecording = nil
+      firstInteractionWindow = nil
     }
 
     let refused = try execute(command: command)
@@ -402,13 +401,12 @@ extension RunnerTests {
     XCTAssertEqual(refused.error?.code, "RUNNER_BUSY")
     XCTAssertEqual(refusalStatus.lifecycleState, RunnerCommandLifecycleState.failed.rawValue)
     XCTAssertEqual(refusalStatus.lifecycleErrorCode, "RUNNER_BUSY")
-    XCTAssertIdentical(activeRecording, installed, "a pre-dispatch refusal must not stop recording")
-    activeRecording = nil
+    XCTAssertNil(firstInteractionWindow, "a pre-dispatch refusal must not execute targetReset")
 
     let served = try execute(command: command)
 
     XCTAssertTrue(served.ok, "the refused commandId must run once the runner is idle, got \(String(describing: served.error?.code))")
-    XCTAssertEqual(served.data?.message, "recording already stopped")
+    XCTAssertEqual(served.data?.message, "target reset")
   }
 
   func testJournalDoesNotReadmitASpentMutationRenamedAsARead() {

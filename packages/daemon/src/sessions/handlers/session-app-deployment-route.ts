@@ -9,6 +9,7 @@ import { SessionStore } from '../../core/session-store.ts';
 import type { DaemonRequest } from '../../core/daemon-request.ts';
 import {
   handleAppDeploymentCommand,
+  handlePullCommand,
   handlePushNotificationCommand,
   handleUninstallCommand,
 } from './session-app-deployment.ts';
@@ -70,17 +71,35 @@ export async function handleSessionAppDeploymentCommand(params: {
       platformServices,
     });
   }
-  if (req.command === 'push') {
-    return await handlePushNotificationCommand({
-      host,
-      req,
-      sessionName,
-      sessionStore,
-      inspectFacts,
-      bindDevice,
-      platformServices,
-      deviceShutdownDenied,
-    });
+  if (req.command === 'push' || req.command === 'pull') {
+    const sessionRef = sessionStore.lookup(sessionName);
+    if (req.command === 'push') {
+      return await handlePushNotificationCommand(
+        {
+          host,
+          req,
+          sessionName,
+          sessionStore,
+          inspectFacts,
+          bindDevice,
+          platformServices,
+          deviceShutdownDenied,
+        },
+        sessionRef,
+      );
+    }
+    return await handlePullCommand(
+      {
+        host,
+        req,
+        sessionName,
+        sessionStore,
+        inspectFacts,
+        bindDevice,
+        platformServices,
+      },
+      sessionRef,
+    );
   }
   return null;
 }

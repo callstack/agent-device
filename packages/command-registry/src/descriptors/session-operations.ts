@@ -23,6 +23,7 @@ import {
 } from '../descriptor-timeout-policies.ts';
 import {
   deployAppUse,
+  pullAppGroupFileUse,
   readyMaterializeAndDeployAppUse,
   readySendPushNotificationUse,
   uninstallAppUse,
@@ -39,6 +40,7 @@ import { networkDumpUse } from '@agent-device/contracts/network-runtime-plan';
 import {
   appEventRuntimeUse,
   clipboardRuntimePlanUses,
+  debugCrashesRuntimeUse,
   gestureViewportRuntimeUse,
   keyboardRuntimePlanUses,
   perfRuntimePlanUses,
@@ -160,6 +162,28 @@ export const SESSION_OPERATION_COMMAND_DESCRIPTORS = [
     batchable: true,
     compositeResource: 'operation',
     platformExecution: { kind: 'device-runtime', uses: audioRuntimePlanUses },
+  },
+  {
+    name: 'debug_crashes',
+    deviceClaimPolicy: 'observe',
+    ...(ownerFilesEnabled
+      ? {
+          ownerFiles: [
+            'packages/daemon/src/sessions/session-observability/internal/session-debug-crashes.ts',
+          ] as const,
+        }
+      : {}),
+    catalog: { group: 'internal', key: 'debugCrashes' },
+    recordsSessionAction: false,
+    daemon: {
+      route: 'session',
+      refFrameEffect: 'preserve',
+      sessionKind: 'observability',
+    },
+    platformExecution: { kind: 'device-runtime', use: debugCrashesRuntimeUse },
+    timeoutPolicy: DEFAULT_TIMEOUT_POLICY,
+    batchable: false,
+    compositeResource: 'none',
   },
   {
     name: 'replay',
@@ -376,6 +400,22 @@ export const SESSION_OPERATION_COMMAND_DESCRIPTORS = [
     platformExecution: { kind: 'device-runtime', use: readySendPushNotificationUse },
     timeoutPolicy: DEFAULT_TIMEOUT_POLICY,
     batchable: true,
+    compositeResource: 'none',
+  },
+  {
+    name: 'pull',
+    deviceClaimPolicy: 'observe',
+    ...(ownerFilesEnabled
+      ? { ownerFiles: ['packages/command-surface/src/management/push.ts'] as const }
+      : {}),
+    catalog: { group: 'public' },
+    frameworkTier: 'extended',
+    recordsSessionAction: false,
+    daemon: { route: 'session', refFrameEffect: 'preserve' },
+    platformExecution: { kind: 'device-runtime', use: pullAppGroupFileUse },
+    timeoutPolicy: DEFAULT_TIMEOUT_POLICY,
+    batchable: false,
+    mcpExposed: false,
     compositeResource: 'none',
   },
   {

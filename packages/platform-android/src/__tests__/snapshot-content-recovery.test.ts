@@ -3,6 +3,7 @@ import {
   classifyAndroidHelperContent,
   type AndroidHelperContentRecoveryDecision,
 } from '../snapshot-content-recovery.ts';
+import { androidUiHierarchyEntries } from '../ui-hierarchy.ts';
 
 // Legacy assertions below check the unusable decision (or its absence); outcome-specific tests
 // call classifyAndroidHelperContent directly.
@@ -15,7 +16,7 @@ function unusableDecisionFor(
 
 test('keeps known IME blocking windows instead of falling back to covered app content', () => {
   const decision = unusableDecisionFor(
-    helperXml([
+    helperEntries([
       node({
         windowType: 1,
         packageName: 'org.reactnavigation.playground',
@@ -53,7 +54,7 @@ test('keeps known IME blocking windows instead of falling back to covered app co
 
 test('rejects helper output with only one meaningful IME node', () => {
   const decision = unusableDecisionFor(
-    helperXml([
+    helperEntries([
       node({
         windowType: 1,
         packageName: 'org.reactnavigation.playground',
@@ -81,7 +82,7 @@ test('rejects helper output with only one meaningful IME node', () => {
 
 test('rejects helper output with no foreground app or IME content', () => {
   const decision = unusableDecisionFor(
-    helperXml([
+    helperEntries([
       node({
         windowType: 1,
         packageName: 'org.reactnavigation.playground',
@@ -109,7 +110,7 @@ test('rejects helper output with no foreground app or IME content', () => {
 
 test('keeps a meaningful foreground application surface owned by another package', () => {
   const decision = unusableDecisionFor(
-    helperXml([
+    helperEntries([
       node({
         windowType: 1,
         packageName: 'com.google.android.permissioncontroller',
@@ -142,7 +143,7 @@ test('keeps a meaningful foreground application surface owned by another package
 
 test('rejects a status-bar-only capture without window metadata', () => {
   const decision = unusableDecisionFor(
-    helperXml([
+    helperEntries([
       node({
         text: '7:52',
         resourceId: 'com.android.systemui:id/clock',
@@ -173,7 +174,7 @@ test('rejects a status-bar-only capture without window metadata', () => {
 
 test('rejects framework-owned content without window metadata', () => {
   const decision = unusableDecisionFor(
-    helperXml([
+    helperEntries([
       node({
         text: 'System dialog',
         resourceId: 'android:id/message',
@@ -197,7 +198,7 @@ test('rejects framework-owned content without window metadata', () => {
 
 test('keeps a recognized system dialog without window metadata', () => {
   const decision = unusableDecisionFor(
-    helperXml([
+    helperEntries([
       node({
         text: "Demo isn't responding",
         resourceId: 'android:id/alertTitle',
@@ -240,7 +241,7 @@ test('keeps an ANR dialog whose buttons carry the framework aerr ids', () => {
   // The ANR dialog (`AppNotRespondingDialog`) names its buttons aerr_close and aerr_wait, not
   // button1..3, in every device language.
   const decision = unusableDecisionFor(
-    helperXml([
+    helperEntries([
       node({
         text: 'System UI reagiert nicht',
         resourceId: 'android:id/alertTitle',
@@ -275,7 +276,7 @@ test('keeps an ANR dialog whose buttons carry the framework aerr ids', () => {
 
 test('rejects system chrome inherited under an empty application window', () => {
   const decision = unusableDecisionFor(
-    helperXml([
+    helperEntries([
       node({
         windowType: 1,
         packageName: 'com.pagerviewexample',
@@ -308,7 +309,7 @@ test('rejects system chrome inherited under an empty application window', () => 
 });
 
 function foregroundWindowPackageOf(windows: string[]): string | undefined {
-  const result = classifyAndroidHelperContent(helperXml(windows), {
+  const result = classifyAndroidHelperContent(helperEntries(windows), {
     backend: 'android-helper',
     nodeCount: windows.length * 2,
     rootPresent: true,
@@ -391,7 +392,7 @@ test('names no foreground app when only a framework window is active', () => {
 
 test('returns a meaningful active system surface (notification shade) faithfully', () => {
   const result = classifyAndroidHelperContent(
-    helperXml([
+    helperEntries([
       node({
         windowType: 3,
         windowActive: true,
@@ -435,7 +436,7 @@ test.each(['android', 'com.android.systemui'])(
     // ChooserActivity and ResolverActivity run in an application window owned by `android`, while
     // the foreground app below still owns the task, so no node matches the foreground package.
     const result = classifyAndroidHelperContent(
-      helperXml([
+      helperEntries([
         node({
           windowType: 1,
           windowActive: true,
@@ -479,7 +480,7 @@ test('rejects an active navigation-bar window with three-button chrome', () => {
   // Back + Home + Recents are 3 meaningful nodes, but they are status/nav chrome: an active
   // nav-bar window is missing-app-content residue, never a usable shade/quick-settings surface.
   const result = classifyAndroidHelperContent(
-    helperXml([
+    helperEntries([
       node({
         windowType: 3,
         windowActive: true,
@@ -525,7 +526,7 @@ test('rejects an active navigation-bar window with three-button chrome', () => {
 
 test('rejects an active status-chrome window with clock, battery, and signal icons', () => {
   const result = classifyAndroidHelperContent(
-    helperXml([
+    helperEntries([
       node({
         windowType: 3,
         windowActive: true,
@@ -569,7 +570,7 @@ test('rejects an active status-chrome window with clock, battery, and signal ico
 
 test('rejects a sparse active system surface below the meaningful-content floor', () => {
   const result = classifyAndroidHelperContent(
-    helperXml([
+    helperEntries([
       node({
         windowType: 3,
         windowActive: true,
@@ -598,7 +599,7 @@ test('rejects a sparse active system surface below the meaningful-content floor'
 
 test('rejects a content-rich system window that is neither active nor focused', () => {
   const result = classifyAndroidHelperContent(
-    helperXml([
+    helperEntries([
       node({
         windowType: 3,
         packageName: 'com.android.systemui',
@@ -635,8 +636,8 @@ test('rejects a content-rich system window that is neither active nor focused', 
   expect(result.outcome).toBe('unusable');
 });
 
-function helperXml(nodes: string[]): string {
-  return `<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy>${nodes.join('')}</hierarchy>`;
+function helperEntries(nodes: string[]) {
+  return androidUiHierarchyEntries(`<hierarchy>${nodes.join('')}</hierarchy>`);
 }
 
 function node(options: {

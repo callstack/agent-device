@@ -35,6 +35,9 @@ Actions:
 - `wait [timeoutMs]`
 - `get text`, `get attrs`
 
+Extra arguments after an action return `INVALID_ARGS` before dispatch. For example,
+`find "Save" click list` sends no click. Only `fill` and `type` combine multiple words into a text value.
+
 `list` is read-only: it returns every match with its `@ref` and never taps, so use it to inspect
 matches before you act. `find` has no `longpress` or `swipe` action; run `list`, then run the gesture
 on the ref you picked, for example `longpress @e14`.
@@ -120,6 +123,11 @@ ones that do.
 Text values match the whole field, ignoring case and extra whitespace: `label="sign in"` matches
 `Sign In` but not `Sign In Now`. For partial matches, use `find`.
 
+On web, `agent-device click id=reply-beta` targets a button such as
+`<button data-testid="reply-beta">Reply</button>`. Web snapshots with bounds use
+`data-testid` as the identifier. DOM `id` values can change on reload and are ignored.
+For reads that skip bounds, such as `get attrs`, use a label or a current ref.
+
 On Android, `id=` matches the element's full resource-id, which keeps its `pkg:id/name` form for
 native XML ids, while a React Native `testID` arrives bare (`id="login"`). A Jetpack Compose
 `Modifier.testTag` is exposed to agent-device only when the app sets
@@ -128,9 +136,11 @@ native XML ids, while a React Native `testID` arrives bare (`id="login"`). A Jet
 Boolean keys: `visible`, `hidden`, `editable`, `selected`, `checked`, `focused`, `enabled`, `hittable`. Write
 `visible=true` or `visible=false`; a bare `visible` means `visible=true`.
 
-`checked` (and `is checked`) reads the state of a checkable control (switch, checkbox, radio).
+`checked` (and `is checked`) reads the state of a checkable control (switch, checkbox, radio, or checkable menu item).
 `checked=true` matches only an explicitly checked control and `checked=false` only an explicitly
-unchecked one; an iOS `mixed` state and a control with no checked state match neither.
+unchecked one. A `mixed` state and a control with no checked state match neither.
+Web snapshots show `[checked]`, `[unchecked]`, or `[mixed]` when the browser reports the state.
+`get attrs` returns `checked` as `true`, `false`, or `"mixed"`, respectively.
 
 `editable` (and `is editable`) uses the node's native `editable` fact when the snapshot carries one,
 so a custom text view can match and a read-only field cannot. Without the fact it is inferred from

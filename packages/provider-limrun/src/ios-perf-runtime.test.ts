@@ -3,7 +3,11 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { expect, test, vi } from 'vitest';
-import { AppProfilingUnavailableError, type MemoryReport } from '@limrun/api/ios-client';
+import {
+  AppProfilingUnavailableError,
+  type InstalledApp,
+  type MemoryReport,
+} from '@limrun/api/ios-client';
 import type { PerformanceSample } from '@limrun/api/resources/session-artifacts';
 import { createLimrunPlatformRuntimeOwner } from './app-log-runtime.ts';
 import { limrunIosSimulator, limrunOwnerOptions, limrunScope } from './app-log-runtime.fixtures.ts';
@@ -68,18 +72,29 @@ function sample(overrides: Partial<PerformanceSample>): PerformanceSample {
 }
 
 function iosPerf(
-  session: Readonly<{ apiUrl?: string; memoryReport?: unknown }>,
+  session: Readonly<{
+    apiUrl?: string;
+    memoryReport?: unknown;
+    listApps?: () => Promise<InstalledApp[]>;
+  }>,
   signal = new AbortController().signal,
 ) {
   return createLimrunIosPerfOperations(
     () => ({
       platform: 'ios' as const,
       apiUrl: session.apiUrl ?? 'http://127.0.0.1:9',
-      client: { memoryReport: session.memoryReport } as LimrunIosPerfSession['client'],
+      client: {
+        memoryReport: session.memoryReport,
+        listApps: session.listApps,
+      } as LimrunIosPerfSession['client'],
       token: TOKEN,
     }),
     signal,
   );
+}
+
+function installedApp(overrides: Partial<InstalledApp>): InstalledApp {
+  return { bundleId: APP, name: 'Example', installType: 'user', ...overrides };
 }
 
 test('a memory sample reads the first live sample of the session app, never a replayed one', async () => {
@@ -92,9 +107,10 @@ test('a memory sample reads the first live sample of the session app, never a re
     sendSample(connection, { ts: 1_900, testRunner: true });
     sendSample(connection, { ts: 2_000, pid: 43, startedAt: 1_500 });
   });
+  const listApps = vi.fn(async () => []);
   try {
     await expect(
-      iosPerf({ apiUrl: endpoint.apiUrl }).perfMemorySample({ appId: APP }),
+      iosPerf({ apiUrl: endpoint.apiUrl, listApps }).perfMemorySample({ appId: APP }),
     ).resolves.toEqual({
       metric: {
         available: true,
@@ -106,6 +122,7 @@ test('a memory sample reads the first live sample of the session app, never a re
       },
       sampling: expect.objectContaining({ unit: 'bytes', primaryField: 'footprintBytes' }),
     });
+    expect(listApps).not.toHaveBeenCalled();
     expect(endpoint.connections).toHaveLength(1);
     expect(endpoint.connections[0]!.authorization).toBe(`Bearer ${TOKEN}`);
     await endpoint.connections[0]!.closed;
@@ -173,6 +190,92 @@ test('a runtime without the replay marker never reports a sample as live', async
     await endpoint.connections[0]!.closed;
   } finally {
     vi.useRealTimers();
+    await endpoint.close();
+  }
+});
+
+const SYSTEM_APP = 'com.apple.Preferences';
+const NO_SAMPLE = /^No live performance sample arrived for \S+ within 5 seconds\.$/;
+
+test.each<[string, string, () => Promise<InstalledApp[]>, RegExp, string | undefined]>([
+  [
+    'a system app is refused, whatever the case of its label',
+    SYSTEM_APP,
+    async () => [installedApp({ bundleId: SYSTEM_APP, installType: 'System', pid: 7 })],
+    /samples only apps you installed/,
+    'limrun_perf_system_app_not_sampled',
+  ],
+  [
+    'an exited app reports that it is not running',
+    APP,
+    async () => [installedApp({})],
+    /is not running/,
+    'limrun_perf_app_not_running',
+  ],
+  [
+    'an installed app with an Apple bundle ID is not refused as a system app',
+    'com.apple.installed',
+    async () => [installedApp({ bundleId: 'com.apple.installed', pid: 7 })],
+    NO_SAMPLE,
+    undefined,
+  ],
+  [
+    'an app without an install type is not refused as a system app',
+    SYSTEM_APP,
+    async () => [{ bundleId: SYSTEM_APP, name: 'Settings', pid: 7 } as InstalledApp],
+    NO_SAMPLE,
+    undefined,
+  ],
+  [
+    'a refused inventory leaves the timeout to answer',
+    APP,
+    async () => {
+      throw new Error('inventory refused');
+    },
+    NO_SAMPLE,
+    undefined,
+  ],
+  [
+    'an inventory that never answers leaves the timeout to answer',
+    APP,
+    () => new Promise(() => {}),
+    NO_SAMPLE,
+    undefined,
+  ],
+])('after a wait without a sample, %s', async (_name, appId, inventory, message, reason) => {
+  let connected!: () => void;
+  const streaming = new Promise<void>((resolve) => (connected = resolve));
+  const endpoint = await performanceEndpoint((connection) => {
+    // The replay still holds an earlier process of the app.
+    sendSample(connection, { ts: 900, bundleId: appId });
+    sendReplayed(connection);
+    connected();
+  });
+  const listApps = vi.fn(inventory);
+  const inventoryDeadline = new AbortController();
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
+    setImmediate(() => inventoryDeadline.abort(new DOMException('deadline', 'TimeoutError')));
+    return inventoryDeadline.signal;
+  });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const pending = iosPerf({ apiUrl: endpoint.apiUrl, listApps }).perfMemorySample({ appId });
+    await streaming;
+    // Let the client parse the replay marker before the wait expires.
+    await new Promise((resolve) => setImmediate(resolve));
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(listApps).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    const { metric } = await pending;
+    expect(metric).toMatchObject({ available: false, reason: expect.stringMatching(message) });
+    expect((metric as { error: { details: object } }).error.details).toEqual(
+      reason ? { appBundleId: appId, reason } : { appBundleId: appId },
+    );
+    expect(listApps).toHaveBeenCalledTimes(1);
+    await endpoint.connections[0]!.closed;
+  } finally {
+    vi.useRealTimers();
+    timeout.mockRestore();
     await endpoint.close();
   }
 });

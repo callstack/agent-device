@@ -98,6 +98,14 @@ export function isAndroidSnapshotHelperSessionRequestTimeout(error: unknown): bo
   );
 }
 
+/** The connection ended before the helper said anything: its process is gone, not slow or untrusted. */
+export function isAndroidSnapshotHelperSessionUnreached(error: unknown): boolean {
+  return (
+    error instanceof AppError &&
+    error.details?.reason === SNAPSHOT_HELPER_SESSION_REASONS.notSent.reason
+  );
+}
+
 /**
  * Where a session listens and the secret its helper reported on stdout at readiness. The secret
  * stays in this process: it never crosses the socket, and no log or error carries it.

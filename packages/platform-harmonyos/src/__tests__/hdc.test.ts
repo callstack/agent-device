@@ -122,7 +122,10 @@ test('the HDC route spawns the HDC a documented root carries and puts that root 
   const root = createHarmonyToolchainRoot();
   const stub = createHarmonyHostStub({ env: { HDC_SDK_PATH: root, PATH: '/usr/bin' } });
 
-  assert.equal(await stub.toolbox.hdc.executable(), path.join(root, 'hdc'));
+  assert.deepEqual(await stub.toolbox.hdc.command(), {
+    executable: path.join(root, 'hdc'),
+    args: [],
+  });
   await stub.toolbox.hdc.launch(['list', 'targets']);
 
   assert.equal(stub.commands[0]?.executable, path.join(root, 'hdc'));
@@ -179,7 +182,7 @@ test('the command runner prefers the roots in the documented order', async () =>
     createHarmonyHostStub({ env: { HDC_SDK_PATH: hdcSdk, DEVECO_SDK_HOME: deveco } }).host,
   );
 
-  assert.equal(await commands.resolveHdc(), path.join(hdcSdk, 'hdc'));
+  assert.equal((await commands.resolveHdc()).executable, path.join(hdcSdk, 'hdc'));
 });
 
 test('the command runner derives the toolchains directory from the DevEco SDK layout', async () => {
@@ -192,7 +195,7 @@ test('the command runner derives the toolchains directory from the DevEco SDK la
     createHarmonyHostStub({ env: { DEVECO_SDK_HOME: home } }).host,
   );
 
-  assert.equal(await commands.resolveHdc(), path.join(toolchains, 'hdc'));
+  assert.equal((await commands.resolveHdc()).executable, path.join(toolchains, 'hdc'));
 });
 
 test('the command runner ignores a root whose hdc is not executable', async () => {
@@ -202,7 +205,7 @@ test('the command runner ignores a root whose hdc is not executable', async () =
   );
 
   assert.equal(await commands.toolchainHdc(), undefined);
-  assert.equal(await commands.resolveHdc(), 'hdc');
+  assert.equal((await commands.resolveHdc()).executable, 'hdc');
 });
 
 test('the command runner dedupes a root already on PATH', async () => {
@@ -224,7 +227,7 @@ test('the command runner streams with the same toolchain environment it runs wit
   const commands = createHarmonyCommandRunner(stub.host);
 
   const stream = await commands.start(
-    await commands.resolveHdc(),
+    (await commands.resolveHdc()).executable,
     ['-t', 'target-1', 'shell', 'hilog', '-P', '456'],
     {
       output: { write: async () => {}, [Symbol.asyncDispose]: async () => {} },

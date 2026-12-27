@@ -40,6 +40,7 @@ export type MacOsSnapshotNode = {
   };
   enabled?: boolean;
   selected?: boolean;
+  checked?: boolean;
   hittable?: boolean;
   depth?: number;
   parentIndex?: number;

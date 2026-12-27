@@ -412,7 +412,10 @@ test('the legacy pointer migration hint names the session to disconnect after re
   fs.renameSync(path.join(recordsDir, saved), active);
   const args = ['disconnect', '--state-dir', stateDir, '--json'];
   const link = vi.spyOn(fs, 'linkSync').mockImplementation(() => {
-    throw Object.assign(new Error('hard links unsupported'), { code: 'ENOTSUP' });
+    throw Object.assign(new Error('hard links unsupported'), {
+      code: 'ENOTSUP',
+      syscall: 'link',
+    });
   });
   const refused = await runCliCapture(args).finally(() => link.mockRestore());
   const error = JSON.parse(refused.stdout).error;

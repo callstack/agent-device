@@ -162,8 +162,7 @@ test('plain close keeps a simulator the platform says its own boot step never bo
   expect(opened?.ok).toBe(true);
 
   const session = runs.sessionStore.get(SESSION);
-  expect(session?.bootedByOpen).toBeUndefined();
-  expect(session?.bootOwnerUnverified).toBe(true);
+  expect(session?.bootOwnership).toBe('disproved');
 
   const closed = await runs.run({ name: 'close' });
 
@@ -183,8 +182,7 @@ test('plain close stops the simulator whose boot the platform reports performing
 
   const opened = await runs.run({ name: 'open', bootPerformance: { performed: true } });
   expect(opened?.ok).toBe(true);
-  expect(runs.sessionStore.get(SESSION)?.bootedByOpen).toBe(true);
-  expect(runs.sessionStore.get(SESSION)?.bootOwnerUnverified).toBeUndefined();
+  expect(runs.sessionStore.get(SESSION)?.bootOwnership).toBe('proved');
 
   const closed = await runs.run({ name: 'close' });
 
@@ -232,7 +230,7 @@ test('a failed re-open cannot silence the disproved boot the session already rep
     failBeforeDispatch: true,
   });
   expect(reopened?.ok).toBe(false);
-  expect(runs.sessionStore.get(SESSION)?.bootOwnerUnverified).toBe(true);
+  expect(runs.sessionStore.get(SESSION)?.bootOwnership).toBe('disproved');
 
   const closed = await runs.run({ name: 'close' });
 

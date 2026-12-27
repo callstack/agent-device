@@ -76,6 +76,8 @@ export function buildOpenResult(params: {
   if (startup) result.startup = startup;
   if (timing) result.timing = timing;
   const confirmationWarning = outcome && projectLaunchConfirmation(result, outcome, device);
+  const otherLaunchers = outcome?.otherLauncherActivities;
+  if (otherLaunchers) result.otherLauncherActivities = otherLaunchers;
   if (runtime && runtimeHintCount(runtime) > 0) result.runtime = runtime;
   if (device) Object.assign(result, deviceResponseData(device));
   const opened = params.openedUrl ?? appName ?? appBundleId;
@@ -87,6 +89,7 @@ export function buildOpenResult(params: {
     confirmationWarning,
     openForegroundWarning(outcome?.timing.foregroundVerification),
     openActivationWarning(outcome),
+    otherLauncherWarning(otherLaunchers),
   ]) {
     if (warning) appendResponseWarning(result, warning);
   }
@@ -99,6 +102,11 @@ function openActivationWarning(outcome?: OpenApplicationOutcome): string | undef
   if (outcome?.alreadyForeground)
     return 'App was already foreground; open re-activated it without restarting. Use --relaunch to restart.';
   return undefined;
+}
+
+function otherLauncherWarning(activities: readonly string[] | undefined): string | undefined {
+  if (!activities) return undefined;
+  return `The app has other launcher activities: ${activities.join(', ')}. Open one with --activity <component>.`;
 }
 
 function deviceResponseData(device: DeviceInfo): Record<string, unknown> {

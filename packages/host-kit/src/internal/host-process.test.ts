@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
-import { test, vi } from 'vitest';
-import { withCommandHost } from './exec.ts';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
+import { afterEach, expect, test, vi } from 'vitest';
+import { runCmd, withCommandHost } from './exec.ts';
+import type { HostProcessRunCommand } from './host-process-types.ts';
+import { expandProcessTree } from '../process.ts';
 import { captureHostEnvironment } from '../environment.ts';
 import {
-  expandProcessTree,
   isProcessAlive,
   isProcessGroupAlive,
   judgeProcessIdentity,
@@ -13,6 +16,7 @@ import {
   readProcessCommand,
   readProcessIdentityFacts,
   readProcessStartTime,
+  runHostPs,
   signalPidsBestEffort,
   uniquePositivePids,
 } from './host-process.ts';
@@ -253,4 +257,264 @@ test('judgeProcessIdentity treats a legacy raw record against a provenanced read
     judgeProcessIdentity({ startTime: 'Tue Nov 17 19:42:27 2026' }, facts),
     'unverified',
   );
+});
+
+// The fallback for a macOS that refuses to start `ps` (#2376).
+const PLATFORM = Object.getOwnPropertyDescriptor(process, 'platform')!;
+const children: ChildProcess[] = [];
+
+afterEach(() => {
+  Object.defineProperty(process, 'platform', PLATFORM);
+  for (const child of children.splice(0)) child.kill('SIGKILL');
+});
+
+function onPlatform(value: NodeJS.Platform): void {
+  Object.defineProperty(process, 'platform', { ...PLATFORM, value });
+}
+
+const spawnError = (code: string) => Object.assign(new Error(code), { code, syscall: 'spawn' });
+
+/** A tool runner whose `ps` cannot start; any other tool gets `answer`. */
+function withoutPs(code: string, answer: HostProcessRunCommand) {
+  const tools: string[] = [];
+  const runCommand: HostProcessRunCommand = async (cmd, args, options) => {
+    tools.push(cmd);
+    if (cmd === 'ps') throw spawnError(code);
+    return await answer(cmd, args, options);
+  };
+  return { tools, runCommand };
+}
+
+const refusedPs = withoutPs('EPERM', runCmd);
+
+test.each(['EPERM', 'EACCES'])('a macOS %s refusal of ps is answered by perl', async (code) => {
+  onPlatform('darwin');
+  let received: Parameters<HostProcessRunCommand> | undefined;
+  const { tools, runCommand } = withoutPs(code, async (...call) => {
+    received = call;
+    return { stdout: '7 1 /usr/bin/node a b\n', stderr: '', exitCode: 0 };
+  });
+  assert.deepEqual(await listHostProcesses({ timeoutMs: 1234, runCommand }), [
+    { pid: 7, ppid: 1, command: '/usr/bin/node a b' },
+  ]);
+  assert.deepEqual(tools, ['ps', '/usr/bin/perl']);
+  const [, args, options] = received!;
+  assert.equal(args.at(-1), 'pid=,ppid=,command=');
+  expect(options).toMatchObject({ timeoutMs: 1234, maxBuffer: 1 << 26, allowFailure: false });
+  assert.deepEqual(options.envOverrides, { LC_ALL: 'C.UTF-8', TZ: 'UTC' });
+});
+
+test.each([
+  ['darwin', 'ENOENT'],
+  ['linux', 'EPERM'],
+] as const)('on %s a ps that fails with %s has no fallback', async (platform, code) => {
+  onPlatform(platform);
+  const { tools, runCommand } = withoutPs(code, runCmd);
+  await expect(runHostPs([1], 'lstart=', { timeoutMs: 1000, runCommand })).rejects.toMatchObject({
+    code,
+  });
+  assert.deepEqual(tools, ['ps']);
+});
+
+test('a refusal of both readers names the refused tool', async () => {
+  onPlatform('darwin');
+  const { runCommand } = withoutPs('EPERM', async () => {
+    throw spawnError('EPERM');
+  });
+  await expect(runHostPs('all', 'pid=', { timeoutMs: 1000, runCommand })).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    message: expect.stringContaining('/bin/ps'),
+    details: { reason: 'process-table-refused', refusedTool: '/bin/ps' },
+  });
+});
+
+test('a fallback that times out is no refusal', async () => {
+  onPlatform('darwin');
+  const { runCommand } = withoutPs(
+    'EPERM',
+    async (_cmd, _args, options) =>
+      await runCmd(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], options),
+  );
+  const read = runHostPs([1], 'pid=', { timeoutMs: 20, runCommand });
+  await expect(read).rejects.toMatchObject({ details: { timeoutMs: 20 } });
+});
+
+test('a canceled fallback stays a cancellation', async () => {
+  onPlatform('darwin');
+  const controller = new AbortController();
+  const canceled = new Error('canceled');
+  const { runCommand } = withoutPs('EPERM', async () => {
+    controller.abort();
+    throw canceled;
+  });
+  await expect(
+    runHostPs([1], 'pid=', { timeoutMs: 1000, runCommand, signal: controller.signal }),
+  ).rejects.toBe(canceled);
+});
+
+const COLUMNS = 'pid=,ppid=,state=,lstart=,command=';
+
+async function rowsOf(pids: number[], runCommand?: HostProcessRunCommand): Promise<string[]> {
+  const { stdout } = await runHostPs(pids, COLUMNS, { timeoutMs: 10_000, runCommand });
+  // `ps` pads its columns and adds scheduling flags to the state; every reader ignores both.
+  return stdout
+    .trimEnd()
+    .split('\n')
+    .map((row) => row.trim().replace(/^(\d+) +(\d+) +(\S)\S* +(.{24}) +/, '$1 $2 $3 $4 '))
+    .map((row) => row.replace(/^(\d+ \d+) [^ZT] /, '$1 R '))
+    .sort();
+}
+
+/** Runs a Perl child and waits for the line it prints once it is ready. */
+async function perlChild(script: string, args: string[] = [], env: Record<string, string> = {}) {
+  const child = spawn('/usr/bin/perl', ['-e', `$| = 1; ${script}`, ...args], {
+    env,
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  children.push(child);
+  const [line] = await once(child.stdout!, 'data');
+  return { pid: child.pid!, line: String(line).trim() };
+}
+
+test.runIf(process.platform === 'darwin')(
+  'the perl reader answers as ps does for owned processes, in any locale and time zone',
+  async () => {
+    const args = [
+      'two words',
+      '',
+      'line\nbreak\ttab',
+      '\u001b[1m\u007f',
+      String.raw`back\slash`,
+      'żółć 🎉',
+    ];
+    const live = await perlChild('print "up"; sleep 60;', args);
+    const parent = await perlChild('my $pid = fork; exit unless $pid; print $pid; sleep 60;');
+    // macOS runs `/bin/sh` as another executable, which is no title written over the arguments.
+    const shell = spawn('/bin/sh', ['-c', 'read -r line; :', 'A=1', 'B=2']);
+    children.push(shell);
+    const pids = [live.pid, parent.pid, Number(parent.line), shell.pid!];
+    const zombieRow = await vi.waitFor(async () => {
+      const row = (await rowsOf([pids[2]!]))[0]!;
+      assert.match(row, / Z .*<defunct>$/);
+      return row;
+    });
+    const expected = await rowsOf(pids);
+    assert.equal(expected.length, 4);
+    assert.ok(expected.some((row) => row.endsWith(' A=1 B=2')));
+    assert.ok(expected.includes(zombieRow));
+    for (const env of [{}, { LC_ALL: 'pl_PL.UTF-8', LANG: 'pl_PL.UTF-8', TZ: 'Asia/Tokyo' }]) {
+      const host = { env: { ...process.env, ...env }, cwd: process.cwd() };
+      const actual = await withCommandHost({ host, requestEnv: undefined }, async () => [
+        await rowsOf(pids),
+        await rowsOf(pids, refusedPs.runCommand),
+      ]);
+      assert.deepEqual(actual, [expected, expected]);
+    }
+  },
+);
+
+test.runIf(process.platform === 'darwin')(
+  'rewritten titles and empty first arguments read as ps reads them',
+  async () => {
+    const env = { VARIABLE: 'value' };
+    const titled = await perlChild('$0 = "T" x 500; print "up"; sleep 60;', ['a', 'A=1'], env);
+    const unnamed = spawn('/bin/sleep', ['60'], { argv0: '', env, stdio: 'ignore' });
+    children.push(unnamed);
+    await once(unnamed, 'spawn');
+    const pids = [titled.pid, unnamed.pid!];
+    assert.deepEqual(await rowsOf(pids, refusedPs.runCommand), await rowsOf(pids));
+  },
+);
+
+test.runIf(process.platform === 'darwin')(
+  'arguments the host withholds are no command, and only the list names the process',
+  async () => {
+    const read = async (pids: number[] | 'all', columns: string) =>
+      (await runHostPs(pids, columns, { timeoutMs: 10_000, runCommand: refusedPs.runCommand }))
+        .stdout;
+    assert.equal((await read([1], 'command=')).trim(), '');
+    assert.match(await read([1], 'pid=,state=,lstart='), /^1 R .{24}\n$/);
+    assert.match(await read('all', 'pid=,ppid=,command='), /^1 0 \(launchd\)$/m);
+  },
+);
+
+test.runIf(process.platform === 'darwin').for([
+  ['a home folder with accents', '/Users/Zoé Żak/Ü/日本語 🎉', true],
+  ['a decomposed accent', '/Users/Zoe\u0301', true],
+  ['a byte order mark', 'x/src/daemon.ts\uFEFFx', false],
+  ['a zero-width joiner', '/tmp/👩\u200D💻.mp4', false],
+  ['a C1 control', 'x\u0085', false],
+] as const)('%s reads as ps reads it, or not at all', async ([, argument, readable]) => {
+  const { pid } = await perlChild('print "up"; sleep 60;', [argument]);
+  const commandOf = async (runCommand?: HostProcessRunCommand) =>
+    (await runHostPs([pid], 'command=', { timeoutMs: 10_000, runCommand })).stdout.trim();
+  const rendered = await commandOf();
+  assert.equal(rendered.endsWith(argument), readable);
+  assert.equal(await commandOf(refusedPs.runCommand), readable ? rendered : '');
+});
+
+/** Runs the real script against kernel answers written as Perl, on any host that has Perl. */
+async function readKernelAnswers(
+  pids: readonly number[] | 'all',
+  answers: { table: string; own?: string; arguments?: string },
+): Promise<string> {
+  const { table, own = OWN_ROW, arguments: area = 'undef' } = answers;
+  const prelude = `BEGIN {
+    sub answer { pack 'q x28 C x3 i x199 Z17 x300 i x84', @_ }
+    *CORE::GLOBAL::syscall = sub {
+      my ($kind, $scope, $pid) = unpack 'x4 i*', $_[1];
+      my $data = $kind == 49 ? ${area} : $scope == 1 && $pid == $$ ? ${own} : ${table};
+      return -1 unless defined $data;
+      substr($_[3], 0, length $data) = $data;
+      $_[4] = pack 'Q', length $data;
+      return 0;
+    };
+  }`;
+  const { runCommand } = withoutPs('EPERM', async (cmd, [flags, e, script, ...rest], options) =>
+    runCmd(cmd, [flags!, e!, prelude + script!, ...rest], options),
+  );
+  const columns = answers.arguments ? 'command=' : 'pid=,ppid=';
+  return (await runHostPs(pids, columns, { timeoutMs: 10_000, runCommand })).stdout;
+}
+
+const OWN_ROW = `answer(time, 2, $$, 'perl', getppid)`;
+const ROW = `answer(1, 2, 42, 'a', 7)`;
+test.skipIf(process.platform === 'win32').for([
+  ['one complete record', [42], { table: ROW }, '42 7\n'],
+  ['no record', [42], { table: `''` }, ''],
+  ['a short record', [42], { table: `substr(${ROW}, 0, 640)` }, undefined],
+  ['two records', [42], { table: `${ROW} x 2` }, undefined],
+  ['another process', [42], { table: `answer(1, 2, 43, 'a', 7)` }, undefined],
+  ['no record of its own', [42], { table: ROW, own: `''` }, undefined],
+  ['a moved birth field', [42], { table: ROW, own: OWN_ROW.replace('time', '0') }, undefined],
+  ['a whole list', 'all', { table: `${ROW} . ${OWN_ROW}` }, /^42 7\n\d+ \d+\n$/],
+  ['a partial list', 'all', { table: `${OWN_ROW} . 'x' x 640` }, undefined],
+  ['a refused list', 'all', { table: 'undef' }, undefined],
+  ['a list without its reader', 'all', { table: ROW }, undefined],
+  ['a list with a wrong parent', 'all', { table: `answer(time, 2, $$, 'perl', 0)` }, undefined],
+] as const)('the perl reader judges %s', async ([, pids, answers, expected]) => {
+  onPlatform('darwin');
+  const read = readKernelAnswers(pids, answers);
+  if (expected === undefined) {
+    await expect(read).rejects.toMatchObject({ details: { reason: 'process-table-refused' } });
+  } else if (typeof expected === 'string') assert.equal(await read, expected);
+  else assert.match(await read, expected);
+});
+
+test.skipIf(process.platform === 'win32').for([
+  ['every counted argument', 3, String.raw`node\0a\0\0HOME=/\0`, 'node a \n'],
+  ['a missing argument', 3, String.raw`node\0/x/src/daemon.ts\0`, '\n'],
+  ['an unterminated argument', 2, String.raw`node\0/x/src/daemon.ts`, '\n'],
+  ['no count', 0, String.raw`node\0a\0`, '\n'],
+  ['a negative count', -1, String.raw`node\0a\0`, '\n'],
+  ['invalid UTF-8', 2, String.raw`node\0\xff\0`, '\n'],
+] as const)('the perl reader judges an argument area with %s', async ([, count, text, command]) => {
+  onPlatform('darwin');
+  const area = String.raw`pack('i', ${count}) . "/bin/node\0\0\0\0${text}"`;
+  assert.equal(await readKernelAnswers([42], { table: ROW, arguments: area }), command);
+});
+
+test.runIf(process.platform === 'darwin')('a pid that does not exist has no row', async () => {
+  const options = { timeoutMs: 10_000, runCommand: refusedPs.runCommand };
+  assert.equal((await runHostPs([99_999_999], 'pid=', options)).stdout, '');
 });

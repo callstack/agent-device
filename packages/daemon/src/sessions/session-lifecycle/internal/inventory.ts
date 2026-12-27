@@ -374,23 +374,20 @@ function isSessionOwnedAppStateAvailable(
   if (!session) return false;
   if (!isIosFamily(device) && !isMacOs(device)) return false;
   if (!selectorTargetsSessionDevice(flags, session)) return false;
-  return hasSessionAppIdentity(session) || hasMacSessionSurface(device, session);
+  return hasSessionAppIdentity(session) || hasAppleSessionSurface(device, session);
 }
 
 function hasSessionAppIdentity(session: NonNullable<ReturnType<SessionStore['get']>>): boolean {
   return Boolean(session.appName || session.appBundleId);
 }
 
-function hasMacSessionSurface(
+function hasAppleSessionSurface(
   device: DeviceInfo,
   session: NonNullable<ReturnType<SessionStore['get']>>,
 ): boolean {
-  return Boolean(
-    isMacOs(device) &&
-    session.surface !== undefined &&
-    session.surface !== 'app' &&
-    session.surface !== 'frontmost-app',
-  );
+  if (session.surface === undefined || session.surface === 'app') return false;
+  if (isMacOs(device)) return session.surface !== 'frontmost-app';
+  return isIosFamily(device) && session.surface === 'springboard';
 }
 
 async function handleAppsInventory(params: {
