@@ -11,7 +11,7 @@ import {
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { ReadinessPhase } from '@agent-device/contracts/wait';
 import { emitDiagnostic } from './host.ts';
-import { RUNNER_STARTUP_TIMEOUT_MS } from './runner-startup-transport.ts';
+import { resolveDefaultRunnerStartupTimeoutMs } from './runner-startup-transport.ts';
 import { RUNNER_COMMAND_TIMEOUT_MS } from './runner-transport.ts';
 import {
   type RunnerSession,
@@ -514,7 +514,7 @@ async function restartSessionAndRunCommand(
       restartedSession,
       command,
       options.logPath,
-      RUNNER_STARTUP_TIMEOUT_MS,
+      resolveDefaultRunnerStartupTimeoutMs(device),
       signal,
     );
     if (restartReason === 'runner_readiness_preflight_failed_before_command_send') {
@@ -598,6 +598,7 @@ async function runPrepareHealthCheck(
     options.prepareDeadline,
     options.healthTimeoutMs,
     'runner_health',
+    device,
   );
   const runner = await executeRunnerCommandWithSession(
     device,
@@ -633,8 +634,9 @@ function readPreparePhaseTimeoutMs(
   deadline: PrepareIosRunnerOptions['prepareDeadline'],
   fallbackTimeoutMs: number | undefined,
   phase: string,
+  device?: DeviceInfo,
 ): number {
-  if (!deadline) return fallbackTimeoutMs ?? RUNNER_STARTUP_TIMEOUT_MS;
+  if (!deadline) return fallbackTimeoutMs ?? resolveDefaultRunnerStartupTimeoutMs(device);
   const remainingMs = Math.floor(deadline.remainingMs());
   if (remainingMs <= 0) {
     throw new AppError('COMMAND_FAILED', 'prepare ios-runner timed out', {

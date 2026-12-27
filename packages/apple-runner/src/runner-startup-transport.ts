@@ -6,7 +6,7 @@ import {
   AppError,
 } from '@agent-device/kernel/errors';
 import { Deadline, retryWithPolicy, classifyBootFailure, bootFailureHint } from './host.ts';
-import type { DeviceInfo } from '@agent-device/kernel/device';
+import { isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
 import type { BootFailureReason } from '@agent-device/provision-kit/boot-diagnostics';
 import {
   createRunnerCommandRouteResolver,
@@ -62,6 +62,24 @@ function buildRunnerSessionTerminalError(session: RunnerConnectionSession, port:
 }
 
 export const RUNNER_STARTUP_TIMEOUT_MS = 45_000;
+/**
+ * Physical Apple devices run `XCTAutomationSupport`'s 60-second `enabling automation mode`
+ * waiter during XCTest runner launch. Aborting `xcodebuild` at the 45-second simulator ceiling
+ * interrupts that handshake mid-flight and can leave on-device `testmanagerd` unresponsive until
+ * reboot; 75 seconds lets XCTest complete or surface its own error while staying below the
+ * 90-second default daemon request timeout.
+ */
+export const RUNNER_PHYSICAL_STARTUP_TIMEOUT_MS = 75_000;
+
+export function resolveDefaultRunnerStartupTimeoutMs(
+  device?: Pick<DeviceInfo, 'kind' | 'platform' | 'target' | 'appleOs'>,
+): number {
+  if (device && device.kind === 'device' && !isMacOs(device)) {
+    return RUNNER_PHYSICAL_STARTUP_TIMEOUT_MS;
+  }
+  return RUNNER_STARTUP_TIMEOUT_MS;
+}
+
 const RUNNER_CONNECT_ATTEMPT_INTERVAL_MS = 250;
 const RUNNER_CONNECT_RETRY_BASE_DELAY_MS = 300;
 const RUNNER_CONNECT_RETRY_MAX_DELAY_MS = 2_000;
@@ -76,7 +94,7 @@ export async function waitForRunner(
   endpoint: RunnerEndpoint,
   command: RunnerCommand,
   logPath?: string,
-  timeoutMs: number = RUNNER_STARTUP_TIMEOUT_MS,
+  timeoutMs: number = resolveDefaultRunnerStartupTimeoutMs(device),
   session?: RunnerConnectionSession,
   signal?: AbortSignal,
 ): Promise<Response> {
