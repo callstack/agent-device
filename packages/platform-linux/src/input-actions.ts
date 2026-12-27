@@ -90,7 +90,9 @@ export async function sendKey(
 
 // ydotool v1 button codes (Linux input event codes):
 //   0xC0 = BTN_LEFT with click flags, 0xC1 = BTN_RIGHT, 0xC2 = BTN_MIDDLE
-// These correspond to ydotool's packed button+action format.
+// These correspond to ydotool's packed button+action format: 0x40 is down, 0x80 is up.
+const YDOTOOL_LEFT_DOWN = '0x40';
+const YDOTOOL_LEFT_UP = '0x80';
 
 async function clickButton(
   provider: LinuxToolProvider,
@@ -182,10 +184,9 @@ export async function longPressLinux(
     await provider.sleep(durationMs);
     await xdotool(provider, 'mouseup', '1');
   } else {
-    // ydotool v1: use click --down / --up for press-hold
-    await ydotool(provider, 'click', '--down', '0xC0');
+    await ydotool(provider, 'click', YDOTOOL_LEFT_DOWN);
     await provider.sleep(durationMs);
-    await ydotool(provider, 'click', '--up', '0xC0');
+    await ydotool(provider, 'click', YDOTOOL_LEFT_UP);
   }
 }
 
@@ -216,11 +217,14 @@ export async function swipeLinux(
     await provider.sleep(durationMs);
     await xdotool(provider, 'mouseup', '1');
   } else {
-    // ydotool v1: use click --down / --up for drag
-    await ydotool(provider, 'click', '--down', '0xC0');
-    await ydotool(provider, 'mousemove', '--absolute', '-x', String(x2), '-y', String(y2));
+    // Relative, because ydotool's --absolute goes through the top-left corner first and would
+    // drag there. Both ends are truncated, because ydotool truncated the start in moveTo.
+    const dx = String(Math.trunc(x2) - Math.trunc(x1));
+    const dy = String(Math.trunc(y2) - Math.trunc(y1));
+    await ydotool(provider, 'click', YDOTOOL_LEFT_DOWN);
+    await ydotool(provider, 'mousemove', '-x', dx, '-y', dy);
     await provider.sleep(durationMs);
-    await ydotool(provider, 'click', '--up', '0xC0');
+    await ydotool(provider, 'click', YDOTOOL_LEFT_UP);
   }
 }
 
@@ -263,18 +267,14 @@ export async function scrollLinux(
       await xdotool(provider, 'click', '--repeat', String(stepCount), button);
     });
   } else {
-    // ydotool: wheel events use positive/negative values
-    if (direction === 'up' || direction === 'down') {
-      await runPacedScrollSteps(provider, scrollCount, options?.durationMs, async (stepCount) => {
-        const stepValue = direction === 'up' ? String(-stepCount) : String(stepCount);
-        await ydotool(provider, 'mousemove', '--wheel', '-y', stepValue);
-      });
-    } else {
-      await runPacedScrollSteps(provider, scrollCount, options?.durationMs, async (stepCount) => {
-        const stepValue = direction === 'left' ? String(-stepCount) : String(stepCount);
-        await ydotool(provider, 'mousemove', '--wheel', '-x', stepValue);
-      });
-    }
+    // ydotool rejects a wheel move without both axes; positive is up on -y and right on -x.
+    const axisSign = direction === 'up' || direction === 'right' ? 1 : -1;
+    const vertical = direction === 'up' || direction === 'down';
+    await runPacedScrollSteps(provider, scrollCount, options?.durationMs, async (stepCount) => {
+      const delta = String(axisSign * stepCount);
+      const [x, y] = vertical ? ['0', delta] : [delta, '0'];
+      await ydotool(provider, 'mousemove', '--wheel', '-x', x, '-y', y);
+    });
   }
   return scrollDurationResult(options);
 }

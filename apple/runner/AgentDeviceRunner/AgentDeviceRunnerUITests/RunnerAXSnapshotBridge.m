@@ -8,6 +8,8 @@ static NSString *const RunnerAXSnapshotOkKey = @"ok";
 static NSString *const RunnerAXSnapshotErrorKey = @"error";
 static NSString *const RunnerAXSnapshotRootKey = @"root";
 static NSString *const RunnerAXSnapshotTruncatedKey = @"truncated";
+// The native element reference of a node, present only until dropRepeatedChildrenOfNode: runs.
+static NSString *const RunnerAXSnapshotElementKey = @"element";
 
 NSString *const RunnerAXSnapshotDeepExtensionKey = @"deepExtension";
 NSString *const RunnerAXSnapshotDeepExtensionCallsKey = @"calls";
@@ -172,6 +174,8 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
                                                                       limit:customActionLimit
                                                                   rootFrame:rootFrame
                                                                    deadline:deadline];
+    // Frontier extension and action reads add published facts to nodes, so nodes compare only now.
+    [self dropRepeatedChildrenOfNode:rootNode];
 
     NSMutableDictionary *response = [NSMutableDictionary dictionaryWithDictionary:@{
       RunnerAXSnapshotOkKey: @YES,
@@ -188,6 +192,30 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
   } @catch (NSException *exception) {
     return [self failure:exception.reason ?: exception.name ?: @"AX snapshot bridge exception"];
   }
+}
+
+// An app can list one element twice under one parent. Only equal element references prove that:
+// distinct controls can share every published fact. A child is dropped when it equals the last kept
+// sibling with its reference, descendants included.
++ (void)dropRepeatedChildrenOfNode:(NSMutableDictionary *)node
+{
+  [node removeObjectForKey:RunnerAXSnapshotElementKey];
+  NSArray<NSMutableDictionary *> *children = node[@"children"];
+  NSMutableArray<NSMutableDictionary *> *kept = [NSMutableArray arrayWithCapacity:children.count];
+  NSMapTable<id, NSMutableDictionary *> *keptByElement =
+      children.count > 1 ? [NSMapTable strongToStrongObjectsMapTable] : nil;
+  for (NSMutableDictionary *child in children) {
+    id element = child[RunnerAXSnapshotElementKey];
+    [self dropRepeatedChildrenOfNode:child];
+    if (nil != element) {
+      if ([[keptByElement objectForKey:element] isEqual:child]) {
+        continue;
+      }
+      [keptByElement setObject:child forKey:element];
+    }
+    [kept addObject:child];
+  }
+  node[@"children"] = kept;
 }
 
 // Chains element-rooted snapshot requests from depth-capped frontier nodes. The AX server's depth
@@ -972,6 +1000,7 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
 
   *nodeCount += 1;
   NSMutableDictionary *result = [NSMutableDictionary dictionary];
+  result[RunnerAXSnapshotElementKey] = [self accessibilityElementForSnapshot:snapshot];
   result[@"type"] = [self numberValueForKey:@"elementType" snapshot:snapshot] ?: @0;
   result[@"identifier"] = [self stringValueForKey:@"identifier" snapshot:snapshot] ?: @"";
   result[@"label"] = [self stringValueForKey:@"label" snapshot:snapshot] ?: @"";

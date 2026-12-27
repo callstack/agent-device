@@ -2,7 +2,15 @@ import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { createLinuxHostStub, type LinuxHostStub } from '../toolbox.fixtures.ts';
 import { createLinuxToolProvider } from '../tool-provider.ts';
-import { fillLinux, pressLinux, scrollLinux, sendKey, typeLinux } from '../input-actions.ts';
+import {
+  fillLinux,
+  longPressLinux,
+  pressLinux,
+  scrollLinux,
+  sendKey,
+  swipeLinux,
+  typeLinux,
+} from '../input-actions.ts';
 import type { LinuxToolProvider } from '../tool-provider-types.ts';
 import { AppError } from '@agent-device/kernel/errors';
 
@@ -28,6 +36,16 @@ function calls(stub: LinuxHostStub): Array<[string, readonly string[]]> {
 
 function providerOf(stub: LinuxHostStub): LinuxToolProvider {
   return createLinuxToolProvider(stub.toolbox);
+}
+
+/** Records each sleep between the commands, so a test can assert what the button was held for. */
+function recordingSleep(stub: LinuxHostStub): LinuxToolProvider {
+  const { runCommand } = providerOf(stub);
+  return createLinuxToolProvider(stub.toolbox, {
+    sleep: async (milliseconds) => {
+      await runCommand('sleep', [String(milliseconds)]);
+    },
+  });
 }
 
 // ── xdotool ──────────────────────────────────────────────────────────────
@@ -112,20 +130,57 @@ test('typeLinux uses ydotool type', async () => {
   );
 });
 
+test('longPressLinux holds the left button between ydotool down and up codes', async () => {
+  const stub = waylandStub();
+  await longPressLinux(recordingSleep(stub), 100, 200, 900);
+
+  assert.deepEqual(calls(stub), [
+    ['ydotool', ['mousemove', '--absolute', '-x', '100', '-y', '200']],
+    ['ydotool', ['click', '0x40']],
+    ['sleep', ['900']],
+    ['ydotool', ['click', '0x80']],
+  ]);
+});
+
+test('swipeLinux drags by a relative move with the left button held on ydotool', async () => {
+  const stub = waylandStub();
+  await swipeLinux(recordingSleep(stub), 10, 40, 30, 20, 400);
+
+  assert.deepEqual(calls(stub), [
+    ['ydotool', ['mousemove', '--absolute', '-x', '10', '-y', '40']],
+    ['ydotool', ['click', '0x40']],
+    ['ydotool', ['mousemove', '-x', '20', '-y', '-20']],
+    ['sleep', ['400']],
+    ['ydotool', ['click', '0x80']],
+  ]);
+});
+
+test('swipeLinux reaches the truncated end of a fractional swipe on ydotool', async () => {
+  const stub = waylandStub();
+  await swipeLinux(recordingSleep(stub), 10.8, 20.2, 11.2, 19.9);
+
+  assert.deepEqual(calls(stub)[2], ['ydotool', ['mousemove', '-x', '1', '-y', '-1']]);
+});
+
 test('scrollLinux uses ydotool mousemove --wheel for vertical scroll', async () => {
   const stub = waylandStub();
   const result = await scrollLinux(providerOf(stub), 'up', { pixels: 80, durationMs: 1 });
 
-  assert.ok(
-    calls(stub).some(
-      ([cmd, args]) =>
-        cmd === 'ydotool' &&
-        (args as string[]).includes('mousemove') &&
-        (args as string[]).includes('--wheel') &&
-        (args as string[]).includes('-y'),
-    ),
-  );
+  const step = ['ydotool', ['mousemove', '--wheel', '-x', '0', '-y', '1']];
+  assert.deepEqual(calls(stub), [step, step]);
   assert.equal(result.durationMs, 1);
+});
+
+test.each([
+  ['up', '0', '5'],
+  ['down', '0', '-5'],
+  ['left', '-5', '0'],
+  ['right', '5', '0'],
+] as const)('scrollLinux %s sends both ydotool wheel axes', async (direction, x, y) => {
+  const stub = waylandStub();
+  await scrollLinux(providerOf(stub), direction);
+
+  assert.deepEqual(calls(stub), [['ydotool', ['mousemove', '--wheel', '-x', x, '-y', y]]]);
 });
 
 test('input synthesis refuses with TOOL_MISSING when the host has no tool for the display', async () => {

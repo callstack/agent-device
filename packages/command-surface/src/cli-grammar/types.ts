@@ -22,6 +22,7 @@ type PointInput = {
 
 export type CommandInput = Omit<InternalRequestOptions, 'batchSteps'> &
   Omit<Partial<CliFlags>, 'batchSteps'> & {
+    absent?: string;
     action?: string;
     amount?: number;
     app?: string;
@@ -55,6 +56,8 @@ export type CommandInput = Omit<InternalRequestOptions, 'batchSteps'> &
     permission?: string;
     predicate?: string;
     query?: string;
+    quietMs?: number;
+    ref?: string;
     retainPaths?: boolean;
     retentionMs?: number;
     // ADR 0012 decision 4 / migration step 5: replay-only resume. Named
@@ -65,6 +68,7 @@ export type CommandInput = Omit<InternalRequestOptions, 'batchSteps'> &
     scale?: number;
     selector?: string;
     source?: InternalRequestOptions['installSource'];
+    stable?: boolean;
     state?: string;
     text?: string;
     to?: PointInput;

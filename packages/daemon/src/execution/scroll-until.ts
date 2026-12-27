@@ -1,4 +1,7 @@
-import type { ScrollContainerTarget } from '@agent-device/contracts/scroll-command';
+import type {
+  ScrollCommandOptions,
+  ScrollContainerTarget,
+} from '@agent-device/contracts/scroll-command';
 import type { SnapshotResult } from '@agent-device/contracts/interactor-types';
 import type { ScrollDirection } from '@agent-device/contracts/scroll-gesture';
 import {
@@ -8,8 +11,7 @@ import {
 import { SCROLL_REASONS } from '@agent-device/contracts/scroll-reasons';
 import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
 import type { Platform, PublicPlatform } from '@agent-device/kernel/device';
-import type { SnapshotNode } from '@agent-device/kernel/snapshot';
-import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
+import type { Rect, SnapshotNode } from '@agent-device/kernel/snapshot';
 import { sparseCaptureQuality } from '@agent-device/selectors/absence-observation';
 import { createSnapshotVisibility } from '@agent-device/contracts/snapshot';
 import { evaluateIsPredicate } from '@agent-device/selectors';
@@ -29,7 +31,7 @@ import {
  *
  * One module beside the route that runs it. `scroll` reaches a device in exactly one place (ADR
  * 0019, `scroll-runtime.ts`), so there is no second caller to keep in agreement and no reason for
- * this to be a package surface. `scroll top`/`scroll bottom` borrow `scrollCaptureRefusal` from
+ * this to be a package surface. `scroll top`/`scroll bottom` borrow `readScrollCapture` from
  * here so both loops share one definition of readable without loading another module.
  */
 
@@ -50,6 +52,8 @@ export async function runScrollUntilVisible<TResult>(params: {
   selector: string;
   direction: ScrollDirection;
   platform: Platform | PublicPlatform;
+  /** Whether each pass measures the siblings that cover the list it hands to `scroll`. */
+  avoidOverlays: boolean;
   signal?: AbortSignal;
   passLimit?: number;
   capture: () => Promise<SnapshotResult>;
@@ -66,15 +70,17 @@ export async function runScrollUntilVisible<TResult>(params: {
       signal: params.signal,
       observe: capture,
       accept: (captured) => {
-        const refusal = scrollCaptureRefusal(captured);
-        if (refusal) throw scrollUntilCaptureError(direction, selector, refusal);
-        return captured.nodes as SnapshotNode[];
+        const read = readScrollCapture(captured);
+        if ('refused' in read) throw scrollUntilCaptureError(direction, selector, read.refused);
+        return read.nodes;
       },
       decide: async (nodes) => {
         if (await isSelectorVisible(nodes, selector, platform)) return { stop: true };
         // Horizontal scrolling has no edge analyzer and uses only the pass budget.
         if (!edge) return { stop: false };
-        const state = await readScrollEdgeState(nodes, edge, { avoidOverlays: platform === 'ios' });
+        const state = await readScrollEdgeState(nodes, edge, {
+          avoidOverlays: params.avoidOverlays,
+        });
         const container = state.containerRect && JSON.stringify([state.containerRect, state.scope]);
         if (container !== previousContainer) observedMovement = false;
         if (
@@ -106,6 +112,20 @@ export async function runScrollUntilVisible<TResult>(params: {
     if (!scrolled && error instanceof AppError) throw discloseDispatch(error, 'no');
     throw error;
   }
+}
+
+/**
+ * The list one default pass may be sized to. Absent when the request names its own distance or
+ * duration, when nothing was measured, or when a sibling covers part of the list: rows under it are
+ * not readable, so the height overstates what a pass may skip.
+ */
+export function defaultListPass(
+  options: ScrollCommandOptions,
+  target: ScrollContainerTarget | undefined,
+): { listPassRect?: Rect } {
+  const explicit = options.amount ?? options.pixels ?? options.durationMs;
+  if (explicit !== undefined || !target?.containerRect || target.startOccluders?.length) return {};
+  return { listPassRect: target.containerRect };
 }
 
 export function formatScrollUntilMessage(
@@ -150,33 +170,31 @@ async function isSelectorVisible(
 }
 
 /**
- * Whether a scroll capture can answer anything at all, for every scroll loop. Sparseness is the
+ * The nodes a scroll loop may read, or why the capture cannot answer at all. Sparseness is the
  * question absence assertions ask, answered by the same helper rather than a second definition of
  * readable. Truncation is deliberately NOT refused: a truncated tree is real and readable with its
  * tail missing, and refusing it would fail large screens where the answer is plainly in view.
  */
-export function scrollCaptureRefusal(result: SnapshotResult): ScrollCaptureRefusal | undefined {
-  const nodes = result.nodes;
+export function readScrollCapture(
+  result: SnapshotResult,
+): { refused: ScrollCaptureRefusal } | { nodes: SnapshotNode[] } {
+  const { nodes, backend, quality } = result;
   // Sparseness first: a backend that names why its tree is unusable (the Android helper's
   // presentation failure ships no nodes and a sparse verdict) gives the better answer.
-  const sparse = sparseCaptureQuality({
-    backend: result.backend as SnapshotState['backend'],
-    nodes: (nodes ?? []) as SnapshotNode[],
-    ...(result.quality ? { snapshotQuality: result.quality } : {}),
-  });
+  const sparse = sparseCaptureQuality({ backend, nodes: nodes ?? [], snapshotQuality: quality });
   if (sparse) {
-    return {
-      reason: 'sparse-tree',
-      detail: sparse.reason ?? 'the capture backend reported a sparse tree',
-    };
+    const detail = sparse.reason ?? 'the capture backend reported a sparse tree';
+    return { refused: { reason: 'sparse-tree', detail } };
   }
   if (nodes === undefined) {
-    return { reason: 'no-capture', detail: 'the capture returned no accessibility tree' };
+    const detail = 'the capture returned no accessibility tree';
+    return { refused: { reason: 'no-capture', detail } };
   }
   if (nodes.length === 0) {
-    return { reason: 'no-capture', detail: 'the capture returned an empty accessibility tree' };
+    const detail = 'the capture returned an empty accessibility tree';
+    return { refused: { reason: 'no-capture', detail } };
   }
-  return undefined;
+  return { nodes };
 }
 
 function scrollUntilNotFoundError(
@@ -192,7 +210,7 @@ function scrollUntilNotFoundError(
       selector,
       direction,
       passes,
-      hint: `Allow more gestures with --max-passes <n> (up to ${SCROLL_UNTIL_MAX_PASSES}), raise the step with an amount (scroll ${direction} 0.8 --until <selector>), or run snapshot -i to inspect the current screen.`,
+      hint: `Allow more gestures with --max-passes <n> (up to ${SCROLL_UNTIL_MAX_PASSES}), or run snapshot -i to inspect the current screen.`,
     },
   );
 }

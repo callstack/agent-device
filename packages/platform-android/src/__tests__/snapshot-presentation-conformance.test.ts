@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'vitest';
-import { buildUiHierarchySnapshot, parseUiHierarchyTree } from '../ui-hierarchy.ts';
+import { buildUiHierarchySnapshot } from '../ui-hierarchy.ts';
 import type { Rect, SnapshotQualityNote } from '@agent-device/kernel/snapshot';
+import { parseUiHierarchyXml } from './ui-hierarchy-fixtures.ts';
 
 type ConformanceNode = {
   index: number;
@@ -81,7 +82,7 @@ test('Android XML parsing and presentation match the shared acquisition-to-prese
 
   for (const testCase of fixture.cases) {
     const built = buildUiHierarchySnapshot(
-      parseUiHierarchyTree(conformanceXml(fixture, testCase.nodes)),
+      parseUiHierarchyXml(conformanceXml(fixture, testCase.nodes)),
       undefined,
       {
         ...(testCase.projection === 'raw' ? { raw: true } : {}),

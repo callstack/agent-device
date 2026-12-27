@@ -21,10 +21,10 @@ import {
   PLUGIN_REASONS,
   type BuildSupport,
   type Contribution,
+  type DeviceProviderContribution,
   type HostedAttachmentSupport,
   type PluginConnection,
   type PluginFailureReason,
-  type ProviderContribution,
 } from './contract.ts';
 import type { RegisteredConnection } from './connection.ts';
 import { createPluginHost, createReplaySetupHost } from './host.ts';
@@ -230,10 +230,10 @@ function hostedAttachmentsOf(slots: readonly Slot[]): Map<string, HostedAttachme
     if (candidate.package === undefined) continue;
     for (const claim of claims) {
       if (!('contribution' in claim) || claim.contribution.kind !== 'provider') continue;
-      const support = claim.contribution.hostedAttachment;
-      if (!support) continue;
+      if (!claim.contribution.hostedAttachment) continue;
+      const { hostedAttachment: support, credentials } = claim.contribution;
       const entries = byPackage.get(candidate.package) ?? [];
-      const { variables, byBackend } = claim.contribution.credentials;
+      const { variables, byBackend } = credentials;
       const credentialVariables = [
         ...new Set([...variables, ...Object.values(byBackend ?? {}).flat()]),
       ];
@@ -470,7 +470,8 @@ async function setUpClaim(
 ): Promise<void> {
   const contribution = claim.contribution;
   if (contribution.kind === 'provider') {
-    if (scope === 'all') await setUpProviderClaim(claim, contribution, host, policy);
+    if (scope === 'all' && contribution.setup)
+      await setUpProviderClaim(claim, contribution, host, policy);
     return;
   }
   if (contribution.kind === 'platform') {
@@ -690,7 +691,7 @@ function withConnectionHost(
 
 async function setUpProviderClaim(
   claim: Claim,
-  contribution: ProviderContribution,
+  contribution: DeviceProviderContribution,
   host: HostEnvironment,
   policy: PluginRegistryPolicy,
 ): Promise<void> {
@@ -813,7 +814,8 @@ function describeClaim(claim: ClaimEntry): PluginInventoryEntry[] {
   if ('dormant' in claim && claim.dormant !== undefined) {
     return [{ ...base, provider: claim.id, state: 'dormant', dormant: claim.dormant, credentials }];
   }
-  return [{ ...base, state: 'active', credentials }];
+  const buildsOnly = contribution?.kind === 'provider' && !contribution.setup;
+  return [{ ...base, state: 'active', credentials, ...(buildsOnly ? { buildsOnly } : {}) }];
 }
 
 function identityOfCandidate(candidate: PluginCandidate): {
@@ -827,7 +829,7 @@ function identityOfCandidate(candidate: PluginCandidate): {
 }
 
 function claimCredentials(contribution: Contribution | undefined) {
-  if (contribution?.kind !== 'provider') return NO_PLUGIN_CREDENTIALS;
+  if (contribution?.kind !== 'provider' || !contribution.setup) return NO_PLUGIN_CREDENTIALS;
   return {
     variables: [...contribution.credentials.variables],
     byBackend: Object.fromEntries(
