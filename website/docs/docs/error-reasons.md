@@ -110,6 +110,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `key_budget_exceeded` | The API key reached its spending limit. |
 | `member_budget_exceeded` | The team member reached their spending limit. |
 | `sponsored_budget_exceeded` | The sponsored budget the session or build would draw on is used up. |
+| `setup_required` | The cloud account has not finished setup, so it cannot start a session or build yet. |
 
 ### `click`
 
@@ -184,7 +185,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `vendor_unavailable` | A busy device or a provider outage can prevent a booking. A refused booking starts no session. A failed renewal leaves an established session running. A first connection that fails during renewal rolls back the new session. |
 | `client_upgrade_required` | The cloud service refuses this agent-device version for the request; upgrade agent-device and retry. |
 | `cloud_session_not_found` | The hosted broker could not find the session for the current credential. |
-| `setup_required` | The cloud account has not finished setup, so it cannot start a session yet. |
+| `setup_required` | The cloud account has not finished setup, so it cannot start a session or build yet. |
 | `connect_timeout` | The hosted session was not allocated, leased, or ready before the budget ran out; `details.stage` names the step. |
 | `connect_cancelled` | The caller interrupted connect before the hosted device was ready. |
 | `target_mismatch` | The hosted daemon reports no single booted device that matches the allocation. |
@@ -945,7 +946,7 @@ These reasons can come from more than one command.
 | `vendor_unavailable` | A busy device or a provider outage can prevent a booking. A refused booking starts no session. A failed renewal leaves an established session running. A first connection that fails during renewal rolls back the new session. |
 | `client_upgrade_required` | The cloud service refuses this agent-device version for the request; upgrade agent-device and retry. |
 | `cloud_session_not_found` | The hosted broker could not find the session for the current credential. |
-| `setup_required` | The cloud account has not finished setup, so it cannot start a session yet. |
+| `setup_required` | The cloud account has not finished setup, so it cannot start a session or build yet. |
 
 ### Command flags
 

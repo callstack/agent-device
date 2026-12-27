@@ -124,6 +124,11 @@ test.each([
   expect(sdk.createClient).not.toHaveBeenCalled();
 });
 
+test('refuses a folder outside the staged source', async () => {
+  const { prepare } = await staged({ 'package.json': expo }, { projectDir: '../outside' });
+  await expect(prepare()).rejects.toThrow(/inside the staged repository/);
+});
+
 test('redacts the machine token from compiler output and names a missing app', async () => {
   const { run, stream } = await staged({ 'package.json': expo });
   sdk.run.mockResolvedValue({ exitCode: 3 });

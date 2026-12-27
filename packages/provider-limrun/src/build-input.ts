@@ -46,10 +46,14 @@ export async function buildInput(request: BuildRequest): Promise<BuildInput> {
   if (maxMinutes > 60)
     refuse('The Limrun SDK waits at most one hour. Set --max-build-minutes to 60 or less.');
   if (projectDir === '.') return {};
+  return selectProject(sourceDir, stagedDir(projectDir));
+}
+
+function stagedDir(projectDir: string) {
   const dir = projectDir.split(path.sep).join('/');
   if (path.isAbsolute(dir) || dir.split('/').includes('..'))
     refuse('Select a folder inside the staged repository.');
-  return selectProject(sourceDir, dir);
+  return dir;
 }
 
 async function readManifest(sourceDir: string, dir: string) {
@@ -105,7 +109,7 @@ export async function machineInput(request: MachineBuildRequest): Promise<Machin
   const { sourceDir, projectDir, target } = request;
   if (request.platform !== 'ios') refuse('This builder supports only iOS.');
   checkFlag(request.configuration);
-  const dir = projectDir.split(path.sep).join('/');
+  const dir = stagedDir(projectDir);
   // React Native keeps package.json next to the ios folder.
   const root = path.posix.basename(dir) === 'ios' ? path.posix.dirname(dir) : dir;
   const manifest = await readable(root, () => readManifest(sourceDir, root));
