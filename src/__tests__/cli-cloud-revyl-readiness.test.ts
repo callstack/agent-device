@@ -378,3 +378,36 @@ test.each(['ios', 'android'] as const)(
     await run('close');
   },
 );
+
+test.each(['ios', 'android'] as const)(
+  'an attached Revyl %s session reports each device-credential refusal and sends nothing',
+  async (platform) => {
+    const env = { ...cloudEnv(), AGENT_DEVICE_HOME: mkdtempForTestSync('revyl-credential-') };
+    const { routed } = stubCloudAndRevyl(platform);
+    const options = { env, sendToDaemon: attachmentDaemon(env), hostedReadiness: false };
+    const run = (...argv: string[]) => runCliCapture([...argv, '--json'], options);
+    expect((await run('connect', 'cloud', '--platform', platform)).code).toBeNull();
+    expect((await run('open', app, '--no-snapshot')).code).toBeNull();
+
+    const before = routed.length;
+    for (const args of [
+      ['appearance', 'dark'],
+      ['location', 'set', '43.65', '-79.38'],
+      ['location', 'on'],
+      ['permission', 'grant', 'camera', '--app', app],
+      ['clear-app-state', '--app', app],
+    ]) {
+      const refused = await run('settings', ...args);
+      expect(refused.code, args.join(' ')).toBe(1);
+      expect(refused.calls.map(({ command }) => command)).toContain('settings');
+      expect(JSON.parse(refused.stdout).error, refused.stdout).toMatchObject({
+        code: 'UNSUPPORTED_OPERATION',
+        details: { reason: 'provider-device-credential-limit' },
+        hint: expect.stringContaining('account credential'),
+      });
+    }
+    expect(routed.slice(before)).toEqual([]);
+    expect((await run('snapshot')).code).toBeNull();
+    expect(routed.slice(before).map(({ path }) => path)).toEqual(['GET hierarchy']);
+  },
+);
