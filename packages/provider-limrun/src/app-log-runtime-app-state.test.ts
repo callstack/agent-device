@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
 import type { DeviceInfo } from '@agent-device/kernel/device';
+import type { AppStateRuntimeResult } from '@agent-device/contracts/app-state-runtime';
 import { createLimrunPlatformRuntimeOwner } from './app-log-runtime.ts';
 import {
   limrunIosSimulator as device,
@@ -74,7 +75,9 @@ test('iOS appstate propagates a failed runner read instead of falling back to th
 });
 
 test('an Android exit-confirmation read forwards the requested app ID to the session read', async () => {
-  const getAppState = vi.fn(async () => ({ applicationState: 'notRunning' }));
+  const getAppState = vi.fn(async (): Promise<AppStateRuntimeResult> => ({
+    applicationState: 'notRunning',
+  }));
   const owner = createLimrunPlatformRuntimeOwner(limrunOwnerOptions({ getAppState }));
   const binding = await owner.bind({ device: androidDevice, intent: { kind: 'ordinary' }, scope });
   await expect(
