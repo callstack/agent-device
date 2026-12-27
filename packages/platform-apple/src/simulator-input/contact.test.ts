@@ -382,3 +382,66 @@ test('abort during a reused pass sends EOF and waits for cancellation', async ()
   assert(isRequestCanceledError(error));
   assert.equal(error.details?.delivery, 'cancelled');
 });
+
+test('a tap after a scroll reuses the sender but only listens to the current request', async () => {
+  const runtime = new AbortController();
+  const first = new AbortController();
+  const next = new AbortController();
+  const run = helper();
+  const pass = sendSimulatorContact({
+    ...TAP,
+    runtimeLifetime: runtime.signal,
+    signal: first.signal,
+    settledScroll: true,
+    points: [
+      { x: 10, y: 80, ms: 0 },
+      { x: 10, y: 20, ms: 250 },
+    ],
+  });
+  await run.started;
+  run.reply(COMPLETE);
+  await pass;
+  const tap = sendSimulatorContact({
+    ...TAP,
+    runtimeLifetime: runtime.signal,
+    signal: next.signal,
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  first.abort();
+  assert.equal(run.inputEnded(), false);
+  assert.equal(vi.mocked(runCmdBackground).mock.calls.length, 1);
+  assert.deepEqual(
+    run
+      .sent()
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line).settled),
+    [true, false],
+  );
+  run.reply(COMPLETE);
+  await tap;
+  runtime.abort();
+  assert.equal(run.inputEnded(), true);
+  await run.answer('');
+});
+
+test.each([{ expectedPid: 43 }, { udid: UDID.replace(/1$/, '2') }])(
+  'a different target retires the idle sender before dispatch (%j)',
+  async (change) => {
+    const runtime = new AbortController();
+    const first = helper();
+    const tap = sendSimulatorContact({ ...TAP, runtimeLifetime: runtime.signal });
+    await first.started;
+    first.reply(COMPLETE);
+    await tap;
+    const second = helper();
+    const again = sendSimulatorContact({ ...TAP, ...change, runtimeLifetime: runtime.signal });
+    await second.started;
+    assert.equal(first.inputEnded(), true);
+    await first.answer('');
+    second.reply(COMPLETE);
+    await again;
+    runtime.abort();
+    await second.answer('');
+  },
+);

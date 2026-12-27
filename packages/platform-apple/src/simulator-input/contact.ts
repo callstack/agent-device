@@ -20,6 +20,8 @@ export type SimulatorContact = Readonly<{
   /** Ends a scroll so that its content rests where the finger left it. Only the two end points count. */
   settledScroll: boolean;
   signal?: AbortSignal;
+  /** A local runtime may keep one idle sender between commands until shutdown. */
+  runtimeLifetime?: AbortSignal;
 }>;
 
 /** What the helper proved. Anything but `none` may have acted on the app. */
@@ -159,12 +161,16 @@ async function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined
 type Helper = Readonly<{ binary: string; toolchain: DisplayToolchain; plan: string }>;
 type Supervisor = ReturnType<typeof launchSupervisor>;
 
-// Only a single request can reuse its idle supervisor and sender. The display check,
-// foreground check and delivery receipts are new for every pass.
+// A parked process holds no pending command. Each new plan needs fresh display,
+// foreground and delivery checks. Without a runtime owner, reuse is request-local.
 const idle = new WeakMap<AbortSignal, Supervisor>();
 const IDLE_MS = 2500;
 
-function launchSupervisor(contact: SimulatorContact, helper: Helper, sequence: boolean) {
+function launchSupervisor(
+  contact: SimulatorContact,
+  helper: Helper,
+  scope: AbortSignal | undefined,
+) {
   const lifetime = new AbortController();
   const { child, wait } = runCmdBackground(
     'xcrun',
@@ -172,7 +178,7 @@ function launchSupervisor(contact: SimulatorContact, helper: Helper, sequence: b
       'spawn',
       contact.udid,
       helper.binary,
-      ...(sequence ? ['scroll'] : []),
+      ...(scope ? ['scroll'] : []),
     ]),
     {
       stdio: ['pipe', 'pipe', 'ignore'],
@@ -195,7 +201,6 @@ function launchSupervisor(contact: SimulatorContact, helper: Helper, sequence: b
       clearTimeout(killTimer);
       detach();
     });
-  const scope = sequence ? contact.signal : undefined;
   // The active pass removes its own abort listener after parking.
   const retire = () => stop();
   function detach() {
@@ -215,6 +220,7 @@ function launchSupervisor(contact: SimulatorContact, helper: Helper, sequence: b
     stop,
     detach,
     udid: contact.udid,
+    expectedPid: contact.expectedPid,
     binary: helper.binary,
     park() {
       if (!scope || scope.aborted || exited || killTimer || idle.has(scope)) return stop();
@@ -229,13 +235,19 @@ function launchSupervisor(contact: SimulatorContact, helper: Helper, sequence: b
 async function runHelper(contact: SimulatorContact, helper: Helper): Promise<Report> {
   const { signal } = contact;
   if (signal?.aborted) return { ok: false, delivery: 'none', reason: 'stopped' };
-  const scope = contact.settledScroll ? signal : undefined;
+  const scope = contact.runtimeLifetime ?? (contact.settledScroll ? signal : undefined);
+  if (scope?.aborted) return { ok: false, delivery: 'none', reason: 'stopped' };
   const previous = scope && idle.get(scope);
   previous?.detach();
   let supervisor = previous;
-  if (!supervisor || supervisor.udid !== contact.udid || supervisor.binary !== helper.binary) {
+  if (
+    !supervisor ||
+    supervisor.udid !== contact.udid ||
+    supervisor.binary !== helper.binary ||
+    (contact.runtimeLifetime && supervisor.expectedPid !== contact.expectedPid)
+  ) {
     previous?.stop();
-    supervisor = launchSupervisor(contact, helper, !!scope);
+    supervisor = launchSupervisor(contact, helper, scope);
   }
   const { child, done, stop } = supervisor;
   const line = Promise.withResolvers<void>();
@@ -248,13 +260,20 @@ async function runHelper(contact: SimulatorContact, helper: Helper): Promise<Rep
   child.stdout?.on('data', receive);
   const deadline = setTimeout(stop, HELPER_MARGIN_MS + contact.points.at(-1)!.ms);
   signal?.addEventListener('abort', stop, { once: true });
+  contact.runtimeLifetime?.addEventListener('abort', stop, { once: true });
   try {
     child.stdin?.write(`${helper.plan}\n`);
     await Promise.race([done, line.promise]);
     if (child.pid === undefined)
       return { ok: false, delivery: 'none', reason: 'helper-not-started' };
     const report = readReport(output);
-    if (scope && report.ok && report.delivery === 'complete' && !scope.aborted) {
+    if (
+      scope &&
+      report.ok &&
+      report.delivery === 'complete' &&
+      !scope.aborted &&
+      !signal?.aborted
+    ) {
       supervisor.park();
     } else {
       stop();
@@ -265,6 +284,7 @@ async function runHelper(contact: SimulatorContact, helper: Helper): Promise<Rep
     child.stdout?.off('data', receive);
     clearTimeout(deadline);
     signal?.removeEventListener('abort', stop);
+    contact.runtimeLifetime?.removeEventListener('abort', stop);
   }
 }
 

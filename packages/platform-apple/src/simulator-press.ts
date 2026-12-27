@@ -18,6 +18,7 @@ export function bindNativeSimulatorPress(
   device: DeviceInfo,
   signal: AbortSignal,
   route: Pick<AppleSnapshotRoute, 'captureForegroundOwner' | 'nativeHitTest'>,
+  runtimeLifetime?: AbortSignal,
 ): Pick<PlatformRuntimeOperations, 'tapPoint' | 'querySelector'> {
   // The shared press guard compares the measured receiver with the requested target.
   // Bind its reading to one dispatch and recheck the receiver before contact.
@@ -143,6 +144,7 @@ export function bindNativeSimulatorPress(
           { ...point, ms: 50 },
         ],
         settledScroll: false,
+        runtimeLifetime,
         signal,
       });
     },

@@ -166,3 +166,44 @@ The new helper also selected row 24 with the keyboard visible and in both
 down, cancel with no further input for three seconds. A new search and
 press selected row 1. No runner was installed at the end. This comparison
 did not repeat the loaded-image audit.
+
+## Keeping the sender for the next press
+
+Compare the checkout CLI at `c19d095956` with runtime reuse and the same
+e2e engine at `7c5e40ba`. Use the fixture and timing boundaries above.
+The runtime can park one confirmed sender for 2.5 seconds between commands.
+A new device, app PID or helper binary requires a new process. Every tap
+still needs its own receiver probe, second hit test and delivery receipts.
+
+For direct taps, select rows 4, 7, 3, 6, 2, 5, 8 and 4 without scrolling.
+For e2e, call the locator tap without scrollUntilVisible. Include the
+first press. In the repeated run the median was 1,404 ms before reuse,
+450 ms with reuse and 105 ms for e2e. The first run measured 1,672,
+383 and 97 ms respectively, with host load rising during the control.
+The first press with reuse in the repeat took 1,854 ms. Idle reuse does
+not remove the initial launch.
+
+For each seven-target sequence above, exclude the first, already visible
+row when calculating the post-scroll press median. Across 18 presses
+in three complete sequences per build, the medians were 1,614 ms before
+reuse, 958 ms with reuse and 261 ms for e2e. The post-gesture stability
+checks remain enabled. The CLI includes client startup, unlike e2e.
+
+Total search and press times in seconds, including the first target:
+
+| Sequence | Previous | Reuse | e2e |
+| --- | ---: | ---: | ---: |
+| Seven targets, first | 30.471 | 17.486 | 16.600 |
+| Seven targets, reversed order | 26.616 | 23.050 | 20.220 |
+| Seven targets, repeat | 24.144 | 17.444 | 19.032 |
+| Rows 92 and 3 | 16.874 | 15.143 | 17.054 |
+| Rows 92 and 3, reversed order | 16.127 | 13.827 | 17.195 |
+
+All completed sequences selected the requested rows. One additional
+control stopped at row 1 with target_receiver_unconfirmed and sent no tap.
+Use the replacement run for the last complete control. Host load varied.
+The reversed seven-target run includes a 4,606 ms row 5 press during
+a load spike. Do not infer a general speed ranking from one UIKit screen.
+The keyboard and both 400 ms stall scenarios selected row 24. Interrupting
+the second drag cancelled it and the subsequent row 1 press worked.
+No runner was installed at teardown. The loaded-image audit was not repeated.

@@ -189,6 +189,7 @@ function appInventoryFacts(device: DeviceInfo) {
 export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformRuntimeOwner {
   const appLogs = createAppleAppLogRuntime(host);
   const snapshotRoute = createAppleSnapshotRoute(host);
+  const simulatorInput = new AbortController();
   const display = createSimulatorDisplayRuntime();
   // A daemon setting, read on the first macOS device and kept for the owner's lifetime so facts and
   // bindings agree on it. Other Apple devices never read it, so a bad value cannot fail them.
@@ -274,6 +275,7 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
             request.device,
             request.scope.signal,
             snapshotRoute,
+            simulatorInput.signal,
           )
         : undefined;
       const recordingFacts = facts.operations.screenRecordingStart;
@@ -431,6 +433,7 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
                         expectedPid,
                         points,
                         settledScroll: true,
+                        runtimeLifetime: simulatorInput.signal,
                         signal,
                       }),
                   );
@@ -544,6 +547,7 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
       }) satisfies DeviceBinding<PlatformRuntimeOperations>;
     },
     shutdown: async () => {
+      simulatorInput.abort();
       await Promise.all([appLogs.shutdown(), snapshotRoute.shutdown(), display.close()]);
     },
   });
