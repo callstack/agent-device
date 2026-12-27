@@ -1,5 +1,5 @@
 import { beforeEach, expect, test } from 'vitest';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, createRequestCanceledError } from '@agent-device/kernel/errors';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { AndroidImeHelperArtifact } from './helper-artifacts.ts';
 import type { AndroidAdbExecutor } from './adb-transport.ts';
@@ -152,6 +152,36 @@ test('an unreadable switch confirmation preserves the restore target and marker'
   expect(state.settings.get('default_input_method')).toBe(HELPER_SERVICE);
   expect(state.settings.get('agent_device_ime_helper_previous_ime')).toBe('com.samsung/.Keyboard');
   expect(host.markerStore.get(STATE_DIR)?.has(DEVICE.id)).toBe(true);
+});
+
+test.each([
+  {
+    failure: new AppError('COMMAND_FAILED', 'adb timed out', { timeoutMs: 1, hint: 'retry' }),
+    details: {
+      reason: 'android_test_ime_activation_failed',
+      phase: 'test-ime-activation',
+      hint: 'retry',
+      adbFailure: 'timeout',
+    },
+  },
+  { failure: createRequestCanceledError(), details: createRequestCanceledError().details },
+])('a switch that throws $failure.message keeps the recovery records', async (row) => {
+  const host = activationHost();
+  const state: FakeImeDeviceState = {
+    settings: new Map([['default_input_method', 'com.samsung/.Keyboard']]),
+  };
+  const adb = fakeImeDeviceAdb(state);
+  const failure = await withDeviceAdb(async (args) => {
+    if (args[1] === 'ime' && args[2] === 'set') throw row.failure;
+    return await adb(args);
+  }, activate).catch((error: unknown) => error);
+
+  expect(failure).toBe(row.failure);
+  expect(failure).toMatchObject({ code: row.failure.code, details: row.details });
+  expect(row.failure.details?.phase).toBe(row.details?.phase);
+  expect(state.settings.get('agent_device_ime_helper_previous_ime')).toBe('com.samsung/.Keyboard');
+  expect(host.markerStore.get(STATE_DIR)?.has(DEVICE.id)).toBe(true);
+  expect(isAndroidTestImeActive(DEVICE)).toBe(false);
 });
 
 test('a switch that never takes effect rolls back records and claims nothing', async () => {

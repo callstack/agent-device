@@ -17,6 +17,7 @@ import {
   asAppError,
   discloseDispatch,
   REQUEST_CANCELED_REASONS,
+  type ReasonTable,
 } from '@agent-device/kernel/errors';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { bootFailureHint } from '@agent-device/provision-kit/boot-diagnostics';
@@ -27,6 +28,7 @@ import {
   resolveAndroidAdbExecutor,
   runAdbShell,
 } from '../adb-executor.ts';
+import { withFailureReason } from '../adb-failure.ts';
 import {
   androidBootFailureReason,
   buildAndroidBootError,
@@ -35,6 +37,10 @@ import {
 
 const BOOT_TIMEOUT_MS = 120_000;
 const POLL_MS = 1_000;
+const ANDROID_READINESS_REASONS = {
+  // The boot state of the selected Android device could not be read, so the open did not start.
+  probeFailed: { reason: 'android-readiness-probe-failed' },
+} as const satisfies ReasonTable<'open'>;
 
 export async function confirmAndroidDeviceOnline(
   host: AndroidReadinessHost,
@@ -66,7 +72,10 @@ export async function confirmAndroidDeviceOnline(
         failure,
       );
     default:
-      throw discloseDispatch(failure, 'no');
+      throw discloseDispatch(
+        withFailureReason(failure, ANDROID_READINESS_REASONS.probeFailed.reason, 'readiness-probe'),
+        'no',
+      );
   }
 }
 

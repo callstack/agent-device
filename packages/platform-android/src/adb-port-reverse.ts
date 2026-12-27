@@ -27,10 +27,12 @@ export type AndroidExecPortReverseOptions = Readonly<{
   noRebind?: boolean;
 }>;
 
-/** Why an owner-tracked port reverse refuses to touch the device's mapping table. */
-const PORT_REVERSE_REASONS = {
+/** Why an owner-tracked port reverse left the device's mapping table without the mapping. */
+export const PORT_REVERSE_REASONS = {
   // The endpoint already has a device mapping, which a `--no-rebind` reverse never replaces.
   rebindRefused: { reason: 'android_port_reverse_rebind_refused', commands: ['open'] },
+  // `adb reverse` for the Metro port or for the port of a localhost URL failed before the launch.
+  reverseFailed: { reason: 'android-localhost-reverse-failed', commands: ['open'] },
 } as const satisfies ReasonTable<'android adb port reverse'>;
 type ReverseManager = AndroidPortReverseProvider & {
   acquire(mapping: AndroidPortReverseMapping & { ownerId: string }): Promise<() => Promise<void>>;

@@ -70,6 +70,27 @@ test.each(['device', 'emulator'] as const)(
   },
 );
 
+test.each([
+  { listed: '', reason: 'android-localhost-reverse-failed', phase: 'metro-reverse' },
+  { listed: 'host tcp:8085 tcp:9000', reason: 'android_port_reverse_rebind_refused' },
+])('types a failed Metro reverse as $reason', async ({ listed, reason, phase }) => {
+  bindAndroidAdbHostStub();
+  const device = { platform: 'android', id: 'target', name: 'Android', kind: 'device' } as const;
+  const exec = async (args: readonly string[]) =>
+    args[1] === '--list'
+      ? { exitCode: 0, stdout: listed, stderr: '' }
+      : { exitCode: 1, stdout: '', stderr: 'error: device offline' };
+  const failure = await withAndroidAdbProvider({ exec }, { serial: device.id }, () =>
+    forwardAndroidMetro(device, 8085),
+  ).catch((error: unknown) => error);
+  expect(failure).toMatchObject({ code: 'COMMAND_FAILED', details: { reason } });
+  if (!phase) return expect(failure).not.toHaveProperty('details.phase');
+  expect(failure).toMatchObject({
+    message: 'Failed to ensure Android port reverse tcp:8085',
+    details: { phase, adbFailure: 'device_offline', exitCode: 1, hint: expect.any(String) },
+  });
+});
+
 const mapping = { local: 'tcp:8085', remote: 'tcp:8085', ownerId: 'session' } as const;
 test.each(['tcp:8085', 'tcp:9000'])(
   'a refused no-rebind borrows only an identical mapping (%s)',

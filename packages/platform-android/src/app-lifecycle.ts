@@ -9,11 +9,12 @@ import type { ApplicationLaunchReport } from '@agent-device/contracts/interactor
 import { isDeepLinkTarget, localhostUrlPort } from '@agent-device/contracts/command';
 
 import { waitForAndroidBoot } from './emulator-lifecycle.ts';
-import { ANDROID_LOCALHOST_URL_REVERSE_OWNER } from './adb-port-reverse.ts';
+import { ANDROID_LOCALHOST_URL_REVERSE_OWNER, PORT_REVERSE_REASONS } from './adb-port-reverse.ts';
 import { runAndroidShell } from './adb.ts';
 import {
   isMissingAdbDeviceRefusal,
   throwIfAdbDeviceMissing,
+  withFailureReason,
   withRequiredAdbDevice,
 } from './adb-failure.ts';
 import type { AndroidAdbExecutorResult } from './adb-transport.ts';
@@ -33,12 +34,17 @@ import {
 } from './window-state.ts';
 
 /** The `open` refusals this module states in `error.details.reason`. */
-const ANDROID_APP_OPEN_REASONS = {
+export const ANDROID_APP_OPEN_REASONS = {
   // The `--activity` value is not an Android component name.
   invalidActivityComponent: { reason: 'invalid-android-activity-component' },
   // The app the helper launched never reached the foreground before the launch budget ran out.
   launchNotForeground: { reason: 'android-launch-not-foreground' },
+  // The helper reported no started or dispatched launch for the application.
+  helperLaunchFailed: { reason: 'android-helper-launch-failed' },
+  // Opening the target failed for no more specific reason, such as a failed `am start`.
+  appLaunchFailed: { reason: 'android-app-launch-failed' },
 } as const satisfies ReasonTable<'open'>;
+const ANDROID_HELPER_LAUNCH_PHASE = 'helper-launch';
 
 /**
  * The `close` refusals this module states in `error.details.reason`. `open --relaunch` stops the app
@@ -122,10 +128,14 @@ async function ensureAndroidLocalhostReverse(
     const details = {
       localPort: endpoint.replace('tcp:', ''),
       operation: `adb reverse ${endpoint} ${endpoint}`,
+      reason: PORT_REVERSE_REASONS.reverseFailed.reason,
+      phase: 'localhost-reverse',
     };
     if (error instanceof AppError) {
       Object.assign(details, {
-        reason: error.details?.reason,
+        reason: error.details?.reason ?? details.reason,
+        adbFailure: error.details?.adbFailure,
+        exitCode: error.details?.exitCode,
         hint: error.details?.hint,
         diagnosticId: error.details?.diagnosticId,
         logPath: error.details?.logPath,
@@ -208,7 +218,10 @@ export async function openAndroidApp(
   signal.throwIfAborted();
   const result = await withRequiredAdbDevice(device.id, () =>
     startAndroidApp(device, app, { ...options, signal }),
-  );
+  ).catch((error: unknown) => {
+    // No `COMMAND_FAILED` leaves an open without a reason.
+    throw withFailureReason(error, ANDROID_APP_OPEN_REASONS.appLaunchFailed.reason, 'app-launch');
+  });
   signal.throwIfAborted();
   const { otherLauncherActivities } = result;
   return {
@@ -287,6 +300,8 @@ async function tryAndroidHelperLaunch(
   if (/^Status: ok\r?$/m.test(stdout)) return launch;
   if (!isDispatchedAndroidLaunchTimeout(launch, packageName)) {
     throw new AppError('COMMAND_FAILED', 'Android helper could not launch the application', {
+      reason: ANDROID_APP_OPEN_REASONS.helperLaunchFailed.reason,
+      phase: ANDROID_HELPER_LAUNCH_PHASE,
       packageName,
       stdout,
     });
@@ -297,6 +312,7 @@ async function tryAndroidHelperLaunch(
       'Android helper launch timed out before the application reached the foreground',
       {
         reason: ANDROID_APP_OPEN_REASONS.launchNotForeground.reason,
+        phase: ANDROID_HELPER_LAUNCH_PHASE,
         packageName,
         stdout,
         timeoutMs: ANDROID_HELPER_OPEN_TIMEOUT_MS,
