@@ -10,6 +10,7 @@ import {
   booleanField,
   enumSchema,
   integerField,
+  snapshotDepthField,
   numberSchema,
   objectSchema,
   optionField,
@@ -44,7 +45,7 @@ const snapshotCommandMetadata = defineFieldCommandMetadata(
   snapshotCommandDescription,
   {
     interactiveOnly: booleanField(),
-    depth: integerField(),
+    depth: snapshotDepthField(),
     scope: stringField(),
     raw: booleanField(),
     customActions: optionField('snapshotCustomActions'),

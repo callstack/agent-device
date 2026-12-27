@@ -9,7 +9,7 @@ import {
   booleanSchema,
   constSchema,
   enumSchema,
-  integerField,
+  snapshotDepthField,
   jsonSchemaField,
   numberSchema,
   objectSchema,
@@ -70,7 +70,7 @@ const diffCommandDescription =
 const diffCommandMetadata = defineFieldCommandMetadata(DIFF_COMMAND_NAME, diffCommandDescription, {
   kind: requiredField(jsonSchemaField<'snapshot'>({ type: 'string', const: 'snapshot' })),
   interactiveOnly: booleanField(),
-  depth: integerField(),
+  depth: snapshotDepthField(),
   scope: stringField(),
   raw: booleanField(),
 });
