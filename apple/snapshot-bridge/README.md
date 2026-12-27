@@ -96,10 +96,32 @@ The snapshot API reports the frames of an app that runs in an iPadOS window
 (Windowed Apps or Stage Manager) relative to that window, not to the screen.
 Before acquisition, the reader compares the AXRuntime frame of the primary app
 with the frame of the system app. Both frames use the native space of the
-screen, also in landscape. If they differ, the reader returns `app-window-not-full-screen` without
-the app tree. Like an ownership refusal, this is evidence about the screen, so
+screen, also in landscape. If they differ, and no lit secondary panel explains the difference, the
+reader returns `app-window-not-full-screen` without the app tree. Like an ownership refusal, this is evidence about the screen, so
 the route sends only that capture to XCTest. If the runtime cannot report either
 frame, the reader keeps the capture.
+
+On an unfolded iPhone Duo, the app fills the inner panel, but the system app keeps the box of the dark
+outer panel. Only when the frames differ, the reader measures the built-in panels in its own process:
+`CADisplay` for size and `BLSBacklight` for power, the guest sources of ADR 0025. The app is full screen
+only if all of these conditions are true:
+
+- Exactly one panel is lit, and it is not the primary panel.
+- The system app's frame fills the primary panel in one scale.
+- The app's frame fills the lit panel in the same scale.
+
+During a fold, both panels are lit, so the reader refuses.
+For such a read, the reader keeps the identity of the accepted panel, and proves the same panel again before each
+continuation and after acquisition. If the app then fills another panel, the reader refuses the read.
+The two frames stay upright when the interface turns, but the app's windows turn.
+If the lit panel reports `rot90` or `rot270`, the reader returns `window-coordinate-space-unresolved` before
+it reads the tree, and landscape stays on XCTest.
+`CADisplay` caches this orientation, so the reader updates that panel's display before each read of it.
+The reader reads the orientation only of the secondary panel that the app fills, never on another frame mismatch.
+An unknown orientation proves nothing. The reader then reads the tree, and returns the same refusal if the first
+window does not span the upright panel.
+The host cannot replace this check: it accepts a turned SwiftUI app and a Split View pane, because neither has a
+window that is the quarter turn of the viewport that the host reads.
 
 ## Remote content
 
