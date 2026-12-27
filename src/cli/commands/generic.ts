@@ -4,8 +4,7 @@ import {
   routeResponseWarnings,
   type CliOutput,
 } from '@agent-device/command-output';
-import { findCommandMetadata, type CommandName } from '@agent-device/command-surface';
-import type { ReplaySuiteResult } from '@agent-device/contracts/replay';
+import { findCommandMetadata } from '@agent-device/command-surface';
 import type { CliFlags } from '@agent-device/contracts/command';
 import { readCommandMessage } from '@agent-device/kernel/success-text';
 import { isNonDefaultResponseLevel } from '@agent-device/kernel/contracts';
@@ -14,7 +13,6 @@ import type { ClientBackedCliCommandName } from './client-backed.ts';
 import type { ClientCommandParams } from './router-types.ts';
 import type { CommandRequestResult, LeaseDevice } from '@agent-device/contracts/client';
 import { isRecord } from '@agent-device/kernel/record';
-import { exitAfterFlush } from '../process-exit.ts';
 
 export async function runGenericClientBackedCommand({
   command,
@@ -22,8 +20,6 @@ export async function runGenericClientBackedCommand({
   flags,
   client,
   host,
-  debug,
-  replayTestReporterRuntime,
   commandProgress,
   leaseDevice,
 }: ClientCommandParams & { command: ClientBackedCliCommandName }): Promise<boolean> {
@@ -40,8 +36,7 @@ export async function runGenericClientBackedCommand({
       ? withLeaseDevice(formatted, leaseDevice)
       : formatted;
   // Default formatters can drop fields from leveled payloads such as snapshot digests.
-  // Test suites keep the same shape at every level and need reporters to set the exit code.
-  if (command !== 'test' && isNonDefaultResponseLevel(flags.responseLevel)) {
+  if (isNonDefaultResponseLevel(flags.responseLevel)) {
     const leveled =
       command === 'open' && leaseDevice && isRecord(result)
         ? { ...result, lease: { device: leaseDevice } }
@@ -52,12 +47,7 @@ export async function runGenericClientBackedCommand({
   if (cliOutput) {
     await writeCliOutput(flags, cliOutput);
   } else {
-    const exitCode = await writeGenericCliOutput(command, flags, result, {
-      debug,
-      replayTestReporterRuntime,
-    });
-    // #1596: the suite summary is what a piped caller reads; exit only after it reaches the pipe.
-    if (exitCode !== 0) await exitAfterFlush(exitCode);
+    await writeGenericCliOutput(command, flags, result);
   }
   return true;
 }
@@ -66,33 +56,17 @@ async function writeGenericCliOutput(
   command: ClientBackedCliCommandName,
   flags: CliFlags,
   data: CommandRequestResult,
-  options: Pick<ClientCommandParams, 'debug' | 'replayTestReporterRuntime'> = {},
-): Promise<number> {
-  if (command === 'test') {
-    // Lazy: keeps the replay test reporting runtime off every other command's path.
-    return import('../replay-test/reporting.ts').then(({ renderReplayTestResponse }) =>
-      renderReplayTestResponse({
-        suite: data as ReplaySuiteResult,
-        debug: options.debug,
-        verbose: flags.verbose,
-        json: flags.json,
-        reporter: flags.reporter,
-        reportJunit: flags.reportJunit,
-        reporterRuntime: options.replayTestReporterRuntime,
-      }),
-    );
-  }
+): Promise<void> {
   // A command with no formatter still owes the response's warnings: it renders through the same
   // router, on the stream its descriptor says its caller reads (#2682).
   await writeCliOutput(
     flags,
     routeResponseWarnings(
-      { data, text: readCommandMessage(data as Record<string, unknown> | undefined) },
+      { data, text: readCommandMessage(isRecord(data) ? data : undefined) },
       data,
-      responseWarningRoute(findCommandMetadata(command as CommandName)),
+      responseWarningRoute(findCommandMetadata(command)),
     ),
   );
-  return 0;
 }
 
 /** Adds the device a proxy backend granted for the lease's device spec to the `open` output. */

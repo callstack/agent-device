@@ -18,6 +18,7 @@ const dedicatedCliCommandHandlerLoaders = {
   proxy: async () => (await import('./proxy.ts')).proxyCommand,
   takeover: async () => (await import('./takeover.ts')).takeoverCommand,
   replay: async () => (await import('./replay.ts')).replayCommand,
+  test: async () => (await import('./test.ts')).testCommand,
   screenshot: async () => (await import('./screenshot.ts')).screenshotCommand,
   diff: async () => (await import('./screenshot.ts')).diffCommand,
   record: async () => (await import('./recording.ts')).recordingCommand,
