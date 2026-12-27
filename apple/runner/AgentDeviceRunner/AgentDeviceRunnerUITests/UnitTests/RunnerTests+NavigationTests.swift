@@ -401,6 +401,73 @@ extension RunnerTests {
     XCTAssertEqual(lastNavigationBarBackTraceForTesting?.confirmed, "hung")
   }
 
+#if targetEnvironment(simulator)
+  /// Replaces the result of the first `selector` read of the queries that runs after back's tap.
+  @MainActor
+  private func replaceFirstReadAfterTheTap(
+    _ selector: Selector,
+    with replacement: @escaping (XCUIElementQuery) -> AnyObject
+  ) throws -> () -> Void {
+    var tapped = false
+    let restoreTouch = try replaceSimulatorTouchPreparation { _, _, _, _, original in
+      tapped = true
+      return original()
+    }
+    let method = try XCTUnwrap(class_getInstanceMethod(XCUIElementQuery.self, selector))
+    let original = method_getImplementation(method)
+    typealias Read = @convention(c) (AnyObject, Selector, UnsafeMutableRawPointer?) -> AnyObject?
+    let replaced = imp_implementationWithBlock({ (query: AnyObject, error: UnsafeMutableRawPointer?) -> AnyObject? in
+      if tapped, let query = query as? XCUIElementQuery {
+        tapped = false
+        return replacement(query)
+      }
+      return unsafeBitCast(original, to: Read.self)(query, selector, error)
+    } as @convention(block) (AnyObject, UnsafeMutableRawPointer?) -> AnyObject?)
+    method_setImplementation(method, replaced)
+    return {
+      method_setImplementation(method, original)
+      imp_removeBlock(replaced)
+      restoreTouch()
+    }
+  }
+
+  /// A read that lists a back button and then snapshots it can lose it in between, as during a pop,
+  /// and XCTest retries that snapshot for 2 s. The confirmation reads both at once.
+  @MainActor
+  func testInAppBackDoesNotRetryABackButtonThatLeavesDuringTheConfirmation() throws {
+    let status = try launchBackNavigationFixture(["--agent-device-back-navigation-bar"])
+    defer { endBackFixture() }
+    let restore = try replaceFirstReadAfterTheTap(#selector(getter: XCUIElementQuery.allElementsBoundByIndex)) {
+      [$0.element(boundBy: 0)] as NSArray
+    }
+    defer { restore() }
+
+    try assertBackPressesTheButtonAndPops(status, "a pop must be confirmed")
+
+    let confirmMs = try XCTUnwrap(lastNavigationBarBackTraceForTesting?.confirmMs)
+    XCTAssertLessThan(confirmMs, 2000, "XCTest retried an element that had left")
+  }
+
+  /// A pop that the app undoes hides the back button for a moment, which one read can see. Back needs
+  /// a second read that agrees, so it reports an unknown outcome here.
+  @MainActor
+  func testInAppBackDoesNotCreditABackButtonThatOneReadMisses() throws {
+    guard #available(iOS 16.0, *) else { throw XCTSkip("UINavigationItem.backAction needs iOS 16") }
+    _ = try launchBackNavigationFixture(["--agent-device-back-navigation-bar", "--blocked-back"])
+    defer { endBackFixture() }
+    let restore = try replaceFirstReadAfterTheTap(NSSelectorFromString("allMatchingSnapshotsWithError:")) { _ in
+      NSOrderedSet()
+    }
+    defer { restore() }
+
+    guard case .unconfirmed(let payload) = try performInAppBack(app: app) else {
+      return XCTFail("one read without the back button must not confirm a pop")
+    }
+    XCTAssertEqual(payload.code, RunnerWireErrorCode.backSwipeUnverified)
+    XCTAssertEqual(lastNavigationBarBackTraceForTesting?.pressed, true)
+  }
+#endif
+
   /// A pop that the back buttons alone show sends no bar query, so a bar query that would fail or hang
   /// after the tap cannot turn it unverified.
   @MainActor

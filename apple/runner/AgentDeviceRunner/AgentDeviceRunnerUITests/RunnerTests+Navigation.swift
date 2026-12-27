@@ -453,8 +453,10 @@ extension RunnerTests {
   /// Whether a later read of the bar differs from `before`. Reads start until `deadlineMs`, and
   /// unless one of them confirmed or hung, one final read starts after it with no deadline: a read
   /// of a bar that vanishes mid-pop can spend the whole budget in XCTest's retries. A read in
-  /// flight ends at XCTest's own query timeout, which is a hung query. A read that fails proves
-  /// nothing, so it never confirms. A retitle never confirms either: the last one read is reported
+  /// flight ends at XCTest's own query timeout, which is a hung query. A pop confirms when two reads
+  /// show it with none between them that denies it: a screen that refuses to close can show the bar of
+  /// the screen below for under 0.1 s. The final read runs after that, so it confirms alone. A read
+  /// that fails proves nothing, so it never confirms. A retitle never confirms either: the last one read is reported
   /// with the unchanged or hung answer.
   @MainActor
   private func navigationBarBackConfirmation(
@@ -464,6 +466,7 @@ extension RunnerTests {
     deadlineMs: Double
   ) -> NavigationBarBackConfirmation {
     var retitle: NavigationBarRetitle?
+    var sawPop = false
     while true {
       let isFinalRead = currentUptimeMs() >= deadlineMs
       let readDeadlineMs = isFinalRead ? Double.infinity : deadlineMs
@@ -471,9 +474,11 @@ extension RunnerTests {
       switch readNavigationBarBackPop(
         app: app, from: before, phase: phase, deadlineMs: readDeadlineMs, windowHeight: windowHeight
       ) {
-      case .read(.popped(let evidence)): return .changed(evidence)
-      case .read(.retitled(let read)): retitle = read
-      case .read(.notPopped): retitle = nil
+      case .read(.popped(let evidence)):
+        if sawPop || isFinalRead { return .changed(evidence) }
+        sawPop = true
+      case .read(.retitled(let read)): (retitle, sawPop) = (read, false)
+      case .read(.notPopped): (retitle, sawPop) = (nil, false)
       case .hung: return .hung(retitle)
       case .unreadable: break
       }
@@ -578,6 +583,7 @@ extension RunnerTests {
   /// are not a subsequence of theirs, the candidates' labels differ from `before` whatever bars they
   /// are judged by: the read answers the pop and sends no bar query, so a bar read that would fail or
   /// hang cannot turn it unverified. Otherwise the bars are read and `navigationBarBackPop` decides.
+  /// A retitle is decided again on the bars' visible titles, which its report names.
   @MainActor
   private func readNavigationBarBackPop(
     app: XCUIApplication,
@@ -594,7 +600,11 @@ extension RunnerTests {
         buttons: read.buttons, labels: read.labels, frames: read.frames, roots: read.roots, bars: bars,
         barsWereRead: true, windowHeight: windowHeight
       )
-      return Self.navigationBarBackPop(from: before, to: after.state(of: after.candidates(by: bars), bars: bars))
+      func pop(by bars: [NavigationBarSnapshot]) -> NavigationBarBackPopRead {
+        Self.navigationBarBackPop(from: before, to: after.state(of: after.candidates(by: bars), bars: bars))
+      }
+      guard case .retitled = pop(by: bars) else { return pop(by: bars) }
+      return barSnapshots(under: read.roots, deadlineMs: deadlineMs).map(pop(by:))
     }
   }
 
@@ -608,30 +618,40 @@ extension RunnerTests {
     return unmatched.isEmpty
   }
 
-  /// One walk of the app's windows, then one query for the back buttons and one snapshot per button,
-  /// so a read stays well inside the read budget. Nil when the tree did not answer or the read budget
-  /// ran out before a snapshot.
+  /// One walk of the app's windows, then one read of the back buttons under each, so a read stays well
+  /// inside the read budget. Nil when the tree did not answer or the read budget ran out before one.
   @MainActor
   func readBackButtons(
     app: XCUIApplication,
     deadlineMs: Double
   ) -> (roots: [XCUIElement], buttons: [XCUIElement], labels: [String], frames: [CGRect])? {
     guard let roots = try? elementSearchRoots(root: app, litDisplayID: requestLitPanel?.displayID) else { return nil }
-    let buttons = roots.flatMap {
-      $0.descendants(matching: .button).matching(identifier: Self.navigationBarBackButtonIdentifier).allElementsBoundByIndex
-    }
+    var buttons: [XCUIElement] = []
     var labels: [String] = []
     var frames: [CGRect] = []
-    for button in buttons {
-      guard currentUptimeMs() < deadlineMs, let snapshot = try? button.snapshot() else { return nil }
-      labels.append(snapshot.label)
-      frames.append(snapshot.frame)
+    for root in roots {
+      let query = root.descendants(matching: .button).matching(identifier: Self.navigationBarBackButtonIdentifier)
+      guard currentUptimeMs() < deadlineMs, let matches = matchesInOneRead(of: query) else { return nil }
+      buttons += matches.indices.map { query.element(boundBy: $0) }
+      labels += matches.map(\.label)
+      frames += matches.map(\.frame)
     }
     return (roots, buttons, labels, frames)
   }
 
-  /// One snapshot per navigation bar under `roots`, for a read of `phase`. Nil when the read budget ran
-  /// out before one or one failed.
+  /// Every match of `query` with its own attributes and no children, from one read of the tree. An
+  /// element listed first and then snapshotted is read twice, and XCTest retries one that left in
+  /// between, as a bar does during a pop, for 2 s. Nil when the tree did not answer.
+  private func matchesInOneRead(of query: XCUIElementQuery) -> [XCUIElementSnapshot]? {
+    let read = NSSelectorFromString("allMatchingSnapshotsWithError:")
+    guard query.responds(to: read) else { return nil }
+    let matches = query.perform(read, with: nil)?.takeUnretainedValue() as? NSOrderedSet
+    return matches?.array as? [XCUIElementSnapshot]
+  }
+
+  /// The navigation bars under `roots`, for a read of `phase`. Before the tap each bar is snapshotted
+  /// with its visible title. After it a bar may be leaving, so they come from one read, without it.
+  /// Nil when the read budget ran out before a read or one failed.
   @MainActor
   private func navigationBarSnapshots(
     under roots: [XCUIElement],
@@ -643,7 +663,15 @@ extension RunnerTests {
       record(XCTIssue(type: .assertionFailure, compactDescription: description))
     }
 #endif
-    return barSnapshots(roots.flatMap { $0.descendants(matching: .navigationBar).allElementsBoundByIndex }, deadlineMs: deadlineMs)
+    if phase == .lookup { return barSnapshots(under: roots, deadlineMs: deadlineMs) }
+    var bars: [NavigationBarSnapshot] = []
+    for root in roots {
+      guard currentUptimeMs() < deadlineMs,
+        let matches = matchesInOneRead(of: root.descendants(matching: .navigationBar))
+      else { return nil }
+      bars += matches.map { NavigationBarSnapshot(frame: $0.frame, title: Self.barTitle(of: $0), visibleTitle: nil) }
+    }
+    return bars
   }
 
   /// Whether a back button is by a navigation bar, both frames in one coordinate space: inside it, as
@@ -673,15 +701,20 @@ extension RunnerTests {
     }
   }
 
-  /// One snapshot per bar. Nil when the read budget ran out before one or one failed.
-  func barSnapshots(_ bars: [XCUIElement], deadlineMs: Double) -> [NavigationBarSnapshot]? {
+  /// UIKit sets a bar's identifier to its title.
+  static func barTitle(of bar: XCUIElementSnapshot) -> String {
+    bar.identifier.isEmpty ? bar.label : bar.identifier
+  }
+
+  /// One snapshot per bar, visible title included. Nil when the read budget ran out before one or one failed.
+  private func barSnapshots(under roots: [XCUIElement], deadlineMs: Double) -> [NavigationBarSnapshot]? {
     var snapshots: [NavigationBarSnapshot] = []
-    for bar in bars {
+    for bar in roots.flatMap({ $0.descendants(matching: .navigationBar).allElementsBoundByIndex }) {
       guard currentUptimeMs() < deadlineMs, let snapshot = try? bar.snapshot() else { return nil }
       snapshots.append(
         NavigationBarSnapshot(
           frame: snapshot.frame,
-          title: snapshot.identifier.isEmpty ? snapshot.label : snapshot.identifier,
+          title: Self.barTitle(of: snapshot),
           visibleTitle: Self.visibleBarTitle(of: snapshot)
         ))
     }
