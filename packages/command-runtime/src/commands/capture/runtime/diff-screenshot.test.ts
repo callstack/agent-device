@@ -300,21 +300,15 @@ test.each([
   },
 );
 
-test.each([
-  { matches: true, explicit: false },
-  { matches: false, explicit: false },
-  { matches: true, explicit: true },
-  { matches: false, explicit: true },
-])(
-  'live diff preserves a baseline at the overlay path (match: $matches, explicit: $explicit)',
-  async ({ matches, explicit }) => {
+test.each([true, false])(
+  'live diff preserves a baseline at the overlay path (match: %s)',
+  async (matches) => {
     const { device, baseline, diff, original } = screenshotFixture(matches);
     await assert.rejects(
       device.capture.diffScreenshot({
         baseline: { kind: 'path', path: baseline },
         overlayRefs: true,
         out: { kind: 'path', path: diff },
-        currentOverlayOut: explicit ? { kind: 'path', path: baseline } : undefined,
       }),
       { code: 'INVALID_ARGS' },
     );
@@ -323,24 +317,20 @@ test.each([
   },
 );
 
-test.each([false, true])(
-  'a live match removes the stale overlay (explicit: %s)',
-  async (explicit) => {
-    const { device, current, diff, baseline: overlay, original } = screenshotFixture(true);
-    fs.writeFileSync(overlay, 'old overlay');
-    fs.writeFileSync(diff, 'old diff');
-    const result = await device.capture.diffScreenshot({
-      baseline: { kind: 'path', path: current },
-      overlayRefs: true,
-      out: { kind: 'path', path: diff },
-      currentOverlayOut: explicit ? { kind: 'path', path: overlay } : undefined,
-    });
-    assert.equal(result.match, true);
-    assert.equal(fs.existsSync(overlay), false);
-    assert.equal(fs.existsSync(diff), false);
-    assert.deepEqual(fs.readFileSync(current), original);
-  },
-);
+test('a live match removes the stale overlay', async () => {
+  const { device, current, diff, baseline: overlay, original } = screenshotFixture(true);
+  fs.writeFileSync(overlay, 'old overlay');
+  fs.writeFileSync(diff, 'old diff');
+  const result = await device.capture.diffScreenshot({
+    baseline: { kind: 'path', path: current },
+    overlayRefs: true,
+    out: { kind: 'path', path: diff },
+  });
+  assert.equal(result.match, true);
+  assert.equal(fs.existsSync(overlay), false);
+  assert.equal(fs.existsSync(diff), false);
+  assert.deepEqual(fs.readFileSync(current), original);
+});
 
 test('comparing a file with itself still removes a separate stale diff', async () => {
   const { device, baseline, diff, original } = screenshotFixture(true);

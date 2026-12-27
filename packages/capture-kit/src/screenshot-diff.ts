@@ -1,7 +1,6 @@
-import { promises as fs } from 'node:fs';
+import { promises as fs, statSync } from 'node:fs';
 import path from 'node:path';
 import { AppError } from '@agent-device/kernel/errors';
-import { readFileIdentity } from '@agent-device/host-kit/file';
 import type { Rect } from '@agent-device/kernel/snapshot';
 import { PNG } from './png.ts';
 import {
@@ -176,9 +175,14 @@ export async function compareScreenshots(
 
 /** A matching comparison removes stale output, so both outcomes need a distinct destination. */
 export function assertSeparateScreenshotOutput(output: string, ...inputs: string[]): void {
-  const identity = readFileIdentity(output);
-  if (identity === undefined) return;
-  if (!inputs.some((input) => readFileIdentity(input) === identity)) return;
+  const stat = (file: string) => statSync(file, { bigint: true, throwIfNoEntry: false });
+  const target = stat(output);
+  if (!target) return;
+  const isTarget = (input: string) => {
+    const source = stat(input);
+    return source?.dev === target.dev && source.ino === target.ino;
+  };
+  if (!inputs.some(isTarget)) return;
   throw new AppError(
     'INVALID_ARGS',
     'A screenshot diff or overlay cannot replace an input image.',

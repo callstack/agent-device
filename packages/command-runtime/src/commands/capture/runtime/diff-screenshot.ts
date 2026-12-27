@@ -38,7 +38,6 @@ export type DiffScreenshotCommandOptions = CommandContext & {
   baseline: FileInputRef;
   current?: FileInputRef | LiveScreenshotInputRef;
   out?: FileOutputRef;
-  currentOverlayOut?: FileOutputRef;
   threshold?: number;
   overlayRefs?: boolean;
   normalizeStatusBar?: boolean;
@@ -95,11 +94,9 @@ export const diffScreenshotCommand: RuntimeCommand<
         })
       : undefined;
 
-    const overlayRef = options.overlayRefs
-      ? resolveCurrentOverlayOutputRef(options, output?.path)
-      : undefined;
-    if (overlayRef?.kind === 'path') {
-      overlay = await reserveOverlayOutput(runtime, overlayRef);
+    // Reserved before the comparison writes the diff, so an unsafe overlay path writes nothing.
+    if (options.overlayRefs) {
+      overlay = await reserveOverlayOutput(runtime, options, output?.path);
       assertSeparateScreenshotOutput(overlay.path, baseline.path);
     }
 
@@ -109,14 +106,10 @@ export const diffScreenshotCommand: RuntimeCommand<
       maxPixels: runtime.policy.maxImagePixels,
     });
 
-    if (options.overlayRefs && !result.match) {
-      overlay ??= await reserveOverlayOutput(runtime, overlayRef);
-      result = await attachCurrentOverlay(runtime, options, overlay, result, artifacts);
-    } else if (overlay) {
-      await removeStaleCurrentOverlay(overlay.path);
-      await overlay.cleanup?.();
+    if (overlay) {
+      result = await settleCurrentOverlay(runtime, options, overlay, result, artifacts);
+      overlay = undefined;
     }
-    overlay = undefined;
 
     const diffArtifact = result.diffPath ? await output?.publish() : undefined;
     if (diffArtifact) artifacts.push(diffArtifact);
@@ -183,12 +176,31 @@ async function captureLiveCurrentScreenshot(
   return temp;
 }
 
-function reserveOverlayOutput(runtime: AgentDeviceRuntime, ref: FileOutputRef | undefined) {
-  return reserveCommandOutput(runtime, ref, {
+function reserveOverlayOutput(
+  runtime: AgentDeviceRuntime,
+  options: DiffScreenshotCommandOptions,
+  diffOutputPath: string | undefined,
+) {
+  return reserveCommandOutput(runtime, resolveCurrentOverlayOutputRef(options, diffOutputPath), {
     field: 'currentOverlayPath',
     ext: '.png',
     artifactType: 'screenshot',
   });
+}
+
+async function settleCurrentOverlay(
+  runtime: AgentDeviceRuntime,
+  options: DiffScreenshotCommandOptions,
+  overlayOutput: ReservedOutputFile,
+  result: ScreenshotDiffResult,
+  artifacts: ArtifactDescriptor[],
+): Promise<ScreenshotDiffResult> {
+  if (!result.match) {
+    return attachCurrentOverlay(runtime, options, overlayOutput, result, artifacts);
+  }
+  await removeStaleCurrentOverlay(overlayOutput.path);
+  await overlayOutput.cleanup?.();
+  return result;
 }
 
 async function attachCurrentOverlay(
@@ -260,7 +272,6 @@ function resolveCurrentOverlayOutputRef(
   options: DiffScreenshotCommandOptions,
   diffOutputPath: string | undefined,
 ): FileOutputRef | undefined {
-  if (options.currentOverlayOut) return options.currentOverlayOut;
   if (options.out?.kind === 'path') {
     return {
       kind: 'path',
