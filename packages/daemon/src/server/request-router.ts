@@ -819,7 +819,7 @@ function bindReplayDeviceExecutionLock(
   req: DaemonRequest,
   parentScope: LockedRequestScope,
 ): DaemonRequest {
-  if (req.command !== 'open') return req;
+  if (req.command !== 'open' && req.command !== 'close') return req;
   const retainDeviceExecutionLock = req.internal?.retainDeviceExecutionLock;
   return {
     ...req,

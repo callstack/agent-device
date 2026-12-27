@@ -451,7 +451,7 @@ test('an abandoned claim keeps fencing a daemon that does not own it', async () 
 
   assert.equal(second.status, 'conflict');
   if (second.status !== 'conflict') return;
-  assert.equal(second.conflict.classification, 'live');
+  assert.equal(second.conflict.classification, 'abandoned');
   assert.equal(second.conflict.claim?.session, 'cwd:/w:default');
   assert.equal(reconcile.mock.calls.length, 0);
 });
