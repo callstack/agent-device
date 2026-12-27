@@ -230,6 +230,35 @@ for (const { scenario, parent, target, chain, pastCover, admitted } of [
     admitted: false,
   })),
   {
+    scenario: 'an identified container past the hidden halo of a button inside it',
+    target: { type: 'Other', identifier: 'card', rect: tile.rect },
+    chain: [{ rect: at(64, 539, 100, 100), type: 'Other', ...plain }],
+    pastCover: [
+      { ...deleteButton, type: 'Button' },
+      { identifier: 'card', rect: tile.rect, ...plain },
+    ],
+    admitted: false,
+  },
+  {
+    scenario:
+      'an identified container past a run entry that does not report whether it is an element',
+    target: { type: 'Other', identifier: 'card', rect: tile.rect },
+    chain: [wrapper],
+    pastCover: [{ rect: wrapper.rect }, { identifier: 'card', rect: tile.rect, ...plain }],
+    admitted: false,
+  },
+  {
+    scenario: 'an identified container past a button behind its accessible text',
+    target: { type: 'Other', identifier: 'card', rect: tile.rect },
+    chain: [
+      { label: 'X', rect: at(110, 582, 8, 14), isElement: true, type: 'StaticText' },
+      { ...deleteButton, type: 'Button' },
+      wrapper,
+    ],
+    pastCover: [{ identifier: 'card', rect: tile.rect, ...plain }],
+    admitted: false,
+  },
+  {
     scenario: 'a cell under an unnamed same-frame sibling',
     target: { type: 'Other', ...tile },
     chain: [{ rect: tile.rect }, screen],
