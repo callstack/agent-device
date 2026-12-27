@@ -1,4 +1,4 @@
-import { readReplayTestOptionsFromCli } from '@agent-device/command-surface';
+import { readInputFromCli, runCommand } from '@agent-device/command-surface';
 import { exitAfterFlush } from '../process-exit.ts';
 import { renderReplayTestResponse } from '../replay-test/reporting.ts';
 import type { ClientCommandHandler } from './router-types.ts';
@@ -10,7 +10,7 @@ export const testCommand: ClientCommandHandler = async ({
   debug,
   replayTestReporterRuntime,
 }) => {
-  const suite = await client.replay.test(readReplayTestOptionsFromCli(positionals, flags));
+  const suite = await runCommand(client, 'test', readInputFromCli('test', positionals, flags));
   const exitCode = await renderReplayTestResponse({
     suite,
     debug,

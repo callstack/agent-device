@@ -12,11 +12,7 @@ import { readMetadataCommandFlags } from './command-flags.ts';
 import { listCommandFamilyDaemonWriters } from './family/registry.ts';
 import { AppError } from '@agent-device/kernel/errors';
 import { refuseRetiredInput } from './input-audience.ts';
-import { readInputFromCli } from './cli-grammar/registry.ts';
-import { testCommandMetadata } from './replay/index.ts';
-import { withCommandRuntimeHints } from './runtime-hints.ts';
-import type { ReplayTestOptions } from '@agent-device/contracts/client';
-import { readOptionalInteger, type CliFlags } from '@agent-device/contracts/command';
+import { readOptionalInteger } from '@agent-device/contracts/command';
 
 export type { AgentDeviceClient } from './client-port.ts';
 export type { CommandMetadata, JsonSchema } from './command-contract.ts';
@@ -29,7 +25,7 @@ export { COMMON_INPUT_AUDIENCE } from './common-input-fields.ts';
 export { aliasInputRefusal, operatorAudience, operatorInputRefusal } from './input-audience.ts';
 export { buildRequestFlags } from './command-flags.ts';
 export { runCommand } from './command-surface.ts';
-export { readInputFromCli };
+export { readInputFromCli } from './cli-grammar/registry.ts';
 export { readCliBatchStepsJson } from './batch/batch-steps.ts';
 export { readMetroPrepareKind } from './metro/prepare-kind.ts';
 export {
@@ -52,14 +48,6 @@ export {
   type BindingSettings,
 } from './schema/cli-config.ts';
 export { mergeDefinedFlags } from './schema/merge-flags.ts';
-
-export function readReplayTestOptionsFromCli(
-  positionals: string[],
-  flags: CliFlags,
-): ReplayTestOptions {
-  const input = readInputFromCli('test', positionals, flags);
-  return withCommandRuntimeHints(testCommandMetadata.readInput(input));
-}
 
 const daemonWriters = {
   ...listCommandFamilyDaemonWriters(),

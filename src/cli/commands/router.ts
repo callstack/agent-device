@@ -24,16 +24,18 @@ const dedicatedCliCommandHandlerLoaders = {
   record: async () => (await import('./recording.ts')).recordingCommand,
 } satisfies ClientCommandHandlerMap;
 
+function hasDedicatedHandler(
+  command: string,
+): command is keyof typeof dedicatedCliCommandHandlerLoaders {
+  return Object.hasOwn(dedicatedCliCommandHandlerLoaders, command);
+}
+
 export async function tryRunClientBackedCommand(
   params: ClientCommandParams & { command: string },
 ): Promise<boolean> {
   const flags = { ...params.flags };
-  const loadDedicatedHandler =
-    dedicatedCliCommandHandlerLoaders[
-      params.command as keyof typeof dedicatedCliCommandHandlerLoaders
-    ];
-  if (loadDedicatedHandler) {
-    const dedicatedHandler = await loadDedicatedHandler();
+  if (hasDedicatedHandler(params.command)) {
+    const dedicatedHandler = await dedicatedCliCommandHandlerLoaders[params.command]();
     const handled = await dedicatedHandler({ ...params, flags });
     if (handled) return true;
   }
