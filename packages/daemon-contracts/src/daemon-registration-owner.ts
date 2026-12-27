@@ -24,6 +24,7 @@ import {
   readCurrentOwnerIdentity,
   readProcessIdentityFacts,
   readProcessStartTime,
+  signalPidsBestEffort,
   type OwnerIdentity,
 } from '@agent-device/host-kit/process';
 import {
@@ -93,6 +94,7 @@ export type DaemonRegistrationFields = Readonly<{
   localSocket?: true;
   socketPort?: number;
   httpPort?: number;
+  httpInstanceId?: string;
   token: string;
   version: string;
   codeOrigin: DaemonCodeOrigin;
@@ -112,6 +114,8 @@ type DaemonRegistrationRemoval =
   | Readonly<{ state: 'removed' }>
   | Exclude<RegisteredDaemonOwnership, { state: 'match' }>;
 export type DaemonRegistrationOwner = Readonly<{
+  /** Throws once another process holds this state directory's registration. */
+  assertHeld(): void;
   publish(fields: DaemonRegistrationFields): void;
   finish(
     outcome?: DaemonShutdownOutcome,
@@ -144,6 +148,7 @@ export async function tryAcquireDaemonRegistration(
   return {
     status: 'acquired',
     owner: Object.freeze({
+      assertHeld: () => acquisition.assertHeld(),
       publish({ socketPort, httpPort, ...fields }: DaemonRegistrationFields) {
         acquisition.assertHeld();
         truncateDaemonLog(boundPaths.logPath);
@@ -297,12 +302,13 @@ export type DaemonStartupLaunch = Readonly<{
   /** Resolves the startup birth before retirement; this is not authorization to signal. */
   readRetirementIdentity(): Promise<OwnerIdentity>;
 }>;
-type OwnedStartup = {
-  launch: DaemonStartupLaunch;
-  joined: boolean;
-  startTime?: string;
-  pendingBirth?: Promise<void>;
-};
+/** What a launch knows of its child's birth. A state with a `startTime` takes no later evidence. */
+type StartupState =
+  | Readonly<{ kind: 'probing'; answered: Promise<void>; cancel: () => void }>
+  | Readonly<{ kind: 'proven'; startTime: string }>
+  | Readonly<{ kind: 'unknown' }>
+  | Readonly<{ kind: 'exited'; startTime: string | null }>;
+type OwnedStartup = { launch: DaemonStartupLaunch; state: StartupState };
 type PrivateReplayState = {
   paths: Readonly<DaemonPaths>;
   startups: OwnedStartup[];
@@ -310,7 +316,16 @@ type PrivateReplayState = {
   retirement?: Promise<DaemonRetirementResult>;
 };
 const privateReplayStates = new WeakMap<OwnedReplayStateDir, PrivateReplayState>();
-const STARTUP_BIRTH_PROBE_TIMEOUT_MS = 2_000;
+/**
+ * The Windows startup birth probe's floor, the bound its read had before #5608. One CIM query
+ * answered in up to 5.83 s on the hosts #5608 measured, so a probe this short always lost the
+ * read and a child that never published registration retired unproven. The probe instead asks
+ * within the client's startup deadline (so a retry inherits the remaining window) and never
+ * beyond eight seconds, the bound on one Windows identity read everywhere in host-kit:
+ * retirement after a stall waits at that bound at most, and readiness never waits for the probe.
+ */
+const STARTUP_BIRTH_PROBE_MIN_TIMEOUT_MS = 2_000;
+const WINDOWS_IDENTITY_BUDGET_MS = 8_000;
 
 /** Creates deletion authority only for a fresh private replay directory. */
 export function createOwnedReplayStateDir(): OwnedReplayStateDir {
@@ -333,6 +348,12 @@ export function launchDaemonProcess(
     /** The daemon's working directory: the one its client resolves relative paths against. */
     cwd: string;
     ownedStateDir?: OwnedReplayStateDir;
+    /**
+     * The absolute readiness deadline this launch's client judges against, as `Date.now()`
+     * epoch milliseconds, shared by every retry of the startup. Windows clamps the remaining
+     * time to 2–8 s for the birth probe, which may outlast readiness.
+     */
+    startupDeadlineMs?: number;
   }>,
 ): DaemonStartupLaunch {
   const owned = input.ownedStateDir && requirePrivateReplayState(input.ownedStateDir, input.paths);
@@ -359,56 +380,92 @@ export function launchDaemonProcess(
       launch: Object.freeze({
         ...monitored,
         get startTime() {
-          return startup.startTime;
+          return startupIdentity(startup).startTime ?? undefined;
         },
         readIdentity() {
           recoverStartupBirth(boundPaths, startup);
-          return { pid: monitored.pid, startTime: startup.startTime ?? null };
+          return startupIdentity(startup);
         },
         async readRetirementIdentity() {
           recoverStartupBirth(boundPaths, startup);
-          if (!startup.startTime && !startup.joined && startup.pendingBirth) {
-            await startup.pendingBirth;
+          if (startup.state.kind === 'probing') {
+            await startup.state.answered;
             recoverStartupBirth(boundPaths, startup);
           }
-          return { pid: monitored.pid, startTime: startup.startTime ?? null };
+          return startupIdentity(startup);
         },
       }),
-      joined: false,
+      state: { kind: 'unknown' },
     };
-    if (owned) owned.startups.push(startup);
-    void monitored.exited.then(() => {
-      startup.joined = true;
-    });
+    void monitored.exited.then(() => recordStartupExit(startup));
     // Readiness can use matching records while Windows queries the child off the event loop.
     if (hostPlatform() === 'win32') {
-      startup.pendingBirth = readProcessIdentityFacts(
-        monitored.pid,
-        STARTUP_BIRTH_PROBE_TIMEOUT_MS,
-      ).then(
+      const probe = new AbortController();
+      const answered = readProcessIdentityFacts(monitored.pid, {
+        timeoutMs: windowsStartupBirthProbeBudgetMs(input.startupDeadlineMs),
+        signal: probe.signal,
+      }).then(
         ({ startTime }) => {
-          if (startup.joined || !startTime) return;
-          recoverStartupBirth(boundPaths, startup);
-          startup.startTime ??= startTime;
+          if (startTime) recoverStartupBirth(boundPaths, startup);
+          settleStartupBirth(startup, startTime);
         },
-        () => {},
+        () => settleStartupBirth(startup, null),
       );
+      startup.state = { kind: 'probing', answered, cancel: () => probe.abort() };
     } else {
-      startup.startTime = readProcessStartTime(monitored.pid) ?? undefined;
+      try {
+        settleStartupBirth(startup, readProcessStartTime(monitored.pid, true));
+      } catch (error) {
+        // Nobody could prove this child is ready or stop it later. Node has not reaped it since the
+        // spawn above, so its pid still names it. A failed signal must not hide the refusal.
+        signalPidsBestEffort([monitored.pid], 'SIGKILL');
+        throw error;
+      }
     }
+    if (owned) owned.startups.push(startup);
     return startup.launch;
   } finally {
     fs.closeSync(logFd);
   }
 }
 
+/**
+ * The Windows startup birth probe's budget: the startup deadline's remaining window, bounded by
+ * the identity read's own budget so the probe never outlasts the slowest read this codebase
+ * funds. A deadline already past, or none given, keeps the probe's short floor so short-budget
+ * cleanup stays bounded.
+ */
+function windowsStartupBirthProbeBudgetMs(startupDeadlineMs: number | undefined): number {
+  const remaining = startupDeadlineMs === undefined ? 0 : startupDeadlineMs - Date.now();
+  return Math.min(
+    WINDOWS_IDENTITY_BUDGET_MS,
+    Math.max(STARTUP_BIRTH_PROBE_MIN_TIMEOUT_MS, remaining),
+  );
+}
+
+/** Proves the birth, or with no start time ends the probe: its CIM query is all a launch owns. */
+function settleStartupBirth(startup: OwnedStartup, startTime: string | null): void {
+  if ('startTime' in startup.state) return;
+  if (startup.state.kind === 'probing') startup.state.cancel();
+  startup.state = startTime ? { kind: 'proven', startTime } : { kind: 'unknown' };
+}
+
+function recordStartupExit(startup: OwnedStartup): void {
+  settleStartupBirth(startup, null);
+  startup.state = { kind: 'exited', startTime: startupIdentity(startup).startTime };
+}
+
+function startupIdentity({ launch, state }: OwnedStartup): OwnerIdentity {
+  return { pid: launch.pid, startTime: 'startTime' in state ? state.startTime : null };
+}
+
 function recoverStartupBirth(paths: DaemonPaths, startup: OwnedStartup): void {
-  if (startup.startTime || startup.joined) return;
+  if ('startTime' in startup.state) return;
   const registration = readRegisteredDaemonIdentity(paths.infoPath);
   if (registration?.pid !== startup.launch.pid || !registration.startTime) return;
   const lock = readProcessLock(paths.lockPath);
   if (!processLockHoldsDaemonIdentity(lock, registration)) return;
-  startup.startTime = registration.startTime;
+  settleStartupBirth(startup, registration.startTime);
 }
 
 function requirePrivateReplayState(
@@ -733,7 +790,7 @@ async function joinOwnedStartups(
   owned: PrivateReplayState | undefined,
   timeoutMs: number,
 ): Promise<boolean> {
-  if (!owned || owned.startups.every((startup) => startup.joined)) return true;
+  if (!owned || owned.startups.every(({ state }) => state.kind === 'exited')) return true;
   const exits = () => Promise.all(owned.startups.map(({ launch }) => launch.exited));
   return (await settleWithin(exits, timeoutMs)).kind === 'settled';
 }

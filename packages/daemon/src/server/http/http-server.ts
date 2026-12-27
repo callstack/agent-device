@@ -114,6 +114,7 @@ const DAEMON_HTTP_CAPABILITIES: readonly DaemonCapability[] = [
 ];
 
 export async function createDaemonHttpServer(options: {
+  instanceId?: string;
   handleRequest: DaemonInvokeFn;
   leaseRegistry?: LeaseRegistry;
   hostAdminEnabled?: boolean;
@@ -151,7 +152,7 @@ export async function createDaemonHttpServer(options: {
     options.publicOrigin === undefined
       ? undefined
       : normalizeDaemonPublicOrigin(options.publicOrigin);
-  const instanceId = randomUUID();
+  const instanceId = options.instanceId ?? randomUUID();
   const hostArch = await readHostCpuArch();
   const leaseBackends = LEASE_BACKENDS.filter(
     (backend) => backend !== 'macos-app' || process.platform === 'darwin',

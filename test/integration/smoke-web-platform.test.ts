@@ -373,6 +373,7 @@ async function runWebSmoke(context: WebSmokeContext): Promise<void> {
     await assertInitialWebSurface(context);
     await assertWebNetwork(context);
     await assertReadAndVisibility(context);
+    await assertWebControls(context);
     await assertWebInteractions(context);
     await assertWebScreenshot(context);
   } finally {
@@ -432,6 +433,7 @@ async function assertInitialWebSurface(context: WebSmokeContext): Promise<void> 
   assert.ok(labels.includes('Ready marker'), `snapshot labels: ${labels.join(', ')}`);
   assert.ok(labels.includes('Email'), `snapshot labels: ${labels.join(', ')}`);
   assert.ok(labels.includes('Submit order'), `snapshot labels: ${labels.join(', ')}`);
+  assert.equal(labels.filter((label) => label === 'Reply').length, 2);
 }
 
 async function assertReadAndVisibility(context: WebSmokeContext): Promise<void> {
@@ -491,6 +493,51 @@ async function assertWebNetwork(context: WebSmokeContext): Promise<void> {
   }
   assert.equal(fixtureEntry.method, 'GET');
   assert.equal(typeof fixtureEntry.requestHeaders, 'object');
+}
+
+async function assertWebControls(context: WebSmokeContext): Promise<void> {
+  const click = await runStep(context, 'switch radio', [
+    'click',
+    'label=Night',
+    '--settle',
+    ...context.common,
+  ]);
+  const diff = click.json?.data?.settle?.diff;
+  assert.deepEqual(
+    diff?.lines.map(({ kind, text }: { kind: string; text: string }) => [
+      kind,
+      text.replace(/^@\S+ /, ''),
+    ]),
+    [
+      ['removed', '[radio] "Day" [checked]'],
+      ['removed', '[radio] "Night" [unchecked]'],
+      ['added', '[radio] "Day" [unchecked]'],
+      ['added', '[radio] "Night" [checked]'],
+    ],
+  );
+  const domId = await runStep(
+    context,
+    'ignore DOM id',
+    ['click', 'id=submit', ...context.common],
+    1,
+  );
+  assert.equal(domId.json?.error?.details?.reason, 'selector_not_found');
+  const ambiguous = await runStep(
+    context,
+    'reject ambiguous label',
+    ['click', 'label=Reply', ...context.common],
+    1,
+  );
+  assert.equal(ambiguous.json?.error?.code, 'AMBIGUOUS_MATCH');
+  assert.equal(ambiguous.json.error.details.candidates.length, 2);
+  await runStep(context, 'choose reply by test ID', ['click', 'id=reply-beta', ...context.common]);
+  await runStep(context, 'verify reply recipient', [
+    'wait',
+    'text',
+    'Sent to Beta',
+    '5000',
+    ...context.common,
+  ]);
 }
 
 async function assertWebInteractions(context: WebSmokeContext): Promise<void> {
@@ -760,11 +807,12 @@ function fixtureHtml(): string {
         font: inherit;
         margin-block: 12px;
       }
-      input,
+      input:not([type=radio]),
       button {
         min-height: 40px;
         min-width: 220px;
       }
+      input[type=radio], button[data-testid] { display: inline-block; margin: 4px; min-width: 60px; }
     </style>
   </head>
   <body>
@@ -774,6 +822,10 @@ function fixtureHtml(): string {
       <label for="email">Email</label>
       <input id="email" name="email" aria-label="Email" autocomplete="off" />
       <button id="submit" type="button">Submit order</button>
+      <input type="radio" name="mode" aria-label="Day" checked />
+      <input type="radio" name="mode" aria-label="Night" />
+      <button id=":r0:" data-testid="reply-alpha" onclick="this.textContent='Sent to Alpha'">Reply</button>
+      <button id=":r1:" data-testid="reply-beta" onclick="this.textContent='Sent to Beta'">Reply</button>
       <p id="status" role="status" aria-live="polite">Idle</p>
     </main>
     <script>

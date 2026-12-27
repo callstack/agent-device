@@ -241,6 +241,33 @@ test('resolveTargetDevice narrows local Android discovery to an explicit serial'
   assert.equal(requestedInventory!.androidSerialAllowlist, undefined);
 });
 
+test.each([
+  { platform: 'android' },
+  { platform: 'android', device: 'demo' },
+  { platform: 'android', serial: 'apksim:demo' },
+  {},
+] as const)('device selection with %j never asks for app simulators', async (flags) => {
+  const requests: DeviceInventoryRequest[] = [];
+  await expectDeviceNotFound(() =>
+    withTestDeviceInventory(
+      {
+        local: async (request) => {
+          requests.push(request);
+          return [];
+        },
+      },
+      async () =>
+        await resolveTargetDeviceInContext(flags, {
+          env: process.env,
+          androidAvdSelection: 'include-stopped',
+          boot: { pick: 'newest' },
+        }),
+    ),
+  );
+  assert.ok(requests.length > 0);
+  for (const request of requests) assert.equal('includeAppSimulators' in request, false);
+});
+
 test('resolveTargetDevice does not discover an explicit Android serial outside its allowlist', async () => {
   let requestedInventory: DeviceInventoryRequest | undefined;
 

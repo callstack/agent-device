@@ -14,7 +14,7 @@ import {
   type ReadableSetting,
   type SettingsTargetFamily,
 } from '@agent-device/contracts/settings-catalog';
-import type { SetSettingInput } from '@agent-device/contracts/settings-runtime';
+import type { SetSettingInput, SettingWriteForm } from '@agent-device/contracts/settings-runtime';
 import {
   resolveSettingsRuntimePlan,
   settingReadUse,
@@ -192,6 +192,7 @@ async function executeSettingsWrite(
   const admission = await admitRuntimeUse({
     command: `settings ${setting}`,
     subject: setting,
+    subjectForms: settingsWriteForms(req, parsed, session),
     device,
     use: settingsRuntimeUse,
     inspectFacts,
@@ -222,6 +223,27 @@ async function executeSettingsWrite(
   );
   recordSessionAction(sessionStore, ref, req, req.command, data);
   return { ok: true, data };
+}
+
+/**
+ * The narrower write forms this request takes. An owner that refuses one answers at admission, so
+ * the refusal leaves the ref frame intact. A permission change takes `permission-other-app` unless
+ * the session has an app and every app the request names (positional, `--app`, Maestro) is it.
+ */
+function settingsWriteForms(
+  req: DaemonRequest,
+  parsed: SettingsMutation,
+  session: SessionState | undefined,
+): SettingWriteForm[] {
+  if (parsed.setting === 'location' && parsed.latitude !== undefined) {
+    return ['location-coordinates'];
+  }
+  if (parsed.setting !== 'permission') return [];
+  const sessionApp = session?.appBundleId;
+  const named = [parsed.app, settingsRequestApp(req), req.internal?.settingsAppBundleId];
+  const targetsSessionApp =
+    sessionApp !== undefined && named.every((app) => app === undefined || app === sessionApp);
+  return targetsSessionApp ? [] : ['permission-other-app'];
 }
 
 /** The request input's `app` (CLI `--app`, client and MCP `app`); an empty one names nothing. */

@@ -93,6 +93,28 @@ test('direct lifecycle owners preserve the daemon runtime launch URL follow-up',
   expect(calls[1]?.options).toHaveProperty('launchArgs', undefined);
 });
 
+test('a direct owner reports a launch that ended in a crash and sends it no launch URL', async () => {
+  const opened: string[] = [];
+  const lifecycle = bindLocalDirectApplicationLifecycle({
+    device: LINUX_DEVICE,
+    owner: 'test',
+    openTargetIdentity: 'bundle-id',
+    signal: new AbortController().signal,
+    host: {
+      resolve: async () =>
+        interactorWithOpen(async (app) => {
+          opened.push(app);
+          return { launchedAppBundleId: app, endedBy: 'crash-dialog' };
+        }),
+    },
+  });
+  const outcome = await lifecycle.openApplication(
+    openInput({ runtimeLaunchUrl: 'example://after-open' }),
+  );
+  expect(opened).toEqual(['com.example.app']);
+  expect(outcome).toMatchObject({ appBundleId: 'com.example.app', endedBy: 'crash-dialog' });
+});
+
 /** An interactor that records each open and close it receives, in order. */
 function lifecycleRecordingInteractor(calls: string[]): Interactor {
   return {
@@ -302,7 +324,7 @@ test('a clear-app-state or --activity open does not consult the foreground read'
   ]);
 });
 
-test('a URL pair open does not consult the foreground read', async () => {
+test('direct URL opens skip the foreground read and identify only an explicit app', async () => {
   let reads = 0;
   const lifecycle = bindLocalDirectApplicationLifecycle({
     owner: 'Linux',
@@ -316,10 +338,23 @@ test('a URL pair open does not consult the foreground read', async () => {
     },
   });
 
-  await lifecycle.openApplication(
+  const pair = await lifecycle.openApplication(
     openInput({ positionals: ['com.example.app', 'example://home'] }),
   );
-
+  expect(pair.appBundleId).toBe('com.example.app');
+  expect(pair.urlHandlerUnknown).toBeUndefined();
+  const url = 'example://home';
+  const resolved = await lifecycle.resolveOpenTarget({
+    target: url,
+    surface: 'app',
+    currentAppBundleId: 'com.example.app',
+  });
+  expect(resolved.appBundleId).toBe('com.example.app');
+  const bare = await lifecycle.openApplication(
+    openInput({ ...resolved, target: url, positionals: [url] }),
+  );
+  expect(bare.appBundleId).toBeUndefined();
+  expect(bare.urlHandlerUnknown).toBe(true);
   expect(reads).toBe(0);
 });
 

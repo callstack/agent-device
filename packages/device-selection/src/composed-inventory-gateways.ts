@@ -70,6 +70,11 @@ export function createComposedDeviceInventoryGateways(
         };
       }
     }
+    if (request.leaseProvider) {
+      const { leaseProviderRequiringRuntime } = await import('@agent-device/contracts/lease-scope');
+      const required = leaseProviderRequiringRuntime(request);
+      if (required) throw providerInstanceUnallocatedError(required);
+    }
     return { devices: await localOnly.discover(request, scope), source: 'local' };
   };
   const providerFirst: ProviderAwareDeviceInventoryGateway = Object.freeze({
@@ -131,7 +136,7 @@ function createLocalDeviceInventoryGateway(
             const devices = await discoverFamily(
               loadSource,
               familyForSelector(selector),
-              { ...request, platform: selector },
+              { ...request, platform: selector, bestEffort: true },
               scope,
             );
             return Array.isArray(devices) ? devices : [];

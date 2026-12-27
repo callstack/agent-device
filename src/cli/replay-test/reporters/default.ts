@@ -143,10 +143,11 @@ function renderReplayTestSummary(
   context: ReplayTestReporterContext,
 ): void {
   const flaky = data.tests.filter(isFlakyReplayTestResult);
-  context.stdout.write(`${formatReplayTestSummaryLine(data, flaky.length)}\n`);
+  const useColor = supportsColor(process.env, context.stdout);
+  context.stdout.write(`${formatReplayTestSummaryLine(data, flaky.length, useColor)}\n`);
   renderWarningsSection(data.tests, context);
   renderFailureDetails(data.tests.filter(isFailedReplayTestResult), context);
-  renderFlakyTestSummary(flaky, context);
+  renderFlakyTestSummary(flaky, context, useColor);
 }
 
 // Steps inside a test can be skipped (`optional: true`) or their capture can
@@ -169,9 +170,12 @@ function renderWarningsSection(
   }
 }
 
-function formatReplayTestSummaryLine(data: ReplaySuiteResult, flakyCount: number): string {
+function formatReplayTestSummaryLine(
+  data: ReplaySuiteResult,
+  flakyCount: number,
+  useColor: boolean,
+): string {
   const durationMs = typeof data.durationMs === 'number' ? data.durationMs : undefined;
-  const useColor = supportsColor(process.env, process.stdout);
   const passed = formatReplaySummaryPassed(data.passed, { useColor });
   const total = formatReplaySummaryTotal(data.total, { useColor });
   const failed = formatReplayCount(data.failed);
@@ -197,11 +201,6 @@ function formatReplayDuration(durationMs: number, options: { useColor?: boolean 
   return options.useColor ? colorize(duration, 'yellow') : duration;
 }
 
-function replayFlakyStatusIcon(): string {
-  const useColor = supportsColor(process.env, process.stdout);
-  return useColor ? colorize('✓', 'yellow') : '✓';
-}
-
 function replayFailureConsoleLines(result: FailedReplayTestResult): string[] {
   return [
     replayErrorHintLine(result.error),
@@ -214,12 +213,14 @@ function replayFailureConsoleLines(result: FailedReplayTestResult): string[] {
 function renderFlakyTestSummary(
   results: PassedReplayTestResult[],
   context: ReplayTestReporterContext,
+  useColor: boolean,
 ): void {
   if (results.length === 0) return;
   context.stdout.write('\n');
   context.stdout.write('Flaky tests:\n');
+  const icon = useColor ? colorize('✓', 'yellow') : '✓';
   for (const result of results) {
-    context.stdout.write(`  ${replayFlakyStatusIcon()} `);
+    context.stdout.write(`  ${icon} `);
     writeText(
       context.stdout,
       `${replayTestDisplayNameWithFile(result)} after ${result.attempts} attempts${formatFlakyReplayDurationSuffix(result)}\n`,

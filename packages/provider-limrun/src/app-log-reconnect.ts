@@ -6,7 +6,11 @@ import type { LimrunAppLogDescriptor } from './app-log-descriptor.ts';
 import type { LimrunAppLogReader, LimrunAppLogReconnectOutcome } from './app-log-runtime.ts';
 import { fromLimrunOrgApi, isLimrunApiNotFound, requireLimrunOrgClient } from './client-options.ts';
 import { connectLimrunInstanceClient } from './instance-error-scrubbing.ts';
-import { readLimrunAndroidLogs, runLimrunAndroidAdbCommand } from './android.ts';
+import {
+  connectLimrunHostAdbSerial,
+  readLimrunAndroidLogs,
+  runLimrunAndroidAdbCommand,
+} from './android.ts';
 import { attachedLimrunInstanceId } from './device.ts';
 import type {
   LimrunAndroidInstanceAccess,
@@ -168,11 +172,28 @@ async function openAndroidReader(
     if (!adopted) client.disconnect();
   });
   try {
-    const tunnel = await client.startAdbTunnel();
-    rollback.defer(async () => {
-      if (!adopted) tunnel.close();
+    const { publishLimrunHostAdbTunnel } = await import('./host-adb-tunnel.ts');
+    const { tunnel, serial, releaseHostSerial } = await publishLimrunHostAdbTunnel({
+      adbUrl: access.adbUrl,
+      token: access.token,
+      dependencies,
+      connect: async (serial) =>
+        await connectLimrunHostAdbSerial(dependencies, access.token, serial),
     });
-    const serial = `${tunnel.address.address}:${tunnel.address.port}`;
+    rollback.defer(async () => {
+      if (adopted) return;
+      await dependencies.host
+        .runAdb(dependencies.android.hostAdbInvocation(['disconnect', serial]), {
+          allowFailure: true,
+          timeoutMs: 10_000,
+        })
+        .catch(() => undefined);
+      try {
+        tunnel.close();
+      } finally {
+        releaseHostSerial();
+      }
+    });
     const adb = async (
       args: readonly string[],
       commandOptions?: Parameters<LimrunRuntimeDependencies['host']['runAdb']>[1],
@@ -198,7 +219,9 @@ async function openAndroidReader(
           })
           .catch(() => undefined);
         const results = await Promise.allSettled([
-          Promise.resolve().then(() => tunnel.close()),
+          Promise.resolve()
+            .then(() => tunnel.close())
+            .finally(releaseHostSerial),
           Promise.resolve().then(() => client.disconnect()),
         ]);
         const failures = results.flatMap((result) =>

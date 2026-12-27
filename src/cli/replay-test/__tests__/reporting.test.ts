@@ -10,6 +10,78 @@ import {
 } from '@agent-device/test-kit';
 import { createReplayTestReporterRuntime } from '../reporting.ts';
 
+function passingSuite(flow: string) {
+  return {
+    total: 1,
+    executed: 1,
+    passed: 1,
+    failed: 0,
+    skipped: 0,
+    notRun: 0,
+    durationMs: 1,
+    failures: [],
+    tests: [{ file: flow, session: 'smoke', status: 'passed', durationMs: 1, attempts: 1 }],
+  };
+}
+
+test('test --json keeps default and custom reporter text off stdout', async () => {
+  const root = await mkdtempForTest('agent-device-json-reporter-');
+  const flow = path.join(root, 'smoke.ad');
+  const reporter = path.join(root, 'summary.mjs');
+  await fs.writeFile(flow, 'wait 1\n');
+  await fs.writeFile(
+    reporter,
+    `export default {
+      name: 'summary',
+      onSuiteEnd(suite, context) { context.stdout.write(suite.passed + ' passed via custom reporter\\n'); }
+    };`,
+  );
+  const suite = passingSuite(flow);
+  const result = await runCliCapture(
+    ['test', flow, '--json', '--reporter', 'default', '--reporter', reporter],
+    async () => ({ ok: true, data: suite }),
+  );
+
+  assert.equal(result.code, null);
+  assert.deepEqual(JSON.parse(result.stdout), { success: true, data: suite });
+  assert.match(result.stderr, /Test summary:/);
+  assert.match(result.stderr, /1 passed via custom reporter/);
+});
+
+test('both JUnit options expand ~/ on the CLI host and keep relative paths in the working directory', async () => {
+  const cwd = await mkdtempForTest('agent-device-junit-cwd-');
+  const home = await mkdtempForTest('agent-device-junit-home-');
+  const flow = path.join(cwd, 'smoke.ad');
+  await fs.writeFile(flow, 'wait 1\n');
+
+  const result = await runCliCapture(
+    [
+      'test',
+      flow,
+      '--json',
+      '--reporter',
+      'junit:~/reports/first.xml',
+      '--report-junit',
+      '~/reports/alias.xml',
+      '--reporter',
+      'junit:./reports/relative.xml',
+    ],
+    {
+      cwd,
+      env: { HOME: home, USERPROFILE: home },
+      defaultResponse: { ok: true, data: passingSuite(flow) },
+    },
+  );
+
+  assert.equal(result.code, null);
+  const xml = await fs.readFile(path.join(cwd, 'reports/relative.xml'), 'utf8');
+  assert.match(xml, /<testcase /);
+  for (const name of ['first.xml', 'alias.xml']) {
+    assert.equal(await fs.readFile(path.join(home, 'reports', name), 'utf8'), xml);
+  }
+  await assert.rejects(fs.stat(path.join(cwd, '~')), { code: 'ENOENT' });
+});
+
 test.each([false, true])(
   'CLI rejects an empty --report-junit path before dispatch (json=%s)',
   async (json) => {

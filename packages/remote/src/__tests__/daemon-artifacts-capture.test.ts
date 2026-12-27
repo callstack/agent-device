@@ -187,6 +187,16 @@ test.for<MaterializationCase>([
     generatedName: /^perf-[0-9a-f-]{36}\.hprof$/,
   },
   {
+    name: 'a Limrun iOS memory report keeps a text suffix',
+    command: 'perf',
+    positionals: ['memory', 'snapshot'],
+    flags: { kind: 'memory-report' },
+    field: 'outPath',
+    localPath: '/etc/x',
+    fileName: 'report.sh',
+    generatedName: /^perf-[0-9a-f-]{36}\.txt$/,
+  },
+  {
     name: 'a perfetto trace stop keeps the suffix of its kind',
     command: 'perf',
     positionals: ['trace', 'stop'],
@@ -383,6 +393,59 @@ test.for<InvalidNameCase>([
     });
     expect(requested).toEqual([]);
     expect(fs.readdirSync(cwd)).toEqual([]);
+  } finally {
+    await closeLoopbackServer(server);
+  }
+});
+
+type FailedTransfer = { name: string; serve: (res: http.ServerResponse) => void };
+
+test.for<FailedTransfer>([
+  {
+    name: 'the transfer is refused',
+    serve: (res: http.ServerResponse) => res.writeHead(500).end(),
+  },
+  {
+    name: 'the transfer drops mid-body',
+    serve: (res: http.ServerResponse) => {
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': '64' });
+      res.write('partial');
+      res.destroy();
+    },
+  },
+])('a perf memory snapshot keeps an existing --out file when $name', async ({ serve }, t) => {
+  if (await skipWhenLoopbackUnavailable(t, 'remote artifact download')) return;
+  const root = mkdtempForTestSync('agent-device-remote-memory-report-');
+  const outPath = path.join(root, 'previous.txt');
+  fs.writeFileSync(outPath, 'previous report');
+  const server = http.createServer((_req, res) => serve(res));
+  try {
+    const port = await listenOnLoopback(server);
+    const outcome = await materializeRemoteArtifacts(
+      { baseUrl: `http://127.0.0.1:${port}`, token: 'secret' },
+      {
+        token: 'secret',
+        command: 'perf',
+        session: 'capture',
+        positionals: ['memory', 'snapshot'],
+        flags: { kind: 'memory-report' },
+        meta: { cwd: root, clientArtifactPaths: { outPath } },
+      },
+      {
+        ok: true,
+        data: {
+          artifacts: [
+            { artifactId: 'a1', field: 'outPath', artifactType: 'perf', path: '/daemon/r.txt' },
+          ],
+        },
+      },
+      createTestHostEnvironment(),
+      path.join(root, 'state'),
+    ).catch((error: unknown) => error);
+
+    expect(outcome).not.toMatchObject({ ok: true, data: { outPath } });
+    expect(fs.readFileSync(outPath, 'utf8')).toBe('previous report');
+    expect(fs.readdirSync(root).filter((name) => name !== 'state')).toEqual(['previous.txt']);
   } finally {
     await closeLoopbackServer(server);
   }

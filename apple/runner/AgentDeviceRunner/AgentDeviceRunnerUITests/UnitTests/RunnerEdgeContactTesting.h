@@ -5,7 +5,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 #if TARGET_OS_IOS && TARGET_OS_SIMULATOR
 
-/// Runs `RunnerDispatchEdgeContact` on a 48 ms path whose HID event constructors fail from the
+/// Runs `RunnerDispatchMovingContact` on a 48 ms path whose HID event constructors fail from the
 /// `failingFrame`th hand event on: 0 is the reserved cancel, 1 touch-down, 2 to 4 the moves, 5 the
 /// touch-up, and -1 never. Returns each dispatched event in order as `mask`, `touching`, and
 /// `restamped` (whether its timestamp was set after it was built). `touchDown` reports what the

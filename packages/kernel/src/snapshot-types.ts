@@ -166,7 +166,7 @@ export type IosValueSemantics = {
   busy?: true;
 };
 
-export type RawSnapshotNode = {
+type SnapshotNodeFields = {
   index: number;
   type?: string;
   role?: string;
@@ -197,7 +197,7 @@ export type RawSnapshotNode = {
   enabled?: boolean;
   selected?: boolean;
   /** Checked state of a checkable control (switch, checkbox, radio); absent means not checkable or unavailable. */
-  checked?: boolean;
+  checked?: boolean | 'mixed';
   focused?: boolean;
   /** Accessibility heading flag an app set on the node; absent means not a heading or unavailable. */
   heading?: boolean;
@@ -216,6 +216,8 @@ export type RawSnapshotNode = {
   selectionStart?: number;
   selectionEnd?: number;
   visibleToUser?: boolean;
+  /** Raw Android snapshots only. Absent when the helper did not report accessibility importance. */
+  importantForAccessibility?: boolean;
   /** UIKit `isUserInteractionEnabled`; absent means the producer did not read it, not false. */
   userInteractionEnabled?: boolean;
   hittable?: boolean;
@@ -336,7 +338,12 @@ export type SnapshotCaptureScaleBrand = {
   readonly [SNAPSHOT_CAPTURE_SCALE_BRAND]: 'validated';
 };
 
-export type SnapshotNode = RawSnapshotNode & {
+export type RawSnapshotNode = SnapshotNodeFields & {
+  /** Capture-local link to a hit-tested cover. Consumed before publication. */
+  policyCoverIndex?: number;
+};
+
+export type SnapshotNode = SnapshotNodeFields & {
   /**
    * Address for this node. Apple, Android, and Linux use dense `e${index}` numbering. Web
    * preserves the refs issued by its backend. A node without a ref has no `rect`. You can still

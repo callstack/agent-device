@@ -10,6 +10,7 @@ import {
   selectPlugin,
 } from '@agent-device/test-kit';
 import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
+import { installWorkspaceReplayPlugins } from '../../scripts/install-workspace-replay-plugins.ts';
 import {
   bindCloudAttachment,
   bindHostedDaemon,
@@ -22,6 +23,7 @@ import {
 } from '../cli/connection/cloud-connection-record.ts';
 import { createDaemonRuntimeDeps } from '../daemon-composition.ts';
 import { hostedReadinessReply, runCliCapture } from './cli-capture.ts';
+import { attachmentDaemon } from './cli-cloud-attachment-daemon.fixtures.ts';
 import { writeHostedDaemonRegistration } from './cli-cloud-limrun.fixtures.ts';
 import {
   cloudEnv,
@@ -161,6 +163,35 @@ function savedFiles(directory: string): string[] {
 test('the fictitious package is absent from the release catalog', () => {
   expect(getProviderPluginDeclaration(PROVIDER)).toBeUndefined();
 });
+
+test.each([
+  ['replay', 'ad'],
+  ['test', 'ad'],
+  ['replay', 'maestro'],
+] as const)(
+  '%s reports unavailable %s execution on a provider-only attachment daemon',
+  async (command, backend) => {
+    const { env, home } = fixtureEnv();
+    installWorkspaceReplayPlugins(env, true);
+    const maestro = backend === 'maestro';
+    stubCloud();
+    expect((await runCliCapture(connect, { env })).code).toBeNull();
+    const flow = path.join(home, maestro ? 'flow.yaml' : 'flow.ad');
+    fs.writeFileSync(flow, maestro ? 'appId: example.app\n---\n- launchApp\n' : 'wait 1\n');
+    const result = await runCliCapture(
+      [command, flow, ...(maestro ? ['--maestro'] : []), '--json'],
+      {
+        env,
+        sendToDaemon: attachmentDaemon(env),
+      },
+    );
+    expect(result.code, result.stdout).toBe(1);
+    expect(JSON.parse(result.stdout).error).toMatchObject({
+      code: 'UNSUPPORTED_OPERATION',
+      details: { reason: 'hosted_replay_unavailable', backend },
+    });
+  },
+);
 
 test('connects through an installed package the catalog never lists and keeps its credential private', async () => {
   const { env, records } = fixtureEnv();

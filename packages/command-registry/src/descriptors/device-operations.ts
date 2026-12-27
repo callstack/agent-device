@@ -43,7 +43,10 @@ import {
   hoverRuntimeUses,
   lockScreenRuntimePlanUses,
   longPressRuntimeUses,
+  orientationPositionals,
   orientationRuntimePlanUses,
+  orientationRuntimeUse,
+  orientationUnlockRuntimeUse,
   pressRuntimeUses,
   screenshotRuntimePlanUses,
   scrollRuntimePlanUses,
@@ -461,7 +464,15 @@ export const DEVICE_OPERATION_COMMAND_DESCRIPTORS = {
       // R44 retires this command's capability bucket and its `dispatch` leaf together: admission is
       // the owner's `setOrientation` fact (`unlockOrientation` for `auto`); only that operation runs.
       ...GENERIC_MUTATING_COMMAND_TRAITS,
-      platformExecution: { kind: 'device-runtime', uses: orientationRuntimePlanUses },
+      platformExecution: {
+        kind: 'device-runtime',
+        uses: orientationRuntimePlanUses,
+        selectUses: (step) => {
+          const value = orientationPositionals(step)[0]?.trim().toLowerCase();
+          if (!value) return orientationRuntimePlanUses;
+          return [value === 'auto' ? orientationUnlockRuntimeUse : orientationRuntimeUse];
+        },
+      },
     },
     {
       name: 'fold',

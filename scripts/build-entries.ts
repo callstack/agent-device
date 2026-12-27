@@ -3,6 +3,7 @@ export const buildEntries = {
   plugins: 'src/sdk/plugins.ts',
   contracts: 'src/sdk/contracts.ts',
   selectors: 'src/sdk/selectors.ts',
+  'internal/app-log-redaction-worker': 'packages/capture-kit/src/app-log-redaction-worker.ts',
   'internal/bin': 'src/bin.ts',
   'internal/companion-tunnel': 'packages/react-native/src/companion/companion-tunnel.ts',
   'internal/daemon': 'src/daemon.ts',

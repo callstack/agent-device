@@ -10,6 +10,7 @@ import path from 'node:path';
 import {
   emitDiagnostic,
   flushDiagnosticsToSessionFile,
+  getDiagnosticsMeta,
   withDiagnosticsScope,
 } from '@agent-device/host-kit/diagnostics';
 import { makeAndroidSession, makeIosSession } from '../../__tests__/support/session-factories.ts';
@@ -115,12 +116,13 @@ test('createRequestExecutionScope resolves session-scoped request and runner log
 
   const scope = await withDiagnosticsScope(
     { command: 'snapshot', requestId: 'request-logs-1', logPath: LOG_PATH },
-    async () =>
-      await createTestRequestScope({
-        req: makeRequest({ meta: { cwd, requestId: 'request-logs-1' } }),
-        sessionStore,
-        leaseRegistry: new LeaseRegistry(),
-      }),
+    async () => {
+      const req = makeRequest({ meta: { cwd, requestId: 'request-logs-1' } });
+      const leaseRegistry = new LeaseRegistry();
+      const created = await createTestRequestScope({ req, sessionStore, leaseRegistry });
+      expect(getDiagnosticsMeta().runnerLogPath).toBe(created.runnerLogPath);
+      return created;
+    },
   );
 
   expect(scope.sessionName).toMatch(/^cwd:[a-f0-9]{16}:default$/);

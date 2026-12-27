@@ -8,9 +8,7 @@ export type AndroidSnapshotHelperInstallReason =
   | 'newer'
   | 'mismatched'
   | 'unverifiable'
-  | 'forced'
-  | 'current'
-  | 'skipped';
+  | 'current';
 
 export const ANDROID_SNAPSHOT_HELPER_NAME = 'android-snapshot-helper';
 export const ANDROID_SNAPSHOT_HELPER_PACKAGE = 'com.callstack.agentdevice.snapshothelper';
@@ -66,11 +64,7 @@ export type {
 } from './helper-artifacts.ts';
 
 /** `current-only` uses an installed helper at the artifact's version and refuses to install one. */
-export type AndroidSnapshotHelperInstallPolicy =
-  | 'missing-or-outdated'
-  | 'always'
-  | 'never'
-  | 'current-only';
+export type AndroidSnapshotHelperInstallPolicy = 'missing-or-outdated' | 'current-only';
 
 export type AndroidSnapshotHelperInstallResult = {
   packageName: string;
@@ -85,7 +79,8 @@ export type AndroidSnapshotHelperCaptureOptions = {
   adb: AndroidAdbExecutor;
   signal?: AbortSignal;
   adbProvider?: AndroidAdbProvider;
-  deviceKey?: string;
+  /** The route key of the helper state this capture uses; see `getAndroidSnapshotHelperSessionDeviceKey`. */
+  deviceKey: string;
   helperVersion?: string;
   helperVersionCode?: number;
   helperSha256?: string;

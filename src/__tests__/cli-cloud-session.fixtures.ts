@@ -41,7 +41,11 @@ type ScopedCloudEnv = Omit<ReturnType<typeof cloudEnv>, 'AGENT_DEVICE_CLOUD_API_
 };
 
 export function stubCloudApi(
-  response: typeof hostedDevice & { fallbackFrom?: string[] } = hostedDevice,
+  response: typeof hostedDevice & {
+    fallbackFrom?: string[];
+    cheaperOffers?: unknown;
+    metroMechanism?: unknown;
+  } = hostedDevice,
 ) {
   const fetchMock = vi.fn(async (_url: URL, init: RequestInit) => {
     if (init.method === 'POST') return Response.json(response, { status: 201 });

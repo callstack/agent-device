@@ -28,12 +28,17 @@ import {
 } from './native.ts';
 
 const available = Object.freeze({ available: true } as const);
+const unsupportedLeaf = Object.freeze({
+  available: false,
+  reason: PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
+} as const);
 
 export function androidAppDeploymentFacts(device: DeviceInfo): Readonly<{
   deployApp: RuntimeOperationFact;
   materializeAppSource: RuntimeOperationFact;
   deployMaterializedApp: RuntimeOperationFact;
   sendPushNotification: RuntimeOperationFact;
+  pullAppGroupFile: RuntimeOperationFact;
   uninstallApp: RuntimeOperationFact;
 }> {
   const fact = androidDeployFact(device);
@@ -42,6 +47,7 @@ export function androidAppDeploymentFacts(device: DeviceInfo): Readonly<{
     materializeAppSource: fact,
     deployMaterializedApp: fact,
     sendPushNotification: fact,
+    pullAppGroupFile: unsupportedLeaf,
     uninstallApp: fact,
   });
 }

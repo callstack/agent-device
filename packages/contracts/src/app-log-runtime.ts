@@ -36,6 +36,8 @@ export type AppLogLiveSnapshot = Readonly<{
   backend: LogBackend;
   state: AppLogLiveState;
   startedAt: number;
+  /** Why a `failed` stream stopped before `logs stop`, from the error that ended it. */
+  failure?: Readonly<{ code: string; reason?: string; message: string }>;
 }>;
 
 export type AppLogCompletion = Readonly<{

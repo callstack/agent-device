@@ -82,6 +82,8 @@ vi.mock('./platform-runtime.ts', () => ({
   createPlatformRuntimeGateway: rootPorts.createPlatformRuntimeGateway,
   createPlatformDeviceInventoryGateways: rootPorts.createPlatformDeviceInventoryGateways,
   createRequestPlatformProviders: rootPorts.createRequestPlatformProviders,
+  // The fixture builds its Limrun Android adapter from the real host capabilities, which load this.
+  getAndroidAppStateWithAdb: vi.fn(),
 }));
 
 vi.mock('./provider-device-runtimes.ts', async (importOriginal) => {

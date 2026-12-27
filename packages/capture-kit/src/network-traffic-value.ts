@@ -58,26 +58,38 @@ export function readNetworkJsonNumber(
   return null;
 }
 
+/**
+ * One field the reader shows, beside the structured value it selected: the selection drives the
+ * leaf walk — an inline raw-field match holds no structured value, so there is nothing to walk.
+ */
+export type NetworkFieldRead = Readonly<{ text: string; selected: unknown }>;
+
+/** The headers the reader shows: the first key holding a value, or the inline raw-field match. */
 export function readNetworkHeaders(
   line: string,
   json: Record<string, unknown> | null,
-): string | undefined {
-  const value = json?.headers ?? json?.requestHeaders ?? json?.responseHeaders;
-  return value === undefined
-    ? /\bheaders?["'=: ]+(\{.*\})/i.exec(line)?.[1]?.trim()
-    : stringifyNetworkValue(value);
+): NetworkFieldRead | undefined {
+  const selected = json?.headers ?? json?.requestHeaders ?? json?.responseHeaders;
+  if (selected !== undefined) {
+    return { text: stringifyNetworkValue(selected), selected };
+  }
+  const inline = /\bheaders?["'=: ]+(\{.*\})/i.exec(line)?.[1]?.trim();
+  return inline === undefined ? undefined : { text: inline, selected: undefined };
 }
 
+/** The body the reader shows: the first held JSON key, or the inline raw-field match. */
 export function readNetworkBody(
   line: string,
   json: Record<string, unknown> | null,
   keys: readonly string[],
-): string | undefined {
+): NetworkFieldRead | undefined {
   for (const key of keys) {
-    if (json?.[key] !== undefined) return stringifyNetworkValue(json[key]);
+    if (json?.[key] !== undefined) {
+      return { text: stringifyNetworkValue(json[key]), selected: json[key] };
+    }
     const escaped = key.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
     const match = new RegExp(`\\b${escaped}["'=: ]+(.+)$`, 'i').exec(line);
-    if (match?.[1]) return match[1].trim();
+    if (match?.[1]) return { text: match[1].trim(), selected: undefined };
   }
   return undefined;
 }

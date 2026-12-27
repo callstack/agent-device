@@ -105,7 +105,9 @@ test('a mutation authority answers with the current facts of the lifetime it was
   // has to follow that lifetime: this is why find builds its runtime context at dispatch time.
   const session = store.requireCurrent(ref);
   session.appBundleId = 'com.example.admitted';
+  session.surface = 'springboard';
   assert.equal(mutations.requireTargetContext().appBundleId, 'com.example.admitted');
+  assert.equal(mutations.requireTargetContext().surface, 'springboard');
 
   // Once that lifetime ends, the authority reports its own end rather than the successor's app scope.
   store.retire(ref);

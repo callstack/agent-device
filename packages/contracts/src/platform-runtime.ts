@@ -223,6 +223,7 @@ const RUNTIME_OPERATION_UNAVAILABILITY_REASONS: ReadonlySet<string> = new Set([
   PLATFORM_RUNTIME_REASONS.androidClipboardReadProbeFailed.reason,
   PLATFORM_RUNTIME_REASONS.androidClipboardReadRouteUnavailable.reason,
   PLATFORM_RUNTIME_REASONS.networkCapturePostSession.reason,
+  PLATFORM_RUNTIME_REASONS.providerSessionUnavailable.reason,
 ]);
 
 export type RuntimeDeviceShape = Readonly<{
@@ -246,6 +247,7 @@ export type RuntimeOperationUnavailability = Readonly<{
     | 'androidClipboardReadProbeFailed'
     | 'androidClipboardReadRouteUnavailable'
     | 'networkCapturePostSession'
+    | 'providerSessionUnavailable'
   >;
   hint?: string;
 }>;
@@ -267,13 +269,26 @@ export type RuntimeOperationFact =
 
 const UNLISTED_SUBJECT = unavailableFact(PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason);
 
+/**
+ * The fact for one subject, narrowed by `forms`: narrower requests of that subject, such as the
+ * coordinates form of the `location` setting. A form follows its subject unless the owner lists it.
+ */
 export function runtimeSubjectFact(
   fact: RuntimeOperationFact,
   subject: string,
+  forms: readonly string[] = [],
 ): RuntimeSubjectFact {
   if (!fact.available || fact.subjects === undefined) return fact;
-  if (Object.hasOwn(fact.subjects, subject)) return fact.subjects[subject]!;
-  return fact.unlisted ?? UNLISTED_SUBJECT;
+  const subjects = fact.subjects;
+  const subjectFact = Object.hasOwn(subjects, subject)
+    ? subjects[subject]!
+    : (fact.unlisted ?? UNLISTED_SUBJECT);
+  if (!subjectFact.available) return subjectFact;
+  for (const form of forms) {
+    const formFact = Object.hasOwn(subjects, form) ? subjects[form] : undefined;
+    if (formFact && !formFact.available) return formFact;
+  }
+  return subjectFact;
 }
 
 /** One frozen unavailable cell; owners list their refusals as calls instead of literals. */

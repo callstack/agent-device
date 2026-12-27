@@ -456,6 +456,7 @@ async function adoptAndroidRecording(params: {
     address: params.sessionName,
     sessionDir: sessionStore.resolveSessionDir(params.sessionName),
     read: () => session.recording,
+    readCurrent: () => session.recording,
     assertAdoptable: () => {
       if (session.recording) throw new Error('Already recording');
     },

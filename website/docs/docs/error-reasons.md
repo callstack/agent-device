@@ -71,10 +71,37 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `fill_text_stdin_in_batch` | A batch step asked `fill` to read its text from stdin, which a step does not have. Run that fill on its own with `--text-stdin`. |
 | `bounded_composite_resource_unsupported` | The composite refused this step before dispatch because it must run as its own command, such as a recording, trace, log, audio or perf capture. `details.shape` names the refused operation or option, and `details.standaloneCommandName` the public command to run instead. Earlier steps may have run. |
 
+### `build`
+
+| Reason | Meaning |
+| --- | --- |
+| `build_invalid_options` | Specify --send-source, a builder, iOS and a positive vendor time limit. |
+| `build_key_required` | Name an environment variable that holds the build account key. |
+| `build_provider_unavailable` | The selected provider has no installed builder. |
+| `build_plugin_load_failed` | The selected plugin could not load. Check pluginReason. |
+| `build_not_started` | The provider refused the request before starting a job. Check pluginReason. |
+| `build_end_unconfirmed` | The provider did not confirm the end of compute. Check the build and job IDs. The vendor still enforces the time limit. |
+| `build_run_failed` | Compute ended but the build or download failed. |
+| `build_git_unavailable` | Git could not list the working tree or the index has unresolved conflicts. |
+| `build_submodule` | A tracked submodule requires a separate checkout. |
+| `build_invalid_path` | A source path is unsafe or an explicit file is missing. |
+| `build_link_escape` | A symbolic link leaves the source tree. |
+| `build_lfs_pointer` | The working file is a Git LFS pointer. Run git lfs pull. |
+| `build_source_changed` | A source file changed during staging. Retry after saving your work. |
+| `build_staging_failed` | The working files could not be staged. |
+| `build_output_unavailable` | The builder must return a regular file directly inside its private output directory. |
+| `build_canceled` | The caller canceled the build. After download, use artifactPath to retry install. |
+| `build_device_unavailable` | Device selection failed. Check the connection or select a booted iOS simulator with install, open and snapshot. |
+| `build_lease_lost` | The simulator lease ended. Disconnect, connect again and install the download at artifactPath. |
+| `build_install_failed` | Install failed or did not identify an iOS bundle in the selected session. Retry install with artifactPath. |
+| `build_open_unconfirmed` | Open did not capture the installed app without activating the target. The archive is at artifactPath. |
+| `build_foreground_unconfirmed` | The simulator supports prepare but the runner did not confirm the same app in the foreground. The archive is at artifactPath. |
+
 ### `click`
 
 | Reason | Meaning |
 | --- | --- |
+| `android-touch-injection-refused` | Android refused to inject one event of a touch gesture after earlier events may have reached the device: `details.dispatched` is `unknown`, `details.injectedEvents` counts the earlier successful injections, and the gesture is not replayed, so inspect the current UI before the next command. |
 | `android-double-tap-helper-unsupported` | The selected helper artifact predates the `doubleTap` plan, so no tap was sent. Recovery: run a release whose helper is API 3 or newer, or refresh the provider's supplied helper artifact. |
 
 ### `clipboard`
@@ -108,6 +135,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `cloud_session_ended` | The cloud session ended or its deadline passed; disconnect to clear it. |
 | `plugin-not-installed` | A command requires a plugin that is absent. |
 | `plugin-unavailable` | The selected plugin cannot supply the requested provider. |
+| `provider-builds-only` | The provider offers builds and no devices. Use it with agent-device build --builder. |
 | `cli_session_revoked` | The cloud answered a refresh by reporting the stored session revoked. |
 | `cli_session_refresh_unanswered` | The refresh answered without an access token, so the CLI has nothing to send. |
 | `cli_session_store_unwritable` | The directory holding the session file cannot be written, so its lock cannot be taken. |
@@ -138,7 +166,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `rate_limited` | The cloud service rate limited session starts for longer than the connect budget allows. |
 | `cloud_transport_unsupported` | The cloud session uses an attachment transport this CLI cannot drive. |
 | `cloud_session_invalid` | The cloud API returned an invalid session response. |
-| `vendor_unavailable` | The cloud service could not issue the vendor credential. A refused create booked nothing; on a renewal the session keeps running. |
+| `vendor_unavailable` | A busy device or a provider outage can prevent a booking. A refused booking starts no session. A failed renewal leaves an established session running. A first connection that fails during renewal rolls back the new session. |
 | `client_upgrade_required` | The cloud service refuses this agent-device version for the request; upgrade agent-device and retry. |
 | `cloud_session_not_found` | The hosted broker could not find the session for the current credential. |
 | `setup_required` | The cloud account has not finished setup, so it cannot start a session yet. |
@@ -147,6 +175,12 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `target_mismatch` | The hosted daemon reports no single booted device that matches the allocation. |
 | `probe_unsupported` | The hosted daemon cannot answer the readiness read for this platform. |
 | `probe_invalid_reply` | The hosted daemon answered the readiness read with an invalid reply. |
+
+### `debug`
+
+| Reason | Meaning |
+| --- | --- |
+| `debug_crashes_none_copied` | `debug crashes --out` selected reports but saved none. `details.reports` gives the outcome and reason of each one. |
 
 ### `disconnect`
 
@@ -222,13 +256,14 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 
 | Reason | Meaning |
 | --- | --- |
-| `split_view_unavailable` | Split View presets need an iOS simulator with more than one panel and its inner panel lit. |
+| `split_view_unavailable` | Split View presets need an iOS simulator with more than one panel and its inner panel lit. `split-view-exit` also needs its window frame read as a full-height left or right pane, narrower than the lit panel; any other window leaves the divider unproven, so nothing is sent. |
 | `drag_endpoint_is_coordinates` | A gesture drag endpoint is a number or an "x y" point; drag takes a ref or a selector. |
 | `GESTURE_TAP_DUPLICATE_POINT` | Two tap contacts share coordinates, so one contact would press where another already rests. |
 | `GESTURE_PATH_TOO_SHORT` | The gesture path has fewer usable samples than any recognizable motion needs. |
 | `GESTURE_PATH_INVALID_TIMELINE` | The path's sample timeline is not ordered and finite, so no clock can play it back. |
 | `GESTURE_TRAJECTORY_NON_FINITE` | A trajectory sample carries a non-finite coordinate. |
 | `GESTURE_TRAJECTORY_OUT_OF_BOUNDS` | A trajectory sample leaves the viewport, so the contact would press outside the screen, or a two-finger path cannot keep its contacts the minimum span apart inside it. |
+| `android-touch-injection-refused` | Android refused to inject one event of a touch gesture after earlier events may have reached the device: `details.dispatched` is `unknown`, `details.injectedEvents` counts the earlier successful injections, and the gesture is not replayed, so inspect the current UI before the next command. |
 
 ### `home`
 
@@ -257,7 +292,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `keyboard_press_unverified` | XCTest could not confirm whether a hardware key reached the app. |
 | `keyboard_press_app_unavailable` | The runner could not confirm the app was in front with no blocking system prompt. |
 | `keyboard_press_app_session_required` | The session does not identify an app to receive the key. |
-| `keyboard_dismiss_unavailable` | The keyboard stayed up: the Apple runner leaves a visible keyboard alone and presses nothing, or the Android IME stayed visible after Escape key events, which may have reached the app. `details.dispatched` says which. |
+| `keyboard_dismiss_unavailable` | The keyboard stayed up: the Apple runner leaves a visible keyboard alone and presses nothing, or the Android IME stayed visible after one Escape key event, which may have reached the app. `details.dispatched` says which. |
 
 ### `lock-screen`
 
@@ -273,8 +308,23 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | Reason | Meaning |
 | --- | --- |
 | `app_log_redact_pattern_invalid` | A redaction pattern in `AGENT_DEVICE_APP_LOG_REDACT_PATTERNS` does not compile; `details.patternIndex` names the field and the pattern text is not echoed. |
+| `app_log_redaction_incomplete` | The configured patterns did not finish redacting a window within their deadline, so the window was refused rather than shown. |
 | `APP_LOG_CURSOR_EXPIRED` | The cursor names a position that `logs clear` or rotation removed. `details.earliestCursor` is the oldest position still readable. |
 | `simulator-log-stream-launch-timeout` | The simulator log stream did not start in time. |
+| `simulator-log-scope-unavailable` | The install path of the app could not be read, so the stream cannot be scoped to it. |
+
+### `longpress`
+
+| Reason | Meaning |
+| --- | --- |
+| `android-touch-injection-refused` | Android refused to inject one event of a touch gesture after earlier events may have reached the device: `details.dispatched` is `unknown`, `details.injectedEvents` counts the earlier successful injections, and the gesture is not replayed, so inspect the current UI before the next command. |
+
+### `metro`
+
+| Reason | Meaning |
+| --- | --- |
+| `metro_route_replacement_lost` | A failed open lost the previous Metro tunnel. If the failure already has a reason, metroRouteReason identifies the loss. lostPort and requestedPort name the two ports. |
+| `metro_project_unverified` | A service answered without proving it serves the requested project. |
 
 ### `network`
 
@@ -287,11 +337,16 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | Reason | Meaning |
 | --- | --- |
 | `launch-console-owner-unadmitted` | --launch-console was asked for on an app-launch owner that cannot stream a console. |
+| `android_run_as_unavailable` | `adb shell run-as` cannot drop privileges on this Android device, so no app's dev-server preferences can be written. A forward on the default Metro port 8081 still opens and reports `data.metroPreferencesNotWritten`; any other port refuses with `UNSUPPORTED_OPERATION`. |
 | `boot-owner-unverified` | The session found a stopped device, but its open did not prove it booted the device. |
 | `app-device-scope` | This session drives one macOS app as its own device, so it cannot open or close another app or open a surface other than `app`. Open another app in a separate `--session`. A whole-Mac surface such as `--surface desktop` opens only after the sessions holding app devices on that Mac end. |
+| `metro_route_replacement_lost` | A failed open lost the previous Metro tunnel. If the failure already has a reason, metroRouteReason identifies the loss. lostPort and requestedPort name the two ports. |
 | `claim-lost-during-open` | The device lost the claim this open was made with; close the session and open the device again. |
+| `borrowed-claim-lost-during-open` | A test attempt can no longer prove the parent claim it borrowed: the parent's claim ended or was replaced, or the request carries no suite parent binding. Re-run the attempt from its suite so it borrows a fresh claim. |
+| `app_exited_after_launch` | The initial snapshot failed or did not show the app, and the platform confirmed that the app exited. The session remains open. |
 | `runtime-hints-operation-missing` | Runtime hints were requested, but the device runtime admitted no operation to apply or clear them. |
 | `android_port_reverse_rebind_refused` | The endpoint already has a device mapping, which a `--no-rebind` reverse never replaces. |
+| `android_apksim_link_not_opened` | APKSim did not open the link in the app. The app may declare no activity for that link. |
 | `invalid-android-activity-component` | The `--activity` value is not an Android component name. |
 | `android-launch-not-foreground` | The app the helper launched never reached the foreground before the launch budget ran out. |
 | `android-helper-launch-failed` | The helper reported no started or dispatched launch for the application. |
@@ -299,12 +354,15 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `android-app-close-timeout` | A stop fence ended before the app left the foreground or its killed processes exited. |
 | `android-process-probe-unavailable` | `adb pidof` or the resumed-activity read did not answer, so process state is unknown. |
 | `ios-simulator-openurl-timeout` | CoreSimulator did not answer `simctl openurl` in time, so the URL open failed. |
+| `ios-simulator-url-too-long` | `simctl openurl` would silently truncate the URL, so it is refused before the call. |
 | `system-surface-host-not-openable` | The bundle hosts an iOS system surface, which `open` refuses to launch as an app. |
 | `launch_confirmation_foreign_app` | iOS asks to open another app's URL scheme instead of the session app's. |
 | `launch_confirmation_unanswered` | The Simulator has not completed the launch URL; an "Open in" prompt may still be waiting. |
 | `invalid-harmony-ability-name` | --activity is not an ability name the module.json5 format can carry. |
 | `launch-arg-not-a-plain-word` | A HarmonyOS --launch-args entry is not a nonempty plain word of letters, digits, and _@%+=:,./-. |
 | `open-not-foreground` | The launch was refused (a locked screen) or the poll answered without the app. |
+| `metro_unreachable` | A local port was requested but no dev server answered. |
+| `metro_project_unverified` | A service answered without proving it serves the requested project. |
 | `android_test_ime_recovery_fence_failed` | The recovery records that keep the IME switch safe could not be persisted, so the switch stays unsafe. |
 | `android-run-as-denied` | `adb shell run-as` refused the app sandbox, usually because the app is not debuggable. |
 | `android-runtime-hints-probe-failed` | The `run-as` probe of the app sandbox failed for another reason, such as an adb failure. |
@@ -327,8 +385,10 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | --- | --- |
 | `plugin-not-installed` | A command requires a plugin that is absent. |
 | `plugin-unavailable` | The selected plugin cannot supply the requested provider. |
+| `provider-builds-only` | The provider offers builds and no devices. Use it with agent-device build --builder. |
 | `duplicate_provider` | Two plugins claim one provider id, or a plugin claims an id that routing or a built-in provider owns. |
 | `duplicate_replay_backend` | Two plugins claim the same replay backend. |
+| `hosted_replay_unavailable` | The cloud session's provider package does not supply the requested replay backend. |
 | `plugin-registry-closed` | A request tries to load a plugin after the registry closed. |
 | `incompatible_plugin` | The package exports no plugin entry or declares no provider contract this build can load. |
 | `plugin_load_failed` | The plugin's metadata or code could not be read, resolved, or loaded. |
@@ -363,6 +423,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | --- | --- |
 | `sequence-recording-unsupported` | A multi-ref press sequence cannot be recorded; record one press per key, or pass `--no-record`. |
 | `sequence-replay-guard-unsupported` | A multi-ref press sequence cannot carry a replay target guard; re-record one press per key. |
+| `android-touch-injection-refused` | Android refused to inject one event of a touch gesture after earlier events may have reached the device: `details.dispatched` is `unknown`, `details.injectedEvents` counts the earlier successful injections, and the gesture is not replayed, so inspect the current UI before the next command. |
 | `android-double-tap-helper-unsupported` | The selected helper artifact predates the `doubleTap` plan, so no tap was sent. Recovery: run a release whose helper is API 3 or newer, or refresh the provider's supplied helper artifact. |
 
 ### `proxy`
@@ -442,6 +503,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `android-process-probe-unavailable` | `adb pidof` or the resumed-activity read did not answer, so process state is unknown. |
 | `android-kill-process-survived` | `am kill` returned and the process is still running; force-stop it instead. |
 | `android-kill-requires-background-app` | `am kill` only reaps background processes, so it refuses the foreground app. |
+| `hosted_replay_unavailable` | The cloud session's provider package does not supply the requested replay backend. |
 | `timeout` | The cooperative deadline ended the attempt while the abandoned replay may still run. |
 | `timeout_cleanup_pending` | Cleanup of an abandoned replay is still pending, so the suite stops instead of retrying. |
 
@@ -483,6 +545,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `scroll_edge_pass_limit` | `scroll top` or `scroll bottom` reached its pass limit before the edge. |
 | `scroll_edge_no_progress` | The `scroll top` or `scroll bottom` gestures did not move the content. |
 | `scroll_edge_capture_unreadable` | `scroll top` or `scroll bottom` could not read the screen between passes. |
+| `android-touch-injection-refused` | Android refused to inject one event of a touch gesture after earlier events may have reached the device: `details.dispatched` is `unknown`, `details.injectedEvents` counts the earlier successful injections, and the gesture is not replayed, so inspect the current UI before the next command. |
 
 ### `session`
 
@@ -540,6 +603,12 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `observation-unavailable` | The runner answered an observe-only snapshot request without an observe-only snapshot. |
 | `empty-snapshot` | XCTest returned a snapshot with no nodes on an iOS simulator. |
 
+### `swipe`
+
+| Reason | Meaning |
+| --- | --- |
+| `android-touch-injection-refused` | Android refused to inject one event of a touch gesture after earlier events may have reached the device: `details.dispatched` is `unknown`, `details.injectedEvents` counts the earlier successful injections, and the gesture is not replayed, so inspect the current UI before the next command. |
+
 ### `telephony`
 
 | Reason | Meaning |
@@ -555,6 +624,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `android-process-probe-unavailable` | `adb pidof` or the resumed-activity read did not answer, so process state is unknown. |
 | `android-kill-process-survived` | `am kill` returned and the process is still running; force-stop it instead. |
 | `android-kill-requires-background-app` | `am kill` only reaps background processes, so it refuses the foreground app. |
+| `hosted_replay_unavailable` | The cloud session's provider package does not supply the requested replay backend. |
 
 ### `type`
 
@@ -638,6 +708,10 @@ These reasons can come from more than one command.
 | Reason | Meaning |
 | --- | --- |
 | `android_apksim_control_unavailable` | The named APKSim instance has no available app control socket. |
+| `android_apksim_command_rejected` | APKSim answered a control command with an error. The text is withheld, as it can hold app text. |
+| `android_apksim_attachment_stale` | The attachment to the app ended, for example because its owner restarted it. Open the package again. |
+| `android_apksim_attached_app_stopped` | The attached app is not running. Its owner can be restarting it, so nothing launched a copy. |
+| `android_apksim_app_crashed` | The app crashed on APKSim. `details.crashReportPath` names the report, which can hold typed text. |
 
 ### Android helper install
 
@@ -649,6 +723,12 @@ These reasons can come from more than one command.
 | `mismatched` | The installed helper matches the artifact's versionCode but not its APK checksum. |
 | `unverifiable` | The installed helper's APK checksum could not be read, so its currency stays unproven. |
 
+### Android host serial
+
+| Reason | Meaning |
+| --- | --- |
+| `android-host-serial-held-by-provider` | A managed route published this serial on the host adb server and still owns it. |
+
 ### Android input
 
 | Reason | Meaning |
@@ -659,8 +739,11 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
-| `android-snapshot-helper-not-current` | A current-only check found no current helper: nothing ran, so there is nothing to recover. |
+| `android-snapshot-helper-not-current` | The check could not establish a current build. |
 | `android_snapshot_helper_runtime_occupied` | Another helper process still holds UiAutomation, so nothing can take the runtime. |
+| `android_snapshot_helper_session_not_sent` | The connection failed or closed before the helper proved the session secret. |
+| `android_snapshot_helper_session_exchange_failed` | The command was sent, then the connection failed or closed before the helper answered. |
+| `android_snapshot_helper_session_generation_changed` | The session this command was meant for is no longer the device's ready session. |
 | `android_snapshot_helper_session_request_timeout` | The helper accepted the session request but sent no answer before the command deadline. |
 | `android_snapshot_helper_session_peer_unverified` | The listener could not prove the session secret, so it is not the helper this session launched. |
 | `android_snapshot_helper_session_response_too_large` | The helper answer passed the host byte limit, so the host dropped it. |
@@ -668,11 +751,19 @@ These reasons can come from more than one command.
 | `android_snapshot_helper_session_ready_malformed` | The readiness record the helper sent does not prove this session's protocol, socket, or secret. |
 | `android_snapshot_helper_session_exited_before_ready` | The helper process ended before it reported readiness. |
 
+### Android snapshot helper admission
+
+| Reason | Meaning |
+| --- | --- |
+| `android-snapshot-helper-admission-revoked` | A reset revoked the operation before it could use the helper. |
+| `android-snapshot-helper-route-closed` | The route closed before the operation could use the helper. |
+
 ### Android snapshot helper ownership
 
 | Reason | Meaning |
 | --- | --- |
 | `android-snapshot-helper-ownership-mismatch` | The helper changed or ended before a non-owning read could use its admitted identity. |
+| `android-snapshot-helper-session-unpublished` | The helper process exited before its session could be published. |
 
 ### Android snapshot helper read
 
@@ -830,7 +921,7 @@ These reasons can come from more than one command.
 | `rate_limited` | The cloud service rate limited session starts for longer than the connect budget allows. |
 | `cloud_transport_unsupported` | The cloud session uses an attachment transport this CLI cannot drive. |
 | `cloud_session_invalid` | The cloud API returned an invalid session response. |
-| `vendor_unavailable` | The cloud service could not issue the vendor credential. A refused create booked nothing; on a renewal the session keeps running. |
+| `vendor_unavailable` | A busy device or a provider outage can prevent a booking. A refused booking starts no session. A failed renewal leaves an established session running. A first connection that fails during renewal rolls back the new session. |
 | `client_upgrade_required` | The cloud service refuses this agent-device version for the request; upgrade agent-device and retry. |
 | `cloud_session_not_found` | The hosted broker could not find the session for the current credential. |
 | `setup_required` | The cloud account has not finished setup, so it cannot start a session yet. |
@@ -1070,6 +1161,8 @@ These reasons can come from more than one command.
 | `device-spec-unsupported` | The request picks a device by OS version, image tag, device mode, baseline, slim simulator features, or class, and nothing on its path honours a spec. |
 | `device-spec-invalid` | A device-spec key was given a value of the wrong type. |
 | `provider-instance-ended` | The device instance behind the lease ended outside the daemon, which ends the lease with it. |
+| `provider-session-gone` | The device session no longer exists at the provider. |
+| `lease-connection-closed` | The provider closed this lease's device connection for good; a later call cannot reach the device. |
 | `LEASE_SESSION_MISMATCH` | The lease scope of the request differs from the lease of its session; `details.field` names the field. |
 | `LEASE_OUTPUT_MISMATCH` | The request does not send the id of the lease that produced the artifact or diagnostics record. |
 | `DEVICE_LEASE_BUSY` | Another lease, or this tenant run, already holds the device; retry after that lease is released or expires. |
@@ -1089,6 +1182,14 @@ These reasons can come from more than one command.
 
 | Reason | Meaning |
 | --- | --- |
+| `limrun_build_unsupported` | Specify an iOS scheme and select one workspace, Xcode project or Expo app in a subfolder. |
+| `limrun_build_input_unreadable` | Check that the staged project is readable and its package.json is valid JSON. |
+| `limrun_build_custom_headers` | Clear LIMRUN_CUSTOM_HEADERS so the SDK cannot override the selected build account. |
+| `limrun_build_missing_id` | Limrun returned no usable machine ID. Check the build ID before retrying. |
+| `limrun_build_time_limit` | The Xcode machine reached the hard time limit. Increase --max-build-minutes to retry. |
+| `limrun_build_stopped` | The machine stopped or the SDK stopped receiving build results. |
+| `limrun_build_failed` | The Xcode workspace could not sync or compile the project. |
+| `limrun_build_asset_unavailable` | The build account needs permission to upload and download the app. |
 | `limrun_api_unauthorized` | The account key was refused or lacks access to what was asked for. |
 | `limrun_api_not_found` | The account API has nothing under the identifier the request named. |
 | `limrun_api_rate_limited` | The account API is taking this key's requests too fast to answer them. |
@@ -1101,6 +1202,8 @@ These reasons can come from more than one command.
 | `limrun_download_endpoint_blocked` | An authenticated download requires HTTPS on the instance origin. |
 | `limrun_instance_command_failed` | The instance refused or could not answer the command; its text, with this session's credential removed, is the message. |
 | `limrun_file_response_invalid` | The instance returned an unreadable JSON reply for a simulator file operation. |
+| `limrun_perf_system_app_not_sampled` | The instance samples only apps you installed, so an iOS system app such as Settings has no figure. |
+| `limrun_perf_app_not_running` | The app has no process on the instance, so there is nothing to sample. |
 | `limrun_xctest_slot_occupied` | Another XCTest run holds the simulator's one run slot. |
 | `limrun_runner_launch_failed` | The remote XCTest run could not be started, or its run stream never arrived. |
 | `limrun_runner_products_invalid` | The runner app or its manifest does not match the instance this client rented. |
@@ -1114,6 +1217,12 @@ These reasons can come from more than one command.
 | --- | --- |
 | `limrun_adb_tunnel_cleaned_up` | The ADB tunnel of this lease was already cleaned up, so nothing can be typed over it. |
 | `limrun_instance_unreachable` | The instance stopped answering, so its app state cannot be read. |
+| `limrun_egress_empty_entry` | The --provider-egress-hosts list has an empty entry, such as a doubled or trailing comma. |
+| `limrun_egress_too_many_domains` | The --provider-egress-hosts list names more than 64 domains, the destination tunnel's limit. |
+| `limrun_egress_with_capture` | Egress routing and network capture were both asked for; an instance has one destination tunnel. |
+| `limrun_egress_hosts_changed` | The lease already routes, or is opening a route for, another --provider-egress-hosts list. |
+| `limrun_egress_invalid_hosts` | The destination tunnel refused an entry of the --provider-egress-hosts list as a host. |
+| `limrun_egress_route_failed` | The destination tunnel for the egress route could not be opened. |
 | `limrun_instance_delete_unconfirmed` | A release could not confirm Limrun deleted the instance, so it may still be billed. |
 | `limrun_lease_released_mid_allocation` | The lease was released while its instance was still being prepared for the allocation. |
 | `limrun_lease_not_live` | The lease holds no live session, so the command that addresses it has nothing to act on. |
@@ -1169,6 +1278,12 @@ These reasons can come from more than one command.
 | `runtime-contract-invalid` | A platform runtime broke its own contract: an owner advertised an operation it cannot perform, runtime registrations conflict, are missing or do not match the selected device, or a capture runtime returned a durable record for another session or device. Report the device and command. |
 | `runtime-gateway-shut-down` | The gateway is closed, so the command reached no runtime owner. |
 | `platform-owner-shutdown-failed` | One or more runtime owners failed to shut down; `details.failures` keeps each owner's error and cleanup stays unconfirmed. |
+
+### Process identity
+
+| Reason | Meaning |
+| --- | --- |
+| `process-table-refused` | macOS refused to start `ps`, as a sandbox around the command does, and `/usr/bin/perl` could not read the process table either, so no daemon can be started, stopped or replaced safely. |
 
 ### Process lock
 
@@ -1305,7 +1420,6 @@ These reasons can come from more than one command.
 | `provider-unconfirmed` | agent-device could not confirm the outcome of the request; check the session before retrying. |
 | `provider-unreachable` | Revyl never answered the request, or the connection to its backend failed. |
 | `provider-auth-rejected` | Revyl rejected the credentials on the request. |
-| `provider-session-gone` | The session the request addresses no longer exists at Revyl. |
 | `provider-conflict` | Revyl rejected the request because its state conflicts with what it asks for. |
 | `provider-request-failed` | Revyl refused a request it never routed, with a status that settles the failure. |
 | `request_timeout` | Revyl gave no response before the request's own deadline passed. |

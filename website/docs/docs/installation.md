@@ -5,18 +5,20 @@ description: Install agent-device for AI agent app automation, mobile testing, s
 
 Install `agent-device` on the machine where your coding agent runs terminal commands.
 
+If your Linux runner has no local device, use a [hosted iOS simulator or Android emulator](/docs/device-clouds#devicerouter) through DeviceRouter (paid Early Access). You can [try it with Settings](https://router.agent-device.dev/docs/quickstart) before you build an app.
+
 ## Requirements
 
 - Node.js 22.12 or newer
 - Node.js 24 or newer for web automation. Web commands fail on older Node.js versions, so check
   `node --version` in the shell that runs `agent-device web setup` and `agent-device doctor`
   before you trust a web result.
-- Xcode for iOS simulator and device automation (`simctl` and `devicectl`). `agent-device` uses
+- Xcode for local iOS simulator and device automation (`simctl` and `devicectl`). `agent-device` uses
   the Xcode in `DEVELOPER_DIR`, otherwise the one from `xcode-select -p`. A `DEVELOPER_DIR`
   exported in the shell where you run `agent-device` applies to that command, even when a local
   daemon is already running; without it, the daemon uses the environment it started in. Set
   `DEVELOPER_DIR=""` to use the daemon host's `xcode-select` selection instead.
-- Android SDK and ADB for Android, Android TV, and Fire TV devices running Fire OS
+- Android SDK and ADB for local Android, Android TV, and Fire TV devices running Fire OS. Some hosted providers, such as [ADC](/docs/adc), also require Android SDK Platform-Tools on the host that runs the daemon.
 - HarmonyOS Command Line Tools for HarmonyOS (`hdc` available through `HDC_SDK_PATH`, `DEVECO_SDK_HOME`, or `HARMONYOS_COMMAND_LINE_TOOLS`), plus the HarmonyOS platform plugin (see [HarmonyOS prerequisites](#harmonyos-prerequisites))
 - Amazon Vega Developer Tools, and an SDK-matched Vega Virtual Device or Vega OS TV hardware in developer mode, for Vega OS TV
 - Linux desktop tools (`xdotool` or `ydotool`, a clipboard tool, a screenshot tool, and `python3` with `python3-gi`) plus the Linux platform plugin for Linux desktop targets (see [Linux prerequisites](#linux-prerequisites))

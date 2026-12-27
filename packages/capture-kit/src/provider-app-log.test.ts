@@ -344,5 +344,47 @@ function exampleHost(): ProviderAppLogOptions<ExampleDescriptor, ExampleReader>[
       }),
       readProcessMarker: async () => ({ status: 'missing' }),
     },
+    hostEnvironment: { env: {}, cwd: '/tmp' },
   };
 }
+
+// The provider route reads the same window through the same render boundary as the platform
+// runtimes: a secret that matches only after decoding is masked in the shown field and the raw.
+test('the provider app-log dump redacts a decoded token through the render boundary', async () => {
+  const line = String.raw`GET https://api.example.test/x {"url":"https://api.example.test/items?token\u003dABC"}`;
+  const operations = createProviderAppLogOperations(
+    exampleOptions({
+      host: {
+        ...exampleHost(),
+        hostEnvironment: {
+          env: { AGENT_DEVICE_APP_LOG_REDACT_PATTERNS: String.raw`token=\w+` },
+          cwd: '/tmp',
+        },
+        appLogs: {
+          readRecent: async () => ({
+            path: '/sessions/one/app.log',
+            exists: true,
+            text: `${line}\n`,
+            skippedLines: 0,
+          }),
+          readProcessMarker: async () => ({ status: 'missing' }),
+        },
+      },
+    }),
+  );
+
+  const result = await operations.networkDump?.({
+    sessionId: 'session',
+    lifetimeId: 'lifetime-1',
+    maxEntries: 25,
+    include: 'summary',
+    maxPayloadChars: 2048,
+    maxScanLines: 4000,
+  });
+  expect(result?.source).toBe('app-log');
+  if (result?.source !== 'app-log') return;
+  expect(result.dump.entries).toHaveLength(1);
+  expect(result.dump.entries[0]?.url).toContain('[REDACTED]');
+  expect(result.dump.entries[0]?.raw).toBe('[REDACTED]');
+  expect(JSON.stringify(result)).not.toContain('ABC');
+});

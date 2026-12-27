@@ -7,7 +7,10 @@ import { snapshotAndroid } from '../snapshot.ts';
 import { captureAndroidSnapshotWithHelperSession } from '../snapshot-helper-session.ts';
 import { resetAndroidSnapshotHelperInstallCache } from '../snapshot-helper-install.ts';
 import { resetAndroidSnapshotHelperSessions } from '../snapshot-helper-session-lifecycle.ts';
-import { ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT } from './test-utils/android-snapshot-helper.ts';
+import {
+  ANDROID_SNAPSHOT_HELPER_FIXTURE_ARTIFACT,
+  currentInstallCheck,
+} from './test-utils/android-snapshot-helper.ts';
 import {
   androidSystemWindowOnlyXml,
   createPersistentSnapshotHelperProvider,
@@ -65,23 +68,23 @@ test('a command capture leaves another owner helper running after cancellation',
   const processes: FakeAndroidProcess[] = [];
   const controller = new AbortController();
   const cancellation = new Error('observation cancelled');
-  let cancelCapture = false;
+  const stalledCommands: string[] = [];
   const provider = createPersistentSnapshotHelperProvider({
     calls,
     spawnArgs,
     processes,
-    sessionCommand(command) {
-      if (cancelCapture && command.startsWith('snapshot')) controller.abort(cancellation);
-      return undefined;
-    },
+    onStalledCommand: () => controller.abort(cancellation),
+    stalledCommands,
   });
   const options = { helperAdb: provider, helperArtifact };
   await snapshotAndroid(device, { ...options, helperSessionScope: 'daemon-session' });
 
-  cancelCapture = true;
-  const capture = snapshotAndroid(device, { ...options, signal: controller.signal });
-  await assert.rejects(capture, cancellation);
-  cancelCapture = false;
+  stalledCommands.push('snapshot');
+  await assert.rejects(
+    snapshotAndroid(device, { ...options, signal: controller.signal }),
+    cancellation,
+  );
+  stalledCommands.length = 0;
   const next = await snapshotAndroid(device, { ...options, helperSessionScope: 'daemon-session' });
 
   const forceStopped = calls.some(isAndroidHelperRuntimeForceStop);
@@ -162,13 +165,16 @@ test('a non-owner capture refuses another helper identity without replacing the 
   const processes: FakeAndroidProcess[] = [];
   const provider = createSessionProvider({ calls, spawnArgs, processes });
   const options = { adb: provider.exec, adbProvider: provider, deviceKey: 'android:emulator-5554' };
-  await captureAndroidSnapshotWithHelperSession(options);
+  await captureAndroidSnapshotWithHelperSession(options, currentInstallCheck());
 
-  const capture = captureAndroidSnapshotWithHelperSession({
-    ...options,
-    helperSha256: 'different-helper',
-    ownsHelperSession: false,
-  });
+  const capture = captureAndroidSnapshotWithHelperSession(
+    {
+      ...options,
+      helperSha256: 'different-helper',
+      ownsHelperSession: false,
+    },
+    currentInstallCheck(),
+  );
   await assert.rejects(capture, (error: unknown) => {
     return (
       error instanceof AppError &&
@@ -176,7 +182,7 @@ test('a non-owner capture refuses another helper identity without replacing the 
     );
   });
 
-  const next = await captureAndroidSnapshotWithHelperSession(options);
+  const next = await captureAndroidSnapshotWithHelperSession(options, currentInstallCheck());
   assert.equal(processes[0]?.exitCode, null);
   assert.equal(spawnArgs.length, 1);
   assert.equal(next?.metadata.sessionReused, true);

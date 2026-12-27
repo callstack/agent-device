@@ -8,6 +8,9 @@ export const IOS_DEVICECTL_TIMEOUT_MS = 20_000;
 /** The smallest `--timeout` in seconds devicectl accepts; smaller values exit 64 before querying. */
 export const IOS_DEVICECTL_MIN_TIMEOUT_SECONDS = 5;
 
+export const IOS_DEVICE_READY_TIMEOUT_MS = 15_000;
+export const IOS_DEVICE_READY_COMMAND_TIMEOUT_BUFFER_MS = 3_000;
+
 export const IOS_DEVICE_INSTALL_TIMEOUT_MS = 120_000;
 export const IOS_APP_UNINSTALL_TIMEOUT_MS = 20_000;
 

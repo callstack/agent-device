@@ -9,17 +9,27 @@ name: Replay Manual
 
 on:
   workflow_dispatch:
+    inputs:
+      compare-ios-smoke:
+        description: Compare Apple PR smoke on one full simulator with 0, 2 and 4 extra slim simulators
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ inputs.compare-ios-smoke && 'comparison' || 'replay' }}
   cancel-in-progress: true
 
 jobs:
+  compare-ios-smoke:
+    if: inputs.compare-ios-smoke
+    uses: ./.github/workflows/apple.yml
+
   manual-android:
+    if: ${{ !inputs.compare-ios-smoke }}
     name: Android Full Emulator Suite
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 15
@@ -71,6 +81,7 @@ jobs:
           agent-state-dir: ${{ env.AGENT_DEVICE_STATE_DIR }}
 
   manual-ios:
+    if: ${{ !inputs.compare-ios-smoke }}
     name: iOS Replay Suite
     runs-on: blacksmith-6vcpu-macos-26
     timeout-minutes: 80

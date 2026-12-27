@@ -1,8 +1,12 @@
 import { isRequestCanceledError } from '@agent-device/kernel/errors';
 import { apksimInstance } from './apksim/control.ts';
-import { ApksimProcesses } from './apksim/lifecycle.ts';
+import { apksimProcesses } from './apksim/lifecycle.ts';
 import { apksimFacts, bindApksim } from './apksim/runtime.ts';
 import type { EnsureReadyInput } from '@agent-device/contracts/device-readiness-runtime';
+import type {
+  AppStateRuntimeInput,
+  AppStateRuntimeResult,
+} from '@agent-device/contracts/app-state-runtime';
 import type { NetworkDumpInput } from '@agent-device/contracts/network-runtime';
 import {
   type DeviceBinding,
@@ -290,8 +294,8 @@ function androidTvRemoteFact(device: DeviceInfo): RuntimeOperationFact {
 }
 
 export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): PlatformRuntimeOwner {
-  const processes = new ApksimProcesses();
-  const appLogs = createAndroidAppLogRuntime(host);
+  const processes = apksimProcesses();
+  const appLogs = createAndroidAppLogRuntime(host, processes);
   /**
    * `cmd clipboard` is not implemented on every Android build, and the write leg rides it. The
    * retired capability bucket admitted the clipboard on every real Android kind and the leaf
@@ -435,7 +439,7 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
             'clear-app-state': available,
             permission: available,
           } satisfies Record<AndroidSetting, RuntimeOperationFact>,
-          read: { 'text-size': available },
+          read: { 'text-size': available, dnd: available },
         }),
         // R59: Android reads alerts out of the same accessibility dump every interaction cell
         // depends on and presses their buttons with the same `input tap`, so all four legs take
@@ -486,6 +490,10 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
           nativeCapture: androidTouchFact(device),
           profileReport: androidTouchFact(device),
         }),
+        pullDebugCrashes: unavailableFact(
+          PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
+          'debug crashes targets physical iOS devices.',
+        ),
         ensureReady: available,
         bootTarget: available,
         bootTargetHeadless: device.kind === 'emulator' ? available : headlessUnavailable,
@@ -501,9 +509,9 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
     inspectFacts: (device, requested) =>
       inspectAndroidFacts(device, requested?.includes('readClipboard') ? 'live' : undefined),
     bind: async (request) => {
-      const instance = isAndroidAppSimulator(request.device) && apksimInstance(request.device.id);
-      if (instance) return bindApksim(request, instance, processes);
       const logs = await appLogs.bind(request);
+      const instance = isAndroidAppSimulator(request.device) && apksimInstance(request.device.id);
+      if (instance) return bindApksim(request, instance, processes, logs.operations);
       // Binding publishes all operations. Each clipboard read checks the live IME at dispatch.
       const facts = await inspectAndroidFacts(request.device, 'bound');
       const recording = await bindAndroidScreenRecordingRuntime({
@@ -525,8 +533,20 @@ export function createAndroidPlatformRuntime(host: PlatformRuntimeHost): Platfor
           }),
           ...(facts.operations.appState.available
             ? {
-                appState: async () => {
+                appState: async (input?: AppStateRuntimeInput): Promise<AppStateRuntimeResult> => {
                   request.scope.signal.throwIfAborted();
+                  const { appBundleId, launchedAtMs } = input ?? {};
+                  if (appBundleId && launchedAtMs !== undefined) {
+                    const { readAndroidLaunchEnd } = await import('./launch-ended.ts');
+                    const launch = { packageName: appBundleId, launchedAtMs };
+                    return (await readAndroidLaunchEnd(
+                      request.device,
+                      launch,
+                      request.scope.signal,
+                    ))
+                      ? { applicationState: 'notRunning' }
+                      : {};
+                  }
                   const { runAndroidAdb } = await import('./adb.ts');
                   return await readAndroidAppStateWithExecutor(
                     async (args, options) =>

@@ -132,6 +132,19 @@ test('an unreachable receipt endpoint never fails connect, and the committed rec
   expect(broker.receipts().map(({ body }) => body)).toEqual([saved, saved]);
 });
 
+test('the receipt switch suppresses saved readiness retries during use and disconnect', async () => {
+  const env = cloudEnv();
+  const broker = stubBroker({ receipt: () => new Response(null, { status: 503 }) });
+  expect((await runCliCapture(connectArgs, { env })).code).toBeNull();
+  expect(readCloudConnection(locationOf(env))?.receipt).toBeDefined();
+  const disabled = { ...env, AGENT_DEVICE_NO_CLOUD_RECEIPTS: '1' };
+  for (const command of ['devices', 'disconnect']) {
+    const result = await runCliCapture([command, '--json'], { env: disabled });
+    expect(result.code, result.stdout).toBeNull();
+  }
+  expect(broker.receipts()).toHaveLength(1);
+});
+
 test('a receipt response held open delays neither connect nor disconnect', async () => {
   const env = cloudEnv();
   const broker = stubBroker({ receipt: () => new Promise<never>(() => {}) as never });

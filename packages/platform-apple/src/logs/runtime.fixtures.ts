@@ -53,7 +53,7 @@ export function hostFixture(
       run: async (request, signal) => {
         if (options.appleToolRun) return await options.appleToolRun(request, signal);
         return request.args.includes('get_app_container')
-          ? { stdout: '', stderr: '', exitCode: 1 }
+          ? { stdout: '/tmp/Example.app\n', stderr: '', exitCode: 0 }
           : { stdout: '', stderr: '', exitCode: 0 };
       },
     },

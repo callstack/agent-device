@@ -107,7 +107,7 @@ describe('Apple app-log runtime', () => {
       '--level',
       'info',
       '--predicate',
-      expect.stringContaining('com.example.app'),
+      'processImagePath BEGINSWITH "/tmp/Example.app/"',
     ]);
   });
 

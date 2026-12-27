@@ -56,6 +56,8 @@ test('the first-caller grant spends the wait budget once per attempt', async () 
     pending: () => PENDING,
   };
 
+  attempts.prewarm('key', params.start);
+  assert.equal(waitCalls.count, 0);
   await assert.rejects(attempts.value('key', params), (error) => error === PENDING);
   await assert.rejects(attempts.value('key', params), (error) => error === PENDING);
   assert.equal(waitCalls.count, 1);

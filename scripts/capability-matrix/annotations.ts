@@ -32,10 +32,22 @@ export type CellQualification = Readonly<{
   admits?: readonly string[];
   /** Advertised operations the text names as unavailable; any presence fails generation. */
   refuses?: readonly string[];
+  /**
+   * The exact subjects the text names as admitted, by subject-scoped advertised operation. A
+   * subject the facts refuse, or one they admit that the list leaves out, fails generation.
+   */
+  subjects?: Readonly<Record<string, readonly string[]>>;
+  /**
+   * For a column that mirrors a local column, the exact subjects the text names as exceptions, by
+   * subject-scoped advertised operation: what the local column admits and this column refuses.
+   * Any other difference, an exception that no longer differs, or a subject this column admits
+   * that the local column refuses, fails generation.
+   */
+  exceptSubjects?: Readonly<Record<string, readonly string[]>>;
 }>;
 
-export type FactRow = Readonly<{
-  id: string;
+export type FactRow<Id extends string = string> = Readonly<{
+  id: Id;
   /** What a reader would type to ask for this. */
   label: string;
   /** The runtime-fact commands this row reports. All of them must share one answer per target. */
@@ -57,10 +69,10 @@ export type FactRow = Readonly<{
   cells?: Readonly<Record<string, CellQualification>>;
 }>;
 
-export type MatrixSection = Readonly<{
+export type MatrixSection<Id extends string = string> = Readonly<{
   id: string;
   title: string;
-  rows: readonly FactRow[];
+  rows: readonly FactRow<Id>[];
 }>;
 
 export type ScopeRow = Readonly<{
@@ -85,7 +97,11 @@ const vegaSnapshotWithoutAudit = {
   admits: ['captureSnapshot'],
 } satisfies CellQualification;
 
-export const MATRIX_SECTIONS: readonly MatrixSection[] = [
+function defineSections<const Id extends string>(sections: readonly MatrixSection<Id>[]) {
+  return sections;
+}
+
+export const MATRIX_SECTIONS = defineSections([
   {
     id: 'inspect',
     title: 'Inspect and verify the UI',
@@ -374,6 +390,17 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
         commands: ['perf'],
         link: docs('debugging-profiling', 'performance-snapshots'),
         cells: {
+          'limrun-ios': {
+            text: 'Memory footprint samples and memory-report text snapshots; frames, memgraph files, native captures, and CPU profiles are unavailable',
+            admits: ['perfMemorySample', 'perfMemorySnapshot'],
+            refuses: [
+              'perfFrames',
+              'perfNativeCaptureStart',
+              'perfNativeCaptureReattach',
+              'perfNativeCaptureCleanup',
+              'perfProfileReport',
+            ],
+          },
           'limrun-android': {
             text: 'Frame and memory samples and HPROF heap snapshots; native captures and CPU profiles are unavailable',
             admits: ['perfFrames', 'perfMemorySample', 'perfMemorySnapshot'],
@@ -592,26 +619,49 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
             text: 'Clear app state only; other settings and reads unsupported',
             admits: ['setSetting'],
             refuses: ['readSetting'],
+            subjects: { setSetting: ['clear-app-state'] },
           },
           'harmonyos-device': {
             text: 'Clear app state only; other settings and reads unsupported',
             admits: ['setSetting'],
             refuses: ['readSetting'],
+            subjects: { setSetting: ['clear-app-state'] },
           },
           'ios-device': {
             text: 'USB-connected CoreDevice phones: Wi-Fi and Airplane Mode switches; other settings and reads unsupported',
             admits: ['setSetting'],
             refuses: ['readSetting'],
+            subjects: { setSetting: ['airplane', 'wifi'] },
+          },
+          'limrun-ios': {
+            text: 'As on the iOS Simulator, except time zone and reset keychain',
+            admits: ['setSetting', 'readSetting'],
+            exceptSubjects: { setSetting: ['reset-keychain', 'timezone'] },
+          },
+          'limrun-android': {
+            text: 'As on the Android Emulator, except the Do Not Disturb read',
+            admits: ['setSetting', 'readSetting'],
+            exceptSubjects: { readSetting: ['dnd'] },
           },
           'revyl-ios': {
             text: 'Appearance, location coordinates, permission, clear app state, and reset keychain; no reads',
             admits: ['setSetting'],
             refuses: ['readSetting'],
+            subjects: {
+              setSetting: [
+                'appearance',
+                'clear-app-state',
+                'location',
+                'permission',
+                'reset-keychain',
+              ],
+            },
           },
           'revyl-android': {
             text: 'Appearance, location coordinates, permission, and clear app state; no reads',
             admits: ['setSetting'],
             refuses: ['readSetting'],
+            subjects: { setSetting: ['appearance', 'clear-app-state', 'location', 'permission'] },
           },
         },
       },
@@ -646,6 +696,12 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
         },
       },
       {
+        id: 'pull',
+        label: 'App Group file pull (iOS)',
+        commands: ['pull'],
+        link: docs('commands', 'app-group-file-pull-ios'),
+      },
+      {
         id: 'push',
         label: 'Push notification simulation',
         commands: ['push'],
@@ -665,7 +721,9 @@ export const MATRIX_SECTIONS: readonly MatrixSection[] = [
       },
     ],
   },
-];
+]);
+
+export type RowId = (typeof MATRIX_SECTIONS)[number]['rows'][number]['id'];
 
 /**
  * Capabilities the runtime facts do not decide: they are host tools, daemon
@@ -775,7 +833,7 @@ export const SCOPE_ROWS: readonly ScopeRow[] = [
     label: 'Hosted device providers',
     commands: ['connect', 'artifacts'],
     scope:
-      'BrowserStack, AWS Device Farm, TestMu AI, Limrun, and Revyl appear as their own columns above. Provider artifact lookup after `close` works for the three WebDriver providers; Limrun and Revyl keep no artifacts.',
+      'BrowserStack, AWS Device Farm, TestMu AI, Limrun, and Revyl appear as their own columns above. Provider artifact lookup after `close` works for the three WebDriver providers. For a session `connect revyl` rents on the public Revyl backend, the Revyl lookup returns the session page, live while it runs and with its recording after `close`. Limrun keeps no artifacts.',
     link: docs('device-clouds', 'compare-providers'),
   },
   {

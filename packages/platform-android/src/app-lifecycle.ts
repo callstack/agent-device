@@ -5,28 +5,32 @@ import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { isCommandTimeoutError } from '@agent-device/host-kit/command';
 import type { AppsFilter } from '@agent-device/contracts/device';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { isDeepLinkTarget } from '@agent-device/contracts/command';
+import type { ApplicationLaunchReport } from '@agent-device/contracts/interactor-types';
+import { isDeepLinkTarget, localhostUrlPort } from '@agent-device/contracts/command';
 
 import { waitForAndroidBoot } from './emulator-lifecycle.ts';
+import { ANDROID_LOCALHOST_URL_REVERSE_OWNER } from './adb-port-reverse.ts';
 import { runAndroidShell } from './adb.ts';
+import {
+  isMissingAdbDeviceRefusal,
+  throwIfAdbDeviceMissing,
+  withRequiredAdbDevice,
+} from './adb-failure.ts';
 import type { AndroidAdbExecutorResult } from './adb-transport.ts';
 import {
   androidAdbResultError,
   createAndroidPortReverseManager,
+  resolveAndroidAdbExecutor,
   resolveAndroidAdbProvider,
-  type AndroidPortReverseEndpoint,
 } from './adb-executor.ts';
+import { androidAppsDiscoveryHint, resolveAndroidApp } from './app-deployment-resolution.ts';
+import { isAmStartError } from './app-parsers.ts';
+import { androidLaunchCategory, resolveAndroidLauncher } from './launcher-categories.ts';
 import {
-  androidAppsDiscoveryHint,
-  inferAndroidAppName,
-  resolveAndroidApp,
-} from './app-deployment-resolution.ts';
-import {
-  parseAndroidLaunchablePackages,
-  parseAndroidUserInstalledPackages,
-} from './app-parsers.ts';
-import { androidLaunchCategory, androidLauncherCategories } from './launcher-categories.ts';
-import { getAndroidAppState, getAndroidResumedActivity } from './window-state.ts';
+  createAndroidWindowDumpReader,
+  getAndroidAppState,
+  getAndroidResumedActivity,
+} from './window-state.ts';
 
 /** The `open` refusals this module states in `error.details.reason`. */
 const ANDROID_APP_OPEN_REASONS = {
@@ -67,10 +71,9 @@ const ANDROID_APP_KILL_REASONS = {
   },
 } as const satisfies ReasonTable<'replay'>;
 
-const ANDROID_LOCALHOST_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
-/** Owns localhost URL reverses, so a teardown that removes only owned mappings removes them too. */
-const ANDROID_LOCALHOST_URL_REVERSE_OWNER = 'localhost-url';
-const ANDROID_CLOSE_FOCUS_TIMEOUT_MS = 2_000;
+// A loaded emulator can take several seconds to report the launcher after force-stop.
+const ANDROID_CLOSE_FOCUS_TIMEOUT_MS = 10_000;
+const ANDROID_KILL_FOCUS_TIMEOUT_MS = 2_000;
 const ANDROID_CLOSE_FOCUS_POLL_MS = 50;
 const ANDROID_CLOSE_PROCESS_TIMEOUT_MS = 2_000;
 /**
@@ -91,78 +94,36 @@ export async function listAndroidApps(
   device: DeviceInfo,
   filter: AppsFilter,
 ): Promise<Array<{ package: string; name: string }>> {
-  const launchable = await listAndroidLaunchablePackages(device);
-  const packageIds =
-    filter === 'user-installed'
-      ? (await listAndroidUserInstalledPackages(device)).filter((pkg) => launchable.has(pkg))
-      : Array.from(launchable);
-  return packageIds
-    .sort((a, b) => a.localeCompare(b))
-    .map((pkg) => ({ package: pkg, name: inferAndroidAppName(pkg) }));
+  const { listAndroidAppsWithAdb } = await import('./app-helpers.ts');
+  return await listAndroidAppsWithAdb(resolveAndroidAdbExecutor(device), {
+    filter,
+    target: device.target === 'desktop' ? 'auto' : device.target,
+  });
 }
 
-async function listAndroidLaunchablePackages(device: DeviceInfo): Promise<Set<string>> {
-  const packages = new Set<string>();
-  for (const category of androidLauncherCategories(device.target, {
-    includeFallbackCategories: true,
-  })) {
-    const result = await runAndroidShell(
-      device,
-      [
-        'cmd',
-        'package',
-        'query-activities',
-        '--brief',
-        '-a',
-        'android.intent.action.MAIN',
-        '-c',
-        category,
-      ],
-      { allowFailure: true },
-    );
-    if (result.exitCode !== 0 || result.stdout.trim().length === 0) {
-      continue;
-    }
-    for (const pkg of parseAndroidLaunchablePackages(result.stdout)) {
-      packages.add(pkg);
-    }
-  }
-  return packages;
-}
-
-async function listAndroidUserInstalledPackages(device: DeviceInfo): Promise<string[]> {
-  const result = await runAndroidShell(device, ['pm', 'list', 'packages', '-3']);
-  return parseAndroidUserInstalledPackages(result.stdout);
-}
-
-function androidLocalhostReverseEndpoint(target: string): AndroidPortReverseEndpoint | null {
-  let url: URL;
-  try {
-    url = new URL(target);
-  } catch {
-    return null;
-  }
-
-  const hostname = url.hostname.toLowerCase();
-  if (!ANDROID_LOCALHOST_HOSTNAMES.has(hostname)) return null;
-  if (!url.port) return null;
-  const port = Number(url.port);
-  if (!Number.isInteger(port)) return null;
-  return `tcp:${port}`;
-}
-
-async function ensureAndroidLocalhostReverse(device: DeviceInfo, target: string): Promise<void> {
-  const endpoint = androidLocalhostReverseEndpoint(target);
-  if (!endpoint) return;
+async function ensureAndroidLocalhostReverse(
+  device: DeviceInfo,
+  target: string,
+  signal: AbortSignal,
+  metroRoutePort?: number,
+): Promise<void> {
+  const port = localhostUrlPort(target);
+  if (port === undefined || port === metroRoutePort) return;
+  const endpoint = `tcp:${port}` as const;
 
   const reverse = createAndroidPortReverseManager(resolveAndroidAdbProvider(device));
   try {
-    await reverse.ensure({
-      local: endpoint,
-      remote: endpoint,
-      ownerId: ANDROID_LOCALHOST_URL_REVERSE_OWNER,
-    });
+    signal.throwIfAborted();
+    await reverse.ensure(
+      {
+        local: endpoint,
+        remote: endpoint,
+        ownerId: ANDROID_LOCALHOST_URL_REVERSE_OWNER,
+      },
+      { signal },
+    );
   } catch (error) {
+    signal.throwIfAborted();
     const details = {
       localPort: endpoint.replace('tcp:', ''),
       operation: `adb reverse ${endpoint} ${endpoint}`,
@@ -188,7 +149,21 @@ async function ensureAndroidLocalhostReverse(device: DeviceInfo, target: string)
   }
 }
 
+type AndroidLaunchOptions = OpenAndroidAppOptions & { signal: AbortSignal };
+
+/** The launch never answered: the app crashed first and the system shows its crash dialog. */
+type AndroidCrashedLaunch = Readonly<{ endedBy: 'crash-dialog'; launchedAppBundleId: string }>;
+
+type AndroidLaunchResult = (AndroidAdbExecutorResult | AndroidCrashedLaunch) &
+  Pick<ApplicationLaunchReport, 'otherLauncherActivities'>;
+
+function crashedLaunch(launchedAppBundleId: string): AndroidCrashedLaunch {
+  return { endedBy: 'crash-dialog', launchedAppBundleId };
+}
+
 export type OpenAndroidAppOptions = {
+  signal?: AbortSignal;
+  metroRoutePort?: number;
   activity?: string;
   appBundleId?: string;
   launchArgs?: string[];
@@ -219,7 +194,7 @@ function requireAndroidActivityComponent(activity: string): void {
 }
 
 /** The `am start -n` component for an activity override, refused unless it is a component name. */
-export function androidActivityComponent(packageName: string, activity: string): string {
+function androidActivityComponent(packageName: string, activity: string): string {
   requireAndroidActivityComponent(activity);
   if (activity.includes('/')) return activity;
   return `${packageName}/${activity.startsWith('.') ? activity : `.${activity}`}`;
@@ -229,25 +204,37 @@ function androidLaunchArgs(options: OpenAndroidAppOptions): string[] {
   return options.launchArgs ?? [];
 }
 
-/** Opens the target and returns the package `am start -W` reports it launched, when reported. */
+/**
+ * Opens the target. Reports the package `am start -W` says it launched, when it says one, and the
+ * app's other launcher activities when this open chose one of several.
+ */
 export async function openAndroidApp(
   device: DeviceInfo,
   app: string,
-  optionsOrActivity?: OpenAndroidAppOptions | string,
-): Promise<string | undefined> {
-  return launchedAndroidPackage(await startAndroidApp(device, app, optionsOrActivity));
+  options: OpenAndroidAppOptions = {},
+): Promise<ApplicationLaunchReport> {
+  const signal = options.signal ?? new AbortController().signal;
+  signal.throwIfAborted();
+  const result = await withRequiredAdbDevice(device.id, () =>
+    startAndroidApp(device, app, { ...options, signal }),
+  );
+  signal.throwIfAborted();
+  const { otherLauncherActivities } = result;
+  return {
+    ...('endedBy' in result ? result : { launchedAppBundleId: launchedAndroidPackage(result) }),
+    ...(otherLauncherActivities?.length ? { otherLauncherActivities } : {}),
+  };
 }
 
 async function startAndroidApp(
   device: DeviceInfo,
   app: string,
-  optionsOrActivity?: OpenAndroidAppOptions | string,
-): Promise<AndroidAdbExecutorResult> {
-  const options = normalizeOpenAndroidAppOptions(optionsOrActivity);
+  options: AndroidLaunchOptions,
+): Promise<AndroidLaunchResult> {
   const activity = options.activity;
   if (activity !== undefined) requireAndroidActivityComponent(activity);
   if (!device.booted) {
-    await waitForAndroidBoot(device.id);
+    await waitForAndroidBoot(device.id, undefined, options.signal);
   }
   const deepLinkTarget = app.trim();
   if (isDeepLinkTarget(deepLinkTarget)) {
@@ -258,29 +245,28 @@ async function startAndroidApp(
   }
   const helperLaunch = await tryAndroidHelperLaunch(device, app, options);
   if (helperLaunch) return helperLaunch;
-  const resolved = await resolveAndroidApp(device, app);
-  const launchCategory = androidLaunchCategory(device.target);
+  const resolved = await resolveAndroidApp(device, app, { signal: options.signal });
   if (resolved.type === 'intent') {
     return await openAndroidIntent(device, resolved.value, options);
   }
-  if (options.terminateRunningApp) await stopAndroidPackage(device, resolved.value);
+  if (options.terminateRunningApp) await stopAndroidPackage(device, resolved.value, options.signal);
   if (activity) {
-    return await openAndroidPackageActivity(
+    return await startAndroidPackage(
       device,
       resolved.value,
-      activity,
-      launchCategory,
+      androidLaunchCategory(device.target),
+      ['-n', androidActivityComponent(resolved.value, activity)],
       options,
     );
   }
-  return await openAndroidPackage(device, resolved.value, launchCategory, options);
+  return await openAndroidPackage(device, resolved.value, options);
 }
 
 async function tryAndroidHelperLaunch(
   device: DeviceInfo,
   app: string,
-  options: OpenAndroidAppOptions,
-): Promise<AndroidAdbExecutorResult | undefined> {
+  options: AndroidLaunchOptions,
+): Promise<AndroidLaunchResult | undefined> {
   const packageName = app.trim();
   if (
     device.target === 'tv' ||
@@ -291,18 +277,21 @@ async function tryAndroidHelperLaunch(
   )
     return undefined;
   const { runAndroidAutomationHelper } = await import('./automation-helper.ts');
+  const { launchUntilCrashDialog } = await import('./launch-crash-dialog.ts');
   const deadline = Deadline.fromTimeoutMs(ANDROID_HELPER_OPEN_TIMEOUT_MS);
-  const result = await runAndroidAutomationHelper(device, {
-    action: 'app',
-    input: { kind: 'open', packageName },
-  });
-  if (!result) return undefined;
-  if (
-    result.kind === 'component-unavailable' &&
-    !(await isAndroidPackageInstalled(device, packageName))
-  )
-    throw buildAndroidPackageNotInstalledError(packageName);
-  const stdout = result.kind === 'launched' ? result.output : '';
+  const launched = await launchUntilCrashDialog(device, packageName, options.signal, (signal) =>
+    runAndroidAutomationHelper(device, {
+      action: 'app',
+      signal,
+      input: { kind: 'open', packageName },
+    }),
+  );
+  if (launched.kind === 'crash-dialog') return crashedLaunch(packageName);
+  const result = launched.answer;
+  // The helper launches only an app with a single candidate activity. Otherwise it started
+  // nothing, and the adb route chooses the activity or reports why there is none.
+  if (!result || result.kind === 'component-unavailable') return undefined;
+  const stdout = result.output;
   const launch = { stdout, stderr: '', exitCode: 0 };
   if (/^Status: ok\r?$/m.test(stdout)) return launch;
   if (!isDispatchedAndroidLaunchTimeout(launch, packageName)) {
@@ -313,7 +302,7 @@ async function tryAndroidHelperLaunch(
       stdout,
     });
   }
-  if (!(await waitForAndroidPackageForeground(device, packageName, deadline))) {
+  if (!(await waitForAndroidPackageForeground(device, packageName, deadline, options.signal))) {
     throw new AppError(
       'COMMAND_FAILED',
       'Android helper launch timed out before the application reached the foreground',
@@ -346,11 +335,13 @@ function waitForAndroidPackageForeground(
   device: DeviceInfo,
   packageName: string,
   deadline: Deadline,
+  signal: AbortSignal,
 ): Promise<boolean> {
   return waitForAndroidForegroundPackage(
     device,
     deadline,
     ANDROID_HELPER_OPEN_FOREGROUND_POLL_MS,
+    signal,
     (foregroundPackage) => foregroundPackage === packageName,
   );
 }
@@ -364,7 +355,7 @@ function launchedAndroidPackage(result: AndroidAdbExecutorResult): string | unde
 async function openAndroidDeepLink(
   device: DeviceInfo,
   target: string,
-  options: OpenAndroidAppOptions,
+  options: AndroidLaunchOptions,
 ): Promise<AndroidAdbExecutorResult> {
   if (options.activity) {
     throw new AppError(
@@ -372,24 +363,20 @@ async function openAndroidDeepLink(
       'Activity override is not supported when opening a deep link URL',
     );
   }
-  await ensureAndroidLocalhostReverse(device, target);
-  return await runAndroidShell(device, [
-    'am',
-    'start',
-    '-W',
+  await ensureAndroidLocalhostReverse(device, target, options.signal, options.metroRoutePort);
+  return launchAndroidActivity(device, options, [
     '-a',
     'android.intent.action.VIEW',
     '-d',
     target,
     ...androidDeepLinkPackageArgs(options.appBundleId),
-    ...androidLaunchArgs(options),
   ]);
 }
 
 async function openAndroidAppBoundDeepLink(
   device: DeviceInfo,
   app: string,
-  options: OpenAndroidAppOptions,
+  options: AndroidLaunchOptions,
 ): Promise<AndroidAdbExecutorResult> {
   if (options.activity) {
     throw new AppError(
@@ -401,149 +388,143 @@ async function openAndroidAppBoundDeepLink(
   if (!isDeepLinkTarget(deepLinkUrl)) {
     throw new AppError('INVALID_ARGS', 'Android app-bound open requires a valid URL target');
   }
-  await ensureAndroidLocalhostReverse(device, deepLinkUrl);
-  const resolved = await requireAndroidPackageForOpen(device, app, 'app-bound open');
-  if (options.terminateRunningApp) await stopAndroidPackage(device, resolved);
-  return await runAndroidShell(device, [
-    'am',
-    'start',
-    '-W',
+  await ensureAndroidLocalhostReverse(device, deepLinkUrl, options.signal, options.metroRoutePort);
+  const resolved = await requireAndroidPackageForOpen(
+    device,
+    app,
+    'app-bound open',
+    options.signal,
+  );
+  if (options.terminateRunningApp) await stopAndroidPackage(device, resolved, options.signal);
+  return launchAndroidActivity(device, options, [
     '-a',
     'android.intent.action.VIEW',
     '-d',
     deepLinkUrl,
     '-p',
     resolved,
-    ...androidLaunchArgs(options),
   ]);
 }
 
 async function openAndroidIntent(
   device: DeviceInfo,
   intent: string,
-  options: OpenAndroidAppOptions,
+  options: AndroidLaunchOptions,
 ): Promise<AndroidAdbExecutorResult> {
   if (options.activity) {
     throw new AppError('INVALID_ARGS', 'Activity override requires a package name, not an intent');
   }
-  return await runAndroidShell(device, [
-    'am',
-    'start',
-    '-W',
+  return launchAndroidActivity(device, options, [
     ...(options.terminateRunningApp ? ['-S'] : []),
     '-a',
     intent,
-    ...androidLaunchArgs(options),
   ]);
-}
-
-async function openAndroidPackageActivity(
-  device: DeviceInfo,
-  packageName: string,
-  activity: string,
-  launchCategory: string,
-  options: OpenAndroidAppOptions,
-): Promise<AndroidAdbExecutorResult> {
-  const component = androidActivityComponent(packageName, activity);
-  try {
-    const result = await runAndroidShell(
-      device,
-      buildAndroidActivityLaunchArgs(component, launchCategory, options),
-    );
-    if (isAmStartError(result.stdout, result.stderr)) {
-      throw androidAdbResultError(`Failed to launch ${packageName}`, result);
-    }
-    return result;
-  } catch (error) {
-    await maybeRethrowAndroidMissingPackageError(device, packageName, error);
-    throw error;
-  }
 }
 
 async function openAndroidPackage(
   device: DeviceInfo,
   packageName: string,
-  launchCategory: string,
-  options: OpenAndroidAppOptions,
-): Promise<AndroidAdbExecutorResult> {
-  const primaryResult = await runAndroidShell(
-    device,
-    [
-      'am',
-      'start',
-      '-W',
-      '-a',
-      'android.intent.action.MAIN',
-      '-c',
-      launchCategory,
-      '-p',
-      packageName,
-      ...androidLaunchArgs(options),
-    ],
-    { allowFailure: true },
-  );
-  if (primaryResult.exitCode === 0 && !isAmStartError(primaryResult.stdout, primaryResult.stderr)) {
-    return primaryResult;
-  }
-  const resolvedComponent = await resolveAndroidLaunchComponent(device, packageName);
-  if (!resolvedComponent) {
-    if (!(await isAndroidPackageInstalled(device, packageName))) {
+  options: AndroidLaunchOptions,
+): Promise<AndroidLaunchResult> {
+  const launcher = await resolveAndroidLauncher(device, packageName, options);
+  // Launch arguments can name their own target, so with any of them am decides.
+  if (launcher.kind === 'no-activity' && androidLaunchArgs(options).length === 0) {
+    if (!(await isAndroidPackageInstalled(device, packageName, options.signal))) {
       throw buildAndroidPackageNotInstalledError(packageName);
     }
-    throw androidAdbResultError(`Failed to launch ${packageName}`, primaryResult);
+    throw new AppError('COMMAND_FAILED', `Failed to launch ${packageName}`, {
+      packageName,
+      hint: 'The app declares no enabled launcher activity for this device. Pass --activity to name the activity to open.',
+    });
   }
-  // The fallback launches under the category the component actually resolved under, which on a TV
-  // target can be LAUNCHER for an app that declares no LEANBACK_LAUNCHER activity.
-  const fallbackResult = await runAndroidShell(
+  if (launcher.kind !== 'activity') {
+    const category = androidLaunchCategory(device.target);
+    return await startAndroidPackage(device, packageName, category, ['-p', packageName], options);
+  }
+  const { category, component, otherLauncherActivities } = launcher;
+  const result = await startAndroidPackage(
     device,
-    buildAndroidActivityLaunchArgs(
-      resolvedComponent.component,
-      resolvedComponent.category,
-      options,
-    ),
+    packageName,
+    category,
+    ['-n', component],
+    options,
   );
-  if (isAmStartError(fallbackResult.stdout, fallbackResult.stderr)) {
-    throw androidAdbResultError(`Failed to launch ${packageName}`, fallbackResult);
-  }
-  return fallbackResult;
+  return { ...result, otherLauncherActivities };
 }
 
-function buildAndroidActivityLaunchArgs(
-  component: string,
-  launchCategory: string,
-  options: OpenAndroidAppOptions,
-): string[] {
-  return [
-    'am',
-    'start',
-    '-W',
-    '-a',
-    'android.intent.action.MAIN',
-    '-c',
-    launchCategory,
-    '-n',
-    component,
-    ...androidLaunchArgs(options),
-  ];
+/** `am start` of one package under a launcher category; `target` names the package or component. */
+async function startAndroidPackage(
+  device: DeviceInfo,
+  packageName: string,
+  category: string,
+  target: string[],
+  options: AndroidLaunchOptions,
+): Promise<AndroidLaunchResult> {
+  const args = ['-a', 'android.intent.action.MAIN', '-c', category, ...target];
+  try {
+    const result = startsOnlyPackage(packageName, target, options)
+      ? await launchWatchedActivity(device, packageName, options, args)
+      : await launchAndroidActivity(device, options, args);
+    if ('endedBy' in result) return result;
+    if (isAmStartError(result.stdout, result.stderr)) {
+      throw androidAdbResultError(`Failed to launch ${packageName}`, result);
+    }
+    return result;
+  } catch (error) {
+    options.signal.throwIfAborted();
+    if (isMissingAdbDeviceRefusal(error)) throw error;
+    await maybeRethrowAndroidMissingPackageError(device, packageName, error, options.signal);
+    throw error;
+  }
+}
+
+/** Launch arguments and an activity of another package can start another app, or start twice. */
+function startsOnlyPackage(
+  packageName: string,
+  target: string[],
+  options: AndroidLaunchOptions,
+): boolean {
+  return androidLaunchArgs(options).length === 0 && target.at(-1)?.split('/')[0] === packageName;
+}
+
+async function launchWatchedActivity(
+  device: DeviceInfo,
+  packageName: string,
+  options: AndroidLaunchOptions,
+  args: string[],
+): Promise<AndroidAdbExecutorResult | AndroidCrashedLaunch> {
+  const { launchUntilCrashDialog } = await import('./launch-crash-dialog.ts');
+  const launched = await launchUntilCrashDialog(device, packageName, options.signal, (signal) =>
+    launchAndroidActivity(device, { ...options, signal }, args),
+  );
+  return launched.kind === 'crash-dialog' ? crashedLaunch(packageName) : launched.answer;
+}
+
+async function launchAndroidActivity(
+  device: DeviceInfo,
+  options: AndroidLaunchOptions,
+  args: string[],
+): Promise<AndroidAdbExecutorResult> {
+  const result = await runAndroidShell(
+    device,
+    ['am', 'start', '-W', ...args, ...androidLaunchArgs(options)],
+    { signal: options.signal },
+  );
+  throwIfAdbDeviceMissing(result);
+  return result;
 }
 
 async function requireAndroidPackageForOpen(
   device: DeviceInfo,
   app: string,
   label: string,
+  signal: AbortSignal,
 ): Promise<string> {
-  const resolved = await resolveAndroidApp(device, app);
+  const resolved = await resolveAndroidApp(device, app, { signal });
   if (resolved.type === 'intent') {
     throw new AppError('INVALID_ARGS', `Android ${label} requires a package name, not an intent`);
   }
   return resolved.value;
-}
-
-function normalizeOpenAndroidAppOptions(
-  optionsOrActivity: OpenAndroidAppOptions | string | undefined,
-): OpenAndroidAppOptions {
-  if (typeof optionsOrActivity === 'string') return { activity: optionsOrActivity };
-  return optionsOrActivity ?? {};
 }
 
 function androidDeepLinkPackageArgs(packageName: string | undefined): string[] {
@@ -561,24 +542,21 @@ function buildAndroidPackageNotInstalledError(packageName: string): AppError {
 async function isAndroidPackageInstalled(
   device: DeviceInfo,
   packageName: string,
+  signal: AbortSignal,
 ): Promise<boolean> {
   const result = await runAndroidShell(device, ['pm', 'path', packageName], {
+    signal,
     allowFailure: true,
   });
-  const output = `${result.stdout}\n${result.stderr}`;
-  if (result.exitCode === 0 && /\bpackage:/i.test(output)) {
-    return true;
-  }
-  if (looksLikeMissingAndroidPackageOutput(output)) {
-    return false;
-  }
-  return false;
+  throwIfAdbDeviceMissing(result);
+  return result.exitCode === 0 && /\bpackage:/i.test(`${result.stdout}\n${result.stderr}`);
 }
 
 async function maybeRethrowAndroidMissingPackageError(
   device: DeviceInfo,
   packageName: string,
   error: unknown,
+  signal: AbortSignal,
 ): Promise<void> {
   const output =
     error instanceof AppError
@@ -587,7 +565,7 @@ async function maybeRethrowAndroidMissingPackageError(
   if (looksLikeMissingAndroidPackageOutput(output)) {
     throw buildAndroidPackageNotInstalledError(packageName);
   }
-  if (!(await isAndroidPackageInstalled(device, packageName))) {
+  if (!(await isAndroidPackageInstalled(device, packageName, signal))) {
     throw buildAndroidPackageNotInstalledError(packageName);
   }
 }
@@ -601,100 +579,62 @@ function looksLikeMissingAndroidPackageOutput(output: string): boolean {
   );
 }
 
-async function resolveAndroidLaunchComponent(
-  device: DeviceInfo,
-  packageName: string,
-): Promise<{ component: string; category: string } | null> {
-  const categories = androidLauncherCategories(device.target, {
-    includeFallbackCategories: true,
-  });
-  for (const category of categories) {
-    const result = await runAndroidShell(
-      device,
-      [
-        'cmd',
-        'package',
-        'resolve-activity',
-        '--brief',
-        '-a',
-        'android.intent.action.MAIN',
-        '-c',
-        category,
-        packageName,
-      ],
-      { allowFailure: true },
-    );
-    if (result.exitCode !== 0) {
-      continue;
-    }
-    const component = parseAndroidLaunchComponent(result.stdout);
-    if (component) return { component, category };
-  }
-  return null;
-}
-
-export function isAmStartError(stdout: string, stderr: string): boolean {
-  return `${stdout}\n${stderr}`.split('\n').some((line) => {
-    const normalized = line.toLowerCase();
-    return (
-      normalized.startsWith('error:') &&
-      (normalized.includes('activity not started') ||
-        normalized.includes('unable to resolve intent') ||
-        normalized.includes('activity class'))
-    );
-  });
-}
-
-export function parseAndroidLaunchComponent(stdout: string): string | null {
-  const lines = stdout
-    .split('\n')
-    .map((line: string) => line.trim())
-    .filter(Boolean);
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const line = lines[index];
-    if (line === undefined) continue;
-    if (!line.includes('/')) continue;
-    const component = line.split(/\s+/)[0];
-    if (component !== undefined) return component;
-  }
-  return null;
-}
-
 export async function openAndroidDevice(device: DeviceInfo): Promise<void> {
   if (!device.booted) {
     await waitForAndroidBoot(device.id);
   }
 }
 
-export async function closeAndroidApp(device: DeviceInfo, app: string): Promise<void> {
-  await stopAndroidPackage(device, await resolveAndroidPackageToEnd(device, app, 'Close'));
+export async function closeAndroidApp(
+  device: DeviceInfo,
+  app: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  await stopAndroidPackage(
+    device,
+    await resolveAndroidPackageToEnd(device, app, 'Close', signal),
+    signal,
+  );
 }
 
 async function resolveAndroidPackageToEnd(
   device: DeviceInfo,
   app: string,
   verb: 'Close' | 'Kill',
+  signal?: AbortSignal,
 ): Promise<string> {
   if (app.trim().toLowerCase() === 'settings') return 'com.android.settings';
-  const resolved = await resolveAndroidApp(device, app);
+  const resolved = await resolveAndroidApp(device, app, { signal });
   if (resolved.type === 'intent') {
     throw new AppError('INVALID_ARGS', `${verb} requires a package name, not an intent`);
   }
   return resolved.value;
 }
 
-async function stopAndroidPackage(device: DeviceInfo, packageName: string): Promise<void> {
+async function stopAndroidPackage(
+  device: DeviceInfo,
+  packageName: string,
+  signal: AbortSignal | undefined,
+): Promise<void> {
   const killed = await readAndroidPackagePids(
     device,
     packageName,
     ANDROID_CLOSE_PROCESS_TIMEOUT_MS,
+    signal,
   );
   if (!killed) {
     throw androidPidofUnavailableError(packageName);
   }
-  await runAndroidShell(device, ['am', 'force-stop', packageName]);
+  const stop = await runAndroidShell(device, ['am', 'force-stop', packageName], { signal });
+  throwIfAdbDeviceMissing(stop);
   const observations: ForegroundObservation[] = [];
-  const expired = await waitForAndroidPackageStopped(device, packageName, killed, observations);
+  const expired = await waitForAndroidPackageStopped(
+    device,
+    packageName,
+    killed,
+    observations,
+    signal,
+  );
   if (expired === 'foreground') emitForegroundFenceEvidence(observations, killed.size);
   if (expired) throw androidCloseTimeoutError(packageName, expired, observations, killed.size);
 }
@@ -727,9 +667,9 @@ async function killAndroidPackage(device: DeviceInfo, packageName: string): Prom
     );
   }
   await runAndroidShell(device, ['am', 'kill', packageName]);
-  // Both fences run as on close, but a survivor is classified below rather than refused as a
-  // close timeout.
-  await waitForAndroidPackageNotForeground(device, packageName);
+  // Kill uses its own 2-second foreground budget and the same process-exit wait as close.
+  // A surviving process is classified below instead of reported as a close timeout.
+  await waitForAndroidPackageNotForeground(device, packageName, ANDROID_KILL_FOCUS_TIMEOUT_MS);
   await waitForAndroidPackageProcessGone(device, packageName);
   const process = await readAndroidPackageProcessState(device, packageName);
   if (process === 'running') {
@@ -763,19 +703,32 @@ async function waitForAndroidPackageStopped(
   packageName: string,
   killed: ReadonlySet<string>,
   observations: ForegroundObservation[],
+  signal: AbortSignal | undefined,
 ): Promise<AndroidStopFencePhase | undefined> {
   let notForeground: boolean;
   try {
-    notForeground = await waitForAndroidPackageNotForeground(device, packageName, observations);
+    notForeground = await waitForAndroidPackageNotForeground(
+      device,
+      packageName,
+      ANDROID_CLOSE_FOCUS_TIMEOUT_MS,
+      signal,
+      observations,
+    );
   } catch (error) {
     emitForegroundFenceEvidence(observations, killed.size);
     throw error;
   }
   if (!notForeground) return 'foreground';
-  if (!(await waitForAndroidKilledProcessesExit(device, packageName, killed))) return 'exit';
+  if (!(await waitForAndroidKilledProcessesExit(device, packageName, killed, signal)))
+    return 'exit';
   // Read again last: a relaunch that is on screen once the killed processes exit still fails.
-  if (!(await waitForAndroidPackageNotForeground(device, packageName))) return 'foreground';
-  return undefined;
+  const stillNotForeground = await waitForAndroidPackageNotForeground(
+    device,
+    packageName,
+    ANDROID_CLOSE_FOCUS_TIMEOUT_MS,
+    signal,
+  );
+  return stillNotForeground ? undefined : 'foreground';
 }
 
 const ANDROID_CLOSE_TIMEOUTS: Record<
@@ -830,12 +783,15 @@ function emitForegroundFenceEvidence(
 function waitForAndroidPackageNotForeground(
   device: DeviceInfo,
   packageName: string,
+  timeoutMs: number,
+  signal?: AbortSignal,
   observations?: ForegroundObservation[],
 ): Promise<boolean> {
   return waitForAndroidForegroundPackage(
     device,
-    Deadline.fromTimeoutMs(ANDROID_CLOSE_FOCUS_TIMEOUT_MS),
+    Deadline.fromTimeoutMs(timeoutMs),
     ANDROID_CLOSE_FOCUS_POLL_MS,
+    signal,
     (foregroundPackage) => foregroundPackage !== packageName,
     observations,
     packageName,
@@ -847,17 +803,18 @@ async function waitForAndroidForegroundPackage(
   device: DeviceInfo,
   deadline: Deadline,
   pollMs: number,
+  signal: AbortSignal | undefined,
   matches: (foregroundPackage: string | undefined) => boolean,
   observations?: ForegroundObservation[],
   targetPackage?: string,
 ): Promise<boolean> {
   while (!deadline.isExpired()) {
     const foreground = await probeBeforeDeadline(deadline, async () => {
-      if (!observations) return await readAndroidForegroundApp(device);
+      if (!observations) return await readAndroidForegroundApp(device, signal);
       const startMs = deadline.elapsedMs();
       let result: ForegroundObservation['result'] = 'error';
       try {
-        const value = await readAndroidForegroundApp(device);
+        const value = await readAndroidForegroundApp(device, signal);
         result = !value ? 'unknown' : value.package === targetPackage ? 'target' : 'other';
         return value;
       } finally {
@@ -869,7 +826,7 @@ async function waitForAndroidForegroundPackage(
     });
     if (!foreground) break;
     if (matches(foreground.value?.package)) return true;
-    await sleep(pollMs);
+    await sleep(pollMs, signal);
   }
   return false;
 }
@@ -882,8 +839,14 @@ async function probeBeforeDeadline<T>(
   return deadline.isExpired() ? undefined : { value };
 }
 
-async function readAndroidForegroundApp(device: DeviceInfo): Promise<AppStateRuntimeResult | null> {
-  const foreground = await getAndroidAppState(device);
+async function readAndroidForegroundApp(
+  device: DeviceInfo,
+  signal: AbortSignal | undefined,
+): Promise<AppStateRuntimeResult | null> {
+  const foreground = await getAndroidAppState(
+    device,
+    createAndroidWindowDumpReader(device, signal),
+  );
   return foreground.package ? foreground : null;
 }
 
@@ -891,17 +854,18 @@ async function waitForAndroidKilledProcessesExit(
   device: DeviceInfo,
   packageName: string,
   killed: ReadonlySet<string>,
+  signal: AbortSignal | undefined,
 ): Promise<boolean> {
   if (killed.size === 0) return true;
   const deadline = Deadline.fromTimeoutMs(ANDROID_CLOSE_KILLED_EXIT_TIMEOUT_MS);
   while (!deadline.isExpired()) {
     const pids = await probeBeforeDeadline(deadline, () =>
-      readAndroidPackagePids(device, packageName, deadline.remainingMs()),
+      readAndroidPackagePids(device, packageName, deadline.remainingMs(), signal),
     );
     if (!pids) break;
     if (!pids.value) throw androidPidofUnavailableError(packageName);
     if (![...pids.value].some((pid) => killed.has(pid))) return true;
-    await sleep(ANDROID_CLOSE_PROCESS_POLL_MS);
+    await sleep(ANDROID_CLOSE_PROCESS_POLL_MS, signal);
   }
   return false;
 }
@@ -945,10 +909,12 @@ async function readAndroidPackagePids(
   device: DeviceInfo,
   packageName: string,
   timeoutMs?: number,
+  signal?: AbortSignal,
 ): Promise<Set<string> | undefined> {
   let result: AndroidAdbExecutorResult;
   try {
     result = await runAndroidShell(device, ['pidof', packageName], {
+      signal,
       allowFailure: true,
       ...(timeoutMs === undefined ? {} : { timeoutMs }),
     });
@@ -956,6 +922,11 @@ async function readAndroidPackagePids(
     if (isCommandTimeoutError(error)) return undefined;
     throw error;
   }
+  // Plain close uses this reason to confirm the serial is absent before releasing its claim.
+  throwIfAdbDeviceMissing(result, {
+    reason: ANDROID_APP_CLOSE_REASONS.processProbeUnavailable.reason,
+    packageName,
+  });
   if ((result.stderr ?? '').trim() !== '') return undefined;
   const pids = (result.stdout ?? '').trim();
   if (result.exitCode === 0 && /^\d+(\s+\d+)*$/.test(pids)) return new Set(pids.split(/\s+/));

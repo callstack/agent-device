@@ -22,16 +22,25 @@ export type AppLogSessionSnapshot = Readonly<{
   backend?: LogBackend;
   startedAt?: number;
   failureCode?: string;
+  /** The typed reason of a stream that failed on its own, such as `owner-unavailable`. */
+  failureReason?: string;
   failureMessage?: string;
   hint?: string;
 }>;
 
 export function inspectSessionAppLog(session: SessionState): AppLogSessionSnapshot {
   if (session.appLog) {
-    const snapshot = session.appLog.handle.inspect();
+    const { failure, ...snapshot } = session.appLog.handle.inspect();
     return {
       active: snapshot.state === 'active' || snapshot.state === 'recovering',
       ...snapshot,
+      ...(failure
+        ? {
+            failureCode: failure.code,
+            ...(failure.reason === undefined ? {} : { failureReason: failure.reason }),
+            failureMessage: failure.message,
+          }
+        : {}),
     };
   }
   if (session.appLogFailure) {

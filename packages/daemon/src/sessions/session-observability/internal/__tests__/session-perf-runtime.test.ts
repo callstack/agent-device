@@ -5,6 +5,7 @@ import { PendingTransferGuard } from '@agent-device/contracts/async-lifecycle';
 import { applicationLifecycleOperationFacts } from '@agent-device/contracts/application-lifecycle-runtime';
 import { createDurableResourceEnvelope } from '@agent-device/capture-kit';
 import {
+  PERF_SUPPORT,
   perfRuntimeOperationFacts,
   type PerfNativeCaptureLiveHandle,
   type PerfRuntimeOperations,
@@ -12,7 +13,9 @@ import {
 import {
   localRuntimeOwner,
   narrowDeviceBinding,
+  providerRuntimeOwner,
   type RuntimeOperationFact,
+  type RuntimeOwnerRef,
 } from '@agent-device/contracts/platform-runtime';
 import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -29,6 +32,7 @@ import {
 import { createPerfCaptureAdmissionLedger } from '@agent-device/capture-kit/perf-capture-admission-ledger';
 import type {
   BindDeviceRuntime,
+  BindExactDeviceRuntime,
   InspectDeviceRuntimeFacts,
 } from '../../../../core/request-runtime-binding.ts';
 import { handleSessionObservabilityCommands } from '../session-observability.ts';
@@ -151,7 +155,59 @@ test('perf refuses from owner facts before binding', async () => {
   if (response && !response.ok) {
     assert.equal(response.error.code, 'UNSUPPORTED_OPERATION');
     assert.equal(response.error.details?.reason, 'owner-capability-missing');
+    assert.equal(response.error.details?.supportedOn, undefined);
+    assert.equal(response.error.hint, undefined);
   }
+});
+
+test.each([
+  [
+    ['frames'],
+    'perf frames is available on local iOS, local tvOS, macOS, local Android, HarmonyOS, and Limrun Android.',
+    PERF_SUPPORT.perfFrames,
+  ],
+  [
+    ['memory', 'snapshot'],
+    'perf memory snapshot is available on local iOS, local tvOS, macOS, local Android, HarmonyOS, Limrun Android, and Limrun iOS.',
+    PERF_SUPPORT.perfMemorySnapshot,
+  ],
+  [
+    ['trace', 'start', 'perfetto'],
+    'perf trace start is available on local iOS, local tvOS, macOS, and local Android.',
+    PERF_SUPPORT.perfNativeCaptureStart,
+  ],
+] as const)('a provider refusal of %j names where it runs', async (positionals, where, targets) => {
+  const sessionStore = makeStore();
+  const refused = Object.freeze({
+    available: false as const,
+    reason: 'unsupported-provider-mode' as const,
+    hint: 'This provider does not expose performance data.',
+  });
+  const runtime = createPerfRuntime({}, refused);
+  const response = await handleSessionObservabilityCommands({
+    host: createTestHostEnvironment(),
+    platformServices: daemonPlatformServicesFixture(),
+    req: {
+      token: 't',
+      session: 'android',
+      command: 'perf',
+      positionals: [...positionals],
+    },
+    sessionName: 'android',
+    sessionStore,
+    inspectFacts: runtime.inspectFacts,
+    bindDevice: runtime.bindDevice,
+    perfCaptureAdmissionLedger: createPerfCaptureAdmissionLedger(),
+  });
+
+  assert.ok(response && !response.ok);
+  assert.equal(response.error.code, 'UNSUPPORTED_OPERATION');
+  assert.deepEqual(response.error.details, {
+    reason: 'unsupported-provider-mode',
+    supportedOn: targets,
+  });
+  assert.equal(response.error.hint, `This provider does not expose performance data. ${where}`);
+  assert.deepEqual(runtime.uses, []);
 });
 
 test('perf native capture is adopted durably and stop uses the live handle without rebinding', async () => {
@@ -367,6 +423,7 @@ function makeStore() {
 function createPerfRuntime(
   operations: Partial<PerfRuntimeOperations>,
   fact: RuntimeOperationFact = available,
+  owner?: RuntimeOwnerRef,
 ) {
   const uses: string[][] = [];
   const factsFor = (device: DeviceInfo) => ({
@@ -417,7 +474,7 @@ function createPerfRuntime(
     return narrowDeviceBinding(
       {
         device,
-        owner: localRuntimeOwner(device.platform),
+        owner: owner ?? localRuntimeOwner(device.platform),
         facts: factsFor(device),
         operations,
         [Symbol.asyncDispose]: async () => {},
@@ -450,3 +507,146 @@ test('a perf result does not record into a successor occupying the same address'
   assert.equal(response?.ok, true, JSON.stringify(response));
   assert.deepEqual(sessionStore.get('android')!.actions, []);
 });
+
+const refusedReport = Object.freeze({
+  available: false as const,
+  reason: 'unsupported-provider-mode' as const,
+});
+test.each([
+  { outcome: 'reports through it', ownsDevice: true, admission: available, exact: available },
+  {
+    outcome: 'refuses after it lost the device',
+    ownsDevice: false,
+    admission: available,
+    exact: available,
+  },
+  // Admission and execution must read the same owner: the device's ordinary owner never decides.
+  {
+    outcome: 'refuses when its own facts refuse the report',
+    ownsDevice: true,
+    admission: available,
+    exact: refusedReport,
+  },
+  {
+    outcome: 'reports when only the ordinary owner refuses',
+    ownsDevice: true,
+    admission: refusedReport,
+    exact: available,
+  },
+])(
+  'a provider-recorded Simpleperf profile binds report to its recording owner and $outcome',
+  async ({ ownsDevice, admission, exact }) => {
+    const sessionStore = makeStore();
+    const device = sessionStore.get('android')!.device;
+    const owner = providerRuntimeOwner('adc', 'lease');
+    const profile = {
+      kind: 'simpleperf',
+      mode: 'cpu-profile',
+      type: 'cpu-profile',
+      state: 'stopped',
+      outPath: '/tmp/cpu.perf.data',
+      packageName: 'com.example.app',
+      appPid: '123',
+      profilerPid: '4242',
+      remotePath: '/data/local/tmp/cpu.perf.data',
+    } as const;
+    const handle: PerfNativeCaptureLiveHandle = {
+      inspect: () => ({ ...profile, state: 'running' }),
+      setOutputPath: vi.fn(),
+      finish: async () => ({ status: 'completed', result: profile }),
+      forceCleanup: async () => ({ status: 'cleaned' }),
+      [Symbol.asyncDispose]: async () => {},
+    };
+    let fence: Parameters<PerfRuntimeOperations['perfNativeCaptureStart']>[0]['fence'] | undefined;
+    const runtime = createPerfRuntime(
+      {
+        perfNativeCaptureStart: async (input) => {
+          fence = input.fence;
+          return {
+            pendingHandle: new PendingTransferGuard(handle),
+            envelope: createDurableResourceEnvelope({
+              resourceKind: 'perf-capture',
+              sessionId: input.sessionId,
+              device: deviceIdentity(device),
+              owner,
+              fence: input.fence,
+              lifecycle: 'open',
+              descriptor: { version: 1, body: { kind: 'fixture' } },
+            }),
+            response: { ...profile, state: 'running' },
+          };
+        },
+      },
+      available,
+      owner,
+    );
+    const perfProfileReport = vi.fn(async () => ({ entryCount: 3 }));
+    const exactBinds: unknown[][] = [];
+    let inspections = 0;
+    const bindExactDevice: BindExactDeviceRuntime = async (target, exactOwner, exactFence, use) => {
+      exactBinds.push([target.id, exactOwner, exactFence, [...use.required]]);
+      if (!ownsDevice)
+        throw new AppError('DEVICE_NOT_FOUND', 'No active ADC lease owns this device.');
+      return narrowDeviceBinding(
+        {
+          device: target,
+          owner: exactOwner,
+          facts: withReportFact(await runtime.inspectFacts(target), exact),
+          operations: { perfProfileReport },
+          [Symbol.asyncDispose]: async () => {},
+        } satisfies import('@agent-device/contracts/platform-runtime').DeviceBinding<PlatformRuntimeOperations>,
+        use,
+      );
+    };
+    const perf = async (positionals: string[]) =>
+      await handleSessionObservabilityCommands({
+        host: createTestHostEnvironment(),
+        platformServices: daemonPlatformServicesFixture(),
+        req: { token: 't', session: 'android', command: 'perf', positionals },
+        sessionName: 'android',
+        sessionStore,
+        inspectFacts: async (target, requested) => {
+          inspections += 1;
+          return withReportFact(await runtime.inspectFacts(target, requested), admission);
+        },
+        bindDevice: runtime.bindDevice,
+        bindExactDevice,
+        requestScope: {
+          signal: new AbortController().signal,
+          diagnostics: { emit: vi.fn() },
+          progress: { report: vi.fn() },
+        },
+        perfCaptureAdmissionLedger: createPerfCaptureAdmissionLedger(),
+        throwIfCanceled: () => {},
+      });
+
+    const started = await perf(['cpu', 'profile', 'start', 'simpleperf']);
+    assert.equal(started?.ok, true, JSON.stringify(started));
+    const stopped = await perf(['cpu', 'profile', 'stop', 'simpleperf']);
+    assert.equal(stopped?.ok, true, JSON.stringify(stopped));
+    const inspectionsBeforeReport = inspections;
+    const report = await perf(['cpu', 'profile', 'report', 'simpleperf']);
+
+    // The ordinary route would pick whichever owner claims the device now, such as host adb.
+    assert.deepEqual(runtime.uses, [['perfNativeCaptureStart']]);
+    assert.deepEqual(exactBinds, [[device.id, owner, fence, ['perfProfileReport']]]);
+    assert.equal(inspections, inspectionsBeforeReport);
+    if (ownsDevice && exact.available) {
+      assert.equal(report?.ok, true, JSON.stringify(report));
+      assert.equal(perfProfileReport.mock.calls.length, 1);
+    } else {
+      assert.equal(report?.ok, false);
+      if (report && !report.ok) {
+        assert.equal(report.error.code, ownsDevice ? 'UNSUPPORTED_OPERATION' : 'DEVICE_NOT_FOUND');
+      }
+      assert.equal(perfProfileReport.mock.calls.length, 0);
+    }
+  },
+);
+
+function withReportFact<Facts extends { operations: object }>(
+  facts: Facts,
+  perfProfileReport: RuntimeOperationFact,
+): Facts {
+  return { ...facts, operations: { ...facts.operations, perfProfileReport } };
+}

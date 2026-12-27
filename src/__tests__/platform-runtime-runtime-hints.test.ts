@@ -282,7 +282,35 @@ test('applyRuntimeHintValues distinguishes run-as denial from general write fail
   });
 });
 
-test('applyRuntimeHintValues uses generic probe hint when probe fails without run-as denial output', async () => {
+test('applyRuntimeHintValues refuses with a typed reason when run-as cannot drop privileges', async () => {
+  await withMockedAdb(async ({ device }) => {
+    const stderr = 'run-as: setegid(AID_PACKAGE_INFO) failed: Operation not permitted';
+    process.env.AGENT_DEVICE_TEST_RUN_AS_ID_EXIT_CODE = '1';
+    process.env.AGENT_DEVICE_TEST_RUN_AS_ID_STDERR = stderr;
+    try {
+      await assert.rejects(
+        applyRuntimeHintValues({
+          device,
+          appId: 'com.example.demo',
+          values: { metroHost: 'localhost', metroPort: '8097' },
+        }),
+        (error: unknown) => {
+          assert.ok(error instanceof AppError);
+          assert.equal(error.code, 'UNSUPPORTED_OPERATION');
+          assert.equal(error.details?.reason, 'android_run_as_unavailable');
+          assert.match(String(error.details?.hint), /--metro-port 8081/);
+          assert.equal(error.details?.stderr, stderr);
+          return true;
+        },
+      );
+    } finally {
+      delete process.env.AGENT_DEVICE_TEST_RUN_AS_ID_EXIT_CODE;
+      delete process.env.AGENT_DEVICE_TEST_RUN_AS_ID_STDERR;
+    }
+  });
+});
+
+test('applyRuntimeHintValues keeps the adb classification hint when the probe fails without run-as denial output', async () => {
   await withMockedAdb(async ({ device }) => {
     process.env.AGENT_DEVICE_TEST_RUN_AS_ID_EXIT_CODE = '1';
     process.env.AGENT_DEVICE_TEST_RUN_AS_ID_STDERR = 'error: device not found';
@@ -301,7 +329,7 @@ test('applyRuntimeHintValues uses generic probe hint when probe fails without ru
           assert.equal(error.message, 'Failed to probe Android app sandbox for com.example.demo');
           assert.equal(
             error.details?.hint,
-            'adb shell run-as probe failed. Check adb connectivity and that the device is reachable. Inspect stderr/details for more information.',
+            'The device disconnected or is restarting — verify it is listed in adb devices, then retry.',
           );
           assert.equal(error.details?.reason, 'android-runtime-hints-probe-failed');
           assert.equal(error.details?.phase, 'probe-runtime-hints');
@@ -318,11 +346,13 @@ test('applyRuntimeHintValues uses generic probe hint when probe fails without ru
   });
 });
 
-for (const [name, createError] of [
-  ['cancellation', createRequestCanceledError],
-  ['deadline', createRequestDeadlineError],
+for (const [step, name, createError] of [
+  ['id', 'probe cancellation', createRequestCanceledError],
+  ['id', 'probe deadline', createRequestDeadlineError],
+  ['mkdir', 'write cancellation', createRequestCanceledError],
+  ['mkdir', 'write deadline', createRequestDeadlineError],
 ] as const) {
-  test(`applyRuntimeHintValues passes a probe ${name} through unchanged`, async () => {
+  test(`applyRuntimeHintValues passes a ${name} through unchanged`, async () => {
     const thrown = createError();
     const device: DeviceInfo = {
       platform: 'android',
@@ -335,11 +365,8 @@ for (const [name, createError] of [
     await withAndroidAdbProvider(
       {
         exec: async (args: readonly string[]) => {
-          // Reading the current prefs succeeds; only the `run-as <pkg> id` probe throws.
-          if (!/run-as com\.example\.demo id\b/.test(args.join(' '))) {
-            return { stdout: '', stderr: '', exitCode: 1 };
-          }
-          throw thrown;
+          if (args.join(' ').includes(`run-as com.example.demo ${step}`)) throw thrown;
+          return { stdout: '', stderr: '', exitCode: 0 };
         },
       },
       { serial: device.id },

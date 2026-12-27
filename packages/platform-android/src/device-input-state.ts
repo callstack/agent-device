@@ -41,8 +41,8 @@ const ANDROID_TEXT_VARIATION_VISIBLE_PASSWORD = 0x00000090;
 const ANDROID_IME_MASK_ACTION = 0x000000ff;
 /** `EditorInfo.IME_FLAG_NO_ENTER_ACTION`: the action stays off the enter key, which is then enter. */
 const ANDROID_IME_FLAG_NO_ENTER_ACTION = 0x40000000;
-const ANDROID_KEYBOARD_DISMISS_MAX_ATTEMPTS = 2;
-const ANDROID_KEYBOARD_DISMISS_RETRY_DELAY_MS = 120;
+const ANDROID_KEYBOARD_HIDE_POLL_MS = 50;
+const ANDROID_KEYBOARD_HIDE_TIMEOUT_MS = 1_500;
 const ANDROID_KEYCODE_ESCAPE = '111';
 const ANDROID_KEYBOARD_VISIBILITY_KEYS = [
   'mInputShown',
@@ -138,11 +138,18 @@ export async function dismissAndroidKeyboardWithAdb(
   let attempts = 0;
 
   try {
-    while (state.visible && attempts < ANDROID_KEYBOARD_DISMISS_MAX_ATTEMPTS) {
+    if (state.visible) {
+      // Never resend: the hide animates for a few hundred ms, and an Escape that lands after the IME
+      // stopped taking keys goes to the app, where it cancels dialogs and modals.
       await runAdbShell(adb, ['input', 'keyevent', ANDROID_KEYCODE_ESCAPE]);
-      attempts += 1;
-      await sleep(ANDROID_KEYBOARD_DISMISS_RETRY_DELAY_MS);
-      state = await getAndroidKeyboardStatusWithAdb(adb);
+      attempts = 1;
+      const deadline = Date.now() + ANDROID_KEYBOARD_HIDE_TIMEOUT_MS;
+      let readStartedAt: number;
+      do {
+        await sleep(ANDROID_KEYBOARD_HIDE_POLL_MS);
+        readStartedAt = Date.now();
+        state = await getAndroidKeyboardStatusWithAdb(adb);
+      } while (state.visible && readStartedAt < deadline);
     }
   } catch (error) {
     throw discloseDispatchAfterSteps(error, attempts);
@@ -153,7 +160,7 @@ export async function dismissAndroidKeyboardWithAdb(
       'UNSUPPORTED_OPERATION',
       'Android keyboard dismiss is unavailable for the current IME without back navigation.',
       {
-        // The Escape key events went out. The final state alone cannot prove what they did.
+        // The Escape key event went out. The final state alone cannot prove what it did.
         reason: KEYBOARD_DISMISS_REASONS.unavailable.reason,
         dispatched: 'unknown',
         attempts,

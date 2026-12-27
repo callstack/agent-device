@@ -44,10 +44,10 @@ export async function prepareTouchDispatch(
     bindDevice: params.bindDevice,
   });
   if (!bound.ok) return { ok: false, response: refusedBeforeDispatch(bound.response) };
-  const touchExecutor = createBoundTouchExecutor(
-    bound.runtime,
-    params.contextFromFlags(params.req.flags, session.appBundleId, session.trace?.outPath),
-  );
+  const touchExecutor = createBoundTouchExecutor(bound.runtime, {
+    ...params.contextFromFlags(params.req.flags, session.appBundleId, session.trace?.outPath),
+    ...(session.surface === undefined ? {} : { surface: session.surface }),
+  });
   const owesObservationCapture =
     touchExecutor.captureSnapshot === undefined &&
     readSettleRequest(params.req.flags) !== undefined;

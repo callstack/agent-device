@@ -333,6 +333,9 @@ async function releaseLocalResources(owner: LimrunLeaseOwner): Promise<void> {
   const { awaitLimrunWithinBudget } = await import('./lifecycle-budget.ts');
   const platformResources = Promise.allSettled([
     session.syncCache?.dispose(),
+    session.platform === 'ios'
+      ? Promise.resolve().then(() => session.closeMetroTunnel?.())
+      : undefined,
     session.platform === 'android'
       ? cleanupLimrunAndroidAdbTunnel(session)
       : session.runner.dispose(),

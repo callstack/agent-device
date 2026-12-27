@@ -12,6 +12,7 @@ import type {
 import type { DaemonResponse, DaemonResponseData } from '@agent-device/kernel/contracts';
 import { AppError } from '@agent-device/kernel/errors';
 import type { Rect } from '@agent-device/kernel/snapshot';
+import type { RuntimeOperationUnavailability } from '@agent-device/contracts/platform-runtime';
 import type { DaemonMaestroRuntimeDependencies } from './daemon-runtime-port-observation.ts';
 import { stripUndefined } from '@agent-device/kernel/record';
 import {
@@ -43,6 +44,17 @@ export type CreateDaemonMaestroRuntimeOperationsOptions = Pick<
   readonly dependencies: DaemonMaestroRuntimeDependencies;
   readonly sourcePath?: string;
   readonly platform: Extract<MaestroPlatform, 'ios' | 'android'>;
+  /**
+   * The device owner's read-only answer to whether a launch can carry arguments, read before any
+   * mutation of a `launchApp` that has them: `undefined` means nothing refuses them, and an
+   * unavailability stops the launch before its first mutation (#5733). The input names the launch
+   * — its target and the flags it carries — so the reader resolves the device the launch would
+   * reach, with or without a prior session. Absent when the host composes no capability read,
+   * which keeps the historical behavior.
+   */
+  readonly readLaunchArgumentRefusal?: (
+    launch: Readonly<{ target: string | undefined; flags: CommandFlags | undefined }>,
+  ) => Promise<RuntimeOperationUnavailability | undefined>;
 };
 
 type MaestroPublicOperationResult<Operation extends MaestroPublicOperation> = Operation extends {

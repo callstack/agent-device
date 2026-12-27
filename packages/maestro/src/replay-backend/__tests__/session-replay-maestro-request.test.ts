@@ -134,3 +134,18 @@ test('leaves dispatch options the operation does not set untouched', () => {
     closeAppOnly: true,
   });
 });
+
+test('launchApp leaves inherited hints with the session and carries explicit replacements', () => {
+  const launch = {
+    command: 'open' as const,
+    positionals: ['com.example.app'],
+    flags: { relaunch: true, clearAppState: true },
+  };
+  const inherited = { metroHost: 'localhost', metroPort: 8085 };
+  expect(
+    maestroOperationDispatchRequest({ ...replay, runtime: undefined }, launch, inherited),
+  ).toMatchObject({ runtime: inherited, dispatch: { inheritedOpenRuntime: true } });
+  expect(maestroOperationDispatchRequest(replay, launch, replay.runtime).runtime).toEqual(
+    replay.runtime,
+  );
+});

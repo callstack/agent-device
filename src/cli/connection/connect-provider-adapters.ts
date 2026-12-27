@@ -1,3 +1,4 @@
+import { isCloudPlatform } from '@agent-device/contracts/hosted-attachment';
 import { readRemoteConnectionState } from '@agent-device/remote/remote-connection-state';
 import type { CliFlags } from '@agent-device/contracts/command';
 import type {
@@ -169,7 +170,7 @@ async function resolveHostedPluginProfile(
   attachment: PluginCloudAttachment,
 ) {
   const platform = context.flags.platform;
-  if (platform !== 'ios' && platform !== 'android') {
+  if (!isCloudPlatform(platform)) {
     throw new AppError('COMMAND_FAILED', 'Cloud session API returned an invalid session.');
   }
   const { provider, target } = await inspectHostedAttachment(
@@ -213,7 +214,7 @@ export async function resolveConnectProviderProfile(options: {
     if (leaseProvider === 'cloud' && route === 'drives-connection') {
       throw new AppError(
         'INVALID_ARGS',
-        'Use connect cloud --platform ios or android to allocate a hosted session.',
+        'Use connect cloud --platform ios, android or harmonyos to allocate a hosted session.',
       );
     }
     await preparePluginProvider(leaseProvider, env);

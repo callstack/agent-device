@@ -59,14 +59,39 @@ export type DeviceInventoryRequest = {
   booted?: boolean;
   /** Internal target-resolution policy; ordinary inventory leaves this absent and lists all AVDs. */
   androidAvdSelection?: 'running-only' | 'include-stopped';
+  /**
+   * Lists Android app simulators, whose APKs run on the daemon host. Only the `devices` query of a
+   * caller that may use them sets it: a request that selects a device must name one by serial.
+   */
+  includeAppSimulators?: true;
+  /**
+   * Set by the sweep over every platform, which lists what it can and drops a platform that fails.
+   * An explicit platform request leaves it absent and gets the failure.
+   */
+  bestEffort?: true;
+  /**
+   * The device ids a daemon policy allows. App simulator discovery reads and pings no instance
+   * outside it.
+   */
+  appSimulatorAllowlist?: readonly string[];
 };
 
-export type ProviderDeviceInventoryRequest = Omit<DeviceInventoryRequest, 'booted' | 'kind'>;
+export type ProviderDeviceInventoryRequest = Omit<
+  DeviceInventoryRequest,
+  'booted' | 'kind' | 'includeAppSimulators' | 'bestEffort' | 'appSimulatorAllowlist'
+>;
 
 export function projectProviderDeviceInventoryRequest(
   request: Readonly<DeviceInventoryRequest>,
 ): ProviderDeviceInventoryRequest {
-  const { booted: _booted, kind: _kind, ...providerRequest } = request;
+  const {
+    booted: _booted,
+    kind: _kind,
+    includeAppSimulators: _includeAppSimulators,
+    bestEffort: _bestEffort,
+    appSimulatorAllowlist: _appSimulatorAllowlist,
+    ...providerRequest
+  } = request;
   return providerRequest;
 }
 

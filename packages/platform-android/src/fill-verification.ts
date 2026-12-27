@@ -13,10 +13,10 @@ import {
 } from './fill-diagnostics.ts';
 import { getAndroidKeyboardState } from './device-input-state.ts';
 import { isAndroidInputMethodOwnedNode } from '@agent-device/contracts/android-input-ownership';
-import { captureAndroidUiHierarchy, captureAndroidUiHierarchyXml } from './snapshot.ts';
+import { captureAndroidUiHierarchy } from './snapshot.ts';
 import type { AndroidSnapshotBackendMetadata } from './snapshot-types.ts';
 import type { AndroidHelperSessionOptions } from './snapshot-helper-types.ts';
-import { androidUiNodes, type AndroidUiNodeMetadata } from './ui-hierarchy.ts';
+import { type AndroidUiHierarchyEntry, type AndroidUiNodeMetadata } from './ui-hierarchy.ts';
 import { ANDROID_WINDOW_TYPE_INPUT_METHOD } from './ui-hierarchy-node.ts';
 import { androidRawClassMatchesPublishedType } from './ui-hierarchy-builder.ts';
 import type { ElementTextTarget } from '@agent-device/contracts/element-text-runtime';
@@ -74,10 +74,10 @@ type AndroidFillObservation = {
 };
 
 function parseAndroidFillObservation(
-  xml: string,
+  entries: Iterable<AndroidUiHierarchyEntry>,
   metadata?: AndroidSnapshotBackendMetadata,
 ): AndroidFillObservation {
-  const nodes = [...androidUiNodes(xml)];
+  const nodes = Array.from(entries, ({ node }) => node);
   return { nodes, windowContext: androidFillWindowContext(nodes), metadata };
 }
 
@@ -101,7 +101,7 @@ export async function verifyAndroidFilledText(
   const deadline = Deadline.fromTimeoutMs(FILL_VERIFICATION_DEADLINE_MS);
   const capture = await captureAndroidUiHierarchy(device, { ...helper, idleWait: 'none' });
   let initialObservation: AndroidFillObservation | undefined = parseAndroidFillObservation(
-    capture.xml,
+    capture.entries,
     capture.metadata,
   );
   const context = await readAndroidFillVerificationContext(device, initialObservation);
@@ -136,7 +136,7 @@ export async function readAndroidTextAtPoint(
   helper: AndroidHelperSessionOptions & { target?: ElementTextTarget } = {},
 ): Promise<string | null> {
   return readAndroidTextAtPointInHierarchy(
-    await captureAndroidUiHierarchyXml(device, helper),
+    (await captureAndroidUiHierarchy(device, helper)).entries,
     x,
     y,
     helper.target,
@@ -151,7 +151,7 @@ async function readAndroidFillTargetAtPoint(
   resolvedTarget: ElementTextTarget | undefined,
 ): Promise<AndroidFillTargetCapture> {
   const capture = await captureAndroidUiHierarchy(device, { ...helper, idleWait: 'none' });
-  const observation = parseAndroidFillObservation(capture.xml, capture.metadata);
+  const observation = parseAndroidFillObservation(capture.entries, capture.metadata);
   const context = await readAndroidFillVerificationContext(device, observation);
   const targetInput = inspectAndroidTextAtPoint(observation, x, y, context).targetInput;
   const fresh = completeFreshAndroidFillCapture(capture.metadata);
@@ -297,7 +297,7 @@ export function buildAndroidFillUnconfirmedVerification(
 }
 
 export function verifyAndroidFilledTextInHierarchy(
-  xml: string,
+  entries: Iterable<AndroidUiHierarchyEntry>,
   x: number,
   y: number,
   expected: string,
@@ -305,7 +305,7 @@ export function verifyAndroidFilledTextInHierarchy(
   beforeCapture?: AndroidFillTargetCapture | null,
 ): AndroidFillVerification {
   return verifyAndroidFilledTextInObservation(
-    parseAndroidFillObservation(xml, context.captureMetadata),
+    parseAndroidFillObservation(entries, context.captureMetadata),
     x,
     y,
     expected,
@@ -375,12 +375,12 @@ function verifyAndroidFilledTextInObservation(
 }
 
 export function readAndroidTextAtPointInHierarchy(
-  xml: string,
+  entries: Iterable<AndroidUiHierarchyEntry>,
   x: number,
   y: number,
   target?: ElementTextTarget,
 ): string | null {
-  const observation = parseAndroidFillObservation(xml);
+  const observation = parseAndroidFillObservation(entries);
   if (target?.identifier) {
     const matches = observation.nodes.filter((node) => androidNodeMatchesFillTarget(node, target));
     const candidates = matches.flatMap((node) => {
@@ -442,7 +442,7 @@ async function inspectAndroidFilledText(
   // share the helper session but never a capture.
   const capture = await captureAndroidUiHierarchy(device, { ...helper, idleWait: 'none' });
   return verifyAndroidFilledTextInObservation(
-    parseAndroidFillObservation(capture.xml, capture.metadata),
+    parseAndroidFillObservation(capture.entries, capture.metadata),
     x,
     y,
     expected,

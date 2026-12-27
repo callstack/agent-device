@@ -1,5 +1,6 @@
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { appLogResourceStore } from '@agent-device/capture-kit/app-log-durable-resource';
+import { resolveAppLogRedactionPatterns } from '@agent-device/capture-kit/app-log-files';
 import { readAppLogEndCursor, readAppLogPage } from '@agent-device/capture-kit/app-log-read';
 import type { DaemonPlatformServices } from '../../../core/platform-services.ts';
 import type { LogBackend } from '@agent-device/contracts/observability';
@@ -14,7 +15,7 @@ import {
 } from '@agent-device/contracts/logs-runtime-plan';
 import type { RuntimeOwnerRef } from '@agent-device/contracts/platform-runtime';
 import { uniqueStrings } from '@agent-device/kernel/collections';
-import { AppError, normalizeError } from '@agent-device/kernel/errors';
+import { AppError, DURABLE_RESOURCE_REASONS, normalizeError } from '@agent-device/kernel/errors';
 import { appendAppLogMarker, getAppLogPathMetadata } from '../../../resources/app-log.ts';
 import type { AppLogAdmissionLedger } from '../../../resources/app-log-admission-ledger.ts';
 import { type AudioProbeAdmissionLedger } from '@agent-device/capture-kit/audio-probe-admission-ledger';
@@ -31,8 +32,10 @@ import {
 import { createNextAppLogFence } from '../../../resources/app-log-start-preflight.ts';
 import type {
   BindDeviceRuntime,
+  BindExactDeviceRuntime,
   InspectDeviceRuntimeFacts,
 } from '../../../core/request-runtime-binding.ts';
+import type { PlatformRequestScope } from '@agent-device/contracts/platform-runtime-host';
 import type { SessionStore } from '../../../core/session-store.ts';
 import {
   RUNTIME_GATEWAY_REASONS,
@@ -41,8 +44,10 @@ import {
 import type { DaemonRequest } from '../../../core/daemon-request.ts';
 import type { SessionRef, SessionState } from '../../../core/session-state.ts';
 import { handleAudioCommand } from './session-audio.ts';
+import { handleDebugCrashesCommand } from './session-debug-crashes.ts';
 import { handlePerfRuntimeCommand } from './session-perf-runtime.ts';
 import { handleNetworkCommand } from './session-network.ts';
+import type { ResolveRequestSessionRef } from '../../request-admission.ts';
 import {
   type DaemonFailureResponse,
   errorResponse,
@@ -54,7 +59,10 @@ export type SessionObservabilityCommandInput = {
   req: DaemonRequest;
   sessionName: string;
   sessionStore: SessionStore;
+  resolveSessionRef?: ResolveRequestSessionRef;
   bindDevice?: BindDeviceRuntime;
+  bindExactDevice?: BindExactDeviceRuntime;
+  requestScope?: PlatformRequestScope;
   platformServices: DaemonPlatformServices;
   inspectFacts?: InspectDeviceRuntimeFacts;
   appLogAdmissionLedger?: AppLogAdmissionLedger;
@@ -86,7 +94,9 @@ function resolveSessionLogStatus(
     notes:
       snapshot.state === 'failed' && session.appLogFailure
         ? [buildAppLogFailureNote(session.appLogFailure)]
-        : buildAppLogStateNotes(snapshot.state),
+        : snapshot.state === 'failed' && snapshot.failureMessage
+          ? [snapshot.failureMessage]
+          : buildAppLogStateNotes(snapshot.state),
   };
 }
 
@@ -121,9 +131,6 @@ export async function handleSessionObservabilityCommands(
       throwIfCanceled: params.throwIfCanceled ?? (() => {}),
     });
   }
-  if (req.command === 'logs') {
-    return handleLogsCommand(params);
-  }
   if (req.command === 'events') {
     return await handleEventsCommand(req);
   }
@@ -132,6 +139,12 @@ export async function handleSessionObservabilityCommands(
   }
   if (req.command === 'audio') {
     return await handleAudioCommand(requireAudioSeams(params));
+  }
+  if (req.command === 'logs' || req.command === 'debug_crashes') {
+    const ref = params.sessionStore.lookup(params.sessionName);
+    return req.command === 'logs'
+      ? handleLogsCommand(params, ref)
+      : await handleDebugCrashesCommand(params, ref);
   }
 
   return null;
@@ -157,14 +170,28 @@ async function handleEventsCommand(req: DaemonRequest): Promise<DaemonResponse> 
 // logs
 // ---------------------------------------------------------------------------
 
-async function handleLogsCommand(params: ObservabilityInput): Promise<DaemonResponse> {
-  const { req, sessionName, sessionStore } = params;
-  const ref = sessionStore.lookup(sessionName);
+async function handleLogsCommand(
+  params: ObservabilityInput,
+  ref: SessionRef | undefined,
+): Promise<DaemonResponse> {
+  const { req, sessionStore } = params;
   if (!ref) {
     return errorResponse('SESSION_NOT_FOUND', 'logs requires an active session');
   }
   try {
     const session = sessionStore.requireCurrent(ref);
+    // An invalid rule refuses the actions that stream, restart, or mark before the first
+    // binding that can query the device or change log state, as the network handler's
+    // admission does. The action reads as the plan will read it; an unsupported device
+    // still answers first, because its admission fact precedes the plan.
+    const action = (req.positionals?.[0] ?? 'path').toLowerCase();
+    if (
+      action === 'start' ||
+      action === 'mark' ||
+      (action === 'clear' && Boolean(req.flags?.restart))
+    ) {
+      resolveAppLogRedactionPatterns(params.host.env);
+    }
     const logsParams = requireLogsHandlerParams({ ...params, session, ref });
     const admission = await logsParams.bindDevice(session.device, appLogAdmissionUse);
     const inspectFact = admission.facts.appLogInspect;
@@ -266,6 +293,7 @@ function handleLogsPath(params: LogsHandlerParams, backend: LogBackend): DaemonR
       modifiedAt: metadata.modifiedAt,
       startedAt: status.startedAt ? new Date(status.startedAt).toISOString() : undefined,
       failureCode: status.failureCode,
+      failureReason: status.failureReason,
       failureMessage: status.failureMessage,
       hint:
         status.hint ??
@@ -295,6 +323,7 @@ async function handleLogsDoctor(
       backend: status.backend,
       checks: doctor.checks,
       failureCode: status.failureCode,
+      failureReason: status.failureReason,
       failureMessage: status.failureMessage,
       hint: status.hint,
       notes: mergeLogDoctorNotes(doctor.notes, status),
@@ -302,14 +331,14 @@ async function handleLogsDoctor(
   };
 }
 
-function handleLogsMark(
+async function handleLogsMark(
   marker: string,
   ref: SessionRef,
   sessionStore: SessionStore,
   env: NodeJS.ProcessEnv,
-): DaemonResponse {
+): Promise<DaemonResponse> {
   const logPath = sessionStore.resolveAppLogPath(ref);
-  appendAppLogMarker(logPath, marker, env);
+  await appendAppLogMarker(logPath, marker, env);
   return { ok: true, data: { path: logPath, marked: true, ...currentLogCursor(logPath) } };
 }
 
@@ -387,12 +416,57 @@ async function handleLogsStop(params: LogsHandlerParams): Promise<DaemonResponse
     return errorResponse('INVALID_ARGS', 'no app log stream active');
   }
   const outPath = sessionStore.resolveAppLogPath(ref);
-  await finishSessionAppLog({
-    intent: 'capture',
-    ref: params.ref,
-    sessionStore,
-  });
-  return { ok: true, data: { path: outPath, stopped: true } };
+  // A stream that failed on its own reports why, read before the stop clears it.
+  const failed = inspectSessionAppLog(session);
+  const failure =
+    failed.state === 'failed' && failed.failureCode
+      ? {
+          state: 'failed',
+          failureCode: failed.failureCode,
+          failureReason: failed.failureReason,
+          failureMessage: failed.failureMessage,
+        }
+      : {};
+  // Bound to this request's session lifetime, so a successor that takes the name is never judged.
+  const binding = bindSessionAppLog(sessionStore, ref);
+  let pending: AppError | undefined;
+  try {
+    await finishSessionAppLog({ intent: 'capture', ref: params.ref, sessionStore });
+  } catch (error) {
+    if (!(error instanceof AppError) || error.details?.cleanupStatus !== 'cleanup-pending') {
+      throw error;
+    }
+    pending = error;
+  }
+  // Cleanup is owed while the stream stays bound, whether the finish threw or a completion replayed
+  // from the record returned; the next `logs stop` retries it. A stream the follow-up cleanup
+  // released has stopped.
+  if (binding.readCurrent()) {
+    return logsStopCleanupPending(
+      pending?.message ?? 'App log cleanup could not be confirmed',
+      pending?.details ?? {
+        reason: DURABLE_RESOURCE_REASONS.cleanupUnconfirmed.reason,
+        cleanupStatus: 'cleanup-pending',
+      },
+      failure,
+    );
+  }
+  return { ok: true, data: { path: outPath, stopped: true, ...failure } };
+}
+
+/** `logs stop` whose cleanup is owed: a retryable refusal that keeps the stream for the retry. */
+function logsStopCleanupPending(
+  message: string,
+  details: Readonly<Record<string, unknown>> | undefined,
+  failure: Readonly<Record<string, unknown>>,
+): DaemonResponse {
+  const hint = details?.hint;
+  return errorResponse(
+    'COMMAND_FAILED',
+    message,
+    { ...details, ...failure, retriable: true },
+    { retriable: true, ...(typeof hint === 'string' ? { hint } : {}) },
+  );
 }
 
 async function startSessionAppLog(

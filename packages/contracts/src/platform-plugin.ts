@@ -3,7 +3,12 @@ import type { DoctorCheck } from './doctor.ts';
 import type { HostDiagnosticsContext } from './host-diagnostics.ts';
 import type { InventoryPlatformModule, PlatformModuleRegistry } from './platform-module.ts';
 import type { MacOsPlatformLeafSelection } from './macos-platform-leaf.ts';
-import type { PlatformRuntimeModule } from './platform-runtime-operations.ts';
+import type {
+  PlatformRuntimeHost,
+  PlatformRuntimeOwner,
+  PlatformRuntimeProviderModule,
+  PlatformRuntimeModule,
+} from './platform-runtime-operations.ts';
 import type { WebProvider } from './web-provider.ts';
 import type { VegaToolProvider } from './vega-tool-provider.ts';
 import type { AppError } from '@agent-device/kernel/errors';
@@ -76,7 +81,7 @@ export type PlatformPlugin = {
 export type WebPlatformOperations = ManagedWebBackend &
   Readonly<{
     cleanupOrphans(openWebSessionNames: readonly string[]): Promise<void>;
-    browserLifecycleCheck(stateDir: string): Promise<DoctorCheck>;
+    browserLifecycleCheck(stateDir: string, signal?: AbortSignal): Promise<DoctorCheck>;
     createProvider(session: string): Promise<WebProvider>;
     resolveRequestProvider(): Promise<WebProvider | undefined>;
   }>;
@@ -121,10 +126,37 @@ export type VegaPlatformSelection = Readonly<{
  * them through the host it was set up with.
  */
 export type HarmonyPlatformOperations = Readonly<{
-  toolchainCheck(): Promise<DoctorCheck>;
+  toolchainCheck(signal?: AbortSignal): Promise<DoctorCheck>;
+}>;
+
+/** Where a private HDC server listens on loopback, and the directory for its PID file and log. */
+export type HarmonyServerEndpoint = Readonly<{ port: number; directory: string }>;
+
+/** HarmonyOS automation over an HDC server that the provider starts, supervises and stops. */
+export type HarmonyProviderBinding = Readonly<{
+  /** The foreground server for the current endpoint. */
+  serverCommand(): Promise<
+    Readonly<{
+      executable: string;
+      args: readonly string[];
+      env: Readonly<Record<string, string>>;
+    }>
+  >;
+  launch(
+    args: readonly string[],
+    options: { signal?: AbortSignal; timeoutMs: number },
+  ): Promise<{ stdout: string }>;
+  getInteractor(device: DeviceInfo, runner?: RunnerContext): Interactor;
+  loadRuntime(
+    host: PlatformRuntimeHost,
+    owner: PlatformRuntimeProviderModule['owner'],
+    ownsDevice: PlatformRuntimeOwner['ownsDevice'],
+  ): Promise<PlatformRuntimeOwner>;
 }>;
 
 export type HarmonyPlatformRegistration = Readonly<{
+  /** Reads `endpoint` for every command, so one binding serves each lease the provider opens. */
+  bindProvider?(endpoint: () => HarmonyServerEndpoint): Promise<HarmonyProviderBinding>;
   family: 'harmonyos';
   inventoryModule: InventoryPlatformModule<'harmonyos'>;
   runtimeModule: PlatformRuntimeModule & { readonly family: 'harmonyos' };
@@ -150,7 +182,7 @@ export type HarmonyPlatformSelection = Readonly<{
  * set up with. The provider never leaves the package, so the core names none of its vocabulary.
  */
 export type LinuxPlatformOperations = Readonly<{
-  toolchainCheck(): Promise<DoctorCheck>;
+  toolchainCheck(signal?: AbortSignal): Promise<DoctorCheck>;
 }>;
 
 export type LinuxPlatformRegistration = Readonly<{

@@ -46,7 +46,7 @@ export type AndroidObservationHost = Readonly<{
   runAdb(
     device: DeviceInfo,
     args: readonly string[],
-    options?: Readonly<{ allowFailure?: boolean; timeoutMs?: number }>,
+    options?: Readonly<{ allowFailure?: boolean; timeoutMs?: number; signal?: AbortSignal }>,
   ): Promise<AndroidObservationCommandResult>;
   readSnapshotNodes(
     device: DeviceInfo,
@@ -57,7 +57,7 @@ export type AndroidObservationHost = Readonly<{
 
 /** Root-composed Android observations and narrowly scoped recovery actions. */
 export type AndroidObservationAdapter = Readonly<{
-  readAppState(device: DeviceInfo): Promise<AppStateRuntimeResult>;
+  readAppState(device: DeviceInfo, signal?: AbortSignal): Promise<AppStateRuntimeResult>;
   readBlockingDialog(device: DeviceInfo): Promise<AndroidBlockingDialogObservation>;
   readAppFocus(
     device: DeviceInfo,

@@ -214,10 +214,17 @@ test('press coordinates on Android recording uses physical screen size when no s
   expect(event?.referenceHeight).toBe(2992);
 });
 
-test('press coordinates on Android recording caches physical screen size across interactions', async () => {
+test.each([undefined, 'proxy', 'cloud'])('rotated Android taps, lease: %s', async (provider) => {
   const sessionStore = makeSessionStore();
-  const sessionName = 'android-direct-press-frame-cache';
-  const session = makeAndroidSession(sessionName);
+  const sessionName = 'android-direct-press-frame-rotation';
+  const lease = {
+    leaseId: 'lease-1',
+    tenantId: 'tenant-1',
+    runId: 'run-1',
+    backend: 'android-instance' as const,
+    leaseProvider: provider,
+  };
+  const session = { ...makeAndroidSession(sessionName), ...(provider ? { lease } : {}) };
   installTestScreenRecording(session, {
     backend: 'adb screenrecord',
     outPath: '/tmp/demo.mp4',
@@ -226,47 +233,38 @@ test('press coordinates on Android recording caches physical screen size across 
   });
   session.snapshot = undefined;
   sessionStore.publish(sessionName, session);
+  const press = async (x: number, y: number) => {
+    await handleInteractionCommands({
+      createCommandSurface: touchCreateCommandSurface,
+      req: {
+        token: 't',
+        session: sessionName,
+        command: 'press',
+        positionals: [String(x), String(y)],
+        flags: {},
+      },
+      sessionName,
+      sessionStore,
+      contextFromFlags,
+      ...getRuntimeBindings(),
+    });
+  };
 
-  mockTapPoint.mockResolvedValue({ x: 300, y: 2300 });
-
-  await handleInteractionCommands({
-    createCommandSurface: touchCreateCommandSurface,
-    req: {
-      token: 't',
-      session: sessionName,
-      command: 'press',
-      positionals: ['300', '2300'],
-      flags: {},
-    },
-    sessionName,
-    sessionStore,
-    contextFromFlags,
-    ...getRuntimeBindings(),
+  // The first tap itself rotates the screen, as a full-screen button does.
+  mockTapPoint.mockImplementationOnce(async () => {
+    mockGetAndroidScreenSize.mockResolvedValue({ width: 2992, height: 1344 });
+    return { x: 300, y: 2300 };
   });
+  await press(300, 2300);
+  mockTapPoint.mockResolvedValue({ x: 2300, y: 300 });
+  await press(2300, 300);
 
-  mockTapPoint.mockResolvedValue({ x: 320, y: 2200 });
-
-  await handleInteractionCommands({
-    createCommandSurface: touchCreateCommandSurface,
-    req: {
-      token: 't',
-      session: sessionName,
-      command: 'press',
-      positionals: ['320', '2200'],
-      flags: {},
-    },
-    sessionName,
-    sessionStore,
-    contextFromFlags,
-    ...getRuntimeBindings(),
-  });
-
-  expect(mockGetAndroidScreenSize).toHaveBeenCalledTimes(1);
   const recording = sessionStore.get(sessionName)?.screenRecording?.handle.inspect();
-  expect(recording?.touchReferenceFrame).toEqual({
-    referenceWidth: 1344,
-    referenceHeight: 2992,
-  });
+  expect(recording?.gestureEvents).toMatchObject([
+    { kind: 'tap', x: 300, y: 2300, referenceWidth: 1344, referenceHeight: 2992 },
+    { kind: 'tap', x: 2300, y: 300, referenceWidth: 2992, referenceHeight: 1344 },
+  ]);
+  expect(mockGetAndroidScreenSize).toHaveBeenCalledTimes(2);
 });
 
 test('press coordinates without recording skips Android screen-size lookup', async () => {

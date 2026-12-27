@@ -165,13 +165,21 @@ test('a lease failure whose cleanup is unconfirmed fences the session until disc
     env,
     sendToDaemon: async (req) =>
       req.command === 'lease_allocate'
-        ? { ok: false, error: { code: 'COMMAND_FAILED', message: 'No device is free.' } }
+        ? {
+            ok: false,
+            error: {
+              code: 'COMMAND_FAILED',
+              message: 'No device is free.',
+              hint: 'Wait 23 s before retrying.',
+              details: { retryAfterSeconds: 23 },
+            },
+          }
         : await front(req),
   });
   expect(failed.code).toBe(1);
-  expect(JSON.parse(failed.stdout).error.details).toMatchObject({
-    stage: 'lease',
-    cleanup: 'unconfirmed',
+  expect(JSON.parse(failed.stdout).error).toMatchObject({
+    details: { stage: 'lease', cleanup: 'unconfirmed', retryAfterSeconds: 23 },
+    hint: expect.stringMatching(/Wait 23 s before retrying.*disconnect/),
   });
   expect(readCloudConnection(location)).toMatchObject({ phase: 'closing', rollback: true });
 

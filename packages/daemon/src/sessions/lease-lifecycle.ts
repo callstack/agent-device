@@ -2,6 +2,7 @@ import type { PluginInventoryEntry } from '@agent-device/contracts/plugin-invent
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { clearDeviceClaim } from '@agent-device/daemon-contracts/device-claims';
+import { deviceIdentity, sameDeviceIdentity } from '@agent-device/kernel/device';
 import type { LeaseRegistry } from '../resources/lease-registry.ts';
 import { leaseReleaseRequestFor } from '../resources/lease-registry-scope.ts';
 import type {
@@ -12,7 +13,7 @@ import type {
 import { assertRequestLeaseAdmission } from './request-admission.ts';
 import type { SessionStore } from '../core/session-store.ts';
 import type { DaemonRequest } from '../core/daemon-request.ts';
-import type { SessionRef, SessionState } from '../core/session-state.ts';
+import type { SessionRef, SessionState, TestAttemptParentFacts } from '../core/session-state.ts';
 import type { DaemonPolicy } from '@agent-device/daemon-contracts/daemon-policy-file';
 
 export type SessionTeardown = (ref: SessionRef) => Promise<void>;
@@ -101,6 +102,80 @@ function closeLeaseDecision(
 ): 'retained' | 'provider-release' | 'local-release' {
   if (activeLease?.retainOnClose && !shutdownRequested) return 'retained';
   return activeLease && provider?.release ? 'provider-release' : 'local-release';
+}
+
+/**
+ * #5129: the live parent facts the attempt bindings resolve, fresh on every call. A binding that
+ * is absent, or names the closing session itself, resolves to nothing — the parent's own close
+ * ends its own lease and app, so only a tracked child borrows either hold. Every attempt gate —
+ * the lease hold, its device split, and the #5774 app hold — resolves through this one lookup.
+ */
+function resolveVerifiedAttemptParent(params: {
+  req: DaemonRequest;
+  ref: SessionRef;
+  sessionStore: SessionStore;
+}): TestAttemptParentFacts | undefined {
+  const parent = params.sessionStore.resolveTestAttemptParent(params.req);
+  return parent !== undefined && parent.parentSession === params.ref.address ? undefined : parent;
+}
+
+/**
+ * #5129: how the verified parent holds the closing session's lease, and whether a `test`
+ * attempt's close withholds release of the device lease it inherited from the suite's parent.
+ * Withhold only when the request carries the suite-trusted attempt binding, the exact current
+ * parent it names still holds the same admitted lease (leaseId, tenantId, runId, clientId), and
+ * the closing session is the child rather than the parent, which ends the lease on its own
+ * close. A stale or absent parent resolves to nothing and releases normally. The device split:
+ * the retention veto follows 'other-device', and the retirement skip follows 'same-device'.
+ */
+export type ParentLeaseHold = 'none' | 'same-device' | 'other-device';
+
+export function parentLeaseHold(params: {
+  req: DaemonRequest;
+  ref: SessionRef;
+  session: SessionState;
+  sessionStore: SessionStore;
+}): ParentLeaseHold {
+  const lease = params.session.lease;
+  const parent = resolveVerifiedAttemptParent(params);
+  if (parent === undefined) return 'none';
+  const parentLease = parent.lease;
+  if (
+    !lease ||
+    !parentLease ||
+    parentLease.leaseId !== lease.leaseId ||
+    parentLease.tenantId !== lease.tenantId ||
+    parentLease.runId !== lease.runId ||
+    parentLease.clientId !== lease.clientId
+  )
+    return 'none';
+  return sameDeviceIdentity(deviceIdentity(parent.device), deviceIdentity(params.session.device))
+    ? 'same-device'
+    : 'other-device';
+}
+
+/**
+ * #5774: whether the suite creator's verified live parent still names this closing session's app
+ * on this device. It resolves like the #5129 lease hold — the suite-trusted binding, still the
+ * live session, not the closing session itself — and reads the parent record only. A missing,
+ * stale, other-device, or renamed-parent binding resolves to false and the close ends the app
+ * as it does today. A caller resolves it at the platform target selection, against the session
+ * that selection receives, so the hold never outlives the record it was decided from.
+ */
+export function verifiedParentNamesSessionApp(params: {
+  req: DaemonRequest;
+  ref: SessionRef;
+  session: SessionState;
+  sessionStore: SessionStore;
+}): boolean {
+  const parent = resolveVerifiedAttemptParent(params);
+  if (
+    parent === undefined ||
+    parent.appBundleId === undefined ||
+    parent.appBundleId !== params.session.appBundleId
+  )
+    return false;
+  return sameDeviceIdentity(deviceIdentity(parent.device), deviceIdentity(params.session.device));
 }
 
 export function beginSessionLeaseEnd(

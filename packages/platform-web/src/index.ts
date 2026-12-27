@@ -88,12 +88,12 @@ function webPlatformPlugin() {
                   toolbox: await toolbox(),
                 });
               },
-              browserLifecycleCheck: async (dir) => {
+              browserLifecycleCheck: async (dir, signal) => {
                 const [{ webBrowserLifecycleCheck }, bound] = await Promise.all([
                   import('./doctor.ts'),
                   toolbox(),
                 ]);
-                return await webBrowserLifecycleCheck(dir, bound);
+                return await webBrowserLifecycleCheck(dir, bound, signal);
               },
               cleanupOrphans: async (openSessions) => {
                 const [{ getManagedAgentBrowserStatus }, bound] = await Promise.all([

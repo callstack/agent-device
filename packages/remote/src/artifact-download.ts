@@ -7,7 +7,7 @@ import type { Socket } from 'node:net';
 import path from 'node:path';
 import { Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
+import { AppError, TIMEOUT_REASONS, type ReasonTable } from '@agent-device/kernel/errors';
 import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
 import { loadNodeHttpRequester } from '@agent-device/host-kit/transport';
 import type { DaemonRequestMeta } from '@agent-device/kernel/contracts';
@@ -249,6 +249,7 @@ async function requestRemoteArtifact<T>(
     );
     const timeoutHandle = setTimeout(() => {
       timeoutError = new AppError('COMMAND_FAILED', 'Remote artifact download timed out', {
+        reason: TIMEOUT_REASONS.operationDeadline.reason,
         artifactId: params.artifactId,
         requestId: params.requestScope?.requestId,
         timeoutMs,

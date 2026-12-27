@@ -25,28 +25,41 @@ export type LiveContext = LiveDeviceContext<IosSimulatorBehaviorId> & {
   appPath: string;
   stateDir: string;
   runnerLogPath?: string;
+  endedAtMs?: number;
+  shard?: readonly { id: string }[];
   tier: Tier;
   udid: string;
 };
 
-export function createContext(): LiveContext {
+export function createContext(worker?: { index: number; udid: string }): LiveContext {
   const tier = requiredEnv('AGENT_DEVICE_IOS_E2E_TIER', 'AGENT_DEVICE_IOS_E2E');
   assert.ok(tier === 'smoke' || tier === 'full', `unsupported iOS E2E tier: ${tier}`);
   if (tier === 'full') {
     requiredEnv('AGENT_DEVICE_IOS_APP_EVENT_URL_TEMPLATE', 'AGENT_DEVICE_IOS_E2E');
   }
+  const suffix = worker ? `-slim-${worker.index}` : '';
+  const env = worker
+    ? {
+        ...process.env,
+        AGENT_DEVICE_IOS_UDID: worker.udid,
+        AGENT_DEVICE_STATE_DIR: requiredEnv('AGENT_DEVICE_STATE_DIR', 'IOS_SLIM_UDIDS') + suffix,
+        AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH:
+          requiredEnv('AGENT_DEVICE_IOS_RUNNER_DERIVED_PATH', 'IOS_SLIM_UDIDS') + suffix,
+      }
+    : process.env;
   return {
     ...createLiveDeviceContext<IosSimulatorBehaviorId>({
-      artifactRoot: `test/artifacts/ios-simulator/${tier}`,
-      session: `ios-e2e-${tier}-${process.pid.toString(36)}`,
+      artifactRoot: `test/artifacts/ios-simulator/${tier}${suffix}`,
+      session: `ios-e2e-${tier}-${process.pid.toString(36)}${suffix}`,
     }),
+    env,
     appId: requiredEnv('AGENT_DEVICE_FIXTURE_APP_ID', 'AGENT_DEVICE_IOS_E2E'),
     appPath: requiredEnv('AGENT_DEVICE_FIXTURE_APP_PATH', 'AGENT_DEVICE_IOS_E2E'),
-    stateDir: resolveDaemonPaths(process.env.AGENT_DEVICE_STATE_DIR, {
-      env: process.env,
+    stateDir: resolveDaemonPaths(env.AGENT_DEVICE_STATE_DIR, {
+      env,
     }).baseDir,
     tier,
-    udid: requiredEnv('AGENT_DEVICE_IOS_UDID', 'AGENT_DEVICE_IOS_E2E'),
+    udid: worker?.udid ?? requiredEnv('AGENT_DEVICE_IOS_UDID', 'AGENT_DEVICE_IOS_E2E'),
   };
 }
 

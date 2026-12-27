@@ -42,6 +42,8 @@ final class AutomationCommandHandler {
             screenshot(result, automation, context);
           } else if ("focus".equals(action)) {
             focus(result, automation);
+          } else if ("density".equals(action)) {
+            density(result, context);
           } else {
             input(automation, new JSONObject(new String(Base64.decode(payload, Base64.DEFAULT), StandardCharsets.UTF_8)), dispatch);
           }
@@ -226,6 +228,35 @@ final class AutomationCommandHandler {
 
   private static void fill(
       UiAutomation automation, int x, int y, String text, InputDispatch dispatch, long deadline) {
+    FillSequence.run(
+        new FillSequence.Operations() {
+          @Override
+          public void clearAccessibilityCache() {
+            AccessibilityTreeCapture.clearAccessibilityCache(automation);
+          }
+
+          @Override
+          public FillSequence.Target findEditableAtPoint(int px, int py) {
+            AccessibilityNodeInfo node = findEditableTarget(automation, px, py);
+            return node == null ? null : new NodeFillTarget(node);
+          }
+
+          @Override
+          public void tap(int px, int py) {
+            AutomationCommandHandler.tap(automation, px, py, dispatch, deadline);
+          }
+
+          @Override
+          public void requireTextEntryTime() {
+            AutomationCommandHandler.requireTextEntryTime(deadline, SystemClock.uptimeMillis());
+          }
+        },
+        x,
+        y,
+        text);
+  }
+
+  private static AccessibilityNodeInfo findEditableTarget(UiAutomation automation, int x, int y) {
     AccessibilityNodeInfo target = null;
     try {
       for (AccessibilityWindowInfo window : automation.getWindows()) {
@@ -249,20 +280,68 @@ final class AutomationCommandHandler {
           window.recycle();
         }
       }
-      if (target == null) throw new IllegalStateException("No editable field at the fill point");
-      tap(automation, x, y, dispatch, deadline);
-      requireTextEntryTime(deadline, SystemClock.uptimeMillis());
-      if (!target.refresh()) throw new IllegalStateException("Fill target disappeared after focus");
-      if (!target.isFocused() && !target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)) {
-        throw new IllegalStateException("Field focus was refused");
-      }
-      Bundle arguments = new Bundle();
-      arguments.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
-      if (!target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)) {
-        throw new IllegalStateException("Field text replacement was refused");
-      }
+      AccessibilityNodeInfo found = target;
+      target = null;
+      return found;
     } finally {
       if (target != null) target.recycle();
+    }
+  }
+
+  private static final class NodeFillTarget implements FillSequence.Target {
+    private final AccessibilityNodeInfo node;
+
+    NodeFillTarget(AccessibilityNodeInfo node) {
+      this.node = node;
+    }
+
+    @Override
+    public boolean refresh() {
+      return node.refresh();
+    }
+
+    @Override
+    public boolean isEditable() {
+      return node.isEditable();
+    }
+
+    @Override
+    public boolean isEnabled() {
+      return node.isEnabled();
+    }
+
+    @Override
+    public boolean isVisibleToUser() {
+      return node.isVisibleToUser();
+    }
+
+    @Override
+    public boolean containsPoint(int x, int y) {
+      Rect bounds = new Rect();
+      node.getBoundsInScreen(bounds);
+      return bounds.contains(x, y);
+    }
+
+    @Override
+    public boolean isFocused() {
+      return node.isFocused();
+    }
+
+    @Override
+    public boolean focus() {
+      return node.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+    }
+
+    @Override
+    public boolean setText(String text) {
+      Bundle arguments = new Bundle();
+      arguments.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
+      return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments);
+    }
+
+    @Override
+    public void recycle() {
+      node.recycle();
     }
   }
 
@@ -308,6 +387,7 @@ final class AutomationCommandHandler {
   private static void screenshot(Bundle result, UiAutomation automation, Context context) {
     DisplayManager displays = ScreenshotDisplay.displays(context);
     int rotationBefore = ScreenshotDisplay.rotation(displays);
+    int densityBefore = ScreenshotDisplay.densityDpi(displays);
     Bitmap image = automation.takeScreenshot();
     if (image == null) throw new IllegalStateException("Screen capture was unavailable");
     try {
@@ -326,7 +406,18 @@ final class AutomationCommandHandler {
         ScreenshotDisplay.whenBothAgree(rotationBefore, ScreenshotDisplay.rotation(displays));
     if (rotation != ScreenshotDisplay.UNKNOWN) {
       result.putString("displayRotation", Integer.toString(rotation));
+      int density =
+          ScreenshotDisplay.whenBothAgree(densityBefore, ScreenshotDisplay.densityDpi(displays));
+      if (count == 1 && density > 0) {
+        result.putString("densityDpi", Integer.toString(density));
+      }
     }
+  }
+
+  /** Omits the density when the default display cannot be read. */
+  private static void density(Bundle result, Context context) {
+    int density = ScreenshotDisplay.densityDpi(ScreenshotDisplay.displays(context));
+    if (density > 0) result.putString("densityDpi", Integer.toString(density));
   }
 
   private static void focus(Bundle result, UiAutomation automation) throws Exception {

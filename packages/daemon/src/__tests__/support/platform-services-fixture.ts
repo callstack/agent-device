@@ -40,7 +40,9 @@ export function daemonPlatformServicesFixture(
     }),
     ensureLocalDeviceReady: ensureLocalDeviceReadyFixture,
     resolveRequestedOpenSurface: resolveRequestedOpenSurfaceFixture,
+    requireLocalMetro: requireLocalMetroFixture,
     validateOpenRelaunchTarget: validateOpenRelaunchTargetFixture,
+    readIosInstallBundleId: readIosInstallBundleIdFixture,
     resolveSessionAppBundleIdForTarget: resolveSessionAppBundleIdForTargetFixture,
     prepareAppleRunnerCacheWithoutDevice: prepareAppleRunnerCacheWithoutDeviceFixture,
     ...overrides,
@@ -49,6 +51,7 @@ export function daemonPlatformServicesFixture(
 
 /** The canned runner-session observation: no live runner on any device. */
 const observeRunnerSessionFixture = vi.fn(async (_deviceId: string) => undefined);
+const readIosInstallBundleIdFixture = vi.fn(async () => undefined);
 const observeLocalAndroidAdbSerialsFixture = vi.fn(async () => undefined);
 /** The canned foreground answer: nothing observable to name a sole foreground app. */
 const resolveSoleForegroundAppFixture = vi.fn(
@@ -80,6 +83,10 @@ const resolveRequestedOpenSurfaceFixture = vi.fn(
     openTarget: string | undefined;
     existingSurface?: SessionSurface;
   }): SessionSurface => params.existingSurface ?? 'app',
+);
+
+export const requireLocalMetroFixture = vi.fn(
+  async (_port: number, _root: string): Promise<void> => {},
 );
 
 /** The canned relaunch answer: every requested relaunch target is acceptable. */

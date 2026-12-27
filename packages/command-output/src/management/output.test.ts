@@ -19,6 +19,20 @@ import type { AppOpenResult } from '@agent-device/contracts/client';
 bindTestCommandHost();
 
 describe('openCliOutput', () => {
+  test('reports a successful forward once in text and as a port in JSON', async () => {
+    const plain = await openCliOutput({ identifiers: { session: 'metro' }, session: 'metro' });
+    const forwarded = await openCliOutput({
+      identifiers: { session: 'metro' },
+      session: 'metro',
+      metroForwardedPort: 8085,
+    });
+    expect(forwarded.text?.split('\n').filter((line) => line.includes('forwarded'))).toEqual([
+      'Metro forwarded from device localhost:8085 to host localhost:8085 until close or disconnect.',
+    ]);
+    expect(forwarded.data).toMatchObject({ metroForwardedPort: 8085 });
+    expect(plain.data).not.toHaveProperty('metroForwardedPort');
+    expect(forwarded.stderr).toBeUndefined();
+  });
   test('prints session state directory on a second line', async () => {
     const output = await openCliOutput({
       session: 'default',
@@ -515,6 +529,30 @@ describe('devices output', () => {
     expect(devices[0]).toMatchObject({ model: 'iPhone 17 Pro', osVersion: '26.5' });
     expect(output.text).toBe(
       'bsky-e2e (ios simulator target=mobile model="iPhone 17 Pro" os=26.5) booted=true',
+    );
+  });
+
+  test('prints the serial of an app simulator in the text line', async () => {
+    const output = await managementCliOutputFormatters.devices({
+      env: process.env,
+      stderrIsTTY: false,
+      input: {},
+      result: [
+        {
+          platform: 'android',
+          target: 'mobile',
+          kind: 'simulator',
+          id: 'apksim:demo',
+          name: 'demo',
+          booted: false,
+          identifiers: { deviceId: 'apksim:demo', deviceName: 'demo', serial: 'apksim:demo' },
+          claimedBy: { session: 'qa', workspace: '/worktrees/qa' },
+        },
+      ],
+    });
+
+    expect(output.text).toBe(
+      'demo (android simulator target=mobile) booted=false serial=apksim:demo claimed by session "qa" in /worktrees/qa',
     );
   });
 });

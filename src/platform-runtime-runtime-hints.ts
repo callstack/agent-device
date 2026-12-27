@@ -1,9 +1,12 @@
 import { isIosFamily, type DeviceInfo } from '@agent-device/kernel/device';
 import { deviceShellArgv } from '@agent-device/kernel/device-shell';
 import { AppError, asAppError, type ReasonTable } from '@agent-device/kernel/errors';
-import { isCommandTimeoutError } from '@agent-device/host-kit/command';
+import { execFailureDetails, isCommandTimeoutError } from '@agent-device/host-kit/command';
 import { escapeXmlTextAndAttribute } from '@agent-device/xml';
-import type { RuntimeHintValues } from '@agent-device/contracts/application-lifecycle-runtime';
+import {
+  RUNTIME_HINT_WRITE_REASONS,
+  type RuntimeHintValues,
+} from '@agent-device/contracts/application-lifecycle-runtime';
 import {
   resolveRuntimeTransportHints,
   type ResolvedRuntimeTransport,
@@ -22,6 +25,11 @@ const IOS_JS_LOCATION_KEY = 'RCT_jsLocation';
 const IOS_PACKAGER_SCHEME_KEY = 'RCT_packager_scheme';
 const ANDROID_RUN_AS_HINT =
   'React Native runtime hints require adb run-as access to the app sandbox. Verify the app is debuggable and the selected package/device are correct.';
+const ANDROID_RUN_AS_PRIVILEGE_HINT =
+  'adb run-as cannot drop privileges on this device. Run Metro on port 8081 and open with --metro-port 8081, or use a device image where run-as works for debuggable apps.';
+/** The privilege drop run-as makes for every package, which AOSP reports as `run-as: <call> failed`. */
+const ANDROID_RUN_AS_PRIVILEGE_FAILURE =
+  /^run-as: (?:(?:setegid|setresgid|setresuid|setgroups)\b.* failed|could not set capabilities)/m;
 const ANDROID_WRITE_HINT =
   'adb run-as succeeded, but writing React Native dev-server preferences failed. Inspect stderr/details for the failing shell command.';
 const ANDROID_PROBE_HINT =
@@ -179,22 +187,22 @@ async function assertAndroidAppSandboxAccessible(
   try {
     const probeResult = await runRuntimeHintsAndroidAdb(device, probeArgs, { allowFailure: true });
     if (probeResult.exitCode === 0) return;
+    if (ANDROID_RUN_AS_PRIVILEGE_FAILURE.test(probeResult.stderr)) {
+      throw new AppError(
+        'UNSUPPORTED_OPERATION',
+        `Cannot write React Native dev-server preferences for ${packageName}: adb run-as cannot drop privileges on this device`,
+        execFailureDetails(probeResult, {
+          package: packageName,
+          reason: RUNTIME_HINT_WRITE_REASONS.androidRunAsUnavailable.reason,
+          hint: ANDROID_RUN_AS_PRIVILEGE_HINT,
+        }),
+      );
+    }
     const { androidAdbResultError } = await loadAndroidMechanics();
     throw androidAdbResultError('adb run-as probe failed', probeResult, { args: probeArgs });
   } catch (error) {
-    throw isUntypedAdbFailure(error)
-      ? androidRuntimeHintsError(error, packageName, 'probe')
-      : error;
+    throw androidRuntimeHintsError(error, packageName, 'probe');
   }
-}
-
-/** A cancellation, deadline or other typed error keeps its own message and hint. */
-function isUntypedAdbFailure(error: unknown): error is AppError {
-  return (
-    error instanceof AppError &&
-    error.code === 'COMMAND_FAILED' &&
-    error.details?.reason === undefined
-  );
 }
 
 async function writeAndroidDevPrefsFiles(
@@ -221,7 +229,9 @@ function androidRuntimeHintsError(
   step: keyof typeof ANDROID_RUNTIME_HINTS_STEPS,
 ): AppError {
   const appErr = asAppError(error);
-  if (appErr.code === 'TOOL_MISSING') return appErr;
+  // A cancellation, deadline or other typed error keeps its own message, reason and hint.
+  if (appErr.code !== 'UNKNOWN' && (appErr.code !== 'COMMAND_FAILED' || appErr.details?.reason))
+    return appErr;
   const stdout = typeof appErr.details?.stdout === 'string' ? appErr.details.stdout : '';
   const stderr = typeof appErr.details?.stderr === 'string' ? appErr.details.stderr : '';
   // A command timeout keeps its own message and hint: the killed process's partial output is
@@ -240,12 +250,9 @@ function androidRuntimeHintsError(
       ...(appErr.details ?? {}),
       package: packageName,
       cmd: 'adb',
-      // A write cancelled or past its deadline keeps its own reason.
-      reason:
-        appErr.details?.reason ??
-        (runAsDenied ? ANDROID_RUNTIME_HINTS_REASONS.runAsDenied.reason : reason),
+      reason: runAsDenied ? ANDROID_RUNTIME_HINTS_REASONS.runAsDenied.reason : reason,
       phase,
-      hint: timedOut ? (appErr.details?.hint ?? hint) : runAsDenied ? ANDROID_RUN_AS_HINT : hint,
+      hint: runAsDenied ? ANDROID_RUN_AS_HINT : (appErr.details?.hint ?? hint),
     },
     appErr,
   );

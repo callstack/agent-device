@@ -4,7 +4,11 @@
 
 import { AppError, CLOUD_ATTACHMENT_REASONS } from '@agent-device/kernel/errors';
 import { isCanonicalPackageName } from '@agent-device/contracts/hosted-attachment';
-import { readCloudServerText, recordCloudServerProse } from '../cloud-response.ts';
+import {
+  cloudRejectionCode,
+  readCloudServerText,
+  recordCloudServerProse,
+} from '../cloud-response.ts';
 import { CLOUD_SESSION_API_REASONS } from './cloud-session-api-reasons.ts';
 import { hostedPluginRequiredError } from './cloud-plugin-attachment.ts';
 import { clientUpgradeRequired, isClientUpgradeRequired } from './cloud-client-upgrade.ts';
@@ -71,8 +75,10 @@ export function genericCreateRejection(
   reason?: 'invalid_request',
   body?: Record<string, unknown>,
 ): AppError {
-  const code = status === 401 || status === 403 ? 'UNAUTHORIZED' : 'COMMAND_FAILED';
-  const explanation = readCloudServerText(body?.message) ?? readCloudServerText(body?.detail);
+  const code = cloudRejectionCode(status);
+  const prose = readCloudServerText(body?.message) ?? readCloudServerText(body?.detail);
+  const fallback = code === 'UNAUTHORIZED' && !prose ? body?.error : undefined;
+  const explanation = prose ?? readCloudServerText(fallback);
   const hint = readCloudServerText(body?.hint);
   const plain = new AppError(code, CREATE_REJECTED_MESSAGE, {
     status,
@@ -82,7 +88,63 @@ export function genericCreateRejection(
   const shown = explanation ? `${CREATE_REJECTED_MESSAGE.slice(0, -1)}: ${explanation}` : null;
   const details = { ...plain.details, ...(hint ? { hint } : {}) };
   const error = new AppError(code, shown ?? CREATE_REJECTED_MESSAGE, details);
-  return recordCloudServerProse(error, [body?.message, body?.detail, body?.hint], plain);
+  return recordCloudServerProse(error, [body?.message, body?.detail, fallback, body?.hint], plain);
+}
+
+function bookingProse(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length > 300 || /\bbearer\b/i.test(value)) return;
+  for (const word of value.split(' ')) {
+    if (!word) continue;
+    if (!/[\p{L}\p{Nd}]/u.test(word)) return;
+    if (!/^(?:[\p{L}'’()-]{1,24}|\p{Nd}{1,4})(?:[.,?!;]|\.{3})?$/u.test(word)) return;
+  }
+  return value.trim() || undefined;
+}
+
+type BookingRefusal = (typeof CLOUD_SESSION_API_REASONS)[
+  | 'vendorUnavailable'
+  | 'appPreloadFailed']['reason'];
+const BOOKING_REFUSALS: Record<
+  BookingRefusal,
+  { fallback: string; step: string; retriable: boolean }
+> = {
+  vendor_unavailable: {
+    fallback: 'A busy device or a provider outage may have prevented the booking.',
+    step: 'Run agent-device connect again, or choose another offering with --vendor.',
+    retriable: true,
+  },
+  app_preload_failed: {
+    fallback: 'The cloud provider could not preload the app from --app-url.',
+    step: 'Check that --app-url serves the app archive, then run agent-device connect again.',
+    retriable: false,
+  },
+};
+
+function bookingWait(seconds: number): string {
+  return `Wait ${seconds} s before retrying.`;
+}
+
+export class CloudBookingRefused extends AppError {}
+
+export function serverCreateRejection(
+  status: number,
+  reason: BookingRefusal,
+  raw: unknown,
+  delay?: number,
+): AppError {
+  const { fallback, step, retriable } = BOOKING_REFUSALS[reason];
+  const retry = delay === undefined ? '' : ' ' + bookingWait(delay);
+  const makeError = (text: string) =>
+    new CloudBookingRefused('COMMAND_FAILED', `Booking refused (${reason}). ${text}`, {
+      status,
+      reason,
+      ...(delay !== undefined && { retryAfterSeconds: delay }),
+      ...(retriable && { retriable }),
+      hint: `Nothing was booked.${retry} ${step}`,
+    });
+  const message = bookingProse(raw);
+  const plain = makeError(fallback);
+  return message ? recordCloudServerProse(makeError(message), [message], plain) : plain;
 }
 
 export function appSourceUnsupported(status: 400 | 404 | 405): AppError {
@@ -110,12 +172,29 @@ function requestRejection(body: Record<string, unknown> | undefined): AppError {
   }
   if (reason !== 'invalid_request') return genericCreateRejection(status, undefined, body);
   const field = body?.field;
-  if (field !== 'device' && field !== 'os') return genericCreateRejection(status, reason, body);
-  return new AppError('INVALID_ARGS', `The cloud session API rejected --${field}.`, {
+  // Server prose about a field this client cannot name stays out of the output.
+  if (!isRequestField(field)) return genericCreateRejection(status, reason);
+  const { flag, hint } = REQUEST_FIELDS[field];
+  return new AppError('INVALID_ARGS', `The cloud session API rejected ${flag}.`, {
     status,
     reason,
     field,
+    hint,
   });
+}
+
+/** The create request fields an `invalid_request` refusal can name, with the flag that sets each. */
+const REQUEST_FIELDS = {
+  device: { flag: '--device', hint: 'Run connect cloud list to see the offered devices.' },
+  os: { flag: '--os', hint: 'Run connect cloud list to see the offered OS versions.' },
+  maxMinutes: {
+    flag: '--max-minutes',
+    hint: 'Pass --max-minutes 5 or more. A bounded cloud session lasts at least 5 minutes.',
+  },
+} as const;
+
+function isRequestField(field: unknown): field is keyof typeof REQUEST_FIELDS {
+  return typeof field === 'string' && Object.hasOwn(REQUEST_FIELDS, field);
 }
 
 function eligibilityRejection(

@@ -226,11 +226,7 @@ function formatAndroidBlockingDialogFocus(focus: AndroidBlockingDialogFocus): st
   return focus.package ? `${focus.focusedWindow} (package ${focus.package})` : focus.focusedWindow;
 }
 
-/**
- * Blocking-dialog detection reads the SAME presentation an agent's `snapshot` would see: one
- * daemon presentation (normalize, group prune, occlusion annotation, refs) rather than a hand-rolled
- * subset that could disagree with it about which button is on top (#1832, the #1784 pattern).
- */
+/** Blocking-dialog detection must agree with the snapshot about which button is on top (#1832). */
 async function readAndroidSnapshotNodes(
   session: SessionState,
   observation: AndroidObservationAdapter,

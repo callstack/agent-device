@@ -27,8 +27,16 @@ export function createDaemonPlatformServices(): DaemonPlatformServices {
     launchedDeviceProcess,
     ensureLocalDeviceReady: ensureLocalPlatformDeviceReady,
     resolveRequestedOpenSurface,
+    requireLocalMetro: async (port: number, root: string) =>
+      (await import('@agent-device/react-native')).requireLocalMetro(port, root),
     validateOpenRelaunchTarget,
     resolveSessionAppBundleIdForTarget,
+    readIosInstallBundleId: async (appPath, hint, signal) =>
+      (await import('@agent-device/platform-apple/install-artifact')).readIosInstallBundleId(
+        appPath,
+        hint,
+        signal,
+      ),
     prepareAppleRunnerCacheWithoutDevice,
   });
 }

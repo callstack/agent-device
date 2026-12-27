@@ -1,0 +1,38 @@
+name: Prepare stable packages
+
+# Keep this a single job. Release trusts the producing run, not the name of an upload.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    cache-mode: none
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node-pnpm
+        with:
+          cache-store: 'false'
+      - id: pack
+        name: Pack the next stable version
+        run: |
+          version=$(node -p "require('./package.json').version.replace(/-dev$/, '')")
+          node scripts/release-version.mjs stamp "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          pnpm build
+          node scripts/release-workspace.mjs companions
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: companions-${{ steps.pack.outputs.version }}-${{ github.run_attempt }}
+          path: .tmp/release/*.tgz
+          include-hidden-files: true
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7

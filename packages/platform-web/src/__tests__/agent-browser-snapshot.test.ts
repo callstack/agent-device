@@ -3,6 +3,36 @@ import { describe, expect, test } from 'vitest';
 import { normalizeAgentBrowserSnapshot } from '../agent-browser-snapshot.ts';
 
 describe('normalizeAgentBrowserSnapshot', () => {
+  test('reads only explicit checked states from the ref annotation', async () => {
+    const result = await normalizeAgentBrowserSnapshot({
+      snapshot: [
+        '- radio "Day" [checked=true, ref=e2]',
+        '- radio "Night" [checked=false, ref=e3]',
+        '- checkbox "All" [checked=mixed, disabled, ref=e5]',
+        '- switch "Alerts" [checked=true, ref=e6]',
+        '- menuitemradio "Compact" [checked=false, ref=e7]',
+        '- menuitemcheckbox "Folders" [checked=mixed, ref=e8]',
+        '- button "Try [checked=true, ref=e1]" [ref=e9]',
+        '- textbox "Input" [ref=e10]: [checked=false, ref=e11]',
+        '- checkbox "Unknown" [ref=e12]',
+        '- link "Docs" [ref=e13, url=https://example.org/?q=a,checked=true]',
+      ].join('\n'),
+    });
+
+    expect(result.nodes.map((node) => node.checked)).toEqual([
+      true,
+      false,
+      'mixed',
+      true,
+      false,
+      'mixed',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+
   test('marks nodes disabled from the [disabled] text annotation', async () => {
     const result = await normalizeAgentBrowserSnapshot({
       snapshot: [
