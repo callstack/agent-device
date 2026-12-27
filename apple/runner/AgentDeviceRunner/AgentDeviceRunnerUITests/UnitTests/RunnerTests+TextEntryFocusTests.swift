@@ -255,6 +255,68 @@ extension RunnerTests {
     try assertNotificationReply(.unreadableWindows)
   }
 
+  /// A SpringBoard session passes `springboard` as its app for every fill, so an ordinary target there
+  /// resolves as in any other app. The fixture app stands in for SpringBoard.
+  @MainActor
+  func testSpringboardSessionFillWithoutAnElementResolvesTheInputAtItsPoint() throws {
+    let field = try launchTextEntryWitness(prefilled: true)
+    let realSpringboard = springboard
+    springboard = app
+    defer {
+      springboard = realSpringboard
+      invalidateCachedTarget(reason: "unit_test_cleanup")
+      app.terminate()
+    }
+    field.tap()
+    XCTAssertTrue(keyboardFocusConfirmed(app: springboard, element: field))
+    let frame = field.frame
+
+    let result = try typeTextReliably(
+      app: springboard,
+      target: TextEntryTarget(
+        element: nil,
+        refreshPoint: CGPoint(x: frame.midX, y: frame.midY),
+        prefersFocusedElement: false,
+        contentTranslation: .none,
+        inputAtRefreshPoint: try requireTextInputAtPoint(app: springboard, x: frame.midX, y: frame.midY)
+      ),
+      text: "fresh",
+      delaySeconds: 0,
+      repairMode: .replacement,
+      xCTestUnavailable: true,
+      synthesizer: PrivateXCTestTextEntrySynthesizer()
+    )
+
+    XCTAssertNil(result.failure)
+    XCTAssertEqual(field.value as? String, "fresh")
+  }
+
+  /// A reply target whose field is gone refuses, although another search would reach an input with the
+  /// same identity. The mark stays when the target moves to a resolved input.
+  @MainActor
+  func testNotificationReplyTargetRefusesWhenItsFieldIsGone() throws {
+    let field = try launchTextEntryWitness()
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    field.tap()
+    XCTAssertTrue(keyboardFocusConfirmed(app: app, element: field))
+    let input = try XCTUnwrap(ResolvedTextEntryInput(reading: field, contentTranslation: .none))
+    func goneTarget(isNotificationReply: Bool) -> TextEntryTarget {
+      TextEntryTarget(
+        element: app.textFields["agent-device-gone-reply"],
+        refreshPoint: nil,
+        prefersFocusedElement: false,
+        contentTranslation: .none,
+        boundIdentity: input.identity,
+        isNotificationReply: isNotificationReply
+      )
+    }
+
+    XCTAssertNotNil(try resolveTextEntryInput(app: app, target: goneTarget(isNotificationReply: false)))
+    let reply = goneTarget(isNotificationReply: true)
+    XCTAssertNil(try resolveTextEntryInput(app: app, target: reply))
+    XCTAssertTrue(reply.withResolvedInput(input).isNotificationReply)
+  }
+
   private enum ReplyScenario { case foreground, staleTap, background, unreadableWindows }
 
   @MainActor

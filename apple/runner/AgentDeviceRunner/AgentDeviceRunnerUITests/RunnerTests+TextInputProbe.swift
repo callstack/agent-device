@@ -50,7 +50,8 @@ extension RunnerTests {
               editor.isHittable else { continue }
         return TextEntryTarget(
           element: editor, refreshPoint: nil, prefersFocusedElement: false,
-          contentTranslation: translation, boundIdentity: input.identity, postFocusRead: input
+          contentTranslation: translation, boundIdentity: input.identity, postFocusRead: input,
+          isNotificationReply: true
         )
       }
       return nil
