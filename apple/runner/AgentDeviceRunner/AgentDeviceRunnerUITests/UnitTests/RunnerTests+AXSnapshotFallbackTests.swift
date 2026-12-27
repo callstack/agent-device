@@ -60,18 +60,10 @@ extension RunnerTests {
   /// present a capped capture as complete. Goes red if either miss-path
   /// increment in extendSnapshotFrontiers is removed.
   func testDeepExtensionCountsMissedFrontiers() {
-    // Element vanished (list churn between serialization and extension): the
-    // fabricated snapshot answers nil for accessibilityElement — missed, and
-    // no request call is consumed. (An explicit nil property: bare NSObject
-    // resolves the key through a UIKit category and would take the call path.)
-    let orphan = RunnerAXSnapshotFrontier()
-    orphan.snapshot = FrontierSnapshotWithoutElementForTesting()
-    orphan.node = NSMutableDictionary()
-    // Re-rooted request fails: the element resolves but the client cannot
-    // serve requestSnapshotForElement — one consumed call AND a miss.
-    let unreachable = RunnerAXSnapshotFrontier()
-    unreachable.snapshot = FrontierSnapshotWithElementForTesting()
-    unreachable.node = NSMutableDictionary()
+    // A vanished element counts as a miss without consuming a request.
+    let orphan = RunnerAXSnapshotNode()
+    let unreachable = RunnerAXSnapshotNode()
+    unreachable.element = NSObject()
 
     var nodeCount = 0
     var truncated = ObjCBool(false)
@@ -288,11 +280,10 @@ extension RunnerTests {
 
     // 3. A capture in that state discloses the skip rather than presenting the
     //    unread elements as action-free — and spends no read budget doing it.
-    let leaf = RunnerAXSnapshotFrontier()
-    leaf.snapshot = FrontierSnapshotWithElementForTesting()
-    leaf.node = NSMutableDictionary(dictionary: ["label": "feedItem", "children": []])
+    let leaf = RunnerAXSnapshotNode()
+    leaf.element = NSObject()
     let coverage = RunnerAXSnapshotBridge.annotateCustomActions(
-      onMergedLeaves: [leaf], axClient: hung, limit: 12, rootFrame: .zero, deadline: nil)
+      onMergedLeaves: [leaf], actionsByElement: nil, axClient: hung, limit: 12, rootFrame: .zero, deadline: nil)
     XCTAssertEqual(coverage[RunnerAXSnapshotCustomActionsBlockedKey] as? Bool, true)
     XCTAssertEqual(coverage[RunnerAXSnapshotCustomActionsReadKey] as? Int, 0)
     XCTAssertEqual(coverage[RunnerAXSnapshotCustomActionsCandidatesKey] as? Int, 1)
@@ -546,17 +537,5 @@ private final class HungAXClientForTesting: NSObject {
     released = true
     gate.signal()
   }
-}
-
-/// Minimal snapshot stand-in whose accessibilityElement resolves (so the
-/// extension proceeds to the request) while the paired fake client cannot
-/// serve it — the failed-re-root miss path.
-private final class FrontierSnapshotWithElementForTesting: NSObject {
-  @objc let accessibilityElement = NSObject()
-}
-
-/// The vanished-element case: KVC resolves the property and gets nil.
-private final class FrontierSnapshotWithoutElementForTesting: NSObject {
-  @objc let accessibilityElement: NSObject? = nil
 }
 #endif

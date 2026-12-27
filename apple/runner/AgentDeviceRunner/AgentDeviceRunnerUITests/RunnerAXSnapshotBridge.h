@@ -21,12 +21,9 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsCandidatesKey;
 FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsTruncatedKey;
 FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
 
-/// A depth-capped childless node awaiting an element-rooted follow-up request. Public so the runner
-/// unit bundle can drive the extension's miss paths with fabricated snapshots.
-@interface RunnerAXSnapshotFrontier : NSObject
-@property(nonatomic, strong, nullable) id snapshot;
-@property(nonatomic, strong, nullable) NSMutableDictionary *node;
-@property(nonatomic, assign) NSInteger depth;
+/// A capture node. Tests can supply its element to exercise extension and read failures.
+@interface RunnerAXSnapshotNode : NSObject
+@property(nonatomic, strong, nullable) id element;
 @end
 
 @interface RunnerAXSnapshotBridge : NSObject
@@ -77,7 +74,8 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
 /// contract (a hung read blocks the pass, is disclosed, and adds no further dispatches) is only
 /// executable from here. Returns {read, candidates, truncated, blocked}.
 + (NSDictionary<NSString *, NSNumber *> *)
-    annotateCustomActionsOnMergedLeaves:(nullable NSArray<RunnerAXSnapshotFrontier *> *)leaves
+    annotateCustomActionsOnMergedLeaves:(nullable NSArray<RunnerAXSnapshotNode *> *)leaves
+                       actionsByElement:(nullable NSMapTable<id, NSArray<NSString *> *> *)actionsByElement
                                axClient:(id)axClient
                                   limit:(NSInteger)limit
                               rootFrame:(CGRect)rootFrame
@@ -125,7 +123,7 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
 
 /// The frontier-extension loop, exposed for the runner unit bundle: a frontier whose element
 /// vanished or whose re-rooted request fails must count as missed, never as drained.
-+ (nullable NSDictionary *)extendSnapshotFrontiers:(NSMutableArray<RunnerAXSnapshotFrontier *> *)frontiers
++ (nullable NSDictionary *)extendSnapshotFrontiers:(NSMutableArray<RunnerAXSnapshotNode *> *)frontiers
                                           axClient:(id)axClient
                                         attributes:(NSArray *)attributes
                                           maxDepth:(NSInteger)maxDepth
@@ -133,7 +131,7 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
                                          nodeCount:(NSInteger *)nodeCount
                                          truncated:(BOOL *)truncated
                                       callsAllowed:(NSInteger)callsAllowed
-                                      mergedLeaves:(nullable NSMutableArray<RunnerAXSnapshotFrontier *> *)mergedLeaves
+                                      mergedLeaves:(nullable NSMutableArray<RunnerAXSnapshotNode *> *)mergedLeaves
                                           deadline:(nullable NSDate *)deadline;
 
 @end
