@@ -19,6 +19,8 @@ export type AppErrorCode = KnownAppErrorCode | (string & {});
  *   rather than by hand.
  * - `retriable` — typed retry signal hoisted to the wire error shape.
  * - `reason` — machine-dispatchable sub-classification within a code.
+ * - `encoderRefused` — whether an Android recorder's startup refusal names its encoder, which a
+ *   smaller recording size can avoid.
  * - `dispatched` — {@link DispatchDisclosure} set by the producer that proved it; kept in details on
  *   the wire and never defaulted.
  */
@@ -40,6 +42,7 @@ export type AppErrorDetails = Record<string, unknown> & {
   // null mirrors the raw child_process exit event: killed by signal, no code.
   exitCode?: number | null;
   reason?: string;
+  encoderRefused?: boolean;
   dispatched?: DispatchDisclosure;
 };
 
