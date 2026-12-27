@@ -262,7 +262,7 @@ extension RunnerTests {
     case .changed(let evidence):
       trace.poppedBy = evidence
       return .performed
-    case .unchanged: return .unconfirmed(Self.navigationBarBackUnverified)
+    case .unchanged(let retitle): return .unconfirmed(Self.navigationBarBackUnverified(retitle: retitle))
     case .hung: return .unconfirmed(Self.navigationBarBackHungConfirmation)
     }
   }
@@ -300,11 +300,16 @@ extension RunnerTests {
   static let navigationBarBackReadInterval: TimeInterval = 0.05
   static let navigationBarBackReadBudgetMs = 1000.0
 
-  static let navigationBarBackUnverified = ErrorPayload(
-    code: RunnerWireErrorCode.backSwipeUnverified,
-    message: "back pressed the navigation bar back button, but the navigation bar's back buttons did not change within 1 s or on one more read after it. This is an unknown outcome.",
-    hint: "Take a snapshot to see where the app is."
-  )
+  /// `retitle` is the bar title change the reads after the tap saw, when it was the only change.
+  static func navigationBarBackUnverified(retitle: NavigationBarRetitle?) -> ErrorPayload {
+    ErrorPayload(
+      code: RunnerWireErrorCode.backSwipeUnverified,
+      message: "back pressed the navigation bar back button, but the navigation bar's back buttons did not change within 1 s or on one more read after it. This is an unknown outcome.",
+      hint: "Take a snapshot to see where the app is.",
+      barTitleBefore: retitle?.before,
+      barTitleAfter: retitle?.after
+    )
+  }
 
   static let navigationBarBackHungConfirmation = ErrorPayload(
     code: RunnerWireErrorCode.backSwipeUnverified,
@@ -426,7 +431,7 @@ extension RunnerTests {
 
   enum NavigationBarBackConfirmation {
     case changed(NavigationBarBackPopEvidence)
-    case unchanged
+    case unchanged(NavigationBarRetitle?)
     case hung
 
     var logToken: String {
@@ -442,10 +447,8 @@ extension RunnerTests {
   /// unless one of them confirmed or hung, one final read starts after it with no deadline: a read
   /// of a bar that vanishes mid-pop can spend the whole budget in XCTest's retries. A read in
   /// flight ends at XCTest's own query timeout, which is a hung query. A read that fails proves
-  /// nothing, so it never confirms, and a retitle seen after it starts the title hold again. A
-  /// retitle confirms once its titles hold for `navigationBarBackTitleHoldMs`; the hold does not
-  /// extend the reads, so one first seen too close to the deadline for the final read to complete it
-  /// answers unchanged.
+  /// nothing, so it never confirms. A retitle never confirms either: the last one read is reported
+  /// with the unchanged answer.
   @MainActor
   private func navigationBarBackConfirmation(
     app: XCUIApplication,
@@ -453,7 +456,7 @@ extension RunnerTests {
     windowHeight: CGFloat,
     deadlineMs: Double
   ) -> NavigationBarBackConfirmation {
-    var titleHold = NavigationBarBackTitleHold()
+    var retitle: NavigationBarRetitle?
     while true {
       let isFinalRead = currentUptimeMs() >= deadlineMs
       let readDeadlineMs = isFinalRead ? Double.infinity : deadlineMs
@@ -461,14 +464,13 @@ extension RunnerTests {
       switch readNavigationBarBackPop(
         app: app, from: before, phase: phase, deadlineMs: readDeadlineMs, windowHeight: windowHeight
       ) {
-      case .read(let read):
-        if let evidence = titleHold.popEvidence(after: read, atMs: currentUptimeMs(), holdMs: Self.navigationBarBackTitleHoldMs) {
-          return .changed(evidence)
-        }
+      case .read(.popped(let evidence)): return .changed(evidence)
+      case .read(.retitled(let read)): retitle = read
+      case .read(.notPopped): retitle = nil
       case .hung: return .hung
-      case .unreadable: titleHold.readFailed()
+      case .unreadable: break
       }
-      if isFinalRead { return .unchanged }
+      if isFinalRead { return .unchanged(retitle) }
       sleepFor(min(Self.navigationBarBackReadInterval, max(0, deadlineMs - currentUptimeMs()) / 1000))
     }
   }
@@ -951,9 +953,9 @@ extension RunnerTests {
   /// back button label changed. Frames are left out: a tap that navigates nowhere can still move the
   /// button, such as by a large-title collapse or a bar button that appears. When only a bar title
   /// changed, that is a pop for a back button with no label. For a labeled one it is a retitle, which
-  /// shows a pop only once it holds (`NavigationBarBackTitleHold`): every back button can read the same
-  /// label, as "Back" under `backButtonDisplayMode = .minimal` on iOS 27, so the label stays across a
-  /// pop, and a bar can also retitle itself, such as a countdown, without any navigation.
+  /// never shows a pop: a screen that refuses to close can retitle its bar, and that reads the same as
+  /// a pop between two screens whose back buttons share one label, such as "Back" under
+  /// `backButtonDisplayMode = .minimal` on iOS 27.
   static func navigationBarBackPop(
     from before: NavigationBarBackState,
     to after: NavigationBarBackState
@@ -962,48 +964,9 @@ extension RunnerTests {
       return .popped(.bars)
     }
     if after.barTitles == before.barTitles { return .notPopped }
-    return before.hasUnlabeledBackButton ? .popped(.bars) : .retitled(after.barTitles)
-  }
-
-  /// How long the changed bar titles of a retitle must read the same before they show a labeled back
-  /// button's pop. A bar that retitles itself faster, such as a countdown each 0.2 s, never holds; one
-  /// that retitles more slowly, such as a countdown each second, may be mistaken for a pop.
-  static let navigationBarBackTitleHoldMs = 300.0
-
-  /// The reads after the tap, as far as a retitle needs them: the changed bar titles a labeled back
-  /// button's pop waits on, and when a read first showed them.
-  struct NavigationBarBackTitleHold {
-    private var titles: [String]?
-    private var sinceMs = 0.0
-
-    /// What showed the pop by the read at `nowMs`, or nil while none did. A pop shows at once. A
-    /// retitle shows one once the reads have shown its titles for `holdMs`; other titles start the hold
-    /// again from this read, and so does the next retitle after a read with the titles from before the
-    /// tap.
-    mutating func popEvidence(
-      after read: NavigationBarBackPopRead,
-      atMs nowMs: Double,
-      holdMs: Double
-    ) -> NavigationBarBackPopEvidence? {
-      switch read {
-      case .popped(let evidence):
-        return evidence
-      case .notPopped:
-        titles = nil
-        return nil
-      case .retitled(let retitled):
-        if retitled != titles {
-          titles = retitled
-          sinceMs = nowMs
-        }
-        return nowMs - sinceMs >= holdMs ? .bars : nil
-      }
-    }
-
-    /// A read that failed showed nothing of the titles, so the next retitle starts the hold again.
-    mutating func readFailed() {
-      titles = nil
-    }
+    if before.hasUnlabeledBackButton { return .popped(.bars) }
+    let changed = zip(before.barTitles, after.barTitles).first { $0 != $1 }
+    return changed.map { .retitled(NavigationBarRetitle(before: $0.0, after: $0.1)) } ?? .notPopped
   }
 
   /// What showed a pop after the tap: the back buttons alone, or the state with the bars read.
@@ -1015,9 +978,15 @@ extension RunnerTests {
   /// What one read after the tap found.
   enum NavigationBarBackPopRead: Equatable {
     case popped(NavigationBarBackPopEvidence)
-    /// Only the bar titles changed, to these, under a labeled back button.
-    case retitled([String])
+    /// Only a bar title changed, under a labeled back button.
+    case retitled(NavigationBarRetitle)
     case notPopped
+  }
+
+  /// The first bar title that differs between the state before the tap and a read after it.
+  struct NavigationBarRetitle: Equatable {
+    let before: String
+    let after: String
   }
 
   struct NavigationBarSnapshot {

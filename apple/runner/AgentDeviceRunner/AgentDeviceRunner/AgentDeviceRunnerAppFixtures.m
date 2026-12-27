@@ -64,7 +64,7 @@ static UIAlertController *RunnerAlertPopupDialogFixture(UIView *anchor, UILabel 
 // so the bar shows UIKit's system back button; the interactive pop is off, so only that button can
 // pop it. `--blocked-back` keeps that button but replaces its action, so pressing it navigates
 // nowhere. `--shifting-back` makes that press move the bar down instead, so the back button moves
-// without any navigation. `--ticking-title` counts the detail screen's title down every 0.2 s, as a timer does (`--fast-ticking-title`: every 0.02 s),
+// without any navigation, and `--retitling-back` makes it change the title once instead. `--ticking-title` counts the detail screen's title down every 0.2 s, as a timer does (`--fast-ticking-title`: every 0.02 s),
 // so its bar changes without any navigation. `--custom-back-item` instead puts a bar button titled
 // "Back" on the root, which is not the system back button and must never be pressed.
 // `--floating-back` hides the bar's back button and floats an unlabeled one in the screen's content
@@ -112,9 +112,12 @@ static UIAlertController *RunnerAlertPopupDialogFixture(UIView *anchor, UILabel 
     if (blockedBack) {
       if (@available(iOS 16.0, *)) {
         BOOL shifting = [NSProcessInfo.processInfo.arguments containsObject:@"--shifting-back"];
+        BOOL retitling = [NSProcessInfo.processInfo.arguments containsObject:@"--retitling-back"];
         __weak UINavigationController *weakSelf = self;
+        __weak UIViewController *weakDetail = detail;
         detail.navigationItem.backAction = [UIAction actionWithHandler:^(__kindof UIAction *action) {
           if (shifting) weakSelf.additionalSafeAreaInsets = UIEdgeInsetsMake(30, 0, 0, 0);
+          if (retitling) weakDetail.title = @"Unsaved changes";
         }];
       }
     }

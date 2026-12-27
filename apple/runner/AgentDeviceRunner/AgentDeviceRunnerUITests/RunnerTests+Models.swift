@@ -846,6 +846,10 @@ struct ErrorPayload: Codable {
   /// buttons' labels, so the caller can name one with `--label`.
   var alertTitle: String? = nil
   var alertButtons: [String]? = nil
+  /// Only on an iOS `BACK_SWIPE_UNVERIFIED` after a back button tap whose only visible effect was a
+  /// new navigation bar title: that title before the tap and after it.
+  var barTitleBefore: String? = nil
+  var barTitleAfter: String? = nil
   private enum CodingKeys: String, CodingKey {
     case code
     case message
@@ -853,6 +857,8 @@ struct ErrorPayload: Codable {
     case dismissControls
     case alertTitle
     case alertButtons
+    case barTitleBefore
+    case barTitleAfter
   }
 
   static func targetAppUnavailable(bundleId: String?) -> ErrorPayload {

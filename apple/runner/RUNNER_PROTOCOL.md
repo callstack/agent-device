@@ -157,7 +157,7 @@ No other button counts, whatever its label.
 The state is the number of navigation bars, the labels of the candidates in tree order,
 the frames of those buttons, and the title of each bar. The runner reads one XCTest snapshot per
 button. For a labeled button, bar titles are not evidence of a pop, because a bar can retitle itself
-(a countdown) without navigating; the one exception is a title change that holds (below). A
+(a countdown) without navigating. A
 candidate that has no label, such as the Duo's, cannot show a pop by its label, so its bar titles
 count. The title is the bar's identifier, which UIKit sets to the title, or its label when the
 identifier is empty. The state before the tap must
@@ -165,23 +165,21 @@ hold still: the bar count and, with an unlabeled button, the titles must agree b
 round and the live read, so a title that changes on its own is never still. When such a state has no
 non-empty title, the pop could not be confirmed, so nothing is tapped and the runner swipes
 (`found=unprovable`). After the tap the runner reads that state again with a 0.05 s pause between
-reads. Only these changes from the state read before the tap answer `ok` at once: the number of bars,
+reads. Only these changes from the state read before the tap answer `ok`: the number of bars,
 the number of `BackButton` buttons (such as none at the root), a `BackButton` label, or, for an
 unlabeled button, a bar title. Each read takes the `BackButton` buttons first. When the candidates'
 labels before the tap are not a subsequence of every `BackButton` label in tree order, no bars can
 keep them, so the read answers `ok` without a bar query, and a bar read that would fail or hang
 cannot turn that answer into `BACK_SWIPE_UNVERIFIED`.
-When only the bar titles changed under a labeled button, the read answers `ok` (`poppedBy=bars`)
-only once the reads have shown the same changed titles for `navigationBarBackTitleHoldMs` (0.3 s).
-Under `backButtonDisplayMode = .minimal` on iOS 27, every back button reads "Back", so a pop between
-two pushed screens changes nothing else. A read that shows the
-titles from before the tap, or a read that fails, starts the hold again. The hold does not extend
-the reads: a change first read too late for the final read to complete the hold answers
-`BACK_SWIPE_UNVERIFIED`. Limit: a bar that retitles itself more slowly than the hold, such as a
-1 Hz countdown, may be mistaken for a pop after a tap that navigated nowhere.
+When only a bar title changed under a labeled button, the read is never evidence of a pop. The
+runner answers `BACK_SWIPE_UNVERIFIED` with `barTitleBefore` and `barTitleAfter`, the first title that
+differs between the state before the tap and the last readable state after it. Under
+`backButtonDisplayMode = .minimal` on iOS 27, every back button reads "Back", so a pop between two
+pushed screens changes nothing else. A screen that refuses to close and retitles itself reads the
+same. The daemon publishes both titles in `details`.
 Frames are left out after the tap, because a tap that navigates nowhere can still move the button
-(a large-title collapse, a bar button that appears). A pop that keeps the same `BackButton` labels,
-bar count and bar titles answers `BACK_SWIPE_UNVERIFIED`; so can a pop on a back button whose title
+(a large-title collapse, a bar button that appears). A pop that keeps the same `BackButton` labels
+and bar count answers `BACK_SWIPE_UNVERIFIED`; so can a pop on a back button whose title
 updates itself, misread as a navigation. Under an unlabeled button the same misread applies to a bar that retitles itself:
 after the tap, any single changed title read within the confirmation window answers `ok`. No change, or reads that fail, answer `BACK_SWIPE_UNVERIFIED`; a delivered tap is
 never followed by the swipe. Before and after the tap, reads start for up to 1 s each, checked
