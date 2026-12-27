@@ -44,7 +44,7 @@ without an Xcode project or Swift module for private headers.
 ## XCTest frameworks that the bridge loads
 
 The guest process starts no XCTest session, no test bundle, and no `xcodebuild`.
-It does load two private frameworks that ship with Xcode's test tooling:
+The default guest loads two private frameworks that ship with Xcode's test tooling:
 
 | Framework | Loaded by | Use |
 | --- | --- | --- |
@@ -61,6 +61,7 @@ The bridge also sets `AXSettings.automationEnabled` in the simulator, because th
 
 `AGENT_DEVICE_IOS_SIMULATOR_NATIVE_ONLY=1` in the daemon's environment is experimental.
 The daemon then never builds, adopts, prewarms, or starts the XCTest runner for a local iPhone or iPad Simulator.
+The local guest uses the AXRuntime client in `apple/native-ax`. Its source fingerprint and compiler arguments separate its cache entry from the default guest. A missing native source fails preparation.
 Provider Simulators, physical devices, and the other Apple platforms do not change.
 
 - `open`, `close`, ordinary snapshots, and screenshots use `simctl`, this bridge, and the framebuffer reader.

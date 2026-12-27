@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { buildNativeAxCompileArgv, NATIVE_AX_SOURCE_FILENAMES } from '../native-ax/build.ts';
 import {
   ensureNativeBuildCacheEntry,
   execNativeBuildClang,
@@ -36,17 +37,32 @@ export async function ensureSnapshotBridgeBinary(
     runtime: string;
     limits: SnapshotSourceLimits;
     deadline: SnapshotSourceDeadline;
+    nativeAx?: boolean;
     sourceRoot?: string;
     cacheRoot?: string;
   }>,
 ): Promise<SnapshotSourceBridgeBinary> {
   const deadline = input.deadline;
   const sourceRoot = input.sourceRoot ?? resolveSnapshotBridgeSourceRoot(input.host);
+  const sources = input.nativeAx
+    ? [
+        ...SNAPSHOT_BRIDGE_SOURCE_FILENAMES,
+        ...NATIVE_AX_SOURCE_FILENAMES.map((file) => path.join('..', 'native-ax', file)),
+      ]
+    : SNAPSHOT_BRIDGE_SOURCE_FILENAMES;
+  const compile = (
+    architecture: SnapshotSourceToolchainIdentity['architecture'],
+    root: string,
+    outputPath: string,
+  ) =>
+    input.nativeAx
+      ? buildNativeAxCompileArgv({ architecture, appleRoot: root && path.dirname(root), outputPath })
+      : buildSnapshotBridgeCompileArgv({ architecture, sourceRoot: root, outputPath });
   try {
     const sourceHash = await fingerprintNativeBuildSource(
       input.host,
       sourceRoot,
-      SNAPSHOT_BRIDGE_SOURCE_FILENAMES,
+      sources,
       deadline,
     );
     const toolchain = await readSnapshotSourceToolchain(input.host, input.runtime, deadline);
@@ -65,21 +81,13 @@ export async function ensureSnapshotBridgeBinary(
         sourceHash,
         toolchain,
         // Placeholder paths keep the key independent of the install location and build directory.
-        compileArgv: buildSnapshotBridgeCompileArgv({
-          architecture: toolchain.architecture,
-          sourceRoot: '',
-          outputPath: '',
-        }),
+        compileArgv: compile(toolchain.architecture, '', ''),
       },
       build: async (outputPath) => {
         const result = await execNativeBuildClang({
           host: input.host,
           deadline,
-          argv: buildSnapshotBridgeCompileArgv({
-            architecture: toolchain.architecture,
-            sourceRoot,
-            outputPath,
-          }),
+          argv: compile(toolchain.architecture, sourceRoot, outputPath),
           budgetMs: BUILD_TIMEOUT_MS,
           label: 'bridge',
         });

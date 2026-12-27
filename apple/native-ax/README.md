@@ -1,7 +1,7 @@
 # Native Simulator AX reader
 
 This directory contains the snapshot reader without XCTest.
-It is standalone. No product route uses it.
+The experimental native-only daemon uses this reader for local simulator snapshots.
 
 [`../snapshot-bridge`](../snapshot-bridge/README.md) reads the tree through `XCTAutomationSupport`.
 For a snapshot, that framework makes one AXRuntime call as the automation client.
@@ -36,12 +36,3 @@ Thus, `admitPress` says `reachable`, not "will be delivered".
 - While a system alert is in front, SpringBoard owns the screen. The reader refuses the app and can read SpringBoard.
 - The reader turns on automation mode, as the bridge does.
 - It uses private AXRuntime symbols. If one is absent, the reader refuses with `runtime-unavailable`.
-
-## Connect it to the bridge
-
-1. Add `NativeAxClient.m` to the bridge compile list and to its source fingerprint.
-2. Remove the `XCTAutomationSupport` load from `SnapshotBridgeRuntime.m`.
-3. Move the hit test and its verb into the bridge files, and delete the other two files here.
-4. Add the new source to the published package files.
-
-The XCTest runner also compiles the bridge reader. Keep `NativeAxClient.m` out of the runner, because the real XCTest classes are loaded there.

@@ -11,6 +11,12 @@ const SHARED_BRIDGE_SOURCES = [
 /** `NativeAxRuntime.m` and `NativeAxRequest.m` include the bridge file they extend. */
 const NATIVE_AX_SOURCES = ['NativeAxClient.m', 'NativeAxRuntime.m', 'NativeAxRequest.m'] as const;
 
+export const NATIVE_AX_SOURCE_FILENAMES = [
+  ...NATIVE_AX_SOURCES,
+  'NativeAxClient.h',
+  'NativeAxRuntime.h',
+] as const;
+
 /** The `xcrun` argv for the reader. Its flags are those of `buildSnapshotBridgeCompileArgv`. */
 export function buildNativeAxCompileArgv(
   input: Readonly<{

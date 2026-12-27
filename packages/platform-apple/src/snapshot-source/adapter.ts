@@ -21,6 +21,7 @@ import type { SnapshotSourceHost, SnapshotSourceLimits, SnapshotSourceTarget } f
 export type SimulatorSnapshotSourceOptions = Readonly<{
   host: SnapshotSourceHost;
   limits?: Partial<SnapshotSourceLimits>;
+  nativeAx?: boolean;
   sourceRoot?: string;
   cacheRoot?: string;
 }>;
@@ -56,6 +57,7 @@ export function createSimulatorSnapshotSource(
     host,
     limits: resolveSnapshotSourceLimits(options.limits),
     producer: SNAPSHOT_BRIDGE_PRODUCER,
+    nativeAx: options.nativeAx,
     sourceRoot: options.sourceRoot,
     cacheRoot: options.cacheRoot,
   });

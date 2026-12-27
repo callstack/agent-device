@@ -62,6 +62,7 @@ export function createSnapshotBridgePreparation(
     host: SnapshotSourceHost;
     limits: SnapshotSourceLimits;
     producer: string;
+    nativeAx?: boolean;
     sourceRoot?: string;
     cacheRoot?: string;
     now?: () => number;
@@ -101,6 +102,7 @@ export function createSnapshotBridgePreparation(
             runtime,
             limits: deps.limits,
             deadline,
+            nativeAx: deps.nativeAx,
             sourceRoot: deps.sourceRoot,
             cacheRoot: deps.cacheRoot,
           }),

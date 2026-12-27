@@ -198,6 +198,8 @@
   "files": [
     "bin",
     "dist",
+    "apple/native-ax",
+    "!apple/native-ax/README.md",
     "apple/snapshot-bridge",
     "!apple/snapshot-bridge/README.md",
     "apple/fold-helper",
