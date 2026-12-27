@@ -354,6 +354,8 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `android-app-launch-failed` | Opening the target failed for no more specific reason, such as a failed `am start`. |
 | `android-app-close-timeout` | A stop fence ended before the app left the foreground or its killed processes exited. |
 | `android-process-probe-unavailable` | `adb pidof` or the resumed-activity read did not answer, so process state is unknown. |
+| `android_test_ime_activation_failed` | An adb call failed while `open` activated the test IME, so the keyboard state is not confirmed. |
+| `android-readiness-probe-failed` | The boot state of the selected Android device could not be read, so the open did not start. |
 | `ios-simulator-openurl-timeout` | CoreSimulator did not answer `simctl openurl` in time, so the URL open failed. |
 | `ios-simulator-url-too-long` | `simctl openurl` would silently truncate the URL, so it is refused before the call. |
 | `system-surface-host-not-openable` | The bundle hosts an iOS system surface, which `open` refuses to launch as an app. |
