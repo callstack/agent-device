@@ -1024,7 +1024,7 @@ agent-device get attrs @e1
 - A source checkout must run `pnpm build:android` before Android verification, because Android snapshots install a bundled helper.
 - `truncated: true` means the capture hit a backend node limit and the last elements are missing; see [Truncated captures](/docs/snapshots#truncated-captures).
 - For `viewport`, `--scope`, and `--actions`, see [Snapshots](/docs/snapshots).
-- `diff snapshot` compares with the previous snapshot in the session, then makes the new one the baseline. A snapshot read with different flags starts a new baseline instead of listing changes.
+- `diff snapshot` (also `snapshot --diff`) compares with the previous snapshot in the session, then makes the new one the baseline. Both forms reject extra positional arguments, such as a filename, and leave the baseline unchanged on that error. A snapshot read with different flags starts a new baseline instead of listing changes.
 
 ### Audit the current screen
 
@@ -2659,6 +2659,7 @@ Exact behavior: `agent-device help diff`.
 <!-- /generated -->
 
 - `diff screenshot` compares a live capture, or a saved `current.png` with no session, against `--baseline`. It ranks changed regions; `--out` writes a diff PNG with changed pixels tinted red. It reads no text, so look at the images yourself for a qualitative review.
+- Choose an `--out` file distinct from both input images. With `--overlay-refs`, `--out diff.png` also reserves `diff.current-overlay.png`. Reusing an input for either output returns `INVALID_ARGS`, even when the images match.
 - Keep `--threshold` above `0` when either input is JPEG.
 - An image of another size is scaled to the baseline width. Extra or missing rows at the bottom count as differences, and system bars are not cropped.
 - `--overlay-refs` also lists the refs under changed regions. It needs a live capture.
