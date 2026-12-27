@@ -299,6 +299,9 @@ extension RunnerTests {
   /// still, or a tap that did not navigate, spends the whole budget.
   static let navigationBarBackReadInterval: TimeInterval = 0.05
   static let navigationBarBackReadBudgetMs = 1000.0
+  /// How long a pop must last before a second read confirms it. A screen that refuses to close can show
+  /// the bar of the screen below for up to 0.1 s while its pop is undone.
+  static let navigationBarBackPopHold: TimeInterval = 0.15
 
   /// `retitle` is the bar title change the reads after the tap saw, when it was the only change.
   static func navigationBarBackUnverified(retitle: NavigationBarRetitle?) -> ErrorPayload {
@@ -451,13 +454,12 @@ extension RunnerTests {
   }
 
   /// Whether a later read of the bar differs from `before`. Reads start until `deadlineMs`, and
-  /// unless one of them confirmed or hung, one final read starts after it with no deadline: a read
-  /// of a bar that vanishes mid-pop can spend the whole budget in XCTest's retries. A read in
-  /// flight ends at XCTest's own query timeout, which is a hung query. A pop confirms when two reads
-  /// show it with none between them that denies it: a screen that refuses to close can show the bar of
-  /// the screen below for under 0.1 s. The final read runs after that, so it confirms alone. A read
-  /// that fails proves nothing, so it never confirms. A retitle never confirms either: the last one read is reported
-  /// with the unchanged or hung answer.
+  /// unless one of them confirmed or hung, one final read starts after it with no deadline. A read in
+  /// flight ends at XCTest's own query timeout, which is a hung query. A pop confirms when the next
+  /// readable read, `navigationBarBackPopHold` or more after the one that showed it, shows it too. The
+  /// final read starts long after the tap, so it confirms alone. A read that fails proves nothing: it
+  /// never confirms, and the last readable answer stands. A retitle never confirms either: when it is
+  /// that last answer, it is reported with the unchanged or hung answer.
   @MainActor
   private func navigationBarBackConfirmation(
     app: XCUIApplication,
@@ -465,8 +467,7 @@ extension RunnerTests {
     windowHeight: CGFloat,
     deadlineMs: Double
   ) -> NavigationBarBackConfirmation {
-    var retitle: NavigationBarRetitle?
-    var sawPop = false
+    var last = NavigationBarBackPopRead.notPopped
     while true {
       let isFinalRead = currentUptimeMs() >= deadlineMs
       let readDeadlineMs = isFinalRead ? Double.infinity : deadlineMs
@@ -474,16 +475,18 @@ extension RunnerTests {
       switch readNavigationBarBackPop(
         app: app, from: before, phase: phase, deadlineMs: readDeadlineMs, windowHeight: windowHeight
       ) {
-      case .read(.popped(let evidence)):
-        if sawPop || isFinalRead { return .changed(evidence) }
-        sawPop = true
-      case .read(.retitled(let read)): (retitle, sawPop) = (read, false)
-      case .read(.notPopped): (retitle, sawPop) = (nil, false)
-      case .hung: return .hung(retitle)
+      case .read(let answer):
+        if case .popped(let evidence) = answer, isFinalRead || last.isPop { return .changed(evidence) }
+        last = answer
+      case .hung: return .hung(last.retitle)
       case .unreadable: break
       }
-      if isFinalRead { return .unchanged(retitle) }
-      sleepFor(min(Self.navigationBarBackReadInterval, max(0, deadlineMs - currentUptimeMs()) / 1000))
+      if isFinalRead { return .unchanged(last.retitle) }
+      sleepFor(
+        last.isPop
+          ? Self.navigationBarBackPopHold
+          : min(Self.navigationBarBackReadInterval, max(0, deadlineMs - currentUptimeMs()) / 1000)
+      )
     }
   }
 
@@ -641,11 +644,17 @@ extension RunnerTests {
 
   /// Every match of `query` with its own attributes and no children, from one read of the tree. An
   /// element listed first and then snapshotted is read twice, and XCTest retries one that left in
-  /// between, as a bar does during a pop, for 2 s. Nil when the tree did not answer.
+  /// between, as a bar does during a pop, for 2 s. Nil when the tree did not answer. XCTest returns the
+  /// failure instead of recording it, so it is recorded here, where `heldNavigationBarRead` tells a hung
+  /// query from a failed one.
   private func matchesInOneRead(of query: XCUIElementQuery) -> [XCUIElementSnapshot]? {
-    let read = NSSelectorFromString("allMatchingSnapshotsWithError:")
-    guard query.responds(to: read) else { return nil }
-    let matches = query.perform(read, with: nil)?.takeUnretainedValue() as? NSOrderedSet
+    let selector = NSSelectorFromString("allMatchingSnapshotsWithError:")
+    guard query.responds(to: selector) else { return nil }
+    typealias Read = @convention(c) (AnyObject, Selector, AutoreleasingUnsafeMutablePointer<NSError?>) -> AnyObject?
+    let read = unsafeBitCast(query.method(for: selector), to: Read.self)
+    var error: NSError?
+    let matches = read(query, selector, &error) as? NSOrderedSet
+    if let error { record(XCTIssue(type: .assertionFailure, compactDescription: error.localizedDescription)) }
     return matches?.array as? [XCUIElementSnapshot]
   }
 
@@ -981,8 +990,8 @@ extension RunnerTests {
   /// `navigationBarBackPop`'s rule.
   /// Limit: on the Duo no structural signal shows every pop (closed, the button and one bar stay after
   /// a pop). So under an unlabeled button a bar that retitles itself can be misread as a pop: one that
-  /// retitles more slowly than the still check samples passes it, and after the tap a single changed
-  /// read counts as a pop for the whole confirmation window.
+  /// retitles more slowly than the still check samples passes it, and after the tap two reads in
+  /// a row with a changed title count as a pop.
   struct NavigationBarBackState: Equatable {
     var barCount: Int
     let backButtonLabels: [String]
@@ -1044,6 +1053,16 @@ extension RunnerTests {
     /// Only a bar title changed, under a labeled back button. Nil when the bar did not show both titles.
     case retitled(NavigationBarRetitle?)
     case notPopped
+
+    var isPop: Bool {
+      if case .popped = self { return true }
+      return false
+    }
+
+    var retitle: NavigationBarRetitle? {
+      if case .retitled(let retitle) = self { return retitle }
+      return nil
+    }
   }
 
   /// The visible title of the first bar that differs, before the tap and in a read after it.
