@@ -48,9 +48,8 @@ static void sender(const char *kind, int link) {
   }
   if (!strcmp(kind, "hangs-before-touch")) pause();
   if (!strcmp(kind, "stops") || !strcmp(kind, "stops-by-signal")) {
-    char byte;
     sayTo(link, "D");
-    while (read(link, &byte, 1) > 0) {}
+    superviseAwaitStop(link, getppid());
     sayTo(link, "E{\"delivery\":\"cancelled\"}\n");
   }
   if (!strcmp(kind, "reports-then-lingers")) {

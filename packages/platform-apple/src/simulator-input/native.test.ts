@@ -43,7 +43,10 @@ describe.skipIf(process.platform !== 'darwin')('native simulator input', () => {
     async () => {
       const architecture = process.arch === 'arm64' ? 'arm64' : 'x86_64';
       const binary = path.join(dir, 'simulator-input');
-      await compile([...simulatorInputCompileArgs({ architecture, root: ROOT, binary }), '-Werror']);
+      await compile([
+        ...simulatorInputCompileArgs({ architecture, root: ROOT, binary }),
+        '-Werror',
+      ]);
       assert.ok(readFileSync(binary).includes('com.apple.backboardd.touchDeliveryObservation'));
       assert.deepEqual((await readdir(ROOT)).sort(), [...SIMULATOR_INPUT_SOURCES].sort());
     },
@@ -51,7 +54,10 @@ describe.skipIf(process.platform !== 'darwin')('native simulator input', () => {
   );
 
   test('the timing rules hold', async () => {
-    const checked = await runCmd(path.join(dir, 'contact'), [], { allowFailure: true, timeoutMs: 5_000 });
+    const checked = await runCmd(path.join(dir, 'contact'), [], {
+      allowFailure: true,
+      timeoutMs: 5_000,
+    });
     assert.equal(checked.exitCode, 0, checked.stderr);
   });
 

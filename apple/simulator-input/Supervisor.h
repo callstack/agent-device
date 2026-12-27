@@ -6,6 +6,7 @@
 //
 // The sender writes to the link: 'D' right before the touch-down, 'E' after the event that ended the contact,
 // and one line with its report. A sender that refuses writes only the report, or 'E' first if it wrote 'D'.
+// The supervisor writes one byte after its order. It means stop, and so does the end of the link.
 #pragma once
 
 #include <errno.h>
@@ -44,6 +45,16 @@ typedef struct {
   size_t length;
   char report[4096];
 } Supervised;
+
+// The sender's side: returns once it must stop. It wakes by itself now and then, and looks whether its
+// supervisor still lives. A sender was seen to sleep through a shutdown of the link that met its own write.
+static inline void superviseAwaitStop(int link, pid_t supervisor) {
+  struct pollfd input = {.fd = link, .events = POLLIN};
+  while (getppid() == supervisor) {
+    const int ready = poll(&input, 1, 50);
+    if (ready > 0 || (ready < 0 && errno != EINTR)) return;
+  }
+}
 
 static inline double nowMs(void) {
   return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e6;
@@ -87,8 +98,8 @@ static inline Supervised supervise(const Supervision *plan) {
   while (open && !result.reported) {
     if (!result.stopped && (hostEnded || atomic_load(plan->stop))) {
       result.stopped = true;
-      // The sender hears the end of the link and ends its own contact.
-      shutdown(plan->link, SHUT_WR);
+      // The sender hears this and ends its own contact. If it does not, the deadline ends the sender.
+      send(plan->link, "S", 1, MSG_DONTWAIT);
       deadline = fmin(deadline, nowMs() + plan->stopMs);
     }
     const double left = deadline - nowMs();

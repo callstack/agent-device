@@ -95,7 +95,8 @@ export async function place(next: Record<string, unknown>): Promise<AppEvent> {
 
 /** The app reported that a list moves or that a finger is down, and not yet that it ended. */
 function isBusy(): boolean {
-  const last = (...names: string[]) => received.filter((event) => names.includes(event.event)).at(-1);
+  const last = (...names: string[]) =>
+    received.filter((event) => names.includes(event.event)).at(-1);
   return last('moving', 'settled')?.event === 'moving' || last('touch')?.phase === 'down';
 }
 

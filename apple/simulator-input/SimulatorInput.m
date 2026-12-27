@@ -68,6 +68,7 @@ typedef struct {
   _Atomic double frontAt;         // when that reading began
 } Shared;
 static Shared shared;
+static pid_t supervisor;  // the parent that this process started with, never signalled
 static uint64_t touchscreen;
 
 static void waitUntil(double ms) {
@@ -165,9 +166,7 @@ static CFTypeRef createFrame(CGPoint at, uint32_t mask, Boolean touching) {
 }
 
 static void *watchLink(void *unused) {
-  char byte;
-  ssize_t count;
-  while ((count = read(kLink, &byte, 1)) > 0 || (count < 0 && errno == EINTR)) {}
+  superviseAwaitStop(kLink, supervisor);
   atomic_store(&shared.stop, true);
   return unused;
 }
@@ -636,7 +635,8 @@ int main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
     const int stops[] = {SIGTERM, SIGINT, SIGHUP};
     if (argc == 2 && !strcmp(argv[1], "send")) {
-      // Only the end of the link stops the child, so that it hears one voice.
+      supervisor = getppid();
+      // Only the link stops the child, so that it hears one voice.
       for (int index = 0; index < 3; index++) signal(stops[index], SIG_IGN);
       NSData *line = reportLine(sendContact());
       write(kLink, line.bytes, line.length);

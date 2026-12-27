@@ -64,7 +64,7 @@ function helper(options: { pid?: number } = { pid: 7 }) {
 async function failureOf(contact: Promise<void>, helpers = 1): Promise<AppError> {
   const error = await contact.then(
     () => assert.fail('the contact resolved'),
-    (reason: unknown) => reason,
+    (error: unknown) => error,
   );
   assert(error instanceof AppError);
   assert.equal(vi.mocked(runCmdBackground).mock.calls.length, helpers);
@@ -97,11 +97,52 @@ test.each([
   ['process 0', { expectedPid: 0 }],
   ['a fraction of a process', { expectedPid: 1.5 }],
   ['one point', { points: [{ x: 1, y: 1, ms: 0 }] }],
-  ['a late start', { points: [{ x: 1, y: 1, ms: 5 }, { x: 1, y: 2, ms: 9 }] }],
-  ['falling times', { points: [{ x: 1, y: 1, ms: 0 }, { x: 1, y: 2, ms: 9 }, { x: 1, y: 3, ms: 8 }] }],
-  ['no duration', { points: [{ x: 1, y: 1, ms: 0 }, { x: 1, y: 2, ms: 0 }] }],
-  ['a point off the screen', { points: [{ x: -1, y: 1, ms: 0 }, { x: 1, y: 2, ms: 9 }] }],
-  ['no number', { points: [{ x: Number.NaN, y: 1, ms: 0 }, { x: 1, y: 2, ms: 9 }] }],
+  [
+    'a late start',
+    {
+      points: [
+        { x: 1, y: 1, ms: 5 },
+        { x: 1, y: 2, ms: 9 },
+      ],
+    },
+  ],
+  [
+    'falling times',
+    {
+      points: [
+        { x: 1, y: 1, ms: 0 },
+        { x: 1, y: 2, ms: 9 },
+        { x: 1, y: 3, ms: 8 },
+      ],
+    },
+  ],
+  [
+    'no duration',
+    {
+      points: [
+        { x: 1, y: 1, ms: 0 },
+        { x: 1, y: 2, ms: 0 },
+      ],
+    },
+  ],
+  [
+    'a point off the screen',
+    {
+      points: [
+        { x: -1, y: 1, ms: 0 },
+        { x: 1, y: 2, ms: 9 },
+      ],
+    },
+  ],
+  [
+    'no number',
+    {
+      points: [
+        { x: Number.NaN, y: 1, ms: 0 },
+        { x: 1, y: 2, ms: 9 },
+      ],
+    },
+  ],
   ['a scroll that goes nowhere', { settledScroll: true }],
 ] as const)('refuses %s before it starts anything', async (_, change) => {
   const error = await failureOf(sendSimulatorContact({ ...TAP, ...change }), 0);
@@ -116,18 +157,21 @@ test.each([
   ['wrong-receiver', 'unconfirmed', 'unknown'],
   ['input-lost', 'unconfirmed', 'unknown'],
   ['sender-hung', 'unconfirmed', 'unknown'],
-] as const)('%s with delivery %s discloses %s and is not retried', async (reason, delivery, dispatched) => {
-  const run = helper();
-  const contact = failureOf(sendSimulatorContact(TAP));
-  await run.started;
-  await run.answer({ ok: false, delivery, reason, message: 'why' });
-  const { details, message } = await contact;
-  assert.equal(message, 'why');
-  assert.deepEqual(
-    [details?.reason, details?.delivery, details?.dispatched, details?.retriable],
-    [reason, delivery, dispatched, false],
-  );
-});
+] as const)(
+  '%s with delivery %s discloses %s and is not retried',
+  async (reason, delivery, dispatched) => {
+    const run = helper();
+    const contact = failureOf(sendSimulatorContact(TAP));
+    await run.started;
+    await run.answer({ ok: false, delivery, reason, message: 'why' });
+    const { details, message } = await contact;
+    assert.equal(message, 'why');
+    assert.deepEqual(
+      [details?.reason, details?.delivery, details?.dispatched, details?.retriable],
+      [reason, delivery, dispatched, false],
+    );
+  },
+);
 
 test.each([
   ['nothing', ''],
