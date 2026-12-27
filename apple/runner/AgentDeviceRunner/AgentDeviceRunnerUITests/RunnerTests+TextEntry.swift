@@ -481,7 +481,7 @@ extension RunnerTests {
   func clearTextInput(
     app: XCUIApplication,
     reader: inout TextEntryReader,
-    endsEntry: Bool = false
+    endsEntry: Bool
   ) throws -> TextEntryFailure? {
     do {
       return try clearBoundInput(app: app, reader: &reader, endsEntry: endsEntry)

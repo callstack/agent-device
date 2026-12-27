@@ -72,10 +72,7 @@ extension RunnerTests {
   func testFillCommandReadsAScaledDownBaselineAgain() throws {
     let field = try launchTextEntryWitness(prefilled: true)
     defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
-    let screen = try XCTUnwrap(soleDisplayPortraitSize())
-    let scale = try XCTUnwrap(mainOwned.soleDisplayMeasurement?.scale)
-    let frame = CGRect(x: 0, y: 500, width: screen.width, height: 336)
-    let scaledDown = frame.applying(CGAffineTransform(scaleX: 1 / scale, y: 1 / scale))
+    let (frame, scaledDown) = try keyboardFrameAndItsScaledDownRead()
 
     var polls = 0
     textEntryKeyboardSettleReadForTesting = {
@@ -88,6 +85,51 @@ extension RunnerTests {
 
     XCTAssertTrue(response.ok, String(describing: response.error))
     XCTAssertEqual(polls, 3, "expected two baseline reads and one post-entry read")
+  }
+
+  /// A scaled-down frame proves that a keyboard is up. Reads after it that find no keyboard do not undo
+  /// that, so the fill waits instead of answering at once.
+  @MainActor
+  func testFillCommandWaitsWhenTheKeyboardIsMissingAfterAScaledDownRead() throws {
+    let (_, scaledDown) = try keyboardFrameAndItsScaledDownRead()
+    try assertFillWaitsOutTheWindow { $0 == 0 ? scaledDown : nil }
+  }
+
+  /// With only scaled-down reads the fill has no frame to compare a minimized keyboard with, so it does
+  /// not take that keyboard's stable frame for a settled one.
+  @MainActor
+  func testFillCommandWaitsOnAMinimizedKeyboardWhenEveryBaselineReadIsScaledDown() throws {
+    let (_, scaledDown) = try keyboardFrameAndItsScaledDownRead()
+    try assertFillWaitsOutTheWindow { $0 < 5 ? scaledDown : Self.keyboardSettleMinimizedFrame }
+  }
+
+  @MainActor
+  private func keyboardFrameAndItsScaledDownRead() throws -> (frame: CGRect, scaledDown: CGRect) {
+    let screen = try XCTUnwrap(soleDisplayPortraitSize())
+    let scale = try XCTUnwrap(mainOwned.soleDisplayMeasurement?.scale)
+    let frame = CGRect(x: 0, y: 500, width: screen.width, height: 336)
+    return (frame, frame.applying(CGAffineTransform(scaleX: 1 / scale, y: 1 / scale)))
+  }
+
+  /// Fills with the keyboard frame `read` gives for each read, and requires the settle's whole window
+  /// between the last read before typing and the answer.
+  @MainActor
+  private func assertFillWaitsOutTheWindow(_ read: @escaping (Int) -> CGRect?) throws {
+    let field = try launchTextEntryWitness(prefilled: true)
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    var readTimes: [TimeInterval] = []
+    textEntryKeyboardSettleReadForTesting = {
+      readTimes.append(ProcessInfo.processInfo.systemUptime)
+      return read(readTimes.count - 1)
+    }
+    defer { textEntryKeyboardSettleReadForTesting = nil }
+
+    let response = try executeWitnessEntry(field, text: "waits")
+
+    XCTAssertTrue(response.ok, String(describing: response.error))
+    XCTAssertGreaterThan(readTimes.count, 6, "the settle polls after the five baseline reads")
+    let settleMs = (try XCTUnwrap(readTimes.last) - readTimes[min(5, readTimes.count - 1)]) * 1000
+    XCTAssertGreaterThan(settleMs, TextEntryKeyboardSettleTiming.timeout * 1000 - 100)
   }
 
   @MainActor

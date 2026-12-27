@@ -462,7 +462,7 @@ A failed HID dispatch causes the same refusal.
 If typing has already started, an interrupted post or repair returns `TEXT_INPUT_COMMIT_NOT_OBSERVED`.
 If the simulator keyboard cannot be prepared before the first key, the clear uses XCTest for every pass. A viewer can occupy the keyboard service while XCTest still works. Once HID dispatch starts, a failure can mean a partial press, so the clear never retries it through XCTest.
 Physical devices and unreadable or masked fields keep the XCTest records.
-Before iOS 27, a clear of such a field that ends the entry (`fill` with an empty text) also deletes through XCTest.
+Before iOS 27, a clear of a readable field with keyboard focus that ends the entry (`fill` with an empty text) also deletes through XCTest.
 Command-A hides the software keyboard there. The next XCTest record brings it back, but a HID Delete leaves it hidden for about 1 s, and the entry must wait for it.
 iOS 27 hides the keyboard for every XCTest key record, so it keeps the HID Delete.
 The reason: each XCTest key record waits for its own round trip, and the HID Delete returns once it is dispatched.

@@ -130,16 +130,22 @@ extension RunnerTests {
   }
 
   /// The frame the settle waits for. The keyboard never returns to a scaled-down frame, so such a read
-  /// is taken again, and is no baseline when it stays.
+  /// is taken again. It still proves that a keyboard is up: when no read replaces it, it stays the
+  /// baseline, and the settle waits out its window.
   @MainActor
   func textEntryKeyboardBaseline(app: XCUIApplication) -> CGRect? {
+    var scaledDown: CGRect?
     for _ in 0..<5 {
-      guard let frame = textEntryKeyboardFrame(app: app) else { return nil }
+      guard let frame = textEntryKeyboardFrame(app: app) else {
+        if scaledDown == nil { return nil }
+        continue
+      }
       let portraitSize = soleDisplayPortraitSize()
       let scale = mainOwned.soleDisplayMeasurement?.scale ?? 1
       if !Self.keyboardFrameIsScaledDown(frame, portraitSize: portraitSize, scale: scale) { return frame }
+      scaledDown = frame
     }
-    return nil
+    return scaledDown
   }
 
   @MainActor
