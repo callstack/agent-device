@@ -80,8 +80,9 @@ async function runAndroidUntil(
 test.each([
   { when: 'before the first swipe', shown: ['com.launcher'], passes: 0, dispatched: 'no' },
   { when: 'after a swipe', shown: ['com.example.app', 'com.launcher'], passes: 1 },
+  { when: 'after an unnamed capture', shown: [undefined, 'com.launcher'], passes: 1 },
 ])(
-  'bound scroll --until refuses another foreground Android app $when',
+  'bound scroll --until refuses the Android launcher $when',
   async ({ shown, passes, dispatched }) => {
     const { outcome, captures, scrolls } = await runAndroidUntil('com.example.app', shown);
 
@@ -98,8 +99,27 @@ test.each([
   },
 );
 
+test('bound scroll --until refuses when the Android app in front changes between passes', async () => {
+  const { outcome, scrolls } = await runAndroidUntil('com.example.app', [
+    'com.android.chrome',
+    'com.example.app',
+  ]);
+
+  assert.ok(outcome instanceof AppError);
+  expect(outcome.details).toMatchObject({
+    reason: 'scroll_until_app_not_foreground',
+    expectedPackage: 'com.android.chrome',
+    foregroundPackage: 'com.example.app',
+    passes: 1,
+  });
+  assert.equal(scrolls, 1);
+});
+
 test.each([
   ['the session app is in front', 'com.example.app', 'com.example.app'],
+  ['it starts and stays in a browser tab', 'com.example.app', 'com.android.chrome'],
+  ['it starts and stays in Settings', 'com.example.app', 'com.android.settings'],
+  ['the launcher is the session app', 'com.launcher', 'com.launcher'],
   ['the session has no app', undefined, 'com.launcher'],
   ['the capture names no foreground app', 'com.example.app', undefined],
 ])('bound scroll --until keeps scrolling Android when %s', async (_when, app, foreground) => {
@@ -126,7 +146,7 @@ const UNREADABLE: {
 ];
 
 test.each(UNREADABLE)(
-  'bound scroll --until names the other foreground app when the capture is $shape',
+  'bound scroll --until names the launcher when the capture is $shape',
   async ({ capture }) => {
     const { outcome, captures, scrolls } = await runAndroidUntil(
       'com.example.app',

@@ -24,6 +24,7 @@ import {
   verticalEdgeFor,
   type ScrollCaptureRefusal,
 } from '@agent-device/capture-kit/scroll-edge-state';
+import { isAndroidLauncherPackage } from './android-foreground-surface.ts';
 
 /**
  * Everything `scroll --until <selector>` needs beyond the ordinary scroll: when a pass has arrived,
@@ -53,8 +54,9 @@ export async function runScrollUntilVisible<TResult>(params: {
   direction: ScrollDirection;
   platform: Platform | PublicPlatform;
   /**
-   * The session app. A capture that names a different foreground application package ends the loop,
-   * even when the session app opened that package: the next swipe would land there.
+   * The session app. With one, the loop ends when a capture shows the Android launcher or a
+   * different foreground application than the first one named. It may start in another
+   * application, such as a browser tab the session app opened.
    */
   appBundleId?: string;
   /** Whether each pass measures the siblings that cover the list it hands to `scroll`. */
@@ -67,6 +69,7 @@ export async function runScrollUntilVisible<TResult>(params: {
   const { selector, direction, platform, appBundleId, capture, scroll } = params;
   const edge = verticalEdgeFor(direction);
   let gestures = 0;
+  let searchedPackage: string | undefined;
   let previousFingerprint: string | undefined;
   let previousContainer: string | undefined;
   let observedMovement = false;
@@ -76,11 +79,17 @@ export async function runScrollUntilVisible<TResult>(params: {
       observe: capture,
       accept: (captured) => {
         const foregroundPackage = captured.androidSnapshot?.foregroundWindowPackage;
-        if (appBundleId && foregroundPackage && foregroundPackage !== appBundleId) {
-          throw scrollUntilAppNotForegroundError(direction, selector, gestures, {
-            expectedPackage: appBundleId,
-            foregroundPackage,
-          });
+        if (appBundleId && foregroundPackage) {
+          const expectedPackage =
+            searchedPackage ??
+            (isAndroidLauncherPackage(foregroundPackage) ? appBundleId : foregroundPackage);
+          if (foregroundPackage !== expectedPackage) {
+            throw scrollUntilAppNotForegroundError(direction, selector, gestures, {
+              expectedPackage,
+              foregroundPackage,
+            });
+          }
+          searchedPackage = foregroundPackage;
         }
         const read = readScrollCapture(captured);
         if ('refused' in read) throw scrollUntilCaptureError(direction, selector, read.refused);
@@ -281,7 +290,7 @@ function scrollUntilAppNotForegroundError(
       passes,
       expectedPackage,
       foregroundPackage,
-      hint: `The app may have crashed or opened another app. Run snapshot -i to inspect the screen. Answer a permission dialog with alert, or run open ${expectedPackage} to return to the app. To scroll the screen in front, use scroll ${direction} without --until.`,
+      hint: `The app may have crashed or another app may have opened. Run snapshot -i to inspect the screen. Answer a permission dialog with alert. To return to the app, use open.`,
     },
   );
 }
