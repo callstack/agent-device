@@ -13,6 +13,7 @@ extension RunnerTests {
     command: Command,
     activeApp: XCUIApplication,
     activeAppBundleId: String? = nil,
+    notificationReply: TextEntryTarget? = nil,
     alertDeadline: Date? = nil
   ) throws -> Response {
     do {
@@ -20,6 +21,7 @@ extension RunnerTests {
         command: command,
         activeApp: activeApp,
         activeAppBundleId: activeAppBundleId,
+        notificationReply: notificationReply,
         alertDeadline: alertDeadline
       )
     } catch let refusal as RunnerAppScreenCaptureFailure {
@@ -43,6 +45,7 @@ extension RunnerTests {
     command: Command,
     activeApp: XCUIApplication,
     activeAppBundleId: String?,
+    notificationReply: TextEntryTarget?,
     alertDeadline: Date?
   ) throws -> Response {
     var activeApp = activeApp
@@ -416,7 +419,7 @@ extension RunnerTests {
     case .type:
       var outcome: Result<Response, Error>?
       withBoundedInteractionIdleTimeoutIfSupported(activeApp, waits: .bothSkipped) {
-        outcome = Result { try executeTypeCommand(activeApp: activeApp, command: command) }
+        outcome = Result { try executeTypeCommand(activeApp: activeApp, command: command, notificationReply: notificationReply) }
       }
       return try outcome?.get() ?? Response(ok: false, error: ErrorPayload(message: "type produced no response"))
     case .swipe:

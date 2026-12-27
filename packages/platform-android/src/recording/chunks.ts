@@ -44,16 +44,19 @@ export function candidateRemotePaths(
   return [...new Set(dirs)].map((directory) => `${directory}/agent-device-recording-${now}.mp4`);
 }
 
+/** One recorder launch: the native size unless `size` asks for the reduced one. */
+export type ChunkLaunch = Readonly<{ remotePath: string; size?: 'reduced' }>;
+
 export async function startChunkAt(
   transport: Transport,
-  remotePath: string,
+  { remotePath, size }: ChunkLaunch,
   input: ScreenRecordingStartInput,
   signal?: AbortSignal,
 ): Promise<NativeChunk> {
   let nativeProcess: Awaited<ReturnType<Transport['start']>>['process'] | undefined;
   try {
     nativeProcess = (
-      await transport.start({ remotePath, quality: input.exportQuality ?? 'medium' }, signal)
+      await transport.start({ remotePath, quality: input.exportQuality ?? 'medium', size }, signal)
     ).process;
     if (
       !/^\d+$/.test(nativeProcess.pid) ||

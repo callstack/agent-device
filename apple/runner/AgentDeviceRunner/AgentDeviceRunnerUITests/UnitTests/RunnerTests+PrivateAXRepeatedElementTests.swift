@@ -46,18 +46,61 @@ extension RunnerTests {
     XCTAssertEqual(publishedTree([list(), list()], extensions: [["same"], ["same"]]), "App[List[same]]")
   }
 
-  /// Custom actions are published, so repeats whose actions differ both stay.
-  func testPrivateAXComparesCustomActionsOfRepeats() {
+  func testPrivateAXReadsActionsOnceAndLeavesBudgetForDistinctElements() {
     let card = { RepeatSnapshot("Card", element: RepeatElement(1)) }
-    XCTAssertEqual(publishedTree([card(), card()], actions: [["Reply"], ["Reply"]]), "App[Card{Reply}]")
-    XCTAssertEqual(publishedTree([card(), card()], actions: [["Reply"], ["Share"]]), "App[Card{Reply} Card{Share}]")
+    let other = RepeatSnapshot("Card", element: RepeatElement(2))
+    XCTAssertEqual(
+      publishedTree([card(), card(), other], actions: [["Reply"], ["Share"]], expectedCandidates: 2),
+      "App[Card{Reply} Card{Share}]")
+    XCTAssertEqual(
+      publishedTree([card(), card(), other], actions: [[], ["Share"]], expectedCandidates: 2),
+      "App[Card Card{Share}]")
+  }
+
+  func testPrivateAXPrioritizesVisibleElementsBeforeGroupingCopies() {
+    let hidden = RepeatSnapshot("Hidden", element: RepeatElement(1))
+    let visible = RepeatSnapshot("Visible", element: RepeatElement(2))
+    let copy = RepeatSnapshot("Copy", element: RepeatElement(1))
+    visible.frame = CGRect(x: 0, y: 0, width: 10, height: 10)
+    copy.frame = visible.frame
+    XCTAssertEqual(
+      publishedTree([hidden, visible, copy], actions: [["Reply"]], expectedCandidates: 2),
+      "App[Hidden Visible{Reply} Copy]")
+  }
+
+  func testPrivateAXSharesActionsAcrossParentsAndChangedCopiesAtTheLimit() {
+    let first = RepeatSnapshot("Card", element: RepeatElement(1))
+    let changed = RepeatSnapshot("Updated", element: RepeatElement(1))
+    let group = RepeatSnapshot("Group", children: [changed])
+    XCTAssertEqual(
+      publishedTree([first, group], actions: [["Reply"]], expectedCandidates: 1),
+      "App[Card{Reply} Group[Updated{Reply}]]")
+  }
+
+  func testPrivateAXSharesLeafActionsWithAContainerForTheSameElement() {
+    let leaf = RepeatSnapshot("Card", element: RepeatElement(1))
+    let container = RepeatSnapshot("Card", element: RepeatElement(1), children: [RepeatSnapshot("")])
+    XCTAssertEqual(
+      publishedTree([container, leaf], actions: [["Reply"]], expectedCandidates: 1),
+      "App[Card{Reply}[] Card{Reply}]")
+  }
+
+  func testPrivateAXCountsEachUnresolvedLeafAndEachDistinctReference() {
+    let card = { RepeatSnapshot("Card", element: RepeatElement(1)) }
+    let leaves = [card(), card(), RepeatSnapshot("Missing"), RepeatSnapshot("Missing")]
+    XCTAssertEqual(
+      publishedTree(leaves, actions: [["Reply"]], expectedCandidates: 3),
+      "App[Card{Reply} Missing Missing]")
   }
 
   private func publishedTree(
-    _ children: [RepeatSnapshot], extensions: [[String]] = [], actions: [[String]] = []
+    _ children: [RepeatSnapshot], extensions: [[String]] = [], actions: [[String]] = [],
+    expectedCandidates: Int? = nil
   ) -> String {
+    let root = RepeatSnapshot("App", element: RepeatElement(0), children: children)
+    root.frame = CGRect(x: 0, y: 0, width: 100, height: 100)
     let client = RepeatAXClient(
-      replies: [RepeatSnapshot("App", element: RepeatElement(0), children: children)]
+      replies: [root]
         + extensions.map { RepeatSnapshot("List", children: $0.map { RepeatSnapshot($0) }) },
       actions: actions)
     let response = RunnerAXSnapshotBridge.snapshotTree(
@@ -68,6 +111,11 @@ extension RunnerTests {
       deepExtensionCallLimit: extensions.count,
       customActionLimit: actions.count,
       deadline: nil)
+    if let expectedCandidates {
+      let coverage = response[RunnerAXSnapshotCustomActionsKey] as? [String: Any]
+      XCTAssertEqual(coverage?[RunnerAXSnapshotCustomActionsCandidatesKey] as? Int, expectedCandidates)
+      XCTAssertEqual(coverage?[RunnerAXSnapshotCustomActionsReadKey] as? Int, actions.count)
+    }
     return describe(response["root"] as? [String: Any] ?? [:])
   }
 
@@ -90,6 +138,7 @@ private final class RepeatElement: NSObject {
 
 /// KVC-readable the way the bridge reads XCElementSnapshot.
 private final class RepeatSnapshot: NSObject {
+  @objc var frame: CGRect = .zero
   @objc let label: String
   @objc let accessibilityElement: RepeatElement?
   @objc let children: [RepeatSnapshot]

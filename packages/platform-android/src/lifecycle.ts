@@ -12,7 +12,7 @@ import {
   invokeApplicationOpen,
 } from '@agent-device/contracts/application-lifecycle-interaction';
 import { isDeepLinkTarget } from '@agent-device/contracts/command';
-import { withRequiredAdbDevice } from './adb-failure.ts';
+import { withFailureReason, withRequiredAdbDevice } from './adb-failure.ts';
 import { observeAndroidLaunch } from './launch-observation.ts';
 import { confirmAndroidDeviceOnline, ensureAndroidReady } from './readiness/runtime.ts';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -168,7 +168,11 @@ async function openAndroidApplication(
           positionals: [relaunchOwner],
         }),
       ),
-    );
+    ).catch(async (error: unknown) => {
+      const { ANDROID_APP_OPEN_REASONS } = await import('./app-lifecycle.ts');
+      const { reason } = ANDROID_APP_OPEN_REASONS.appLaunchFailed;
+      throw withFailureReason(error, reason, 'relaunch-close');
+    });
     timing.relaunchCloseDurationMs = elapsed(closeStartedAtMs);
   }
   const runtimeHints = input.runtimeHints;

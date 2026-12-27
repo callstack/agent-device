@@ -348,7 +348,7 @@ export type {
 } from './snapshot-helper-types.ts';
 export type { AndroidImeHelperArtifact, AndroidImeHelperManifest } from './helper-artifacts.ts';
 export type { AndroidAdbEnvironment, AndroidAdbFileHost, AndroidAdbHost } from './adb-host.ts';
-export { excludeAndroidHostSerial } from './adb-failure.ts';
+export { excludeAndroidHostSerial, withFailureReason } from './adb-failure.ts';
 export { ensureAndroidSdkPathConfigured } from './sdk.ts';
 export { fillAndroid, typeAndroid } from './text-input.ts';
 export {

@@ -217,6 +217,8 @@ extension RunnerTests {
     /// `element` as the focus step read it after its last dispatch: a `TextEntryReader` hands it
     /// out as its first read. A target moved to another read has none.
     let postFocusRead: ResolvedTextEntryInput?
+    /// Set only by `notificationReply()`: only `element` itself, still focused, can answer for it.
+    let isNotificationReply: Bool
 
     init(
       element: XCUIElement?,
@@ -227,7 +229,8 @@ extension RunnerTests {
       clearPreparation: ClearPreparation = .positionCaret,
       boundIdentity: TextEntryInputIdentity? = nil,
       inputAtRefreshPoint: TextInputAtPoint? = nil,
-      postFocusRead: ResolvedTextEntryInput? = nil
+      postFocusRead: ResolvedTextEntryInput? = nil,
+      isNotificationReply: Bool = false
     ) {
       self.element = element
       self.refreshPoint = refreshPoint
@@ -238,6 +241,7 @@ extension RunnerTests {
       self.boundIdentity = boundIdentity ?? inputAtRefreshPoint?.identity
       self.inputAtRefreshPoint = inputAtRefreshPoint
       self.postFocusRead = postFocusRead
+      self.isNotificationReply = isNotificationReply
     }
 
     /// The target moved to the input a resolution read: its element, a refresh point at its center,
@@ -255,7 +259,8 @@ extension RunnerTests {
         fromTapWitness: fromTapWitness,
         clearPreparation: clearPreparation,
         boundIdentity: boundIdentity ?? input.identity,
-        inputAtRefreshPoint: inputAtRefreshPoint
+        inputAtRefreshPoint: inputAtRefreshPoint,
+        isNotificationReply: isNotificationReply
       )
     }
   }
@@ -780,6 +785,15 @@ extension RunnerTests {
         input.identity == boundIdentity else { return nil }
       return input
     }
+#if os(iOS) && targetEnvironment(simulator)
+    // The keyboard moves the reply bar. Only the original accessibility element can keep the
+    // binding, never another unnamed text view that now occupies the same point.
+    if target.isNotificationReply {
+      guard let editor = target.element, let input = boundInput(editor), let snapshot = input.snapshot,
+            snapshot.isEnabled, snapshotHasKeyboardFocus(snapshot) else { return nil }
+      return input
+    }
+#endif
     if target.prefersFocusedElement, let focused = focusedTextInput(app: app), let input = boundInput(focused) {
       return input
     }

@@ -4,11 +4,13 @@ import {
   asAppError,
   isRequestCanceledError,
   normalizeError,
+  type ReasonTable,
 } from '@agent-device/kernel/errors';
 import { waitForStartupRecoveryFence } from '@agent-device/contracts/startup-recovery-fence';
 import { emitAndroidAdbDiagnostic, requireAndroidAdbHost } from './adb-host.ts';
 import { resolveAndroidAdbExecutor, resolveAndroidAdbProvider } from './adb-provider-scope.ts';
 import { runAdbShell } from './adb-executor.ts';
+import { withFailureReason } from './adb-failure.ts';
 import {
   ensureAndroidImeHelper,
   getAndroidImeHelperDeviceKey,
@@ -27,6 +29,11 @@ import { activeTestImeDevices, withAndroidTestImeRecoveryLock } from './ime-stat
 
 // The activation transaction: acquire the helper, durably record the restore target, write the
 // crash-recovery marker, and only then switch the IME — confirming each step by read-back.
+
+const ANDROID_TEST_IME_ACTIVATION_REASONS = {
+  // An adb call failed while `open` activated the test IME, so the keyboard state is not confirmed.
+  activationFailed: { reason: 'android_test_ime_activation_failed' },
+} as const satisfies ReasonTable<'open'>;
 
 export type AndroidTestImeActivationResult =
   | Readonly<{
@@ -63,7 +70,13 @@ export async function activateAndroidTestIme(
     options.stateDir,
     device.id,
     async () => await activateAndroidTestImeAfterStartupRecovery(device, options),
-  );
+  ).catch((error: unknown) => {
+    throw withFailureReason(
+      error,
+      ANDROID_TEST_IME_ACTIVATION_REASONS.activationFailed.reason,
+      'test-ime-activation',
+    );
+  });
 }
 
 class PreInstallImeReadError extends Error {}

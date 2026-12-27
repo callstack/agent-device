@@ -12,22 +12,15 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotDeepExtensionNodesAddedKey;
 FOUNDATION_EXPORT NSString *const RunnerAXSnapshotDeepExtensionPendingKey;
 FOUNDATION_EXPORT NSString *const RunnerAXSnapshotDeepExtensionMissedKey;
 
-/// Keys of the `customActions` dictionary in the snapshot response: how many merged elements were
-/// eligible for an action read, and how many the bounded pass actually reached. Present only when
-/// the capture asked for actions.
+/// When actions are requested, `candidates` counts distinct native references among labelled
+/// leaves plus each labelled leaf without a reference. Missing references cannot be grouped
+/// and remain unread. `read` counts completed reads, including empty action lists.
+/// Every copy of a read element shares its actions, including copies with children.
 FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsKey;
 FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsReadKey;
 FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsCandidatesKey;
 FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsTruncatedKey;
 FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
-
-/// A depth-capped childless node awaiting an element-rooted follow-up request. Public so the runner
-/// unit bundle can drive the extension's miss paths with fabricated snapshots.
-@interface RunnerAXSnapshotFrontier : NSObject
-@property(nonatomic, strong, nullable) id snapshot;
-@property(nonatomic, strong, nullable) NSMutableDictionary *node;
-@property(nonatomic, assign) NSInteger depth;
-@end
 
 @interface RunnerAXSnapshotBridge : NSObject
 
@@ -72,16 +65,6 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
 /// was clipped, so a clipped list is disclosed rather than silently presented as a complete list.
 + (NSArray<NSString *> *)cappedActionNames:(NSArray<NSString *> *)names
                                  truncated:(BOOL *)truncated;
-
-/// The bounded read pass over merged leaves, exposed for the runner unit bundle: the containment
-/// contract (a hung read blocks the pass, is disclosed, and adds no further dispatches) is only
-/// executable from here. Returns {read, candidates, truncated, blocked}.
-+ (NSDictionary<NSString *, NSNumber *> *)
-    annotateCustomActionsOnMergedLeaves:(nullable NSArray<RunnerAXSnapshotFrontier *> *)leaves
-                               axClient:(id)axClient
-                                  limit:(NSInteger)limit
-                              rootFrame:(CGRect)rootFrame
-                               deadline:(nullable NSDate *)deadline;
 
 /// Reads dispatched but not yet returned. The AX call cannot be cancelled, so a read that blew its
 /// deadline stays counted here until it returns — the state in which further reads are refused
@@ -131,19 +114,6 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
 /// it so a whitespace-only identifier or label does not end the search past a cover, matching the
 /// classifier's trimmed comparison.
 + (BOOL)hasNormalizedText:(nullable id)value NS_SWIFT_NAME(hasNormalizedText(_:));
-
-/// The frontier-extension loop, exposed for the runner unit bundle: a frontier whose element
-/// vanished or whose re-rooted request fails must count as missed, never as drained.
-+ (nullable NSDictionary *)extendSnapshotFrontiers:(NSMutableArray<RunnerAXSnapshotFrontier *> *)frontiers
-                                          axClient:(id)axClient
-                                        attributes:(NSArray *)attributes
-                                          maxDepth:(NSInteger)maxDepth
-                                          maxNodes:(NSInteger)maxNodes
-                                         nodeCount:(NSInteger *)nodeCount
-                                         truncated:(BOOL *)truncated
-                                      callsAllowed:(NSInteger)callsAllowed
-                                      mergedLeaves:(nullable NSMutableArray<RunnerAXSnapshotFrontier *> *)mergedLeaves
-                                          deadline:(nullable NSDate *)deadline;
 
 @end
 

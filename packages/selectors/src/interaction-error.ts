@@ -133,6 +133,15 @@ function coveredInteractionHint(coveredBy: SnapshotCoveringNode | undefined): st
       'or inspect with snapshot/screenshot before retrying.'
     );
   }
+  if (coveredBy.insideTarget) {
+    return (
+      `Covered by ${describeCoverForHint(coveredBy)}, which lies inside the target's frame. ` +
+      'If it is part of the target, dismissing or scrolling cannot help: move any identifier set ' +
+      'inside the target onto the pressable element. If it is a control of its own, act on it. ' +
+      'If it is an overlay such as a dialog or toast, dismiss it. ' +
+      'Inspect with snapshot/screenshot before retrying.'
+    );
+  }
   return (
     `Covered by ${describeCoverForHint(coveredBy)}. Dismiss or close that element, ` +
     'scroll the target clear of it, or inspect with snapshot/screenshot before retrying.'
