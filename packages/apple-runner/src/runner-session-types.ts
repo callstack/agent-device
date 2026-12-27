@@ -81,6 +81,8 @@ export type RunnerSession = {
    * lease has none, because that runner wrote into pipes its own daemon held.
    */
   runnerLogPath?: string;
+  /** Epoch ms when the runner process for this session was launched (bounds `.xcresult` reads). */
+  launchedAtMs?: number;
   launch: RunnerLaunchObservation;
   disposal?: Promise<void>;
   /** Moves only through {@link advanceRunnerSessionState}. */

@@ -19,6 +19,7 @@ import {
   RUNNER_ERROR_REASONS,
 } from './runner-contract.ts';
 import { isReadOnlyRunnerCommand } from './runner-command-traits.ts';
+import { RUNNER_TESTMANAGERD_REASONS } from './runner-testmanagerd-stall.ts';
 
 export const RUNNER_CACHE_RECOVERY_HINT =
   'If runner build products look stale or corrupted, run `pnpm clean:xcuitest` in a local checkout, or remove ~/.agent-device/apple-runner/derived, then retry.';
@@ -98,15 +99,11 @@ const hasRunnerConnectFailureReason =
   (reason: RunnerConnectFailureReason): RunnerErrorDetailsMatch =>
   (details) =>
     details.runnerConnectFailureReason === reason;
-/**
- * The terminal verdict of a runner launch whose cause the launch output itself names — the simulator
- * service this macOS refused to load, or a scoped-set destination this Xcode cannot resolve. It keys on
- * the reason the launch paths publish, never on the tool sentence they quote, so foreign text carrying
- * Xcode's own wording cannot, on its own, mark a failure terminal.
- */
+/** Terminal verdict of a launch-log or physical testmanagerd control-session cause. */
 const hasLaunchLogCauseFailure: RunnerErrorDetailsMatch = (details) =>
   details.reason === RUNNER_STARTUP_FAILURE_REASONS.simulatorServiceHubUnavailable.reason ||
-  details.reason === RUNNER_STARTUP_FAILURE_REASONS.simulatorSetDestinationNotFound.reason;
+  details.reason === RUNNER_STARTUP_FAILURE_REASONS.simulatorSetDestinationNotFound.reason ||
+  details.reason === RUNNER_TESTMANAGERD_REASONS.controlSessionStalled.reason;
 /**
  * The preflight marks whatever it was waiting on when it stopped, and one of the things it waits on
  * is a caller that stopped waiting. A canceled request is not a wedged runner: the restart this

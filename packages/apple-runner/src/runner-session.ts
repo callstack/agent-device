@@ -365,6 +365,7 @@ async function startRunnerSessionWithLease(
     endpoint,
     xctestrunArtifact,
     runnerLogPath,
+    launchedAtMs: Date.now(),
     launch: runnerProcess.launch,
     state: 'starting',
     commandCharges: new RunnerCommandAccounting(),
