@@ -189,6 +189,16 @@ for (const { scenario, parent, target, chain, pastCover, admitted } of [
     admitted: true,
   },
   {
+    scenario: 'an identified container past the oversized wrapper of its accessible text',
+    target: { type: 'Other', identifier: 'card', rect: tile.rect },
+    chain: [
+      { label: 'Go', rect: at(104, 579, 20, 20), isElement: true, type: 'StaticText' },
+      { rect: at(71, 561, 86, 56), ...plain },
+    ],
+    pastCover: [{ identifier: 'card', rect: tile.rect, ...plain }, screen],
+    admitted: true,
+  },
+  {
     scenario: 'a cell under an unnamed same-frame sibling',
     target: { type: 'Other', ...tile },
     chain: [{ rect: tile.rect }, screen],

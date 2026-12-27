@@ -116,8 +116,7 @@ FOUNDATION_EXPORT NSString *const RunnerAXSnapshotCustomActionsBlockedKey;
 /// `appProcessID`). While no remote element has been seen, the walk ends at the first
 /// element larger than `targetFrame` that holds it; once a remote element is seen, it keeps
 /// walking up through in-process ancestors to the root so host offsets match snapshots. When the
-/// element that holds the target has no identifier or label, and no accessibility element came
-/// before it, the walk reads up to
+/// element that holds the target has no identifier or label, the walk reads up to
 /// `RunnerAXTouchReceiverPastCoverReads` (8) more parents, because the target's own child can
 /// overflow it (#5533). That run is best-effort: a failed read or the deadline ends it, and the
 /// elements read so far still answer. Call it on the main thread. Nil when the hit test or a read

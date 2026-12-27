@@ -656,6 +656,22 @@ static NSTimeInterval AgentDeviceKeyboardBusyWindow(void) {
   }
 }
 
+// A 40x40 container with an identifier and a tap handler that is no accessibility element. Its small
+// accessible text sits in an unnamed 46x46 wrapper that overflows the container by 3 pt on every side.
+- (void)addCoverLabTextContainer {
+  UIView *container = [[UIView alloc] initWithFrame:CGRectMake(120, 200, 40, 40)];
+  container.accessibilityIdentifier = @"cover-lab-text-container";
+  [container addGestureRecognizer:[[UITapGestureRecognizer alloc]
+                                      initWithTarget:self
+                                      action:@selector(agentDeviceCoverLabContainerTapped:)]];
+  UIView *wrapper = [[UIView alloc] initWithFrame:CGRectMake(-3, -3, 46, 46)];
+  UILabel *text = [[UILabel alloc] initWithFrame:CGRectMake(13, 13, 20, 20)];
+  text.text = @"Go";
+  [wrapper addSubview:text];
+  [container addSubview:wrapper];
+  [self.view addSubview:container];
+}
+
 - (void)agentDeviceCoverLabContainerTapped:(UITapGestureRecognizer *)recognizer {
   self.label.text = @"container tapped";
 }
@@ -1234,6 +1250,7 @@ static const NSTimeInterval AgentDevicePopoverLateFocusSeconds = 1.0;
                                        label:@"Cover lab overlay target"
                                      originY:320
                                  withOverlay:YES];
+    [self addCoverLabTextContainer];
   }
 
   if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-regression"]) {

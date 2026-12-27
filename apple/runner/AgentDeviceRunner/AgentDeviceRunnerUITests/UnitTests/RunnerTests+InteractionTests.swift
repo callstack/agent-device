@@ -353,7 +353,6 @@ extension RunnerTests {
       let chain = try XCTUnwrap(response.data?.receiverChain)
       XCTAssertTrue(chain.contains { $0.label == element.label }, "\(chain)")
       XCTAssertTrue(chain.contains { $0.isElement == true }, "\(chain)")
-      XCTAssertNil(response.data?.receiverPastCover, "an uncovered press reads no parent run")
     }
 
     /// Probes the centre of the cover-lab container with `identifier`: the measured chain that
@@ -416,6 +415,26 @@ extension RunnerTests {
         run.contains { $0.identifier == "cover-lab-descendant" && $0.isElement == true },
         "the parent run must reach the container above the glyph: \(run)"
       )
+    }
+
+    /// An accessible text inside the overflowing wrapper does not end the walk: the identified
+    /// container that takes the tap sits above the wrapper.
+    @MainActor
+    func testTouchReceiverReadPastAnOversizedWrapperWithAccessibleTextReachesItsContainer() throws {
+      app.launchArguments = ["--agent-device-cover-lab"]
+      app.launch()
+      defer {
+        invalidateCachedTarget(reason: "unit_test_cleanup")
+        app.terminate()
+      }
+      XCTAssertTrue(app.staticTexts["Go"].waitForFixtureExistence(timeout: appExistenceTimeout))
+      let response = probeTouchReceiver(
+        app: app, point: CGPoint(x: 140, y: 220), targetFrame: CGRect(x: 120, y: 200, width: 40, height: 40))
+      let chain = try XCTUnwrap(response.data?.receiverChain)
+      XCTAssertEqual(chain.first?.label, "Go", "\(chain)")
+      XCTAssertEqual(chain.first?.isElement, true, "\(chain)")
+      XCTAssertEqual(chain.last?.rect, SnapshotRect(x: 117, y: 197, width: 46, height: 46), "\(chain)")
+      XCTAssertEqual(response.data?.receiverPastCover?.first?.identifier, "cover-lab-text-container")
     }
 
     /// The same shape under a named independent overlay: the walk ends at that named cover, so no

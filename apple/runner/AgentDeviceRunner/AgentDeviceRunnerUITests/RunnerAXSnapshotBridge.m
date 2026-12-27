@@ -855,7 +855,6 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
   NSString *stage = @"limit";
   BOOL seenRemote = NO;
   BOOL pastCover = NO;
-  BOOL seenElement = NO;
   NSUInteger pastCoverReads = 0;
   id current = [self elementAtPoint:point before:deadline];
   if (nil == current) {
@@ -904,7 +903,6 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     id isElement = values[isElementKey];
     if ([isElement isKindOfClass:NSNumber.class]) {
       entry[@"isElement"] = @([isElement boolValue]);
-      seenElement = seenElement || [isElement boolValue];
     }
     // Metal-backed virtual accessibility trees (such as PHPickerViewController's grid canvas)
     // hit-test to an unnamed MTKView whose AX parent is the identified UIAccessibilityElement
@@ -949,10 +947,9 @@ typedef id (*RunnerAXSnapshotMsgSend)(id, SEL, id, id, id, NSError **);
     // that holds it. Once a remote element is seen, keep walking up through in-process ancestors
     // so the snapshot rule sees any non-fullscreen host behind a full-screen bridge. An unnamed
     // element can be the target's own overflowing child (#5533), so a bounded parent run follows
-    // it. Whether that run holds the target is the classifier's call, made from identity. An
-    // accessibility element below the cover already owns the touch, so no run follows then.
+    // it. Whether that run holds the target is the classifier's call, made from identity.
     if (!seenRemote && !pastCover && [self frame:frame holdsLargerThanTargetFrame:targetFrame]) {
-      if (seenElement || [self hasNormalizedText:identifier] || [self hasNormalizedText:label]) {
+      if ([self hasNormalizedText:identifier] || [self hasNormalizedText:label]) {
         return chain;
       }
       pastCover = YES;
