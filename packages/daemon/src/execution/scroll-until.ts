@@ -52,7 +52,10 @@ export async function runScrollUntilVisible<TResult>(params: {
   selector: string;
   direction: ScrollDirection;
   platform: Platform | PublicPlatform;
-  /** The session app. A capture that names another foreground app ends the loop. */
+  /**
+   * The session app. A capture that names a different foreground application package ends the loop,
+   * even when the session app opened that package: the next swipe would land there.
+   */
   appBundleId?: string;
   /** Whether each pass measures the siblings that cover the list it hands to `scroll`. */
   avoidOverlays: boolean;
@@ -72,8 +75,6 @@ export async function runScrollUntilVisible<TResult>(params: {
       signal: params.signal,
       observe: capture,
       accept: (captured) => {
-        const read = readScrollCapture(captured);
-        if ('refused' in read) throw scrollUntilCaptureError(direction, selector, read.refused);
         const foregroundPackage = captured.androidSnapshot?.foregroundWindowPackage;
         if (appBundleId && foregroundPackage && foregroundPackage !== appBundleId) {
           throw scrollUntilAppNotForegroundError(direction, selector, gestures, {
@@ -81,6 +82,8 @@ export async function runScrollUntilVisible<TResult>(params: {
             foregroundPackage,
           });
         }
+        const read = readScrollCapture(captured);
+        if ('refused' in read) throw scrollUntilCaptureError(direction, selector, read.refused);
         return read.nodes;
       },
       decide: async (nodes) => {
@@ -278,7 +281,7 @@ function scrollUntilAppNotForegroundError(
       passes,
       expectedPackage,
       foregroundPackage,
-      hint: `The app may have crashed or opened another app. Run snapshot -i to inspect the screen. Answer a permission dialog with alert, run open ${expectedPackage} to return to the app, or run open ${foregroundPackage} to work in the other app.`,
+      hint: `The app may have crashed or opened another app. Run snapshot -i to inspect the screen. Answer a permission dialog with alert, or run open ${expectedPackage} to return to the app. To scroll the screen in front, use scroll ${direction} without --until.`,
     },
   );
 }

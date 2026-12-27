@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { expect, test } from 'vitest';
 import type { BoundDeviceRuntime, RuntimeFacts } from '@agent-device/contracts/platform-runtime';
+import type { SnapshotResult } from '@agent-device/contracts/interactor-types';
 import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform-runtime-operations';
 import { AppError } from '@agent-device/kernel/errors';
 import { unavailableDeploymentSnapshotAndShutdownOperationFacts } from '@agent-device/test-kit';
@@ -16,6 +17,7 @@ import { untilNodes } from './scroll-runtime.fixtures.ts';
 async function runAndroidUntil(
   appBundleId: string | undefined,
   foregrounds: (string | undefined)[],
+  unreadable?: Pick<SnapshotResult, 'nodes' | 'quality'>,
 ) {
   const counts = { captures: 0, scrolls: 0 };
   const available = { available: true } as const;
@@ -38,6 +40,7 @@ async function runAndroidUntil(
       return {
         backend: 'android',
         nodes: untilNodes(counts.captures === 1 ? 2400 : 300, true),
+        ...unreadable,
         androidSnapshot: {
           backend: 'android-helper',
           ...(foregroundWindowPackage === undefined ? {} : { foregroundWindowPackage }),
@@ -105,3 +108,62 @@ test.each([
   expect(outcome).toMatchObject({ until: 'label=Email', passes: 1 });
   assert.equal(scrolls, 1);
 });
+
+const UNREADABLE: {
+  shape: string;
+  capture: Pick<SnapshotResult, 'nodes' | 'quality'>;
+  refusal: string;
+}[] = [
+  { shape: 'empty', capture: { nodes: [] }, refusal: 'no-capture' },
+  {
+    shape: 'sparse',
+    capture: {
+      nodes: [],
+      quality: { state: 'sparse', backend: 'android-helper', reason: 'presentation failed' },
+    },
+    refusal: 'sparse-tree',
+  },
+];
+
+test.each(UNREADABLE)(
+  'bound scroll --until names the other foreground app when the capture is $shape',
+  async ({ capture }) => {
+    const { outcome, captures, scrolls } = await runAndroidUntil(
+      'com.example.app',
+      ['com.launcher'],
+      capture,
+    );
+
+    assert.ok(outcome instanceof AppError);
+    expect(outcome.details).toMatchObject({
+      reason: 'scroll_until_app_not_foreground',
+      foregroundPackage: 'com.launcher',
+      passes: 0,
+      dispatched: 'no',
+    });
+    assert.deepEqual([captures, scrolls], [1, 0]);
+  },
+);
+
+test.each(
+  UNREADABLE.flatMap((row) => [
+    { ...row, proof: 'the session app in front', foreground: 'com.example.app' },
+    { ...row, proof: 'no foreground app named', foreground: undefined },
+  ]),
+)(
+  'bound scroll --until still refuses a capture that is $shape with $proof',
+  async ({ capture, refusal, foreground }) => {
+    const { outcome, captures, scrolls } = await runAndroidUntil(
+      'com.example.app',
+      [foreground],
+      capture,
+    );
+
+    assert.ok(outcome instanceof AppError);
+    expect(outcome.details).toMatchObject({
+      reason: 'scroll_until_capture_unreadable',
+      captureRefusal: refusal,
+    });
+    assert.deepEqual([captures, scrolls], [1, 0]);
+  },
+);

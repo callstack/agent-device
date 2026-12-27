@@ -20,7 +20,7 @@ export const SCROLL_REASONS = {
   untilNoProgress: { reason: 'scroll_until_no_progress' },
   // `--until` could not read the screen between passes.
   untilCaptureUnreadable: { reason: 'scroll_until_capture_unreadable' },
-  // Another Android app was in the foreground during `--until`.
+  // On Android, `--until` saw a foreground application package other than the session app's.
   untilAppNotForeground: { reason: 'scroll_until_app_not_foreground' },
   // `scroll top` or `scroll bottom` reached its pass limit before the edge.
   edgePassLimit: { reason: 'scroll_edge_pass_limit' },
