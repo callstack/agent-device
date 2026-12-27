@@ -152,18 +152,36 @@ async function runRuntimeHintsAndroidAdb(
   return await runAndroidAdb(device, args, options);
 }
 
+/**
+ * One read of the app sandbox. A nonzero exit is the caller's to read. A call that throws, such as a
+ * host that cannot start adb, keeps its own message and cause unless its output is a run-as denial.
+ */
+async function readAndroidAppSandbox(
+  device: DeviceInfo,
+  packageName: string,
+  args: readonly string[],
+) {
+  try {
+    return await runRuntimeHintsAndroidAdb(device, args, { allowFailure: true });
+  } catch (error) {
+    if (!(error instanceof AppError) || isAndroidRunAsDeniedError(error))
+      throw androidRuntimeHintsError(error, packageName, 'probe');
+    const { withFailureReason } = await loadAndroidMechanics();
+    const { reason, phase } = ANDROID_RUNTIME_HINTS_STEPS.probe;
+    throw withFailureReason(error, reason, phase);
+  }
+}
+
 async function readAndroidDevPrefs(
   device: DeviceInfo,
   packageName: string,
   prefsPath: string,
 ): Promise<string> {
-  const result = await runRuntimeHintsAndroidAdb(
+  const result = await readAndroidAppSandbox(
     device,
+    packageName,
     deviceShellArgv('adb', 'shell', ['run-as', packageName, 'cat', prefsPath]),
-    { allowFailure: true },
-  ).catch((error: unknown) => {
-    throw androidRuntimeHintsError(error, packageName, 'probe');
-  });
+  );
   if (result.exitCode !== 0) return DEFAULT_ANDROID_PREFS_XML;
   return normalizeAndroidPrefsXml(result.stdout);
 }
@@ -187,7 +205,7 @@ async function assertAndroidAppSandboxAccessible(
 ): Promise<void> {
   const probeArgs = deviceShellArgv('adb', 'shell', ['run-as', packageName, 'id']);
   try {
-    const probeResult = await runRuntimeHintsAndroidAdb(device, probeArgs, { allowFailure: true });
+    const probeResult = await readAndroidAppSandbox(device, packageName, probeArgs);
     if (probeResult.exitCode === 0) return;
     if (ANDROID_RUN_AS_PRIVILEGE_FAILURE.test(probeResult.stderr)) {
       throw new AppError(
@@ -225,6 +243,12 @@ async function writeAndroidDevPrefsFiles(
   }
 }
 
+/** A command timeout is never a denial: the killed process's partial output is not a run-as verdict. */
+function isAndroidRunAsDeniedError(error: AppError): boolean {
+  const { stdout = '', stderr = '' } = error.details ?? {};
+  return !isCommandTimeoutError(error) && isAndroidRunAsDeniedOutput(stdout, stderr);
+}
+
 function androidRuntimeHintsError(
   error: unknown,
   packageName: string,
@@ -234,12 +258,8 @@ function androidRuntimeHintsError(
   // A cancellation, deadline or other typed error keeps its own message, reason and hint.
   if (appErr.details?.reason) return appErr;
   if (appErr.code !== 'UNKNOWN' && appErr.code !== 'COMMAND_FAILED') return appErr;
-  const stdout = typeof appErr.details?.stdout === 'string' ? appErr.details.stdout : '';
-  const stderr = typeof appErr.details?.stderr === 'string' ? appErr.details.stderr : '';
-  // A command timeout keeps its own message and hint: the killed process's partial output is
-  // not a run-as verdict.
   const timedOut = isCommandTimeoutError(appErr);
-  const runAsDenied = !timedOut && isAndroidRunAsDeniedOutput(stdout, stderr);
+  const runAsDenied = isAndroidRunAsDeniedError(appErr);
   const { phase, message, reason, hint } = ANDROID_RUNTIME_HINTS_STEPS[step];
   return new AppError(
     'COMMAND_FAILED',

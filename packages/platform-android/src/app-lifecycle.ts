@@ -34,7 +34,7 @@ import {
 } from './window-state.ts';
 
 /** The `open` refusals this module states in `error.details.reason`. */
-const ANDROID_APP_OPEN_REASONS = {
+export const ANDROID_APP_OPEN_REASONS = {
   // The `--activity` value is not an Android component name.
   invalidActivityComponent: { reason: 'invalid-android-activity-component' },
   // The app the helper launched never reached the foreground before the launch budget ran out.

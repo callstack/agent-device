@@ -463,6 +463,37 @@ for (const [name, step, partialStdout] of [
   });
 }
 
+test.each(['cat', 'id'])(
+  'a host spawn failure of run-as %s keeps its message and cause',
+  async (step) => {
+    const cause = Object.assign(new Error('spawn adb EACCES'), { code: 'EACCES' });
+    const thrown = new AppError('COMMAND_FAILED', 'Failed to run adb', { cmd: 'adb' }, cause);
+    const device: DeviceInfo = {
+      platform: 'android',
+      id: 'emulator-5554',
+      name: 'Pixel',
+      kind: 'emulator',
+    };
+    const exec = async (args: readonly string[]) => {
+      if (args.join(' ').includes(`run-as com.example.demo ${step}`)) throw thrown;
+      return { stdout: '', stderr: '', exitCode: 0 };
+    };
+    const failure = await withAndroidAdbProvider({ exec }, { serial: device.id }, () =>
+      applyRuntimeHintValues({
+        device,
+        appId: 'com.example.demo',
+        values: { metroHost: 'localhost', metroPort: '8081' },
+      }),
+    ).catch((error: unknown) => error);
+    assert.ok(failure instanceof AppError);
+    assert.equal(failure.message, 'Failed to run adb');
+    assert.equal(failure.cause, cause);
+    assert.equal(failure.details?.cmd, 'adb');
+    assert.equal(failure.details?.reason, 'android-runtime-hints-probe-failed');
+    assert.equal(failure.details?.phase, 'probe-runtime-hints');
+  },
+);
+
 test('applyRuntimeHintValues preserves write failures after a successful run-as probe', async () => {
   await withMockedAdb(async ({ device }) => {
     process.env.AGENT_DEVICE_TEST_RUN_AS_WRITE_EXIT_CODE = '1';
